@@ -115,7 +115,7 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
   [ -z "$task" ] && { log "No quedan tareas elegibles. Fin."; break; }
 
   before_head=$(git rev-parse HEAD)
-  logfile="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$task.jsonl"
+  logfile="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-it$i-$task.jsonl"
   log "Iteración $i: $task → $logfile"
 
   args=(-p "/next-task $task" --permission-mode "$PERMISSION_MODE" --output-format stream-json --verbose)
