@@ -1,0 +1,16 @@
+# Imagen del pod GPU de RunPod (plantilla del pod: no se ejecuta docker dentro).
+FROM pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime
+ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ffmpeg openssh-server rsync git curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://tailscale.com/install.sh | sh
+WORKDIR /opt/padel
+COPY pyproject.toml ./
+COPY src ./src
+RUN pip install -e ".[gpu,mlops]"
+# TensorRT (exportación FP16 de los modelos, T-035)
+RUN pip install tensorrt==10.3.0 || echo "TensorRT no disponible para esta plataforma"
+COPY docker/runpod_start.sh /usr/local/bin/runpod_start.sh
+RUN chmod +x /usr/local/bin/runpod_start.sh
+CMD ["/usr/local/bin/runpod_start.sh"]

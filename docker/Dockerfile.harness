@@ -1,0 +1,17 @@
+# Contenedor aislado para el bucle autónomo de Claude Code.
+# Dentro de aquí sí es aceptable PERMISSION_MODE=bypassPermissions: sólo ve el repo montado.
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 python3-venv python3-pip git ffmpeg openssh-client rsync ca-certificates util-linux \
+    && rm -rf /var/lib/apt/lists/*
+RUN npm install -g @anthropic-ai/claude-code
+# Claude Code no permite saltarse permisos como root: usuario sin privilegios.
+RUN useradd -m -s /bin/bash dev
+USER dev
+WORKDIR /work
+RUN git config --global user.name "padel-harness" \
+ && git config --global user.email "harness@localhost" \
+ && git config --global --add safe.directory /work
+# Autenticación con la suscripción Max: CLAUDE_CODE_OAUTH_TOKEN (de `claude setup-token`)
+# o el volumen ~/.claude con una sesión iniciada. NO definas ANTHROPIC_API_KEY.
+ENTRYPOINT ["scripts/harness/dev_loop.sh"]

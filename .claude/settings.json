@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(.venv/bin/pytest:*)",
+      "Bash(.venv/bin/python:*)",
+      "Bash(.venv/bin/pip install:*)",
+      "Bash(.venv/bin/ruff:*)",
+      "Bash(.venv/bin/padel:*)",
+      "Bash(python3 -m venv:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git switch:*)",
+      "Bash(git checkout -b:*)",
+      "Bash(git branch:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(ffmpeg:*)",
+      "Bash(ffprobe:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(mkdir:*)",
+      "Bash(scripts/pipeline/status.sh:*)",
+      "Bash(scripts/harness/backlog.py:*)",
+      "Edit(src/**)",
+      "Edit(tests/**)",
+      "Edit(docs/**)",
+      "Edit(configs/*.yaml)",
+      "Write(src/**)",
+      "Write(tests/**)",
+      "Write(docs/**)"
+    ],
+    "ask": [
+      "Bash(scripts/pipeline/remote_detect.sh:*)",
+      "Bash(scripts/pipeline/run_match.sh:*)",
+      "Bash(git push:*)",
+      "Bash(ssh:*)",
+      "Bash(rsync:*)",
+      "Bash(docker:*)"
+    ],
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf /:*)",
+      "Bash(sudo:*)",
+      "Read(configs/remote.env)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(.claude/settings.json)",
+      "Edit(scripts/harness/hooks/**)",
+      "Write(scripts/harness/hooks/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/harness/hooks/guard_bash.py" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/harness/hooks/stop_gate.sh", "timeout": 900 }
+        ]
+      }
+    ]
+  }
+}

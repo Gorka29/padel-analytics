@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "padel-analytics"
+version = "0.1.0"
+description = "Análisis automático de partidos de pádel con visión artificial"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+# Inferencia en GPU (RunPod / estación local con CUDA)
+gpu = [
+    "ultralytics>=8.3",
+    "opencv-python-headless>=4.9",
+    "torch>=2.3",
+]
+# Gestión de experimentos
+mlops = ["mlflow>=2.14"]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+padel = "padel.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "gpu: necesita GPU NVIDIA y los extras [gpu]",
+    "e2e: tests end-to-end con Playwright (dashboard)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

@@ -1,0 +1,24 @@
+# Bucle autónomo en contenedor:  docker compose -f docker/docker-compose.yml run --rm harness
+services:
+  harness:
+    build: { context: .., dockerfile: docker/Dockerfile.harness }
+    volumes:
+      - ..:/work
+      - claude-home:/home/dev/.claude
+      - ${HOME}/.ssh:/home/dev/.ssh:ro        # sólo si el harness debe hablar con RunPod
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      PERMISSION_MODE: ${PERMISSION_MODE:-bypassPermissions}
+      MAX_ITERS: ${MAX_ITERS:-10}
+      ALLOW_TAGS: ${ALLOW_TAGS:-}
+      PUSH: ${PUSH:-0}
+    # sin ANTHROPIC_API_KEY a propósito: se usa la suscripción Max
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.16.2
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri /mlruns
+    ports: ["5000:5000"]
+    volumes: [mlruns:/mlruns]
+    profiles: [mlflow]
+volumes:
+  claude-home:
+  mlruns:
