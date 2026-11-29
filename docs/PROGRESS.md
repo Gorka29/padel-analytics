@@ -598,3 +598,19 @@ implementación de `main`.
 - **Tests:** `tests/test_harness_dev_loop.py` (código de salida y plazo del respaldo en perl, stash sólo de lo
   rastreado con un repo anidado presente, ninguna `$var` pegada a un carácter no ASCII en `scripts/**/*.sh`).
   Gate en verde.
+
+## 2026-11-29 — T-199 Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado
+
+- **Hecho:** `tests/fakes/fake_claude.py` (`claude` guionizado, stdlib, reutilizable por T-170), `tests/harness_fakes.py`
+  (`fake_bin`, `harness_env`, `init_repo`, `run_dev_loop`; entorno construido desde cero, `gh` simulado que falla),
+  `tests/test_harness_stop_gate.py` (SG1-SG5, hook ejecutado en su sitio) y DL1-DL7 en
+  `tests/test_harness_dev_loop.py` (DL8: argv de `claude` y `gh.log` vacío se comprueban en cada DL).
+- **Métricas reales:** 12 tests nuevos; 360 passed en el gate rápido, 23,2 s (umbral 90 s); cada ejecución de
+  `dev_loop.sh` ≈ 0,3-0,6 s. `ruff check` limpio.
+- **Problemas:** ninguno en los hooks (no se tocan). El argv real lleva `/sprint next ` con espacio final; los tests
+  comprueban por prefijo.
+- **Siguiente:** T-170 (reutiliza el `claude` simulado).
+
+## 2026-11-29 — T-199 ronda de revisión
+- DL6 ahora usa reinicio a +3000 s y acepta 3030..3061 s (tolera 30 s de retraso del runner, detecta un sleep sin el +60);
+  docstring del módulo actualizado; `harness_env` fija `GIT_CONFIG_NOSYSTEM=1`.
