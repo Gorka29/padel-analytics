@@ -50,7 +50,9 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # setup (CPU)
    y pasa a la siguiente. No inventes resultados ni métricas.
 5. **Al terminar**: marca `[x]`, añade una entrada a `docs/PROGRESS.md` (fecha, tarea,
    qué se hizo, métricas reales si las hay, siguientes pasos) y haz **un commit** con
-   mensaje `T-XXX: <resumen>`. No hagas push salvo que el prompt lo pida.
+   mensaje `T-XXX: <resumen>`. En el bucle local el push lo hace `dev_loop.sh` (con
+   `PUSH=1`); **en sesiones en la nube, haz push de tu rama de trabajo** al terminar
+   (nunca a `main`), o el trabajo se pierde al cerrarse el contenedor.
 6. Si descubres trabajo nuevo, **añádelo al backlog** como tarea nueva con ID siguiente,
    criterio de aceptación y dependencias. No lo hagas "de paso".
 7. Sin GPU en el entorno de desarrollo: el código de modelos debe importar
