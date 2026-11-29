@@ -273,3 +273,13 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   compilar el ajuste (numba) o rehacerlo en lote. Se deja en `[~]` a la espera de decidir si se
   acepta numba en el núcleo o si vale el criterio en tiempo de reloj con varios procesos.
 - **Siguiente:** T-009 (apariencia de los jugadores) o T-010 (suavizado de trayectorias).
+
+## 2026-11-29 — Arreglo de CI (PR #2): focal con cámara cenital dependiente de la plataforma
+
+- La CI falló en Python 3.11 (`test_tracker_falls_back_when_camera_cannot_be_recovered`) y pasó en 3.13.
+- Causa: en `camera_from_homography` (T-003, ADR-005), con una cámara cenital A y b quedan a nivel
+  del redondeo (~1e-13 y ~1e-35). El signo de 1/f² salía al azar: en 3.11 «recuperaba» una focal de
+  1,3·10¹¹ px en vez de lanzar `ValueError`.
+- Arreglo: se rechaza como degenerada cuando ‖A‖ ≤ 1e-9 · (‖h1[:2]‖² + ‖h2[:2]‖²). Test nuevo
+  determinista con ruido de ambos signos en la homografía cenital; fallaba sin el arreglo.
+- Gate: 204 passed en 3.11 y 3.13; ruff limpio.

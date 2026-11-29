@@ -181,13 +181,19 @@ def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float
     Con una cámara centrada en el eje de la pista la ortogonalidad degenera (el eje x es
     paralelo a la imagen), pero la igualdad de normas basta; se resuelven ambas por mínimos
     cuadrados en 1/f².
+
+    Con una cámara cenital (eje óptico perpendicular al suelo) no hay perspectiva en el plano:
+    A y b quedan a nivel del redondeo y el signo de 1/f² sería aleatorio (dependía de la
+    plataforma). Se rechaza con un umbral relativo a la escala de la homografía.
     """
     cx, cy = principal_point
     T = np.array([[1.0, 0, -cx], [0, 1.0, -cy], [0, 0, 1.0]])
     h1, h2, _ = (T @ H_court2img).T
     A = np.array([h1[0] * h2[0] + h1[1] * h2[1], h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2])
     b = np.array([-h1[2] * h2[2], -(h1[2] ** 2 - h2[2] ** 2)])
-    inv_f2 = float(A @ b / (A @ A)) if A @ A > 0 else -1.0
+    scale = h1[:2] @ h1[:2] + h2[:2] @ h2[:2]
+    degenerate = np.linalg.norm(A) <= 1e-9 * scale
+    inv_f2 = -1.0 if degenerate else float(A @ b / (A @ A))
     if not inv_f2 > 0:
         raise ValueError("No se puede recuperar la focal de esta homografía (¿calibración degenerada?)")
     f = 1.0 / np.sqrt(inv_f2)
