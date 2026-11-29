@@ -6,6 +6,7 @@ y sin red posible por accidente. `gh` simulado falla con 97 y anota la llamada.
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
@@ -17,6 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_CLAUDE = ROOT / "tests/fakes/fake_claude.py"
 DEV_LOOP = ROOT / "scripts/harness/dev_loop.sh"
+LEDGER_HEADER = ["timestamp", "step", "verdict", "num_turns", "duration_ms", "input_tokens",
+                 "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+LEDGER = ROOT / "scripts/harness/ledger.py"
 
 
 def _script(path: Path, body: str) -> Path:
@@ -68,8 +72,12 @@ def init_repo(repo: Path, files: dict[str, str], env: dict | None = None) -> Non
     git(repo, "commit", "-qm", "base", env=env)
 
 
-def run_dev_loop(tmp: Path, scenario: list[dict], **env_extra: str):
-    """Ejecuta una copia de `dev_loop.sh` en `tmp/repo`. Devuelve (proceso, llamadas a claude, esperas)."""
+def run_dev_loop(tmp: Path, scenario: list[dict], ledger_rows: list[list[str]] | None = None,
+                 **env_extra: str):
+    """Ejecuta una copia de `dev_loop.sh` en `tmp/repo`. Devuelve (proceso, llamadas a claude, esperas).
+
+    `ledger_rows` siembra `.harness/ledger.csv` (con la cabecera fija) antes de lanzar.
+    """
     fake_bin(tmp)
     repo = tmp / "repo"
     scenario_file = tmp / "scenario.json"
@@ -82,12 +90,19 @@ def run_dev_loop(tmp: Path, scenario: list[dict], **env_extra: str):
     sh = repo / "scripts/harness"
     sh.mkdir(parents=True)
     shutil.copy(DEV_LOOP, sh / "dev_loop.sh")
+    shutil.copy(LEDGER, sh / "ledger.py")
     (sh / "doctor.py").write_text("import sys\nsys.exit(0)\n")
     _script(sh / "backlog.py", "echo resumen simulado\n")
     _script(repo / ".venv/bin/pytest", 'exit 0\n')
     _script(repo / ".venv/bin/python", f'exec "{sys.executable}" "$@"\n')
     git(repo, "add", "-A", "scripts", env=env)
     git(repo, "commit", "-qm", "harness", env=env)
+    if ledger_rows is not None:
+        (repo / ".harness").mkdir(exist_ok=True)
+        with (repo / ".harness/ledger.csv").open("w", newline="") as fh:
+            w = csv.writer(fh, lineterminator="\n")
+            w.writerow(LEDGER_HEADER)
+            w.writerows(ledger_rows)
     proc = subprocess.run(["bash", str(sh / "dev_loop.sh")], cwd=repo, env=env, text=True,
                           capture_output=True, timeout=120, check=False)
     calls_file = state / "calls.jsonl"

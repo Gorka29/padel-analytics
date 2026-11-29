@@ -7,7 +7,9 @@ Entorno:
 
 Campos de un paso (todos opcionales):
   result, is_error, subtype  evento `result` (texto, error, subtipo).
-  num_turns, duration_ms, usage  metadatos del `result` (por defecto valores fijos).
+  num_turns, duration_ms, usage  metadatos del `result` (por defecto valores fijos); `usage` puede ser un
+                             dict parcial (sólo se emiten las claves dadas).
+  omit    lista de campos del `result` que no se emiten (`usage`, `num_turns`, `duration_ms`).
   touch   rutas a las que se añade una línea (rastreadas -> restos sin confirmar; nuevas -> sin seguimiento).
   no_result  sólo emite `system`/`assistant` (simula caída o timeout).
   exit    código de salida.
@@ -47,7 +49,7 @@ def main() -> int:
         with p.open("a") as fh:
             fh.write("cambio del simulado\n")
     if not step.get("no_result"):
-        emit({
+        ev = {
             "type": "result",
             "subtype": step.get("subtype", "success"),
             "is_error": bool(step.get("is_error", False)),
@@ -55,7 +57,10 @@ def main() -> int:
             "num_turns": step.get("num_turns", 3),
             "duration_ms": step.get("duration_ms", 1000),
             "usage": step.get("usage", {"input_tokens": 10, "output_tokens": 5}),
-        })
+        }
+        for field in step.get("omit", []):
+            ev.pop(field, None)
+        emit(ev)
     return int(step.get("exit", 0))
 
 

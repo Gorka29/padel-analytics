@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/harness"))
-import ledger  # noqa: E402
+import ledger
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/harness/ledger.py"
 
@@ -48,7 +48,7 @@ def test_lg2_turns_since_boundary_and_unreadable_rows(tmp_path, capsys):
         for r in rows:
             w.writerow(r + [""] * (len(ledger.HEADER) - len(r)))
     r = subprocess.run([sys.executable, str(SCRIPT), "turns", "--file", str(f), "--days", "7",
-                        "--now", now.isoformat()], capture_output=True, text=True)
+                        "--now", now.isoformat()], capture_output=True, text=True, check=False)
     assert r.returncode == 0
     assert r.stdout.strip() == "5"
     assert "2 filas ignoradas" in r.stderr
@@ -70,7 +70,7 @@ def test_lg3_append_rotates_file_with_other_header(tmp_path):
 def test_lg4_append_with_missing_log_writes_empty_cells(tmp_path):
     f = tmp_path / ".harness/ledger.csv"
     r = subprocess.run([sys.executable, str(SCRIPT), "append", "--file", str(f), "--step", "2",
-                        "--verdict", "failed", "--log", str(tmp_path / "no-existe.jsonl")])
+                        "--verdict", "failed", "--log", str(tmp_path / "no-existe.jsonl")], check=False)
     assert r.returncode == 0
     (row,) = list(csv.DictReader(f.open()))
     assert row["step"] == "2" and row["verdict"] == "failed"
