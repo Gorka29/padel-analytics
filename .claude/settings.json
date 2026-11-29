@@ -14,7 +14,6 @@
       "Bash(git show:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(git push:*)",
       "Bash(git switch:*)",
       "Bash(git checkout -b:*)",
       "Bash(git branch:*)",
@@ -37,7 +36,28 @@
       "Edit(configs/*.yaml)",
       "Write(src/**)",
       "Write(tests/**)",
-      "Write(docs/**)"
+      "Write(docs/**)",
+      "Bash(.venv/bin/python scripts/harness/snapshot.py:*)",
+      "Bash(.venv/bin/python scripts/harness/verify_task.py:*)",
+      "Bash(.venv/bin/python scripts/harness/sprint_lock.py:*)",
+      "Bash(.venv/bin/python scripts/harness/doctor.py:*)",
+      "Bash(.venv/bin/python scripts/harness/ship_pr.py:*)",
+      "Bash(.venv/bin/python scripts/harness/post_pr_comment.py:*)",
+      "Bash(.venv/bin/python scripts/harness/pr_labels.py:*)",
+      "Bash(.venv/bin/python scripts/harness/merge_pr.py:*)",
+      "Bash(git fetch:*)",
+      "Bash(git merge:*)",
+      "Bash(git stash:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr diff:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Write(.harness/tmp/**)",
+      "Edit(.claude/agents/**)",
+      "Edit(.claude/commands/**)",
+      "Edit(scripts/harness/*.py)"
     ],
     "ask": [
       "Bash(scripts/pipeline/remote_detect.sh:*)",
@@ -57,7 +77,16 @@
       "Read(./.env.*)",
       "Edit(.claude/settings.json)",
       "Edit(scripts/harness/hooks/**)",
-      "Write(scripts/harness/hooks/**)"
+      "Write(scripts/harness/hooks/**)",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh pr review:*)",
+      "Bash(git push --mirror:*)",
+      "Bash(git push --delete:*)",
+      "Bash(scripts/harness/apply_guard_update.sh:*)",
+      "Edit(scripts/harness/proposed/**)",
+      "Write(scripts/harness/proposed/**)",
+      "Edit(.claude/settings.local.json)"
     ]
   },
   "hooks": {
@@ -65,14 +94,21 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/harness/hooks/guard_bash.py" }
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/scripts/harness/hooks/guard_bash.py"
+          }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/harness/hooks/stop_gate.sh", "timeout": 900 }
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/harness/hooks/stop_gate.sh",
+            "timeout": 900
+          }
         ]
       }
     ]
