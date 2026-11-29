@@ -185,7 +185,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Mirar cada traspaso (PO → TL → dev → QA → revisión → merge) antes de lanzar `dev_loop.sh`; `doctor.py` sin FAIL
   con GitHub (checks requeridos vistos en `main`). Con `merge.auto: true`, el primer merge se hace sin mirar:
   valorar ponerlo a `false` durante este sprint.
-- [ ] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
+- [x] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
   Casos: gate rojo tras 3 reintentos, `RESULT: … — idle|locked|waiting|failed`, límite de uso, stash de restos.
   Nada de red. Junta el `claude` simulado con T-170.
   Criterio (sprint 1); los ficheros de `scripts/harness/hooks/` no se modifican (si un test destapa un fallo
