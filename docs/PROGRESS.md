@@ -73,8 +73,8 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   - `meas_noise_px` = 4: suponer más ruido del real (2 px) resultó mucho más robusto que suponer el exacto.
     Sensibilidad medida en el barrido: con 1 px fallan hasta 18/20 casos.
 - Barrido de robustez (`scripts/experiments/sweep_player_tracker.py`, 20 semillas × 0/1/2 px):
-  0 errores salvo en el cruce ajustado (0,1–0,6 m) con oclusión y 2 px, con 5/20 casos (igual que el
-  tracker original con 1 px de ruido de diferencia: 5/20 con 1 px y 7/20 con 2 px). Requiere apariencia → T-009.
+  0 errores salvo en el cruce ajustado (0,1–0,6 m) con oclusión y 2 px de ruido, con 5/20 casos.
+  El tracker original fallaba ahí en 5/20 casos con 1 px y en 7/20 con 2 px. Para llegar a 0 hace falta apariencia → T-009.
 - Con 2 px de ruido, el error medio de posición es 0,10 m sin suavizar (→ T-010).
 - Nuevo en el backlog: T-009 (apariencia para desempatar cruces ajustados).
 - Siguiente: T-003 (eventos de pelota) o T-007 (punto de apoyo sin sesgo).
