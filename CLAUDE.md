@@ -57,6 +57,10 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # setup (CPU)
    `ultralytics`/`torch` de forma perezosa y sus tests llevar `@pytest.mark.gpu`.
 8. Nada de secretos en el repo. La configuración remota vive en `configs/remote.env`
    (ignorado por git); sólo se versiona `configs/remote.env.example`.
+9. **No antepongas `cd` a comandos git** (`cd /ruta && git ...`): el directorio de trabajo
+   ya es la raíz del repo. Claude Code pide confirmación siempre ante `cd` + git (incluso
+   en modo Auto) y eso bloquea el harness. Ejecuta `git ...` directamente o, si de verdad
+   necesitas otro directorio, usa `git -C <ruta> ...`.
 
 ## Convenciones técnicas
 
