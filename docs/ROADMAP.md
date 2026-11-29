@@ -26,6 +26,8 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   fondo/laterales detectadas ≥ 85 %.
 - [ ] T-004 — CI en GitHub Actions: ruff + pytest (sin gpu/e2e) en cada push/PR (deps: T-001)
 - [ ] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
+- [ ] T-006 — ADR de licencias: Ultralytics AGPL-3.0 (uso personal vs SaaS: licencia Enterprise, publicar código o detector alternativo) y licencias de datasets externos (deps: —) #human
+  Origen: `docs/ANALISIS_CVZONE.md` §2. Entregable: ADR en `docs/ARCHITECTURE.md` con la opción elegida.
 
 ## F1 — Analítica de jugadores (CPU, sintético)
 
@@ -44,6 +46,14 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
 - [ ] T-023 — Marcador: juegos, sets, punto de oro opcional; cambios de lado coherentes con el marcador (deps: T-022, T-002)
+- [ ] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (excluyendo el fotograma del contacto, con control de suavidad y ángulo mínimo), comparado con el actual sobre `padel.sim` (deps: T-003)
+  Origen: idea de CVZone (`docs/ANALISIS_CVZONE.md` §6.3). Criterio: mismas métricas que T-003 sobre
+  las mismas ≥20 trayectorias; se queda el mejor (o la combinación) y se documenta la comparación con cifras.
+- [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
+  Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
+  sintéticas de tiempos conocidos: error < 1 fotograma por segmento.
+- [ ] T-026 — Inicio y fin de rally por reglas de tiempo (fin tras 2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe) como base de T-022 (deps: T-020)
+  Criterio en rallies simulados con huecos de detección: ≥ 95 % de rallies segmentados con ±0,5 s.
 
 ## F3 — Detección real (GPU)
 
@@ -53,6 +63,14 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032)
 - [ ] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032)
 - [ ] T-035 — Docker GPU (`docker/Dockerfile.gpu`) con CUDA/cuDNN y exportación TensorRT FP16; benchmark fps (deps: T-030, T-031) #gpu
+- [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
+  Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
+  grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
+  pistas se cuelan. Tests con audio sintético que incluya golpes de una pista vecina (más débiles y
+  sin pelota cerca de un jugador): el audio nunca decide solo un golpe.
+- [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036)
+  El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
+  que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
 
 ## F4 — Datos y entrenamiento
 
@@ -61,6 +79,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-042 — Entrenamiento de pelota con MLflow (params, métricas, pesos, commit de git) (deps: T-041) #gpu #data
 - [ ] T-043 — Clasificador temporal de golpes (TCN/LSTM sobre pose + trayectoria): drive, revés, volea, bandeja, víbora, remate, globo, saque (deps: T-021, T-030) #gpu #data
 - [ ] T-044 — Benchmark de evaluación sobre partidos reales etiquetados (deps: T-042) #data
+- [ ] T-045 — Preentrenar el detector de pelota con los datasets públicos de Roboflow (`padel-ball`, `detection-balls`; comprobar licencias) y medirlo contra la línea base de CVZone (mAP50 0,685; pelota en ~62 % de fotogramas de rally) (deps: T-041, T-006) #gpu
 
 ## F5 — Orquestación y tiempo real
 
