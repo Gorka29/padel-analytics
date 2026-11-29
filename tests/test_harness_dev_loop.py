@@ -1,6 +1,7 @@
 """Regresiones de `scripts/harness/dev_loop.sh` vistas en macOS (bash 3.2, sin `timeout` de GNU).
 
-Se extraen las funciones del script y se ejecutan en bash: sin red y sin `claude`.
+Unas pruebas extraen funciones sueltas del script y las ejecutan en bash; las DL1-DL7 ejecutan el bucle
+completo con un `claude` simulado (sin red ni `claude` real).
 """
 
 from __future__ import annotations
@@ -136,12 +137,14 @@ def test_dl5_usage_limit_without_reset_waits_and_repeats_step(tmp_path):
 
 
 def test_dl6_usage_limit_with_reset_waits_until_reset_plus_60(tmp_path):
-    reset = int(time.time()) + 600
+    # Reinicio lejano: la espera esperada es (reset - ahora) + 60. Se admiten hasta 30 s de retraso del runner
+    # (init_repo + commits + arranque) y aun así un sleep sin el +60 (<= 3000) o con otro margen falla.
+    reset = int(time.time()) + 3000
     limit = {"result": f"Claude AI usage limit reached|{reset}", "is_error": True}
     p, calls, sleeps = run_dev_loop(tmp_path, [limit, _res("idle")], MAX_ITERS="1")
     assert p.returncode == 0, p.stderr
     assert len(calls) == 2
-    assert len(sleeps) == 1 and 655 <= int(sleeps[0]) <= 661, sleeps
+    assert len(sleeps) == 1 and 3030 <= int(sleeps[0]) <= 3061, sleeps
     _check_argv(calls)
     _no_gh(tmp_path)
 
