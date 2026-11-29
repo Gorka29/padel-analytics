@@ -243,3 +243,33 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   y que una sensibilidad NaN se saltaba el aviso; corregido, y los tests de degeneración se
   ejecutan ahora también con 0,3 y 1 px de ruido.
 - **Siguiente:** T-009 (apariencia) o T-010 (suavizado de trayectorias).
+
+## 2026-11-29 — T-028 Velocidad del detector de eventos de pelota (bloqueada: decisión humana)
+
+- **Perfil inicial:** ~23.000 ajustes locales por golpe, casi todos en los barridos de refinado;
+  cada ajuste cuesta ~0,3–0,5 ms (sobrecarga de Python, no álgebra: ni las ecuaciones normales
+  ni otro resolvedor lo aceleran, medido).
+- **Cambios:**
+  - filtro de plausibilidad de planos: el rayo del píxel de la pelota debe cortar el plano
+    dentro de sus límites, sin filtrar junto a huecos;
+  - barridos que sólo revisitan contactos con vecindario cambiado, con rejilla ±1,5 fotogramas
+    en pasos de 0,5;
+  - salida temprana si la selección ya encaja al nivel del ruido sin contactos libres (con
+    fusión y poda antes de salir);
+  - una sola reponderación (mismo RSS);
+  - `segment`/`track_ball(workers=)` reparte los tramos independientes (≈ puntos) entre
+    procesos, con resultado idéntico al serie;
+  - el test de aceptación evalúa sus 20 golpes en paralelo.
+- **Resultados:**
+  - 1,3–1,5 s de CPU por golpe (antes 4–7);
+  - 0,48 s por golpe en tiempo de reloj con 4 procesos;
+  - gate de 3 min a 56 s (con los tests nuevos de oclusión);
+  - precisión igual que en T-003: 160/160 botes, 106/106 paredes, 1 falso positivo en 267.
+- **La revisión encontró 2 fallos de las optimizaciones**, corregidos con tests:
+  - la salida temprana dejaba pasar botes duplicados (3 falsos positivos);
+  - el filtro descartaba contactos reales con una oclusión justo en el contacto (hasta 17 de
+    403 con huecos de 7 fotogramas).
+- **No se cumple el criterio tal como está escrito** (≤ 0,5 s de CPU por golpe): faltaría
+  compilar el ajuste (numba) o rehacerlo en lote. Se deja en `[~]` a la espera de decidir si se
+  acepta numba en el núcleo o si vale el criterio en tiempo de reloj con varios procesos.
+- **Siguiente:** T-009 (apariencia de los jugadores) o T-010 (suavizado de trayectorias).

@@ -105,6 +105,12 @@ def test_several_shots_separated_by_gaps(cam, calib):
     assert all(p.kind in ("bounce", "wall") for p in events)
 
 
+def _n_workers() -> int:
+    """Núcleos disponibles para este proceso (respeta la afinidad/cgroups en Linux)."""
+    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    return max(1, min(4, n))
+
+
 def _events_of(args):
     t, uv, calib = args
     return track_ball(t, uv, calib).events
@@ -116,7 +122,7 @@ def test_t003_acceptance_criterion(calib):
     golpes en `scripts/experiments/ball_events_eval.py`."""
     S = shots(10, seed=0) + shots(10, seed=2)
     # en paralelo para que el gate sea rápido (T-028); el resultado es idéntico al serie
-    with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
         events = list(pool.map(_events_of, [(s.t, s.uv, calib) for s in S]))
     r = evaluate(S, events)
     assert r["bounce_recall"] >= 0.95, r
@@ -155,3 +161,22 @@ def test_plausibility_filter_never_rejects_true_contacts(calib):
         for e in s.events:
             if s.t[ok][0] < e.t < s.t[ok][-1]:
                 assert seg.plausible(e.wall or "floor", e.t), (e.kind, e.wall, e.t)
+
+
+def _occluded_case(args):
+    s, gap, calib = args
+    uv = s.uv.copy()
+    e = s.events[0]
+    k = round(e.t * FPS)
+    uv[k - gap // 2 : k - gap // 2 + gap] = np.nan
+    events = track_ball(s.t, uv, calib).events
+    return any(p.kind == ("bounce" if e.kind == "bounce" else "wall") and abs(p.t - e.t) * FPS <= 2 for p in events)
+
+
+def test_contacts_detected_with_occlusion_at_the_contact(calib):
+    """Hueco de detecciones centrado en el contacto (oclusión típica de TrackNet en el bote):
+    el filtro de plausibilidad no debe descartar el plano real (revisión de T-028)."""
+    cases = [(s, gap, calib) for gap in (3, 7) for s in shots(6, seed=9, drop=0.0)]
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
+        found = list(pool.map(_occluded_case, cases))
+    assert sum(found) >= len(found) - 1, found

@@ -77,11 +77,11 @@ class EventParams:
     sweeps: int = 3
     insert_rounds: int = 6  # inserciones de contactos que faltan (sin candidato 2D)
     insert_step: float = 1.0  # fotogramas entre posiciones probadas al insertar
-    insert_min_gain: float = 15.0
+    insert_min_gain: float = 15.0  # σ²: mejora mínima (además del BIC) para insertar un contacto
     insert_horizon_frames: float = 12.0  # horizonte para puntuar una inserción
-    merge_frames: float = 5.0
-    noise_fit_ratio: float = 1.5
-    plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)  # RSS/σ² ≤ esto × g.d.l. = la cadena explica los datos  # dos contactos a menos de esto se prueban fusionados en uno  # σ²: mejora mínima (además del BIC) para insertar un contacto
+    merge_frames: float = 5.0  # dos contactos a menos de esto se prueban fusionados en uno
+    noise_fit_ratio: float = 1.5  # RSS/σ² ≤ esto × g.d.l. = la cadena explica los datos
+    plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)
     reweight_iters: int = 1  # una reponderación por profundidad basta (mismo RSS que 2; T-028)
     split_gap_frames: int = 8  # un hueco más largo sin pelota parte la serie en tramos
 
@@ -287,6 +287,12 @@ class _Segmenter:
         izquierda con la pelota en el centro de la pista)."""
         if plane == FREE:
             return True
+        # lejos de toda observación (hueco por oclusión en el contacto) la interpolación corta la
+        # esquina de la "V" del rebote y puede caer fuera del plano real: no se filtra
+        k = np.searchsorted(self.tv, ts)
+        nearest = min(abs(ts - self.tv[max(k - 1, 0)]), abs(self.tv[min(k, len(self.tv) - 1)] - ts))
+        if nearest > self.dt * 1.01:
+            return True
         key = (plane, round(ts / self.dt * 4))  # resolución de ¼ de fotograma
         hit = self._plaus_cache.get(key)
         if hit is not None:
@@ -463,6 +469,10 @@ class _Segmenter:
         # → sin barridos ni inserciones (T-028: es lo que más tiempo costaba y no aportaba)
         for _ in range(2):
             if self._done(contacts, cur):
+                # dos contactos casi juntos alrededor de uno real también encajan al ruido: se
+                # fusionan/podan antes de salir (eran los falsos positivos de la salida temprana)
+                contacts, cur, _ = self.merge_close(contacts, cur)
+                contacts, cur = self.prune(contacts, cur)
                 return self.refine(contacts, cur)
             contacts, cur = self.insert_missing(contacts, cur)
             contacts, cur = self.sweep(contacts, cur)
@@ -658,7 +668,10 @@ def segment(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
     runs = split_runs(uv, prm.split_gap_frames)
     jobs = [(cam, t[r], uv[r], fps, prm) for r in runs]
     if workers > 1 and len(jobs) > 1:
-        # los tramos (≈ puntos) son independientes: en un partido se reparten entre procesos
+        # Los tramos (≈ puntos) son independientes: en un partido se reparten entre procesos.
+        # Usa el contexto por defecto de multiprocessing (fork en Linux, spawn en macOS/Windows,
+        # donde hace falta `if __name__ == "__main__"`); no llamar con workers > 1 desde un
+        # proceso "daemonic" (p. ej. un worker de multiprocessing.Pool o Celery prefork).
         from concurrent.futures import ProcessPoolExecutor
 
         with ProcessPoolExecutor(max_workers=workers) as pool:

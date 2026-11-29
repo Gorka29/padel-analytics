@@ -76,10 +76,19 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
     paredes 50 %. Hace falta calibrar o guardar los intrínsecos (puntos con altura conocida: red, cristal).
   - 1 detección falsa de 25 px por golpe: botes 75 %, paredes 62 % (sin pérdida robusta en `fit_chain`).
   - Más ruido o pérdidas: 2–3 px y 10–25 %: botes 90–95 %, paredes 73–80 %, casi sin falsos positivos.
-- [ ] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
+- [~] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
   Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s
   (al cerrar T-003: 4–7 s por golpe y gate de 2 min 46 s, casi todo el test de aceptación).
+  **Bloqueado (decisión humana):**
+  - Hecho: 4–7 → 1,3–1,5 s de CPU por golpe, con la misma precisión: 160/160 botes, 106/106
+    paredes y 1 falso positivo en 267, en 4 semillas × 20 golpes.
+  - En paralelo por tramos: 0,48 s por golpe con 4 procesos. Gate: 3 min → 47 s con 4 núcleos
+    (~57 s con 2).
+  - Lo que queda: el coste es casi todo la sobrecarga de Python por ajuste (~0,3 ms, ~50
+    operaciones numpy pequeñas). Bajar a ≤ 0,5 s de CPU en un núcleo exige compilar el ajuste
+    (numba) o reescribirlo en lote; ¿se acepta numba como dependencia del núcleo (CLAUDE.md
+    dice numpy/scipy)? O bien dar por bueno el criterio en tiempo de reloj con varios procesos.
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (excluyendo el fotograma del contacto, con control de suavidad y ángulo mínimo), comparado con el actual sobre `padel.sim` (deps: T-003)
   Origen: idea de CVZone (`docs/ANALISIS_CVZONE.md` §6.3). Criterio: mismas métricas que T-003 sobre
   las mismas ≥20 trayectorias; se queda el mejor (o la combinación) y se documenta la comparación con cifras.
