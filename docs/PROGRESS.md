@@ -672,3 +672,14 @@ implementación de `main`.
   RG en Linux (CI): no medido aquí, lo ejecutará el CI del PR.
 - **Problemas:** ninguno. Un paso sin `result` (timeout) no aporta turnos al presupuesto (documentado).
 - **Siguiente:** T-151 / T-150.
+
+## 2026-11-29 — T-150 Ficha de modelo + bloqueo de modelos `research_only`
+
+- **Qué:** `src/padel/model_card.py` (sólo stdlib): ficha `<pesos>.card.json`, `load_weights` (producción por defecto,
+  falla cerrado; modo `research` con `ModelCardWarning`), causas `research_only`, `missing_card`, `sha_mismatch`,
+  `dataset_license` (lista de permitidas), `invalid_card`. Los bytes se leen una vez y se hashean (sin TOCTOU).
+  Docs: `ARCHITECTURE.md` (Modelos y `padel.detection`), enlace a ADR-013 en `LICENSE_AUDIT.md`.
+- **Tests:** `tests/test_model_card.py` cubre SC1–SC10 (37 tests, pesos ficticios) y el núcleo ligero en subproceso.
+- **Métricas reales:** gate completo `pytest -m "not gpu and not e2e"` en verde (437 previos + 37 nuevos); `ruff check` limpio.
+- **Problemas:** ninguno. Sin adaptadores todavía: la regla sólo protege cuando B-01/ADR-006 los hagan cargar por `load_weights`.
+- **Siguiente:** adaptadores de `Detector` usando `load_weights`; revisar `LicenseRef-padel-own` antes del SaaS.

@@ -143,7 +143,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   era otra tarea. Base: `docs/research/LICENSE_AUDIT.md`. Entregable: ADR-006 aceptada en
   `docs/architecture/DECISIONS.md` con la opción elegida.
   Incluye el dataset de Decorte / Play Sports (T-103): sin licencia declarada; propuesta en `DATASET_INVENTORY.md`.
-- [ ] T-150 — Ficha de modelo + bloqueo de modelos `research_only` en el pipeline de producción (deps: T-130)
+- [x] T-150 — Ficha de modelo + bloqueo de modelos `research_only` en el pipeline de producción (deps: T-130)
   Origen: `LICENSE_AUDIT.md` («Implicaciones», punto 2). Criterio (sprint 1), sin GPU ni torch:
   - Ficha versionada junto a cada pesos: nombre, SHA-256 de los pesos, datasets (cada uno con licencia),
     commit de entrenamiento, run de MLflow (opcional) y uso `production` | `research_only`.
