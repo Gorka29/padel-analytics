@@ -1,0 +1,12 @@
+{
+ "schema": "padel-inventory-index/v1",
+ "files": {
+  "candidates": "candidates.json — lista de candidatos (entrada de los scripts)",
+  "repos": "repos.json — GENERADO por scripts/research/audit_repos.py",
+  "capability_signals": "capability_signals.json — GENERADO por scripts/research/capability_signals.py",
+  "frameworks_pypi": "frameworks_pypi.json — GENERADO desde la API de PyPI",
+  "datasets": "datasets.json — verificado a mano (Zenodo API, README)",
+  "models": "models.json — verificado a mano (código, registry)",
+  "papers": "papers.json — verificado a mano (PDF)"
+ }
+}

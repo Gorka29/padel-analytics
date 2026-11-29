@@ -91,11 +91,11 @@ Bandeja automática: deja vídeos en `inbox/` y programa
 El harness usa Claude Code con tu suscripción Max para **tu propio desarrollo y tus
 partidos**. Cuando el producto sea un SaaS para clubes, cualquier llamada a Claude dentro
 del servicio (informes, análisis para clientes) debe ir con clave de API / Agent SDK, no
-con la suscripción personal (ver `docs/ARCHITECTURE.md`, ADR-004).
+con la suscripción personal (ver `docs/architecture/ARCHITECTURE.md`, ADR-004).
 
 ## Documentación
 
 - `CLAUDE.md`: reglas para el agente (también te sirven a ti).
 - `docs/ROADMAP.md`: backlog por fases con criterios de aceptación.
-- `docs/ARCHITECTURE.md`: arquitectura y decisiones.
+- `docs/architecture/ARCHITECTURE.md`: arquitectura y decisiones.
 - `docs/PROGRESS.md`: diario de cada iteración.

@@ -7,7 +7,8 @@ Fichero JSON Lines (comprimido con gzip si termina en `.gz`):
   línea 2…  un fotograma por línea, en orden estrictamente creciente de `frame`:
             {"frame": 0, "t": 0.0,
              "players": [{"bbox": [x1, y1, x2, y2], "conf": 0.9,
-                          "keypoints": [[u, v, c], ...17] | null, "embedding": [...] | null}],
+                          "keypoints": [[u, v, c], ...17] | null, "embedding": [...] | null,
+                          "track_id": 3}],   ← opcional (GT o tracker externo; T-130)
              "ball": {"u": 640.0, "v": 360.0, "conf": 0.8} | null}
 
 Precisión:
@@ -103,23 +104,35 @@ def _conf(c: float) -> float:
     return c
 
 
+def _player_to_dict(p: PlayerDetection) -> dict[str, Any]:
+    d = {
+        "bbox": [_r(v) for v in p.bbox],
+        "conf": _conf(p.conf),
+        "keypoints": ([[_r(u), _r(v), _conf(c)] for u, v, c in p.keypoints]
+                      if p.keypoints is not None else None),
+        "embedding": [round(float(e), 5) for e in p.embedding] if p.embedding is not None else None,
+    }
+    if p.track_id is not None:  # opcional: sólo GT y adaptadores de trackers externos (T-130)
+        d["track_id"] = int(p.track_id)
+    return d
+
+
 def frame_to_dict(fd: FrameDetections) -> dict[str, Any]:
     return {
         "frame": int(fd.frame),
         "t": round(float(fd.t), 6),
-        "players": [
-            {
-                "bbox": [_r(v) for v in p.bbox],
-                "conf": _conf(p.conf),
-                "keypoints": ([[_r(u), _r(v), _conf(c)] for u, v, c in p.keypoints]
-                              if p.keypoints is not None else None),
-                "embedding": [round(float(e), 5) for e in p.embedding] if p.embedding is not None else None,
-            }
-            for p in fd.players
-        ],
+        "players": [_player_to_dict(p) for p in fd.players],
         "ball": ({"u": _r(fd.ball.u), "v": _r(fd.ball.v), "conf": _conf(fd.ball.conf)}
                  if fd.ball is not None else None),
     }
+
+
+def _track_id(x: Any) -> int | None:
+    if x is None:
+        return None
+    if not isinstance(x, int) or isinstance(x, bool):
+        raise TypeError(f"track_id debe ser entero: {x!r}")
+    return x
 
 
 def frame_from_dict(d: Any) -> FrameDetections:
@@ -136,6 +149,7 @@ def frame_from_dict(d: Any) -> FrameDetections:
             conf=float(p["conf"]),
             keypoints=[(float(u), float(v), float(c)) for u, v, c in kps] if kps is not None else None,
             embedding=[float(e) for e in p["embedding"]] if p.get("embedding") is not None else None,
+            track_id=_track_id(p.get("track_id")),
         ))
     b = d.get("ball")
     ball = BallDetection(float(b["u"]), float(b["v"]), float(b["conf"])) if b is not None else None
