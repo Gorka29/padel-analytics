@@ -52,3 +52,14 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   (11 con PadelVic), no 12; matices en ficheros idénticos y PadelTracker; recuperada T-043 (clasificador
   de golpes) en el backlog; lint de `scripts/`. Verificados por el revisor: SHAs, licencias, split de
   PadelTracker, cifras de PT100 y de los papers.
+
+## 2026-11-29 — Volcado del backlog a Jira
+
+- Proyecto Jira `SCRUM` («Padel analytics», https://gorkaruizaraujo.atlassian.net), vía conector Atlassian MCP.
+- 7 épicas (SCRUM-5..11, una por fase) y 53 tareas (SCRUM-12..64) con criterio, etiquetas (`padel-human`,
+  `padel-gpu`, `padel-data`, `padel-hold`) y 61 enlaces «Blocks» = las 61 dependencias del ROADMAP.
+- Sprint 0 (id 2): T-104 (hecha) + las 12 tareas de la Fase 0 elegibles ya. T-104 y T-001 en «Finalizado».
+- Correspondencia T-XXX ↔ SCRUM-NN en `docs/harness/jira_map.json` (para sincronizar sin duplicar).
+  Generador determinista del plan: `scripts/harness/backlog_export.py`.
+- Pendiente (humano): borrar SCRUM-1..4 (ejemplos); el conector no ofrece borrado de issues.
+- Fuente de verdad: sigue siendo `docs/ROADMAP.md`; Jira es la vista del tablero.
