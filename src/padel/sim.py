@@ -26,16 +26,20 @@ class Camera:
 
     @classmethod
     def default(cls) -> Camera:
-        """Cámara elevada detrás del fondo cercano, mirando al centro de la pista."""
+        """Cámara elevada 6 m detrás del fondo cercano (3 m por detrás del cristal).
+
+        Encuadra la pista entera con margen (esquinas cercanas en v≈680 px, lejanas en
+        v≈100 px) y a un jugador de 2,2 m de pie en el fondo lejano.
+        """
         C = np.array([5.0, -3.0, 6.0])
-        target = np.array([5.0, 9.0, 0.0])
+        target = np.array([5.0, 5.0, 0.0])
         f = np.array(target - C)
         f /= np.linalg.norm(f)
         right = np.cross(f, [0, 0, 1.0])
         right /= np.linalg.norm(right)
         down = np.cross(f, right)
         R = np.vstack([right, down, f])  # filas: ejes de cámara en mundo
-        K = np.array([[700.0, 0, 640], [0, 700.0, 360], [0, 0, 1]])
+        K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
         return cls(K=K, R=R, C=C)
 
     def project(self, X: np.ndarray) -> np.ndarray:

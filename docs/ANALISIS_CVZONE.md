@@ -140,15 +140,18 @@ acierto si se localiza a ±2 fotogramas; aquí no se mide la clasificación.
 
 | Pérdidas de detección | Método | Recall total | Botes | Paredes | Falsos positivos | Error temporal |
 |---|---|---|---|---|---|---|
-| 0 % | Nuestro | 65,0 % | 55 % | 88 % | 46 | 0,31 fot. |
-| 0 % | Idea CVZone | 68,4 % | 68 % | 85 % | 48 | 0,65 fot. |
-| 10 % | Nuestro | 64,2 % | 53 % | 87 % | 42 | 0,38 fot. |
-| 10 % | Idea CVZone | 68,4 % | 66 % | 85 % | 67 | 0,75 fot. |
-| 30 % | Nuestro | 61,5 % | 48 % | 87 % | 35 | 0,54 fot. |
-| 30 % | Idea CVZone | 60,7 % | 56 % | 79 % | 97 | 0,94 fot. |
+| 0 % | Nuestro | 66,3 % | 57 % | 89 % | 48 | 0,31 fot. |
+| 0 % | Idea CVZone | 68,2 % | 66 % | 84 % | 50 | 0,64 fot. |
+| 10 % | Nuestro | 65,2 % | 55 % | 88 % | 44 | 0,38 fot. |
+| 10 % | Idea CVZone | 68,7 % | 66 % | 85 % | 67 | 0,73 fot. |
+| 30 % | Nuestro | 62,8 % | 50 % | 88 % | 37 | 0,53 fot. |
+| 30 % | Idea CVZone | 61,5 % | 56 % | 80 % | 97 | 0,94 fot. |
+
+(Regenerada en T-001 con la nueva `Camera.default()`; la primera medición, con la pose antigua,
+daba cifras 1–2 puntos distintas y las mismas conclusiones.)
 
 Conclusiones:
-- La idea de CVZone **detecta más botes** (+13 puntos con pocas pérdidas), pero tiene **peor
+- La idea de CVZone **detecta más botes** (+9 a +11 puntos con pocas pérdidas), pero tiene **peor
   precisión temporal**, más falsos positivos y algo peor en paredes. Además, se degrada con
   un 30 % de pérdidas.
 - **Ninguno de los dos se acerca al objetivo de T-003** (botes ≥ 95 %). El problema es más

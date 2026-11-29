@@ -9,7 +9,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 
 ## F0 — Base y calidad
 
-- [ ] T-001 — Tests de `court.py` y `sim.py` (deps: —)
+- [x] T-001 — Tests de `court.py` y `sim.py` (deps: —)
   Homografía: error de reproyección < 1e-6 m con los puntos de `Camera.default()`; ida y
   vuelta imagen↔pista; `zone_of`, `side_of`, `wall_distance` en casos límite; ValueError
   con <4 puntos o nombres desconocidos.
@@ -28,6 +28,15 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
 - [ ] T-006 — ADR de licencias: Ultralytics AGPL-3.0 (uso personal vs SaaS: licencia Enterprise, publicar código o detector alternativo) y licencias de datasets externos (deps: —) #human
   Origen: `docs/ANALISIS_CVZONE.md` §2. Entregable: ADR en `docs/ARCHITECTURE.md` con la opción elegida.
+- [ ] T-007 — Punto de apoyo de los jugadores sin sesgo de perspectiva: `sim.player_bbox` genera keypoints COCO (al menos tobillos) y recorta el bbox a la imagen; `foot_point` usa tobillos y, sin ellos, corrige el sesgo del centro del bbox (deps: T-001)
+  Medido en T-001 con `Camera.default()`: la base del bbox está a la profundidad exacta, pero su
+  centro horizontal se desvía hasta 0,59 m en las esquinas cercanas (media 0,15 m, p90 0,32 m).
+  Además, cerca de las paredes laterales del fondo cercano el bbox se sale de la imagen.
+  Criterio: error del punto de apoyo < 5 cm con tobillos y < 15 cm máx. sin ellos, en toda la pista.
+- [ ] T-008 — Validar la calibración: rechazar puntos degenerados (≥3 de 4 colineales, número de condición alto) con un error claro (deps: T-001)
+  Hoy 4 puntos colineales (`near_left`, `service_near_left`, `net_left`, `far_left`) dan una H
+  degenerada con error de reproyección ≈1e-15 sin avisar. Criterio: ValueError en ese caso y
+  aviso si el error en el suelo con 1 px de ruido supera 10 cm.
 
 ## F1 — Analítica de jugadores (CPU, sintético)
 
@@ -50,7 +59,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   Origen: idea de CVZone (`docs/ANALISIS_CVZONE.md` §6.3). Criterio: mismas métricas que T-003 sobre
   las mismas ≥20 trayectorias; se queda el mejor (o la combinación) y se documenta la comparación con cifras.
   Medición previa (`scripts/experiments/compare_kinks.py`, `docs/ANALISIS_CVZONE.md` §8): la idea
-  de CVZone detecta +13 puntos más de botes, pero con peor timing y más falsos positivos;
+  de CVZone detecta +9 a +11 puntos más de botes, pero con peor timing y más falsos positivos;
   ninguno de los dos llega al 95 %. Probar la combinación.
 - [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
