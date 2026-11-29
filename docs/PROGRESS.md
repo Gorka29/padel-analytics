@@ -598,3 +598,26 @@ implementación de `main`.
 - **Tests:** `tests/test_harness_dev_loop.py` (código de salida y plazo del respaldo en perl, stash sólo de lo
   rastreado con un repo anidado presente, ninguna `$var` pegada a un carácter no ASCII en `scripts/**/*.sh`).
   Gate en verde.
+
+## 2026-11-29 — T-151 Gate de licencias (`pip-licenses` + reglas de LICENSE_AUDIT)
+
+- **Hecho:** `scripts/harness/license_gate.py` (CLI sin red: `--input`, `--graph`, `--policy`, `--json`),
+  `research/inventory/license_exceptions.json` (sin excepciones; `ultralytics` pendiente de ADR-006/T-153),
+  `pip-licenses>=5,<6` sólo en el extra `dev`, sección «Gate automático» en `LICENSE_AUDIT.md`. El punto
+  «Licencias» de INVARIANTS ya citaba el gate (commit de diseño).
+- **Tests:** `tests/test_license_gate.py`, 29 tests (SC1–SC7, SC9 y casos límite: texto largo con clasificador,
+  `License-Expression`, normalización PEP 503, dependencia no instalada → 2, `padel-analytics` excluido, salida
+  JSON). Gate: 377 passed, `ruff check` limpio.
+- **SC8 real** (`.venv` local, Python con `pip install -e ".[dev]"`), código 0. Producción listada: llvmlite 0.50.0
+  (BSD-2-Clause AND Apache-2.0 WITH LLVM-exception), numba 0.68.1 (BSD License), numpy 2.5.5 (BSD-3-Clause AND
+  0BSD AND MIT AND Zlib AND CC0-1.0), scipy 1.18.1 (BSD License); todas con fuente `pip-licenses`, ninguna
+  `UNKNOWN`. Extras gpu/mlops no instalados (`no instalado`); `AVISO ultralytics … pendiente de ADR-006 (T-153)`.
+- **Desviaciones/avisos:** (1) la consulta a `license-auditor` no se pudo lanzar como subagente; revisé yo con los
+  metadatos instalados: pip-licenses 5.5.5 MIT, prettytable 3.19.0 BSD-3-Clause, wcwidth 0.9.5 «MIT License»;
+  conviene que el auditor lo confirme en el PR. (2) SC8 sólo se probó con un Python (el del `.venv` local); 3.11 y
+  3.13 quedan para el CI. (3) El test `test_real_environment_passes_and_lists_production` exige `pip-licenses`
+  instalado (se salta si falta) y que el cierre incluya numpy/scipy/numba/llvmlite. (4) Los metadatos del
+  `padel-analytics` editable instalado son anteriores al cambio de `pyproject`, así que `pip-licenses` aún no sale
+  como extra:dev en esa salida; se refresca con `pip install -e ".[dev]"`.
+- **Siguiente:** conectar el gate al workflow de CI (tarea de infra, fuera de T-151); T-153 (ADR-006) para
+  Ultralytics.

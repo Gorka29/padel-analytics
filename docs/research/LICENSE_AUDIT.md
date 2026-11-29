@@ -65,3 +65,18 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
    antes de usarse fuera del sandbox.
 4. Antes del SaaS: revisión legal (Ultralytics, Padex si se copia algo, origen de todos los datos y
    consentimientos).
+
+## Gate automático (T-151)
+
+`.venv/bin/python scripts/harness/license_gate.py` (necesita el extra `dev`; sin red) comprueba el cierre
+transitivo de `[project.dependencies]` («producción») con `pip-licenses`, y mira `License-Expression` y los
+clasificadores cuando el campo `License` está vacío, es `UNKNOWN` o es un texto largo. Cada término de la
+licencia se clasifica por reglas en este orden: `agpl`, `nc`, `pml`, `unknown`, `gpl` (LGPL no cuenta), `permissive`
+(MIT, BSD, Apache, ISC, PSF, Zlib, 0BSD, CC0, Unlicense, MPL-2.0, LGPL, LLVM-exception, HPND) y `unrecognized`. Con
+`OR` vale el término más favorable; con `AND`/`WITH`, el peor. En producción sólo pasa `permissive` (falla cerrado:
+una licencia no reconocida se añade al patrón o pide excepción). Los extras (`gpu`, `mlops`, `dev`) sólo emiten
+`AVISO`; Ultralytics sale como «pendiente de ADR-006 (T-153)». Código de salida: 0 bien, 1 paquete prohibido, 2
+fallo de la herramienta.
+
+Excepciones: `research/inventory/license_exceptions.json`. Cada una exige `package`, `license` (debe coincidir con
+la del paquete instalado), `reason` y `decided_by`; añadirla es **decisión humana**. Hoy no hay ninguna.
