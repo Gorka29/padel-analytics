@@ -585,3 +585,16 @@ implementación de `main`.
   inofensivas que sólo mencionan lo prohibido (un heredoc que cita `gh pr merge`, o leer `.claude/settings.json`
   con `python3 -c`). Es el comportamiento buscado; para escribir texto así se usan las herramientas de edición.
 - **Siguiente:** T-198 (primer sprint atendido con `gh` autenticado).
+
+## 2026-11-29 — T-196 `dev_loop.sh` en macOS (corrección)
+
+- **Fallo real** en el primer arranque en el Mac del usuario: (1) `rc=127` porque macOS no trae `timeout` de GNU,
+  así que `claude` no llegó a ejecutarse; (2) al fallar, `save_leftovers` intentó guardar en el stash también
+  los ficheros sin seguimiento del usuario (un clon de `team-harness/` dentro del repo); (3) bash 3.2 leyó
+  `$name«` como otra variable (`unbound variable`).
+- **Arreglo:** `run_with_timeout` usa `timeout`, `gtimeout` o un respaldo en perl (INT al vencer, KILL 10 s
+  después, sale con 124); `save_leftovers` sólo guarda cambios rastreados y nunca toca ficheros sin
+  seguimiento; `${name}` con llaves.
+- **Tests:** `tests/test_harness_dev_loop.py` (código de salida y plazo del respaldo en perl, stash sólo de lo
+  rastreado con un repo anidado presente, ninguna `$var` pegada a un carácter no ASCII en `scripts/**/*.sh`).
+  Gate en verde.
