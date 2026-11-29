@@ -38,6 +38,12 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   degenerada con error de reproyección ≈1e-15 sin avisar. Criterio: ValueError en ese caso y
   aviso si el error en el suelo con 1 px de ruido supera 10 cm.
 
+- [ ] T-009 — Apariencia de los jugadores en el simulador y en el tracker: descriptor por jugador (p. ej. histogramas de color por partes del cuerpo, idea de CVZone) para desempatar cruces ajustados (deps: T-002)
+  Medido en T-002 (`scripts/experiments/sweep_player_tracker.py`): en cruces de compañeros con
+  0,1–0,6 m de separación, el de detrás ocluido 4–15 fotogramas y 2 px de ruido, hay error de
+  identidad en 5/20 casos (con 1 px, 0/20). Criterio: 0/20 en ese barrido con descriptores
+  ruidosos, sin empeorar el resto de escenarios.
+
 ## F1 — Analítica de jugadores (CPU, sintético)
 
 - [ ] T-010 — Suavizado de trayectorias e interpolación de huecos cortos de jugadores (deps: T-002)

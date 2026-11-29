@@ -115,6 +115,8 @@ def add_ankle_noise(frames, sigma_px: float, seed: int = 0):
     rng = np.random.default_rng(seed)
     for fd in frames:
         for det in fd.players:
+            if det.keypoints is None:  # público: sin keypoints
+                continue
             u, v, c = det.keypoints[15]
             u, v = u + rng.normal(0, sigma_px), v + rng.normal(0, sigma_px)
             det.keypoints[15] = det.keypoints[16] = (u, v, c)

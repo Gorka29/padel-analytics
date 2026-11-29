@@ -6,7 +6,13 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
   3. Inicializar con un fotograma que tenga 2 jugadores en cada mitad:
      mitad cercana → P1 (izq) y P2 (der) = pareja T1; mitad lejana → P3, P4 = pareja T2.
   4. Asociación fotograma a fotograma con algoritmo húngaro sobre posición predicha
-     (velocidad constante) + coste de apariencia + penalización por cruzar la red.
+     (velocidad constante, extrapolada como mucho `max_extrapolate_s`: un jugador que deja de
+     verse suele frenar o cambiar de dirección) + coste de apariencia + penalización por
+     cruzar la red. La puerta de asociación crece con el tiempo perdido.
+  4b. Detecciones fuera de las líneas (pasillos, puertas; dentro de `court_margin`) sólo
+     continúan un track que se vio hace muy poco y está físicamente al alcance: así un
+     jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
+     un jugador que ha dejado de verse.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
 """
 
@@ -20,7 +26,7 @@ from scipy.optimize import linear_sum_assignment
 from padel.court import NET_Y, CourtCalibration, in_court, side_of
 from padel.types import PLAYER_IDS, TEAMS, FrameDetections
 
-INF_COST = 1e6
+INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 m)
 
 
 @dataclass
@@ -63,6 +69,9 @@ class PlayerTracker:
         net_cross_penalty: float = 1.5,
         side_change_min_s: float = 5.0,
         vel_smoothing: float = 0.5,
+        max_extrapolate_s: float = 1.0,
+        outside_max_gap_s: float = 0.2,
+        outside_gate_m: float = 0.2,
     ):
         self.calib = calib
         self.court_margin = court_margin
@@ -73,6 +82,9 @@ class PlayerTracker:
         self.net_cross_penalty = net_cross_penalty
         self.side_change_min_s = side_change_min_s
         self.vel_smoothing = vel_smoothing
+        self.max_extrapolate_s = max_extrapolate_s
+        self.outside_max_gap_s = outside_max_gap_s
+        self.outside_gate_m = outside_gate_m
 
         self.tracks: dict[str, _Track] = {}
         self._times: list[float] = []
@@ -90,7 +102,7 @@ class PlayerTracker:
             xy = self.calib.to_court(det.foot_point())[0]
             if in_court(xy, self.court_margin):
                 emb = np.asarray(det.embedding, float) if det.embedding is not None else None
-                out.append((xy, det.conf, emb, det.bbox))
+                out.append((xy, det.conf, emb, det.bbox, in_court(xy)))
         return out
 
     @property
@@ -100,13 +112,13 @@ class PlayerTracker:
     def _try_init(self, dets, t: float) -> bool:
         if len(dets) < 4:
             return False
-        dets = sorted(dets, key=lambda d: -d[1])[:4]
+        dets = sorted((d for d in dets if d[4]), key=lambda d: -d[1])[:4]
         near = sorted([d for d in dets if side_of(d[0][1]) == "near"], key=lambda d: d[0][0])
         far = sorted([d for d in dets if side_of(d[0][1]) == "far"], key=lambda d: d[0][0])
         if len(near) != 2 or len(far) != 2:
             return False
         self._init_bboxes = {}
-        for pid, (xy, _, emb, bb) in zip(PLAYER_IDS, near + far):
+        for pid, (xy, _, emb, bb, _inside) in zip(PLAYER_IDS, near + far):
             self.tracks[pid] = _Track(pid, np.array(xy), last_t=t, embedding=emb)
             self._init_bboxes[pid] = bb
         self._team_side = {"T1": "near", "T2": "far"}
@@ -135,13 +147,23 @@ class PlayerTracker:
                 if dt > self.max_missing_s:
                     pred, gate = tr.pos, self.gate_m + self.max_speed * min(dt, 10.0)
                 else:
-                    pred = tr.pos + tr.vel * dt
+                    pred = tr.pos + tr.vel * min(dt, self.max_extrapolate_s)
                     gate = self.gate_m + self.max_speed * dt
-                for j, (xy, _, emb, _bb) in enumerate(dets):
+                for j, (xy, _, emb, _bb, inside) in enumerate(dets):
                     d = float(np.linalg.norm(xy - pred))
                     if d > gate:
                         continue
-                    c = d
+                    if not inside and (
+                        dt > self.outside_max_gap_s
+                        or float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt
+                    ):
+                        continue
+                    # Coste = -log verosimilitud gaussiana 2D con σ = puerta/3, que crece con el
+                    # tiempo sin ver al jugador. El término (d/σ)² compara distancias en unidades
+                    # de incertidumbre; el 2·ln σ hace que, si hay menos detecciones que tracks,
+                    # se la quede el track visto hace menos (no uno perdido que pasa cerca).
+                    sigma = gate / 3.0
+                    c = 0.5 * (d / sigma) ** 2 + 2.0 * np.log(sigma)
                     if side_of(xy[1]) != side_of(tr.pos[1]):
                         c += self.net_cross_penalty
                     if emb is not None and tr.embedding is not None:
@@ -157,7 +179,7 @@ class PlayerTracker:
                 if cost[i, j] >= INF_COST:
                     continue
                 tr = self.tracks[pids[i]]
-                xy, _, emb, bb = dets[j]
+                xy, _, emb, bb, _inside = dets[j]
                 bbs[tr.pid] = bb
                 dt = max(fd.t - tr.last_t, 1e-6)
                 new_vel = (xy - tr.pos) / dt if dt <= self.max_missing_s else np.zeros(2)
