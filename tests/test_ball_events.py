@@ -5,6 +5,9 @@ recall de botes ≥ 95 %, error de posición del bote < 0,25 m, error temporal �
 paredes detectadas ≥ 85 %.
 """
 
+import os
+from concurrent.futures import ProcessPoolExecutor
+
 import numpy as np
 import pytest
 from ball_scenarios import FPS, evaluate, shots
@@ -102,15 +105,53 @@ def test_several_shots_separated_by_gaps(cam, calib):
     assert all(p.kind in ("bounce", "wall") for p in events)
 
 
+def _events_of(args):
+    t, uv, calib = args
+    return track_ball(t, uv, calib).events
+
+
 def test_t003_acceptance_criterion(calib):
     """20 golpes aleatorios (10 de cada una de dos semillas, una de ellas la más difícil de
     las medidas), 1 px de ruido, 10 % de detecciones perdidas. Barrido de 4 semillas × 20
     golpes en `scripts/experiments/ball_events_eval.py`."""
     S = shots(10, seed=0) + shots(10, seed=2)
-    r = evaluate(S, [track_ball(s.t, s.uv, calib).events for s in S])
+    # en paralelo para que el gate sea rápido (T-028); el resultado es idéntico al serie
+    with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        events = list(pool.map(_events_of, [(s.t, s.uv, calib) for s in S]))
+    r = evaluate(S, events)
     assert r["bounce_recall"] >= 0.95, r
     assert r["bounce_pos_err_mean"] < 0.25, r
     assert r["bounce_time_err_max"] <= 2, r  # el emparejamiento admite hasta 4 fotogramas
     assert r["wall_recall"] >= 0.85, r
     assert r["wall_name_acc"] >= 0.95, r
     assert r["false_pos"] <= 0.05 * r["pred"], r  # cualquier evento no emparejado cuenta
+
+
+def test_parallel_segmentation_is_identical(calib):
+    """`workers` > 1 reparte los tramos entre procesos (T-028) sin cambiar el resultado."""
+    S = shots(3, seed=5)
+    gap = 30
+    t_parts, uv_parts, t0 = [], [], 0.0
+    for s in S:
+        t_parts.append(s.t + t0)
+        uv_parts.append(s.uv)
+        t0 += s.t[-1] + (gap + 1) / FPS
+        t_parts.append(t0 - gap / FPS + np.arange(gap) / FPS)
+        uv_parts.append(np.full((gap, 2), np.nan))
+    t, uv = np.concatenate(t_parts), np.concatenate(uv_parts)
+    serial = track_ball(t, uv, calib).events
+    parallel = track_ball(t, uv, calib, workers=2).events
+    assert [(e.kind, e.wall, e.t, e.court_xy) for e in serial] == [(e.kind, e.wall, e.t, e.court_xy) for e in parallel]
+
+
+def test_plausibility_filter_never_rejects_true_contacts(calib):
+    """El filtro de T-028 descarta planos imposibles sin ajustar; nunca debe descartar uno real."""
+    from padel.tracking.ball_events import EventParams, _Segmenter
+
+    pc = calib.camera()
+    for s in shots(30, seed=6):
+        ok = ~np.isnan(s.uv[:, 0])
+        seg = _Segmenter(pc, s.t[ok], s.uv[ok], 1.0, FPS, EventParams())
+        for e in s.events:
+            if s.t[ok][0] < e.t < s.t[ok][-1]:
+                assert seg.plausible(e.wall or "floor", e.t), (e.kind, e.wall, e.t)

@@ -55,6 +55,10 @@ class EventParams:
     nms_frames: int = 2
     search_frames: float = 3.0  # el instante se busca a ± esto alrededor del candidato
     coarse_step: float = 0.25  # fotogramas (búsqueda)
+    # en los barridos el contacto ya está cerca: rejilla más corta y gruesa (el instante fino lo
+    # da `refine_new` en las mejores propuestas); T-028: ~3,5× menos ajustes sin perder aciertos
+    sweep_frames: float = 1.5
+    sweep_step: float = 0.5
     fine_step: float = 0.05  # fotogramas (refinado final, ± coarse_step)
     pair_gap_frames: tuple[float, ...] = (0.25, 0.5, 1.0, 1.5)  # separaciones de un par de contactos
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
@@ -76,8 +80,9 @@ class EventParams:
     insert_min_gain: float = 15.0
     insert_horizon_frames: float = 12.0  # horizonte para puntuar una inserción
     merge_frames: float = 5.0
-    noise_fit_ratio: float = 1.5  # RSS/σ² ≤ esto × g.d.l. = la cadena explica los datos  # dos contactos a menos de esto se prueban fusionados en uno  # σ²: mejora mínima (además del BIC) para insertar un contacto
-    reweight_iters: int = 2
+    noise_fit_ratio: float = 1.5
+    plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)  # RSS/σ² ≤ esto × g.d.l. = la cadena explica los datos  # dos contactos a menos de esto se prueban fusionados en uno  # σ²: mejora mínima (además del BIC) para insertar un contacto
+    reweight_iters: int = 1  # una reponderación por profundidad basta (mismo RSS que 2; T-028)
     split_gap_frames: int = 8  # un hueco más largo sin pelota parte la serie en tramos
 
 
@@ -172,8 +177,10 @@ def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[
         z0 = np.zeros(n_z)
         N = np.eye(n_z)
     w = np.ones(len(rhs))
+    RN = rows @ N
+    r0 = rhs - rows @ z0
     for _ in range(iters + 1):
-        y = np.linalg.lstsq((rows @ N) * w[:, None], (rhs - rows @ z0) * w, rcond=None)[0]
+        y = np.linalg.lstsq(RN * w[:, None], r0 * w, rcond=None)[0]
         z = z0 + N @ y
         X = Mx @ z + bx
         depth = X @ P[2, :3] + P[2, 3]
@@ -269,6 +276,34 @@ class _Segmenter:
     def __init__(self, cam, tv, uvv, sigma, fps, prm):
         self.cam, self.tv, self.uvv, self.sigma, self.dt, self.prm = cam, tv, uvv, sigma, 1.0 / fps, prm
         self.per = prm.bic_per_param if prm.bic_per_param is not None else np.log(2 * len(tv))
+        self._kinv = np.linalg.inv(cam.K)
+        self._plaus_cache: dict[tuple[str, int], bool] = {}
+
+    # ------------------------------------------------------------ plausibilidad (T-028)
+    def plausible(self, plane: str, ts: float) -> bool:
+        """¿Puede la pelota tocar `plane` en el instante ts? Se corta el rayo del píxel de la
+        pelota (interpolado) con el plano y se exige caer dentro de sus límites reales (con
+        margen). Descarta sin ajustar la mayoría de hipótesis imposibles (p. ej. la pared
+        izquierda con la pelota en el centro de la pista)."""
+        if plane == FREE:
+            return True
+        key = (plane, round(ts / self.dt * 4))  # resolución de ¼ de fotograma
+        hit = self._plaus_cache.get(key)
+        if hit is not None:
+            return hit
+        uv = np.array([np.interp(ts, self.tv, self.uvv[:, 0]), np.interp(ts, self.tv, self.uvv[:, 1]), 1.0])
+        d = self.cam.R.T @ (self._kinv @ uv)
+        axis, value, _ = PLANES[plane]
+        m = self.prm.plausible_margin
+        ok = False
+        if abs(d[axis]) > 1e-12:
+            s = (value - self.cam.C[axis]) / d[axis]
+            if s > 0:
+                x, y, z = self.cam.C + s * d
+                ok = (-m <= x <= COURT_WIDTH + m and -m <= y <= COURT_LENGTH + m
+                      and -m <= z <= self.prm.max_wall_height + m)
+        self._plaus_cache[key] = ok
+        return ok
 
     # ------------------------------------------------------------ costes
     def _cost(self, contacts: list[Contact], m: np.ndarray) -> float:
@@ -331,7 +366,8 @@ class _Segmenter:
         for plane in (*PLANES, FREE) if free else PLANES:
             for kappa in (kappas if plane != FREE else (1.0,)):
                 for ts in self._grid(center, span, step, nlo, nhi):
-                    yield [Contact(float(ts), plane, kappa)]
+                    if self.plausible(plane, ts):
+                        yield [Contact(float(ts), plane, kappa)]
 
     def pair_options(self, center, nlo, nhi):
         for gap in self.prm.pair_gap_frames:
@@ -342,7 +378,8 @@ class _Segmenter:
                     for off in np.arange(-1.0, 1.0 + 1e-9, 0.25):
                         t1 = center + (off - gap / 2) * self.dt
                         t2 = t1 + gap * self.dt
-                        if t1 > nlo + 0.5 * self.dt and t2 < nhi - 0.5 * self.dt:
+                        if (t1 > nlo + 0.5 * self.dt and t2 < nhi - 0.5 * self.dt
+                                and self.plausible(first, t1) and self.plausible(second, t2)):
                             yield [Contact(float(t1), first, 1.0), Contact(float(t2), second, 1.0)]
 
     def _try(self, contacts, cur_global, proposals, lo, hi, top=3, min_gain=1e-9):
@@ -422,12 +459,20 @@ class _Segmenter:
                      for o in self.single_options(tc, nlo, nhi, prm.search_frames, prm.coarse_step,
                                                   free=strategy == "with_free"))
             contacts, cur = self._try(contacts, cur, props, lo, hi)
+        # caso común: la selección ya explica los datos al nivel del ruido con contactos físicos
+        # → sin barridos ni inserciones (T-028: es lo que más tiempo costaba y no aportaba)
         for _ in range(2):
+            if self._done(contacts, cur):
+                return self.refine(contacts, cur)
             contacts, cur = self.insert_missing(contacts, cur)
             contacts, cur = self.sweep(contacts, cur)
             contacts, cur = self.prune(contacts, cur)
         contacts, cur = self.replace_free(contacts, cur)
         return self.refine(contacts, cur)
+
+    def _done(self, contacts, cur) -> bool:
+        return (np.isfinite(cur) and all(c.plane != FREE for c in contacts)
+                and self.fits_noise(contacts))
 
     def prune(self, contacts, cur):
         """Elimina, de uno en uno, el contacto cuya ausencia más reduce el coste global (las
@@ -484,6 +529,8 @@ class _Segmenter:
                         base_cache[key] = self.local_cost(contacts, lo, he)
                     base = base_cache[key]
                     for plane, kappa in ((pl, k) for pl in PLANES for k in prm.kappas):
+                        if not self.plausible(plane, ts):
+                            continue
                         trial = sorted(contacts + [Contact(float(ts), plane, kappa)], key=lambda c: c.t)
                         gain = base - self.local_cost(trial, lo, he)
                         if gain > prm.insert_min_gain:
@@ -503,30 +550,44 @@ class _Segmenter:
 
     def sweep(self, contacts, cur):
         """Cambia el plano o el instante de cada contacto, o lo quita; para los "libres" prueba
-        también un par de contactos con plano."""
+        también un par de contactos con plano. Tras la primera pasada sólo se revisitan los
+        contactos cuyo vecindario ha cambiado (T-028)."""
         prm = self.prm
+        dirty = {id(c) for c in contacts}
         for _ in range(prm.sweeps):
             changed = False
             j = 0
             while j < len(contacts):
                 c = contacts[j]
+                if id(c) not in dirty:
+                    j += 1
+                    continue
+                dirty.discard(id(c))
                 others = contacts[:j] + contacts[j + 1 :]
                 lo, hi = self.window(others, c.t)
                 nlo, nhi = self._neighbors(others, c.t)
                 props = [others] + [sorted(others + o, key=lambda x: x.t)
-                                    for o in self.single_options(c.t, nlo, nhi, prm.search_frames, prm.coarse_step)]
+                                    for o in self.single_options(c.t, nlo, nhi, prm.sweep_frames, prm.sweep_step)]
                 if c.plane == FREE:
                     props += [sorted(others + o, key=lambda x: x.t) for o in self.pair_options(c.t, nlo, nhi)]
                 new, new_cost = self._try(contacts, cur, props, lo, hi, top=5)
                 if new is not contacts:
                     changed = True
                     removed = len(new) < len(contacts)
+                    old_ids = {id(x) for x in contacts}
                     contacts, cur = new, new_cost
+                    # revisitar lo nuevo y sus vecinos
+                    for k, x in enumerate(contacts):
+                        if id(x) not in old_ids:
+                            dirty.update(id(contacts[i]) for i in range(max(0, k - 1), min(len(contacts), k + 2)))
                     if removed:
+                        dirty.update(id(contacts[i]) for i in range(max(0, j - 1), min(len(contacts), j + 1)))
                         continue
                 j += 1
             contacts, cur, merged = self.merge_close(contacts, cur)
-            if not changed and not merged:
+            if merged:
+                dirty.update(id(x) for x in contacts)
+            if not changed and not merged or not dirty:
                 break
         return contacts, cur
 
@@ -586,7 +647,7 @@ def split_runs(uv: np.ndarray, max_gap: int) -> list[slice]:
 
 
 def segment(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
-            prm: EventParams | None = None) -> tuple[list[Contact], float]:
+            prm: EventParams | None = None, workers: int = 1) -> tuple[list[Contact], float]:
     """Segmenta la trayectoria (uv con NaN donde no hay detección) en arcos y contactos.
 
     La serie se parte en tramos por los huecos largos (`split_gap_frames`) y cada tramo se
@@ -594,13 +655,23 @@ def segment(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
     tiempo) y un golpe dentro de un hueco nunca se podría proponer. Devuelve también el σ (px)
     mediano de los tramos."""
     prm = prm or EventParams()
-    contacts: list[Contact] = []
-    sigmas = []
-    for run in split_runs(uv, prm.split_gap_frames):
-        c, sig = _segment_run(cam, t[run], uv[run], fps, prm)
-        contacts += c
-        sigmas.append(sig)
+    runs = split_runs(uv, prm.split_gap_frames)
+    jobs = [(cam, t[r], uv[r], fps, prm) for r in runs]
+    if workers > 1 and len(jobs) > 1:
+        # los tramos (≈ puntos) son independientes: en un partido se reparten entre procesos
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_segment_run_job, jobs, chunksize=max(1, len(jobs) // (4 * workers))))
+    else:
+        results = [_segment_run(*j) for j in jobs]
+    contacts = [c for cs, _ in results for c in cs]
+    sigmas = [sig for _, sig in results]
     return contacts, float(np.median(sigmas)) if sigmas else prm.min_sigma_px
+
+
+def _segment_run_job(job):
+    return _segment_run(*job)
 
 
 def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,

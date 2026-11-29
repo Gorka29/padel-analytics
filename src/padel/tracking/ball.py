@@ -259,11 +259,14 @@ def track_ball(
     max_gap: int = 8,
     max_jump_px: float = 80.0,
     params: EventParams | None = None,
+    workers: int = 1,
 ) -> BallTrack:
     """Trayectoria limpia (con huecos cortos interpolados, sólo para visualizar) y eventos.
 
     Los eventos se calculan sobre las detecciones reales (no sobre las interpoladas) con el
     modelo balístico por tramos. Necesita `calib.image_size` para recuperar la cámara.
+    `workers` > 1 reparte los tramos independientes (≈ puntos) entre procesos: para un partido
+    entero (~1,2–1,5 s de CPU por golpe en un núcleo, medido en T-028).
     """
     t = np.asarray(t, float)
     uv = np.asarray(uv, float)
@@ -271,6 +274,6 @@ def track_ball(
     filled, interp = interpolate_gaps(t, clean, max_gap=max_gap)
     fps = 1.0 / float(np.median(np.diff(t))) if len(t) > 1 else 30.0
     cam = calib.camera()
-    contacts, _ = segment(cam, t, clean, fps, params)
+    contacts, _ = segment(cam, t, clean, fps, params, workers=workers)
     events = contacts_to_events(contacts, t, clean, cam, player_bboxes, player_pos)
     return BallTrack(t=t, uv=filled, interpolated=interp, events=events, shots=build_shots(events))
