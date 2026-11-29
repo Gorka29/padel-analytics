@@ -39,6 +39,12 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   `make_frames` genere keypoints de tobillos (COCO-17) como YOLO-Pose y/o corregir el
   sesgo con la calibración (dirección del punto de fuga vertical). Criterio: error del
   punto de apoyo < 5 cm en toda la pista sin ruido.
+- [ ] T-008 — `CourtCalibration.from_points` debe rechazar calibraciones degeneradas (deps: T-001)
+  Hoy 4 puntos colineales (p. ej. `near_left`, `service_near_left`, `net_left`, `far_left`,
+  todos en x=0) dan una H con número de condición ~8e4 y `reprojection_error_m` ≈ 5e-14,
+  pero `service_far_center` (5; 16,95) se proyecta a (1,88; 13,74). Criterio: ValueError
+  si no hay ≥4 puntos con al menos 3 no colineales o H está mal condicionada; test con
+  esos 4 puntos de x=0 y test de que las 4 esquinas siguen siendo válidas.
 
 ## F1 — Analítica de jugadores (CPU, sintético)
 

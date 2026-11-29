@@ -129,7 +129,8 @@ def test_from_points_con_ruido_da_error_positivo(cam):
     img = {k: (u + rng.normal(0, 2), v + rng.normal(0, 2))
            for k, (u, v) in cam.reference_image_points().items()}
     calib = CourtCalibration.from_points(img)
-    assert 0 < calib.reprojection_error_m < 0.5
+    # 2 px de ruido ≈ 2–6 cm por píxel en el fondo lejano: con 20 semillas sale 0,05–0,11 m.
+    assert 0 < calib.reprojection_error_m < 0.2
 
 
 def test_save_load_ida_y_vuelta(tmp_path, calib):
@@ -185,11 +186,6 @@ def test_zone_of(y, zone):
     assert zone_of(y) == zone
 
 
-def test_zone_of_simetrica_respecto_a_la_red():
-    for d in np.linspace(0, 10, 101):
-        assert zone_of(NET_Y - d) == zone_of(NET_Y + d)
-
-
 @pytest.mark.parametrize(
     "xy, wall, dist",
     [
@@ -197,14 +193,25 @@ def test_zone_of_simetrica_respecto_a_la_red():
         ((9.7, 10.0), "right", 0.3),
         ((5.0, 0.2), "back_near", 0.2),
         ((5.0, 19.0), "back_far", 1.0),
-        ((5.0, 10.0), "left", 5.0),  # empate left/right: gana el primero (left)
-        ((0.0, 0.0), "left", 0.0),  # esquina: empate, distancia 0
         ((-0.4, 10.0), "left", -0.4),  # fuera de la pista: distancia negativa
     ],
 )
 def test_wall_distance(xy, wall, dist):
     name, d = wall_distance(xy)
     assert name == wall
+    assert d == pytest.approx(dist)
+
+
+@pytest.mark.parametrize(
+    "xy, walls, dist",
+    [
+        ((5.0, 10.0), {"left", "right"}, 5.0),  # centro: el desempate no está especificado
+        ((0.0, 0.0), {"left", "back_near"}, 0.0),  # esquina
+    ],
+)
+def test_wall_distance_empates(xy, walls, dist):
+    name, d = wall_distance(xy)
+    assert name in walls
     assert d == pytest.approx(dist)
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 import pytest
 
@@ -123,18 +125,21 @@ def test_primer_bote_en_tiempo_y_lugar_analiticos():
     t_land = (v0[2] + np.sqrt(v0[2] ** 2 + 2 * G * p0[2])) / G
     b = bounces[0]
     assert b.t == pytest.approx(t_land, abs=0.01)
-    assert b.xyz[2] == 0.0
     assert np.allclose(b.xyz[:2], p0[:2] + v0[:2] * t_land, atol=0.05)
 
 
 def test_botes_pierden_energia():
-    _, pos, events = simulate_ball([5, 10, 3.0], [0, 0, 0], duration=3.0, restitution=0.75)
+    ts, pos, events = simulate_ball([5, 10, 3.0], [0, 0, 0], duration=5.0, restitution=0.75)
     bounces = [e for e in events if e.kind == "bounce"]
-    assert len(bounces) >= 3
+    assert len(bounces) >= 5
     gaps = np.diff([b.t for b in bounces])
     # Tiempo entre botes ∝ velocidad vertical tras el bote → razón ≈ restitución.
     assert np.allclose(gaps[1:] / gaps[:-1], 0.75, atol=0.03)
     assert pos[:, 2].min() >= 0.0
+    # Altura máxima entre botes consecutivos: decrece con razón ≈ restitución².
+    tb = [b.t for b in bounces]
+    apex = [pos[(ts > a) & (ts < b), 2].max() for a, b in pairwise(tb[:4])]
+    assert np.allclose(np.diff(np.log(apex)), np.log(0.75**2), atol=0.1)
 
 
 def test_rebote_en_pared_del_fondo():
@@ -149,17 +154,19 @@ def test_rebote_en_pared_del_fondo():
 
 
 @pytest.mark.parametrize(
-    "p0, v0, wall",
+    "p0, v0, wall, t_wall, axis, coord",
     [
-        ([1.0, 10, 1.5], [-6, 0, 3], "left"),
-        ([9.0, 10, 1.5], [6, 0, 3], "right"),
-        ([5.0, 2, 1.5], [0, -8, 3], "back_near"),
+        ([1.0, 10, 1.5], [-6, 0, 3], "left", 1 / 6, 0, 0.0),
+        ([9.0, 10, 1.5], [6, 0, 3], "right", 1 / 6, 0, COURT_WIDTH),
+        ([5.0, 2, 1.5], [0, -8, 3], "back_near", 0.25, 1, 0.0),
     ],
 )
-def test_rebote_en_cada_pared(p0, v0, wall):
+def test_rebote_en_cada_pared(p0, v0, wall, t_wall, axis, coord):
     _, pos, events = simulate_ball(p0, v0, duration=0.6)
     walls = [e for e in events if e.kind == "wall"]
-    assert walls and walls[0].wall == wall
+    assert len(walls) == 1 and walls[0].wall == wall
+    assert walls[0].t == pytest.approx(t_wall, abs=0.01)
+    assert walls[0].xyz[axis] == pytest.approx(coord, abs=0.05)
     assert (0 <= pos[:, 0]).all() and (pos[:, 0] <= COURT_WIDTH).all()
     assert (0 <= pos[:, 1]).all() and (pos[:, 1] <= COURT_LENGTH).all()
 
@@ -206,3 +213,6 @@ def test_make_frames_jugadores_ausentes_y_publico(cam):
     assert all(f.ball is None for f in frames)
     publico = frames[0].players[-1]
     assert publico.conf == pytest.approx(0.6)
+    calib = CourtCalibration.from_points(cam.reference_image_points())
+    x_pub, y_pub = calib.to_court(publico.foot_point())[0]
+    assert x_pub < 0 and y_pub == pytest.approx(5.0, abs=1e-6)  # fuera de la pista

@@ -30,3 +30,9 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
     (0,11 m de media, 0,47 m máx.; exacto sólo en x=5). Afecta al criterio de T-002
     (error < 5 cm), así que T-002 depende ahora de T-006 y T-007.
 - Siguiente: T-003 (eventos de pelota), luego T-004/T-005/T-006/T-007.
+- Revisión (reviewer) aplicada en un segundo commit: cota del error con ruido de 2 px
+  ajustada a < 0,2 m (medido 0,05–0,11 m en 20 semillas); botes con 5 s y comprobación de
+  alturas máximas (razón ≈ restitución²); rebotes en paredes con instante y posición
+  analíticos; empates de `wall_distance` sin fijar el desempate; público comprobado fuera
+  de la pista. Nueva T-008: `from_points` acepta 4 puntos colineales con error ≈ 0 pero
+  H degenerada.
