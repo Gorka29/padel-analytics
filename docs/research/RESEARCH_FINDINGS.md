@@ -10,7 +10,7 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
    - PadelTracker: sin licencia, métricas con fuga.
    - padel-cv-pipeline: sin licencia y con pesos NC-SA.
    - CVZone: no auditable todavía.
-2. **12 de los 15 repos públicos no tienen licencia.** Legalmente no podemos reutilizar ni su código ni sus pesos.
+2. **10 de los 15 repos públicos no tienen licencia alguna** (11 contando PadelVic, sólo investigación). Legalmente no podemos reutilizar ni su código ni sus pesos.
 3. **No existe ningún peso público de pelota de pádel con licencia utilizable.** Entrenar el nuestro es inevitable.
 4. **Las métricas de pelota publicadas no son fiables ni comparables:**
    - PadelTracker (mAP 0,91) y la tesis de la UPC (93 %) mezclan fotogramas del mismo partido en train y test.
@@ -23,8 +23,9 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
    los vídeos hay que obtenerlos aparte.
 7. **El audio es la vía más barata y fiable para detectar golpes** (F1 = 0,92 en el paper de Decorte, con cámara
    fija). Hay que comprobar si la cámara IP del club graba audio sincronizado.
-8. **Nadie resuelve el tiempo real con RTSP.** padel_analyzer tiene un modo en vivo por WebSocket, pero no RTSP.
-   Padex funciona a unos 5 fps en Apple Silicon [A]. Es territorio propio.
+8. **El tiempo real con RTSP está casi sin resolver.** Sólo padel_analyzer tiene un modo en vivo que acepta una
+   URL RTSP (`cv2.VideoCapture`), sin cifras de latencia ni de fotogramas perdidos. Padex funciona a unos 5 fps
+   en Apple Silicon [A]. La ingesta robusta y causal es territorio propio.
 9. **El marcador automático sólo es realista con revisión humana.** padel_analyzer, el único que lo implementa,
    propone cada punto con su evidencia y un humano lo confirma.
 10. **Licencias:** Ultralytics (AGPL) es aceptable ahora e inaceptable en un SaaS sin licencia. RF-DETR

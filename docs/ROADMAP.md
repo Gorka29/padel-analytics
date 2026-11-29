@@ -117,6 +117,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032) #hold
 - [ ] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032) #hold
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu #hold
+- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data #hold
+  Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
 
 ## F5 — Orquestación y tiempo real (en espera)
 
@@ -131,5 +133,5 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 ## Sustituidas
 
 - T-040, T-041 (extracción para CVAT y conversión) → absorbidas por T-121 y T-131.
-- T-042, T-043, T-044 (entrenamientos y benchmark) → T-140, T-141, T-132/T-134.
+- T-042, T-044 (entrenamientos y benchmark) → T-140, T-141, T-132/T-134. T-043 se mantiene (F3).
 - T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); RunPod queda como host alternativo de la misma cola.

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import backlog  # noqa: E402
+import backlog
 
 STATUS = {" ": "To Do", "x": "Done", "~": "Blocked"}
 LABEL_PREFIX = "padel-"

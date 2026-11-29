@@ -48,12 +48,12 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
 | muneebsaddal-padel-analytics-system | P1 | `0034b80550` | 2026-10-21 | ninguna (código compartido con un repo NC-SA) | 49 / 9 711 | 1 | no | 4 × YOLO `.pt` (150 MB) |
 | simrangupta-padel-analytics | P1 | `7516291b9a` | 2026-05-20 | ninguna | 7 / 946 | 0 | no | — |
 | andresgilvicente-padel-ai-system | P1 | `0723c6e595` | 2026-10-29 | ninguna | 5 / 1 964 | 0 | no | yolov8n-pose `.pt/.onnx/.engine` |
-| awesome-padel | P1 | `a93c8eb248` | 2026-04-26 | ninguna | — (lista) | 0 | no | — |
+| awesome-padel | P1 | `a93c8eb248` | 2026-04-26 | ninguna | 5 / scrapers | 0 | no | — |
 | wasb-sbdt | P1 | `923462cacd` | 2023-11-23 | MIT | 60 / 6 511 | 1 | no | — (Google Drive, sin pádel) |
 | padelvic | P1 | `7ab7f482f3` | 2024-01-27 | "sólo investigación", licencia definitiva pendiente | 0 | 0 | no | — (dataset en Dropbox) |
 
 > **Sin licencia = todos los derechos reservados.** Podemos leer el código para aprender, pero no copiarlo,
-> modificarlo ni redistribuirlo, y tampoco sus pesos. Afecta a 12 de los 15 repos públicos. Ver `LICENSE_AUDIT.md`.
+> modificarlo ni redistribuirlo, y tampoco sus pesos. Afecta a 10 de los 15 repos públicos (11 contando PadelVic, que sólo tiene un texto "sólo investigación" en el README). Ver `LICENSE_AUDIT.md`.
 
 ---
 
@@ -111,7 +111,7 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
 | URL / SHA | https://github.com/HugoFernandezz/PadelTracker · `176f47ca22…` |
 | Mantenimiento | 3 commits el mismo día (2026-04-06): publicación única de un proyecto académico. |
 | Licencia | **Ninguna** [C] → no reutilizable, pesos incluidos. Además, los pesos derivan de `yolov8n.pt` (AGPL-3.0). |
-| Arquitectura [C] | 9 scripts numerados (`01_mapear_pista` … `08_comparar_val_baseline_v2`) que se comunican por CSV. Sin paquete ni orquestador. |
+| Arquitectura [C] | 9 scripts numerados (`00_descargar_modelos` … `08_comparar_val_baseline_v2`) que se comunican por CSV. Sin paquete ni orquestador. |
 | Modelos | `padel_ball_best.pt` (YOLOv8n fine-tuned, 6,3 MB, pickle) [C]. YOLOv8-Pose + ByteTrack para jugadores [C]. El `padel_wpt.onnx` que cita el README **no está en el repo** [C]. |
 | Dataset | PadelTracker100 [C]: sólo 2 vídeos (`2022_BCN_FinalF_1`, `2022_BCN_FinalM_1`). |
 | Métricas | [A] test: mAP@0,5 = 0,9103 · mAP@0,5:0,95 = 0,6397 · P = 0,881 · R = 0,863 · hit-rate 75 %. |
@@ -158,9 +158,12 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
   - Registra los candidatos rechazados (uno "colapsó" a 0,0) y sus limitaciones: una sola cámara, benchmark
     pequeño, parte de las etiquetas nacieron de sugerencias del modelo.
   - Es la evaluación **más honesta** de todo el conjunto, pero el test es demasiado pequeño para concluir nada.
-- **Tests:** [A] "550+". [C] 56 ficheros y unas 180 funciones `def test_`; puede haber parametrización.
+- **Tests:** [A] "550+". [C] 56 ficheros y unas 565 funciones `def test_` (incluidos métodos de clase),
+  coherente con lo anunciado. No ejecutados.
+- **RTSP** [C]: el modo live acepta `rtsp_url` (`backend/main.py:1358-1388`, `POST /live/start`) y abre
+  la fuente con `cv2.VideoCapture` (`src/pipeline/live_manager.py:43`). El estado se emite por WebSocket.
+  Latencia y robustez **no verificadas**.
 - **No implementado [C]:**
-  - RTSP en el backend: el "live" es por WebSocket.
   - Detección de cambios de lado.
   - Clasificación de tipos de golpe.
 - **Pesos:** `tracknet_padel.pt` no está en el repo.
@@ -207,7 +210,8 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
 
 - **Copia de código** [C]: `joao-padel_analytics` (**CC BY-NC-SA 4.0**) comparte por hash git exacto 22 ficheros
   `.py` con `padelytics-ai-system` y 21 con `muneebsaddal-padel-analytics-system`. Estos dos comparten 18 entre
-  sí, y ninguno incluye licencia.
+  sí, y ninguno incluye licencia. Las cifras incluyen el `__init__.py` vacío y algunos ficheros diminutos; sin
+  el vacío son 21, 20 y 17. La conclusión de copia se mantiene.
 - **Quién copió a quién:** no se puede determinar. El primer commit de Padelytics (2024-08-10) es anterior al
   primero del repo de Joao (2024-09-10), pero ese repo puede ser una re-publicación.
 - **Consecuencia:** se trata toda la familia como **NC-SA o de licencia incierta**. No se usa nada en un
@@ -238,7 +242,8 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
   - "árbitro de saque" con YOLOv8n-pose sobre la cámara de un móvil, más calibración intrínseca con tablero;
   - incluye un `.engine` TensorRT que **no es portable** entre GPU y versión de TensorRT;
   - sin licencia.
-- **Awesome-Padel:** lista de enlaces. Sirve para descubrir recursos; sin código.
+- **Awesome-Padel:** lista de enlaces más 5 scripts `.py` de scraping (Reddit, TikTok, Quora) para generar
+  datasets. Sirve para descubrir recursos; el código no aporta al pipeline.
 - **PadelVic:** dataset, no software. Ver `DATASET_INVENTORY.md`.
 
 ## Conclusiones de la auditoría

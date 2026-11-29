@@ -12,7 +12,7 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | AGPL-3.0 (Ultralytics, BoxMOT) | ✅ | ❌ Salvo publicar todo el código del servicio o comprar licencia Enterprise de Ultralytics |
 | CC BY-NC-SA 4.0 (familia Joao) | ✅ Sólo estudio personal | ❌ Prohibido el uso comercial |
 | "Sólo investigación" (PadelVic) | ✅ Investigación | ❌ Sin derecho comercial ni para modelos que se desplieguen comercialmente (consultar) |
-| **Sin licencia** (12 de 15 repos) | 👁️ Leer para aprender; no copiar código ni usar pesos | ❌ |
+| **Sin licencia** (10 de 15 repos; 11 con PadelVic) | 👁️ Leer para aprender; no copiar código ni usar pesos | ❌ |
 | PML 1.0 (RF-DETR `[plus]`) | Evitar | ❌ Evitar |
 | TensorRT (propietaria NVIDIA) | ✅ Uso | ✅ Uso; ⚠️ redistribuir librerías tiene condiciones |
 | Emisiones de TV (vídeos de PadelTracker100) | ⚠️ Descarga propia para investigación | ❌ No redistribuir fotogramas; revisar modelos entrenados con ellos |

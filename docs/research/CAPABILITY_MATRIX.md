@@ -45,9 +45,9 @@ Columnas: **CVZ** CVZone · **PDX** Padex · **PTK** PadelTracker · **PCV** pad
 | 22 | Highlights | UNV | NO | NO | NO | IMPL | NO | NO | NO | NO | NO |
 | 23 | Ganador del punto | UNV | NO | NO | NO | IMPL (reglas FIP + revisión humana) | NO | NO | NO | NO | NO |
 | 24 | Marcador | UNV | NO | NO | NO | IMPL (punto de oro, tie-break) | NO | NO | NO | NO | NO |
-| 25 | Estadísticas en tiempo real | UNV [A] | NO | NO | NO | PART (live por WebSocket) | NO | NO | NO | NO | NO |
+| 25 | Estadísticas en tiempo real | UNV [A] | NO | NO | NO | PART (modo live + WebSocket) | NO | NO | NO | NO | NO |
 | 26 | Reproductor web | UNV | PART (HTML) | NO | NO | IMPL (React, 2D/3D) | NO | PART (Streamlit) | PART (Streamlit) | NO | NO |
-| 27 | RTSP | UNV | NO | NO | NO | NO (backend) | NO | NO | NO | NO | NO |
+| 27 | RTSP | UNV | NO | NO | NO | PART (`cv2.VideoCapture` con URL RTSP en modo live) | NO | NO | NO | NO | NO |
 | 28 | Grabación y almacenamiento | UNV | NO | NO | NO | PART (subida + persistencia) | NO | NO | NO | NO | NO |
 
 ## Mejor implementación por componente
@@ -66,7 +66,7 @@ Separamos **mejor referencia técnica** (para estudiar) de **mejor opción reuti
 | Audio | Paper de Decorte (F1 = 0,92), PAN | propio a partir del paper | Dataset de cámara fija con audio de Play Sports (licencia por verificar). |
 | Golpes | PTK100 (etiquetas), JOA | propio (TCN/LSTM sobre pose + trayectoria) | Las etiquetas de PadelTracker100 (CC-BY-4.0) cubren derecha/revés/remate/saque/dejada. |
 | Puntos / ganador / marcador | PAN (reglas FIP + revisión humana) | propio | Copiar el **diseño** (revisión humana), no el código. |
-| Tiempo real / RTSP | — | FFmpeg / GStreamer + diseño propio | Nadie lo resuelve de verdad. |
+| Tiempo real / RTSP | PAN (modo live con OpenCV) | FFmpeg / GStreamer + diseño propio | Sólo PAN lo intenta; sin cifras de latencia. Diseño propio con reconexión y descarte medido de fotogramas. |
 
 ## Viabilidad con una sola cámara fija
 

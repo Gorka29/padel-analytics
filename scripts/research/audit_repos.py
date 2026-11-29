@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,13 +71,13 @@ def detect_license(repo: Path) -> dict:
             p = repo / meta
             if p.exists():
                 m = re.search(r"licen[cs]e\s*[=:]\s*[{\"']*\s*(?:text\s*=\s*)?[\"']([^\"']+)",
-                              p.read_text(errors="ignore"), re.I)
+                              p.read_text(errors="ignore"), re.IGNORECASE)
                 if m:
                     return {"spdx_guess": m.group(1), "file": meta, "source": "metadata"}
         return {"spdx_guess": "NONE", "file": None, "source": "none"}
     text = files[0].read_text(errors="ignore")
     for spdx, pat in LICENSE_PATTERNS:
-        if re.search(pat, text, re.S):
+        if re.search(pat, text, re.DOTALL):
             return {"spdx_guess": spdx, "file": files[0].name, "source": "license_file"}
     return {"spdx_guess": "UNKNOWN", "file": files[0].name, "source": "license_file",
             "head": text[:200]}
@@ -95,7 +95,7 @@ def deps(repo: Path) -> dict:
                 pk = [re.split(r"[<>=!~;\[ ]", l.strip())[0] for l in txt.splitlines()
                       if l.strip() and not l.lstrip().startswith(("#", "-"))]
             elif name == "pyproject.toml":
-                block = re.search(r"dependencies\s*=\s*\[(.*?)\]", txt, re.S)
+                block = re.search(r"dependencies\s*=\s*\[(.*?)\]", txt, re.DOTALL)
                 pk = re.findall(r"[\"']([A-Za-z0-9_.\-]+)", block.group(1)) if block else []
             else:
                 pk = []
@@ -132,7 +132,7 @@ def audit(repo: Path, meta: dict) -> dict:
     last = dates[0] if dates else None
     days = None
     if last:
-        days = (datetime.now(timezone.utc) - datetime.fromisoformat(last)).days
+        days = (datetime.now(UTC) - datetime.fromisoformat(last)).days
     return {
         **meta,
         "sha": git(repo, "rev-parse", "HEAD"),
@@ -158,7 +158,7 @@ def audit(repo: Path, meta: dict) -> dict:
         "media": media[:20],
         "media_count": len(media),
         "signals": {k: v for k, v in signals.items() if v},
-        "audited_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "audited_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
 

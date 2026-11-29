@@ -60,7 +60,7 @@ def main():
     out = {}
     for repo in sorted(d for d in root.iterdir() if (d / ".git").exists()):
         text = py_text(repo)
-        out[repo.name] = {f: len(re.findall(rx, text, re.I)) for f, rx in FEATURES.items()}
+        out[repo.name] = {f: len(re.findall(rx, text, re.IGNORECASE)) for f, rx in FEATURES.items()}
     json.dump({"schema": "padel-capability-signals/v1", "note": "conteo de coincidencias en "
                "código; indicio, no verificación", "signals": out}, sys.stdout, indent=1)
 

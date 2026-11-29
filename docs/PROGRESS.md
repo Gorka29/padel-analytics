@@ -47,3 +47,8 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
 - Nada medido en GPU todavía: `BASELINE_RESULTS.md` sólo lista cifras publicadas, marcadas como no
   reproducidas.
 - Siguiente: correcciones de la revisión independiente; después T-103/T-105/T-121/T-005.
+- Revisión independiente (reviewer) de T-104: corregido que padel_analyzer SÍ acepta RTSP en modo live
+  (`backend/main.py`, `cv2.VideoCapture`); 565 funciones de test (no 180); 10 de 15 repos sin licencia
+  (11 con PadelVic), no 12; matices en ficheros idénticos y PadelTracker; recuperada T-043 (clasificador
+  de golpes) en el backlog; lint de `scripts/`. Verificados por el revisor: SHAs, licencias, split de
+  PadelTracker, cifras de PT100 y de los papers.
