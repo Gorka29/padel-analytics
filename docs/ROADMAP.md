@@ -49,6 +49,9 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (excluyendo el fotograma del contacto, con control de suavidad y ángulo mínimo), comparado con el actual sobre `padel.sim` (deps: T-003)
   Origen: idea de CVZone (`docs/ANALISIS_CVZONE.md` §6.3). Criterio: mismas métricas que T-003 sobre
   las mismas ≥20 trayectorias; se queda el mejor (o la combinación) y se documenta la comparación con cifras.
+  Medición previa (`scripts/experiments/compare_kinks.py`, `docs/ANALISIS_CVZONE.md` §8): la idea
+  de CVZone detecta +13 puntos más de botes, pero con peor timing y más falsos positivos;
+  ninguno de los dos llega al 95 %. Probar la combinación.
 - [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.

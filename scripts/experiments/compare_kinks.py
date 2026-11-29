@@ -99,10 +99,9 @@ def main(n_cases=200, drop=0.10, noise=1.0, seed=0):
         uv[rng.random(n) < drop] = np.nan
         # GT: fotograma más cercano; se ignoran eventos en los bordes (no observables)
         vel = np.gradient(xyz, axis=0) * FPS
-        def dv(e):
-            f = round(e.t * FPS)
-            return np.linalg.norm(vel[min(n - 1, f + 2)] - vel[max(0, f - 2)])
-        gt = [(round(e.t * FPS), e.kind) for e in events if 4 <= round(e.t * FPS) < n - 4 and dv(e) >= MIN_DV]
+        frames_ev = [(round(e.t * FPS), e.kind) for e in events]
+        gt = [(f, kind) for f, kind in frames_ev
+              if 4 <= f < n - 4 and np.linalg.norm(vel[min(n - 1, f + 2)] - vel[max(0, f - 2)]) >= MIN_DV]
         gt_frames = [g for g, _ in gt]
         for name, pred in (("A", ours(t, uv)), ("B", kinks_fit(uv))):
             h, g, fp, te = score(pred, gt_frames, n)
@@ -124,5 +123,6 @@ def main(n_cases=200, drop=0.10, noise=1.0, seed=0):
 
 
 if __name__ == "__main__":
+    # Uso: compare_kinks.py [ruido_px] [cambio_min_velocidad_m_s]   (cifras del informe: 1.0 4.0)
     for drop in (0.0, 0.10, 0.30):
         main(drop=drop, noise=float(sys.argv[1]) if len(sys.argv) > 1 else 1.0)

@@ -131,10 +131,33 @@ directo.
 - **T-045** — Preentrenar el detector de pelota con los datasets de Roboflow (comprobar
   licencias) y medirlo contra la línea base de CVZone (deps: T-041) #gpu
 
-## 8. Pendiente
+## 8. Prueba en el simulador: detector de cambios de dirección (idea 3)
 
-- No se ha ejecutado su lógica sobre nuestro simulador. El siguiente paso útil sería medir
-  su detector de cambios de dirección (idea 3) contra el nuestro con ground truth: es CPU
-  puro y encaja con T-003 / T-024.
+Script: `scripts/experiments/compare_kinks.py 1.0 4.0` (reimplementación propia de la idea, no
+su código). Se usaron 200 trayectorias aleatorias de 2 s a 30 fps con ruido de 1 px. Solo
+cuentan los eventos con un cambio de velocidad de al menos 4 m/s. Un evento cuenta como
+acierto si se localiza a ±2 fotogramas; aquí no se mide la clasificación.
+
+| Pérdidas de detección | Método | Recall total | Botes | Paredes | Falsos positivos | Error temporal |
+|---|---|---|---|---|---|---|
+| 0 % | Nuestro | 65,0 % | 55 % | 88 % | 46 | 0,31 fot. |
+| 0 % | Idea CVZone | 68,4 % | 68 % | 85 % | 48 | 0,65 fot. |
+| 10 % | Nuestro | 64,2 % | 53 % | 87 % | 42 | 0,38 fot. |
+| 10 % | Idea CVZone | 68,4 % | 66 % | 85 % | 67 | 0,75 fot. |
+| 30 % | Nuestro | 61,5 % | 48 % | 87 % | 35 | 0,54 fot. |
+| 30 % | Idea CVZone | 60,7 % | 56 % | 79 % | 97 | 0,94 fot. |
+
+Conclusiones:
+- La idea de CVZone **detecta más botes** (+13 puntos con pocas pérdidas), pero tiene **peor
+  precisión temporal**, más falsos positivos y algo peor en paredes. Además, se degrada con
+  un 30 % de pérdidas.
+- **Ninguno de los dos se acerca al objetivo de T-003** (botes ≥ 95 %). El problema es más
+  de fondo que elegir entre los dos métodos. Lo más prometedor parece combinarlos (el ajuste
+  a ambos lados para proponer candidatos y nuestro refinado para fijar el instante),
+  revisando además las trayectorias de prueba, que son exigentes: hasta 25 m/s y varios
+  rebotes en 2 s.
+
+## 9. Pendiente
+
 - Sus pesos `ball_yolo11n.pt` (5,3 MB) se podrían subir para probarlos en GPU sobre vídeo
   de nuestra cámara. Antes hay que revisar los términos de uso.
