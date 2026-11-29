@@ -117,6 +117,28 @@ def test_unknown_fields_are_ignored(tmp_path):
     assert frames[0].frame == 0 and frames[0].ball is None
 
 
+def test_track_id_round_trip_and_optional(tmp_path):
+    """`track_id` (GT y trackers externos, T-130) va y vuelve; sin él la línea no cambia."""
+    p = tmp_path / "d.jsonl"
+    with_id = PlayerDetection((1.0, 2.0, 3.0, 4.0), 0.9, track_id=7)
+    without = PlayerDetection((1.0, 2.0, 3.0, 4.0), 0.9)
+    write_detections(p, HEADER, [FrameDetections(0, 0.0, [with_id, without], None)])
+    _, (f,) = read_detections(p)
+    assert [x.track_id for x in f.players] == [7, None]
+    line = json.loads(p.read_text().splitlines()[1])
+    assert line["players"][0]["track_id"] == 7 and "track_id" not in line["players"][1]
+
+
+@pytest.mark.parametrize("bad", ["3", 2.5, True])
+def test_track_id_must_be_integer(tmp_path, bad):
+    p = tmp_path / "d.jsonl"
+    player = {"bbox": [1, 2, 3, 4], "conf": 0.9, "track_id": bad}
+    p.write_text(json.dumps(HEADER.to_dict()) + "\n"
+                 + json.dumps({"frame": 0, "t": 0.0, "players": [player], "ball": None}) + "\n")
+    with pytest.raises(DetectionsFormatError, match="track_id"):
+        read_detections(p)
+
+
 def test_truncated_last_line(tmp_path):
     """Un trabajo de detección interrumpido deja la última línea a medias."""
     p = tmp_path / "d.jsonl"

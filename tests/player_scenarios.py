@@ -116,3 +116,15 @@ def add_ankle_noise(frames, sigma_px: float, seed: int = 0):
                 u, v, c = det.keypoints[k]
                 det.keypoints[k] = (u + du, v + dv, c)
     return frames
+
+
+def rally(seconds: float = 6.0, fps: float = FPS) -> dict[str, np.ndarray]:
+    """Los 4 jugadores se mueven en su mitad (laterales, red/fondo) sin cruzarse (T-130)."""
+    t = np.arange(int(seconds * fps)) / fps
+    w = 2 * np.pi
+    return {
+        "A": np.c_[2.5 + 1.2 * np.sin(w * 0.30 * t), 4.0 + 2.0 * np.sin(w * 0.20 * t)],
+        "B": np.c_[7.5 + 1.2 * np.sin(w * 0.25 * t + 1), 5.0 + 2.5 * np.sin(w * 0.15 * t)],
+        "C": np.c_[2.5 + 1.0 * np.sin(w * 0.35 * t + 2), 15.5 + 2.0 * np.sin(w * 0.22 * t)],
+        "D": np.c_[7.5 + 1.3 * np.sin(w * 0.28 * t + 3), 16.0 + 2.0 * np.sin(w * 0.18 * t + 1)],
+    }

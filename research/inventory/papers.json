@@ -1,0 +1,58 @@
+{
+ "schema": "padel-papers/v1",
+ "papers": [
+  {
+   "id": "decorte2024",
+   "title": "Multi-Modal Hit Detection and Positional Analysis in Padel Competitions",
+   "venue": "CVPRW 2024 (CVsports)",
+   "camera": "fija",
+   "method": "audio: SED-net CRNN sobre 40 bandas log-Mel; re-ID por posiciones de aparición/desaparición de pose tracks",
+   "reported": {
+    "hit_F1": 0.92,
+    "player_assignment_acc": 0.837,
+    "team_assignment_acc": 0.8683
+   },
+   "data": "Play Sports, 5h28m, público",
+   "code": "no enlazado en el paper",
+   "evidence": "PDF leído"
+  },
+  {
+   "id": "calvanese2023",
+   "title": "Ball Tracking for Padel Videos (Máster IA UPC/URV/UB)",
+   "code": "https://github.com/michele98/ball_tracking_padel (MIT)",
+   "method": "TrackNetV2 (UNet-VGG13) + ajuste de parábolas con semillas de tripletes y grafo de trayectorias",
+   "reported": {
+    "detection_rate_val": 0.93,
+    "mean_pos_err_px": 1.42,
+    "err_lt_5px": 0.969,
+    "resolution": "1280x720@25"
+   },
+   "caveat": "validación = mismo partido 2020 que train (fuga probable); broadcast WPT",
+   "evidence": "PDF leído"
+  },
+  {
+   "id": "tarashima2023-wasb",
+   "title": "Widely Applicable Strong Baseline for Sports Ball Detection and Tracking",
+   "venue": "BMVC 2023",
+   "arxiv": "2311.05237",
+   "code": "MIT",
+   "padel": false,
+   "evidence": "PDF leído"
+  },
+  {
+   "id": "padeltracker100-paper",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12926558/",
+   "evidence": "NO LEÍDO: PMC devuelve reCAPTCHA a clientes automáticos"
+  },
+  {
+   "id": "reddit-padeloptic",
+   "url": "https://www.reddit.com/r/computervision/comments/1xhwhf6/",
+   "evidence": "NO LEÍDO: reddit bloqueado para herramientas automáticas"
+  },
+  {
+   "id": "reddit-padel-video-analyzer",
+   "url": "https://www.reddit.com/r/computervision/comments/1w9yhwm/",
+   "evidence": "NO LEÍDO"
+  }
+ ]
+}

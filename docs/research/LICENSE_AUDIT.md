@@ -1,0 +1,66 @@
+# Auditoría de licencias
+
+Fecha: 2026-11-29. **Esto no es asesoramiento jurídico.** Es un inventario técnico para decidir qué podemos usar
+y cuándo consultar a un profesional (antes de cualquier uso comercial).
+
+## Regla de trabajo
+
+| Licencia | Fase personal (no distribuimos ni ofrecemos un servicio a terceros) | Fase SaaS (servicio en red a clubes) |
+|---|---|---|
+| MIT, BSD, Apache-2.0 | ✅ Usar, conservando avisos | ✅ Usar, conservando avisos (Apache: NOTICE y patentes) |
+| GPL-3.0 (Padex) | ✅ Usar y estudiar | ⚠️ Un SaaS sin distribuir binarios no activa la GPL; distribuir un agente edge o un instalador sí. Mejor no copiar código; reimplementar desde las ideas. |
+| AGPL-3.0 (Ultralytics, BoxMOT) | ✅ | ❌ Salvo publicar todo el código del servicio o comprar licencia Enterprise de Ultralytics |
+| CC BY-NC-SA 4.0 (familia Joao) | ✅ Sólo estudio personal | ❌ Prohibido el uso comercial |
+| "Sólo investigación" (PadelVic) | ✅ Investigación | ❌ Sin derecho comercial ni para modelos que se desplieguen comercialmente (consultar) |
+| **Sin licencia** (10 de 15 repos; 11 con PadelVic) | 👁️ Leer para aprender; no copiar código ni usar pesos | ❌ |
+| PML 1.0 (RF-DETR `[plus]`) | Evitar | ❌ Evitar |
+| TensorRT (propietaria NVIDIA) | ✅ Uso | ✅ Uso; ⚠️ redistribuir librerías tiene condiciones |
+| Emisiones de TV (vídeos de PadelTracker100) | ⚠️ Descarga propia para investigación | ❌ No redistribuir fotogramas; revisar modelos entrenados con ellos |
+
+## Inventario
+
+| Componente | Licencia verificada | Fuente | Puede formar parte del producto |
+|---|---|---|---|
+| padex | GPL-3.0 | LICENSE | Referencia; copia sólo si aceptamos GPL |
+| padeltracker (+ `padel_ball_best.pt`) | Ninguna; pesos derivados de AGPL | árbol del repo | No |
+| padel-cv-pipeline | Ninguna (badge MIT sin fichero) | árbol del repo | No |
+| padel_analyzer | Ninguna | árbol del repo | No (pedir licencia: T-102) |
+| ball_tracking_padel | MIT © 2023 Michele Calvanese | LICENSE | **Sí** (ajuste de trayectorias) |
+| joao-padel_analytics | CC BY-NC-SA 4.0 | LICENSE | No |
+| padelytics-ai-system, muneebsaddal-… | Ninguna + código idéntico (por hash) a un repo NC-SA | hashes git | No |
+| yashsakhuja, shaylesh121, simrangupta, andresgilvicente | Ninguna | árbol del repo | No |
+| WASB-SBDT | MIT © 2023 NTT Communications | LICENSE | **Sí** (código). Pesos: por verificar |
+| PadelVic | "Research only" | README | Sólo I+D |
+| PadelTracker100 (etiquetas) | CC-BY-4.0 | API de Zenodo | Sí, con atribución (las etiquetas; no los vídeos) |
+| ultralytics 8.4.220 | AGPL-3.0 | PyPI | Fase personal sí; SaaS no sin licencia |
+| rfdetr 1.12.1 (N/S/M/L, Seg, Keypoint) | Apache-2.0 | LICENSE + README | **Sí** |
+| rfdetr[plus] (A/F/P/XL/2XL) | PML 1.0 | README | No |
+| supervision 0.32.3 | MIT | PyPI | Sí |
+| trackers 2.7.1 | Apache-2.0 | LICENSE | Sí |
+| ByteTrack | MIT | LICENSE | Sí |
+| BoT-SORT | MIT | LICENSE | Sí |
+| boxmot 26.0.0 | AGPL-3.0 | PyPI | No (SaaS) |
+| opencv-python 5.1 | Apache-2.0 | PyPI | Sí |
+| sahi 0.14.1 | MIT | PyPI | Sí |
+| onnxruntime(-gpu) 1.32 | MIT | PyPI | Sí |
+| torch 2.15 | BSD / Apache | PyPI | Sí |
+| numba 0.68 + llvmlite 0.50 | BSD-2-Clause; llvmlite: BSD-2-Clause y Apache-2.0 con excepción LLVM | PyPI (`pip show`) | Sí (dependencia del núcleo desde T-028) |
+| tensorrt 11.5 | Propietaria | PyPI | Uso sí; redistribución condicionada |
+| mlflow 3.18 | Apache-2.0 | PyPI | Sí (herramienta interna) |
+| cvzone 2.0 | MIT | PyPI | Sí (la librería; **no** el curso de pago) |
+| CVAT | MIT | LICENSE | Sí (herramienta interna) |
+| FFmpeg | LGPL-2.1+ (GPL con ciertos codecs) | conocido; **verificar el build concreto** | Sí, enlazando o como proceso aparte |
+| CVZone, proyecto de pádel | Desconocida (membresía de pago) | — | Pendiente de leer las condiciones (T-101) |
+
+## Implicaciones para la arquitectura
+
+1. **Núcleo con licencia permisiva:** nuestro código + MIT/BSD/Apache. Los componentes AGPL (Ultralytics) quedan
+   **detrás de una interfaz `Detector`**, para poder cambiarlos por RF-DETR sin tocar el resto. Ya es así en el
+   diseño: `detection/` está aislado.
+2. **Procedencia de pesos:** cada modelo entrenado se registra en MLflow con los datasets, sus licencias y el
+   commit. Un modelo entrenado con PadelVic o con fotogramas de TV se marca `research_only` y el pipeline de
+   producción lo rechaza (T-150).
+3. **Formatos seguros:** los pesos de terceros sólo se cargan en sandbox y se convierten a ONNX o safetensors
+   antes de usarse fuera del sandbox.
+4. Antes del SaaS: revisión legal (Ultralytics, Padex si se copia algo, origen de todos los datos y
+   consentimientos).

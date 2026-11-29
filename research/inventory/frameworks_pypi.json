@@ -1,0 +1,138 @@
+{
+ "schema": "padel-frameworks-pypi/v1",
+ "source": "https://pypi.org/pypi/<pkg>/json",
+ "packages": {
+  "ultralytics": {
+   "version": "8.4.220",
+   "released": "2026-11-26T18:17:26",
+   "license_field": "AGPL-3.0",
+   "license_classifiers": [
+    "GNU Affero General Public License v3 or later (AGPLv3+)"
+   ],
+   "requires_python": ">=3.8"
+  },
+  "rfdetr": {
+   "version": "1.12.1",
+   "released": "2026-11-12T13:25:15",
+   "license_field": "Apache License 2.0",
+   "license_classifiers": [
+    "Apache Software License"
+   ],
+   "requires_python": ">=3.10"
+  },
+  "supervision": {
+   "version": "0.32.3",
+   "released": "2026-11-26T09:34:42",
+   "license_field": "MIT",
+   "license_classifiers": [],
+   "requires_python": ">=3.10"
+  },
+  "trackers": {
+   "version": "2.7.1",
+   "released": "2026-11-27T07:03:32",
+   "license_field": "Apache License 2.0",
+   "license_classifiers": [
+    "Apache Software License"
+   ],
+   "requires_python": ">=3.10"
+  },
+  "boxmot": {
+   "version": "26.0.0",
+   "released": "2026-10-27T11:38:12",
+   "license_field": "AGPL-3.0",
+   "license_classifiers": [
+    "GNU Affero General Public License v3 or later (AGPLv3+)"
+   ],
+   "requires_python": "<3.14,>=3.10"
+  },
+  "opencv-python": {
+   "version": "5.1.0.95",
+   "released": "2026-11-17T14:37:01",
+   "license_field": "Apache 2.0",
+   "license_classifiers": [
+    "Apache Software License"
+   ],
+   "requires_python": ">=3.6"
+  },
+  "cvzone": {
+   "version": "2.0.0",
+   "released": "2026-06-08T10:59:12",
+   "license_field": "MIT",
+   "license_classifiers": [
+    "MIT License"
+   ],
+   "requires_python": ">=3.6"
+  },
+  "onnxruntime-gpu": {
+   "version": "1.32.0",
+   "released": "2026-11-13T10:08:45",
+   "license_field": "MIT License",
+   "license_classifiers": [
+    "MIT License"
+   ],
+   "requires_python": ">=3.11"
+  },
+  "onnxruntime": {
+   "version": "1.32.0",
+   "released": "2026-11-13T11:05:56",
+   "license_field": "MIT License",
+   "license_classifiers": [
+    "MIT License"
+   ],
+   "requires_python": ">=3.11"
+  },
+  "tensorrt": {
+   "version": "11.5.0.63",
+   "released": "2026-11-17T20:32:48",
+   "license_field": "Proprietary",
+   "license_classifiers": [
+    "Other/Proprietary License"
+   ],
+   "requires_python": ">=3.8"
+  },
+  "torch": {
+   "version": "2.15.0",
+   "released": "2026-10-28T15:16:25",
+   "license_field": "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clau\u2026",
+   "license_classifiers": [],
+   "requires_python": ">=3.11"
+  },
+  "mlflow": {
+   "version": "3.18.0",
+   "released": "2026-11-03T23:46:06",
+   "license_field": "Copyright 2018 Databricks, Inc.  All rights reserved.\n      \u2026",
+   "license_classifiers": [
+    "Apache Software License"
+   ],
+   "requires_python": ">=3.10"
+  },
+  "sahi": {
+   "version": "0.14.1",
+   "released": "2026-11-24T09:17:52",
+   "license_field": "MIT",
+   "license_classifiers": [
+    "MIT License"
+   ],
+   "requires_python": ">=3.10"
+  },
+  "lap": {
+   "version": "0.5.14",
+   "released": "2026-11-03T12:31:11",
+   "license_field": "BSD-2-Clause",
+   "license_classifiers": [],
+   "requires_python": ">=3.7"
+  },
+  "inference": {
+   "version": "1.9.0",
+   "released": "2026-11-27T18:34:52",
+   "license_field": "",
+   "license_classifiers": [
+    "Apache Software License"
+   ],
+   "requires_python": "<3.14,>=3.10"
+  },
+  "sports": {
+   "error": "HTTP Error 404: Not Found"
+  }
+ }
+}

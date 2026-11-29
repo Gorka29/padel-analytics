@@ -1,0 +1,68 @@
+# Arquitectura
+
+Estado: **objetivo de diseño tras la Fase 0**. Las piezas marcadas *(B-xx)* dependen de un benchmark. Las
+decisiones y su evidencia están en `DECISIONS.md`.
+
+## Principios
+
+Local-first · zero-token inference · modular · reproducible · data-driven · real-time ready · GPU portable ·
+privacy by design · license compliance. Ningún benchmark ni capacidad inventados.
+
+## Topología física
+
+```
+┌──────────── Pista ────────────┐        ┌──────── Mac mini M4 (24 GB) ─────────┐
+│ Cámara IP fija ── RTSP/H.264 ─┼──LAN──▶│ Orquestación: Claude Code (harness)  │
+│ (¿audio?)                     │        │ Grabación de segmentos (FFmpeg)      │
+└───────────────────────────────┘        │ Analyze (CPU/MPS), MLflow, CVAT      │
+                                         │ Almacenamiento: SSD 1 TB             │
+                                         └───────────────┬──────────────────────┘
+                                                         │ Tailscale + SSH (rsync, git)
+                                         ┌───────────────▼──────────────────────┐
+                                         │ PC Ryzen 7 5800X + RTX 3080 (WSL2)   │
+                                         │ Cola GPU (1 trabajo a la vez)        │
+                                         │ Detect: PyTorch → ONNX → TensorRT    │
+                                         │ Entrenamiento (MLflow → Mac)         │
+                                         └──────────────────────────────────────┘
+                     RunPod (4090/5090): sólo con autorización explícita y presupuesto
+```
+
+## Pipeline lógico
+
+```
+Ingesta        Detect (GPU)                      Analyze (CPU)                          Salidas
+───────        ────────────                      ─────────────                          ───────
+RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02) ─▶ métricas      informe JSON / Parquet
+  FFmpeg   ─▶  pelota (B-03)   ─┼─ detections ─▶ trayectorias, botes, paredes          dashboard / reproductor
+  audio    ─▶  golpes por audio ┘   .jsonl       golpes (audio + pose) ─▶ puntos       highlights
+               pose (tobillos, brazos)           reglas → propuesta de punto → revisión humana → marcador
+```
+
+## Contratos entre etapas
+
+| Contrato | Formato | Versionado |
+|---|---|---|
+| Calibración | `calib.json` (homografía + puntos de referencia + error) | por cámara y fecha |
+| Detecciones | `detections.jsonl[.gz]` (`padel.detections_io`) → Parquet cuando sea grande | Cabecera `padel-detections` v1 (`version`, `fps`, `image_size`, `meta`); lector/escritor validan, `.gz`, truncado tolerante (T-005) |
+| Tracks y eventos | Parquet + JSON de eventos | ídem |
+| Modelos | ONNX / safetensors + ficha (datasets, licencias, métricas, commit) | MLflow Model Registry |
+
+## Modos de ejecución
+
+| Modo | Latencia objetivo | Diseño |
+|---|---|---|
+| Offline (vídeo grabado) | Ninguna | Por lotes. Puede usar post-procesos que miran al futuro (suavizado bidireccional, consolidación de tracks). |
+| Near-real-time | Estadísticas con < 10 s de retraso | RTSP → segmentos de N s → detect → analyze incremental. Sólo algoritmos causales o con ventana fija. |
+| Tiempo real | Por definir tras B-04 | Requiere detect a ≥ fps de la cámara en la 3080 (p95). **No se promete hasta medirlo.** |
+
+## Módulos del repositorio (actual → objetivo)
+
+| Módulo | Estado |
+|---|---|
+| `padel.court`, `padel.sim` | Hecho y testeado (T-001); cámara completa desde la homografía y validación de la calibración (ADR-005, T-008) |
+| `padel.tracking.players` | Tracker P1–P4 testeado en sintético (T-002) con punto de apoyo sin sesgo (T-007). Validar contra PadelTracker100 (B-02) |
+| `padel.tracking.ball`, `padel.tracking.ball_events` | Eventos de pelota con modelo balístico por tramos (T-003, ADR-005), sólo sintético; robustez en T-027, velocidad en T-028 |
+| `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01 |
+| `padel.detections_io` | Formato de detecciones hecho (T-005, ver su docstring); lector FFmpeg / RTSP por hacer (T-032) |
+| `padel.bench` | Métricas del protocolo + `padel bench score` (T-130); `bench run` con suites por hacer (T-137) |
+| `padel.gpuq` | Por hacer: cola GPU remota (ver `GPU_EXECUTION.md`) |

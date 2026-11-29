@@ -1,0 +1,112 @@
+{
+ "schema": "padel-models/v1",
+ "verified_on": "2026-11-29",
+ "note": "Ningún peso se ha cargado ni ejecutado. Formato pickle (.pt/.pth) = ejecución de código al cargar: sólo en sandbox y tras revisión.",
+ "models": [
+  {
+   "id": "padeltracker-padel_ball_best",
+   "repo": "padeltracker",
+   "file": "models/padel_ball_best.pt",
+   "bytes": 6320483,
+   "arch": "YOLOv8n fine-tuned",
+   "task": "ball",
+   "format": "pickle",
+   "weights_license": "NINGUNA (repo sin licencia) + derivado de Ultralytics AGPL-3.0",
+   "training_data": "PadelTracker100 (2 vídeos)",
+   "reported": {
+    "mAP50": 0.9103,
+    "mAP50_95": 0.6397,
+    "P": 0.8811,
+    "R": 0.8625,
+    "split": "aleatorio por fotograma 80/10/10 -> fuga train/test"
+   },
+   "evidence": "código del split leído"
+  },
+  {
+   "id": "padex-weights",
+   "repo": "padex",
+   "files": [
+    "yolo26m.pt",
+    "yolo26m-pose.pt",
+    "ball_detection_TrackNet.pt",
+    "ball_detection_TrackNetV3.pt"
+   ],
+   "hosting": "GitHub Releases v0.1.0 (descarga automática al usar)",
+   "format": "pickle",
+   "provenance": "no documentada; TrackNetV3 = arquitectura qaz812345 (bádminton); TrackNet = BallTrackerNet 640x360",
+   "weights_license": "unverified",
+   "evidence": "código leído"
+  },
+  {
+   "id": "padel_analyzer-tracknet_padel",
+   "repo": "padel_analyzer",
+   "file": "backend/models/tracknet_padel.pt",
+   "in_repo": false,
+   "reported": {
+    "P": 0.6346,
+    "R": 0.6346,
+    "tol_px": 15,
+    "visible_labels": 52,
+    "split": "rally reservado (group-safe)"
+   },
+   "weights_license": "NINGUNA",
+   "evidence": "registry leído"
+  },
+  {
+   "id": "muneebsaddal-yolo-set",
+   "repo": "muneebsaddal-padel-analytics-system",
+   "files": [
+    "ball_detection_final_v1_best.pt",
+    "court_keypoints_no_cage_v1_best.pt",
+    "players_detection_zenodo_rf_v2_fast_best.pt",
+    "players_pose_finish_from_baseline_best.pt"
+   ],
+   "format": "pickle",
+   "weights_license": "NINGUNA + código derivado de un repo CC BY-NC-SA",
+   "evidence": "verified"
+  },
+  {
+   "id": "joao-tracknet-v2",
+   "repo": "joao-padel_analytics",
+   "hosting": "Google Drive",
+   "weights_license": "CC-BY-NC-SA-4.0 (repo)",
+   "used_by": [
+    "padel-cv-pipeline"
+   ],
+   "evidence": "README leído"
+  },
+  {
+   "id": "wasb-zoo",
+   "repo": "wasb-sbdt",
+   "hosting": "Google Drive",
+   "sports": [
+    "soccer",
+    "tennis",
+    "badminton",
+    "volleyball",
+    "basketball"
+   ],
+   "padel": false,
+   "code_license": "MIT",
+   "weights_license": "unverified",
+   "evidence": "verified"
+  },
+  {
+   "id": "ultralytics-yolo",
+   "family": [
+    "YOLOv8",
+    "YOLO11",
+    "YOLO26"
+   ],
+   "license": "AGPL-3.0 (código y pesos oficiales)",
+   "pypi": "ultralytics 8.4.220 (2026-11-26)",
+   "evidence": "verified"
+  },
+  {
+   "id": "rf-detr",
+   "license": "Apache-2.0 para N/S/M/L detección, Seg y Keypoint; PML 1.0 para Atto/Femto/Pico/XL/2XL ([plus])",
+   "pypi": "rfdetr 1.12.1 (2026-11-12)",
+   "evidence": "verified"
+  }
+ ]
+}

@@ -27,6 +27,7 @@ pared. Alturas y velocidades 3D del ajuste son internas y no se exponen.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -34,6 +35,7 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 
 from padel.court import COURT_LENGTH, COURT_WIDTH, G, PinholeCamera
+from padel.tracking._chain_kernel import fit_chain_kernel
 
 # plano: (eje normal, valor, signo de la normal hacia dentro de la pista)
 PLANES: dict[str, tuple[int, float, int]] = {
@@ -110,8 +112,34 @@ def _n_unknowns(contacts: list[Contact]) -> int:
 
 
 def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
-              iters: int = 2) -> ChainFit:
-    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados."""
+              iters: int = 2, *, P: np.ndarray | None = None) -> ChainFit:
+    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados.
+
+    Usa el núcleo compilado (`_chain_kernel`, T-028); `_fit_chain_numpy` es la referencia.
+    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces."""
+    m = len(contacts)
+    ct = np.empty(m)
+    caxis = np.empty(m, np.int64)
+    cval = np.zeros(m)
+    ckap = np.empty(m)
+    for k, c in enumerate(contacts):
+        ct[k], ckap[k] = c.t, c.kappa
+        if c.plane == FREE:
+            caxis[k] = -1
+        else:
+            caxis[k], cval[k], _ = PLANES[c.plane]
+    ok, rss, n_rows, pts, vin, vout = fit_chain_kernel(
+        cam.P if P is None else P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
+        ct, caxis, cval, ckap, iters, G)
+    if not ok:
+        return ChainFit(contacts, np.inf, n_rows, ok=False)
+    out = [Contact(c.t, c.plane, c.kappa, pts[k], vin[k], vout[k]) for k, c in enumerate(contacts)]
+    return ChainFit(out, rss, n_rows)
+
+
+def _fit_chain_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+                     iters: int = 2) -> ChainFit:
+    """Versión de referencia en numpy de `fit_chain` (la de T-003), para los tests de equivalencia."""
     P = cam.P
     n_z = _n_unknowns(contacts)
     # estado al inicio de cada tramo como función lineal de z: pos = Pm z + pb, vel = Vm z + vb
@@ -203,7 +231,8 @@ def contact_valid(c: Contact, prm: EventParams) -> bool:
     axis, _, sign = PLANES[c.plane]
     if not (sign * c.v_in[axis] < 0 < sign * c.v_out[axis]):
         return False
-    if np.linalg.norm(c.v_out - c.v_in) < prm.min_dv:
+    dv = c.v_out - c.v_in
+    if math.sqrt(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]) < prm.min_dv:
         return False
     x, y, z = c.point
     m = prm.plane_margin
@@ -277,7 +306,11 @@ class _Segmenter:
         self.cam, self.tv, self.uvv, self.sigma, self.dt, self.prm = cam, tv, uvv, sigma, 1.0 / fps, prm
         self.per = prm.bic_per_param if prm.bic_per_param is not None else np.log(2 * len(tv))
         self._kinv = np.linalg.inv(cam.K)
+        self._P = np.ascontiguousarray(cam.P)
         self._plaus_cache: dict[tuple[str, int], bool] = {}
+        # resultado final por (plano, instante exacto): la búsqueda repite los mismos instantes
+        # de la rejilla miles de veces y el cálculo completo costaba ~20 % del total (T-028)
+        self._plaus_exact: dict[tuple[str, float], bool] = {}
 
     # ------------------------------------------------------------ plausibilidad (T-028)
     def plausible(self, plane: str, ts: float) -> bool:
@@ -287,6 +320,12 @@ class _Segmenter:
         izquierda con la pelota en el centro de la pista)."""
         if plane == FREE:
             return True
+        hit = self._plaus_exact.get((plane, ts))
+        if hit is None:
+            hit = self._plaus_exact[(plane, ts)] = self._plausible(plane, ts)
+        return hit
+
+    def _plausible(self, plane: str, ts: float) -> bool:
         # lejos de toda observación (hueco por oclusión en el contacto) la interpolación corta la
         # esquina de la "V" del rebote y puede caer fuera del plano real: no se filtra
         k = np.searchsorted(self.tv, ts)
@@ -312,21 +351,24 @@ class _Segmenter:
         return ok
 
     # ------------------------------------------------------------ costes
-    def _cost(self, contacts: list[Contact], m: np.ndarray) -> float:
+    def _cost(self, contacts: list[Contact], m: slice) -> float:
         tv = self.tv[m]
         if len(tv) < 4 or any(c.t <= tv[0] or c.t >= tv[-1] for c in contacts):
             return np.inf  # un contacto necesita observaciones a ambos lados
-        fit = fit_chain(self.cam, tv, self.uvv[m], contacts, self.prm.reweight_iters)
+        fit = fit_chain(self.cam, tv, self.uvv[m], contacts, self.prm.reweight_iters, P=self._P)
         if not fit.ok or not all(contact_valid(c, self.prm) for c in fit.contacts):
             return np.inf
         n_free = sum(c.plane == FREE for c in contacts)
         return fit.rss / self.sigma**2 + self.per * _n_params(contacts) + self.prm.free_penalty * n_free
 
     def local_cost(self, contacts: list[Contact], lo: float, hi: float) -> float:
-        return self._cost([c for c in contacts if lo < c.t < hi], (self.tv > lo) & (self.tv < hi))
+        # tv está ordenado: lo < tv < hi es un corte (vista, sin copiar) en lugar de una máscara
+        i = int(np.searchsorted(self.tv, lo, side="right"))
+        j = int(np.searchsorted(self.tv, hi, side="left"))
+        return self._cost([c for c in contacts if lo < c.t < hi], slice(i, j))
 
     def global_cost(self, contacts: list[Contact]) -> float:
-        return self._cost(contacts, np.ones(len(self.tv), bool))
+        return self._cost(contacts, slice(None))
 
     def window(self, contacts: list[Contact], t_new: float, min_obs: int = 3) -> tuple[float, float]:
         """Ventana local: entre el 2º contacto vecino a cada lado (o los extremos), ampliada

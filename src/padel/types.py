@@ -21,6 +21,7 @@ class PlayerDetection:
     conf: float
     keypoints: list[tuple[float, float, float]] | None = None  # (u, v, conf) formato COCO-17
     embedding: list[float] | None = None  # descriptor de apariencia opcional (re-id)
+    track_id: int | None = None  # id de un tracker externo o del GT (benchmarks, T-130)
 
     def foot_point(self) -> tuple[float, float]:
         """Punto de apoyo en el suelo: media de tobillos si son fiables, si no base del bbox."""

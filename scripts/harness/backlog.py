@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROADMAP = Path(__file__).resolve().parents[2] / "docs" / "ROADMAP.md"
 TASK = re.compile(r"^- \[(?P<st>[ x~])\] (?P<id>T-\d{3}) — (?P<title>.*?)(?: \(deps: (?P<deps>[^)]*)\))?(?P<tags>(?: #\w+)*)\s*$")
-BLOCKING_TAGS = {"gpu", "data", "human"}
+BLOCKING_TAGS = {"gpu", "data", "human", "hold"}
 
 
 def parse():
