@@ -696,5 +696,6 @@ implementación de `main`.
   Docs: `ARCHITECTURE.md` (Modelos y `padel.detection`), enlace a ADR-013 en `LICENSE_AUDIT.md`.
 - **Tests:** `tests/test_model_card.py` cubre SC1–SC10 (37 tests, pesos ficticios) y el núcleo ligero en subproceso.
 - **Métricas reales:** gate completo `pytest -m "not gpu and not e2e"` en verde (437 previos + 37 nuevos); `ruff check` limpio.
-- **Problemas:** ninguno. Sin adaptadores todavía: la regla sólo protege cuando B-01/ADR-006 los hagan cargar por `load_weights`.
-- **Siguiente:** adaptadores de `Detector` usando `load_weights`; revisar `LicenseRef-padel-own` antes del SaaS.
+- **Revisión:** `version` se compara exacta (`1.0` y `true` rechazados) y las licencias no ASCII (`mıt`, `ſ`) nunca se normalizan a una permitida.
+- **Problemas / riesgos abiertos:** sin adaptadores todavía (la regla sólo protege cuando B-01/ADR-006 los hagan cargar por `load_weights`); un modelo afinado desde pesos AGPL o sin licencia pasa como `production`; la ficha no tiene ancla de confianza; `.pt`/pickle no se rechazan por extensión; `ALLOWED_LICENSES` no está documentada.
+- **Siguiente:** T-200 (`base_weights`), T-201 (ancla de confianza), T-202 (extensiones inseguras), T-203 (fuente única de licencias); adaptadores de `Detector` usando `load_weights`; revisar `LicenseRef-padel-own` antes del SaaS.

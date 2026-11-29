@@ -198,6 +198,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     cada `RESULT: … — idle|locked|waiting|failed` y por el límite de uso (con y sin hora de reinicio), y el
     stash de restos rastreados; cada test comprueba el código de salida y el número de invocaciones del
     simulado. Ningún test usa red ni `gh` real, y el gate rápido sigue < 90 s.
+- [ ] T-200 — Ficha de modelo: declarar los pesos preentrenados de partida (`base_weights`) y su licencia (deps: T-150)
+  Hoy un modelo afinado desde pesos AGPL o sin licencia pasa como `production`. Criterio: campo `base_weights`
+  (nombre, SHA-256, licencia) validado con la misma lista de permitidas, o regla explícita documentada; tests
+  con ficha cuyo origen es AGPL/sin licencia rechazada por `load_weights`.
+- [ ] T-201 — Ancla de confianza de la ficha antes del SaaS: ficha firmada o registrada en MLflow Model Registry (deps: T-150) #human
+  Criterio: decisión (ADR) y verificación en `load_weights` de que la ficha no ha sido manipulada junto a los pesos.
+- [ ] T-202 — `load_weights` rechaza en producción extensiones fuera de «Formatos seguros» (`.pt`/pickle) (deps: T-150)
+  Criterio: test con pesos `.pt` ficticios rechazados en producción con causa nombrada y aceptados en modo
+  investigación con aviso; lista de extensiones tomada de `LICENSE_AUDIT.md`.
+- [ ] T-203 — Documentar `ALLOWED_LICENSES` en `LICENSE_AUDIT.md` o derivarla de una única fuente (deps: T-150)
+  Criterio: un test comprueba que la lista del código y la del documento coinciden (o el documento se genera).
 - [ ] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
