@@ -573,3 +573,15 @@ implementación de `main`.
 - **Guardas (#human):** el guard actual deja pasar `git -C . push` y `git -c … push --force` (comprobado). El
   guard reforzado y las reglas de permisos están en `scripts/harness/proposed/`; los aplica una persona (T-197).
 - **Siguiente:** T-197 (aplicar guardas) y T-198 (primer sprint atendido, paso a paso).
+
+## 2026-11-29 — T-197 Guardas aplicadas
+
+- **Qué:** el usuario ejecutó `scripts/harness/apply_guard_update.sh` fuera de Claude Code y subió `c3e5fde`
+  (`.claude/settings.json` y `scripts/harness/hooks/guard_bash.py`, idéntico a la versión propuesta).
+- **Comprobado contra el hook instalado:** bloquea `git -C . push origin main`, `git -c a.b=1 push --force` y
+  `gh pr merge` con y sin `HARNESS_ALLOW_PUSH`; `git push -u origin claude/x` sólo pasa con
+  `HARNESS_ALLOW_PUSH=1`; `ship_pr.py` y `git status` pasan. `doctor.py --offline`: sin FAIL.
+- **Observado:** el guard analiza el texto de la orden y falla cerrado, así que también bloquea órdenes
+  inofensivas que sólo mencionan lo prohibido (un heredoc que cita `gh pr merge`, o leer `.claude/settings.json`
+  con `python3 -c`). Es el comportamiento buscado; para escribir texto así se usan las herramientas de edición.
+- **Siguiente:** T-198 (primer sprint atendido con `gh` autenticado).

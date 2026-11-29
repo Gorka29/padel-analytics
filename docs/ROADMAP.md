@@ -147,7 +147,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [x] T-194 — `verify_task.py`, `sprint_lock.py` y `doctor.py` (deps: T-190)
 - [x] T-195 — Marcadores `QA-PASS`/`QA-FAIL`/`PR-REVIEW` ligados al SHA: `post_pr_comment.py` y `pr_labels.py` (deps: T-190)
 - [x] T-196 — `dev_loop.sh`: un paso de `/sprint next` por sesión; stash con nombre en vez de `reset --hard` (deps: T-192)
-- [ ] T-197 — Aplicar las guardas propuestas: `scripts/harness/apply_guard_update.sh` (deps: T-190) #human
+- [x] T-197 — Aplicar las guardas propuestas: `scripts/harness/apply_guard_update.sh` (deps: T-190) #human
+  Hecho el 2026-11-29 por el usuario (`c3e5fde`): `doctor.py --offline` en PASS en `guard-up-to-date` y
+  `settings-deny-merge`; el guard instalado bloquea `git -C . push`, `git -c … push --force` y `gh pr merge`.
   Revisar `git diff --no-index scripts/harness/hooks/guard_bash.py scripts/harness/proposed/guard_bash.py` y
   `scripts/harness/proposed/settings.patch.json`, ejecutarlo fuera de Claude Code y comprobar que
   `doctor.py --offline` deja de avisar en `guard-up-to-date` y `settings-deny-merge`. Cierra el agujero de
