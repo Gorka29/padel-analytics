@@ -673,6 +673,21 @@ implementación de `main`.
 - **Problemas:** ninguno. Un paso sin `result` (timeout) no aporta turnos al presupuesto (documentado).
 - **Siguiente:** T-151 / T-150.
 
+## 2026-11-30 — T-196 / T-170 Varios eventos `result` en un paso (corrección)
+
+- **Fallo real** en la primera noche desatendida: en el paso 29 (`/dev T-150`) el orquestador dejó la revisión
+  adversarial y la de licencias en segundo plano. `claude -p` se reanudó al volver cada subagente y emitió
+  cuatro eventos `result` (17, 1, 0 y 3 turnos); el `RESULT: 21 dev T-150 — ok` iba en el tercero.
+  `dev_loop.sh` sólo miraba el primero y contó el paso como fallo (1/2): dos seguidos habrían parado el bucle
+  sin motivo. Además, `ledger.py` sólo contaba los turnos del último evento (3 de 21).
+- **Arreglo:** `summary_line` busca la última línea `RESULT:` en todos los eventos y suma turnos y duración;
+  `ledger.parse_result` suma las cifras de todos los eventos (LG1 actualizado: el diseño de T-170 decía "el
+  último", y se corrige en `docs/designs/T-170.md`). `/sprint`, `/dev` y `/pr-review` piden lanzar los
+  subagentes en primer plano para que un paso no termine esperando.
+- **Tests:** `fake_claude.py` admite eventos `result` extra (`before`/`after`); DL8 reproduce el caso real
+  (sin falso fallo, 21 turnos y 378 000 ms en el ledger) y DL9 comprueba que sin `RESULT` en ningún evento sigue
+  siendo fallo. Gate en verde.
+
 ## 2026-11-29 — T-150 Ficha de modelo + bloqueo de modelos `research_only`
 
 - **Qué:** `src/padel/model_card.py` (sólo stdlib): ficha `<pesos>.card.json`, `load_weights` (producción por defecto,

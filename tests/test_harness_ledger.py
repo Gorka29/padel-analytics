@@ -20,7 +20,9 @@ def _write_log(path: Path, events: list[dict]) -> Path:
     return path
 
 
-def test_lg1_parse_result_uses_last_result_event(tmp_path):
+def test_lg1_parse_result_sums_every_result_event(tmp_path):
+    """Corregido el 2026-11-30: con subagentes en segundo plano, `claude -p` emite un `result` por tramo
+    (visto en el paso 29 de la primera noche: 17, 1, 0 y 3 turnos). Contar sólo el último infravaloraba."""
     log = _write_log(tmp_path / "l.jsonl", [
         {"type": "result", "num_turns": 1, "duration_ms": 10, "usage": {"input_tokens": 1}},
         {"type": "assistant"},
@@ -29,7 +31,7 @@ def test_lg1_parse_result_uses_last_result_event(tmp_path):
                    "cache_read_input_tokens": None}},
     ])
     got = ledger.parse_result(log)
-    assert got == {"num_turns": 9, "duration_ms": 90, "input_tokens": 5, "output_tokens": 6,
+    assert got == {"num_turns": 10, "duration_ms": 100, "input_tokens": 6, "output_tokens": 6,
                    "cache_creation_input_tokens": 7, "cache_read_input_tokens": None}
 
 
