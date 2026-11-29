@@ -46,6 +46,7 @@ def harness_env(tmp: Path, **extra: str) -> dict:
         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x",
         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x",
         "LANG": "en_US.UTF-8",
+        "GIT_CONFIG_NOSYSTEM": "1",
     }
     env.update(extra)
     return env

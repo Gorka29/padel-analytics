@@ -610,3 +610,7 @@ implementación de `main`.
 - **Problemas:** ninguno en los hooks (no se tocan). El argv real lleva `/sprint next ` con espacio final; los tests
   comprueban por prefijo.
 - **Siguiente:** T-170 (reutiliza el `claude` simulado).
+
+## 2026-11-29 — T-199 ronda de revisión
+- DL6 ahora usa reinicio a +3000 s y acepta 3030..3061 s (tolera 30 s de retraso del runner, detecta un sleep sin el +60);
+  docstring del módulo actualizado; `harness_env` fija `GIT_CONFIG_NOSYSTEM=1`.
