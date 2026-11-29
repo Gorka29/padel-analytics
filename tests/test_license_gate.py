@@ -224,3 +224,63 @@ def test_committed_policy_has_no_exceptions_and_ultralytics_pending():
     policy = json.loads((ROOT / "research/inventory/license_exceptions.json").read_text())
     assert policy["exceptions"] == []
     assert "T-153" in policy["pending"]["ultralytics"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["MIT) GPL-3.0", "MIT AND AND GPL-3.0", "(MIT AND GPL-3.0", "MIT AND", "AND MIT", "MIT OR", "MIT WITH", "()"],
+)
+def test_h1_malformed_expression_fails_closed(text):
+    assert lg.classify_license(text)[0] == "unrecognized"
+
+
+@pytest.mark.parametrize(
+    "text,cat",
+    [
+        ("Apache License, Version 2.0", "permissive"),
+        ("BSD License, Version 3", "permissive"),
+        ("GPL-3.0/MIT", "gpl"),  # `/` cuenta como AND (conservador)
+        ("MIT; GPL-3.0", "gpl"),  # `;` cuenta como AND
+        ("MIT, GPL-3.0", "gpl"),  # la coma no separa: el término entero se clasifica
+        ("(MIT OR Apache-2.0) AND BSD-3-Clause", "permissive"),
+    ],
+)
+def test_m3_separators_are_conservative(text, cat):
+    assert lg.classify_license(text)[0] == cat
+
+
+def test_m4_multiple_classifiers_are_anded(tmp_path, capsys):
+    entry = pkg("multi", "UNKNOWN")
+    entry["Classifiers"] = ["License :: OSI Approved :: MIT License",
+                            "License :: OSI Approved :: GNU General Public License v3 (GPLv3)"]
+    code, out = run(tmp_path, capsys, [entry], ["multi"])
+    assert code == 1 and [n for n, _ in fails(out)] == ["multi"]
+
+
+@pytest.mark.parametrize(
+    "policy,graph,packages",
+    [
+        ({"exceptions": [{"package": "a", "license": 3, "reason": "x", "decided_by": "y"}], "pending": {}},
+         None, None),
+        ({"exceptions": [], "pending": []}, None, None),
+        (None, [], None),
+        (None, {"production": ["a"], "requires": {"a": ["no es ((un requisito"]}}, None),
+        (None, {"production": [3]}, None),
+        (None, None, [{"Name": "a", "Version": "1", "License": 5}]),
+    ],
+)
+def test_h2_malformed_inputs_exit_2(tmp_path, capsys, policy, graph, packages):
+    inp, gr, pol = tmp_path / "i.json", tmp_path / "g.json", tmp_path / "p.json"
+    inp.write_text(json.dumps(packages if packages is not None else [pkg("a", "MIT")]))
+    gr.write_text(json.dumps(graph if graph is not None else {"production": ["a"]}))
+    pol.write_text(json.dumps(policy if policy is not None else EMPTY_POLICY))
+    assert lg.main(["--input", str(inp), "--graph", str(gr), "--policy", str(pol)]) == 2
+
+
+def test_m2_duplicate_normalized_names_take_worst(tmp_path, capsys):
+    pk = [pkg("Foo_Bar", "GPL-3.0"), pkg("foo.bar", "MIT")]
+    code, out = run(tmp_path, capsys, pk, ["foo-bar"])
+    assert code == 1
+    pk.reverse()
+    code, _ = run(tmp_path, capsys, pk, ["foo-bar"])
+    assert code == 1

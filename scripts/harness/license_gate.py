@@ -44,7 +44,7 @@ _PERMISSIVE = re.compile(
     r"\bMPL\b|Mozilla Public|LGPL|Lesser General|Library General|LLVM-exception|\bHPND\b",
     re.IGNORECASE,
 )
-_TOKEN = re.compile(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|/|;|,")
+_TOKEN = re.compile(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|/|;")
 
 
 def classify_term(term: str) -> str:
@@ -85,6 +85,7 @@ def classify_license(text: str) -> tuple[str, str]:
     if not toks:
         return "unknown", text or ""
     pos = 0
+    bad = False  # sintaxis rota (operador sin operando, paréntesis desparejado): falla cerrado
 
     def worse(a, b):
         return a if RANK[a[0]] >= RANK[b[0]] else b
@@ -93,54 +94,62 @@ def classify_license(text: str) -> tuple[str, str]:
         return a if RANK[a[0]] <= RANK[b[0]] else b
 
     def atom():
-        nonlocal pos
+        nonlocal pos, bad
         if pos < len(toks) and toks[pos] == "(":
             pos += 1
             r = or_expr()
-            if pos < len(toks) and toks[pos] == ")":
+            if r is None or pos >= len(toks) or toks[pos] != ")":
+                bad = True
+            else:
                 pos += 1
             return r
-        if pos < len(toks) and toks[pos] not in {")", "AND", "OR", "WITH", "/", ";", ","}:
+        if pos < len(toks) and toks[pos] not in {")", "AND", "OR", "WITH", "/", ";"}:
             term = toks[pos]
             pos += 1
             return (classify_term(term), term)
         return None
 
     def with_expr():
-        nonlocal pos
+        nonlocal pos, bad
         r = atom()
         while pos < len(toks) and toks[pos] == "WITH":
             pos += 1
             nxt = atom()
+            bad = bad or nxt is None
             r = nxt if r is None else (r if nxt is None else worse(r, nxt))
         return r
 
     def and_expr():
-        nonlocal pos
+        nonlocal pos, bad
         r = with_expr()
-        while pos < len(toks) and toks[pos] not in {"OR", "/", ")"}:
-            if toks[pos] in {"AND", ";", ","}:
+        if r is None and pos < len(toks) and toks[pos] != ")":
+            bad = True  # operador al principio, sin operando
+        while pos < len(toks) and toks[pos] not in {"OR", ")"}:
+            explicit = toks[pos] in {"AND", ";", "/"}
+            if explicit:
                 pos += 1
             nxt = with_expr()
             if nxt is None:
+                bad = bad or explicit
                 break
             r = nxt if r is None else worse(r, nxt)
         return r
 
     def or_expr():
-        nonlocal pos
+        nonlocal pos, bad
         r = and_expr()
-        while pos < len(toks) and toks[pos] in {"OR", "/"}:
+        while pos < len(toks) and toks[pos] == "OR":
             pos += 1
             nxt = and_expr()
+            bad = bad or nxt is None
             if nxt is not None:
                 r = nxt if r is None else better(r, nxt)
         return r
 
     result = or_expr()
-    while pos < len(toks):  # paréntesis sobrantes: se ignoran
-        pos += 1
-    return result if result is not None else ("unknown", text)
+    if bad or pos < len(toks) or result is None:  # sobran tokens: no se sabe leer
+        return "unrecognized", text
+    return result
 
 
 # ---------------------------------------------------------------- grafo / alcance
@@ -154,12 +163,36 @@ def _requirement():
     return Requirement
 
 
+def _parse_req(r):
+    """Requisito PEP 508; uno inválido es fallo de herramienta (código 2), no una traza."""
+    Requirement = _requirement()
+    if not isinstance(r, str):
+        raise ToolError(f"requisito con tipo inválido en el grafo: {r!r}")
+    try:
+        return Requirement(r)
+    except Exception as e:
+        raise ToolError(f"requisito inválido en el grafo: {r!r}: {e}") from e
+
+
+def validate_graph(graph) -> dict:
+    if not isinstance(graph, dict):
+        raise ToolError("grafo con formato inesperado (se esperaba un objeto JSON)")
+    prod, extras, requires = graph.get("production", []), graph.get("extras", {}), graph.get("requires", {})
+    if not isinstance(prod, list) or not isinstance(extras, dict) or not isinstance(requires, dict):
+        raise ToolError("grafo con formato inesperado (production: lista, extras/requires: objetos)")
+    for lst in [prod, *extras.values(), *requires.values()]:
+        if not isinstance(lst, list):
+            raise ToolError("grafo con formato inesperado (se esperaban listas de requisitos)")
+        for r in lst:
+            _parse_req(r)
+    return graph
+
+
 def _dep_names(reqs: list[str]) -> list[str]:
     """Nombres de los requisitos cuyo marcador (sin extra) se cumple."""
-    Requirement = _requirement()
     names = []
     for r in reqs:
-        req = Requirement(r)
+        req = _parse_req(r)
         if req.marker is None or req.marker.evaluate({"extra": ""}):
             names.append(norm(req.name))
     return names
@@ -182,11 +215,10 @@ def production_closure(graph: dict) -> set[str]:
 
 
 def extras_closure(graph: dict, production: set[str]) -> dict[str, set[str]]:
-    Requirement = _requirement()
     requires = {norm(k): v for k, v in graph.get("requires", {}).items()}
     out = {}
     for extra, roots in graph.get("extras", {}).items():
-        out[extra] = _closure([Requirement(r).name for r in roots], requires) - production
+        out[extra] = _closure([_parse_req(r).name for r in roots], requires) - production
     return out
 
 
@@ -208,7 +240,7 @@ def graph_from_metadata() -> dict:
         for x in EXTRAS:
             if req.marker.evaluate({"extra": x}):
                 graph["extras"][x].append(req.name)
-    todo = [Requirement(r).name for r in graph["production"]]
+    todo = [_parse_req(r).name for r in graph["production"]]
     todo += [n for v in graph["extras"].values() for n in v]
     while todo:
         n = norm(todo.pop())
@@ -241,8 +273,14 @@ def parse_packages(text: str) -> list[dict]:
         data = json.loads(text)
     except json.JSONDecodeError as e:
         raise ToolError(f"JSON de pip-licenses inválido: {e}") from e
-    if not isinstance(data, list) or not all(isinstance(p, dict) and "Name" in p for p in data):
-        raise ToolError("JSON de pip-licenses con formato inesperado (se esperaba lista con Name)")
+    if not isinstance(data, list) or not all(
+        isinstance(p, dict)
+        and isinstance(p.get("Name"), str)
+        and isinstance(p.get("License") or "", str)
+        and isinstance(p.get("Version") or "", str)
+        for p in data
+    ):
+        raise ToolError("JSON de pip-licenses con formato inesperado (Name/License/Version deben ser texto)")
     return data
 
 
@@ -295,10 +333,12 @@ def load_policy(path: Path) -> dict:
         raise ToolError("fichero de excepciones con formato inesperado")
     for ex in policy.get("exceptions", []):
         if not isinstance(ex, dict) or not all(
-            str(ex.get(k, "")).strip() for k in ("package", "license", "reason", "decided_by")
+            isinstance(ex.get(k), str) and ex[k].strip() for k in ("package", "license", "reason", "decided_by")
         ):
             raise ToolError(f"excepción inválida (faltan package/license/reason/decided_by): {ex}")
     pending = policy.get("pending", {})
+    if not isinstance(pending, dict) or not all(isinstance(v, str) for v in pending.values()):
+        raise ToolError("fichero de excepciones: `pending` debe ser un objeto nombre -> nota")
     return {
         "exceptions": policy.get("exceptions", []),
         "pending": {norm(k): v for k, v in pending.items()},
@@ -309,7 +349,15 @@ def load_policy(path: Path) -> dict:
 
 
 def evaluate(packages: list[dict], graph: dict, policy: dict) -> dict:
-    by_name = {norm(p["Name"]): p for p in packages}
+    by_name: dict[str, dict] = {}
+    for p in packages:  # nombres duplicados tras normalizar: se queda la licencia peor
+        n = norm(p["Name"])
+        old = by_name.get(n)
+        if old is None or RANK[classify_license(resolve_license(p)[0])[0]] > RANK[
+            classify_license(resolve_license(old)[0])[0]
+        ]:
+            by_name[n] = p
+    validate_graph(graph)
     prod = production_closure(graph)
     missing = sorted(n for n in prod if n not in by_name)
     if missing:
