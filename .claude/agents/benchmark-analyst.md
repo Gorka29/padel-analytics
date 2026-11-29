@@ -1,6 +1,7 @@
 ---
 name: benchmark-analyst
 description: Analista de benchmarks. Úsalo para interpretar benchmarks/results/*.json y runs de MLflow, detectar regresiones o fugas y proponer el siguiente experimento. No ejecuta trabajos de GPU.
+model: sonnet
 tools: Read, Grep, Glob, Bash
 ---
 Interpretas resultados siguiendo `docs/benchmarks/BENCHMARK_PROTOCOL.md`.

@@ -6,14 +6,14 @@ P1–P4, pelota, golpes, botes, puntos y estadísticas. Se desarrolla y se opera
 
 ```
 ┌──────────── HARNESS DE DESARROLLO ────────────┐   ┌──────── HARNESS DE OPERACIÓN ────────┐
-│ dev_loop.sh                                   │   │ orchestrate.sh / watch_inbox.sh       │
-│  └─ claude -p "/next-task T-XXX"   (Max)      │   │  └─ claude -p "/run-match video.mp4"  │
-│      ├─ lee CLAUDE.md + docs/ROADMAP.md       │   │      └─ subagente pipeline-operator   │
-│      ├─ subagentes cv-engineer / reviewer     │   │          ├─ status.sh (Tailscale/GPU) │
-│      ├─ implementa + tests con padel.sim      │   │          ├─ run_match.sh              │
-│      ├─ hook Stop: pytest + ruff (gate)       │   │          │   └─ RunPod: padel detect  │
-│      ├─ hook PreToolUse: guard_bash.py        │   │          └─ local: padel analyze      │
-│      └─ marca [x] + PROGRESS.md + commit      │   │      → runs/<job>/report.md           │
+│ dev_loop.sh: un paso por sesión               │   │ orchestrate.sh / watch_inbox.sh       │
+│  └─ claude -p "/sprint next"       (Max)      │   │  └─ claude -p "/run-match video.mp4"  │
+│      ├─ snapshot.py → tabla de decisión       │   │      └─ subagente pipeline-operator   │
+│      ├─ PO · TL · dev · QA · revisores · infra│   │          ├─ status.sh (Tailscale/GPU) │
+│      ├─ TDD con padel.sim + revisión adversar.│   │          ├─ run_match.sh              │
+│      ├─ ship_pr.py: gate → PR borrador        │   │          │   └─ RunPod: padel detect  │
+│      ├─ QA-PASS / PR-REVIEW ligados al SHA    │   │          └─ local: padel analyze      │
+│      └─ merge_pr.py: 12 gates → main          │   │      → runs/<job>/report.md           │
 └───────────────────────────────────────────────┘   └───────────────────────────────────────┘
 ```
 
@@ -36,17 +36,25 @@ de larga duración ligado a tu suscripción. Expórtalo como `CLAUDE_CODE_OAUTH_
 ## 2. Desarrollo autónomo
 
 ```bash
-scripts/harness/backlog.py summary            # qué hay hecho y qué es elegible
-MAX_ITERS=1 scripts/harness/dev_loop.sh       # primera vez: una sola tarea y revisas
-scripts/harness/dev_loop.sh                   # hasta 10 tareas seguidas
-touch .harness/STOP                           # parar tras la iteración actual
+.venv/bin/python scripts/harness/doctor.py    # salud del harness (gh, checks, guardas pendientes)
+.venv/bin/python scripts/harness/snapshot.py --json   # sprint, PR en vuelo y la fila que toca
+MAX_ITERS=1 scripts/harness/dev_loop.sh       # primera vez: un solo paso y revisas
+scripts/harness/dev_loop.sh                   # hasta 10 pasos o hasta que no haya nada accionable
+touch .harness/STOP                           # parar tras el paso actual
 ```
 
-- Trabaja en la rama `auto/dev`: un commit por tarea (`T-XXX: …`). Revisa y fusiona tú a `main`.
-- Logs completos de cada iteración en `.harness/logs/*.jsonl`; resumen en `.harness/dev_loop.log`.
-- Si se agota la ventana de uso de Max, espera hasta el reinicio y repite la tarea.
-- Si una tarea falla 2 veces seguidas, revierte los cambios a medias y para para que la revises.
-- Las tareas `#gpu` / `#data` / `#human` se saltan. En un pod con GPU: `ALLOW_TAGS=gpu`.
+- Trabaja como un **equipo de agentes** (ver `docs/harness/METHODOLOGY.md`): el PO planifica el sprint
+  (`docs/harness/sprint.json`), el TL diseña cada tarea (`docs/designs/T-XXX.md`), el desarrollador la implementa
+  en `task/T-XXX-…`, la revisión adversarial la ataca, QA la prueba en el SHA del PR y el revisor de PR decide.
+- Cada tarea es un PR. **Con `merge.auto: true`, `merge_pr.py` lo mergea en `main` cuando pasan sus 12 gates**
+  (CI, `QA-PASS` y `PR-REVIEW APPROVED` en el SHA de cabeza, sin etiquetas bloqueantes, `main` en verde…).
+- Necesita `gh` autenticado con la cuenta del equipo en la máquina del bucle.
+- Logs completos de cada paso en `.harness/logs/*.jsonl`; resumen en `.harness/dev_loop.log`.
+- Si se agota la ventana de uso de Max, espera hasta el reinicio y repite el paso.
+- Nunca borra trabajo: lo que quede sin confirmar va a un `git stash` con nombre. Tras 2 fallos seguidos, para.
+- Las tareas `#gpu` / `#data` / `#human` no entran a trabajo. En un pod con GPU: `ALLOW_TAGS=gpu`.
+- **Guardas pendientes**: `scripts/harness/apply_guard_update.sh` (lo ejecuta una persona) aplica el guard de git
+  reforzado y las reglas de permisos de los scripts nuevos.
 
 **Aislado en Docker** (permite `bypassPermissions` sin riesgo para tu máquina):
 
@@ -55,8 +63,9 @@ export CLAUDE_CODE_OAUTH_TOKEN=...   # de `claude setup-token`
 docker compose -f docker/docker-compose.yml run --rm harness
 ```
 
-**Interactivo**: abre `claude` en el repo y usa `/next-task`, `/status`, `/run-match`,
-`/review-experiments`, o `/loop /next-task` para que vaya encadenando tareas mientras miras.
+**Interactivo**: abre `claude` en el repo y usa `/sprint next` (un paso), `/sprint run` (varios), `/sprint status`,
+`/status`, `/doctor`, o cada rol a mano (`/po`, `/tl`, `/dev`, `/qa`, `/pr-review`, `/infra`); además
+`/run-match` y `/review-experiments`.
 
 ## 3. Operación del pipeline (RunPod + Tailscale)
 

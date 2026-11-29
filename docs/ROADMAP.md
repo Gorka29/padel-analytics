@@ -136,6 +136,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: —)
   `dev_loop.sh` lee `usage`, `num_turns` y `duration_ms` del evento `result` y no arranca iteraciones al
   superar `WEEKLY_TURN_BUDGET`. Test con el `claude` simulado.
+- [x] T-190 — Metodología de equipo (portada de team-harness): roles, flujo, marcadores, gates (deps: —)
+  Hecho el 2026-11-29: `docs/harness/METHODOLOGY.md`, `docs/INVARIANTS.md`, `docs/harness/QA_REGRESSION.md`,
+  `docs/designs/README.md`, `.claude/harness.json`; `CLAUDE.md`, `AGENTS.md` y `HARNESS_DESIGN.md` actualizados.
+- [x] T-191 — Agentes de rol y comandos `/sprint` `/po` `/tl` `/dev` `/qa` `/pr-review` `/infra` `/doctor` (deps: T-190)
+  PO, TL y revisor de PR con opus; desarrollador, adversarial, QA e infra con sonnet; `reviewer` y `/next-task`
+  sustituidos; `model:` en los especialistas.
+- [x] T-192 — `snapshot.py`: foto del sprint y tabla de decisión como función pura testeada (deps: T-190)
+- [x] T-193 — `ship_pr.py` (gate antes del push) y `merge_pr.py` (12 gates, merge del SHA exacto) (deps: T-190)
+- [x] T-194 — `verify_task.py`, `sprint_lock.py` y `doctor.py` (deps: T-190)
+- [x] T-195 — Marcadores `QA-PASS`/`QA-FAIL`/`PR-REVIEW` ligados al SHA: `post_pr_comment.py` y `pr_labels.py` (deps: T-190)
+- [x] T-196 — `dev_loop.sh`: un paso de `/sprint next` por sesión; stash con nombre en vez de `reset --hard` (deps: T-192)
+- [x] T-197 — Aplicar las guardas propuestas: `scripts/harness/apply_guard_update.sh` (deps: T-190) #human
+  Hecho el 2026-11-29 por el usuario (`c3e5fde`): `doctor.py --offline` en PASS en `guard-up-to-date` y
+  `settings-deny-merge`; el guard instalado bloquea `git -C . push`, `git -c … push --force` y `gh pr merge`.
+  Revisar `git diff --no-index scripts/harness/hooks/guard_bash.py scripts/harness/proposed/guard_bash.py` y
+  `scripts/harness/proposed/settings.patch.json`, ejecutarlo fuera de Claude Code y comprobar que
+  `doctor.py --offline` deja de avisar en `guard-up-to-date` y `settings-deny-merge`. Cierra el agujero de
+  `git -C . push` / `git -c … push --force`, que el guard actual deja pasar.
+- [ ] T-198 — Primer sprint atendido: `/sprint next` paso a paso con `gh` autenticado (deps: T-197) #human
+  Mirar cada traspaso (PO → TL → dev → QA → revisión → merge) antes de lanzar `dev_loop.sh`; `doctor.py` sin FAIL
+  con GitHub (checks requeridos vistos en `main`). Con `merge.auto: true`, el primer merge se hace sin mirar:
+  valorar ponerlo a `false` durante este sprint.
+- [ ] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
+  Casos: gate rojo tras 3 reintentos, `RESULT: … — idle|locked|waiting|failed`, límite de uso, stash de restos.
+  Nada de red. Junta el `claude` simulado con T-170.
 - [ ] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
