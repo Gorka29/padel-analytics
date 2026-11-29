@@ -124,7 +124,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   real para todos; métricas con IDs crudos y tras reetiquetar a P1–P4; su ByteTrack se llama «trackers-ByteTrack».
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
-- [ ] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
+- [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
   Falla si entra AGPL/NC/PML/sin licencia en dependencias de producción. Test con un paquete de ejemplo.
   Criterio (sprint 1), comprobable sin red:
   - Alcance «producción» = cierre transitivo de `[project.dependencies]` (hoy numpy, scipy, numba y lo que
@@ -152,7 +152,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (4) un dataset con licencia NC, desconocida o vacía aunque la ficha diga `production`, (5) ficha con campos
     que faltan; acepta una ficha `production` válida. En modo investigación carga las 5 primeras con aviso.
   - Documentado en `docs/architecture/ARCHITECTURE.md` (o ADR) y enlazado desde `LICENSE_AUDIT.md`.
-- [ ] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: T-199)
+- [x] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: T-199)
   `dev_loop.sh` lee `usage`, `num_turns` y `duration_ms` del evento `result` y no arranca iteraciones al
   superar `WEEKLY_TURN_BUDGET`. Test con el `claude` simulado.
   Depende de T-199 para reutilizar su `claude` simulado (sin red). Criterio (sprint 1):
@@ -185,7 +185,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Mirar cada traspaso (PO → TL → dev → QA → revisión → merge) antes de lanzar `dev_loop.sh`; `doctor.py` sin FAIL
   con GitHub (checks requeridos vistos en `main`). Con `merge.auto: true`, el primer merge se hace sin mirar:
   valorar ponerlo a `false` durante este sprint.
-- [ ] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
+- [x] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
   Casos: gate rojo tras 3 reintentos, `RESULT: … — idle|locked|waiting|failed`, límite de uso, stash de restos.
   Nada de red. Junta el `claude` simulado con T-170.
   Criterio (sprint 1); los ficheros de `scripts/harness/hooks/` no se modifican (si un test destapa un fallo
