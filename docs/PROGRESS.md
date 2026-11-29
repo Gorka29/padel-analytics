@@ -534,3 +534,17 @@ implementación de `main`.
 - **No verificado:** propiedades de los pesos de WASB en Drive (dominio inaccesible desde la sesión), VRAM real de
   RF-DETR S/M y paridad de `trackers.eval` con TrackEval.
 - **Siguiente:** T-110 (calibración automática por líneas, sólo lectura).
+
+## 2026-11-29 — T-110 Revisar la calibración automática por líneas (yashsakhuja)
+
+- **Qué:** lectura de `src/court_detector.py` @ `d6b41fa` sin ejecutarlo; el repositorio no tiene licencia, así
+  que no se copia nada. Nota completa en `REPOSITORY_AUDIT.md`.
+- **Hallazgos** [C]: tres estrategias de un solo fotograma (segmentación por color HSV fijo, Hough global con
+  las rectas más extremas y mayor cuadrilátero de bordes) que sólo usan las 4 esquinas exteriores; último
+  recurso con un rectángulo rotado (sin perspectiva); validación limitada a una relación de aspecto.
+- **Valoración:** poco viable con nuestra cámara fija: las esquinas cercanas suelen quedar fuera de la imagen,
+  Hough se va a los cristales, la malla o la red, y una homografía errónea pero plausible pasa la validación.
+  Con cámara fija basta calibrar una vez a mano (T-008, T-034).
+- **Nuevo:** T-111 (`#hold`): refinado de la calibración por el modelo de líneas de la pista y aviso si la cámara
+  se mueve, con criterio medible en `padel.sim`.
+- **Siguiente:** T-121 (especificación de etiquetado en CVAT).

@@ -44,8 +44,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   checkpoint elegido con el test, `unet2d` GPL-3.0. Recomendaciones añadidas a T-132, T-134, T-135 y T-140.
 - [ ] T-106 — Texto de los posts de Reddit (PadelOptic, Padel Video Analyzer) y del paper PMC12926558 (deps: —) #human
   Bloqueados para herramientas automáticas: el usuario pega el texto o el PDF.
-- [ ] T-110 — Revisar la idea de calibración automática por líneas (yashsakhuja) (deps: T-104)
+- [x] T-110 — Revisar la idea de calibración automática por líneas (yashsakhuja) (deps: T-104)
   Sólo lectura. Criterio: nota en `REPOSITORY_AUDIT.md` sobre su viabilidad con cámara fija; no copiar código.
+  Hecho 2026-11-29 (`REPOSITORY_AUDIT.md`): 3 estrategias de un fotograma (color, Hough, contorno) que sólo usan las
+  4 esquinas exteriores; poco viable con nuestra cámara (esquinas cercanas fuera de imagen, Hough engañado por
+  cristales y red, validación débil). Lo aprovechable, como idea propia: refinado por modelo de líneas y detección
+  de movimiento de la cámara → T-111.
+- [ ] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034) #hold
+  Origen: T-110. Desde la calibración manual, proyectar las líneas conocidas (fondos, saque, central, laterales),
+  buscar los bordes blancos a lo largo de su normal y reajustar la homografía con pérdida robusta; comparar
+  periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
+  renderizadas, ruido y oclusiones: desde clics con 3 px de error, error en el suelo < 2 cm tras refinar; un giro
+  de 0,5° de la cámara se detecta en < 5 s de vídeo y sin falsas alarmas en 10 min con la cámara quieta.
 - [ ] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.

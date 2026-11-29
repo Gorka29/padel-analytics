@@ -234,6 +234,40 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
     (T-110), y dashboard Streamlit.
   - Riesgo: **descarga partidos de YouTube** como paso del pipeline, contrario a los términos de YouTube.
   - Sin licencia ni tests.
+  - Calibración automática revisada en T-110: ver la subsección siguiente.
+
+### Calibración automática por líneas de yashsakhuja (T-110, sólo lectura)
+
+Revisado `src/court_detector.py` @ `d6b41fa` (sin ejecutar nada; sin licencia: **no se copia código**).
+
+- **Qué hace** [C]: tres estrategias sobre **un solo fotograma**, en este orden (`court_detector.py:69-73`):
+  1. segmenta la superficie por color HSV (5 rangos fijos: azul, celeste, turquesa, verde, naranja) y aproxima el
+     mayor contorno a un cuadrilátero (`:122-159`); si no sale, Hough sobre las líneas blancas dentro de la máscara
+     (`:161-175`) y, en último caso, el **rectángulo rotado mínimo** del contorno (`:177-180`);
+  2. Hough global sobre Canny, dos grupos por ángulo y la recta más extrema (por ρ) de cada grupo; sus 4
+     intersecciones son las esquinas (`:184-196`, `:230-276`);
+  3. el mayor contorno cuadrilátero de la imagen de bordes (`:200-226`).
+  Con esas 4 esquinas calcula la homografía (`findHomography` con RANSAC, `:78`). La validación sólo exige que la
+  imagen proyectada tenga una relación de aspecto entre 0,3 y 8 y que toque la pista (`:331-350`).
+- **Problemas con nuestra cámara fija** (análisis propio):
+  - Usa sólo las **4 esquinas exteriores**. Con la cámara tras el fondo cercano, las esquinas cercanas suelen
+    quedar fuera de la imagen o tapadas (ya lo vimos en T-007 con los bboxes recortados): entonces la "esquina"
+    es el borde de la imagen y la homografía sale mal.
+  - En una pista real, las rectas más extremas de Hough suelen ser los perfiles de los cristales, la malla, la
+    red o la publicidad, no las líneas del suelo. Nada comprueba que sean líneas blancas sobre la superficie.
+  - El color de la superficie no basta: el contorno de la moqueta incluye zonas fuera de las líneas, y el color
+    del exterior suele ser el mismo. El rectángulo rotado de último recurso no es una proyección en perspectiva.
+  - La validación acepta homografías plausibles pero erróneas (p. ej. tomar la línea de saque como fondo). No
+    usa las líneas de saque, la central ni la red, que darían redundancia y error de reproyección.
+- **Viabilidad:** baja como calibración automática completa, y poco necesaria: con una cámara fija se calibra
+  **una vez** a mano (12 puntos, validada por T-008) y se reutiliza.
+- **Lo que sí vale la idea** (a implementar desde cero, con tests en `padel.sim`):
+  - **refinado por modelo**: partir de la calibración manual, proyectar las líneas conocidas de la pista
+    (fondo, saque, central, laterales) y ajustar la homografía a los bordes blancos encontrados a lo largo de
+    cada línea (subpíxel, robusto a oclusiones), con el error de reproyección como control;
+  - **detección de movimiento de la cámara**: comprobar periódicamente que las líneas siguen donde la
+    calibración dice y avisar (o recalibrar) si la cámara se ha movido o girado.
+  Propuesto como T-111 (`#hold`).
 - **shaylesh121/padel-analytics:** 223 líneas. Clasificación derecha/revés/remate por pose. Demostración sin
   valor reutilizable.
 - **Simrangupta001/padel-analytics:** 946 líneas, sin tests. Funcionalidades anunciadas muy por encima del
