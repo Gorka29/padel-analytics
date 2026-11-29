@@ -12,7 +12,12 @@ cmd = json.load(sys.stdin).get("tool_input", {}).get("command", "")
 
 RULES = [
     (r"--no-verify", "No se permite saltarse hooks de git (--no-verify)."),
-    (r"\bgit\s+push\b.*\b(main|master)\b", "No se hace push directo a main: usa la rama del harness."),
+    # Sólo cuando main/master es el destino del push (no si aparece en otro comando encadenado).
+    (r"\bgit\s+push\b[^;&|\n]*\s(\S*:)?(refs/heads/)?(main|master)(?=\s|$|[;&|])",
+     "No se hace push directo a main: usa la rama del harness."),
+    # Push forzado en cualquier posición: --force, --force-with-lease, -f (también -uf...), +refspec.
+    (r"\bgit\s+push\b[^;&|\n]*\s(--force|-[a-zA-Z]*f\b|\+\S)",
+     "No se permite push forzado."),
     (r"\bpytest\b.*(--deselect|-p\s+no:|--co\b)", "No deselecciones tests para pasar el gate."),
     (r"\b(rm|mv)\b.*\btests/", "No borres ni muevas tests; si uno es incorrecto, corrígelo y explícalo."),
     (r"\bANTHROPIC_API_KEY\b", "El harness usa la suscripción Max: no toques ANTHROPIC_API_KEY."),
