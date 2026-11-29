@@ -267,3 +267,33 @@ def test_ld8_usage_limit_step_is_recorded(tmp_path):
     rows = _ledger(tmp_path)
     assert [r["verdict"] for r in rows] == ["limit", "idle"]
     assert rows[0]["num_turns"] == "4"
+
+
+# ---------------------------------------------------------------- varios eventos `result` en un paso (2026-11-30)
+
+def test_dl8_result_line_found_among_several_result_events(tmp_path):
+    """Caso real (paso 29 de la primera noche): subagentes en segundo plano partieron la sesión en cuatro
+    eventos `result`; el `RESULT: … — ok` iba en el tercero y el bucle lo contó como fallo."""
+    step = {**_step("ok", 3, 66000, 30),
+            "before": [{"result": "Implementada; esperando a la revisión en segundo plano.", "num_turns": 17,
+                        "duration_ms": 312000, "usage": {"input_tokens": 100, "output_tokens": 10}},
+                       {"result": "Licencias APTO; falta la adversarial.", "num_turns": 1, "duration_ms": 0}],
+            "after": [{"result": "", "num_turns": 0, "duration_ms": 0}]}
+    p, calls, _ = run_dev_loop(tmp_path, [step, step, _res("idle")])
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 3
+    log = _log(tmp_path)
+    assert "Paso sin RESULT válido" not in log
+    assert "RESULT: tl T-001 — ok" in log
+    assert "turnos=21 " in log and "eventos_result=4" in log
+    rows = _ledger(tmp_path)
+    assert [r["verdict"] for r in rows] == ["ok", "ok", "idle"]
+    assert rows[0]["num_turns"] == "21" and rows[0]["duration_ms"] == "378000"
+    assert rows[0]["input_tokens"] == "150"  # 100 + 10 (por defecto) + 30 + 10 (por defecto)
+
+
+def test_dl9_no_result_line_in_any_event_is_still_a_failure(tmp_path):
+    step = {"result": "sin veredicto", "before": [{"result": "tampoco aquí"}]}
+    p, calls, _ = run_dev_loop(tmp_path, [step, step, _res("idle")])
+    assert p.returncode == 2, p.stderr
+    assert len(calls) == 2

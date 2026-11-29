@@ -25,7 +25,9 @@ desarrollador con el detalle. Aparte, tuyo: el gate en verde y que las cifras de
 
 ## 4. Revisión (sólo implementación, no en rondas de merge)
 
-En paralelo, de sólo lectura:
+En paralelo, de sólo lectura, **en primer plano** (`run_in_background: false`, varias llamadas en el mismo
+mensaje): el siguiente paso depende de sus veredictos, y en `claude -p` un turno que termina esperando a agentes
+en segundo plano parte el paso en varios resultados.
 - `adversarial-reviewer` sobre `git diff origin/main...HEAD`, con la tarea y la ruta del diseño;
 - cada especialista de `.claude/harness.json` (`specialists`) cuyas `paths` casen con
   `git diff --name-only origin/main...HEAD`, con su nota `when`.

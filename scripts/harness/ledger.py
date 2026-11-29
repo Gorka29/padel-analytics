@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Registro de consumo del harness (`.harness/ledger.csv`) y suma de turnos en una ventana (T-170).
 
-Una fila por paso de `dev_loop.sh`: fecha, paso, veredicto y las cifras del último evento `result` del log
-(`num_turns`, `duration_ms` y los cuatro contadores de `usage`). Un campo ausente, nulo o no entero queda como
+Una fila por paso de `dev_loop.sh`: fecha, paso, veredicto y las cifras del log del paso
+(sumadas de todos sus eventos `result`: `num_turns`, `duration_ms` y los cuatro contadores de `usage`). Un campo ausente, nulo o no entero queda como
 celda vacía: nunca se inventa un 0. Sólo stdlib.
 
 Uso:
@@ -32,28 +32,35 @@ def _as_int(value) -> int | None:
 
 
 def parse_result(log_path) -> dict:
-    """Cifras del ÚLTIMO evento `result` del log; claves de `NUMERIC` con `int` o `None`."""
+    """Cifras SUMADAS de todos los eventos `result` del log; claves de `NUMERIC` con `int` o `None`.
+
+    Una sesión `claude -p` emite un `result` por tramo cuando quedan subagentes en segundo plano: contar sólo el
+    último infravalora el consumo. Un campo queda `None` (celda vacía) si ningún evento lo trae como entero.
+    """
     out = dict.fromkeys(NUMERIC)
-    res = None
     try:
         lines = Path(log_path).read_text(errors="ignore").splitlines()
     except OSError:
         return out
+
+    def add(key, value):
+        v = _as_int(value)
+        if v is not None:
+            out[key] = (out[key] or 0) + v
+
     for line in lines:
         try:
             ev = json.loads(line)
         except ValueError:
             continue
-        if isinstance(ev, dict) and ev.get("type") == "result":
-            res = ev
-    if res is None:
-        return out
-    out["num_turns"] = _as_int(res.get("num_turns"))
-    out["duration_ms"] = _as_int(res.get("duration_ms"))
-    usage = res.get("usage")
-    if isinstance(usage, dict):
-        for k in USAGE_KEYS:
-            out[k] = _as_int(usage.get(k))
+        if not (isinstance(ev, dict) and ev.get("type") == "result"):
+            continue
+        add("num_turns", ev.get("num_turns"))
+        add("duration_ms", ev.get("duration_ms"))
+        usage = ev.get("usage")
+        if isinstance(usage, dict):
+            for k in USAGE_KEYS:
+                add(k, usage.get(k))
     return out
 
 

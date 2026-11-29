@@ -12,6 +12,8 @@ Campos de un paso (todos opcionales):
   omit    lista de campos del `result` que no se emiten (`usage`, `num_turns`, `duration_ms`).
   touch   rutas a las que se añade una línea (rastreadas -> restos sin confirmar; nuevas -> sin seguimiento).
   no_result  sólo emite `system`/`assistant` (simula caída o timeout).
+  before, after  listas de eventos `result` extra (dicts con los mismos campos) emitidos antes y después del
+             principal: simulan una sesión que se reanuda al terminar subagentes en segundo plano.
   exit    código de salida.
 Si se invoca más veces que pasos hay: no emite nada y sale 99.
 """
@@ -49,19 +51,27 @@ def main() -> int:
         with p.open("a") as fh:
             fh.write("cambio del simulado\n")
     if not step.get("no_result"):
-        ev = {
-            "type": "result",
-            "subtype": step.get("subtype", "success"),
-            "is_error": bool(step.get("is_error", False)),
-            "result": step.get("result", ""),
-            "num_turns": step.get("num_turns", 3),
-            "duration_ms": step.get("duration_ms", 1000),
-            "usage": step.get("usage", {"input_tokens": 10, "output_tokens": 5}),
-        }
-        for field in step.get("omit", []):
-            ev.pop(field, None)
-        emit(ev)
+        for extra in step.get("before", []):
+            emit(result_event(extra))
+        emit(result_event(step))
+        for extra in step.get("after", []):
+            emit(result_event(extra))
     return int(step.get("exit", 0))
+
+
+def result_event(step: dict) -> dict:
+    ev = {
+        "type": "result",
+        "subtype": step.get("subtype", "success"),
+        "is_error": bool(step.get("is_error", False)),
+        "result": step.get("result", ""),
+        "num_turns": step.get("num_turns", 3),
+        "duration_ms": step.get("duration_ms", 1000),
+        "usage": step.get("usage", {"input_tokens": 10, "output_tokens": 5}),
+    }
+    for field in step.get("omit", []):
+        ev.pop(field, None)
+    return ev
 
 
 if __name__ == "__main__":
