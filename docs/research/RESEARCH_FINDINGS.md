@@ -51,7 +51,7 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
 | Q1 | ¿Qué cámara IP exactamente? Resolución, fps, códec, **audio**, altura y posición, RTSP | Usuario | T-100 |
 | Q2 | Acceso a CVZone: ficheros y condiciones de uso | Usuario | T-101 |
 | Q3 | ¿Nos interesa pedir licencia a padel_analyzer? | Usuario | T-102 |
-| Q4 | Licencia real del dataset de Decorte / Play Sports | Investigación | T-103 |
+| Q4 | Licencia real del dataset de Decorte / Play Sports. **Respondida en T-103: no hay ninguna declarada**; queda decidir el uso (T-153) | Investigación → Usuario | T-103 → T-153 |
 | Q5 | ¿La RTX 3080 es de 10 o de 12 GB? ¿Hay Tailscale y SSH ya funcionando en WSL2? | Usuario | T-160 |
 | Q6 | ¿Hay consentimiento de los jugadores para grabar y etiquetar? | Usuario | T-120 |
 

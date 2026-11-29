@@ -8,7 +8,7 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 |---|---|---|---|---|---|
 | **PadelTracker100** | Broadcast TV (se mueve), 1080p30 | 2 partidos, ~100k fotogramas | Pelota (bbox), pose COCO-17, **posición en metros de los 4 jugadores por fotograma**, tipo de golpe | Etiquetas **CC-BY-4.0**. **Vídeos no incluidos** (YouTube / WPT) | Medio: buen preentrenamiento, mala similitud de dominio |
 | **PadelVic** | **Fija** (6 m y 7,5 m) + 2 a nivel de pista | 1 partido, 4 cámaras, 4K a 50/60 fps + mocap de 1 jugador + sintéticos | Mocap (BVH), GT sintética. **Sin etiquetas de pelota** | "Sólo investigación", licencia "CC-BY-like" pendiente | **Alto** en dominio (cámara fija elevada). Uso limitado a investigación |
-| **Decorte / Play Sports** | **Fija** | 5 h 28 min con audio | Golpes (completo), jugador que golpea (parcial) | Por verificar | Alto para audio y golpes |
+| **Decorte / Play Sports** | Broadcast, plano general fijo por torneo, 1080p25 | 99 rallies, 55,5 min, 11 torneos, con audio (2,24 GB) | 2377 golpes (ventanas), jugador que golpea (~320). **Sin pelota** | **Ninguna declarada** (T-103); derechos de Play Sports | Alto para audio y golpes; sólo investigación |
 | Tesis de Calvanese (WPT) | Broadcast 25 fps | 5 vídeos | Pelota | No publicado | — |
 | WASB-SBDT | Varios deportes | — | Pelota | Por verificar | Sin pádel; útil para preentrenar |
 | **Nuestra cámara** | **Fija, la real** | 0 (por grabar) | Por etiquetar en CVAT | Propia (consentimiento de los jugadores) | **Máximo**: es la única fuente válida para el test final |
@@ -77,11 +77,25 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 
 ## Dataset de Decorte et al. (CVPRW 2024)
 
-- **Contenido** [paper]: 5 h 28 min de partidos de Play Sports desde **cámara fija**, con resúmenes de highlights y
-  2 partidos completos. Anotaciones de golpe (completas) y de qué jugador golpea (parciales).
-- **Enlace del paper:** `https://cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3`. **No descargado ni
-  verificado**, y licencia sin confirmar (T-103).
-- **Valor:** es el único dataset con **audio + cámara fija + golpes**, ideal para B-05.
+Verificado en T-103 (2026-11-29). Detalle, tamaños y hashes en `research/inventory/datasets.json`.
+
+- **Contenido** [E]: el enlace del paper (`https://cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3`) tiene
+  **99 rallies** de resúmenes de highlights de **11 torneos de 2023** (55,5 min de rally, 2,24 GB) y `metadata/`.
+  - Vídeo: MP4 H.264 **1920×1080 a 25 fps** con **audio AAC mono 48 kHz**, marcador tapado.
+  - Cámara: plano general de la retransmisión, **fijo dentro de cada torneo** (una homografía por torneo) y
+    distinto entre torneos. No es nuestra cámara, pero sí el mismo tipo de vista que necesitamos.
+- **Anotaciones** [E]: 2377 ventanas de golpe (inicio/fin en s) en los 99 rallies; ~320 golpes con el jugador
+  que golpea (t1p1…t2p2); inicio/fin de cada rally en el vídeo original. **No hay pelota ni botes.**
+- **Discrepancia** [A]/[E]: el paper anuncia 5 h 28 min con 2 partidos completos «con comentarios»; el enlace
+  sólo tiene los 99 rallies.
+- **Licencia** [C]: **no hay ninguna declarada**, ni en el README del enlace, ni en el repositorio
+  `robbedec/datasets` (sin `LICENSE`, commit d580b18), ni en el paper, que sólo dice que se publica «gracias
+  a la cooperación de Play Sports». Publicado no es lo mismo que licenciado: los derechos de las imágenes son
+  de la emisión.
+  - Propuesta: fase personal, evaluación e investigación sin redistribuir (B-05); los modelos entrenados con él,
+    `research_only`; producto o SaaS, no sin permiso escrito. Lo decide un humano en T-153.
+- **Split:** por torneo (cámara, sala y audio distintos), nunca por rally ni por fotograma.
+- **Valor:** sigue siendo el único dataset público con **audio + plano fijo + golpes anotados**, ideal para B-05.
 
 ## Nuestro dataset (a crear)
 

@@ -264,5 +264,5 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
 4. **El cuello de botella no es el código, son los datos de cámara fija:**
    - PadelTracker100 es broadcast y sólo tiene 2 partidos;
    - PadelVic es de cámara fija, pero sólo para investigación y sin etiquetas de pelota;
-   - el dataset de audio de Decorte es de cámara fija, con licencia por verificar.
+   - el dataset de audio de Decorte tiene plano fijo por torneo, 99 rallies y ninguna licencia declarada (T-103).
    Grabar y etiquetar nuestros propios partidos es imprescindible (T-120).

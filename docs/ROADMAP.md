@@ -24,9 +24,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-101 — Acceso a CVZone: ficheros del proyecto de pádel y condiciones de uso de la membresía (deps: —) #human
   Cuando estén: auditarlos con el mismo método (sin ejecutar) y reevaluar ADR-011 opción A.
 - [ ] T-102 — (Opcional) Pedir licencia al autor de jpliem/padel_analyzer (deps: —) #human
-- [ ] T-103 — Verificar el dataset de Decorte et al. 2024: contenido, licencia y tamaño (deps: —)
+- [x] T-103 — Verificar el dataset de Decorte et al. 2024: contenido, licencia y tamaño (deps: —)
   Enlace: `cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3`. Si el host está bloqueado, proponer añadirlo
   al entorno. Criterio: entrada completa en `datasets.json` con licencia verificada.
+  Hecho 2026-11-29 (`datasets.json`, `DATASET_INVENTORY.md`): 99 rallies de 11 torneos de 2023 (55,5 min,
+  2,24 GB), 1080p25 con audio mono, 2377 golpes anotados y ~320 con jugador; sin pelota. **Ninguna licencia
+  declarada** (README, repositorio y paper); derechos de Play Sports. Faltan los 2 partidos completos que
+  anuncia el paper → T-107. Uso propuesto → T-153.
+- [ ] T-107 — Pedir a los autores (IDLab, Decorte et al.) los 2 partidos completos que anuncia el paper y una licencia o permiso de uso por escrito (Play Sports) (deps: T-103) #human
+  Hallado en T-103: el enlace sólo tiene los 99 rallies (55,5 min), no las 5 h 28 min con 2 partidos completos
+  «con comentarios», y no declara licencia. Criterio: respuesta de los autores registrada en `datasets.json`
+  (ficheros nuevos con tamaños y hashes, y la licencia o el permiso con su alcance).
 - [ ] T-105 — Lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT (deps: T-104)
   Agente `researcher`. Rutas de exportación ONNX/TensorRT, resolución de entrada, coste de fine-tuning en
   10 GB de VRAM, licencia de los pesos del model zoo de WASB. Resultado en `MODEL_COMPARISON.md` con [C].
@@ -107,6 +115,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Era T-006 en `main` (origen: `docs/ANALISIS_CVZONE.md` §2); renumerada al integrar `auto/dev`, donde T-006
   era otra tarea. Base: `docs/research/LICENSE_AUDIT.md`. Entregable: ADR-006 aceptada en
   `docs/architecture/DECISIONS.md` con la opción elegida.
+  Incluye el dataset de Decorte / Play Sports (T-103): sin licencia declarada; propuesta en `DATASET_INVENTORY.md`.
 - [ ] T-150 — Ficha de modelo + bloqueo de modelos `research_only` en el pipeline de producción (deps: T-130)
 - [ ] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: —)
   `dev_loop.sh` lee `usage`, `num_turns` y `duration_ms` del evento `result` y no arranca iteraciones al

@@ -492,3 +492,24 @@ implementación de `main`.
   T-003 (botes 92,5 %, paredes 83 %), igual antes y después de este cambio → nueva T-181.
 - **Siguiente:** T-103 por orden del backlog (necesita acceso a `cloud.ilabt.imec.be`, hoy denegado en
   la sesión) o T-105.
+
+## 2026-11-29 — T-103 Verificar el dataset de Decorte et al. 2024
+
+- **Acceso:** el humano permitió `cloud.ilabt.imec.be` en la sesión. La carpeta compartida (Nextcloud) se
+  listó por WebDAV público; sólo se descargaron los metadatos y un vídeo de 3 MB, no los 2,24 GB.
+- **Contenido medido** [E]:
+  - 99 rallies MP4 de resúmenes de highlights de 11 torneos de 2023 (Vigo 17 … Valencia 4); 55,5 min de
+    rally (mediana 31,4 s), 2,24 GB.
+  - H.264 1920×1080 a 25 fps con audio AAC mono 48 kHz; marcador tapado.
+  - Plano general de la retransmisión, fijo dentro de cada torneo y distinto entre torneos.
+  - `metadata/`: 2377 ventanas de golpe (las 99 rallies tienen golpes), ~320 golpes con jugador
+    (t1p1…t2p2) e inicio/fin de cada rally en el vídeo original. **No hay pelota ni botes.**
+- **Licencia** [C]: ninguna declarada en el README del enlace, en `robbedec/datasets` (sin `LICENSE`,
+  commit d580b18) ni en el paper («Thanks to the cooperation of Play Sports, we are able to publicly release…»).
+  Propuesta de uso (investigación sin redistribuir; modelos `research_only`; nada en el producto sin permiso),
+  a decidir en T-153.
+- **Discrepancia:** el paper anuncia 5 h 28 min con 2 partidos completos; el enlace sólo tiene los rallies →
+  nueva T-107 (#human: pedirlos a los autores con un permiso por escrito).
+- **Documentos:** `research/inventory/datasets.json` (entrada completa con hashes de los metadatos),
+  `DATASET_INVENTORY.md`, `CAPABILITY_MATRIX.md`, `RESEARCH_FINDINGS.md` (Q4 respondida) y `REPOSITORY_AUDIT.md`.
+- **Siguiente:** T-105 (lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT).
