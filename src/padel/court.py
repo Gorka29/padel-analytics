@@ -76,18 +76,81 @@ def apply_homography(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
 
 
 @dataclass
+class PinholeCamera:
+    """Cámara completa (intrínsecos y pose) en coordenadas de pista, derivada de la calibración.
+
+    Sólo se usa DENTRO de los modelos (p. ej. hipótesis balísticas de la pelota); nunca se
+    publican alturas ni velocidades 3D de la pelota a partir de ella (ver ADR-005).
+    """
+
+    K: np.ndarray
+    R: np.ndarray  # filas: ejes de la cámara en coordenadas de pista
+    t: np.ndarray
+    C: np.ndarray  # centro óptico (x, y, z) en metros
+
+    @property
+    def P(self) -> np.ndarray:
+        return self.K @ np.c_[self.R, self.t]
+
+    def project(self, X) -> np.ndarray:
+        X = np.atleast_2d(np.asarray(X, float))
+        uvw = np.c_[X, np.ones(len(X))] @ self.P.T
+        return uvw[:, :2] / uvw[:, 2:3]
+
+
+def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float, float]) -> PinholeCamera:
+    """Recupera K (píxeles cuadrados, sin sesgo, punto principal conocido), R y t a partir de
+    la homografía suelo→imagen (descomposición tipo Zhang con un único plano).
+
+    La focal sale de que las dos primeras columnas de K⁻¹H son ortogonales y de igual norma.
+    Con una cámara centrada en el eje de la pista la ortogonalidad degenera (el eje x es
+    paralelo a la imagen), pero la igualdad de normas basta; se resuelven ambas por mínimos
+    cuadrados en 1/f².
+    """
+    cx, cy = principal_point
+    T = np.array([[1.0, 0, -cx], [0, 1.0, -cy], [0, 0, 1.0]])
+    h1, h2, _ = (T @ H_court2img).T
+    A = np.array([h1[0] * h2[0] + h1[1] * h2[1], h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2])
+    b = np.array([-h1[2] * h2[2], -(h1[2] ** 2 - h2[2] ** 2)])
+    inv_f2 = float(A @ b / (A @ A)) if A @ A > 0 else -1.0
+    if not inv_f2 > 0:
+        raise ValueError("No se puede recuperar la focal de esta homografía (¿calibración degenerada?)")
+    f = 1.0 / np.sqrt(inv_f2)
+    K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
+    M = np.linalg.solve(K, H_court2img)
+    M = M / np.linalg.norm(M[:, 0])
+    if M[2, 2] < 0:  # el origen de la pista debe quedar delante de la cámara
+        M = -M
+    r1, r2, t = M[:, 0], M[:, 1], M[:, 2]
+    R = np.c_[r1, r2, np.cross(r1, r2)]
+    U, _, Vt = np.linalg.svd(R)
+    R = U @ Vt  # rotación más cercana
+    C = -R.T @ t
+    if C[2] <= 0:
+        # la z positiva debe apuntar hacia arriba (la cámara está por encima del suelo)
+        R = R @ np.diag([1.0, 1.0, -1.0]) if np.linalg.det(R @ np.diag([1.0, 1.0, -1.0])) > 0 else R
+        C = -R.T @ t
+    if C[2] <= 0:
+        raise ValueError("Cámara recuperada por debajo del suelo: calibración incoherente")
+    return PinholeCamera(K=K, R=R, t=t, C=C)
+
+
+@dataclass
 class CourtCalibration:
     """Relación imagen↔pista para una cámara fija concreta."""
 
     H_img2court: np.ndarray
     reprojection_error_m: float = 0.0
+    image_size: tuple[int, int] | None = None  # (ancho, alto) en píxeles; necesario para camera()
 
     @property
     def H_court2img(self) -> np.ndarray:
         return np.linalg.inv(self.H_img2court)
 
     @classmethod
-    def from_points(cls, image_points: dict[str, tuple[float, float]]) -> CourtCalibration:
+    def from_points(
+        cls, image_points: dict[str, tuple[float, float]], image_size: tuple[int, int] | None = None
+    ) -> CourtCalibration:
         names = [n for n in image_points if n in REFERENCE_POINTS]
         unknown = set(image_points) - set(REFERENCE_POINTS)
         if unknown:
@@ -96,14 +159,15 @@ class CourtCalibration:
         court = np.array([REFERENCE_POINTS[n] for n in names], dtype=float)
         H = fit_homography(img, court)
         err = float(np.mean(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
-        return cls(H_img2court=H, reprojection_error_m=err)
+        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size)
 
     @classmethod
     def load(cls, path: str | Path) -> CourtCalibration:
         data = json.loads(Path(path).read_text())
+        size = tuple(data["image_size"]) if data.get("image_size") else None
         if "H_img2court" in data:
-            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0))
-        return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()})
+            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size)
+        return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(
@@ -111,6 +175,7 @@ class CourtCalibration:
                 {
                     "H_img2court": self.H_img2court.tolist(),
                     "reprojection_error_m": self.reprojection_error_m,
+                    "image_size": list(self.image_size) if self.image_size else None,
                 },
                 indent=2,
             )
@@ -121,6 +186,13 @@ class CourtCalibration:
 
     def to_image(self, xy) -> np.ndarray:
         return apply_homography(self.H_court2img, xy)
+
+    def camera(self) -> PinholeCamera:
+        """Cámara completa suponiendo el punto principal en el centro de la imagen."""
+        if self.image_size is None:
+            raise ValueError("La calibración no tiene image_size: no se puede recuperar la cámara")
+        w, h = self.image_size
+        return camera_from_homography(self.H_court2img, (w / 2.0, h / 2.0))
 
 
 def in_court(xy, margin: float = 0.0) -> bool:
