@@ -51,7 +51,7 @@ def classify_term(term: str) -> str:
     t = term.strip()
     if re.search(r"AGPL|Affero", t, re.IGNORECASE):
         return "agpl"
-    if re.search(r"non-?commercial", t, re.IGNORECASE) or re.search(r"(?<![A-Za-z])NC(?![A-Za-z])", t):
+    if re.search(r"non[-\s]?commercial", t, re.IGNORECASE) or re.search(r"(?<![A-Za-z])NC(?![A-Za-z])", t):
         return "nc"
     if re.search(r"\bPML\b|Platform Model License", t, re.IGNORECASE):
         return "pml"
@@ -59,8 +59,10 @@ def classify_term(term: str) -> str:
         r"proprietary|research only", t, re.IGNORECASE
     ):
         return "unknown"
-    is_lgpl = re.search(r"LGPL|Lesser General|Library General", t, re.IGNORECASE)
-    if not is_lgpl and re.search(r"GPL|General Public License", t, re.IGNORECASE):
+    # GPL que no forme parte de LGPL / «Lesser|Library General Public License»
+    if re.search(
+        r"(?<!L)GPL|(?<!Lesser )(?<!Library )General Public License", t, re.IGNORECASE
+    ):
         return "gpl"
     if _PERMISSIVE.search(t):
         return "permissive"
