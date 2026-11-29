@@ -147,6 +147,8 @@ def test_sc5_exceptions(tmp_path, capsys):
         ("PML 1.0", "pml"),
         ("Apache-2.0 with Commons Clause", "nc"),
         ("MIT + Commons Clause", "nc"),
+        ("Apache-2.0 with Commons-Clause-1.0", "nc"),
+        ("Elastic-License-2.0", "nc"),
         ("SSPL-1.0", "nc"),
         ("Server Side Public License", "nc"),
         ("BUSL-1.1", "nc"),

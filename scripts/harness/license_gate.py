@@ -57,7 +57,10 @@ def classify_term(term: str) -> str:
         return "pml"
     # restricción comercial pegada a una licencia permisiva («Apache-2.0 with Commons Clause»)
     if re.search(
-        r"Commons Clause|SSPL|Server Side Public|BUSL|Business Source|Elastic License", t, re.IGNORECASE
+        r"Commons[-\s]?Clause|SSPL|Server[-\s]Side[-\s]Public|BUSL|Business[-\s]Source|"
+        r"Elastic[-\s]License",
+        t,
+        re.IGNORECASE,
     ):
         return "nc"
     if not t or re.fullmatch(r"unknown|none", t, re.IGNORECASE) or re.search(

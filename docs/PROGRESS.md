@@ -638,3 +638,6 @@ implementación de `main`.
   «MIT + Commons Clause» pasaban como `permissive`), y `_TOKEN` ya no corta `-OR-`/`-AND-` dentro de un identificador
   SPDX (`GPL-3.0-OR-LATER` da `gpl`). Nueve casos nuevos en `test_sc6_classification`. **Cifras finales reales:**
   `tests/test_license_gate.py` 63 tests; gate completo 411 passed, `ruff check` limpio.
+- **T-151, tercera ronda (2026-11-29):** los marcadores de restricción comercial aceptan guion o espacio
+  (`Commons-Clause-1.0`, `Elastic-License-2.0` dan `nc`); 2 casos nuevos en `test_sc6_classification`.
+  **Cifras finales reales:** `tests/test_license_gate.py` 65 tests; gate completo 413 passed, `ruff check` limpio.
