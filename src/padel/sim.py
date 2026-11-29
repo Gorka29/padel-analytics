@@ -161,6 +161,10 @@ def make_frames(
     ball_drop_rate: float = 0.0,
     extra_people: list[tuple[float, float]] | None = None,
     with_keypoints: bool = False,
+    player_noise_px: float = 0.0,
+    player_drop_rate: float = 0.0,
+    appearance: dict[str, np.ndarray] | None = None,
+    appearance_noise: float = 0.0,
 ) -> list[FrameDetections]:
     """Convierte ground truth en detecciones como las daría el detector."""
     rng = rng or np.random.default_rng(0)
@@ -168,12 +172,25 @@ def make_frames(
     for k, t in enumerate(times):
         players = []
         if players_xy:
-            for xy in players_xy.values():
-                if not np.isnan(xy[k]).any():
-                    kps = player_keypoints(cam, xy[k]) if with_keypoints else None
-                    players.append(
-                        PlayerDetection(bbox=player_bbox(cam, xy[k]), conf=0.9, keypoints=kps)
+            for name, xy in players_xy.items():
+                if np.isnan(xy[k]).any() or rng.random() < player_drop_rate:
+                    continue
+                bb = np.asarray(player_bbox(cam, xy[k])) + rng.normal(0, player_noise_px, 4)
+                kps = None
+                if with_keypoints:
+                    kps = [
+                        (u + rng.normal(0, player_noise_px), v + rng.normal(0, player_noise_px), c)
+                        for u, v, c in player_keypoints(cam, xy[k])
+                    ]
+                emb = None
+                if appearance is not None:  # descriptor de apariencia (re-ID) con ruido
+                    e = np.asarray(appearance[name], float)
+                    emb = list(e + rng.normal(0, appearance_noise, e.shape))
+                players.append(
+                    PlayerDetection(
+                        bbox=tuple(map(float, bb)), conf=0.9, keypoints=kps, embedding=emb
                     )
+                )
         for xy in extra_people or []:
             players.append(PlayerDetection(bbox=player_bbox(cam, xy), conf=0.6))
         ball = None

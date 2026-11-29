@@ -64,6 +64,7 @@ class PlayerTracker:
         net_cross_penalty: float = 1.5,
         side_change_min_s: float = 5.0,
         vel_smoothing: float = 0.5,
+        predict_horizon_s: float = 0.5,
     ):
         self.calib = calib
         # Con image_size se recupera la cámara y se usa el punto de apoyo corregido (T-006);
@@ -84,6 +85,7 @@ class PlayerTracker:
         self.net_cross_penalty = net_cross_penalty
         self.side_change_min_s = side_change_min_s
         self.vel_smoothing = vel_smoothing
+        self.predict_horizon_s = predict_horizon_s
 
         self.tracks: dict[str, _Track] = {}
         self._times: list[float] = []
@@ -149,7 +151,9 @@ class PlayerTracker:
                 if dt > self.max_missing_s:
                     pred, gate = tr.pos, self.gate_m + self.max_speed * min(dt, 10.0)
                 else:
-                    pred = tr.pos + tr.vel * dt
+                    # La velocidad constante sólo vale a corto plazo: más allá del horizonte la
+                    # predicción se congela y la incertidumbre la cubre el crecimiento del gate.
+                    pred = tr.pos + tr.vel * min(dt, self.predict_horizon_s)
                     gate = self.gate_m + self.max_speed * dt
                 for j, (xy, _, emb, _bb) in enumerate(dets):
                     d = float(np.linalg.norm(xy - pred))
@@ -177,6 +181,11 @@ class PlayerTracker:
                 new_vel = (xy - tr.pos) / dt if dt <= self.max_missing_s else np.zeros(2)
                 a = self.vel_smoothing
                 tr.vel = a * tr.vel + (1 - a) * new_vel
+                speed = float(np.linalg.norm(tr.vel))
+                if (
+                    speed > self.max_speed
+                ):  # una asignación ruidosa no puede dar velocidades imposibles
+                    tr.vel *= self.max_speed / speed
                 tr.pos = np.asarray(xy, float)
                 tr.last_t = fd.t
                 if emb is not None:
