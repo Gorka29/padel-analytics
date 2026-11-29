@@ -83,7 +83,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   **Bloqueado (decisión humana):**
   - Hecho: 4–7 → 1,3–1,5 s de CPU por golpe, con la misma precisión: 160/160 botes, 106/106
     paredes y 1 falso positivo en 267, en 4 semillas × 20 golpes.
-  - En paralelo por tramos: 0,48 s por golpe con 4 procesos. Gate: 3 min → 47 s con 4 núcleos
+  - En paralelo por tramos: 0,48 s por golpe con 4 procesos. Gate: 3 min → 56 s con 4 núcleos
     (~57 s con 2).
   - Lo que queda: el coste es casi todo la sobrecarga de Python por ajuste (~0,3 ms, ~50
     operaciones numpy pequeñas). Bajar a ≤ 0,5 s de CPU en un núcleo exige compilar el ajuste
