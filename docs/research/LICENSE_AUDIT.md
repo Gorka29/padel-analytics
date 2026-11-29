@@ -78,5 +78,8 @@ una licencia no reconocida se añade al patrón o pide excepción). Los extras (
 `AVISO`; Ultralytics sale como «pendiente de ADR-006 (T-153)». Código de salida: 0 bien, 1 paquete prohibido, 2
 fallo de la herramienta.
 
+Limitación: el cierre se evalúa con los marcadores del entorno actual (`marker.evaluate`, `license_gate.py`
+líneas 196 y 237), así que no audita dependencias que sólo se instalan en otras plataformas o versiones de Python.
+
 Excepciones: `research/inventory/license_exceptions.json`. Cada una exige `package`, `license` (debe coincidir con
 la del paquete instalado), `reason` y `decided_by`; añadirla es **decisión humana**. Hoy no hay ninguna.

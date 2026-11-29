@@ -626,3 +626,9 @@ implementación de `main`.
   no `permissive`) y H2 (tipos inválidos en entrada/grafo/política y requisitos inválidos salen con código 2 sin
   traza), más M2 (duplicados PEP 503: gana la licencia peor), M3 (`/` y `;` como AND; la coma no separa), M4
   (decisiones en el diseño, con tests) y L4 (comentario de ruff en su línea de `pyproject.toml`).
+- **T-151, ronda de revisión de PR (2026-11-29):** corregidos dos falsos negativos del clasificador: «Non Commercial»
+  con espacio ahora da `nc` (`non[-\s]?commercial`) y un GPL junto a LGPL en el mismo término (`LGPL-3.0, GPL-3.0`)
+  da `gpl` (LGPL sola sigue `permissive`), con casos nuevos en `test_sc6_classification`. `LICENSE_AUDIT.md` anota
+  que el cierre usa los marcadores del entorno actual. **Cifras finales reales:** `tests/test_license_gate.py` 54
+  tests (corrige las cifras de arriba, «29 tests» y «377 passed», que eran provisionales); gate completo 402 passed,
+  `ruff check` limpio. La desviación (1) queda resuelta: el `license-auditor` sí se ejecutó sobre T-151.
