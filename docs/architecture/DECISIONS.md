@@ -112,3 +112,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   una dependencia binaria más (ruedas para Linux, macOS y Windows).
 - **Cómo revertirla:** `ball_events.fit_chain` vuelve a llamar a `_fit_chain_numpy`.
 
+
+## ADR-013 — Ficha de modelo y carga única de pesos con bloqueo de `research_only` (T-150)
+
+- **Estado:** aceptada (diseño T-150, 2026-11-29).
+- **Contexto:** `LICENSE_AUDIT.md` («Implicaciones» 2): un modelo entrenado con datos «sólo investigación»
+  (PadelVic), NC o fotogramas de TV no puede llegar a producción, y nada lo impedía en el código.
+- **Decisión:** cada fichero de pesos lleva al lado una ficha `<pesos>.card.json` (esquema `padel-model-card`
+  v1: nombre, SHA-256, datasets con licencia, commit de entrenamiento, run de MLflow opcional, uso
+  `production` | `research_only`). Todo peso se carga con `padel.model_card.load_weights`, que por defecto está
+  en modo producción y rechaza ficha ausente o incompleta, uso `research_only`, SHA-256 distinto o un dataset con
+  licencia fuera de la lista permitida (falla cerrado). El modo investigación se pide explícitamente y carga con
+  aviso. Sólo biblioteca estándar.
+- **Evidencia:** tests de `tests/test_model_card.py` (escenarios SC1–SC10 de `docs/designs/T-150.md`).
+- **Cómo revertirla:** los adaptadores vuelven a leer los pesos directamente; no hay datos que migrar.
