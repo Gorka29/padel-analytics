@@ -632,3 +632,9 @@ implementación de `main`.
   que el cierre usa los marcadores del entorno actual. **Cifras finales reales:** `tests/test_license_gate.py` 54
   tests (corrige las cifras de arriba, «29 tests» y «377 passed», que eran provisionales); gate completo 402 passed,
   `ruff check` limpio. La desviación (1) queda resuelta: el `license-auditor` sí se ejecutó sobre T-151.
+
+- **T-151, segunda ronda de revisión de PR (2026-11-29):** el clasificador marca `nc` los términos con `Commons Clause`,
+  `SSPL`, `Server Side Public`, `BUSL`, `Business Source` o `Elastic License` (antes «Apache-2.0 with Commons Clause» y
+  «MIT + Commons Clause» pasaban como `permissive`), y `_TOKEN` ya no corta `-OR-`/`-AND-` dentro de un identificador
+  SPDX (`GPL-3.0-OR-LATER` da `gpl`). Nueve casos nuevos en `test_sc6_classification`. **Cifras finales reales:**
+  `tests/test_license_gate.py` 63 tests; gate completo 411 passed, `ruff check` limpio.

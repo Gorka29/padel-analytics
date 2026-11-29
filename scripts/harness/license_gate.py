@@ -44,7 +44,7 @@ _PERMISSIVE = re.compile(
     r"\bMPL\b|Mozilla Public|LGPL|Lesser General|Library General|LLVM-exception|\bHPND\b",
     re.IGNORECASE,
 )
-_TOKEN = re.compile(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|/|;")
+_TOKEN = re.compile(r"\(|\)|(?<![-\w])(?:AND|OR|WITH)(?![-\w])|/|;")
 
 
 def classify_term(term: str) -> str:
@@ -55,6 +55,11 @@ def classify_term(term: str) -> str:
         return "nc"
     if re.search(r"\bPML\b|Platform Model License", t, re.IGNORECASE):
         return "pml"
+    # restricción comercial pegada a una licencia permisiva («Apache-2.0 with Commons Clause»)
+    if re.search(
+        r"Commons Clause|SSPL|Server Side Public|BUSL|Business Source|Elastic License", t, re.IGNORECASE
+    ):
+        return "nc"
     if not t or re.fullmatch(r"unknown|none", t, re.IGNORECASE) or re.search(
         r"proprietary|research only", t, re.IGNORECASE
     ):
