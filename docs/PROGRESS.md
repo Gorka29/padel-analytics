@@ -170,3 +170,47 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   corregidos con su test.
 - Nuevo en el backlog: T-029 (lectura columnar a numpy: hoy 58 s y 1,9 GB por partido).
 - Siguiente: T-007 (punto de apoyo sin sesgo) o T-008 (validar calibración).
+
+## 2026-11-29 — T-007 Punto de apoyo de los jugadores sin sesgo de perspectiva
+
+- **Simulador:**
+  - `player_skeleton`/`player_keypoints` dan los 17 keypoints COCO de un esqueleto 3D simple,
+    con los tobillos a 8 cm del suelo y confianza 0 fuera de la imagen;
+  - `player_bbox` recorta el bbox a la imagen;
+  - `make_frames(keypoints=True)`.
+- **`tracking.players.ground_position`** (lo usa el tracker si la calibración tiene `image_size`):
+  1. dos tobillos → su punto medio a la altura del tobillo, con homografía + centro óptico (no el
+     rayo de la cámara recuperada: con el punto principal desplazado 20 px daba hasta 28 cm);
+  2. un tobillo → su altura en la imagen + el eje vertical del jugador;
+  3. sin tobillos → eje vertical (centro del bbox – punto de fuga) cortado con la base del bbox;
+     bbox recortado a un lado o arriba → se reconstruye con una persona típica;
+     recortado abajo (pies fuera) → `None`, se descarta.
+- **Resultados reales en la pista entera** (rejilla de 3.321 puntos):
+
+  | Caso | Tobillos | Solo bbox |
+  |---|---|---|
+  | Nominal | 0,0 cm | media 1,6 cm, máx. 3,7 cm (antes: 14,5 y 53 cm) |
+  | Un solo tobillo | máx. 3,7 cm | — |
+  | Punto principal desplazado (20, 15) px | máx. 0,4 cm | máx. 6 cm |
+  | Cámara menos inclinada | — | 369 descartados con los pies fuera (antes: errores de 1,4 m de media, hasta 3,1 m); resto máx. 1,7 cm |
+  | Cámara más inclinada | — | máx. 3,9 cm (antes 19,8) |
+
+- **Tracker:** con posiciones exactas, un espectador a 10 cm de la línea ya no se distinguía de un
+  jugador y heredaba la identidad de uno ausente a 7,5 m (3 de 20 casos del barrido). Arreglo:
+  - prueba de verosimilitud frente a detecciones espurias, con densidad baja dentro de las líneas
+    y alta en los pasillos;
+  - barrido otra vez a 0 errores en todos los escenarios, salvo el conocido (cruce ajustado con
+    2 px, 5/20 → T-009);
+  - si la cámara no se puede recuperar (p. ej. cenital), el tracker avisa y usa el método antiguo.
+- Los tests del tracker (T-002) usan ahora keypoints realistas y calibración con `image_size`; el
+  test solo con bbox pasa de exigir 15 cm a 3 cm.
+- **Limitaciones medidas, sin arreglar → T-038:**
+  - cuerpo con profundidad (15 cm de media);
+  - pala extendida (30 cm);
+  - roll de 5° (7 cm);
+  - cámara en esquina (19 cm);
+  - altura real del tobillo (±3 cm → ~7 cm);
+  - cuerpos de otro tamaño en las esquinas recortadas (19 cm).
+- La revisión encontró 4 fallos reales (dependencia del punto principal, pies fuera de la imagen,
+  constructor que fallaba, un solo tobillo sesgado); todos corregidos con tests.
+- **Siguiente:** T-008 (validar calibración).

@@ -81,8 +81,11 @@ def apply_homography(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
 class PinholeCamera:
     """Cámara completa (intrínsecos y pose) en coordenadas de pista, derivada de la calibración.
 
-    Sólo se usa DENTRO de los modelos (p. ej. hipótesis balísticas de la pelota); nunca se
-    publican alturas ni velocidades 3D de la pelota a partir de ella (ver ADR-005).
+    Se usa DENTRO de los modelos: hipótesis balísticas de la pelota (T-003) y punto de apoyo de
+    los jugadores (punto de fuga de las verticales y centro óptico, T-007). Nunca se publican
+    alturas ni velocidades 3D de la pelota a partir de ella (ver ADR-005). Supone el punto
+    principal en el centro de la imagen: donde importa, se usa la homografía (exacta en el
+    suelo) y de la cámara sólo lo menos sensible a ese supuesto.
     """
 
     K: np.ndarray

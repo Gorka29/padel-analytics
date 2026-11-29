@@ -205,8 +205,8 @@ def test_people_just_outside_lines_are_ignored(cam, calib, x_extra):
     _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
 
 
-@pytest.mark.parametrize("x_extra", [-0.5, 10.3, 10.6, 11.6])
-@pytest.mark.parametrize("pid", ["P2", "P4"])
+@pytest.mark.parametrize("x_extra", [-0.5, -0.1, 10.1, 10.3, 10.6, 11.6])
+@pytest.mark.parametrize("pid", ["P1", "P2", "P4"])
 def test_people_outside_lines_while_player_missing(cam, calib, x_extra, pid):
     """El jugador desaparece 1 s y hay una persona fuera de las líneas a su misma altura:
     no se queda con su identidad, ni durante el hueco ni después."""

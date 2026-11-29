@@ -28,11 +28,15 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
 - [ ] T-006 — ADR de licencias: Ultralytics AGPL-3.0 (uso personal vs SaaS: licencia Enterprise, publicar código o detector alternativo) y licencias de datasets externos (deps: —) #human
   Origen: `docs/ANALISIS_CVZONE.md` §2. Entregable: ADR en `docs/ARCHITECTURE.md` con la opción elegida.
-- [ ] T-007 — Punto de apoyo de los jugadores sin sesgo de perspectiva: `sim.player_bbox` genera keypoints COCO (al menos tobillos) y recorta el bbox a la imagen; `foot_point` usa tobillos y, sin ellos, corrige el sesgo del centro del bbox (deps: T-001)
+- [x] T-007 — Punto de apoyo de los jugadores sin sesgo de perspectiva: `sim.player_bbox` genera keypoints COCO (al menos tobillos) y recorta el bbox a la imagen; `foot_point` usa tobillos y, sin ellos, corrige el sesgo del centro del bbox (deps: T-001)
   Medido en T-001 con `Camera.default()`: la base del bbox está a la profundidad exacta, pero su
   centro horizontal se desvía hasta 0,59 m en las esquinas cercanas (media 0,15 m, p90 0,32 m).
   Además, cerca de las paredes laterales del fondo cercano el bbox se sale de la imagen.
   Criterio: error del punto de apoyo < 5 cm con tobillos y < 15 cm máx. sin ellos, en toda la pista.
+  Hecho con `tracking.players.ground_position` (no en `PlayerDetection.foot_point`, que se mantiene
+  para calibraciones sin `image_size`). Cumplido con el cuerpo nominal (1,8 × 0,7 m): tobillos 0,0 cm,
+  bbox máx. 3,7 cm. Con otros tamaños, ≤ 12 cm salvo en los bboxes recortados de las esquinas
+  cercanas (≤ 19 cm) → T-038.
 - [ ] T-008 — Validar la calibración: rechazar puntos degenerados (≥3 de 4 colineales, número de condición alto) con un error claro (deps: T-001)
   Hoy 4 puntos colineales (`near_left`, `service_near_left`, `net_left`, `far_left`) dan una H
   degenerada con error de reproyección ≈1e-15 sin avisar. Criterio: ValueError en ese caso y
@@ -110,6 +114,12 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036)
   El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
   que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
+- [ ] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
+  Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
+  la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm
+  (máx. 11); cámara en esquina → 19 cm (máx. 27); tobillo a 5 u 11 cm en vez de 8 → ~7 cm (máx. 12);
+  bbox recortado en las esquinas cercanas con un cuerpo distinto de 1,8 × 0,7 m → 19 cm.
+  Criterio: criterio de T-007 (< 5 cm con tobillos, < 15 cm sin ellos) con esos cuerpos y cámaras.
 
 ## F4 — Datos y entrenamiento
 

@@ -62,3 +62,7 @@
   publican (ADR-002 sigue vigente); se publican instante, tipo, pared y posición del
   contacto. Riesgos no cubiertos por el simulador: resistencia del aire y efecto, distorsión
   de lente, reflejos en el cristal, pelotas de otras pistas (ver T-027).
+  Ampliado en T-007 a los jugadores: el punto de apoyo usa los tobillos a su altura (homografía
+  + centro óptico, robusto a un punto principal desplazado) o, sin tobillos, el eje vertical del
+  jugador por el punto de fuga de las verticales. Las calibraciones sin `image_size` siguen
+  funcionando con el método antiguo (sesgado), con un aviso si la cámara no se puede recuperar.

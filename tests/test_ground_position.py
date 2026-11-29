@@ -48,11 +48,16 @@ def test_without_ankles_whole_court(cam, calib):
 
 @pytest.mark.parametrize(("height", "width"), [(1.65, 0.5), (1.95, 0.9)])
 def test_without_ankles_other_body_sizes(cam, calib, height, width):
-    """La corrección supone una persona típica (1,8 × 0,7 m) sólo para bboxes recortados."""
+    """La corrección del bbox sin recortar no usa tamaños: geometría pura. Sólo los bboxes
+    recortados por la imagen (8 de 3.321 puntos, en las esquinas cercanas) suponen una persona
+    de 1,8 × 0,7 m; ahí, con otros tamaños, el error llega a ~19 cm y NO cumple el criterio de
+    15 cm (limitación documentada en T-007/T-038)."""
+    clipped = np.array([player_bbox(cam, xy, height=height, width=width)
+                        != player_bbox(cam, xy, height=height, width=width, clip=False) for xy in GRID])
     e = _errors(cam, calib, False, height=height, width=width)
+    assert e[~clipped].max() < 0.15  # medido: ≤ 12 cm
     assert e.mean() < 0.03  # medido: 1,1 y 2,2 cm
-    assert np.percentile(e, 90) < 0.05
-    assert e.max() < 0.25  # medido: 19 cm en las esquinas cercanas (bbox recortado por la imagen)
+    assert e[clipped].max() < 0.25  # medido: 19 cm
 
 
 def test_old_method_was_biased(cam, calib):
@@ -81,11 +86,15 @@ def test_unreliable_ankles_fall_back_to_bbox(cam, calib):
 
 
 def test_one_ankle_is_enough(cam, calib):
-    xy = (7.0, 12.0)
-    kps = player_keypoints(cam, xy)
-    kps[15] = (kps[15][0], kps[15][1], 0.0)
-    pos = ground_position(PlayerDetection(player_bbox(cam, xy), 0.9, kps), calib, calib.camera())
-    assert np.linalg.norm(pos - np.array(xy)) < 0.15  # un tobillo está a 13 cm del centro
+    """Con un solo tobillo se usa su altura y la u del eje del jugador (el tobillo está a 13 cm
+    a un lado: usarlo tal cual dejaba ese sesgo)."""
+    pc = calib.camera()
+    e = []
+    for xy in GRID[::7]:
+        kps = player_keypoints(cam, xy)
+        kps[15] = (kps[15][0], kps[15][1], 0.0)
+        e.append(np.linalg.norm(ground_position(PlayerDetection(player_bbox(cam, xy), 0.9, kps), calib, pc) - xy))
+    assert max(e) < 0.05
 
 
 def test_backproject_to_height_inverts_projection(cam, calib):
@@ -113,3 +122,68 @@ def test_offscreen_keypoints_have_zero_confidence_and_bbox_is_clipped(cam):
     kps = player_keypoints(cam, xy)
     for (u, _), (_, _, c) in zip(uv, kps):
         assert (c == 0.0) == (u < 0)
+
+
+def _look_cam(C, target, f=640.0, cx=640.0, cy=360.0) -> Camera:
+    C = np.array(C, float)
+    fw = np.array(target, float) - C
+    fw /= np.linalg.norm(fw)
+    r = np.cross(fw, [0, 0, 1.0])
+    r /= np.linalg.norm(r)
+    return Camera(K=np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]]), R=np.vstack([r, np.cross(fw, r), fw]), C=C)
+
+
+def test_principal_point_off_center():
+    """Cámara real con el punto principal desplazado (20, 15) px de lo supuesto: los tobillos
+    usan la homografía (exacta) y sólo el centro óptico C de la cámara recuperada."""
+    real = _look_cam([5, -3, 6], [5, 5, 0], cx=660, cy=345)
+    calib = CourtCalibration.from_points(real.reference_image_points(), image_size=(1280, 720))
+    pc = calib.camera()
+    e_kp, e_bb = [], []
+    for xy in GRID[::3]:
+        bb = player_bbox(real, xy)
+        e_kp.append(np.linalg.norm(ground_position(PlayerDetection(bb, 0.9, player_keypoints(real, xy)), calib, pc) - xy))
+        e_bb.append(np.linalg.norm(ground_position(PlayerDetection(bb, 0.9), calib, pc) - xy))
+    assert max(e_kp) < 0.01  # medido: 0,4 cm (con el rayo de la cámara: 28 cm)
+    assert max(e_bb) < 0.10  # medido: 6 cm
+
+
+def test_feet_outside_image_are_not_reliable():
+    """Cámara menos inclinada: los jugadores pegados al fondo cercano tienen los pies fuera de
+    la imagen; antes daban errores de metros dentro de la pista, ahora se descartan."""
+    real = _look_cam([5, -3, 6], [5, 12, 0], f=700)
+    calib = CourtCalibration.from_points(real.reference_image_points(), image_size=(1280, 720))
+    pc = calib.camera()
+    discarded, e = 0, []
+    for xy in GRID:
+        g = ground_position(PlayerDetection(player_bbox(real, xy), 0.9), calib, pc)
+        if g is None:
+            discarded += 1
+            assert real.project([[xy[0], xy[1], 0.0]])[0, 1] > 718  # de verdad tiene los pies fuera
+        else:
+            e.append(np.linalg.norm(g - xy))
+    assert discarded > 100 and max(e) < 0.05  # medido: 369 descartados, máx. 1,7 cm
+
+
+def test_heads_outside_image_are_reconstructed():
+    """Cámara más inclinada: las cabezas lejanas quedan fuera por arriba."""
+    real = _look_cam([5, -3, 6], [5, 3, 0], f=600)
+    calib = CourtCalibration.from_points(real.reference_image_points(), image_size=(1280, 720))
+    pc = calib.camera()
+    top = [xy for xy in GRID if player_bbox(real, xy)[1] == 0.0]
+    assert top
+    e = [np.linalg.norm(ground_position(PlayerDetection(player_bbox(real, xy), 0.9), calib, pc) - xy) for xy in top]
+    assert max(e) < 0.05  # medido: 3,9 cm (sin reconstruir: 19,8 cm)
+
+
+def test_tracker_falls_back_when_camera_cannot_be_recovered():
+    """Cámara cenital: la focal no se puede recuperar de la homografía; el tracker avisa y usa
+    el método antiguo en lugar de fallar."""
+    from padel.tracking.players import PlayerTracker
+
+    top = Camera(K=np.array([[500.0, 0, 640], [0, 500.0, 360], [0, 0, 1]]),
+                 R=np.array([[1.0, 0, 0], [0, -1.0, 0], [0, 0, -1.0]]), C=np.array([5.0, 10.0, 25.0]))
+    calib = CourtCalibration.from_points(top.reference_image_points(), image_size=(1280, 720))
+    with pytest.warns(UserWarning, match="sin cámara completa"):
+        tracker = PlayerTracker(calib)
+    assert tracker.cam is None
