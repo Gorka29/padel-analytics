@@ -18,7 +18,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   jugador; público fuera de pista (`extra_people`); cambio de lado de ambas parejas.
   Criterio: 0 cambios de identidad, error medio < 5 cm sin ruido, cambio de lado
   detectado con ±1 s.
-- [ ] T-003 — Arreglar la clasificación de eventos de pelota y testearla (deps: T-001)
+- [x] T-003 — Arreglar la clasificación de eventos de pelota y testearla (deps: T-001)
   Observado con `simulate_ball([5,3,1],[1,14,3],2.0)`: 2º bote real (t=1.665) sale como
   `other` y la pared del fondo se detecta 50 ms tarde. Criterio en ≥20 trayectorias
   aleatorias con ruido de 1 px y 10 % de detecciones perdidas: recall de botes ≥ 95 %,
@@ -65,15 +65,25 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
   Criterio: criterio de T-003 con arrastre realista (Cd≈0,55, pelota de 57 g y 6,5 cm) y con 2 cámaras distintas.
+  Medido en T-003 (`scripts/experiments/ball_events_eval.py`), todo sin arreglar todavía:
+  - Rozamiento en el bote (`friction`): κ=0,85 → botes ~45 %; κ=0,7 → ~35 %. Ni las tangenciales
+    libres ni una rejilla de κ {1; 0,8; 0,6} lo resolvieron (y multiplican el tiempo).
+  - Punto principal desplazado (+20, −15 px) respecto al supuesto en el centro: botes 80 % (0,18 m),
+    paredes 50 %. Hace falta calibrar o guardar los intrínsecos (puntos con altura conocida: red, cristal).
+  - 1 detección falsa de 25 px por golpe: botes 75 %, paredes 62 % (sin pérdida robusta en `fit_chain`).
+  - Más ruido o pérdidas: 2–3 px y 10–25 %: botes 90–95 %, paredes 73–80 %, casi sin falsos positivos.
 - [ ] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
-  Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s.
-- [ ] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (excluyendo el fotograma del contacto, con control de suavidad y ángulo mínimo), comparado con el actual sobre `padel.sim` (deps: T-003)
+  Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s
+  (al cerrar T-003: 4–7 s por golpe y gate de 2 min 46 s, casi todo el test de aceptación).
+- [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (excluyendo el fotograma del contacto, con control de suavidad y ángulo mínimo), comparado con el actual sobre `padel.sim` (deps: T-003)
   Origen: idea de CVZone (`docs/ANALISIS_CVZONE.md` §6.3). Criterio: mismas métricas que T-003 sobre
   las mismas ≥20 trayectorias; se queda el mejor (o la combinación) y se documenta la comparación con cifras.
   Medición previa (`scripts/experiments/compare_kinks.py`, `docs/ANALISIS_CVZONE.md` §8): la idea
   de CVZone detecta +9 a +11 puntos más de botes, pero con peor timing y más falsos positivos;
   ninguno de los dos llega al 95 %. Probar la combinación.
+  Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D;
+  en los mismos golpes realistas pasa de 45 % (2D actual) a 99 % de botes y de 48 % a 99 % de paredes.
 - [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.

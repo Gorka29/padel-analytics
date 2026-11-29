@@ -82,7 +82,10 @@ def _next_collision(p: np.ndarray, v: np.ndarray):
             name = names[0]
         else:
             continue
-        if 1e-12 < dt < best[0]:
+        # en una esquina, tras el primer choque el otro eje queda justo en el límite (dt ≈ 0,
+        # incluso algo negativo por redondeo): es un choque inmediato, no se puede ignorar
+        dt = max(dt, 0.0) if dt > -1e-9 else dt
+        if 0.0 <= dt < best[0] and not (dt == 0.0 and axis == best[1]):
             best = (dt, axis, name)
     return best
 
@@ -95,12 +98,16 @@ def simulate_ball(
     restitution: float = 0.75,
     wall_restitution: float = 0.7,
     min_bounce_speed: float = 0.2,
+    floor_friction: float = 1.0,
+    wall_friction: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray, list[TrueEvent]]:
     """Pelota con gravedad, botes en el suelo y rebotes en las paredes, integrada de forma
     EXACTA: entre choques la trayectoria es la parábola analítica y cada choque se calcula en
     forma cerrada (sin error de integración, para que sirva de ground truth sub-píxel).
 
     Cuando la velocidad vertical tras un bote baja de `min_bounce_speed`, la pelota rueda.
+    `floor_friction` / `wall_friction`: factor que multiplica las componentes tangenciales en
+    cada choque (1 = sin rozamiento; una pelota real pierde parte de la velocidad horizontal).
     """
     p = np.array(p0, float)
     v = np.array(v0, float)
@@ -118,8 +125,8 @@ def simulate_ball(
                                       (0, 0.0, COURT_WIDTH, ("left", "right"))):
                 if v[ax] != 0:
                     d = ((hi if v[ax] > 0 else lo) - p[ax]) / v[ax]
-                    if 1e-12 < d < dt_c:
-                        dt_c, axis, name = d, ax, names[1] if v[ax] > 0 else names[0]
+                    if -1e-9 < d < dt_c:
+                        dt_c, axis, name = max(d, 0.0), ax, names[1] if v[ax] > 0 else names[0]
         else:
             dt_c, axis, name = _next_collision(p, v)
         t_c = t + dt_c
@@ -143,6 +150,7 @@ def simulate_ball(
         if axis == 2:
             p[2] = 0.0
             v[2] = -v[2] * restitution
+            v[:2] *= floor_friction
             events.append(TrueEvent(t, "bounce", (p[0], p[1], 0.0)))
             if v[2] < min_bounce_speed:
                 v[2] = 0.0
@@ -150,6 +158,7 @@ def simulate_ball(
         else:
             p[axis] = COURT_LENGTH if name == "back_far" else COURT_WIDTH if name == "right" else 0.0
             v[axis] = -v[axis] * wall_restitution
+            v[[i for i in range(3) if i != axis]] *= wall_friction
             events.append(TrueEvent(t, "wall", tuple(p), name))
     return ts, pos, events
 

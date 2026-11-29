@@ -188,3 +188,24 @@ def test_make_frames_players_missing_and_extra_people(cam):
     frames = make_frames(cam, t, players_xy=players, extra_people=[(-2.0, 5.0)])
     assert [len(f.players) for f in frames] == [2, 1, 2]
     assert frames[1].players[0].conf == 0.6
+
+
+@pytest.mark.parametrize(("p0", "v0"), [([9, 19, 2], [2, 2, 5]), ([0.3, 0.3, 1.0], [-0.3, -0.3, 0.0]),
+                                         ([5, 10, 1], [10, 10, 0])])
+def test_corner_hits_both_walls_and_ball_stays_in_court(p0, v0):
+    """En una esquina se producen los dos choques (antes el segundo se perdía y la pelota
+    salía de la pista)."""
+    _, xyz, events = simulate_ball(p0, v0, 3.0)
+    assert xyz[:, 0].min() >= -1e-9 and xyz[:, 0].max() <= COURT_WIDTH + 1e-9
+    assert xyz[:, 1].min() >= -1e-9 and xyz[:, 1].max() <= COURT_LENGTH + 1e-9
+    corner = [e for e in events if e.kind == "wall"]
+    assert len({e.wall for e in corner}) >= 2
+
+
+def test_floor_friction_scales_horizontal_speed():
+    _, _, ev1 = simulate_ball([5, 5, 1.5], [0, 6, 0], 1.0)
+    t, xyz, ev = simulate_ball([5, 5, 1.5], [0, 6, 0], 1.0, fps=200, floor_friction=0.7)
+    tb = ev[0].t
+    vy = np.gradient(xyz[:, 1], t)
+    assert vy[(t > tb + 0.02) & (t < tb + 0.2)].mean() == pytest.approx(0.7 * 6.0, rel=1e-6)
+    assert ev[0].t == pytest.approx(ev1[0].t)

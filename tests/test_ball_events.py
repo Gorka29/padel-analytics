@@ -81,13 +81,36 @@ def test_no_events_on_a_clean_arc(cam, calib):
     assert track_ball(t[keep], uv, calib).events == []
 
 
+def test_several_shots_separated_by_gaps(cam, calib):
+    """Varios golpes con huecos largos sin pelota entre ellos (entre puntos): cada tramo se
+    segmenta por separado y se detectan los eventos de todos (fallo de la revisión de T-003:
+    con una sola cadena se detectaban 0 de 13)."""
+    S = shots(4, seed=0)
+    gap = 30
+    t_parts, uv_parts, true_events, t0 = [], [], [], 0.0
+    for s in S:
+        t_parts.append(s.t + t0)
+        uv_parts.append(s.uv)
+        true_events += [(e.kind, e.t + t0) for e in s.events]
+        t0 += s.t[-1] + (gap + 1) / FPS
+        t_parts.append(t0 - gap / FPS + np.arange(gap) / FPS)
+        uv_parts.append(np.full((gap, 2), np.nan))
+    t, uv = np.concatenate(t_parts), np.concatenate(uv_parts)
+    events = track_ball(t, uv, calib).events
+    found = sum(any(p.kind == k and abs(p.t - te) * FPS <= 2 for p in events) for k, te in true_events)
+    assert found >= len(true_events) - 1, (found, len(true_events))
+    assert all(p.kind in ("bounce", "wall") for p in events)
+
+
 def test_t003_acceptance_criterion(calib):
-    """20 golpes aleatorios, 1 px de ruido, 10 % de detecciones perdidas."""
-    S = shots(20, seed=0)
-    preds = [track_ball(s.t, s.uv, calib).events for s in S]
-    r = evaluate(S, preds)
+    """20 golpes aleatorios (10 de cada una de dos semillas, una de ellas la más difícil de
+    las medidas), 1 px de ruido, 10 % de detecciones perdidas. Barrido de 4 semillas × 20
+    golpes en `scripts/experiments/ball_events_eval.py`."""
+    S = shots(10, seed=0) + shots(10, seed=2)
+    r = evaluate(S, [track_ball(s.t, s.uv, calib).events for s in S])
     assert r["bounce_recall"] >= 0.95, r
     assert r["bounce_pos_err_mean"] < 0.25, r
-    assert r["bounce_time_err_max"] <= 2, r
+    assert r["bounce_time_err_max"] <= 2, r  # el emparejamiento admite hasta 4 fotogramas
     assert r["wall_recall"] >= 0.85, r
-    assert r["false_pos"] <= 0.1 * r["pred"], r
+    assert r["wall_name_acc"] >= 0.95, r
+    assert r["false_pos"] <= 0.05 * r["pred"], r  # cualquier evento no emparejado cuenta

@@ -78,3 +78,49 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
 - Con 2 px de ruido, el error medio de posición es 0,10 m sin suavizar (→ T-010).
 - Nuevo en el backlog: T-009 (apariencia para desempatar cruces ajustados).
 - Siguiente: T-003 (eventos de pelota) o T-007 (punto de apoyo sin sesgo).
+
+## 2026-11-29 — T-003 Arreglar la clasificación de eventos de pelota y testearla
+
+- **Enfoque nuevo (ADR-005).**
+  - La cámara completa se recupera de la homografía del suelo (`CourtCalibration.camera()`, que
+    necesita `image_size`): exacta con los puntos del simulador; con 2 px de ruido en los clics,
+    focal < 2 % y centro < 0,16 m.
+  - La trayectoria se explica como una cadena de arcos balísticos unidos por contactos con planos
+    conocidos (suelo y 4 paredes) o contactos «libres» (golpes junto a un jugador).
+  - Para instantes y planos fijos, el ajuste es lineal con restricciones lineales
+    (`tracking/ball_events.py`).
+  - La segmentación es una búsqueda con aceptación por coste global (RSS/σ² + BIC):
+    selección hacia delante, inserción de contactos con horizonte limitado, barridos, fusión,
+    poda, arranques múltiples con parada al encajar al nivel del ruido, y refinado continuo
+    del instante.
+  - No se publican alturas ni velocidades 3D.
+- **Simulador.**
+  - `simulate_ball` pasa a ser analítico por eventos: el Euler con subpasos daba 1–2 px de error
+    sistemático cerca de la cámara.
+  - Choques simultáneos en esquinas corregidos: antes la pelota salía de la pista.
+  - Rozamiento opcional en los choques.
+- **Evaluación** (`tests/ball_scenarios.py`): golpes realistas (de un jugador, pasan la red, botan
+  en campo contrario, paredes, fin 0,3 s tras el 2º bote). Medición estricta: emparejamiento a ±4
+  fotogramas, error temporal medido aparte y cualquier evento no emparejado cuenta como falso positivo.
+- **Resultados reales** (1 px, 10 % de pérdidas), 4 semillas × 20 golpes:
+  - botes 100 / 100 / 97,5 / 100 % (159/160);
+  - posición del bote 1,5–2,2 cm de media (p90 ≤ 5 cm);
+  - error temporal ≤ 0,3 fotogramas;
+  - paredes 100 / 100 / 96 / 100 % (105/106);
+  - 1 falso positivo de 265 eventos.
+  - Antes: 45 % de botes, 48 % de paredes (5 de 45 en el fondo cercano) y 95 falsos positivos de 285.
+- **La revisión encontró** varios problemas, ya corregidos:
+  - varios golpes con huecos entre ellos daban 0 de 13 eventos (ahora la serie se parte en tramos);
+  - el resultado estaba sobreajustado a la semilla del test;
+  - la evaluación era optimista;
+  - el fallo de las esquinas del simulador.
+- **Limitaciones pendientes, medidas y llevadas a T-027:**
+  - rozamiento real en el bote (κ=0,85 → 45 % de botes);
+  - punto principal desplazado;
+  - detecciones falsas moderadas.
+- **Velocidad:** 4–7 s por golpe; el gate tarda 2 min 46 s → T-028.
+- **Backlog:** T-024 queda cerrada por T-003; nuevas T-027 y T-028.
+- **CLAUDE.md** dice que «la pelota en el aire no tiene 3D observable con una cámara». Con
+  gravedad y planos conocidos sí es estimable *dentro del modelo*; se respeta no publicarlo
+  (ADR-002/005). Conviene que un humano matice esa frase (el harness no edita CLAUDE.md).
+- **Siguiente:** T-004 (CI), T-005 (formato `detections.jsonl`) y T-007.
