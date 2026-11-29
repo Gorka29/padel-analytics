@@ -54,11 +54,11 @@ def test_project_accepts_2d_points_as_ground(cam):
 # ---------------------------------------------------------------- física de la pelota
 def test_free_flight_matches_analytic_parabola():
     p0, v0 = np.array([5.0, 5.0, 2.0]), np.array([0.0, 4.0, 3.0])
-    t, xyz, events = simulate_ball(p0, v0, 0.5, fps=50, substeps=200)
+    t, xyz, events = simulate_ball(p0, v0, 0.5, fps=50)
     assert events == []
     expected = p0 + np.outer(t, v0)
     expected[:, 2] -= 0.5 * G * t**2
-    assert np.abs(xyz - expected).max() < 1e-3  # Euler semiimplícito: ~2,5e-4 m
+    assert np.abs(xyz - expected).max() < 1e-9  # integración analítica: exacta
 
 
 def test_time_axis():
@@ -71,10 +71,10 @@ def test_time_axis():
 def test_first_bounce_time_and_position():
     """Caída desde 1,5 m con velocidad horizontal: el bote coincide con el cálculo analítico."""
     p0, v0 = np.array([5.0, 5.0, 1.5]), np.array([0.0, 3.0, 0.0])
-    _, _, events = simulate_ball(p0, v0, 1.0, fps=30, substeps=200)
+    _, _, events = simulate_ball(p0, v0, 1.0, fps=30)
     bounces = [e for e in events if e.kind == "bounce"]
     t_hit = np.sqrt(2 * p0[2] / G)
-    assert bounces[0].t == pytest.approx(t_hit, abs=2e-3)
+    assert bounces[0].t == pytest.approx(t_hit, abs=1e-12)
     assert bounces[0].xyz[1] == pytest.approx(p0[1] + v0[1] * t_hit, abs=0.01)
     assert bounces[0].xyz[0] == pytest.approx(p0[0], abs=1e-9)
 
@@ -82,7 +82,7 @@ def test_first_bounce_time_and_position():
 def test_bounce_restitution_scales_apex():
     """Tras un bote con restitución e, la altura máxima es e² veces la de caída."""
     e = 0.75
-    t, xyz, events = simulate_ball([5, 10, 2.0], [0, 0, 0], 1.3, fps=200, restitution=e, substeps=50)
+    t, xyz, events = simulate_ball([5, 10, 2.0], [0, 0, 0], 1.3, fps=200, restitution=e)
     t_b = [ev.t for ev in events if ev.kind == "bounce"]
     assert len(t_b) == 1
     after = xyz[t > t_b[0], 2]
@@ -126,13 +126,13 @@ def test_wall_restitution_reduces_speed():
 def test_bounce_then_back_wall_times_match_analytic():
     """Bote y luego pared del fondo: los tiempos coinciden con el cálculo analítico."""
     p0, v0 = np.array([5.0, 14.0, 1.0]), np.array([0.0, 8.0, 0.0])
-    _, _, events = simulate_ball(p0, v0, 1.5, fps=30, substeps=200)
+    _, _, events = simulate_ball(p0, v0, 1.5, fps=30)
     t_bounce = np.sqrt(2 * p0[2] / G)
     t_wall = (20.0 - p0[1]) / v0[1]
     kinds = [(e.kind, e.wall) for e in events[:2]]
     assert kinds == [("bounce", None), ("wall", "back_far")]
-    assert events[0].t == pytest.approx(t_bounce, abs=2e-3)
-    assert events[1].t == pytest.approx(t_wall, abs=2e-3)
+    assert events[0].t == pytest.approx(t_bounce, abs=1e-12)
+    assert events[1].t == pytest.approx(t_wall, abs=1e-12)
 
 
 # ---------------------------------------------------------------- detecciones sintéticas

@@ -47,3 +47,17 @@
 - **ADR-004: desarrollo y orquestación con Claude Code y la suscripción Max** en la fase
   personal. Para el SaaS comercial, cualquier llamada a Claude dentro del producto debe
   hacerse con una clave de API (Agent SDK), no con la suscripción.
+- **ADR-005: cámara completa derivada de la calibración y modelo balístico interno para los
+  eventos de pelota (T-003).** De la homografía del suelo se recupera la cámara completa
+  (K con píxeles cuadrados y punto principal en el centro de la imagen, R, t), por lo que
+  `calib.json` guarda también `image_size`. La trayectoria se explica como una cadena de
+  arcos con sólo gravedad unidos por contactos con planos conocidos (suelo, cuatro paredes)
+  o contactos "libres" (golpes junto a un jugador). Para instantes y planos fijos el ajuste
+  es lineal con restricciones lineales; la segmentación es una búsqueda con aceptación por
+  coste global (RSS/σ² + BIC). Motivo: en 2D no se distingue un bote de la pared del fondo
+  cercano (ambos invierten el movimiento vertical en la imagen) y la posición del bote
+  necesita precisión sub-fotograma (a 20 m/s la pelota recorre 0,67 m por fotograma).
+  Alcance: la altura y la velocidad 3D del ajuste son **hipótesis internas** y no se
+  publican (ADR-002 sigue vigente); se publican instante, tipo, pared y posición del
+  contacto. Riesgos no cubiertos por el simulador: resistencia del aire y efecto, distorsión
+  de lente, reflejos en el cristal, pelotas de otras pistas (ver T-027).

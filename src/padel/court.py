@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+G = 9.81  # m/s², gravedad
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0
 NET_Y = 10.0

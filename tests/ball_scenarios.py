@@ -21,7 +21,7 @@ NET_CLEARANCE = 1.0  # m sobre el suelo al pasar la red (la red mide 0,88 en el 
 class Shot:
     t: np.ndarray
     xyz: np.ndarray
-    events: list[TrueEvent]  # botes y paredes hasta el 2º bote, incluido
+    events: list[TrueEvent]  # botes y paredes hasta el final del tramo (0,3 s tras el 2º bote)
     uv: np.ndarray  # detecciones con ruido y pérdidas (NaN)
 
 
@@ -45,7 +45,7 @@ def random_shot(rng: np.random.Generator, cam: Camera, noise_px: float = 1.0, dr
     t_end = bounces[1].t + 0.3 if len(bounces) >= 2 else t[-1]
     keep = t <= t_end
     t, xyz = t[keep], xyz[keep]
-    events = [e for e in events if e.t <= (bounces[1].t if len(bounces) >= 2 else t_end)]
+    events = [e for e in events if e.t <= t[-1]]  # todos los eventos del tramo simulado
     uv = cam.project(xyz) + rng.normal(0, noise_px, (len(t), 2))
     uv[rng.random(len(t)) < drop] = np.nan
     return Shot(t=t, xyz=xyz, events=events, uv=uv)

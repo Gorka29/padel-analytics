@@ -10,10 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from padel.court import COURT_LENGTH, COURT_WIDTH, REFERENCE_POINTS
+from padel.court import COURT_LENGTH, COURT_WIDTH, REFERENCE_POINTS, G
 from padel.types import BallDetection, FrameDetections, PlayerDetection
-
-G = 9.81
 
 
 @dataclass
@@ -65,6 +63,30 @@ class TrueEvent:
     wall: str | None = None
 
 
+def _next_collision(p: np.ndarray, v: np.ndarray):
+    """Siguiente choque (dt, eje, nombre) desde (p, v), resolviendo la trayectoria exacta."""
+    best = (np.inf, None, None)
+    # suelo: z(t) = p_z + v_z t − g t²/2 = 0, raíz positiva
+    disc = v[2] ** 2 + 2 * G * p[2]
+    if disc >= 0:
+        t_floor = (v[2] + np.sqrt(disc)) / G
+        if t_floor > 1e-12:
+            best = (t_floor, 2, "floor")
+    for axis, lo, hi, names in ((1, 0.0, COURT_LENGTH, ("back_near", "back_far")),
+                                (0, 0.0, COURT_WIDTH, ("left", "right"))):
+        if v[axis] > 0:
+            dt = (hi - p[axis]) / v[axis]
+            name = names[1]
+        elif v[axis] < 0:
+            dt = (lo - p[axis]) / v[axis]
+            name = names[0]
+        else:
+            continue
+        if 1e-12 < dt < best[0]:
+            best = (dt, axis, name)
+    return best
+
+
 def simulate_ball(
     p0,
     v0,
@@ -72,39 +94,64 @@ def simulate_ball(
     fps: float = 30.0,
     restitution: float = 0.75,
     wall_restitution: float = 0.7,
-    substeps: int = 20,
+    min_bounce_speed: float = 0.2,
 ) -> tuple[np.ndarray, np.ndarray, list[TrueEvent]]:
-    """Integra la pelota con gravedad, botes en el suelo y rebotes en las paredes."""
+    """Pelota con gravedad, botes en el suelo y rebotes en las paredes, integrada de forma
+    EXACTA: entre choques la trayectoria es la parábola analítica y cada choque se calcula en
+    forma cerrada (sin error de integración, para que sirva de ground truth sub-píxel).
+
+    Cuando la velocidad vertical tras un bote baja de `min_bounce_speed`, la pelota rueda.
+    """
     p = np.array(p0, float)
     v = np.array(v0, float)
-    dt = 1.0 / fps / substeps
     n = round(duration * fps)
-    ts, pos, events = [], [], []
+    ts = np.arange(n) / fps
+    pos = np.empty((n, 3))
+    events: list[TrueEvent] = []
     t = 0.0
-    for k in range(n):
-        ts.append(k / fps)
-        pos.append(p.copy())
-        for _ in range(substeps):
-            v[2] -= G * dt
-            p += v * dt
-            t += dt
-            if p[2] < 0 and v[2] < 0:
-                p[2] = -p[2]
-                v[2] = -v[2] * restitution
-                events.append(TrueEvent(t, "bounce", (p[0], p[1], 0.0)))
-            for axis, lo, hi, names in (
-                (1, 0.0, COURT_LENGTH, ("back_near", "back_far")),
-                (0, 0.0, COURT_WIDTH, ("left", "right")),
-            ):
-                if p[axis] > hi and v[axis] > 0:
-                    p[axis] = 2 * hi - p[axis]
-                    v[axis] = -v[axis] * wall_restitution
-                    events.append(TrueEvent(t, "wall", tuple(p), names[1]))
-                elif p[axis] < lo and v[axis] < 0:
-                    p[axis] = 2 * lo - p[axis]
-                    v[axis] = -v[axis] * wall_restitution
-                    events.append(TrueEvent(t, "wall", tuple(p), names[0]))
-    return np.array(ts), np.array(pos), events
+    rolling = False
+    k = 0
+    while k < n:
+        if rolling:
+            dt_c, axis, name = np.inf, None, None
+            for ax, lo, hi, names in ((1, 0.0, COURT_LENGTH, ("back_near", "back_far")),
+                                      (0, 0.0, COURT_WIDTH, ("left", "right"))):
+                if v[ax] != 0:
+                    d = ((hi if v[ax] > 0 else lo) - p[ax]) / v[ax]
+                    if 1e-12 < d < dt_c:
+                        dt_c, axis, name = d, ax, names[1] if v[ax] > 0 else names[0]
+        else:
+            dt_c, axis, name = _next_collision(p, v)
+        t_c = t + dt_c
+        # fotogramas antes del choque: posición analítica
+        while k < n and ts[k] < t_c:
+            a = ts[k] - t
+            pos[k] = p + v * a
+            if not rolling:
+                pos[k, 2] -= 0.5 * G * a * a
+            k += 1
+        if k >= n or not np.isfinite(t_c):
+            break
+        # avanzar hasta el choque
+        if not rolling:
+            p = p + v * dt_c
+            p[2] -= 0.5 * G * dt_c**2
+            v = v + np.array([0.0, 0.0, -G * dt_c])
+        else:
+            p = p + v * dt_c
+        t = t_c
+        if axis == 2:
+            p[2] = 0.0
+            v[2] = -v[2] * restitution
+            events.append(TrueEvent(t, "bounce", (p[0], p[1], 0.0)))
+            if v[2] < min_bounce_speed:
+                v[2] = 0.0
+                rolling = True
+        else:
+            p[axis] = COURT_LENGTH if name == "back_far" else COURT_WIDTH if name == "right" else 0.0
+            v[axis] = -v[axis] * wall_restitution
+            events.append(TrueEvent(t, "wall", tuple(p), name))
+    return ts, pos, events
 
 
 def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7):

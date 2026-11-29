@@ -199,3 +199,32 @@ def test_in_court_edges_and_margin():
 def test_reference_points_are_on_court_lines():
     for name, (x, y) in REFERENCE_POINTS.items():
         assert in_court((x, y)), name
+
+
+# ---------------------------------------------------------------- cámara completa (ADR-005)
+def test_camera_recovered_exactly_from_homography(cam):
+    c = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720)).camera()
+    assert c.K[0, 0] == pytest.approx(640.0, rel=1e-9)
+    assert np.allclose(c.C, cam.C, atol=1e-9)
+    pts = np.array([[3.0, 15.0, 1.5], [7.0, 2.0, 0.3], [0.0, 20.0, 3.0]])
+    assert np.abs(c.project(pts) - cam.project(pts)).max() < 1e-6
+
+
+def test_camera_recovery_with_click_noise(cam):
+    rng = np.random.default_rng(0)
+    for _ in range(30):
+        pts = {n: tuple(np.array(p) + rng.normal(0, 2.0, 2)) for n, p in cam.reference_image_points().items()}
+        c = CourtCalibration.from_points(pts, image_size=(1280, 720)).camera()
+        assert abs(c.K[0, 0] / 640.0 - 1) < 0.03  # medido: máx. 2 %
+        assert np.linalg.norm(c.C - cam.C) < 0.25  # medido: máx. 0,16 m
+
+
+def test_camera_requires_image_size(calib):
+    with pytest.raises(ValueError, match="image_size"):
+        calib.camera()
+
+
+def test_image_size_survives_save_load(tmp_path, cam):
+    c = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720))
+    c.save(tmp_path / "c.json")
+    assert CourtCalibration.load(tmp_path / "c.json").image_size == (1280, 720)

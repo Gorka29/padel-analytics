@@ -1,0 +1,93 @@
+"""Eventos de pelota con el modelo balístico por tramos (T-003, ADR-005).
+
+Criterio de T-003 sobre ≥20 golpes aleatorios con ruido de 1 px y 10 % de pérdidas:
+recall de botes ≥ 95 %, error de posición del bote < 0,25 m, error temporal ≤ 2 fotogramas,
+paredes detectadas ≥ 85 %.
+"""
+
+import numpy as np
+import pytest
+from ball_scenarios import FPS, evaluate, shots
+
+from padel.court import CourtCalibration
+from padel.sim import Camera, player_bbox, simulate_ball
+from padel.tracking.ball import track_ball
+from padel.tracking.ball_events import Contact, fit_chain
+
+
+@pytest.fixture(scope="module")
+def cam():
+    return Camera.default()
+
+
+@pytest.fixture(scope="module")
+def calib(cam):
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720))
+
+
+def test_true_chain_fits_at_noise_level(cam, calib):
+    """Con los contactos reales, el modelo reproduce los datos al nivel del ruido: el modelo es
+    exacto para el simulador y lo que falle será la búsqueda, no el modelo."""
+    pc = calib.camera()
+    for s in shots(10, seed=3):
+        ok = ~np.isnan(s.uv[:, 0])
+        fit = fit_chain(pc, s.t[ok], s.uv[ok], [Contact(e.t, e.wall or "floor") for e in s.events])
+        noise_rss = float(np.sum((s.uv[ok] - cam.project(s.xyz[ok])) ** 2))
+        assert fit.ok and fit.rss <= noise_rss * 1.01
+
+
+def test_reported_case_second_bounce_and_back_wall(cam, calib):
+    """Caso observado en T-003: el 2º bote salía como `other` y la pared del fondo 50 ms tarde."""
+    t, xyz, events = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
+    uv = cam.project(xyz) + np.random.default_rng(0).normal(0, 1.0, (len(t), 2))
+    track = track_ball(t, uv, calib)
+    for e in events:
+        if e.t > t[-1] - 0.15:  # sin observaciones suficientes después
+            continue
+        kind = "bounce" if e.kind == "bounce" else "wall"
+        near = [p for p in track.events if p.kind == kind and abs(p.t - e.t) * FPS <= 1.0]
+        assert near, (e, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in track.events])
+        if kind == "wall":
+            assert near[0].wall == e.wall
+        else:
+            assert np.hypot(near[0].court_xy[0] - e.xyz[0], near[0].court_xy[1] - e.xyz[1]) < 0.1
+
+
+def test_racket_hit_next_to_player_is_a_hit(cam, calib):
+    """Un cambio de velocidad no físico junto a un jugador es un golpe de ese jugador."""
+    t1, xyz1, _ = simulate_ball([5, 4, 1.0], [0.5, 9, 4.5], 1.0, fps=FPS)  # bota y sube
+    k = len(t1)
+    p_hit = xyz1[-1]
+    t2, xyz2, _ = simulate_ball(p_hit, [-1.0, 12.0, 3.0], 0.8, fps=FPS)  # golpe en el aire
+    t = np.r_[t1, t1[-1] + 1 / FPS + t2]
+    xyz = np.r_[xyz1, xyz2]
+    uv = cam.project(xyz) + np.random.default_rng(1).normal(0, 1.0, (len(t), 2))
+    player_xy = (p_hit[0], p_hit[1] - 0.3)
+    bbs = np.full((len(t), 4), np.nan)
+    bbs[k - 5 : k + 5] = player_bbox(cam, player_xy)
+    pos = np.full((len(t), 2), np.nan)
+    pos[k - 5 : k + 5] = player_xy
+    track = track_ball(t, uv, calib, player_bboxes={"P3": bbs}, player_pos={"P3": pos})
+    hits = [e for e in track.events if e.kind == "hit"]
+    assert len(hits) == 1 and hits[0].player == "P3"
+    assert abs(hits[0].t - t[k]) * FPS <= 1.5
+    assert hits[0].court_xy == pytest.approx(player_xy)
+
+
+def test_no_events_on_a_clean_arc(cam, calib):
+    t, xyz, events = simulate_ball([5, 4, 1.5], [0.5, 6, 6], 1.0, fps=FPS)
+    keep = t < events[0].t - 0.05 if events else np.ones(len(t), bool)
+    uv = cam.project(xyz[keep]) + np.random.default_rng(2).normal(0, 1.0, (keep.sum(), 2))
+    assert track_ball(t[keep], uv, calib).events == []
+
+
+def test_t003_acceptance_criterion(calib):
+    """20 golpes aleatorios, 1 px de ruido, 10 % de detecciones perdidas."""
+    S = shots(20, seed=0)
+    preds = [track_ball(s.t, s.uv, calib).events for s in S]
+    r = evaluate(S, preds)
+    assert r["bounce_recall"] >= 0.95, r
+    assert r["bounce_pos_err_mean"] < 0.25, r
+    assert r["bounce_time_err_max"] <= 2, r
+    assert r["wall_recall"] >= 0.85, r
+    assert r["false_pos"] <= 0.1 * r["pred"], r
