@@ -1,13 +1,38 @@
 name: ci
-on: [push, pull_request]
+# Gate rápido del proyecto (el mismo que el hook Stop del harness): ruff + pytest sin gpu/e2e.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # un push nuevo a la misma rama cancela la ejecución anterior
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 = mínima declarada en pyproject.toml; 3.13 = la del entorno de desarrollo
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: pytest -m "not gpu and not e2e"
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: ffmpeg (tests de vídeo)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Instalar
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check src tests
+      - name: Tests (sin gpu ni e2e)
+        run: pytest -m "not gpu and not e2e"
