@@ -621,3 +621,8 @@ implementación de `main`.
   como extra:dev en esa salida; se refresca con `pip install -e ".[dev]"`.
 - **Siguiente:** conectar el gate al workflow de CI (tarea de infra, fuera de T-151); T-153 (ADR-006) para
   Ultralytics.
+
+- **T-151, ronda de revisión adversarial (2026-11-29):** corregidos H1 (expresiones mal formadas dan `unrecognized`, ya
+  no `permissive`) y H2 (tipos inválidos en entrada/grafo/política y requisitos inválidos salen con código 2 sin
+  traza), más M2 (duplicados PEP 503: gana la licencia peor), M3 (`/` y `;` como AND; la coma no separa), M4
+  (decisiones en el diseño, con tests) y L4 (comentario de ruff en su línea de `pyproject.toml`).
