@@ -614,3 +614,17 @@ implementación de `main`.
 ## 2026-11-29 — T-199 ronda de revisión
 - DL6 ahora usa reinicio a +3000 s y acepta 3030..3061 s (tolera 30 s de retraso del runner, detecta un sleep sin el +60);
   docstring del módulo actualizado; `harness_env` fija `GIT_CONFIG_NOSYSTEM=1`.
+
+## 2026-11-29 — T-170 Registro de consumo del harness y presupuesto semanal de turnos
+
+- **Hecho:** `scripts/harness/ledger.py` (`append`, `turns`, `parse_result`, `append_row`, `turns_since`);
+  `dev_loop.sh` añade una fila por paso (también `limit`), comprueba `WEEKLY_TURN_BUDGET` antes de invocar a
+  `claude` (falla cerrado si no puede leer el ledger; entero positivo o `die`) y sale con código 3 al agotarlo;
+  `fake_claude.py` admite `omit` y `usage` parcial; `run_dev_loop` copia `ledger.py` y siembra el ledger.
+  Docs: `HARNESS_DESIGN.md`, `METHODOLOGY.md`.
+- **Tests:** LG1-LG4 (`tests/test_harness_ledger.py`) y LD1-LD8 (`tests/test_harness_dev_loop.py`).
+- **Métricas reales (macOS, bash 3.2.57, rama perl del timeout):** gate rápido completo 28,4 s (umbral 90 s),
+  sin fallos; `tests/test_harness_dev_loop.py` completo (18 tests) en verde, 10,1 s. `ruff check` limpio.
+  RG en Linux (CI): no medido aquí, lo ejecutará el CI del PR.
+- **Problemas:** ninguno. Un paso sin `result` (timeout) no aporta turnos al presupuesto (documentado).
+- **Siguiente:** T-151 / T-150.

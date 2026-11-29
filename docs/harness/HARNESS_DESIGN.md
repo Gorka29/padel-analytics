@@ -96,8 +96,8 @@ Con suscripción no hay coste por token, pero sí **ventanas de uso**. Controles
 | Tiempo por iteración | `ITER_TIMEOUT` | 3 600 s |
 | Fallos seguidos antes de parar | `MAX_FAILS` | 2 |
 | Espera al agotar la ventana | `LIMIT_SLEEP` o la hora de reinicio que devuelve la API | automática |
-| Registro de consumo | `.harness/ledger.csv`: turnos, duración y tokens de entrada/salida/caché del evento `result` de stream-json | ⏳ T-170 |
-| Presupuesto semanal | `WEEKLY_TURN_BUDGET`: el bucle no arranca iteraciones nuevas al superarlo | ⏳ T-170 |
+| Registro de consumo | `.harness/ledger.csv` (`scripts/harness/ledger.py`): una fila por paso con fecha, paso, veredicto (`ok\|waiting\|blocked\|idle\|locked\|limit\|failed\|budget`), `num_turns`, `duration_ms` y tokens de entrada/salida/caché del último evento `result`; campo ausente = celda vacía. Un paso sin `result` (timeout/caída) no aporta turnos: el presupuesto se subestima | hecho (T-170) |
+| Presupuesto semanal | `WEEKLY_TURN_BUDGET`: si los turnos de los últimos 7 días del ledger lo alcanzan, el bucle no arranca otro paso y sale con código 3 (0 normal, 1 error, 2 fallos seguidos) | sin límite (hecho, T-170) |
 | No usar agentes para lo determinista | Regla de este documento + revisión | — |
 | Subagentes con modelo adecuado | Revisión y resumen con un modelo más pequeño si es suficiente; diseño con el principal | `AGENTS.md` |
 

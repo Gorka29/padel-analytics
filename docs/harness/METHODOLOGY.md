@@ -118,6 +118,8 @@ la nube), y aun así nunca forzado ni a main.
 - HIGH tras una ronda de arreglo adversarial: el PR se entrega con `needs-human`.
 - `merge.maxPerRun` (3) merges por ejecución, esperando el CI de la base entre uno y otro.
 - `sprint.stepBudget` (12) pasos por `/sprint run`; `dev_loop.sh` hace un paso por sesión (`/sprint next`).
+- `WEEKLY_TURN_BUDGET=N` (opcional): `dev_loop.sh` suma los turnos de `.harness/ledger.csv` de los últimos 7 días y,
+  al llegar a N, no arranca más pasos y sale con código 3.
 - Una tarea nunca para el bucle: sólo lo paran un fallo de herramienta, el presupuesto, un límite de uso, nada
   accionable o, en modo atendido, el fin de sprint.
 

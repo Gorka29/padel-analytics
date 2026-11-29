@@ -196,7 +196,7 @@ def _step(verdict: str, turns: int, dur: int, base: int) -> dict:
 
 def test_ld1_one_row_per_step_with_exact_values(tmp_path):
     scen = [_step("ok", 7, 1001, 100), _step("waiting", 11, 2002, 200), _step("idle", 13, 3003, 300)]
-    p, calls, _ = run_dev_loop(tmp_path, scen)
+    p, _, _ = run_dev_loop(tmp_path, scen)
     assert p.returncode == 0, p.stderr
     rows = _ledger(tmp_path)
     assert [r["step"] for r in rows] == ["1", "2", "3"]
@@ -262,7 +262,7 @@ def test_ld7_invalid_budget_dies_without_invoking_claude(tmp_path):
 
 def test_ld8_usage_limit_step_is_recorded(tmp_path):
     limit = {"result": "Claude AI usage limit reached", "is_error": True, "num_turns": 4}
-    p, calls, _ = run_dev_loop(tmp_path, [limit, _res("idle")], MAX_ITERS="1")
+    p, _, _ = run_dev_loop(tmp_path, [limit, _res("idle")], MAX_ITERS="1")
     assert p.returncode == 0, p.stderr
     rows = _ledger(tmp_path)
     assert [r["verdict"] for r in rows] == ["limit", "idle"]
