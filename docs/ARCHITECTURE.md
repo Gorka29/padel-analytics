@@ -15,7 +15,8 @@
 2. **Calibración**: una sola vez por cámara (`calib.json`). Homografía imagen→suelo con
    ≥4 puntos de referencia de la pista. Si la cámara se mueve, hay que recalibrar.
 3. **Detect (GPU)**: personas + 17 keypoints (YOLO-Pose) y pelota (TrackNet o YOLO
-   fine-tuned). Salida: `detections.jsonl`, un fotograma por línea. Es la frontera
+   fine-tuned). Salida: `detections.jsonl` (formato versionado en `padel/detections_io.py`:
+   cabecera con versión, fps e `image_size`, y un fotograma por línea; admite `.gz`). Es la frontera
    entre la GPU cara y el análisis barato.
 4. **Analyze (CPU)**:
    - jugadores → coordenadas reales → tracker con identidades P1–P4 → parejas y cambios de lado;

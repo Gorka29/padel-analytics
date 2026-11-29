@@ -139,3 +139,34 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
 - Pendiente, sin bloquear: con PR abierto, cada push se ejecuta dos veces (push + pull_request);
   es aceptable para uso personal.
 - Siguiente: T-005 (formato `detections.jsonl`).
+
+## 2026-11-29 — T-005 Formato `detections.jsonl` versionado + lector/escritor
+
+- `src/padel/detections_io.py`:
+  - cabecera versionada en la 1.ª línea (`format`, `version`, `fps`, `image_size`, `meta` libre) y
+    un fotograma por línea; `.gz` transparente;
+  - escritor en streaming con vaciado periódico (en gzip, *sync flush*), para que un trabajo GPU
+    interrumpido conserve lo procesado;
+  - lector perezoso (`iter_detections`, *context manager*) y lector completo (`read_detections`).
+- Validación:
+  - versión mayor que la soportada → error; campos desconocidos se ignoran;
+  - orden estricto de fotogramas al escribir y al leer;
+  - errores de formato con número de línea, sin dejar ficheros abiertos;
+  - `fps` NaN/inf o `image_size` no enteros → error.
+- Truncado: con `allow_truncated` se descarta un final cortado (texto o gzip sin cerrar), avisando y
+  marcando `stream.truncated`; una línea corrupta en medio es siempre error.
+- Precisión:
+  - coordenadas a 0,001 px;
+  - confianzas sin redondear: había un caso real en el que 0,4996 → 0,5 cambiaba el punto de apoyo
+    de un jugador; los float32 se escriben con su forma corta exacta;
+  - embedding a 5 decimales.
+- Tamaño medido (4 jugadores × 17 keypoints, float32 aleatorios): ~2,3 KB/fotograma en texto y
+  ~1 KB en gzip, unos 160–380 MB por partido de 90 min. Recomendado `.jsonl.gz`.
+- 30 tests. Incluyen ida y vuelta (texto y gzip), keypoints numpy float32 de YOLO, gzip cortado
+  a mitad (recupera los 40 fotogramas vaciados de 50 escritos), cabeceras inválidas, `meta` no
+  JSON (no deja fichero) y un gzip renombrado como texto.
+- La revisión encontró 6 fallos reales (gzip truncado, keypoints numpy, truncado silencioso,
+  fichero abierto con `meta` no JSON, excepciones crudas y fps NaN, tamaño con float32); todos
+  corregidos con su test.
+- Nuevo en el backlog: T-029 (lectura columnar a numpy: hoy 58 s y 1,9 GB por partido).
+- Siguiente: T-007 (punto de apoyo sin sesgo) o T-008 (validar calibración).
