@@ -9,7 +9,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 
 ## F0 — Base y calidad
 
-- [ ] T-001 — Tests de `court.py` y `sim.py` (deps: —)
+- [x] T-001 — Tests de `court.py` y `sim.py` (deps: —)
   Homografía: error de reproyección < 1e-6 m con los puntos de `Camera.default()`; ida y
   vuelta imagen↔pista; `zone_of`, `side_of`, `wall_distance` en casos límite; ValueError
   con <4 puntos o nombres desconocidos.
@@ -26,6 +26,14 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   fondo/laterales detectadas ≥ 85 %.
 - [ ] T-004 — CI en GitHub Actions: ruff + pytest (sin gpu/e2e) en cada push/PR (deps: T-001)
 - [ ] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
+- [ ] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
+  Hallado en T-001: con sólo bbox, la base-centro proyectada se desvía del pie real una
+  mediana de 0,087 m y hasta 0,39 m (esquinas cercanas) con `Camera.default()`, porque el
+  cuerpo se ve inclinado fuera del eje. (a) `sim.make_frames` debe generar keypoints COCO-17
+  (al menos tobillos) para ejercitar el camino real de YOLO-Pose; (b) corregir el fallback
+  sin keypoints (p. ej. esquina inferior del lado hacia el que se inclina el cuerpo, o
+  dirección vertical estimada en la calibración). Criterio: error del pie < 0,05 m (mediana)
+  y < 0,10 m (máx.) en una rejilla de 10×20 posiciones, con y sin keypoints.
 
 ## F1 — Analítica de jugadores (CPU, sintético)
 

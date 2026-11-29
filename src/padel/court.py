@@ -63,7 +63,11 @@ def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     for (x, y), (u, v) in zip(s, d):
         rows.append([-x, -y, -1, 0, 0, 0, u * x, u * y, u])
         rows.append([0, 0, 0, -x, -y, -1, v * x, v * y, v])
-    _, _, vt = np.linalg.svd(np.asarray(rows))
+    _, sv, vt = np.linalg.svd(np.asarray(rows))
+    # Configuración degenerada (p. ej. 3 de 4 puntos colineales): el núcleo del DLT tiene
+    # dimensión > 1 y la solución no es única → el penúltimo valor singular es ~0.
+    if sv[-2] / sv[0] < 1e-8:
+        raise ValueError("Puntos degenerados: no puede haber 3 colineales entre 4")
     Hn = vt[-1].reshape(3, 3)
     H = np.linalg.inv(Td) @ Hn @ Ts
     return H / H[2, 2]
@@ -95,7 +99,9 @@ class CourtCalibration:
         img = np.array([image_points[n] for n in names], dtype=float)
         court = np.array([REFERENCE_POINTS[n] for n in names], dtype=float)
         H = fit_homography(img, court)
-        err = float(np.mean(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
+        # error MÁXIMO en metros sobre los puntos usados (con 4 puntos siempre es ~0:
+        # sólo informa cuando hay puntos redundantes)
+        err = float(np.max(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
         return cls(H_img2court=H, reprojection_error_m=err)
 
     @classmethod
@@ -128,12 +134,20 @@ def in_court(xy, margin: float = 0.0) -> bool:
     return -margin <= x <= COURT_WIDTH + margin and -margin <= y <= COURT_LENGTH + margin
 
 
+def _check_finite(y: float) -> None:
+    if not np.isfinite(y):
+        raise ValueError("Coordenada no finita (NaN/inf): filtra las posiciones sin observar")
+
+
 def side_of(y: float) -> str:
-    """Mitad de la pista: 'near' (cercana a la cámara, y<10) o 'far'."""
+    """Mitad de la pista: 'near' (cercana a la cámara, y<10) o 'far' (y>=10)."""
+    _check_finite(y)
     return "near" if y < NET_Y else "far"
 
 
 def zone_of(y: float) -> str:
+    """Zona por distancia a la red: 'net' (<=4 m), 'transition' (<=7 m) o 'defense'."""
+    _check_finite(y)
     d = abs(y - NET_Y)
     if d <= NET_ZONE_MAX:
         return "net"
@@ -143,8 +157,14 @@ def zone_of(y: float) -> str:
 
 
 def wall_distance(xy) -> tuple[str, float]:
-    """Pared más cercana ('left','right','back_near','back_far') y distancia en metros."""
+    """Pared más cercana ('left','right','back_near','back_far') y distancia en metros.
+
+    Distancia negativa = fuera de la pista. En empate (esquinas) gana el primer nombre en
+    el orden left, right, back_near, back_far.
+    """
     x, y = float(xy[0]), float(xy[1])
+    _check_finite(x)
+    _check_finite(y)
     cands = {
         "left": x,
         "right": COURT_WIDTH - x,
