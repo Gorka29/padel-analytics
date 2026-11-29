@@ -10,6 +10,7 @@ from padel.court import (
     REFERENCE_POINTS,
     CourtCalibration,
     apply_homography,
+    camera_from_homography,
     fit_homography,
     in_court,
     side_of,
@@ -217,6 +218,22 @@ def test_camera_recovery_with_click_noise(cam):
         c = CourtCalibration.from_points(pts, image_size=(1280, 720)).camera()
         assert abs(c.K[0, 0] / 640.0 - 1) < 0.03  # medido: máx. 2 %
         assert np.linalg.norm(c.C - cam.C) < 0.25  # medido: máx. 0,16 m
+
+
+@pytest.mark.parametrize("eps", [(1e-17, 1e-17), (1e-17, -1e-17), (-1e-17, 1e-17), (0.0, 0.0)])
+def test_overhead_camera_rejected_regardless_of_rounding(eps):
+    """Cámara cenital: la focal no es observable. Antes, el signo del ruido de redondeo
+    decidía entre ValueError y una focal absurda (~1e11 px en Python 3.11)."""
+    f, cx, cy = 500.0, 640.0, 360.0
+    K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
+    R = np.array([[1.0, 0, 0], [0, -1.0, 0], [0, 0, -1.0]])
+    t = -R @ np.array([5.0, 10.0, 25.0])
+    H = K @ np.c_[R[:, 0], R[:, 1], t]
+    H = H / H[2, 2]
+    H[2, 0] += eps[0]
+    H[2, 1] += eps[1]
+    with pytest.raises(ValueError, match="focal"):
+        camera_from_homography(H, (cx, cy))
 
 
 def test_camera_requires_image_size(calib):
