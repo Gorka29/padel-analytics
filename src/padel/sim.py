@@ -168,24 +168,36 @@ def make_frames(
 ) -> list[FrameDetections]:
     """Convierte ground truth en detecciones como las daría el detector."""
     rng = rng or np.random.default_rng(0)
+    prng = np.random.default_rng(rng.integers(2**63))  # generador independiente para jugadores
     frames = []
     for k, t in enumerate(times):
         players = []
         if players_xy:
             for name, xy in players_xy.items():
-                if np.isnan(xy[k]).any() or rng.random() < player_drop_rate:
+                # Ruido de jugadores con su propio generador: no altera la secuencia de la pelota.
+                if np.isnan(xy[k]).any():
                     continue
-                bb = np.asarray(player_bbox(cam, xy[k])) + rng.normal(0, player_noise_px, 4)
+                if player_drop_rate > 0 and prng.random() < player_drop_rate:
+                    continue
+                bb = np.asarray(player_bbox(cam, xy[k]))
+                if player_noise_px > 0:
+                    bb = bb + prng.normal(0, player_noise_px, 4)
                 kps = None
                 if with_keypoints:
-                    kps = [
-                        (u + rng.normal(0, player_noise_px), v + rng.normal(0, player_noise_px), c)
-                        for u, v, c in player_keypoints(cam, xy[k])
-                    ]
+                    kps = player_keypoints(cam, xy[k])
+                    if player_noise_px > 0:
+                        kps = [
+                            (
+                                u + prng.normal(0, player_noise_px),
+                                v + prng.normal(0, player_noise_px),
+                                c,
+                            )
+                            for u, v, c in kps
+                        ]
                 emb = None
                 if appearance is not None:  # descriptor de apariencia (re-ID) con ruido
                     e = np.asarray(appearance[name], float)
-                    emb = list(e + rng.normal(0, appearance_noise, e.shape))
+                    emb = list(e + prng.normal(0, appearance_noise, e.shape))
                 players.append(
                     PlayerDetection(
                         bbox=tuple(map(float, bb)), conf=0.9, keypoints=kps, embedding=emb

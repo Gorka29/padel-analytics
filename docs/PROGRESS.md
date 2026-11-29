@@ -84,3 +84,24 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
 - Revisión independiente: 6 fallos reales corregidos (signo de la cámara, test circular → tests de
   sensibilidad, try/except en el tracker + tests del tracker, desplazamiento acotado, keypoints sin
   confianza). 80 tests en verde.
+
+## 2026-11-29 — T-002 Tests del tracker de jugadores
+
+- `tests/helpers/scenarios.py`: escenarios con GT exacto (rally, cruce de compañeros, cambio de lado de
+  ambas parejas por postes distintos, sprint y parada junto al compañero) y métricas (cambios de identidad,
+  error, cobertura, identidad final, instante físico de cruce de la red).
+- Simulador: ruido de detector (bbox/keypoints en px, detecciones perdidas) con generador propio que no
+  altera la secuencia de la pelota, y descriptores de apariencia con ruido.
+- **Fallo real encontrado y corregido** en `tracking/players.py`: una asignación ruidosa daba velocidades de
+  19,6 m/s y la predicción extrapolaba sin límite durante oclusiones → intercambio permanente de identidades.
+  Ahora: velocidad ≤ max_speed (8 m/s) y extrapolación amortiguada τ·(1−e^(−dt/τ)) con τ = 0,2 s.
+  Barrido de τ (20 semillas, sprint y parada junto al compañero): τ=∞ hasta 10/20 fallos, 0,5 → hasta 8/20,
+  0,2 → 0/20; sin regresión con ruido fuerte (0/30) ni con sprint continuo durante la oclusión (0/20).
+- Criterio (sin ruido): 0 cambios de identidad, error medio ≤ 0,009 m sin keypoints (exacto con ellos),
+  cambio de lado de ambas parejas dentro de ±1 s del cruce físico.
+- Robustez medida: 2 px + 5 % perdidas → 0 cambios en todos los escenarios; 4 px + 15 % sin keypoints →
+  ≤ 1 intercambio permanente cada 50 semillas; 6 px + 25 % → falla (límite sin Kalman ni re-ID).
+- Revisión independiente: 8 observaciones aplicadas (test de velocidad que no probaba nada → ahora
+  inspecciona la velocidad interna; cobertura en la métrica; referencia de cambio de lado física, no
+  circular; apariencias independientes + control sin apariencia; oclusión durante el cruce).
+- Nueva tarea T-009 (re-ID de apariencia real). 99 tests en verde.

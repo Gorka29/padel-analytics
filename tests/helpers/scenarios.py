@@ -88,17 +88,37 @@ def final_identity_ok(result, gt: dict[str, np.ndarray], seconds: float = 3.0, t
 
 
 def identity_metrics(result, gt: dict[str, np.ndarray], gate: float = 0.5):
-    """Cambios de identidad (fotogramas en que un PID está más cerca de otro jugador que del suyo
-    y a más de `gate` m de él) y error medio de posición sobre los fotogramas observados."""
-    switches, errs = 0, []
+    """(cambios de identidad, error medio, cobertura mínima).
+
+    - cambios: fotogramas en que un PID está más cerca de otro jugador que del suyo y a > `gate` m.
+    - error medio de posición sobre los fotogramas publicados.
+    - cobertura: fracción mínima (entre PIDs) de fotogramas con el jugador visible en el GT en que el
+      tracker publica posición. Evita que un tracker que deja de publicar pase el test.
+    """
+    switches, errs, cover = 0, [], []
     names = list(gt)
     for name, pid in GT_TO_PID.items():
         pos = result.positions[pid]
-        for k in range(len(pos)):
-            if np.isnan(pos[k]).any():
+        visible = ~np.isnan(gt[name]).any(axis=1)
+        published = ~np.isnan(pos).any(axis=1)
+        cover.append(float((published & visible).sum() / max(visible.sum(), 1)))
+        for k in np.flatnonzero(published):
+            d = {
+                n: np.linalg.norm(pos[k] - gt[n][k]) for n in names if not np.isnan(gt[n][k]).any()
+            }
+            if name not in d:
                 continue
-            d = {n: np.linalg.norm(pos[k] - gt[n][k]) for n in names}
             errs.append(d[name])
             if min(d, key=d.get) != name and d[name] > gate:
                 switches += 1
-    return switches, float(np.mean(errs)) if errs else float("nan")
+    return switches, float(np.mean(errs)) if errs else float("nan"), min(cover)
+
+
+def crossing_time(gt: dict[str, np.ndarray], team: tuple[str, str], to_far: bool) -> float:
+    """Instante físico (s) en que el ÚLTIMO jugador de la pareja cruza la red (y = 10)."""
+    times = []
+    for name in team:
+        y = gt[name][:, 1]
+        side = y >= 10.0 if to_far else y < 10.0
+        times.append(np.argmax(side) / FPS)
+    return float(max(times))

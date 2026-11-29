@@ -46,10 +46,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `BENCHMARK_PROTOCOL.md`. Validado con `padel.sim`: las métricas devuelven valores conocidos en casos construidos.
 - [ ] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
-- [ ] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
+- [x] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
   Escenarios: 4 jugadores moviéndose; cruces entre compañeros; 1 s sin detección de un jugador; público fuera
   de pista (`extra_people`); cambio de lado de ambas parejas. Criterio: 0 cambios de identidad, error medio
   < 5 cm sin ruido, cambio de lado detectado con ±1 s.
+  Hecho 2026-11-29: criterio cumplido (0 cambios, error ≤ 0,9 cm sin kp / exacto con kp, cambio de lado
+  ±1 s del cruce físico). Fallo real corregido: velocidad sin límite + extrapolación ilimitada → intercambios
+  permanentes; ahora velocidad ≤ 8 m/s y extrapolación amortiguada (τ = 0,2 s).
+- [ ] T-009 — Descriptor de apariencia (re-ID) real para el tracker (deps: T-002, T-132)
+  Hallado en T-002: compañeros que coinciden en el mismo punto y se paran son ambiguos sólo con geometría
+  (control: ≥ 3/20 intercambios); con apariencia, 0/20. Candidatos: histograma de color por zonas del torso
+  (sin GPU) frente a OSNet (Apache-2.0, a verificar). Criterio: mejora de IDF1 en B-02 con IC95.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Hallado en T-001: con sólo bbox, la base-centro proyectada se desvía del pie real una mediana de 0,087 m y
   hasta 0,39 m (esquinas cercanas) con `Camera.default()`. (a) `sim.make_frames` genera keypoints COCO-17

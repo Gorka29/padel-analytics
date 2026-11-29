@@ -64,7 +64,7 @@ class PlayerTracker:
         net_cross_penalty: float = 1.5,
         side_change_min_s: float = 5.0,
         vel_smoothing: float = 0.5,
-        predict_horizon_s: float = 0.5,
+        coast_tau_s: float = 0.2,
     ):
         self.calib = calib
         # Con image_size se recupera la cámara y se usa el punto de apoyo corregido (T-006);
@@ -85,7 +85,7 @@ class PlayerTracker:
         self.net_cross_penalty = net_cross_penalty
         self.side_change_min_s = side_change_min_s
         self.vel_smoothing = vel_smoothing
-        self.predict_horizon_s = predict_horizon_s
+        self.coast_tau_s = coast_tau_s
 
         self.tracks: dict[str, _Track] = {}
         self._times: list[float] = []
@@ -97,6 +97,13 @@ class PlayerTracker:
         self.side_changes: list[SideChange] = []
 
     # ------------------------------------------------------------------ utilidades
+    def _coast(self, dt: float) -> float:
+        """Tiempo efectivo de extrapolación con velocidad amortiguada: τ·(1 − e^(−dt/τ)), con
+        τ = coast_tau_s. ≈ dt para oclusiones cortas y tope τ para largas (un jugador que
+        deja de verse frena; no sigue en línea recta a velocidad constante)."""
+        tau = self.coast_tau_s
+        return tau * (1.0 - np.exp(-dt / tau)) if np.isfinite(tau) else dt
+
     def _project(self, fd: FrameDetections):
         out = []
         for det in fd.players:
@@ -153,7 +160,7 @@ class PlayerTracker:
                 else:
                     # La velocidad constante sólo vale a corto plazo: más allá del horizonte la
                     # predicción se congela y la incertidumbre la cubre el crecimiento del gate.
-                    pred = tr.pos + tr.vel * min(dt, self.predict_horizon_s)
+                    pred = tr.pos + tr.vel * self._coast(dt)
                     gate = self.gate_m + self.max_speed * dt
                 for j, (xy, _, emb, _bb) in enumerate(dets):
                     d = float(np.linalg.norm(xy - pred))
