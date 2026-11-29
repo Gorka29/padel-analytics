@@ -9,11 +9,11 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 
 ## F0 — Base y calidad
 
-- [ ] T-001 — Tests de `court.py` y `sim.py` (deps: —)
+- [x] T-001 — Tests de `court.py` y `sim.py` (deps: —)
   Homografía: error de reproyección < 1e-6 m con los puntos de `Camera.default()`; ida y
   vuelta imagen↔pista; `zone_of`, `side_of`, `wall_distance` en casos límite; ValueError
   con <4 puntos o nombres desconocidos.
-- [ ] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
+- [ ] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001, T-006, T-007)
   Escenarios: 4 jugadores moviéndose; cruces entre compañeros; 1 s sin detección de un
   jugador; público fuera de pista (`extra_people`); cambio de lado de ambas parejas.
   Criterio: 0 cambios de identidad, error medio < 5 cm sin ruido, cambio de lado
@@ -26,6 +26,19 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   fondo/laterales detectadas ≥ 85 %.
 - [ ] T-004 — CI en GitHub Actions: ruff + pytest (sin gpu/e2e) en cada push/PR (deps: T-001)
 - [ ] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
+- [ ] T-006 — `Camera.default()` debe encuadrar la pista entera (deps: T-001)
+  Hoy las esquinas del fondo cercano (y=0) caen en v≈885 px con una imagen de 720 px: un
+  jugador al fondo cercano queda fuera de imagen. Ajustar posición/inclinación/focal para
+  que los 12 `REFERENCE_POINTS` y un jugador de 1,8 m en cualquier punto de la pista caigan
+  dentro del fotograma; actualizar `test_visibles_desde_la_linea_de_saque_cercana` para
+  exigir los 12 puntos. Revisar que los tests de pelota siguen en verde.
+- [ ] T-007 — Sesgo lateral del punto de apoyo desde el bbox (deps: T-001)
+  `PlayerDetection.foot_point()` sin keypoints usa el centro de la base del bbox; con la
+  cámara inclinada la cabeza se proyecta desplazada y el error con `Camera.default()` es
+  de 0,11 m de media y 0,47 m de máximo en la pista (exacto sólo en x=5). Opciones: que
+  `make_frames` genere keypoints de tobillos (COCO-17) como YOLO-Pose y/o corregir el
+  sesgo con la calibración (dirección del punto de fuga vertical). Criterio: error del
+  punto de apoyo < 5 cm en toda la pista sin ruido.
 
 ## F1 — Analítica de jugadores (CPU, sintético)
 
