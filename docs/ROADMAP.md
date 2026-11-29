@@ -181,7 +181,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     paredes 50 %. Hace falta calibrar o guardar los intrínsecos (puntos con altura conocida: red, cristal).
   - 1 detección falsa de 25 px por golpe: botes 75 %, paredes 62 % (sin pérdida robusta en `fit_chain`).
   - Más ruido o pérdidas: 2–3 px y 10–25 %: botes 90–95 %, paredes 73–80 %, casi sin falsos positivos.
-- [ ] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
+- [x] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
   Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s
   (al cerrar T-003: 4–7 s por golpe y gate de 2 min 46 s, casi todo el test de aceptación).
@@ -191,7 +191,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - El coste restante es la sobrecarga de Python por ajuste (~0,3 ms, ~50 operaciones numpy pequeñas).
   **Decisión humana (2026-11-29): se acepta `numba` como dependencia del núcleo** para compilar el ajuste.
   Criterio: ≤ 0,5 s de CPU por golpe en un núcleo con el mismo resultado; registrar la decisión como ADR.
-
+  Hecho 2026-11-29 (ADR-012): núcleo compilado de `fit_chain` (`tracking/_chain_kernel.py`, QR con vuelta a
+  `lstsq` si pierde rango) y menos sobrecarga en la búsqueda. CPU en un núcleo
+  (`scripts/experiments/ball_events_cpu.py`, 4 semillas × 20 golpes): 0,33 s por golpe de media
+  (semilla más difícil 0,44 s; antes 1,5–2,8 s). Mismos aciertos en las 4 semillas. Gate: 42 s (3.13).
+- [ ] T-181 — Eventos de pelota: la semilla 7 de `ball_scenarios.shots` no cumple el criterio de T-003 en condiciones nominales (deps: T-003)
+  Hallado en T-028 (`scripts/experiments/ball_events_eval.py 20 7`, 1 px, 10 % de pérdidas; igual antes y
+  después del núcleo compilado): botes 92,5 % (criterio ≥ 95 %), paredes 83 % (≥ 85 %; fondo lejano 4/7),
+  3 falsos positivos «other». La semilla 5 queda justo en el límite (botes 95 %, paredes 93 %, 2 falsos
+  positivos). El test de aceptación y el barrido de T-003 usan otras semillas. Criterio: diagnosticar los
+  fallos de la semilla 7 (qué golpes y por qué) y cumplir el criterio de T-003 en un barrido de ≥ 8
+  semillas × 20 golpes, sin empeorar las demás; si no es posible sin T-027, documentarlo con cifras.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold

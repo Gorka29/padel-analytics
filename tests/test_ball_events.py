@@ -15,7 +15,7 @@ from ball_scenarios import FPS, evaluate, shots
 from padel.court import CourtCalibration
 from padel.sim import Camera, player_bbox, simulate_ball
 from padel.tracking.ball import track_ball
-from padel.tracking.ball_events import Contact, fit_chain
+from padel.tracking.ball_events import FREE, PLANES, Contact, _fit_chain_numpy, fit_chain
 
 
 @pytest.fixture(scope="module")
@@ -180,3 +180,42 @@ def test_contacts_detected_with_occlusion_at_the_contact(calib):
     with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
         found = list(pool.map(_occluded_case, cases))
     assert sum(found) >= len(found) - 1, found
+
+
+def _random_chains(rng, tv, n):
+    """Cadenas de contactos aleatorias (planos, libres, κ) e incluye casos difíciles: sin
+    contactos o sólo libres (sin anclajes, profundidades acotadas) y contactos casi
+    simultáneos (sistema casi sin rango completo)."""
+    names = [*PLANES, FREE]
+    for _ in range(n):
+        k = int(rng.integers(0, 4))
+        ts = np.sort(rng.uniform(tv[1], tv[-2], k))
+        if k >= 2 and rng.random() < 0.2:
+            ts[1] = ts[0] + 1e-6
+        yield [Contact(float(x), str(rng.choice(names)), float(rng.choice([1.0, 0.8]))) for x in ts]
+
+
+def test_compiled_fit_matches_numpy_reference(cam):
+    """T-028: el núcleo compilado da el mismo ajuste que la versión numpy de T-003 (sólo cambia
+    el redondeo: base del núcleo por SVD y mínimos cuadrados por QR)."""
+    pc = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720)).camera()
+    rng = np.random.default_rng(11)
+    n_ok = n_unanchored = 0
+    for s in shots(6, seed=3):
+        m = ~np.isnan(s.uv[:, 0])
+        tv, uv = s.t[m], s.uv[m]
+        for contacts in _random_chains(rng, tv, 40):
+            for iters in (1, 2):
+                a = fit_chain(pc, tv, uv, contacts, iters)
+                b = _fit_chain_numpy(pc, tv, uv, contacts, iters)
+                assert a.ok == b.ok and a.n_rows == b.n_rows
+                if not a.ok:
+                    continue
+                n_ok += 1
+                n_unanchored += all(c.plane == FREE for c in contacts)
+                assert a.rss == pytest.approx(b.rss, rel=1e-8, abs=1e-9)
+                for ca, cb in zip(a.contacts, b.contacts, strict=True):
+                    for x, y in ((ca.point, cb.point), (ca.v_in, cb.v_in), (ca.v_out, cb.v_out)):
+                        np.testing.assert_allclose(x, y, rtol=1e-7, atol=1e-7)
+    assert n_ok > 300 and n_unanchored > 30  # se han probado de verdad ambos tipos de cadena
+

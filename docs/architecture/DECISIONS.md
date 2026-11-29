@@ -95,3 +95,20 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Evidencia que falta:** B-01, B-02, B-03 y B-04 (ver `docs/benchmarks/BENCHMARK_PROTOCOL.md`).
 - **Numeración:** se escribió como ADR-005 en la rama paralela `auto/dev`; al integrarla en `main`
   (2026-11-29) pasó a ADR-011 porque ADR-005 ya era el modelo balístico, citado en el código.
+
+## ADR-012 — `numba` como dependencia del núcleo para los bucles críticos
+
+- **Estado:** aceptada (decisión humana del 2026-11-29; aplicada en T-028).
+- **Contexto:** el detector de eventos de pelota (ADR-005) hace miles de ajustes pequeños por golpe y
+  el coste era la sobrecarga de Python por ajuste, no el álgebra: 1,3–2,8 s de CPU por golpe.
+  `CLAUDE.md` limitaba el núcleo a numpy/scipy.
+- **Decisión:** se permite `numba` (BSD-2-Clause; `llvmlite`: BSD-2-Clause y Apache-2.0 con excepción
+  LLVM) en el núcleo, sólo para funciones numéricas pequeñas y calientes. Cada núcleo compilado
+  conserva su versión numpy de referencia y un test de equivalencia.
+- **Evidencia:** `fit_chain` pasa de ~0,35 ms a ~0,04 ms por ajuste; el detector, de 1,5–2,8 a ~0,33 s
+  de CPU por golpe de media (4 semillas × 20 golpes, `scripts/experiments/ball_events_cpu.py`), con los
+  mismos aciertos.
+- **Coste:** primera compilación de unos segundos por versión de Python (caché en `__pycache__`), y
+  una dependencia binaria más (ruedas para Linux, macOS y Windows).
+- **Cómo revertirla:** `ball_events.fit_chain` vuelve a llamar a `_fit_chain_numpy`.
+

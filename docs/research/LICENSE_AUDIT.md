@@ -44,6 +44,7 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | sahi 0.14.1 | MIT | PyPI | Sí |
 | onnxruntime(-gpu) 1.32 | MIT | PyPI | Sí |
 | torch 2.15 | BSD / Apache | PyPI | Sí |
+| numba 0.68 + llvmlite 0.50 | BSD-2-Clause; llvmlite: BSD-2-Clause y Apache-2.0 con excepción LLVM | PyPI (`pip show`) | Sí (dependencia del núcleo desde T-028) |
 | tensorrt 11.5 | Propietaria | PyPI | Uso sí; redistribución condicionada |
 | mlflow 3.18 | Apache-2.0 | PyPI | Sí (herramienta interna) |
 | cvzone 2.0 | MIT | PyPI | Sí (la librería; **no** el curso de pago) |

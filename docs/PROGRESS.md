@@ -467,3 +467,28 @@ implementación de `main`.
 - **CLAUDE.md** no se toca (lo edita el humano): sigue citando `docs/ARCHITECTURE.md` y le faltan las
   reglas de investigación de `auto/dev`, la decisión de `numba` y el matiz sobre la pelota en 3D.
 - **Siguiente:** T-103 por orden del backlog (`backlog.py next`).
+
+## 2026-11-29 — T-028 Velocidad del detector de eventos de pelota
+
+- **Decisión humana:** se acepta `numba` en el núcleo (ADR-012).
+- **Cambios:**
+  - `tracking/_chain_kernel.py`: el ajuste de la cadena de arcos compilado con numba. Base del núcleo
+    de las restricciones por SVD y mínimos cuadrados por QR (con vuelta a `lstsq` si R pierde rango).
+    `_fit_chain_numpy` se conserva como referencia.
+  - En la búsqueda: `cam.P` calculada una vez, plausibilidad cacheada por instante exacto, cortes en
+    lugar de máscaras (`tv` está ordenado) y norma sin `np.linalg.norm`.
+  - Un fallo encontrado al comparar con numpy: sin anclajes, numpy acota TODAS las profundidades a ≥ 1
+    si alguna es ≤ 0,1; la primera versión compilada sólo acotaba esas. Corregido y cubierto por el test.
+- **Resultados** (`scripts/experiments/ball_events_cpu.py`, CPU en un núcleo, 4 semillas × 20 golpes):
+  - un ajuste: ~0,35 ms → ~0,04 ms;
+  - por golpe: 1,5–2,8 s → 0,33 s de media (semillas 0/2/5/7: 0,28 / 0,32 / 0,28 / 0,44 s; una
+    ejecución con carga en paralelo dio 0,58 s en la 7);
+  - gate: 242 tests en 42 s (3.13) y 54 s (3.11).
+- **Mismo resultado:** test nuevo de equivalencia con numpy (≈ 500 ajustes aleatorios, con y sin
+  anclajes y con contactos casi simultáneos): rss a 1e-8 relativo, puntos y velocidades a 1e-7.
+  `ball_events_eval.py`: mismos recuentos en las 4 semillas; en la 7 una decisión ajustada cae del otro
+  lado por redondeo (error medio del bote 4,2 → 3,7 cm, error temporal máximo 1,51 → 0,78 fotogramas).
+- **Hallado:** con las semillas 5 y 7 (no eran las del barrido de T-003) la 7 no cumple el criterio de
+  T-003 (botes 92,5 %, paredes 83 %), igual antes y después de este cambio → nueva T-181.
+- **Siguiente:** T-103 por orden del backlog (necesita acceso a `cloud.ilabt.imec.be`, hoy denegado en
+  la sesión) o T-105.
