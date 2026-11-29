@@ -124,3 +124,18 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   gravedad y planos conocidos sí es estimable *dentro del modelo*; se respeta no publicarlo
   (ADR-002/005). Conviene que un humano matice esa frase (el harness no edita CLAUDE.md).
 - **Siguiente:** T-004 (CI), T-005 (formato `detections.jsonl`) y T-007.
+
+## 2026-11-29 — T-004 CI en GitHub Actions
+
+- Ya existía un `ci.yml` básico de la semilla (ruff + pytest con Python 3.12), en verde en todos los pushes.
+- Mejoras:
+  - matriz con Python 3.11 (la mínima de `pyproject.toml`) y 3.13 (la de desarrollo);
+  - caché de pip, permisos de solo lectura y límite de 20 min;
+  - un push nuevo cancela la ejecución anterior de la misma rama, salvo en `main`, donde cada
+    commit del harness conserva su resultado;
+  - fuera el paso de ffmpeg (sin uso hasta T-032);
+  - ruff acotado a `>=0.17,<0.18`.
+- Resultado real en GitHub: los jobs 3.11 y 3.13 pasan en ~1,5 min cada uno (ejecución 46272408766).
+- Pendiente, sin bloquear: con PR abierto, cada push se ejecuta dos veces (push + pull_request);
+  es aceptable para uso personal.
+- Siguiente: T-005 (formato `detections.jsonl`).
