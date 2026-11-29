@@ -152,7 +152,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (4) un dataset con licencia NC, desconocida o vacía aunque la ficha diga `production`, (5) ficha con campos
     que faltan; acepta una ficha `production` válida. En modo investigación carga las 5 primeras con aviso.
   - Documentado en `docs/architecture/ARCHITECTURE.md` (o ADR) y enlazado desde `LICENSE_AUDIT.md`.
-- [ ] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: T-199)
+- [x] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: T-199)
   `dev_loop.sh` lee `usage`, `num_turns` y `duration_ms` del evento `result` y no arranca iteraciones al
   superar `WEEKLY_TURN_BUDGET`. Test con el `claude` simulado.
   Depende de T-199 para reutilizar su `claude` simulado (sin red). Criterio (sprint 1):

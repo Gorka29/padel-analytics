@@ -1,17 +1,19 @@
 """Regresiones de `scripts/harness/dev_loop.sh` vistas en macOS (bash 3.2, sin `timeout` de GNU).
 
-Unas pruebas extraen funciones sueltas del script y las ejecutan en bash; las DL1-DL7 ejecutan el bucle
-completo con un `claude` simulado (sin red ni `claude` real).
+Unas pruebas extraen funciones sueltas del script y las ejecutan en bash; las DL1-DL7 y LD1-LD8 (ledger y presupuesto de
+turnos, T-170) ejecutan el bucle completo con un `claude` simulado (sin red ni `claude` real).
 """
 
 from __future__ import annotations
 
+import csv
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from harness_fakes import run_dev_loop
+from harness_fakes import LEDGER_HEADER, run_dev_loop
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV_LOOP = ROOT / "scripts/harness/dev_loop.sh"
@@ -163,3 +165,105 @@ def test_dl7_leftovers_tracked_are_stashed_untracked_stay(tmp_path):
     assert (repo / "a.txt").read_text() == "a\n"
     _check_argv(calls)
     _no_gh(tmp_path)
+
+
+# ---------------------------------------------------------------- ledger y presupuesto de turnos (T-170)
+
+NUM = ["num_turns", "duration_ms", "input_tokens", "output_tokens", "cache_creation_input_tokens",
+       "cache_read_input_tokens"]
+
+
+def _ledger(tmp_path: Path) -> list[dict]:
+    with (tmp_path / "repo/.harness/ledger.csv").open(newline="") as fh:
+        assert fh.readline().strip().split(",") == LEDGER_HEADER
+        fh.seek(0)
+        return list(csv.DictReader(fh))
+
+
+def _ago(days: float) -> str:
+    return (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def _seed(days: float, turns: int) -> list[str]:
+    return [_ago(days), "1", "ok", str(turns), "", "", "", "", ""]
+
+
+def _step(verdict: str, turns: int, dur: int, base: int) -> dict:
+    return {**_res(verdict), "num_turns": turns, "duration_ms": dur,
+            "usage": {"input_tokens": base, "output_tokens": base + 1, "cache_creation_input_tokens": base + 2,
+                      "cache_read_input_tokens": base + 3}}
+
+
+def test_ld1_one_row_per_step_with_exact_values(tmp_path):
+    scen = [_step("ok", 7, 1001, 100), _step("waiting", 11, 2002, 200), _step("idle", 13, 3003, 300)]
+    p, _, _ = run_dev_loop(tmp_path, scen)
+    assert p.returncode == 0, p.stderr
+    rows = _ledger(tmp_path)
+    assert [r["step"] for r in rows] == ["1", "2", "3"]
+    assert [r["verdict"] for r in rows] == ["ok", "waiting", "idle"]
+    for r, st in zip(rows, scen, strict=True):
+        got = [r[k] for k in NUM]
+        u = st["usage"]
+        assert got == [str(st["num_turns"]), str(st["duration_ms"]), str(u["input_tokens"]),
+                       str(u["output_tokens"]), str(u["cache_creation_input_tokens"]),
+                       str(u["cache_read_input_tokens"])]
+        assert datetime.fromisoformat(r["timestamp"]).utcoffset() is not None
+
+
+def test_ld2_missing_fields_leave_empty_cells(tmp_path):
+    scen = [{**_res("ok"), "omit": ["usage", "num_turns", "duration_ms"]}, _step("idle", 2, 50, 1)]
+    p, calls, _ = run_dev_loop(tmp_path, scen)
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 2
+    rows = _ledger(tmp_path)
+    assert rows[0]["verdict"] == "ok" and all(rows[0][k] == "" for k in NUM)
+    assert all(rows[1][k] != "" for k in NUM)
+
+
+def test_ld3_budget_exhausted_does_not_invoke_claude(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_res("idle")], ledger_rows=[_seed(1, 12), _seed(6, 8)],
+                               WEEKLY_TURN_BUDGET="20")
+    assert p.returncode == 3, p.stderr
+    assert calls == []
+    assert "Presupuesto semanal de turnos agotado (20/20" in _log(tmp_path)
+    last = _ledger(tmp_path)[-1]
+    assert last["verdict"] == "budget" and all(last[k] == "" for k in NUM)
+
+
+def test_ld4_rows_older_than_7_days_do_not_count(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_res("idle")], ledger_rows=[_seed(1, 12), _seed(8, 50)],
+                               WEEKLY_TURN_BUDGET="20")
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 1
+
+
+def test_ld5_no_variable_means_no_limit(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_res("idle")], ledger_rows=[_seed(1, 10000)])
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 1
+
+
+def test_ld6_budget_reached_mid_run_stops_before_next_step(tmp_path):
+    scen = [_step("ok", 15, 1, 1), _step("ok", 6, 1, 1), _res("idle")]
+    p, calls, _ = run_dev_loop(tmp_path, scen, WEEKLY_TURN_BUDGET="20", MAX_ITERS="5")
+    assert p.returncode == 3, p.stderr
+    assert len(calls) == 2
+    assert [r["verdict"] for r in _ledger(tmp_path)] == ["ok", "ok", "budget"]
+
+
+def test_ld7_invalid_budget_dies_without_invoking_claude(tmp_path):
+    for bad in ("abc", "0"):
+        sub = tmp_path / ("b" + bad)
+        sub.mkdir()
+        p, calls, _ = run_dev_loop(sub, [_res("idle")], WEEKLY_TURN_BUDGET=bad)
+        assert p.returncode == 1, (bad, p.stderr)
+        assert calls == []
+
+
+def test_ld8_usage_limit_step_is_recorded(tmp_path):
+    limit = {"result": "Claude AI usage limit reached", "is_error": True, "num_turns": 4}
+    p, _, _ = run_dev_loop(tmp_path, [limit, _res("idle")], MAX_ITERS="1")
+    assert p.returncode == 0, p.stderr
+    rows = _ledger(tmp_path)
+    assert [r["verdict"] for r in rows] == ["limit", "idle"]
+    assert rows[0]["num_turns"] == "4"
