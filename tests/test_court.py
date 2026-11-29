@@ -240,9 +240,14 @@ def _subset(cam, names):
     ("near_left", "service_near_left", "net_left", "far_left", "near_right"),  # 4 alineados + 1
     ("service_near_left", "service_near_center", "service_near_right", "near_left"),  # 3 + 1, sólo 4
 ])
-def test_degenerate_points_raise(cam, names):
+@pytest.mark.parametrize("noise_px", [0.0, 0.3, 1.0])
+def test_degenerate_points_raise(cam, names, noise_px):
+    """También con ruido de clic real (sin ruido el sistema es exactamente singular; con ruido
+    deja de serlo y sólo lo detecta la comprobación sobre las coordenadas de pista)."""
+    rng = np.random.default_rng(0)
+    pts = {n: tuple(np.array(p) + rng.normal(0, noise_px, 2)) for n, p in _subset(cam, names).items()}
     with pytest.raises(ValueError, match="degenerados"):
-        CourtCalibration.from_points(_subset(cam, names))
+        CourtCalibration.from_points(pts)
 
 
 def test_collinear_clicks_in_image_raise(cam):
@@ -273,3 +278,31 @@ def test_sensitivity_is_saved(tmp_path, cam):
     c = CourtCalibration.from_points(cam.reference_image_points())
     c.save(tmp_path / "c.json")
     assert CourtCalibration.load(tmp_path / "c.json").ground_error_1px_m == pytest.approx(c.ground_error_1px_m)
+
+
+def test_nearly_collinear_clicks_raise():
+    """Fuzz de la revisión: 4 puntos válidos en la pista pero clics casi alineados en la imagen
+    daban una H singular con sensibilidad NaN y ningún aviso."""
+    pts = {"far_left": (494.5050744996445, 98.27304509254722), "net_right": (868.857694096874, 223.12203411047417),
+           "service_far_right": (803.1954390470215, 125.29917775196036), "far_right": (785.4751142091487, 98.67410725576823)}
+    with pytest.raises(ValueError, match="degenerados"):
+        CourtCalibration.from_points(pts)
+
+
+def test_repeated_click_warns(cam):
+    """Un clic repetido (net_right en el mismo píxel que net_left) con 12 puntos: la homografía se
+    puede calcular, pero los clics no encajan entre sí."""
+    pts = cam.reference_image_points()
+    pts["net_right"] = pts["net_left"]
+    with pytest.warns(UserWarning, match="no encajan"):
+        c = CourtCalibration.from_points(pts)
+    assert c.reprojection_error_m > 0.15
+
+
+def test_general_position_subset():
+    from padel.court import has_general_position_subset
+
+    assert has_general_position_subset(np.array([[0, 0], [10, 0], [0, 20], [10, 20]]))
+    assert not has_general_position_subset(np.array([[0, 0], [0, 3.05], [0, 10], [0, 20], [10, 0]]))
+    assert not has_general_position_subset(np.array([[0, 3.05], [5, 3.05], [10, 3.05], [0, 0]]))
+    assert has_general_position_subset(np.array([[0, 3.05], [5, 3.05], [10, 3.05], [0, 0], [10, 20]]))

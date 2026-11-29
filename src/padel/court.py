@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import warnings
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +57,21 @@ def _normalize(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 DEGENERATE_RATIO = 1e-6  # valores singulares del sistema DLT por debajo de esto (relativo) = nulos
 WARN_GROUND_ERROR_M = 0.10  # aviso si 1 px de error en los clics da más que esto en el suelo
+WARN_REPROJECTION_M = 0.15  # aviso si los propios clics no encajan (clic repetido o cruzado)
+
+
+def has_general_position_subset(court_pts: np.ndarray, tol: float = 1e-9) -> bool:
+    """¿Hay 4 puntos sin 3 alineados? (condición para que la homografía quede determinada).
+    Se comprueba sobre las coordenadas EXACTAS de pista, así que el ruido de los clics no la engaña."""
+    pts = np.asarray(court_pts, float)
+
+    def collinear(a, b, c):
+        return abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < tol
+
+    for quad in combinations(range(len(pts)), 4):
+        if not any(collinear(*pts[list(tri)]) for tri in combinations(quad, 3)):
+            return True
+    return False
 
 
 def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
@@ -81,6 +97,14 @@ def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
             "línea de la pista) y la homografía no queda determinada. Usa al menos 4 puntos sin 3 "
             "alineados, idealmente las 4 esquinas.")
     Hn = vt[-1].reshape(3, 3)
+    hs = np.linalg.svd(Hn, compute_uv=False)
+    if hs[2] / hs[0] < DEGENERATE_RATIO:
+        # casi degenerado con datos reales (p. ej. 3 de 4 puntos casi alineados por un clic
+        # impreciso): el sistema tiene rango 8 por el ruido pero la H resultante es singular y
+        # proyecta toda la imagen sobre una recta
+        raise ValueError(
+            "Puntos de calibración degenerados: la homografía resultante es singular (puntos casi "
+            "alineados en la imagen). Revisa los clics y usa al menos 4 puntos sin 3 alineados.")
     H = np.linalg.inv(Td) @ Hn @ Ts
     return H / H[2, 2]
 
@@ -98,6 +122,8 @@ def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: in
     mitad cercana, 12–18 cm (extrapolan mal al fondo)."""
     grid = np.array([(x, y) for x in np.linspace(0, COURT_WIDTH, 11) for y in np.linspace(0, COURT_LENGTH, 21)])
     grid_img = apply_homography(np.linalg.inv(H), grid)
+    if not np.isfinite(grid_img).all():
+        return float("inf")
     rng = np.random.default_rng(seed)
     errs = []
     for _ in range(n):
@@ -106,7 +132,8 @@ def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: in
         except ValueError:
             return float("inf")
         errs.append(np.linalg.norm(apply_homography(Hn, grid_img) - grid, axis=1).mean())
-    return float(np.mean(errs))
+    out = float(np.mean(errs))
+    return out if np.isfinite(out) else float("inf")
 
 
 @dataclass
@@ -207,9 +234,20 @@ class CourtCalibration:
             raise ValueError(f"Puntos de referencia desconocidos: {sorted(unknown)}")
         img = np.array([image_points[n] for n in names], dtype=float)
         court = np.array([REFERENCE_POINTS[n] for n in names], dtype=float)
+        if len(court) >= 4 and not has_general_position_subset(court):
+            raise ValueError(
+                f"Puntos de calibración degenerados: {sorted(names)} no incluyen 4 puntos sin 3 alineados "
+                "en la pista (p. ej. todos en la misma línea). Usa al menos las 4 esquinas.")
         H = fit_homography(img, court)
         err = float(np.mean(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
         sens = ground_error_per_px(img, court, H)
+        if not np.isfinite(sens):
+            raise ValueError("Puntos de calibración degenerados: la homografía no es estable ante 1 px de ruido.")
+        if err > WARN_REPROJECTION_M:
+            warnings.warn(
+                f"Los clics de calibración no encajan entre sí: error de reproyección medio {err * 100:.0f} cm "
+                f"(> {WARN_REPROJECTION_M * 100:.0f} cm). ¿Algún punto repetido o con el nombre cambiado?",
+                stacklevel=2)
         if sens > WARN_GROUND_ERROR_M:
             warnings.warn(
                 f"Calibración poco fiable: 1 px de error en los clics da {sens * 100:.0f} cm de error medio "

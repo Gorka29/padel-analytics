@@ -37,7 +37,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   para calibraciones sin `image_size`). Cumplido con el cuerpo nominal (1,8 × 0,7 m): tobillos 0,0 cm,
   bbox máx. 3,7 cm. Con otros tamaños, ≤ 12 cm salvo en los bboxes recortados de las esquinas
   cercanas (≤ 19 cm) → T-038.
-- [ ] T-008 — Validar la calibración: rechazar puntos degenerados (≥3 de 4 colineales, número de condición alto) con un error claro (deps: T-001)
+- [x] T-008 — Validar la calibración: rechazar puntos degenerados (≥3 de 4 colineales, número de condición alto) con un error claro (deps: T-001)
   Hoy 4 puntos colineales (`near_left`, `service_near_left`, `net_left`, `far_left`) dan una H
   degenerada con error de reproyección ≈1e-15 sin avisar. Criterio: ValueError en ese caso y
   aviso si el error en el suelo con 1 px de ruido supera 10 cm.

@@ -214,3 +214,32 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
 - La revisión encontró 4 fallos reales (dependencia del punto principal, pies fuera de la imagen,
   constructor que fallaba, un solo tobillo sesgado); todos corregidos con tests.
 - **Siguiente:** T-008 (validar calibración).
+
+## 2026-11-29 — T-008 Validar la calibración
+
+- **`CourtCalibration.from_points` lanza ValueError con un mensaje claro si:**
+  - los puntos de pista elegidos no incluyen 4 sin 3 alineados (comprobado sobre las coordenadas
+    exactas de pista, así que el ruido de los clics no lo engaña);
+  - el sistema DLT tiene rango < 8 (exactamente degenerado);
+  - la H resultante es casi singular (clics casi alineados en la imagen);
+  - la sensibilidad sale NaN o infinita.
+- **Avisa si:**
+  - 1 px de ruido en los clics da > 10 cm de error medio en el suelo (Monte Carlo determinista,
+    50 reajustes, ~9 ms; se guarda en `calib.json` como `ground_error_1px_m`);
+  - el error de reproyección de los propios clics es > 15 cm (clic repetido o con el nombre
+    cambiado: la revisión encontró uno de 2,26 m sin ningún aviso).
+- **Sensibilidad medida con 1 px:**
+
+  | Puntos | Error medio en el suelo |
+  |---|---|
+  | Los 12 | 2,5 cm |
+  | Las 4 esquinas | 4,8 cm |
+  | Solo la mitad cercana | 12–18 cm (avisa) |
+  | Configuraciones degeneradas | metros o NaN (lanza error) |
+
+- **Fuzz:** 1.905 calibraciones válidas aleatorias con 1 px de ruido, 0 rechazadas; 130 con aviso
+  (puntos amontonados).
+- La revisión encontró que la primera versión sólo detectaba la degeneración exacta (sin ruido)
+  y que una sensibilidad NaN se saltaba el aviso; corregido, y los tests de degeneración se
+  ejecutan ahora también con 0,3 y 1 px de ruido.
+- **Siguiente:** T-009 (apariencia) o T-010 (suavizado de trayectorias).
