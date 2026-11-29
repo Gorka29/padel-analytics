@@ -1,0 +1,7 @@
+{
+  "id": 1,
+  "goal": "Harness fiable y medido (tests del hook Stop y de dev_loop con claude simulado, registro de consumo y presupuesto semanal) y cumplimiento automático antes de entrar en modelos: gate de licencias de dependencias y fichas de modelo que bloquean pesos research_only en producción.",
+  "start": "2026-11-29",
+  "end": "2026-12-06",
+  "tasks": ["T-199", "T-170", "T-151", "T-150"]
+}
