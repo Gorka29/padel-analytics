@@ -2,14 +2,14 @@
 
 Entrada: detecciones 2D por fotograma (TrackNet / YOLO), con huecos y falsos positivos.
 
-Limitación física importante: con UNA cámara, la pelota en el aire no tiene posición
-3D observable. Lo que sí es medible:
-  * En un BOTE la pelota está en el suelo → la homografía da su posición real exacta.
-  * En un GOLPE la pelota está junto al jugador → su posición de pista ≈ la del jugador.
-  * La proyección al suelo de un punto elevado cae MÁS LEJOS de la cámara: si al
-    proyectar un evento cae fuera de la pista por el fondo o los laterales, la pelota
-    estaba en una pared (cristal / malla).
+Con UNA cámara la posición 3D de la pelota en vuelo no es medible directamente. Los eventos
+se obtienen con un modelo balístico por tramos anclado a planos conocidos (suelo y paredes):
+ver `ball_events.py` y ADR-005. Lo que se publica es medible:
+  * BOTE: la pelota está en el suelo → posición real en la pista.
+  * PARED: contacto con un plano conocido → qué pared y dónde.
+  * GOLPE: cambio de velocidad no físico junto a un jugador → posición ≈ la del jugador.
 Con eso se estima la velocidad horizontal media de cada golpe (golpe → siguiente evento).
+Nunca se publican alturas ni velocidades 3D de la pelota.
 """
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from padel.court import COURT_LENGTH, COURT_WIDTH, CourtCalibration, in_court, side_of
+from padel.court import CourtCalibration, side_of
+from padel.tracking.ball_events import FREE, EventParams, segment
 
 
 @dataclass
@@ -173,75 +174,6 @@ def _refine_peaks(uv: np.ndarray, peaks: list[int], w: int) -> list[int]:
     return out
 
 
-def classify_event(
-    i: int,
-    t: np.ndarray,
-    uv: np.ndarray,
-    calib: CourtCalibration,
-    player_bboxes: dict[str, np.ndarray] | None,
-    player_pos: dict[str, np.ndarray] | None,
-    w: int = 3,
-    bbox_pad: float = 0.15,
-) -> BallEvent:
-    p = uv[i]
-    ev = BallEvent(frame_idx=i, t=float(t[i]), kind="other", uv=(float(p[0]), float(p[1])))
-
-    # 1) Golpe: la pelota está dentro del bbox (ampliado) de un jugador
-    if player_bboxes:
-        best = None
-        for pid, bbs in player_bboxes.items():
-            bb = bbs[i]
-            if np.isnan(bb).any():
-                continue
-            x1, y1, x2, y2 = bb
-            pw, ph = (x2 - x1) * bbox_pad, (y2 - y1) * bbox_pad
-            if x1 - pw <= p[0] <= x2 + pw and y1 - ph <= p[1] <= y2 + ph:
-                cx = (x1 + x2) / 2
-                d = abs(p[0] - cx)
-                if best is None or d < best[0]:
-                    best = (d, pid)
-        if best is not None:
-            ev.kind, ev.player = "hit", best[1]
-            if player_pos is not None:
-                xy = player_pos[best[1]][i]
-                if not np.isnan(xy).any():
-                    ev.court_xy = (float(xy[0]), float(xy[1]))
-            return ev
-
-    lo, hi = max(0, i - w), min(len(uv) - 1, i + w)
-    dv_in = uv[i, 1] - uv[lo, 1]
-    dv_out = uv[hi, 1] - uv[i, 1]
-    du_in = uv[i, 0] - uv[lo, 0]
-    du_out = uv[hi, 0] - uv[i, 0]
-    xy = calib.to_court(p)[0]
-
-    # 2) Pared: la proyección al suelo cae fuera de la pista → la pelota estaba elevada
-    if not in_court(xy, margin=0.3):
-        if xy[1] > COURT_LENGTH:
-            ev.wall = "back_far"
-        elif xy[1] < 0:
-            ev.wall = "back_near"
-        elif xy[0] < 0:
-            ev.wall = "left"
-        elif xy[0] > COURT_WIDTH:
-            ev.wall = "right"
-        ev.kind = "wall"
-        return ev
-
-    # 3) Bote: la pelota bajaba en la imagen y pasa a subir (máximo local de v)
-    if dv_in > 0 and dv_out < 0:
-        ev.kind = "bounce"
-        ev.court_xy = (float(xy[0]), float(xy[1]))
-        ev.side = side_of(xy[1])
-        return ev
-
-    # 4) Rebote en pared cercana / lateral dentro de la proyección: inversión de u o v
-    if du_in * du_out < 0 or (dv_in < 0 and dv_out > 0):
-        ev.kind = "wall"
-        ev.wall = "unknown"
-    return ev
-
-
 def build_shots(events: list[BallEvent], min_dt: float = 0.05) -> list[Shot]:
     shots = []
     for k, ev in enumerate(events):
@@ -272,6 +204,52 @@ def build_shots(events: list[BallEvent], min_dt: float = 0.05) -> list[Shot]:
     return shots
 
 
+def _player_at(i: int, uv_pt, player_bboxes, bbox_pad: float = 0.15) -> str | None:
+    """Jugador cuyo bbox (ampliado) contiene el punto de imagen en el fotograma i."""
+    if not player_bboxes or uv_pt is None:
+        return None
+    best = None
+    for pid, bbs in player_bboxes.items():
+        if i >= len(bbs) or np.isnan(bbs[i]).any():
+            continue
+        x1, y1, x2, y2 = bbs[i]
+        pw, ph = (x2 - x1) * bbox_pad, (y2 - y1) * bbox_pad
+        if x1 - pw <= uv_pt[0] <= x2 + pw and y1 - ph <= uv_pt[1] <= y2 + ph:
+            d = abs(uv_pt[0] - (x1 + x2) / 2)
+            if best is None or d < best[0]:
+                best = (d, pid)
+    return best[1] if best else None
+
+
+def contacts_to_events(contacts, t: np.ndarray, uv: np.ndarray, cam, player_bboxes=None,
+                       player_pos=None) -> list[BallEvent]:
+    """Convierte los contactos del modelo balístico en eventos publicables."""
+    events = []
+    for c in contacts:
+        i = int(np.clip(np.searchsorted(t, c.t), 0, len(t) - 1))
+        if i > 0 and abs(t[i - 1] - c.t) < abs(t[i] - c.t):
+            i -= 1
+        if c.plane == FREE or c.point is None:
+            obs = np.flatnonzero(~np.isnan(uv[:, 0]))
+            k = obs[np.argmin(np.abs(obs - i))] if len(obs) else None
+            p_img = tuple(map(float, uv[k])) if k is not None else (float("nan"),) * 2
+            ev = BallEvent(frame_idx=i, t=float(c.t), kind="other", uv=p_img)
+            pid = _player_at(i, uv[k] if k is not None else None, player_bboxes)
+            if pid is not None:
+                ev.kind, ev.player = "hit", pid
+                if player_pos is not None and not np.isnan(player_pos[pid][i]).any():
+                    ev.court_xy = tuple(map(float, player_pos[pid][i]))
+        else:
+            p_img = tuple(map(float, cam.project(c.point)[0]))
+            xy = (float(c.point[0]), float(c.point[1]))
+            if c.plane == "floor":
+                ev = BallEvent(frame_idx=i, t=float(c.t), kind="bounce", uv=p_img, court_xy=xy, side=side_of(xy[1]))
+            else:
+                ev = BallEvent(frame_idx=i, t=float(c.t), kind="wall", uv=p_img, court_xy=xy, wall=c.plane)
+        events.append(ev)
+    return events
+
+
 def track_ball(
     t: np.ndarray,
     uv: np.ndarray,
@@ -280,11 +258,22 @@ def track_ball(
     player_pos: dict[str, np.ndarray] | None = None,
     max_gap: int = 8,
     max_jump_px: float = 80.0,
+    params: EventParams | None = None,
+    workers: int = 1,
 ) -> BallTrack:
+    """Trayectoria limpia (con huecos cortos interpolados, sólo para visualizar) y eventos.
+
+    Los eventos se calculan sobre las detecciones reales (no sobre las interpoladas) con el
+    modelo balístico por tramos. Necesita `calib.image_size` para recuperar la cámara.
+    `workers` > 1 reparte los tramos independientes (≈ puntos) entre procesos: para un partido
+    entero (~1,2–1,5 s de CPU por golpe en un núcleo, medido en T-028).
+    """
     t = np.asarray(t, float)
     uv = np.asarray(uv, float)
     clean = remove_outliers(uv, max_jump_px=max_jump_px)
     filled, interp = interpolate_gaps(t, clean, max_gap=max_gap)
-    idx = detect_direction_changes(t, filled)
-    events = [classify_event(i, t, filled, calib, player_bboxes, player_pos) for i in idx]
+    fps = 1.0 / float(np.median(np.diff(t))) if len(t) > 1 else 30.0
+    cam = calib.camera()
+    contacts, _ = segment(cam, t, clean, fps, params, workers=workers)
+    events = contacts_to_events(contacts, t, clean, cam, player_bboxes, player_pos)
     return BallTrack(t=t, uv=filled, interpolated=interp, events=events, shots=build_shots(events))

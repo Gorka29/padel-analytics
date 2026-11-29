@@ -1,0 +1,182 @@
+"""Eventos de pelota con el modelo balístico por tramos (T-003, ADR-005).
+
+Criterio de T-003 sobre ≥20 golpes aleatorios con ruido de 1 px y 10 % de pérdidas:
+recall de botes ≥ 95 %, error de posición del bote < 0,25 m, error temporal ≤ 2 fotogramas,
+paredes detectadas ≥ 85 %.
+"""
+
+import os
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import pytest
+from ball_scenarios import FPS, evaluate, shots
+
+from padel.court import CourtCalibration
+from padel.sim import Camera, player_bbox, simulate_ball
+from padel.tracking.ball import track_ball
+from padel.tracking.ball_events import Contact, fit_chain
+
+
+@pytest.fixture(scope="module")
+def cam():
+    return Camera.default()
+
+
+@pytest.fixture(scope="module")
+def calib(cam):
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720))
+
+
+def test_true_chain_fits_at_noise_level(cam, calib):
+    """Con los contactos reales, el modelo reproduce los datos al nivel del ruido: el modelo es
+    exacto para el simulador y lo que falle será la búsqueda, no el modelo."""
+    pc = calib.camera()
+    for s in shots(10, seed=3):
+        ok = ~np.isnan(s.uv[:, 0])
+        fit = fit_chain(pc, s.t[ok], s.uv[ok], [Contact(e.t, e.wall or "floor") for e in s.events])
+        noise_rss = float(np.sum((s.uv[ok] - cam.project(s.xyz[ok])) ** 2))
+        assert fit.ok and fit.rss <= noise_rss * 1.01
+
+
+def test_reported_case_second_bounce_and_back_wall(cam, calib):
+    """Caso observado en T-003: el 2º bote salía como `other` y la pared del fondo 50 ms tarde."""
+    t, xyz, events = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
+    uv = cam.project(xyz) + np.random.default_rng(0).normal(0, 1.0, (len(t), 2))
+    track = track_ball(t, uv, calib)
+    for e in events:
+        if e.t > t[-1] - 0.15:  # sin observaciones suficientes después
+            continue
+        kind = "bounce" if e.kind == "bounce" else "wall"
+        near = [p for p in track.events if p.kind == kind and abs(p.t - e.t) * FPS <= 1.0]
+        assert near, (e, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in track.events])
+        if kind == "wall":
+            assert near[0].wall == e.wall
+        else:
+            assert np.hypot(near[0].court_xy[0] - e.xyz[0], near[0].court_xy[1] - e.xyz[1]) < 0.1
+
+
+def test_racket_hit_next_to_player_is_a_hit(cam, calib):
+    """Un cambio de velocidad no físico junto a un jugador es un golpe de ese jugador."""
+    t1, xyz1, _ = simulate_ball([5, 4, 1.0], [0.5, 9, 4.5], 1.0, fps=FPS)  # bota y sube
+    k = len(t1)
+    p_hit = xyz1[-1]
+    t2, xyz2, _ = simulate_ball(p_hit, [-1.0, 12.0, 3.0], 0.8, fps=FPS)  # golpe en el aire
+    t = np.r_[t1, t1[-1] + 1 / FPS + t2]
+    xyz = np.r_[xyz1, xyz2]
+    uv = cam.project(xyz) + np.random.default_rng(1).normal(0, 1.0, (len(t), 2))
+    player_xy = (p_hit[0], p_hit[1] - 0.3)
+    bbs = np.full((len(t), 4), np.nan)
+    bbs[k - 5 : k + 5] = player_bbox(cam, player_xy)
+    pos = np.full((len(t), 2), np.nan)
+    pos[k - 5 : k + 5] = player_xy
+    track = track_ball(t, uv, calib, player_bboxes={"P3": bbs}, player_pos={"P3": pos})
+    hits = [e for e in track.events if e.kind == "hit"]
+    assert len(hits) == 1 and hits[0].player == "P3"
+    assert abs(hits[0].t - t[k]) * FPS <= 1.5
+    assert hits[0].court_xy == pytest.approx(player_xy)
+
+
+def test_no_events_on_a_clean_arc(cam, calib):
+    t, xyz, events = simulate_ball([5, 4, 1.5], [0.5, 6, 6], 1.0, fps=FPS)
+    keep = t < events[0].t - 0.05 if events else np.ones(len(t), bool)
+    uv = cam.project(xyz[keep]) + np.random.default_rng(2).normal(0, 1.0, (keep.sum(), 2))
+    assert track_ball(t[keep], uv, calib).events == []
+
+
+def test_several_shots_separated_by_gaps(cam, calib):
+    """Varios golpes con huecos largos sin pelota entre ellos (entre puntos): cada tramo se
+    segmenta por separado y se detectan los eventos de todos (fallo de la revisión de T-003:
+    con una sola cadena se detectaban 0 de 13)."""
+    S = shots(4, seed=0)
+    gap = 30
+    t_parts, uv_parts, true_events, t0 = [], [], [], 0.0
+    for s in S:
+        t_parts.append(s.t + t0)
+        uv_parts.append(s.uv)
+        true_events += [(e.kind, e.t + t0) for e in s.events]
+        t0 += s.t[-1] + (gap + 1) / FPS
+        t_parts.append(t0 - gap / FPS + np.arange(gap) / FPS)
+        uv_parts.append(np.full((gap, 2), np.nan))
+    t, uv = np.concatenate(t_parts), np.concatenate(uv_parts)
+    events = track_ball(t, uv, calib).events
+    found = sum(any(p.kind == k and abs(p.t - te) * FPS <= 2 for p in events) for k, te in true_events)
+    assert found >= len(true_events) - 1, (found, len(true_events))
+    assert all(p.kind in ("bounce", "wall") for p in events)
+
+
+def _n_workers() -> int:
+    """Núcleos disponibles para este proceso (respeta la afinidad/cgroups en Linux)."""
+    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    return max(1, min(4, n))
+
+
+def _events_of(args):
+    t, uv, calib = args
+    return track_ball(t, uv, calib).events
+
+
+def test_t003_acceptance_criterion(calib):
+    """20 golpes aleatorios (10 de cada una de dos semillas, una de ellas la más difícil de
+    las medidas), 1 px de ruido, 10 % de detecciones perdidas. Barrido de 4 semillas × 20
+    golpes en `scripts/experiments/ball_events_eval.py`."""
+    S = shots(10, seed=0) + shots(10, seed=2)
+    # en paralelo para que el gate sea rápido (T-028); el resultado es idéntico al serie
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
+        events = list(pool.map(_events_of, [(s.t, s.uv, calib) for s in S]))
+    r = evaluate(S, events)
+    assert r["bounce_recall"] >= 0.95, r
+    assert r["bounce_pos_err_mean"] < 0.25, r
+    assert r["bounce_time_err_max"] <= 2, r  # el emparejamiento admite hasta 4 fotogramas
+    assert r["wall_recall"] >= 0.85, r
+    assert r["wall_name_acc"] >= 0.95, r
+    assert r["false_pos"] <= 0.05 * r["pred"], r  # cualquier evento no emparejado cuenta
+
+
+def test_parallel_segmentation_is_identical(calib):
+    """`workers` > 1 reparte los tramos entre procesos (T-028) sin cambiar el resultado."""
+    S = shots(3, seed=5)
+    gap = 30
+    t_parts, uv_parts, t0 = [], [], 0.0
+    for s in S:
+        t_parts.append(s.t + t0)
+        uv_parts.append(s.uv)
+        t0 += s.t[-1] + (gap + 1) / FPS
+        t_parts.append(t0 - gap / FPS + np.arange(gap) / FPS)
+        uv_parts.append(np.full((gap, 2), np.nan))
+    t, uv = np.concatenate(t_parts), np.concatenate(uv_parts)
+    serial = track_ball(t, uv, calib).events
+    parallel = track_ball(t, uv, calib, workers=2).events
+    assert [(e.kind, e.wall, e.t, e.court_xy) for e in serial] == [(e.kind, e.wall, e.t, e.court_xy) for e in parallel]
+
+
+def test_plausibility_filter_never_rejects_true_contacts(calib):
+    """El filtro de T-028 descarta planos imposibles sin ajustar; nunca debe descartar uno real."""
+    from padel.tracking.ball_events import EventParams, _Segmenter
+
+    pc = calib.camera()
+    for s in shots(30, seed=6):
+        ok = ~np.isnan(s.uv[:, 0])
+        seg = _Segmenter(pc, s.t[ok], s.uv[ok], 1.0, FPS, EventParams())
+        for e in s.events:
+            if s.t[ok][0] < e.t < s.t[ok][-1]:
+                assert seg.plausible(e.wall or "floor", e.t), (e.kind, e.wall, e.t)
+
+
+def _occluded_case(args):
+    s, gap, calib = args
+    uv = s.uv.copy()
+    e = s.events[0]
+    k = round(e.t * FPS)
+    uv[k - gap // 2 : k - gap // 2 + gap] = np.nan
+    events = track_ball(s.t, uv, calib).events
+    return any(p.kind == ("bounce" if e.kind == "bounce" else "wall") and abs(p.t - e.t) * FPS <= 2 for p in events)
+
+
+def test_contacts_detected_with_occlusion_at_the_contact(calib):
+    """Hueco de detecciones centrado en el contacto (oclusión típica de TrackNet en el bote):
+    el filtro de plausibilidad no debe descartar el plano real (revisión de T-028)."""
+    cases = [(s, gap, calib) for gap in (3, 7) for s in shots(6, seed=9, drop=0.0)]
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
+        found = list(pool.map(_occluded_case, cases))
+    assert sum(found) >= len(found) - 1, found

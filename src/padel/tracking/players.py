@@ -5,22 +5,141 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
   2. Descartar personas fuera de la pista (público, árbitro, jugadores de pistas vecinas).
   3. Inicializar con un fotograma que tenga 2 jugadores en cada mitad:
      mitad cercana → P1 (izq) y P2 (der) = pareja T1; mitad lejana → P3, P4 = pareja T2.
-  4. Asociación fotograma a fotograma con algoritmo húngaro sobre posición predicha
-     (velocidad constante) + coste de apariencia + penalización por cruzar la red.
+  4. Asociación fotograma a fotograma con algoritmo húngaro. El coste es la -log verosimilitud
+     gaussiana de la detección dada la predicción del track (velocidad constante, extrapolada
+     como mucho `max_extrapolate_s`), con una covarianza física:
+       Σ = ruido de proyección en ese punto (`meas_noise_px` llevados a metros con la
+           calibración: 1 px son ~1,5 cm cerca de la cámara y ~12 cm en el fondo lejano)
+         + incertidumbre de movimiento (`motion_sigma` m/s × tiempo sin ver al jugador).
+     Así un track visto hace un fotograma no puede quedarse una detección a 1 m de él, y uno
+     perdido 1 s tampoco gana por estar "cerca" de alguien que se ve en todo momento.
+     Se suman la penalización por cruzar la red y la de apariencia. La puerta dura
+     (`gate_m` + `max_speed`·dt) sólo descarta lo físicamente imposible.
+  4b. Detecciones fuera de las líneas (más allá del ruido de proyección en ese punto;
+     pasillos, puertas; dentro de `court_margin`) sólo
+     continúan un track que se vio hace muy poco y está físicamente al alcance: así un
+     jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
+     un jugador que ha dejado de verse.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from padel.court import NET_Y, CourtCalibration, in_court, side_of
-from padel.types import PLAYER_IDS, TEAMS, FrameDetections
+from padel.court import (
+    ANKLE_HEIGHT,
+    COURT_LENGTH,
+    COURT_WIDTH,
+    NET_Y,
+    CourtCalibration,
+    PinholeCamera,
+    in_court,
+    side_of,
+)
+from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection
 
-INF_COST = 1e6
+INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 m)
+
+
+PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
+PERSON_HEIGHT = 1.8  # m
+EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
+
+
+def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
+    """Esquinas en imagen de la caja de una persona típica de pie en (x, y)."""
+    x, y = xy
+    w, h = PERSON_WIDTH / 2, PERSON_HEIGHT
+    return cam.project([[x - w, y, 0.0], [x + w, y, 0.0], [x - w, y, h], [x + w, y, h]])
+
+
+def _unclip(x1: float, y1: float, x2: float, y2: float, calib: CourtCalibration, cam: PinholeCamera
+            ) -> tuple[float, float, float, float]:
+    """Si el bbox toca el borde lateral o el superior de la imagen, su centro está sesgado: se
+    reconstruye el lado cortado desde el visible con el tamaño de una persona típica en esa
+    posición (dos iteraciones: posición estimada → tamaño → posición). Supone 1,8 × 0,7 m: con
+    otros tamaños el error en las esquinas cercanas recortadas llega a ~19 cm (T-007)."""
+    w_img, _ = calib.image_size
+    left, right = x1 <= EDGE_PX, x2 >= w_img - EDGE_PX
+    top = y1 <= EDGE_PX
+    if left == right and not top:
+        return x1, y1, x2, y2
+    a, b, c = x1, y1, x2
+    for _ in range(2):
+        box = _person_box_uv(cam, _foot_from_bbox(a, b, c, y2, cam, calib))
+        width = float(box[:, 0].max() - box[:, 0].min())
+        if left != right:
+            a, c = (x2 - width, x2) if left else (x1, x1 + width)
+        if top:
+            b = min(y1, float(box[:, 1].min()))
+    return a, b, c, y2
+
+
+def _axis_u(x1, y1, x2, y2, v: float, cam: PinholeCamera) -> float:
+    """u del eje vertical del jugador (recta centro del bbox – punto de fuga) a la altura v."""
+    uc, vc = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    vp = cam.vertical_vanishing_point()
+    if abs(vp[2]) > 1e-12 and abs(vp[1] / vp[2] - vc) > 1e-6:
+        vu, vv = vp[0] / vp[2], vp[1] / vp[2]
+        return uc + (v - vc) * (vu - uc) / (vv - vc)
+    if abs(vp[1]) > 1e-12:  # punto de fuga en el infinito (cámara sin inclinación)
+        return uc + (v - vc) * vp[0] / vp[1]
+    return uc
+
+
+def _foot_from_bbox(x1, y1, x2, y2, cam: PinholeCamera, calib: CourtCalibration) -> np.ndarray:
+    """Pie = corte de la base del bbox con el eje vertical del jugador."""
+    return calib.to_court((_axis_u(x1, y1, x2, y2, y2, cam), y2))[0]
+
+
+def _at_height(calib: CourtCalibration, cam: PinholeCamera, uv, z: float) -> np.ndarray:
+    """(x, y) del punto a altura z que se ve en los píxeles uv.
+
+    Se usa la homografía (exacta en el suelo, no depende de los intrínsecos supuestos) y de la
+    cámara sólo su centro óptico: el punto del suelo G y el punto buscado están en el mismo rayo
+    desde C, así que A = G + (C_xy − G)·z/C_z. Con el rayo de la cámara recuperada el error era
+    de 7–15 cm si el punto principal real no está en el centro de la imagen (revisión de T-007).
+    """
+    g = calib.to_court(uv)
+    return g + (cam.C[:2] - g) * (z / cam.C[2])
+
+
+def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeCamera | None = None,
+                    min_kp_conf: float = 0.5) -> np.ndarray | None:
+    """Posición en pista (x, y) del punto de apoyo de un jugador detectado, o None si no es
+    fiable (bbox recortado por abajo: los pies están fuera de la imagen).
+
+    Con la cámara (calibración con `image_size`, ADR-005):
+      1. dos tobillos fiables → su punto medio a la altura del tobillo (`ANKLE_HEIGHT`, 8 cm;
+         proyectarlos al suelo los alejaría ~27 cm en el fondo lejano). Sensibilidad: si el
+         tobillo real está a 5 u 11 cm el error medio es ~7 cm (máx. 12 cm al fondo);
+      2. un solo tobillo fiable → su altura v en la imagen y la u del eje vertical del jugador
+         (un tobillo está ~13 cm a un lado del centro);
+      3. sin tobillos → el eje vertical del jugador (centro del bbox – punto de fuga de las
+         verticales) corta la base del bbox en el pie; bbox recortado a un lado o arriba → se
+         reconstruye con el tamaño de una persona típica.
+    Sin cámara se usa el método antiguo (homografía del `foot_point()`, sesgado).
+    """
+    if cam is None:
+        return calib.to_court(det.foot_point())[0]
+    x1, y1, x2, y2 = det.bbox
+    if y2 >= calib.image_size[1] - EDGE_PX:
+        return None  # pies fuera de la imagen: cualquier estimación sería de metros
+    x1, y1, x2, y2 = _unclip(x1, y1, x2, y2, calib, cam)
+    kps = det.keypoints
+    if kps is not None and len(kps) >= 17:
+        good = [(u, v) for u, v, c in (kps[15], kps[16]) if c >= min_kp_conf]
+        if len(good) == 2:
+            return _at_height(calib, cam, good, ANKLE_HEIGHT).mean(axis=0)
+        if len(good) == 1:
+            v = good[0][1]
+            return _at_height(calib, cam, [(_axis_u(x1, y1, x2, y2, v, cam), v)], ANKLE_HEIGHT)[0]
+    return _foot_from_bbox(x1, y1, x2, y2, cam, calib)
 
 
 @dataclass
@@ -63,8 +182,22 @@ class PlayerTracker:
         net_cross_penalty: float = 1.5,
         side_change_min_s: float = 5.0,
         vel_smoothing: float = 0.5,
+        max_extrapolate_s: float = 1.0,
+        outside_max_gap_s: float = 0.2,
+        outside_gate_m: float = 0.2,
+        meas_noise_px: float = 4.0,  # conservador: ~2× el ruido real esperado del detector
+        motion_sigma: float = 2.5,
+        clutter_inside: float = 1e-4,
+        clutter_outside: float = 0.05,
     ):
         self.calib = calib
+        # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
+        self.cam = None
+        if calib.image_size is not None:
+            try:
+                self.cam = calib.camera()
+            except ValueError as e:  # p. ej. cámara cenital: la focal no se puede recuperar
+                warnings.warn(f"sin cámara completa ({e}): punto de apoyo por el método antiguo", stacklevel=2)
         self.court_margin = court_margin
         self.gate_m = gate_m
         self.max_speed = max_speed
@@ -73,6 +206,18 @@ class PlayerTracker:
         self.net_cross_penalty = net_cross_penalty
         self.side_change_min_s = side_change_min_s
         self.vel_smoothing = vel_smoothing
+        self.max_extrapolate_s = max_extrapolate_s
+        self.outside_max_gap_s = outside_max_gap_s
+        self.outside_gate_m = outside_gate_m
+        self.meas_noise_px = meas_noise_px
+        self.motion_sigma = motion_sigma
+        # Prueba de verosimilitud frente a detecciones espurias (público, recogepelotas...): se
+        # asigna sólo si N(r; Σ) supera su densidad por m², muy baja dentro de las líneas y alta
+        # en los pasillos (ahí está el público). Sin ella un espectador a 10 cm de la línea
+        # heredaba la identidad de un jugador ausente a 7,5 m: un track perdido 1 s tiene Σ muy
+        # ancha y la asignación nunca elegía "nadie". Un track continuo (Σ estrecha) pasa siempre.
+        self._max_cost_in = -np.log(clutter_inside) - np.log(2 * np.pi)
+        self._max_cost_out = -np.log(clutter_outside) - np.log(2 * np.pi)
 
         self.tracks: dict[str, _Track] = {}
         self._times: list[float] = []
@@ -84,13 +229,27 @@ class PlayerTracker:
         self.side_changes: list[SideChange] = []
 
     # ------------------------------------------------------------------ utilidades
+    def _meas_cov(self, xy) -> np.ndarray:
+        """Covarianza (m²) en el suelo de un error de `meas_noise_px` píxeles en la imagen
+        alrededor de `xy`: jacobiano local imagen→pista de la homografía."""
+        uv = self.calib.to_image(xy)[0]
+        pts = self.calib.to_court(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]))
+        J = np.column_stack([pts[1] - pts[0], pts[2] - pts[0]])  # metros por píxel
+        return (J @ J.T) * self.meas_noise_px**2
+
+    def _inside_lines(self, xy) -> bool:
+        """Dentro de las líneas salvo por el ruido de proyección (2σ por eje en ese punto)."""
+        sx, sy = 2.0 * np.sqrt(np.diag(self._meas_cov(xy)))
+        x, y = float(xy[0]), float(xy[1])
+        return -sx <= x <= COURT_WIDTH + sx and -sy <= y <= COURT_LENGTH + sy
+
     def _project(self, fd: FrameDetections):
         out = []
         for det in fd.players:
-            xy = self.calib.to_court(det.foot_point())[0]
-            if in_court(xy, self.court_margin):
+            xy = ground_position(det, self.calib, self.cam)
+            if xy is not None and in_court(xy, self.court_margin):
                 emb = np.asarray(det.embedding, float) if det.embedding is not None else None
-                out.append((xy, det.conf, emb, det.bbox))
+                out.append((xy, det.conf, emb, det.bbox, self._inside_lines(xy)))
         return out
 
     @property
@@ -98,15 +257,15 @@ class PlayerTracker:
         return len(self.tracks) == 4
 
     def _try_init(self, dets, t: float) -> bool:
+        dets = sorted((d for d in dets if d[4]), key=lambda d: -d[1])[:4]
         if len(dets) < 4:
             return False
-        dets = sorted(dets, key=lambda d: -d[1])[:4]
         near = sorted([d for d in dets if side_of(d[0][1]) == "near"], key=lambda d: d[0][0])
         far = sorted([d for d in dets if side_of(d[0][1]) == "far"], key=lambda d: d[0][0])
         if len(near) != 2 or len(far) != 2:
             return False
         self._init_bboxes = {}
-        for pid, (xy, _, emb, bb) in zip(PLAYER_IDS, near + far):
+        for pid, (xy, _, emb, bb, _inside) in zip(PLAYER_IDS, near + far):
             self.tracks[pid] = _Track(pid, np.array(xy), last_t=t, embedding=emb)
             self._init_bboxes[pid] = bb
         self._team_side = {"T1": "near", "T2": "far"}
@@ -135,13 +294,24 @@ class PlayerTracker:
                 if dt > self.max_missing_s:
                     pred, gate = tr.pos, self.gate_m + self.max_speed * min(dt, 10.0)
                 else:
-                    pred = tr.pos + tr.vel * dt
+                    pred = tr.pos + tr.vel * min(dt, self.max_extrapolate_s)
                     gate = self.gate_m + self.max_speed * dt
-                for j, (xy, _, emb, _bb) in enumerate(dets):
+                cov = self._meas_cov(pred) + np.eye(2) * (self.motion_sigma * min(dt, 10.0)) ** 2
+                cov_inv = np.linalg.inv(cov)
+                log_det = float(np.log(np.linalg.det(cov)))
+                for j, (xy, _, emb, _bb, inside) in enumerate(dets):
                     d = float(np.linalg.norm(xy - pred))
                     if d > gate:
                         continue
-                    c = d
+                    if not inside and (
+                        dt > self.outside_max_gap_s
+                        or float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt
+                    ):
+                        continue
+                    r = xy - pred
+                    c = 0.5 * float(r @ cov_inv @ r) + 0.5 * log_det  # -log verosimilitud
+                    if c > (self._max_cost_in if in_court(xy) else self._max_cost_out):
+                        continue  # menos probable que una detección espuria: no asignar
                     if side_of(xy[1]) != side_of(tr.pos[1]):
                         c += self.net_cross_penalty
                     if emb is not None and tr.embedding is not None:
@@ -157,7 +327,7 @@ class PlayerTracker:
                 if cost[i, j] >= INF_COST:
                     continue
                 tr = self.tracks[pids[i]]
-                xy, _, emb, bb = dets[j]
+                xy, _, emb, bb, _inside = dets[j]
                 bbs[tr.pid] = bb
                 dt = max(fd.t - tr.last_t, 1e-6)
                 new_vel = (xy - tr.pos) / dt if dt <= self.max_missing_s else np.zeros(2)

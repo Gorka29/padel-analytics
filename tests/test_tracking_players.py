@@ -1,0 +1,363 @@
+"""Tests del tracker de jugadores contra ground truth de `padel.sim` (T-002).
+
+Criterio: 0 cambios de identidad, error medio < 5 cm sin ruido, cambio de lado ±1 s.
+"""
+
+import numpy as np
+import pytest
+from player_scenarios import (
+    FPS,
+    HOME,
+    add_ankle_noise,
+    detections,
+    identity_report,
+    max_speed,
+    segment,
+    times,
+    wander,
+)
+
+from padel.court import NET_Y, CourtCalibration
+from padel.sim import Camera
+from padel.tracking.players import track_players
+from padel.types import PLAYER_IDS
+
+
+@pytest.fixture(scope="module")
+def cam():
+    return Camera.default()
+
+
+@pytest.fixture(scope="module")
+def calib(cam):
+    # con image_size: el tracker usa la cámara completa (punto de apoyo sin sesgo, T-007)
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+
+
+def _visible(observed: dict[str, np.ndarray]) -> int:
+    return int(sum((~np.isnan(v).any(axis=1)).sum() for v in observed.values()))
+
+
+def _assert_clean(rep, max_mean=0.05, tracked=None):
+    assert rep["wrong"] == 0, rep
+    assert rep["switches"] == 0, rep
+    assert rep["far"] == 0, rep
+    assert rep["mean_err"] < max_mean, rep
+    if tracked is not None:  # no se pierde ninguna detección visible
+        assert rep["tracked"] == tracked, rep
+
+
+def test_identity_report_detects_swaps(cam, calib):
+    """Control negativo del medidor: intercambiar dos identidades a mitad se detecta."""
+    t = times(5.0)
+    truth = wander(t, 0)
+    track = track_players(calib, detections(cam, t, truth))
+    p1, p2 = track.positions["P1"].copy(), track.positions["P2"].copy()
+    track.positions["P1"][60:], track.positions["P2"][60:] = p2[60:], p1[60:]
+    rep = identity_report(track, truth)
+    assert rep["wrong"] == 2 * (len(t) - 60)
+    assert rep["switches"] == 2
+
+
+def test_identity_report_detects_lost_and_far_tracks(cam, calib):
+    """Control negativo: una identidad perdida baja `tracked`; una pegada a otra cosa sube `far`."""
+    t = times(5.0)
+    truth = wander(t, 0)
+    track = track_players(calib, detections(cam, t, truth))
+    track.positions["P1"][60:90] = np.nan
+    track.positions["P4"][100:110] = (9.9, 19.9)  # lejos de P4 pero P4 sigue siendo el más cercano
+    rep = identity_report(track, truth)
+    assert rep["tracked"] == 4 * len(t) - 30
+    assert rep["far"] == 10
+
+
+# ---------------------------------------------------------------- 4 jugadores moviéndose
+@pytest.mark.parametrize("seed", range(5))
+def test_four_players_moving(cam, calib, seed):
+    t = times(20.0)
+    truth = wander(t, seed)
+    assert 2.0 < max_speed(truth) < 7.0  # movimiento realista (sprint de pádel: 6–7 m/s)
+    track = track_players(calib, detections(cam, t, truth))
+    rep = identity_report(track, truth)
+    _assert_clean(rep, max_mean=1e-6, tracked=4 * len(t))  # tobillos exactos y sin ruido: error nulo
+    assert track.side_changes == []
+
+
+def test_four_players_moving_with_bbox_only(cam, calib):
+    """Sin keypoints el punto de apoyo sale del bbox corregido por el punto de fuga (T-007)."""
+    t = times(20.0)
+    truth = wander(t, 0)
+    track = track_players(calib, detections(cam, t, truth, ankles=False))
+    rep = identity_report(track, truth)
+    _assert_clean(rep, max_mean=0.03, tracked=4 * len(t))  # T-002: 0,10 m; con T-007: ~0,02 m
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_four_players_moving_with_noise(cam, calib, seed):
+    """2 px de ruido en los pies: en el fondo lejano 1 px son ~12 cm, pero no hay cambios de
+    identidad. El error de posición es el del ruido, sin suavizar (eso es T-010)."""
+    t = times(20.0)
+    truth = wander(t, seed)
+    frames = add_ankle_noise(detections(cam, t, truth), 2.0, seed)
+    rep = identity_report(track_players(calib, frames), truth, far_m=1.0)
+    _assert_clean(rep, max_mean=0.15, tracked=4 * len(t))  # medido: 0,10 m
+
+
+# ---------------------------------------------------------------- cruces entre compañeros
+def _crossing(depth_gap: float, cross_s: float, n_hold: int = 30):
+    n_cross = round(cross_s * FPS)
+    t = times((2 * n_hold + n_cross) / FPS)
+    truth = {}
+    for a, b, y in (("P1", "P2", 6.0), ("P3", "P4", 14.0)):
+        pa0, pb0 = (2.5, y - depth_gap / 2), (7.5, y + depth_gap / 2)
+        pa1, pb1 = (7.5, y - depth_gap / 2), (2.5, y + depth_gap / 2)
+        truth[a] = np.vstack([segment(pa0, pa0, n_hold), segment(pa0, pa1, n_cross), segment(pa1, pa1, n_hold)])
+        truth[b] = np.vstack([segment(pb0, pb0, n_hold), segment(pb0, pb1, n_cross), segment(pb1, pb1, n_hold)])
+    return t, truth, n_hold + n_cross // 2
+
+
+@pytest.mark.parametrize("depth_gap", [1.0, 0.6, 0.0])
+def test_partners_cross(cam, calib, depth_gap):
+    """Los dos compañeros de cada pareja se intercambian izquierda/derecha a la vez
+    (5 m en 1,8 s, pico de 4,4 m/s); con separación 0 pasan por el mismo punto."""
+    t, truth, _ = _crossing(depth_gap, 1.8)
+    track = track_players(calib, detections(cam, t, truth))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
+    assert track.positions["P1"][-1][0] > 7 and track.positions["P2"][-1][0] < 3
+
+
+def test_partners_cross_fast_noisy_with_occlusion(cam, calib):
+    """Cruce realista difícil: 0,3 m de separación, ~6,5 m/s de pico, 2 px de ruido y el que
+    pasa por detrás (más lejos de la cámara) ocluido 10 fotogramas en el cruce."""
+    t, truth, k_mid = _crossing(0.3, 1.2)
+    assert 6.0 < max_speed(truth) < 7.0
+    observed = {p: v.copy() for p, v in truth.items()}
+    for back in ("P2", "P4"):  # el de mayor y en cada pareja
+        observed[back][k_mid - 5 : k_mid + 5] = np.nan
+    frames = add_ankle_noise(detections(cam, t, observed), 2.0, 0)
+    rep = identity_report(track_players(calib, frames), truth, far_m=1.0)
+    _assert_clean(rep, max_mean=0.15, tracked=_visible(observed))
+
+
+# ---------------------------------------------------------------- 1 s sin detección
+@pytest.mark.parametrize("pid", PLAYER_IDS)
+def test_player_missing_one_second(cam, calib, pid):
+    t = times(12.0)
+    truth = wander(t, 3)
+    gap = slice(round(5 * FPS), round(6 * FPS))
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed[pid][gap] = np.nan
+    track = track_players(calib, detections(cam, t, observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+    assert np.isnan(track.positions[pid][gap]).all()
+    assert not np.isnan(track.positions[pid][gap.stop]).any()  # se recupera al reaparecer
+
+
+@pytest.mark.parametrize("stop_x", [6.5, 6.0, 5.5])
+def test_player_lost_while_running_at_partner(cam, calib, stop_x):
+    """P1 corre hacia P2 (quieto en x=7), desaparece 1 s mientras frena y reaparece a ≤1,5 m de
+    él. Extrapolar la velocidad todo el hueco haría pasar la predicción de largo y cambiaría
+    las identidades (fallo encontrado en la revisión de T-002)."""
+    n_run, n_after = 120, 60
+    t = times((n_run + n_after) / FPS)
+    truth = wander(t, 8)
+    truth["P2"] = np.tile([7.0, 6.0], (len(t), 1))
+    truth["P1"] = np.vstack([segment((2.0, 6.0), (stop_x, 6.0), n_run), np.tile([stop_x, 6.0], (n_after, 1))])
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P1"][90:120] = np.nan
+    track = track_players(calib, detections(cam, t, observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+
+
+def test_two_partners_missing_while_crossing(cam, calib):
+    """Los dos compañeros desaparecen 1 s justo durante un cruce lateral."""
+    n_hold, n_cross = round(1.0 * FPS), round(1.8 * FPS)
+    t = times((2 * n_hold + n_cross) / FPS)
+    truth = wander(t, 1)
+    truth["P1"] = np.vstack([segment((2.5, 6), (2.5, 6), n_hold), segment((2.5, 6), (7.5, 6.8), n_cross),
+                             segment((7.5, 6.8), (7.5, 6.8), n_hold)])
+    truth["P2"] = np.vstack([segment((7.5, 7), (7.5, 7), n_hold), segment((7.5, 7), (2.5, 6.2), n_cross),
+                             segment((2.5, 6.2), (2.5, 6.2), n_hold)])
+    observed = {p: v.copy() for p, v in truth.items()}
+    gap = slice(n_hold + 12, n_hold + 12 + round(FPS))
+    observed["P1"][gap] = np.nan
+    observed["P2"][gap] = np.nan
+    track = track_players(calib, detections(cam, t, observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+
+
+# ---------------------------------------------------------------- público fuera de pista
+def test_people_far_outside_court_are_ignored(cam, calib):
+    t = times(15.0)
+    truth = wander(t, 2)
+    extra = [(-2.0, 5.0), (12.0, 15.0), (-1.5, 10.5), (11.3, 2.0), (5.0, 21.5)]
+    track = track_players(calib, detections(cam, t, truth, extra_people=extra))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
+
+
+@pytest.mark.parametrize("x_extra", [-0.5, -0.2, 10.3, 10.6])
+def test_people_just_outside_lines_are_ignored(cam, calib, x_extra):
+    """Público quieto en el pasillo lateral (dentro del margen de 1 m del tracker)."""
+    t = times(10.0)
+    truth = wander(t, 4)
+    extra = [(x_extra, 6.0), (x_extra, 14.0)]
+    track = track_players(calib, detections(cam, t, truth, extra_people=extra))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
+
+
+@pytest.mark.parametrize("x_extra", [-0.5, -0.1, 10.1, 10.3, 10.6, 11.6])
+@pytest.mark.parametrize("pid", ["P1", "P2", "P4"])
+def test_people_outside_lines_while_player_missing(cam, calib, x_extra, pid):
+    """El jugador desaparece 1 s y hay una persona fuera de las líneas a su misma altura:
+    no se queda con su identidad, ni durante el hueco ni después."""
+    t = times(10.0)
+    truth = wander(t, 4)
+    observed = {p: v.copy() for p, v in truth.items()}
+    gap = slice(round(4 * FPS), round(5 * FPS))
+    observed[pid][gap] = np.nan
+    _, y = truth[pid][gap.start]
+    track = track_players(calib, detections(cam, t, observed, extra_people=[(x_extra, y)]))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+    assert np.isnan(track.positions[pid][gap]).all()
+
+
+def test_player_stepping_outside_lines_is_followed(cam, calib):
+    """Un jugador que sale por el lateral (dentro del margen) a buscar una pelota sigue siendo él."""
+    t = times(8.0)
+    truth = wander(t, 9)
+    k0, n = round(2 * FPS), round(3 * FPS)
+    start = truth["P2"][k0]
+    out = np.vstack([segment(start, (10.6, start[1]), n // 2), segment((10.6, start[1]), start, n - n // 2)])
+    truth["P2"][k0 : k0 + n] = out
+    truth["P2"][k0 + n :] = start
+    track = track_players(calib, detections(cam, t, truth))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
+
+
+# ---------------------------------------------------------------- cambio de lado
+def _side_change_scenario(lanes: dict[str, float], walk_s: float = 6.0, after_s: float = 10.0):
+    """Juego normal 8 s, luego ambas parejas cambian de lado por los carriles dados (x) y siguen
+    jugando en la otra mitad. Devuelve también el instante real de cada cambio: cuando el
+    último de los dos compañeros pasa la red."""
+    before = times(8.0)
+    play0 = wander(before, 5)
+    n_walk = round(walk_s * FPS)
+    after = times(after_s)
+    play1 = wander(after, 6)
+    swap = {"P1": "P3", "P2": "P4", "P3": "P1", "P4": "P2"}  # nueva posición base
+    truth, cross_t = {}, {}
+    third = n_walk // 3
+    for pid in PLAYER_IDS:
+        start, target, lane = play0[pid][-1], play1[swap[pid]][0], lanes[pid]
+        path = np.vstack([
+            segment(start, (lane, start[1]), third),
+            segment((lane, start[1]), (lane, target[1]), third),
+            segment((lane, target[1]), target, n_walk - 2 * third),
+        ])
+        truth[pid] = np.vstack([play0[pid], path, play1[swap[pid]]])
+    t = times(len(truth["P1"]) / FPS)
+    for team, (a, b) in (("T1", ("P1", "P2")), ("T2", ("P3", "P4"))):
+        ks = [int(np.argmax((truth[p][:, 1] > NET_Y) if team == "T1" else (truth[p][:, 1] < NET_Y)))
+              for p in (a, b)]
+        cross_t[team] = max(ks) / FPS
+    return t, truth, cross_t
+
+
+SIDE_CHANGE_LANES = {
+    # T1 por la izquierda y T2 por la derecha, dentro de la pista
+    "opposite_sides": {"P1": 0.6, "P2": 1.1, "P3": 9.4, "P4": 8.9},
+    # todos rodean el poste por fuera del lateral izquierdo y se cruzan entre parejas
+    "same_side_outside": {"P1": -0.3, "P2": -0.8, "P3": 0.5, "P4": 1.0},
+}
+
+
+@pytest.mark.parametrize("lanes", list(SIDE_CHANGE_LANES))
+def test_both_teams_change_sides(cam, calib, lanes):
+    t, truth, cross_t = _side_change_scenario(SIDE_CHANGE_LANES[lanes])
+    track = track_players(calib, detections(cam, t, truth))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
+    assert len(track.side_changes) == 2
+    changes = {c.team: c for c in track.side_changes}
+    assert changes["T1"].new_side == "far" and changes["T2"].new_side == "near"
+    for team in ("T1", "T2"):
+        assert abs(changes[team].t - cross_t[team]) <= 1.0, (team, changes[team].t, cross_t[team])
+
+
+def _visit_other_side(truth, pids, k0: int, stay_s: float, walk_s: float = 1.5):
+    """Los jugadores dados van de forma suave al otro lado (1,5 m pasada la red), se quedan
+    `stay_s` segundos y vuelven a su posición real. Devuelve el último fotograma tocado."""
+    n_walk, n_stay = round(walk_s * FPS), round(stay_s * FPS)
+    for pid in pids:
+        start = truth[pid][k0].copy()
+        other = (start[0], 2 * NET_Y - 8.5 if start[1] < NET_Y else 8.5)
+        back = truth[pid][k0 + 2 * n_walk + n_stay].copy()
+        path = np.vstack([segment(start, other, n_walk), np.tile(other, (n_stay, 1)), segment(other, back, n_walk)])
+        truth[pid][k0 : k0 + len(path)] = path
+    return k0 + 2 * n_walk + n_stay
+
+
+@pytest.mark.parametrize(("pids", "stay_s", "reported"), [
+    (("P1",), 8.0, False),  # un solo jugador al otro lado, aunque sea mucho rato
+    (("P1", "P2"), 4.0, False),  # la pareja, menos de 5 s
+    (("P1", "P2"), 6.5, True),  # la pareja, más de 5 s: cambio de ida y, al volver, de vuelta
+])
+def test_side_change_requires_both_partners_for_5s(cam, calib, pids, stay_s, reported):
+    t = times(18.0)
+    truth = wander(t, 7)
+    _visit_other_side(truth, pids, round(2 * FPS), stay_s)
+    track = track_players(calib, detections(cam, t, truth))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=4 * len(t))
+    got = [(c.team, c.new_side) for c in track.side_changes]
+    assert got == ([("T1", "far"), ("T1", "near")] if reported else [])
+
+
+def test_home_positions_are_realistic():
+    for pid, (x, y) in HOME.items():
+        assert 0 < x < 10 and (y < NET_Y) == (pid in ("P1", "P2"))
+
+
+# ---------------------------------------------------------------- regresiones de la revisión
+def _still(pos, n=150):
+    return np.tile(pos, (n, 1)).astype(float)
+
+
+@pytest.mark.parametrize(("hidden_frames", "occluded_frames"), [(30, 3), (9, 1)])
+def test_partner_reappears_while_other_partner_occluded(cam, calib, hidden_frames, occluded_frames):
+    """P1 (oculto) reaparece junto a P2 justo cuando P2 no se detecta: el track de P2, recién
+    visto, no puede quedarse la detección de P1 a 0,8 m."""
+    truth = {"P1": _still((6.2, 6.0)), "P2": _still((7.0, 6.0)), "P3": _still((3, 13.5)), "P4": _still((7, 14))}
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P1"][90 - hidden_frames : 90] = np.nan
+    observed["P2"][90 : 90 + occluded_frames] = np.nan
+    track = track_players(calib, detections(cam, times(5.0), observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+
+
+def test_reappearing_player_across_net_not_stolen(cam, calib):
+    """P3 (lado lejano) reaparece pegado a la red cuando P1 (lado cercano) no se detecta."""
+    truth = {"P1": _still((5.0, 9.6)), "P2": _still((7.0, 6.0)), "P3": _still((5.3, 10.4)), "P4": _still((7, 14))}
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P3"][60:90] = np.nan
+    observed["P1"][90:92] = np.nan
+    track = track_players(calib, detections(cam, times(5.0), observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+
+
+def test_player_lost_outside_lines_recovers_inside(cam, calib):
+    """P2 sale por la puerta lateral, deja de verse 0,5 s fuera y vuelve: no hay cambio de
+    identidad. Por diseño, fuera de las líneas tras un hueco no se recupera hasta que vuelve
+    a entrar (se pierden como mucho los fotogramas que sigue fuera)."""
+    t = times(8.0)
+    truth = wander(t, 9)
+    k0 = 60
+    start = truth["P2"][k0].copy()
+    door = (10.6, start[1])
+    truth["P2"][k0 : k0 + 120] = np.vstack([segment(start, door, 30), np.tile(door, (60, 1)), segment(door, start, 30)])
+    truth["P2"][k0 + 120 :] = start
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P2"][k0 + 30 : k0 + 45] = np.nan
+    track = track_players(calib, detections(cam, t, observed))
+    rep = identity_report(track, truth)
+    _assert_clean(rep, max_mean=1e-6)
+    assert rep["tracked"] >= _visible(observed) - 60
+    assert not np.isnan(track.positions["P2"][k0 + 120 :]).any()  # dentro, siempre seguido

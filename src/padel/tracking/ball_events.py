@@ -1,0 +1,705 @@
+"""Eventos de pelota (bote / pared / golpe) con un modelo balístico por tramos (ADR-005).
+
+Entre dos contactos la pelota sigue un arco con sólo gravedad. Con la cámara completa
+derivada de la calibración del suelo:
+
+* un arco 3D *libre* está mal condicionado (la gravedad apenas fija la profundidad), pero
+* una **cadena de arcos unidos por contactos con planos conocidos** (suelo z=0, paredes
+  x=0/10, y=0/20) sí lo está: cada contacto ancla un punto en un plano.
+
+Modelo (para instantes de contacto, planos y factor tangencial κ fijos, todo es lineal):
+  incógnitas  z = [p0 (3), v0 (3), una componente normal de salida por contacto con plano,
+                   3 velocidades nuevas por contacto "libre" (golpe de pala)]
+  restricción el punto de cada contacto con plano está en su plano (igualdad lineal)
+  rebote      v_salida = v_entrada con las tangenciales × κ y la normal libre
+  residuo     reproyección (filas algebraicas re-ponderadas por la profundidad)
+
+Segmentación:
+  1. Candidatos por GLR 2D (una cuadrática en la imagen frente a dos) con supresión de no máximos.
+  2. Descenso por coordenadas: para cada contacto se prueba cada plano, "libre" o quitarlo, y
+     el instante en una rejilla sub-fotograma, manteniendo los demás fijos. Se acepta la
+     opción de menor RSS + penalización por parámetros (BIC) que sea físicamente válida
+     (componente normal invertida, contacto dentro del plano real).
+
+Lo publicado es el instante, el tipo y la posición en el suelo (bote) o del contacto con la
+pared. Alturas y velocidades 3D del ajuste son internas y no se exponen.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import pairwise
+
+import numpy as np
+from scipy.optimize import minimize_scalar
+
+from padel.court import COURT_LENGTH, COURT_WIDTH, G, PinholeCamera
+
+# plano: (eje normal, valor, signo de la normal hacia dentro de la pista)
+PLANES: dict[str, tuple[int, float, int]] = {
+    "floor": (2, 0.0, +1),
+    "left": (0, 0.0, +1),
+    "right": (0, COURT_WIDTH, -1),
+    "back_near": (1, 0.0, +1),
+    "back_far": (1, COURT_LENGTH, -1),
+}
+FREE = "free"  # contacto sin plano: golpe de pala u otro cambio no físico
+
+
+@dataclass
+class EventParams:
+    k: int = 5  # observaciones por lado para el GLR 2D
+    max_window: int = 8  # fotogramas máximos por lado
+    min_side: int = 3
+    glr_threshold: float = 12.0
+    nms_frames: int = 2
+    search_frames: float = 3.0  # el instante se busca a ± esto alrededor del candidato
+    coarse_step: float = 0.25  # fotogramas (búsqueda)
+    # en los barridos el contacto ya está cerca: rejilla más corta y gruesa (el instante fino lo
+    # da `refine_new` en las mejores propuestas); T-028: ~3,5× menos ajustes sin perder aciertos
+    sweep_frames: float = 1.5
+    sweep_step: float = 0.5
+    fine_step: float = 0.05  # fotogramas (refinado final, ± coarse_step)
+    pair_gap_frames: tuple[float, ...] = (0.25, 0.5, 1.0, 1.5)  # separaciones de un par de contactos
+    # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
+    # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
+    # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
+    # rejilla de κ lo arreglaron (medido en T-003): pendiente en T-027.
+    kappas: tuple[float, ...] = (1.0,)
+    min_sigma_px: float = 1.0
+    plane_margin: float = 0.5  # m fuera de los límites del plano admitidos
+    max_wall_height: float = 6.0
+    min_dv: float = 1.0  # m/s mínimos de cambio en un contacto con plano
+    bic_per_param: float | None = None  # σ² por parámetro; None = ln(n_filas)
+    # Coste extra (σ²) de un contacto "libre": sin jugador cerca, un cambio de velocidad
+    # arbitrario en el aire es muy improbable; sin esto absorbe ruido y modelos casi correctos.
+    free_penalty: float = 30.0
+    sweeps: int = 3
+    insert_rounds: int = 6  # inserciones de contactos que faltan (sin candidato 2D)
+    insert_step: float = 1.0  # fotogramas entre posiciones probadas al insertar
+    insert_min_gain: float = 15.0  # σ²: mejora mínima (además del BIC) para insertar un contacto
+    insert_horizon_frames: float = 12.0  # horizonte para puntuar una inserción
+    merge_frames: float = 5.0  # dos contactos a menos de esto se prueban fusionados en uno
+    noise_fit_ratio: float = 1.5  # RSS/σ² ≤ esto × g.d.l. = la cadena explica los datos
+    plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)
+    reweight_iters: int = 1  # una reponderación por profundidad basta (mismo RSS que 2; T-028)
+    split_gap_frames: int = 8  # un hueco más largo sin pelota parte la serie en tramos
+
+
+@dataclass
+class Contact:
+    t: float
+    plane: str  # nombre de PLANES o FREE
+    kappa: float = 1.0  # factor tangencial del rebote (1 = sin rozamiento)
+    point: np.ndarray | None = None  # (x, y, z) del ajuste (interno)
+    v_in: np.ndarray | None = None  # interno
+    v_out: np.ndarray | None = None  # interno
+
+
+@dataclass
+class ChainFit:
+    contacts: list[Contact]
+    rss: float
+    n_rows: int
+    ok: bool = True
+
+
+# ---------------------------------------------------------------- modelo lineal por tramos
+def _n_unknowns(contacts: list[Contact]) -> int:
+    return 6 + sum(3 if c.plane == FREE else 1 for c in contacts)
+
+
+def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+              iters: int = 2) -> ChainFit:
+    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados."""
+    P = cam.P
+    n_z = _n_unknowns(contacts)
+    # estado al inicio de cada tramo como función lineal de z: pos = Pm z + pb, vel = Vm z + vb
+    Pm = np.zeros((3, n_z))
+    Pm[:, 0:3] = np.eye(3)
+    Vm = np.zeros((3, n_z))
+    Vm[:, 3:6] = np.eye(3)
+    seg_start = [float(t[0])]
+    seg_state = [(Pm, np.zeros(3), Vm, np.zeros(3))]
+    cons_rows, cons_rhs, contact_state = [], [], []
+    col = 6
+    for c in contacts:
+        Pm_s, pb_s, Vm_s, vb_s = seg_state[-1]
+        d = c.t - seg_start[-1]
+        Pc = Pm_s + Vm_s * d
+        pc = pb_s + vb_s * d + np.array([0, 0, -0.5 * G * d * d])
+        Vc = Vm_s
+        vc = vb_s + np.array([0, 0, -G * d])
+        Vo = np.zeros_like(Vc)
+        vo = np.zeros(3)
+        if c.plane == FREE:
+            Vo[:, col : col + 3] = np.eye(3)
+            col += 3
+        else:
+            axis, value, _ = PLANES[c.plane]
+            cons_rows.append(Pc[axis])
+            cons_rhs.append(value - pc[axis])
+            Vo[axis, col] = 1.0
+            col += 1
+            for i in range(3):
+                if i != axis:
+                    Vo[i] = Vc[i] * c.kappa
+                    vo[i] = vc[i] * c.kappa
+        contact_state.append((Pc, pc, Vc, vc, Vo, vo))
+        seg_start.append(c.t)
+        seg_state.append((Pc, pc, Vo, vo))
+
+    seg_idx = np.searchsorted(np.array(seg_start[1:]), t, side="right")
+    a = t - np.array(seg_start)[seg_idx]
+    SP, Sp, SV, Sv = (np.array(x) for x in zip(*seg_state))  # (n_tramos, ...)
+    Mx = SP[seg_idx] + SV[seg_idx] * a[:, None, None]  # (n, 3, n_z)
+    bx = Sp[seg_idx] + Sv[seg_idx] * a[:, None]
+    bx[:, 2] -= 0.5 * G * a * a
+    av_u = uv[:, :1] * P[2] - P[0]  # (n,4)
+    av_v = uv[:, 1:2] * P[2] - P[1]
+    rows = np.empty((2 * len(t), n_z))
+    rhs = np.empty(2 * len(t))
+    rows[0::2] = np.einsum("ni,nij->nj", av_u[:, :3], Mx)
+    rows[1::2] = np.einsum("ni,nij->nj", av_v[:, :3], Mx)
+    rhs[0::2] = -(np.einsum("ni,ni->n", av_u[:, :3], bx) + av_u[:, 3])
+    rhs[1::2] = -(np.einsum("ni,ni->n", av_v[:, :3], bx) + av_v[:, 3])
+
+    if cons_rows:
+        # restricciones C z = d: z = z0 + N y, con N base del núcleo de C (QR de Cᵀ)
+        C = np.array(cons_rows)
+        m = len(C)
+        Q, R = np.linalg.qr(C.T, mode="complete")
+        if np.abs(np.diag(R[:m])).min() < 1e-12:
+            return ChainFit(contacts, np.inf, 2 * len(t), ok=False)
+        z0 = Q[:, :m] @ np.linalg.solve(R[:m].T, np.array(cons_rhs))
+        N = Q[:, m:]
+    else:
+        z0 = np.zeros(n_z)
+        N = np.eye(n_z)
+    w = np.ones(len(rhs))
+    RN = rows @ N
+    r0 = rhs - rows @ z0
+    for _ in range(iters + 1):
+        y = np.linalg.lstsq(RN * w[:, None], r0 * w, rcond=None)[0]
+        z = z0 + N @ y
+        X = Mx @ z + bx
+        depth = X @ P[2, :3] + P[2, 3]
+        if np.any(depth <= 0.1):
+            if not cons_rows:  # sin anclajes el arco libre puede salir detrás de la cámara
+                depth = np.maximum(depth, 1.0)
+            else:
+                return ChainFit(contacts, np.inf, len(rhs), ok=False)
+        w = np.repeat(1.0 / depth, 2)
+    uvw = X @ P[:, :3].T + P[:, 3]
+    rss = float(np.sum((uvw[:, :2] / uvw[:, 2:3] - uv) ** 2))
+    out = [Contact(c.t, c.plane, c.kappa, Pc @ z + pc, Vc @ z + vc, Vo @ z + vo)
+           for c, (Pc, pc, Vc, vc, Vo, vo) in zip(contacts, contact_state)]
+    return ChainFit(out, rss, len(rhs))
+
+
+def contact_valid(c: Contact, prm: EventParams) -> bool:
+    if c.plane == FREE:
+        return True
+    axis, _, sign = PLANES[c.plane]
+    if not (sign * c.v_in[axis] < 0 < sign * c.v_out[axis]):
+        return False
+    if np.linalg.norm(c.v_out - c.v_in) < prm.min_dv:
+        return False
+    x, y, z = c.point
+    m = prm.plane_margin
+    if not (-m <= x <= COURT_WIDTH + m and -m <= y <= COURT_LENGTH + m):
+        return False
+    return c.plane == "floor" or -m <= z <= prm.max_wall_height
+
+
+# ---------------------------------------------------------------- candidatos 2D
+def _poly_rss(t: np.ndarray, uv: np.ndarray, deg: int = 2) -> float:
+    tt = t - t.mean()
+    rss = 0.0
+    for d in range(2):
+        coef = np.polyfit(tt, uv[:, d], deg)
+        rss += float(np.sum((np.polyval(coef, tt) - uv[:, d]) ** 2))
+    return rss
+
+
+def candidate_scores(t: np.ndarray, uv: np.ndarray, prm: EventParams):
+    """GLR 2D por frontera i|i+1: una cuadrática en la imagen para ambos lados frente a una por
+    lado. Devuelve (glr, σ en px estimado de los residuos locales)."""
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    n = len(t)
+    glr_num = np.full(n, np.nan)
+    sig = []
+    for i in range(n - 1):
+        left = idx[(idx <= i) & (idx > i - prm.max_window)][-prm.k :]
+        right = idx[(idx > i) & (idx <= i + prm.max_window)][: prm.k]
+        if len(left) < prm.min_side + 1 or len(right) < prm.min_side + 1:
+            continue
+        both = np.r_[left, right]
+        rl, rr = _poly_rss(t[left], uv[left]), _poly_rss(t[right], uv[right])
+        glr_num[i] = _poly_rss(t[both], uv[both]) - rl - rr
+        dof = 2 * (len(left) - 3) + 2 * (len(right) - 3)
+        if dof > 0:
+            sig.append(np.sqrt((rl + rr) / dof))
+    sigma = max(prm.min_sigma_px, float(np.median(sig)) if sig else prm.min_sigma_px)
+    return glr_num / sigma**2, sigma
+
+
+def _peaks(score: np.ndarray, threshold: float, nms: int) -> list[int]:
+    order = np.argsort(-np.nan_to_num(score, nan=-np.inf))
+    taken = np.zeros(len(score), bool)
+    out = []
+    for i in order:
+        if np.isnan(score[i]) or score[i] < threshold:
+            break
+        if taken[max(0, i - nms) : i + nms + 1].any():
+            continue
+        taken[i] = True
+        out.append(int(i))
+    return sorted(out)
+
+
+# ---------------------------------------------------------------- segmentación
+def _n_params(contacts: list[Contact]) -> int:
+    """Parámetros por contacto: el instante + sus incógnitas de velocidad."""
+    return sum(4 if c.plane == FREE else 2 for c in contacts)
+
+
+class _Segmenter:
+    """Búsqueda de la mejor cadena de contactos.
+
+    Las propuestas (añadir, cambiar o quitar un contacto) se ordenan con ajustes LOCALES (sólo
+    las observaciones entre los contactos vecinos, rápido), pero un cambio sólo se acepta si
+    mejora el coste GLOBAL de toda la trayectoria: una decisión buena dentro de su ventana
+    puede romper la coherencia de la cadena completa.
+    """
+
+    def __init__(self, cam, tv, uvv, sigma, fps, prm):
+        self.cam, self.tv, self.uvv, self.sigma, self.dt, self.prm = cam, tv, uvv, sigma, 1.0 / fps, prm
+        self.per = prm.bic_per_param if prm.bic_per_param is not None else np.log(2 * len(tv))
+        self._kinv = np.linalg.inv(cam.K)
+        self._plaus_cache: dict[tuple[str, int], bool] = {}
+
+    # ------------------------------------------------------------ plausibilidad (T-028)
+    def plausible(self, plane: str, ts: float) -> bool:
+        """¿Puede la pelota tocar `plane` en el instante ts? Se corta el rayo del píxel de la
+        pelota (interpolado) con el plano y se exige caer dentro de sus límites reales (con
+        margen). Descarta sin ajustar la mayoría de hipótesis imposibles (p. ej. la pared
+        izquierda con la pelota en el centro de la pista)."""
+        if plane == FREE:
+            return True
+        # lejos de toda observación (hueco por oclusión en el contacto) la interpolación corta la
+        # esquina de la "V" del rebote y puede caer fuera del plano real: no se filtra
+        k = np.searchsorted(self.tv, ts)
+        nearest = min(abs(ts - self.tv[max(k - 1, 0)]), abs(self.tv[min(k, len(self.tv) - 1)] - ts))
+        if nearest > self.dt * 1.01:
+            return True
+        key = (plane, round(ts / self.dt * 4))  # resolución de ¼ de fotograma
+        hit = self._plaus_cache.get(key)
+        if hit is not None:
+            return hit
+        uv = np.array([np.interp(ts, self.tv, self.uvv[:, 0]), np.interp(ts, self.tv, self.uvv[:, 1]), 1.0])
+        d = self.cam.R.T @ (self._kinv @ uv)
+        axis, value, _ = PLANES[plane]
+        m = self.prm.plausible_margin
+        ok = False
+        if abs(d[axis]) > 1e-12:
+            s = (value - self.cam.C[axis]) / d[axis]
+            if s > 0:
+                x, y, z = self.cam.C + s * d
+                ok = (-m <= x <= COURT_WIDTH + m and -m <= y <= COURT_LENGTH + m
+                      and -m <= z <= self.prm.max_wall_height + m)
+        self._plaus_cache[key] = ok
+        return ok
+
+    # ------------------------------------------------------------ costes
+    def _cost(self, contacts: list[Contact], m: np.ndarray) -> float:
+        tv = self.tv[m]
+        if len(tv) < 4 or any(c.t <= tv[0] or c.t >= tv[-1] for c in contacts):
+            return np.inf  # un contacto necesita observaciones a ambos lados
+        fit = fit_chain(self.cam, tv, self.uvv[m], contacts, self.prm.reweight_iters)
+        if not fit.ok or not all(contact_valid(c, self.prm) for c in fit.contacts):
+            return np.inf
+        n_free = sum(c.plane == FREE for c in contacts)
+        return fit.rss / self.sigma**2 + self.per * _n_params(contacts) + self.prm.free_penalty * n_free
+
+    def local_cost(self, contacts: list[Contact], lo: float, hi: float) -> float:
+        return self._cost([c for c in contacts if lo < c.t < hi], (self.tv > lo) & (self.tv < hi))
+
+    def global_cost(self, contacts: list[Contact]) -> float:
+        return self._cost(contacts, np.ones(len(self.tv), bool))
+
+    def window(self, contacts: list[Contact], t_new: float, min_obs: int = 3) -> tuple[float, float]:
+        """Ventana local: entre el 2º contacto vecino a cada lado (o los extremos), ampliada
+        mientras el contacto más externo de dentro no tenga `min_obs` observaciones al otro lado
+        (con contactos muy seguidos la ventana se quedaba sin datos y todo costaba infinito)."""
+        before = [c.t for c in contacts if c.t < t_new]
+        after = [c.t for c in contacts if c.t > t_new]
+        start, end = self.tv[0] - self.dt, self.tv[-1] + self.dt
+        nb = min(2, len(before))
+        while True:
+            lo = before[-nb] if nb and nb <= len(before) else start
+            inner = before[-nb + 1] if nb >= 2 else t_new
+            if lo == start or ((self.tv > lo) & (self.tv < inner)).sum() >= min_obs:
+                break
+            nb += 1
+            if nb > len(before):
+                lo = start
+                break
+        na = min(2, len(after))
+        while True:
+            hi = after[na - 1] if na and na <= len(after) else end
+            inner = after[na - 2] if na >= 2 else t_new
+            if hi == end or ((self.tv > inner) & (self.tv < hi)).sum() >= min_obs:
+                break
+            na += 1
+            if na > len(after):
+                hi = end
+                break
+        return lo, hi
+
+    def _neighbors(self, others, t):
+        before = [c.t for c in others if c.t < t]
+        after = [c.t for c in others if c.t > t]
+        return (before[-1] if before else self.tv[0]), (after[0] if after else self.tv[-1])
+
+    # ------------------------------------------------------------ propuestas
+    def _grid(self, center, span, step, nlo, nhi):
+        grid = np.arange(center - span * self.dt, center + span * self.dt + 1e-9, step * self.dt)
+        return grid[(grid > nlo + 0.5 * self.dt) & (grid < nhi - 0.5 * self.dt)]
+
+    def single_options(self, center, nlo, nhi, span, step, kappas=None, free=True):
+        kappas = self.prm.kappas if kappas is None else kappas
+        for plane in (*PLANES, FREE) if free else PLANES:
+            for kappa in (kappas if plane != FREE else (1.0,)):
+                for ts in self._grid(center, span, step, nlo, nhi):
+                    if self.plausible(plane, ts):
+                        yield [Contact(float(ts), plane, kappa)]
+
+    def pair_options(self, center, nlo, nhi):
+        for gap in self.prm.pair_gap_frames:
+            for first in PLANES:
+                for second in PLANES:
+                    if first == second:
+                        continue
+                    for off in np.arange(-1.0, 1.0 + 1e-9, 0.25):
+                        t1 = center + (off - gap / 2) * self.dt
+                        t2 = t1 + gap * self.dt
+                        if (t1 > nlo + 0.5 * self.dt and t2 < nhi - 0.5 * self.dt
+                                and self.plausible(first, t1) and self.plausible(second, t2)):
+                            yield [Contact(float(t1), first, 1.0), Contact(float(t2), second, 1.0)]
+
+    def _try(self, contacts, cur_global, proposals, lo, hi, top=3, min_gain=1e-9):
+        """Ordena `proposals` (listas completas de contactos) por coste local y acepta la
+        primera de las `top` mejores que mejore el coste global. Devuelve (contactos, coste)."""
+        scored = []
+        for trial in proposals:
+            c = self.local_cost(trial, lo, hi)
+            if np.isfinite(c):
+                scored.append((c, trial))
+        scored.sort(key=lambda x: x[0])
+        for _, trial in scored[:top]:
+            trial, g = self.refine_new(trial, contacts)
+            if g < cur_global - min_gain:
+                return trial, g
+        return contacts, cur_global
+
+    def refine_new(self, trial: list[Contact], original: list[Contact]):
+        """Ajuste continuo (búsqueda acotada en 1D) del instante de los contactos nuevos de
+        `trial`: con la pelota rápida o cerca de la cámara el coste es muy puntiagudo en t y
+        una rejilla puede caer fuera del valle. Devuelve (contactos, coste global)."""
+        trial = list(trial)
+        for k, c in enumerate(trial):
+            if any(c is o for o in original):
+                continue
+            lo = trial[k - 1].t + 0.25 * self.dt if k > 0 else self.tv[0] + 0.5 * self.dt
+            hi = trial[k + 1].t - 0.25 * self.dt if k + 1 < len(trial) else self.tv[-1] - 0.5 * self.dt
+            a = max(lo, c.t - self.prm.coarse_step * self.dt)
+            b = min(hi, c.t + self.prm.coarse_step * self.dt)
+            if b - a <= 1e-9:
+                continue
+
+            def cost_at(ts, k=k, c=c):
+                tr = trial[:k] + [Contact(float(ts), c.plane, c.kappa)] + trial[k + 1 :]
+                v = self.global_cost(tr)
+                return v if np.isfinite(v) else 1e18
+
+            res = minimize_scalar(cost_at, bounds=(a, b), method="bounded",
+                                  options={"xatol": 0.01 * self.dt, "maxiter": 20})
+            if res.fun < cost_at(c.t):
+                trial[k] = Contact(float(res.x), c.plane, c.kappa)
+        return trial, self.global_cost(trial)
+
+    # ------------------------------------------------------------ fases
+    def fits_noise(self, contacts: list[Contact]) -> bool:
+        """¿La cadena explica los datos al nivel del ruido? (RSS/σ² ≲ grados de libertad)."""
+        fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters)
+        dof = 2 * len(self.tv) - _n_unknowns(contacts) - len(contacts)
+        return fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof
+
+    def run(self, cand_times: list[float]) -> list[Contact]:
+        """Arranques múltiples con escalado: se para en el primero que explica los datos al
+        nivel del ruido; si ninguno lo hace, se queda el de menor coste global."""
+        best, best_cost = [], self.global_cost([])
+        for strategy in ("planes", "with_free", "insert_only"):
+            contacts = self.run_strategy(cand_times, strategy)
+            cost = self.global_cost(contacts)
+            if cost < best_cost:
+                best, best_cost = contacts, cost
+            # una cadena con contactos "libres" casi siempre encaja (son muy flexibles): sólo
+            # se para antes si encaja con contactos físicos
+            if np.isfinite(best_cost) and all(c.plane != FREE for c in best) and self.fits_noise(best):
+                break
+        return best
+
+    def run_strategy(self, cand_times: list[float], strategy: str) -> list[Contact]:
+        prm = self.prm
+        contacts: list[Contact] = []
+        cur = self.global_cost(contacts)
+        # 1. selección hacia delante, del candidato 2D más fuerte al más débil
+        for tc in (cand_times if strategy != "insert_only" else []):
+            lo, hi = self.window(contacts, tc)
+            nlo, nhi = self._neighbors(contacts, tc)
+            # sólo planos: con la cadena aún incompleta el desajuste es grande y un contacto
+            # "libre" (más flexible) lo absorbería mejor que el plano correcto
+            props = (sorted(contacts + o, key=lambda c: c.t)
+                     for o in self.single_options(tc, nlo, nhi, prm.search_frames, prm.coarse_step,
+                                                  free=strategy == "with_free"))
+            contacts, cur = self._try(contacts, cur, props, lo, hi)
+        # caso común: la selección ya explica los datos al nivel del ruido con contactos físicos
+        # → sin barridos ni inserciones (T-028: es lo que más tiempo costaba y no aportaba)
+        for _ in range(2):
+            if self._done(contacts, cur):
+                # dos contactos casi juntos alrededor de uno real también encajan al ruido: se
+                # fusionan/podan antes de salir (eran los falsos positivos de la salida temprana)
+                contacts, cur, _ = self.merge_close(contacts, cur)
+                contacts, cur = self.prune(contacts, cur)
+                return self.refine(contacts, cur)
+            contacts, cur = self.insert_missing(contacts, cur)
+            contacts, cur = self.sweep(contacts, cur)
+            contacts, cur = self.prune(contacts, cur)
+        contacts, cur = self.replace_free(contacts, cur)
+        return self.refine(contacts, cur)
+
+    def _done(self, contacts, cur) -> bool:
+        return (np.isfinite(cur) and all(c.plane != FREE for c in contacts)
+                and self.fits_noise(contacts))
+
+    def prune(self, contacts, cur):
+        """Elimina, de uno en uno, el contacto cuya ausencia más reduce el coste global (las
+        inserciones provisionales pueden dejar contactos sobrantes)."""
+        while contacts:
+            best_cost, best_j = cur, None
+            for j in range(len(contacts)):
+                g = self.global_cost(contacts[:j] + contacts[j + 1 :])
+                if g < best_cost - 1e-9:
+                    best_cost, best_j = g, j
+            if best_j is None:
+                break
+            contacts, cur = contacts[:best_j] + contacts[best_j + 1 :], best_cost
+        return contacts, cur
+
+    def replace_free(self, contacts, cur):
+        """Un contacto "libre" que queda suele tapar uno o varios contactos con plano mal
+        situados: se quita, se vuelven a insertar contactos con plano y se acepta si mejora."""
+        for c in [c for c in contacts if c.plane == FREE]:
+            if c not in contacts:
+                continue
+            trial = [x for x in contacts if x is not c]
+            trial_cost = self.global_cost(trial)
+            trial, trial_cost = self.insert_missing(trial, trial_cost)
+            trial, trial_cost = self.sweep(trial, trial_cost)
+            if trial_cost < cur:
+                contacts, cur = trial, trial_cost
+        return contacts, cur
+
+    def insert_missing(self, contacts, cur):
+        """Inserta contactos con plano que faltan (sin candidato 2D).
+
+        Cada inserción se puntúa con un horizonte limitado (`insert_horizon_frames` tras el
+        contacto nuevo): si faltan dos contactos seguidos, insertar sólo el primero puede dejar
+        la cadena global inválida (el arco siguiente aún tiene que explicar el que falta) y
+        ninguna inserción aislada mejoraría el coste global. Se acepta si mejora el coste
+        global o, si la cadena queda provisionalmente inválida, si la mejora en el horizonte es
+        clara (> 2×`insert_min_gain`); la elección final entre estrategias usa el coste global."""
+        prm = self.prm
+        best_contacts, best_cost = contacts, cur  # nunca se devuelve algo peor que la entrada
+        for _ in range(prm.insert_rounds):
+            bounds = [self.tv[0]] + [c.t for c in contacts] + [self.tv[-1]]
+            scored = []
+            for a, b in pairwise(bounds):
+                if b - a < 2 * self.dt:
+                    continue
+                lo, hi = self.window(contacts, (a + b) / 2)
+                base_cache: dict[float, float] = {}
+                for ts in np.arange(a + self.dt, b - 0.5 * self.dt, prm.insert_step * self.dt):
+                    he = min(hi, ts + prm.insert_horizon_frames * self.dt)
+                    he = max(he, min(hi, ts + 4 * self.dt))
+                    key = round(he, 6)
+                    if key not in base_cache:
+                        base_cache[key] = self.local_cost(contacts, lo, he)
+                    base = base_cache[key]
+                    for plane, kappa in ((pl, k) for pl in PLANES for k in prm.kappas):
+                        if not self.plausible(plane, ts):
+                            continue
+                        trial = sorted(contacts + [Contact(float(ts), plane, kappa)], key=lambda c: c.t)
+                        gain = base - self.local_cost(trial, lo, he)
+                        if gain > prm.insert_min_gain:
+                            scored.append((gain, trial))
+            scored.sort(key=lambda x: -x[0])
+            accepted = False
+            for gain, trial in scored[:5]:
+                trial, g = self.refine_new(trial, contacts)
+                if g < cur - prm.insert_min_gain or (not np.isfinite(g) and gain > 2 * prm.insert_min_gain):
+                    contacts, cur, accepted = trial, g, True
+                    if cur < best_cost:
+                        best_contacts, best_cost = contacts, cur
+                    break
+            if not accepted:
+                break
+        return best_contacts, best_cost
+
+    def sweep(self, contacts, cur):
+        """Cambia el plano o el instante de cada contacto, o lo quita; para los "libres" prueba
+        también un par de contactos con plano. Tras la primera pasada sólo se revisitan los
+        contactos cuyo vecindario ha cambiado (T-028)."""
+        prm = self.prm
+        dirty = {id(c) for c in contacts}
+        for _ in range(prm.sweeps):
+            changed = False
+            j = 0
+            while j < len(contacts):
+                c = contacts[j]
+                if id(c) not in dirty:
+                    j += 1
+                    continue
+                dirty.discard(id(c))
+                others = contacts[:j] + contacts[j + 1 :]
+                lo, hi = self.window(others, c.t)
+                nlo, nhi = self._neighbors(others, c.t)
+                props = [others] + [sorted(others + o, key=lambda x: x.t)
+                                    for o in self.single_options(c.t, nlo, nhi, prm.sweep_frames, prm.sweep_step)]
+                if c.plane == FREE:
+                    props += [sorted(others + o, key=lambda x: x.t) for o in self.pair_options(c.t, nlo, nhi)]
+                new, new_cost = self._try(contacts, cur, props, lo, hi, top=5)
+                if new is not contacts:
+                    changed = True
+                    removed = len(new) < len(contacts)
+                    old_ids = {id(x) for x in contacts}
+                    contacts, cur = new, new_cost
+                    # revisitar lo nuevo y sus vecinos
+                    for k, x in enumerate(contacts):
+                        if id(x) not in old_ids:
+                            dirty.update(id(contacts[i]) for i in range(max(0, k - 1), min(len(contacts), k + 2)))
+                    if removed:
+                        dirty.update(id(contacts[i]) for i in range(max(0, j - 1), min(len(contacts), j + 1)))
+                        continue
+                j += 1
+            contacts, cur, merged = self.merge_close(contacts, cur)
+            if merged:
+                dirty.update(id(x) for x in contacts)
+            if not changed and not merged or not dirty:
+                break
+        return contacts, cur
+
+    def merge_close(self, contacts, cur):
+        """Prueba a sustituir dos contactos consecutivos cercanos por uno solo (p. ej. dos
+        botes a 2–3 fotogramas alrededor de un único bote real): ninguna operación de un solo
+        contacto puede corregirlo, porque quitar cualquiera de los dos empeora."""
+        prm = self.prm
+        merged_any = False
+        j = 0
+        while j + 1 < len(contacts):
+            a, b = contacts[j], contacts[j + 1]
+            if (b.t - a.t) * (1.0 / self.dt) > prm.merge_frames:
+                j += 1
+                continue
+            others = contacts[:j] + contacts[j + 2 :]
+            center = 0.5 * (a.t + b.t)
+            lo, hi = self.window(others, center)
+            nlo, nhi = self._neighbors(others, center)
+            span = 0.5 * (b.t - a.t) / self.dt + 1.0
+            props = [sorted(others + o, key=lambda x: x.t)
+                     for o in self.single_options(center, nlo, nhi, span, prm.coarse_step)]
+            new, new_cost = self._try(contacts, cur, props, lo, hi, top=5)
+            if new is not contacts:
+                contacts, cur, merged_any = new, new_cost, True
+                continue
+            j += 1
+        return contacts, cur, merged_any
+
+    def refine(self, contacts, cur):
+        """Refinado fino del instante y del factor tangencial κ con el plano elegido."""
+        prm = self.prm
+        for j in range(len(contacts)):
+            c = contacts[j]
+            others = contacts[:j] + contacts[j + 1 :]
+            nlo, nhi = self._neighbors(others, c.t)
+            for kappa in (prm.kappas if c.plane != FREE else (1.0,)):
+                for ts in self._grid(c.t, prm.coarse_step, prm.fine_step, nlo, nhi):
+                    trial = sorted(others + [Contact(float(ts), c.plane, kappa)], key=lambda x: x.t)
+                    g = self.global_cost(trial)
+                    if g < cur - 1e-9:
+                        contacts, cur = trial, g
+            # el contacto refinado sigue en la posición j (los vecinos no se mueven)
+        return contacts
+
+
+def split_runs(uv: np.ndarray, max_gap: int) -> list[slice]:
+    """Tramos de la serie separados por huecos de más de `max_gap` fotogramas sin pelota
+    (entre puntos, fuera de cámara...): cada tramo es una cadena de arcos independiente."""
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    if len(idx) == 0:
+        return []
+    cuts = np.flatnonzero(np.diff(idx) > max_gap + 1)
+    starts = np.r_[idx[0], idx[cuts + 1]]
+    ends = np.r_[idx[cuts], idx[-1]] + 1
+    return [slice(int(a), int(b)) for a, b in zip(starts, ends)]
+
+
+def segment(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
+            prm: EventParams | None = None, workers: int = 1) -> tuple[list[Contact], float]:
+    """Segmenta la trayectoria (uv con NaN donde no hay detección) en arcos y contactos.
+
+    La serie se parte en tramos por los huecos largos (`split_gap_frames`) y cada tramo se
+    segmenta por separado: una sola cadena para un partido entero sería inviable (memoria y
+    tiempo) y un golpe dentro de un hueco nunca se podría proponer. Devuelve también el σ (px)
+    mediano de los tramos."""
+    prm = prm or EventParams()
+    runs = split_runs(uv, prm.split_gap_frames)
+    jobs = [(cam, t[r], uv[r], fps, prm) for r in runs]
+    if workers > 1 and len(jobs) > 1:
+        # Los tramos (≈ puntos) son independientes: en un partido se reparten entre procesos.
+        # Usa el contexto por defecto de multiprocessing (fork en Linux, spawn en macOS/Windows,
+        # donde hace falta `if __name__ == "__main__"`); no llamar con workers > 1 desde un
+        # proceso "daemonic" (p. ej. un worker de multiprocessing.Pool o Celery prefork).
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_segment_run_job, jobs, chunksize=max(1, len(jobs) // (4 * workers))))
+    else:
+        results = [_segment_run(*j) for j in jobs]
+    contacts = [c for cs, _ in results for c in cs]
+    sigmas = [sig for _, sig in results]
+    return contacts, float(np.median(sigmas)) if sigmas else prm.min_sigma_px
+
+
+def _segment_run_job(job):
+    return _segment_run(*job)
+
+
+def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
+                 prm: EventParams) -> tuple[list[Contact], float]:
+    valid = ~np.isnan(uv[:, 0])
+    if valid.sum() < 2 * prm.min_side:
+        return [], prm.min_sigma_px
+    tv, uvv = t[valid], uv[valid]
+    glr, sigma = candidate_scores(t, uv, prm)
+    dt = 1.0 / fps
+    peaks = _peaks(glr, prm.glr_threshold, prm.nms_frames)
+    peaks.sort(key=lambda i: -glr[i])
+    cand_times = [float(t[i]) + 0.5 * dt for i in peaks if tv[0] < t[i] + 0.5 * dt < tv[-1]]
+    contacts = _Segmenter(cam, tv, uvv, sigma, fps, prm).run(cand_times)
+    if not contacts:
+        return [], sigma
+    final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters)
+    return (final.contacts if final.ok else contacts), sigma

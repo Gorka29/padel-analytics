@@ -9,11 +9,15 @@ proyectar directamente: ver tracking/ball.py.
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 
+G = 9.81  # m/s², gravedad
+ANKLE_HEIGHT = 0.08  # m: altura típica del tobillo (keypoints COCO 15/16) sobre el suelo
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0
 NET_Y = 10.0
@@ -51,8 +55,29 @@ def _normalize(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ph[:, :2], T
 
 
+DEGENERATE_RATIO = 1e-6  # valores singulares del sistema DLT por debajo de esto (relativo) = nulos
+WARN_GROUND_ERROR_M = 0.10  # aviso si 1 px de error en los clics da más que esto en el suelo
+WARN_REPROJECTION_M = 0.15  # aviso si los propios clics no encajan (clic repetido o cruzado)
+
+
+def has_general_position_subset(court_pts: np.ndarray, tol: float = 1e-9) -> bool:
+    """¿Hay 4 puntos sin 3 alineados? (condición para que la homografía quede determinada).
+    Se comprueba sobre las coordenadas EXACTAS de pista, así que el ruido de los clics no la engaña."""
+    pts = np.asarray(court_pts, float)
+
+    def collinear(a, b, c):
+        return abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < tol
+
+    for quad in combinations(range(len(pts)), 4):
+        if not any(collinear(*pts[list(tri)]) for tri in combinations(quad, 3)):
+            return True
+    return False
+
+
 def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
-    """Homografía H (3x3) con dst ~ H @ src por DLT normalizado. Necesita >= 4 puntos."""
+    """Homografía H (3x3) con dst ~ H @ src por DLT normalizado. Necesita ≥ 4 puntos en
+    posición general (no 3 alineados en cualquier subconjunto de 4): si no, hay infinitas
+    soluciones (el núcleo del sistema DLT tiene dimensión > 1) y se lanza ValueError."""
     src = np.asarray(src, dtype=float)
     dst = np.asarray(dst, dtype=float)
     if len(src) < 4 or src.shape != dst.shape:
@@ -63,8 +88,23 @@ def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     for (x, y), (u, v) in zip(s, d):
         rows.append([-x, -y, -1, 0, 0, 0, u * x, u * y, u])
         rows.append([0, 0, 0, -x, -y, -1, v * x, v * y, v])
-    _, _, vt = np.linalg.svd(np.asarray(rows))
+    _, sv, vt = np.linalg.svd(np.asarray(rows))
+    # H tiene 8 grados de libertad: el sistema debe tener rango 8 (con 4 puntos sólo hay 8 filas
+    # y el valor singular nulo es implícito: no basta con mirar el penúltimo)
+    if int((sv > DEGENERATE_RATIO * sv[0]).sum()) < 8:
+        raise ValueError(
+            "Puntos de calibración degenerados: hay demasiados colineales (p. ej. todos en la misma "
+            "línea de la pista) y la homografía no queda determinada. Usa al menos 4 puntos sin 3 "
+            "alineados, idealmente las 4 esquinas.")
     Hn = vt[-1].reshape(3, 3)
+    hs = np.linalg.svd(Hn, compute_uv=False)
+    if hs[2] / hs[0] < DEGENERATE_RATIO:
+        # casi degenerado con datos reales (p. ej. 3 de 4 puntos casi alineados por un clic
+        # impreciso): el sistema tiene rango 8 por el ruido pero la H resultante es singular y
+        # proyecta toda la imagen sobre una recta
+        raise ValueError(
+            "Puntos de calibración degenerados: la homografía resultante es singular (puntos casi "
+            "alineados en la imagen). Revisa los clics y usa al menos 4 puntos sin 3 alineados.")
     H = np.linalg.inv(Td) @ Hn @ Ts
     return H / H[2, 2]
 
@@ -75,35 +115,154 @@ def apply_homography(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
     return ph[:, :2] / ph[:, 2:3]
 
 
+def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: int = 50, seed: int = 0) -> float:
+    """Sensibilidad de la calibración: error medio en el suelo (m) sobre toda la pista al
+    reajustar la homografía con 1 px de ruido gaussiano en los clics (Monte Carlo determinista).
+    Con los 12 puntos de referencia ~2,5 cm; con las 4 esquinas ~5 cm; con puntos sólo de la
+    mitad cercana, 12–18 cm (extrapolan mal al fondo)."""
+    grid = np.array([(x, y) for x in np.linspace(0, COURT_WIDTH, 11) for y in np.linspace(0, COURT_LENGTH, 21)])
+    grid_img = apply_homography(np.linalg.inv(H), grid)
+    if not np.isfinite(grid_img).all():
+        return float("inf")
+    rng = np.random.default_rng(seed)
+    errs = []
+    for _ in range(n):
+        try:
+            Hn = fit_homography(img + rng.normal(0.0, 1.0, img.shape), court)
+        except ValueError:
+            return float("inf")
+        errs.append(np.linalg.norm(apply_homography(Hn, grid_img) - grid, axis=1).mean())
+    out = float(np.mean(errs))
+    return out if np.isfinite(out) else float("inf")
+
+
+@dataclass
+class PinholeCamera:
+    """Cámara completa (intrínsecos y pose) en coordenadas de pista, derivada de la calibración.
+
+    Se usa DENTRO de los modelos: hipótesis balísticas de la pelota (T-003) y punto de apoyo de
+    los jugadores (punto de fuga de las verticales y centro óptico, T-007). Nunca se publican
+    alturas ni velocidades 3D de la pelota a partir de ella (ver ADR-005). Supone el punto
+    principal en el centro de la imagen: donde importa, se usa la homografía (exacta en el
+    suelo) y de la cámara sólo lo menos sensible a ese supuesto.
+    """
+
+    K: np.ndarray
+    R: np.ndarray  # filas: ejes de la cámara en coordenadas de pista
+    t: np.ndarray
+    C: np.ndarray  # centro óptico (x, y, z) en metros
+
+    @property
+    def P(self) -> np.ndarray:
+        return self.K @ np.c_[self.R, self.t]
+
+    def project(self, X) -> np.ndarray:
+        X = np.atleast_2d(np.asarray(X, float))
+        uvw = np.c_[X, np.ones(len(X))] @ self.P.T
+        return uvw[:, :2] / uvw[:, 2:3]
+
+    def backproject_to_height(self, uv, z: float) -> np.ndarray:
+        """Punto(s) (x, y) donde el rayo de cada píxel corta el plano horizontal de altura z."""
+        uv = np.atleast_2d(np.asarray(uv, float))
+        rays = np.linalg.solve(self.K, np.c_[uv, np.ones(len(uv))].T).T @ self.R  # en pista
+        s = (z - self.C[2]) / rays[:, 2]
+        return (self.C + s[:, None] * rays)[:, :2]
+
+    def vertical_vanishing_point(self) -> np.ndarray:
+        """Punto de fuga de las verticales en coordenadas homogéneas de imagen."""
+        return self.P[:, 2].copy()
+
+
+def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float, float]) -> PinholeCamera:
+    """Recupera K (píxeles cuadrados, sin sesgo, punto principal conocido), R y t a partir de
+    la homografía suelo→imagen (descomposición tipo Zhang con un único plano).
+
+    La focal sale de que las dos primeras columnas de K⁻¹H son ortogonales y de igual norma.
+    Con una cámara centrada en el eje de la pista la ortogonalidad degenera (el eje x es
+    paralelo a la imagen), pero la igualdad de normas basta; se resuelven ambas por mínimos
+    cuadrados en 1/f².
+    """
+    cx, cy = principal_point
+    T = np.array([[1.0, 0, -cx], [0, 1.0, -cy], [0, 0, 1.0]])
+    h1, h2, _ = (T @ H_court2img).T
+    A = np.array([h1[0] * h2[0] + h1[1] * h2[1], h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2])
+    b = np.array([-h1[2] * h2[2], -(h1[2] ** 2 - h2[2] ** 2)])
+    inv_f2 = float(A @ b / (A @ A)) if A @ A > 0 else -1.0
+    if not inv_f2 > 0:
+        raise ValueError("No se puede recuperar la focal de esta homografía (¿calibración degenerada?)")
+    f = 1.0 / np.sqrt(inv_f2)
+    K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
+    M = np.linalg.solve(K, H_court2img)
+    M = M / np.linalg.norm(M[:, 0])
+    if M[2, 2] < 0:  # el origen de la pista debe quedar delante de la cámara
+        M = -M
+    r1, r2, t = M[:, 0], M[:, 1], M[:, 2]
+    R = np.c_[r1, r2, np.cross(r1, r2)]
+    U, _, Vt = np.linalg.svd(R)
+    R = U @ Vt  # rotación más cercana
+    C = -R.T @ t
+    if C[2] <= 0:
+        # la z positiva debe apuntar hacia arriba (la cámara está por encima del suelo)
+        R = R @ np.diag([1.0, 1.0, -1.0]) if np.linalg.det(R @ np.diag([1.0, 1.0, -1.0])) > 0 else R
+        C = -R.T @ t
+    if C[2] <= 0:
+        raise ValueError("Cámara recuperada por debajo del suelo: calibración incoherente")
+    return PinholeCamera(K=K, R=R, t=t, C=C)
+
+
 @dataclass
 class CourtCalibration:
     """Relación imagen↔pista para una cámara fija concreta."""
 
     H_img2court: np.ndarray
     reprojection_error_m: float = 0.0
+    image_size: tuple[int, int] | None = None  # (ancho, alto) en píxeles; necesario para camera()
+    # error medio en el suelo (m, sobre toda la pista) si los clics tuvieran 1 px de error
+    ground_error_1px_m: float | None = None
 
     @property
     def H_court2img(self) -> np.ndarray:
         return np.linalg.inv(self.H_img2court)
 
     @classmethod
-    def from_points(cls, image_points: dict[str, tuple[float, float]]) -> CourtCalibration:
+    def from_points(
+        cls, image_points: dict[str, tuple[float, float]], image_size: tuple[int, int] | None = None
+    ) -> CourtCalibration:
         names = [n for n in image_points if n in REFERENCE_POINTS]
         unknown = set(image_points) - set(REFERENCE_POINTS)
         if unknown:
             raise ValueError(f"Puntos de referencia desconocidos: {sorted(unknown)}")
         img = np.array([image_points[n] for n in names], dtype=float)
         court = np.array([REFERENCE_POINTS[n] for n in names], dtype=float)
+        if len(court) >= 4 and not has_general_position_subset(court):
+            raise ValueError(
+                f"Puntos de calibración degenerados: {sorted(names)} no incluyen 4 puntos sin 3 alineados "
+                "en la pista (p. ej. todos en la misma línea). Usa al menos las 4 esquinas.")
         H = fit_homography(img, court)
         err = float(np.mean(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
-        return cls(H_img2court=H, reprojection_error_m=err)
+        sens = ground_error_per_px(img, court, H)
+        if not np.isfinite(sens):
+            raise ValueError("Puntos de calibración degenerados: la homografía no es estable ante 1 px de ruido.")
+        if err > WARN_REPROJECTION_M:
+            warnings.warn(
+                f"Los clics de calibración no encajan entre sí: error de reproyección medio {err * 100:.0f} cm "
+                f"(> {WARN_REPROJECTION_M * 100:.0f} cm). ¿Algún punto repetido o con el nombre cambiado?",
+                stacklevel=2)
+        if sens > WARN_GROUND_ERROR_M:
+            warnings.warn(
+                f"Calibración poco fiable: 1 px de error en los clics da {sens * 100:.0f} cm de error medio "
+                f"en el suelo (> {WARN_GROUND_ERROR_M * 100:.0f} cm). Usa puntos repartidos por toda la "
+                f"pista (las 4 esquinas y los de la red/saque).", stacklevel=2)
+        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size, ground_error_1px_m=sens)
 
     @classmethod
     def load(cls, path: str | Path) -> CourtCalibration:
         data = json.loads(Path(path).read_text())
+        size = tuple(data["image_size"]) if data.get("image_size") else None
         if "H_img2court" in data:
-            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0))
-        return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()})
+            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size,
+                       data.get("ground_error_1px_m"))
+        return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(
@@ -111,6 +270,8 @@ class CourtCalibration:
                 {
                     "H_img2court": self.H_img2court.tolist(),
                     "reprojection_error_m": self.reprojection_error_m,
+                    "image_size": list(self.image_size) if self.image_size else None,
+                    "ground_error_1px_m": self.ground_error_1px_m,
                 },
                 indent=2,
             )
@@ -121,6 +282,13 @@ class CourtCalibration:
 
     def to_image(self, xy) -> np.ndarray:
         return apply_homography(self.H_court2img, xy)
+
+    def camera(self) -> PinholeCamera:
+        """Cámara completa suponiendo el punto principal en el centro de la imagen."""
+        if self.image_size is None:
+            raise ValueError("La calibración no tiene image_size: no se puede recuperar la cámara")
+        w, h = self.image_size
+        return camera_from_homography(self.H_court2img, (w / 2.0, h / 2.0))
 
 
 def in_court(xy, margin: float = 0.0) -> bool:
