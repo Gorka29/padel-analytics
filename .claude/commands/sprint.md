@@ -65,6 +65,10 @@ de la base antes del siguiente (fila 23) para que un merge malo se vea solo.
 
 ## Después de cada paso
 
+- Un paso termina cuando su rol ha terminado: lanza los subagentes **en primer plano**
+  (`run_in_background: false`) y nunca acabes el turno esperando a uno en segundo plano. La línea `RESULT:` va
+  al final del paso, cuando todo ha vuelto.
+
 - Verifica lo que dice el rol, no lo repitas: `verify_task.py dev|qa|review T-XXX` según el paso, y git/gh.
 - Una línea en el registro de la ejecución: paso, fila, rol, elementos, resultado.
 

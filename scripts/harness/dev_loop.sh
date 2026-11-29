@@ -95,19 +95,27 @@ else:
 PY
 }
 
+# Primera línea: la última línea `RESULT:` de TODOS los eventos `result` del paso (una sesión `claude -p` emite
+# varios si el orquestador deja subagentes en segundo plano); si no hay ninguna, el último texto. Segunda línea:
+# turnos y duración sumados de todos los eventos.
 summary_line() {
   python3 - "$1" <<'PY'
 import json, sys
+texts, turns, dur = [], 0, 0
 for line in open(sys.argv[1], errors="ignore"):
     try:
         ev = json.loads(line)
     except ValueError:
         continue
-    if ev.get("type") == "result":
-        r = str(ev.get("result", ""))
-        last = [l for l in r.splitlines() if l.startswith("RESULT:")]
-        print((last[-1] if last else r.strip().splitlines()[-1] if r.strip() else "")[:300])
-        print(f"turnos={ev.get('num_turns')} duración={round(ev.get('duration_ms', 0)/60000, 1)} min")
+    if isinstance(ev, dict) and ev.get("type") == "result":
+        texts.append(str(ev.get("result", "")))
+        turns += ev.get("num_turns") or 0
+        dur += ev.get("duration_ms") or 0
+if texts:
+    results = [l for t in texts for l in t.splitlines() if l.startswith("RESULT:")]
+    lasts = [t.strip().splitlines()[-1] for t in texts if t.strip()]
+    print((results[-1] if results else lasts[-1] if lasts else "")[:300])
+    print(f"turnos={turns} duración={round(dur / 60000, 1)} min eventos_result={len(texts)}")
 PY
 }
 
