@@ -126,6 +126,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [ ] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
   Falla si entra AGPL/NC/PML/sin licencia en dependencias de producción. Test con un paquete de ejemplo.
+  Criterio (sprint 1), comprobable sin red:
+  - Alcance «producción» = cierre transitivo de `[project.dependencies]` (hoy numpy, scipy, numba y lo que
+    arrastren). Los extras (`gpu`, `mlops`, `dev`) se listan en el informe pero **no** hacen fallar el gate;
+    Ultralytics (AGPL, extra `gpu`) sale como «pendiente de ADR-006 (T-153)». Excepciones sólo en un fichero
+    versionado, cada una con motivo; añadir una es decisión humana.
+  - Un test con una salida de `pip-licenses` simulada (paquetes ficticios MIT, AGPL-3.0, CC BY-NC 4.0, PML,
+    `UNKNOWN`/vacía, y un `GPL-3.0` en dependencia de producción) da código de salida ≠ 0 y nombra
+    exactamente los 5 paquetes no permitidos y su licencia; con sólo MIT/BSD/Apache sale 0.
+  - Ejecutado sobre el `.venv` real del CI (CPU): sale 0 y el informe lista cada dependencia de producción.
+  - `pip-licenses` entra sólo en el extra `dev` (revisión de `license-auditor`). Conectarlo al workflow de CI
+    queda fuera (es de infra; tarea nueva si hace falta).
 - [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —) #human
 - [ ] T-153 — Decidir ADR-006 y las licencias de datasets externos (Ultralytics AGPL-3.0: uso personal frente a SaaS con licencia Enterprise, publicar código o detector alternativo) (deps: T-104) #human
   Era T-006 en `main` (origen: `docs/ANALISIS_CVZONE.md` §2); renumerada al integrar `auto/dev`, donde T-006
@@ -133,9 +144,25 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `docs/architecture/DECISIONS.md` con la opción elegida.
   Incluye el dataset de Decorte / Play Sports (T-103): sin licencia declarada; propuesta en `DATASET_INVENTORY.md`.
 - [ ] T-150 — Ficha de modelo + bloqueo de modelos `research_only` en el pipeline de producción (deps: T-130)
-- [ ] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: —)
+  Origen: `LICENSE_AUDIT.md` («Implicaciones», punto 2). Criterio (sprint 1), sin GPU ni torch:
+  - Ficha versionada junto a cada pesos: nombre, SHA-256 de los pesos, datasets (cada uno con licencia),
+    commit de entrenamiento, run de MLflow (opcional) y uso `production` | `research_only`.
+  - Una única función de carga en modo producción, con tests sobre ficheros de pesos ficticios (bytes): rechaza
+    con error que nombra la causa (1) uso `research_only`, (2) ficha ausente, (3) SHA-256 distinto,
+    (4) un dataset con licencia NC, desconocida o vacía aunque la ficha diga `production`, (5) ficha con campos
+    que faltan; acepta una ficha `production` válida. En modo investigación carga las 5 primeras con aviso.
+  - Documentado en `docs/architecture/ARCHITECTURE.md` (o ADR) y enlazado desde `LICENSE_AUDIT.md`.
+- [ ] T-170 — Registro de consumo del harness (`.harness/ledger.csv`) y presupuesto semanal de turnos (deps: T-199)
   `dev_loop.sh` lee `usage`, `num_turns` y `duration_ms` del evento `result` y no arranca iteraciones al
   superar `WEEKLY_TURN_BUDGET`. Test con el `claude` simulado.
+  Depende de T-199 para reutilizar su `claude` simulado (sin red). Criterio (sprint 1):
+  - Cada paso añade una fila a `.harness/ledger.csv` (cabecera fija: fecha ISO, paso, veredicto, `num_turns`,
+    `duration_ms`, tokens de entrada/salida/caché); un evento `result` sin esos campos deja la celda vacía y
+    el bucle sigue. Test: 3 pasos simulados → 3 filas con los valores exactos que emitió el simulado.
+  - Con `WEEKLY_TURN_BUDGET=N` y filas de los últimos 7 días que suman ≥ N turnos, el bucle no invoca al
+    `claude` simulado (comprobado: el simulado no deja rastro) y lo registra; las filas de hace > 7 días no
+    cuentan. Sin la variable, no hay límite (comportamiento actual).
+  - `tests/test_harness_dev_loop.py` sigue en verde en macOS (bash 3.2) y Linux.
 - [x] T-190 — Metodología de equipo (portada de team-harness): roles, flujo, marcadores, gates (deps: —)
   Hecho el 2026-11-29: `docs/harness/METHODOLOGY.md`, `docs/INVARIANTS.md`, `docs/harness/QA_REGRESSION.md`,
   `docs/designs/README.md`, `.claude/harness.json`; `CLAUDE.md`, `AGENTS.md` y `HARNESS_DESIGN.md` actualizados.
@@ -161,6 +188,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
   Casos: gate rojo tras 3 reintentos, `RESULT: … — idle|locked|waiting|failed`, límite de uso, stash de restos.
   Nada de red. Junta el `claude` simulado con T-170.
+  Criterio (sprint 1); los ficheros de `scripts/harness/hooks/` no se modifican (si un test destapa un fallo
+  del hook, se abre tarea `#human` con la propuesta en `scripts/harness/proposed/`):
+  - `stop_gate.sh`, en un repo git temporal con un pytest/ruff simulados: gate rojo → sale 2 con «GATE ROJO»
+    en stderr las 3 primeras veces de una sesión y 0 la 4.ª (`STOP_GATE_MAX_RETRIES` por defecto); gate verde
+    → 0 y borra el contador; sin cambios en `src`/`tests` → 0 sin ejecutar pytest; el contador de una sesión no
+    afecta a otra.
+  - `dev_loop.sh` con un `claude` simulado en `PATH` que emite eventos `stream-json` guionizados: un test por
+    cada `RESULT: … — idle|locked|waiting|failed` y por el límite de uso (con y sin hora de reinicio), y el
+    stash de restos rastreados; cada test comprueba el código de salida y el número de invocaciones del
+    simulado. Ningún test usa red ni `gh` real, y el gate rápido sigue < 90 s.
 - [ ] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
