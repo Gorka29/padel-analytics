@@ -228,3 +228,48 @@ def test_image_size_survives_save_load(tmp_path, cam):
     c = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720))
     c.save(tmp_path / "c.json")
     assert CourtCalibration.load(tmp_path / "c.json").image_size == (1280, 720)
+
+
+# ---------------------------------------------------------------- validación (T-008)
+def _subset(cam, names):
+    return {n: p for n, p in cam.reference_image_points().items() if n in names}
+
+
+@pytest.mark.parametrize("names", [
+    ("near_left", "service_near_left", "net_left", "far_left"),  # caso de la tarea: lateral izquierdo
+    ("near_left", "service_near_left", "net_left", "far_left", "near_right"),  # 4 alineados + 1
+    ("service_near_left", "service_near_center", "service_near_right", "near_left"),  # 3 + 1, sólo 4
+])
+def test_degenerate_points_raise(cam, names):
+    with pytest.raises(ValueError, match="degenerados"):
+        CourtCalibration.from_points(_subset(cam, names))
+
+
+def test_collinear_clicks_in_image_raise(cam):
+    """Puntos de pista válidos pero clics alineados en la imagen (error del usuario)."""
+    pts = {n: (100.0 + 10 * i, 200.0 + 5 * i) for i, n in enumerate(("near_left", "near_right", "far_left", "far_right"))}
+    with pytest.raises(ValueError, match="degenerados"):
+        CourtCalibration.from_points(pts)
+
+
+def test_points_only_in_near_half_warn(cam):
+    names = ("near_left", "near_right", "service_near_left", "service_near_right")
+    with pytest.warns(UserWarning, match="poco fiable"):
+        c = CourtCalibration.from_points(_subset(cam, names))
+    assert c.ground_error_1px_m > 0.10  # medido: 12 cm
+
+
+@pytest.mark.parametrize(("names", "max_err"), [
+    (tuple(REFERENCE_POINTS), 0.04),  # medido: 2,5 cm
+    (("near_left", "near_right", "far_left", "far_right"), 0.07),  # medido: 4,8 cm
+])
+def test_good_configurations_do_not_warn(cam, recwarn, names, max_err):
+    c = CourtCalibration.from_points(_subset(cam, names))
+    assert not [w for w in recwarn if "poco fiable" in str(w.message)]
+    assert c.ground_error_1px_m < max_err
+
+
+def test_sensitivity_is_saved(tmp_path, cam):
+    c = CourtCalibration.from_points(cam.reference_image_points())
+    c.save(tmp_path / "c.json")
+    assert CourtCalibration.load(tmp_path / "c.json").ground_error_1px_m == pytest.approx(c.ground_error_1px_m)

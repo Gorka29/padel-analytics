@@ -9,6 +9,7 @@ proyectar directamente: ver tracking/ball.py.
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,8 +54,14 @@ def _normalize(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ph[:, :2], T
 
 
+DEGENERATE_RATIO = 1e-6  # valores singulares del sistema DLT por debajo de esto (relativo) = nulos
+WARN_GROUND_ERROR_M = 0.10  # aviso si 1 px de error en los clics da más que esto en el suelo
+
+
 def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
-    """Homografía H (3x3) con dst ~ H @ src por DLT normalizado. Necesita >= 4 puntos."""
+    """Homografía H (3x3) con dst ~ H @ src por DLT normalizado. Necesita ≥ 4 puntos en
+    posición general (no 3 alineados en cualquier subconjunto de 4): si no, hay infinitas
+    soluciones (el núcleo del sistema DLT tiene dimensión > 1) y se lanza ValueError."""
     src = np.asarray(src, dtype=float)
     dst = np.asarray(dst, dtype=float)
     if len(src) < 4 or src.shape != dst.shape:
@@ -65,7 +72,14 @@ def fit_homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     for (x, y), (u, v) in zip(s, d):
         rows.append([-x, -y, -1, 0, 0, 0, u * x, u * y, u])
         rows.append([0, 0, 0, -x, -y, -1, v * x, v * y, v])
-    _, _, vt = np.linalg.svd(np.asarray(rows))
+    _, sv, vt = np.linalg.svd(np.asarray(rows))
+    # H tiene 8 grados de libertad: el sistema debe tener rango 8 (con 4 puntos sólo hay 8 filas
+    # y el valor singular nulo es implícito: no basta con mirar el penúltimo)
+    if int((sv > DEGENERATE_RATIO * sv[0]).sum()) < 8:
+        raise ValueError(
+            "Puntos de calibración degenerados: hay demasiados colineales (p. ej. todos en la misma "
+            "línea de la pista) y la homografía no queda determinada. Usa al menos 4 puntos sin 3 "
+            "alineados, idealmente las 4 esquinas.")
     Hn = vt[-1].reshape(3, 3)
     H = np.linalg.inv(Td) @ Hn @ Ts
     return H / H[2, 2]
@@ -75,6 +89,24 @@ def apply_homography(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
     pts = np.atleast_2d(np.asarray(pts, dtype=float))
     ph = np.c_[pts, np.ones(len(pts))] @ H.T
     return ph[:, :2] / ph[:, 2:3]
+
+
+def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: int = 50, seed: int = 0) -> float:
+    """Sensibilidad de la calibración: error medio en el suelo (m) sobre toda la pista al
+    reajustar la homografía con 1 px de ruido gaussiano en los clics (Monte Carlo determinista).
+    Con los 12 puntos de referencia ~2,5 cm; con las 4 esquinas ~5 cm; con puntos sólo de la
+    mitad cercana, 12–18 cm (extrapolan mal al fondo)."""
+    grid = np.array([(x, y) for x in np.linspace(0, COURT_WIDTH, 11) for y in np.linspace(0, COURT_LENGTH, 21)])
+    grid_img = apply_homography(np.linalg.inv(H), grid)
+    rng = np.random.default_rng(seed)
+    errs = []
+    for _ in range(n):
+        try:
+            Hn = fit_homography(img + rng.normal(0.0, 1.0, img.shape), court)
+        except ValueError:
+            return float("inf")
+        errs.append(np.linalg.norm(apply_homography(Hn, grid_img) - grid, axis=1).mean())
+    return float(np.mean(errs))
 
 
 @dataclass
@@ -158,6 +190,8 @@ class CourtCalibration:
     H_img2court: np.ndarray
     reprojection_error_m: float = 0.0
     image_size: tuple[int, int] | None = None  # (ancho, alto) en píxeles; necesario para camera()
+    # error medio en el suelo (m, sobre toda la pista) si los clics tuvieran 1 px de error
+    ground_error_1px_m: float | None = None
 
     @property
     def H_court2img(self) -> np.ndarray:
@@ -175,14 +209,21 @@ class CourtCalibration:
         court = np.array([REFERENCE_POINTS[n] for n in names], dtype=float)
         H = fit_homography(img, court)
         err = float(np.mean(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
-        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size)
+        sens = ground_error_per_px(img, court, H)
+        if sens > WARN_GROUND_ERROR_M:
+            warnings.warn(
+                f"Calibración poco fiable: 1 px de error en los clics da {sens * 100:.0f} cm de error medio "
+                f"en el suelo (> {WARN_GROUND_ERROR_M * 100:.0f} cm). Usa puntos repartidos por toda la "
+                f"pista (las 4 esquinas y los de la red/saque).", stacklevel=2)
+        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size, ground_error_1px_m=sens)
 
     @classmethod
     def load(cls, path: str | Path) -> CourtCalibration:
         data = json.loads(Path(path).read_text())
         size = tuple(data["image_size"]) if data.get("image_size") else None
         if "H_img2court" in data:
-            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size)
+            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size,
+                       data.get("ground_error_1px_m"))
         return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
@@ -192,6 +233,7 @@ class CourtCalibration:
                     "H_img2court": self.H_img2court.tolist(),
                     "reprojection_error_m": self.reprojection_error_m,
                     "image_size": list(self.image_size) if self.image_size else None,
+                    "ground_error_1px_m": self.ground_error_1px_m,
                 },
                 indent=2,
             )
