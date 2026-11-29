@@ -35,9 +35,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hallado en T-103: el enlace sólo tiene los 99 rallies (55,5 min), no las 5 h 28 min con 2 partidos completos
   «con comentarios», y no declara licencia. Criterio: respuesta de los autores registrada en `datasets.json`
   (ficheros nuevos con tamaños y hashes, y la licencia o el permiso con su alcance).
-- [ ] T-105 — Lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT (deps: T-104)
+- [x] T-105 — Lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT (deps: T-104)
   Agente `researcher`. Rutas de exportación ONNX/TensorRT, resolución de entrada, coste de fine-tuning en
   10 GB de VRAM, licencia de los pesos del model zoo de WASB. Resultado en `MODEL_COMPARISON.md` con [C].
+  Hecho 2026-11-29 (`MODEL_COMPARISON.md`, «Lectura a fondo»; `LICENSE_AUDIT.md`). RF-DETR: ONNX/TRT sin operadores
+  propios, entrada fija múltiplo de 32, sin cifras de VRAM, pesos Apache sólo según el README. trackers: 6 algoritmos,
+  sin N fijo, Re-ID por defecto NC y con vuelta a pickle. WASB: pesos sin licencia, entrenamiento no publicado,
+  checkpoint elegido con el test, `unet2d` GPL-3.0. Recomendaciones añadidas a T-132, T-134, T-135 y T-140.
 - [ ] T-106 — Texto de los posts de Reddit (PadelOptic, Padel Video Analyzer) y del paper PMC12926558 (deps: —) #human
   Bloqueados para herramientas automáticas: el usuario pega el texto o el PDF.
 - [ ] T-110 — Revisar la idea de calibración automática por líneas (yashsakhuja) (deps: T-104)
@@ -106,6 +110,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002)
   CPU. Detecciones simuladas a partir de la GT (ruido, fallos y falsos positivos calibrados). Comparar nuestro
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.
+  Aportado por T-105: `trackers==2.7.1` sin extras en un venv aislado; mismo `detections.jsonl` con `timestamp`
+  real para todos; métricas con IDs crudos y tras reetiquetar a P1–P4; su ByteTrack se llama «trackers-ByteTrack».
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [ ] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
@@ -127,8 +133,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Implementación y tests locales con un "trabajo GPU" simulado (sleep + checkpoints). Sin desplegar.
 - [ ] T-162 — Desplegar `gpuq` en el PC (venv de usuario, sin servicios del sistema) (deps: T-160, T-161) #human #gpu
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
+  Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
+  544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162) #gpu
+  Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
+  de FP16 frente a FP32 en la 3080.
 - [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162) #gpu #data
+  Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
+  TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
+  checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.
 - [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
