@@ -599,6 +599,49 @@ implementación de `main`.
   rastreado con un repo anidado presente, ninguna `$var` pegada a un carácter no ASCII en `scripts/**/*.sh`).
   Gate en verde.
 
+## 2026-11-29 — T-151 Gate de licencias (`pip-licenses` + reglas de LICENSE_AUDIT)
+
+- **Hecho:** `scripts/harness/license_gate.py` (CLI sin red: `--input`, `--graph`, `--policy`, `--json`),
+  `research/inventory/license_exceptions.json` (sin excepciones; `ultralytics` pendiente de ADR-006/T-153),
+  `pip-licenses>=5,<6` sólo en el extra `dev`, sección «Gate automático» en `LICENSE_AUDIT.md`. El punto
+  «Licencias» de INVARIANTS ya citaba el gate (commit de diseño).
+- **Tests:** `tests/test_license_gate.py`, 29 tests (SC1–SC7, SC9 y casos límite: texto largo con clasificador,
+  `License-Expression`, normalización PEP 503, dependencia no instalada → 2, `padel-analytics` excluido, salida
+  JSON). Gate: 377 passed, `ruff check` limpio.
+- **SC8 real** (`.venv` local, Python con `pip install -e ".[dev]"`), código 0. Producción listada: llvmlite 0.50.0
+  (BSD-2-Clause AND Apache-2.0 WITH LLVM-exception), numba 0.68.1 (BSD License), numpy 2.5.5 (BSD-3-Clause AND
+  0BSD AND MIT AND Zlib AND CC0-1.0), scipy 1.18.1 (BSD License); todas con fuente `pip-licenses`, ninguna
+  `UNKNOWN`. Extras gpu/mlops no instalados (`no instalado`); `AVISO ultralytics … pendiente de ADR-006 (T-153)`.
+- **Desviaciones/avisos:** (1) la consulta a `license-auditor` no se pudo lanzar como subagente; revisé yo con los
+  metadatos instalados: pip-licenses 5.5.5 MIT, prettytable 3.19.0 BSD-3-Clause, wcwidth 0.9.5 «MIT License»;
+  conviene que el auditor lo confirme en el PR. (2) SC8 sólo se probó con un Python (el del `.venv` local); 3.11 y
+  3.13 quedan para el CI. (3) El test `test_real_environment_passes_and_lists_production` exige `pip-licenses`
+  instalado (se salta si falta) y que el cierre incluya numpy/scipy/numba/llvmlite. (4) Los metadatos del
+  `padel-analytics` editable instalado son anteriores al cambio de `pyproject`, así que `pip-licenses` aún no sale
+  como extra:dev en esa salida; se refresca con `pip install -e ".[dev]"`.
+- **Siguiente:** conectar el gate al workflow de CI (tarea de infra, fuera de T-151); T-153 (ADR-006) para
+  Ultralytics.
+
+- **T-151, ronda de revisión adversarial (2026-11-29):** corregidos H1 (expresiones mal formadas dan `unrecognized`, ya
+  no `permissive`) y H2 (tipos inválidos en entrada/grafo/política y requisitos inválidos salen con código 2 sin
+  traza), más M2 (duplicados PEP 503: gana la licencia peor), M3 (`/` y `;` como AND; la coma no separa), M4
+  (decisiones en el diseño, con tests) y L4 (comentario de ruff en su línea de `pyproject.toml`).
+- **T-151, ronda de revisión de PR (2026-11-29):** corregidos dos falsos negativos del clasificador: «Non Commercial»
+  con espacio ahora da `nc` (`non[-\s]?commercial`) y un GPL junto a LGPL en el mismo término (`LGPL-3.0, GPL-3.0`)
+  da `gpl` (LGPL sola sigue `permissive`), con casos nuevos en `test_sc6_classification`. `LICENSE_AUDIT.md` anota
+  que el cierre usa los marcadores del entorno actual. **Cifras finales reales:** `tests/test_license_gate.py` 54
+  tests (corrige las cifras de arriba, «29 tests» y «377 passed», que eran provisionales); gate completo 402 passed,
+  `ruff check` limpio. La desviación (1) queda resuelta: el `license-auditor` sí se ejecutó sobre T-151.
+
+- **T-151, segunda ronda de revisión de PR (2026-11-29):** el clasificador marca `nc` los términos con `Commons Clause`,
+  `SSPL`, `Server Side Public`, `BUSL`, `Business Source` o `Elastic License` (antes «Apache-2.0 with Commons Clause» y
+  «MIT + Commons Clause» pasaban como `permissive`), y `_TOKEN` ya no corta `-OR-`/`-AND-` dentro de un identificador
+  SPDX (`GPL-3.0-OR-LATER` da `gpl`). Nueve casos nuevos en `test_sc6_classification`. **Cifras finales reales:**
+  `tests/test_license_gate.py` 63 tests; gate completo 411 passed, `ruff check` limpio.
+- **T-151, tercera ronda (2026-11-29):** los marcadores de restricción comercial aceptan guion o espacio
+  (`Commons-Clause-1.0`, `Elastic-License-2.0` dan `nc`); 2 casos nuevos en `test_sc6_classification`.
+  **Cifras finales reales:** `tests/test_license_gate.py` 65 tests; gate completo 413 passed, `ruff check` limpio.
+
 ## 2026-11-29 — T-199 Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado
 
 - **Hecho:** `tests/fakes/fake_claude.py` (`claude` guionizado, stdlib, reutilizable por T-170), `tests/harness_fakes.py`
@@ -610,6 +653,7 @@ implementación de `main`.
 - **Problemas:** ninguno en los hooks (no se tocan). El argv real lleva `/sprint next ` con espacio final; los tests
   comprueban por prefijo.
 - **Siguiente:** T-170 (reutiliza el `claude` simulado).
+
 
 ## 2026-11-29 — T-199 ronda de revisión
 - DL6 ahora usa reinicio a +3000 s y acepta 3030..3061 s (tolera 30 s de retraso del runner, detecta un sleep sin el +60);

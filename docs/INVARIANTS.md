@@ -44,7 +44,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Núcleo ligero** — `numpy`/`scipy` en el núcleo; OpenCV y torch sólo en `src/padel/detection/`, importados de
   forma perezosa; sus tests llevan `@pytest.mark.gpu`. — Violación: `import torch` en la cabecera de un módulo.
 - **Licencias** — nada AGPL, NC, PML o sin licencia en el camino de producción sin decisión del usuario
-  (`docs/research/LICENSE_AUDIT.md`, ADR-006). Pesos y datasets con procedencia y SHA-256.
+  (`docs/research/LICENSE_AUDIT.md`, ADR-006). Pesos y datasets con procedencia y SHA-256. — Comprobación:
+  `scripts/harness/license_gate.py` (cierre transitivo de `[project.dependencies]`; extras sólo avisan);
+  excepciones sólo en `research/inventory/license_exceptions.json`, con motivo y decididas por una persona. —
+  Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
 - **Código de terceros** — nunca se ejecuta código de clones de investigación ni se cargan sus pickles fuera de un
   sandbox aprobado.
 

@@ -124,7 +124,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   real para todos; métricas con IDs crudos y tras reetiquetar a P1–P4; su ByteTrack se llama «trackers-ByteTrack».
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
-- [ ] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
+- [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
   Falla si entra AGPL/NC/PML/sin licencia en dependencias de producción. Test con un paquete de ejemplo.
   Criterio (sprint 1), comprobable sin red:
   - Alcance «producción» = cierre transitivo de `[project.dependencies]` (hoy numpy, scipy, numba y lo que
