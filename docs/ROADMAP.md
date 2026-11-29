@@ -56,9 +56,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
   renderizadas, ruido y oclusiones: desde clics con 3 px de error, error en el suelo < 2 cm tras refinar; un giro
   de 0,5° de la cámara se detecta en < 5 s de vídeo y sin falsas alarmas en 10 min con la cámara quieta.
-- [ ] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
+- [x] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
+  Hecho 2026-11-29: guía `docs/data/CVAT_LABELING.md` (etiquetas, reglas, casos difíciles, lista de comprobación
+  de la primera exportación real), etiquetas para CVAT en `docs/data/cvat_labels.json` y conversor
+  `padel labels cvat` («CVAT for video 1.1» → `detections.jsonl` de GT + eventos para `padel bench`, con control
+  de calidad). Probado con XML generado desde `padel.sim` (17 tests); sin exportación real todavía.
 - [ ] T-120 — Grabar ≥ 3 partidos propios con consentimiento de los jugadores (deps: T-100) #human #data
 - [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
   Hecho el 2026-11-29 en la línea de `main`: `padel.detections_io` (cabecera `padel-detections` v1 con fps,

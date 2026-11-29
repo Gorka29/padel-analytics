@@ -1,8 +1,11 @@
-"""CLI `padel`. De momento: `padel bench score` (T-130).
+"""CLI `padel`: `padel bench score` (T-130) y `padel labels cvat` (T-121).
 
     padel bench score --gt gt.jsonl --pred pred.jsonl --suite ball@v1 --dataset S0-synthetic@v1 \\
         --model mi-modelo --host pc3080 [--events-gt e.json --events-pred e.json] \\
         [--latency lat.json] [--out benchmarks/results]
+
+    padel labels cvat --xml annotations.xml --fps 30 [--calib calib.json] \\
+        --out-jsonl gt.jsonl --out-events gt_events.json
 
 `bench run` (suites versionadas, adaptadores de modelo y captura del entorno) es T-137.
 """
@@ -38,6 +41,27 @@ def _bench_score(a: argparse.Namespace) -> int:
     return 0
 
 
+def _labels_cvat(a: argparse.Namespace) -> int:
+    from padel.court import CourtCalibration
+    from padel.detections_io import write_detections
+    from padel.labels.cvat import convert, read_cvat_video_xml
+
+    calib = CourtCalibration.load(a.calib) if a.calib else None
+    conv = convert(read_cvat_video_xml(a.xml), fps=a.fps, calib=calib)
+    for w in conv.report.warnings:
+        print(f"aviso: {w}", file=sys.stderr)
+    for e in conv.report.errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    if not conv.report.ok:
+        print(f"{len(conv.report.errors)} errores: no se escribe nada", file=sys.stderr)
+        return 1
+    n = write_detections(a.out_jsonl, conv.header, conv.frames)
+    with open(a.out_events, "w", encoding="utf-8") as fh:
+        json.dump(conv.events, fh, ensure_ascii=False, indent=1)
+    print(f"{n} fotogramas, {len(conv.events['events'])} eventos, {len(conv.events['rallies'])} rallies")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="padel")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -61,6 +85,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--out", default="benchmarks/results")
     s.set_defaults(func=_bench_score)
+    labels = sub.add_parser("labels", help="etiquetas de GT (conversión desde CVAT)")
+    lsub = labels.add_subparsers(dest="labels_cmd", required=True)
+    c = lsub.add_parser("cvat", help="«CVAT for video 1.1» → detections.jsonl + eventos (T-121)")
+    c.add_argument("--xml", required=True, help="annotations.xml de una tarea")
+    c.add_argument("--fps", type=float, required=True, help="fps reales del vídeo original")
+    c.add_argument("--calib", help="calib.json de la cámara: posición en pista de los botes")
+    c.add_argument("--out-jsonl", required=True)
+    c.add_argument("--out-events", required=True)
+    c.set_defaults(func=_labels_cvat)
     a = p.parse_args(argv)
     return a.func(a)
 

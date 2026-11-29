@@ -548,3 +548,24 @@ implementación de `main`.
 - **Nuevo:** T-111 (`#hold`): refinado de la calibración por el modelo de líneas de la pista y aviso si la cámara
   se mueve, con criterio medible en `padel.sim`.
 - **Siguiente:** T-121 (especificación de etiquetado en CVAT).
+
+## 2026-11-29 — T-121 Especificación de etiquetado en CVAT
+
+- **Guía** (`docs/data/CVAT_LABELING.md`):
+  - 8 etiquetas: pelota (punto por fotograma, sin interpolar, `occluded` si se ve a medias), jugadores
+    (rectángulo con `pid` P1–P4 fijo, con la misma regla de asignación que el tracker), bote y pared (punto
+    en el fotograma del contacto), golpe (con jugador), red, inicio y fin de rally (ganador y motivo);
+  - reglas de fotograma del evento, 12 casos difíciles (red, reflejos, estelas, esquinas, pelotas de otras
+    pistas…) y una lista de comprobación para la primera exportación real.
+  - `docs/data/cvat_labels.json`: las etiquetas para pegar en CVAT; un test las mantiene iguales al conversor.
+- **Conversor** `padel.labels.cvat` + `padel labels cvat`: «CVAT for video 1.1» → `detections.jsonl` de GT
+  (pelota y jugadores a conf 1, `track_id` = P1–P4, rallies en `meta.rallies`) y eventos en el formato de
+  `padel bench` (botes en metros con la calibración). Traduce `start_frame` y `step` al fotograma del vídeo y
+  sólo exporta los fotogramas dentro de los rallies. Control de calidad: si hay errores no escribe nada.
+- **Tests** (17, con XML generado desde `padel.sim`): ida y vuelta exacta (también con `start_frame` y
+  `step=2`), botes a < 5 mm de la verdad, errores y avisos de calidad, CLI de punta a punta (el GT contra sí
+  mismo da F1 = 1 y HOTA = 1 en `padel bench score`). Dos mutaciones comprobadas: ignorar `step` y contar los
+  fotogramas interpolados de un evento hacen fallar los tests.
+- **Sin probar todavía:** una exportación real de CVAT (la numeración de fotogramas con `start_frame`/`step`
+  es la documentada, hay que confirmarla con la lista de comprobación).
+- **Siguiente:** T-032 (lector de vídeo con FFmpeg).

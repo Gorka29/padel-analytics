@@ -65,4 +65,5 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01 |
 | `padel.detections_io` | Formato de detecciones hecho (T-005, ver su docstring); lector FFmpeg / RTSP por hacer (T-032) |
 | `padel.bench` | Métricas del protocolo + `padel bench score` (T-130); `bench run` con suites por hacer (T-137) |
+| `padel.labels` | GT desde CVAT: `padel labels cvat` → `detections.jsonl` + eventos, con control de calidad (T-121; guía en `docs/data/CVAT_LABELING.md`) |
 | `padel.gpuq` | Por hacer: cola GPU remota (ver `GPU_EXECUTION.md`) |

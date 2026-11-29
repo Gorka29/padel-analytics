@@ -1,0 +1,24 @@
+[
+  {"name": "ball", "type": "points", "color": "#ffea00", "attributes": []},
+  {"name": "player", "type": "rectangle", "color": "#00c853", "attributes": [
+    {"name": "pid", "mutable": false, "input_type": "select", "default_value": "P1",
+     "values": ["P1", "P2", "P3", "P4"]}
+  ]},
+  {"name": "bounce", "type": "points", "color": "#ff1744", "attributes": []},
+  {"name": "wall", "type": "points", "color": "#2979ff", "attributes": [
+    {"name": "wall", "mutable": false, "input_type": "select", "default_value": "back_far",
+     "values": ["back_near", "back_far", "left", "right"]}
+  ]},
+  {"name": "hit", "type": "tag", "color": "#ff9100", "attributes": [
+    {"name": "player", "mutable": false, "input_type": "select", "default_value": "P1",
+     "values": ["P1", "P2", "P3", "P4"]}
+  ]},
+  {"name": "net", "type": "tag", "color": "#aa00ff", "attributes": []},
+  {"name": "rally_start", "type": "tag", "color": "#00e5ff", "attributes": []},
+  {"name": "rally_end", "type": "tag", "color": "#00b8d4", "attributes": [
+    {"name": "winner", "mutable": false, "input_type": "select", "default_value": "unknown",
+     "values": ["T1", "T2", "unknown"]},
+    {"name": "reason", "mutable": false, "input_type": "select", "default_value": "unknown",
+     "values": ["double_bounce", "out", "net", "error", "unknown"]}
+  ]}
+]
