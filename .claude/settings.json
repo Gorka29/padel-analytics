@@ -14,6 +14,7 @@
       "Bash(git show:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
+      "Bash(git push:*)",
       "Bash(git switch:*)",
       "Bash(git checkout -b:*)",
       "Bash(git branch:*)",
@@ -41,7 +42,6 @@
     "ask": [
       "Bash(scripts/pipeline/remote_detect.sh:*)",
       "Bash(scripts/pipeline/run_match.sh:*)",
-      "Bash(git push:*)",
       "Bash(ssh:*)",
       "Bash(rsync:*)",
       "Bash(docker:*)"
