@@ -43,7 +43,7 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | Contrato | Formato | Versionado |
 |---|---|---|
 | Calibración | `calib.json` (homografía + puntos de referencia + error) | por cámara y fecha |
-| Detecciones | `detections.jsonl` → Parquet cuando sea grande | `schema_version` en cada fichero (T-005) |
+| Detecciones | `detections.jsonl[.gz]` (`padel.io.detections`) → Parquet cuando sea grande | Cabecera `padel-detections` v1 con `schema_version`; lector/escritor validan y migran (T-005) |
 | Tracks y eventos | Parquet + JSON de eventos | ídem |
 | Modelos | ONNX / safetensors + ficha (datasets, licencias, métricas, commit) | MLflow Model Registry |
 
@@ -62,6 +62,6 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | `padel.court`, `padel.sim` | Hecho y testeado (T-001) |
 | `padel.tracking.players`, `padel.tracking.ball` | Semilla, sólo sintético. Validar contra PadelTracker100 (B-02) |
 | `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01 |
-| `padel.io` | Por hacer: lector FFmpeg / RTSP (T-032) y formato de detecciones (T-005) |
+| `padel.io` | Formato de detecciones hecho (T-005, ver docstring de `padel/io/detections.py`); lector FFmpeg / RTSP por hacer (T-032) |
 | `padel.bench` | Por hacer: harness de evaluación común (T-130) |
 | `padel.gpuq` | Por hacer: cola GPU remota (ver `GPU_EXECUTION.md`) |

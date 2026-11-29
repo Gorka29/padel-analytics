@@ -38,7 +38,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
 - [ ] T-120 — Grabar ≥ 3 partidos propios con consentimiento de los jugadores (deps: T-100) #human #data
-- [ ] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
+- [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
+  Hecho el 2026-11-29: `padel.io.detections` (cabecera `padel-detections` v1, registro de cierre,
+  `.jsonl.gz`, escritura atómica, validación estricta, migraciones). Ida y vuelta exacta con `padel.sim`.
 - [ ] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
 - [ ] T-130 — `padel bench`: harness de evaluación común (deps: T-005)
   Métricas del protocolo: pelota P/R/F1 a 4/8/15 px, eventos ±2 fotogramas, tracking (HOTA/IDF1 con TrackEval),

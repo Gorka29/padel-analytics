@@ -105,3 +105,30 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   inspecciona la velocidad interna; cobertura en la métrica; referencia de cambio de lado física, no
   circular; apariencias independientes + control sin apariencia; oclusión durante el cruce).
 - Nueva tarea T-009 (re-ID de apariencia real). 99 tests en verde.
+
+## 2026-11-29 — T-005 Formato `detections.jsonl` versionado
+
+- Nuevo `padel.io.detections`: cabecera `{"schema": "padel-detections", "schema_version": 1, fps,
+  image_size, source, producer, created_at, extra}`, una línea por fotograma y **registro de cierre
+  obligatorio** `{"end": true, "n_frames": N}` (detecta copias desde la GPU cortadas en un salto de línea).
+  `.jsonl.gz` transparente (lectura por bytes mágicos). API: `write_detections`, `DetectionsWriter`
+  (streaming), `read_detections`, `iter_detections` (perezoso).
+- Escritura atómica (temporal único con `mkstemp` + `fsync` + `os.replace`): un job interrumpido no deja
+  fichero ni temporal, y un resultado anterior queda intacto.
+- Validación estricta y simétrica en lector y escritor: números finitos (también NaN anidado en `extra`),
+  `conf` ∈ [0,1], bbox no invertida, 17 keypoints, `frame` creciente, `t` ≥ 0 no decreciente, claves
+  desconocidas = error, sin coerción silenciosa (`frame=1.7`, `track_id=3.9` → error; escalares numpy sí).
+  Errores con `fichero:línea`; E/S y gzip corrupto → `DetectionsFormatError`.
+- Versionado: versión más nueva → rechazo; más antigua → migración por registro (`_UPGRADERS`, vacío en v1;
+  mecanismo probado con una v2 ficticia).
+- `PlayerDetection.track_id` opcional: para los adaptadores de trackers de terceros en T-130.
+- Criterio: ida y vuelta **exacta** (igualdad de floats) de 120 fotogramas simulados con ruido, keypoints,
+  apariencias, `track_id`, pelota perdida (20 %) y persona fuera de pista, en `.jsonl` y `.jsonl.gz`; y
+  `track_players` sobre el fichero leído da posiciones idénticas (`assert_array_equal`) a las de memoria.
+- Revisión independiente: 7 fallos reales corregidos (cabecera no serializable dejaba `.tmp`, coerción
+  silenciosa en el escritor, truncado en límite de línea no detectable, errores de E/S sin envolver,
+  migración sin validar, temporal compartido entre escritores, NaN anidado aceptado) + menores (fsync,
+  iterador descartado sin cerrar, reutilización del escritor, `t` negativo). Además, encontrado por los
+  tests: el temporal `.gz.tmp` se escribía sin comprimir. Segunda pasada del revisor: 2 más (el fichero
+  final quedaba en 0600 por `mkstemp`; `AttributeError` de un upgrader escapaba sin línea).
+- 155 tests en verde (56 nuevos). Siguiente: T-130 (`padel bench`).

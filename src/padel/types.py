@@ -21,6 +21,7 @@ class PlayerDetection:
     conf: float
     keypoints: list[tuple[float, float, float]] | None = None  # (u, v, conf) formato COCO-17
     embedding: list[float] | None = None  # descriptor de apariencia opcional (re-id)
+    track_id: int | None = None  # id de un tracker externo (adaptadores de terceros, T-130)
 
     def foot_point(self) -> tuple[float, float]:
         """Aproximación en PÍXELES del punto de apoyo: media de tobillos o base-centro del bbox.
@@ -64,6 +65,7 @@ class FrameDetections:
                 conf=p["conf"],
                 keypoints=[tuple(k) for k in p["keypoints"]] if p.get("keypoints") else None,
                 embedding=p.get("embedding"),
+                track_id=p.get("track_id"),
             )
             for p in d.get("players", [])
         ]
