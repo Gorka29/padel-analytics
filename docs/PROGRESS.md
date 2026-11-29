@@ -513,3 +513,24 @@ implementación de `main`.
 - **Documentos:** `research/inventory/datasets.json` (entrada completa con hashes de los metadatos),
   `DATASET_INVENTORY.md`, `CAPABILITY_MATRIX.md`, `RESEARCH_FINDINGS.md` (Q4 respondida) y `REPOSITORY_AUDIT.md`.
 - **Siguiente:** T-105 (lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT).
+
+## 2026-11-29 — T-105 Lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT
+
+- **Cómo:** tres agentes `researcher` en paralelo, sólo lectura (clones fuera del repo, sin ejecutar código ni
+  cargar pesos). Afirmaciones clave revisadas a mano en los clones. Resultado en `MODEL_COMPARISON.md`
+  («Lectura a fondo») con [C]/[A] y commits: RF-DETR `2d89f9c` / 1.12.1 `f29e2a8`, trackers `642d6bf`, reid
+  `47dec86`, WASB `923462c`.
+- **RF-DETR:** exportación ONNX (opset 17) y TensorRT sin operadores propios; entrada fija múltiplo de 32 (S 512,
+  M 576), no cuadrada admitida; sin cifras de VRAM (hay que medir); pesos Apache-2.0 sólo según el README; el
+  paquete `rfdetr_plus` (PML) se usa solo si está instalado; activa TF32 en todo el proceso al importarse.
+- **roboflow/trackers:** 6 algoritmos (sin DeepSORT), Beta; sin forma de fijar 4 identidades; su ByteTrack no es
+  el original; Re-ID por defecto con pesos MOT17 (NC) y vuelta a pickle si falla la carga segura; evaluación
+  propia útil como segunda referencia para T-136; los benchmarks «Tuned» publicados eligen con el test.
+- **WASB-SBDT:** código MIT salvo `unet2d*.py` (GPL-3.0); pesos sin licencia en Google Drive y entrenados con
+  vídeo de terceros; 3 fotogramas a 288×512 (la pelota de 1080p queda en 1,6–3,2 px); el tracker del código no
+  usa la predicción del paper; entrenamiento no publicado; checkpoint elegido con los clips de evaluación.
+- **Backlog:** recomendaciones añadidas a T-132 (B-02), T-134 (B-01), T-135 (B-04) y T-140 (B-03);
+  `LICENSE_AUDIT.md` actualizado (WASB, rfdetr, trackers y reid).
+- **No verificado:** propiedades de los pesos de WASB en Drive (dominio inaccesible desde la sesión), VRAM real de
+  RF-DETR S/M y paridad de `trackers.eval` con TrackEval.
+- **Siguiente:** T-110 (calibración automática por líneas, sólo lectura).

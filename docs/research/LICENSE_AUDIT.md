@@ -29,14 +29,15 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | joao-padel_analytics | CC BY-NC-SA 4.0 | LICENSE | No |
 | padelytics-ai-system, muneebsaddal-… | Ninguna + código idéntico (por hash) a un repo NC-SA | hashes git | No |
 | yashsakhuja, shaylesh121, simrangupta, andresgilvicente | Ninguna | árbol del repo | No |
-| WASB-SBDT | MIT © 2023 NTT Communications | LICENSE | **Sí** (código). Pesos: por verificar |
+| WASB-SBDT | MIT © 2023 NTT Communications, salvo `models/unet2d*.py` (derivados de milesial/Pytorch-UNet, **GPL-3.0**) | LICENSE + cabeceras (T-105) | **Sí** el código MIT; no copiar `unet2d*`. **Pesos: sin licencia** (Google Drive, entrenados con vídeo de terceros): sólo fase personal |
 | PadelVic | "Research only" | README | Sólo I+D |
 | PadelTracker100 (etiquetas) | CC-BY-4.0 | API de Zenodo | Sí, con atribución (las etiquetas; no los vídeos) |
 | ultralytics 8.4.220 | AGPL-3.0 | PyPI | Fase personal sí; SaaS no sin licencia |
-| rfdetr 1.12.1 (N/S/M/L, Seg, Keypoint) | Apache-2.0 | LICENSE + README | **Sí** |
+| rfdetr 1.12.1 (N/S/M/L, Seg, Keypoint) | Apache-2.0 (código [C]); pesos Apache-2.0 sólo según el README [A] | LICENSE + README (T-105) | **Sí**, sin instalar `rfdetr_plus` |
 | rfdetr[plus] (A/F/P/XL/2XL) | PML 1.0 | README | No |
 | supervision 0.32.3 | MIT | PyPI | Sí |
-| trackers 2.7.1 | Apache-2.0 | LICENSE | Sí |
+| trackers 2.7.1 | Apache-2.0; partes adaptadas de OC-SORT, BoT-SORT, Deep-OC-SORT y TrackEval (MIT, sin sus textos) | LICENSE + cabeceras (T-105) | Sí, sin el extra `reid` |
+| reid 0.1.0 (extra de trackers) | Apache-2.0 (código); encoder por defecto entrenado con MOT17 (**CC BY-NC-SA 3.0**) | README + catálogo (T-105) | **No** sus pesos por defecto |
 | ByteTrack | MIT | LICENSE | Sí |
 | BoT-SORT | MIT | LICENSE | Sí |
 | boxmot 26.0.0 | AGPL-3.0 | PyPI | No (SaaS) |
