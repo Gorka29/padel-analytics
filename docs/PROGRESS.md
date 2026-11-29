@@ -63,3 +63,24 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   Generador determinista del plan: `scripts/harness/backlog_export.py`.
 - Pendiente (humano): borrar SCRUM-1..4 (ejemplos); el conector no ofrece borrado de issues.
 - Fuente de verdad: sigue siendo `docs/ROADMAP.md`; Jira es la vista del tablero.
+
+## 2026-11-29 — T-006 Punto de apoyo sin sesgo de perspectiva
+
+- Nuevo `padel.camera.CameraModel`: recupera K, R y C de la homografía (focal por mínimos cuadrados con
+  r1⟂r2 y |r1|=|r2|; sólo r1⟂r2 es degenerado con la cámara centrada) y elige el signo con la cámara por
+  encima del suelo (corregido tras la revisión: fallaba con la cámara sobre la pista).
+- `foot_to_court`: con tobillos, retroproyección al plano z = 0,08 m; sin ellos, eje vertical (punto de
+  fuga ↔ centro del bbox) y centro del apoyo = corte de la recta cámara→punto cercano con la tangente
+  desplazada el radio. El tracker lo usa si la calibración tiene `image_size` (si no, método antiguo; si la
+  cámara no se puede recuperar, aviso y método antiguo).
+- Simulador: jugador como cilindro (r = 0,2 m) con keypoints COCO-17.
+- Métricas (rejilla 10×20, 4 cámaras sintéticas): sin keypoints mediana ≤ 0,008 m y máx. ≤ 0,046 m; con
+  keypoints exacto. Método ingenuo en las mismas condiciones: mediana 0,206 m. Con 1 px de ruido: mediana
+  0,036 m (ingenuo 0,222 m).
+- **Limitación honesta:** el criterio sólo se cumple bajo los supuestos (tobillo 0,08 m, radio 0,20 m,
+  punto principal centrado), que comparten el simulador y el algoritmo. Sensibilidad medida y fijada en
+  tests: tobillo ±0,04 m → mediana 0,07–0,13 m; radio 0,15/0,25 → ~0,05 m; punto principal (+20, −15) px →
+  ~0,14 m. Nuevas tareas T-007 (calibrar cuerpo con PT100/PadelVic) y T-008 (intrínsecos de la cámara).
+- Revisión independiente: 6 fallos reales corregidos (signo de la cámara, test circular → tests de
+  sensibilidad, try/except en el tracker + tests del tracker, desplazamiento acotado, keypoints sin
+  confianza). 80 tests en verde.

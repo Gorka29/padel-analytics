@@ -103,17 +103,38 @@ def simulate_ball(
     return np.array(ts), np.array(pos), events
 
 
-def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7):
-    """Bbox en imagen de un jugador de pie en (x, y)."""
+# Esqueleto COCO-17 de un jugador de pie, relativo a su posición en el suelo: (dx, dz) en metros.
+# Orden COCO: nariz, ojos (2), orejas (2), hombros (2), codos (2), muñecas (2), caderas (2),
+# rodillas (2), tobillos (2).
+COCO17_OFFSETS = [
+    (0.0, 1.70),
+    (-0.03, 1.73),
+    (0.03, 1.73),
+    (-0.08, 1.70),
+    (0.08, 1.70),
+    (-0.20, 1.45),
+    (0.20, 1.45),
+    (-0.25, 1.15),
+    (0.25, 1.15),
+    (-0.25, 0.90),
+    (0.25, 0.90),
+    (-0.12, 0.95),
+    (0.12, 0.95),
+    (-0.12, 0.50),
+    (0.12, 0.50),
+    (-0.12, 0.08),
+    (0.12, 0.08),
+]
+BODY_RADIUS = 0.20
+BODY_HEIGHT = 1.80
+
+
+def player_bbox(cam: Camera, xy, height: float = BODY_HEIGHT, radius: float = BODY_RADIUS):
+    """Bbox en imagen de un jugador modelado como cilindro vertical (como lo vería un detector)."""
     x, y = xy
-    pts = np.array(
-        [
-            [x - width / 2, y, 0],
-            [x + width / 2, y, 0],
-            [x - width / 2, y, height],
-            [x + width / 2, y, height],
-        ]
-    )
+    ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    ring = np.c_[x + radius * np.cos(ang), y + radius * np.sin(ang)]
+    pts = np.vstack([np.c_[ring, np.zeros(len(ring))], np.c_[ring, np.full(len(ring), height)]])
     uv = cam.project(pts)
     return (
         float(uv[:, 0].min()),
@@ -121,6 +142,13 @@ def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7):
         float(uv[:, 0].max()),
         float(uv[:, 1].max()),
     )
+
+
+def player_keypoints(cam: Camera, xy, conf: float = 0.9):
+    """Keypoints COCO-17 (u, v, conf) de un jugador de pie de frente a la cámara."""
+    x, y = xy
+    pts = np.array([[x + dx, y, dz] for dx, dz in COCO17_OFFSETS])
+    return [(float(u), float(v), conf) for u, v in cam.project(pts)]
 
 
 def make_frames(
@@ -132,6 +160,7 @@ def make_frames(
     ball_noise_px: float = 1.0,
     ball_drop_rate: float = 0.0,
     extra_people: list[tuple[float, float]] | None = None,
+    with_keypoints: bool = False,
 ) -> list[FrameDetections]:
     """Convierte ground truth en detecciones como las daría el detector."""
     rng = rng or np.random.default_rng(0)
@@ -141,7 +170,10 @@ def make_frames(
         if players_xy:
             for xy in players_xy.values():
                 if not np.isnan(xy[k]).any():
-                    players.append(PlayerDetection(bbox=player_bbox(cam, xy[k]), conf=0.9))
+                    kps = player_keypoints(cam, xy[k]) if with_keypoints else None
+                    players.append(
+                        PlayerDetection(bbox=player_bbox(cam, xy[k]), conf=0.9, keypoints=kps)
+                    )
         for xy in extra_people or []:
             players.append(PlayerDetection(bbox=player_bbox(cam, xy), conf=0.6))
         ball = None

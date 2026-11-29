@@ -12,6 +12,7 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -65,6 +66,16 @@ class PlayerTracker:
         vel_smoothing: float = 0.5,
     ):
         self.calib = calib
+        # Con image_size se recupera la cámara y se usa el punto de apoyo corregido (T-006);
+        # sin ella, se cae al método antiguo (base-centro del bbox), sesgado por perspectiva.
+        self._camera = None
+        if calib.image_size is not None:
+            try:
+                self._camera = calib.camera
+            except ValueError as exc:  # homografía real ruidosa o focal imposible
+                warnings.warn(
+                    f"No se pudo recuperar la cámara ({exc}); se usa la base del bbox", stacklevel=2
+                )
         self.court_margin = court_margin
         self.gate_m = gate_m
         self.max_speed = max_speed
@@ -87,7 +98,10 @@ class PlayerTracker:
     def _project(self, fd: FrameDetections):
         out = []
         for det in fd.players:
-            xy = self.calib.to_court(det.foot_point())[0]
+            if self._camera is not None:
+                xy = self._camera.foot_to_court(det.bbox, det.keypoints)
+            else:
+                xy = self.calib.to_court(det.foot_point())[0]
             if in_court(xy, self.court_margin):
                 emb = np.asarray(det.embedding, float) if det.embedding is not None else None
                 out.append((xy, det.conf, emb, det.bbox))

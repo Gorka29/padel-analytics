@@ -85,13 +85,27 @@ class CourtCalibration:
 
     H_img2court: np.ndarray
     reprojection_error_m: float = 0.0
+    image_size: tuple[int, int] | None = None  # (ancho, alto) en píxeles; necesario para `camera`
 
     @property
     def H_court2img(self) -> np.ndarray:
         return np.linalg.inv(self.H_img2court)
 
+    @property
+    def camera(self):
+        """Cámara completa recuperada de la homografía (requiere `image_size`). Ver padel.camera."""
+        if self.image_size is None:
+            raise ValueError("La calibración no tiene image_size: no se puede recuperar la cámara")
+        from padel.camera import CameraModel
+
+        return CameraModel.from_homography(self.H_court2img, self.image_size)
+
     @classmethod
-    def from_points(cls, image_points: dict[str, tuple[float, float]]) -> CourtCalibration:
+    def from_points(
+        cls,
+        image_points: dict[str, tuple[float, float]],
+        image_size: tuple[int, int] | None = None,
+    ) -> CourtCalibration:
         names = [n for n in image_points if n in REFERENCE_POINTS]
         unknown = set(image_points) - set(REFERENCE_POINTS)
         if unknown:
@@ -102,14 +116,19 @@ class CourtCalibration:
         # error MÁXIMO en metros sobre los puntos usados (con 4 puntos siempre es ~0:
         # sólo informa cuando hay puntos redundantes)
         err = float(np.max(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
-        return cls(H_img2court=H, reprojection_error_m=err)
+        return cls(
+            H_img2court=H,
+            reprojection_error_m=err,
+            image_size=tuple(image_size) if image_size else None,
+        )
 
     @classmethod
     def load(cls, path: str | Path) -> CourtCalibration:
         data = json.loads(Path(path).read_text())
+        size = tuple(data["image_size"]) if data.get("image_size") else None
         if "H_img2court" in data:
-            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0))
-        return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()})
+            return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size)
+        return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(
@@ -117,6 +136,7 @@ class CourtCalibration:
                 {
                     "H_img2court": self.H_img2court.tolist(),
                     "reprojection_error_m": self.reprojection_error_m,
+                    "image_size": list(self.image_size) if self.image_size else None,
                 },
                 indent=2,
             )

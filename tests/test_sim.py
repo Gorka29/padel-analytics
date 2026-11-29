@@ -66,18 +66,17 @@ def test_wall_rebound_keeps_ball_inside():
     assert (P[:, 0] >= -1e-9).all() and (P[:, 0] <= COURT_WIDTH + 1e-9).all()
 
 
-def test_player_bbox_foot_point_back_projects(cam):
-    calib = CourtCalibration.from_points(cam.reference_image_points())
-    from padel.types import PlayerDetection
+def test_player_bbox_and_keypoints_shape(cam):
+    from padel.sim import player_keypoints
 
-    # Jugador en el eje de la cámara (x=5): la base-centro del bbox es exactamente el pie.
-    # Fuera del eje la perspectiva inclina el cuerpo y la base-centro se sesga (hasta
-    # ~0,39 m en las esquinas cercanas): ver T-006.
-    for xy in [(5.0, 3.0), (5.0, 8.0), (5.0, 16.0), (5.0, 18.5)]:
+    for xy in [(2.0, 3.0), (7.5, 8.0), (3.0, 16.0)]:
         bb = player_bbox(cam, xy)
         assert bb[0] < bb[2] and bb[1] < bb[3]
-        foot = PlayerDetection(bbox=bb, conf=1.0).foot_point()
-        np.testing.assert_allclose(calib.to_court(foot)[0], xy, atol=1e-6)
+        kps = player_keypoints(cam, xy)
+        assert len(kps) == 17
+        # los tobillos (15, 16) quedan dentro del bbox y cerca de su borde inferior
+        for u, v, c in kps[15:]:
+            assert bb[0] <= u <= bb[2] and bb[1] <= v <= bb[3] and c > 0.5
     # un jugador lejano se ve más pequeño
     h_near = np.subtract(*player_bbox(cam, (5, 3))[3:1:-1])
     h_far = np.subtract(*player_bbox(cam, (5, 17))[3:1:-1])

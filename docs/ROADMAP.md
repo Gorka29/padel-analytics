@@ -50,11 +50,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Escenarios: 4 jugadores moviéndose; cruces entre compañeros; 1 s sin detección de un jugador; público fuera
   de pista (`extra_people`); cambio de lado de ambas parejas. Criterio: 0 cambios de identidad, error medio
   < 5 cm sin ruido, cambio de lado detectado con ±1 s.
-- [ ] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
+- [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Hallado en T-001: con sólo bbox, la base-centro proyectada se desvía del pie real una mediana de 0,087 m y
   hasta 0,39 m (esquinas cercanas) con `Camera.default()`. (a) `sim.make_frames` genera keypoints COCO-17
   (al menos tobillos); (b) corregir el fallback sin keypoints. Criterio: error del pie < 0,05 m (mediana) y
   < 0,10 m (máx.) en una rejilla de 10×20 posiciones, con y sin keypoints.
+  Hecho 2026-11-29 (`padel.camera`): cumplido en 4 cámaras sintéticas (sin kp: mediana ≤ 0,8 cm, máx.
+  ≤ 4,6 cm; con kp: exacto) **bajo los supuestos** tobillo 0,08 m, radio 0,20 m y punto principal centrado.
+  Sensibilidad fijada en tests; calibrarlos es T-007/T-008.
+- [ ] T-007 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-006)
+  Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
+  PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
+  comparado con el método ingenuo. Tobillo real ±0,04 m ya da medianas de 0,07–0,13 m (tests).
+- [ ] T-008 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-006, T-100)
+  Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
+  Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
+  calibración (parte alta de los cristales del fondo, postes de la red). Criterio: error del pie con la
+  cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
 - [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002)
   CPU. Detecciones simuladas a partir de la GT (ruido, fallos y falsos positivos calibrados). Comparar nuestro
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.

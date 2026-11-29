@@ -23,7 +23,11 @@ class PlayerDetection:
     embedding: list[float] | None = None  # descriptor de apariencia opcional (re-id)
 
     def foot_point(self) -> tuple[float, float]:
-        """Punto de apoyo en el suelo: media de tobillos si son fiables, si no base del bbox."""
+        """Aproximación en PÍXELES del punto de apoyo: media de tobillos o base-centro del bbox.
+
+        Sesgada por perspectiva (hasta decenas de cm en pista). Para posiciones en metros usa
+        `CourtCalibration.camera.foot_to_court(bbox, keypoints)` (T-006).
+        """
         if self.keypoints and len(self.keypoints) >= 17:
             ankles = [self.keypoints[15], self.keypoints[16]]
             good = [(u, v) for u, v, c in ankles if c >= 0.5]
