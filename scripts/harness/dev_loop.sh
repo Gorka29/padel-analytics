@@ -103,12 +103,41 @@ PY
 }
 
 # ---------------------------------------------------------------- bucle
-# Nunca se borra trabajo: si un paso deja cambios sin confirmar, se guardan en un stash con nombre.
+# Nunca se borra trabajo: si un paso deja cambios RASTREADOS sin confirmar, se guardan en un stash con
+# nombre. Los ficheros sin seguimiento no se tocan nunca (pueden ser del usuario: clones, notas, datos).
 save_leftovers() {
-  if [ -n "$(git status --porcelain)" ]; then
-    local name="harness: paso $1 interrumpido $(date '+%F %T')"
-    git stash push -q --include-untracked -m "$name" -- . ':(exclude).harness' ':(exclude).venv' || true
-    log "  Cambios sin confirmar guardados en el stash «$name» (git stash list)."
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    local name
+    name="harness: paso $1 interrumpido $(date '+%F %T')"
+    git stash push -q -m "${name}" || true
+    log "  Cambios rastreados sin confirmar guardados en el stash «${name}» (git stash list)."
+  fi
+  return 0
+}
+
+# macOS no trae `timeout` (GNU coreutils): se usa `gtimeout` (brew install coreutils) o, si no, perl.
+# Al vencer el plazo se envía INT (como `timeout --signal=INT`), y KILL 10 s después; sale con 124.
+run_with_timeout() {
+  local secs=$1
+  shift
+  if [ -z "${RWT_FORCE_PERL:-}" ] && command -v timeout >/dev/null 2>&1; then
+    timeout --signal=INT "$secs" "$@"
+  elif [ -z "${RWT_FORCE_PERL:-}" ] && command -v gtimeout >/dev/null 2>&1; then
+    gtimeout --signal=INT "$secs" "$@"
+  else
+    perl -MPOSIX=WNOHANG -e '
+      my $secs = shift @ARGV;
+      my $pid = fork() // die "fork: $!";
+      if ($pid == 0) { exec { $ARGV[0] } @ARGV or exit 127 }
+      local $SIG{ALRM} = sub {
+        kill "INT", $pid;
+        for (1 .. 10) { exit 124 if waitpid($pid, WNOHANG) > 0; sleep 1 }
+        kill "KILL", $pid; waitpid($pid, 0); exit 124;
+      };
+      alarm $secs;
+      waitpid($pid, 0);
+      exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+    ' "$secs" "$@"
   fi
 }
 
@@ -122,7 +151,7 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
         --output-format stream-json --verbose)
   [ -n "$MODEL" ] && args+=(--model "$MODEL")
   set +e
-  timeout --signal=INT "$ITER_TIMEOUT" claude "${args[@]}" > "$logfile" 2>&1
+  run_with_timeout "$ITER_TIMEOUT" claude "${args[@]}" > "$logfile" 2>&1
   rc=$?
   set -e
 
