@@ -81,7 +81,8 @@ def test_sc3_sha_mismatch(tmp_path):
     assert other[:12] in str(e.value) and SHA[:12] in str(e.value)
 
 
-@pytest.mark.parametrize("lic", ["CC-BY-NC-SA-4.0", "UNKNOWN", "", "research only"])
+@pytest.mark.parametrize("lic", ["CC-BY-NC-SA-4.0", "UNKNOWN", "", "research only",
+                                 "\u0131t", "m\u0131t", "\u017fome", "CC-BY-4.0\u200b"])
 def test_sc4_dataset_license(tmp_path, lic):
     c = valid_card()
     c["datasets"].append({"name": "BadSet", "license": lic})
@@ -123,6 +124,8 @@ def test_sc5_corrupt_json(tmp_path):
 
 @pytest.mark.parametrize("patch", [
     {"version": 2},
+    {"version": 1.0},
+    {"version": True},
     {"weights_sha256": "xyz"},
     {"training_commit": "zzz"},
     {"usage": "other"},

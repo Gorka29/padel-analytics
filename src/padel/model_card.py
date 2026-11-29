@@ -82,7 +82,10 @@ def _invalid(detail: str) -> ModelCardError:
 
 
 def _normalize_license(lic: str) -> str:
-    return re.sub(r"[\s_]+", "-", lic.strip().upper())
+    lic = lic.strip()
+    if not lic.isascii():  # `upper()` mapea "ı"->"I", "ſ"->"S": nunca una licencia permitida
+        return "NON-ASCII"
+    return re.sub(r"[\s_]+", "-", lic.upper())
 
 
 def read_card(path: str | Path) -> ModelCard:
@@ -97,7 +100,7 @@ def read_card(path: str | Path) -> ModelCard:
     if raw.get("schema") != SCHEMA:
         raise _invalid(f"campo 'schema' debe ser {SCHEMA!r}")
     version = raw.get("version")
-    if isinstance(version, bool) or version != VERSION:
+    if type(version) is not int or version != VERSION:
         raise _invalid(f"campo 'version' debe ser {VERSION} (recibido {version!r})")
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
