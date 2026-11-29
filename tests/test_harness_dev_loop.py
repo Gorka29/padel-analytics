@@ -10,6 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from harness_fakes import run_dev_loop
+
 ROOT = Path(__file__).resolve().parents[1]
 DEV_LOOP = ROOT / "scripts/harness/dev_loop.sh"
 
@@ -65,3 +67,96 @@ def test_leftovers_stash_tracked_changes_and_never_touch_untracked(tmp_path):
     assert "harness: paso 1 interrumpido" in stashes
     shown = bash("git stash show --include-untracked --name-only stash@{0}", cwd=tmp_path, env=env).stdout
     assert shown.split() == ["a.txt"]
+
+
+# ---------------------------------------------------------------- bucle completo con `claude` simulado
+
+def _res(verdict: str) -> dict:
+    return {"result": f"hecho\nRESULT: tl T-001 — {verdict}"}
+
+
+def _log(tmp_path: Path) -> str:
+    return (tmp_path / "repo/.harness/dev_loop.log").read_text()
+
+
+def _check_argv(calls: list[dict]) -> None:
+    for c in calls:
+        assert "-p" in c["argv"] and any(a.startswith("/sprint next") for a in c["argv"])
+        assert "--output-format" in c["argv"] and "stream-json" in c["argv"]
+
+
+def _no_gh(tmp_path: Path) -> None:
+    assert not (tmp_path / "gh.log").exists()
+
+
+def test_dl1_idle_ends_loop(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_res("idle")])
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 1
+    assert "Nada accionable" in _log(tmp_path)
+    _check_argv(calls)
+    _no_gh(tmp_path)
+
+
+def test_dl2_locked_ends_loop(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_res("locked")])
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 1
+    assert "bloqueo del sprint" in _log(tmp_path)
+    _check_argv(calls)
+    _no_gh(tmp_path)
+
+
+def test_dl3_waiting_sleeps_then_continues(tmp_path):
+    p, calls, sleeps = run_dev_loop(tmp_path, [_res("waiting"), _res("idle")])
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 2
+    assert sleeps == ["7"]
+    _check_argv(calls)
+    _no_gh(tmp_path)
+
+
+def test_dl4_too_many_failures_stops_with_2(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_res("failed"), _res("failed"), _res("idle")])
+    assert p.returncode == 2, p.stderr
+    assert len(calls) == 2
+    assert "Demasiados fallos" in _log(tmp_path)
+    _check_argv(calls)
+    _no_gh(tmp_path)
+
+
+def test_dl5_usage_limit_without_reset_waits_and_repeats_step(tmp_path):
+    limit = {"result": "Claude AI usage limit reached", "is_error": True}
+    p, calls, sleeps = run_dev_loop(tmp_path, [limit, _res("idle")], MAX_ITERS="1")
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 2
+    assert sleeps == ["11"]
+    _check_argv(calls)
+    _no_gh(tmp_path)
+
+
+def test_dl6_usage_limit_with_reset_waits_until_reset_plus_60(tmp_path):
+    reset = int(time.time()) + 600
+    limit = {"result": f"Claude AI usage limit reached|{reset}", "is_error": True}
+    p, calls, sleeps = run_dev_loop(tmp_path, [limit, _res("idle")], MAX_ITERS="1")
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 2
+    assert len(sleeps) == 1 and 655 <= int(sleeps[0]) <= 661, sleeps
+    _check_argv(calls)
+    _no_gh(tmp_path)
+
+
+def test_dl7_leftovers_tracked_are_stashed_untracked_stay(tmp_path):
+    dirty = {"result": "sin veredicto", "touch": ["a.txt", "notas.md"]}
+    p, calls, _ = run_dev_loop(tmp_path, [dirty, _res("idle")])
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 2
+    repo = tmp_path / "repo"
+    stashes = bash("git stash list", cwd=repo).stdout
+    assert "harness: paso 1 interrumpido" in stashes
+    shown = bash("git stash show --name-only stash@{0}", cwd=repo).stdout
+    assert shown.split() == ["a.txt"]
+    assert (repo / "notas.md").exists()
+    assert (repo / "a.txt").read_text() == "a\n"
+    _check_argv(calls)
+    _no_gh(tmp_path)
