@@ -26,10 +26,6 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   fondo/laterales detectadas ≥ 85 %.
 - [x] T-004 — CI en GitHub Actions: ruff + pytest (sin gpu/e2e) en cada push/PR (deps: T-001)
 - [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
-- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
-  Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
-  de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
-  resultado que el lector actual en un test de ida y vuelta.
 - [ ] T-006 — ADR de licencias: Ultralytics AGPL-3.0 (uso personal vs SaaS: licencia Enterprise, publicar código o detector alternativo) y licencias de datasets externos (deps: —) #human
   Origen: `docs/ANALISIS_CVZONE.md` §2. Entregable: ADR en `docs/ARCHITECTURE.md` con la opción elegida.
 - [ ] T-007 — Punto de apoyo de los jugadores sin sesgo de perspectiva: `sim.player_bbox` genera keypoints COCO (al menos tobillos) y recorta el bbox a la imagen; `foot_point` usa tobillos y, sin ellos, corrige el sesgo del centro del bbox (deps: T-001)
@@ -99,6 +95,10 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-030 — `detection/players.py`: wrapper YOLO-Pose (ultralytics) → `PlayerDetection` con keypoints (deps: T-005) #gpu
 - [ ] T-031 — `detection/ball.py`: interfaz común + YOLO fine-tuned + TrackNet (3 fotogramas apilados) (deps: T-005) #gpu
 - [ ] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
+- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
+  Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
+  de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
+  resultado que el lector actual en un test de ida y vuelta.
 - [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032)
 - [ ] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032)
 - [ ] T-035 — Docker GPU (`docker/Dockerfile.gpu`) con CUDA/cuDNN y exportación TensorRT FP16; benchmark fps (deps: T-030, T-031) #gpu
