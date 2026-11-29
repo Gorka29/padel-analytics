@@ -279,7 +279,7 @@ def test_h2_malformed_inputs_exit_2(tmp_path, capsys, policy, graph, packages):
 
 def test_m2_duplicate_normalized_names_take_worst(tmp_path, capsys):
     pk = [pkg("Foo_Bar", "GPL-3.0"), pkg("foo.bar", "MIT")]
-    code, out = run(tmp_path, capsys, pk, ["foo-bar"])
+    code, _ = run(tmp_path, capsys, pk, ["foo-bar"])
     assert code == 1
     pk.reverse()
     code, _ = run(tmp_path, capsys, pk, ["foo-bar"])
