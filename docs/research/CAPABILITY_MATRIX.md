@@ -63,7 +63,7 @@ Separamos **mejor referencia técnica** (para estudiar) de **mejor opción reuti
 | Pelota (detección) | PAN (evaluación honesta), MIC (tesis) | WASB-SBDT (MIT, entrenamiento/evaluación), código MIT de MIC, RF-DETR/YOLO fine-tuned | **No hay ningún peso de pelota de pádel con licencia utilizable.** Hay que entrenar (T-140). |
 | Trayectorias | MIC (parábolas), PAN (balística) | MIC (MIT) | Candidato claro a reutilizar con atribución. |
 | Botes / paredes | PDX, PAN | propio (semilla) + ideas de PDX | Sin etiquetas públicas de botes: hay que etiquetar. |
-| Audio | Paper de Decorte (F1 = 0,92), PAN | propio a partir del paper | Dataset de cámara fija con audio de Play Sports (licencia por verificar). |
+| Audio | Paper de Decorte (F1 = 0,92), PAN | propio a partir del paper | Dataset de plano fijo con audio de Play Sports: 99 rallies, 2377 golpes, sin licencia declarada (T-103). |
 | Golpes | PTK100 (etiquetas), JOA | propio (TCN/LSTM sobre pose + trayectoria) | Las etiquetas de PadelTracker100 (CC-BY-4.0) cubren derecha/revés/remate/saque/dejada. |
 | Puntos / ganador / marcador | PAN (reglas FIP + revisión humana) | propio | Copiar el **diseño** (revisión humana), no el código. |
 | Tiempo real / RTSP | PAN (modo live con OpenCV) | FFmpeg / GStreamer + diseño propio | Sólo PAN lo intenta; sin cifras de latencia. Diseño propio con reconexión y descarte medido de fotogramas. |

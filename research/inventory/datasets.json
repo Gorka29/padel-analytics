@@ -131,11 +131,59 @@
   {
    "id": "decorte-playsports-hits",
    "url": "https://cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3",
-   "paper": "Decorte et al., CVPRW 2024",
-   "source": "5 h 28 min de partidos (Play Sports): resúmenes de highlights + 2 partidos completos, CÁMARA FIJA, con audio",
-   "annotations": "golpes (completo) y qué jugador golpea (parcial)",
-   "license": "unverified",
-   "evidence": "paper leído; enlace no descargado ni comprobado"
+   "paper": "Decorte et al., Multi-Modal Hit Detection and Positional Analysis in Padel Competitions, CVPRW 2024, pp. 3306-3314",
+   "docs_repo": {
+    "url": "https://github.com/robbedec/datasets/tree/master/CVsports/Padel",
+    "sha": "d580b18db21d80988027ff8d114ed7907ae39b1f"
+   },
+   "license": {
+    "declared": "NINGUNA: ni el README del enlace, ni el repositorio robbedec/datasets (sin fichero LICENSE), ni el paper declaran licencia",
+    "paper_statement": "«Thanks to the cooperation of Play Sports, we are able to publicly release …» (sección 3)",
+    "rights_holder": "Play Sports (emisión); torneos profesionales de 2023",
+    "usage_proposal": "fase personal: evaluación e investigación sin redistribuir (B-05); modelos entrenados con él = research_only; producto/SaaS: no sin permiso escrito (decisión en T-153)"
+   },
+   "license_evidence": "verified (ausencia de licencia comprobada el 2026-11-29: README, repositorio y paper)",
+   "source": "99 rallies de resúmenes de highlights de 11 torneos de 2023 (Vigo 17, Bruselas 12, Madrid 11, Málaga 10, Finlandia 10, Ámsterdam 9, Malmö 7, Alemania 7, Valladolid 6, Menorca 6, Valencia 4); 55,5 min de rally en total (mediana 31,4 s, 5,0–80,4 s); marcador tapado",
+   "video": "MP4 H.264 1920x1080 a 25 fps + audio AAC mono 48 kHz (ffprobe sobre 20230528_VIGO_13.mp4)",
+   "camera_type": "broadcast, plano general fijo",
+   "fixed_camera": "por torneo: la cámara no se mueve dentro de un torneo (una homografía por torneo), distinta entre torneos; los rallies con cambio de plano se excluyeron",
+   "size_bytes": 2236000000,
+   "files": [
+    {
+     "name": "rallies/*.mp4",
+     "count": 99,
+     "bytes_total_approx": 2236000000
+    },
+    {
+     "name": "metadata/rallies.csv",
+     "bytes": 3848,
+     "sha256": "31b20d5e823eb462f91f3b5270583da2ad192b0d7ce041ff8aa56186518802d7"
+    },
+    {
+     "name": "metadata/hits.csv",
+     "bytes": 158464,
+     "sha256": "fd5b3b74f732418247e944a0d348fd3e27dc63b8ac933b8f60f068f5f1e5a3c0"
+    },
+    {
+     "name": "metadata/hit_assignments.xlsx",
+     "bytes": 13221,
+     "sha256": "a46f71f83eed842186c7104c80ba9da0d4cc48a2f1b8ab3506409475e7db94dc"
+    },
+    {
+     "name": "README.md",
+     "bytes": 1990,
+     "sha256": "6c814222e7c55c9504e0ad44aaa916f25b7ae4f324e28b329be4587351375417"
+    }
+   ],
+   "annotations_verified": {
+    "hits": "2377 ventanas de golpe (inicio/fin en s, mediana 0,37 s) en los 99 rallies; clase única 'hit'",
+    "hit_player": "hit_assignments.xlsx: ~320 filas (paper: 319) con t1p1/t1p2/t2p1/t2p2 = arriba-izq./arriba-der./abajo-izq./abajo-der.",
+    "rallies": "rallies.csv: inicio/fin de cada rally en el vídeo del torneo sin cortar (no publicado)",
+    "ball": "no hay anotaciones de pelota ni de botes"
+   },
+   "discrepancies": "el paper anuncia 5 h 28 min con 2 partidos completos «con comentarios»; el enlace sólo contiene los 99 rallies (2,24 GB, 55,5 min)",
+   "evidence": "[E] listado WebDAV del enlace, metadatos descargados y un vídeo analizado con ffprobe; [C] README y repositorio en d580b18; [A] paper (sección 3 y tabla 1). Vídeos no descargados (2,24 GB)",
+   "split_advice": "por torneo (cámara, sala y audio distintos), nunca por rally ni por fotograma; el repositorio parte por fichero"
   },
   {
    "id": "michele98-wpt-ball",
