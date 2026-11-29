@@ -61,6 +61,13 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
 - [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
 - [ ] T-023 — Marcador: juegos, sets, punto de oro opcional; cambios de lado coherentes con el marcador (deps: T-022, T-002)
+- [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
+  Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
+  si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
+  Criterio: criterio de T-003 con arrastre realista (Cd≈0,55, pelota de 57 g y 6,5 cm) y con 2 cámaras distintas.
+- [ ] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
+  Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
+  Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s.
 - [ ] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (excluyendo el fotograma del contacto, con control de suavidad y ángulo mínimo), comparado con el actual sobre `padel.sim` (deps: T-003)
   Origen: idea de CVZone (`docs/ANALISIS_CVZONE.md` §6.3). Criterio: mismas métricas que T-003 sobre
   las mismas ≥20 trayectorias; se queda el mejor (o la combinación) y se documenta la comparación con cifras.
