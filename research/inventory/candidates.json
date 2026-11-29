@@ -1,0 +1,21 @@
+{
+  "schema": "padel-candidates/v1",
+  "repos": [
+    {"id": "cvzone-padel", "url": null, "priority": "P0", "kind": "pipeline", "access": "paid", "notes": "CV Academy (computervision.zone). Código y modelos tras membresía. Vídeo: https://www.youtube.com/watch?v=d0FHzIMlWYg"},
+    {"id": "padex", "url": "https://github.com/rondo-labs/Padex", "priority": "P0", "kind": "pipeline"},
+    {"id": "padeltracker", "url": "https://github.com/HugoFernandezz/PadelTracker", "priority": "P0", "kind": "pipeline"},
+    {"id": "padel-cv-pipeline", "url": "https://github.com/FilDro/padel-cv-pipeline", "priority": "P0", "kind": "pipeline"},
+    {"id": "padel_analyzer", "url": "https://github.com/jpliem/padel_analyzer", "priority": "P1", "kind": "pipeline"},
+    {"id": "ball_tracking_padel", "url": "https://github.com/michele98/ball_tracking_padel", "priority": "P1", "kind": "ball"},
+    {"id": "yashsakhuja-padel-analytics", "url": "https://github.com/yashsakhuja/Padel-Analytics", "priority": "P1", "kind": "pipeline"},
+    {"id": "padelytics-ai-system", "url": "https://github.com/Padelytics/Padel-AI-System", "priority": "P1", "kind": "pipeline"},
+    {"id": "shaylesh121-padel-analytics", "url": "https://github.com/shaylesh121/padel-analytics", "priority": "P1", "kind": "pipeline"},
+    {"id": "joao-padel_analytics", "url": "https://github.com/Joao-M-Silva/padel_analytics", "priority": "P1", "kind": "pipeline"},
+    {"id": "muneebsaddal-padel-analytics-system", "url": "https://github.com/muneebsaddal/Padel-Analytics-System", "priority": "P1", "kind": "pipeline"},
+    {"id": "simrangupta-padel-analytics", "url": "https://github.com/Simrangupta001/padel-analytics", "priority": "P1", "kind": "pipeline"},
+    {"id": "andresgilvicente-padel-ai-system", "url": "https://github.com/andresgilvicente/padel-ai-system", "priority": "P1", "kind": "pipeline"},
+    {"id": "awesome-padel", "url": "https://github.com/EtimfonIkpong/Awesome-Padel", "priority": "P1", "kind": "list"},
+    {"id": "wasb-sbdt", "url": "https://github.com/nttcom/WASB-SBDT", "priority": "P1", "kind": "ball"},
+    {"id": "padelvic", "url": "https://github.com/UPC-ViRVIG/PadelVic", "priority": "P1", "kind": "dataset"}
+  ]
+}

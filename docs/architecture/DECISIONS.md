@@ -1,0 +1,75 @@
+# Decisiones de arquitectura (ADR)
+
+Formato: contexto → decisión → estado → evidencia → cómo revertirla.
+Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
+
+## ADR-001 — Separar detect (GPU) y analyze (CPU) por un fichero de detecciones
+
+- **Estado:** aceptada (semilla).
+- **Decisión:** la etapa GPU produce `detections.jsonl` (o Parquet); el análisis lo consume.
+- **Motivo:** iterar el análisis sin repetir la inferencia, reproducibilidad, y Mac para analizar con PC para
+  inferir.
+
+## ADR-002 — Velocidad de pelota sólo "horizontal estimada"
+
+- **Estado:** aceptada.
+- **Decisión:** no se publica ninguna velocidad 3D como medida.
+- **Motivo:** con una cámara sólo los botes y los golpes tienen posición real. Lo confirman la tesis de la UPC y
+  padel_analyzer, que necesita supuestos balísticos.
+
+## ADR-003 — Simulador sintético para tests de algoritmos
+
+- **Estado:** aceptada (T-001).
+- **Límite:** el sintético valida la lógica, no la percepción. Los benchmarks reales (B-0x) son obligatorios
+  antes de cualquier decisión de modelo.
+
+## ADR-004 — Claude (suscripción Max) sólo para desarrollo y orquestación; inferencia sin tokens
+
+- **Estado:** aceptada (principio *zero-token inference*).
+- **Decisión:** ningún LLM ni VLM en el camino de inferencia. Si algún día se usa un VLM local para auditoría
+  (como padel_analyzer), será offline, opcional y nunca puntuará.
+
+## ADR-005 — Base tecnológica: **opción D (pipeline modular propio combinando componentes) + E donde haga falta**
+
+- **Estado:** **propuesta, pendiente de benchmark**. No es definitiva hasta tener B-01 a B-03.
+- **Opciones evaluadas:**
+
+| Opción | Veredicto provisional | Motivo principal |
+|---|---|---|
+| A. Partir de CVZone | **No evaluable** | Sin acceso. Condiciones de uso desconocidas. Se reevalúa con T-101. |
+| B. Partir de Padex | No como base | GPL-3.0; diseñado para broadcast y offline (~5 fps [A]); pesos sin procedencia. **Sí** como referencia de interfaces y esquemas. |
+| C. Partir de otro repo | No | padel_analyzer es el más completo, pero no tiene licencia; los demás, sin licencia o NC-SA. |
+| **D. Pipeline modular** | **Recomendada** | Los componentes clave con licencia limpia existen (RF-DETR, trackers, WASB, código MIT de trayectorias) y nuestra semilla ya separa las etapas. |
+| E. Componentes propios | Complementaria | Necesario en tracking con restricciones de pádel, eventos, reglas, tiempo real y RTSP, donde nadie ofrece nada reutilizable. |
+
+- **Criterios que podrían cambiarla:**
+  - Si CVZone resulta tener licencia de uso aceptable y su pipeline, ejecutado en nuestra cámara, supera a la
+    opción D en B-01 a B-03 con margen → reevaluar A como acelerador de la fase personal.
+  - Si el autor de padel_analyzer concede licencia → adoptar su motor de reglas y su UI de revisión.
+- **Evidencia que falta:** B-01, B-02, B-03 y B-04 (ver `docs/benchmarks/BENCHMARK_PROTOCOL.md`).
+
+## ADR-006 — Detector detrás de una interfaz; Ultralytics sólo como opción intercambiable
+
+- **Estado:** propuesta.
+- **Motivo:** AGPL-3.0 (`LICENSE_AUDIT.md`). RF-DETR (Apache-2.0) es la alternativa a comparar en B-01.
+
+## ADR-007 — Pesos de terceros: nunca pickle fuera de sandbox
+
+- **Estado:** propuesta.
+- **Decisión:**
+  - Los `.pt/.pth` de terceros sólo se cargan en un contenedor sin red ni montajes sensibles, tras revisar su
+    procedencia.
+  - Se convierten a ONNX o safetensors.
+  - Se registra su hash SHA-256 en `research/inventory/models.json`.
+
+## ADR-008 — Splits por partido y sesión, con manifiestos congelados
+
+- **Estado:** propuesta.
+- **Motivo:** dos de los tres resultados publicados de pelota tienen fuga por split aleatorio de fotogramas
+  (`REPOSITORY_AUDIT.md`).
+
+## ADR-009 — El marcador automático propone y un humano confirma
+
+- **Estado:** propuesta.
+- **Motivo:** viabilidad baja del ganador o marcador totalmente automático con una cámara
+  (`CAPABILITY_MATRIX.md`). Es el patrón de padel_analyzer (diseño, no código).

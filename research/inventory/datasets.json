@@ -1,0 +1,161 @@
+{
+ "schema": "padel-datasets/v1",
+ "verified_on": "2026-11-29",
+ "datasets": [
+  {
+   "id": "padeltracker100",
+   "url": "https://zenodo.org/records/17020011",
+   "doi": "10.5281/zenodo.17020011",
+   "previous_version": {
+    "doi": "10.5281/zenodo.14653706",
+    "note": "misma colección (concept 14653705); incluía padel-data-labels.zip de 7,1 GB"
+   },
+   "license": {
+    "labels": "CC-BY-4.0",
+    "video": "NO INCLUIDO: retransmisiones WPT en YouTube (Mdq42o4jdg0, tCuZ6i-aVbY); derechos del titular de la emisión"
+   },
+   "license_evidence": "verified",
+   "source": "2 partidos, finales World Padel Tour 2022 Barcelona (F y M), 1920x1080@30, cámara de TV (homografía por fotograma: la cámara se mueve)",
+   "camera_type": "broadcast",
+   "fixed_camera": false,
+   "files": [
+    {
+     "name": "labels.zip",
+     "bytes": 69739976,
+     "sha256": "5d278d17a33f852ea2524377700b6c6b6389dc70c67c64ec6d790d3464331b46"
+    }
+   ],
+   "annotations_verified": {
+    "ball_bbox_coco": {
+     "FinalF_1": {
+      "frames": 45934,
+      "boxes": 37905
+     },
+     "FinalM_1": {
+      "frames": 53888,
+      "boxes": 19386
+     },
+     "bbox_width_px_median": 10,
+     "occluded_flag_set": 0
+    },
+    "pose_coco17": {
+     "FinalF_1": 183744,
+     "FinalM_1": 215173
+    },
+    "player_court_positions_m_per_frame": true,
+    "shot_type_per_frame_csv": {
+     "classes": [
+      "Forehand",
+      "Backhand",
+      "Smash",
+      "Serve",
+      "Other",
+      "Dropshot"
+     ],
+     "frames_labeled": {
+      "FinalF_1": 20100,
+      "FinalM_1": 20035
+     }
+    },
+    "declared_but_empty_categories": [
+     "Wall",
+     "shot-event",
+     "serve-event",
+     "smash-event",
+     "forehand-event",
+     "backhand-event",
+     "other-shot-event",
+     "drop-shot-event"
+    ],
+    "missing": [
+     "botes",
+     "contactos con pared",
+     "inicio/fin de punto",
+     "ganador",
+     "marcador",
+     "audio"
+    ]
+   },
+   "evidence": "verified",
+   "split_advice": "por partido: 1 partido train/val, el otro test; nunca por fotograma"
+  },
+  {
+   "id": "padelvic",
+   "url": "https://github.com/UPC-ViRVIG/PadelVic",
+   "license": {
+    "text": "\"This dataset can be used only for research purposes. More details on the CC-BY-like license coming soon.\""
+   },
+   "license_evidence": "verified",
+   "source": "1 partido multicámara (UPC ViRVIG) + mocap Xsens de 1 jugador + clips sintéticos con GT",
+   "cameras": [
+    {
+     "name": "main",
+     "height_m": 6,
+     "device": "Panasonic AG-UX180",
+     "res": "3840x2160 (publicado 3626x1960)",
+     "fps": 50,
+     "size_gb": 5.2
+    },
+    {
+     "name": "second",
+     "height_m": 7.5,
+     "device": "GoPro Hero9",
+     "res": "3840x2160 (publicado 2806x1870)",
+     "fps": 60,
+     "size_gb": 5.2
+    },
+    {
+     "name": "court_level_1",
+     "height_m": 1.45,
+     "device": "Samsung S22+",
+     "res": "1920x1080",
+     "fps": 60,
+     "size_gb": 3.2
+    },
+    {
+     "name": "court_level_2",
+     "height_m": 1.45,
+     "device": "iPhone 13 Pro Max",
+     "res": "1920x1080",
+     "fps": 60,
+     "size_gb": 3.2
+    }
+   ],
+   "camera_type": "fixed",
+   "fixed_camera": true,
+   "hosting": "Dropbox (enlaces en README)",
+   "evidence": "verified",
+   "annotations": "Mocap BVH de un jugador; CSV con posiciones GT en clips sintéticos. Sin etiquetas de pelota oficiales (padel_analyzer etiquetó a mano ~52 visibles en test).",
+   "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club"
+  },
+  {
+   "id": "decorte-playsports-hits",
+   "url": "https://cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3",
+   "paper": "Decorte et al., CVPRW 2024",
+   "source": "5 h 28 min de partidos (Play Sports): resúmenes de highlights + 2 partidos completos, CÁMARA FIJA, con audio",
+   "annotations": "golpes (completo) y qué jugador golpea (parcial)",
+   "license": "unverified",
+   "evidence": "paper leído; enlace no descargado ni comprobado"
+  },
+  {
+   "id": "michele98-wpt-ball",
+   "source": "5 vídeos WPT a 25 fps (tesis UPC/URV/UB)",
+   "license": "unverified",
+   "availability": "README: 'The training data will be made available soon' (no publicado a 2026-11-29)",
+   "evidence": "verified"
+  },
+  {
+   "id": "wasb-sbdt-datasets",
+   "url": "https://github.com/nttcom/WASB-SBDT",
+   "sports": [
+    "soccer",
+    "tennis",
+    "badminton",
+    "volleyball",
+    "basketball"
+   ],
+   "padel": false,
+   "evidence": "verified"
+  }
+ ]
+}

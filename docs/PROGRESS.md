@@ -30,3 +30,20 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   jugadores en el eje de la cámara hasta que se resuelva.
 - Siguiente: T-002 (tracker de jugadores). Conviene hacer antes T-006 o el tracker heredará
   el sesgo del punto de apoyo.
+
+## 2026-11-29 — T-104 Fase 0: auditoría de repositorios, matriz, inventarios y protocolo
+
+- Auditoría reproducible (`scripts/research/run_audit.sh`) de 15 repos públicos P0/P1 sin ejecutar
+  código ni cargar pesos; CVZone sin acceso (de pago). Inventario JSON en `research/inventory/`.
+- Hallazgos clave: 12/15 repos sin licencia; Padex GPL-3.0 (broadcast, offline); PadelTracker con fuga
+  train/test (split aleatorio de fotogramas de 2 vídeos); familia Joao (CC BY-NC-SA) copiada por hash en 2
+  repos sin licencia; ningún peso de pelota de pádel con licencia utilizable; nadie resuelve RTSP/tiempo real.
+- PadelTracker100 verificado en Zenodo (etiquetas CC-BY-4.0; vídeos no incluidos; 2 partidos broadcast;
+  sin etiquetas de botes/paredes/puntos; sí posiciones en metros de los 4 jugadores).
+- Papers leídos: Decorte CVPRW 2024 (audio, F1 0,92 publicado, cámara fija), tesis UPC (Calvanese), WASB.
+- Entorno cloud: creado entorno `padel-analytics` con acceso a zenodo, pmc, cvf, upcommons y arxiv.
+- Recomendación provisional ADR-005: opción D (pipeline modular) + E; definitiva tras B-01..B-04 (T-180).
+- Backlog reorganizado: Fase 0 primero; implementación compleja marcada `#hold`.
+- Nada medido en GPU todavía: `BASELINE_RESULTS.md` sólo lista cifras publicadas, marcadas como no
+  reproducidas.
+- Siguiente: correcciones de la revisión independiente; después T-103/T-105/T-121/T-005.

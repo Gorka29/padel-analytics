@@ -9,7 +9,7 @@ Eres una iteración del harness de desarrollo autónomo. Sigue `CLAUDE.md` al pi
    - Si no, ejecuta `scripts/harness/backlog.py next` (añade `--allow ...` si viene en
      `$ARGUMENTS`). Si no devuelve nada, responde exactamente `NO_TASKS` y termina.
    - Lee la tarea con `scripts/harness/backlog.py show T-XXX`.
-2. Lee el código implicado, `docs/ARCHITECTURE.md` y las últimas entradas de `docs/PROGRESS.md`.
+2. Lee el código implicado, `docs/architecture/ARCHITECTURE.md` y las últimas entradas de `docs/PROGRESS.md`.
 3. Para tareas de algoritmo, pide antes al subagente `cv-engineer` un plan breve si el
    enfoque no es obvio. Implementa con tests contra `padel.sim` (ground truth).
 4. Ejecuta `.venv/bin/pytest -m "not gpu and not e2e" -q` y `.venv/bin/ruff check src tests`

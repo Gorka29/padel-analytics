@@ -22,7 +22,12 @@ implementa con tests, actualiza el backlog y hace commit. Lee esto entero antes 
 | `src/padel/detection/` | Wrappers de modelos GPU (YOLO-Pose, TrackNet) (en construcción) |
 | `src/padel/orchestrator/` | Jobs: subir vídeo → GPU remota → análisis (en construcción) |
 | `docs/ROADMAP.md` | **Backlog: la fuente de verdad de qué hacer** |
-| `docs/ARCHITECTURE.md` | Arquitectura y decisiones (ADR ligeros al final) |
+| `docs/architecture/` | `ARCHITECTURE.md`, `DECISIONS.md` (ADR con evidencia), `GPU_EXECUTION.md` (Mac → RTX 3080) |
+| `docs/research/` | Auditoría de repos, matriz de capacidades, modelos, datasets, licencias, hallazgos |
+| `docs/benchmarks/` | `BENCHMARK_PROTOCOL.md` (cómo se mide todo) y `BASELINE_RESULTS.md` (sólo cifras medidas) |
+| `docs/harness/` | Diseño del harness y roster de agentes |
+| `research/inventory/*.json` | Inventario machine-readable (repos, modelos, datasets, papers, frameworks) |
+| `scripts/research/` | Auditoría determinista y reproducible (`run_audit.sh`) |
 | `docs/PROGRESS.md` | Diario de iteraciones del harness (se añade al final, nunca se reescribe) |
 | `scripts/harness/` | Bucle de desarrollo autónomo, hooks y orquestación |
 | `scripts/pipeline/` | Scripts que usa el agente operador (RunPod vía Tailscale + SSH) |
@@ -57,6 +62,21 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # setup (CPU)
    `ultralytics`/`torch` de forma perezosa y sus tests llevar `@pytest.mark.gpu`.
 8. Nada de secretos en el repo. La configuración remota vive en `configs/remote.env`
    (ignorado por git); sólo se versiona `configs/remote.env.example`.
+
+## Reglas de investigación y datos
+
+9. **Fase actual: Fase 0 (investigación y baseline).** No implementes funcionalidades complejas (`#hold`)
+   hasta tener la baseline técnica y la decisión ADR-005.
+10. **Código y pesos de terceros:** clona fuera del repo y **nunca** ejecutes su código, instales sus
+    dependencias ni cargues sus pesos (`.pt/.pth` = pickle = ejecución de código) fuera de un sandbox
+    aprobado. Sin licencia = no se copia nada.
+11. **Niveles de evidencia** en todo documento de investigación: [A] anunciado, [C] verificado en código
+    (con SHA), [E] verificado ejecutando. Ninguna cifra sin fuente; ninguna cifra medida sin fichero de
+    resultado (`docs/benchmarks/BENCHMARK_PROTOCOL.md`).
+12. **Splits por partido/sesión**, nunca por fotograma. Manifiestos congelados.
+13. **Deterministas primero:** si un script puede calcularlo, no lo hace un agente (`docs/harness/HARNESS_DESIGN.md`).
+14. No instalar software ni cambiar configuración en el Mac o el PC, ni lanzar GPU cloud, sin una tarea `#human`
+    aprobada.
 
 ## Convenciones técnicas
 
