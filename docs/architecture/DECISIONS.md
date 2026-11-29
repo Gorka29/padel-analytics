@@ -73,3 +73,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Estado:** propuesta.
 - **Motivo:** viabilidad baja del ganador o marcador totalmente automático con una cámara
   (`CAPABILITY_MATRIX.md`). Es el patrón de padel_analyzer (diseño, no código).
+
+## ADR-010 — Métricas de tracking reimplementadas, no TrackEval como dependencia
+
+- **Estado:** aceptada provisionalmente (T-130); se revisa con la comparación cruzada (T-136).
+- **Contexto:** el protocolo pide HOTA/IDF1 «con TrackEval» (MIT). El paquete de PyPI `trackeval` lo publica
+  un fork (`kovalp/TrackEval`), arrastra OpenCV y pycocotools, y su instalación en el entorno de desarrollo
+  quedó pendiente de decisión humana.
+- **Decisión:** `padel.bench.tracking` reimplementa en numpy/scipy las definiciones de TrackEval (HOTA con
+  alineamiento global y 19 α, IDF1 por biyección global, CLEAR con continuidad, Frag, LocA = 1 sin TP,
+  fotogramas vacíos saltados en CLEAR). Sin GT las métricas son NaN (→ `null`), no 0 ni 1.
+- **Evidencia:** tests con valores calculados a mano (intercambio de ids, huecos, umbrales de localización,
+  casos de Frag) y revisión independiente contra la lógica de `hota.py`, `identity.py` y `clear.py`.
+- **Cómo revertirla:** T-136 instala TrackEval como extra `[bench]` y, si hay diferencias no documentadas,
+  se usa TrackEval directamente detrás de la misma interfaz.

@@ -132,3 +132,30 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   tests: el temporal `.gz.tmp` se escribía sin comprimir. Segunda pasada del revisor: 2 más (el fichero
   final quedaba en 0600 por `mkstemp`; `AttributeError` de un upgrader escapaba sin línea).
 - 155 tests en verde (56 nuevos). Siguiente: T-130 (`padel bench`).
+
+## 2026-11-29 — T-130 `padel bench`: harness de evaluación común
+
+- Nuevo `padel.bench`: `ball` (P/R/F1 y AP a 4/8/15 px normalizados a 1080p, error de posición),
+  `events` (±2 fotogramas, húngaro por tipo, error de bote en m), `tracking` (HOTA/DetA/AssA/LocA, IDF1,
+  MOTA/MOTP, IDSW, Frag; IoU de cajas o distancia en pista con 0,5 m), `stats` (IC95 por bootstrap
+  remuestreando **rallies**; latencia p50/p95/p99 tras 30 s de calentamiento, mediana de repeticiones),
+  `result` (`padel-bench-result/v1`, nunca sobrescribe) y `score` + CLI `padel bench score` sobre ficheros
+  T-005 (GT con `track_id` y `extra.rallies`).
+- Anti-fabricación: sin manifiesto (T-131) o con árbol de git sucio el estado es `incomplete`, nunca
+  `valid`; lo no medible (sin GT, sin predicciones) es `null`, no 0; bloques sin GT se omiten y se anotan.
+- **Desviación del criterio:** «HOTA/IDF1 con TrackEval». Instalar `trackeval` (PyPI, publicado por un
+  fork) fue denegado por el control de permisos: no se sorteó. Se reimplementaron las definiciones de
+  TrackEval (ADR-010) y la comparación cruzada queda en T-136 (#human: decisión de dependencia + licencia).
+- Valores conocidos verificados en tests (calculados a mano sobre `padel.sim`): pelota F1 = 0,2/0,4/0,6 a
+  4/8/15 px y error medio 4,5 px; AP = 0,6 y 0,36 (orden inverso, envolvente monótona); intercambio de ids
+  a mitad de clip → IDF1 = 0,75, IDSW = 2, MOTA = 1 − 2/(4N), AssA = 2/3, HOTA = √(2/3) = 0,8165; error
+  constante 0,37 m → HOTA = 12/19 y 0,63 m → 7/19 con MOTA = −1; hueco de 15 fotogramas → Frag = 1;
+  eventos P = 0,5, R = 2/3; IC de eventos por rally [2/3, 1]; bootstrap por rally > 3× más ancho que por
+  fotograma en un caso heterogéneo.
+- Revisión independiente: 5 fallos reales corregidos (métricas inventadas sin GT, MOTA sin GT, cabecera de la
+  predicción ignorada, 2 referencias a tareas equivocadas) y alineado con TrackEval Frag, continuidad de
+  CLEAR en fotogramas vacíos y LocA sin TP; más bootstrap sin el grupo «fuera», IC fuera → aviso, `dirty`.
+  Segunda pasada: `git status` desde un subdirectorio veía sólo ese trozo (árbol sucio → `dirty: False`);
+  corregido con pathspecs relativos a la raíz y test.
+- Nuevas tareas: T-136 (comparación con TrackEval) y T-137 (`padel bench run` con suites y entorno).
+- 181 tests en verde (26 nuevos). Siguiente: T-131 (manifiestos) desbloquea `status: valid`.

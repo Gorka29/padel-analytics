@@ -63,5 +63,5 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | `padel.tracking.players`, `padel.tracking.ball` | Semilla, sólo sintético. Validar contra PadelTracker100 (B-02) |
 | `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01 |
 | `padel.io` | Formato de detecciones hecho (T-005, ver docstring de `padel/io/detections.py`); lector FFmpeg / RTSP por hacer (T-032) |
-| `padel.bench` | Por hacer: harness de evaluación común (T-130) |
+| `padel.bench` | Métricas del protocolo + `padel bench score` (T-130); `bench run` con suites por hacer (T-137) |
 | `padel.gpuq` | Por hacer: cola GPU remota (ver `GPU_EXECUTION.md`) |

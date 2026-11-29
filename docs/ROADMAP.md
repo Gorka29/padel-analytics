@@ -42,10 +42,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho el 2026-11-29: `padel.io.detections` (cabecera `padel-detections` v1, registro de cierre,
   `.jsonl.gz`, escritura atómica, validación estricta, migraciones). Ida y vuelta exacta con `padel.sim`.
 - [ ] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
-- [ ] T-130 — `padel bench`: harness de evaluación común (deps: T-005)
+- [x] T-130 — `padel bench`: harness de evaluación común (deps: T-005)
   Métricas del protocolo: pelota P/R/F1 a 4/8/15 px, eventos ±2 fotogramas, tracking (HOTA/IDF1 con TrackEval),
   latencia p50/p95/p99, IC95 por bootstrap por rally, resultado JSON con el esquema de
   `BENCHMARK_PROTOCOL.md`. Validado con `padel.sim`: las métricas devuelven valores conocidos en casos construidos.
+  Hecho el 2026-11-29: `padel.bench` + `padel bench score`. HOTA/IDF1/CLEAR reimplementados (ADR-010),
+  comparación con TrackEval en T-136; `bench run` con suites en T-137.
+- [ ] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130) #human
+  Instalar TrackEval (MIT) como extra opcional `[bench]` exige decisión humana y `license-auditor`: el
+  paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
+  Criterio: en ≥ 3 secuencias sintéticas (perfecta, intercambio de ids, huecos + ruido) HOTA, DetA, AssA,
+  LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval a 1e-6, o se documenta cada diferencia deliberada.
+- [ ] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
+  `benchmarks/suites/*.yaml` (conjunto@versión, componentes, tolerancias), ejecución de un adaptador de
+  modelo sobre los clips del manifiesto, registro de entorno (commit, lockfile, CUDA/cuDNN/TensorRT, GPU,
+  hash de pesos, semillas), latencia con 3 repeticiones y run de MLflow. Hoy existe `padel bench score`.
 - [ ] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
 - [x] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
