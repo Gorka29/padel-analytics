@@ -5,11 +5,18 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
   2. Descartar personas fuera de la pista (público, árbitro, jugadores de pistas vecinas).
   3. Inicializar con un fotograma que tenga 2 jugadores en cada mitad:
      mitad cercana → P1 (izq) y P2 (der) = pareja T1; mitad lejana → P3, P4 = pareja T2.
-  4. Asociación fotograma a fotograma con algoritmo húngaro sobre posición predicha
-     (velocidad constante, extrapolada como mucho `max_extrapolate_s`: un jugador que deja de
-     verse suele frenar o cambiar de dirección) + coste de apariencia + penalización por
-     cruzar la red. La puerta de asociación crece con el tiempo perdido.
-  4b. Detecciones fuera de las líneas (pasillos, puertas; dentro de `court_margin`) sólo
+  4. Asociación fotograma a fotograma con algoritmo húngaro. El coste es la -log verosimilitud
+     gaussiana de la detección dada la predicción del track (velocidad constante, extrapolada
+     como mucho `max_extrapolate_s`), con una covarianza física:
+       Σ = ruido de proyección en ese punto (`meas_noise_px` llevados a metros con la
+           calibración: 1 px son ~1,5 cm cerca de la cámara y ~12 cm en el fondo lejano)
+         + incertidumbre de movimiento (`motion_sigma` m/s × tiempo sin ver al jugador).
+     Así un track visto hace un fotograma no puede quedarse una detección a 1 m de él, y uno
+     perdido 1 s tampoco gana por estar "cerca" de alguien que se ve en todo momento.
+     Se suman la penalización por cruzar la red y la de apariencia. La puerta dura
+     (`gate_m` + `max_speed`·dt) sólo descarta lo físicamente imposible.
+  4b. Detecciones fuera de las líneas (más allá del ruido de proyección en ese punto;
+     pasillos, puertas; dentro de `court_margin`) sólo
      continúan un track que se vio hace muy poco y está físicamente al alcance: así un
      jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
      un jugador que ha dejado de verse.
@@ -23,7 +30,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from padel.court import NET_Y, CourtCalibration, in_court, side_of
+from padel.court import COURT_LENGTH, COURT_WIDTH, NET_Y, CourtCalibration, in_court, side_of
 from padel.types import PLAYER_IDS, TEAMS, FrameDetections
 
 INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 m)
@@ -72,6 +79,8 @@ class PlayerTracker:
         max_extrapolate_s: float = 1.0,
         outside_max_gap_s: float = 0.2,
         outside_gate_m: float = 0.2,
+        meas_noise_px: float = 4.0,  # conservador: ~2× el ruido real esperado del detector
+        motion_sigma: float = 2.5,
     ):
         self.calib = calib
         self.court_margin = court_margin
@@ -85,6 +94,8 @@ class PlayerTracker:
         self.max_extrapolate_s = max_extrapolate_s
         self.outside_max_gap_s = outside_max_gap_s
         self.outside_gate_m = outside_gate_m
+        self.meas_noise_px = meas_noise_px
+        self.motion_sigma = motion_sigma
 
         self.tracks: dict[str, _Track] = {}
         self._times: list[float] = []
@@ -96,13 +107,27 @@ class PlayerTracker:
         self.side_changes: list[SideChange] = []
 
     # ------------------------------------------------------------------ utilidades
+    def _meas_cov(self, xy) -> np.ndarray:
+        """Covarianza (m²) en el suelo de un error de `meas_noise_px` píxeles en la imagen
+        alrededor de `xy`: jacobiano local imagen→pista de la homografía."""
+        uv = self.calib.to_image(xy)[0]
+        pts = self.calib.to_court(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]))
+        J = np.column_stack([pts[1] - pts[0], pts[2] - pts[0]])  # metros por píxel
+        return (J @ J.T) * self.meas_noise_px**2
+
+    def _inside_lines(self, xy) -> bool:
+        """Dentro de las líneas salvo por el ruido de proyección (2σ por eje en ese punto)."""
+        sx, sy = 2.0 * np.sqrt(np.diag(self._meas_cov(xy)))
+        x, y = float(xy[0]), float(xy[1])
+        return -sx <= x <= COURT_WIDTH + sx and -sy <= y <= COURT_LENGTH + sy
+
     def _project(self, fd: FrameDetections):
         out = []
         for det in fd.players:
             xy = self.calib.to_court(det.foot_point())[0]
             if in_court(xy, self.court_margin):
                 emb = np.asarray(det.embedding, float) if det.embedding is not None else None
-                out.append((xy, det.conf, emb, det.bbox, in_court(xy)))
+                out.append((xy, det.conf, emb, det.bbox, self._inside_lines(xy)))
         return out
 
     @property
@@ -110,9 +135,9 @@ class PlayerTracker:
         return len(self.tracks) == 4
 
     def _try_init(self, dets, t: float) -> bool:
+        dets = sorted((d for d in dets if d[4]), key=lambda d: -d[1])[:4]
         if len(dets) < 4:
             return False
-        dets = sorted((d for d in dets if d[4]), key=lambda d: -d[1])[:4]
         near = sorted([d for d in dets if side_of(d[0][1]) == "near"], key=lambda d: d[0][0])
         far = sorted([d for d in dets if side_of(d[0][1]) == "far"], key=lambda d: d[0][0])
         if len(near) != 2 or len(far) != 2:
@@ -149,6 +174,9 @@ class PlayerTracker:
                 else:
                     pred = tr.pos + tr.vel * min(dt, self.max_extrapolate_s)
                     gate = self.gate_m + self.max_speed * dt
+                cov = self._meas_cov(pred) + np.eye(2) * (self.motion_sigma * min(dt, 10.0)) ** 2
+                cov_inv = np.linalg.inv(cov)
+                log_det = float(np.log(np.linalg.det(cov)))
                 for j, (xy, _, emb, _bb, inside) in enumerate(dets):
                     d = float(np.linalg.norm(xy - pred))
                     if d > gate:
@@ -158,12 +186,8 @@ class PlayerTracker:
                         or float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt
                     ):
                         continue
-                    # Coste = -log verosimilitud gaussiana 2D con σ = puerta/3, que crece con el
-                    # tiempo sin ver al jugador. El término (d/σ)² compara distancias en unidades
-                    # de incertidumbre; el 2·ln σ hace que, si hay menos detecciones que tracks,
-                    # se la quede el track visto hace menos (no uno perdido que pasa cerca).
-                    sigma = gate / 3.0
-                    c = 0.5 * (d / sigma) ** 2 + 2.0 * np.log(sigma)
+                    r = xy - pred
+                    c = 0.5 * float(r @ cov_inv @ r) + 0.5 * log_det  # -log verosimilitud
                     if side_of(xy[1]) != side_of(tr.pos[1]):
                         c += self.net_cross_penalty
                     if emb is not None and tr.embedding is not None:

@@ -314,3 +314,50 @@ def test_side_change_requires_both_partners_for_5s(cam, calib, pids, stay_s, rep
 def test_home_positions_are_realistic():
     for pid, (x, y) in HOME.items():
         assert 0 < x < 10 and (y < NET_Y) == (pid in ("P1", "P2"))
+
+
+# ---------------------------------------------------------------- regresiones de la revisión
+def _still(pos, n=150):
+    return np.tile(pos, (n, 1)).astype(float)
+
+
+@pytest.mark.parametrize(("hidden_frames", "occluded_frames"), [(30, 3), (9, 1)])
+def test_partner_reappears_while_other_partner_occluded(cam, calib, hidden_frames, occluded_frames):
+    """P1 (oculto) reaparece junto a P2 justo cuando P2 no se detecta: el track de P2, recién
+    visto, no puede quedarse la detección de P1 a 0,8 m."""
+    truth = {"P1": _still((6.2, 6.0)), "P2": _still((7.0, 6.0)), "P3": _still((3, 13.5)), "P4": _still((7, 14))}
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P1"][90 - hidden_frames : 90] = np.nan
+    observed["P2"][90 : 90 + occluded_frames] = np.nan
+    track = track_players(calib, detections(cam, times(5.0), observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+
+
+def test_reappearing_player_across_net_not_stolen(cam, calib):
+    """P3 (lado lejano) reaparece pegado a la red cuando P1 (lado cercano) no se detecta."""
+    truth = {"P1": _still((5.0, 9.6)), "P2": _still((7.0, 6.0)), "P3": _still((5.3, 10.4)), "P4": _still((7, 14))}
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P3"][60:90] = np.nan
+    observed["P1"][90:92] = np.nan
+    track = track_players(calib, detections(cam, times(5.0), observed))
+    _assert_clean(identity_report(track, truth), max_mean=1e-6, tracked=_visible(observed))
+
+
+def test_player_lost_outside_lines_recovers_inside(cam, calib):
+    """P2 sale por la puerta lateral, deja de verse 0,5 s fuera y vuelve: no hay cambio de
+    identidad. Por diseño, fuera de las líneas tras un hueco no se recupera hasta que vuelve
+    a entrar (se pierden como mucho los fotogramas que sigue fuera)."""
+    t = times(8.0)
+    truth = wander(t, 9)
+    k0 = 60
+    start = truth["P2"][k0].copy()
+    door = (10.6, start[1])
+    truth["P2"][k0 : k0 + 120] = np.vstack([segment(start, door, 30), np.tile(door, (60, 1)), segment(door, start, 30)])
+    truth["P2"][k0 + 120 :] = start
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P2"][k0 + 30 : k0 + 45] = np.nan
+    track = track_players(calib, detections(cam, t, observed))
+    rep = identity_report(track, truth)
+    _assert_clean(rep, max_mean=1e-6)
+    assert rep["tracked"] >= _visible(observed) - 60
+    assert not np.isnan(track.positions["P2"][k0 + 120 :]).any()  # dentro, siempre seguido

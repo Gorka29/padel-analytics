@@ -43,3 +43,38 @@ Cada iteración del harness añade una entrada al final (no reescribir las anter
   - T-007: sesgo de perspectiva del centro del bbox frente a los pies reales (hasta 0,59 m en las esquinas cercanas).
   - T-008: 4 puntos colineales dan una calibración degenerada sin error.
 - Siguiente: T-002 (tests del tracker de jugadores) o T-003 (eventos de pelota).
+
+## 2026-11-29 — T-002 Tests del tracker de jugadores con `padel.sim`
+
+- Nuevos `tests/player_scenarios.py` (generador de escenarios y medidor de identidad, con
+  controles negativos) y `tests/test_tracking_players.py` (47 tests). Gate: 111 tests en verde, ruff limpio.
+- Los tests usan keypoints de tobillos exactos para medir el tracker sin el sesgo del bbox (T-007).
+  Hay además tests solo con bbox y con ruido.
+- Criterio cumplido (cifras reales):
+  - 0 cambios de identidad en todos los escenarios sin ruido: 4 jugadores moviéndose (hasta 6,3 m/s),
+    cruces entre compañeros (incluido por el mismo punto), 1 s sin detección de cada jugador,
+    público fuera de pista y en el pasillo, y cambio de lado de ambas parejas, por lados opuestos
+    o por el mismo pasillo rodeando el poste.
+  - Error medio sin ruido: < 1e-6 m con tobillos exactos y 0,10 m con solo bbox (máx. 0,21 m, sesgo de T-007).
+  - Cambio de lado: 0,13 s (T1) y 0,17 s (T2) respecto al instante real (criterio ±1 s). El tracker
+    lo confirma tras `side_change_min_s` = 5 s.
+- **Fallos del tracker encontrados por los tests y la revisión, y corregidos** en `tracking/players.py`:
+  1. La extrapolación sin límite durante un hueco intercambiaba identidades cuando un jugador corría
+     hacia su compañero y desaparecía (4/20 casos en el barrido).
+  2. El público en el pasillo (dentro del margen de 1 m) heredaba la identidad de un jugador ausente (15/20).
+  3. Un primer arreglo con coste normalizado por la puerta, y luego con 2·ln σ, rompía otros casos.
+     El revisor lo detectó: un track recién visto robaba la detección de un jugador que reaparecía a su lado.
+  - Solución final:
+    - El coste es la -log verosimilitud con una covarianza física: ruido de proyección en ese punto,
+      calculado con el jacobiano de la homografía (1 px ≈ 1,5 cm cerca y ≈ 12 cm en el fondo lejano),
+      más `motion_sigma` = 2,5 m/s × tiempo sin ver al jugador.
+    - Extrapolación limitada a 1 s.
+    - Las detecciones fuera de las líneas, más allá de 2σ de ruido, solo continúan un track visto hace ≤ 0,2 s.
+  - `meas_noise_px` = 4: suponer más ruido del real (2 px) resultó mucho más robusto que suponer el exacto.
+    Sensibilidad medida en el barrido: con 1 px fallan hasta 18/20 casos.
+- Barrido de robustez (`scripts/experiments/sweep_player_tracker.py`, 20 semillas × 0/1/2 px):
+  0 errores salvo en el cruce ajustado (0,1–0,6 m) con oclusión y 2 px, con 5/20 casos (igual que el
+  tracker original con 1 px de ruido de diferencia: 5/20 con 1 px y 7/20 con 2 px). Requiere apariencia → T-009.
+- Con 2 px de ruido, el error medio de posición es 0,10 m sin suavizar (→ T-010).
+- Nuevo en el backlog: T-009 (apariencia para desempatar cruces ajustados).
+- Siguiente: T-003 (eventos de pelota) o T-007 (punto de apoyo sin sesgo).

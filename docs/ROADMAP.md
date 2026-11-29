@@ -13,7 +13,7 @@ Etiquetas: `#gpu` necesita GPU (RunPod) · `#data` necesita vídeo/etiquetas rea
   Homografía: error de reproyección < 1e-6 m con los puntos de `Camera.default()`; ida y
   vuelta imagen↔pista; `zone_of`, `side_of`, `wall_distance` en casos límite; ValueError
   con <4 puntos o nombres desconocidos.
-- [ ] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
+- [x] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
   Escenarios: 4 jugadores moviéndose; cruces entre compañeros; 1 s sin detección de un
   jugador; público fuera de pista (`extra_people`); cambio de lado de ambas parejas.
   Criterio: 0 cambios de identidad, error medio < 5 cm sin ruido, cambio de lado
