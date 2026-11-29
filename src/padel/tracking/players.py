@@ -30,10 +30,90 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from padel.court import COURT_LENGTH, COURT_WIDTH, NET_Y, CourtCalibration, in_court, side_of
-from padel.types import PLAYER_IDS, TEAMS, FrameDetections
+from padel.court import (
+    ANKLE_HEIGHT,
+    COURT_LENGTH,
+    COURT_WIDTH,
+    NET_Y,
+    CourtCalibration,
+    PinholeCamera,
+    in_court,
+    side_of,
+)
+from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection
 
 INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 m)
+
+
+PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
+PERSON_HEIGHT = 1.8  # m
+
+
+def _person_u_extent(cam: PinholeCamera, xy) -> float:
+    """Ancho en píxeles del bbox de una persona típica de pie en (x, y): incluye la inclinación
+    de perspectiva entre pies y cabeza (cerca de la cámara es mucho mayor que el de los pies)."""
+    x, y = xy
+    w, h = PERSON_WIDTH / 2, PERSON_HEIGHT
+    u = cam.project([[x - w, y, 0.0], [x + w, y, 0.0], [x - w, y, h], [x + w, y, h]])[:, 0]
+    return float(u.max() - u.min())
+
+
+def _unclip_width(x1: float, x2: float, y1: float, y2: float, calib: CourtCalibration, cam: PinholeCamera,
+                  edge_px: float = 0.5) -> tuple[float, float]:
+    """Si el bbox toca el borde lateral de la imagen, su centro está sesgado: se reconstruye el
+    lado cortado desde el visible con el ancho de una persona típica en esa posición (dos
+    iteraciones: posición estimada → ancho → posición)."""
+    w_img = 2 * cam.K[0, 2]
+    left, right = x1 <= edge_px, x2 >= w_img - edge_px
+    if left == right:  # sin recortar (o recortado por los dos lados: nada que hacer)
+        return x1, x2
+    a, b = x1, x2
+    for _ in range(2):
+        xy = _foot_from_bbox(a, y1, b, y2, calib, cam)
+        width = _person_u_extent(cam, xy)
+        a, b = (x2 - width, x2) if left else (x1, x1 + width)
+    return a, b
+
+
+def _foot_from_bbox(x1, y1, x2, y2, calib: CourtCalibration, cam: PinholeCamera) -> np.ndarray:
+    """Pie = corte de la base del bbox con la recta que une el centro del bbox y el punto de
+    fuga de las verticales (el eje del jugador)."""
+    uc, vc = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    vp = cam.vertical_vanishing_point()
+    if abs(vp[2]) > 1e-12 and abs(vp[1] / vp[2] - vc) > 1e-6:
+        vu, vv = vp[0] / vp[2], vp[1] / vp[2]
+        u_foot = uc + (y2 - vc) * (vu - uc) / (vv - vc)
+    elif abs(vp[1]) > 1e-12:  # punto de fuga en el infinito (cámara sin inclinación)
+        u_foot = uc + (y2 - vc) * vp[0] / vp[1]
+    else:
+        u_foot = uc
+    return calib.to_court((u_foot, y2))[0]
+
+
+def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeCamera | None = None,
+                    min_kp_conf: float = 0.5) -> np.ndarray:
+    """Posición en pista (x, y) del punto de apoyo de un jugador detectado.
+
+    Con la cámara completa (ADR-005):
+      1. tobillos fiables → se corta su rayo con el plano a la altura del tobillo
+         (`ANKLE_HEIGHT`): proyectarlos al suelo con la homografía los alejaría de la cámara
+         (~27 cm en el fondo lejano);
+      2. sin tobillos → el eje vertical del jugador pasa por el punto de fuga de las verticales
+         y por el centro del bbox; donde corta la base del bbox está el pie. Así se corrige el
+         sesgo de perspectiva del centro inferior del bbox (hasta 0,59 m en las esquinas, T-001).
+    Sin cámara (calibración sin `image_size`) se usa el método antiguo: homografía del
+    `foot_point()` de la detección.
+    """
+    if cam is None:
+        return calib.to_court(det.foot_point())[0]
+    kps = det.keypoints
+    if kps is not None and len(kps) >= 17:
+        good = [(u, v) for u, v, c in (kps[15], kps[16]) if c >= min_kp_conf]
+        if good:
+            return cam.backproject_to_height(good, ANKLE_HEIGHT).mean(axis=0)
+    x1, y1, x2, y2 = det.bbox
+    x1, x2 = _unclip_width(x1, x2, y1, y2, calib, cam)
+    return _foot_from_bbox(x1, y1, x2, y2, calib, cam)
 
 
 @dataclass
@@ -83,6 +163,8 @@ class PlayerTracker:
         motion_sigma: float = 2.5,
     ):
         self.calib = calib
+        # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
+        self.cam = calib.camera() if calib.image_size is not None else None
         self.court_margin = court_margin
         self.gate_m = gate_m
         self.max_speed = max_speed
@@ -124,7 +206,7 @@ class PlayerTracker:
     def _project(self, fd: FrameDetections):
         out = []
         for det in fd.players:
-            xy = self.calib.to_court(det.foot_point())[0]
+            xy = ground_position(det, self.calib, self.cam)
             if in_court(xy, self.court_margin):
                 emb = np.asarray(det.embedding, float) if det.embedding is not None else None
                 out.append((xy, det.conf, emb, det.bbox, self._inside_lines(xy)))

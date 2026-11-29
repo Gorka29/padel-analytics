@@ -55,19 +55,12 @@ def detections(
     shuffle_seed: int | None = 0,
     **kw,
 ) -> list[FrameDetections]:
-    """Detecciones sintéticas. Con `ankles=True` se añaden keypoints COCO con los dos tobillos
-    en el punto de apoyo exacto, para medir el tracker sin el sesgo de perspectiva del bbox
-    (ese sesgo se trata en T-007). El orden de las detecciones se baraja en cada fotograma."""
-    frames = make_frames(cam, t, players_xy=players_xy, **kw)
+    """Detecciones sintéticas con keypoints COCO-17 realistas del simulador (tobillos a
+    `ANKLE_HEIGHT` del suelo) si `ankles=True`, o sólo bbox. El orden de las detecciones se
+    baraja en cada fotograma."""
+    frames = make_frames(cam, t, players_xy=players_xy, keypoints=ankles, **kw)
     rng = np.random.default_rng(shuffle_seed) if shuffle_seed is not None else None
-    for k, fd in enumerate(frames):
-        if ankles:
-            visible = [xy[k] for xy in players_xy.values() if not np.isnan(xy[k]).any()]
-            for det, xy in zip(fd.players, visible):  # make_frames conserva el orden
-                u, v = cam.project(xy)[0]
-                kp = [(0.0, 0.0, 0.0)] * 17
-                kp[15] = kp[16] = (float(u), float(v), 1.0)
-                det.keypoints = kp
+    for fd in frames:
         if rng is not None:
             rng.shuffle(fd.players)
     return frames
@@ -111,13 +104,15 @@ def identity_report(track, truth: dict[str, np.ndarray], far_m: float = 0.5) -> 
 
 
 def add_ankle_noise(frames, sigma_px: float, seed: int = 0):
-    """Ruido gaussiano en el punto de apoyo (tobillos), igual en u y v."""
+    """Ruido gaussiano en los dos tobillos (el mismo desplazamiento en ambos: el punto de apoyo
+    recibe un error de `sigma_px` por eje, como en un detector real)."""
     rng = np.random.default_rng(seed)
     for fd in frames:
         for det in fd.players:
             if det.keypoints is None:  # público: sin keypoints
                 continue
-            u, v, c = det.keypoints[15]
-            u, v = u + rng.normal(0, sigma_px), v + rng.normal(0, sigma_px)
-            det.keypoints[15] = det.keypoints[16] = (u, v, c)
+            du, dv = rng.normal(0, sigma_px, 2)
+            for k in (15, 16):
+                u, v, c = det.keypoints[k]
+                det.keypoints[k] = (u + du, v + dv, c)
     return frames

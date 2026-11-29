@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 G = 9.81  # m/s², gravedad
+ANKLE_HEIGHT = 0.08  # m: altura típica del tobillo (keypoints COCO 15/16) sobre el suelo
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0
 NET_Y = 10.0
@@ -97,6 +98,17 @@ class PinholeCamera:
         X = np.atleast_2d(np.asarray(X, float))
         uvw = np.c_[X, np.ones(len(X))] @ self.P.T
         return uvw[:, :2] / uvw[:, 2:3]
+
+    def backproject_to_height(self, uv, z: float) -> np.ndarray:
+        """Punto(s) (x, y) donde el rayo de cada píxel corta el plano horizontal de altura z."""
+        uv = np.atleast_2d(np.asarray(uv, float))
+        rays = np.linalg.solve(self.K, np.c_[uv, np.ones(len(uv))].T).T @ self.R  # en pista
+        s = (z - self.C[2]) / rays[:, 2]
+        return (self.C + s[:, None] * rays)[:, :2]
+
+    def vertical_vanishing_point(self) -> np.ndarray:
+        """Punto de fuga de las verticales en coordenadas homogéneas de imagen."""
+        return self.P[:, 2].copy()
 
 
 def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float, float]) -> PinholeCamera:

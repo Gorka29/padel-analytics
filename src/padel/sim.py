@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from padel.court import COURT_LENGTH, COURT_WIDTH, REFERENCE_POINTS, G
+from padel.court import ANKLE_HEIGHT, COURT_LENGTH, COURT_WIDTH, REFERENCE_POINTS, G
 from padel.types import BallDetection, FrameDetections, PlayerDetection
 
 
@@ -163,8 +163,32 @@ def simulate_ball(
     return ts, pos, events
 
 
-def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7):
-    """Bbox en imagen de un jugador de pie en (x, y)."""
+# Esqueleto COCO-17 de un jugador de 1,80 m de pie, mirando a la red: (lateral, altura) en m.
+_SKELETON = {
+    0: (0.0, 1.68), 1: (-0.04, 1.71), 2: (0.04, 1.71), 3: (-0.08, 1.69), 4: (0.08, 1.69),  # cara
+    5: (-0.20, 1.47), 6: (0.20, 1.47), 7: (-0.25, 1.17), 8: (0.25, 1.17),  # hombros, codos
+    9: (-0.27, 0.92), 10: (0.27, 0.92), 11: (-0.12, 0.97), 12: (0.12, 0.97),  # muñecas, caderas
+    13: (-0.13, 0.52), 14: (0.13, 0.52), 15: (-0.13, ANKLE_HEIGHT), 16: (0.13, ANKLE_HEIGHT),
+}
+
+
+def player_skeleton(xy, height: float = 1.8) -> np.ndarray:
+    """Keypoints COCO-17 en 3D (17×3) de un jugador de pie con los pies centrados en (x, y)."""
+    x, y = xy
+    k = height / 1.8
+    return np.array([[x + lat * k, y, h * k if i < 15 else h] for i, (lat, h) in sorted(_SKELETON.items())])
+
+
+def player_keypoints(cam: Camera, xy, height: float = 1.8, conf: float = 0.9):
+    """Keypoints en imagen (u, v, conf); conf 0 para los que caen fuera de la imagen."""
+    uv = cam.project(player_skeleton(xy, height))
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] < cam.width) & (uv[:, 1] >= 0) & (uv[:, 1] < cam.height)
+    return [(float(u), float(v), conf if ok else 0.0) for (u, v), ok in zip(uv, inside)]
+
+
+def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: bool = True):
+    """Bbox en imagen de un jugador de pie en (x, y) (caja vertical de ancho `width`), recortado
+    a la imagen como lo daría un detector real."""
     x, y = xy
     pts = np.array(
         [
@@ -175,12 +199,11 @@ def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7):
         ]
     )
     uv = cam.project(pts)
-    return (
-        float(uv[:, 0].min()),
-        float(uv[:, 1].min()),
-        float(uv[:, 0].max()),
-        float(uv[:, 1].max()),
-    )
+    x1, y1, x2, y2 = uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()
+    if clip:
+        x1, x2 = np.clip([x1, x2], 0, cam.width)
+        y1, y2 = np.clip([y1, y2], 0, cam.height)
+    return float(x1), float(y1), float(x2), float(y2)
 
 
 def make_frames(
@@ -192,6 +215,7 @@ def make_frames(
     ball_noise_px: float = 1.0,
     ball_drop_rate: float = 0.0,
     extra_people: list[tuple[float, float]] | None = None,
+    keypoints: bool = False,
 ) -> list[FrameDetections]:
     """Convierte ground truth en detecciones como las daría el detector."""
     rng = rng or np.random.default_rng(0)
@@ -201,7 +225,8 @@ def make_frames(
         if players_xy:
             for xy in players_xy.values():
                 if not np.isnan(xy[k]).any():
-                    players.append(PlayerDetection(bbox=player_bbox(cam, xy[k]), conf=0.9))
+                    kps = player_keypoints(cam, xy[k]) if keypoints else None
+                    players.append(PlayerDetection(bbox=player_bbox(cam, xy[k]), conf=0.9, keypoints=kps))
         for xy in extra_people or []:
             players.append(PlayerDetection(bbox=player_bbox(cam, xy), conf=0.6))
         ball = None

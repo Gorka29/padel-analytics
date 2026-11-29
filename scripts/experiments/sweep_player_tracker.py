@@ -29,7 +29,7 @@ from padel.sim import Camera
 from padel.tracking.players import track_players
 
 CAM = Camera.default()
-CALIB = CourtCalibration.from_points(CAM.reference_image_points())
+CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
 
 
 def run(stats, name, t, truth, observed, noise, seed, **kw):

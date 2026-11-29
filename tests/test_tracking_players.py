@@ -30,7 +30,8 @@ def cam():
 
 @pytest.fixture(scope="module")
 def calib(cam):
-    return CourtCalibration.from_points(cam.reference_image_points())
+    # con image_size: el tracker usa la cámara completa (punto de apoyo sin sesgo, T-007)
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
 
 
 def _visible(observed: dict[str, np.ndarray]) -> int:
@@ -83,13 +84,12 @@ def test_four_players_moving(cam, calib, seed):
 
 
 def test_four_players_moving_with_bbox_only(cam, calib):
-    """Sin keypoints el punto de apoyo es la base del bbox: la identidad no se pierde, pero el
-    error queda limitado por el sesgo de perspectiva medido en T-001 (ver T-007)."""
+    """Sin keypoints el punto de apoyo sale del bbox corregido por el punto de fuga (T-007)."""
     t = times(20.0)
     truth = wander(t, 0)
     track = track_players(calib, detections(cam, t, truth, ankles=False))
     rep = identity_report(track, truth)
-    _assert_clean(rep, max_mean=0.15, tracked=4 * len(t))  # medido: 0,10 m (máx. 0,20 m)
+    _assert_clean(rep, max_mean=0.03, tracked=4 * len(t))  # T-002: 0,10 m; con T-007: ~0,02 m
 
 
 @pytest.mark.parametrize("seed", range(3))
