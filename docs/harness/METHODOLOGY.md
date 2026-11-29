@@ -1,0 +1,155 @@
+# Metodología del equipo de agentes
+
+Cómo trabaja el harness desde T-190: un equipo de agentes con roles y derechos de decisión, orquestado sprint a
+sprint, en el que cada traspaso deja evidencia en el repo o en el PR y las dos acciones irreversibles (push y
+merge) pasan por scripts que fallan cerrados.
+
+Inspirada en [team-harness](https://github.com/nuriaromerodev/team-harness) (Nuria Romero, v0.18.0, licencia
+`UNLICENSED`): se ha portado **la forma de trabajar**, no el código. Todo lo de aquí está reimplementado en
+Python y adaptado a un proyecto de visión artificial (sin navegador, con `padel.sim` como oráculo) y a
+`docs/ROADMAP.md` como fuente de verdad en vez de Jira.
+
+## Roles y derechos de decisión
+
+| Rol | Agente (modelo) | Decide | Nunca |
+|---|---|---|---|
+| Orquestador | `/sprint`, sesión principal | Quién actúa (tabla de decisión) y cuándo mergear (por los gates) | Hacer el trabajo de un rol; editar código o guardas |
+| Product Owner | `product-owner` (opus) | Prioridades, alcance, criterios de aceptación, sprints | Código; decisiones `#human` |
+| Tech Lead | `tech-lead` (opus) | Cómo: diseño `docs/designs/T-XXX.md`, invariantes, ADRs | Código de producto; cambios radicales sin el usuario |
+| Desarrollador | `developer` (sonnet) | La implementación dentro del diseño, con TDD | Push, merge, rediseñar, guardas |
+| Revisor adversarial | `adversarial-reviewer` (sonnet) | Hallazgos sobre el rango de commits | Escribir nada |
+| Especialistas | `cv-engineer`, `license-auditor`, `benchmark-analyst` (según rutas, en `.claude/harness.json`) | Hallazgos de su dominio | Escribir nada |
+| QA | `qa-engineer` (sonnet) | Si la tarea está hecha; publica `QA-PASS`/`QA-FAIL` | Código, commits, merge |
+| Revisor de PR | `pr-reviewer` (opus) | El veredicto del PR; publica `PR-REVIEW` | Código, merge |
+| Infra | `infra-engineer` (sonnet) | Arreglos de CI/Docker/herramientas en sus rutas | Código de producto, secretos, ajustes del repo |
+
+Los especialistas de siempre siguen: `researcher` (auditorías con evidencia) y `pipeline-operator` (GPU remota)
+los usan los roles cuando la tarea lo pide. Los subagentes no lanzan agentes: todos los comandos que orquestan
+(`/sprint`, `/po`, `/tl`, `/dev`, `/qa`, `/pr-review`, `/infra`) corren en la sesión principal.
+
+## El flujo
+
+```
+PO plan (docs/harness/sprint.json, PR de docs) ──> TL design (docs/designs/T-XXX.md en task/T-XXX-…, Estado: listo)
+  ──> developer (TDD contra padel.sim, commits T-XXX, ROADMAP [x]/[~] y PROGRESS en el último commit)
+  ──> verify_task.py dev ──> revisor adversarial + especialistas (CRITICAL/HIGH se arreglan una vez; si queda HIGH: needs-human)
+  ──> ship_pr.py (gate en verde, push sin forzar, PR en borrador) ──> etiqueta dev-done
+  ──> QA en el SHA de cabeza: PASS → QA-PASS <sha>, PR listo │ FAIL → QA-FAIL <sha> + qa-failed → dev (ronda QA) → QA
+  ──> revisor de PR (+ especialistas): PR-REVIEW <sha> APPROVED │ CHANGES-REQUESTED → pr-changes → dev → QA recheck → revisión
+  ──> merge_pr.py (12 gates) ──> merge en main ──> el [x] de la tarea ya cuenta
+  ──> PO review al terminar el sprint: entrada en PROGRESS y siguiente sprint
+```
+
+Cualquier commit nuevo en el PR (también un merge de `main`) cambia el SHA de cabeza e invalida los dos
+marcadores: el PR vuelve a `qa recheck` y `pr-review`. Un PR sin conflictos nunca se actualiza desde la base.
+
+## Dónde vive el estado
+
+| Estado | Dónde | Lo escribe |
+|---|---|---|
+| Pendiente / bloqueada / hecha | `docs/ROADMAP.md` **en `main`** (`[ ]`, `[~]`, `[x]`) | El `[x]`/`[~]` viaja en el PR de la tarea y sólo cuenta al mergearse |
+| Sprint (objetivo, fechas, tareas) | `docs/harness/sprint.json` en `main` | PO, por PR de docs |
+| Diseñada (`tech-ready`) | `docs/designs/T-XXX.md` con `Estado: listo` en la rama `task/T-XXX-…` | TL |
+| En vuelo (`dev-done`, `qa-failed`, `pr-changes`, `pr-approved`, `needs-human`, `infra`) | Etiquetas del PR en GitHub | Cada rol con `pr_labels.py` |
+| QA y revisión | Marcadores en comentarios del PR, ligados al SHA | QA y revisor con `post_pr_comment.py` |
+| Bloqueo de ejecución, temporales | `.harness/` (ignorado por git) | `sprint_lock.py`, los roles |
+
+`snapshot.py --json` lo lee todo en una llamada y sugiere la fila de la tabla (ver `/sprint`).
+
+## Máquina de estados de una tarea
+
+```
+[ ] en ROADMAP ──(TL)──> diseño listo en task/T-XXX ──(dev + ship_pr)──> PR borrador + dev-done
+PR + dev-done ──(QA PASS)──> PR listo + QA-PASS <sha>        (QA es el único que da una tarea por buena)
+PR + dev-done ──(QA FAIL)──> qa-failed + QA-FAIL <sha> ──(dev)──> dev-done ──> QA
+PR listo ──(revisión)──> pr-approved │ pr-changes ──(dev, qa recheck)──> revisión otra vez
+pr-approved + gates ──(merge_pr.py)──> merged: [x] en main
+cualquiera ──(fila 4)──> + needs-human (todas las filas lo saltan hasta que el usuario lo quite)
+```
+
+## Marcadores
+
+Comentarios del PR cuya **primera línea** es el marcador. Sólo cuentan los de la cuenta que ejecuta
+`merge_pr.py` (la del equipo). Se publican siempre con `post_pr_comment.py <rol> <PR> <fichero>`, que acepta
+`QA-PASS`/`QA-FAIL` sólo del rol `qa` y `PR-REVIEW` sólo del rol `pr-review`, exactamente formados y ligados a la
+cabeza actual, y rechaza un marcador en cualquier otra línea. El guard bloquea `gh pr comment` y `gh pr review`.
+El rol se declara a sí mismo: esto evita que un rol confundido o con texto inyectado publique un marcador por
+accidente; no es un control de identidad entre roles.
+
+- `QA-PASS <sha de 40>` / `QA-FAIL <sha de 40>`: QA tras probar exactamente ese SHA.
+- `PR-REVIEW <sha de 40> APPROVED|CHANGES-REQUESTED`: el **último** PR-REVIEW del PR debe aprobar la cabeza.
+
+## Gates de `merge_pr.py`
+
+Todos fallan cerrados (un dato que falta es un fallo) y cada fallo se imprime como `FAIL <gate>:`.
+
+| Gate | Pasa cuando | Si falla |
+|---|---|---|
+| `state` | El PR está abierto | Omitir |
+| `base` | La base es `main` | Omitir |
+| `draft` | No es borrador | Omitir (QA lo saca de borrador) |
+| `same-repo` | No viene de un fork | Omitir |
+| `mergeable` | `MERGEABLE` (UNKNOWN se reintenta 4 veces) | `/dev` (merge) o `/po pr-fix` |
+| `head-sha` | SHA de 40 caracteres | Omitir |
+| `verify` | Cada check de `ci.requiredChecks` en verde en ese SHA (si corre por push y por PR, ninguno en rojo) | infra o dev según la causa; esperar si está pendiente |
+| `pr-review` | El último PR-REVIEW es `APPROVED` para ese SHA y de esta cuenta | `/pr-review` |
+| `qa` | `QA-PASS <sha>` de esta cuenta, o todos los ficheros en `repo.qaExemptPaths` | `/qa recheck` |
+| `labels` | Ninguna de `merge.blockingLabels` | La fila de esa etiqueta, o esperar al usuario |
+| `task` | PR de tarea: la tarea está `[x]` o `[~]` en el ROADMAP de la cabeza. PR de docs: el ROADMAP sigue legible | `/dev` |
+| `main-healthy` | El último CI completo de `main` está en verde | Arreglar la base primero |
+
+El merge usa `--match-head-commit <sha>` (el SHA que leyeron los gates), nunca `--admin` ni auto-merge, y se
+confirma releyendo el PR. Con `merge.auto: false` se niega aunque todo pase. **Este proyecto tiene
+`merge.auto: true`** (decisión del usuario, 2026-11-29): un PR aprobado entra en main sin que lo mire nadie,
+y por eso la decisión vive en código y no en un prompt.
+
+## Camino de push: `ship_pr.py`
+
+Se niega con: ID que no es T-XXX, rama que no es `task/T-XXX-…`/`fix/T-XXX-…` (o `docs/…` con `--docs`), base o
+HEAD separado, cambios rastreados sin confirmar, ningún commit por delante de `origin/main`, o **el gate en rojo**
+(pytest y ruff). Sube `HEAD:refs/heads/<rama>` sin forzar y abre el PR en borrador (o sólo sube si ya existe).
+Es el único camino: el guard propuesto bloquea `git push` en crudo salvo con `HARNESS_ALLOW_PUSH=1` (sesiones en
+la nube), y aun así nunca forzado ni a main.
+
+## Límites y escalado
+
+- `sprint.maxReviewRounds` (3) cabezas distintas con CHANGES-REQUESTED, o `sprint.maxQaFailures` (3) QA-FAIL:
+  `needs-human`.
+- HIGH tras una ronda de arreglo adversarial: el PR se entrega con `needs-human`.
+- `merge.maxPerRun` (3) merges por ejecución, esperando el CI de la base entre uno y otro.
+- `sprint.stepBudget` (12) pasos por `/sprint run`; `dev_loop.sh` hace un paso por sesión (`/sprint next`).
+- Una tarea nunca para el bucle: sólo lo paran un fallo de herramienta, el presupuesto, un límite de uso, nada
+  accionable o, en modo atendido, el fin de sprint.
+
+## Lo mecánico lo decide un script
+
+| Script | Qué resuelve | Qué queda para el modelo |
+|---|---|---|
+| `snapshot.py --json` | Hechos del sprint y de cada PR, y la fila que casa | La decisión y las filas `needsJudgement` |
+| `verify_task.py dev\|qa\|review` | Rama, commits `T-XXX:`, diseño listo, ROADMAP, PROGRESS sólo crece, ningún test borrado ni skip nuevo, guardas intactas, marcadores y etiquetas | Si los tests prueban de verdad el criterio |
+| `ship_pr.py` | Precondiciones de entrega y el gate | El contenido del PR |
+| `merge_pr.py` | Los 12 gates y el merge del SHA exacto | Nada: una negativa se enruta, no se discute |
+| `post_pr_comment.py`, `pr_labels.py` | Forma y rol de los marcadores; etiquetas canónicas | El veredicto |
+| `sprint_lock.py` | Una ejecución a la vez; recuperar las cortadas | — |
+| `doctor.py` | Salud del harness (PASS/WARN/FAIL) | El arreglo, que hace una persona si toca guardas |
+
+Un script nunca adivina: lo que no puede decidir sale como `null`/`needsJudgement`. Un `FAIL <code>` se informa
+tal cual; nunca se rodea, ni se edita un fichero de estado para "arreglarlo".
+
+## Qué NO se ha portado (y por qué)
+
+- **Jira como fuente de verdad** y sus etiquetas de estado: aquí manda `ROADMAP.md` (decisión del usuario); Jira
+  sigue siendo una vista con `/sync-jira`.
+- **Capas con propietario de ficheros** y un desarrollador por capa: es un solo paquete Python.
+- **QA con navegador real**: QA prueba con `padel.sim`, benchmarks y la pasada de `QA_REGRESSION.md`.
+- **UX, investigación de producto, SEO, GEO, rank, redes sociales, informe a clientes, email diario y cola de
+  acciones del dueño**: no aplican en la fase de uso personal; se pueden retomar en la fase SaaS.
+- **OpenSpec**: el diseño es un markdown por tarea (`docs/designs/`).
+- **"Sin atribución de IA" en los commits**: aquí se mantiene la atribución que pide el entorno.
+
+## Guardas (las cambia una persona)
+
+`.claude/settings.json` y `scripts/harness/hooks/` están en `deny` para el agente. Las guardas nuevas de esta
+metodología (guard de git analizado con shlex, bloqueo de `gh pr merge|comment|review`, reglas de permisos de
+los scripts) están preparadas en `scripts/harness/proposed/` y las aplica una persona con
+`scripts/harness/apply_guard_update.sh` (tarea T-197, `#human`). Hasta entonces `doctor.py` lo avisa con WARN.

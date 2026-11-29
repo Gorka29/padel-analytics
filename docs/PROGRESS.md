@@ -548,3 +548,28 @@ implementación de `main`.
 - **Nuevo:** T-111 (`#hold`): refinado de la calibración por el modelo de líneas de la pista y aviso si la cámara
   se mueve, con criterio medible en `padel.sim`.
 - **Siguiente:** T-121 (especificación de etiquetado en CVAT).
+
+## 2026-11-29 — T-190…T-196 Metodología de equipo (portada de team-harness)
+
+- **Qué:** a petición del usuario, el harness pasa de "una sesión hace la tarea entera" a un **equipo con
+  roles** al estilo de team-harness (Nuria Romero, v0.18.0): se ha portado la forma de trabajar, no el código
+  (su repo es `UNLICENSED`); todo reimplementado en Python y adaptado al dominio. Decisiones del usuario:
+  portar la metodología, `ROADMAP.md` como fuente de verdad (no Jira) y **merge automático con gates**.
+- **Roles:** `product-owner`, `tech-lead`, `developer`, `adversarial-reviewer`, `qa-engineer`, `pr-reviewer`,
+  `infra-engineer`, con `/sprint` como orquestador y tabla de decisión. Especialistas por rutas en
+  `.claude/harness.json`. `reviewer` y `/next-task` sustituidos.
+- **Scripts (lo mecánico):** `snapshot.py` (foto + fila sugerida), `ship_pr.py` (gate antes de cada push: cierra el
+  hueco de que un commit con el gate en rojo llegara a GitHub), `merge_pr.py` (12 gates, merge del SHA exacto),
+  `post_pr_comment.py` y `pr_labels.py` (marcadores y etiquetas), `verify_task.py` (rama, commits `T-XXX:`,
+  diseño, ROADMAP, PROGRESS sólo crece, ningún test borrado ni skip nuevo, guardas intactas), `sprint_lock.py`,
+  `doctor.py`. `dev_loop.sh` hace un `/sprint next` por sesión y guarda restos en un stash en vez de borrarlos.
+- **Métricas reales:** gate en verde (`pytest -m "not gpu and not e2e"` y `ruff check src tests scripts/harness`);
+  `tests/test_harness_team.py` con 104 casos (gates, marcadores, tabla, `verify_task` sobre un repo git real,
+  bloqueo, guard). `doctor.py --offline`: sin FAIL; ha encontrado la ruta rota `docs/ARCHITECTURE.md` de
+  `CLAUDE.md` (corregida).
+- **No probado contra GitHub:** `ship_pr.py`, `merge_pr.py`, `post_pr_comment.py`, `pr_labels.py` y el modo en
+  línea de `snapshot.py`/`doctor.py` necesitan `gh` autenticado, que esta sesión en la nube no tiene. Su lógica
+  de decisión sí está testeada con hechos sintéticos.
+- **Guardas (#human):** el guard actual deja pasar `git -C . push` y `git -c … push --force` (comprobado). El
+  guard reforzado y las reglas de permisos están en `scripts/harness/proposed/`; los aplica una persona (T-197).
+- **Siguiente:** T-197 (aplicar guardas) y T-198 (primer sprint atendido, paso a paso).

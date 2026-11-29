@@ -15,9 +15,10 @@ TASK = re.compile(r"^- \[(?P<st>[ x~])\] (?P<id>T-\d{3}) — (?P<title>.*?)(?: \
 BLOCKING_TAGS = {"gpu", "data", "human", "hold"}
 
 
-def parse():
+def parse(text=None):
+    """Tareas de ROADMAP.md (o de `text`, p. ej. el ROADMAP de otra rama leído con git show)."""
     tasks, phase, cur = [], None, None
-    for line in ROADMAP.read_text().splitlines():
+    for line in (ROADMAP.read_text() if text is None else text).splitlines():
         if line.startswith("## "):
             phase = line[3:].strip()
             continue

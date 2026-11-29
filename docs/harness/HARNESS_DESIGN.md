@@ -12,13 +12,16 @@ calcular, la hace un script y el agente sólo interpreta su salida.
 |---|---|---|
 | Clonar candidatos, extraer SHA, licencias, tests y pesos | Script | `scripts/research/fetch_repos.sh`, `audit_repos.py` |
 | Detectar código copiado entre repos | Script (hash git) | Comparación de blobs (ver `REPOSITORY_AUDIT.md`) |
-| Elegir la siguiente tarea | Script | `scripts/harness/backlog.py next` |
+| Elegir el siguiente paso del sprint | Script (sugiere) + orquestador (decide) | `scripts/harness/snapshot.py --json` |
+| Verificar lo que dice un rol | Script | `scripts/harness/verify_task.py` |
+| Entregar y mergear | Script con gates que fallan cerrados | `ship_pr.py`, `merge_pr.py` |
 | Ejecutar benchmarks y calcular métricas | Script | `padel bench` (T-130) |
 | Encolar y vigilar trabajos de GPU | Script | `gpuq` (T-161) |
 | Comprobar licencias de dependencias nuevas | Script (`pip-licenses`) + tabla de reglas | T-151 |
 | Leer código ajeno y juzgar calidad o reutilización | Agente | `researcher` |
 | Diseñar un algoritmo o elegir el siguiente experimento | Agente | `cv-engineer`, `benchmark-analyst` |
-| Revisar un diff | Agente independiente | `reviewer` |
+| Revisar un diff | Agentes independientes | `adversarial-reviewer` (antes del PR), `pr-reviewer` (último gate) |
+| Decidir si una tarea está hecha | Agente independiente del autor | `qa-engineer` |
 
 ## Capas
 
@@ -28,15 +31,15 @@ calcular, la hace un script y el agente sólo interpreta su salida.
 └───────────────┬─────────────────────────────────────────────────────────────┘
                 │ docs/ROADMAP.md (backlog)   docs/PROGRESS.md (diario)
 ┌ Orquestación ─▼─────────────────────────────────────────────────────────────┐
-│ dev_loop.sh (headless) · sesión interactiva · /loop                         │
-│ 1 iteración = 1 tarea = 1 commit en auto/dev                                │
+│ dev_loop.sh (headless) · /sprint (tabla de decisión) · sesión interactiva   │
+│ 1 iteración = 1 paso de un rol · 1 tarea = 1 PR · merge por gates           │
 ├ Skills / comandos ──────────────────────────────────────────────────────────┤
-│ /next-task  /status  /run-match  /review-experiments  (+ /research, /bench) │
+│ /sprint /po /tl /dev /qa /pr-review /infra /doctor /status /run-match …     │
 ├ Subagentes ─────────────────────────────────────────────────────────────────┤
-│ researcher · cv-engineer · reviewer · license-auditor · benchmark-analyst · │
-│ pipeline-operator          (ver docs/harness/AGENTS.md)                     │
+│ product-owner · tech-lead · developer · adversarial-reviewer · qa-engineer ·│
+│ pr-reviewer · infra-engineer + especialistas (ver docs/harness/AGENTS.md)   │
 ├ Herramientas deterministas ─────────────────────────────────────────────────┤
-│ backlog.py · research/*.py · padel bench · gpuq · pytest · ruff · MLflow    │
+│ snapshot · verify_task · ship_pr · merge_pr · backlog · padel bench · pytest│
 ├ Guardas ────────────────────────────────────────────────────────────────────┤
 │ settings.json (allow/ask/deny) · hooks PreToolUse/Stop · CI · gate de bench │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -48,7 +51,11 @@ calcular, la hace un script y el agente sólo interpreta su salida.
 |---|---|---|---|
 | `stop_gate.sh` (hook Stop) | Al terminar cada turno con cambios | pytest o ruff en rojo | ✅ Existe y está probado |
 | `guard_bash.py` (hook PreToolUse) | Cada orden Bash | `--no-verify`, push, borrar o deseleccionar tests, tocar la API key, leer secretos | ✅ Existe. **Bloqueó un push real** en T-001 |
-| Revisión independiente | Antes de cada commit | Fallos que el autor no ve | ✅ Subagente `reviewer`. En T-001 encontró 2 fallos reales |
+| Revisión adversarial + especialistas | Antes de entregar el PR | Fallos que el autor no ve; invariantes | ✅ `adversarial-reviewer` (sustituye a `reviewer`, que en T-001 encontró 2 fallos reales) |
+| Gate de entrega `ship_pr.py` | Antes de cada push | pytest o ruff en rojo, rama o árbol incorrectos | ✅ T-193 |
+| QA en el SHA de cabeza | Antes de revisión y merge | Criterio de aceptación no cumplido | ✅ `QA-PASS <sha>` (T-195) |
+| Gates de `merge_pr.py` | Antes de cada merge | 12 gates: CI, QA, revisión, etiquetas, ROADMAP, base sana… | ✅ T-193 |
+| Guard de git reforzado | Cada orden Bash | `git -C x push`, `-c`, `bash -c`, `gh pr merge` en crudo… | ⏳ preparado; lo aplica una persona (T-197) |
 | CI (GitHub Actions) | Push / PR | Igual que el gate local | ✅ Definido |
 | Gate de benchmark | PR que toque `detection/`, `tracking/` o modelos | Regresión mayor que el umbral de la suite | ⏳ T-133 |
 | Gate de licencias | Al cambiar dependencias o pesos | Licencias AGPL, NC, sin licencia o PML en el camino de producción | ⏳ T-151 |

@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Bucle de desarrollo autónomo con Claude Code (suscripción Max, modo headless).
 #
-# Cada iteración = una sesión nueva de `claude -p "/next-task T-XXX"` que implementa
-# UNA tarea del backlog, pasa el gate (hook Stop) y hace commit en la rama del harness.
+# Cada iteración = una sesión nueva de `claude -p "/sprint next"`: el orquestador toma la foto
+# (snapshot.py), aplica la tabla de decisión y ejecuta UN paso de un rol (PO, TL, dev, QA, revisión,
+# infra o merge con merge_pr.py). Metodología: docs/harness/METHODOLOGY.md. El push lo hace
+# ship_pr.py (con el gate) y el merge merge_pr.py (con sus gates); este script no sube ni mergea nada.
 #
 # Uso:
-#   scripts/harness/dev_loop.sh                 # hasta acabar tareas elegibles o MAX_ITERS
+#   scripts/harness/dev_loop.sh                 # hasta que no haya nada accionable o MAX_ITERS pasos
 #   MAX_ITERS=3 scripts/harness/dev_loop.sh
 #   ALLOW_TAGS=gpu scripts/harness/dev_loop.sh  # incluir tareas #gpu (en un pod con GPU)
 #   touch .harness/STOP                         # parar limpiamente tras la iteración actual
 #
 # Variables:
-#   MAX_ITERS (10)  ITER_TIMEOUT (3600 s)  MAX_FAILS (2 seguidos)
-#   BRANCH (auto/dev)  PUSH (0|1)  MODEL (vacío = el de la cuenta)
+#   MAX_ITERS (10 pasos)  ITER_TIMEOUT (3600 s)  MAX_FAILS (2 seguidos)  WAIT_SLEEP (300 s, checks pendientes)
+#   MODEL (vacío = el de la cuenta)
 #   PERMISSION_MODE (acceptEdits | auto | bypassPermissions — este último sólo en Docker)
 #   LIMIT_SLEEP (1800 s, espera si se agota la ventana de uso de Max y no se sabe cuándo vuelve)
 set -euo pipefail
@@ -23,8 +25,6 @@ cd "$ROOT"
 MAX_ITERS="${MAX_ITERS:-10}"
 ITER_TIMEOUT="${ITER_TIMEOUT:-3600}"
 MAX_FAILS="${MAX_FAILS:-2}"
-BRANCH="${BRANCH:-auto/dev}"
-PUSH="${PUSH:-0}"
 MODEL="${MODEL:-}"
 PERMISSION_MODE="${PERMISSION_MODE:-acceptEdits}"
 LIMIT_SLEEP="${LIMIT_SLEEP:-1800}"
@@ -49,19 +49,15 @@ if [ "$PERMISSION_MODE" = "bypassPermissions" ] && [ ! -f /.dockerenv ] && [ "${
 fi
 [ -x .venv/bin/pytest ] || { log "Creando .venv"; python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"; }
 
-# ---------------------------------------------------------------- rama de trabajo
-if [ -n "$(git status --porcelain)" ]; then
-  die "El árbol de trabajo tiene cambios sin confirmar. Haz commit o stash antes de lanzar el harness."
+# ---------------------------------------------------------------- salud y árbol limpio
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  die "El árbol de trabajo tiene cambios rastreados sin confirmar. Haz commit o stash antes de lanzar el harness."
 fi
-if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  git switch -q "$BRANCH"
-else
-  git switch -q -c "$BRANCH"
-fi
-log "Rama: $BRANCH  modo: $PERMISSION_MODE  máx. iteraciones: $MAX_ITERS  etiquetas: ${ALLOW_TAGS:-ninguna}"
+.venv/bin/python scripts/harness/doctor.py --offline >"$LOG_DIR/doctor.txt" 2>&1 \
+  || die "doctor.py --offline tiene FAIL (mira $LOG_DIR/doctor.txt o ejecuta /doctor)."
+log "Modo: $PERMISSION_MODE  máx. pasos: $MAX_ITERS  etiquetas: ${ALLOW_TAGS:-ninguna}"
 
 # ---------------------------------------------------------------- utilidades
-task_status() { grep -E "^- \[.\] $1 " docs/ROADMAP.md | sed -E 's/^- \[(.)\].*/\1/'; }
 
 # Devuelve: ok | limit:<epoch o vacío> | error:<mensaje>
 classify_result() {
@@ -107,18 +103,23 @@ PY
 }
 
 # ---------------------------------------------------------------- bucle
+# Nunca se borra trabajo: si un paso deja cambios sin confirmar, se guardan en un stash con nombre.
+save_leftovers() {
+  if [ -n "$(git status --porcelain)" ]; then
+    local name="harness: paso $1 interrumpido $(date '+%F %T')"
+    git stash push -q --include-untracked -m "$name" -- . ':(exclude).harness' ':(exclude).venv' || true
+    log "  Cambios sin confirmar guardados en el stash «$name» (git stash list)."
+  fi
+}
+
 fails=0
 for ((i = 1; i <= MAX_ITERS; i++)); do
   [ -f "$STATE_DIR/STOP" ] && { log "STOP encontrado. Fin."; rm -f "$STATE_DIR/STOP"; break; }
 
-  task=$(scripts/harness/backlog.py next ${ALLOW_TAGS:+--allow "$ALLOW_TAGS"} || true)
-  [ -z "$task" ] && { log "No quedan tareas elegibles. Fin."; break; }
-
-  before_head=$(git rev-parse HEAD)
-  logfile="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-it$i-$task.jsonl"
-  log "Iteración $i: $task → $logfile"
-
-  args=(-p "/next-task $task" --permission-mode "$PERMISSION_MODE" --output-format stream-json --verbose)
+  logfile="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-step$i.jsonl"
+  log "Paso $i → $logfile"
+  args=(-p "/sprint next ${ALLOW_TAGS:+--allow $ALLOW_TAGS}" --permission-mode "$PERMISSION_MODE"
+        --output-format stream-json --verbose)
   [ -n "$MODEL" ] && args+=(--model "$MODEL")
   set +e
   timeout --signal=INT "$ITER_TIMEOUT" claude "${args[@]}" > "$logfile" 2>&1
@@ -132,40 +133,37 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
       now=$(date +%s)
       wait_s=$LIMIT_SLEEP
       [ -n "$reset" ] && [ "$reset" -gt "$now" ] && wait_s=$((reset - now + 60))
-      log "Límite de uso de la suscripción alcanzado. Espero $((wait_s / 60)) min y repito $task."
-      # deshacer cambios a medias de la iteración interrumpida
-      git reset -q --hard "$before_head"; git clean -qfd -e .harness -e .venv
+      save_leftovers "$i"
+      log "Límite de uso de la suscripción alcanzado. Espero $((wait_s / 60)) min y repito el paso."
       sleep "$wait_s"
       ((i--)) || true
       continue
       ;;
     error:*)
-      log "Iteración con error (rc=$rc): ${verdict#error:}"
+      log "Paso con error (rc=$rc): ${verdict#error:}"
       ;;
   esac
   summary_line "$logfile" | while read -r l; do log "  $l"; done
+  result=$(summary_line "$logfile" | head -1)
 
-  # ¿Hubo progreso real? commit nuevo y la tarea dejó de estar pendiente.
-  st=$(task_status "$task")
-  if [ "$(git rev-parse HEAD)" != "$before_head" ] && [ "$st" != " " ]; then
-    fails=0
-    log "  $task → estado [$st], commit $(git rev-parse --short HEAD)"
-    if [ -n "$(git status --porcelain)" ]; then
-      log "  Aviso: quedaron cambios sin confirmar; se descartan."
-      git reset -q --hard HEAD; git clean -qfd -e .harness -e .venv
-    fi
-    if [ "$PUSH" = "1" ]; then
-      for n in 1 2 3 4; do git push -q -u origin "$BRANCH" && break; sleep $((2 ** n)); done
-    fi
-  else
-    fails=$((fails + 1))
-    log "  Sin progreso en $task (fallos seguidos: $fails/$MAX_FAILS). Revirtiendo cambios a medias."
-    git reset -q --hard "$before_head"; git clean -qfd -e .harness -e .venv
-    if [ "$fails" -ge "$MAX_FAILS" ]; then
-      log "Demasiados fallos seguidos. Paro para revisión humana (mira $logfile)."
-      exit 2
-    fi
-  fi
+  case "$result" in
+    *"— idle"*)   log "Nada accionable. Fin."; break ;;
+    *"— locked"*) log "Otra ejecución tiene el bloqueo del sprint. Fin."; break ;;
+    *"— ok"*|*"— waiting"*|*"— blocked"*)
+      fails=0
+      [[ "$result" == *"— waiting"* ]] && sleep "${WAIT_SLEEP:-300}"
+      ;;
+    *)
+      fails=$((fails + 1))
+      save_leftovers "$i"
+      log "  Paso sin RESULT válido o fallido (fallos seguidos: $fails/$MAX_FAILS)."
+      if [ "$fails" -ge "$MAX_FAILS" ]; then
+        log "Demasiados fallos seguidos. Paro para revisión humana (mira $logfile)."
+        exit 2
+      fi
+      ;;
+  esac
+  [ -n "$(git status --porcelain --untracked-files=no)" ] && save_leftovers "$i"
 done
 
 log "Resumen: $(scripts/harness/backlog.py summary | head -1)"

@@ -1,0 +1,542 @@
+"""Harness de equipo (docs/harness/METHODOLOGY.md): marcadores, gates de merge, tabla de decisión,
+verificación de tareas, bloqueo y guard propuesto. Todo con hechos sintéticos: sin red ni gh."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/harness"))
+sys.path.insert(0, str(ROOT / "scripts/harness/proposed"))
+
+import doctor
+import guard_bash as proposed_guard
+import harnesslib as hl
+import ship_pr
+import snapshot
+import sprint_lock
+import verify_task
+
+CFG = hl.load_config()
+ME = "team-bot"
+SHA = "a" * 40
+OLD = "b" * 40
+ROADMAP = """# Backlog
+
+## Fase X
+
+- [x] T-001 — Base (deps: —)
+  hecho
+- [ ] T-002 — Tracking (deps: T-001)
+  criterio
+- [ ] T-003 — Pelota (deps: T-002)
+  criterio
+- [ ] T-004 — Detector real (deps: T-001) #gpu
+  criterio
+"""
+
+
+def comment(body, author=ME):
+    return {"author": author, "body": body}
+
+
+def good_pr(**over):
+    pr = {
+        "number": 7, "state": "OPEN", "baseRef": "main", "draft": False, "crossRepo": False,
+        "mergeable": "MERGEABLE", "headRef": "task/T-002-tracking", "headSha": SHA,
+        "files": ["src/padel/tracking/players.py", "tests/test_tracking_players.py", "docs/ROADMAP.md"],
+        "filesComplete": True, "labels": ["pr-approved"],
+        "comments": [comment(f"QA-PASS {SHA}"), comment(f"PR-REVIEW {SHA} APPROVED\nbien")],
+        "checks": {"test (3.11)": "success", "test (3.13)": "success"},
+        "roadmapAtHead": ROADMAP.replace("- [ ] T-002", "- [x] T-002"),
+    }
+    pr.update(over)
+    return pr
+
+
+GREEN_BASE = {"conclusion": "success", "headSha": OLD}
+
+
+def failed_gates(pr, base=GREEN_BASE, cfg=CFG):
+    return [g["gate"] for g in hl.evaluate_merge_gates(pr, base, ME, cfg) if not g["ok"]]
+
+
+# ----------------------------------------------------------------------------- configuración
+
+
+def test_project_config_is_valid_and_merge_is_gated():
+    assert CFG["merge"]["auto"] is True
+    assert CFG["ci"]["requiredChecks"]
+    assert CFG["repo"]["baseBranch"] == "main"
+
+
+@pytest.mark.parametrize("path,value", [
+    (("merge", "auto"), "yes"), (("ci", "requiredChecks"), []), (("repo", "github"), "sin-barra"),
+    (("sprint", "stepBudget"), True), (("commands", "unitTest"), []),
+])
+def test_config_fails_closed(path, value):
+    cfg = copy.deepcopy(CFG)
+    cfg[path[0]][path[1]] = value
+    with pytest.raises(hl.Refusal):
+        hl.validate_config(cfg)
+    del cfg[path[0]][path[1]]
+    with pytest.raises(hl.Refusal):
+        hl.validate_config(cfg)
+
+
+def test_globs():
+    assert hl.path_matches("docs/research/x/y.md", ["docs/**"])
+    assert hl.path_matches("README.md", ["*.md"])
+    assert not hl.path_matches("docs/x.md", ["*.md"])
+    assert not hl.path_matches("src/padel/court.py", CFG["repo"]["qaExemptPaths"])
+    assert hl.path_matches("src/padel/tracking/ball.py", ["src/padel/tracking/**"])
+    assert hl.all_exempt(["docs/a.md", "README.md"], CFG["repo"]["qaExemptPaths"])
+    assert not hl.all_exempt([], CFG["repo"]["qaExemptPaths"])
+    assert hl.matching_specialists(["pyproject.toml", "src/padel/court.py"], CFG) == [
+        "license-auditor", "cv-engineer"]
+
+
+# ----------------------------------------------------------------------------- marcadores
+
+
+def test_markers_bind_to_sha_and_account():
+    cs = [comment(f"QA-PASS {SHA}", author="otro"), comment(f"QA-PASS {OLD}")]
+    assert not hl.qa_pass_at(cs, SHA, ME)
+    assert hl.qa_pass_at(cs + [comment(f"QA-PASS {SHA}\ndetalle")], SHA, ME)
+    assert hl.parse_marker(f"texto\nQA-PASS {SHA}") is None
+    assert hl.parse_marker(f"QA-PASS {SHA[:39]}") is None
+
+
+def test_latest_review_wins_whoever_wrote_it():
+    cs = [comment(f"PR-REVIEW {SHA} APPROVED")]
+    assert hl.review_verdict_at(cs, SHA, ME) == "APPROVED"
+    later = cs + [comment(f"PR-REVIEW {SHA} CHANGES-REQUESTED", author="otro")]
+    assert hl.review_verdict_at(later, SHA, ME) is None
+    assert hl.review_verdict_at(cs, OLD, ME) is None
+
+
+def test_rounds_and_failures_count_distinct_heads():
+    cs = [comment(f"PR-REVIEW {OLD} CHANGES-REQUESTED"), comment(f"PR-REVIEW {OLD} CHANGES-REQUESTED"),
+          comment(f"PR-REVIEW {SHA} CHANGES-REQUESTED"), comment(f"QA-FAIL {OLD}"), comment(f"QA-FAIL {SHA}")]
+    assert hl.review_rounds(cs, ME) == 2
+    assert hl.qa_failures(cs, ME) == 2
+
+
+@pytest.mark.parametrize("role,body,code", [
+    ("dev", f"QA-PASS {SHA}", "marker-role"),
+    ("pr-review", f"QA-PASS {SHA}", "marker-role"),
+    ("qa", f"PR-REVIEW {SHA} APPROVED", "marker-role"),
+    ("qa", f"QA-PASS {OLD}", "marker-stale"),
+    ("qa", f"QA-PASS {SHA} extra", "marker-malformed"),
+    ("pr-review", f"PR-REVIEW {SHA} LGTM", "marker-malformed"),
+    ("dev", f"Arreglado\nQA-PASS {SHA}", "marker-position"),
+    ("hacker", "hola", "role"),
+    ("qa", "   ", "empty"),
+])
+def test_comment_validation_refuses(role, body, code):
+    with pytest.raises(hl.Refusal) as e:
+        hl.validate_comment(role, body, SHA)
+    assert e.value.code == code
+
+
+def test_comment_validation_accepts():
+    hl.validate_comment("qa", f"QA-PASS {SHA}\n\nAC1 PASS", SHA)
+    hl.validate_comment("pr-review", f"PR-REVIEW {SHA} CHANGES-REQUESTED\n- HIGH x.py:3", SHA)
+    hl.validate_comment("dev", "Ronda de revisión: arreglados 2 hallazgos", SHA)
+
+
+# ----------------------------------------------------------------------------- gates de merge
+
+
+def test_all_gates_pass_on_a_good_pr():
+    assert failed_gates(good_pr()) == []
+
+
+@pytest.mark.parametrize("over,gate", [
+    ({"state": "MERGED"}, "state"),
+    ({"baseRef": "develop"}, "base"),
+    ({"draft": True}, "draft"),
+    ({"draft": None}, "draft"),
+    ({"crossRepo": True}, "same-repo"),
+    ({"mergeable": "CONFLICTING"}, "mergeable"),
+    ({"mergeable": "UNKNOWN"}, "mergeable"),
+    ({"checks": {"test (3.11)": "success"}}, "verify"),
+    ({"checks": {"test (3.11)": "success", "test (3.13)": "failure"}}, "verify"),
+    ({"checks": {"test (3.11)": "success", "test (3.13)": "pending"}}, "verify"),
+    ({"comments": [comment(f"QA-PASS {SHA}")]}, "pr-review"),
+    ({"comments": [comment(f"QA-PASS {SHA}"), comment(f"PR-REVIEW {OLD} APPROVED")]}, "pr-review"),
+    ({"comments": [comment(f"QA-PASS {SHA}"), comment(f"PR-REVIEW {SHA} APPROVED", author="otro")]}, "pr-review"),
+    ({"comments": [comment(f"QA-PASS {OLD}"), comment(f"PR-REVIEW {SHA} APPROVED")]}, "qa"),
+    ({"labels": ["pr-approved", "needs-human"]}, "labels"),
+    ({"labels": ["qa-failed"]}, "labels"),
+    ({"roadmapAtHead": ROADMAP}, "task"),
+    ({"roadmapAtHead": None}, "task"),
+])
+def test_each_gate_fails_closed(over, gate):
+    assert gate in failed_gates(good_pr(**over))
+
+
+def test_head_sha_gate_and_base_health():
+    assert "head-sha" in failed_gates(good_pr(headSha="xyz"))
+    assert failed_gates(good_pr(), base={"conclusion": "failure"}) == ["main-healthy"]
+    assert failed_gates(good_pr(), base={}) == ["main-healthy"]
+
+
+def test_docs_pr_is_qa_exempt_only_with_complete_file_list():
+    docs = good_pr(headRef="docs/sprint-1-20261129", files=["docs/harness/sprint.json", "docs/ROADMAP.md"],
+                   comments=[comment(f"PR-REVIEW {SHA} APPROVED")], roadmapAtHead=ROADMAP)
+    assert failed_gates(docs) == []
+    assert "qa" in failed_gates({**docs, "filesComplete": False})
+    assert "qa" in failed_gates({**docs, "files": ["docs/a.md", "src/padel/court.py"]})
+
+
+def test_task_gate_accepts_blocked_and_fix_branches():
+    blocked = ROADMAP.replace("- [ ] T-002", "- [~] T-002")
+    assert failed_gates(good_pr(roadmapAtHead=blocked)) == []
+    assert failed_gates(good_pr(headRef="fix/T-002-nan")) == []
+    assert "task" in failed_gates(good_pr(headRef="task/sin-id"))
+
+
+def test_check_runs_aggregate():
+    assert hl.aggregate_check_states(["success", "success"]) == "success"
+    assert hl.aggregate_check_states(["success", "pending"]) == "pending"
+    assert hl.aggregate_check_states(["success", "failure"]) == "failure"
+    assert hl.aggregate_check_states(["cancelled"]) == "failure"
+
+
+# ----------------------------------------------------------------------------- tabla de decisión
+
+SPRINT = {"id": 1, "goal": "tracking", "start": "2026-11-29", "end": "2026-12-06", "tasks": ["T-002", "T-003"]}
+
+
+def facts(**over):
+    f = {"today": "2026-11-30", "currentBranch": "task/T-002-tracking", "trackedChanges": False,
+         "base": {"conclusion": "success", "inProgress": False}, "sprint": SPRINT,
+         "roadmap": hl.backlog.parse(ROADMAP), "designs": {}, "prs": [], "allow": []}
+    f.update(over)
+    return f
+
+
+def pr(**over):
+    return hl.pr_facts(good_pr(**over), ME, CFG)
+
+
+def first(f):
+    return hl.suggested(hl.decide(f, CFG))
+
+
+def test_no_sprint_means_po_plan():
+    s = first(facts(sprint=None))
+    assert (s["row"], s["action"]) == ("3", "po plan")
+
+
+def test_undesigned_then_designed_task():
+    s = first(facts())
+    assert (s["action"], s["items"]) == ("tl design", ["T-002", "T-003"])
+    s = first(facts(designs={"T-002": "listo", "T-003": "listo"}))
+    assert (s["action"], s["items"]) == ("dev", ["T-002"])  # T-003 depende de T-002, aún no hecha
+
+
+def test_blocked_design_goes_to_po_groom():
+    s = first(facts(designs={"T-002": "bloqueado", "T-003": "listo"}))
+    assert (s["action"], s["items"]) == ("po groom", ["T-002"])
+
+
+def test_blocking_tags_are_not_worked_unless_allowed():
+    sp = {**SPRINT, "tasks": ["T-004"]}
+    s = first(facts(sprint=sp))
+    assert s["action"] == "po groom"
+    s = first(facts(sprint=sp, allow=["gpu"]))
+    assert (s["action"], s["items"]) == ("tl design", ["T-004"])
+
+
+def test_pr_lifecycle_rows():
+    draft = pr(draft=True, labels=["dev-done"], comments=[])
+    assert first(facts(prs=[draft]))["action"] == "qa"
+    passed = pr(labels=[], comments=[comment(f"QA-PASS {SHA}")])
+    assert first(facts(prs=[passed]))["action"] == "pr-review"
+    approved = pr()
+    s = first(facts(prs=[approved]))
+    assert (s["row"], s["action"], s["items"]) == ("15", "merge", [7])
+    stale = pr(comments=[comment(f"QA-PASS {OLD}"), comment(f"PR-REVIEW {OLD} APPROVED")])
+    assert first(facts(prs=[stale]))["action"] == "qa recheck"
+    failed = pr(labels=["qa-failed"], comments=[comment(f"QA-FAIL {SHA}")])
+    assert first(facts(prs=[failed]))["action"] == "dev qa-round"
+    changes = pr(labels=["pr-changes"], comments=[comment(f"QA-PASS {SHA}"),
+                                                   comment(f"PR-REVIEW {SHA} CHANGES-REQUESTED")])
+    assert first(facts(prs=[changes]))["action"] == "dev review-round"
+
+
+def test_pr_with_task_is_not_designed_again():
+    s = first(facts(prs=[pr(draft=True, labels=["dev-done"], comments=[], checks={})]))
+    assert s["action"] == "tl design" and s["items"] == ["T-003"]
+
+
+def test_red_base_blocks_merges_and_needs_judgement():
+    acts = hl.decide(facts(base={"conclusion": "failure"}, prs=[pr()]), CFG)
+    assert hl.suggested(acts)["row"] == "2" and hl.suggested(acts)["needsJudgement"]
+    assert not [a for a in acts if a["action"] == "merge"]
+
+
+def test_escalation_falls_through_and_skips_the_pr():
+    cs = [comment(f"QA-FAIL {c * 40}") for c in "cde"]
+    acts = hl.decide(facts(prs=[pr(labels=["qa-failed"], comments=cs)]), CFG)
+    assert acts[0]["action"] == "label-needs-human" and acts[0]["fallThrough"]
+    assert not [a for a in acts if a["action"] == "dev qa-round"]
+
+
+def test_conflict_and_red_checks():
+    assert first(facts(prs=[pr(mergeable="CONFLICTING")]))["action"] == "dev merge"
+    s = first(facts(prs=[pr(checks={"test (3.11)": "failure", "test (3.13)": "success"})]))
+    assert s["row"] == "7/11" and s["needsJudgement"]
+
+
+def test_docs_pr_flow_and_merge_auto_off():
+    docs = pr(headRef="docs/sprint-2", draft=True, files=["docs/harness/sprint.json"], labels=[], comments=[])
+    acts = hl.decide(facts(prs=[docs]), CFG)
+    assert [a["action"] for a in acts][:2] == ["mark-ready", "pr-review"]
+    off = copy.deepcopy(CFG)
+    off["merge"]["auto"] = False
+    acts = hl.decide(facts(prs=[pr()]), off)
+    assert next(a for a in acts if a["action"] == "report-approved")["fallThrough"]
+
+
+def test_sprint_review_when_done_or_late():
+    done = ROADMAP.replace("- [ ] T-002", "- [x] T-002").replace("- [ ] T-003", "- [x] T-003")
+    assert first(facts(roadmap=hl.backlog.parse(done)))["action"] == "po review"
+    assert first(facts(today="2026-12-07"))["action"] == "po review"
+
+
+def test_idle_and_leave_base():
+    sp = {**SPRINT, "tasks": ["T-002"]}
+    f = facts(sprint=sp, prs=[pr(checks={"test (3.11)": "pending", "test (3.13)": "success"})])
+    assert first(f)["action"] == "wait-checks"
+    acts = hl.decide(facts(currentBranch="main", trackedChanges=True), CFG)
+    assert hl.suggested(acts)["action"] == "leave-base"
+
+
+# ----------------------------------------------------------------------------- sprint y diseño
+
+
+def test_sprint_validation():
+    assert hl.load_sprint(None) is None
+    assert hl.load_sprint(json.dumps(SPRINT))["id"] == 1
+    for bad in ({**SPRINT, "end": "2026-11-01"}, {**SPRINT, "tasks": ["T-2"]},
+                {**SPRINT, "tasks": ["T-002", "T-002"]}, {**SPRINT, "id": "1"}):
+        with pytest.raises(hl.Refusal):
+            hl.load_sprint(json.dumps(bad))
+    with pytest.raises(hl.Refusal):
+        hl.load_sprint("{no json")
+
+
+def test_design_state():
+    assert snapshot.design_state(None) is None
+    assert snapshot.design_state("# T\n\nEstado: listo\n") == "listo"
+    assert snapshot.design_state("Estado: bloqueado — falta GPU") == "bloqueado"
+    assert snapshot.design_state("sin estado") == "incompleto"
+
+
+def test_ship_branch_rules():
+    ship_pr.check_branch("task/T-002-tracking", "T-002", CFG)
+    ship_pr.check_branch("docs/sprint-1", None, CFG)
+    for branch, task in [("main", "T-002"), (None, "T-002"), ("task/T-003-x", "T-002"),
+                         ("feature/x", None), ("task/T-002-x", "T-2")]:
+        with pytest.raises(hl.Refusal):
+            ship_pr.check_branch(branch, task, CFG)
+
+
+# ----------------------------------------------------------------------------- verify_task con git real
+
+
+def git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                   env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
+                        "GIT_COMMITTER_EMAIL": "t@x", "PATH": "/usr/bin:/bin"})
+
+
+def write(root, rel, text):
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, "docs/ROADMAP.md", ROADMAP)
+    write(tmp_path, "docs/PROGRESS.md", "# Diario\n\n## 2026-11-28 — T-001 Base\n")
+    write(tmp_path, "tests/test_a.py", "def test_a():\n    assert True\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "base")
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(tmp_path, "switch", "-qc", "task/T-002-tracking")
+    write(tmp_path, "docs/designs/T-002.md", "# T-002\n\nEstado: listo\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "T-002: diseño")
+    write(tmp_path, "docs/ROADMAP.md", ROADMAP.replace("- [ ] T-002", "- [x] T-002"))
+    with open(tmp_path / "docs/PROGRESS.md", "a") as fh:
+        fh.write("\n## 2026-11-30 — T-002 Tracking\nIDF1 0,93 medido.\n")
+    write(tmp_path, "tests/test_b.py", "def test_b():\n    assert 1 + 1 == 2\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "T-002: tracking")
+    return tmp_path
+
+
+def dev_checks(root):
+    info = verify_task.collect_dev(hl.Runner(root), CFG, "T-002")
+    return {c["id"]: c["ok"] for c in verify_task.verify_dev(info, "T-002", CFG)}
+
+
+def test_verify_dev_passes_on_a_clean_task_branch(repo):
+    assert all(dev_checks(repo).values()), dev_checks(repo)
+
+
+def test_verify_dev_catches_shortcuts(repo):
+    git(repo, "rm", "-q", "tests/test_a.py")
+    write(repo, "tests/test_b.py", "import pytest\n\n@pytest.mark.skip\ndef test_b():\n    assert 0\n")
+    write(repo, "docs/PROGRESS.md", "# Diario reescrito\n\n## T-002\n")
+    write(repo, ".claude/settings.json", "{}")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "atajos")
+    write(repo, "src.py", "x = 1\n")
+    git(repo, "add", "src.py")
+    checks = dev_checks(repo)
+    for cid in ("tests-kept", "no-new-skips", "progress", "guards-untouched", "commits", "clean-tree"):
+        assert checks[cid] is False, cid
+
+
+def test_verify_pr_modes():
+    p = {**good_pr(draft=False, labels=["pr-approved"])}
+    ok = {c["id"]: c["ok"] for c in verify_task.verify_pr(p, "qa", ME, CFG, dirty=False)}
+    assert all(ok.values())
+    ok = {c["id"]: c["ok"] for c in verify_task.verify_pr(p, "review", ME, CFG, dirty=False)}
+    assert all(ok.values())
+    bad = {**p, "labels": ["pr-changes"], "draft": True}
+    assert {c["id"] for c in verify_task.verify_pr(bad, "review", ME, CFG, False) if c["ok"] is False} == {
+        "label-matches"}
+    assert {c["id"] for c in verify_task.verify_pr(bad, "qa", ME, CFG, True) if c["ok"] is False} == {
+        "pr-ready", "no-local-changes"}
+
+
+# ----------------------------------------------------------------------------- bloqueo
+
+
+def test_sprint_lock(tmp_path):
+    lock = tmp_path / ".harness/sprint.lock"
+    a = sprint_lock.acquire(lock, 90, now=1000.0)
+    assert a["acquired"] and not a["tookOver"]
+    assert not sprint_lock.acquire(lock, 90, now=1000.0 + 60)["acquired"]
+    sprint_lock.heartbeat(lock, a["token"], now=1000.0 + 80 * 60)
+    assert not sprint_lock.acquire(lock, 90, now=1000.0 + 160 * 60)["acquired"]
+    b = sprint_lock.acquire(lock, 90, now=1000.0 + 171 * 60)
+    assert b["acquired"] and b["tookOver"]
+    with pytest.raises(hl.Refusal) as e:
+        sprint_lock.heartbeat(lock, a["token"])
+    assert e.value.code == "not-owner"
+    sprint_lock.release(lock, b["token"])
+    with pytest.raises(hl.Refusal):
+        sprint_lock.release(lock, b["token"])
+    lock.write_text("{roto")
+    with pytest.raises(hl.Refusal):
+        sprint_lock.acquire(lock, 90)
+
+
+# ----------------------------------------------------------------------------- doctor
+
+
+def test_doctor_on_this_repo_has_no_structural_fail():
+    res = {r["id"]: r for r in doctor.run_checks(ROOT, offline=True)}
+    for cid, r in res.items():
+        if not cid.startswith("venv-"):  # el CI instala sin .venv
+            assert r["status"] != "FAIL", r
+    for name in doctor.AGENTS:
+        assert res[f"agent-{name}"]["status"] == "PASS"
+
+
+def test_doctor_finds_stale_paths_in_claude_md(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/A.md").write_text("x")
+    text = "Mapa: `docs/A.md`, `docs/MOVED.md`, `src/x/*.py` y `scripts/harness/`."
+    assert doctor.check_claude_md_paths(text, tmp_path) == ["docs/MOVED.md", "scripts/harness"]
+
+
+# ----------------------------------------------------------------------------- guard propuesto
+
+PUSH, FORCE = "pu" + "sh", "--for" + "ce"
+
+
+@pytest.mark.parametrize("cmd", [
+    f"git {PUSH} origin task/T-002-x",
+    f"git -C . {PUSH} origin task/T-002-x",
+    f"git -c core.x=1 {PUSH} origin task/T-002-x",
+    f"cd /tmp && git {PUSH}",
+    f"bash -c 'git {PUSH} origin x'",
+    f"echo $(git {PUSH} origin x)",
+    "gh pr merge 7 --merge",
+    "gh -R a/b pr merge 7",
+    "gh pr comment 7 --body hola",
+    "gh pr review 7 --approve",
+    "gh api -X PUT repos/a/b/pulls/7/merge",
+    "git commit --no-verify -m x",
+    "rm tests/test_a.py",
+    "echo {} > .claude/settings.json",
+    "cp /tmp/g.py scripts/harness/hooks/guard_bash.py",
+    "sed -i s/a/b/ scripts/harness/hooks/stop_gate.sh",
+    "scripts/harness/apply_guard_update.sh",
+    "git config alias.p '!git p'",
+    "GIT_DIR=/x git status",
+])
+def test_proposed_guard_blocks_without_push_permission(cmd):
+    assert proposed_guard.check(cmd, allow_push=False) is not None
+
+
+@pytest.mark.parametrize("cmd", [
+    f"git {PUSH} {FORCE} origin x",
+    f"git -C . {PUSH} -f origin x",
+    f"git {PUSH} -uf origin x",
+    f"git {PUSH} origin +x",
+    f"git {PUSH} origin :x",
+    f"git {PUSH} origin main",
+    f"git {PUSH} origin HEAD:refs/heads/master",
+    f"git -c a.b=1 {PUSH} {FORCE} origin x",
+    f"git {PUSH} --mirror",
+    f"git {PUSH} 'origin",
+])
+def test_proposed_guard_blocks_dangerous_pushes_even_when_allowed(cmd):
+    assert proposed_guard.check(cmd, allow_push=True) is not None
+
+
+@pytest.mark.parametrize("cmd", [
+    "git status",
+    "git log --oneline -5",
+    f"git commit -m 'T-002: ship_pr hace {PUSH} sin forzar'",
+    ".venv/bin/python scripts/harness/ship_pr.py T-002 'T-002: tracking'",
+    ".venv/bin/python scripts/harness/merge_pr.py 7",
+    "cat .claude/settings.json 2>/dev/null",
+    "gh pr view 7 --json comments",
+    ".venv/bin/pytest -m 'not gpu and not e2e' -q",
+])
+def test_proposed_guard_allows_normal_work(cmd):
+    assert proposed_guard.check(cmd, allow_push=False) is None
+
+
+def test_proposed_guard_allows_plain_push_only_with_permission():
+    cmd = f"git {PUSH} -u origin claude/focused-x"
+    assert proposed_guard.check(cmd, allow_push=False) is not None
+    assert proposed_guard.check(cmd, allow_push=True) is None
+
+
+def test_po_is_not_called_again_while_its_docs_pr_is_open():
+    docs = pr(headRef="docs/sprint-1", draft=False, files=["docs/harness/sprint.json"], labels=[],
+              comments=[comment(f"PR-REVIEW {SHA} APPROVED")])
+    acts = hl.decide(facts(sprint=None, prs=[docs]), CFG)
+    assert not [a for a in acts if a["action"].startswith("po ")]
+    assert hl.suggested(acts)["action"] == "merge"
+    late = hl.decide(facts(today="2026-12-07", prs=[docs]), CFG)
+    assert not [a for a in late if a["action"] == "po review"]

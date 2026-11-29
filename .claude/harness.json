@@ -1,0 +1,59 @@
+{
+  "$comment": "Configuración del harness de equipo. Referencia: docs/harness/METHODOLOGY.md. Los cambios a merge.auto, ci.requiredChecks o a las guardas se señalan en la descripción del PR.",
+  "project": {
+    "name": "padel-analytics",
+    "reportLanguage": "es"
+  },
+  "repo": {
+    "github": "Gorka29/padel-analytics",
+    "baseBranch": "main",
+    "taskBranchPrefix": "task/",
+    "docsBranchPrefix": "docs/",
+    "mergeMethod": "merge",
+    "qaExemptPaths": [
+      "docs/**",
+      "research/**",
+      "*.md"
+    ]
+  },
+  "ci": {
+    "requiredChecks": [
+      "test (3.11)",
+      "test (3.13)"
+    ],
+    "mainHealthWorkflow": "ci.yml"
+  },
+  "commands": {
+    "unitTest": [".venv/bin/pytest", "-m", "not gpu and not e2e", "-q"],
+    "lint": [".venv/bin/ruff", "check", "src", "tests", "scripts/harness"]
+  },
+  "merge": {
+    "auto": true,
+    "maxPerRun": 3,
+    "blockingLabels": ["needs-human", "qa-failed", "pr-changes"]
+  },
+  "sprint": {
+    "stepBudget": 12,
+    "maxReviewRounds": 3,
+    "maxQaFailures": 3,
+    "lockStaleMinutes": 90,
+    "lengthDays": 7
+  },
+  "specialists": [
+    {
+      "agent": "license-auditor",
+      "paths": ["pyproject.toml", "research/inventory/**", "docs/research/LICENSE_AUDIT.md"],
+      "when": "Entran o cambian dependencias, pesos o datasets."
+    },
+    {
+      "agent": "cv-engineer",
+      "paths": ["src/padel/tracking/**", "src/padel/court.py", "src/padel/detection/**", "src/padel/sim.py"],
+      "when": "Cambia un algoritmo de visión, tracking o geometría: revisa modos de fallo y validación con padel.sim."
+    },
+    {
+      "agent": "benchmark-analyst",
+      "paths": ["benchmarks/**", "src/padel/bench/**"],
+      "when": "Cambian resultados o código de benchmarks: regresiones e IC95."
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "$comment": "Cambios propuestos a .claude/settings.json para la metodología de equipo. Los aplica un humano con scripts/harness/apply_guard_update.sh. Nunca quita reglas deny.",
+  "add": {
+    "allow": [
+      "Bash(.venv/bin/python scripts/harness/snapshot.py:*)",
+      "Bash(.venv/bin/python scripts/harness/verify_task.py:*)",
+      "Bash(.venv/bin/python scripts/harness/sprint_lock.py:*)",
+      "Bash(.venv/bin/python scripts/harness/doctor.py:*)",
+      "Bash(.venv/bin/python scripts/harness/ship_pr.py:*)",
+      "Bash(.venv/bin/python scripts/harness/post_pr_comment.py:*)",
+      "Bash(.venv/bin/python scripts/harness/pr_labels.py:*)",
+      "Bash(.venv/bin/python scripts/harness/merge_pr.py:*)",
+      "Bash(git fetch:*)",
+      "Bash(git switch:*)",
+      "Bash(git merge:*)",
+      "Bash(git stash:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr diff:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Write(.harness/tmp/**)",
+      "Edit(.claude/agents/**)",
+      "Edit(.claude/commands/**)",
+      "Edit(scripts/harness/*.py)"
+    ],
+    "deny": [
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh pr review:*)",
+      "Bash(git push --mirror:*)",
+      "Bash(git push --delete:*)",
+      "Bash(scripts/harness/apply_guard_update.sh:*)",
+      "Edit(scripts/harness/proposed/**)",
+      "Write(scripts/harness/proposed/**)",
+      "Edit(.claude/settings.local.json)"
+    ]
+  },
+  "remove": {
+    "allow": [
+      "Bash(git push:*)"
+    ]
+  }
+}

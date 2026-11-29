@@ -1,6 +1,7 @@
 ---
 name: pipeline-operator
 description: Operador del pipeline. Úsalo para lanzar y vigilar análisis de partidos en la GPU remota (RunPod vía Tailscale + SSH), recuperar resultados, ejecutar el análisis local y revisar experimentos de MLflow.
+model: sonnet
 tools: Read, Grep, Glob, Bash
 ---
 Operas el pipeline de vídeo. Usa SOLO los scripts de `scripts/pipeline/`; no improvises

@@ -1,0 +1,72 @@
+# Invariantes
+
+Reglas que todo diseño, commit y revisión debe conservar. Las mantiene el Tech Lead (los diseños las cumplen), el
+revisor adversarial las recorre una por una y el revisor de PR comprueba el diff contra ellas. Cada punto es
+corto, comprobable y dice dónde vive en el código.
+
+Formato: **nombre** — regla — dónde — por qué — cómo se ve una violación.
+
+## Geometría y unidades
+
+- **Sistema de coordenadas de pista** — metros, `x∈[0,10]` ancho, `y∈[0,20]` largo, red en `y=10`, `y<10` = mitad
+  cercana a la cámara. — `src/padel/court.py` (`in_court`, `side_of`, `zone_of`). — Todo el análisis lo comparte.
+  — Violación: un `y` en píxeles, ejes cambiados o una red en otro sitio.
+- **Imagen** — píxeles `(u, v)`, `v` hacia abajo; la homografía va de imagen a pista (`fit_homography`,
+  `apply_homography`). — Violación: mezclar `(v, u)` o aplicar la inversa sin decirlo.
+- **Unidades explícitas** — distancias en m, tiempos en s, velocidades en m/s internamente (km/h sólo al
+  presentar); fotograma ≠ tiempo: la conversión usa el `timestamp` o el fps real del vídeo. — Violación: dividir
+  por 30 a fuego, sumar px con m, comparar s con fotogramas.
+- **Sin 3D de la pelota en el aire** — con una cámara sólo los botes (suelo) y los golpes (≈ posición del jugador)
+  dan coordenadas reales; la velocidad es "horizontal media estimada" entre eventos. —
+  `src/padel/tracking/ball.py`, `ball_events.py`. — Violación: una "velocidad 3D" o una altura presentadas como
+  medidas.
+
+## Jugadores
+
+- **Identidades estables** — P1, P2 = pareja T1 (empieza en la mitad cercana); P3, P4 = pareja T2; las parejas no
+  cambian con el cambio de lado. — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
+  Violación: reasignar IDs por posición tras un cambio de lado.
+- **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
+  homografía, nunca el centro de la caja. — `tracking/players.py`. — Violación: usar el centro de la bbox.
+
+## Datos y etapas
+
+- **detect / analyze separados** — `detect` (GPU) produce `detections.jsonl`; `analyze` (CPU) sólo lo consume. El
+  análisis se itera sin volver a pasar el vídeo. — `src/padel/detections_io.py`. — Violación: el análisis abre el
+  vídeo o importa el detector.
+- **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
+  migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **NaN y huecos** — una detección perdida es un hueco explícito (None/NaN) que se interpola o se marca; nunca un
+  cero ni un valor inventado. — Violación: `np.nan_to_num` silencioso, rellenar con (0, 0).
+
+## Dependencias y GPU
+
+- **Núcleo ligero** — `numpy`/`scipy` en el núcleo; OpenCV y torch sólo en `src/padel/detection/`, importados de
+  forma perezosa; sus tests llevan `@pytest.mark.gpu`. — Violación: `import torch` en la cabecera de un módulo.
+- **Licencias** — nada AGPL, NC, PML o sin licencia en el camino de producción sin decisión del usuario
+  (`docs/research/LICENSE_AUDIT.md`, ADR-006). Pesos y datasets con procedencia y SHA-256.
+- **Código de terceros** — nunca se ejecuta código de clones de investigación ni se cargan sus pickles fuera de un
+  sandbox aprobado.
+
+## Tests
+
+- **TDD con ground truth** — cada cambio de comportamiento trae un test contra `padel.sim` que falla sin el
+  cambio, con métrica y umbral; nada de tests que sólo comprueban que "no peta". — `tests/`, `src/padel/sim.py`.
+- **El gate no se rodea** — ningún test se borra, se salta ni se marca `xfail` para pasar; una tolerancia sólo se
+  amplía con justificación medida en el diseño.
+- **Cifras reales** — las métricas de PROGRESS, PR y ROADMAP salen de una orden ejecutada y reproducible; si no
+  se ha medido, se dice "no medido".
+
+## Proceso
+
+- Commits `T-XXX: …` en la rama de la tarea; `docs/PROGRESS.md` sólo se añade al final; ROADMAP en su formato.
+- Ningún secreto en el repo: el fichero de configuración remota y los `.env*` nunca se leen ni se versionan.
+- Las guardas (`.claude/settings.json`, `scripts/harness/hooks/`) sólo las cambia una persona.
+
+## Cambios radicales (los decide el usuario, nunca un agente)
+
+- Una dependencia de ejecución nueva o un modelo/peso nuevo en producción.
+- Cambiar el sistema de coordenadas, el formato de `detections.jsonl` sin compatibilidad o la separación
+  detect/analyze.
+- Un servicio externo, coste de GPU cloud o infraestructura de pago.
+- Cualquier paso hacia multi-tenant/SaaS (Fase 6).
