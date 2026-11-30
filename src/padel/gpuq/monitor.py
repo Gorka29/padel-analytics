@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from .procid import Gated, spawn_gated
+
 HEADER = (
     "timestamp,index,memory.used [MiB],memory.total [MiB],utilization.gpu [%],"
     "temperature.gpu,power.draw [W]"
@@ -19,8 +21,9 @@ HEADER = (
 QUERY = "timestamp,index,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw"
 
 
-def start_monitor(nvidia_smi: str, env: Mapping[str, str], csv_path: Path) -> subprocess.Popen | None:
-    """Lanza `nvidia-smi -l 1` añadiendo a `csv_path`. None si no existe o falla al lanzar."""
+def start_monitor(nvidia_smi: str, env: Mapping[str, str], csv_path: Path) -> Gated | None:
+    """Prepara `nvidia-smi -l 1` (añade a `csv_path`) tras una compuerta: no arranca hasta
+    `release()`. None si no existe o falla al lanzar."""
     exe = shutil.which(nvidia_smi, path=env.get("PATH"))
     if exe is None:
         return None
@@ -28,10 +31,9 @@ def start_monitor(nvidia_smi: str, env: Mapping[str, str], csv_path: Path) -> su
         csv_path.write_text(HEADER + "\n", encoding="utf-8")
         out = open(csv_path, "ab")  # noqa: SIM115
         try:
-            return subprocess.Popen(
+            return spawn_gated(
                 [exe, f"--query-gpu={QUERY}", "--format=csv,noheader,nounits", "-l", "1"],
-                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
-                start_new_session=True, env=dict(env),
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, env=dict(env),
             )  # fmt: skip
         finally:
             out.close()

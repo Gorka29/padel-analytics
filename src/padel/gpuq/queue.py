@@ -6,6 +6,7 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -221,3 +222,27 @@ class Queue:
         if not found:
             raise JobError(f"{job_id}: trabajo inexistente")
         return tail_lines(found[1] / "log.txt", n)
+
+
+def latest_finished(queue: Queue) -> JobStatus | None:
+    """Terminado más reciente por (`ended_at`, mtime de `result.json`, id)."""
+    best: tuple[tuple[float, int, str], JobStatus] | None = None
+    for js in queue.status():
+        if js.state not in FINAL:
+            continue
+        rj = queue.root / js.state / js.id / "result.json"
+        try:
+            res = read_json(rj)
+            mtime = rj.stat().st_mtime_ns
+        except (OSError, ValueError):
+            continue
+        ended = float("-inf")
+        try:
+            ended = datetime.strptime(res["ended_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC).timestamp()
+        except (KeyError, TypeError, ValueError):
+            pass
+        key = (ended, mtime, js.id)
+        if best is None or key > best[0]:
+            best = (key, js)
+    return best[1] if best else None

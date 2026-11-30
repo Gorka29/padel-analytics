@@ -49,6 +49,11 @@ def make_row(
     }  # fmt: skip
 
 
+def reserved_minutes(max_gpu_minutes: float, cfg: QueueConfig) -> float:
+    """Peor caso de un trabajo para la admisión: su tope, un sondeo y la gracia de parada."""
+    return max_gpu_minutes + (cfg.poll_s + cfg.grace_s) / cfg.minute_s
+
+
 @dataclass(frozen=True)
 class Spent:
     day: float

@@ -18,8 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from .config import BudgetNotConfigured
-from .ledger import LedgerError, cost_eur, fits, make_row
+from .ledger import LedgerError, cost_eur, fits, make_row, reserved_minutes
 from .monitor import start_monitor, stop_pid
+from .procid import check_identity, proc_identity, spawn_gated
 from .queue import Queue, tail_lines
 from .spec import JobError, iso, read_json, validate_spec, write_json
 
@@ -133,6 +134,7 @@ class Worker:
                 continue
             proc: dict[str, Any] = {}
             killed_at: float | None = None
+            orphan_check = "dead"
             pj = d / "proc.json"
             if pj.exists():
                 try:
@@ -144,10 +146,16 @@ class Worker:
                 if pgid == os.getpgrp():
                     pgid = None  # nunca señalar el grupo del propio worker
                 if fresh and valid_pid(pgid) and group_alive(pgid):
-                    stop_group(pgid, None, self.cfg.grace_s)
-                    killed_at = time.time()  # estaba vivo: se cobra hasta que se mata
+                    orphan_check = check_identity(pgid, proc.get("identity"))
+                    if orphan_check == "match":
+                        stop_group(pgid, None, self.cfg.grace_s)
+                        killed_at = time.time()  # estaba vivo: se cobra hasta que se mata
+                    else:
+                        print(f"[gpuq] AVISO: {d.name}: pgid {pgid} no verificado "
+                              f"({orphan_check}); no se señala", file=sys.stderr)  # fmt: skip
                 mon = proc.get("monitor_pid")
-                if fresh and valid_pid(mon) and mon != os.getpid():
+                if (fresh and valid_pid(mon) and mon != os.getpid()
+                        and check_identity(mon, proc.get("monitor_identity")) == "match"):  # fmt: skip
                     stop_pid(mon)
             started, rate = proc.get("started_at"), proc.get("eur_per_gpu_hour")
             minutes = 0.0
@@ -171,7 +179,7 @@ class Worker:
             cancelled = (d / "cancel").exists()
             status, why = ("cancelled", "cancelled") if cancelled else ("failed", "interrupted")
             res = self._result(d, status, why, None, None, started, ended, minutes, rate, eur,
-                               ojob, 1, None, "unavailable")  # fmt: skip
+                               ojob, 1, None, "unavailable", orphan_check=orphan_check)  # fmt: skip
             write_json(d / "result.json", res)
             if isinstance(started, int | float) and isinstance(rate, int | float):
                 q.ledger.append(make_row(d.name, started, ended, minutes, rate, status,
@@ -211,9 +219,11 @@ class Worker:
             except JobError as e:
                 self._reject(jid, src, str(e))
                 continue
-            max_eur = job["max_gpu_minutes"] / 60 * rate
+            reserved = reserved_minutes(job["max_gpu_minutes"], cfg)
+            max_eur = reserved / 60 * rate
             blocked = fits(max_eur, spent, cfg)
             if blocked is not None:
+                blocked = blocked | {"reserved_gpu_minutes": reserved, "grace_s": cfg.grace_s}
                 try:
                     write_json(src / "blocked.json", blocked)
                 except FileNotFoundError:
@@ -242,7 +252,8 @@ class Worker:
 
     # -- ejecución ---------------------------------------------------------
     def _result(self, d, status, reason, exit_code, sig, started, ended, minutes, rate, eur,
-                job, attempt, retry_job, monitor, suggestion=None) -> dict[str, Any]:  # fmt: skip
+                job, attempt, retry_job, monitor, suggestion=None,
+                orphan_check=None) -> dict[str, Any]:  # fmt: skip
         return {
             "id": d.name, "status": status, "reason": reason, "exit_code": exit_code,
             "signal": sig,
@@ -251,7 +262,7 @@ class Worker:
             "gpu_minutes": minutes, "eur_per_gpu_hour": rate, "eur": eur,
             "max_gpu_minutes": job.get("max_gpu_minutes"), "attempt": attempt,
             "retry_job": retry_job, "log_tail": tail_lines(d / "log.txt", 200),
-            "suggestion": suggestion, "gpu_monitor": monitor,
+            "suggestion": suggestion, "gpu_monitor": monitor, "orphan_check": orphan_check,
         }  # fmt: skip
 
     def _execute(self, jid: str, job: dict[str, Any], rate: float) -> None:
@@ -279,27 +290,56 @@ class Worker:
             log.flush()
         t_wall = q.now()
         t0 = time.monotonic()
+        gate = None
+        monitor = None
+        err: str | None = None
         try:
-            popen = subprocess.Popen(
-                job["command"], cwd=run_dir, stdin=subprocess.DEVNULL, stdout=log,
-                stderr=subprocess.STDOUT, start_new_session=True, env=env,
-            )  # fmt: skip
+            gate = spawn_gated(job["command"], cwd=run_dir, stdin=subprocess.DEVNULL, stdout=log,
+                               stderr=subprocess.STDOUT, env=env)  # fmt: skip
+            popen = gate.popen
+            monitor = start_monitor(cfg.nvidia_smi, env, d / "gpu.csv")
+            ident = proc_identity(popen.pid)
+            if ident is None:
+                err = "no se pudo leer la identidad del proceso"
+            else:
+                mon_ident = proc_identity(monitor.pid) if monitor is not None else None
+                if monitor is not None and mon_ident is None:
+                    monitor.abort()
+                    monitor = None
+                write_json(d / "proc.json", {
+                    "pid": popen.pid, "pgid": popen.pid, "identity": ident,
+                    "monitor_pid": monitor.pid if monitor is not None else None,
+                    "monitor_identity": mon_ident if monitor is not None else None,
+                    "started_at": t_wall, "eur_per_gpu_hour": rate,
+                })  # fmt: skip
+                err = gate.release()
         except OSError as e:
-            log.write(f"[gpuq] no se pudo lanzar {job['command'][0]!r}: {e}\n".encode())
+            err = str(e)
+        finally:
+            if gate is None or err is not None or not gate.released:
+                if monitor is not None:
+                    monitor.abort()
+                    monitor.popen.wait()
+                if gate is not None:
+                    gate.abort()
+                    gate.popen.wait()
+        if err is not None:
+            log.write(f"[gpuq] no se pudo lanzar {job['command'][0]!r}: {err}\n".encode())
             log.close()
             res = self._result(d, "failed", "spawn_error", None, None, t_wall, t_wall, 0.0,
                                rate, 0.0, job, attempt, None, "unavailable")  # fmt: skip
             write_json(d / "result.json", res)
             os.rename(d, q.root / "failed" / jid)
             return
-        pgid = popen.pid
-        proc_info = {"pid": popen.pid, "pgid": pgid, "monitor_pid": None, "started_at": t_wall,
-                     "eur_per_gpu_hour": rate}  # fmt: skip
-        write_json(d / "proc.json", proc_info)
-        monitor = start_monitor(cfg.nvidia_smi, env, d / "gpu.csv")
+        assert gate is not None
+        popen = gate.popen
         if monitor is not None:
-            proc_info["monitor_pid"] = monitor.pid
-            write_json(d / "proc.json", proc_info)
+            merr = monitor.release()
+            if merr is not None:
+                print(f"[gpuq] AVISO: monitor de GPU no arrancó: {merr}", file=sys.stderr)
+                monitor.popen.wait()
+                monitor = None
+        pgid = popen.pid
 
         reason = None
         try:
@@ -321,7 +361,7 @@ class Worker:
         finally:
             t_end = time.monotonic()
             if monitor is not None:
-                stop_pid(monitor.pid, 2.0, monitor)
+                stop_pid(monitor.pid, 2.0, monitor.popen)
             log.close()
 
         minutes = round((t_end - t0) / cfg.minute_s, 6)

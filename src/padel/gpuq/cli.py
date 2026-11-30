@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .config import BudgetNotConfigured, QueueConfig
 from .monitor import top
-from .queue import Queue
+from .queue import Queue, latest_finished
 from .spec import JobError, read_json
 from .worker import Worker
 
@@ -93,8 +93,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"presupuesto agotado o trabajos bloqueados: {len(blocked)} pendientes")
         elif args.cmd == "top":
             running = [s for s in q.status() if s.state == "running"]
-            done = [s for s in q.status() if s.state in ("done", "failed", "cancelled")]
-            target = running[0] if running else (done[-1] if done else None)
+            target = running[0] if running else latest_finished(q)
             stats = top(q.dir(target.state) / target.id / "gpu.csv") if target else None
             if stats is None:
                 print("sin datos de GPU")

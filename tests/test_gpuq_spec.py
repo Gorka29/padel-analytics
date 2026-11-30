@@ -345,3 +345,64 @@ def test_block_all_tolera_cancelacion_concurrente(tmp_path, monkeypatch):
     monkeypatch.setattr(w, "write_json", racing)
     with pytest.raises(BudgetNotConfigured):
         Worker(q).run_once()
+
+
+# -- T-206: reserva con gracia (SC10) y `top` (SC11, SC12) ---------------------
+def test_t206_sc10_reserva_incluye_sondeo_y_gracia_y_decide_la_admision(tmp_path):
+    from padel.gpuq.ledger import reserved_minutes
+
+    cfg = make_cfg(tmp_path, daily_budget_eur=0.05)  # minute_s=0.1, grace 0.5, poll 0.02
+    assert reserved_minutes(4, cfg) == pytest.approx(9.2, abs=1e-9)
+    spent = Spent(day=0.0, week=0.0)
+    assert fits(4 / 60 * 0.6, spent, cfg) is None  # sin gracia cabría
+    assert fits(reserved_minutes(4, cfg) / 60 * 0.6, spent, cfg)["reason"] == (
+        "exceeds_daily_budget")  # fmt: skip
+    cfg = make_cfg(tmp_path, daily_budget_eur=0.1)
+    prev = Spent(day=0.05, week=0.05)
+    assert fits(4 / 60 * 0.6, prev, cfg) is None  # 0.04: cabe sin gracia
+    assert fits(reserved_minutes(4, cfg) / 60 * 0.6, prev, cfg)["reason"] == "daily_budget"
+    small = make_cfg(tmp_path, daily_budget_eur=0.1, grace_s=0.05)
+    assert fits(reserved_minutes(4, small) / 60 * 0.6, prev, small) is None
+
+
+def test_t206_sc9_trabajo_que_solo_cabe_sin_gracia_queda_pendiente_con_el_motivo(tmp_path):
+    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=0.05))
+    rec = tmp_path / "rec.jsonl"
+    jid = q.submit(job("--record", str(rec), minutes=4))
+    assert Worker(q).run_once() is None
+    b = json.loads((q.root / "pending" / jid / "blocked.json").read_text())
+    assert b["reason"] == "exceeds_daily_budget"
+    assert b["reserved_gpu_minutes"] == pytest.approx(9.2, abs=1e-9)
+    assert b["max_eur"] == pytest.approx(0.092, abs=1e-9) and b["grace_s"] == 0.5
+    assert not rec.exists()
+
+
+def _finished(q, jid, state, ended, mtime=None):
+    d = q.root / state / jid
+    d.mkdir(parents=True)
+    (d / "job.json").write_text(json.dumps(job()))
+    (d / "result.json").write_text(json.dumps({"id": jid, "ended_at": ended}))
+    (d / "gpu.csv").write_text(HEADER + "\n2026/11/30 10:00:00.000, 0, 1000, 24564, 50, 55, 100\n")
+    if mtime is not None:
+        os.utime(d / "result.json", (mtime, mtime))
+
+
+def test_t206_sc11_top_sin_running_muestra_el_terminado_mas_reciente(tmp_path, capsys):
+    from padel.gpuq import cli
+
+    q = Queue(make_cfg(tmp_path / "q"))
+    _finished(q, "A", "done", "2026-11-30T12:00:00Z")
+    _finished(q, "B", "cancelled", "2026-11-30T11:59:00Z")
+    _finished(q, "C", "failed", "2026-11-30T11:58:00Z")
+    assert cli.main(["top", "--root", str(q.root)]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "A (done)"
+
+
+def test_t206_sc12_empate_de_ended_at_lo_decide_el_mtime(tmp_path):
+    from padel.gpuq.queue import latest_finished
+
+    q = Queue(make_cfg(tmp_path / "q"))
+    _finished(q, "Z", "done", "2026-11-30T12:00:00Z", mtime=1000)
+    _finished(q, "A", "failed", "2026-11-30T12:00:00Z", mtime=2000)
+    assert latest_finished(q).id == "A"
+    assert latest_finished(Queue(make_cfg(tmp_path / "vacia"))) is None
