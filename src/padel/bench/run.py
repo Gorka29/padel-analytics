@@ -9,6 +9,8 @@ coordenadas: puntuar objetos en memoria daría diferencias con `bench score`).
 from __future__ import annotations
 
 import json
+import os
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -28,6 +30,57 @@ from padel.detections_io import DetectionsHeader, frame_to_dict, read_detections
 from padel.types import BallDetection, FrameDetections, PlayerDetection
 
 ID_SPAN = 1_000_000
+NO_MLFLOW = "MLflow no instalado (extra mlops): run no registrado"
+NO_URI = "MLflow sin URI (--mlflow-uri o MLFLOW_TRACKING_URI): run no registrado"
+
+
+def mlflow_metric_name(name: str) -> str:
+    """MLflow no admite `@`, `[` ni `]` en los nombres de métrica."""
+    return name.replace("@", "_at_").replace("[", "_").replace("]", "_")
+
+
+def flatten_metrics(metrics: dict[str, Any]) -> dict[str, float]:
+    """Métricas del resultado → {nombre MLflow: valor}. Los `null` no se registran."""
+    out: dict[str, float] = {}
+    for k, v in metrics.items():
+        if not isinstance(v, dict):
+            continue
+        if "value" in v:
+            items = {k: v["value"]}
+        else:  # bloque anidado (latency_ms): `latency_ms.p50`
+            items = {f"{k}.{sub}": x for sub, x in v.items()}
+        for name, x in items.items():
+            if isinstance(x, (int, float)) and not isinstance(x, bool):
+                out[mlflow_metric_name(name)] = float(x)
+    return out
+
+
+def _mlflow_start(uri: str, suite: Suite, run_name: str) -> Any:
+    """Abre el run (import perezoso). Devuelve el módulo `mlflow` o lanza ImportError/Exception."""
+    import mlflow
+    mlflow.set_tracking_uri(uri)
+    mlflow.set_experiment(suite.id)
+    run = mlflow.start_run(run_name=run_name)
+    return mlflow, run
+
+
+def log_mlflow(mlflow: Any, res: dict[str, Any], path: Path) -> None:
+    """Parámetros, etiquetas, métricas y el JSON como artefacto en el run abierto; cierra el run."""
+    try:
+        mlflow.log_params({
+            "suite": res["suite"], "dataset": res["dataset"], "split": res["split"],
+            "model": res["model"]["name"], "host": res["host"]["name"],
+            "weights_sha256": res["model"]["weights_sha256"], "deps_sha256": res["env"]["deps"]["sha256"],
+            "manifest_sha256": res["manifest"]["sha256"], "seed": res["env"]["seeds"]["suite"],
+            "status": res["status"]})
+        mlflow.set_tags({"mlflow.source.git.commit": res["git"]["sha"] or "",
+                         "git_dirty": str(res["git"]["dirty"])})
+        mlflow.log_metrics(flatten_metrics(res["metrics"]))
+        mlflow.log_artifact(str(path))
+        mlflow.end_run()
+    except Exception:
+        mlflow.end_run(status="FAILED")
+        raise
 
 
 @dataclass
@@ -204,5 +257,24 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
         host=host_info, metrics=metrics, git=git, notes="; ".join(notes), checks=checks,
         extra={"manifest": {"path": suite.manifest_rel, "sha256": man_sha}, "env": env,
                "mlflow": None})
+    # 7. MLflow (perezoso, sólo con URI explícita; el JSON es la fuente de verdad)
+    uri = mlflow_uri or os.environ.get("MLFLOW_TRACKING_URI")
+    ml = None
+    if not uri:
+        res["notes"] = "; ".join([res["notes"], NO_URI])
+    else:
+        try:
+            ml, run = _mlflow_start(uri, suite, resm.result_path(out_dir, res, day).stem)
+            res["mlflow"] = {"run_id": run.info.run_id, "experiment": suite.id}
+        except ImportError:
+            res["notes"] = "; ".join([res["notes"], NO_MLFLOW])
+        except Exception as e:  # noqa: BLE001 - un fallo de MLflow no impide escribir el resultado
+            res["notes"] = "; ".join([res["notes"], f"MLflow no disponible ({e}): run no registrado"])
     path = resm.write_result(out_dir, res, day)
+    if ml is not None:
+        try:
+            log_mlflow(ml, res, path)
+        except Exception as e:  # noqa: BLE001
+            print(f"aviso: fallo al registrar en MLflow ({e}); el resultado ya está en {path}",
+                  file=sys.stderr)
     return path, res

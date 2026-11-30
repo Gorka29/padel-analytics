@@ -6,14 +6,18 @@ import hashlib
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from bench_run_fixtures import Fx, build, git
+from bench_run_fixtures import suite_dict as suite_dict_for
 
 from padel.bench import adapters as ad
 from padel.bench import env as envm
+from padel.bench import result as resm
 from padel.bench import run as runm
 from padel.bench import suite as suitem
+from padel.cli import main
 from padel.detection.runtime import runtime_versions
 
 
@@ -191,7 +195,7 @@ def test_noisy_adapter_seed_changes_output(fx):
 
 def test_reference_adapter_reproduces_gt_in_range(fx):
     clip = ad.ClipInput("t1", fx.data / "videos/t1.mp4", (fx.data / "labels/t1.jsonl",), (100, 159), 0)
-    header, it = ad.SimReference().open(clip)
+    _, it = ad.SimReference().open(clip)
     got = list(it)
     _, gt = ad.read_detections(clip.labels[0])
     assert [f.frame for f in got] == list(range(100, 160)) and len(gt) == 62
@@ -267,7 +271,7 @@ def test_manifest_without_phash_is_incomplete(tmp_path):
 
 
 def test_result_records_environment(fx):
-    path, res = run(fx)
+    _, res = run(fx)
     assert res["manifest"] == {"path": "../manifests/S0-synthetic@v1.json",
                                "sha256": hashlib.sha256(fx.manifest.read_bytes()).hexdigest()}
     assert res["git"]["sha"] == git(fx.repo, "rev-parse", "HEAD") and res["git"]["dirty"] is False
@@ -351,3 +355,148 @@ def test_nondeterministic_adapter_is_flagged(fx):
     res = runm.run_suite(suitem.load_suite(fx.suite), Flaky(), host="mac", data_root=fx.data,
                          out_dir=fx.repo / "benchmarks/results", repo=fx.repo, probes=NOGPU)[1]
     assert "adaptador no determinista" in res["notes"]
+
+
+# ----------------------------------------------------------------- CLI: SC1, SC2, SC10-SC12
+
+
+@pytest.fixture
+def cli(fx, monkeypatch):
+    monkeypatch.chdir(fx.repo)
+    monkeypatch.setattr(envm.shutil, "which", lambda _: None)  # sin GPU, ocurra lo que ocurra en el host
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+
+    def call(*extra, model="sim-reference", suite="S0-ball@v1"):
+        return main(["bench", "run", "--suite", suite, "--model", model, "--host", "mac",
+                     "--data-root", str(fx.data), "--out", "benchmarks/results", *extra])
+    return call
+
+
+def results(fx):
+    return sorted((fx.repo / "benchmarks/results").glob("*.json"))
+
+
+def test_cli_reference_run_is_perfect(fx, cli, capsys):
+    assert cli() == 0
+    (path,) = results(fx)
+    printed = capsys.readouterr().out.strip()
+    assert printed == "benchmarks/results/" + path.name
+    want = resm.result_path("benchmarks/results", {"suite": "S0-ball@v1", "model": {"name": "sim-reference"},
+                                                  "host": {"name": "mac"}}).name.split("_", 1)[1]
+    assert path.name.split("_", 1)[1] == want == "S0-ball-v1_sim-reference_mac.json"
+    res = json.loads(path.read_text())
+    assert res["schema"] == "padel-bench-result/v1" and res["status"] == "valid"
+    assert res["suite"] == "S0-ball@v1"
+    assert res["metrics"]["ball_f1@4px"]["value"] == 1.0 and res["metrics"]["track_IDF1"]["value"] == 1.0
+    assert cli() == 0 and len(results(fx)) == 2  # nunca sobrescribe
+
+
+def test_cli_noisy_run_matches_bench_score_to_1e9(fx, cli):
+    work = fx.repo.parent / "work"
+    assert cli("--keep-work", str(work), model="sim-reference-noisy") == 0
+    res = json.loads(results(fx)[0].read_text())
+    out2 = fx.repo.parent / "score"
+    rc = main(["bench", "score", "--gt", str(work / "gt.jsonl"), "--pred", str(work / "pred.jsonl"),
+               "--suite", "S0-ball@v1", "--dataset", "S0-synthetic@v1", "--model", "x", "--host", "mac",
+               "--components", "ball,tracking", "--seed", "0", "--out", str(out2)])
+    assert rc == 0
+    ref = json.loads(next(out2.iterdir()).read_text())["metrics"]
+    got = {k: v for k, v in res["metrics"].items() if k != "latency_ms"}
+    assert set(got) == set(ref) and len(got) > 20
+    for k, v in got.items():
+        assert v["value"] == pytest.approx(ref[k]["value"], abs=1e-9)
+        assert (v["ci95"] is None) == (ref[k]["ci95"] is None)
+        if v["ci95"]:
+            assert v["ci95"] == pytest.approx(ref[k]["ci95"], abs=1e-9)
+    assert 0 < got["ball_f1@4px"]["value"] < 1 and got["ball_f1@4px"]["value"] <= got["ball_f1@15px"]["value"]
+    assert got["ball_f1@4px"]["ci95"] is not None  # 4 rallies por split: hay bootstrap
+
+
+def test_cli_exit_code_one_when_not_valid(fx, cli):
+    v = fx.data / "videos/t1.mp4"
+    v.write_bytes(v.read_bytes()[:-1] + b"\x00\x01")
+    assert cli() == 1
+    assert json.loads(results(fx)[0].read_text())["status"] == "invalid_manifest"
+
+
+@pytest.mark.parametrize("what", ["tolerance", "typo", "model", "split", "fps"])
+def test_cli_input_errors_exit_2_without_result(fx, cli, what, capsys, monkeypatch):
+    kw = {}
+    if what == "tolerance":
+        fx.suite.write_text(json.dumps(suite_dict_for(tolerances={"ball_px": [5]})))
+    elif what == "typo":
+        fx.suite.write_text(json.dumps(suite_dict_for(componets=["ball"])))
+    elif what == "model":
+        kw["model"] = "nope"
+    elif what == "split":
+        fx.suite.write_text(json.dumps(suite_dict_for(split="val")))
+    else:  # la predicción a otro fps que el GT
+        class Slow(ad.SimReference):
+            name = "slow"
+
+            def open(self, clip):
+                h, it = super().open(clip)
+                h.fps = 25.0
+                return h, it
+        monkeypatch.setitem(ad.ADAPTERS, "slow", Slow)
+        kw["model"] = "slow"
+    assert cli(**kw) == 2
+    assert "error" in capsys.readouterr().err
+    assert results(fx) == []
+
+
+def test_metric_name_sanitising():
+    assert runm.mlflow_metric_name("ball_f1@4px") == "ball_f1_at_4px"
+    assert runm.mlflow_metric_name("event_f1[all]") == "event_f1_all_"
+    flat = runm.flatten_metrics({"a@1": {"value": 0.5, "ci95": None}, "b": {"value": None, "ci95": None},
+                                 "latency_ms": {"p50": 3.0, "repetitions": 3}})
+    assert flat == {"a_at_1": 0.5, "latency_ms.p50": 3.0, "latency_ms.repetitions": 3.0}
+
+
+def test_cli_without_mlflow_installed_still_works(fx, cli, monkeypatch):
+    monkeypatch.setitem(sys.modules, "mlflow", None)
+    assert cli("--mlflow-uri", f"file:{fx.repo.parent / 'mlruns'}") == 0
+    res = json.loads(results(fx)[0].read_text())
+    assert "MLflow no instalado" in res["notes"] and res["mlflow"] is None and res["status"] == "valid"
+    assert not (fx.repo.parent / "mlruns").exists()
+
+
+def test_cli_without_uri_does_not_register(fx, cli):
+    assert cli() == 0
+    res = json.loads(results(fx)[0].read_text())
+    assert "sin URI" in res["notes"] and res["mlflow"] is None
+    assert not (fx.repo / "mlruns").exists()
+
+
+def test_cli_registers_run_in_mlflow(fx, cli, monkeypatch):
+    pytest.importorskip("mlflow")
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")  # MLflow ≥ 3.x exige optar por el file store
+    from mlflow.tracking import MlflowClient
+
+    uri = f"file:{fx.repo.parent / 'mlruns'}"
+    assert cli("--mlflow-uri", uri) == 0
+    path = results(fx)[0]
+    res = json.loads(path.read_text())
+    assert res["mlflow"]["experiment"] == "S0-ball@v1"
+    client = MlflowClient(tracking_uri=uri)
+    run = client.get_run(res["mlflow"]["run_id"])
+    assert run.data.params["suite"] == "S0-ball@v1" and run.data.params["model"] == "sim-reference"
+    assert run.data.params["manifest_sha256"] == res["manifest"]["sha256"]
+    assert run.data.metrics["ball_f1_at_4px"] == res["metrics"]["ball_f1@4px"]["value"]
+    assert run.data.tags["mlflow.source.git.commit"] == res["git"]["sha"]
+    arts = [a.path for a in client.list_artifacts(run.info.run_id)]
+    assert arts == [path.name]
+    local = client.download_artifacts(run.info.run_id, path.name, str(fx.repo.parent / "dl"))
+    assert Path(local).read_text() == path.read_text()
+
+
+def test_cli_mlflow_failure_is_noted_and_result_still_written(fx, cli, monkeypatch):
+    class Boom:
+        def set_tracking_uri(self, uri):
+            raise RuntimeError("backend caído")
+
+    monkeypatch.setitem(sys.modules, "mlflow", Boom())
+    assert cli("--mlflow-uri", "file:/nada") == 0
+    res = json.loads(results(fx)[0].read_text())
+    assert "MLflow no disponible" in res["notes"] and "backend caído" in res["notes"]
+    assert res["mlflow"] is None and res["status"] == "valid"
