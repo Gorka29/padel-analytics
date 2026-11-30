@@ -64,12 +64,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   cambio, con métrica y umbral; nada de tests que sólo comprueban que "no peta". — `tests/`, `src/padel/sim.py`.
 - **El gate no se rodea** — ningún test se borra, se salta ni se marca `xfail` para pasar; una tolerancia sólo se
   amplía con justificación medida en el diseño.
-- **Cifras reales** — las métricas de PROGRESS, PR y ROADMAP salen de una orden ejecutada y reproducible; si no
+- **Cifras reales** — las métricas del diario (`docs/progress/`), PR y ROADMAP salen de una orden ejecutada y reproducible; si no
   se ha medido, se dice "no medido".
 
 ## Proceso
 
-- Commits `T-XXX: …` en la rama de la tarea; `docs/PROGRESS.md` sólo se añade al final; ROADMAP en su formato.
+- Commits `T-XXX: …` en la rama de la tarea; el diario de cada tarea va en `docs/progress/T-XXX.md` y sólo crece (el histórico `docs/PROGRESS.md` ya no se escribe); ROADMAP en su formato.
 - Ningún secreto en el repo: el fichero de configuración remota y los `.env*` nunca se leen ni se versionan.
 - Las guardas (`.claude/settings.json`, `scripts/harness/hooks/`) sólo las cambia una persona.
 

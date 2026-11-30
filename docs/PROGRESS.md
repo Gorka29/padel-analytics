@@ -1,6 +1,11 @@
-# Diario de progreso
+# Diario de progreso (histórico)
 
-Cada iteración del harness añade una entrada al final (no reescribir las anteriores).
+> **Congelado el 2026-11-30.** Las entradas nuevas van en `docs/progress/`: un fichero por tarea
+> (`T-XXX.md`) y uno por sprint (`sprint-N.md`). Cuando todas las tareas escribían al final de este fichero,
+> cada PR chocaba con el anterior en entrar en `main` (en la primera noche, 7 de 30 pasos se fueron en esos
+> merges y en los QA que los seguían). Lo de abajo se conserva tal cual.
+
+Cada iteración del harness añadía una entrada al final (no reescribir las anteriores).
 
 ## 2026-11-28 — Semilla inicial (humano + Claude)
 

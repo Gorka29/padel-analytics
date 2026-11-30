@@ -31,13 +31,13 @@ los usan los roles cuando la tarea lo pide. Los subagentes no lanzan agentes: to
 
 ```
 PO plan (docs/harness/sprint.json, PR de docs) ──> TL design (docs/designs/T-XXX.md en task/T-XXX-…, Estado: listo)
-  ──> developer (TDD contra padel.sim, commits T-XXX, ROADMAP [x]/[~] y PROGRESS en el último commit)
+  ──> developer (TDD contra padel.sim, commits T-XXX, ROADMAP [x]/[~] y su diario docs/progress/T-XXX.md)
   ──> verify_task.py dev ──> revisor adversarial + especialistas (CRITICAL/HIGH se arreglan una vez; si queda HIGH: needs-human)
   ──> ship_pr.py (gate en verde, push sin forzar, PR en borrador) ──> etiqueta dev-done
   ──> QA en el SHA de cabeza: PASS → QA-PASS <sha>, PR listo │ FAIL → QA-FAIL <sha> + qa-failed → dev (ronda QA) → QA
   ──> revisor de PR (+ especialistas): PR-REVIEW <sha> APPROVED │ CHANGES-REQUESTED → pr-changes → dev → QA recheck → revisión
   ──> merge_pr.py (12 gates) ──> merge en main ──> el [x] de la tarea ya cuenta
-  ──> PO review al terminar el sprint: entrada en PROGRESS y siguiente sprint
+  ──> PO review al terminar el sprint: docs/progress/sprint-N.md y siguiente sprint
 ```
 
 Cualquier commit nuevo en el PR (también un merge de `main`) cambia el SHA de cabeza e invalida los dos
@@ -128,7 +128,7 @@ la nube), y aun así nunca forzado ni a main.
 | Script | Qué resuelve | Qué queda para el modelo |
 |---|---|---|
 | `snapshot.py --json` | Hechos del sprint y de cada PR, y la fila que casa | La decisión y las filas `needsJudgement` |
-| `verify_task.py dev\|qa\|review` | Rama, commits `T-XXX:`, diseño listo, ROADMAP, PROGRESS sólo crece, ningún test borrado ni skip nuevo, guardas intactas, marcadores y etiquetas | Si los tests prueban de verdad el criterio |
+| `verify_task.py dev\|qa\|review` | Rama, commits `T-XXX:`, diseño listo, ROADMAP, diario `docs/progress/T-XXX.md` (y el histórico sin tocar), ningún test borrado ni skip nuevo, guardas intactas, marcadores y etiquetas | Si los tests prueban de verdad el criterio |
 | `ship_pr.py` | Precondiciones de entrega y el gate | El contenido del PR |
 | `merge_pr.py` | Los 12 gates y el merge del SHA exacto | Nada: una negativa se enruta, no se discute |
 | `post_pr_comment.py`, `pr_labels.py` | Forma y rol de los marcadores; etiquetas canónicas | El veredicto |

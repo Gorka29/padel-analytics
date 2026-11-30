@@ -29,7 +29,7 @@ calcular, la hace un script y el agente sólo interpreta su salida.
 ┌ Humano ─────────────────────────────────────────────────────────────────────┐
 │ Decide: tareas #human, autorizaciones (instalaciones, GPU cloud, red, push) │
 └───────────────┬─────────────────────────────────────────────────────────────┘
-                │ docs/ROADMAP.md (backlog)   docs/PROGRESS.md (diario)
+                │ docs/ROADMAP.md (backlog)   docs/progress/ (diario)    
 ┌ Orquestación ─▼─────────────────────────────────────────────────────────────┐
 │ dev_loop.sh (headless) · /sprint (tabla de decisión) · sesión interactiva   │
 │ 1 iteración = 1 paso de un rol · 1 tarea = 1 PR · merge por gates           │
@@ -116,7 +116,8 @@ Con suscripción no hay coste por token, pero sí **ventanas de uso**. Controles
 |---|---|---|
 | `CLAUDE.md` | Reglas para cualquier sesión | Humano (el agente propone cambios) |
 | `docs/ROADMAP.md` | Backlog: fuente de verdad | Agente y humano |
-| `docs/PROGRESS.md` | Diario, sólo se añade | Agente |
+| `docs/progress/T-XXX.md`, `sprint-N.md` | Diario por tarea y por sprint, sólo se añade | Agente |
+| `docs/PROGRESS.md` | Histórico hasta el 2026-11-30, congelado | — |
 | `docs/architecture/DECISIONS.md` | ADR con evidencia | Agente propone, humano acepta |
 | `docs/research/*`, `research/inventory/*.json` | Conocimiento verificado | Scripts y agente `researcher` |
 | `docs/benchmarks/*`, `benchmarks/results/*` | Resultados reproducibles | `padel bench` |

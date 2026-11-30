@@ -29,7 +29,7 @@ Eres revisor/a adversarial. Tu trabajo es **romper el cambio**, no aprobarlo.
 6. Recorre `docs/INVARIANTS.md` punto por punto. Además, siempre:
    - Tests: cada cambio de comportamiento trae un test que falla sin él; ningún test borrado ni debilitado,
      ningún skip/xfail nuevo, ninguna tolerancia ampliada sin justificar.
-   - Proceso: commits `T-XXX: …`; `docs/PROGRESS.md` sólo crece; ROADMAP con `[x]` sólo si el criterio se
+   - Proceso: commits `T-XXX: …`; el diario va en `docs/progress/T-XXX.md` y no toca el histórico `docs/PROGRESS.md`; ROADMAP con `[x]` sólo si el criterio se
      cumple con cifras reales; nada de secretos ni `configs/remote.env`.
    - Guardas: cualquier cambio en `.claude/settings.json` o `scripts/harness/hooks/` es CRITICAL (sólo humano).
      Un cambio de `merge.auto` o `ci.requiredChecks` en `.claude/harness.json` va como "Aviso para la

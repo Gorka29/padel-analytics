@@ -9,9 +9,9 @@ llaman cuando la tarea lo pide. Los subagentes no lanzan agentes: orquestan los 
 | Agente | Modelo | Comando | Decide | Escribe |
 |---|---|---|---|---|
 | orquestador (sesión principal) | — | `/sprint` | Quién actúa (tabla de decisión) y cuándo mergear (`merge_pr.py`) | Nada de código; etiquetas y merges por script |
-| `product-owner` | opus | `/po` | Prioridades, alcance, criterios de aceptación, sprints | `docs/ROADMAP.md`, `docs/harness/sprint.json`, `docs/PROGRESS.md` (cierre de sprint), por PR de docs |
+| `product-owner` | opus | `/po` | Prioridades, alcance, criterios de aceptación, sprints | `docs/ROADMAP.md`, `docs/harness/sprint.json`, `docs/progress/sprint-N.md` (cierre de sprint), por PR de docs |
 | `tech-lead` | opus | `/tl` | Cómo: diseño por tarea, invariantes, ADRs | `docs/designs/`, `docs/INVARIANTS.md`, `docs/architecture/DECISIONS.md` |
-| `developer` | sonnet | `/dev` | La implementación dentro del diseño | `src/`, `tests/`, ROADMAP y PROGRESS de su tarea (commits `T-XXX:`) |
+| `developer` | sonnet | `/dev` | La implementación dentro del diseño | `src/`, `tests/`, ROADMAP y `docs/progress/T-XXX.md` de su tarea (commits `T-XXX:`) |
 | `adversarial-reviewer` | sonnet | (desde `/dev`) | Hallazgos sobre los commits de la tarea; `BLOCK` con CRITICAL/HIGH | No |
 | `qa-engineer` | sonnet | `/qa` | Si la tarea está hecha: `QA-PASS`/`QA-FAIL <sha>` | Sólo evidencias en `.harness/tmp/` |
 | `pr-reviewer` | opus | `/pr-review` | Si el PR entra en main: `PR-REVIEW <sha> APPROVED\|CHANGES-REQUESTED` | Sólo el cuerpo del comentario |
