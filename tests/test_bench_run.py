@@ -725,7 +725,8 @@ def test_sc10_nondeterminism_only_warns(fx):
 def test_sc11_cudnn_normalisation(monkeypatch):
     import types
     monkeypatch.setitem(sys.modules, "tensorrt", None)
-    for raw, want in ((90100, "9.1.0"), (8902, "8.9.2"), (0, None), ("x", None), (True, None)):
+    for raw, want in ((90100, "9.1.0"), (8902, "8.9.2"), (0, None), ("x", None), (True, None),
+                     (765, None), (999, None), (1000, "1.0.0"), (10**7, None)):
         torch = _fake_mod("torch", version=types.SimpleNamespace(cuda="12.4"),
                           backends=types.SimpleNamespace(cudnn=types.SimpleNamespace(version=lambda r=raw: r)))
         monkeypatch.setitem(sys.modules, "torch", torch)

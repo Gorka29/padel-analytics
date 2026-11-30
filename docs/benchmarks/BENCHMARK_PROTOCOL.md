@@ -93,7 +93,7 @@ Se aplica cada métrica sólo donde tiene sentido.
 
 Campos aditivos de T-137 (el esquema sigue en v1): `manifest`, `env`, `host.cudnn`, `mlflow` (`null` si no se
 registró) y `model.trained_on`. Lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
-pesos) es `null` explícito; sin GPU detectada no se consulta nada más y CUDA no se deduce de `nvidia-smi`.
+pesos) es `null` explícito; `host.cudnn` se guarda como texto «M.m.p» (p. ej. `"9.1.0"`; en T-137 era el entero crudo `"90100"`) y un valor no interpretable (< 1000 o versión mayor > 99) es `null`; sin GPU detectada no se consulta nada más y CUDA no se deduce de `nvidia-smi`.
 Campos aditivos de T-207 (ADR-018): `model.kind` (`reference` | `model`; los `sim-reference*` son `reference`) y
 `checks: {"baseline_eligible", "deterministic"}`. `baseline_eligible` es `status == "valid"` y `kind == "model"`; la
 futura herramienta de baselines sólo lee ese booleano. `model.trained_on` son cadenas comparadas por igualdad
