@@ -117,7 +117,8 @@ MLflow sólo se usa con `--mlflow-uri` o `MLFLOW_TRACKING_URI` (extra `mlops`); 
   `incomplete` = falta algo para certificarlo. Motivos añadidos por T-207 (ADR-018): `invalid_leak` también si
   `model.trained_on` nombra un clip, unidad, vídeo o el conjunto/split evaluado; `invalid_environment` también si
   el SHA-256 del fichero de pesos no casa con el que declara el adaptador o con su `model_card`; `incomplete`
-  también con `--host pc3080|runpod` sin GPU detectada, `split` distinto de `test` o pesos sin fichero o sin ficha
-  válida. Un adaptador que emite coordenadas o confianzas no finitas aborta (código 2, sin resultado). `bench score` conserva `incomplete` con árbol sucio.
+  también con `--host pc3080|runpod` sin GPU detectada, `split` distinto de `test`, `--host` fuera de la lista cerrada (`mac`, `pc3080`, `runpod`), adaptador
+  `kind = model` con `trained_on` vacío o pesos sin fichero o sin ficha
+  válida. `trained_on` debe ser tupla/lista de `str` (si no, error de código 2). Un adaptador que emite coordenadas o confianzas no finitas aborta (código 2, sin resultado). `bench score` conserva `incomplete` con árbol sucio.
 - El gate de regresión compara contra `benchmarks/baselines/<suite>.json`. Una caída por encima del umbral de la
   suite bloquea la fusión.

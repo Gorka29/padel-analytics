@@ -108,7 +108,7 @@ def test_env_without_gpu_has_explicit_nulls_and_no_other_queries(tmp_path):
 
 
 def test_env_gpu_without_tensorrt_is_not_incomplete(tmp_path):
-    p = fake_probes({"gpu": "RTX 3080", "driver": "550.1"}, {"cuda": "12.1", "cudnn": "8902", "trt": None})
+    p = fake_probes({"gpu": "RTX 3080", "driver": "550.1"}, {"cuda": "12.1", "cudnn": "8.9.2", "trt": None})
     _, host, _, missing = envm.capture("pc3080", git_repo(tmp_path / "r"), p)
     assert missing == [] and host["trt"] is None and host["cuda"] == "12.1" and host["gpu"] == "RTX 3080"
 
@@ -737,3 +737,22 @@ def test_sc12_manifest_sha_is_of_bytes_read(fx, monkeypatch):
     res = runa(fx, ad.resolve("sim-reference"))
     assert res["manifest"]["sha256"] == hashlib.sha256(original).hexdigest()
     assert res["manifest"]["sha256"] != hashlib.sha256(fx.manifest.read_bytes()).hexdigest()
+
+
+def test_model_without_trained_on_is_incomplete_and_not_eligible(fx):
+    res = runa(fx, FakeAdapter(trained_on=()))
+    assert res["status"] == "incomplete" and "trained_on vacío" in res["notes"]
+    assert res["checks"]["baseline_eligible"] is False
+    assert runa(fx, ad.resolve("sim-reference"))["status"] == "valid"  # la referencia no entrena
+
+
+@pytest.mark.parametrize("bad", ["t1", None, ("a", 1), 5])
+def test_trained_on_must_be_a_sequence_of_str(fx, bad):
+    with pytest.raises(ValueError, match="trained_on"):
+        runa(fx, FakeAdapter(trained_on=bad))
+
+
+@pytest.mark.parametrize("host", ["pc3080-2", "pc308", "", "MAC"])
+def test_unknown_host_is_never_valid(fx, host):
+    res = runa(fx, ad.resolve("sim-reference"), host=host)
+    assert res["status"] == "incomplete" and "no reconocido" in res["notes"]

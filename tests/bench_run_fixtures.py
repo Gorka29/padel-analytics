@@ -127,10 +127,10 @@ class FakeAdapter:
 
     license = "LicenseRef-padel-own"
 
-    def __init__(self, name="fake", *, trained_on=(), kind="model", weights_path=None,
+    def __init__(self, name="fake", *, trained_on=("PT100-F",), kind="model", weights_path=None,
                  declared_sha=None, transform=None):
         from padel.bench.adapters import SimReference
-        self.name, self.trained_on, self.kind = name, tuple(trained_on), kind
+        self.name, self.trained_on, self.kind = name, trained_on, kind  # sin convertir: se prueba el tipo
         self.weights_path = Path(weights_path) if weights_path is not None else None
         self.has_weights = weights_path is not None
         self._declared = declared_sha

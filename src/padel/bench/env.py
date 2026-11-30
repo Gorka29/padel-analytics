@@ -23,6 +23,7 @@ from padel.bench import result as resm
 
 LOCKFILES = ("uv.lock", "pylock.toml", "requirements.lock")
 GPU_FIELDS = ("gpu", "driver", "cuda", "cudnn", "trt")
+KNOWN_HOSTS = ("mac", "pc3080", "runpod")  # lista cerrada: un host desconocido no certifica (T-207)
 GPU_HOSTS = ("pc3080", "runpod")  # hosts que declaran GPU: sin GPU detectada el resultado es `incomplete`
 
 

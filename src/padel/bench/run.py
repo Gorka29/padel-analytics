@@ -162,6 +162,10 @@ def _check_adapter(adapter: Adapter) -> None:
     kind = getattr(adapter, "kind", None)
     if kind not in ("reference", "model"):
         raise ValueError(f"adaptador {adapter.name!r}: `kind` debe ser 'reference' o 'model', no {kind!r}")
+    t = adapter.trained_on
+    if not isinstance(t, (tuple, list)) or not all(isinstance(x, str) for x in t):
+        raise ValueError(f"adaptador {adapter.name!r}: `trained_on` debe ser una tupla o lista de str, "
+                         f"no {t!r}")
     if adapter.name.startswith("sim-reference") and kind != "reference":
         raise ValueError(f"adaptador {adapter.name!r}: un nombre `sim-reference*` exige kind 'reference'")
 
@@ -305,6 +309,10 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
     incomplete = [f"falta {m} (campo de entorno obligatorio)" for m in missing]
     if host in envm.GPU_HOSTS and "host.gpu" in missing:
         incomplete.append(f"--host {host} declara GPU y nvidia-smi no detecta ninguna")
+    if host not in envm.KNOWN_HOSTS:
+        incomplete.append(f"--host {host!r} no reconocido (conocidos: {', '.join(envm.KNOWN_HOSTS)})")
+    if adapter.kind == "model" and not adapter.trained_on:
+        incomplete.append("model.trained_on vacío: sin procedencia declarada no se puede descartar fuga")
     if suite.split != "test":
         incomplete.append(f"split {suite.split!r}: un resultado válido sólo se mide sobre test")
     incomplete += weights_incomplete
