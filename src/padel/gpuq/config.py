@@ -1,0 +1,133 @@
+"""Configuración de la cola: fichero `config.json` + entorno `GPUQ_*`. Falla cerrado (ADR-015/016).
+
+Tarifa y presupuesto NO tienen valor por defecto: si faltan o son inválidos, el worker no reclama nada.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+_BUDGET_KEYS = {
+    "eur_per_gpu_hour": "GPUQ_EUR_PER_GPU_HOUR",
+    "daily_budget_eur": "GPUQ_DAILY_BUDGET_EUR",
+    "weekly_budget_eur": "GPUQ_WEEKLY_BUDGET_EUR",
+}
+_REQUIRED = ("eur_per_gpu_hour", "daily_budget_eur")
+_NET_FS = ("nfs", "cifs", "smb", "9p", "fuse")
+
+
+class BudgetNotConfigured(Exception):
+    """Falta o es inválida la tarifa/presupuesto (o el ledger está corrupto). La CLI sale con 2."""
+
+    def __init__(self, missing: list[str], invalid: dict[str, str]):
+        self.missing = missing
+        self.invalid = invalid
+        super().__init__(f"presupuesto no configurado: missing={missing} invalid={invalid}")
+
+
+def _parse_positive(raw: Any, from_env: bool) -> float:
+    """Número finito > 0; ValueError si no lo es."""
+    if from_env:
+        val = float(raw)  # '' / 'abc' → ValueError
+    else:
+        if isinstance(raw, bool) or not isinstance(raw, int | float):
+            raise ValueError(f"no es un número: {raw!r}")
+        val = float(raw)
+    if not math.isfinite(val) or val <= 0:
+        raise ValueError(f"debe ser finito y > 0: {raw!r}")
+    return val
+
+
+@dataclass(frozen=True)
+class QueueConfig:
+    root: Path
+    runs_root: Path | None = None
+    eur_per_gpu_hour: float | None = None
+    daily_budget_eur: float | None = None
+    weekly_budget_eur: float | None = None
+    grace_s: float = 60.0
+    minute_s: float = 60.0
+    poll_s: float = 0.5
+    nvidia_smi: str = "nvidia-smi"
+    invalid: Mapping[str, str] = field(default_factory=dict)  # claves presentes pero inválidas
+
+    @property
+    def runs(self) -> Path:
+        return self.runs_root if self.runs_root is not None else self.root / "runs"
+
+    def budget_problems(self) -> tuple[list[str], dict[str, str]]:
+        """(`missing`, `invalid`) de la configuración de presupuesto."""
+        invalid = dict(self.invalid)
+        missing = [k for k in _REQUIRED if getattr(self, k) is None and k not in invalid]
+        return missing, invalid
+
+    @classmethod
+    def load(cls, root: Path, environ: Mapping[str, str] = os.environ) -> QueueConfig:
+        """Fichero + entorno (el entorno manda)."""
+        root = Path(root)
+        data: dict[str, Any] = {}
+        invalid: dict[str, str] = {}
+        cfg_file = root / "config.json"
+        if cfg_file.exists():
+            try:
+                loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
+                if not isinstance(loaded, dict):
+                    raise TypeError("debe ser un objeto JSON")
+                data = loaded
+            except (ValueError, TypeError, OSError) as e:
+                invalid["config.json"] = str(e)
+        vals: dict[str, float | None] = {}
+        for key, env_name in _BUDGET_KEYS.items():
+            vals[key] = None
+            try:
+                if env_name in environ:
+                    vals[key] = _parse_positive(environ[env_name], True)
+                elif key in data:
+                    vals[key] = _parse_positive(data[key], False)
+            except (ValueError, TypeError) as e:
+                invalid[key] = str(e)
+        extra: dict[str, Any] = {}
+        for key in ("grace_s", "minute_s", "poll_s"):
+            if key in data:
+                try:
+                    extra[key] = _parse_positive(data[key], False)
+                except ValueError as e:
+                    invalid[key] = str(e)
+        if isinstance(data.get("nvidia_smi"), str):
+            extra["nvidia_smi"] = data["nvidia_smi"]
+        runs = data.get("runs_root")
+        return cls(
+            root=root,
+            runs_root=Path(runs) if isinstance(runs, str) else None,
+            eur_per_gpu_hour=vals["eur_per_gpu_hour"],
+            daily_budget_eur=vals["daily_budget_eur"],
+            weekly_budget_eur=vals["weekly_budget_eur"],
+            invalid=invalid,
+            **extra,
+        )
+
+
+def fs_warning(root: Path, mounts: str = "/proc/self/mounts") -> str | None:
+    """Aviso si `root` está en un sistema de ficheros de red (flock poco fiable). Sólo Linux."""
+    try:
+        lines = Path(mounts).read_text().splitlines()
+    except OSError:
+        return None
+    target = str(Path(root).resolve())
+    best, fstype = "", ""
+    for ln in lines:
+        parts = ln.split()
+        if len(parts) < 3:
+            continue
+        mp = parts[1]
+        if (target == mp or target.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best):
+            best, fstype = mp, parts[2]
+    if fstype.startswith(_NET_FS):
+        return f"{root} está en un sistema de ficheros '{fstype}': flock puede no ser fiable"
+    return None

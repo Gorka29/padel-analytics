@@ -27,6 +27,7 @@ dev = ["pytest>=8", "ruff>=0.17,<0.18", "pip-licenses>=5,<6"]
 
 [project.scripts]
 padel = "padel.cli:main"
+gpuq = "padel.gpuq.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

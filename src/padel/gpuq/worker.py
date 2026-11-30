@@ -1,0 +1,314 @@
+"""`Worker`: un trabajo de GPU a la vez (flock), presupuesto en € que falla cerrado, grupos de
+procesos, huérfanos, clasificación de errores y reintento. Sólo stdlib, POSIX.
+
+Limitación: un trabajo que hace `setsid` por su cuenta escapa del grupo y no se mata.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from .config import BudgetNotConfigured
+from .ledger import LedgerError, cost_eur, fits, make_row
+from .monitor import start_monitor, stop_pid
+from .queue import Queue, tail_lines
+from .spec import iso, read_json, write_json
+
+OOM_MARKERS = ("CUDA out of memory", "torch.cuda.OutOfMemoryError")
+SECRET_ENV = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR")
+ORPHAN_MAX_AGE_S = 7 * 86400
+
+
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def stop_group(pgid: int, proc: subprocess.Popen | None, grace_s: float) -> None:
+    """TERM al grupo, hasta `grace_s` de gracia, luego KILL; espera a que quede vacío."""
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    for limit, kill in ((grace_s, True), (2.0, False)):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if proc is not None:
+                proc.poll()
+            if not group_alive(pgid):
+                return
+            time.sleep(0.01)
+        if kill:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+
+
+def log_has_oom(log: Path) -> bool:
+    if not log.exists():
+        return False
+    with open(log, "rb") as f:
+        for raw in f:
+            line = raw.decode("utf-8", errors="replace")
+            if any(m in line for m in OOM_MARKERS):
+                return True
+    return False
+
+
+class Worker:
+    def __init__(self, queue: Queue):
+        self.queue = queue
+        self.cfg = queue.config
+        self.interrupted = False
+
+    # -- lock --------------------------------------------------------------
+    def _acquire(self) -> int | None:
+        fd = os.open(self.queue.root / "gpu.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                if self.interrupted:
+                    os.close(fd)
+                    return None
+                time.sleep(self.cfg.poll_s)
+
+    # -- API ---------------------------------------------------------------
+    def run_once(self) -> str | None:
+        """Reclama y ejecuta como mucho un trabajo. Devuelve su id, o None si no hay ejecutable.
+        Lanza `BudgetNotConfigured` si falta o es inválido el presupuesto."""
+        fd = self._acquire()
+        if fd is None:
+            return None
+        try:
+            self._recover_orphans()
+            return self._claim_and_run()
+        finally:
+            os.close(fd)  # suelta el flock
+
+    def run(self, drain: bool = False) -> None:
+        in_main = threading.current_thread() is threading.main_thread()
+        old: dict[int, Any] = {}
+        if in_main:
+            def handler(signum, frame):
+                self.interrupted = True
+            for s in (signal.SIGTERM, signal.SIGINT):
+                old[s] = signal.signal(s, handler)
+        try:
+            while not self.interrupted:
+                if self.run_once() is None:
+                    if drain:
+                        return
+                    time.sleep(self.cfg.poll_s)
+        finally:
+            for s, h in old.items():
+                signal.signal(s, h)
+
+    # -- huérfanos ---------------------------------------------------------
+    def _recover_orphans(self) -> None:
+        q = self.queue
+        for d in sorted((q.root / "running").iterdir()):
+            if d.name.startswith(".") or not d.is_dir():
+                continue
+            proc: dict[str, Any] = {}
+            pj = d / "proc.json"
+            if pj.exists():
+                try:
+                    proc = read_json(pj)
+                except (OSError, ValueError):
+                    proc = {}
+                fresh = time.time() - pj.stat().st_mtime < ORPHAN_MAX_AGE_S
+                pgid = proc.get("pgid")
+                if fresh and isinstance(pgid, int) and group_alive(pgid):
+                    stop_group(pgid, None, self.cfg.grace_s)
+                mon = proc.get("monitor_pid")
+                if fresh and isinstance(mon, int):
+                    stop_pid(mon)
+            started, rate = proc.get("started_at"), proc.get("eur_per_gpu_hour")
+            minutes = 0.0
+            ended = started
+            hb = d / "heartbeat"
+            if isinstance(started, int | float) and hb.exists():
+                ended = hb.stat().st_mtime
+                minutes = round(max(0.0, (ended - started) / self.cfg.minute_s), 6)
+            eur = cost_eur(minutes, rate) if isinstance(rate, int | float) else 0.0
+            res = self._result(d, "failed", "interrupted", None, None, started, ended,
+                               minutes, rate, eur, read_json(d / "job.json"), 1, None, "unavailable")  # fmt: skip
+            write_json(d / "result.json", res)
+            if isinstance(started, int | float) and isinstance(rate, int | float):
+                q.ledger.append(make_row(d.name, started, ended, minutes, rate, "failed",
+                                         "heartbeat", eur))  # fmt: skip
+            os.rename(d, q.root / "failed" / d.name)
+
+    # -- presupuesto y reclamación ----------------------------------------
+    def _block_all(self, missing: list[str], invalid: dict[str, str]) -> None:
+        for jid, _ in self.queue.pending_sorted():
+            p = self.queue.root / "pending" / jid
+            if p.is_dir():
+                write_json(p / "blocked.json", {"reason": "budget_not_configured",
+                                                "missing": missing, "invalid": invalid})  # fmt: skip
+
+    def _claim_and_run(self) -> str | None:
+        q, cfg = self.queue, self.cfg
+        missing, invalid = cfg.budget_problems()
+        spent = None
+        if not missing and not invalid:
+            try:
+                spent = q.ledger.spent(q.now())
+            except LedgerError as e:
+                invalid["ledger"] = str(e)
+        if missing or invalid or spent is None:
+            self._block_all(missing, invalid)
+            raise BudgetNotConfigured(missing, invalid)
+        rate = cfg.eur_per_gpu_hour
+        assert rate is not None
+        for jid, job in q.pending_sorted():
+            src = q.root / "pending" / jid
+            max_eur = job["max_gpu_minutes"] / 60 * rate
+            blocked = fits(max_eur, spent, cfg)
+            if blocked is not None:
+                try:
+                    write_json(src / "blocked.json", blocked)
+                except FileNotFoundError:
+                    pass
+                continue
+            dst = q.root / "running" / jid
+            try:
+                os.rename(src, dst)
+            except FileNotFoundError:
+                continue
+            (dst / "blocked.json").unlink(missing_ok=True)
+            self._execute(jid, job, rate)
+            return jid
+        return None
+
+    # -- ejecución ---------------------------------------------------------
+    def _result(self, d, status, reason, exit_code, sig, started, ended, minutes, rate, eur,
+                job, attempt, retry_job, monitor, suggestion=None) -> dict[str, Any]:  # fmt: skip
+        return {
+            "id": d.name, "status": status, "reason": reason, "exit_code": exit_code,
+            "signal": sig,
+            "started_at": iso(started) if isinstance(started, int | float) else None,
+            "ended_at": iso(ended) if isinstance(ended, int | float) else None,
+            "gpu_minutes": minutes, "eur_per_gpu_hour": rate, "eur": eur,
+            "max_gpu_minutes": job.get("max_gpu_minutes"), "attempt": attempt,
+            "retry_job": retry_job, "log_tail": tail_lines(d / "log.txt", 200),
+            "suggestion": suggestion, "gpu_monitor": monitor,
+        }  # fmt: skip
+
+    def _execute(self, jid: str, job: dict[str, Any], rate: float) -> None:
+        q, cfg = self.queue, self.cfg
+        d = q.root / "running" / jid
+        run_dir = cfg.runs / jid
+        ckpt, out = run_dir / "ckpt", run_dir / "out"
+        ckpt.mkdir(parents=True, exist_ok=True)
+        out.mkdir(parents=True, exist_ok=True)
+        (d / "heartbeat").touch()
+        attempt = 2 if job.get("retry_of") else 1
+
+        env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV}
+        env.update(job.get("env", {}))
+        env.update(GPUQ_JOB_ID=jid, GPUQ_JOB_DIR=str(d), GPUQ_CKPT_DIR=str(ckpt),
+                   GPUQ_OUTPUT_DIR=str(out), GPUQ_COMMIT=job.get("commit", ""))  # fmt: skip
+        if job.get("resume_from"):
+            env["GPUQ_RESUME_FROM"] = str(cfg.runs / job["resume_from"] / "ckpt")
+
+        log = open(d / "log.txt", "ab")  # noqa: SIM115
+        if shutil.which(cfg.nvidia_smi, path=env.get("PATH")) is None:
+            msg = "[gpuq] AVISO: nvidia-smi no disponible, sin monitorización de GPU"
+            print(msg, file=sys.stderr)
+            log.write((msg + "\n").encode())
+            log.flush()
+        t_wall = q.now()
+        t0 = time.monotonic()
+        try:
+            popen = subprocess.Popen(
+                job["command"], cwd=run_dir, stdin=subprocess.DEVNULL, stdout=log,
+                stderr=subprocess.STDOUT, start_new_session=True, env=env,
+            )  # fmt: skip
+        except OSError as e:
+            log.write(f"[gpuq] no se pudo lanzar {job['command'][0]!r}: {e}\n".encode())
+            log.close()
+            res = self._result(d, "failed", "spawn_error", None, None, t_wall, t_wall, 0.0,
+                               rate, 0.0, job, attempt, None, "unavailable")  # fmt: skip
+            write_json(d / "result.json", res)
+            os.rename(d, q.root / "failed" / jid)
+            return
+        pgid = popen.pid
+        proc_info = {"pid": popen.pid, "pgid": pgid, "monitor_pid": None, "started_at": t_wall,
+                     "eur_per_gpu_hour": rate}  # fmt: skip
+        write_json(d / "proc.json", proc_info)
+        monitor = start_monitor(cfg.nvidia_smi, env, d / "gpu.csv")
+        if monitor is not None:
+            proc_info["monitor_pid"] = monitor.pid
+            write_json(d / "proc.json", proc_info)
+
+        reason = None
+        try:
+            while popen.poll() is None:
+                os.utime(d / "heartbeat")
+                if self.interrupted:
+                    reason = "interrupted"
+                elif (d / "cancel").exists():
+                    reason = "cancelled"
+                elif (time.monotonic() - t0) / cfg.minute_s > job["max_gpu_minutes"]:
+                    reason = "budget"
+                if reason:
+                    break
+                time.sleep(cfg.poll_s)
+            if reason or group_alive(pgid):
+                stop_group(pgid, popen, cfg.grace_s)
+            if popen.returncode is None:
+                popen.wait()
+        finally:
+            t_end = time.monotonic()
+            if monitor is not None:
+                stop_pid(monitor.pid, 2.0, monitor)
+            log.close()
+
+        minutes = round((t_end - t0) / cfg.minute_s, 6)
+        eur = cost_eur(minutes, rate)
+        rc = popen.returncode
+        sig = signal.Signals(-rc).name if rc < 0 else None
+        exit_code = rc if rc >= 0 else None
+        suggestion = None
+        if reason == "cancelled":
+            status = final = "cancelled"
+        elif reason in ("budget", "interrupted"):
+            status, final = "failed", reason
+        elif rc == 0:
+            status, final = "done", "ok"
+        elif log_has_oom(d / "log.txt"):
+            status, final = "failed", "oom"
+            suggestion = "reduce el batch (o la resolución) y vuelve a encolar"
+        else:
+            status, final = "failed", "exit_code"
+        retry_job = None
+        if final == "exit_code" and job.get("retries", 0) == 1:
+            retry = {k: job[k] for k in ("command", "priority", "max_gpu_minutes", "commit",
+                                         "dataset", "env", "resume_from") if k in job}  # fmt: skip
+            retry.update(retries=0, retry_of=jid)
+            retry_job = q.submit(retry)
+        res = self._result(d, status, final, exit_code, sig, t_wall, t_wall + (t_end - t0),
+                           minutes, rate, eur, job, attempt, retry_job,
+                           "ok" if monitor is not None else "unavailable", suggestion)  # fmt: skip
+        write_json(d / "result.json", res)
+        q.ledger.append(make_row(jid, t_wall, t_wall + (t_end - t0), minutes, rate, status,
+                                 "monotonic", eur))  # fmt: skip
+        os.rename(d, q.root / status / jid)

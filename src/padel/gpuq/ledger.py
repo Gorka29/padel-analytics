@@ -1,0 +1,129 @@
+"""`ledger.csv`: gasto en € por día/semana UTC y admisión por coste máximo."""
+
+from __future__ import annotations
+
+import csv
+import io
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .config import QueueConfig
+from .spec import iso
+
+FIELDS = [
+    "job_id", "day", "week", "started_at", "ended_at", "gpu_minutes",
+    "eur_per_gpu_hour", "eur", "status", "source",
+]  # fmt: skip
+EPS = 1e-9
+
+
+class LedgerError(Exception):
+    """Fila no parseable o cabecera distinta: nunca se ignora (subestimaría el gasto)."""
+
+
+def day_of(t: float) -> str:
+    return datetime.fromtimestamp(t, UTC).strftime("%Y-%m-%d")
+
+
+def week_of(t: float) -> str:
+    y, w, _ = datetime.fromtimestamp(t, UTC).isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def cost_eur(gpu_minutes: float, rate: float) -> float:
+    return round(gpu_minutes / 60 * rate, 6)
+
+
+def make_row(
+    job_id: str, started: float, ended: float, gpu_minutes: float, rate: float,
+    status: str, source: str, eur: float | None = None,
+) -> dict[str, object]:  # fmt: skip
+    return {
+        "job_id": job_id, "day": day_of(started), "week": week_of(started),
+        "started_at": iso(started), "ended_at": iso(ended), "gpu_minutes": gpu_minutes,
+        "eur_per_gpu_hour": rate, "eur": cost_eur(gpu_minutes, rate) if eur is None else eur,
+        "status": status, "source": source,
+    }  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Spent:
+    day: float
+    week: float
+
+
+class Ledger:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    def rows(self) -> list[dict[str, str]]:
+        if not self.path.exists():
+            return []
+        text = self.path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        if not lines:
+            return []
+        if lines[0].split(",") != FIELDS:
+            raise LedgerError(f"cabecera inesperada: {lines[0]}")
+        out = []
+        for ln in lines[1:]:
+            if not ln.strip():
+                continue
+            cells = next(csv.reader([ln]))
+            try:
+                if len(cells) != len(FIELDS):
+                    raise ValueError("nº de columnas")
+                row = dict(zip(FIELDS, cells, strict=True))
+                float(row["eur"])
+                float(row["gpu_minutes"])
+                float(row["eur_per_gpu_hour"])
+            except ValueError as e:
+                raise LedgerError(ln) from e
+            out.append(row)
+        return out
+
+    def append(self, row: dict[str, object]) -> None:
+        """Una sola escritura `O_APPEND` (cabecera incluida si el fichero es nuevo)."""
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        if not self.path.exists() or self.path.stat().st_size == 0:
+            w.writerow(FIELDS)
+        w.writerow([row[k] for k in FIELDS])
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, buf.getvalue().encode("utf-8"))
+        finally:
+            os.close(fd)
+
+    def spent(self, now: float) -> Spent:
+        d, w = day_of(now), week_of(now)
+        rows = self.rows()
+        return Spent(
+            day=sum(float(r["eur"]) for r in rows if r["day"] == d),
+            week=sum(float(r["eur"]) for r in rows if r["week"] == w),
+        )
+
+
+def fits(max_eur: float, spent: Spent, cfg: QueueConfig) -> dict[str, object] | None:
+    """None si cabe; si no, el contenido de `blocked.json`."""
+    daily = cfg.daily_budget_eur
+    assert daily is not None
+    if max_eur > daily + EPS:
+        return {"reason": "exceeds_daily_budget", "spent_eur": spent.day, "max_eur": max_eur,
+                "budget_eur": daily, "period": "day"}  # fmt: skip
+    if spent.day + max_eur > daily + EPS:
+        return {"reason": "daily_budget", "spent_eur": spent.day, "max_eur": max_eur,
+                "budget_eur": daily, "period": "day"}  # fmt: skip
+    weekly = cfg.weekly_budget_eur
+    if weekly is not None:
+        if max_eur > weekly + EPS:
+            reason = "exceeds_weekly_budget"
+        elif spent.week + max_eur > weekly + EPS:
+            reason = "weekly_budget"
+        else:
+            return None
+        return {"reason": reason, "spent_eur": spent.week, "max_eur": max_eur,
+                "budget_eur": weekly, "period": "week"}  # fmt: skip
+    return None
