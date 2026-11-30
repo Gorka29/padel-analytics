@@ -6,6 +6,8 @@ Sólo biblioteca estándar (sin torch, MLflow ni OpenCV).
 La ficha es JSON junto a los pesos: `<pesos>.card.json`. En modo producción (por
 defecto, falla cerrado) se rechazan pesos `research_only`, sin ficha, con SHA-256
 distinto, con datasets de licencia no permitida o con ficha incompleta.
+Además, en producción sólo se aceptan las extensiones de `SAFE_WEIGHT_SUFFIXES`; el
+resto se rechaza con `unsafe_format` antes de leer el fichero (T-202, ADR-007).
 """
 
 from __future__ import annotations
@@ -18,7 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-REASONS = ("research_only", "missing_card", "sha_mismatch", "dataset_license", "invalid_card")
+REASONS = ("research_only", "missing_card", "sha_mismatch", "dataset_license", "invalid_card",
+           "unsafe_format")
 
 SCHEMA = "padel-model-card"
 VERSION = 1
@@ -29,6 +32,10 @@ ALLOWED_LICENSES = frozenset({
     "CC-BY-4.0", "CC0-1.0", "MIT", "APACHE-2.0", "BSD-2-CLAUSE", "BSD-3-CLAUSE",
     "LICENSEREF-PADEL-OWN",
 })
+
+#: Extensiones (en minúsculas) de pesos que producción acepta: formatos sin pickle.
+#: Fuente única; `docs/research/LICENSE_AUDIT.md` («Formatos seguros») la cita y un test lo comprueba.
+SAFE_WEIGHT_SUFFIXES = frozenset({".onnx", ".safetensors"})
 
 _SHA_RE = re.compile(r"[0-9a-fA-F]{64}")
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -151,6 +158,12 @@ def check(card: ModelCard | None, sha256: str) -> list[tuple[str, str]]:
     return found
 
 
+def _suffix_is_safe(path: Path) -> bool:
+    """Último sufijo en la lista blanca (sin mayúsculas; falla cerrado ante no-ASCII)."""
+    s = path.suffix
+    return s.isascii() and s.lower() in SAFE_WEIGHT_SUFFIXES
+
+
 def load_weights(
     weights: str | Path, *, mode: Literal["production", "research"] = "production"
 ) -> LoadedWeights:
@@ -158,6 +171,15 @@ def load_weights(
     if mode not in ("production", "research"):
         raise ValueError(f"mode debe ser 'production' o 'research', no {mode!r}")
     path = Path(weights)
+    safe = _suffix_is_safe(path)
+    unsafe_detail = (
+        f"extensión {path.suffix!r} fuera de formatos seguros {tuple(sorted(SAFE_WEIGHT_SUFFIXES))}"
+    )
+    if not safe and mode == "production":
+        raise ModelCardError(
+            ("unsafe_format",),
+            f"pesos {path} rechazados en producción (unsafe_format: {unsafe_detail})",
+        )
     data = path.read_bytes()  # FileNotFoundError si no existe
     sha = hashlib.sha256(data).hexdigest()
 
@@ -174,6 +196,8 @@ def load_weights(
         else:
             found = check(card, sha)
 
+    if not safe:
+        found.insert(0, ("unsafe_format", unsafe_detail))
     reasons = tuple(r for r, _ in found)
     if mode == "production":
         if found:

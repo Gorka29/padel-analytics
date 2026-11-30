@@ -63,7 +63,10 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
    producción lo rechaza (T-150; ficha `.card.json` y
    `padel.model_card.load_weights`, ver ADR-013 en `docs/architecture/DECISIONS.md`).
 3. **Formatos seguros:** los pesos de terceros sólo se cargan en sandbox y se convierten a ONNX o safetensors
-   antes de usarse fuera del sandbox.
+   antes de usarse fuera del sandbox. En producción `padel.model_card.load_weights` sólo acepta las extensiones
+   <!-- safe-formats:begin -->`.onnx`, `.safetensors`<!-- safe-formats:end --> (sin distinguir mayúsculas; lista
+   blanca `SAFE_WEIGHT_SUFFIXES`, un test exige que coincidan); cualquier otra (`.pt`, `.pth`, `.pkl`, `.bin`,
+   `.ckpt` o sin extensión) se rechaza con la causa `unsafe_format` antes de leer el fichero (T-202, ADR-007).
 4. Antes del SaaS: revisión legal (Ultralytics, Padex si se copia algo, origen de todos los datos y
    consentimientos).
 
