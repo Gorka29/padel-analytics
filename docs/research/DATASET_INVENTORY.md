@@ -92,8 +92,8 @@ Verificado en T-103 (2026-11-29). Detalle, tamaños y hashes en `research/invent
   `robbedec/datasets` (sin `LICENSE`, commit d580b18), ni en el paper, que sólo dice que se publica «gracias
   a la cooperación de Play Sports». Publicado no es lo mismo que licenciado: los derechos de las imágenes son
   de la emisión.
-  - Propuesta: fase personal, evaluación e investigación sin redistribuir (B-05); los modelos entrenados con él,
-    `research_only`; producto o SaaS, no sin permiso escrito. Lo decide un humano en T-153.
+  - **Decidido (T-153, ADR-006, 2026-11-30):** fase personal, evaluación e investigación sin redistribuir
+    (B-05); los modelos entrenados con él, `research_only`; producto o SaaS, no sin permiso escrito (T-107).
 - **Split:** por torneo (cámara, sala y audio distintos), nunca por rally ni por fotograma.
 - **Valor:** sigue siendo el único dataset público con **audio + plano fijo + golpes anotados**, ideal para B-05.
 
@@ -108,5 +108,8 @@ inicial (T-120, T-121):
   - jugadores como bbox con ID P1–P4;
   - eventos: golpe, bote, pared, red, inicio y fin de punto, ganador.
 - **Split:** por partido y sesión. Un partido entero queda reservado como test y no se toca hasta el final.
-- **Privacidad:** consentimiento de los 4 jugadores; los datos se guardan sólo en el Mac y el PC propios; sin
-  subidas a terceros.
+- **Privacidad:** consentimiento de los 4 jugadores; los datos se guardan en el Mac propio y, para procesarlos,
+  en el volumen del pod de RunPod (ADR-015, autorizado por el usuario el 2026-11-30; el consentimiento lo
+  menciona); ninguna otra subida a terceros.
+- **Mientras el club no tenga cámara** (T-100 bloqueada): la prueba del MVP se graba con un móvil (T-204).
+  Sus resultados son provisionales; el test final `OWN-cam` se repite con la cámara del club.
