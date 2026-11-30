@@ -52,8 +52,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sandbox aprobado.
 - **Carga de pesos** — todo peso de modelo se carga con `padel.model_card.load_weights` y su ficha
   `<pesos>.card.json`; el modo producción es el de defecto y el de investigación se pide explícitamente. —
-  `src/padel/model_card.py`, ADR-013. — Violación: un adaptador que abre `.onnx`/`.safetensors`/`.pt` por su
-  cuenta, o una variable de entorno que cambia el modo por defecto.
+  `src/padel/model_card.py`, ADR-013. En producción sólo se aceptan los formatos de
+  `padel.model_card.SAFE_WEIGHT_SUFFIXES` (`.onnx`, `.safetensors`; causa `unsafe_format`, antes de leer bytes;
+  T-202, ADR-007) y el adaptador elige el cargador por esa extensión. — Violación: un adaptador que abre
+  `.onnx`/`.safetensors`/`.pt` por su cuenta, que usa `torch.load`/`pickle` sobre los bytes de `load_weights`, o
+  una variable de entorno que cambia el modo por defecto.
 
 ## Tests
 

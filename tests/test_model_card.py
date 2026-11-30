@@ -175,6 +175,11 @@ def _case(tmp_path, kind):
         del c["name"]
     if kind == "missing_card":
         return make(tmp_path, None)
+    if kind == "unsafe_format":
+        w = tmp_path / "m.pt"
+        w.write_bytes(WEIGHTS)
+        mc.card_path(w).write_text(json.dumps(c), encoding="utf-8")
+        return w
     return make(tmp_path, c)
 
 
