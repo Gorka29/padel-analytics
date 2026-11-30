@@ -353,6 +353,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   adaptador ⇒ error o `invalid`, no `valid` con F1 0. Notas LOW: un adaptador no determinista sólo avisa
   (`run.py`), cuDNN como entero en texto sin normalizar a `9.1.0` (`runtime.py`), y TOCTOU del manifiesto leído
   dos veces (hashear los bytes cargados). Bloquea T-134, T-135 y T-140.
+  Criterio afinado (PO, sprint 6), comprobable con `pytest tests/test_bench_run.py` sin GPU ni datos: (a) adaptador
+  falso con `trained_on` que contiene un clip o unidad del split evaluado ⇒ `status: invalid_leak` con el clip en
+  el motivo; sin solape, `sim-reference` sigue en `valid`; (b) hoy no hay herramienta de baselines: el resultado de
+  `sim-reference*` lleva `model.kind = "reference"` y `checks.baseline_eligible = false`, y un adaptador falso no
+  de referencia lleva `model.kind = "model"`; (c) `--host pc3080` y `--host runpod` con `nvidia-smi` ausente ⇒
+  `incomplete` con motivo (`--host` local sin GPU sigue `valid`); (d) suite con split `train` o `val` ⇒ no
+  `valid`; adaptador falso cuyo `weights_sha256` difiere del de su `model_card` (en tmp) ⇒ no `valid`, con motivo;
+  (e) un adaptador que emite NaN o ±inf en coordenadas ⇒ error (código ≠ 0) o `invalid_*`, nunca `valid`; LOW: un
+  adaptador con salidas distintas entre repeticiones deja `checks.deterministic = false` y una nota (no cambia el
+  estado); `cudnn` 90100 ⇒ `"9.1.0"`; el `manifest.sha256` del resultado es el hash de los bytes ya cargados (test
+  que cambia el fichero tras leerlo). Un test por punto; los 52 tests de T-137 siguen verdes; gate < 90 s.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162, T-207) #gpu
   Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
