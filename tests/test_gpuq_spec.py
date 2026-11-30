@@ -301,7 +301,27 @@ def test_huerfano_con_pgid_del_propio_worker_no_se_senala(tmp_path, monkeypatch)
     assert sent == []
 
 
-def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
+# Tope del tercer trabajo (T-209). Con `minute_s=0.1` son 10 s de pared frente a ~0.1 s de duración real: el
+# test no prueba el tope, así que lleva margen (invariante «Topes de reloj real con margen»). Con 1 (0.1 s)
+# dependía de la velocidad de la máquina.
+C_MAX_GPU_MINUTES = 100
+
+
+def _lanzamiento_lento(monkeypatch, lag_s=0.3):
+    """Simula una máquina lenta: `spawn_gated` tarda `lag_s` s antes de devolver la compuerta."""
+    import padel.gpuq.worker as w
+
+    real = w.spawn_gated
+
+    def lento(*a, **kw):
+        gate = real(*a, **kw)
+        time.sleep(lag_s)
+        return gate
+
+    monkeypatch.setattr(w, "spawn_gated", lento)
+
+
+def _huerfano_roto_y_spec_nan(tmp_path):
     q = Queue(make_cfg(tmp_path))
     a = q.submit(job())
     os.rename(tmp_path / "pending" / a, tmp_path / "running" / a)
@@ -311,13 +331,35 @@ def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
     data = json.loads(p.read_text())
     data["max_gpu_minutes"] = float("nan")  # json.dumps emite NaN
     p.write_text(json.dumps(data))
-    c = q.submit(job("--sleep", "0.05", minutes=1, priority=-1))
+    c = q.submit(job("--sleep", "0.05", minutes=C_MAX_GPU_MINUTES, priority=-1))
     assert Worker(q).run_once() == c  # ni el huérfano roto ni la spec NaN envenenan la cola
     assert (tmp_path / "failed" / a).is_dir()
     res = json.loads((tmp_path / "failed" / b / "result.json").read_text())
     assert res["reason"] == "invalid_spec"
     assert (tmp_path / "done" / c).is_dir()
     assert [r["job_id"] for r in q.ledger.rows()] == [c]
+
+
+def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
+    _huerfano_roto_y_spec_nan(tmp_path)
+
+
+def test_t209_huerfano_y_spec_nan_resisten_un_lanzamiento_lento(tmp_path, monkeypatch):
+    _lanzamiento_lento(monkeypatch)
+    _huerfano_roto_y_spec_nan(tmp_path)
+
+
+def test_t209_tope_cuenta_desde_antes_del_lanzamiento(tmp_path, monkeypatch):
+    # Contrato (ADR-016): el arranque ocupa la GPU reservada y cuenta para el tope y el cobro.
+    _lanzamiento_lento(monkeypatch)
+    q = Queue(make_cfg(tmp_path))
+    jid = q.submit(job("--sleep", "0.05", minutes=1))
+    assert Worker(q).run_once() == jid
+    assert (tmp_path / "failed" / jid).is_dir()
+    res = json.loads((tmp_path / "failed" / jid / "result.json").read_text())
+    assert res["reason"] == "budget"
+    rows = q.ledger.rows()
+    assert len(rows) == 1 and float(rows[0]["gpu_minutes"]) >= 3
 
 
 def test_huerfano_con_peticion_de_cancelar_queda_cancelled(tmp_path):
