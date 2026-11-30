@@ -3,7 +3,7 @@
 Estado: **diseño**. Nada instalado ni configurado en ninguna máquina. Cada paso que toque el sistema anfitrión
 está marcado **[requiere autorización]**.
 
-> **Actualización 2026-11-30 (ADR-014, T-160):** en la fase 0 el host de la cola es **RunPod con una RTX 4090**
+> **Actualización 2026-11-30 (ADR-015, T-160):** en la fase 0 el host de la cola es **RunPod con una RTX 4090**
 > (presupuesto inicial de 4 €/día; grabaciones propias autorizadas en el volumen del pod). El PC con la 3080 y
 > las opciones de red A/B/C de abajo quedan **aplazados**; el diseño de la cola (`gpuq`) no cambia.
 

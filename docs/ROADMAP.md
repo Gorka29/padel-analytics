@@ -67,15 +67,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
+  Criterio (sprint 3), sin datos reales ni CVAT instalado:
+  - Documento de especificación en `docs/research/` enlazado desde `DATASET_INVENTORY.md`: etiquetas (pelota
+    como punto con visibilidad visible/ocluida/fuera; jugadores como bbox con ID P1–P4; eventos golpe, bote,
+    pared, red, inicio y fin de punto), formato de exportación de CVAT elegido y al menos 5 casos difíciles con
+    la regla de etiquetado (oclusión por la red, desenfoque, pelota en el cristal, jugadores solapados, pelota
+    de otra pista).
+  - Conversor exportación de CVAT → GT de `padel bench score` (`detections.jsonl` con pelota `conf = 1`,
+    `track_id` P1–P4 y `meta.rallies`, más el JSON de eventos). Test: una exportación generada a partir de un
+    escenario de `padel.sim` con ≥ 4 jugadores, pelota con oclusiones y ≥ 10 eventos, convertida y puntuada con
+    `padel bench score` contra la GT del simulador da pelota F1@4px = 1,0, IDF1 = 1,0 y F1 de eventos = 1,0;
+    pelota ocluida/fuera → `ball: null`.
+  - Entradas mal formadas fallan con un error que nombra el fotograma o la pista: etiqueta desconocida, ID de
+    jugador repetido en un fotograma, ID fuera de P1–P4 y evento fuera del rango de fotogramas.
 - [ ] T-120 — Grabar ≥ 3 partidos propios con consentimiento de los jugadores (deps: T-204) #human #data
   Dependía de T-100; desde el 2026-11-30, de la grabación con móvil (T-204). El consentimiento cubre subir los
-  vídeos al volumen de RunPod (ADR-014).
+  vídeos al volumen de RunPod (ADR-015).
 - [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
   Hecho el 2026-11-29 en la línea de `main`: `padel.detections_io` (cabecera `padel-detections` v1 con fps,
   `image_size` y `meta`; lector perezoso, escritor en streaming, `.gz`, truncado tolerante, validación).
   La implementación paralela de `auto/dev` (`padel.io`) se descartó al integrar; se añadió `track_id`
   opcional por jugador para T-130.
-- [ ] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
+- [x] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
   Criterio (sprint 2), sin OpenCV ni torch en el núcleo: con un vídeo generado por `ffmpeg` en el test
   (`testsrc`, 640×360, 25 fps, 3 s, y otro a 30000/1001 fps) el lector devuelve fps y tamaño exactos de
   `ffprobe`, 75 fotogramas `uint8` (H, W, 3) con índice y marca de tiempo, y el fotograma k coincide con el que
@@ -244,13 +257,29 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [x] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
-  Resuelta 2026-11-30 sin inventario (decisión del usuario, ADR-014): en la fase 0 la GPU es **RunPod con una
+  Resuelta 2026-11-30 sin inventario (decisión del usuario, ADR-015): en la fase 0 la GPU es **RunPod con una
   RTX 4090**, presupuesto inicial de **4 €/día**; el PC con la 3080 y las opciones A/B/C quedan aplazados. Si se
   retoma el PC, tarea nueva con este mismo inventario.
 - [ ] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
   Implementación y tests locales con un "trabajo GPU" simulado (sleep + checkpoints). Sin desplegar.
+  Criterio (sprint 3), local y sin GPU (el transporte SSH/rsync y el despliegue son de T-162), según
+  `GPU_EXECUTION.md` («Cola `gpuq`»), con trabajos simulados de Python en un directorio de cola temporal:
+  - Un trabajo a la vez: con 2 workers lanzados a la vez y 3 trabajos, nunca hay 2 en `running/` (comprobado
+    por los intervalos de inicio/fin que registra cada trabajo) y los 3 acaban en `done/` en orden de prioridad.
+  - Cancelación: `cancel` de un trabajo que lanza un proceso hijo deja `cancelled/` con logs, y ni el trabajo ni
+    el hijo siguen vivos; uno que ignora `SIGTERM` muere por `SIGKILL` tras la gracia (configurable en tests).
+  - Reanudación: un trabajo con checkpoint por «época» cancelado en la época k, reanudado con `resume`, crea un
+    trabajo nuevo con `resume_from` que empieza en k+1 y termina con el mismo resultado que sin cortar.
+  - Presupuesto: un trabajo que supera `max_gpu_minutes` (escala de tiempo configurable) se mata y queda en
+    `failed/` con motivo `budget`; con el límite semanal del ledger agotado un trabajo nuevo sigue en `pending/`
+    con el motivo, y el ledger suma el gasto exacto de los trabajos.
+  - Errores: `result.json` con código de salida y las últimas 200 líneas del log; una salida con
+    `CUDA out of memory` se clasifica `oom`; como mucho un reintento automático.
+  - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
+    segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
+  - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
 - [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161) #human #gpu
-  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-014. Criterio: pod con volumen persistente
+  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. Criterio: pod con volumen persistente
   (`/workspace/padel`) unido a la tailnet; `gpuq` lanza trabajos por SSH desde el Mac; el presupuesto de
   4 €/día (`ledger.csv`, tarifa del día en `configs/remote.env`) deja en `pending` los trabajos que lo superan;
   el pod se para cuando la cola está vacía; el almacenamiento del volumen no cuenta en los 4 €/día; las
@@ -261,7 +290,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
-  de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-014; antes «en la 3080»).
+  de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
 - [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162) #gpu #data
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
@@ -348,6 +377,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   positivos). El test de aceptación y el barrido de T-003 usan otras semillas. Criterio: diagnosticar los
   fallos de la semilla 7 (qué golpes y por qué) y cumplir el criterio de T-003 en un barrido de ≥ 8
   semillas × 20 golpes, sin empeorar las demás; si no es posible sin T-027, documentarlo con cifras.
+  Criterio (sprint 3), medido con `scripts/experiments/ball_events_eval.py 20 <semilla>` (1 px, 10 % de
+  pérdidas) en las semillas 0–7: cada semilla cumple botes ≥ 95 %, error de posición del bote < 0,25 m, error
+  temporal ≤ 2 fotogramas y paredes ≥ 85 %; ninguna semilla baja en botes o paredes acertados respecto a la cifra
+  de antes del cambio (tabla antes/después por semilla en `docs/progress/T-181.md`), los falsos positivos totales
+  no suben, y el tiempo medio por golpe (`ball_events_cpu.py`) no sube más de un 20 %. La semilla 7 entra en un
+  test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
@@ -393,5 +428,5 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - T-042, T-044 (entrenamientos y benchmark) → T-140, T-141, T-132/T-134. T-043 se mantiene (F3).
 - T-045 (preentrenar la pelota con los datasets públicos de Roboflow `padel-ball` y `detection-balls`,
   comparando con CVZone: mAP50 0,685) → candidato de datos para T-140; licencias como en T-103.
-- T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); desde ADR-014 (2026-11-30) RunPod es el host principal
+- T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); desde ADR-015 (2026-11-30) RunPod es el host principal
   de la cola en la fase 0 y el PC con la 3080 queda aplazado.

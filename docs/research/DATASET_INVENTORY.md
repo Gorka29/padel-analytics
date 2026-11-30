@@ -109,7 +109,7 @@ inicial (T-120, T-121):
   - eventos: golpe, bote, pared, red, inicio y fin de punto, ganador.
 - **Split:** por partido y sesión. Un partido entero queda reservado como test y no se toca hasta el final.
 - **Privacidad:** consentimiento de los 4 jugadores; los datos se guardan en el Mac propio y, para procesarlos,
-  en el volumen del pod de RunPod (ADR-014, autorizado por el usuario el 2026-11-30; el consentimiento lo
+  en el volumen del pod de RunPod (ADR-015, autorizado por el usuario el 2026-11-30; el consentimiento lo
   menciona); ninguna otra subida a terceros.
 - **Mientras el club no tenga cámara** (T-100 bloqueada): la prueba del MVP se graba con un móvil (T-204).
   Sus resultados son provisionales; el test final `OWN-cam` se repite con la cámara del club.

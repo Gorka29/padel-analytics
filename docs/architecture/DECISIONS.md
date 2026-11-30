@@ -39,7 +39,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 - **Estado:** **aceptada** (decisión humana del 2026-11-30, T-153).
 - **Contexto:** Ultralytics (YOLO) es AGPL-3.0 (`LICENSE_AUDIT.md`). En la fase personal no distribuimos nada ni
-  damos servicio a terceros (ejecutarlo en un pod alquilado para uso propio, ADR-014, tampoco), así que la AGPL no
+  damos servicio a terceros (ejecutarlo en un pod alquilado para uso propio, ADR-015, tampoco), así que la AGPL no
   obliga a nada. En un SaaS obligaría a publicar todo el código del servicio o a comprar la licencia Enterprise.
   RF-DETR (Apache-2.0, sin `rfdetr_plus`) es la alternativa limpia a comparar en B-01.
 - **Opciones evaluadas:** (1) AGPL sólo en la fase personal, detrás de la interfaz; (2) comprar Enterprise ya;
@@ -161,7 +161,19 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   Motivo: un modelo afinado desde pesos AGPL o sin licencia hereda sus obligaciones aunque sus datasets sean
   limpios. Ampliar la lista de permitidas sigue siendo decisión del usuario.
 
-## ADR-014 — GPU de la fase 0: RunPod (RTX 4090) en lugar del PC con la RTX 3080 (T-160)
+## ADR-014 — `ffmpeg`/`ffprobe` como binarios del sistema para leer vídeo (T-032)
+
+- **Estado:** aceptada (ingesta por FFmpeg prevista en `ARCHITECTURE.md` desde la semilla; diseño T-032).
+- **Contexto:** el pipeline necesita leer MP4 y RTSP con fps exacto, y el núcleo no puede usar OpenCV.
+- **Decisión:** `padel.video` invoca `ffmpeg` y `ffprobe` por `subprocess` (argv en lista, sin shell) y lee
+  rawvideo por stdout. No son dependencias Python: no van a `pyproject.toml` ni al gate de licencias; se instalan
+  en el sistema (CI: `apt-get install ffmpeg` si el runner no lo trae). No se usa PyAV ni ningún enlace a libav*.
+- **Licencia:** al ser un proceso aparte no se enlaza; la licencia del binario concreto (LGPL o GPL según
+  compilación) se revisa al empaquetar la imagen de producción.
+- **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-032.md`.
+- **Cómo revertirla:** sustituir `padel.video` por otro lector con la misma interfaz (`VideoReader`, `Frame`).
+
+## ADR-015 — GPU de la fase 0: RunPod (RTX 4090) en lugar del PC con la RTX 3080 (T-160)
 
 - **Estado:** **aceptada** (decisión humana del 2026-11-30).
 - **Contexto:** `GPU_EXECUTION.md` diseñaba la cola `gpuq` sobre el PC con la RTX 3080 en WSL2 (opciones de red
