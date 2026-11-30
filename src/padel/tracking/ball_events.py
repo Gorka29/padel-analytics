@@ -862,6 +862,9 @@ def _reject_outliers(cam, tv, uvv, final: ChainFit, prm: EventParams):
     limit = max(prm.outlier_max, math.ceil(prm.outlier_max_frac * len(tv)))
     fit = final
     for _ in range(limit):
+        # Suelo de 4·min_side (= 12 puntos con min_side=3), más exigente que los «4 puntos» del diseño:
+        # una serie tan corta no admite que el residuo robusto decida qué es outlier (sólo hay
+        # tramos de ≥ min_side puntos por lado de contacto). Desviación anotada en docs/progress/T-205.md
         if keep.sum() < 4 * prm.min_side:
             break
         r = chain_residuals(cam, tv[keep], uvv[keep], fit.contacts)

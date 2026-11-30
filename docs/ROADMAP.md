@@ -511,6 +511,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cumpliendo el criterio de T-181 (botes ≥ 95 %, error de posición < 0,25 m, temporal ≤ 2 f, paredes ≥ 85 %) y
   los FP totales no suben; (e) CPU por golpe (`ball_events_cpu.py`) ≤ +20 % sobre «antes»; (f) (a) y (b) entran
   como tests del gate. Si (a)–(c) no se alcanzan sin T-027: `[~]` con la tabla y el golpe que falla y por qué.
+  Limitación conocida (revisión del PR): ráfagas correladas de outliers (L ≥ 5 fotogramas seguidos) degradan los
+  eventos igual que antes (no reproducida una regresión: «después» ≥ «antes» en 12 semillas × L ∈ {3,5,7,10},
+  `docs/progress/T-205.md`); el revisor reportó una regresión con L=7/10 que no se pudo reproducir. Ver T-211.
+  Desviación del diseño: suelo de 12 puntos (`4·min_side`) en vez de 4 para el rechazo de outliers.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold

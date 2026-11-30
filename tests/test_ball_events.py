@@ -328,6 +328,8 @@ def test_t205_noise_and_losses_seed2_walls(calib):
     r = _evaluate_parallel(calib, seed=2, noise_px=3.0, drop=0.25)
     assert r["wall_recall"] >= 0.923, r
     assert r["bounce_recall"] >= 0.925, r
+
+
 def test_t205_outliers_seed7(calib):
     """SC2/SC6 (T-205): con outliers de 25 px que pasan `remove_outliers`, el rechazo por residuo
     del modelo evita los falsos botes (antes: 3 falsos positivos de bote)."""
@@ -373,4 +375,6 @@ def test_consecutive_outliers_are_rejected_by_model_residual(cam, calib):
     assert _match_all(got, events) == [], [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
     assert len(got) == len(events), [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
     off = track_ball(t, uv, calib, params=EventParams(outlier_k=0)).events
-    assert _match_all(off, events) or len(off) != len(events)  # el caso discrimina
+    # el caso discrimina: sin el rechazo (medido) faltan los 3 eventos reales y sobra 1 propuesta
+    assert len(_match_all(off, events)) == 3 and len(off) == len(events) + 1, [
+        (p.kind, p.wall, round(p.t * FPS, 2)) for p in off]
