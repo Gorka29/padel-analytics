@@ -59,6 +59,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
+  Criterio (sprint 3), sin datos reales ni CVAT instalado:
+  - Documento de especificación en `docs/research/` enlazado desde `DATASET_INVENTORY.md`: etiquetas (pelota
+    como punto con visibilidad visible/ocluida/fuera; jugadores como bbox con ID P1–P4; eventos golpe, bote,
+    pared, red, inicio y fin de punto), formato de exportación de CVAT elegido y al menos 5 casos difíciles con
+    la regla de etiquetado (oclusión por la red, desenfoque, pelota en el cristal, jugadores solapados, pelota
+    de otra pista).
+  - Conversor exportación de CVAT → GT de `padel bench score` (`detections.jsonl` con pelota `conf = 1`,
+    `track_id` P1–P4 y `meta.rallies`, más el JSON de eventos). Test: una exportación generada a partir de un
+    escenario de `padel.sim` con ≥ 4 jugadores, pelota con oclusiones y ≥ 10 eventos, convertida y puntuada con
+    `padel bench score` contra la GT del simulador da pelota F1@4px = 1,0, IDF1 = 1,0 y F1 de eventos = 1,0;
+    pelota ocluida/fuera → `ball: null`.
+  - Entradas mal formadas fallan con un error que nombra el fotograma o la pista: etiqueta desconocida, ID de
+    jugador repetido en un fotograma, ID fuera de P1–P4 y evento fuera del rango de fotogramas.
 - [ ] T-120 — Grabar ≥ 3 partidos propios con consentimiento de los jugadores (deps: T-100) #human #data
 - [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
   Hecho el 2026-11-29 en la línea de `main`: `padel.detections_io` (cabecera `padel-detections` v1 con fps,
@@ -230,6 +243,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   opción A/B/C de `GPU_EXECUTION.md`.
 - [ ] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
   Implementación y tests locales con un "trabajo GPU" simulado (sleep + checkpoints). Sin desplegar.
+  Criterio (sprint 3), local y sin GPU (el transporte SSH/rsync y el despliegue son de T-162), según
+  `GPU_EXECUTION.md` («Cola `gpuq`»), con trabajos simulados de Python en un directorio de cola temporal:
+  - Un trabajo a la vez: con 2 workers lanzados a la vez y 3 trabajos, nunca hay 2 en `running/` (comprobado
+    por los intervalos de inicio/fin que registra cada trabajo) y los 3 acaban en `done/` en orden de prioridad.
+  - Cancelación: `cancel` de un trabajo que lanza un proceso hijo deja `cancelled/` con logs, y ni el trabajo ni
+    el hijo siguen vivos; uno que ignora `SIGTERM` muere por `SIGKILL` tras la gracia (configurable en tests).
+  - Reanudación: un trabajo con checkpoint por «época» cancelado en la época k, reanudado con `resume`, crea un
+    trabajo nuevo con `resume_from` que empieza en k+1 y termina con el mismo resultado que sin cortar.
+  - Presupuesto: un trabajo que supera `max_gpu_minutes` (escala de tiempo configurable) se mata y queda en
+    `failed/` con motivo `budget`; con el límite semanal del ledger agotado un trabajo nuevo sigue en `pending/`
+    con el motivo, y el ledger suma el gasto exacto de los trabajos.
+  - Errores: `result.json` con código de salida y las últimas 200 líneas del log; una salida con
+    `CUDA out of memory` se clasifica `oom`; como mucho un reintento automático.
+  - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
+    segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
+  - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
 - [ ] T-162 — Desplegar `gpuq` en el PC (venv de usuario, sin servicios del sistema) (deps: T-160, T-161) #human #gpu
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
@@ -323,6 +352,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   positivos). El test de aceptación y el barrido de T-003 usan otras semillas. Criterio: diagnosticar los
   fallos de la semilla 7 (qué golpes y por qué) y cumplir el criterio de T-003 en un barrido de ≥ 8
   semillas × 20 golpes, sin empeorar las demás; si no es posible sin T-027, documentarlo con cifras.
+  Criterio (sprint 3), medido con `scripts/experiments/ball_events_eval.py 20 <semilla>` (1 px, 10 % de
+  pérdidas) en las semillas 0–7: cada semilla cumple botes ≥ 95 %, error de posición del bote < 0,25 m, error
+  temporal ≤ 2 fotogramas y paredes ≥ 85 %; ninguna semilla baja en botes o paredes acertados respecto a la cifra
+  de antes del cambio (tabla antes/después por semilla en `docs/progress/T-181.md`), los falsos positivos totales
+  no suben, y el tiempo medio por golpe (`ball_events_cpu.py`) no sube más de un 20 %. La semilla 7 entra en un
+  test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
