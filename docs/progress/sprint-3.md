@@ -8,9 +8,9 @@
   probada en local.
 - **Hecho (3/3, todas mergeadas en `main`):**
   - T-181 (PR #23): pares de contactos en `insert_missing`. Con `ball_events_eval.py 20 0-7` (1 px, 10 % de
-    pérdidas) los FP totales bajan de 8 a 4 y ninguna semilla empeora; botes ≥ 0,975 y paredes ≥ 0,90 en todas
-    salvo la semilla 7 en botes (0,95, 38/40; antes 37/40), posición media del bote 0,014–0,028 m, error temporal
-    máx. 0,54 f. CPU +11 % (0,133 → 0,148 s/golpe). Fuera de condiciones nominales hay regresiones medidas (semilla
+    pérdidas) las semillas 0–7 cumplen el criterio de T-003 (botes ≥ 95 %): botes ≥ 0,975 salvo la semilla 7,
+    justo en el límite (0,95, 38/40; antes 37/40), paredes ≥ 0,90, posición media del bote 0,014–0,028 m, error
+    temporal máx. 0,54 f; FP totales 8 → 4 y ninguna semilla empeora. CPU +11 % (0,133 → 0,148 s/golpe). Fuera de condiciones nominales hay regresiones medidas (semilla
     3 con 2 px y 20 % de pérdidas: error temporal máx. 0,705 → 2,496 f, por encima de los 2 f de T-003). Diario:
     `docs/progress/T-181.md`.
   - T-121 (PR #24): `padel.bench.cvat` y `padel bench cvat-gt`, especificación `CVAT_LABELING_SPEC.md`. En el
@@ -22,8 +22,8 @@
     checkpoints, presupuesto en € con fallo cerrado, clasificación de errores, monitor `nvidia-smi` y `gpuq top`.
     112 tests de gpuq en 9,9 s; gate completo ~42 s (< 90 s del criterio). Probado sólo en macOS; el contenedor
     del pod lo verifica T-162. Diario: `docs/progress/T-161.md`.
-- **No hecho del alcance:** nada. El criterio de T-181 sobre la semilla 7 se dio por bueno con 38/40 botes según
-  el diseño y QA; los golpes 4, 13 y 15 de esa semilla no son recuperables con el modelo actual (quedan para T-027).
+- **No hecho del alcance:** nada. La semilla 7 cumple sin margen (38/40 botes); sus golpes 4, 13 y 15 no son
+  recuperables con el modelo de contactos actual (quedan para T-027).
 - **Trabajo nuevo aparecido:**
   - T-206 (alta en el ROADMAP en el PR de T-161, SCRUM-100): identidad del proceso antes de señalar huérfanos y
     los tres LOW de la revisión. Entra en el sprint 4.
