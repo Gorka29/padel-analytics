@@ -260,7 +260,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Resuelta 2026-11-30 sin inventario (decisión del usuario, ADR-015): en la fase 0 la GPU es **RunPod con una
   RTX 4090**, presupuesto inicial de **4 €/día**; el PC con la 3080 y las opciones A/B/C quedan aplazados. Si se
   retoma el PC, tarea nueva con este mismo inventario.
-- [ ] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
+- [x] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
   Implementación y tests locales con un "trabajo GPU" simulado (sleep + checkpoints). Sin desplegar.
   Criterio (sprint 3), local y sin GPU (el transporte SSH/rsync y el despliegue son de T-162), según
   `GPU_EXECUTION.md` («Cola `gpuq`»), con trabajos simulados de Python en un directorio de cola temporal:

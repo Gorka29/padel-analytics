@@ -66,4 +66,4 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | `padel.detections_io` | Formato de detecciones hecho (T-005, ver su docstring) |
 | `padel.video` | Lector FFmpeg por subprocess, fichero y RTSP, fps exacto vía ffprobe (T-032, ADR-014); sólo stdlib + numpy; lo usan `detect` y calibración, nunca `analytics`/`tracking` |
 | `padel.bench` | Métricas del protocolo + `padel bench score` (T-130); `bench run` con suites por hacer (T-137) |
-| `padel.gpuq` | Por hacer: cola GPU remota (ver `GPU_EXECUTION.md`) |
+| `padel.gpuq` | Hecho (T-161), local, sólo stdlib: cola de GPU con un trabajo a la vez, presupuesto en € y monitorización (ADR-016; ver `GPU_EXECUTION.md`). El transporte y el despliegue son de T-162 |
