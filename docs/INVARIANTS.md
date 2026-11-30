@@ -48,10 +48,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `scripts/harness/license_gate.py` (cierre transitivo de `[project.dependencies]`; extras sólo avisan);
   excepciones sólo en `research/inventory/license_exceptions.json`, con motivo y decididas por una persona. —
   Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
-- **Un trabajo de GPU a la vez** — todo trabajo de GPU del PC pasa por `padel.gpuq`; sólo el worker con `flock`
-  sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su propio grupo de procesos para
-  poder pararlo entero. — `src/padel/gpuq/`, ADR-015. — Violación: lanzar un entrenamiento a mano junto a la
-  cola, cambiar el estado de un trabajo en ejecución sin el lock o un `Popen` sin `start_new_session`.
+- **Un trabajo de GPU a la vez** — todo trabajo de GPU del host (pod de RunPod, ADR-015) pasa por `padel.gpuq`;
+  sólo el worker con `flock` sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su
+  propio grupo de procesos para poder pararlo entero. — `src/padel/gpuq/`, ADR-016. — Violación: lanzar un
+  entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock o un `Popen` sin
+  `start_new_session`.
+- **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h) y presupuesto
+  diario (€) configurados y válidos y si su coste máximo cabe en lo que queda del día; todo trabajo ejecutado,
+  también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
+  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar» o un cierre
+  que no anota el gasto.
 - **Código de terceros** — nunca se ejecuta código de clones de investigación ni se cargan sus pickles fuera de un
   sandbox aprobado.
 - **Carga de pesos** — todo peso de modelo se carga con `padel.model_card.load_weights` y su ficha
