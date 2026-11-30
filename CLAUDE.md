@@ -28,7 +28,7 @@ PR y entra en `main` sólo por `merge_pr.py` (gates fallan cerrados). Metodolog�
 | `docs/INVARIANTS.md` | Reglas que todo diseño, commit y revisión conserva (las recorre el revisor adversarial) |
 | `docs/designs/` | Diseño técnico por tarea (`T-XXX.md`, lo escribe el Tech Lead) |
 | `docs/harness/sprint.json` | Sprint activo (lo escribe el Product Owner) |
-| `docs/PROGRESS.md` | Diario de iteraciones del harness (se añade al final, nunca se reescribe) |
+| `docs/progress/` | Diario: un fichero por tarea (`T-XXX.md`) y por sprint (`sprint-N.md`). `docs/PROGRESS.md` es el histórico hasta el 2026-11-30 y ya no se escribe |
 | `scripts/harness/` | Bucle autónomo, foto del sprint, entrega/merge con gates, hooks |
 | `.claude/harness.json` | Configuración del equipo (checks requeridos, `merge.auto`, límites, especialistas) |
 | `scripts/pipeline/` | Scripts que usa el agente operador (RunPod vía Tailscale + SSH) |
@@ -56,11 +56,12 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # setup (CPU)
    `Stop` lo ejecuta y no te deja terminar si falla, y `ship_pr.py` no entrega con él en rojo.
    No desactives, saltes ni marques como `xfail` tests para pasar el gate.
 4. **Si no puedes terminar** (falta GPU, faltan datos etiquetados, decisión de producto):
-   marca la tarea `[~]`, explica el bloqueo en `docs/PROGRESS.md` y en la propia tarea,
+   marca la tarea `[~]`, explica el bloqueo en `docs/progress/T-XXX.md` y en la propia tarea,
    y pasa a la siguiente. No inventes resultados ni métricas.
 5. **Al terminar una tarea** (desarrollador, en su rama `task/T-XXX-…`): marca `[x]`,
-   añade una entrada al final de `docs/PROGRESS.md` (fecha, tarea, qué se hizo, métricas
-   reales, siguientes pasos) y haz commits `T-XXX: <resumen>`. El `[x]` sólo cuenta al
+   escribe su diario en `docs/progress/T-XXX.md` (una sección `## <fecha>` por ronda: qué se
+   hizo, métricas reales, siguientes pasos; nunca se reescribe lo anterior) y haz commits
+   `T-XXX: <resumen>`. Un fichero por tarea evita que los PR choquen entre sí. El `[x]` sólo cuenta al
    mergearse. **Push sólo con `scripts/harness/ship_pr.py`** y **merge sólo con
    `scripts/harness/merge_pr.py`** (nunca `gh pr merge`); comentarios con marcador sólo con
    `post_pr_comment.py`. Una negativa `FAIL <gate>` se enruta, nunca se rodea. **En sesiones

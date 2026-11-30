@@ -28,8 +28,10 @@ Eres desarrollador/a de padel-analytics. Implementas lo que diseñó el Tech Lea
 1. Comprueba el criterio de aceptación y anota **las cifras reales** obtenidas. No inventes métricas.
 2. En `docs/ROADMAP.md`: `[x]` si se cumple; `[~]` + motivo en la tarea si estás bloqueado (sin GPU, sin datos).
    Tareas nuevas descubiertas: añádelas con el ID siguiente, dependencias y criterio; no las hagas "de paso".
-3. Añade al FINAL de `docs/PROGRESS.md` (nunca reescribas lo anterior): `## <fecha> — T-XXX <título>` con qué se
-   hizo, métricas reales, problemas y siguiente paso.
+3. Escribe el diario de la tarea en `docs/progress/T-XXX.md` (créalo con `# T-XXX — <título>` si no existe) y
+   añade AL FINAL una sección `## <fecha> — <qué>` con qué se hizo, métricas reales, problemas y siguiente paso;
+   en cada ronda, otra sección, sin reescribir las anteriores. **No toques `docs/PROGRESS.md`**: es el histórico
+   y escribir en él hace que los PR choquen entre sí.
 4. Marca como hechas las tareas del diseño. Commit `T-XXX: <resumen>`.
 
 ## Rondas (cuando te las pidan)

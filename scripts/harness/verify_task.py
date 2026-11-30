@@ -6,8 +6,9 @@
   verify_task.py review T-XXX    después del revisor de PR (necesita gh)
 
 dev: rama `task/T-XXX-…`/`fix/T-XXX-…`; árbol limpio; cada commit no-merge empieza por `T-XXX:`; diseño
-`docs/designs/T-XXX.md` con `Estado: listo`; la tarea está [x] o [~] en el ROADMAP de HEAD; `docs/PROGRESS.md`
-sólo crece y menciona T-XXX; no se borra ningún test; no se añade ningún skip/xfail; no se tocan las guardas
+`docs/designs/T-XXX.md` con `Estado: listo`; la tarea está [x] o [~] en el ROADMAP de HEAD; su diario
+`docs/progress/T-XXX.md` existe, se tocó en la rama y menciona T-XXX; el histórico `docs/PROGRESS.md` no se toca
+(cada tarea escribe en su fichero para que los PR no choquen); no se borra ningún test; no se añade ningún skip/xfail; no se tocan las guardas
 (`.claude/settings.json`, `scripts/harness/hooks/`), que sólo cambia un humano.
 qa: el PR está listo (no borrador), tiene `QA-PASS` en su cabeza, los checks requeridos en verde y no quedan
 cambios rastreados locales. review: el último PR-REVIEW nombra la cabeza y la etiqueta coincide con él.
@@ -30,7 +31,7 @@ SKIP_RE = re.compile(r"pytest\.mark\.(skip|skipif|xfail)|pytest\.(skip|xfail)\(|
 
 def verify_dev(info: dict, task: str, cfg: dict) -> list[dict]:
     """info: branch, dirty, commits [{sha, subject, merge}], changed [(status, path)], designText,
-    roadmapText, progressRemoved (líneas quitadas), progressAdded (texto añadido), testsAdded (texto)."""
+    roadmapText, progressText (docs/progress/T-XXX.md en HEAD o None), testsAdded (texto)."""
     checks = []
 
     def c(cid, ok, detail=""):
@@ -50,9 +51,16 @@ def verify_dev(info: dict, task: str, cfg: dict) -> list[dict]:
     c("design", st == "listo", f"docs/designs/{task}.md: " + ("no existe" if d is None else f"Estado: {st}"))
     rs = hl.roadmap_status(info["roadmapText"], task)
     c("roadmap", rs in ("x", "~"), f"estado en ROADMAP: {rs!r}")
-    c("progress", info["progressRemoved"] == 0 and task in info["progressAdded"],
-      "PROGRESS.md sólo se añade al final y debe mencionar la tarea"
-      if not (info["progressRemoved"] == 0 and task in info["progressAdded"]) else "")
+    prog_rel = f"{hl.PROGRESS_DIR}/{task}.md"
+    touched = any(p == prog_rel for _, p in info["changed"])
+    text = info["progressText"]
+    prog_ok = text is not None and touched and task in text
+    c("progress", prog_ok, "" if prog_ok else
+      f"{prog_rel}: " + ("no existe" if text is None else "no se tocó en la rama" if not touched
+                         else f"no menciona {task}"))
+    legacy = [p for _, p in info["changed"] if p == hl.LEGACY_PROGRESS_REL]
+    c("legacy-progress-untouched", not legacy,
+      f"{hl.LEGACY_PROGRESS_REL} es histórico: la entrada va en {prog_rel}" if legacy else "")
     deleted = [p for s, p in info["changed"] if s.startswith("D") and p.startswith("tests/")]
     c("tests-kept", not deleted, f"tests borrados: {', '.join(deleted)}" if deleted else "")
     skips = SKIP_RE.findall(info["testsAdded"])
@@ -71,9 +79,6 @@ def collect_dev(run: hl.Runner, cfg: dict, task: str) -> dict:
         commits.append({"sha": sha, "subject": subject, "merge": len(parents.split()) > 1})
     changed = [tuple(ln.split("\t")[:2]) for ln in run.git("diff", "--name-status", "--no-renames",
                                                          f"{mb}..HEAD").splitlines() if ln]
-    prog = run.git("diff", "--unified=0", f"{mb}..HEAD", "--", "docs/PROGRESS.md")
-    removed = sum(1 for ln in prog.splitlines() if ln.startswith("-") and not ln.startswith("---"))
-    added = "\n".join(ln[1:] for ln in prog.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
     tdiff = run.git("diff", "--unified=0", f"{mb}..HEAD", "--", "tests/")
     tests_added = "\n".join(ln for ln in tdiff.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
     return {
@@ -83,8 +88,7 @@ def collect_dev(run: hl.Runner, cfg: dict, task: str) -> dict:
         "changed": changed,
         "designText": run.show("HEAD", f"{hl.DESIGN_DIR}/{task}.md"),
         "roadmapText": run.show("HEAD", hl.ROADMAP_REL),
-        "progressRemoved": removed,
-        "progressAdded": added,
+        "progressText": run.show("HEAD", f"{hl.PROGRESS_DIR}/{task}.md"),
         "testsAdded": tests_added,
     }
 

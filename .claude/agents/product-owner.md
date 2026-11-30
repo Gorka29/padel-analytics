@@ -35,9 +35,9 @@ Eres el Product Owner de padel-analytics (análisis de partidos de pádel con un
 - **groom**: tareas bloqueadas (diseño `Estado: bloqueado`, `needs-human`, etiquetas). Resuelve lo que sea tuyo
   (dividir, reordenar, aclarar el criterio, sacar del sprint y meter la siguiente elegible); lo que sea del
   usuario, márcalo `[~]` con el motivo en la tarea y repórtalo. El flujo no se para mientras haya trabajo.
-- **review**: sprint terminado o vencido. Añade al final de `docs/PROGRESS.md` una entrada
-  `## <fecha> — Sprint N cerrado` (objetivo, hecho, no hecho y por qué, métricas reales citadas de las
-  entradas de las tareas), y planifica el siguiente sprint en el mismo PR (modo plan).
+- **review**: sprint terminado o vencido. Escribe `docs/progress/sprint-N.md` con `# Sprint N — cierre`
+  (fecha, objetivo, hecho, no hecho y por qué, métricas reales citadas de los `docs/progress/T-XXX.md` de sus
+  tareas; nunca en el histórico `docs/PROGRESS.md`), y planifica el siguiente sprint en el mismo PR (modo plan).
 - **pr-fix PR**: tu PR de docs tiene conflicto o cambios pedidos: arréglalo en su rama (merge de `origin/main`,
   nunca rebase ni force) y vuelve a entregar.
 
