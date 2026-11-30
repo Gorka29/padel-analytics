@@ -76,7 +76,7 @@ def _manifest_freeze(a: argparse.Namespace) -> int:
         spec = manm.load_spec(a.spec, Path(a.root))
         man = manm.freeze(spec, a.root, phash=not a.no_phash)
         path = manm.write_manifest(man, a.out)
-    except manm.SpecError as e:
+    except (manm.SpecError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     except manm.ManifestError as e:
@@ -91,7 +91,7 @@ def _manifest_verify(a: argparse.Namespace) -> int:
     try:
         probs = manm.verify(a.manifest, a.spec, a.root)
         phash = manm.load_manifest(a.manifest).get("phash")
-    except manm.SpecError as e:
+    except (manm.SpecError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     for line in probs:

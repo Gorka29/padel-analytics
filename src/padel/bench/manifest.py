@@ -343,10 +343,14 @@ def load_manifest(path: str | Path) -> dict[str, Any]:
             raise SpecError(f"manifiesto: falta `{k}` en {path}")
     if m.get("phash") is not None and not isinstance(m["phash"], dict):
         raise SpecError(f"manifiesto: `phash` malformado en {path}")
+    seen: set[str] = set()
     for c in m["clips"]:
         cid = c.get("id") if isinstance(c, dict) else None
         if not isinstance(cid, str):
             raise SpecError("manifiesto: clip sin `id`")
+        if cid in seen:
+            raise SpecError(f"manifiesto: id de clip duplicado: {cid}")
+        seen.add(cid)
         if not (isinstance(c.get("unit"), str) and c.get("split") in SPLITS
                 and isinstance(c.get("frames"), list) and isinstance(c.get("labels"), list)):
             raise SpecError(f"manifiesto: clip {cid}: campos malformados")
@@ -362,10 +366,11 @@ def check_phash_block(man: dict[str, Any]) -> list[str]:
     if ph_ is None:
         return []
     probs = []
-    if ph_.get("bits") != 64:
-        probs.append(f"phash: bits {ph_.get('bits')!r} ≠ 64")
-    if ph_.get("max_hamming") != MAX_HAMMING:
-        probs.append(f"phash: max_hamming {ph_.get('max_hamming')!r} ≠ {MAX_HAMMING}")
+    for key, want in (("bits", 64), ("max_hamming", MAX_HAMMING), ("resize", ph.SIZE),
+                      ("dct", ph.DCT)):
+        got = ph_.get(key)
+        if not _is_int(got) or got != want:
+            probs.append(f"phash: {key} {got!r} ≠ {want}")
     fh = ph_.get("frames_hashed")
     if not isinstance(fh, dict):
         return [*probs, "phash: `frames_hashed` ausente o malformado"]
@@ -385,6 +390,9 @@ def verify(manifest_path: str | Path, spec_path: str | Path, root: str | Path) -
     for key, actual in (("set", spec.set), ("version", spec.version), ("split_unit", spec.split_unit)):
         if man.get(key) != actual:
             probs.append(f"{key}: manifiesto {man.get(key)!r} ≠ spec {actual!r}")
+    ph_ = man.get("phash")
+    if ph_ is not None and ph_.get("step") != spec.phash_step:
+        probs.append(f"phash: step {ph_.get('step')!r} ≠ spec {spec.phash_step!r}")
     mclips = {c.get("id"): c for c in man["clips"] if isinstance(c, dict)}
     sclips = {c.id: c for c in spec.clips}
     for cid in sorted(set(sclips) - set(mclips), key=str):

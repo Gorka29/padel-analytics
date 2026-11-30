@@ -491,3 +491,49 @@ def test_malformed_manifest_exits_2(ds, edit, capsys):
     path, sp, root = handmade(ds, edit)
     assert verify_cli(path, sp, root) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_duplicate_clip_id_exits_2(ds, capsys):
+    path, sp, root = handmade(ds, lambda m: m["clips"].append(dict(m["clips"][0])))
+    assert verify_cli(path, sp, root) == 2
+    assert "duplicado" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("edit", [
+    lambda m: m["phash"].update(bits=64.0),
+    lambda m: m["phash"].update(max_hamming=6.0),
+    lambda m: m["phash"].update(resize=33),
+    lambda m: m["phash"].update(dct=9),
+    lambda m: m["phash"].update(step=999),
+    lambda m: m["phash"].pop("step"),
+])
+def test_verify_rejects_phash_shape_and_step(ds, edit):
+    path, sp, root = handmade(ds, edit)
+    assert any("phash" in p for p in manm.verify(path, sp, root))
+
+
+def test_foreign_gt_via_duplicate_clip_and_fake_phash_is_not_accepted(ds, capsys):
+    """Regresión: clip duplicado con SHA ajeno + phash bits 64.0 y step 999 ya no valida."""
+    def edit(m):
+        dup = json.loads(json.dumps(m["clips"][0]))
+        dup["labels"] = [{"path": "labels/x.jsonl", "sha256": "0" * 64, "bytes": 1}]
+        m["clips"].append(dup)
+        m["phash"].update(bits=64.0, step=999)
+
+    path, sp, root = handmade(ds, edit)
+    assert verify_cli(path, sp, root) == 2
+    man = json.loads(path.read_text())
+    man["clips"].pop()
+    path.write_text(manm.canonical_json(man))
+    assert manm.verify(path, sp, root)  # bits 64.0 / step 999 siguen fallando
+
+
+def test_cli_oserror_exits_2(ds, capsys, monkeypatch):
+    root, _spec, sp, tmp = ds
+    blocker = tmp / "file"
+    blocker.write_text("x")
+    assert freeze_cli(sp, root, blocker / "sub", "--no-phash") == 2
+    assert "error:" in capsys.readouterr().err
+    monkeypatch.setattr(manm, "verify", lambda *a: (_ for _ in ()).throw(PermissionError("denegado")))
+    assert verify_cli(tmp / "m.json", sp, root) == 2
+    assert "denegado" in capsys.readouterr().err
