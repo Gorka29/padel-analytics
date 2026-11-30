@@ -1,5 +1,5 @@
 name: ci
-# Gate rápido del proyecto (el mismo que el hook Stop del harness): ruff + pytest sin gpu/e2e.
+# Gate rápido del proyecto (el mismo que el hook Stop del harness): ruff + licencias + pytest sin gpu/e2e.
 on:
   push:
   pull_request:
@@ -31,9 +31,11 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Instalar
         run: pip install -e ".[dev]"
+      - name: Licencias (gate T-151)
+        run: python scripts/harness/license_gate.py
       - name: Instalar ffmpeg
         run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests scripts/harness
       - name: Tests (sin gpu ni e2e)
         run: pytest -m "not gpu and not e2e"

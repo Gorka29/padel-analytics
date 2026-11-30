@@ -207,7 +207,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Ejecutado sobre el `.venv` real del CI (CPU): sale 0 y el informe lista cada dependencia de producción.
   - `pip-licenses` entra sólo en el extra `dev` (revisión de `license-auditor`). Conectarlo al workflow de CI
     queda fuera (es de infra; tarea nueva si hace falta).
-- [ ] T-208 — CI: correr el gate de licencias y el lint de `scripts/harness` en cada push/PR (deps: T-151)
+- [x] T-208 — CI: correr el gate de licencias y el lint de `scripts/harness` en cada push/PR (deps: T-151)
   Hoy `license_gate.py` (T-151) sólo corre a mano y el CI hace `ruff check src tests`, mientras que el gate local
   (`.claude/harness.json`, `commands.lint`) también lintea `scripts/harness`: un PR puede entrar en main con una
   dependencia AGPL/NC en producción o con `scripts/harness` sin lint. Pendiente de alta desde el sprint 2.
@@ -355,7 +355,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   máximo cabe sin `grace_s` pero no con él queda en `pending/` con el motivo; (e) `gpuq top` sin trabajo en curso
   muestra el terminado más reciente por hora de fin. Los tests pasan en el CI (Linux, 3.11 y 3.13) y en macOS;
   sin dependencias nuevas.
-- [ ] T-209 — Test frágil: `test_gpuq_spec.py::test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar` (deps: T-206)
+- [x] T-209 — Test frágil: `test_gpuq_spec.py::test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar` (deps: T-206)
   Visto en el sprint 5: falló una vez en el gate y pasó al repetir. Un gate que falla al azar enseña a reintentar
   en vez de investigar. Criterio (PO, sprint 7): (a) causa raíz escrita en `docs/progress/T-209.md` con la
   evidencia, reproducida de forma determinista (p. ej. con un reloj o un orden inyectado) en un test que falla
