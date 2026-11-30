@@ -898,7 +898,7 @@ def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
     res = _segment_obs(cam, t, uv, fps, prm)
     if res is None:
         return [], prm.min_sigma_px
-    contacts, sigma, seg, tv, uvv = res
+    contacts, sigma, _seg, tv, uvv = res
     if not contacts:
         return [], sigma
     final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters)
