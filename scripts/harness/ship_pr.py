@@ -89,7 +89,7 @@ def main():
         print(existing[0]["url"])
         return 0
     body = ["--body-file", a.body_file] if a.body_file else ["--body", (f"Tarea {a.task or 'docs'}. "
-            "Ver docs/designs/ y la entrada de docs/PROGRESS.md.")]
+            "Ver docs/designs/ y docs/progress/.")]
     out = run.run(["gh", "pr", "create", "--repo", repo, "--draft", "--base", base, "--head", branch,
                    "--title", a.title, *body])
     url = next((ln for ln in out.splitlines() if re.match(r"https://github\.com/.+/pull/\d+", ln)), "")

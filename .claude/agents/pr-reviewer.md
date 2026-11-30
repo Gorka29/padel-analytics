@@ -21,8 +21,8 @@ los checks en verde y el resto de gates de `merge_pr.py` mergea el PR **sin que 
 
 1. `gh pr view <PR> --json headRefOid,files,comments,title,body,baseRefName`. Apunta la cabeza: tu veredicto
    vale sólo para ese SHA.
-2. Diff completo (`gh pr diff <PR>`), la tarea en el ROADMAP de la cabeza, su diseño y la entrada de PROGRESS.
-3. Comprueba: cada criterio y escenario tiene implementación y test; las cifras de PROGRESS son reales y
+2. Diff completo (`gh pr diff <PR>`), la tarea en el ROADMAP de la cabeza, su diseño y su diario `docs/progress/T-XXX.md`.
+3. Comprueba: cada criterio y escenario tiene implementación y test; las cifras del diario de la tarea son reales y
    coinciden con lo que QA midió; `[x]` sólo si el criterio se cumple (si no, debe ser `[~]` con motivo);
    `docs/INVARIANTS.md` y ADRs respetados; nada fuera de alcance, código muerto, prints de depuración,
    ficheros temporales o secretos; solapes o conflictos con otros PR abiertos (`gh pr list`); cambios en

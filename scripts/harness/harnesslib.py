@@ -31,6 +31,8 @@ CONFIG_REL = ".claude/harness.json"
 SPRINT_REL = "docs/harness/sprint.json"
 ROADMAP_REL = "docs/ROADMAP.md"
 DESIGN_DIR = "docs/designs"
+PROGRESS_DIR = "docs/progress"  # una entrada por tarea: los PR no chocan entre sí
+LEGACY_PROGRESS_REL = "docs/PROGRESS.md"  # histórico hasta 2026-11-30, ya no se escribe
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 TASK_RE = re.compile(r"^T-\d{3}$")

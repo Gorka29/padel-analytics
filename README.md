@@ -107,4 +107,4 @@ con la suscripción personal (ver `docs/architecture/ARCHITECTURE.md`, ADR-004).
 - `CLAUDE.md`: reglas para el agente (también te sirven a ti).
 - `docs/ROADMAP.md`: backlog por fases con criterios de aceptación.
 - `docs/architecture/ARCHITECTURE.md`: arquitectura y decisiones.
-- `docs/PROGRESS.md`: diario de cada iteración.
+- `docs/progress/`: diario de cada tarea (`T-XXX.md`) y de cada sprint (`sprint-N.md`); `docs/PROGRESS.md` es el histórico anterior.

@@ -380,8 +380,7 @@ def repo(tmp_path):
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "T-002: diseño")
     write(tmp_path, "docs/ROADMAP.md", ROADMAP.replace("- [ ] T-002", "- [x] T-002"))
-    with open(tmp_path / "docs/PROGRESS.md", "a") as fh:
-        fh.write("\n## 2026-11-30 — T-002 Tracking\nIDF1 0,93 medido.\n")
+    write(tmp_path, "docs/progress/T-002.md", "# T-002 — Tracking\n\n## 2026-11-30\nIDF1 0,93 medido.\n")
     write(tmp_path, "tests/test_b.py", "def test_b():\n    assert 1 + 1 == 2\n")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "T-002: tracking")
@@ -407,8 +406,29 @@ def test_verify_dev_catches_shortcuts(repo):
     write(repo, "src.py", "x = 1\n")
     git(repo, "add", "src.py")
     checks = dev_checks(repo)
-    for cid in ("tests-kept", "no-new-skips", "progress", "guards-untouched", "commits", "clean-tree"):
+    for cid in ("tests-kept", "no-new-skips", "legacy-progress-untouched", "guards-untouched", "commits",
+                "clean-tree"):
         assert checks[cid] is False, cid
+
+
+def test_verify_dev_requires_the_task_progress_file(repo):
+    """Cada tarea escribe su diario en docs/progress/T-XXX.md: si no existe o no se toca, falla."""
+    git(repo, "rm", "-q", "docs/progress/T-002.md")
+    git(repo, "commit", "-qm", "T-002: sin diario")
+    checks = dev_checks(repo)
+    assert checks["progress"] is False
+    assert checks["legacy-progress-untouched"] is True
+
+
+def test_verify_dev_legacy_progress_append_is_refused(repo):
+    """Añadir al histórico docs/PROGRESS.md vuelve a provocar el conflicto entre PR: se rechaza."""
+    with open(repo / "docs/PROGRESS.md", "a") as fh:
+        fh.write("\n## 2026-11-30 — T-002 otra entrada\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T-002: entrada en el histórico")
+    checks = dev_checks(repo)
+    assert checks["legacy-progress-untouched"] is False
+    assert checks["progress"] is True
 
 
 def test_verify_pr_modes():
