@@ -764,3 +764,62 @@ def test_trained_on_must_be_a_sequence_of_str(fx, bad):
 def test_unknown_host_is_never_valid(fx, host):
     res = runa(fx, ad.resolve("sim-reference"), host=host)
     assert res["status"] == "incomplete" and "no reconocido" in res["notes"]
+
+
+# ------------------------------------------- T-210: `bench score` = `bench run` ante el mismo motivo
+
+
+def _run_and_score(fx, cli, *, gt=None, manifest=False):
+    """Mismo repo, mismo motivo: `bench run` y `bench score`. Devuelve (resultado run, resultado score)."""
+    work = fx.repo.parent / "work"
+    out2 = fx.repo.parent / "score"
+    cli("--keep-work", str(work))
+    run_res = json.loads(results(fx)[0].read_text())
+    gt = gt or work / "gt.jsonl"
+    argv = ["bench", "score", "--gt", str(gt), "--pred", str(gt if manifest else work / "pred.jsonl"),
+            "--suite", "S0-ball@v1", "--dataset", "S0-synthetic@v1", "--model", "sim-reference",
+            "--host", "mac", "--components", "ball", "--out", str(out2)]
+    if manifest:
+        argv += ["--manifest", str(fx.manifest), "--spec", str(fx.spec), "--data-root", str(fx.data)]
+    main(argv)
+    return run_res, json.loads(next(out2.iterdir()).read_text())
+
+
+def test_sc1_dirty_tree_same_state_in_run_and_score(fx, cli):
+    (fx.repo / "extra.txt").write_text("sin commit")
+    a, b = _run_and_score(fx, cli)
+    assert a["status"] == b["status"] == "invalid_environment"
+    assert resm.REASON_DIRTY in a["notes"] and resm.REASON_DIRTY in b["notes"]
+    assert a["git"]["dirty"] is True and b["git"]["dirty"] is True
+
+
+def test_sc2_no_git_same_state_in_run_and_score(fx, cli, monkeypatch):
+    import shutil
+    shutil.rmtree(fx.repo / ".git")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(fx.repo.parent))
+    a, b = _run_and_score(fx, cli)
+    assert a["status"] == b["status"] == "incomplete"
+    assert resm.REASON_NO_GIT in a["notes"] and resm.REASON_NO_GIT in b["notes"]
+    assert a["git"]["sha"] is None and b["git"]["sha"] is None
+
+
+def _tamper_t1(fx):
+    v = fx.data / "videos/t1.mp4"
+    v.write_bytes(v.read_bytes()[:-1] + b"\x00\x01")
+    return "clip t1: SHA-256 de videos/t1.mp4 no coincide (vídeo modificado)"
+
+
+def test_sc3_unverified_manifest_same_state_in_run_and_score(fx, cli):
+    msg = _tamper_t1(fx)
+    a, b = _run_and_score(fx, cli, gt=fx.data / "labels/t1.jsonl", manifest=True)
+    assert a["status"] == b["status"] == "invalid_manifest"
+    assert msg in a["notes"] and msg in b["notes"]
+
+
+def test_sc4_priority_invalid_manifest_over_dirty_in_both(fx, cli):
+    msg = _tamper_t1(fx)
+    (fx.repo / "extra.txt").write_text("sin commit")
+    a, b = _run_and_score(fx, cli, gt=fx.data / "labels/t1.jsonl", manifest=True)
+    assert a["status"] == b["status"] == "invalid_manifest"
+    assert msg in a["notes"] and msg in b["notes"]
+    assert resm.REASON_DIRTY in a["notes"] and resm.REASON_DIRTY in b["notes"]

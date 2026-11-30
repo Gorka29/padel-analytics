@@ -465,3 +465,16 @@ def gt_in_manifest(manifest: dict[str, Any], split: str, gt_path: str | Path) ->
     sha, _ = hash_file(Path(gt_path))
     return any(e.get("sha256") == sha for c in manifest["clips"] if c.get("split") == split
                for e in c.get("labels", []))
+
+
+def status_checks(man: dict[str, Any], spec_path: str | Path, root: str | Path,
+                  dataset: str) -> dict[str, list[str]]:
+    """Motivos de estado del manifiesto (compartidos por `bench run` y `bench score`, ADR-019)."""
+    leaks = check_leaks(man)
+    probs = [p for p in verify_loaded(man, spec_path, root) if p not in leaks]
+    if dataset != f"{man['set']}@{man['version']}":
+        probs.append(f"dataset {dataset!r} ≠ manifiesto {man['set']}@{man['version']}")
+    checks: dict[str, list[str]] = {"invalid_leak": leaks, "invalid_manifest": probs}
+    if man.get("phash") is None:
+        checks["incomplete"] = ["manifiesto sin control pHash"]
+    return checks

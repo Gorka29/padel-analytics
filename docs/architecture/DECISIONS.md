@@ -286,3 +286,22 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - El manifiesto se lee una vez: el `sha256` del resultado es el de los bytes parseados y verificados.
 - **Cómo revertirla:** quitar un motivo exige otro ADR con la evidencia de que no deja pasar resultados falsos.
 - **Evidencia:** escenarios SC1–SC13 de `docs/designs/T-207.md`.
+
+## ADR-019 — `bench score` comparte la taxonomía de estados de `bench run` (T-210)
+
+- **Estado:** aceptada (diseño T-210, 2026-11-30). Amplía ADR-017 y ADR-018 sin cambiar la lista de estados ni
+  su prioridad.
+- **Contexto:** `bench score` seguía la regla anterior a ADR-017 (cualquier motivo → `incomplete`): con el árbol
+  sucio daba `incomplete` y `bench run` `invalid_environment`; un manifiesto que no verifica, `incomplete` frente a
+  `invalid_manifest`. Dos estados para el mismo hecho.
+- **Decisión:**
+  - Un único sitio decide estado y texto de cada motivo: `result.git_checks` (árbol sucio → `invalid_environment`,
+    sin commit → `incomplete`), `manifest.status_checks` (fuga → `invalid_leak`, problemas de `verify` y dataset →
+    `invalid_manifest`, sin pHash → `incomplete`) y `result.split_reason` (split ≠ `test` → `incomplete`). Los
+    usan `bench run` y `bench score`; la rama sin `checks` de `build_result` pasa también por `decide_status`.
+  - Motivos propios de `bench score`: sin `--manifest` → `incomplete`; GT que no es etiqueta del split del
+    manifiesto → `invalid_manifest`. Manifiesto ilegible → código 2 sin resultado, como `bench run`.
+  - `bench score` no captura entorno: los motivos de entorno de ADR-018 (deps, host, GPU) no le aplican todavía.
+- **Cómo revertirla:** volver a estados propios de `bench score` exige otro ADR que explique por qué el mismo
+  motivo debe dar estados distintos.
+- **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-210.md`.

@@ -4,6 +4,7 @@ con `padel.sim` (los valores esperados se calculan a mano en cada test).
 
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -344,7 +345,21 @@ def test_result_status_and_nan():
     with pytest.raises(ValueError, match="IC95"):  # un IC invertido sí es un error
         _res(metrics={"f1": resm.metric(0.3, (0.5, 0.1))})
     dirty = _res(manifest_verified=True, git={"sha": "abc", "dirty": True})
-    assert dirty["status"] == "incomplete" and "sin commit" in dirty["notes"]
+    assert dirty["status"] == "invalid_environment" and "sin commit" in dirty["notes"]
+
+
+def test_result_legacy_branch_goes_through_decide_status():
+    """SC8: sin `checks`, un árbol sucio es `invalid_environment` (ADR-019), nunca `incomplete`."""
+    r = _res(checks=None, manifest_verified=True, git={"sha": "abc", "dirty": True})
+    assert r["status"] == "invalid_environment" and "sin commit" in r["notes"]
+    assert resm.REASON_DIRTY in r["notes"]
+
+
+def test_versioned_results_still_validate():
+    """SC7: todo `benchmarks/results/*.json` versionado pasa `validate_result` (hoy puede no haber)."""
+    root = Path(__file__).resolve().parents[1] / "benchmarks" / "results"
+    for f in sorted(root.glob("*.json")) if root.is_dir() else []:
+        resm.validate_result(json.loads(f.read_text(encoding="utf-8")))
 
 
 def test_result_never_overwrites(tmp_path):
@@ -364,8 +379,9 @@ def test_rally_ids():
         rally_ids([4], [[0, 5], [3, 8]])
 
 
-def test_score_cli_end_to_end(tmp_path):
+def test_score_cli_end_to_end(tmp_path, monkeypatch):
     """GT simulado y predicción con errores conocidos, en ficheros T-005, por la CLI."""
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: {"sha": "a" * 40, "dirty": False})
     gt_ball, pred_ball, conf = constructed_ball_case()
     pos = rally(2.0)  # 60 fotogramas
     ids = {"A": 1, "B": 2, "C": 3, "D": 4}

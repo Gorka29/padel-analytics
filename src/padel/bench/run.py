@@ -206,10 +206,6 @@ def _weights_checks(adapter: Adapter) -> tuple[str | None, list[str], list[str]]
     return file_sha, bad, []
 
 
-def _git_reasons(git: dict[str, Any]) -> list[str]:
-    return ["árbol de git con cambios sin commit"] if git.get("dirty") else []
-
-
 def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out_dir: Path,
               repo: Path | None = None, work_dir: Path | None = None,
               clock: Callable[[], int] = time.perf_counter_ns,
@@ -224,11 +220,9 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
         raise manm.SpecError(f"manifiesto: no se puede leer {suite.manifest}: {e}") from e
     man_sha = hashlib.sha256(man_bytes).hexdigest()
     man = manm.parse_manifest(man_bytes, suite.manifest)
-    leaks = manm.check_leaks(man)
-    mprobs = [p for p in manm.verify_loaded(man, suite.spec, data_root) if p not in leaks]
-    leaks = leaks + manm.trained_on_leaks(adapter.trained_on, man, suite.split)
-    if suite.dataset != f"{man['set']}@{man['version']}":
-        mprobs.append(f"dataset {suite.dataset!r} ≠ manifiesto {man['set']}@{man['version']}")
+    mchecks = manm.status_checks(man, suite.spec, data_root, suite.dataset)
+    leaks = mchecks["invalid_leak"] + manm.trained_on_leaks(adapter.trained_on, man, suite.split)
+    mprobs = mchecks["invalid_manifest"]
     clips = _clip_inputs(man, suite, data_root)
     # 2. entorno
     seeds = {"suite": suite.seed, "bootstrap": suite.seed, "adapter": suite.seed}
@@ -314,12 +308,11 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
     if adapter.kind == "model" and not any(x.strip() for x in adapter.trained_on):
         incomplete.append("model.trained_on vacío: sin procedencia declarada no se puede descartar fuga")
     if suite.split != "test":
-        incomplete.append(f"split {suite.split!r}: un resultado válido sólo se mide sobre test")
+        incomplete.append(resm.split_reason(suite.split))
     incomplete += weights_incomplete
-    if man.get("phash") is None:
-        incomplete.append("manifiesto sin control pHash")
+    incomplete += mchecks.get("incomplete", [])
     checks = {"invalid_leak": leaks, "invalid_manifest": mprobs,
-              "invalid_environment": _git_reasons(git) + env_bad, "incomplete": incomplete}
+              "invalid_environment": resm.git_checks(git).get("invalid_environment", []) + env_bad, "incomplete": incomplete}
     res = resm.build_result(
         suite=suite.id, dataset=suite.dataset, split=suite.split,
         model={"name": adapter.name, "weights_sha256": wsha, "license": adapter.license,

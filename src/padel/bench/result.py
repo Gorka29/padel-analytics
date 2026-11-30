@@ -1,7 +1,8 @@
 """Fichero de resultado `padel-bench-result/v1` (protocolo §5) y reglas anti-fabricación (§6).
 
 - Sin manifiesto verificado (T-131) el estado nunca es `valid`: queda `incomplete` y lo dice `notes`.
-- Entorno no reproducible (sin commit de git o árbol con cambios sin commit) → `incomplete`.
+- Sin commit de git → `incomplete`; árbol con cambios sin commit → `invalid_environment` (ADR-017/019:
+  mismos estados y textos en `bench run` y `bench score`).
   Los cambios en `benchmarks/results/` no cuentan como «sucio» (es donde se escriben los resultados).
 - Las métricas no calculables (p. ej. AP sin predicciones) se guardan como `null`, nunca como 0.
 """
@@ -19,8 +20,25 @@ from typing import Any
 RESULT_SCHEMA = "padel-bench-result/v1"
 STATUSES = {"valid", "invalid_manifest", "invalid_leak", "invalid_environment", "incomplete"}
 CHECK_ORDER = ("invalid_leak", "invalid_manifest", "invalid_environment", "incomplete")
+REASON_DIRTY = "árbol de git con cambios sin commit"
+REASON_NO_GIT = "falta git.sha (campo de entorno obligatorio)"
+REASON_NO_MANIFEST = "manifiesto no verificado (T-131)"
 _REQUIRED = {"schema", "suite", "dataset", "split", "model", "host", "git", "metrics", "status",
              "notes"}
+
+
+def split_reason(split: str) -> str:
+    return f"split {split!r}: un resultado válido sólo se mide sobre test"
+
+
+def git_checks(git: dict[str, Any]) -> dict[str, list[str]]:
+    """Motivos de estado que da git, iguales para `bench run` y `bench score` (ADR-017/019)."""
+    checks: dict[str, list[str]] = {}
+    if git.get("dirty"):
+        checks["invalid_environment"] = [REASON_DIRTY]
+    if not git.get("sha"):
+        checks["incomplete"] = [REASON_NO_GIT]
+    return checks
 
 
 def git_info(repo: str | Path | None = None) -> dict[str, Any]:
@@ -85,20 +103,15 @@ def build_result(
     checks: dict[str, list[str]] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """`checks` (T-137, `bench run`): las listas de motivos por estado; sin él, el comportamiento de
-    siempre (`bench score`: cualquier motivo → `incomplete`). `extra`: campos aditivos del resultado."""
+    """`checks` (T-137, `bench run`): las listas de motivos por estado; sin él, sólo los motivos de
+    git y de manifiesto no verificado, por `decide_status`; con `checks`, `manifest_verified` se
+    ignora. `extra`: campos aditivos del resultado."""
     git = git if git is not None else git_info()
-    reasons = []
     if checks is None:
+        checks = git_checks(git)
         if not manifest_verified:
-            reasons.append("manifiesto no verificado (T-131)")
-        if not git.get("sha"):
-            reasons.append("sin commit de git")
-        elif git.get("dirty"):
-            reasons.append("árbol de git con cambios sin commit")
-        status = "valid" if not reasons else "incomplete"
-    else:
-        status, reasons = decide_status(checks)
+            checks.setdefault("incomplete", []).insert(0, REASON_NO_MANIFEST)
+    status, reasons = decide_status(checks)
     for k, v in metrics.items():  # un IC por percentiles puede no contener un estadístico sesgado
         ci = v.get("ci95") if isinstance(v, dict) else None
         val = v.get("value") if isinstance(v, dict) else None

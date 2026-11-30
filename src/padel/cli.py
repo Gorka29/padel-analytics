@@ -34,24 +34,14 @@ from padel.bench import score as scorem
 from padel.bench import suite as suitem
 
 
-def _manifest_problems(a: argparse.Namespace) -> list[str]:
-    """Motivos por los que el manifiesto NO habilita `valid` (vacía = verificado)."""
-    try:
-        man = manm.load_manifest(a.manifest)
-        probs = manm.verify(a.manifest, a.spec, a.data_root)
-        if probs:
-            shown = "; ".join(probs[:5]) + (f"; … ({len(probs)} en total)" if len(probs) > 5 else "")
-            return [f"manifiesto no coincide: {shown}"]
-        out = []
-        if man.get("phash") is None:
-            out.append("manifiesto sin control pHash")
-        if a.dataset != f"{man['set']}@{man['version']}":
-            out.append(f"dataset {a.dataset!r} ≠ manifiesto {man['set']}@{man['version']}")
-        if not manm.gt_in_manifest(man, a.split, a.gt):
-            out.append(f"el GT {a.gt} no es unas etiquetas de un clip del split {a.split!r} del manifiesto")
-        return out
-    except (manm.SpecError, OSError) as e:
-        return [f"manifiesto no coincide: {e}"]
+def _manifest_checks(a: argparse.Namespace) -> dict[str, list[str]]:
+    """Estados del manifiesto como en `bench run` (ADR-019) + el GT puntuado es del split congelado."""
+    man = manm.parse_manifest(Path(a.manifest).read_bytes(), a.manifest)
+    checks = manm.status_checks(man, a.spec, a.data_root, a.dataset)
+    if not manm.gt_in_manifest(man, a.split, a.gt):
+        checks["invalid_manifest"].append(
+            f"el GT {a.gt} no es unas etiquetas de un clip del split {a.split!r} del manifiesto")
+    return checks
 
 
 def _bench_score(a: argparse.Namespace) -> int:
@@ -63,15 +53,27 @@ def _bench_score(a: argparse.Namespace) -> int:
         a.gt, a.pred, events_gt=a.events_gt, events_pred=a.events_pred, latency_ms=latency,
         warmup_s=a.warmup_s, components=a.components.split(","), seed=a.seed,
     )
-    problems = _manifest_problems(a) if a.manifest else []
-    notes = f"alineamiento: {json.dumps(info, ensure_ascii=False)}"
-    if problems:
-        notes = "; ".join([*problems, notes])
+    git = resm.git_info()
+    checks: dict[str, list[str]] = {}
+    for k, v in resm.git_checks(git).items():
+        checks.setdefault(k, []).extend(v)
+    if a.manifest:
+        try:
+            mchecks = _manifest_checks(a)
+        except (manm.SpecError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        for k, v in mchecks.items():
+            checks.setdefault(k, []).extend(v)
+    else:
+        checks.setdefault("incomplete", []).append(resm.REASON_NO_MANIFEST)
+    if a.split != "test":
+        checks.setdefault("incomplete", []).append(resm.split_reason(a.split))
     res = resm.build_result(
         suite=a.suite, dataset=a.dataset, split=a.split,
         model={"name": a.model, "weights_sha256": a.weights_sha256, "license": a.license},
-        host={"name": a.host}, metrics=metrics,
-        manifest_verified=bool(a.manifest) and not problems, notes=notes,
+        host={"name": a.host}, metrics=metrics, git=git, checks=checks,
+        notes=f"alineamiento: {json.dumps(info, ensure_ascii=False)}",
     )
     path = resm.write_result(a.out, res)
     print(path)
