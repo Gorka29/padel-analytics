@@ -66,6 +66,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.io`) se descartó al integrar; se añadió `track_id`
   opcional por jugador para T-130.
 - [ ] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
+  Criterio (sprint 2), sin OpenCV ni torch en el núcleo: con un vídeo generado por `ffmpeg` en el test
+  (`testsrc`, 640×360, 25 fps, 3 s, y otro a 30000/1001 fps) el lector devuelve fps y tamaño exactos de
+  `ffprobe`, 75 fotogramas `uint8` (H, W, 3) con índice y marca de tiempo, y el fotograma k coincide con el que
+  extrae `ffmpeg -vf select` (diferencia media ≤ 1 nivel). Fichero inexistente o corrupto → error con causa,
+  sin procesos `ffmpeg` huérfanos (comprobado al cerrar el lector). RTSP: misma interfaz, probada con URL
+  simulada (sin red). El test corre en el CI con `ffmpeg` real (si el runner no lo trae, el workflow lo instala).
 - [x] T-130 — `padel bench`: harness de evaluación común (deps: T-005)
   Métricas del protocolo: pelota P/R/F1 a 4/8/15 px, eventos ±2 fotogramas, tracking (HOTA/IDF1 con TrackEval),
   latencia p50/p95/p99, IC95 por bootstrap por rally, resultado JSON con el esquema de
@@ -199,16 +205,26 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     stash de restos rastreados; cada test comprueba el código de salida y el número de invocaciones del
     simulado. Ningún test usa red ni `gh` real, y el gate rápido sigue < 90 s.
 - [ ] T-200 — Ficha de modelo: declarar los pesos preentrenados de partida (`base_weights`) y su licencia (deps: T-150)
-  Hoy un modelo afinado desde pesos AGPL o sin licencia pasa como `production`. Criterio: campo `base_weights`
-  (nombre, SHA-256, licencia) validado con la misma lista de permitidas, o regla explícita documentada; tests
-  con ficha cuyo origen es AGPL/sin licencia rechazada por `load_weights`.
+  Hoy un modelo afinado desde pesos AGPL o sin licencia pasa como `production`. Criterio (sprint 2), sin GPU:
+  - La ficha admite `base_weights`: lista (vacía = entrenado desde cero) de `{nombre, sha256, licencia}`; un
+    elemento sin alguno de los tres campos o con SHA-256 mal formado es `invalid_card`.
+  - En producción, `load_weights` rechaza con causa nombrada nueva (`base_weights_license`) una ficha con pesos
+    base de licencia `AGPL-3.0`, vacía o desconocida, usando la misma lista de permitidas que los datasets; en
+    modo investigación los carga con `ModelCardWarning`. Tests con pesos ficticios: AGPL, vacía, desconocida,
+    no ASCII (`mıt`) → rechazo; `MIT` y lista vacía → aceptado; fichas de T-150 sin el campo siguen válidas.
+  - La regla figura en `ARCHITECTURE.md` (sección Modelos) y en ADR-013.
 - [ ] T-201 — Ancla de confianza de la ficha antes del SaaS: ficha firmada o registrada en MLflow Model Registry (deps: T-150) #human
   Criterio: decisión (ADR) y verificación en `load_weights` de que la ficha no ha sido manipulada junto a los pesos.
 - [ ] T-202 — `load_weights` rechaza en producción extensiones fuera de «Formatos seguros» (`.pt`/pickle) (deps: T-150)
-  Criterio: test con pesos `.pt` ficticios rechazados en producción con causa nombrada y aceptados en modo
-  investigación con aviso; lista de extensiones tomada de `LICENSE_AUDIT.md`.
+  Criterio (sprint 2): en producción `load_weights` sólo acepta `.onnx` y `.safetensors` (lista blanca; lo
+  demás, p. ej. `.pt`, `.pth`, `.pkl`, `.bin`, `.ckpt` o sin extensión, se rechaza con causa nombrada nueva
+  `unsafe_format`, comprobada antes de leer los bytes); en modo investigación se carga con `ModelCardWarning`.
+  Tests con pesos ficticios por cada extensión citada y con mayúsculas (`.PT`, `.ONNX`). La lista vive en una
+  constante del código y `LICENSE_AUDIT.md` («Formatos seguros») la cita; un test comprueba que coinciden.
 - [ ] T-203 — Documentar `ALLOWED_LICENSES` en `LICENSE_AUDIT.md` o derivarla de una única fuente (deps: T-150)
-  Criterio: un test comprueba que la lista del código y la del documento coinciden (o el documento se genera).
+  Criterio (sprint 2): `LICENSE_AUDIT.md` tiene una sección con la lista de licencias permitidas para datasets
+  y pesos (y qué significa `LicenseRef-padel-own`); un test del gate rápido falla si la lista del documento y
+  `padel.model_card.ALLOWED_LICENSES` difieren en un solo elemento (probado quitando uno en un caso del test).
 - [ ] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
