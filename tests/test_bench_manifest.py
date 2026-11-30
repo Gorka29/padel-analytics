@@ -1,0 +1,419 @@
+"""Tests de los manifiestos congelados y del control de fuga (T-131, SC1-SC7)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from test_bench_phash import degrade, synth
+
+from padel.bench import manifest as manm
+from padel.bench import result as resm
+from padel.cli import main
+from padel.detections_io import DetectionsHeader, write_detections
+from padel.types import BallDetection, FrameDetections
+
+FPS = 30.0
+
+
+def build_set(root: Path, units=(("final-F", "train"), ("final-M", "test"))) -> dict:
+    """2 unidades × 3 clips; vídeo de 4 KiB aleatorio y 1-2 ficheros de etiquetas por clip."""
+    rng = np.random.default_rng(7)
+    clips = []
+    for unit, split in units:
+        for k in range(3):
+            cid = f"{unit[-1]}-r{k}"
+            video = f"videos/{unit}_{k}.mp4"
+            labels = [f"labels/{cid}_a.jsonl"] + ([f"labels/{cid}_b.jsonl"] if k == 1 else [])
+            (root / "videos").mkdir(parents=True, exist_ok=True)
+            (root / "labels").mkdir(parents=True, exist_ok=True)
+            (root / video).write_bytes(rng.integers(0, 256, 4096, dtype=np.uint8).tobytes())
+            for lab in labels:
+                (root / lab).write_text(json.dumps({"clip": cid, "file": lab}) + "\n")
+            clips.append({"id": cid, "unit": unit, "split": split, "frames": [k * 100, k * 100 + 59],
+                          "video": video, "labels": labels})
+    return {"schema": manm.SPEC_SCHEMA, "set": "PT100-FM", "version": "v1", "split_unit": "match",
+            "phash_step": 10, "clips": clips}
+
+
+def write_spec(path: Path, spec: dict) -> Path:
+    path.write_text(json.dumps(spec))
+    return path
+
+
+@pytest.fixture
+def ds(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    spec = build_set(root)
+    return root, spec, write_spec(tmp_path / "spec.json", spec), tmp_path
+
+
+def freeze_cli(spec_path, root, out, *extra):
+    return main(["bench", "manifest", "freeze", "--spec", str(spec_path), "--root", str(root),
+                 "--out", str(out), *extra])
+
+
+def verify_cli(man, spec_path, root):
+    return main(["bench", "manifest", "verify", "--manifest", str(man), "--spec", str(spec_path),
+                 "--root", str(root)])
+
+
+def frames_source():
+    """Fotogramas sintéticos distintos por (clip, índice)."""
+    def src(clip, root):
+        for idx in manm.sample_indices(clip, 10):
+            seed = (ord(clip.id[0]) * 7919 + hash_int(clip.id) * 131 + idx) % 100000
+            yield idx, synth(seed)
+    return src
+
+
+def hash_int(s):
+    return int(hashlib.sha256(s.encode()).hexdigest()[:6], 16)
+
+
+# ----------------------------------------------------------------- SC1 / SC1b
+
+
+def test_freeze_is_byte_identical_and_never_overwrites(ds):
+    root, spec, sp, tmp = ds
+    assert freeze_cli(sp, root, tmp / "o1", "--no-phash") == 0
+    assert freeze_cli(sp, root, tmp / "o2", "--no-phash") == 0
+    a = (tmp / "o1" / "PT100-FM@v1.json").read_bytes()
+    assert a == (tmp / "o2" / "PT100-FM@v1.json").read_bytes()
+    assert freeze_cli(sp, root, tmp / "o1", "--no-phash") == 0  # idempotente
+    assert (tmp / "o1" / "PT100-FM@v1.json").read_bytes() == a
+    assert sorted(p.name for p in (tmp / "o1").iterdir()) == ["PT100-FM@v1.json"]  # sin temporales
+    spec["clips"][0]["frames"] = [0, 58]
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o1", "--no-phash") == 1
+    assert (tmp / "o1" / "PT100-FM@v1.json").read_bytes() == a  # intacto
+
+
+def test_manifest_content(ds):
+    root, spec, sp, tmp = ds
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 0
+    text = (tmp / "o" / "PT100-FM@v1.json").read_text()
+    m = json.loads(text)
+    assert m["split_unit"] == "match" and m["phash"] is None
+    assert [c["id"] for c in m["clips"]] == sorted(c["id"] for c in spec["clips"])
+    for c in m["clips"]:
+        assert set(c) == {"id", "unit", "split", "frames", "video", "labels"}
+        for e in [c["video"], *c["labels"]]:
+            data = (root / e["path"]).read_bytes()
+            assert e["sha256"] == hashlib.sha256(data).hexdigest() and e["bytes"] == len(data)
+    assert str(root) not in text and str(tmp) not in text  # sin rutas absolutas
+
+
+# ----------------------------------------------------------------- SC2 / SC3
+
+
+def mutate_video(root, spec):
+    p = root / spec["clips"][0]["video"]
+    b = bytearray(p.read_bytes())
+    b[100] ^= 1
+    p.write_bytes(bytes(b))
+    return spec["clips"][0]["video"]
+
+
+def mutate_labels(root, spec):
+    rel = spec["clips"][4]["labels"][1]
+    p = root / rel
+    b = bytearray(p.read_bytes())
+    b[3] ^= 1
+    p.write_bytes(bytes(b))
+    return rel
+
+
+def delete_file(root, spec):
+    rel = spec["clips"][2]["labels"][0]
+    (root / rel).unlink()
+    return rel
+
+
+def add_clip(root, spec):
+    c = dict(spec["clips"][0], id="F-extra")
+    spec["clips"].append(c)
+    return "F-extra"
+
+
+def change_frames(root, spec):
+    spec["clips"][3]["frames"] = [spec["clips"][3]["frames"][0], spec["clips"][3]["frames"][1] + 1]
+    return spec["clips"][3]["id"]
+
+
+def test_verify_passes_on_intact_set(ds, capsys):
+    root, _, sp, tmp = ds
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 0
+    capsys.readouterr()
+    man = tmp / "o" / "PT100-FM@v1.json"
+    assert manm.verify(man, sp, root) == []
+    assert verify_cli(man, sp, root) == 0
+    assert "pHash" in capsys.readouterr().err  # aviso por phash null
+
+
+@pytest.mark.parametrize("mutation", [mutate_video, mutate_labels, delete_file, add_clip,
+                                      change_frames])
+def test_verify_detects_each_mutation(ds, capsys, mutation):
+    root, spec, sp, tmp = ds
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 0
+    capsys.readouterr()
+    needle = mutation(root, spec)
+    write_spec(sp, spec)
+    assert verify_cli(tmp / "o" / "PT100-FM@v1.json", sp, root) == 1
+    err = capsys.readouterr().err
+    assert needle in err  # nombra el clip o el fichero mutado
+
+
+# ----------------------------------------------------------------- SC4
+
+
+def test_unit_leak_is_rejected(ds, capsys):
+    root, spec, sp, tmp = ds
+    spec["clips"][3]["unit"] = "final-F"  # un clip de test con la unidad de train
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 1
+    err = capsys.readouterr().err
+    assert "final-F" in err and "train" in err and "test" in err
+    assert not (tmp / "o").exists() or not list((tmp / "o").iterdir())
+
+
+def test_same_video_in_two_splits_is_rejected(ds, capsys):
+    root, spec, sp, tmp = ds
+    shutil.copy(root / spec["clips"][0]["video"], root / spec["clips"][3]["video"])
+    spec["clips"][3]["unit"] = "otro-partido"
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 1
+    err = capsys.readouterr().err
+    assert "mismo vídeo" in err and spec["clips"][0]["video"] in err and "test" in err
+    assert not (tmp / "o").exists() or not list((tmp / "o").iterdir())
+
+
+# ----------------------------------------------------------------- SC5 / SC6
+
+
+def test_freeze_with_phash_records_counts(ds):
+    root, _spec, sp, _tmp = ds
+    man = manm.freeze(manm.load_spec(sp, root), root, frames=frames_source())
+    ph = man["phash"]
+    assert ph["frames_hashed"] == {"train": 18, "test": 18} and ph["flat_skipped"] == 0
+    assert ph["max_hamming"] == 6 and ph["bits"] == 64 and "hashes" not in json.dumps(ph)
+
+
+def test_freeze_rejects_near_duplicate_across_splits(ds):
+    root, spec, sp, _tmp = ds
+    dup = degrade(synth(424242), 3)  # copia degradada de un fotograma de train
+    train_clip = spec["clips"][0]["id"]
+    base = frames_source()
+
+    def src(clip, r):
+        yield from base(clip, r)
+        if clip.id == train_clip:
+            yield 50, synth(424242)
+        if clip.id == spec["clips"][3]["id"]:
+            yield 50, dup
+
+    with pytest.raises(manm.ManifestError) as ei:
+        manm.freeze(manm.load_spec(sp, root), root, frames=src)
+    msg = "\n".join(ei.value.problems)
+    assert f"train/{train_clip}@50" in msg and f"test/{spec['clips'][3]['id']}@50" in msg
+    assert "Hamming" in msg and "1 pares" in msg
+
+
+def test_cli_rejects_near_duplicate(ds, capsys, monkeypatch):
+    root, spec, sp, tmp = ds
+    base = frames_source()
+    test_clip = spec["clips"][3]["id"]
+
+    def src(clip, r):
+        yield from base(clip, r)
+        if clip.id == spec["clips"][0]["id"]:
+            yield 50, synth(99)
+        if clip.id == test_clip:
+            yield 50, degrade(synth(99), 1)
+
+    monkeypatch.setattr(manm, "video_frames", lambda c, r, step=10: src(c, r))
+    assert freeze_cli(sp, root, tmp / "o") == 1
+    assert "casi-duplicado" in capsys.readouterr().err
+    assert not (tmp / "o").exists() or not list((tmp / "o").iterdir())
+
+
+def test_flat_frames_do_not_cause_leaks(ds):
+    root, _spec, sp, _tmp = ds
+    base = frames_source()
+
+    def src(clip, r):
+        yield from base(clip, r)
+        yield clip.frames[0], np.zeros((360, 640), np.uint8)  # fundido a negro
+
+    man = manm.freeze(manm.load_spec(sp, root), root, frames=src)
+    assert man["phash"]["flat_skipped"] == 6
+
+
+# ----------------------------------------------------------------- spec y rutas
+
+
+@pytest.mark.parametrize("bad", ["/etc/passwd", "../fuera.mp4", "a/../../b", "a\\b"])
+def test_paths_outside_root_are_rejected(ds, bad):
+    root, spec, sp, tmp = ds
+    spec["clips"][0]["video"] = bad
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 2
+
+
+def test_symlink_escaping_root_is_rejected(ds):
+    root, spec, sp, tmp = ds
+    outside = tmp / "outside.mp4"
+    outside.write_bytes(b"x")
+    (root / "videos" / "link.mp4").symlink_to(outside)
+    spec["clips"][0]["video"] = "videos/link.mp4"
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 2
+
+
+@pytest.mark.parametrize("edit", [
+    lambda s: s["clips"][0].update(frames=[5, 2]),
+    lambda s: s["clips"][0].update(frames=[-1, 2]),
+    lambda s: s["clips"][0].update(labels=[]),
+    lambda s: s["clips"][0].update(split="dev"),
+    lambda s: s["clips"][1].update(id=s["clips"][0]["id"]),
+    lambda s: s.update(version="1"),
+    lambda s: s.update(set="a/b"),
+    lambda s: s.update(split_unit="game"),
+    lambda s: s.update(phash_step=0),
+    lambda s: s.update(schema="otra"),
+])
+def test_invalid_specs_exit_2(ds, edit, capsys):
+    root, spec, sp, tmp = ds
+    edit(spec)
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_missing_file_at_freeze_names_it_and_broken_json(ds, capsys):
+    root, spec, sp, tmp = ds
+    (root / spec["clips"][0]["video"]).unlink()
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 2
+    assert spec["clips"][0]["video"] in capsys.readouterr().err
+    sp.write_text("{roto")
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 2
+
+
+# ----------------------------------------------------------------- video_frames (ffmpeg real)
+
+
+def test_video_frames_samples_with_ffmpeg(tmp_path):
+    from test_video import require_ffmpeg
+    require_ffmpeg()
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "testsrc=size=160x90:rate=30", "-frames:v", "30", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(v)], check=True)
+    clip = manm.Clip("c", "u", "train", (0, 29), "v.mp4", ("l.jsonl",))
+    got = list(manm.video_frames(clip, tmp_path, 10))
+    assert [i for i, _ in got] == [0, 10, 20]
+    assert got[0][1].shape == (90, 160, 3)
+    with pytest.raises(manm.SpecError, match="acaba antes"):
+        list(manm.video_frames(manm.Clip("c", "u", "train", (0, 99), "v.mp4", ("l",)), tmp_path, 10))
+
+
+# ----------------------------------------------------------------- SC7
+
+
+@pytest.fixture
+def score_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: {"sha": "a" * 40, "dirty": False})
+    root = tmp_path / "data"
+    root.mkdir()
+    spec = build_set(root)
+    gt_rel = spec["clips"][3]["labels"][0]  # clip de test
+    frames = [FrameDetections(k, k / FPS, [], BallDetection(100.0 + k, 200.0 + k, 1.0))
+              for k in range(20)]
+    hdr = DetectionsHeader(fps=FPS, image_size=(1280, 720))
+    write_detections(root / gt_rel, hdr, frames)
+    write_detections(tmp_path / "pred.jsonl", hdr, frames)
+    sp = write_spec(tmp_path / "spec.json", spec)
+    return root, spec, sp, tmp_path, root / gt_rel
+
+
+def run_score(env, out_name, *, dataset="PT100-FM@v1", manifest=True, gt=None, extra=()):
+    root, _, sp, tmp, gt_path = env
+    argv = ["bench", "score", "--gt", str(gt or gt_path), "--pred", str(tmp / "pred.jsonl"),
+            "--suite", "ball@v1", "--dataset", dataset, "--model", "m", "--host", "h",
+            "--components", "ball", "--out", str(tmp / out_name)]
+    if manifest:
+        argv += ["--manifest", str(tmp / "man" / "PT100-FM@v1.json"), "--spec", str(sp),
+                 "--data-root", str(root)]
+    assert main(argv + list(extra)) == 0
+    (p,) = (tmp / out_name).iterdir()
+    return json.loads(p.read_text())
+
+
+def freeze_with_phash(env):
+    root, _, sp, tmp, _ = env
+    shutil.rmtree(tmp / "man", ignore_errors=True)
+    man = manm.freeze(manm.load_spec(sp, root), root, frames=frames_source())
+    manm.write_manifest(man, tmp / "man")
+
+
+def test_score_valid_with_verified_manifest(score_env):
+    freeze_with_phash(score_env)
+    res = run_score(score_env, "r")
+    assert res["status"] == "valid", res["notes"]
+    assert "no verificado" not in res["notes"]
+
+
+def test_score_without_manifest_is_incomplete_as_before(score_env):
+    res = run_score(score_env, "r", manifest=False)
+    assert res["status"] == "incomplete" and "manifiesto no verificado (T-131)" in res["notes"]
+
+
+def test_score_incomplete_when_video_modified(score_env):
+    freeze_with_phash(score_env)
+    root, spec, *_ = score_env
+    p = root / spec["clips"][0]["video"]
+    b = bytearray(p.read_bytes())
+    b[0] ^= 1
+    p.write_bytes(bytes(b))
+    res = run_score(score_env, "r")
+    assert res["status"] == "incomplete"
+    assert "manifiesto no coincide" in res["notes"] and spec["clips"][0]["video"] in res["notes"]
+
+
+def test_score_incomplete_without_phash(score_env):
+    root, _, sp, tmp, _ = score_env
+    shutil.rmtree(tmp / "man", ignore_errors=True)
+    assert freeze_cli(sp, root, tmp / "man", "--no-phash") == 0
+    res = run_score(score_env, "r")
+    assert res["status"] == "incomplete" and "sin control pHash" in res["notes"]
+
+
+def test_score_incomplete_wrong_dataset_or_foreign_gt(score_env):
+    freeze_with_phash(score_env)
+    res = run_score(score_env, "r1", dataset="OTRO@v1")
+    assert res["status"] == "incomplete" and "dataset" in res["notes"]
+    root, spec, _sp, tmp, _gt = score_env
+    train_gt = root / spec["clips"][0]["labels"][0]  # etiqueta de train, no de test
+    hdr = DetectionsHeader(fps=FPS, image_size=(1280, 720))
+    write_detections(tmp / "otro_gt.jsonl", hdr,
+                     [FrameDetections(k, k / FPS, [], BallDetection(5.0 + k, 7.0, 1.0))
+                      for k in range(20)])
+    res = run_score(score_env, "r2", gt=tmp / "otro_gt.jsonl")
+    assert res["status"] == "incomplete" and "GT" in res["notes"]
+    res = run_score(score_env, "r3", extra=["--split", "train"])
+    assert res["status"] == "incomplete" and "GT" in res["notes"]
+    assert train_gt.exists()
+
+
+def test_score_manifest_requires_spec_and_data_root(score_env):
+    _root, _, _sp, tmp, gt = score_env
+    with pytest.raises(SystemExit) as e:
+        main(["bench", "score", "--gt", str(gt), "--pred", str(tmp / "pred.jsonl"), "--suite", "x",
+              "--dataset", "d", "--model", "m", "--host", "h", "--manifest", "m.json"])
+    assert e.value.code == 2

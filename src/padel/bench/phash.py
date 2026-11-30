@@ -13,7 +13,7 @@ from scipy.fft import dctn
 SIZE = 32
 DCT = 8
 FLAT_STD = 1.0  # desviación típica mínima (niveles) de la miniatura para hashear
-_POP = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
+_POP = np.array([(i).bit_count() for i in range(256)], dtype=np.uint8)
 
 
 def _gray(frame: np.ndarray) -> np.ndarray:

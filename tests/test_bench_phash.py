@@ -61,7 +61,7 @@ def test_hamming_matrix_matches_python_popcount():
     d = hamming_matrix(a, b, block_bytes=8 * 5 * 2)  # fuerza varios bloques
     for i in range(7):
         for j in range(5):
-            assert d[i, j] == bin(int(a[i]) ^ int(b[j])).count("1")
+            assert d[i, j] == (int(a[i]) ^ int(b[j])).bit_count()
 
 
 def test_flat_frames_are_skipped():
