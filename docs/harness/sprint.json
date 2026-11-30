@@ -1,7 +1,7 @@
 {
-  "id": 2,
-  "goal": "Listos para el primer modelo: cumplimiento de pesos cerrado (lista de licencias con fuente única, sólo formatos seguros en producción, licencia de los pesos base en la ficha) y entrada de vídeo del pipeline (lector FFmpeg).",
+  "id": 3,
+  "goal": "Sin GPU ni datos, todo lo previo al primer modelo: eventos de pelota que cumplen el criterio de T-003 en todas las semillas, especificación y conversor de etiquetado CVAT a GT del benchmark, y cola gpuq probada en local.",
   "start": "2026-11-30",
   "end": "2026-12-07",
-  "tasks": ["T-203", "T-202", "T-200", "T-032"]
+  "tasks": ["T-181", "T-121", "T-161"]
 }
