@@ -355,7 +355,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   máximo cabe sin `grace_s` pero no con él queda en `pending/` con el motivo; (e) `gpuq top` sin trabajo en curso
   muestra el terminado más reciente por hora de fin. Los tests pasan en el CI (Linux, 3.11 y 3.13) y en macOS;
   sin dependencias nuevas.
-- [ ] T-209 — Test frágil: `test_gpuq_spec.py::test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar` (deps: T-206)
+- [x] T-209 — Test frágil: `test_gpuq_spec.py::test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar` (deps: T-206)
   Visto en el sprint 5: falló una vez en el gate y pasó al repetir. Un gate que falla al azar enseña a reintentar
   en vez de investigar. Criterio (PO, sprint 7): (a) causa raíz escrita en `docs/progress/T-209.md` con la
   evidencia, reproducida de forma determinista (p. ej. con un reloj o un orden inyectado) en un test que falla
