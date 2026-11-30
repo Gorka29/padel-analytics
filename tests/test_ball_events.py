@@ -294,3 +294,29 @@ def test_t181_seed7_acceptance_criterion(calib):
     assert r["wall_recall"] >= 0.85, r
     assert r["wall_name_acc"] >= 0.95, r
     assert r["false_pos"] <= 0.05 * r["pred"], r
+
+
+# ------------------------------------------------------------------ T-205: robustez con ruido, pérdidas y outliers
+
+
+def _evaluate_parallel(calib, **kw):
+    S = shots(20, **kw)
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
+        events = list(pool.map(_events_of, [(s.t, s.uv, calib) for s in S]))
+    return evaluate(S, events)
+
+
+def test_t205_noise_and_losses_seed3(calib):
+    """SC1/SC6 (T-205): con 2 px de ruido y 20 % de pérdidas, los pares de contactos no deben
+    meter propuestas espurias (antes: error temporal máx. 2,50 f y 3 falsos positivos)."""
+    r = _evaluate_parallel(calib, seed=3, noise_px=2.0, drop=0.2)
+    assert r["bounce_time_err_max"] <= 2, r
+    assert r["false_pos"] <= 1, r
+    assert r["bounce_recall"] >= 0.975 and r["wall_recall"] >= 0.8, r
+
+
+def test_t205_noise_and_losses_seed2_walls(calib):
+    """SC3 (T-205): 3 px de ruido y 25 % de pérdidas, paredes ≥ 0,923 (antes 0,885)."""
+    r = _evaluate_parallel(calib, seed=2, noise_px=3.0, drop=0.25)
+    assert r["wall_recall"] >= 0.923, r
+    assert r["bounce_recall"] >= 0.925, r

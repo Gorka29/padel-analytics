@@ -70,6 +70,10 @@ class EventParams:
     # un par sólo se propone con alguno de sus dos contactos a menos de esto (fotogramas) de un candidato 2D
     # (los candidatos del GLR quedan a ≲ 4 f del contacto real aun con contactos muy seguidos)
     insert_pair_cand_frames: float = 3.0
+    # T-205: los pares sólo se prueban en una segunda pasada, si ninguna estrategia sin pares explica los
+    # datos; con un candidato 2D ruidoso (ruido/pérdidas altos) un par malo entraba antes que la búsqueda
+    # sin pares y la dejaba en otro valle. False = comportamiento de T-181.
+    insert_pairs_second_pass: bool = True
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -322,6 +326,7 @@ class _Segmenter:
         # `replace_free` llegan a menudo a la misma cadena (T-181)
         self._pair_cache: dict[tuple, tuple[list[Contact], float] | None] = {}
         self._cand = np.empty(0)  # candidatos 2D (los fija `run`)
+        self._pairs_enabled = prm.insert_pairs_second_pass is False  # T-205: `run` lo activa en la 2ª pasada
 
     # ------------------------------------------------------------ plausibilidad (T-028)
     def plausible(self, plane: str, ts: float) -> bool:
@@ -522,15 +527,20 @@ class _Segmenter:
         nivel del ruido; si ninguno lo hace, se queda el de menor coste global."""
         best, best_cost = [], self.global_cost([])
         self._cand = np.sort(np.asarray(cand_times, float))
-        for strategy in ("planes", "with_free", "insert_only"):
-            contacts = self.run_strategy(cand_times, strategy)
-            cost = self.global_cost(contacts)
-            if cost < best_cost:
-                best, best_cost = contacts, cost
-            # una cadena con contactos "libres" casi siempre encaja (son muy flexibles): sólo
-            # se para antes si encaja con contactos físicos
-            if np.isfinite(best_cost) and all(c.plane != FREE for c in best) and self.fits_noise(best):
-                break
+        # T-205: primero sin pares; sólo si nada explica los datos se repite con ellos
+        two = self.prm.insert_pairs_second_pass and bool(self.prm.insert_pair_gaps)
+        passes = (False, True) if two else (self._pairs_enabled,)
+        for pairs in passes:
+            self._pairs_enabled = pairs
+            for strategy in ("planes", "with_free", "insert_only"):
+                contacts = self.run_strategy(cand_times, strategy)
+                cost = self.global_cost(contacts)
+                if cost < best_cost:
+                    best, best_cost = contacts, cost
+                # una cadena con contactos "libres" casi siempre encaja (son muy flexibles): sólo
+                # se para antes si encaja con contactos físicos
+                if np.isfinite(best_cost) and all(c.plane != FREE for c in best) and self.fits_noise(best):
+                    return best
         return best
 
     def run_strategy(self, cand_times: list[float], strategy: str) -> list[Contact]:
@@ -639,7 +649,7 @@ class _Segmenter:
                 if provisional is None and not np.isfinite(g) and gain > 2 * prm.insert_min_gain:
                     provisional = (trial, g)
             # b. dos contactos con plano a la vez (T-181), sólo con coste global finito
-            if new is None:
+            if new is None and self._pairs_enabled:
                 new = self._insert_pair(contacts, cur, bounds)
             # c. aceptación provisional (cadena inválida pero mejora clara en el horizonte)
             if new is None:
