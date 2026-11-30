@@ -146,6 +146,12 @@ def validate_result(res: dict[str, Any]) -> None:
         raise ValueError("`model.name` es obligatorio")
     if not isinstance(res["host"], dict) or "name" not in res["host"]:
         raise ValueError("`host.name` es obligatorio")
+    chk = res.get("checks")
+    if isinstance(chk, dict) and chk.get("baseline_eligible"):
+        if res["model"].get("kind") == "reference":
+            raise ValueError("un adaptador `kind = reference` no puede ser `baseline_eligible`")
+        if res["status"] != "valid":
+            raise ValueError("`baseline_eligible` exige `status` valid")
     for k, v in res["metrics"].items():
         if isinstance(v, dict) and "value" in v:
             ci = v.get("ci95")

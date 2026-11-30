@@ -23,6 +23,7 @@ from padel.bench import result as resm
 
 LOCKFILES = ("uv.lock", "pylock.toml", "requirements.lock")
 GPU_FIELDS = ("gpu", "driver", "cuda", "cudnn", "trt")
+GPU_HOSTS = ("pc3080", "runpod")  # hosts que declaran GPU: sin GPU detectada el resultado es `incomplete`
 
 
 def _gpu_nvidia_smi() -> dict[str, str | None] | None:
@@ -97,6 +98,8 @@ def capture(host: str, repo: Path | None = None, probes: EnvProbes = DEFAULT_PRO
         for k in ("gpu", "driver"):
             if not h[k]:
                 missing.append(f"host.{k}")
+    elif host in GPU_HOSTS:
+        missing.append("host.gpu")
     env = {"python": sys.version.split()[0], "platform": platform.platform(),
            "deps": deps if deps else {"source": None, "sha256": None}, "seeds": seeds or {}}
     return env, h, git, missing

@@ -212,6 +212,28 @@ def check_leaks(manifest: dict[str, Any]) -> list[str]:
     return problems
 
 
+def trained_on_leaks(trained_on: Iterable[str], man: dict[str, Any], split: str) -> list[str]:
+    """Fuga declarada por el adaptador: `trained_on` nombra un clip, unidad, vídeo o conjunto evaluado.
+
+    Igualdad exacta con el `id`, la `unit` o el `video.sha256` de un clip del split, con
+    `"<set>@<version>"` (conjunto entero) o con `"<set>@<version>:<split>"` del split evaluado.
+    """
+    clips = sorted((c for c in man["clips"] if c["split"] == split), key=lambda c: c["id"])
+    whole = f"{man['set']}@{man['version']}"
+    out: list[str] = []
+    for entry in trained_on:
+        if entry in (whole, f"{whole}:{split}"):
+            ids = ", ".join(c["id"] for c in clips)
+            out.append(f"fuga: el adaptador declara trained_on {entry!r}, que incluye el split "
+                       f"{split} (clips {ids})")
+            continue
+        for c in clips:
+            if entry in (c["id"], c["unit"], c["video"]["sha256"]):
+                out.append(f"fuga: el adaptador declara trained_on {entry!r}, que es el clip "
+                           f"{c['id']} (unidad {c['unit']}) del split {split}")
+    return out
+
+
 def sample_indices(clip: Clip, step: int) -> range:
     return range(clip.frames[0], clip.frames[1] + 1, step)
 
@@ -334,7 +356,19 @@ def _check_entry(e: Any, where: str) -> None:
 
 
 def load_manifest(path: str | Path) -> dict[str, Any]:
-    m = _read_json(path, "manifiesto")
+    return _validate_manifest(_read_json(path, "manifiesto"), path)
+
+
+def parse_manifest(data: bytes, where: str | Path) -> dict[str, Any]:
+    """Como `load_manifest` pero sobre bytes ya leídos (una sola lectura: T-207)."""
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except ValueError as e:  # UnicodeDecodeError y JSONDecodeError son ValueError
+        raise SpecError(f"manifiesto: no se puede leer {where}: {e}") from e
+    return _validate_manifest(raw, where)
+
+
+def _validate_manifest(m: Any, path: str | Path) -> dict[str, Any]:
     if not isinstance(m, dict) or m.get("schema") != MANIFEST_SCHEMA or not isinstance(
             m.get("clips"), list):
         raise SpecError(f"manifiesto: schema desconocido o clips ausentes en {path}")
@@ -383,8 +417,12 @@ def check_phash_block(man: dict[str, Any]) -> list[str]:
 
 def verify(manifest_path: str | Path, spec_path: str | Path, root: str | Path) -> list[str]:
     """Discrepancias entre el manifiesto congelado y la spec + ficheros actuales (vacía = coincide)."""
+    return verify_loaded(load_manifest(manifest_path), spec_path, root)
+
+
+def verify_loaded(man: dict[str, Any], spec_path: str | Path, root: str | Path) -> list[str]:
+    """`verify` sobre un manifiesto ya cargado (el que se evalúa; sin segunda lectura)."""
     root = Path(root)
-    man = load_manifest(manifest_path)
     spec = load_spec(spec_path, root)
     probs: list[str] = check_leaks(man) + check_phash_block(man)
     for key, actual in (("set", spec.set), ("version", spec.version), ("split_unit", spec.split_unit)):
