@@ -279,7 +279,7 @@ def test_sc10_monitorizacion_con_y_sin_nvidia_smi(q, tmp_path, monkeypatch):
 
 
 # -- SC12 --------------------------------------------------------------------
-def test_sc12_huerfano_se_mata_y_se_anota_su_gasto_por_heartbeat(q):
+def test_sc12a_huerfano_vivo_se_mata_y_se_cobra_hasta_el_kill(q):
     jid = q.submit(job("--epochs", "2"))
     run = q.root / "running" / jid
     os.rename(q.root / "pending" / jid, run)
@@ -296,11 +296,32 @@ def test_sc12_huerfano_se_mata_y_se_anota_su_gasto_por_heartbeat(q):
     res = result(q, jid, "failed")
     assert res["reason"] == "interrupted"
     rows = q.ledger.rows()
-    assert len(rows) == 1 and rows[0]["source"] == "heartbeat"
+    assert len(rows) == 1 and rows[0]["source"] == "orphan_kill"
     secs = float(rows[0]["gpu_minutes"]) * q.config.minute_s
-    assert secs == pytest.approx(2.0, abs=0.1)
+    assert 2.9 <= secs <= 3 + q.config.grace_s + 0.5
     assert float(rows[0]["eur"]) == round(float(rows[0]["gpu_minutes"]) / 60 * 0.6, 6)
     assert q.resume(jid)  # reanudable
+
+
+def test_sc12b_huerfano_con_grupo_muerto_se_cobra_hasta_la_ultima_senal_de_vida(q):
+    jid = q.submit(job())
+    run = q.root / "running" / jid
+    os.rename(q.root / "pending" / jid, run)
+    now = time.time()
+    dead = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)
+    dead.wait()  # grupo ya inexistente
+    (run / "proc.json").write_text(json.dumps({"pid": dead.pid, "pgid": dead.pid,
+                                               "monitor_pid": None, "started_at": now - 6,
+                                               "eur_per_gpu_hour": 0.6}))  # fmt: skip
+    (run / "heartbeat").touch()
+    os.utime(run / "heartbeat", (now - 5, now - 5))
+    (run / "log.txt").write_text("salida\n")
+    os.utime(run / "log.txt", (now - 2, now - 2))
+    assert Worker(q).run_once() is None
+    assert result(q, jid, "failed")["reason"] == "interrupted"
+    rows = q.ledger.rows()
+    assert len(rows) == 1 and rows[0]["source"] == "heartbeat"
+    assert float(rows[0]["gpu_minutes"]) * q.config.minute_s == pytest.approx(4.0, abs=0.1)
 
 
 # -- SC13 --------------------------------------------------------------------

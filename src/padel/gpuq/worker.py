@@ -132,6 +132,7 @@ class Worker:
             if d.name.startswith(".") or not d.is_dir():
                 continue
             proc: dict[str, Any] = {}
+            killed_at: float | None = None
             pj = d / "proc.json"
             if pj.exists():
                 try:
@@ -142,15 +143,23 @@ class Worker:
                 pgid = proc.get("pgid")
                 if fresh and valid_pid(pgid) and group_alive(pgid):
                     stop_group(pgid, None, self.cfg.grace_s)
+                    killed_at = time.time()  # estaba vivo: se cobra hasta que se mata
                 mon = proc.get("monitor_pid")
                 if fresh and valid_pid(mon):
                     stop_pid(mon)
             started, rate = proc.get("started_at"), proc.get("eur_per_gpu_hour")
             minutes = 0.0
             ended = started
-            hb = d / "heartbeat"
-            if isinstance(started, int | float) and hb.exists():
-                ended = hb.stat().st_mtime
+            source = "heartbeat"
+            if isinstance(started, int | float) and killed_at is not None:
+                ended, source = killed_at, "orphan_kill"
+                minutes = round(max(0.0, (ended - started) / self.cfg.minute_s), 6)
+            elif isinstance(started, int | float):
+                # grupo ya muerto: lo último que se sabe de vida (heartbeat o salida del trabajo)
+                marks = [p.stat().st_mtime for p in (d / "heartbeat", d / "log.txt",
+                                                     self.cfg.runs / d.name / "log.txt")
+                         if p.exists()]  # fmt: skip
+                ended = max(marks) if marks else pj.stat().st_mtime if pj.exists() else started
                 minutes = round(max(0.0, (ended - started) / self.cfg.minute_s), 6)
             eur = cost_eur(minutes, rate) if isinstance(rate, int | float) else 0.0
             try:
@@ -164,7 +173,7 @@ class Worker:
             write_json(d / "result.json", res)
             if isinstance(started, int | float) and isinstance(rate, int | float):
                 q.ledger.append(make_row(d.name, started, ended, minutes, rate, status,
-                                         "heartbeat", eur))  # fmt: skip
+                                         source, eur))  # fmt: skip
             os.rename(d, q.root / status / d.name)
 
     # -- presupuesto y reclamación ----------------------------------------
