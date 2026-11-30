@@ -117,3 +117,53 @@ def build(base: Path, *, leak: bool = False, commit: bool = True, **suite_over) 
         git(repo, "add", ".")
         git(repo, "commit", "-qm", "init")
     return Fx(repo, data, suite_path, mpath, spec_path)
+
+
+# ------------------------------------------------------------ adaptador falso (T-207)
+
+
+class FakeAdapter:
+    """Envuelve `SimReference` como un «modelo»: `trained_on`, `kind`, pesos y salidas configurables."""
+
+    license = "LicenseRef-padel-own"
+
+    def __init__(self, name="fake", *, trained_on=("PT100-F",), kind="model", weights_path=None,
+                 declared_sha=None, transform=None):
+        from padel.bench.adapters import SimReference
+        self.name, self.trained_on, self.kind = name, trained_on, kind  # sin convertir: se prueba el tipo
+        self.weights_path = Path(weights_path) if weights_path is not None else None
+        self.has_weights = weights_path is not None
+        self._declared = declared_sha
+        self._transform = transform  # (frame, repetición) -> FrameDetections
+        self._inner = SimReference()
+        self._opens = 0
+
+    def weights_sha256(self):
+        return self._declared
+
+    def open(self, clip):
+        header, it = self._inner.open(clip)
+        rep = self._opens // 2  # dos clips de test por repetición
+        self._opens += 1
+        tf = self._transform
+
+        def gen():
+            for fd in it:
+                yield tf(fd, rep) if tf else fd
+        return header, gen()
+
+
+def write_weights(base: Path, data: bytes = b"fake-onnx-weights", card_sha: str | None = None,
+                  card: bool = True) -> Path:
+    """Pesos falsos `.onnx` en `base` y su ficha (con el SHA de `card_sha` o el de `data`)."""
+    import hashlib
+    base.mkdir(parents=True, exist_ok=True)
+    w = base / "m.onnx"
+    w.write_bytes(data)
+    if card:
+        (base / "m.onnx.card.json").write_text(json.dumps({
+            "schema": "padel-model-card", "version": 1, "name": "fake",
+            "weights_sha256": card_sha or hashlib.sha256(data).hexdigest(),
+            "datasets": [{"name": "own", "license": "LicenseRef-padel-own"}],
+            "training_commit": "abcdef1", "usage": "production"}))
+    return w

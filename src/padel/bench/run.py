@@ -9,7 +9,9 @@ coordenadas: puntuar objetos en memoria daría diferencias con `bench score`).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
+import math
 import os
 import sys
 import tempfile
@@ -20,6 +22,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from padel import model_card
 from padel.bench import env as envm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
@@ -155,6 +158,54 @@ def _check_header(clip: ClipInput, gt: DetectionsHeader, pred: DetectionsHeader)
                          f"coincide con el GT ({gt.fps} fps, {gt.image_size})")
 
 
+def _check_adapter(adapter: Adapter) -> None:
+    kind = getattr(adapter, "kind", None)
+    if kind not in ("reference", "model"):
+        raise ValueError(f"adaptador {adapter.name!r}: `kind` debe ser 'reference' o 'model', no {kind!r}")
+    t = adapter.trained_on
+    if not isinstance(t, (tuple, list)) or not all(isinstance(x, str) for x in t):
+        raise ValueError(f"adaptador {adapter.name!r}: `trained_on` debe ser una tupla o lista de str, "
+                         f"no {t!r}")
+    if adapter.name.startswith("sim-reference") and kind != "reference":
+        raise ValueError(f"adaptador {adapter.name!r}: un nombre `sim-reference*` exige kind 'reference'")
+
+
+def _check_finite(clip: ClipInput, fd: FrameDetections) -> None:
+    """Coordenadas y confianzas finitas; un hueco correcto es `ball=None`, nunca NaN (invariante «NaN y huecos»)."""
+    fields: list[tuple[str, Any]] = []
+    if fd.ball is not None:
+        fields += [("ball.u", fd.ball.u), ("ball.v", fd.ball.v), ("ball.conf", fd.ball.conf)]
+    for j, p in enumerate(fd.players):
+        fields += [(f"players[{j}].bbox[{k}]", x) for k, x in enumerate(p.bbox)]
+        fields.append((f"players[{j}].conf", p.conf))
+    for name, v in fields:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError(f"clip {clip.id}, fotograma {fd.frame}: {name} no finito ({v!r})")
+
+
+def _weights_checks(adapter: Adapter) -> tuple[str | None, list[str], list[str]]:
+    """(sha medido, motivos `invalid_environment`, motivos `incomplete`) de los pesos frente a su ficha."""
+    wpath = adapter.weights_path
+    if wpath is None:
+        return None, [], ["falta model.weights_path (el adaptador declara pesos)"]
+    wpath = Path(wpath)
+    if not wpath.is_file():
+        return None, [], [f"no existe el fichero de pesos {wpath}"]
+    file_sha, _ = manm.hash_file(wpath)
+    bad: list[str] = []
+    declared = adapter.weights_sha256()
+    if declared is not None and declared != file_sha:
+        bad.append(f"pesos: el adaptador declara {declared[:12]}, el fichero es {file_sha[:12]}")
+    try:
+        card = model_card.read_card(model_card.card_path(wpath))
+    except model_card.ModelCardError as e:
+        return file_sha, bad, [f"pesos sin ficha válida: {e}"]
+    if card.weights_sha256 != file_sha:
+        bad.append(f"pesos: la ficha {card.weights_sha256[:12]} declara otro SHA que el fichero "
+                   f"{file_sha[:12]}")
+    return file_sha, bad, []
+
+
 def _git_reasons(git: dict[str, Any]) -> list[str]:
     return ["árbol de git con cambios sin commit"] if git.get("dirty") else []
 
@@ -165,14 +216,17 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
               probes: envm.EnvProbes = envm.DEFAULT_PROBES, mlflow_uri: str | None = None,
               day: date | None = None) -> tuple[Path, dict[str, Any]]:
     data_root = Path(data_root)
-    # 1. manifiesto
+    _check_adapter(adapter)
+    # 1. manifiesto (una sola lectura: el SHA y el análisis son de los mismos bytes)
     try:
-        man_sha, _ = manm.hash_file(suite.manifest)
+        man_bytes = Path(suite.manifest).read_bytes()
     except OSError as e:
         raise manm.SpecError(f"manifiesto: no se puede leer {suite.manifest}: {e}") from e
-    man = manm.load_manifest(suite.manifest)
+    man_sha = hashlib.sha256(man_bytes).hexdigest()
+    man = manm.parse_manifest(man_bytes, suite.manifest)
     leaks = manm.check_leaks(man)
-    mprobs = [p for p in manm.verify(suite.manifest, suite.spec, data_root) if p not in leaks]
+    mprobs = [p for p in manm.verify_loaded(man, suite.spec, data_root) if p not in leaks]
+    leaks = leaks + manm.trained_on_leaks(adapter.trained_on, man, suite.split)
     if suite.dataset != f"{man['set']}@{man['version']}":
         mprobs.append(f"dataset {suite.dataset!r} ≠ manifiesto {man['set']}@{man['version']}")
     clips = _clip_inputs(man, suite, data_root)
@@ -180,8 +234,13 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
     seeds = {"suite": suite.seed, "bootstrap": suite.seed, "adapter": suite.seed}
     env, host_info, git, missing = envm.capture(host, repo, probes, seeds)
     wsha = adapter.weights_sha256()
-    if adapter.has_weights and not wsha:
-        missing.append("model.weights_sha256")
+    env_bad: list[str] = []
+    weights_incomplete: list[str] = []
+    if adapter.has_weights:
+        measured, env_bad, weights_incomplete = _weights_checks(adapter)
+        wsha = measured or wsha  # el SHA guardado es el medido, no el declarado
+        if not wsha:
+            missing.append("model.weights_sha256")
     # 3. inferencia con latencia
     lat_reps: list[list[float]] = []
     first: list[tuple[ClipInput, DetectionsHeader, list[FrameDetections]]] = []
@@ -205,6 +264,7 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
                 except StopIteration:
                     break
                 t1 = clock()
+                _check_finite(ci, fd)
                 lat.append((t1 - t0) / 1e6)
                 fds.append(fd)
             dump.append([frame_to_dict(f) for f in fds])
@@ -247,17 +307,29 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
     if nondeterministic:
         notes.append("aviso: adaptador no determinista entre repeticiones")
     incomplete = [f"falta {m} (campo de entorno obligatorio)" for m in missing]
+    if host in envm.GPU_HOSTS and "host.gpu" in missing:
+        incomplete.append(f"--host {host} declara GPU y nvidia-smi no detecta ninguna")
+    if host not in envm.KNOWN_HOSTS:
+        incomplete.append(f"--host {host!r} no reconocido (conocidos: {', '.join(envm.KNOWN_HOSTS)})")
+    if adapter.kind == "model" and not any(x.strip() for x in adapter.trained_on):
+        incomplete.append("model.trained_on vacío: sin procedencia declarada no se puede descartar fuga")
+    if suite.split != "test":
+        incomplete.append(f"split {suite.split!r}: un resultado válido sólo se mide sobre test")
+    incomplete += weights_incomplete
     if man.get("phash") is None:
         incomplete.append("manifiesto sin control pHash")
     checks = {"invalid_leak": leaks, "invalid_manifest": mprobs,
-              "invalid_environment": _git_reasons(git), "incomplete": incomplete}
+              "invalid_environment": _git_reasons(git) + env_bad, "incomplete": incomplete}
     res = resm.build_result(
         suite=suite.id, dataset=suite.dataset, split=suite.split,
         model={"name": adapter.name, "weights_sha256": wsha, "license": adapter.license,
-               "trained_on": list(adapter.trained_on)},
+               "trained_on": list(adapter.trained_on), "kind": adapter.kind},
         host=host_info, metrics=metrics, git=git, notes="; ".join(notes), checks=checks,
-        extra={"manifest": {"path": suite.manifest_rel, "sha256": man_sha}, "env": env,
+        extra={"checks": {"baseline_eligible": False, "deterministic": not nondeterministic},
+               "manifest": {"path": suite.manifest_rel, "sha256": man_sha}, "env": env,
                "mlflow": None})
+    res["checks"]["baseline_eligible"] = res["status"] == "valid" and adapter.kind == "model"
+    resm.validate_result(res)
     # 7. MLflow (perezoso, sólo con URI explícita; el JSON es la fuente de verdad)
     uri = mlflow_uri or os.environ.get("MLFLOW_TRACKING_URI")
     ml = None

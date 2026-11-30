@@ -10,6 +10,19 @@ import contextlib
 from typing import Any
 
 
+def _cudnn_text(v: Any) -> str | None:
+    """Entero de `cudnn.version()` → «M.m.p» (cuDNN ≥ 9: M·10000; cuDNN 8: M·1000). No interpretable → None."""
+    if isinstance(v, str) and v.isascii() and v.isdigit():
+        v = int(v)
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1000:
+        return None
+    base = 10000 if v >= 10000 else 1000
+    major, rest = divmod(v, base)
+    if major > 99:
+        return None
+    return f"{major}.{rest // 100}.{rest % 100}"
+
+
 def runtime_versions() -> dict[str, Any]:
     out: dict[str, Any] = {"cuda": None, "cudnn": None, "trt": None}
     try:
@@ -26,7 +39,7 @@ def runtime_versions() -> dict[str, Any]:
             cudnn = torch.backends.cudnn.version()
         except Exception:  # noqa: BLE001 - sin cuDNN utilizable: no medido
             cudnn = None
-        out["cudnn"] = str(cudnn) if cudnn else None
+        out["cudnn"] = _cudnn_text(cudnn)
     with contextlib.suppress(Exception):  # TensorRT ausente o roto: no medido
         import tensorrt
         out["trt"] = str(tensorrt.__version__)

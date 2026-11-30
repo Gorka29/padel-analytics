@@ -8,8 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import bench_run_fixtures as brf
 import pytest
-from bench_run_fixtures import Fx, build, git
+from bench_run_fixtures import FakeAdapter, Fx, build, git, write_weights
 from bench_run_fixtures import suite_dict as suite_dict_for
 
 from padel.bench import adapters as ad
@@ -19,6 +20,7 @@ from padel.bench import run as runm
 from padel.bench import suite as suitem
 from padel.cli import main
 from padel.detection.runtime import runtime_versions
+from padel.types import BallDetection
 
 
 def suite_dict(**over):
@@ -106,7 +108,7 @@ def test_env_without_gpu_has_explicit_nulls_and_no_other_queries(tmp_path):
 
 
 def test_env_gpu_without_tensorrt_is_not_incomplete(tmp_path):
-    p = fake_probes({"gpu": "RTX 3080", "driver": "550.1"}, {"cuda": "12.1", "cudnn": "8902", "trt": None})
+    p = fake_probes({"gpu": "RTX 3080", "driver": "550.1"}, {"cuda": "12.1", "cudnn": "8.9.2", "trt": None})
     _, host, _, missing = envm.capture("pc3080", git_repo(tmp_path / "r"), p)
     assert missing == [] and host["trt"] is None and host["cuda"] == "12.1" and host["gpu"] == "RTX 3080"
 
@@ -518,7 +520,7 @@ def test_runtime_versions_with_healthy_torch_and_tensorrt(monkeypatch):
                       backends=types.SimpleNamespace(cudnn=types.SimpleNamespace(version=lambda: 90100)))
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "tensorrt", _fake_mod("tensorrt", __version__="10.3.0"))
-    assert runtime_versions() == {"cuda": "12.4", "cudnn": "90100", "trt": "10.3.0"}
+    assert runtime_versions() == {"cuda": "12.4", "cudnn": "9.1.0", "trt": "10.3.0"}
 
 
 @pytest.mark.parametrize("exc", [OSError("libcudart.so"), RuntimeError("x"), AttributeError("y")])
@@ -581,3 +583,184 @@ def test_write_result_failure_closes_mlflow_run_as_failed(fx, monkeypatch):
     with pytest.raises(OSError):
         run(fx, mlflow_uri="file:/x")
     assert calls == ["FAILED"]
+
+
+# ----------------------------------------------------------------- T-207 (ADR-018)
+
+def runa(fx, adapter, host="mac", probes=NOGPU, **kw):
+    return runm.run_suite(suitem.load_suite(fx.suite), adapter, host=host, data_root=fx.data,
+                          out_dir=fx.repo / "benchmarks/results", repo=fx.repo, probes=probes, **kw)[1]
+
+
+@pytest.mark.parametrize("trained,also_t2", [(("t1",), False), (("match-B",), True),
+                                             (("S0-synthetic@v1",), True),
+                                             (("S0-synthetic@v1:test",), True)])
+def test_sc1_trained_on_overlap_is_invalid_leak(fx, trained, also_t2):
+    res = runa(fx, FakeAdapter(trained_on=trained))
+    assert res["status"] == "invalid_leak"
+    assert "t1" in res["notes"] and ("t2" in res["notes"]) == also_t2
+    assert res["model"]["trained_on"] == list(trained)
+
+
+def test_sc1_video_sha_in_trained_on_is_leak(fx):
+    man = json.loads(fx.manifest.read_text())
+    sha = next(c["video"]["sha256"] for c in man["clips"] if c["id"] == "t2")
+    res = runa(fx, FakeAdapter(trained_on=(sha,)))
+    assert res["status"] == "invalid_leak" and "t2" in res["notes"] and "t1" not in res["notes"]
+
+
+def test_sc2_trained_on_without_overlap_stays_valid(fx):
+    other = ("a1", "match-A", "S0-synthetic@v1:train", "PT100-F")
+    assert runa(fx, FakeAdapter(trained_on=other))["status"] == "valid"
+    assert runa(fx, ad.resolve("sim-reference"))["status"] == "valid"
+
+
+def test_sc3_reference_adapters_are_not_baseline_eligible(fx):
+    for name in ("sim-reference", "sim-reference-noisy"):
+        res = runa(fx, ad.resolve(name))
+        assert res["status"] == "valid" and res["model"]["kind"] == "reference"
+        assert res["checks"]["baseline_eligible"] is False
+
+
+def test_sc4_model_kind_is_eligible_and_inconsistent_ones_fail(fx):
+    res = runa(fx, FakeAdapter(kind="model"))
+    assert res["status"] == "valid" and res["model"]["kind"] == "model"
+    assert res["checks"]["baseline_eligible"] is True
+    with pytest.raises(ValueError, match="sim-reference"):
+        runa(fx, FakeAdapter(name="sim-reference-x", kind="model"))
+    with pytest.raises(ValueError, match="kind"):
+        runa(fx, FakeAdapter(kind="otro"))
+    bad = json.loads(json.dumps(res))
+    bad["model"]["kind"] = "reference"
+    with pytest.raises(ValueError, match="baseline_eligible"):
+        resm.validate_result(bad)
+    bad = json.loads(json.dumps(res))
+    bad["status"] = "incomplete"
+    with pytest.raises(ValueError, match="baseline_eligible"):
+        resm.validate_result(bad)
+
+
+@pytest.mark.parametrize("host,status", [("pc3080", "incomplete"), ("runpod", "incomplete"),
+                                         ("mac", "valid")])
+def test_sc5_gpu_host_without_gpu(fx, monkeypatch, host, status):
+    monkeypatch.setattr(envm.shutil, "which", lambda _: None)
+    res = runa(fx, ad.resolve("sim-reference"), host=host, probes=envm.DEFAULT_PROBES)
+    assert res["status"] == status
+    if status == "incomplete":
+        assert "nvidia-smi" in res["notes"] and f"--host {host}" in res["notes"]
+        assert res["host"]["gpu"] is None and res["host"]["cudnn"] is None
+
+
+@pytest.mark.parametrize("split", ["train", "val"])
+def test_sc6_split_other_than_test_is_never_valid(tmp_path, monkeypatch, split):
+    monkeypatch.setattr(brf, "CLIPS", (*brf.CLIPS, ("v1", "match-C", "val", 500)))
+    fx = build(tmp_path, split=split)
+    res = runa(fx, ad.resolve("sim-reference"))
+    assert res["status"] == "incomplete" and f"split {split!r}" in res["notes"]
+
+
+def test_sc7_weights_vs_card(fx, tmp_path):
+    w = write_weights(tmp_path / "w1", card_sha="0" * 64)
+    res = runa(fx, FakeAdapter(weights_path=w))
+    assert res["status"] == "invalid_environment" and "pesos" in res["notes"]
+    assert res["model"]["weights_sha256"] == hashlib.sha256(w.read_bytes()).hexdigest()
+    w = write_weights(tmp_path / "w2")
+    res = runa(fx, FakeAdapter(weights_path=w, declared_sha="1" * 64))
+    assert res["status"] == "invalid_environment" and "el adaptador declara" in res["notes"]
+    w = write_weights(tmp_path / "w3", card=False)
+    res = runa(fx, FakeAdapter(weights_path=w))
+    assert res["status"] == "incomplete" and "pesos sin ficha" in res["notes"]
+    assert res["model"]["weights_sha256"] == hashlib.sha256(w.read_bytes()).hexdigest()
+    res = runa(fx, FakeAdapter(weights_path=tmp_path / "no.onnx"))
+    assert res["status"] == "incomplete" and "no existe" in res["notes"]
+
+
+def test_sc8_coherent_weights_and_card_is_valid(fx, tmp_path):
+    w = write_weights(tmp_path / "w")
+    sha = hashlib.sha256(w.read_bytes()).hexdigest()
+    for declared in (None, sha):
+        res = runa(fx, FakeAdapter(weights_path=w, declared_sha=declared))
+        assert res["status"] == "valid" and res["model"]["weights_sha256"] == sha
+
+
+def _break(kind):
+    def tf(fd, rep):
+        if fd.frame != 110:
+            return fd
+        if kind == "bbox":
+            fd.players[0].bbox = (float("nan"), *fd.players[0].bbox[1:])
+        elif kind == "bbox-none":
+            fd.players[0].bbox = (None, *fd.players[0].bbox[1:])
+        elif kind == "ball-str":
+            fd.ball = BallDetection("12.0", 5.0, 0.9)
+        elif kind == "ball-none":
+            fd.ball = BallDetection(None, 5.0, 0.9)
+        else:
+            fd.ball = BallDetection(float(kind), 5.0, 0.9)
+        return fd
+    return tf
+
+
+@pytest.mark.parametrize("kind", ["nan", "inf", "-inf", "bbox", "bbox-none", "ball-str", "ball-none"])
+def test_sc9_non_finite_coordinates_abort(fx, cli, monkeypatch, capsys, kind):
+    with pytest.raises(ValueError, match=r"clip t1, fotograma 110"):
+        runa(fx, FakeAdapter(transform=_break(kind)))
+    assert results(fx) == []
+    monkeypatch.setitem(ad.ADAPTERS, "bad", lambda: FakeAdapter(name="bad", transform=_break(kind)))
+    assert cli(model="bad") == 2
+    assert "fotograma 110" in capsys.readouterr().err and results(fx) == []
+
+
+def test_sc10_nondeterminism_only_warns(fx):
+    def tf(fd, rep):
+        if rep >= 1 and fd.ball is not None:
+            fd.ball = BallDetection(fd.ball.u + 1.0, fd.ball.v, fd.ball.conf)
+        return fd
+    res = runa(fx, FakeAdapter(transform=tf))
+    assert res["checks"]["deterministic"] is False and "no determinista" in res["notes"]
+    assert res["status"] == "valid"
+    assert runa(fx, FakeAdapter())["checks"]["deterministic"] is True
+
+
+def test_sc11_cudnn_normalisation(monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "tensorrt", None)
+    for raw, want in ((90100, "9.1.0"), (8902, "8.9.2"), (0, None), ("x", None), (True, None),
+                     (765, None), (999, None), (1000, "1.0.0"), (10**7, None)):
+        torch = _fake_mod("torch", version=types.SimpleNamespace(cuda="12.4"),
+                          backends=types.SimpleNamespace(cudnn=types.SimpleNamespace(version=lambda r=raw: r)))
+        monkeypatch.setitem(sys.modules, "torch", torch)
+        assert runtime_versions()["cudnn"] == want
+
+
+def test_sc12_manifest_sha_is_of_bytes_read(fx, monkeypatch):
+    original = fx.manifest.read_bytes()
+    real = runm.manm.verify_loaded
+
+    def tampering(man, spec, root):
+        fx.manifest.write_bytes(original + b" ")
+        return real(man, spec, root)
+    monkeypatch.setattr(runm.manm, "verify_loaded", tampering)
+    res = runa(fx, ad.resolve("sim-reference"))
+    assert res["manifest"]["sha256"] == hashlib.sha256(original).hexdigest()
+    assert res["manifest"]["sha256"] != hashlib.sha256(fx.manifest.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("empty", [(), ("",), ("  ",), ("", " \t")])
+def test_model_without_trained_on_is_incomplete_and_not_eligible(fx, empty):
+    res = runa(fx, FakeAdapter(trained_on=empty))
+    assert res["status"] == "incomplete" and "trained_on vacío" in res["notes"]
+    assert res["checks"]["baseline_eligible"] is False
+    assert runa(fx, ad.resolve("sim-reference"))["status"] == "valid"  # la referencia no entrena
+
+
+@pytest.mark.parametrize("bad", ["t1", None, ("a", 1), 5])
+def test_trained_on_must_be_a_sequence_of_str(fx, bad):
+    with pytest.raises(ValueError, match="trained_on"):
+        runa(fx, FakeAdapter(trained_on=bad))
+
+
+@pytest.mark.parametrize("host", ["pc3080-2", "pc308", "", "MAC"])
+def test_unknown_host_is_never_valid(fx, host):
+    res = runa(fx, ad.resolve("sim-reference"), host=host)
+    assert res["status"] == "incomplete" and "no reconocido" in res["notes"]

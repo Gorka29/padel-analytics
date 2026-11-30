@@ -6,6 +6,15 @@ cargan pesos SÓLO con `padel.model_card.load_weights` (invariante «Carga de pe
 Los dos adaptadores de referencia NO son modelos: leen la etiqueta GT del clip (generada con `padel.sim`)
 y la devuelven tal cual (`sim-reference`) o perturbada con una semilla fija (`sim-reference-noisy`).
 Sirven para probar el arnés con ground truth exacto; nunca se usan para decidir.
+
+Contrato de `Adapter` (T-207, ADR-018):
+- `kind`: `"reference"` (no es un modelo; nunca elegible como baseline) o `"model"`. Un nombre que empieza
+  por `sim-reference` debe ser `"reference"`.
+- `trained_on`: cadenas con lo que vio el modelo al entrenar, comparadas por igualdad exacta con el `id`, la
+  `unit` o el `video.sha256` de los clips evaluados, con `"<set>@<version>"` (conjunto entero, incluye el split
+  evaluado: falla cerrado) y con `"<set>@<version>:<split>"`. Califica con `:train` si sólo vio `train`.
+- `weights_path`: fichero de pesos (`None` si `has_weights` es falso); `run` mide su SHA-256 y lo compara con su
+  ficha `<pesos>.card.json`. El adaptador sigue cargando con `padel.model_card.load_weights`.
 """
 
 from __future__ import annotations
@@ -14,7 +23,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 import numpy as np
 
@@ -47,6 +56,8 @@ class Adapter(Protocol):
     license: str | None
     trained_on: tuple[str, ...]
     has_weights: bool
+    kind: Literal["reference", "model"]
+    weights_path: Path | None
 
     def weights_sha256(self) -> str | None: ...
 
@@ -68,6 +79,8 @@ class SimReference:
     license: str | None = LICENSE
     trained_on: tuple[str, ...] = ()
     has_weights = False
+    kind: Literal["reference", "model"] = "reference"
+    weights_path: Path | None = None
 
     def weights_sha256(self) -> str | None:
         return None
