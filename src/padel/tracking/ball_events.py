@@ -70,6 +70,17 @@ class EventParams:
     # un par sólo se propone con alguno de sus dos contactos a menos de esto (fotogramas) de un candidato 2D
     # (los candidatos del GLR quedan a ≲ 4 f del contacto real aun con contactos muy seguidos)
     insert_pair_cand_frames: float = 3.0
+    # T-205: los pares sólo se prueban en una segunda pasada, si ninguna estrategia sin pares explica los
+    # datos; con un candidato 2D ruidoso (ruido/pérdidas altos) un par malo entraba antes que la búsqueda
+    # sin pares y la dejaba en otro valle. False = comportamiento de T-181.
+    insert_pairs_second_pass: bool = True
+    # T-205: rechazo de outliers que pasan `remove_outliers` (≲ 25 px). Se quita, de uno en uno y reajustando,
+    # el punto cuyo residuo de la cadena final supera `outlier_k` σ robustos (σ de la mediana de los residuos: el
+    # σ del GLR se infla con los propios outliers), con un tope de `max(outlier_max, outlier_max_frac · n)`
+    # puntos, y se resegmenta una vez. 0 desactiva. P(r > 5σ) ≈ 4·10⁻⁶ por punto con ruido gaussiano.
+    outlier_k: float = 5.0
+    outlier_max: int = 5
+    outlier_max_frac: float = 0.05
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -322,6 +333,7 @@ class _Segmenter:
         # `replace_free` llegan a menudo a la misma cadena (T-181)
         self._pair_cache: dict[tuple, tuple[list[Contact], float] | None] = {}
         self._cand = np.empty(0)  # candidatos 2D (los fija `run`)
+        self._pairs_enabled = prm.insert_pairs_second_pass is False  # T-205: `run` lo activa en la 2ª pasada
 
     # ------------------------------------------------------------ plausibilidad (T-028)
     def plausible(self, plane: str, ts: float) -> bool:
@@ -522,15 +534,20 @@ class _Segmenter:
         nivel del ruido; si ninguno lo hace, se queda el de menor coste global."""
         best, best_cost = [], self.global_cost([])
         self._cand = np.sort(np.asarray(cand_times, float))
-        for strategy in ("planes", "with_free", "insert_only"):
-            contacts = self.run_strategy(cand_times, strategy)
-            cost = self.global_cost(contacts)
-            if cost < best_cost:
-                best, best_cost = contacts, cost
-            # una cadena con contactos "libres" casi siempre encaja (son muy flexibles): sólo
-            # se para antes si encaja con contactos físicos
-            if np.isfinite(best_cost) and all(c.plane != FREE for c in best) and self.fits_noise(best):
-                break
+        # T-205: primero sin pares; sólo si nada explica los datos se repite con ellos
+        two = self.prm.insert_pairs_second_pass and bool(self.prm.insert_pair_gaps)
+        passes = (False, True) if two else (self._pairs_enabled,)
+        for pairs in passes:
+            self._pairs_enabled = pairs
+            for strategy in ("planes", "with_free", "insert_only"):
+                contacts = self.run_strategy(cand_times, strategy)
+                cost = self.global_cost(contacts)
+                if cost < best_cost:
+                    best, best_cost = contacts, cost
+                # una cadena con contactos "libres" casi siempre encaja (son muy flexibles): sólo
+                # se para antes si encaja con contactos físicos
+                if np.isfinite(best_cost) and all(c.plane != FREE for c in best) and self.fits_noise(best):
+                    return best
         return best
 
     def run_strategy(self, cand_times: list[float], strategy: str) -> list[Contact]:
@@ -639,7 +656,7 @@ class _Segmenter:
                 if provisional is None and not np.isfinite(g) and gain > 2 * prm.insert_min_gain:
                     provisional = (trial, g)
             # b. dos contactos con plano a la vez (T-181), sólo con coste global finito
-            if new is None:
+            if new is None and self._pairs_enabled:
                 new = self._insert_pair(contacts, cur, bounds)
             # c. aceptación provisional (cadena inválida pero mejora clara en el horizonte)
             if new is None:
@@ -819,19 +836,92 @@ def _segment_run_job(job):
     return _segment_run(*job)
 
 
-def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
-                 prm: EventParams) -> tuple[list[Contact], float]:
+def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact]) -> np.ndarray:
+    """Norma (px) del residuo 2D de cada observación respecto a la cadena ajustada (`fit_chain`).
+
+    Reconstruye la trayectoria balística por tramos desde `point`/`v_in` (antes del primer contacto) y
+    `point`/`v_out` de cada contacto. Σ r² coincide con `ChainFit.rss`. Exige ≥ 1 contacto ajustado."""
+    ct = np.array([c.t for c in contacts])
+    k = np.searchsorted(ct, t, side="right") - 1  # contacto anterior (−1: antes del primero)
+    pos = np.empty((len(t), 3))
+    for i, (ti, ki) in enumerate(zip(t, k)):
+        if ki < 0:
+            c, v = contacts[0], contacts[0].v_in
+        else:
+            c, v = contacts[ki], contacts[ki].v_out
+        d = ti - c.t
+        pos[i] = c.point + v * d + np.array([0.0, 0.0, -0.5 * G * d * d])
+    h = pos @ cam.P[:, :3].T + cam.P[:, 3]
+    return np.linalg.norm(h[:, :2] / h[:, 2:3] - uv, axis=1)
+
+
+def _reject_outliers(cam, tv, uvv, final: ChainFit, prm: EventParams):
+    """Quita, de uno en uno y reajustando, los puntos con residuo > `outlier_k` σ robustos.
+    Devuelve la máscara de puntos conservados (todos True si no se quita ninguno)."""
+    keep = np.ones(len(tv), bool)
+    limit = max(prm.outlier_max, math.ceil(prm.outlier_max_frac * len(tv)))
+    fit = final
+    for _ in range(limit):
+        # Suelo de 4·min_side (= 12 puntos con min_side=3), más exigente que los «4 puntos» del diseño:
+        # una serie tan corta no admite que el residuo robusto decida qué es outlier (sólo hay
+        # tramos de ≥ min_side puntos por lado de contacto). Desviación anotada en docs/progress/T-205.md
+        if keep.sum() < 4 * prm.min_side:
+            break
+        r = chain_residuals(cam, tv[keep], uvv[keep], fit.contacts)
+        sigma = max(prm.min_sigma_px, float(np.median(r)) / 1.1774)
+        worst = int(np.argmax(r))
+        if r[worst] <= prm.outlier_k * sigma:
+            break
+        trial = keep.copy()
+        trial[np.flatnonzero(keep)[worst]] = False
+        refit = fit_chain(cam, tv[trial], uvv[trial], fit.contacts, prm.reweight_iters)
+        if not refit.ok:
+            break
+        keep, fit = trial, refit
+    return keep
+
+
+def _segment_obs(cam, t, uv, fps, prm):
+    """Segmenta una serie ya sin tramos: (contactos, σ, segmentador, tv, uvv) o None si hay pocos puntos."""
     valid = ~np.isnan(uv[:, 0])
     if valid.sum() < 2 * prm.min_side:
-        return [], prm.min_sigma_px
+        return None
     tv, uvv = t[valid], uv[valid]
     glr, sigma = candidate_scores(t, uv, prm)
     dt = 1.0 / fps
     peaks = _peaks(glr, prm.glr_threshold, prm.nms_frames)
     peaks.sort(key=lambda i: -glr[i])
     cand_times = [float(t[i]) + 0.5 * dt for i in peaks if tv[0] < t[i] + 0.5 * dt < tv[-1]]
-    contacts = _Segmenter(cam, tv, uvv, sigma, fps, prm).run(cand_times)
+    seg = _Segmenter(cam, tv, uvv, sigma, fps, prm)
+    return seg.run(cand_times), sigma, seg, tv, uvv
+
+
+def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
+                 prm: EventParams) -> tuple[list[Contact], float]:
+    res = _segment_obs(cam, t, uv, fps, prm)
+    if res is None:
+        return [], prm.min_sigma_px
+    contacts, sigma, _seg, tv, uvv = res
     if not contacts:
         return [], sigma
     final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters)
+    if not final.ok:
+        return contacts, sigma
+    if prm.outlier_k > 0:
+        keep = _reject_outliers(cam, tv, uvv, final, prm)
+        if not keep.all():
+            # una única resegmentación con las observaciones limpias (los quitados pasan a NaN)
+            uv2 = uv.copy()
+            gone = np.isin(t, tv[~keep])
+            uv2[gone] = np.nan
+            res2 = _segment_obs(cam, t, uv2, fps, prm)
+            if res2 is not None:
+                contacts2, sigma2, seg2, tv2, uvv2 = res2
+                # misma comparación sobre los datos limpios y con el segmentador nuevo (empate → nueva)
+                if seg2.global_cost(contacts2) <= seg2.global_cost(contacts):
+                    final2 = fit_chain(cam, tv2, uvv2, contacts2, prm.reweight_iters) if contacts2 else None
+                    if final2 is None:
+                        return [], sigma2
+                    return (final2.contacts if final2.ok else contacts2), sigma2
+                final = fit_chain(cam, tv2, uvv2, contacts, prm.reweight_iters)
     return (final.contacts if final.ok else contacts), sigma

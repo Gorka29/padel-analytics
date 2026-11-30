@@ -499,7 +499,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
   Resultado: semillas 0–7 todas cumplen; semilla 7 botes 92,5 → 95 %, paredes 83 → 90 %; FP totales 8 → 4; CPU
   +11 % (0,133 → 0,148 s/golpe, `docs/progress/T-181.md`).
-- [ ] T-205 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
+- [x] T-205 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
   Medido en T-181 fuera de condiciones nominales (`scripts/experiments/ball_events_eval.py`, base `main` 19ee475 a
   cabeza): `20 3 noise_px=2.0 drop=0.2` error temporal máx. 0,705 → 2,496 f (> 2 f de T-003), FP 1 → 3;
   `20 7 outliers=3` FP de bote 1 → 3; `noise_px=3.0 drop=0.25` semilla 2: paredes 0,923 → 0,885 (QA). Los pares de
@@ -511,6 +511,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cumpliendo el criterio de T-181 (botes ≥ 95 %, error de posición < 0,25 m, temporal ≤ 2 f, paredes ≥ 85 %) y
   los FP totales no suben; (e) CPU por golpe (`ball_events_cpu.py`) ≤ +20 % sobre «antes»; (f) (a) y (b) entran
   como tests del gate. Si (a)–(c) no se alcanzan sin T-027: `[~]` con la tabla y el golpe que falla y por qué.
+  Limitación conocida (revisión del PR): ráfagas correladas de outliers (L ≥ 5 fotogramas seguidos) degradan los
+  eventos igual que antes (no reproducida una regresión: «después» ≥ «antes» en 12 semillas × L ∈ {3,5,7,10},
+  `docs/progress/T-205.md`); el revisor reportó una regresión con L=7/10 que no se pudo reproducir. Ver T-211.
+  Desviación del diseño: suelo de 12 puntos (`4·min_side`) en vez de 4 para el rechazo de outliers.
+- [ ] T-211 — Eventos de pelota: robustez ante ráfagas correladas de outliers (deps: T-205)
+  Escenario en `padel.sim` con L ∈ {3,5,7,10} fotogramas consecutivos desplazados (p. ej. +20/−15 px) en varias
+  posiciones y semillas de ruido, incluidos outliers pegados a un contacto (bote o pared). Medido en T-205 sin
+  corregir: eventos acertados de 3 por semilla (12 semillas) L=3 30/36, L=5 28/36, L=7 27/36, L=10 21/36.
+  Criterio: eventos acertados ≥ los de antes de T-205 en todo el barrido y mejora medida para L ≥ 5; sin subir los
+  FP nominales ni el CPU por golpe más de un 20 %. Las cifras antes/después en `docs/progress/T-211.md`.
+- [ ] T-212 — Eventos de pelota: coste de CPU de la segunda pasada de pares y de la resegmentación (deps: T-205)
+  Notas del revisor de T-205: +62 % con `friction=(0.7,0.9)` y ≈ 2× con outliers frente a «antes». Criterio: medir
+  con `ball_events_cpu.py` y reducirlo (p. ej. cacheando ajustes) sin cambiar los eventos de `ball_events_eval.py`.
+- [ ] T-213 — Eventos de pelota: puntos buenos rechazados cerca de contactos y FP de la semilla 1 (deps: T-205)
+  En SC9 de T-205 `noise_px=3.0 drop=0.25` la semilla 1 sube 0 → 1 FP; el rechazo por residuo puede quitar puntos
+  buenos cerca de un contacto. Criterio: caso en `padel.sim` que lo reproduzca y FP de la semilla 1 ≤ 0 sin bajar
+  botes/paredes.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
