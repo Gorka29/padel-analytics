@@ -417,3 +417,77 @@ def test_score_manifest_requires_spec_and_data_root(score_env):
         main(["bench", "score", "--gt", str(gt), "--pred", str(tmp / "pred.jsonl"), "--suite", "x",
               "--dataset", "d", "--model", "m", "--host", "h", "--manifest", "m.json"])
     assert e.value.code == 2
+
+
+# ----------------------------------------------------------------- ronda de revisión
+
+
+@pytest.mark.parametrize("kind", ["vacia", "plana", "un_split"])
+def test_freeze_refuses_phash_that_hashed_nothing(ds, kind):
+    root, _spec, sp, _tmp = ds
+    base = frames_source()
+
+    def src(clip, r):
+        if kind == "vacia":
+            return
+        if kind == "plana" or clip.split == "test":
+            for idx in manm.sample_indices(clip, 10):
+                yield idx, np.zeros((360, 640), np.uint8)
+        else:
+            yield from base(clip, r)
+
+    with pytest.raises(manm.ManifestError):
+        manm.freeze(manm.load_spec(sp, root), root, frames=src)
+
+
+def test_freeze_refuses_clip_without_frames(ds):
+    root, spec, sp, _tmp = ds
+    base = frames_source()
+    skipped = spec["clips"][1]["id"]
+
+    def src(clip, r):
+        if clip.id != skipped:
+            yield from base(clip, r)
+
+    with pytest.raises(manm.ManifestError, match=skipped):
+        manm.freeze(manm.load_spec(sp, root), root, frames=src)
+
+
+def handmade(ds, edit):
+    root, _spec, sp, tmp = ds
+    man = manm.freeze(manm.load_spec(sp, root), root, frames=frames_source())
+    edit(man)
+    path = tmp / "hand.json"
+    path.write_text(manm.canonical_json(man))
+    return path, sp, root
+
+
+def test_verify_rejects_handmade_leak_and_bogus_phash(ds, capsys):
+    def leak(m):
+        m["clips"][3]["unit"] = m["clips"][0]["unit"]
+        m["phash"] = {"x": 1}
+
+    path, sp, root = handmade(ds, leak)
+    spec = ds[1]
+    spec["clips"][3]["unit"] = spec["clips"][0]["unit"]
+    write_spec(sp, spec)
+    probs = manm.verify(path, sp, root)
+    assert any("fuga" in p for p in probs) and any("phash" in p for p in probs)
+    assert verify_cli(path, sp, root) == 1
+
+
+def test_verify_rejects_empty_frames_hashed(ds):
+    path, sp, root = handmade(ds, lambda m: m["phash"].update(frames_hashed={"train": 3}))
+    assert any("test" in p for p in manm.verify(path, sp, root))
+
+
+@pytest.mark.parametrize("edit", [
+    lambda m: m["clips"].__setitem__(0, 5),
+    lambda m: m["clips"][0].update(video=None),
+    lambda m: m["clips"][0].update(labels=[{"path": 3}]),
+    lambda m: m.update(phash=7),
+])
+def test_malformed_manifest_exits_2(ds, edit, capsys):
+    path, sp, root = handmade(ds, edit)
+    assert verify_cli(path, sp, root) == 2
+    assert "error:" in capsys.readouterr().err

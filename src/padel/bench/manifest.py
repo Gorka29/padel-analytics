@@ -222,12 +222,10 @@ def video_frames(clip: Clip, root: Path, step: int = DEFAULT_STEP) -> Iterable[t
 
     wanted = set(sample_indices(clip, step))
     last = max(wanted)
-    got = 0
     try:
         with VideoReader(check_rel_path(clip.video, root, f"clip {clip.id}"), pixel_format="rgb24") as r:
             for fr in r:
                 if fr.index in wanted:
-                    got += 1
                     yield fr.index, fr.image
                 if fr.index >= last:
                     return
@@ -242,17 +240,26 @@ def _phash_check(spec: Spec, manifest: dict[str, Any], root: Path,
     hashes: dict[str, list[int]] = {s: [] for s in SPLITS}
     where: dict[str, list[str]] = {s: [] for s in SPLITS}
     flat = 0
+    empty: list[str] = []
     for c in spec.clips:
         wanted = set(sample_indices(c, spec.phash_step))
+        seen = 0
         for idx, img in src(c, root):
             if idx not in wanted:
                 continue
+            seen += 1
             h = ph.phash(img)
             if h is None:
                 flat += 1
                 continue
             hashes[c.split].append(h)
             where[c.split].append(f"{c.split}/{c.id}@{idx}")
+        if seen == 0:
+            empty.append(f"clip {c.id}: la fuente no aportó ningún fotograma muestreado para el pHash")
+    missing = [f"split {s}: ningún fotograma hasheado (vacío o todo plano): el control pHash no se hizo"
+               for s in sorted({c.split for c in spec.clips}) if not hashes[s]]
+    if empty or missing:
+        raise ManifestError([*empty, *missing])
     found: list[tuple[int, str]] = []
     present = [s for s in SPLITS if hashes[s]]
     for i, a in enumerate(present):
@@ -320,12 +327,53 @@ def write_manifest(manifest: dict[str, Any], out_dir: str | Path) -> Path:
 # ---------------------------------------------------------------- verify
 
 
+def _check_entry(e: Any, where: str) -> None:
+    if not (isinstance(e, dict) and isinstance(e.get("path"), str)
+            and isinstance(e.get("sha256"), str) and _is_int(e.get("bytes"))):
+        raise SpecError(f"manifiesto: {where}: entrada de fichero malformada")
+
+
 def load_manifest(path: str | Path) -> dict[str, Any]:
     m = _read_json(path, "manifiesto")
     if not isinstance(m, dict) or m.get("schema") != MANIFEST_SCHEMA or not isinstance(
             m.get("clips"), list):
         raise SpecError(f"manifiesto: schema desconocido o clips ausentes en {path}")
+    for k in ("set", "version", "split_unit"):
+        if not isinstance(m.get(k), str):
+            raise SpecError(f"manifiesto: falta `{k}` en {path}")
+    if m.get("phash") is not None and not isinstance(m["phash"], dict):
+        raise SpecError(f"manifiesto: `phash` malformado en {path}")
+    for c in m["clips"]:
+        cid = c.get("id") if isinstance(c, dict) else None
+        if not isinstance(cid, str):
+            raise SpecError("manifiesto: clip sin `id`")
+        if not (isinstance(c.get("unit"), str) and c.get("split") in SPLITS
+                and isinstance(c.get("frames"), list) and isinstance(c.get("labels"), list)):
+            raise SpecError(f"manifiesto: clip {cid}: campos malformados")
+        _check_entry(c.get("video"), f"clip {cid} vídeo")
+        for e in c["labels"]:
+            _check_entry(e, f"clip {cid} etiquetas")
     return m
+
+
+def check_phash_block(man: dict[str, Any]) -> list[str]:
+    """Forma y cobertura del bloque `phash` (None se acepta aquí; lo trata quien decide `valid`)."""
+    ph_ = man.get("phash")
+    if ph_ is None:
+        return []
+    probs = []
+    if ph_.get("bits") != 64:
+        probs.append(f"phash: bits {ph_.get('bits')!r} ≠ 64")
+    if ph_.get("max_hamming") != MAX_HAMMING:
+        probs.append(f"phash: max_hamming {ph_.get('max_hamming')!r} ≠ {MAX_HAMMING}")
+    fh = ph_.get("frames_hashed")
+    if not isinstance(fh, dict):
+        return [*probs, "phash: `frames_hashed` ausente o malformado"]
+    for sp in sorted({c["split"] for c in man["clips"]}):
+        n = fh.get(sp)
+        if not _is_int(n) or n < 1:
+            probs.append(f"phash: el split {sp} no tiene fotogramas hasheados")
+    return probs
 
 
 def verify(manifest_path: str | Path, spec_path: str | Path, root: str | Path) -> list[str]:
@@ -333,7 +381,7 @@ def verify(manifest_path: str | Path, spec_path: str | Path, root: str | Path) -
     root = Path(root)
     man = load_manifest(manifest_path)
     spec = load_spec(spec_path, root)
-    probs: list[str] = []
+    probs: list[str] = check_leaks(man) + check_phash_block(man)
     for key, actual in (("set", spec.set), ("version", spec.version), ("split_unit", spec.split_unit)):
         if man.get(key) != actual:
             probs.append(f"{key}: manifiesto {man.get(key)!r} ≠ spec {actual!r}")

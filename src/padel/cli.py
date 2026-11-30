@@ -63,7 +63,7 @@ def _bench_score(a: argparse.Namespace) -> int:
     res = resm.build_result(
         suite=a.suite, dataset=a.dataset, split=a.split,
         model={"name": a.model, "weights_sha256": a.weights_sha256, "license": a.license},
-        host={"name": a.host}, metrics=metrics, 
+        host={"name": a.host}, metrics=metrics,
         manifest_verified=bool(a.manifest) and not problems, notes=notes,
     )
     path = resm.write_result(a.out, res)
