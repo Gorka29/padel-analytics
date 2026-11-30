@@ -56,7 +56,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
   renderizadas, ruido y oclusiones: desde clics con 3 px de error, error en el suelo < 2 cm tras refinar; un giro
   de 0,5° de la cámara se detecta en < 5 s de vídeo y sin falsas alarmas en 10 min con la cámara quieta.
-- [ ] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
+- [x] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
   Criterio (sprint 3), sin datos reales ni CVAT instalado:
