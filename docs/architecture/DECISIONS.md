@@ -179,9 +179,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - El PC con la RTX 3080 y las opciones A/B/C de red quedan **aplazados**; T-160 se cierra sin inventario.
   - Los benchmarks de rendimiento (B-04, T-135) se miden en la 4090 de RunPod con `host: runpod` y la tarifa del
     día en el resultado (`BENCHMARK_PROTOCOL.md`).
-- **Pendiente de confirmar por el usuario** (no decidido aquí): si el almacenamiento del volumen cuenta dentro de
-  los 4 €/día, y cuándo se borran las grabaciones propias del volumen (propuesta: al terminar cada análisis o
-  entrenamiento que las use).
+  - El presupuesto de 4 €/día es **sólo de GPU**: el almacenamiento del volumen no cuenta en él (decisión del
+    usuario, 2026-11-30); se anota aparte en el informe de coste.
+  - Las grabaciones propias se **borran del volumen del pod una semana después de subirlas** (decisión del
+    usuario, 2026-11-30). Los resultados derivados (`detections.jsonl`, métricas) no son vídeo y pueden quedarse.
 - **Consecuencias:** las cifras de VRAM y velocidad no son las de la 3080; para un futuro SaaS en la nube son más
   representativas. Los motores TensorRT se generan en el pod y se cachean por GPU y versión de TRT.
 - **Cómo revertirla:** retomar el PC con una tarea nueva de inventario (el de T-160) y desplegar `gpuq` allí; la

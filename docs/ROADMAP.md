@@ -253,7 +253,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-014. Criterio: pod con volumen persistente
   (`/workspace/padel`) unido a la tailnet; `gpuq` lanza trabajos por SSH desde el Mac; el presupuesto de
   4 €/día (`ledger.csv`, tarifa del día en `configs/remote.env`) deja en `pending` los trabajos que lo superan;
-  el pod se para cuando la cola está vacía. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
+  el pod se para cuando la cola está vacía; el almacenamiento del volumen no cuenta en los 4 €/día; las
+  grabaciones propias se borran del volumen a la semana de subirlas. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
   (ignorado por git) o en los secretos de RunPod; ninguna instancia se lanza sin el presupuesto configurado.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
