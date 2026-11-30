@@ -16,6 +16,7 @@ from gpuq_helpers import FAKE_SMI, alive, job, make_cfg, result, state_of, wait_
 from padel.gpuq import Queue, Worker
 from padel.gpuq import cli as gpuq_cli
 from padel.gpuq.ledger import Ledger, make_row
+from padel.gpuq.procid import proc_identity
 
 
 @pytest.fixture(autouse=True)
@@ -287,6 +288,7 @@ def test_sc12a_huerfano_vivo_se_mata_y_se_cobra_hasta_el_kill(q):
     threading.Thread(target=orphan.wait, daemon=True).start()  # cosecha al zombi
     now = time.time()
     (run / "proc.json").write_text(json.dumps({"pid": orphan.pid, "pgid": orphan.pid,
+                                               "identity": proc_identity(orphan.pid),
                                                "monitor_pid": None, "started_at": now - 3,
                                                "eur_per_gpu_hour": 0.6}))  # fmt: skip
     (run / "heartbeat").touch()
@@ -294,7 +296,7 @@ def test_sc12a_huerfano_vivo_se_mata_y_se_cobra_hasta_el_kill(q):
     assert Worker(q).run_once() is None
     wait_for(lambda: orphan.poll() is not None, timeout=2)
     res = result(q, jid, "failed")
-    assert res["reason"] == "interrupted"
+    assert res["reason"] == "interrupted" and res["orphan_check"] == "match"
     rows = q.ledger.rows()
     assert len(rows) == 1 and rows[0]["source"] == "orphan_kill"
     secs = float(rows[0]["gpu_minutes"]) * q.config.minute_s
@@ -389,7 +391,7 @@ def test_el_trabajo_no_hereda_tarifa_ni_presupuesto(q, monkeypatch):
 
 # -- SC14 --------------------------------------------------------------------
 def test_sc14_admision_por_coste_maximo(tmp_path):
-    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=0.05))
+    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=0.05, grace_s=0.05))
     a = q.submit(job(minutes=10, priority=5))  # 0.10 € > 0.05
     b = q.submit(job("--sleep", "0.1", minutes=3, priority=1))  # 0.03 €
     Worker(q).run(drain=True)
@@ -400,7 +402,7 @@ def test_sc14_admision_por_coste_maximo(tmp_path):
 
 
 def test_sc14_variante_con_gasto_previo(tmp_path):
-    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=0.05))
+    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=0.05, grace_s=0.05))
     seed(q, 0.03, time.time())
     rec = tmp_path / "rec.jsonl"
     b = q.submit(job("--record", str(rec), minutes=3))

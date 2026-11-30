@@ -305,7 +305,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el pod se para cuando la cola está vacía; el almacenamiento del volumen no cuenta en los 4 €/día; las
   grabaciones propias se borran del volumen a la semana de subirlas. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
   (ignorado por git) o en los secretos de RunPod; ninguna instancia se lanza sin el presupuesto configurado.
-- [ ] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
+- [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
   (`src/padel/gpuq/worker.py`) le enviaría TERM/KILL y cobraría `orphan_kill`. Criterio: `proc.json` guarda la hora
