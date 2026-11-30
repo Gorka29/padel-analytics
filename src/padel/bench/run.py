@@ -172,15 +172,15 @@ def _check_adapter(adapter: Adapter) -> None:
 
 def _check_finite(clip: ClipInput, fd: FrameDetections) -> None:
     """Coordenadas y confianzas finitas; un hueco correcto es `ball=None`, nunca NaN (invariante «NaN y huecos»)."""
-    fields: list[tuple[str, float]] = []
+    fields: list[tuple[str, Any]] = []
     if fd.ball is not None:
         fields += [("ball.u", fd.ball.u), ("ball.v", fd.ball.v), ("ball.conf", fd.ball.conf)]
     for j, p in enumerate(fd.players):
         fields += [(f"players[{j}].bbox[{k}]", x) for k, x in enumerate(p.bbox)]
         fields.append((f"players[{j}].conf", p.conf))
     for name, v in fields:
-        if not math.isfinite(v):
-            raise ValueError(f"clip {clip.id}, fotograma {fd.frame}: {name} no finito ({v})")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError(f"clip {clip.id}, fotograma {fd.frame}: {name} no finito ({v!r})")
 
 
 def _weights_checks(adapter: Adapter) -> tuple[str | None, list[str], list[str]]:
@@ -311,7 +311,7 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
         incomplete.append(f"--host {host} declara GPU y nvidia-smi no detecta ninguna")
     if host not in envm.KNOWN_HOSTS:
         incomplete.append(f"--host {host!r} no reconocido (conocidos: {', '.join(envm.KNOWN_HOSTS)})")
-    if adapter.kind == "model" and not adapter.trained_on:
+    if adapter.kind == "model" and not any(x.strip() for x in adapter.trained_on):
         incomplete.append("model.trained_on vacío: sin procedencia declarada no se puede descartar fuga")
     if suite.split != "test":
         incomplete.append(f"split {suite.split!r}: un resultado válido sólo se mide sobre test")

@@ -275,10 +275,11 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     `"<set>@<version>:<split evaluado>"`. Igualdad exacta; un falso positivo por colisión falla cerrado.
   - `invalid_environment` (comprobado no atribuible): SHA-256 del fichero de pesos distinto del que declara el
     adaptador o del de su `model_card`. `model.weights_sha256` guarda el SHA medido.
-  - `incomplete` (no certificable): `--host pc3080|runpod` sin GPU detectada; `split` distinto de `test`; pesos sin
-    fichero o sin ficha válida.
-  - Error (código 2, no se escribe resultado): coordenadas o confianzas no finitas de un adaptador, o `kind` de
-    adaptador ausente/incoherente.
+  - `incomplete` (no certificable): `--host pc3080|runpod` sin GPU detectada; `--host` fuera de `KNOWN_HOSTS`;
+    `kind = model` con `trained_on` vacío (entradas vacías o en blanco cuentan como ausentes); `split` distinto de
+    `test`; pesos sin fichero o sin ficha válida.
+  - Error (código 2, no se escribe resultado): coordenadas o confianzas no finitas o no numéricas de un adaptador,
+    `trained_on` que no sea tupla/lista de `str`, o `kind` de adaptador ausente/incoherente.
   - El resultado añade `model.kind` (`reference` | `model`) y `checks: {baseline_eligible, deterministic}`;
     `baseline_eligible` = `status == "valid"` y `kind == "model"`, y `validate_result` rechaza lo contrario.
     El no determinismo sólo avisa.

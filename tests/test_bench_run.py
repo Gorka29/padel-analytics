@@ -689,13 +689,19 @@ def _break(kind):
             return fd
         if kind == "bbox":
             fd.players[0].bbox = (float("nan"), *fd.players[0].bbox[1:])
+        elif kind == "bbox-none":
+            fd.players[0].bbox = (None, *fd.players[0].bbox[1:])
+        elif kind == "ball-str":
+            fd.ball = BallDetection("12.0", 5.0, 0.9)
+        elif kind == "ball-none":
+            fd.ball = BallDetection(None, 5.0, 0.9)
         else:
             fd.ball = BallDetection(float(kind), 5.0, 0.9)
         return fd
     return tf
 
 
-@pytest.mark.parametrize("kind", ["nan", "inf", "-inf", "bbox"])
+@pytest.mark.parametrize("kind", ["nan", "inf", "-inf", "bbox", "bbox-none", "ball-str", "ball-none"])
 def test_sc9_non_finite_coordinates_abort(fx, cli, monkeypatch, capsys, kind):
     with pytest.raises(ValueError, match=r"clip t1, fotograma 110"):
         runa(fx, FakeAdapter(transform=_break(kind)))
@@ -739,8 +745,9 @@ def test_sc12_manifest_sha_is_of_bytes_read(fx, monkeypatch):
     assert res["manifest"]["sha256"] != hashlib.sha256(fx.manifest.read_bytes()).hexdigest()
 
 
-def test_model_without_trained_on_is_incomplete_and_not_eligible(fx):
-    res = runa(fx, FakeAdapter(trained_on=()))
+@pytest.mark.parametrize("empty", [(), ("",), ("  ",), ("", " \t")])
+def test_model_without_trained_on_is_incomplete_and_not_eligible(fx, empty):
+    res = runa(fx, FakeAdapter(trained_on=empty))
     assert res["status"] == "incomplete" and "trained_on vacío" in res["notes"]
     assert res["checks"]["baseline_eligible"] is False
     assert runa(fx, ad.resolve("sim-reference"))["status"] == "valid"  # la referencia no entrena

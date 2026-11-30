@@ -49,8 +49,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   escribe igual y no se usa para decidir. Motivos (ADR-018): `invalid_leak` también si `model.trained_on` nombra
   un clip, unidad, vídeo o el conjunto/split evaluado; `invalid_environment` también si el SHA-256 de los pesos no
   casa con el declarado o con su `model_card`; `incomplete` también con `--host pc3080|runpod` sin GPU detectada,
-  split distinto de `test` o pesos sin ficha válida. Un adaptador que emite coordenadas no finitas aborta (código
-  2, sin resultado). `manifest.sha256` es el hash de los bytes leídos y evaluados (una sola lectura). Un adaptador
+  `--host` fuera de `KNOWN_HOSTS`, `kind = model` con `trained_on` vacío (entradas en blanco incluidas),
+  split distinto de `test` o pesos sin ficha válida. Un adaptador que emite coordenadas no finitas o no numéricas
+  aborta (código 2, sin resultado), igual que un `trained_on` que no sea tupla/lista de `str`. `manifest.sha256` es el hash de los bytes leídos y evaluados (una sola lectura). Un adaptador
   `kind = "reference"` nunca es `checks.baseline_eligible`. — `src/padel/bench/result.py` (`decide_status`,
   `validate_result`), `run.py`; ADR-017, ADR-018. — Violación: `valid` con `git.dirty` verdadero, sin
   `manifest.sha256`, con un obligatorio ausente, con fuga por `trained_on`, sobre `train`/`val`, con pesos que no
