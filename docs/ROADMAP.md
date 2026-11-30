@@ -107,7 +107,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
   Criterio: en ≥ 3 secuencias sintéticas (perfecta, intercambio de ids, huecos + ruido) HOTA, DetA, AssA,
   LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval a 1e-6, o se documenta cada diferencia deliberada.
-- [ ] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
+- [x] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
   `benchmarks/suites/*.yaml` (conjunto@versión, componentes, tolerancias), ejecución de un adaptador de
   modelo sobre los clips del manifiesto, registro de entorno (commit, lockfile, CUDA/cuDNN/TensorRT, GPU,
   hash de pesos, semillas), latencia con 3 repeticiones y run de MLflow. Hoy existe `padel bench score`.
@@ -130,6 +130,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     `file:` store temporal (parámetros, métricas, el JSON como artefacto y el commit) y lo relee; sin el extra,
     `bench run` funciona y lo anota en `notes`.
   - Gate rápido < 90 s y tests nuevos < 10 s en total.
+  Hecho el 2026-11-30 (rama `task/T-137-bench-run`): suites JSON (ADR-017), adaptadores `sim-reference` y
+  `sim-reference-noisy`, `padel bench run`; cifras en `docs/progress/T-137.md`.
 - [x] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
   Alcance (PO, sprint 4): la herramienta, probada con un conjunto sintético en un directorio temporal (ficheros
@@ -341,14 +343,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   máximo cabe sin `grace_s` pero no con él queda en `pending/` con el motivo; (e) `gpuq top` sin trabajo en curso
   muestra el terminado más reciente por hora de fin. Los tests pasan en el CI (Linux, 3.11 y 3.13) y en macOS;
   sin dependencias nuevas.
-- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
+- [ ] T-207 — `bench run`: endurecer la validez de un resultado frente a adaptadores reales (deps: T-137)
+  Aportado por la revisión de T-137. Hoy un resultado puede salir `valid` sin serlo. Criterio, cada punto con test
+  sobre `padel.sim`: (a) cruzar `adapter.trained_on` con los clips/unidades del split evaluado (`run.py`), no sólo
+  `check_leaks` del manifiesto: solape ⇒ `invalid_leak`; (b) un adaptador `sim-reference*` no puede acabar en una
+  baseline (p. ej. `model.kind = "reference"` en el resultado y rechazo al fijar baselines); (c) `--host
+  pc3080|runpod` sin GPU detectada ⇒ `incomplete`, no `valid` con 5 `null` (`env.py`); (d) suites con split
+  `train`/`val` ⇒ no `valid`, y `weights_sha256` verificado contra el `model_card`; (e) coordenadas NaN/inf de un
+  adaptador ⇒ error o `invalid`, no `valid` con F1 0. Notas LOW: un adaptador no determinista sólo avisa
+  (`run.py`), cuDNN como entero en texto sin normalizar a `9.1.0` (`runtime.py`), y TOCTOU del manifiesto leído
+  dos veces (hashear los bytes cargados). Bloquea T-134, T-135 y T-140.
+- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162, T-207) #gpu
   Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
-- [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162) #gpu
+- [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
-- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162) #gpu #data
+- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162, T-207) #gpu #data
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
   checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.

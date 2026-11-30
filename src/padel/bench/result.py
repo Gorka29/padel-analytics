@@ -18,6 +18,7 @@ from typing import Any
 
 RESULT_SCHEMA = "padel-bench-result/v1"
 STATUSES = {"valid", "invalid_manifest", "invalid_leak", "invalid_environment", "incomplete"}
+CHECK_ORDER = ("invalid_leak", "invalid_manifest", "invalid_environment", "incomplete")
 _REQUIRED = {"schema", "suite", "dataset", "split", "model", "host", "git", "metrics", "status",
              "notes"}
 
@@ -57,6 +58,19 @@ def metric(value: float, ci95: tuple[float, float] | None = None) -> dict[str, A
     return {"value": value, "ci95": list(ci95) if ci95 is not None else None}
 
 
+def decide_status(checks: dict[str, list[str]]) -> tuple[str, list[str]]:
+    """Estado por prioridad (ADR-017) y todos los motivos, en el orden de la prioridad.
+
+    `invalid_*` = se ha COMPROBADO que el resultado no es reproducible o está contaminado;
+    `incomplete` = falta algo para poder certificarlo.
+    """
+    unknown = set(checks) - set(CHECK_ORDER)
+    if unknown:
+        raise ValueError(f"checks desconocidos: {sorted(unknown)}")
+    status = next((k for k in CHECK_ORDER if checks.get(k)), "valid")
+    return status, [r for k in CHECK_ORDER for r in checks.get(k, [])]
+
+
 def build_result(
     *,
     suite: str,
@@ -68,15 +82,23 @@ def build_result(
     git: dict[str, Any] | None = None,
     manifest_verified: bool = False,
     notes: str = "",
+    checks: dict[str, list[str]] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """`checks` (T-137, `bench run`): las listas de motivos por estado; sin él, el comportamiento de
+    siempre (`bench score`: cualquier motivo → `incomplete`). `extra`: campos aditivos del resultado."""
     git = git if git is not None else git_info()
     reasons = []
-    if not manifest_verified:
-        reasons.append("manifiesto no verificado (T-131)")
-    if not git.get("sha"):
-        reasons.append("sin commit de git")
-    elif git.get("dirty"):
-        reasons.append("árbol de git con cambios sin commit")
+    if checks is None:
+        if not manifest_verified:
+            reasons.append("manifiesto no verificado (T-131)")
+        if not git.get("sha"):
+            reasons.append("sin commit de git")
+        elif git.get("dirty"):
+            reasons.append("árbol de git con cambios sin commit")
+        status = "valid" if not reasons else "incomplete"
+    else:
+        status, reasons = decide_status(checks)
     for k, v in metrics.items():  # un IC por percentiles puede no contener un estadístico sesgado
         ci = v.get("ci95") if isinstance(v, dict) else None
         val = v.get("value") if isinstance(v, dict) else None
@@ -84,7 +106,6 @@ def build_result(
             ci[0] - 1e-12 <= val <= ci[1] + 1e-12
         ):
             notes = "; ".join(filter(None, [notes, f"aviso: {k} fuera de su IC95"]))
-    status = "valid" if not reasons else "incomplete"
     full_notes = "; ".join([n for n in [notes, *reasons] if n])
     res = {
         "schema": RESULT_SCHEMA,
@@ -98,6 +119,8 @@ def build_result(
         "status": status,
         "notes": full_notes,
     }
+    if extra:
+        res.update(extra)
     res = _clean(res)
     validate_result(res)
     return res
@@ -113,6 +136,12 @@ def validate_result(res: dict[str, Any]) -> None:
         raise ValueError(f"status inválido: {res['status']}")
     if res["status"] == "valid" and not res["git"].get("sha"):
         raise ValueError("un resultado `valid` necesita el commit de git")
+    if res["status"] == "valid" and res["git"].get("dirty") is not False:
+        raise ValueError("un resultado `valid` exige `git.dirty` falso")
+    if res["status"] == "valid" and "manifest" in res:
+        man = res["manifest"]
+        if not isinstance(man, dict) or not man.get("sha256"):
+            raise ValueError("un resultado `valid` con `manifest` exige `manifest.sha256`")
     if not isinstance(res["model"], dict) or "name" not in res["model"]:
         raise ValueError("`model.name` es obligatorio")
     if not isinstance(res["host"], dict) or "name" not in res["host"]:

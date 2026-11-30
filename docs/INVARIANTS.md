@@ -43,6 +43,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   y con el GT puntuado entre sus etiquetas. Un manifiesto congelado nunca se sobrescribe: un cambio es versión
   nueva. — `src/padel/bench/manifest.py`, `phash.py`, `cli.py`; ADR-008. — Violación: `valid` sin `--manifest`,
   con `phash: null`, o reescribir un manifiesto existente con otro contenido.
+- **Estados de `bench run`** — prioridad `invalid_leak` > `invalid_manifest` > `invalid_environment` (árbol con
+  cambios sin commit) > `incomplete` (falta un campo obligatorio de entorno o el pHash) > `valid`; todos los
+  motivos van a `notes` y el resultado guarda el `sha256` del manifiesto usado. Un resultado no `valid` se
+  escribe igual y no se usa para decidir. — `src/padel/bench/result.py` (`decide_status`), `run.py`; ADR-017. —
+  Violación: `valid` con `git.dirty` verdadero, sin `manifest.sha256` o con un obligatorio ausente.
+- **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
+  pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
+  cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —
+  `src/padel/bench/env.py`; ADR-017. — Violación: un valor por defecto, una cadena vacía o una versión
+  supuesta en lugar de `null`.
 
 ## Dependencias y GPU
 

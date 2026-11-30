@@ -240,3 +240,25 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.
+
+## ADR-017 — `bench run`: suites en JSON, adaptadores registrados y taxonomía de estados (T-137)
+
+- **Estado:** aceptada (diseño T-137, 2026-11-30).
+- **Contexto:** el protocolo (§4) nombraba `benchmarks/suites/*.yaml`, pero el núcleo no tiene `pyyaml` y una
+  dependencia de ejecución nueva es un cambio radical. `result.py` ya declaraba cinco estados sin regla para
+  elegir entre ellos.
+- **Decisión:**
+  - Suite = `benchmarks/suites/<name>@<version>.json` (`padel-bench-suite/v1`), con manifiesto y spec por ruta
+    relativa a la suite; la raíz de datos es un argumento (`--data-root`). Las tolerancias se **validan** contra
+    las constantes implementadas (no se configuran); repeticiones de latencia fijas en 3. Mismo precedente que
+    T-131 (spec/manifiesto) y ADR-016 (`job.json`).
+  - `--model` es una ref de un registro (`padel.bench.adapters`); los adaptadores reales cargan pesos sólo con
+    `model_card.load_weights` (ADR-013).
+  - Estados, por prioridad: `invalid_leak` > `invalid_manifest` > `invalid_environment` (comprobado no
+    reproducible: árbol sucio) > `incomplete` (falta algo para certificar: obligatorio de entorno, pHash) >
+    `valid`. Entorno no medible = `null` explícito.
+  - MLflow perezoso y sólo con URI explícita (`--mlflow-uri` o `MLFLOW_TRACKING_URI`); el JSON de resultado es la
+    fuente de verdad.
+- **Cómo revertirla:** pasar a YAML exige decidir `pyyaml` (usuario + `license-auditor`) y un lector que acepte
+  ambos formatos.
+- **Evidencia:** escenarios SC1–SC12 de `docs/designs/T-137.md`.

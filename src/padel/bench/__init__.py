@@ -8,4 +8,6 @@
 - `manifest`: spec, manifiesto congelado (`freeze`/`verify`), fugas por unidad (T-131).
 - `phash`: pHash de 64 bits (DCT) y distancia de Hamming para casi-duplicados (T-131).
 - `score`: puntuación de ficheros `detections.jsonl` (GT y predicción).
+- `suite`: suites versionadas en JSON (T-137). `adapters`: registro de adaptadores y referencias de `padel.sim`.
+- `env`: captura del entorno (git, deps, GPU; `null` si no se mide). `run`: `padel bench run`, latencia y MLflow.
 """

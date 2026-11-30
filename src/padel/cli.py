@@ -10,7 +10,11 @@
     padel bench manifest verify --manifest m.json --spec spec.json --root datos/
     padel bench score … [--manifest m.json --spec spec.json --data-root datos/]   (T-131)
 
-`bench run` (suites versionadas, adaptadores de modelo y captura del entorno) es T-137.
+    padel bench run --suite S --model REF --host {mac,pc3080,runpod} --data-root R \\
+        [--out benchmarks/results] [--keep-work DIR] [--mlflow-uri URI]            (T-137)
+    Ejecuta el adaptador REF (padel.bench.adapters) sobre los clips del split de la suite, puntúa y
+    escribe `benchmarks/results/<fecha>_<suite>_<modelo>_<host>.json`. Código: 0 `valid`; 1 resultado no
+    `valid`; 2 error de entrada (suite, ref, manifiesto ilegible, datos incoherentes), sin resultado.
 """
 
 from __future__ import annotations
@@ -21,10 +25,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from padel.bench import adapters as adaptersm
 from padel.bench import cvat as cvatm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
+from padel.bench import run as runm
 from padel.bench import score as scorem
+from padel.bench import suite as suitem
 
 
 def _manifest_problems(a: argparse.Namespace) -> list[str]:
@@ -69,6 +76,24 @@ def _bench_score(a: argparse.Namespace) -> int:
     path = resm.write_result(a.out, res)
     print(path)
     return 0
+
+
+def _bench_run(a: argparse.Namespace) -> int:
+    try:
+        suite = suitem.load_suite(suitem.resolve_suite_path(a.suite))
+        adapter = adaptersm.resolve(a.model)
+        path, res = runm.run_suite(
+            suite, adapter, host=a.host, data_root=Path(a.data_root), out_dir=Path(a.out),
+            repo=Path.cwd(), work_dir=Path(a.keep_work) if a.keep_work else None,
+            mlflow_uri=a.mlflow_uri)
+    except (suitem.SuiteError, manm.SpecError, ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except KeyError as e:
+        print(f"error: {e.args[0]}", file=sys.stderr)
+        return 2
+    print(path)
+    return 0 if res["status"] == "valid" else 1
 
 
 def _manifest_freeze(a: argparse.Namespace) -> int:
@@ -140,6 +165,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--spec", help="spec del conjunto (obligatoria con --manifest)")
     s.add_argument("--data-root", help="raíz de los datos (obligatoria con --manifest)")
     s.set_defaults(func=_bench_score)
+    r = bsub.add_parser("run", help="ejecuta un adaptador sobre una suite y puntúa (T-137)")
+    r.add_argument("--suite", required=True, help="ruta de la suite o `<name>@<vN>` en benchmarks/suites/")
+    r.add_argument("--model", required=True, help=f"ref de adaptador: {', '.join(sorted(adaptersm.ADAPTERS))}")
+    r.add_argument("--host", required=True, choices=("mac", "pc3080", "runpod"))
+    r.add_argument("--data-root", required=True)
+    r.add_argument("--out", default="benchmarks/results")
+    r.add_argument("--keep-work", help="directorio donde conservar gt.jsonl y pred.jsonl fusionados")
+    r.add_argument("--mlflow-uri", help="URI de tracking (si no, MLFLOW_TRACKING_URI; sin ninguna no se registra)")
+    r.set_defaults(func=_bench_run)
     c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
     c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
     c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")
