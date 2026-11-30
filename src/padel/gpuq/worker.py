@@ -141,11 +141,13 @@ class Worker:
                     proc = {}
                 fresh = time.time() - pj.stat().st_mtime < ORPHAN_MAX_AGE_S
                 pgid = proc.get("pgid")
+                if pgid == os.getpgrp():
+                    pgid = None  # nunca señalar el grupo del propio worker
                 if fresh and valid_pid(pgid) and group_alive(pgid):
                     stop_group(pgid, None, self.cfg.grace_s)
                     killed_at = time.time()  # estaba vivo: se cobra hasta que se mata
                 mon = proc.get("monitor_pid")
-                if fresh and valid_pid(mon):
+                if fresh and valid_pid(mon) and mon != os.getpid():
                     stop_pid(mon)
             started, rate = proc.get("started_at"), proc.get("eur_per_gpu_hour")
             minutes = 0.0

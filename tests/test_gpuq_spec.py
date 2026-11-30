@@ -286,6 +286,21 @@ def test_huerfano_con_pgid_o_monitor_invalido_no_se_senala(tmp_path, monkeypatch
     assert (tmp_path / "failed" / jid).is_dir()
 
 
+def test_huerfano_con_pgid_del_propio_worker_no_se_senala(tmp_path, monkeypatch):
+    q = Queue(make_cfg(tmp_path))
+    jid = q.submit(job())
+    os.rename(tmp_path / "pending" / jid, tmp_path / "running" / jid)
+    run = tmp_path / "running" / jid
+    (run / "proc.json").write_text(json.dumps({"pid": 5, "pgid": os.getpgrp(), "monitor_pid": os.getpid(),
+                                               "started_at": time.time() - 5,
+                                               "eur_per_gpu_hour": 0.6}))  # fmt: skip
+    sent = []
+    monkeypatch.setattr(os, "killpg", lambda *a: sent.append(a))
+    monkeypatch.setattr(os, "kill", lambda *a: sent.append(a))
+    Worker(q).run_once()
+    assert sent == []
+
+
 def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
     q = Queue(make_cfg(tmp_path))
     a = q.submit(job())
@@ -294,7 +309,8 @@ def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
     b = q.submit(job())
     p = tmp_path / "pending" / b / "job.json"
     data = json.loads(p.read_text())
-    p.write_text(json.dumps(data).replace(str(data["max_gpu_minutes"]), "NaN"))
+    data["max_gpu_minutes"] = float("nan")  # json.dumps emite NaN
+    p.write_text(json.dumps(data))
     c = q.submit(job("--sleep", "0.05", minutes=1, priority=-1))
     assert Worker(q).run_once() == c  # ni el huérfano roto ni la spec NaN envenenan la cola
     assert (tmp_path / "failed" / a).is_dir()
