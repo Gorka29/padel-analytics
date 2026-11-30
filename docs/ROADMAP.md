@@ -207,7 +207,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Ejecutado sobre el `.venv` real del CI (CPU): sale 0 y el informe lista cada dependencia de producción.
   - `pip-licenses` entra sólo en el extra `dev` (revisión de `license-auditor`). Conectarlo al workflow de CI
     queda fuera (es de infra; tarea nueva si hace falta).
-- [ ] T-208 — CI: correr el gate de licencias y el lint de `scripts/harness` en cada push/PR (deps: T-151)
+- [x] T-208 — CI: correr el gate de licencias y el lint de `scripts/harness` en cada push/PR (deps: T-151)
   Hoy `license_gate.py` (T-151) sólo corre a mano y el CI hace `ruff check src tests`, mientras que el gate local
   (`.claude/harness.json`, `commands.lint`) también lintea `scripts/harness`: un PR puede entrar en main con una
   dependencia AGPL/NC en producción o con `scripts/harness` sin lint. Pendiente de alta desde el sprint 2.
