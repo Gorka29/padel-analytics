@@ -98,7 +98,11 @@ class Queue:
                 out.append((p.name, read_json(p / "job.json")))
             except (OSError, ValueError):
                 continue
-        out.sort(key=lambda kv: (-kv[1].get("priority", 0), kv[1].get("submitted_ns", 0)))
+        def key(kv):
+            pr, ns = kv[1].get("priority", 0), kv[1].get("submitted_ns", 0)
+            return (-(pr if type(pr) is int else 0), ns if type(ns) is int else 0)
+
+        out.sort(key=key)
         return out
 
     # -- API --------------------------------------------------------------

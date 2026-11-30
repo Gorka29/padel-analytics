@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -76,9 +77,14 @@ class Ledger:
                 if len(cells) != len(FIELDS):
                     raise ValueError("nº de columnas")
                 row = dict(zip(FIELDS, cells, strict=True))
-                float(row["eur"])
-                float(row["gpu_minutes"])
-                float(row["eur_per_gpu_hour"])
+                for k in ("eur", "gpu_minutes", "eur_per_gpu_hour"):
+                    v = float(row[k])
+                    if not math.isfinite(v) or v < 0:
+                        raise ValueError(f"{k} no finito o negativo")
+                t = datetime.strptime(row["started_at"], "%Y-%m-%dT%H:%M:%SZ")
+                t = t.replace(tzinfo=UTC).timestamp()
+                if row["day"] != day_of(t) or row["week"] != week_of(t):
+                    raise ValueError("day/week incoherentes con started_at")
             except ValueError as e:
                 raise LedgerError(ln) from e
             out.append(row)
@@ -110,6 +116,9 @@ def fits(max_eur: float, spent: Spent, cfg: QueueConfig) -> dict[str, object] | 
     """None si cabe; si no, el contenido de `blocked.json`."""
     daily = cfg.daily_budget_eur
     assert daily is not None
+    if not (math.isfinite(spent.day) and math.isfinite(spent.week) and math.isfinite(max_eur)):
+        return {"reason": "ledger_invalid", "spent_eur": spent.day, "max_eur": max_eur,
+                "budget_eur": daily, "period": "day"}  # fmt: skip
     if max_eur > daily + EPS:
         return {"reason": "exceeds_daily_budget", "spent_eur": spent.day, "max_eur": max_eur,
                 "budget_eur": daily, "period": "day"}  # fmt: skip

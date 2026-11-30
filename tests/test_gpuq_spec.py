@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -230,3 +231,101 @@ def test_top_ignora_na_y_usa_los_ultimos_60s(tmp_path):
     assert out["util_pct"]["max"] == 50 and out["util_pct"]["mean"] == pytest.approx(50)
     assert out["memory_mib"]["mean"] == pytest.approx(1000)
     assert top(tmp_path / "no.csv") is None
+
+
+# -- revisión adversarial: ledger y huérfanos ----------------------------------
+def _ledger_with(tmp_path, **over):
+    q = Queue(make_cfg(tmp_path))
+    row = make_row("x", time.time(), time.time() + 1, 1.0, 0.6, "done", "monotonic", 0.01)
+    row.update(over)
+    q.ledger.append(row)
+    return q
+
+
+@pytest.mark.parametrize("field", ["eur", "gpu_minutes", "eur_per_gpu_hour"])
+@pytest.mark.parametrize("val", ["nan", "-1", "inf", "-100"])
+def test_ledger_valores_no_finitos_o_negativos_fallan_cerrado(tmp_path, field, val):
+    q = _ledger_with(tmp_path, **{field: val})
+    with pytest.raises(LedgerError):
+        q.ledger.rows()
+    jid = q.submit(job())
+    with pytest.raises(BudgetNotConfigured):
+        Worker(q).run_once()
+    assert q.find(jid)[0] == "pending"
+
+
+@pytest.mark.parametrize("over", [
+    {"day": "garbage"}, {"week": "garbage"}, {"day": "2000-01-01"}, {"week": "2000-W01"},
+    {"started_at": "ayer"},
+])  # fmt: skip
+def test_ledger_dia_semana_incoherentes_fallan_cerrado(tmp_path, over):
+    q = _ledger_with(tmp_path, eur=99, **over)
+    with pytest.raises(LedgerError):
+        q.ledger.rows()
+
+
+def test_fits_con_gasto_no_finito_bloquea(tmp_path):
+    cfg = make_cfg(tmp_path)
+    assert fits(0.01, Spent(math.nan, 0), cfg)["reason"] == "ledger_invalid"
+
+
+@pytest.mark.parametrize("pgid", [True, 0, 1, -5, 1.5, "7"])
+def test_huerfano_con_pgid_o_monitor_invalido_no_se_senala(tmp_path, monkeypatch, pgid):
+    q = Queue(make_cfg(tmp_path))
+    jid = q.submit(job())
+    run = tmp_path / "running" / jid
+    os.rename(tmp_path / "pending" / jid, run)
+    (run / "proc.json").write_text(json.dumps({"pid": 5, "pgid": pgid, "monitor_pid": pgid,
+                                               "started_at": time.time() - 1,
+                                               "eur_per_gpu_hour": 0.6}))  # fmt: skip
+    sent = []
+    monkeypatch.setattr(os, "killpg", lambda *a: sent.append(a))
+    monkeypatch.setattr(os, "kill", lambda *a: sent.append(a))
+    Worker(q).run_once()
+    assert sent == []
+    assert (tmp_path / "failed" / jid).is_dir()
+
+
+def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
+    q = Queue(make_cfg(tmp_path))
+    a = q.submit(job())
+    os.rename(tmp_path / "pending" / a, tmp_path / "running" / a)
+    (tmp_path / "running" / a / "job.json").write_text("{roto")
+    b = q.submit(job())
+    p = tmp_path / "pending" / b / "job.json"
+    data = json.loads(p.read_text())
+    p.write_text(json.dumps(data).replace(str(data["max_gpu_minutes"]), "NaN"))
+    c = q.submit(job("--sleep", "0.05", minutes=1, priority=-1))
+    assert Worker(q).run_once() == c  # ni el huérfano roto ni la spec NaN envenenan la cola
+    assert (tmp_path / "failed" / a).is_dir()
+    res = json.loads((tmp_path / "failed" / b / "result.json").read_text())
+    assert res["reason"] == "invalid_spec"
+    assert (tmp_path / "done" / c).is_dir()
+    assert [r["job_id"] for r in q.ledger.rows()] == [c]
+
+
+def test_huerfano_con_peticion_de_cancelar_queda_cancelled(tmp_path):
+    q = Queue(make_cfg(tmp_path))
+    jid = q.submit(job())
+    run = tmp_path / "running" / jid
+    os.rename(tmp_path / "pending" / jid, run)
+    (run / "cancel").touch()
+    Worker(q).run_once()
+    assert (tmp_path / "cancelled" / jid).is_dir()
+
+
+def test_block_all_tolera_cancelacion_concurrente(tmp_path, monkeypatch):
+    q = Queue(make_cfg(tmp_path, eur_per_gpu_hour=None))
+    jid = q.submit(job())
+    import padel.gpuq.worker as w
+
+    real = w.write_json
+
+    def racing(path, obj):
+        if path.name == "blocked.json":
+            os.rename(tmp_path / "pending" / jid, tmp_path / "cancelled" / jid)
+        return real(path, obj)
+
+    monkeypatch.setattr(w, "write_json", racing)
+    with pytest.raises(BudgetNotConfigured):
+        Worker(q).run_once()

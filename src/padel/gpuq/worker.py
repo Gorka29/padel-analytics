@@ -21,11 +21,16 @@ from .config import BudgetNotConfigured
 from .ledger import LedgerError, cost_eur, fits, make_row
 from .monitor import start_monitor, stop_pid
 from .queue import Queue, tail_lines
-from .spec import iso, read_json, write_json
+from .spec import JobError, iso, read_json, validate_spec, write_json
 
 OOM_MARKERS = ("CUDA out of memory", "torch.cuda.OutOfMemoryError")
 SECRET_ENV = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR")
 ORPHAN_MAX_AGE_S = 7 * 86400
+
+
+def valid_pid(x: Any) -> bool:
+    """PID/PGID utilizable: entero de verdad (no bool) y > 1 (0 y 1 son el grupo propio / init)."""
+    return type(x) is int and x > 1
 
 
 def group_alive(pgid: int) -> bool:
@@ -135,10 +140,10 @@ class Worker:
                     proc = {}
                 fresh = time.time() - pj.stat().st_mtime < ORPHAN_MAX_AGE_S
                 pgid = proc.get("pgid")
-                if fresh and isinstance(pgid, int) and group_alive(pgid):
+                if fresh and valid_pid(pgid) and group_alive(pgid):
                     stop_group(pgid, None, self.cfg.grace_s)
                 mon = proc.get("monitor_pid")
-                if fresh and isinstance(mon, int):
+                if fresh and valid_pid(mon):
                     stop_pid(mon)
             started, rate = proc.get("started_at"), proc.get("eur_per_gpu_hour")
             minutes = 0.0
@@ -148,21 +153,29 @@ class Worker:
                 ended = hb.stat().st_mtime
                 minutes = round(max(0.0, (ended - started) / self.cfg.minute_s), 6)
             eur = cost_eur(minutes, rate) if isinstance(rate, int | float) else 0.0
-            res = self._result(d, "failed", "interrupted", None, None, started, ended,
-                               minutes, rate, eur, read_json(d / "job.json"), 1, None, "unavailable")  # fmt: skip
+            try:
+                ojob = read_json(d / "job.json")
+            except (OSError, ValueError):
+                ojob = {}
+            cancelled = (d / "cancel").exists()
+            status, why = ("cancelled", "cancelled") if cancelled else ("failed", "interrupted")
+            res = self._result(d, status, why, None, None, started, ended, minutes, rate, eur,
+                               ojob, 1, None, "unavailable")  # fmt: skip
             write_json(d / "result.json", res)
             if isinstance(started, int | float) and isinstance(rate, int | float):
-                q.ledger.append(make_row(d.name, started, ended, minutes, rate, "failed",
+                q.ledger.append(make_row(d.name, started, ended, minutes, rate, status,
                                          "heartbeat", eur))  # fmt: skip
-            os.rename(d, q.root / "failed" / d.name)
+            os.rename(d, q.root / status / d.name)
 
     # -- presupuesto y reclamación ----------------------------------------
     def _block_all(self, missing: list[str], invalid: dict[str, str]) -> None:
         for jid, _ in self.queue.pending_sorted():
             p = self.queue.root / "pending" / jid
-            if p.is_dir():
+            try:
                 write_json(p / "blocked.json", {"reason": "budget_not_configured",
                                                 "missing": missing, "invalid": invalid})  # fmt: skip
+            except OSError:  # cancelado/reclamado entre medias
+                continue
 
     def _claim_and_run(self) -> str | None:
         q, cfg = self.queue, self.cfg
@@ -180,6 +193,13 @@ class Worker:
         assert rate is not None
         for jid, job in q.pending_sorted():
             src = q.root / "pending" / jid
+            try:
+                job = validate_spec({k: v for k, v in job.items()
+                                     if k not in ("id", "submitted_at", "submitted_ns")}) | {
+                    "id": jid}  # fmt: skip
+            except JobError as e:
+                self._reject(jid, src, str(e))
+                continue
             max_eur = job["max_gpu_minutes"] / 60 * rate
             blocked = fits(max_eur, spent, cfg)
             if blocked is not None:
@@ -197,6 +217,17 @@ class Worker:
             self._execute(jid, job, rate)
             return jid
         return None
+
+    def _reject(self, jid: str, src, why: str) -> None:
+        """Spec ilegible o inválida al reclamar: va a failed/ con `invalid_spec`, sin gasto."""
+        dst = self.queue.root / "failed" / jid
+        try:
+            os.rename(src, dst)
+        except OSError:
+            return
+        res = self._result(dst, "failed", "invalid_spec", None, None, None, None, 0.0, None, 0.0,
+                           {}, 1, None, "unavailable", why)  # fmt: skip
+        write_json(dst / "result.json", res)
 
     # -- ejecución ---------------------------------------------------------
     def _result(self, d, status, reason, exit_code, sig, started, ended, minutes, rate, eur,
