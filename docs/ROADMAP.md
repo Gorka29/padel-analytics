@@ -521,13 +521,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   corregir: eventos acertados de 3 por semilla (12 semillas) L=3 30/36, L=5 28/36, L=7 27/36, L=10 21/36.
   Criterio: eventos acertados ≥ los de antes de T-205 en todo el barrido y mejora medida para L ≥ 5; sin subir los
   FP nominales ni el CPU por golpe más de un 20 %. Las cifras antes/después en `docs/progress/T-211.md`.
+  Criterio afinado (PO, sprint 8), barrido reproducible con un script en `scripts/experiments/` («antes» = `main`
+  en el commit de partida): `[5,3,1]`/`[1,14,3]`, 1 px de ruido, 10 % de pérdidas, 12 semillas, L ∈ {3,5,7,10} y
+  dos posiciones (desde f12, y empezando ≤ 2 f antes de un contacto); (a) en ninguna celda (L, posición) bajan los
+  eventos acertados (±2 f, tipo y pared); (b) la suma de acertados con L ≥ 5 sube al menos 6 (de 216 posibles);
+  (c) T-205 (a)–(d) siguen cumpliéndose con `ball_events_eval.py` y los FP de `20 0-7` nominal no suben;
+  (d) `ball_events_cpu.py` ≤ +20 % sobre «antes»; (e) un caso L=7 entra como test del gate y falla en «antes».
+  Si (b) no se alcanza sin T-027: `[~]` con la tabla completa y por qué.
 - [ ] T-212 — Eventos de pelota: coste de CPU de la segunda pasada de pares y de la resegmentación (deps: T-205)
   Notas del revisor de T-205: +62 % con `friction=(0.7,0.9)` y ≈ 2× con outliers frente a «antes». Criterio: medir
   con `ball_events_cpu.py` y reducirlo (p. ej. cacheando ajustes) sin cambiar los eventos de `ball_events_eval.py`.
+  Criterio afinado (PO, sprint 8; hacer después de T-211 y T-213, que cambian el mismo módulo): s CPU/golpe con
+  `ball_events_cpu.py` (mediana de 5 ejecuciones, misma máquina) en tres escenarios: nominal 80 golpes,
+  `friction=(0.7,0.9)` y `20 7 outliers=3`; (a) en los tres ≤ 1,2× la cifra de 5d89d31 (antes de T-205), o, si no
+  se alcanza, ≥ 30 % menos que `main` en el commit de partida, con el perfil (`cProfile`, 10 funciones con más
+  tiempo) en `docs/progress/T-212.md`; (b) los eventos de `ball_events_eval.py` en T-205 (a)–(d) son idénticos a
+  `main` de partida (mismo tipo, fotograma y pared; posición a 1e-9), comprobado por un test del gate que compara
+  ambas salidas sobre al menos dos semillas.
 - [ ] T-213 — Eventos de pelota: puntos buenos rechazados cerca de contactos y FP de la semilla 1 (deps: T-205)
   En SC9 de T-205 `noise_px=3.0 drop=0.25` la semilla 1 sube 0 → 1 FP; el rechazo por residuo puede quitar puntos
   buenos cerca de un contacto. Criterio: caso en `padel.sim` que lo reproduzca y FP de la semilla 1 ≤ 0 sin bajar
   botes/paredes.
+  Criterio afinado (PO, sprint 8; «antes» = `main` en el commit de partida, tabla en `docs/progress/T-213.md`):
+  (a) un test del gate en `padel.sim` con un contacto y puntos buenos a ≤ 2 f de él que falla en «antes» (punto
+  bueno rechazado o FP) y pasa después; (b) `ball_events_eval.py 20 1 noise_px=3.0 drop=0.25` ⇒ FP = 0;
+  (c) `noise_px=3.0 drop=0.25` semillas 0–7: FP totales ≤ 4 y botes/paredes acertados no bajan en ninguna semilla;
+  (d) T-205 (a)–(d) siguen cumpliéndose; (e) `ball_events_cpu.py` ≤ +20 % sobre «antes».
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
