@@ -312,7 +312,7 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
     incomplete += weights_incomplete
     incomplete += mchecks.get("incomplete", [])
     checks = {"invalid_leak": leaks, "invalid_manifest": mprobs,
-              "invalid_environment": [resm.REASON_DIRTY] * bool(git.get("dirty")) + env_bad, "incomplete": incomplete}
+              "invalid_environment": resm.git_checks(git).get("invalid_environment", []) + env_bad, "incomplete": incomplete}
     res = resm.build_result(
         suite=suite.id, dataset=suite.dataset, split=suite.split,
         model={"name": adapter.name, "weights_sha256": wsha, "license": adapter.license,

@@ -380,8 +380,8 @@ def test_rally_ids():
 
 
 def test_score_cli_end_to_end(tmp_path, monkeypatch):
-    monkeypatch.setattr(resm, "git_info", lambda *a, **k: {"sha": "a" * 40, "dirty": False})
     """GT simulado y predicción con errores conocidos, en ficheros T-005, por la CLI."""
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: {"sha": "a" * 40, "dirty": False})
     gt_ball, pred_ball, conf = constructed_ball_case()
     pos = rally(2.0)  # 60 fotogramas
     ids = {"A": 1, "B": 2, "C": 3, "D": 4}

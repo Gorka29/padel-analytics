@@ -104,7 +104,8 @@ def build_result(
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """`checks` (T-137, `bench run`): las listas de motivos por estado; sin él, sólo los motivos de
-    git y de manifiesto no verificado, por `decide_status`. `extra`: campos aditivos del resultado."""
+    git y de manifiesto no verificado, por `decide_status`; con `checks`, `manifest_verified` se
+    ignora. `extra`: campos aditivos del resultado."""
     git = git if git is not None else git_info()
     if checks is None:
         checks = git_checks(git)

@@ -444,6 +444,36 @@ def test_score_split_not_test_is_incomplete(score_env):
     assert resm.split_reason("train") in res["notes"]
 
 
+def test_score_unreadable_manifest_exits_2_without_result(score_env, capsys):
+    """ADR-019: un manifiesto ilegible es un error de uso: stderr, salida 2 y ningún resultado."""
+    root, _, sp, tmp, gt = score_env
+    (tmp / "man").mkdir()
+    (tmp / "man" / "PT100-FM@v1.json").write_bytes(b"\xff\xfe basura {{{")
+    out = tmp / "sin_resultado"
+    rc = main(["bench", "score", "--gt", str(gt), "--pred", str(tmp / "pred.jsonl"),
+               "--suite", "ball@v1", "--dataset", "PT100-FM@v1", "--model", "m", "--host", "h",
+               "--components", "ball", "--out", str(out),
+               "--manifest", str(tmp / "man" / "PT100-FM@v1.json"), "--spec", str(sp),
+               "--data-root", str(root)])
+    assert rc == 2
+    assert capsys.readouterr().err.startswith("error:")
+    assert not out.exists() or list(out.iterdir()) == []
+
+
+def test_score_manifest_with_leak_is_invalid_leak(score_env):
+    """Un clip de train repetido en test en el manifiesto → invalid_leak (antes `incomplete`)."""
+    freeze_with_phash(score_env)
+    tmp = score_env[3]
+    mp = tmp / "man" / "PT100-FM@v1.json"
+    man = json.loads(mp.read_text())
+    leaked = next(c for c in man["clips"] if c["split"] == "train")
+    leaked["split"] = "test"  # misma unidad y mismo vídeo en train y test
+    mp.write_text(json.dumps(man))
+    res = run_score(score_env, "r")
+    assert res["status"] == "invalid_leak"
+    assert "fuga" in res["notes"]
+
+
 def test_score_manifest_requires_spec_and_data_root(score_env):
     _root, _, _sp, tmp, gt = score_env
     with pytest.raises(SystemExit) as e:
