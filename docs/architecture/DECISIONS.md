@@ -130,6 +130,13 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   aviso. Sólo biblioteca estándar.
 - **Evidencia:** tests de `tests/test_model_card.py` (escenarios SC1–SC10 de `docs/designs/T-150.md`).
 - **Cómo revertirla:** los adaptadores vuelven a leer los pesos directamente; no hay datos que migrar.
+- **Ampliación (T-200, 2026-11-30):** la ficha admite `base_weights`, lista opcional de pesos preentrenados de
+  partida `{name, sha256, license}` (vacía = entrenado desde cero; ausente = fichas de T-150, se trata como
+  vacía; el esquema sigue en v1). Un elemento incompleto o con SHA-256 mal formado es `invalid_card`. En
+  producción `load_weights` rechaza con `base_weights_license` un peso base cuya licencia, normalizada como la de
+  los datasets, no está en `ALLOWED_LICENSES` (AGPL-3.0, vacía, desconocida, no ASCII); investigación avisa.
+  Motivo: un modelo afinado desde pesos AGPL o sin licencia hereda sus obligaciones aunque sus datasets sean
+  limpios. Ampliar la lista de permitidas sigue siendo decisión del usuario.
 
 ## ADR-014 — `ffmpeg`/`ffprobe` como binarios del sistema para leer vídeo (T-032)
 
