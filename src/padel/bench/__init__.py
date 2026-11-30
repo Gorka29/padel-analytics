@@ -5,5 +5,7 @@
 - `tracking`: HOTA, IDF1, MOTA, ID switches, fragmentaciones.
 - `stats`: IC95 por bootstrap por rally; latencia p50/p95/p99 tras calentamiento.
 - `result`: fichero `padel-bench-result/v1`.
+- `manifest`: spec, manifiesto congelado (`freeze`/`verify`), fugas por unidad (T-131).
+- `phash`: pHash de 64 bits (DCT) y distancia de Hamming para casi-duplicados (T-131).
 - `score`: puntuación de ficheros `detections.jsonl` (GT y predicción).
 """

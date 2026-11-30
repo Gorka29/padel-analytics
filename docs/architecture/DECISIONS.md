@@ -78,7 +78,16 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-008 — Splits por partido y sesión, con manifiestos congelados
 
-- **Estado:** propuesta.
+- **Estado:** aceptada (T-131; antes propuesta).
+- **Decisión:** cada conjunto se describe en una spec JSON (`padel-bench-spec/v1`: clips, rangos de fotogramas
+  incluidos, unidad partido/sesión, split) y `padel bench manifest freeze` la congela en
+  `benchmarks/manifests/<set>@<version>.json` (`padel-bench-manifest/v1`, JSON canónico, SHA-256 de vídeo y
+  etiquetas, recuentos del pHash). Se rechaza al congelar la misma unidad o el mismo vídeo en dos splits y todo
+  par de fotogramas de splits distintos a Hamming ≤ 6 (pHash DCT de 64 bits, numpy/scipy). `verify` compara spec y
+  ficheros actuales con el manifiesto; `bench score` sólo da `valid` con manifiesto verificado, pHash hecho y GT
+  incluido. Un manifiesto congelado no se sobrescribe. Diseño: `docs/designs/T-131.md`.
+- **Cómo revertirla:** relajar una regla (p. ej. el mismo vídeo en dos splits) exige un ADR nuevo con medidas
+  sobre el conjunto real (T-132/T-134).
 - **Motivo:** dos de los tres resultados publicados de pelota tienen fuga por split aleatorio de fotogramas
   (`REPOSITORY_AUDIT.md`).
 

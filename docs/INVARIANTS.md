@@ -38,6 +38,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
 - **NaN y huecos** — una detección perdida es un hueco explícito (None/NaN) que se interpola o se marca; nunca un
   cero ni un valor inventado. — Violación: `np.nan_to_num` silencioso, rellenar con (0, 0).
+- **Benchmarks con manifiesto congelado** — un resultado `valid` exige un manifiesto `benchmarks/manifests/<set>@<version>.json` que `verify` acepta (SHA-256 de vídeo y etiquetas, clips y rangos),
+  con control pHash hecho (`phash` no nulo), sin la misma unidad (partido/sesión) ni el mismo vídeo en dos splits,
+  y con el GT puntuado entre sus etiquetas. Un manifiesto congelado nunca se sobrescribe: un cambio es versión
+  nueva. — `src/padel/bench/manifest.py`, `phash.py`, `cli.py`; ADR-008. — Violación: `valid` sin `--manifest`,
+  con `phash: null`, o reescribir un manifiesto existente con otro contenido.
 
 ## Dependencias y GPU
 

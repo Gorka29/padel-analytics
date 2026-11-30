@@ -111,7 +111,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `benchmarks/suites/*.yaml` (conjunto@versión, componentes, tolerancias), ejecución de un adaptador de
   modelo sobre los clips del manifiesto, registro de entorno (commit, lockfile, CUDA/cuDNN/TensorRT, GPU,
   hash de pesos, semillas), latencia con 3 repeticiones y run de MLflow. Hoy existe `padel bench score`.
-- [ ] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
+- [x] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
   Alcance (PO, sprint 4): la herramienta, probada con un conjunto sintético en un directorio temporal (ficheros
   de vídeo/etiquetas falsos y fotogramas generados con numpy). Congelar los manifiestos reales de PT100 y PadelVic

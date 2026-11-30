@@ -26,6 +26,13 @@ con `PV-main`, y nunca sólo con PT100.
 3. **Control de casi-duplicados:** hash perceptual (pHash) de los fotogramas muestreados. Se rechaza el split si
    un fotograma de test está a distancia de Hamming ≤ 6 de uno de train. Es relevante para el material de
    highlights.
+   Herramienta (T-131, `padel.bench.manifest`/`phash`): una *spec* JSON (`padel-bench-spec/v1`) describe los clips;
+   `padel bench manifest freeze --spec S --root R` escribe `benchmarks/manifests/<set>@<version>.json`
+   (`padel-bench-manifest/v1`: SHA-256 de vídeos y etiquetas, rangos, unidad y split, resultado del pHash de 64
+   bits; sin fecha ni rutas absolutas; nunca se sobrescribe, un cambio es versión nueva) y rechaza la misma
+   unidad o el mismo vídeo en dos splits y los pares a Hamming ≤ 6. `padel bench manifest verify --manifest M
+   --spec S --root R` comprueba el conjunto; `padel bench score --manifest M --spec S --data-root R` sólo da
+   `valid` si `verify` lo acepta, el manifiesto trae pHash, el dataset coincide y el GT es una etiqueta del split.
 4. **El test de `OWN-cam` no se mira** durante el desarrollo: sólo se usa en evaluaciones etiquetadas como
    `release`.
 
