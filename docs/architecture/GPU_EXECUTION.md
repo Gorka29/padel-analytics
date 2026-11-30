@@ -33,7 +33,7 @@ Desde el Mac mini, sin sentarse delante del PC:
 ```
 Mac mini                                         PC (WSL2 Ubuntu)
 ────────                                         ────────────────
-gpuq submit job.yaml ──ssh──▶ ~/padel/queue/pending/<id>/job.json
+gpuq submit job.json ──ssh──▶ ~/padel/queue/pending/<id>/job.json
 gpuq status / logs   ──ssh──▶ worker (1 proceso, flock ~/padel/queue/gpu.lock)
 gpuq cancel <id>     ──ssh──▶   └─ ejecuta en su propio process group
 gpuq fetch <id>      ◀─rsync─ ~/padel/queue/done/<id>/{result.json, metrics.json, logs, artefactos}
@@ -41,10 +41,11 @@ MLflow server (Mac)  ◀─HTTP── el trabajo registra parámetros, métricas
                               nvidia-smi --query-gpu … -l 1 → gpu.csv (por trabajo)
 ```
 
-### Cola `gpuq` (por implementar: T-161)
+### Cola `gpuq` (implementada en T-161, local; despliegue en T-162; diseño: `docs/designs/T-161.md`, ADR-016)
 
 - **Estado en el sistema de ficheros:** `pending/ → running/ → done/ | failed/ | cancelled/`. Un directorio por
-  trabajo con `job.json` (comando, commit, dataset, prioridad, presupuesto en minutos de GPU, `resume_from`).
+  trabajo con `job.json` (comando, commit, dataset, prioridad, `max_gpu_minutes`, `resume_from`; JSON y no YAML
+  para no añadir dependencias).
 - **Worker único** con `flock`: garantiza un trabajo de GPU a la vez. Lanza el trabajo con
   `setsid`, para poder cancelar el grupo de procesos completo.
 - **Cancelación:** `SIGTERM` al grupo y, tras 60 s de gracia, `SIGKILL`. Estado `cancelled` con los logs
@@ -53,8 +54,11 @@ MLflow server (Mac)  ◀─HTTP── el trabajo registra parámetros, métricas
   - los entrenamientos guardan checkpoint por época en `~/padel/runs/<id>/ckpt/`;
   - `gpuq resume <id>` crea un trabajo nuevo con `resume_from`;
   - las inferencias largas se trocean por segmentos idempotentes, saltando los ya hechos.
-- **Presupuesto:** cada trabajo declara `max_gpu_minutes`. El worker lo mata al superarlo y acumula el gasto
-  semanal en `ledger.csv`. Si se supera el límite semanal, los trabajos nuevos quedan en `pending` con el motivo.
+- **Presupuesto (ADR-015/016):** cada trabajo declara `max_gpu_minutes` y el worker lo mata al superarlo. El gasto
+  se anota en `ledger.csv` en € (minutos × tarifa del día) y el límite principal es **diario en €** (4 €/día);
+  el semanal es opcional. Antes de reclamar un trabajo se reserva su coste máximo: si no cabe, queda en `pending`
+  con `blocked.json` y el motivo. Tarifa y presupuesto no tienen valor por defecto: sin ellos el worker no
+  ejecuta nada y sale con código 2 (falla cerrado).
 - **Errores:**
   - código de salida + últimas 200 líneas en `result.json`;
   - un OOM de CUDA se clasifica como `oom` y sugiere reducir el batch;

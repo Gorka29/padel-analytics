@@ -260,7 +260,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Resuelta 2026-11-30 sin inventario (decisión del usuario, ADR-015): en la fase 0 la GPU es **RunPod con una
   RTX 4090**, presupuesto inicial de **4 €/día**; el PC con la 3080 y las opciones A/B/C quedan aplazados. Si se
   retoma el PC, tarea nueva con este mismo inventario.
-- [ ] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
+- [x] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
   Implementación y tests locales con un "trabajo GPU" simulado (sleep + checkpoints). Sin desplegar.
   Criterio (sprint 3), local y sin GPU (el transporte SSH/rsync y el despliegue son de T-162), según
   `GPU_EXECUTION.md` («Cola `gpuq`»), con trabajos simulados de Python en un directorio de cola temporal:
@@ -278,13 +278,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
     segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
   - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
-- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161) #human #gpu
+- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. Criterio: pod con volumen persistente
   (`/workspace/padel`) unido a la tailnet; `gpuq` lanza trabajos por SSH desde el Mac; el presupuesto de
   4 €/día (`ledger.csv`, tarifa del día en `configs/remote.env`) deja en `pending` los trabajos que lo superan;
   el pod se para cuando la cola está vacía; el almacenamiento del volumen no cuenta en los 4 €/día; las
   grabaciones propias se borran del volumen a la semana de subirlas. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
   (ignorado por git) o en los secretos de RunPod; ninguna instancia se lanza sin el presupuesto configurado.
+- [ ] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
+  Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
+  un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
+  (`src/padel/gpuq/worker.py`) le enviaría TERM/KILL y cobraría `orphan_kill`. Criterio: `proc.json` guarda la hora
+  de arranque del proceso y su cmdline (o el boot id); antes de señalar se comparan con `/proc` (o `ps`) y, si no
+  coinciden, el trabajo se trata como huérfano ya muerto (sin señal). Test con un pgid reutilizado por un proceso
+  ajeno que no recibe ninguna señal. Incluye los LOW de T-161: (1) ventana Popen→`proc.json` sin cubrir; (2) la
+  reserva de coste no incluye `grace_s`; (3) `gpuq top` sin `running` elige `done[-1]` por (estado, id) en vez del
+  trabajo más reciente.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.

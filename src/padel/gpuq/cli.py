@@ -1,0 +1,115 @@
+"""CLI `gpuq`: submit, status, logs, cancel, resume, worker, top."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+from .config import BudgetNotConfigured, QueueConfig
+from .monitor import top
+from .queue import Queue
+from .spec import JobError, read_json
+from .worker import Worker
+
+
+def _root(arg: str | None) -> Path:
+    return Path(arg or os.environ.get("GPUQ_ROOT") or Path.home() / "padel" / "queue")
+
+
+def _budget_line(q: Queue) -> str:
+    b = q.budget()
+    if not b.configured:
+        return f"presupuesto sin configurar (missing={b.missing} invalid={b.invalid})"
+    line = f"presupuesto hoy: {b.spent_day_eur:.4f} / {b.daily_budget_eur:g} EUR"
+    if b.weekly_budget_eur is not None:
+        line += f" | semana: {b.spent_week_eur:.4f} / {b.weekly_budget_eur:g} EUR"
+    return line
+
+
+def _parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", help="directorio de la cola (o $GPUQ_ROOT)")
+    p = argparse.ArgumentParser(prog="gpuq", description="Cola de trabajos de GPU (ADR-016)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("submit", parents=[common]).add_argument("job")
+    sub.add_parser("status", parents=[common]).add_argument("--json", action="store_true")
+    s = sub.add_parser("logs", parents=[common])
+    s.add_argument("id")
+    s.add_argument("-n", type=int, default=200)
+    s = sub.add_parser("cancel", parents=[common])
+    s.add_argument("id")
+    s.add_argument("--wait", action="store_true")
+    sub.add_parser("resume", parents=[common]).add_argument("id")
+    sub.add_parser("worker", parents=[common]).add_argument("--drain", action="store_true")
+    sub.add_parser("top", parents=[common])
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    root = _root(args.root)
+    q = Queue(QueueConfig.load(root))
+    try:
+        if args.cmd == "submit":
+            print(q.submit(read_json(Path(args.job))))
+        elif args.cmd == "status":
+            rows = q.status()
+            if args.json:
+                print(json.dumps({"jobs": [asdict(r) for r in rows],
+                                  "budget": asdict(q.budget())}, indent=2))  # fmt: skip
+            else:
+                for r in rows:
+                    print(f"{r.state:<9} {r.id}  prio={r.priority}  reason={r.reason}  "
+                          f"min={r.gpu_minutes}  eur={r.eur}")  # fmt: skip
+                print(_budget_line(q))
+                w = q.budget().fs_warning
+                if w:
+                    print(f"AVISO: {w}")
+        elif args.cmd == "logs":
+            print("\n".join(q.logs(args.id, args.n)))
+        elif args.cmd == "cancel":
+            state = q.cancel(args.id)
+            if args.wait and state == "cancelling":
+                while (q.find(args.id) or ("running", None))[0] == "running":
+                    time.sleep(0.1)
+                state = q.find(args.id)[0]  # type: ignore[index]
+            print(state)
+        elif args.cmd == "resume":
+            print(q.resume(args.id))
+        elif args.cmd == "worker":
+            w = Worker(q)
+            fs = q.budget().fs_warning
+            if fs:
+                print(f"[gpuq] AVISO: {fs}", file=sys.stderr)
+            w.run(drain=args.drain)
+            if args.drain:
+                blocked = [s for s in q.status() if s.state == "pending" and s.reason]
+                if blocked:
+                    print(f"presupuesto agotado o trabajos bloqueados: {len(blocked)} pendientes")
+        elif args.cmd == "top":
+            running = [s for s in q.status() if s.state == "running"]
+            done = [s for s in q.status() if s.state in ("done", "failed", "cancelled")]
+            target = running[0] if running else (done[-1] if done else None)
+            stats = top(q.dir(target.state) / target.id / "gpu.csv") if target else None
+            if stats is None:
+                print("sin datos de GPU")
+            else:
+                print(f"{target.id} ({target.state})")  # type: ignore[union-attr]
+                for k, v in stats.items():
+                    print(f"{k:<10} media={v['mean']:.1f} max={v['max']:.1f}")
+    except BudgetNotConfigured as e:
+        print(f"gpuq: ERROR {e}", file=sys.stderr)
+        return 2
+    except (JobError, ValueError, OSError) as e:
+        print(f"gpuq: ERROR {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

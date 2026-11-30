@@ -199,3 +199,28 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   representativas. Los motores TensorRT se generan en el pod y se cachean por GPU y versión de TRT.
 - **Cómo revertirla:** retomar el PC con una tarea nueva de inventario (el de T-160) y desplegar `gpuq` allí; la
   cola no cambia.
+
+## ADR-016 — `gpuq`: cola GPU en el sistema de ficheros con `flock` y presupuesto en € que falla cerrado (T-161)
+
+- **Estado:** aceptada (diseño T-161, 2026-11-30). Aplica ADR-015 (host RunPod, 4 €/día de GPU).
+- **Contexto:** `GPU_EXECUTION.md` exige un solo trabajo de GPU a la vez, cancelar y reanudar, presupuesto y
+  monitorización, sin demonios ni servicios nuevos en el host y operable por `ssh`. ADR-015 fija el host (pod de
+  RunPod con RTX 4090 y volumen persistente) y un presupuesto de GPU de 4 €/día que aplica `gpuq` con su ledger.
+- **Decisión:**
+  - `padel.gpuq` guarda el estado en directorios (`pending/ → running/ → done|failed|cancelled/`) con
+    transiciones por `rename` atómico; sólo el worker que tiene `flock` sobre `gpu.lock` ejecuta y cierra
+    trabajos. Cada trabajo corre en su propio grupo de procesos (`start_new_session`) y se para con `SIGTERM` al
+    grupo y `SIGKILL` tras la gracia.
+  - Gasto = tiempo de pared del trabajo × tarifa en €/h vigente al empezar, anotado por fila en `ledger.csv`
+    (minutos, tarifa y €). Presupuesto diario en € (día UTC) y, opcional, semanal; un trabajo sólo se reclama si
+    su coste máximo (`max_gpu_minutes` × tarifa) cabe en lo que queda; si no, sigue en `pending` con el motivo.
+  - **Falla cerrado:** sin tarifa o sin presupuesto diario configurados (o con valores no válidos) el worker no
+    ejecuta nada y deja los pendientes con motivo `budget_not_configured`. No hay valor por defecto en el código:
+    los 4 €/día y la tarifa se declaran en la configuración de la cola en el host (fuera de git), que T-162
+    rellena desde la configuración remota.
+  - Telemetría por el binario `nvidia-smi` (como ADR-014 con `ffmpeg`). `job.json` en vez de YAML. Sólo
+    biblioteca estándar; POSIX (macOS en desarrollo, Linux en el pod). El estado vive en un disco del pod con
+    `flock` y `rename` locales (no un volumen de red montado por NFS/FUSE); el worker avisa si detecta uno.
+- **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md`.
+- **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
+  estado es legible a mano.
