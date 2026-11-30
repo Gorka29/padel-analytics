@@ -737,3 +737,15 @@ implementación de `main`.
   el test nuevo falla; restaurado, verde.
 - **Problemas:** ninguno. La cita «(T-200)» para pesos base se mantiene (T-200 aún no fusionada).
 - **Siguiente:** T-202 y T-200 (mismo `model_card.py`, en serie); T-202 puede copiar el patrón de marcadores.
+
+## 2026-11-30 — T-202 Formatos seguros en `load_weights`
+
+- **Hecho:** `padel.model_card.SAFE_WEIGHT_SUFFIXES = {.onnx, .safetensors}`, causa nueva `unsafe_format` (al final de
+  `REASONS`) y `_suffix_is_safe` (último sufijo, sin mayúsculas, falla cerrado ante no-ASCII). En producción se
+  rechaza antes de tocar el fichero (ni `read_bytes` ni `exists`); en investigación se acumula la primera y hay un
+  solo `ModelCardWarning`. `LICENSE_AUDIT.md` («Formatos seguros») cita la lista entre marcadores y un test la
+  compara con la constante (con casos de sensibilidad al quitar/añadir).
+- **Métricas:** `tests/test_safe_formats.py` 30 tests (SC1-SC6, SC8); `tests/test_model_card.py` verde (SC7 con la
+  nueva causa); gate completo 513 passed (26,4 s); ruff limpio.
+- **Problemas:** ninguno. No aplica `padel.sim` (comprobación de cumplimiento sobre ficheros).
+- **Siguiente:** T-200 (añade `base_weights_license` al final de `REASONS`; conflicto trivial de una línea).

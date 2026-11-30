@@ -48,6 +48,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     procedencia.
   - Se convierten a ONNX o safetensors.
   - Se registra su hash SHA-256 en `research/inventory/models.json`.
+- **Aplicación (T-202):** fuera del sandbox, `padel.model_card.load_weights` en modo producción sólo acepta
+  pesos con extensión de `SAFE_WEIGHT_SUFFIXES` (`.onnx`, `.safetensors`, sin distinguir mayúsculas) y rechaza el
+  resto con `unsafe_format` antes de leer el fichero; el modo investigación los carga con aviso. Ampliar la lista
+  es decisión del usuario.
 
 ## ADR-008 — Splits por partido y sesión, con manifiestos congelados
 
