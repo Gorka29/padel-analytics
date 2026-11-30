@@ -1,8 +1,10 @@
-"""CLI `padel`. De momento: `padel bench score` (T-130).
+"""CLI `padel`. De momento: `padel bench score` (T-130) y `padel bench cvat-gt` (T-121).
 
     padel bench score --gt gt.jsonl --pred pred.jsonl --suite ball@v1 --dataset S0-synthetic@v1 \\
         --model mi-modelo --host pc3080 [--events-gt e.json --events-pred e.json] \\
         [--latency lat.json] [--out benchmarks/results]
+
+    padel bench cvat-gt --cvat export.zip --fps 30 --gt gt.jsonl --events events.json
 
 `bench run` (suites versionadas, adaptadores de modelo y captura del entorno) es T-137.
 """
@@ -14,6 +16,7 @@ import json
 import sys
 from collections.abc import Sequence
 
+from padel.bench import cvat as cvatm
 from padel.bench import result as resm
 from padel.bench import score as scorem
 
@@ -35,6 +38,17 @@ def _bench_score(a: argparse.Namespace) -> int:
     )
     path = resm.write_result(a.out, res)
     print(path)
+    return 0
+
+
+def _bench_cvat_gt(a: argparse.Namespace) -> int:
+    try:
+        gt, ev = cvatm.convert(a.cvat, a.fps, a.gt, a.events)
+    except (cvatm.CvatFormatError, ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(gt)
+    print(ev)
     return 0
 
 
@@ -61,6 +75,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--out", default="benchmarks/results")
     s.set_defaults(func=_bench_score)
+    c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
+    c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
+    c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")
+    c.add_argument("--gt", required=True, help="salida detections.jsonl")
+    c.add_argument("--events", required=True, help="salida JSON de eventos")
+    c.set_defaults(func=_bench_cvat_gt)
     a = p.parse_args(argv)
     return a.func(a)
 
