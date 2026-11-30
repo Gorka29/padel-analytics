@@ -345,7 +345,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `lstsq` si pierde rango) y menos sobrecarga en la búsqueda. CPU en un núcleo
   (`scripts/experiments/ball_events_cpu.py`, 4 semillas × 20 golpes): 0,33 s por golpe de media
   (semilla más difícil 0,44 s; antes 1,5–2,8 s). Mismos aciertos en las 4 semillas. Gate: 42 s (3.13).
-- [ ] T-181 — Eventos de pelota: la semilla 7 de `ball_scenarios.shots` no cumple el criterio de T-003 en condiciones nominales (deps: T-003)
+- [x] T-181 — Eventos de pelota: la semilla 7 de `ball_scenarios.shots` no cumple el criterio de T-003 en condiciones nominales (deps: T-003)
   Hallado en T-028 (`scripts/experiments/ball_events_eval.py 20 7`, 1 px, 10 % de pérdidas; igual antes y
   después del núcleo compilado): botes 92,5 % (criterio ≥ 95 %), paredes 83 % (≥ 85 %; fondo lejano 4/7),
   3 falsos positivos «other». La semilla 5 queda justo en el límite (botes 95 %, paredes 93 %, 2 falsos
@@ -358,6 +358,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de antes del cambio (tabla antes/después por semilla en `docs/progress/T-181.md`), los falsos positivos totales
   no suben, y el tiempo medio por golpe (`ball_events_cpu.py`) no sube más de un 20 %. La semilla 7 entra en un
   test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
+  Resultado: semillas 0–7 todas cumplen; semilla 7 botes 92,5 → 95 %, paredes 83 → 90 %; FP totales 8 → 4; CPU
+  ~+5–10 % (`docs/progress/T-181.md`).
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold

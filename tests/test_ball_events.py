@@ -219,3 +219,79 @@ def test_compiled_fit_matches_numpy_reference(cam):
                         np.testing.assert_allclose(x, y, rtol=1e-7, atol=1e-7)
     assert n_ok > 300 and n_unanchored > 30  # se han probado de verdad ambos tipos de cadena
 
+
+
+# ------------------------------------------------------------------ T-181: dos contactos con plano seguidos
+
+
+def _det_case(cam, p0, v0, seed, drop=0.10):
+    """Golpe determinista con `simulate_ball` (1 px de ruido y pérdidas con semilla fija);
+    termina 0,4 s después del último evento real."""
+    t, xyz, events = simulate_ball(p0, v0, 2.0, fps=FPS)
+    keep = t <= events[-1].t + 0.4
+    t, xyz = t[keep], xyz[keep]
+    rng = np.random.default_rng(seed)
+    uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
+    uv[rng.random(len(t)) < drop] = np.nan
+    return t, uv, [e for e in events if e.t <= t[-1]]
+
+
+def _match_all(events, true_events, tol=2.0):
+    """Cada evento real tiene uno predicho del mismo tipo (y pared) a ≤ `tol` fotogramas."""
+    missing = []
+    for e in true_events:
+        kind = "bounce" if e.kind == "bounce" else "wall"
+        if not any(p.kind == kind and (kind == "bounce" or p.wall == e.wall)
+                   and abs(p.t - e.t) * FPS <= tol for p in events):
+            missing.append((e.kind, e.wall, round(e.t * FPS, 2)))
+    return missing
+
+
+# (p0, v0, semilla de ruido, separación real pared→bote en fotogramas): elegidos con un barrido
+# aleatorio (docs/progress/T-181.md) entre los que fallan sin pares de contactos
+_WALL_THEN_BOUNCE = [
+    ([4.4281, 9.7207, 0.472], [1.2442, 7.4091, 1.795], 328, 3.0),
+    ([6.8848, 11.3734, 0.7534], [0.0615, 7.9811, 0.0279], 68, 10.3),
+]
+
+
+@pytest.mark.parametrize("p0,v0,seed,gap", _WALL_THEN_BOUNCE)
+def test_back_wall_followed_by_a_bounce(cam, calib, p0, v0, seed, gap):
+    """SC3 (T-181): pared del fondo y bote a ≈ 3 y ≈ 10 fotogramas: ninguno se puede insertar
+    solo (el arco siguiente no explicaría el otro); se proponen los dos a la vez."""
+    t, uv, true_events = _det_case(cam, p0, v0, seed)
+    wall = next(e for e in true_events if e.kind == "wall")
+    after = next(e for e in true_events if e.kind == "bounce" and e.t > wall.t)
+    assert (after.t - wall.t) * FPS == pytest.approx(gap, abs=0.5)  # la separación es la del caso
+    events = track_ball(t, uv, calib).events
+    assert _match_all(events, true_events) == [], [(p.kind, p.wall, round(p.t * FPS, 2)) for p in events]
+    assert not [p for p in events if p.kind == "other"]
+
+
+# el golpe 15 de la semilla 7 (bote, pared lateral, pared del fondo, bote) necesita cuatro contactos a
+# la vez y no se recupera (docs/progress/T-181.md): no entra aquí
+@pytest.mark.parametrize("seed,idx", [(7, 3), (7, 9), (5, 6)])
+def test_double_contact_shots_of_the_sweep(calib, seed, idx):
+    """SC4 (T-181): golpes concretos de `shots(20, seed)` con dos contactos con plano seguidos
+    (pared lejana + bote, bote + pared lateral, esquina): los eventos reales emparejados (±4 f)
+    con el plano correcto y sin ningún evento de más."""
+    s = shots(20, seed=seed)[idx]
+    events = track_ball(s.t, s.uv, calib).events
+    r = evaluate([s], [events])
+    assert r["bounce_recall"] == 1.0 and r["false_pos"] == 0, (r, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in events])
+    assert r["wall_recall"] == 1.0 and r["wall_name_acc"] == 1.0, r
+
+
+def test_t181_seed7_acceptance_criterion(calib):
+    """SC5 (T-181): la semilla 7 (la más difícil) cumple por sí sola el criterio de T-003, con
+    las mismas aserciones que `test_t003_acceptance_criterion`."""
+    S = shots(20, seed=7)
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
+        events = list(pool.map(_events_of, [(s.t, s.uv, calib) for s in S]))
+    r = evaluate(S, events)
+    assert r["bounce_recall"] >= 0.95, r
+    assert r["bounce_pos_err_mean"] < 0.25, r
+    assert r["bounce_time_err_max"] <= 2, r
+    assert r["wall_recall"] >= 0.85, r
+    assert r["wall_name_acc"] >= 0.95, r
+    assert r["false_pos"] <= 0.05 * r["pred"], r
