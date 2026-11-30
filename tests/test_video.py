@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -191,3 +192,51 @@ def test_sc9_nucleo_ligero():
         check=True, capture_output=True, text=True,
     ).stdout.strip()
     assert out == "False"
+
+
+# --- RTSP simulado (SC6-SC7): sin ffmpeg real ni red ---------------------------------
+
+FAKES = Path(__file__).parent / "fakes"
+URL = "rtsp://camara.invalid/stream"
+
+
+def _rtsp_reader(monkeypatch, tmp_path, **env):
+    monkeypatch.setenv("FAKE_FFMPEG_ARGV_LOG", str(tmp_path / "argv"))
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    return VideoReader(
+        URL, ffmpeg=str(FAKES / "fake_ffmpeg.py"), ffprobe=str(FAKES / "fake_ffprobe.py")
+    )
+
+
+def test_sc6_rtsp_simulado(monkeypatch, tmp_path):
+    r = _rtsp_reader(monkeypatch, tmp_path, FAKE_FFMPEG_FRAMES="10")
+    assert r.info.fps == Fraction(25)
+    assert (r.info.height, r.info.width) == (180, 320)
+    assert r.info.is_stream
+    with r:
+        frames = list(r)
+    assert len(frames) == 10
+    for k, f in enumerate(frames):
+        assert f.index == k
+        assert f.timestamp == k / 25
+        assert (f.image == k).all()
+    for name in ("ffmpeg", "ffprobe"):
+        argv = json.loads((tmp_path / f"argv.{name}").read_text())
+        assert argv[argv.index("-rtsp_transport") + 1] == "tcp"
+        assert "-timeout" in argv
+        assert argv[argv.index("-i") + 1] == URL
+
+
+def test_sc7_rtsp_fallo(monkeypatch, tmp_path):
+    r = _rtsp_reader(monkeypatch, tmp_path, FAKE_FFMPEG_FAIL="1")
+    with pytest.raises(VideoError, match="Connection refused"), r:
+        list(r)
+    assert r._proc.returncode is not None
+
+
+def test_esquema_no_soportado():
+    with pytest.raises(VideoError, match="esquema no soportado"):
+        probe("http://example.invalid/v.mp4")
+    with pytest.raises(VideoError, match="esquema no soportado"):
+        VideoReader("udp://127.0.0.1:1234")

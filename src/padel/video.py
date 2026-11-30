@@ -23,11 +23,13 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlparse
 
 import numpy as np
 
 _MAX_FPS = 240
 _PIXEL_FORMATS = ("rgb24", "bgr24")
+_STREAM_SCHEMES = {"rtsp", "rtsps"}
 
 
 class VideoError(RuntimeError):
@@ -63,20 +65,45 @@ def _fraction(text: object) -> Fraction | None:
     return f if 0 < f <= _MAX_FPS else None
 
 
-def _source_arg(source: str | Path) -> str:
-    """Ruta local resuelta (no se interpreta como opción)."""
-    return str(Path(source).resolve())
+def _is_stream(source: str | Path) -> bool:
+    """True para RTSP; lanza `VideoError` ante cualquier otro esquema de red."""
+    scheme = urlparse(str(source)).scheme
+    if scheme in _STREAM_SCHEMES:
+        return True
+    if len(scheme) > 1:  # una letra = unidad de Windows
+        raise VideoError(f"esquema no soportado: {scheme!r} ({source})")
+    return False
 
 
-def probe(source: str | Path, *, ffprobe: str = "ffprobe", timeout: float = 15.0) -> VideoInfo:
+def _source_arg(source: str | Path, is_stream: bool) -> str:
+    """URL tal cual, o ruta local resuelta (no se interpreta como opción)."""
+    return str(source) if is_stream else str(Path(source).resolve())
+
+
+def _input_options(is_stream: bool, rtsp_transport: str, io_timeout: float) -> list[str]:
+    if not is_stream:
+        return []
+    return ["-rtsp_transport", rtsp_transport, "-timeout", str(int(io_timeout * 1e6))]
+
+
+def probe(
+    source: str | Path,
+    *,
+    ffprobe: str = "ffprobe",
+    timeout: float = 15.0,
+    rtsp_transport: str = "tcp",
+    io_timeout: float = 10.0,
+) -> VideoInfo:
     """Sondea tamaño y fps con ffprobe. Lanza `VideoError` con la causa si falla."""
     src = str(source)
-    if not Path(src).exists():
+    stream = _is_stream(src)
+    if not stream and not Path(src).exists():
         raise VideoError(f"No such file: {src}")
     cmd = [
-        ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+        ffprobe, "-v", "error", *_input_options(stream, rtsp_transport, io_timeout),
+        "-select_streams", "v:0", "-show_entries",
         "stream=width,height,r_frame_rate,avg_frame_rate,codec_name", "-of", "json",
-        _source_arg(src),
+        "-i", _source_arg(src, stream),
     ]
     try:
         res = subprocess.run(
@@ -103,7 +130,7 @@ def probe(source: str | Path, *, ffprobe: str = "ffprobe", timeout: float = 15.0
         w, h = int(s["width"]), int(s["height"])
     except (KeyError, TypeError, ValueError) as e:
         raise VideoError(f"tamaño no disponible en {src}") from e
-    return VideoInfo(w, h, fps, src, False, avg)
+    return VideoInfo(w, h, fps, src, stream, avg)
 
 
 class VideoReader:
@@ -120,6 +147,8 @@ class VideoReader:
         pixel_format: str = "rgb24",
         ffmpeg: str = "ffmpeg",
         ffprobe: str = "ffprobe",
+        rtsp_transport: str = "tcp",
+        io_timeout: float = 10.0,
     ) -> None:
         if pixel_format not in _PIXEL_FORMATS:
             raise VideoError(f"pixel_format {pixel_format!r} no soportado: {_PIXEL_FORMATS}")
@@ -127,8 +156,11 @@ class VideoReader:
         self._ffmpeg = ffmpeg
         self._proc: subprocess.Popen | None = None
         self._stderr = None
-        self.info = probe(source, ffprobe=ffprobe)
-        self._source = _source_arg(source)
+        self.info = probe(
+            source, ffprobe=ffprobe, rtsp_transport=rtsp_transport, io_timeout=io_timeout
+        )
+        self._source = _source_arg(source, self.info.is_stream)
+        self._input_opts = _input_options(self.info.is_stream, rtsp_transport, io_timeout)
 
     def __enter__(self) -> Self:
         return self
@@ -139,7 +171,7 @@ class VideoReader:
     def _command(self) -> list[str]:
         return [
             self._ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-noautorotate",
-            "-i", self._source, "-map", "0:v:0", "-an", "-sn", "-fps_mode", "passthrough",
+            *self._input_opts, "-i", self._source, "-map", "0:v:0", "-an", "-sn", "-fps_mode", "passthrough",
             "-f", "rawvideo", "-pix_fmt", self.pixel_format, "-",
         ]
 
