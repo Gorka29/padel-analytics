@@ -149,3 +149,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   compilación) se revisa al empaquetar la imagen de producción.
 - **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-032.md`.
 - **Cómo revertirla:** sustituir `padel.video` por otro lector con la misma interfaz (`VideoReader`, `Frame`).
+
+## ADR-015 — `gpuq`: cola GPU en el sistema de ficheros con `flock`, sólo stdlib y POSIX (T-161)
+
+- **Estado:** aceptada (diseño T-161, 2026-11-30).
+- **Contexto:** `GPU_EXECUTION.md` exige un solo trabajo de GPU a la vez, cancelar y reanudar, presupuesto y
+  monitorización, sin demonios ni servicios nuevos en el anfitrión y operable por `ssh`.
+- **Decisión:** `padel.gpuq` guarda el estado en directorios (`pending/ → running/ → done|failed|cancelled/`)
+  con transiciones por `rename` atómico; sólo el worker que tiene `flock` sobre `gpu.lock` ejecuta y cierra
+  trabajos. Cada trabajo corre en su propio grupo de procesos (`start_new_session`) y se para con `SIGTERM` al
+  grupo y `SIGKILL` tras la gracia. El gasto es tiempo de pared en `ledger.csv`. La telemetría usa el binario
+  `nvidia-smi` (como ADR-014 con `ffmpeg`). `job.json` en vez de YAML. Sólo biblioteca estándar; POSIX (macOS
+  en desarrollo, Linux/WSL2 en el PC); el estado debe vivir en un sistema de ficheros local (no NFS ni `/mnt/c`).
+- **Evidencia:** escenarios SC1–SC12 de `docs/designs/T-161.md`.
+- **Cómo revertirla:** otra implementación con la misma CLI y el mismo `job.json`; el estado es legible a mano.
