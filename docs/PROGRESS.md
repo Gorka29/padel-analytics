@@ -699,3 +699,26 @@ implementación de `main`.
 - **Revisión:** `version` se compara exacta (`1.0` y `true` rechazados) y las licencias no ASCII (`mıt`, `ſ`) nunca se normalizan a una permitida.
 - **Problemas / riesgos abiertos:** sin adaptadores todavía (la regla sólo protege cuando B-01/ADR-006 los hagan cargar por `load_weights`); un modelo afinado desde pesos AGPL o sin licencia pasa como `production`; la ficha no tiene ancla de confianza; `.pt`/pickle no se rechazan por extensión; `ALLOWED_LICENSES` no está documentada.
 - **Siguiente:** T-200 (`base_weights`), T-201 (ancla de confianza), T-202 (extensiones inseguras), T-203 (fuente única de licencias); adaptadores de `Detector` usando `load_weights`; revisar `LicenseRef-padel-own` antes del SaaS.
+
+## 2026-11-30 — Sprint 1 cerrado
+
+- **Objetivo:** harness fiable y medido (tests del hook Stop y de `dev_loop.sh` con `claude` simulado, registro de
+  consumo y presupuesto semanal) y cumplimiento automático antes de los modelos (gate de licencias de
+  dependencias y fichas de modelo que bloquean pesos `research_only` en producción).
+- **Hecho (4/4, todas mergeadas en `main`):**
+  - T-199 (PR #10): 12 tests nuevos (SG1-SG5, DL1-DL7); gate rápido 23,2 s (umbral 90 s).
+  - T-151 (PR #11): `license_gate.py`, 65 tests propios tras tres rondas de revisión de PR; gate 413 passed;
+    SC8 real con código 0 (numpy, scipy, numba, llvmlite sin `UNKNOWN`).
+  - T-170 (PR #12): `ledger.py` y `WEEKLY_TURN_BUDGET` (código 3); gate 28,4 s (umbral 90 s); RG en Linux sólo
+    medido por el CI. Corrección posterior en PR #14 (T-196): un paso con varios eventos `result` ya no cuenta
+    como fallo y el ledger suma todos los turnos (caso real de la primera noche: 21 turnos, antes 3).
+  - T-150 (PR #13): `padel.model_card.load_weights`, 37 tests (SC1-SC10); gate 437 + 37 en verde.
+- **No hecho:** nada del alcance. Fuera de él quedan abiertos los riesgos de T-150 (pesos base sin licencia,
+  formatos pickle, lista de licencias sin documentar, ficha sin ancla de confianza) y el gate de licencias, que
+  no corre en el CI (T-151 «Siguiente»).
+- **Lecciones:** la revisión de PR encontró falsos negativos reales del clasificador de licencias (tres rondas en
+  T-151); el fallo de varios `result` sólo apareció en ejecución desatendida real.
+- **Backlog:** nueva T-204 (gate de licencias en el CI); criterios medibles para T-200, T-202, T-203 y T-032.
+- **Sprint 2 (2026-11-30 → 2026-12-07):** «Listos para el primer modelo»: T-203, T-202, T-200 (en este orden:
+  las tres tocan `model_card.py` y deben ir en serie), T-204 (CI, rol infra) y T-032 (lector de vídeo).
+  Fuera por ser del usuario: T-201 (ancla de confianza, `#human`), T-153 (ADR-006), T-160/T-162 (GPU propia).
