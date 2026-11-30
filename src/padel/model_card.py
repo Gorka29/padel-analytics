@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-REASONS = ("research_only", "missing_card", "sha_mismatch", "dataset_license", "invalid_card")
+REASONS = ("research_only", "missing_card", "sha_mismatch", "dataset_license", "invalid_card",
+           "base_weights_license")
 
 SCHEMA = "padel-model-card"
 VERSION = 1
@@ -54,6 +55,19 @@ class Dataset:
 
 
 @dataclass(frozen=True)
+class BaseWeights:
+    """Pesos preentrenados de los que parte el modelo (procedencia declarada).
+
+    `sha256` es declarativo: no se verifica contra ningún fichero. Su `license` se
+    comprueba con la misma lista que la de los datasets.
+    """
+
+    name: str
+    sha256: str
+    license: str
+
+
+@dataclass(frozen=True)
 class ModelCard:
     name: str
     weights_sha256: str
@@ -61,6 +75,7 @@ class ModelCard:
     training_commit: str
     usage: str
     mlflow_run_id: str | None = None
+    base_weights: tuple[BaseWeights, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -90,7 +105,11 @@ def _normalize_license(lic: str) -> str:
 
 
 def read_card(path: str | Path) -> ModelCard:
-    """Lee y valida la forma de una ficha; lanza `ModelCardError(("invalid_card",))`."""
+    """Lee y valida la forma de una ficha; lanza `ModelCardError(("invalid_card",))`.
+
+    `base_weights` es opcional: ausente o `[]` = entrenado desde cero; presente debe ser una
+    lista de `{name, sha256, license}` (`null` u otro tipo es `invalid_card`, falla cerrado).
+    """
     path = Path(path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -122,6 +141,22 @@ def read_card(path: str | Path) -> ModelCard:
         if not isinstance(dl, str):
             raise _invalid(f"campo 'datasets[{i}].license' debe ser un str")
         datasets.append(Dataset(dn, dl))
+    base_weights = []
+    if "base_weights" in raw:
+        bw_raw = raw["base_weights"]
+        if not isinstance(bw_raw, list):
+            raise _invalid("campo 'base_weights' debe ser una lista")
+        for i, b in enumerate(bw_raw):
+            if not isinstance(b, dict):
+                raise _invalid(f"campo 'base_weights[{i}]' debe ser un objeto")
+            bn, bs, bl = b.get("name"), b.get("sha256"), b.get("license")
+            if not isinstance(bn, str) or not bn.strip():
+                raise _invalid(f"campo 'base_weights[{i}].name' debe ser un str no vacío")
+            if not isinstance(bs, str) or not _SHA_RE.fullmatch(bs):
+                raise _invalid(f"campo 'base_weights[{i}].sha256' debe ser 64 hex")
+            if not isinstance(bl, str):
+                raise _invalid(f"campo 'base_weights[{i}].license' debe ser un str")
+            base_weights.append(BaseWeights(bn, bs.lower(), bl))
     commit = raw.get("training_commit")
     if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
         raise _invalid("campo 'training_commit' debe ser un sha de git (7-40 hex)")
@@ -131,7 +166,8 @@ def read_card(path: str | Path) -> ModelCard:
     usage = raw.get("usage")
     if usage not in USAGES:
         raise _invalid(f"campo 'usage' debe ser uno de {USAGES}")
-    return ModelCard(name, sha.lower(), tuple(datasets), commit, usage, run_id)
+    return ModelCard(name, sha.lower(), tuple(datasets), commit, usage, run_id,
+                     tuple(base_weights))
 
 
 def check(card: ModelCard | None, sha256: str) -> list[tuple[str, str]]:
@@ -144,6 +180,9 @@ def check(card: ModelCard | None, sha256: str) -> list[tuple[str, str]]:
     for d in card.datasets:
         if _normalize_license(d.license) not in ALLOWED_LICENSES:
             found.append(("dataset_license", f"dataset {d.name!r} con licencia {d.license!r} no permitida"))
+    for b in card.base_weights:
+        if _normalize_license(b.license) not in ALLOWED_LICENSES:
+            found.append(("base_weights_license", f"peso base {b.name!r} con licencia {b.license!r} no permitida"))
     if card.weights_sha256 != sha256.lower():
         found.append((
             "sha_mismatch",
