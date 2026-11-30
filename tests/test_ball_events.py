@@ -220,7 +220,6 @@ def test_compiled_fit_matches_numpy_reference(cam):
     assert n_ok > 300 and n_unanchored > 30  # se han probado de verdad ambos tipos de cadena
 
 
-
 # ------------------------------------------------------------------ T-181: dos contactos con plano seguidos
 
 

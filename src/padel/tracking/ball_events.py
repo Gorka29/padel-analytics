@@ -67,7 +67,7 @@ class EventParams:
     # fotogramas; ninguno se puede insertar solo (el arco siguiente no explicaría el otro)
     insert_pair_gaps: tuple[float, ...] = (3.0, 6.0, 12.0)  # fotogramas entre los dos
     insert_pair_top: int = 5  # propuestas de par que pasan a `refine_new`
-    # un par sólo se propone con cada contacto a menos de esto (fotogramas) de un candidato 2D
+    # un par sólo se propone con alguno de sus dos contactos a menos de esto (fotogramas) de un candidato 2D
     # (los candidatos del GLR quedan a ≲ 4 f del contacto real aun con contactos muy seguidos)
     insert_pair_cand_frames: float = 3.0
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
