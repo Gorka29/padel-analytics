@@ -50,6 +50,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
 - **Código de terceros** — nunca se ejecuta código de clones de investigación ni se cargan sus pickles fuera de un
   sandbox aprobado.
+- **Carga de pesos** — todo peso de modelo se carga con `padel.model_card.load_weights` y su ficha
+  `<pesos>.card.json`; el modo producción es el de defecto y el de investigación se pide explícitamente. —
+  `src/padel/model_card.py`, ADR-013. — Violación: un adaptador que abre `.onnx`/`.safetensors`/`.pt` por su
+  cuenta, o una variable de entorno que cambia el modo por defecto.
 
 ## Tests
 

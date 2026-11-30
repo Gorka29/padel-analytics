@@ -60,7 +60,8 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
    diseño: `detection/` está aislado.
 2. **Procedencia de pesos:** cada modelo entrenado se registra en MLflow con los datasets, sus licencias y el
    commit. Un modelo entrenado con PadelVic o con fotogramas de TV se marca `research_only` y el pipeline de
-   producción lo rechaza (T-150).
+   producción lo rechaza (T-150; ficha `.card.json` y
+   `padel.model_card.load_weights`, ver ADR-013 en `docs/architecture/DECISIONS.md`).
 3. **Formatos seguros:** los pesos de terceros sólo se cargan en sandbox y se convierten a ONNX o safetensors
    antes de usarse fuera del sandbox.
 4. Antes del SaaS: revisión legal (Ultralytics, Padex si se copia algo, origen de todos los datos y

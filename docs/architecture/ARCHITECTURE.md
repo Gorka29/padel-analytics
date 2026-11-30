@@ -45,7 +45,7 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | Calibración | `calib.json` (homografía + puntos de referencia + error) | por cámara y fecha |
 | Detecciones | `detections.jsonl[.gz]` (`padel.detections_io`) → Parquet cuando sea grande | Cabecera `padel-detections` v1 (`version`, `fps`, `image_size`, `meta`); lector/escritor validan, `.gz`, truncado tolerante (T-005) |
 | Tracks y eventos | Parquet + JSON de eventos | ídem |
-| Modelos | ONNX / safetensors + ficha (datasets, licencias, métricas, commit) | MLflow Model Registry |
+| Modelos | ONNX / safetensors + ficha `<pesos>.card.json` (datasets con licencia, SHA-256, commit, uso `production`/`research_only`); se cargan sólo con `padel.model_card.load_weights` (ADR-013) | MLflow Model Registry |
 
 ## Modos de ejecución
 
@@ -62,7 +62,7 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | `padel.court`, `padel.sim` | Hecho y testeado (T-001); cámara completa desde la homografía y validación de la calibración (ADR-005, T-008) |
 | `padel.tracking.players` | Tracker P1–P4 testeado en sintético (T-002) con punto de apoyo sin sesgo (T-007). Validar contra PadelTracker100 (B-02) |
 | `padel.tracking.ball`, `padel.tracking.ball_events` | Eventos de pelota con modelo balístico por tramos (T-003, ADR-005), sólo sintético; robustez en T-027, velocidad en T-028 |
-| `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01 |
+| `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01; los adaptadores cargan pesos por `padel.model_card.load_weights` (ADR-013) |
 | `padel.detections_io` | Formato de detecciones hecho (T-005, ver su docstring); lector FFmpeg / RTSP por hacer (T-032) |
 | `padel.bench` | Métricas del protocolo + `padel bench score` (T-130); `bench run` con suites por hacer (T-137) |
 | `padel.gpuq` | Por hacer: cola GPU remota (ver `GPU_EXECUTION.md`) |
