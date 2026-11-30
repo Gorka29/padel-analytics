@@ -169,6 +169,8 @@ def _case(tmp_path, kind):
         c["weights_sha256"] = hashlib.sha256(b"x").hexdigest()
     elif kind == "dataset_license":
         c["datasets"].append({"name": "NC", "license": "CC-BY-NC-4.0"})
+    elif kind == "base_weights_license":
+        c["base_weights"] = [{"name": "yolo11n", "sha256": "a" * 64, "license": "AGPL-3.0"}]
     elif kind == "invalid_card":
         del c["name"]
     if kind == "missing_card":
