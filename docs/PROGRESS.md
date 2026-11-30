@@ -770,7 +770,7 @@ implementación de `main`.
   rawvideo `rgb24`/`bgr24` con stderr a temporal, cierre sin huérfanos, RTSP con `-rtsp_transport tcp -timeout`
   (probado con dobles `tests/fakes/fake_ffmpeg.py`/`fake_ffprobe.py`), esquemas distintos de rtsp(s) rechazados.
   CI instala ffmpeg si falta; fila `padel.video` en ARCHITECTURE.
-- **Métricas:** `tests/test_video.py` 14 tests (SC1-SC9 + pixel_format inválido + esquema) en ~2 s. A: 75 fotogramas,
+- **Métricas:** `tests/test_video.py` 16 tests (SC1-SC9 + pixel_format inválido + esquema + truncado parametrizado con/sin +faststart + test_doble_iter_error) en ~2 s. A: 75 fotogramas,
   B (30000/1001): 90. En SC3, d(k) = 0,0 en los 8 casos (k = 0, 1, 37, N-1) y los vecinos k±1 dan 0,39-0,49, así que el
   mínimo único discrimina el desfase. Gate: 575 passed (28,3 s), ruff limpio.
 - **Problemas:** ninguno. Sin test de vídeo rotado ni VFR (fuera de criterio).
