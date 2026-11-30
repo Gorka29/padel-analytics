@@ -65,7 +65,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `image_size` y `meta`; lector perezoso, escritor en streaming, `.gz`, truncado tolerante, validación).
   La implementación paralela de `auto/dev` (`padel.io`) se descartó al integrar; se añadió `track_id`
   opcional por jugador para T-130.
-- [ ] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
+- [x] T-032 — `video.py`: lector FFmpeg por subprocess (fichero y RTSP), con fps/tamaño vía ffprobe; test con vídeo generado por ffmpeg (deps: —)
   Criterio (sprint 2), sin OpenCV ni torch en el núcleo: con un vídeo generado por `ffmpeg` en el test
   (`testsrc`, 640×360, 25 fps, 3 s, y otro a 30000/1001 fps) el lector devuelve fps y tamaño exactos de
   `ffprobe`, 75 fotogramas `uint8` (H, W, 3) con índice y marca de tiempo, y el fotograma k coincide con el que

@@ -137,3 +137,15 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   los datasets, no está en `ALLOWED_LICENSES` (AGPL-3.0, vacía, desconocida, no ASCII); investigación avisa.
   Motivo: un modelo afinado desde pesos AGPL o sin licencia hereda sus obligaciones aunque sus datasets sean
   limpios. Ampliar la lista de permitidas sigue siendo decisión del usuario.
+
+## ADR-014 — `ffmpeg`/`ffprobe` como binarios del sistema para leer vídeo (T-032)
+
+- **Estado:** aceptada (ingesta por FFmpeg prevista en `ARCHITECTURE.md` desde la semilla; diseño T-032).
+- **Contexto:** el pipeline necesita leer MP4 y RTSP con fps exacto, y el núcleo no puede usar OpenCV.
+- **Decisión:** `padel.video` invoca `ffmpeg` y `ffprobe` por `subprocess` (argv en lista, sin shell) y lee
+  rawvideo por stdout. No son dependencias Python: no van a `pyproject.toml` ni al gate de licencias; se instalan
+  en el sistema (CI: `apt-get install ffmpeg` si el runner no lo trae). No se usa PyAV ni ningún enlace a libav*.
+- **Licencia:** al ser un proceso aparte no se enlaza; la licencia del binario concreto (LGPL o GPL según
+  compilación) se revisa al empaquetar la imagen de producción.
+- **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-032.md`.
+- **Cómo revertirla:** sustituir `padel.video` por otro lector con la misma interfaz (`VideoReader`, `Frame`).
