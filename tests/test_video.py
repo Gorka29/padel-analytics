@@ -141,28 +141,63 @@ def test_sc5_aleatorio(tmp_path):
     assert len(str(e.value)) > len(str(p)) + 10
 
 
-def test_sc5_truncado(videos, tmp_path):
-    data = videos["A"].read_bytes()
+def _gen_faststart(path) -> None:
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         f"testsrc=size={W}x{H}:rate=25", "-t", "3", "-c:v", "libx264",
+         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)],
+        check=True,
+    )
+
+
+@pytest.mark.parametrize("faststart", [False, True])
+def test_sc5_truncado(videos, tmp_path, faststart):
+    """Sin faststart el moov falta y falla el probe; con faststart se llega a leer."""
+    if faststart:
+        src = tmp_path / "fs.mp4"
+        _gen_faststart(src)
+    else:
+        src = videos["A"]
+    data = src.read_bytes()
     p = tmp_path / "trunc.mp4"
     p.write_bytes(data[: len(data) // 2])
     reader = None
     frames = []
+    error = None
     try:
         reader = VideoReader(p)
-        frames = list(reader)
-    except VideoError:
-        pass
+        frames.extend(reader)  # extend añade uno a uno: se conservan los previos al error
+    except VideoError as e:
+        error = e
     finally:
         if reader is not None:
             reader.close()
-    if reader is not None and reader._proc is not None:
+    if error is not None:
+        assert str(p) in str(error)
+        assert len(str(error)) > len(str(p)) + 10
+    if faststart:
+        assert reader is not None  # el probe pasa: se ejerce la lectura
+    else:
+        assert reader is None and error is not None
+    if reader is not None:
         assert reader._proc.returncode is not None
-    assert len(frames) < 75 or reader is None
-    _, ref_frames = _read_all(videos["A"])
+        assert 0 < len(frames) < 75
+    _, ref_frames = _read_all(src)
     for f in frames:
         ref = ref_frames[f.index].image.astype(np.int16)
-        d = [np.abs(f.image.astype(np.int16) - ref).mean()]
-        assert d[0] <= 1.0
+        assert np.abs(f.image.astype(np.int16) - ref).mean() <= 1.0
+
+
+def test_doble_iter_error(videos):
+    r = VideoReader(videos["A"])
+    it = iter(r)
+    with pytest.raises(VideoError):
+        iter(r)
+    next(it)
+    pid = r._proc.pid
+    r.close()
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 def test_sc8_sin_huerfanos(videos):

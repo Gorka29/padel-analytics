@@ -156,6 +156,7 @@ class VideoReader:
         self._ffmpeg = ffmpeg
         self._proc: subprocess.Popen | None = None
         self._stderr = None
+        self._iterated = False
         self.info = probe(
             source, ffprobe=ffprobe, rtsp_transport=rtsp_transport, io_timeout=io_timeout
         )
@@ -192,8 +193,9 @@ class VideoReader:
         return VideoError(f"{msg} ({self.info.source})" + (f": {tail}" if tail else ""))
 
     def __iter__(self) -> Iterator[Frame]:
-        if self._proc is not None:
+        if self._iterated:
             raise VideoError("el lector ya se ha iterado")
+        self._iterated = True
         return self._frames()
 
     def _frames(self) -> Iterator[Frame]:
