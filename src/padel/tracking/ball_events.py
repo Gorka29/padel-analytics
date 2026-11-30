@@ -63,6 +63,13 @@ class EventParams:
     sweep_step: float = 0.5
     fine_step: float = 0.05  # fotogramas (refinado final, ± coarse_step)
     pair_gap_frames: tuple[float, ...] = (0.25, 0.5, 1.0, 1.5)  # separaciones de un par de contactos
+    # T-181: dos contactos con plano seguidos (pared lejana + bote, bote + pared lateral...) a 2–13
+    # fotogramas; ninguno se puede insertar solo (el arco siguiente no explicaría el otro)
+    insert_pair_gaps: tuple[float, ...] = (3.0, 6.0, 12.0)  # fotogramas entre los dos
+    insert_pair_top: int = 5  # propuestas de par que pasan a `refine_new`
+    # un par sólo se propone con alguno de sus dos contactos a menos de esto (fotogramas) de un candidato 2D
+    # (los candidatos del GLR quedan a ≲ 4 f del contacto real aun con contactos muy seguidos)
+    insert_pair_cand_frames: float = 3.0
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -311,6 +318,10 @@ class _Segmenter:
         # resultado final por (plano, instante exacto): la búsqueda repite los mismos instantes
         # de la rejilla miles de veces y el cálculo completo costaba ~20 % del total (T-028)
         self._plaus_exact: dict[tuple[str, float], bool] = {}
+        # resultado de la búsqueda de pares por cadena de contactos: las tres estrategias y
+        # `replace_free` llegan a menudo a la misma cadena (T-181)
+        self._pair_cache: dict[tuple, tuple[list[Contact], float] | None] = {}
+        self._cand = np.empty(0)  # candidatos 2D (los fija `run`)
 
     # ------------------------------------------------------------ plausibilidad (T-028)
     def plausible(self, plane: str, ts: float) -> bool:
@@ -430,6 +441,34 @@ class _Segmenter:
                                 and self.plausible(first, t1) and self.plausible(second, t2)):
                             yield [Contact(float(t1), first, 1.0), Contact(float(t2), second, 1.0)]
 
+    def _near_candidate(self, ts: float) -> bool:
+        """¿Hay un candidato 2D a ≤ `insert_pair_cand_frames` fotogramas de `ts`?"""
+        k = int(np.searchsorted(self._cand, ts))
+        d = min((abs(ts - self._cand[j]) for j in (k - 1, k) if 0 <= j < len(self._cand)), default=np.inf)
+        return d <= self.prm.insert_pair_cand_frames * self.dt
+
+    def insert_pair_options(self, a, b):
+        """Pares de contactos con plano nuevos dentro del intervalo (a, b) entre contactos
+        vecinos (T-181): pared→suelo, suelo→pared y pared→pared distintas (nunca suelo→suelo:
+        dos botes seguidos a tan pocos fotogramas no ocurren). Rejilla de `insert_step`
+        fotogramas para el primero y separaciones de `insert_pair_gaps` fotogramas."""
+        prm = self.prm
+        near = self._near_candidate
+        walls = [pl for pl in PLANES if pl != "floor"]
+        combos = ([("floor", w) for w in walls] + [(w, "floor") for w in walls]
+                  + [(w1, w2) for w1 in walls for w2 in walls if w1 != w2])
+        for t1 in np.arange(a + self.dt, b - 0.5 * self.dt, prm.insert_step * self.dt):
+            n1 = near(t1)
+            for gap in prm.insert_pair_gaps:
+                t2 = t1 + gap * self.dt
+                if t2 >= b - 0.5 * self.dt:
+                    break
+                if not (n1 or near(t2)):
+                    continue
+                for first, second in combos:
+                    if self.plausible(first, float(t1)) and self.plausible(second, float(t2)):
+                        yield [Contact(float(t1), first, 1.0), Contact(float(t2), second, 1.0)]
+
     def _try(self, contacts, cur_global, proposals, lo, hi, top=3, min_gain=1e-9):
         """Ordena `proposals` (listas completas de contactos) por coste local y acepta la
         primera de las `top` mejores que mejore el coste global. Devuelve (contactos, coste)."""
@@ -482,6 +521,7 @@ class _Segmenter:
         """Arranques múltiples con escalado: se para en el primero que explica los datos al
         nivel del ruido; si ninguno lo hace, se queda el de menor coste global."""
         best, best_cost = [], self.global_cost([])
+        self._cand = np.sort(np.asarray(cand_times, float))
         for strategy in ("planes", "with_free", "insert_only"):
             contacts = self.run_strategy(cand_times, strategy)
             cost = self.global_cost(contacts)
@@ -588,17 +628,67 @@ class _Segmenter:
                         if gain > prm.insert_min_gain:
                             scored.append((gain, trial))
             scored.sort(key=lambda x: -x[0])
-            accepted = False
+            # a. inserción individual con coste global finito que mejora
+            new = None
+            provisional = None
             for gain, trial in scored[:5]:
                 trial, g = self.refine_new(trial, contacts)
-                if g < cur - prm.insert_min_gain or (not np.isfinite(g) and gain > 2 * prm.insert_min_gain):
-                    contacts, cur, accepted = trial, g, True
-                    if cur < best_cost:
-                        best_contacts, best_cost = contacts, cur
+                if g < cur - prm.insert_min_gain:
+                    new = (trial, g)
                     break
-            if not accepted:
+                if provisional is None and not np.isfinite(g) and gain > 2 * prm.insert_min_gain:
+                    provisional = (trial, g)
+            # b. dos contactos con plano a la vez (T-181), sólo con coste global finito
+            if new is None:
+                new = self._insert_pair(contacts, cur, bounds)
+            # c. aceptación provisional (cadena inválida pero mejora clara en el horizonte)
+            if new is None:
+                new = provisional
+            if new is None:
                 break
+            contacts, cur = new
+            if cur < best_cost:
+                best_contacts, best_cost = contacts, cur
         return best_contacts, best_cost
+
+    def _insert_pair(self, contacts, cur, bounds):
+        """Mejor par de contactos con plano nuevos (T-181): se puntúa localmente con el mismo
+        horizonte que las inserciones individuales (contado desde el segundo contacto), se
+        refinan las `insert_pair_top` mejores y se acepta la primera cuya cadena global es
+        válida (coste finito) y mejora en más de `insert_min_gain`. Devuelve (contactos, coste)
+        o None. Sólo se proponen pares con algún contacto cerca de un candidato 2D
+        (`insert_pair_cand_frames`): sin ese filtro el coste en CPU subía ~45 % (T-181)."""
+        if np.isfinite(cur) and self.fits_noise(contacts):
+            return None  # la cadena ya explica los datos al nivel del ruido: no falta nada
+        key = tuple((c.plane, round(c.t, 9)) for c in contacts)
+        if key not in self._pair_cache:
+            self._pair_cache[key] = self._search_pair(contacts, cur, bounds)
+        return self._pair_cache[key]
+
+    def _search_pair(self, contacts, cur, bounds):
+        prm = self.prm
+        scored = []
+        for a, b in pairwise(bounds):
+            if b - a < 3 * self.dt:
+                continue
+            lo, hi = self.window(contacts, (a + b) / 2)
+            base_cache: dict[float, float] = {}
+            for pair in self.insert_pair_options(a, b):
+                t2 = pair[1].t
+                he = min(hi, t2 + prm.insert_horizon_frames * self.dt)
+                he = max(he, min(hi, t2 + 4 * self.dt))
+                key = round(he, 6)
+                if key not in base_cache:
+                    base_cache[key] = self.local_cost(contacts, lo, he)
+                gain = base_cache[key] - self.local_cost(sorted(contacts + pair, key=lambda c: c.t), lo, he)
+                if gain > prm.insert_min_gain:
+                    scored.append((gain, pair))
+        scored.sort(key=lambda x: -x[0])
+        for _, pair in scored[: prm.insert_pair_top]:
+            trial, g = self.refine_new(sorted(contacts + pair, key=lambda c: c.t), contacts)
+            if np.isfinite(g) and g < cur - prm.insert_min_gain:
+                return trial, g
+        return None
 
     def sweep(self, contacts, cur):
         """Cambia el plano o el instante de cada contacto, o lo quita; para los "libres" prueba
