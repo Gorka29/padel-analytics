@@ -107,7 +107,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
   Criterio: en ≥ 3 secuencias sintéticas (perfecta, intercambio de ids, huecos + ruido) HOTA, DetA, AssA,
   LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval a 1e-6, o se documenta cada diferencia deliberada.
-- [ ] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
+- [x] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
   `benchmarks/suites/*.yaml` (conjunto@versión, componentes, tolerancias), ejecución de un adaptador de
   modelo sobre los clips del manifiesto, registro de entorno (commit, lockfile, CUDA/cuDNN/TensorRT, GPU,
   hash de pesos, semillas), latencia con 3 repeticiones y run de MLflow. Hoy existe `padel bench score`.
@@ -130,6 +130,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     `file:` store temporal (parámetros, métricas, el JSON como artefacto y el commit) y lo relee; sin el extra,
     `bench run` funciona y lo anota en `notes`.
   - Gate rápido < 90 s y tests nuevos < 10 s en total.
+  Hecho el 2026-11-30 (rama `task/T-137-bench-run`): suites JSON (ADR-017), adaptadores `sim-reference` y
+  `sim-reference-noisy`, `padel bench run`; cifras en `docs/progress/T-137.md`.
 - [x] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
   Alcance (PO, sprint 4): la herramienta, probada con un conjunto sintético en un directorio temporal (ficheros

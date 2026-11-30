@@ -55,11 +55,15 @@ Se aplica cada métrica sólo donde tiene sentido.
 
 ## 4. Ejecución
 
-- **Entrada única:** `padel bench run --suite <suite.yaml> --model <ref> --host <mac|pc3080|runpod>` (T-130).
-- **Suite:** lista de (conjunto@versión, componente, métricas, tolerancias). Versionada en
-  `benchmarks/suites/`.
+- **Entrada única:** `padel bench run --suite <suite> --model <ref> --host <mac|pc3080|runpod> --data-root <datos>`
+  (T-137). `--suite` es una ruta o `<name>@<vN>` en `benchmarks/suites/`; `--model` es una ref del registro
+  `padel.bench.adapters` (`sim-reference`, `sim-reference-noisy`; los de modelos reales llegan con T-134/T-135/T-140).
+- **Suite:** `benchmarks/suites/<name>@<version>.json` (`padel-bench-suite/v1`; JSON y no YAML: sin dependencia
+  nueva, ADR-017): conjunto@versión, rutas relativas del manifiesto y la spec, split, componentes, tolerancias
+  y semilla. Las tolerancias se validan contra las implementadas (4/8/15 px, ±2 fotogramas, 0,5), no se
+  configuran. Cambiar una suite publicada es versión nueva.
 - **Adaptadores** para modelos de terceros: convierten su salida a nuestro `detections.jsonl`. **Nunca** se
-  modifica su código de inferencia para "ayudarle".
+  modifica su código de inferencia para "ayudarle". Los pesos se cargan sólo con `model_card.load_weights`.
 - **Entorno registrado:** commit, `pip freeze` o lockfile, versiones de CUDA, cuDNN, TensorRT y driver, modelo de
   GPU, hash de los pesos, semillas.
 - **Repeticiones:** latencia con 3 repeticiones (mediana); entrenamiento con ≥ 2 semillas si se compara una
@@ -75,13 +79,22 @@ Se aplica cada métrica sólo donde tiene sentido.
   "schema": "padel-bench-result/v1",
   "suite": "ball@v1", "dataset": "PV-main@v1", "split": "test",
   "model": {"name": "wasb-padel", "weights_sha256": "…", "license": "MIT", "trained_on": ["PT100-F"]},
-  "host": {"name": "pc3080", "gpu": "RTX 3080 10GB", "driver": "…", "cuda": "…", "trt": "…"},
+  "host": {"name": "pc3080", "gpu": "RTX 3080 10GB", "driver": "…", "cuda": "…", "cudnn": "…", "trt": "…"},
   "git": {"sha": "…", "dirty": false},
+  "manifest": {"path": "../manifests/PV-main@v1.json", "sha256": "…"},
+  "env": {"python": "…", "platform": "…", "deps": {"source": "pip-freeze", "sha256": "…"},
+          "seeds": {"suite": 0, "bootstrap": 0, "adapter": 0}},
+  "mlflow": {"run_id": "…", "experiment": "ball@v1"},
   "metrics": {"f1@8px": {"value": 0.0, "ci95": [0.0, 0.0]}, "latency_ms": {"p50": 0, "p95": 0, "p99": 0}},
-  "status": "valid | invalid_manifest | incomplete",
+  "status": "valid | invalid_leak | invalid_manifest | invalid_environment | incomplete",
   "notes": ""
 }
 ```
+
+Campos aditivos de T-137 (el esquema sigue en v1): `manifest`, `env`, `host.cudnn`, `mlflow` (`null` si no se
+registró) y `model.trained_on`. Lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
+pesos) es `null` explícito; sin GPU detectada no se consulta nada más y CUDA no se deduce de `nvidia-smi`.
+MLflow sólo se usa con `--mlflow-uri` o `MLFLOW_TRACKING_URI` (extra `mlops`); sin él, `bench run` lo anota en `notes`.
 
 ## 6. Reglas anti-fabricación
 
@@ -89,6 +102,11 @@ Se aplica cada métrica sólo donde tiene sentido.
 - Las cifras de terceros se citan como **publicadas** con su fuente y nunca se mezclan en la misma tabla que las
   medidas sin marcarlo.
 - Un resultado con manifiesto no coincidente, entorno incompleto o fuga detectada se guarda con
-  `status: invalid_*` y no se usa para decidir.
+  `status` distinto de `valid` y no se usa para decidir. Estados de `bench run`, por prioridad (todos los motivos
+  van a `notes`): `invalid_leak` (misma unidad o vídeo en dos splits) > `invalid_manifest` (`verify` con
+  discrepancias o dataset distinto) > `invalid_environment` (árbol con cambios sin commit: no reproducible) >
+  `incomplete` (falta un obligatorio de entorno —`git.sha`, `deps.sha256`, `weights_sha256` si hay pesos,
+  `gpu`/`driver` si hay GPU— o el pHash) > `valid`. `invalid_*` = comprobado no reproducible o contaminado;
+  `incomplete` = falta algo para certificarlo. `bench score` conserva `incomplete` con árbol sucio.
 - El gate de regresión compara contra `benchmarks/baselines/<suite>.json`. Una caída por encima del umbral de la
   suite bloquea la fusión.
