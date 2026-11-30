@@ -499,7 +499,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
   Resultado: semillas 0–7 todas cumplen; semilla 7 botes 92,5 → 95 %, paredes 83 → 90 %; FP totales 8 → 4; CPU
   +11 % (0,133 → 0,148 s/golpe, `docs/progress/T-181.md`).
-- [ ] T-205 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
+- [x] T-205 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
   Medido en T-181 fuera de condiciones nominales (`scripts/experiments/ball_events_eval.py`, base `main` 19ee475 a
   cabeza): `20 3 noise_px=2.0 drop=0.2` error temporal máx. 0,705 → 2,496 f (> 2 f de T-003), FP 1 → 3;
   `20 7 outliers=3` FP de bote 1 → 3; `noise_px=3.0 drop=0.25` semilla 2: paredes 0,923 → 0,885 (QA). Los pares de
