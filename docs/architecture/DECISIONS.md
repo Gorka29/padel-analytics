@@ -262,3 +262,26 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** pasar a YAML exige decidir `pyyaml` (usuario + `license-auditor`) y un lector que acepte
   ambos formatos.
 - **Evidencia:** escenarios SC1–SC12 de `docs/designs/T-137.md`.
+
+## ADR-018 — `bench run`: qué motivos alimentan cada estado frente a adaptadores reales (T-207)
+
+- **Estado:** aceptada (diseño T-207, 2026-11-30). Amplía ADR-017 sin cambiar la lista de estados ni su prioridad.
+- **Contexto:** la revisión de T-137 mostró resultados `valid` que no lo son: fuga declarada en `trained_on`,
+  adaptadores de referencia elegibles como baseline, host con GPU declarada sin GPU, splits `train`/`val`, pesos
+  que no casan con su ficha y coordenadas NaN puntuadas como fallos.
+- **Decisión:**
+  - `invalid_leak` (comprobado contaminado): además de `check_leaks`, una entrada de `model.trained_on` igual al
+    `id`, `unit` o `video.sha256` de un clip del split evaluado, a `"<set>@<version>"` o a
+    `"<set>@<version>:<split evaluado>"`. Igualdad exacta; un falso positivo por colisión falla cerrado.
+  - `invalid_environment` (comprobado no atribuible): SHA-256 del fichero de pesos distinto del que declara el
+    adaptador o del de su `model_card`. `model.weights_sha256` guarda el SHA medido.
+  - `incomplete` (no certificable): `--host pc3080|runpod` sin GPU detectada; `split` distinto de `test`; pesos sin
+    fichero o sin ficha válida.
+  - Error (código 2, no se escribe resultado): coordenadas o confianzas no finitas de un adaptador, o `kind` de
+    adaptador ausente/incoherente.
+  - El resultado añade `model.kind` (`reference` | `model`) y `checks: {baseline_eligible, deterministic}`;
+    `baseline_eligible` = `status == "valid"` y `kind == "model"`, y `validate_result` rechaza lo contrario.
+    El no determinismo sólo avisa.
+  - El manifiesto se lee una vez: el `sha256` del resultado es el de los bytes parseados y verificados.
+- **Cómo revertirla:** quitar un motivo exige otro ADR con la evidencia de que no deja pasar resultados falsos.
+- **Evidencia:** escenarios SC1–SC13 de `docs/designs/T-207.md`.

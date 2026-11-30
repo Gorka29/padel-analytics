@@ -46,8 +46,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Estados de `bench run`** — prioridad `invalid_leak` > `invalid_manifest` > `invalid_environment` (árbol con
   cambios sin commit) > `incomplete` (falta un campo obligatorio de entorno o el pHash) > `valid`; todos los
   motivos van a `notes` y el resultado guarda el `sha256` del manifiesto usado. Un resultado no `valid` se
-  escribe igual y no se usa para decidir. — `src/padel/bench/result.py` (`decide_status`), `run.py`; ADR-017. —
-  Violación: `valid` con `git.dirty` verdadero, sin `manifest.sha256` o con un obligatorio ausente.
+  escribe igual y no se usa para decidir. Motivos (ADR-018): `invalid_leak` también si `model.trained_on` nombra
+  un clip, unidad, vídeo o el conjunto/split evaluado; `invalid_environment` también si el SHA-256 de los pesos no
+  casa con el declarado o con su `model_card`; `incomplete` también con `--host pc3080|runpod` sin GPU detectada,
+  split distinto de `test` o pesos sin ficha válida. Un adaptador que emite coordenadas no finitas aborta (código
+  2, sin resultado). `manifest.sha256` es el hash de los bytes leídos y evaluados (una sola lectura). Un adaptador
+  `kind = "reference"` nunca es `checks.baseline_eligible`. — `src/padel/bench/result.py` (`decide_status`,
+  `validate_result`), `run.py`; ADR-017, ADR-018. — Violación: `valid` con `git.dirty` verdadero, sin
+  `manifest.sha256`, con un obligatorio ausente, con fuga por `trained_on`, sobre `train`/`val`, con pesos que no
+  casan con su ficha o con una referencia elegible como baseline.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
   cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —
