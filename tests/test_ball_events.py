@@ -15,7 +15,15 @@ from ball_scenarios import FPS, evaluate, shots
 from padel.court import CourtCalibration
 from padel.sim import Camera, player_bbox, simulate_ball
 from padel.tracking.ball import track_ball
-from padel.tracking.ball_events import FREE, PLANES, Contact, _fit_chain_numpy, fit_chain
+from padel.tracking.ball_events import (
+    FREE,
+    PLANES,
+    Contact,
+    EventParams,
+    _fit_chain_numpy,
+    chain_residuals,
+    fit_chain,
+)
 
 
 @pytest.fixture(scope="module")
@@ -320,3 +328,49 @@ def test_t205_noise_and_losses_seed2_walls(calib):
     r = _evaluate_parallel(calib, seed=2, noise_px=3.0, drop=0.25)
     assert r["wall_recall"] >= 0.923, r
     assert r["bounce_recall"] >= 0.925, r
+def test_t205_outliers_seed7(calib):
+    """SC2/SC6 (T-205): con outliers de 25 px que pasan `remove_outliers`, el rechazo por residuo
+    del modelo evita los falsos botes (antes: 3 falsos positivos de bote)."""
+    r = _evaluate_parallel(calib, seed=7, outliers=3)
+    assert r["fp_kinds"].get("bounce", 0) <= 1, r
+    assert r["bounce_recall"] >= 0.923 and r["wall_recall"] >= 0.808, r
+
+
+def test_chain_residuals_match_fit_rss(cam, calib):
+    """SC7 (T-205): Σ r² de `chain_residuals` coincide con el RSS del ajuste."""
+    pc = calib.camera()
+    for s in shots(6, seed=3):
+        ok = ~np.isnan(s.uv[:, 0])
+        fit = fit_chain(pc, s.t[ok], s.uv[ok], [Contact(e.t, e.wall or "floor") for e in s.events])
+        r = chain_residuals(pc, s.t[ok], s.uv[ok], fit.contacts)
+        assert fit.ok and float(np.sum(r**2)) == pytest.approx(fit.rss, rel=1e-6)
+
+
+def _consecutive_outliers_case(cam):
+    """Golpe con bote y pared del fondo, 1 px de ruido (semilla fija) y dos outliers de 25 px en
+    fotogramas consecutivos lejos de los contactos (pasan `remove_outliers`)."""
+    t, xyz, events = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
+    keep = t <= events[-1].t + 0.4
+    t, xyz = t[keep], xyz[keep]
+    events = [e for e in events if e.t <= t[-1]]
+    rng = np.random.default_rng(2)
+    uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
+    uv[rng.random(len(t)) < 0.10] = np.nan
+    ft = np.array([e.t * FPS for e in events])
+    ok = [i for i in range(3, len(t) - 3)
+          if np.all(np.abs(ft - i) > 4) and np.all(np.abs(ft - i - 1) > 4) and not np.isnan(uv[i : i + 2, 0]).any()]
+    i = ok[int(0.2 * len(ok))]
+    uv[i] += [25, 0]
+    uv[i + 1] += [0, -25]
+    return t, uv, events
+
+
+def test_consecutive_outliers_are_rejected_by_model_residual(cam, calib):
+    """SC8 (T-205): sin el rechazo por residuo (`outlier_k=0`) el caso pierde eventos y mete falsos
+    positivos; con él se recuperan todos los eventos reales sin ninguno de más."""
+    t, uv, events = _consecutive_outliers_case(cam)
+    got = track_ball(t, uv, calib).events
+    assert _match_all(got, events) == [], [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    assert len(got) == len(events), [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    off = track_ball(t, uv, calib, params=EventParams(outlier_k=0)).events
+    assert _match_all(off, events) or len(off) != len(events)  # el caso discrimina
