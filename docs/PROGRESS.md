@@ -725,6 +725,19 @@ implementación de `main`.
   las tres tocan `model_card.py` y deben ir en serie) y T-032 (lector de vídeo).
   Fuera por ser del usuario: T-201 (ancla de confianza, `#human`), T-153 (ADR-006), T-160/T-162 (GPU propia).
 
+## 2026-11-30 — T-203 Documentar `ALLOWED_LICENSES` con una única fuente comprobada por test
+
+- **Hecho:** sección «Licencias permitidas para datasets y pesos (T-203)» en `docs/research/LICENSE_AUDIT.md`
+  (lista entre marcadores `allowed-licenses`, significado de `LicenseRef-padel-own`, qué se rechaza) y comentario
+  en la constante. La fuente de verdad sigue siendo `padel.model_card.ALLOWED_LICENSES`; sin cambio de valores
+  ni de lógica. Test nuevo `tests/test_license_audit_sync.py` (15 tests): sincronía, quitar cada una de las 7
+  viñetas (diferencia exacta de 1), viñeta extra `CC-BY-NC-4.0`, extractor que falla sin marcadores/duplicados/
+  viñeta sin comillas, duplicado en otra grafía.
+- **Métricas:** gate 497 passed (26,4 s); ruff limpio. Mutación manual SC7 (quitar `CC0-1.0` de la constante):
+  el test nuevo falla; restaurado, verde.
+- **Problemas:** ninguno. La cita «(T-200)» para pesos base se mantiene (T-200 aún no fusionada).
+- **Siguiente:** T-202 y T-200 (mismo `model_card.py`, en serie); T-202 puede copiar el patrón de marcadores.
+
 ## 2026-11-30 — T-202 Formatos seguros en `load_weights`
 
 - **Hecho:** `padel.model_card.SAFE_WEIGHT_SUFFIXES = {.onnx, .safetensors}`, causa nueva `unsafe_format` (al final de

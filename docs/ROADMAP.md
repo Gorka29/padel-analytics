@@ -221,7 +221,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `unsafe_format`, comprobada antes de leer los bytes); en modo investigación se carga con `ModelCardWarning`.
   Tests con pesos ficticios por cada extensión citada y con mayúsculas (`.PT`, `.ONNX`). La lista vive en una
   constante del código y `LICENSE_AUDIT.md` («Formatos seguros») la cita; un test comprueba que coinciden.
-- [ ] T-203 — Documentar `ALLOWED_LICENSES` en `LICENSE_AUDIT.md` o derivarla de una única fuente (deps: T-150)
+- [x] T-203 — Documentar `ALLOWED_LICENSES` en `LICENSE_AUDIT.md` o derivarla de una única fuente (deps: T-150)
   Criterio (sprint 2): `LICENSE_AUDIT.md` tiene una sección con la lista de licencias permitidas para datasets
   y pesos (y qué significa `LicenseRef-padel-own`); un test del gate rápido falla si la lista del documento y
   `padel.model_card.ALLOWED_LICENSES` difieren en un solo elemento (probado quitando uno en un caso del test).

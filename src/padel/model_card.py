@@ -28,6 +28,7 @@ VERSION = 1
 USAGES = ("production", "research_only")
 
 #: Licencias de datasets permitidas (normalizadas). Todo lo demás se rechaza.
+#: Reflejada en LICENSE_AUDIT.md (sección Licencias permitidas); un test exige que coincidan.
 ALLOWED_LICENSES = frozenset({
     "CC-BY-4.0", "CC0-1.0", "MIT", "APACHE-2.0", "BSD-2-CLAUSE", "BSD-3-CLAUSE",
     "LICENSEREF-PADEL-OWN",
