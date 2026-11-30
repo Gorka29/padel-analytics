@@ -1,7 +1,7 @@
 {
-  "id": 6,
-  "goal": "Sin GPU ni datos, que padel bench run no pueda dar por valid un resultado que no lo es (fugas por trained_on, adaptadores de referencia, host sin GPU, splits train/val, pesos que no casan con su model_card, NaN), para que los benchmarks reales T-134/T-135/T-140 arranquen sobre resultados fiables.",
+  "id": 7,
+  "goal": "Sin GPU ni datos, que el gate y los benchmarks digan siempre la verdad: sin tests frágiles, con el gate de licencias y el lint completo en el CI, mismos estados en bench score y bench run, y eventos de pelota sin las regresiones de T-181 con ruido, pérdidas y outliers.",
   "start": "2026-11-30",
   "end": "2026-12-07",
-  "tasks": ["T-207"]
+  "tasks": ["T-209", "T-208", "T-210", "T-205"]
 }
