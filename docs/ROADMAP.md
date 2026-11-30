@@ -331,13 +331,39 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
     segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
   - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
-- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206) #human #gpu
-  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. Criterio: pod con volumen persistente
-  (`/workspace/padel`) unido a la tailnet; `gpuq` lanza trabajos por SSH desde el Mac; el presupuesto de
-  4 €/día (`ledger.csv`, tarifa del día en `configs/remote.env`) deja en `pending` los trabajos que lo superan;
-  el pod se para cuando la cola está vacía; el almacenamiento del volumen no cuenta en los 4 €/día; las
-  grabaciones propias se borran del volumen a la semana de subirlas. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
-  (ignorado por git) o en los secretos de RunPod; ninguna instancia se lanza sin el presupuesto configurado.
+- [ ] T-214 — `gpuq` remoto en RunPod: transporte desde el Mac, worker en el pod, parada por inactividad, retención de vídeos e imagen (deps: T-161, T-206)
+  Parte de código de T-162, separada el 2026-11-30 (decisión del usuario) para que el equipo la haga sin GPU; T-162
+  queda para el despliegue real. Camino crítico: T-134, T-135 y T-140 esperan a T-162 y ésta a esta tarea. Base:
+  ADR-015, `GPU_EXECUTION.md` (componentes y sincronización), `docker/runpod_start.sh`, `docker/Dockerfile.gpu`.
+  Criterio, sin GPU, sin red y sin lanzar pods reales (`ssh`, `rsync` y la API de RunPod simulados en los tests):
+  - **Transporte:** desde el Mac, `gpuq` opera la cola del pod (`submit`, `status`, `logs`, `cancel`, `resume` y
+    `fetch` de resultados) por SSH/rsync contra el host de `configs/remote.env`. Argv en lista y sin shell; un
+    `job.json` referencia un commit y el pod lo ejecuta en un worktree por SHA (`GPU_EXECUTION.md`). Tests con
+    `ssh`/`rsync` falsos en `PATH` que registran el argv: rutas con espacios, host caído (error claro, sin
+    reintentos infinitos) y `fetch` idempotente.
+  - **Worker en el pod:** `runpod_start.sh` arranca un worker de `gpuq` tras Tailscale y SSH; sin presupuesto
+    configurado (`GPUQ_EUR_PER_GPU_HOUR`, `GPUQ_DAILY_BUDGET_EUR`) no reclama trabajos y lo dice. Valor por
+    defecto documentado: 4 €/día (ADR-015); el almacenamiento del volumen no cuenta.
+  - **Parada por inactividad:** con la cola vacía N minutos (configurable), el pod se detiene por la API de
+    RunPod (desde el pod o desde el Mac: lo decide el diseño); un trabajo en `running` nunca se interrumpe.
+    Cliente de la API con transporte inyectable; test con reloj y API falsos. La API key no se escribe en logs.
+  - **Retención:** las grabaciones propias (`LicenseRef-padel-own`) se borran del volumen a los 7 días de
+    subirlas (ADR-015); los resultados derivados se conservan. Test con reloj falso: a los 6 días siguen, a los
+    7 no, y nunca se borra fuera del directorio de datos propios.
+  - **Imagen:** `docker/Dockerfile.gpu` instala `gpuq` y queda publicable en un registro (p. ej. GHCR con un
+    workflow manual de infra); sin secretos en la imagen. `bash -n` de los scripts y un test que comprueba que
+    ningún secreto aparece en ellos.
+  - **Configuración:** `configs/remote.env.example` con los nombres de todas las variables nuevas, sin valores
+    (incluida la API key de RunPod), y coherente con `gpuq` (EUR, no USD).
+  - **Runbook para T-162** en `GPU_EXECUTION.md`: plantilla del pod (imagen, volumen en `/workspace`, variables
+    `TS_AUTHKEY={{ RUNPOD_SECRET_tailscale_authkey }}`, `SSH_PUBLIC_KEY`, presupuesto), y la prueba de humo.
+- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214) #human #gpu
+  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
+  en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
+  persistente (`/workspace/padel`) unido a la tailnet con el secreto `tailscale_authkey`; API key de RunPod sólo en
+  `configs/remote.env` (ignorado por git); presupuesto de 4 €/día configurado antes del primer arranque; prueba de
+  humo: un trabajo `nvidia-smi` enviado desde el Mac termina en `done/`, se recupera con `fetch` y su gasto aparece
+  en `ledger.csv`; el pod se para solo tras la inactividad configurada.
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
