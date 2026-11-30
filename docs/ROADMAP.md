@@ -111,6 +111,25 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `benchmarks/suites/*.yaml` (conjunto@versión, componentes, tolerancias), ejecución de un adaptador de
   modelo sobre los clips del manifiesto, registro de entorno (commit, lockfile, CUDA/cuDNN/TensorRT, GPU,
   hash de pesos, semillas), latencia con 3 repeticiones y run de MLflow. Hoy existe `padel bench score`.
+  Alcance (PO, sprint 5): sin GPU ni datos reales. Se prueba con un manifiesto sintético congelado con la
+  herramienta de T-131 en un directorio temporal y un adaptador de referencia que lee la GT de `padel.sim`
+  (con ruido, fallos y FP de semilla fija); los adaptadores de modelos reales llegan con T-134/T-135/T-140. El
+  formato de la suite lo decide el TL (si exige una dependencia nueva, pasa `license-auditor`). Criterio:
+  - `padel bench run --suite <suite> --model <ref> --host mac` sobre el manifiesto sintético escribe
+    `benchmarks/results/<fecha>_<suite>_<modelo>_<host>.json` con el esquema `padel-bench-result/v1` del
+    protocolo §5 y `status: valid`; con el adaptador sin ruido, `ball_f1@4px` = 1,0 y `track_IDF1` = 1,0; con
+    ruido, las métricas coinciden a 1e-9 con `padel bench score` sobre las mismas detecciones.
+  - Estado: manifiesto alterado (1 fichero cambiado) → `invalid_manifest`; fuga train/test → `invalid_leak`;
+    árbol con cambios sin commit o campo de entorno obligatorio ausente → `invalid_environment` o `incomplete`
+    con el motivo en `notes` (uno por caso, 4 tests). El resultado guarda el `sha256` del manifiesto usado.
+  - Entorno: `git.sha` y `git.dirty`, hash del lockfile o de `pip freeze`, `weights_sha256`, semillas, y
+    CUDA/cuDNN/TensorRT/driver/GPU como `null` explícito en un host sin GPU (nunca inventados).
+  - Latencia: 3 repeticiones, p50/p95/p99 por mediana de repeticiones, con reloj monotónico inyectable; con un
+    reloj falso de tiempos conocidos el p50/p95/p99 sale exacto.
+  - MLflow: importado de forma perezosa; con el extra `mlops` instalado, un test registra el run en un
+    `file:` store temporal (parámetros, métricas, el JSON como artefacto y el commit) y lo relee; sin el extra,
+    `bench run` funciona y lo anota en `notes`.
+  - Gate rápido < 90 s y tests nuevos < 10 s en total.
 - [x] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
   Alcance (PO, sprint 4): la herramienta, probada con un conjunto sintético en un directorio temporal (ficheros
