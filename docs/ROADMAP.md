@@ -207,6 +207,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Ejecutado sobre el `.venv` real del CI (CPU): sale 0 y el informe lista cada dependencia de producción.
   - `pip-licenses` entra sólo en el extra `dev` (revisión de `license-auditor`). Conectarlo al workflow de CI
     queda fuera (es de infra; tarea nueva si hace falta).
+- [ ] T-208 — CI: correr el gate de licencias y el lint de `scripts/harness` en cada push/PR (deps: T-151)
+  Hoy `license_gate.py` (T-151) sólo corre a mano y el CI hace `ruff check src tests`, mientras que el gate local
+  (`.claude/harness.json`, `commands.lint`) también lintea `scripts/harness`: un PR puede entrar en main con una
+  dependencia AGPL/NC en producción o con `scripts/harness` sin lint. Pendiente de alta desde el sprint 2.
+  Criterio (PO, sprint 7), comprobable por QA sin GPU: (a) `.github/workflows/ci.yml` ejecuta
+  `scripts/harness/license_gate.py` sobre el entorno instalado en al menos una versión de la matriz y el job falla
+  si sale distinto de 0; (b) el paso de lint del CI usa exactamente las rutas de `commands.lint` de
+  `.claude/harness.json`; (c) un test del gate lee `ci.yml` y `harness.json` y falla si (a) o (b) dejan de
+  cumplirse (comprobado quitando el paso en una copia temporal); (d) en el PR de la tarea, los checks `test (3.11)`
+  y `test (3.13)` salen verdes y el log del CI muestra el gate de licencias con código 0 y la lista de dependencias
+  de producción; (e) los nombres de `ci.requiredChecks` no cambian y no entra ninguna dependencia nueva
+  (`pip-licenses` ya está en `dev`).
 - [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —) #human
 - [x] T-153 — Decidir ADR-006 y las licencias de datasets externos (Ultralytics AGPL-3.0: uso personal frente a SaaS con licencia Enterprise, publicar código o detector alternativo) (deps: T-104) #human
   Era T-006 en `main` (origen: `docs/ANALISIS_CVZONE.md` §2); renumerada al integrar `auto/dev`, donde T-006
@@ -343,6 +355,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   máximo cabe sin `grace_s` pero no con él queda en `pending/` con el motivo; (e) `gpuq top` sin trabajo en curso
   muestra el terminado más reciente por hora de fin. Los tests pasan en el CI (Linux, 3.11 y 3.13) y en macOS;
   sin dependencias nuevas.
+- [ ] T-209 — Test frágil: `test_gpuq_spec.py::test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar` (deps: T-206)
+  Visto en el sprint 5: falló una vez en el gate y pasó al repetir. Un gate que falla al azar enseña a reintentar
+  en vez de investigar. Criterio (PO, sprint 7): (a) causa raíz escrita en `docs/progress/T-209.md` con la
+  evidencia, reproducida de forma determinista (p. ej. con un reloj o un orden inyectado) en un test que falla
+  antes del arreglo y pasa después; (b) ese test, ejecutado 300 veces seguidas en un bucle de shell, no falla
+  ninguna, y `tests/test_gpuq_spec.py` completo, 50 veces seguidas, tampoco; (c) el test conserva sus aserciones
+  (huérfano roto en `failed/`, spec NaN con `invalid_spec`, el tercer trabajo en `done/`, ledger sólo con él): no
+  se relaja, no se marca `xfail` ni se reintenta; (d) si la causa está en `padel.gpuq` y no en el test, el arreglo
+  va en el código con su test y sin dependencias nuevas.
 - [x] T-207 — `bench run`: endurecer la validez de un resultado frente a adaptadores reales (deps: T-137)
   Aportado por la revisión de T-137. Hoy un resultado puede salir `valid` sin serlo. Criterio, cada punto con test
   sobre `padel.sim`: (a) cruzar `adapter.trained_on` con los clips/unidades del split evaluado (`run.py`), no sólo
@@ -364,6 +385,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   adaptador con salidas distintas entre repeticiones deja `checks.deterministic = false` y una nota (no cambia el
   estado); `cudnn` 90100 ⇒ `"9.1.0"`; el `manifest.sha256` del resultado es el hash de los bytes ya cargados (test
   que cambia el fichero tras leerlo). Un test por punto; los 52 tests de T-137 siguen verdes; gate < 90 s.
+- [ ] T-210 — `bench score`: mismo estado que `bench run` ante el mismo motivo (ADR-017) (deps: T-207)
+  Visto en el cierre del sprint 5: con el árbol de git sucio `bench run` da `invalid_environment` (ADR-017) y
+  `bench score` da `incomplete` (`result.py`, rama `checks is None`). Dos estados distintos para el mismo hecho
+  confunden al que compara resultados. Criterio (PO, sprint 7), con `pytest` sin GPU ni datos: (a) con un repo de
+  git temporal sucio, `padel bench score` y `padel bench run --model sim-reference` sobre los mismos clips dan el
+  mismo `status` (`invalid_environment`) y el mismo motivo en `notes`; (b) manifiesto no verificado y «sin commit
+  de git» quedan en el estado que diga ADR-017 para `bench run`, igual en los dos comandos (un test por motivo);
+  (c) con árbol limpio y manifiesto verificado `bench score` sigue en `valid` y sus métricas no cambian (a 1e-9)
+  frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
+  o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
+  existentes siguen verdes sin relajar aserciones.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162, T-207) #gpu
   Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
@@ -467,6 +499,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
   Resultado: semillas 0–7 todas cumplen; semilla 7 botes 92,5 → 95 %, paredes 83 → 90 %; FP totales 8 → 4; CPU
   +11 % (0,133 → 0,148 s/golpe, `docs/progress/T-181.md`).
+- [ ] T-205 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
+  Medido en T-181 fuera de condiciones nominales (`scripts/experiments/ball_events_eval.py`, base `main` 19ee475 a
+  cabeza): `20 3 noise_px=2.0 drop=0.2` error temporal máx. 0,705 → 2,496 f (> 2 f de T-003), FP 1 → 3;
+  `20 7 outliers=3` FP de bote 1 → 3; `noise_px=3.0 drop=0.25` semilla 2: paredes 0,923 → 0,885 (QA). Los pares de
+  contactos aceptan propuestas espurias cuando el candidato 2D es ruidoso.
+  Criterio (PO, sprint 7), medido con `ball_events_eval.py` y tabla antes/después en `docs/progress/T-205.md`
+  («antes» = `main` en el commit de partida de la tarea): (a) `20 3 noise_px=2.0 drop=0.2` ⇒ error temporal máx.
+  ≤ 2 f y FP ≤ 1; (b) `20 7 outliers=3` ⇒ FP de bote ≤ 1; (c) `20 2 noise_px=3.0 drop=0.25` ⇒ paredes ≥ 0,923;
+  en (a)–(c) botes y paredes acertados no bajan respecto a «antes»; (d) `20 0-7` nominal: cada semilla sigue
+  cumpliendo el criterio de T-181 (botes ≥ 95 %, error de posición < 0,25 m, temporal ≤ 2 f, paredes ≥ 85 %) y
+  los FP totales no suben; (e) CPU por golpe (`ball_events_cpu.py`) ≤ +20 % sobre «antes»; (f) (a) y (b) entran
+  como tests del gate. Si (a)–(c) no se alcanzan sin T-027: `[~]` con la tabla y el golpe que falla y por qué.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
