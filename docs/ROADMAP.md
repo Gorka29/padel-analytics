@@ -343,7 +343,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   máximo cabe sin `grace_s` pero no con él queda en `pending/` con el motivo; (e) `gpuq top` sin trabajo en curso
   muestra el terminado más reciente por hora de fin. Los tests pasan en el CI (Linux, 3.11 y 3.13) y en macOS;
   sin dependencias nuevas.
-- [ ] T-207 — `bench run`: endurecer la validez de un resultado frente a adaptadores reales (deps: T-137)
+- [x] T-207 — `bench run`: endurecer la validez de un resultado frente a adaptadores reales (deps: T-137)
   Aportado por la revisión de T-137. Hoy un resultado puede salir `valid` sin serlo. Criterio, cada punto con test
   sobre `padel.sim`: (a) cruzar `adapter.trained_on` con los clips/unidades del split evaluado (`run.py`), no sólo
   `check_leaks` del manifiesto: solape ⇒ `invalid_leak`; (b) un adaptador `sim-reference*` no puede acabar en una

@@ -94,6 +94,13 @@ Se aplica cada métrica sólo donde tiene sentido.
 Campos aditivos de T-137 (el esquema sigue en v1): `manifest`, `env`, `host.cudnn`, `mlflow` (`null` si no se
 registró) y `model.trained_on`. Lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
 pesos) es `null` explícito; sin GPU detectada no se consulta nada más y CUDA no se deduce de `nvidia-smi`.
+Campos aditivos de T-207 (ADR-018): `model.kind` (`reference` | `model`; los `sim-reference*` son `reference`) y
+`checks: {"baseline_eligible", "deterministic"}`. `baseline_eligible` es `status == "valid"` y `kind == "model"`; la
+futura herramienta de baselines sólo lee ese booleano. `model.trained_on` son cadenas comparadas por igualdad
+exacta con el `id`, la `unit` o el `video.sha256` de los clips evaluados, con `"<set>@<version>"` (conjunto entero,
+incluye el split evaluado) y con `"<set>@<version>:<split>"`; si el modelo sólo vio `train`, califica con
+`:train`. `model.weights_sha256` es el SHA-256 medido del fichero de pesos; `manifest.sha256` es el de los bytes
+del manifiesto leídos y evaluados (una sola lectura).
 MLflow sólo se usa con `--mlflow-uri` o `MLFLOW_TRACKING_URI` (extra `mlops`); sin él, `bench run` lo anota en `notes`.
 
 ## 6. Reglas anti-fabricación
@@ -107,6 +114,10 @@ MLflow sólo se usa con `--mlflow-uri` o `MLFLOW_TRACKING_URI` (extra `mlops`); 
   discrepancias o dataset distinto) > `invalid_environment` (árbol con cambios sin commit: no reproducible) >
   `incomplete` (falta un obligatorio de entorno —`git.sha`, `deps.sha256`, `weights_sha256` si hay pesos,
   `gpu`/`driver` si hay GPU— o el pHash) > `valid`. `invalid_*` = comprobado no reproducible o contaminado;
-  `incomplete` = falta algo para certificarlo. `bench score` conserva `incomplete` con árbol sucio.
+  `incomplete` = falta algo para certificarlo. Motivos añadidos por T-207 (ADR-018): `invalid_leak` también si
+  `model.trained_on` nombra un clip, unidad, vídeo o el conjunto/split evaluado; `invalid_environment` también si
+  el SHA-256 del fichero de pesos no casa con el que declara el adaptador o con su `model_card`; `incomplete`
+  también con `--host pc3080|runpod` sin GPU detectada, `split` distinto de `test` o pesos sin fichero o sin ficha
+  válida. Un adaptador que emite coordenadas o confianzas no finitas aborta (código 2, sin resultado). `bench score` conserva `incomplete` con árbol sucio.
 - El gate de regresión compara contra `benchmarks/baselines/<suite>.json`. Una caída por encima del umbral de la
   suite bloquea la fusión.
