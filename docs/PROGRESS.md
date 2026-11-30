@@ -759,6 +759,6 @@ implementación de `main`.
   CI instala ffmpeg si falta; fila `padel.video` en ARCHITECTURE.
 - **Métricas:** `tests/test_video.py` 14 tests (SC1-SC9 + pixel_format inválido + esquema) en ~2 s. A: 75 fotogramas,
   B (30000/1001): 90. En SC3, d(k) = 0,0 en los 8 casos (k = 0, 1, 37, N-1) y los vecinos k±1 dan 0,39-0,49, así que el
-  mínimo único discrimina el desfase. Gate: ver commit final.
+  mínimo único discrimina el desfase. Gate: 542 passed (28,1 s), ruff limpio.
 - **Problemas:** ninguno. Sin test de vídeo rotado ni VFR (fuera de criterio).
 - **Siguiente:** T-033 (CLI detect) y T-034 (calibración) consumen `VideoReader`.
