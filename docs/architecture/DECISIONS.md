@@ -37,8 +37,31 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-006 — Detector detrás de una interfaz; Ultralytics sólo como opción intercambiable
 
-- **Estado:** propuesta.
-- **Motivo:** AGPL-3.0 (`LICENSE_AUDIT.md`). RF-DETR (Apache-2.0) es la alternativa a comparar en B-01.
+- **Estado:** **aceptada** (decisión humana del 2026-11-30, T-153).
+- **Contexto:** Ultralytics (YOLO) es AGPL-3.0 (`LICENSE_AUDIT.md`). En la fase personal no distribuimos nada ni
+  damos servicio a terceros (ejecutarlo en un pod alquilado para uso propio, ADR-015, tampoco), así que la AGPL no
+  obliga a nada. En un SaaS obligaría a publicar todo el código del servicio o a comprar la licencia Enterprise.
+  RF-DETR (Apache-2.0, sin `rfdetr_plus`) es la alternativa limpia a comparar en B-01.
+- **Opciones evaluadas:** (1) AGPL sólo en la fase personal, detrás de la interfaz; (2) comprar Enterprise ya;
+  (3) publicar todo el servicio bajo AGPL; (4) excluir Ultralytics desde ya.
+- **Decisión: opción 1.**
+  - Ultralytics se permite **sólo en la fase personal**: en el extra `gpu`, nunca en `[project.dependencies]`, y
+    siempre detrás de la interfaz `Detector` de `detection/`, intercambiable sin tocar el resto.
+  - Entra como candidato en los benchmarks (B-01 jugadores, T-134; B-03 pelota, T-140) junto a RF-DETR.
+  - El SaaS usa un detector con licencia permisiva (RF-DETR por defecto). Si T-180 muestra que YOLO gana con
+    claridad, se reevalúa comprar Enterprise **con esos datos**; hasta entonces no se compra.
+  - Los pesos afinados desde pesos de Ultralytics declaran `base_weights` con licencia `AGPL-3.0` en su ficha, y
+    `load_weights` en producción los rechaza (`base_weights_license`, ADR-013): en la fase personal se cargan en
+    modo investigación. `AGPL-3.0` **no** se añade a `ALLOWED_LICENSES`.
+  - Lo mismo vale para cualquier otra dependencia AGPL (p. ej. BoxMOT): alternativas limpias en `trackers` y
+    ByteTrack.
+  - **Datasets externos sin licencia** (Decorte / Play Sports, T-103): sólo investigación personal, sin
+    redistribuir; los modelos entrenados con él son `research_only`; producto o SaaS sólo con permiso escrito
+    (T-107). Detalle en `DATASET_INVENTORY.md`.
+- **Consecuencias:** antes del SaaS, todo modelo hecho con Ultralytics se reentrena con el detector elegido o se
+  compra Enterprise; la revisión legal previa al SaaS (`LICENSE_AUDIT.md`, «Implicaciones» 4) sigue en pie.
+- **Cómo revertirla:** comprar Enterprise (decisión del usuario, con su licencia registrada en
+  `LICENSE_AUDIT.md`) o, en el otro sentido, retirar Ultralytics del extra `gpu`.
 
 ## ADR-007 — Pesos de terceros: nunca pickle fuera de sandbox
 
@@ -150,16 +173,54 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-032.md`.
 - **Cómo revertirla:** sustituir `padel.video` por otro lector con la misma interfaz (`VideoReader`, `Frame`).
 
-## ADR-015 — `gpuq`: cola GPU en el sistema de ficheros con `flock`, sólo stdlib y POSIX (T-161)
+## ADR-015 — GPU de la fase 0: RunPod (RTX 4090) en lugar del PC con la RTX 3080 (T-160)
 
-- **Estado:** aceptada (diseño T-161, 2026-11-30).
+- **Estado:** **aceptada** (decisión humana del 2026-11-30).
+- **Contexto:** `GPU_EXECUTION.md` diseñaba la cola `gpuq` sobre el PC con la RTX 3080 en WSL2 (opciones de red
+  A/B/C, inventario T-160) y dejaba RunPod como destino alternativo de la misma cola. El usuario prefiere
+  RunPod para probar más rápido, sin preparar el PC.
+- **Decisión:**
+  - En la fase 0 el host GPU de `gpuq` es **un pod de RunPod con una RTX 4090** (24 GB), con volumen persistente
+    y unido a la tailnet, como ya prevén `scripts/pipeline/` y `docker/runpod_start.sh`. Mismo `job.json`.
+  - **Presupuesto inicial: 4 €/día** de GPU. `gpuq` lo aplica con su `ledger.csv` y la tarifa del día declarada
+    en la configuración remota (ignorada por git); los trabajos que lo superan quedan en `pending` con el motivo.
+    Ninguna instancia se lanza sin el presupuesto configurado. Cambiar el presupuesto es decisión del usuario.
+  - **Datos propios en RunPod:** el usuario autoriza subir las grabaciones propias (T-120, T-204) al volumen del
+    pod, porque hace falta para procesarlas. Sustituye, para RunPod, la regla «sólo en el Mac y el PC propios» de
+    `DATASET_INVENTORY.md`. El consentimiento de los jugadores debe mencionarlo.
+  - El PC con la RTX 3080 y las opciones A/B/C de red quedan **aplazados**; T-160 se cierra sin inventario.
+  - Los benchmarks de rendimiento (B-04, T-135) se miden en la 4090 de RunPod con `host: runpod` y la tarifa del
+    día en el resultado (`BENCHMARK_PROTOCOL.md`).
+  - El presupuesto de 4 €/día es **sólo de GPU**: el almacenamiento del volumen no cuenta en él (decisión del
+    usuario, 2026-11-30); se anota aparte en el informe de coste.
+  - Las grabaciones propias se **borran del volumen del pod una semana después de subirlas** (decisión del
+    usuario, 2026-11-30). Los resultados derivados (`detections.jsonl`, métricas) no son vídeo y pueden quedarse.
+- **Consecuencias:** las cifras de VRAM y velocidad no son las de la 3080; para un futuro SaaS en la nube son más
+  representativas. Los motores TensorRT se generan en el pod y se cachean por GPU y versión de TRT.
+- **Cómo revertirla:** retomar el PC con una tarea nueva de inventario (el de T-160) y desplegar `gpuq` allí; la
+  cola no cambia.
+
+## ADR-016 — `gpuq`: cola GPU en el sistema de ficheros con `flock` y presupuesto en € que falla cerrado (T-161)
+
+- **Estado:** aceptada (diseño T-161, 2026-11-30). Aplica ADR-015 (host RunPod, 4 €/día de GPU).
 - **Contexto:** `GPU_EXECUTION.md` exige un solo trabajo de GPU a la vez, cancelar y reanudar, presupuesto y
-  monitorización, sin demonios ni servicios nuevos en el anfitrión y operable por `ssh`.
-- **Decisión:** `padel.gpuq` guarda el estado en directorios (`pending/ → running/ → done|failed|cancelled/`)
-  con transiciones por `rename` atómico; sólo el worker que tiene `flock` sobre `gpu.lock` ejecuta y cierra
-  trabajos. Cada trabajo corre en su propio grupo de procesos (`start_new_session`) y se para con `SIGTERM` al
-  grupo y `SIGKILL` tras la gracia. El gasto es tiempo de pared en `ledger.csv`. La telemetría usa el binario
-  `nvidia-smi` (como ADR-014 con `ffmpeg`). `job.json` en vez de YAML. Sólo biblioteca estándar; POSIX (macOS
-  en desarrollo, Linux/WSL2 en el PC); el estado debe vivir en un sistema de ficheros local (no NFS ni `/mnt/c`).
-- **Evidencia:** escenarios SC1–SC12 de `docs/designs/T-161.md`.
-- **Cómo revertirla:** otra implementación con la misma CLI y el mismo `job.json`; el estado es legible a mano.
+  monitorización, sin demonios ni servicios nuevos en el host y operable por `ssh`. ADR-015 fija el host (pod de
+  RunPod con RTX 4090 y volumen persistente) y un presupuesto de GPU de 4 €/día que aplica `gpuq` con su ledger.
+- **Decisión:**
+  - `padel.gpuq` guarda el estado en directorios (`pending/ → running/ → done|failed|cancelled/`) con
+    transiciones por `rename` atómico; sólo el worker que tiene `flock` sobre `gpu.lock` ejecuta y cierra
+    trabajos. Cada trabajo corre en su propio grupo de procesos (`start_new_session`) y se para con `SIGTERM` al
+    grupo y `SIGKILL` tras la gracia.
+  - Gasto = tiempo de pared del trabajo × tarifa en €/h vigente al empezar, anotado por fila en `ledger.csv`
+    (minutos, tarifa y €). Presupuesto diario en € (día UTC) y, opcional, semanal; un trabajo sólo se reclama si
+    su coste máximo (`max_gpu_minutes` × tarifa) cabe en lo que queda; si no, sigue en `pending` con el motivo.
+  - **Falla cerrado:** sin tarifa o sin presupuesto diario configurados (o con valores no válidos) el worker no
+    ejecuta nada y deja los pendientes con motivo `budget_not_configured`. No hay valor por defecto en el código:
+    los 4 €/día y la tarifa se declaran en la configuración de la cola en el host (fuera de git), que T-162
+    rellena desde la configuración remota.
+  - Telemetría por el binario `nvidia-smi` (como ADR-014 con `ffmpeg`). `job.json` en vez de YAML. Sólo
+    biblioteca estándar; POSIX (macOS en desarrollo, Linux en el pod). El estado vive en un disco del pod con
+    `flock` y `rename` locales (no un volumen de red montado por NFS/FUSE); el worker avisa si detecta uno.
+- **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md`.
+- **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
+  estado es legible a mano.

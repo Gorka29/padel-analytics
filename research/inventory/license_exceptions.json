@@ -1,6 +1,6 @@
 {
   "exceptions": [],
   "pending": {
-    "ultralytics": "pendiente de ADR-006 (T-153)"
+    "ultralytics": "ADR-006 aceptada (T-153): AGPL sólo en la fase personal; fuera del SaaS salvo licencia Enterprise"
   }
 }
