@@ -385,7 +385,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   adaptador con salidas distintas entre repeticiones deja `checks.deterministic = false` y una nota (no cambia el
   estado); `cudnn` 90100 ⇒ `"9.1.0"`; el `manifest.sha256` del resultado es el hash de los bytes ya cargados (test
   que cambia el fichero tras leerlo). Un test por punto; los 52 tests de T-137 siguen verdes; gate < 90 s.
-- [ ] T-210 — `bench score`: mismo estado que `bench run` ante el mismo motivo (ADR-017) (deps: T-207)
+- [x] T-210 — `bench score`: mismo estado que `bench run` ante el mismo motivo (ADR-017) (deps: T-207)
   Visto en el cierre del sprint 5: con el árbol de git sucio `bench run` da `invalid_environment` (ADR-017) y
   `bench score` da `incomplete` (`result.py`, rama `checks is None`). Dos estados distintos para el mismo hecho
   confunden al que compara resultados. Criterio (PO, sprint 7), con `pytest` sin GPU ni datos: (a) con un repo de
