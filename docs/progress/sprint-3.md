@@ -27,17 +27,19 @@
 - **Trabajo nuevo aparecido:**
   - T-206 (alta en el ROADMAP en el PR de T-161, SCRUM-100): identidad del proceso antes de señalar huérfanos y
     los tres LOW de la revisión. Entra en el sprint 4.
-  - **Pendiente de alta** (propuesta en `docs/progress/T-181.md`, «ronda de revisión»), como T-207: reducir las
-    regresiones de T-181 con ruido, pérdidas y outliers. No se da de alta en este PR porque toda tarea nueva exige
-    su clave de Jira en `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`) y el conector de Jira no
-    está disponible en este paso. Texto listo para el ROADMAP (detrás de T-181):
+  - **Pendiente de alta** (propuesta en `docs/progress/T-181.md`, «ronda de revisión»), como T-205, el mismo ID
+    que le da ese diario (está libre): reducir las regresiones de T-181 con ruido, pérdidas y outliers. No se da
+    de alta en este PR porque toda tarea nueva exige su clave de Jira en `docs/harness/jira_map.json`
+    (`test_real_map_matches_roadmap`) y el conector de Jira no está disponible en este paso. Texto listo
+    para el ROADMAP (detrás de T-181):
 
-    > - [ ] T-207 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
+    > - [ ] T-205 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
     >   Medido en T-181 (`ball_events_eval.py`, `main` 19ee475 → cabeza): `20 3 noise_px=2.0 drop=0.2` error temporal
     >   máx. 0,705 → 2,496 f, FP 1 → 3; `20 7 outliers=3` FP de bote 1 → 3; ruido 3 px y 25 % de pérdidas, semilla 2:
-    >   paredes 0,923 → 0,885. Criterio: en esas tres configuraciones, error temporal máx. ≤ 2 f, FP de bote y
-    >   aciertos de pared no peores que en `main` 19ee475; las semillas 0–7 nominales siguen como en T-181
-    >   (`ball_events_eval.py 20 0-7`); CPU ≤ +20 % sobre `main` 19ee475 (`ball_events_cpu.py`).
+    >   paredes 0,923 → 0,885 (medido por QA, no reproducido en T-181). Criterio: en esas tres configuraciones,
+    >   error temporal máx. ≤ 2 f, FP de bote y aciertos de pared no peores que en `main` 19ee475; las semillas
+    >   0–7 nominales siguen como en T-181 (`ball_events_eval.py 20 0-7`);
+    >   CPU ≤ +20 % sobre `main` 19ee475 (`ball_events_cpu.py`).
 
   - Sigue pendiente de alta, desde el sprint 2, el «gate de licencias en el CI» (deps: T-151), por el mismo motivo.
 - **Lecciones:** las tres tareas tocaban ficheros distintos y entraron en paralelo sin conflictos gracias a un
@@ -59,7 +61,7 @@ pHash permite que un resultado de benchmark sea `valid`.
    manifiestos reales pasa a T-132 (PT100) y T-134 (PadelVic).
 
 Tocan ficheros distintos (`src/padel/gpuq/` y `src/padel/bench/`) y pueden ir en paralelo. Sprint de dos tareas:
-son las únicas elegibles. Si se da de alta T-207 (arriba) durante el sprint, entra por groom.
+son las únicas elegibles. Si se da de alta T-205 (arriba) durante el sprint, entra por groom.
 
 Fuera, con motivo:
 - T-039 (altura de tobillo con datos reales): marcada `#data`; necesita PT100 y el mocap de PadelVic.

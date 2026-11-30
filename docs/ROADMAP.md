@@ -333,6 +333,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
   checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.
+  Splits: reutiliza el manifiesto congelado de PT100 (F/M) que produce T-132 con la herramienta de T-131; no
+  congela otro.
 - [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
