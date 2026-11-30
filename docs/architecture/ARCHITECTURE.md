@@ -45,7 +45,7 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | Calibración | `calib.json` (homografía + puntos de referencia + error) | por cámara y fecha |
 | Detecciones | `detections.jsonl[.gz]` (`padel.detections_io`) → Parquet cuando sea grande | Cabecera `padel-detections` v1 (`version`, `fps`, `image_size`, `meta`); lector/escritor validan, `.gz`, truncado tolerante (T-005) |
 | Tracks y eventos | Parquet + JSON de eventos | ídem |
-| Modelos | ONNX / safetensors + ficha `<pesos>.card.json` (datasets con licencia, SHA-256, commit, uso `production`/`research_only`); se cargan sólo con `padel.model_card.load_weights` (ADR-013) | MLflow Model Registry |
+| Modelos | ONNX / safetensors + ficha `<pesos>.card.json` (datasets con licencia, pesos base `base_weights` con licencia (misma lista permitida), SHA-256, commit, uso `production`/`research_only`); se cargan sólo con `padel.model_card.load_weights` (ADR-013) | MLflow Model Registry |
 
 ## Modos de ejecución
 

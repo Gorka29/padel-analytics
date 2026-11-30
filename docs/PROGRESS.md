@@ -737,3 +737,16 @@ implementación de `main`.
   el test nuevo falla; restaurado, verde.
 - **Problemas:** ninguno. La cita «(T-200)» para pesos base se mantiene (T-200 aún no fusionada).
 - **Siguiente:** T-202 y T-200 (mismo `model_card.py`, en serie); T-202 puede copiar el patrón de marcadores.
+
+## 2026-11-30 — T-200 Ficha de modelo: pesos base (`base_weights`) y su licencia
+
+- **Hecho:** `BaseWeights(name, sha256, license)` y campo opcional `ModelCard.base_weights` (último, por defecto
+  `()`); `read_card` valida la lista (ausente o `[]` = desde cero; `null`/no lista/elemento mal formado/SHA mal
+  formado = `invalid_card`); causa nueva `base_weights_license` (al final de `REASONS`) en `check` con la misma
+  `ALLOWED_LICENSES` y normalización que datasets. `load_weights` sin cambios. Fila «Modelos» de ARCHITECTURE.md
+  y ADR-013 (ampliación ya escrita en el diseño).
+- **Métricas:** `tests/test_base_weights.py` (SC1–SC9, parametrizados) + rama en `_case` para SC10; gate 528
+  passed (26,5 s); ruff limpio. Tests rojos antes del cambio, verdes después.
+- **Problemas:** ninguno. Riesgo aceptado: ausencia del campo = «desde cero» (hacerlo obligatorio exigiría
+  esquema v2, decisión del PO).
+- **Siguiente:** T-202 (`unsafe_format` al final de `REASONS`; conflicto trivial de una línea con esta tarea).

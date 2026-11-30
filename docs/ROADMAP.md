@@ -204,7 +204,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     cada `RESULT: … — idle|locked|waiting|failed` y por el límite de uso (con y sin hora de reinicio), y el
     stash de restos rastreados; cada test comprueba el código de salida y el número de invocaciones del
     simulado. Ningún test usa red ni `gh` real, y el gate rápido sigue < 90 s.
-- [ ] T-200 — Ficha de modelo: declarar los pesos preentrenados de partida (`base_weights`) y su licencia (deps: T-150)
+- [x] T-200 — Ficha de modelo: declarar los pesos preentrenados de partida (`base_weights`) y su licencia (deps: T-150)
   Hoy un modelo afinado desde pesos AGPL o sin licencia pasa como `production`. Criterio (sprint 2), sin GPU:
   - La ficha admite `base_weights`: lista (vacía = entrenado desde cero) de `{nombre, sha256, licencia}`; un
     elemento sin alguno de los tres campos o con SHA-256 mal formado es `invalid_card`.
