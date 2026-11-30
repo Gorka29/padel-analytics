@@ -113,6 +113,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   hash de pesos, semillas), latencia con 3 repeticiones y run de MLflow. Hoy existe `padel bench score`.
 - [ ] T-131 — Manifiestos congelados de los splits + control de casi-duplicados por pHash (deps: T-130)
   PT100 por partido (F↔M); PadelVic por cámara y rally. Un benchmark falla si el manifiesto no coincide.
+  Alcance (PO, sprint 4): la herramienta, probada con un conjunto sintético en un directorio temporal (ficheros
+  de vídeo/etiquetas falsos y fotogramas generados con numpy). Congelar los manifiestos reales de PT100 y PadelVic
+  necesita los datos descargados y pasa a T-132 (PT100) y T-134 (PadelVic). Criterio, según
+  `BENCHMARK_PROTOCOL.md` §2:
+  - `freeze` escribe `benchmarks/manifests/<set>@<version>.json` (clips, rangos de fotogramas, unidad de división
+    partido/sesión, split y SHA-256 de cada fichero de vídeo y de etiquetas); dos `freeze` del mismo conjunto dan
+    un JSON idéntico byte a byte.
+  - `verify` pasa con el conjunto intacto y falla (código ≠ 0, nombrando el fichero o clip) en las 5 mutaciones:
+    un byte cambiado en un vídeo, un byte cambiado en unas etiquetas, un fichero borrado, un clip añadido y un
+    rango de fotogramas cambiado (5/5 detectadas, 0 falsos fallos con el conjunto intacto).
+  - Fuga por unidad: un manifiesto con el mismo partido (o sesión) en dos splits se rechaza al congelar.
+  - pHash de 64 bits (DCT, sólo numpy/scipy): con ≥ 50 fotogramas sintéticos distintos en train y test, 0 pares a
+    Hamming ≤ 6; al meter en test una copia de un fotograma de train con brillo +5 %, ruido gaussiano σ = 2 niveles
+    y reescalado a la mitad, el split se rechaza y se nombra el par (Hamming ≤ 6).
+  - `padel bench score` con un manifiesto que `verify` acepta da `status: valid` (si el resto lo permite) y con uno
+    que no coincide sigue en `incomplete` con el motivo; sin manifiesto, igual que hoy.
+  - Sin dependencias nuevas de producción y el gate rápido sigue < 90 s.
 - [x] T-002 — Tests del tracker de jugadores con `padel.sim` (deps: T-001)
   Escenarios: 4 jugadores moviéndose; cruces entre compañeros; 1 s sin detección de un jugador; público fuera
   de pista (`extra_people`); cambio de lado de ambas parejas. Criterio: 0 cambios de identidad, error medio
@@ -134,7 +151,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
   apoyo de 0,20 m) se descartó al integrar. El criterio de esta tarea (4 cámaras sintéticas, rejilla 10×20)
   no se ha medido con la implementación de `main`: queda dentro de T-038.
-- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007)
+- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007) #data
+  `#data` (PO, 2026-11-30): necesita PadelTracker100 y el mocap de PadelVic descargados; sin ellos no es abordable.
   Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
   comparado con el método ingenuo. Tobillo real ±0,04 m ya da medianas de 0,07–0,13 m (tests).
@@ -146,7 +164,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
-- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002)
+- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002) #data
+  `#data` (PO, 2026-11-30): necesita PT100 descargado. Primer paso: congelar con la herramienta de T-131 el
+  manifiesto de PT100 (split por partido F↔M) y verificarlo antes de medir.
   CPU. Detecciones simuladas a partir de la GT (ruido, fallos y falsos positivos calibrados). Comparar nuestro
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.
   Aportado por T-105: `trackers==2.7.1` sin extras en un venv aislado; mismo `detections.jsonl` con `timestamp`
@@ -294,7 +314,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ajeno que no recibe ninguna señal. Incluye los LOW de T-161: (1) ventana Popen→`proc.json` sin cubrir; (2) la
   reserva de coste no incluye `grace_s`; (3) `gpuq top` sin `running` elige `done[-1]` por (estado, id) en vez del
   trabajo más reciente.
+  Criterio medible (PO, sprint 4), con trabajos simulados como en T-161: (a) un `proc.json` cuyo pgid pertenece a
+  un proceso ajeno vivo (hora de arranque o cmdline distintas) → ese proceso no recibe ninguna señal, el trabajo se
+  cierra como huérfano muerto y el gasto se cobra hasta el último `heartbeat`; (b) con identidad coincidente el
+  comportamiento de SC12a de T-161 no cambia; (c) un worker matado entre `Popen` y la escritura de `proc.json` no
+  deja, tras el siguiente arranque, ni el trabajo en `running/` ni su proceso vivo; (d) un trabajo cuyo coste
+  máximo cabe sin `grace_s` pero no con él queda en `pending/` con el motivo; (e) `gpuq top` sin trabajo en curso
+  muestra el terminado más reciente por hora de fin. Los tests pasan en el CI (Linux, 3.11 y 3.13) y en macOS;
+  sin dependencias nuevas.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
+  Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162) #gpu
