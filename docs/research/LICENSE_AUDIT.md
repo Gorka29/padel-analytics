@@ -63,9 +63,40 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
    producción lo rechaza (T-150; ficha `.card.json` y
    `padel.model_card.load_weights`, ver ADR-013 en `docs/architecture/DECISIONS.md`).
 3. **Formatos seguros:** los pesos de terceros sólo se cargan en sandbox y se convierten a ONNX o safetensors
-   antes de usarse fuera del sandbox.
+   antes de usarse fuera del sandbox. En producción `padel.model_card.load_weights` sólo acepta las extensiones
+   <!-- safe-formats:begin -->`.onnx`, `.safetensors`<!-- safe-formats:end --> (sin distinguir mayúsculas; lista
+   blanca `SAFE_WEIGHT_SUFFIXES`, un test exige que coincidan); cualquier otra (`.pt`, `.pth`, `.pkl`, `.bin`,
+   `.ckpt` o sin extensión) se rechaza con la causa `unsafe_format` antes de leer el fichero (T-202, ADR-007).
 4. Antes del SaaS: revisión legal (Ultralytics, Padex si se copia algo, origen de todos los datos y
    consentimientos).
+
+## Licencias permitidas para datasets y pesos (T-203)
+
+La lista la aplica `padel.model_card.load_weights` en modo producción (ADR-013) y falla cerrado: la licencia de cada
+dataset de la ficha se compara tras normalizar (mayúsculas, espacios y `_` a `-`, sin espacios extremos; un texto no
+ASCII nunca pasa). Hoy se aplica a los datasets; T-200 la reutilizará para los pesos base. La fuente de verdad es la
+constante `ALLOWED_LICENSES` del código y un test del gate rápido (`tests/test_license_audit_sync.py`) exige que esta
+lista coincida con ella. Cambiar la lista es cambiar ambos en el mismo commit, y ampliar lo permitido es decisión del
+usuario (invariante «Licencias»).
+
+<!-- allowed-licenses:begin -->
+- `CC-BY-4.0` — datos con atribución.
+- `CC0-1.0` — dominio público.
+- `MIT`
+- `Apache-2.0` — conservar NOTICE.
+- `BSD-2-Clause`
+- `BSD-3-Clause`
+- `LicenseRef-padel-own` — grabaciones propias (ver abajo).
+<!-- allowed-licenses:end -->
+
+**`LicenseRef-padel-own`** es un identificador SPDX `LicenseRef-` propio (no una licencia pública) para los vídeos
+que grabamos nosotros de nuestros partidos con el consentimiento de los jugadores, y sus etiquetas propias. Vale en la
+fase personal; **no** cubre fotogramas de TV, PadelVic ni vídeos de terceros. Antes del SaaS hay que revisar los
+consentimientos (Implicaciones, punto 4); si el usuario prefiere que los datos propios exijan decisión explícita, se
+quita de la lista (código y documento).
+
+**Qué no está:** NC, ShareAlike, «sólo investigación», AGPL, y licencia vacía o desconocida: se rechazan
+(`dataset_license`; para pesos base, la causa que añada T-200).
 
 ## Gate automático (T-151)
 

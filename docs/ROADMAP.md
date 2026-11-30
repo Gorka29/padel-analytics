@@ -215,13 +215,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - La regla figura en `ARCHITECTURE.md` (sección Modelos) y en ADR-013.
 - [ ] T-201 — Ancla de confianza de la ficha antes del SaaS: ficha firmada o registrada en MLflow Model Registry (deps: T-150) #human
   Criterio: decisión (ADR) y verificación en `load_weights` de que la ficha no ha sido manipulada junto a los pesos.
-- [ ] T-202 — `load_weights` rechaza en producción extensiones fuera de «Formatos seguros» (`.pt`/pickle) (deps: T-150)
+- [x] T-202 — `load_weights` rechaza en producción extensiones fuera de «Formatos seguros» (`.pt`/pickle) (deps: T-150)
   Criterio (sprint 2): en producción `load_weights` sólo acepta `.onnx` y `.safetensors` (lista blanca; lo
   demás, p. ej. `.pt`, `.pth`, `.pkl`, `.bin`, `.ckpt` o sin extensión, se rechaza con causa nombrada nueva
   `unsafe_format`, comprobada antes de leer los bytes); en modo investigación se carga con `ModelCardWarning`.
   Tests con pesos ficticios por cada extensión citada y con mayúsculas (`.PT`, `.ONNX`). La lista vive en una
   constante del código y `LICENSE_AUDIT.md` («Formatos seguros») la cita; un test comprueba que coinciden.
-- [ ] T-203 — Documentar `ALLOWED_LICENSES` en `LICENSE_AUDIT.md` o derivarla de una única fuente (deps: T-150)
+- [x] T-203 — Documentar `ALLOWED_LICENSES` en `LICENSE_AUDIT.md` o derivarla de una única fuente (deps: T-150)
   Criterio (sprint 2): `LICENSE_AUDIT.md` tiene una sección con la lista de licencias permitidas para datasets
   y pesos (y qué significa `LicenseRef-padel-own`); un test del gate rápido falla si la lista del documento y
   `padel.model_card.ALLOWED_LICENSES` difieren en un solo elemento (probado quitando uno en un caso del test).
