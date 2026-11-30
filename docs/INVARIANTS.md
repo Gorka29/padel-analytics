@@ -68,7 +68,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   forma perezosa; sus tests llevan `@pytest.mark.gpu`. — Violación: `import torch` en la cabecera de un módulo.
 - **Licencias** — nada AGPL, NC, PML o sin licencia en el camino de producción sin decisión del usuario
   (`docs/research/LICENSE_AUDIT.md`, ADR-006). Pesos y datasets con procedencia y SHA-256. — Comprobación:
-  `scripts/harness/license_gate.py` (cierre transitivo de `[project.dependencies]`; extras sólo avisan);
+  `scripts/harness/license_gate.py` (cierre transitivo de `[project.dependencies]`; extras sólo avisan), que el
+  CI corre en cada push/PR sin argumentos y sin tragar su código de salida (`tests/test_ci_workflow.py`, T-208);
   excepciones sólo en `research/inventory/license_exceptions.json`, con motivo y decididas por una persona. —
   Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
 - **Un trabajo de GPU a la vez** — todo trabajo de GPU del host (pod de RunPod, ADR-015) pasa por `padel.gpuq`;
