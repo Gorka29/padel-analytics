@@ -430,3 +430,18 @@ def test_sigterm_al_worker_cierra_el_trabajo_como_interrupted(tmp_path):
 def test_gpu_lock_es_un_fichero_por_cola(q):
     Worker(q).run_once()
     assert Path(q.root / "gpu.lock").exists()
+
+
+@pytest.mark.parametrize("contenido", [None, "esto no es json"])
+def test_submit_con_fichero_inexistente_o_no_json_sale_con_1_sin_traceback(
+    tmp_path, capsys, contenido
+):
+    root = tmp_path / "queue"
+    cfg_file(root)
+    job_file = tmp_path / "job.json"
+    if contenido is not None:
+        job_file.write_text(contenido)
+    rc = gpuq_cli.main(["submit", str(job_file), "--root", str(root)])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "gpuq: ERROR" in err and "Traceback" not in err

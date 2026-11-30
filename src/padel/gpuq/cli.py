@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     except BudgetNotConfigured as e:
         print(f"gpuq: ERROR {e}", file=sys.stderr)
         return 2
-    except JobError as e:
+    except (JobError, ValueError, OSError) as e:
         print(f"gpuq: ERROR {e}", file=sys.stderr)
         return 1
     return 0
