@@ -718,7 +718,9 @@ implementación de `main`.
   no corre en el CI (T-151 «Siguiente»).
 - **Lecciones:** la revisión de PR encontró falsos negativos reales del clasificador de licencias (tres rondas en
   T-151); el fallo de varios `result` sólo apareció en ejecución desatendida real.
-- **Backlog:** nueva T-204 (gate de licencias en el CI); criterios medibles para T-200, T-202, T-203 y T-032.
+- **Backlog:** criterios medibles para T-200, T-202, T-203 y T-032. Falta dar de alta una tarea nueva «gate de
+  licencias en el CI» (deps: T-151): no se añade en este PR porque exige su clave de Jira (`jira_map.json`) y el
+  conector no estaba disponible; queda para la próxima sincronización.
 - **Sprint 2 (2026-11-30 → 2026-12-07):** «Listos para el primer modelo»: T-203, T-202, T-200 (en este orden:
-  las tres tocan `model_card.py` y deben ir en serie), T-204 (CI, rol infra) y T-032 (lector de vídeo).
+  las tres tocan `model_card.py` y deben ir en serie) y T-032 (lector de vídeo).
   Fuera por ser del usuario: T-201 (ancla de confianza, `#human`), T-153 (ADR-006), T-160/T-162 (GPU propia).

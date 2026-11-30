@@ -225,11 +225,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Criterio (sprint 2): `LICENSE_AUDIT.md` tiene una sección con la lista de licencias permitidas para datasets
   y pesos (y qué significa `LicenseRef-padel-own`); un test del gate rápido falla si la lista del documento y
   `padel.model_card.ALLOWED_LICENSES` difieren en un solo elemento (probado quitando uno en un caso del test).
-- [ ] T-204 — Ejecutar el gate de licencias (`license_gate.py`) en el CI (deps: T-151)
-  Pendiente de T-151 («Siguiente»): hoy el gate existe pero ningún check lo corre. Criterio (sprint 2): un paso
-  del workflow `ci` instala el extra `dev` y ejecuta `scripts/harness/license_gate.py` en 3.11 y 3.13; el CI del
-  PR sale en verde y su log muestra el listado de producción (numpy, scipy, numba, llvmlite) con código 0. Un
-  código ≠ 0 del gate hace fallar el check (comprobado en el diseño o con un test del paso). Rutas de CI: rol infra.
 - [ ] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
