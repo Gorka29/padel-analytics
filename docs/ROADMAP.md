@@ -360,13 +360,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   test del gate. Si no se alcanza sin T-027: `[~]` con la tabla por semilla y el golpe que falla y por qué.
   Resultado: semillas 0–7 todas cumplen; semilla 7 botes 92,5 → 95 %, paredes 83 → 90 %; FP totales 8 → 4; CPU
   +11 % (0,133 → 0,148 s/golpe, `docs/progress/T-181.md`).
-- [ ] T-204 — Eventos de pelota: reducir las regresiones de T-181 con ruido, pérdidas y outliers (deps: T-181)
-  Medido en T-181 fuera de condiciones nominales (`ball_events_eval.py`, base `main` 19ee475 → cabeza): `20 3
-  noise_px=2.0 drop=0.2` error temporal máx. 0,705 → 2,496 f (> 2 f de T-003), FP 1 → 3; `20 7 outliers=3` FP bounce
-  1 → 3; ruido 3 px y 25 % de pérdidas, semilla 2: paredes 0,923 → 0,885 (QA). Los pares de contactos aceptan
-  propuestas espurias cuando el candidato 2D es ruidoso.
-  Criterio: con esas tres configuraciones, error temporal máx. ≤ 2 f, FP bounce no mayores que en `main`, paredes
-  no peores que en `main`, y las semillas 0–7 nominales de T-181 siguen cumpliendo; CPU ≤ +20 % sobre `main`.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
