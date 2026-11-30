@@ -27,6 +27,7 @@ FP_CONF = 0.5
 BALL_SIGMA_PX = 1.5
 BALL_DROP_RATE = 0.10
 BALL_FP_RATE = 0.05
+FP_MAX_TRIES = 100
 FP_MIN_DIST_PX = 50.0
 BOX_SIGMA_PX = 1.0
 LICENSE = "LicenseRef-padel-own"
@@ -112,7 +113,7 @@ class SimReferenceNoisy(SimReference):
         if fd.ball is not None and not drop:
             ball = BallDetection(fd.ball.u + float(noise[0]), fd.ball.v + float(noise[1]), BALL_CONF)
         if fp:  # pelota de la pista vecina / reflejo: uniforme en la imagen, lejos de la GT
-            while True:
+            for _ in range(FP_MAX_TRIES):  # tope: con image_size pequeño no hay punto lejano
                 u, v = rng.uniform((0.0, 0.0), (float(size[0]), float(size[1])))
                 if fd.ball is None or np.hypot(u - fd.ball.u, v - fd.ball.v) >= FP_MIN_DIST_PX:
                     break

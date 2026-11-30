@@ -500,3 +500,84 @@ def test_cli_mlflow_failure_is_noted_and_result_still_written(fx, cli, monkeypat
     res = json.loads(results(fx)[0].read_text())
     assert "MLflow no disponible" in res["notes"] and "backend caído" in res["notes"]
     assert res["mlflow"] is None and res["status"] == "valid"
+
+
+# ----------------------------------------------------------------- ronda de revisión 1
+
+def _fake_mod(name, **attrs):
+    import types
+    m = types.ModuleType(name)
+    for k, v in attrs.items():
+        setattr(m, k, v)
+    return m
+
+
+def test_runtime_versions_with_healthy_torch_and_tensorrt(monkeypatch):
+    import types
+    torch = _fake_mod("torch", version=types.SimpleNamespace(cuda="12.4"),
+                      backends=types.SimpleNamespace(cudnn=types.SimpleNamespace(version=lambda: 90100)))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "tensorrt", _fake_mod("tensorrt", __version__="10.3.0"))
+    assert runtime_versions() == {"cuda": "12.4", "cudnn": "90100", "trt": "10.3.0"}
+
+
+@pytest.mark.parametrize("exc", [OSError("libcudart.so"), RuntimeError("x"), AttributeError("y")])
+def test_runtime_versions_with_broken_libs_is_null(monkeypatch, exc):
+    class Broken:
+        def __getattr__(self, n):
+            raise exc
+
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    monkeypatch.delitem(sys.modules, "tensorrt", raising=False)
+
+    import importlib.abc
+    import importlib.machinery
+
+    class Finder(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path, target=None):
+            if name in ("torch", "tensorrt"):
+                return importlib.machinery.ModuleSpec(name, Loader())
+            return None
+
+    class Loader(importlib.abc.Loader):
+        def create_module(self, spec):
+            return None
+
+        def exec_module(self, module):
+            raise exc
+
+    monkeypatch.setattr(sys, "meta_path", [Finder(), *sys.meta_path])
+    assert runtime_versions() == {"cuda": None, "cudnn": None, "trt": None}
+
+
+def test_noisy_adapter_fp_loop_is_bounded(monkeypatch):
+    import numpy as np
+
+    from padel.types import BallDetection, FrameDetections
+    monkeypatch.setattr(ad, "BALL_FP_RATE", 1.0)
+    a = ad.SimReferenceNoisy()
+    fd = FrameDetections(0, 0.0, [], BallDetection(5.0, 5.0, 1.0))
+    out = a._perturb(fd, np.random.default_rng(0), (10, 10))  # imagen < FP_MIN_DIST_PX: no hay punto lejano
+    assert out.ball is not None
+
+
+def test_write_result_failure_closes_mlflow_run_as_failed(fx, monkeypatch):
+    calls = []
+
+    class FakeML:
+        def end_run(self, status=None):
+            calls.append(status)
+
+    class Run:
+        class info:
+            run_id = "r1"
+
+    monkeypatch.setattr(runm, "_mlflow_start", lambda *a, **k: (FakeML(), Run()))
+
+    def boom(*a, **k):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(resm, "write_result", boom)
+    with pytest.raises(OSError):
+        run(fx, mlflow_uri="file:/x")
+    assert calls == ["FAILED"]

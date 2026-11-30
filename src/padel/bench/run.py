@@ -8,6 +8,7 @@ coordenadas: puntuar objetos en memoria daría diferencias con `bench score`).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -270,7 +271,13 @@ def run_suite(suite: Suite, adapter: Adapter, *, host: str, data_root: Path, out
             res["notes"] = "; ".join([res["notes"], NO_MLFLOW])
         except Exception as e:  # noqa: BLE001 - un fallo de MLflow no impide escribir el resultado
             res["notes"] = "; ".join([res["notes"], f"MLflow no disponible ({e}): run no registrado"])
-    path = resm.write_result(out_dir, res, day)
+    try:
+        path = resm.write_result(out_dir, res, day)
+    except BaseException:
+        if ml is not None:  # no dejar el run en RUNNING si no se puede escribir el resultado
+            with contextlib.suppress(Exception):
+                ml.end_run(status="FAILED")
+        raise
     if ml is not None:
         try:
             log_mlflow(ml, res, path)
