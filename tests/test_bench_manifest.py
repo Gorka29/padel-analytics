@@ -374,7 +374,7 @@ def test_score_without_manifest_is_incomplete_as_before(score_env):
     assert res["status"] == "incomplete" and "manifiesto no verificado (T-131)" in res["notes"]
 
 
-def test_score_incomplete_when_video_modified(score_env):
+def test_score_invalid_manifest_when_video_modified(score_env):
     freeze_with_phash(score_env)
     root, spec, *_ = score_env
     p = root / spec["clips"][0]["video"]
@@ -382,8 +382,9 @@ def test_score_incomplete_when_video_modified(score_env):
     b[0] ^= 1
     p.write_bytes(bytes(b))
     res = run_score(score_env, "r")
-    assert res["status"] == "incomplete"
-    assert "manifiesto no coincide" in res["notes"] and spec["clips"][0]["video"] in res["notes"]
+    assert res["status"] == "invalid_manifest"
+    vid = spec["clips"][0]["video"]
+    assert f"SHA-256 de {vid} no coincide (vídeo modificado)" in res["notes"]
 
 
 def test_score_incomplete_without_phash(score_env):
@@ -394,10 +395,10 @@ def test_score_incomplete_without_phash(score_env):
     assert res["status"] == "incomplete" and "sin control pHash" in res["notes"]
 
 
-def test_score_incomplete_wrong_dataset_or_foreign_gt(score_env):
+def test_score_invalid_manifest_wrong_dataset_or_foreign_gt(score_env):
     freeze_with_phash(score_env)
     res = run_score(score_env, "r1", dataset="OTRO@v1")
-    assert res["status"] == "incomplete" and "dataset" in res["notes"]
+    assert res["status"] == "invalid_manifest" and "dataset" in res["notes"]
     root, spec, _sp, tmp, _gt = score_env
     train_gt = root / spec["clips"][0]["labels"][0]  # etiqueta de train, no de test
     hdr = DetectionsHeader(fps=FPS, image_size=(1280, 720))
@@ -405,10 +406,42 @@ def test_score_incomplete_wrong_dataset_or_foreign_gt(score_env):
                      [FrameDetections(k, k / FPS, [], BallDetection(5.0 + k, 7.0, 1.0))
                       for k in range(20)])
     res = run_score(score_env, "r2", gt=tmp / "otro_gt.jsonl")
-    assert res["status"] == "incomplete" and "GT" in res["notes"]
+    assert res["status"] == "invalid_manifest" and "GT" in res["notes"]
     res = run_score(score_env, "r3", extra=["--split", "train"])
-    assert res["status"] == "incomplete" and "GT" in res["notes"]
+    assert res["status"] == "invalid_manifest" and "GT" in res["notes"]
     assert train_gt.exists()
+
+
+def test_score_metrics_unchanged_with_verified_manifest(score_env):
+    """SC5: árbol limpio + manifiesto verificado → valid y métricas idénticas a `score.score`."""
+    from padel.bench import score as scorem
+    freeze_with_phash(score_env)
+    res = run_score(score_env, "r")
+    _, _, _, tmp, gt = score_env
+    ref, _ = scorem.score(gt, tmp / "pred.jsonl", components=["ball"], seed=0)
+    assert res["status"] == "valid"
+    assert set(ref) <= set(res["metrics"])
+    for k, v in ref.items():
+        got = res["metrics"][k]
+        assert got["value"] == pytest.approx(v["value"], abs=1e-9)
+        if v.get("ci95") is not None:
+            assert got["ci95"] == pytest.approx(v["ci95"], abs=1e-9)
+
+
+def test_score_split_not_test_is_incomplete(score_env):
+    """SC6: --split train con un GT de train que sí está en el manifiesto → incomplete (ADR-018)."""
+    freeze_with_phash(score_env)
+    root, spec, _sp, _tmp, _gt = score_env
+    train_gt = root / spec["clips"][0]["labels"][0]
+    hdr = DetectionsHeader(fps=FPS, image_size=(1280, 720))
+    frames = [FrameDetections(k, k / FPS, [], BallDetection(100.0 + k, 200.0 + k, 1.0))
+              for k in range(20)]
+    write_detections(train_gt, hdr, frames)
+    # el GT cambió → el manifiesto debe volver a congelarse con él
+    freeze_with_phash(score_env)
+    res = run_score(score_env, "r", gt=train_gt, extra=["--split", "train"])
+    assert res["status"] == "incomplete", res["notes"]
+    assert resm.split_reason("train") in res["notes"]
 
 
 def test_score_manifest_requires_spec_and_data_root(score_env):
