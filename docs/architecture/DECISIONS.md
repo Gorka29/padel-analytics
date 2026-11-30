@@ -37,8 +37,31 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-006 — Detector detrás de una interfaz; Ultralytics sólo como opción intercambiable
 
-- **Estado:** propuesta.
-- **Motivo:** AGPL-3.0 (`LICENSE_AUDIT.md`). RF-DETR (Apache-2.0) es la alternativa a comparar en B-01.
+- **Estado:** **aceptada** (decisión humana del 2026-11-30, T-153).
+- **Contexto:** Ultralytics (YOLO) es AGPL-3.0 (`LICENSE_AUDIT.md`). En la fase personal no distribuimos nada ni
+  damos servicio a terceros (ejecutarlo en un pod alquilado para uso propio, ADR-014, tampoco), así que la AGPL no
+  obliga a nada. En un SaaS obligaría a publicar todo el código del servicio o a comprar la licencia Enterprise.
+  RF-DETR (Apache-2.0, sin `rfdetr_plus`) es la alternativa limpia a comparar en B-01.
+- **Opciones evaluadas:** (1) AGPL sólo en la fase personal, detrás de la interfaz; (2) comprar Enterprise ya;
+  (3) publicar todo el servicio bajo AGPL; (4) excluir Ultralytics desde ya.
+- **Decisión: opción 1.**
+  - Ultralytics se permite **sólo en la fase personal**: en el extra `gpu`, nunca en `[project.dependencies]`, y
+    siempre detrás de la interfaz `Detector` de `detection/`, intercambiable sin tocar el resto.
+  - Entra como candidato en los benchmarks (B-01 jugadores, T-134; B-03 pelota, T-140) junto a RF-DETR.
+  - El SaaS usa un detector con licencia permisiva (RF-DETR por defecto). Si T-180 muestra que YOLO gana con
+    claridad, se reevalúa comprar Enterprise **con esos datos**; hasta entonces no se compra.
+  - Los pesos afinados desde pesos de Ultralytics declaran `base_weights` con licencia `AGPL-3.0` en su ficha, y
+    `load_weights` en producción los rechaza (`base_weights_license`, ADR-013): en la fase personal se cargan en
+    modo investigación. `AGPL-3.0` **no** se añade a `ALLOWED_LICENSES`.
+  - Lo mismo vale para cualquier otra dependencia AGPL (p. ej. BoxMOT): alternativas limpias en `trackers` y
+    ByteTrack.
+  - **Datasets externos sin licencia** (Decorte / Play Sports, T-103): sólo investigación personal, sin
+    redistribuir; los modelos entrenados con él son `research_only`; producto o SaaS sólo con permiso escrito
+    (T-107). Detalle en `DATASET_INVENTORY.md`.
+- **Consecuencias:** antes del SaaS, todo modelo hecho con Ultralytics se reentrena con el detector elegido o se
+  compra Enterprise; la revisión legal previa al SaaS (`LICENSE_AUDIT.md`, «Implicaciones» 4) sigue en pie.
+- **Cómo revertirla:** comprar Enterprise (decisión del usuario, con su licencia registrada en
+  `LICENSE_AUDIT.md`) o, en el otro sentido, retirar Ultralytics del extra `gpu`.
 
 ## ADR-007 — Pesos de terceros: nunca pickle fuera de sandbox
 
@@ -137,3 +160,29 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   los datasets, no está en `ALLOWED_LICENSES` (AGPL-3.0, vacía, desconocida, no ASCII); investigación avisa.
   Motivo: un modelo afinado desde pesos AGPL o sin licencia hereda sus obligaciones aunque sus datasets sean
   limpios. Ampliar la lista de permitidas sigue siendo decisión del usuario.
+
+## ADR-014 — GPU de la fase 0: RunPod (RTX 4090) en lugar del PC con la RTX 3080 (T-160)
+
+- **Estado:** **aceptada** (decisión humana del 2026-11-30).
+- **Contexto:** `GPU_EXECUTION.md` diseñaba la cola `gpuq` sobre el PC con la RTX 3080 en WSL2 (opciones de red
+  A/B/C, inventario T-160) y dejaba RunPod como destino alternativo de la misma cola. El usuario prefiere
+  RunPod para probar más rápido, sin preparar el PC.
+- **Decisión:**
+  - En la fase 0 el host GPU de `gpuq` es **un pod de RunPod con una RTX 4090** (24 GB), con volumen persistente
+    y unido a la tailnet, como ya prevén `scripts/pipeline/` y `docker/runpod_start.sh`. Mismo `job.json`.
+  - **Presupuesto inicial: 4 €/día** de GPU. `gpuq` lo aplica con su `ledger.csv` y la tarifa del día declarada
+    en la configuración remota (ignorada por git); los trabajos que lo superan quedan en `pending` con el motivo.
+    Ninguna instancia se lanza sin el presupuesto configurado. Cambiar el presupuesto es decisión del usuario.
+  - **Datos propios en RunPod:** el usuario autoriza subir las grabaciones propias (T-120, T-204) al volumen del
+    pod, porque hace falta para procesarlas. Sustituye, para RunPod, la regla «sólo en el Mac y el PC propios» de
+    `DATASET_INVENTORY.md`. El consentimiento de los jugadores debe mencionarlo.
+  - El PC con la RTX 3080 y las opciones A/B/C de red quedan **aplazados**; T-160 se cierra sin inventario.
+  - Los benchmarks de rendimiento (B-04, T-135) se miden en la 4090 de RunPod con `host: runpod` y la tarifa del
+    día en el resultado (`BENCHMARK_PROTOCOL.md`).
+- **Pendiente de confirmar por el usuario** (no decidido aquí): si el almacenamiento del volumen cuenta dentro de
+  los 4 €/día, y cuándo se borran las grabaciones propias del volumen (propuesta: al terminar cada análisis o
+  entrenamiento que las use).
+- **Consecuencias:** las cifras de VRAM y velocidad no son las de la 3080; para un futuro SaaS en la nube son más
+  representativas. Los motores TensorRT se generan en el pod y se cachean por GPU y versión de TRT.
+- **Cómo revertirla:** retomar el PC con una tarea nueva de inventario (el de T-160) y desplegar `gpuq` allí; la
+  cola no cambia.

@@ -32,7 +32,8 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | WASB-SBDT | MIT © 2023 NTT Communications, salvo `models/unet2d*.py` (derivados de milesial/Pytorch-UNet, **GPL-3.0**) | LICENSE + cabeceras (T-105) | **Sí** el código MIT; no copiar `unet2d*`. **Pesos: sin licencia** (Google Drive, entrenados con vídeo de terceros): sólo fase personal |
 | PadelVic | "Research only" | README | Sólo I+D |
 | PadelTracker100 (etiquetas) | CC-BY-4.0 | API de Zenodo | Sí, con atribución (las etiquetas; no los vídeos) |
-| ultralytics 8.4.220 | AGPL-3.0 | PyPI | Fase personal sí; SaaS no sin licencia |
+| Decorte / Play Sports (T-103) | Ninguna declarada; derechos de Play Sports | README, repo y paper | No. Sólo investigación personal sin redistribuir; modelos `research_only`; producto sólo con permiso escrito (T-107). **Decidido en ADR-006** (T-153) |
+| ultralytics 8.4.220 | AGPL-3.0 | PyPI | Fase personal sí (extra `gpu`, detrás de `Detector`); SaaS no sin Enterprise. **Decidido en ADR-006** (T-153, 2026-11-30); pesos afinados desde ella: `base_weights` AGPL-3.0, producción los rechaza |
 | rfdetr 1.12.1 (N/S/M/L, Seg, Keypoint) | Apache-2.0 (código [C]); pesos Apache-2.0 sólo según el README [A] | LICENSE + README (T-105) | **Sí**, sin instalar `rfdetr_plus` |
 | rfdetr[plus] (A/F/P/XL/2XL) | PML 1.0 | README | No |
 | supervision 0.32.3 | MIT | PyPI | Sí |
@@ -107,7 +108,7 @@ licencia se clasifica por reglas en este orden: `agpl`, `nc`, `pml`, `unknown`, 
 (MIT, BSD, Apache, ISC, PSF, Zlib, 0BSD, CC0, Unlicense, MPL-2.0, LGPL, LLVM-exception, HPND) y `unrecognized`. Con
 `OR` vale el término más favorable; con `AND`/`WITH`, el peor. En producción sólo pasa `permissive` (falla cerrado:
 una licencia no reconocida se añade al patrón o pide excepción). Los extras (`gpu`, `mlops`, `dev`) sólo emiten
-`AVISO`; Ultralytics sale como «pendiente de ADR-006 (T-153)». Código de salida: 0 bien, 1 paquete prohibido, 2
+`AVISO`; Ultralytics sale con la nota de ADR-006 (aceptada en T-153: sólo fase personal). Código de salida: 0 bien, 1 paquete prohibido, 2
 fallo de la herramienta.
 
 Limitación: el cierre se evalúa con los marcadores del entorno actual (`marker.evaluate`, `license_gate.py`

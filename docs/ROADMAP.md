@@ -18,9 +18,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [x] T-104 — Auditoría de repositorios P0/P1, matriz de capacidades, inventarios y protocolo (deps: —)
   Hecho el 2026-11-29: `docs/research/*`, `docs/architecture/*`, `docs/benchmarks/*`, `docs/harness/*`,
   `research/inventory/*.json` y `scripts/research/*`.
-- [ ] T-100 — Ficha de la cámara IP del club (deps: —) #human
+- [~] T-100 — Ficha de la cámara IP del club (deps: —) #human
   Modelo, resolución, fps, códec, bitrate, **¿audio?**, URL RTSP, altura y posición respecto a la pista, foto
   de un fotograma. Desbloquea las decisiones de resolución del detector de pelota y de audio.
+  **Bloqueada (2026-11-30, decisión del usuario):** el club todavía no tiene cámara. Hasta que la tenga, la
+  prueba del MVP se hace con una grabación de móvil (T-204); los resultados con el móvil son provisionales y la
+  prueba final se repite con la cámara del club. Se retoma cuando esté instalada (diario: `docs/progress/T-100.md`).
+- [ ] T-204 — Ficha de la grabación de prueba con móvil (deps: —) #human
+  Sustituye a T-100 mientras el club no tenga cámara. Criterio: ficha en `docs/hardware/PHONE_RECORDING.md` con
+  modelo de móvil, lente (1×, no gran angular), resolución y fps reales (`ffprobe` del fichero), estabilización
+  desactivada, HDR, audio, altura y posición del soporte en coordenadas de pista (`x`, `y` negativa detrás del
+  fondo cercano, `z`), qué esquinas o líneas quedan fuera de imagen y un fotograma con la pista vacía.
 - [ ] T-101 — Acceso a CVZone: ficheros del proyecto de pádel y condiciones de uso de la membresía (deps: —) #human
   Cuando estén: auditarlos con el mismo método (sin ejecutar) y reevaluar ADR-011 opción A.
 - [ ] T-102 — (Opcional) Pedir licencia al autor de jpliem/padel_analyzer (deps: —) #human
@@ -59,7 +67,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
-- [ ] T-120 — Grabar ≥ 3 partidos propios con consentimiento de los jugadores (deps: T-100) #human #data
+- [ ] T-120 — Grabar ≥ 3 partidos propios con consentimiento de los jugadores (deps: T-204) #human #data
+  Dependía de T-100; desde el 2026-11-30, de la grabación con móvil (T-204). El consentimiento cubre subir los
+  vídeos al volumen de RunPod (ADR-014).
 - [x] T-005 — Formato `detections.jsonl` versionado + lector/escritor + test de ida y vuelta (deps: —)
   Hecho el 2026-11-29 en la línea de `main`: `padel.detections_io` (cabecera `padel-detections` v1 con fps,
   `image_size` y `meta`; lector perezoso, escritor en streaming, `.gz`, truncado tolerante, validación).
@@ -144,11 +154,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - `pip-licenses` entra sólo en el extra `dev` (revisión de `license-auditor`). Conectarlo al workflow de CI
     queda fuera (es de infra; tarea nueva si hace falta).
 - [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —) #human
-- [ ] T-153 — Decidir ADR-006 y las licencias de datasets externos (Ultralytics AGPL-3.0: uso personal frente a SaaS con licencia Enterprise, publicar código o detector alternativo) (deps: T-104) #human
+- [x] T-153 — Decidir ADR-006 y las licencias de datasets externos (Ultralytics AGPL-3.0: uso personal frente a SaaS con licencia Enterprise, publicar código o detector alternativo) (deps: T-104) #human
   Era T-006 en `main` (origen: `docs/ANALISIS_CVZONE.md` §2); renumerada al integrar `auto/dev`, donde T-006
   era otra tarea. Base: `docs/research/LICENSE_AUDIT.md`. Entregable: ADR-006 aceptada en
   `docs/architecture/DECISIONS.md` con la opción elegida.
   Incluye el dataset de Decorte / Play Sports (T-103): sin licencia declarada; propuesta en `DATASET_INVENTORY.md`.
+  Hecho 2026-11-30 (decisión del usuario, ADR-006 aceptada): **Ultralytics sólo en la fase personal** (extra
+  `gpu`, detrás de `Detector`; entra en los benchmarks B-01/B-03); el SaaS usa un detector con licencia limpia
+  (RF-DETR por defecto) salvo que T-180 muestre que YOLO gana con claridad y se compre Enterprise. Los pesos
+  afinados desde Ultralytics llevan `base_weights` AGPL-3.0 y producción los rechaza (ADR-013). **Decorte / Play
+  Sports: sólo investigación personal**, sin redistribuir; modelos `research_only`; producto sólo con permiso
+  escrito (T-107).
 - [x] T-150 — Ficha de modelo + bloqueo de modelos `research_only` en el pipeline de producción (deps: T-130)
   Origen: `LICENSE_AUDIT.md` («Implicaciones», punto 2). Criterio (sprint 1), sin GPU ni torch:
   - Ficha versionada junto a cada pesos: nombre, SHA-256 de los pesos, datasets (cada uno con licencia),
@@ -225,18 +241,26 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Criterio (sprint 2): `LICENSE_AUDIT.md` tiene una sección con la lista de licencias permitidas para datasets
   y pesos (y qué significa `LicenseRef-padel-own`); un test del gate rápido falla si la lista del documento y
   `padel.model_card.ALLOWED_LICENSES` difieren en un solo elemento (probado quitando uno en un caso del test).
-- [ ] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
+- [x] T-160 — Inventario de sólo lectura del PC RTX 3080 y autorización de la opción de red (deps: —) #human
   `nvidia-smi`, versión de WSL, `nvcc`, `tailscale status`, `.wslconfig`, VRAM (¿10 o 12 GB?). Elegir la
   opción A/B/C de `GPU_EXECUTION.md`.
+  Resuelta 2026-11-30 sin inventario (decisión del usuario, ADR-014): en la fase 0 la GPU es **RunPod con una
+  RTX 4090**, presupuesto inicial de **4 €/día**; el PC con la 3080 y las opciones A/B/C quedan aplazados. Si se
+  retoma el PC, tarea nueva con este mismo inventario.
 - [ ] T-161 — `gpuq`: cola GPU con un trabajo a la vez, cancelación, reanudación, presupuesto y monitorización (deps: —)
   Implementación y tests locales con un "trabajo GPU" simulado (sleep + checkpoints). Sin desplegar.
-- [ ] T-162 — Desplegar `gpuq` en el PC (venv de usuario, sin servicios del sistema) (deps: T-160, T-161) #human #gpu
+- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161) #human #gpu
+  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-014. Criterio: pod con volumen persistente
+  (`/workspace/padel`) unido a la tailnet; `gpuq` lanza trabajos por SSH desde el Mac; el presupuesto de
+  4 €/día (`ledger.csv`, tarifa del día en `configs/remote.env`) deja en `pending` los trabajos que lo superan;
+  el pod se para cuando la cola está vacía. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
+  (ignorado por git) o en los secretos de RunPod; ninguna instancia se lanza sin el presupuesto configurado.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162) #gpu
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
-  de FP16 frente a FP32 en la 3080.
+  de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-014; antes «en la 3080»).
 - [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162) #gpu #data
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
@@ -368,4 +392,5 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - T-042, T-044 (entrenamientos y benchmark) → T-140, T-141, T-132/T-134. T-043 se mantiene (F3).
 - T-045 (preentrenar la pelota con los datasets públicos de Roboflow `padel-ball` y `detection-balls`,
   comparando con CVZone: mAP50 0,685) → candidato de datos para T-140; licencias como en T-103.
-- T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); RunPod queda como host alternativo de la misma cola.
+- T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); desde ADR-014 (2026-11-30) RunPod es el host principal
+  de la cola en la fase 0 y el PC con la 3080 queda aplazado.
