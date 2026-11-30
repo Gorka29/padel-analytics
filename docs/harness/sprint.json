@@ -1,7 +1,7 @@
 {
-  "id": 5,
-  "goal": "Sin GPU ni datos, cerrar la cadena de benchmarks de punta a punta: padel bench run ejecuta una suite versionada sobre un manifiesto congelado, registra entorno y latencia y deja un resultado valid (o invalid_* con motivo) y su run de MLflow, para que el primer benchmark real sólo aporte datos y adaptador.",
+  "id": 6,
+  "goal": "Sin GPU ni datos, que padel bench run no pueda dar por valid un resultado que no lo es (fugas por trained_on, adaptadores de referencia, host sin GPU, splits train/val, pesos que no casan con su model_card, NaN), para que los benchmarks reales T-134/T-135/T-140 arranquen sobre resultados fiables.",
   "start": "2026-11-30",
   "end": "2026-12-07",
-  "tasks": ["T-137"]
+  "tasks": ["T-207"]
 }
