@@ -107,6 +107,8 @@ inicial (T-120, T-121):
   - pelota como punto y su visibilidad (visible / ocluida / fuera);
   - jugadores como bbox con ID P1–P4;
   - eventos: golpe, bote, pared, red, inicio y fin de punto, ganador.
+  - Especificación completa (esquema de etiquetas, casos difíciles y conversión a GT):
+    [CVAT_LABELING_SPEC.md](CVAT_LABELING_SPEC.md). El ganador del punto queda fuera de la primera versión.
 - **Split:** por partido y sesión. Un partido entero queda reservado como test y no se toca hasta el final.
 - **Privacidad:** consentimiento de los 4 jugadores; los datos se guardan sólo en el Mac y el PC propios; sin
   subidas a terceros.
