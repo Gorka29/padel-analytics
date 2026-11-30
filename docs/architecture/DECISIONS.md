@@ -221,6 +221,13 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - Telemetría por el binario `nvidia-smi` (como ADR-014 con `ffmpeg`). `job.json` en vez de YAML. Sólo
     biblioteca estándar; POSIX (macOS en desarrollo, Linux en el pod). El estado vive en un disco del pod con
     `flock` y `rename` locales (no un volumen de red montado por NFS/FUSE); el worker avisa si detecta uno.
-- **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md`.
+- **Enmienda (T-206, 2026-11-30):** (1) el coste máximo de admisión es
+  `(max_gpu_minutes + (poll_s + grace_s)/minute_s) × tarifa`, porque la parada por presupuesto también se cobra;
+  (2) el comando del trabajo pasa por un lanzador con compuerta (`_launch.py`, stdlib) que no hace `exec` hasta
+  que el worker ha escrito `proc.json`; (3) `proc.json` guarda la identidad del líder y del monitor (hora de
+  arranque y `boot_id` en Linux vía `/proc`; `lstart` de `ps` en macOS) y la recuperación de huérfanos no señala
+  nada cuya identidad no coincida o no se pueda verificar: lo cierra como huérfano muerto y cobra hasta la
+  última señal de vida.
+- **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.

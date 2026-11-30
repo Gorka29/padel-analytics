@@ -50,11 +50,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
 - **Un trabajo de GPU a la vez** — todo trabajo de GPU del host (pod de RunPod, ADR-015) pasa por `padel.gpuq`;
   sólo el worker con `flock` sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su
-  propio grupo de procesos para poder pararlo entero. — `src/padel/gpuq/`, ADR-016. — Violación: lanzar un
-  entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock o un `Popen` sin
-  `start_new_session`.
+  propio grupo de procesos para poder pararlo entero. Su comando no empieza hasta que `proc.json` está escrito con
+  la identidad del proceso (hora de arranque y, en Linux, `boot_id`), y la recuperación de huérfanos sólo señala
+  un pgid/pid cuya identidad coincide con la grabada. — `src/padel/gpuq/`, ADR-016. — Violación: lanzar un
+  entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock, un `Popen` sin
+  `start_new_session` o enviar una señal a un pid/pgid leído de disco sin verificar su identidad.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h) y presupuesto
-  diario (€) configurados y válidos y si su coste máximo cabe en lo que queda del día; todo trabajo ejecutado,
+  diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
+  parada) cabe en lo que queda del día; todo trabajo ejecutado,
   también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
   valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar» o un cierre
   que no anota el gasto.
