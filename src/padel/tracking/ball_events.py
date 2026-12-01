@@ -81,6 +81,20 @@ class EventParams:
     outlier_k: float = 5.0
     outlier_max: int = 5
     outlier_max_frac: float = 0.05
+    # T-211: ráfagas de L = 3–12 fotogramas consecutivos desplazados un Δ constante (el detector se engancha a
+    # otra cosa y vuelve). Entran y salen con un escalón de posición ≤ `max_jump_px` y dentro cada punto tiene
+    # vecinos coherentes, así que ni `remove_outliers` ni el rechazo de T-205 las ven. `_find_bursts` las busca
+    # antes de segmentar y las anula (NaN en una copia). `burst_k` = |Δ| mínimo en σ (0 desactiva y reproduce
+    # T-205 bit a bit); `burst_max_frames` = longitud máxima de la ráfaga; `burst_glr` = ganancia mínima (σ²)
+    # de «ráfaga» frente a «física» y frente a «dos contactos libres»; `burst_inner_k` = residuo máximo (σ) dentro
+    # de la caja (el desplazamiento es constante); `burst_nms_frames` = NMS de los picos de borde (1: con 2 se
+    # suprimen los bordes de ráfagas cortas). `burst_max_frames`, los bordes ±1 y el NMS van en fotogramas, así
+    # que dependen de los fps. Valores del prototipo del diseño, sin ajustar contra el barrido.
+    burst_k: float = 6.0
+    burst_max_frames: int = 12
+    burst_glr: float = 25.0
+    burst_inner_k: float = 4.0
+    burst_nms_frames: int = 1
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -308,6 +322,118 @@ def _peaks(score: np.ndarray, threshold: float, nms: int) -> list[int]:
         taken[i] = True
         out.append(int(i))
     return sorted(out)
+
+
+# ---------------------------------------------------------------- ráfagas de outliers correlados (T-211)
+def _batch_lsq(A: np.ndarray, Y: np.ndarray):
+    """Mínimos cuadrados en lote: A (nb, m, p), Y (m, 2) -> (rss (nb,), coef (nb, p, 2), residuos (nb, m, 2)).
+
+    Ecuaciones normales apiladas (un bucle de `lstsq` cuesta ~8× más de CPU); el diseño es el mismo para u y v."""
+    AtA = np.einsum("bmp,bmq->bpq", A, A)
+    AtY = np.einsum("bmp,mk->bpk", A, Y)
+    AtA += 1e-9 * np.eye(A.shape[2])
+    coef = np.linalg.solve(AtA, AtY)
+    r = Y[None] - A @ coef
+    return np.einsum("bmk,bmk->b", r, r), coef, r
+
+
+def _burst_window(t, idx, a: int, b: int, prm: EventParams):
+    """Observaciones válidas de la caja (a, b] y hasta `k` a cada lado, o None si faltan."""
+    inbox = idx[(idx > a) & (idx <= b)]
+    left = idx[idx <= a][-prm.k :]
+    right = idx[idx > b][: prm.k]
+    if len(inbox) < 1 or len(left) < prm.min_side or len(right) < prm.min_side:
+        return None
+    return inbox, np.r_[left, inbox, right]
+
+
+def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float):
+    """Puntuación de la caja (a, b]: (score, |Δ|, residuo máximo dentro de la caja, ventana, tt, Y, H, rss H1)."""
+    win = _burst_window(t, idx, a, b, prm)
+    if win is None:
+        return None
+    inbox, w = win
+    tt = (t[w] - t[w].mean()) / dt
+    Y = uv[w]
+    m = len(w)
+    box = np.isin(w, inbox).astype(float)
+    cs = np.unique(tt)
+    ks = (cs[:-1] + cs[1:]) / 2  # puntos medios entre observaciones: posiciones del pico libre
+    H = np.maximum(tt[None, :] - ks[:, None], 0)  # (nk, m)
+    base = np.broadcast_to(np.stack([np.ones(m), tt, tt * tt], 1), (len(ks), m, 3))
+    A0 = np.concatenate([base, H[..., None], (H * H)[..., None]], 2)  # cuadrática con un pico libre
+    A1 = np.concatenate([A0, np.broadcast_to(box[None, :, None], (len(ks), m, 1))], 2)  # + caja
+    # H0 (física): sin pico, un pico libre o dos picos en los bordes de la caja
+    ta = (t[a] - t[w].mean()) / dt + 0.5
+    tb = (t[b] - t[w].mean()) / dt + 0.5
+    ha, hb = np.maximum(tt - ta, 0), np.maximum(tt - tb, 0)
+    Ae = np.stack([np.ones(m), tt, tt * tt, ha, ha * ha, hb, hb * hb], 1)[None]
+    r0 = min(_batch_lsq(A0, Y)[0].min(), _batch_lsq(Ae, Y)[0][0])
+    r1s, c1, rr1 = _batch_lsq(A1, Y)
+    j = int(np.argmin(r1s))
+    delta = float(np.linalg.norm(c1[j, 5]))
+    rin = float(np.linalg.norm(rr1[j][box > 0], axis=1).max())
+    return (r0 - float(r1s[j])) / sigma**2, delta, rin, tt, Y, H, float(r1s[j])
+
+
+def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
+                 sigma: float | None = None) -> list[tuple[int, int]]:
+    """Intervalos `(a, b]` (índices de fotograma del tramo) de ráfagas de outliers correlados a anular.
+
+    Una ráfaga es un salto de posición Δ a la entrada, −Δ a la salida y el mismo Δ dentro; un contacto
+    real deja la posición continua y cambia la velocidad. Para cada pareja de picos del GLR 2D separados
+    ≤ `burst_max_frames` se compara «física» (cuadrática con ≤ 1 pico libre, o dos picos en los bordes)
+    con «ráfaga» (cuadrática con un pico libre + Δ constante en la caja); se acepta si gana por
+    > `burst_glr`, |Δ| ≥ `burst_k`·σ, el residuo dentro de la caja es ≤ `burst_inner_k`·σ y además gana por
+    > `burst_glr` a «dos contactos libres» (pared + bote o dos paredes seguidas parecen un escalón en 2D).
+    Con solapes se queda la de mayor puntuación. `burst_k = 0` desactiva (devuelve [])."""
+    if prm.burst_k <= 0:
+        return []
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    if len(idx) < 4 * prm.min_side:
+        return []
+    if glr is None or sigma is None:
+        glr, sigma = candidate_scores(t, uv, prm)
+    pk = _peaks(glr, prm.glr_threshold, prm.burst_nms_frames)
+    if len(pk) < 2:
+        return []
+    dt = float(np.median(np.diff(t)))
+    shifts = [(0, 0)] + [(x, y) for x in (-1, 0, 1) for y in (-1, 0, 1) if (x, y) != (0, 0)]
+    found = []
+    for ia in pk:
+        for ib in pk:
+            if not 1 <= ib - ia <= prm.burst_max_frames:
+                continue
+            best = None
+            for sa, sb in shifts:
+                # los picos GLR pueden caer ±1 f del borde real; sólo se prueban si (0, 0) ya da un Δ grande
+                if (sa, sb) != (0, 0) and (best is None or best[1] < prm.burst_k * sigma):
+                    break
+                a, b = ia + sa, ib + sb
+                if not (0 <= a < b < len(t)):
+                    continue
+                sc = _burst_score(t, uv, idx, a, b, dt, prm, sigma)
+                if sc is not None and (best is None or sc[0] > best[0][0]):
+                    best = (sc, sc[1], a, b)
+            if best is None:
+                continue
+            (score, delta, rin, tt, Y, H, r1), _d, a, b = best
+            if not (score > prm.burst_glr and delta >= prm.burst_k * sigma and rin <= prm.burst_inner_k * sigma):
+                continue
+            # control de dos contactos: la ráfaga también debe ganar a dos picos libres
+            nk, m = H.shape
+            i1, i2 = np.triu_indices(nk, 1)
+            base = np.broadcast_to(np.stack([np.ones(m), tt, tt * tt], 1), (len(i1), m, 3))
+            A2 = np.concatenate([base, H[i1][..., None], (H[i1] ** 2)[..., None],
+                                 H[i2][..., None], (H[i2] ** 2)[..., None]], 2)
+            score = min(score, (_batch_lsq(A2, Y)[0].min() - r1) / sigma**2)
+            if score > prm.burst_glr:
+                found.append((score, a, b))
+    out: list[tuple[float, int, int]] = []
+    for score, a, b in sorted(found, reverse=True):
+        if all(b <= a2 or a >= b2 for _, a2, b2 in out):
+            out.append((score, a, b))
+    return [(a, b) for _, a, b in out]
 
 
 # ---------------------------------------------------------------- segmentación
@@ -922,13 +1048,14 @@ def _reject_outliers(cam, tv, uvv, final: ChainFit, prm: EventParams):
     return keep
 
 
-def _segment_obs(cam, t, uv, fps, prm):
-    """Segmenta una serie ya sin tramos: (contactos, σ, segmentador, tv, uvv) o None si hay pocos puntos."""
+def _segment_obs(cam, t, uv, fps, prm, scores=None):
+    """Segmenta una serie ya sin tramos: (contactos, σ, segmentador, tv, uvv) o None si hay pocos puntos.
+    `scores` = (glr, σ) ya calculados sobre estos mismos datos (ahorro de CPU)."""
     valid = ~np.isnan(uv[:, 0])
     if valid.sum() < 2 * prm.min_side:
         return None
     tv, uvv = t[valid], uv[valid]
-    glr, sigma = candidate_scores(t, uv, prm)
+    glr, sigma = scores if scores is not None else candidate_scores(t, uv, prm)
     dt = 1.0 / fps
     peaks = _peaks(glr, prm.glr_threshold, prm.nms_frames)
     peaks.sort(key=lambda i: -glr[i])
@@ -939,7 +1066,17 @@ def _segment_obs(cam, t, uv, fps, prm):
 
 def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
                  prm: EventParams) -> tuple[list[Contact], float]:
-    res = _segment_obs(cam, t, uv, fps, prm)
+    scores = None
+    if prm.burst_k > 0:
+        scores = candidate_scores(t, uv, prm)
+        boxes = _find_bursts(t, uv, prm, *scores)
+        if boxes:
+            # T-211: los fotogramas de las ráfagas pasan a NaN en una copia (nunca valores corregidos)
+            uv = uv.copy()
+            for a, b in boxes:
+                uv[a + 1 : b + 1] = np.nan
+            scores = None
+    res = _segment_obs(cam, t, uv, fps, prm, scores)
     if res is None:
         return [], prm.min_sigma_px
     contacts, sigma, _seg, tv, uvv = res

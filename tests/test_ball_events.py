@@ -14,15 +14,17 @@ from ball_scenarios import FPS, evaluate, shots
 
 from padel.court import CourtCalibration
 from padel.sim import Camera, player_bbox, simulate_ball
-from padel.tracking.ball import track_ball
+from padel.tracking.ball import remove_outliers, track_ball
 from padel.tracking.ball_events import (
     FREE,
     PLANES,
     Contact,
     EventParams,
+    _find_bursts,
     _fit_chain_numpy,
     chain_residuals,
     fit_chain,
+    split_runs,
 )
 
 
@@ -378,6 +380,65 @@ def test_consecutive_outliers_are_rejected_by_model_residual(cam, calib):
     # el caso discrimina: sin el rechazo (medido) faltan los 3 eventos reales y sobra 1 propuesta
     assert len(_match_all(off, events)) == 3 and len(off) == len(events) + 1, [
         (p.kind, p.wall, round(p.t * FPS, 2)) for p in off]
+
+
+def _burst_case(cam, seed, start, length, shift=(20.0, -15.0)):
+    """Mismo caso que `_consecutive_outliers_case` (60 f, 1 px, 10 % de pérdidas con `seed`), pero con una
+    ráfaga de `length` fotogramas consecutivos desplazados `shift` px desde `start`."""
+    t, xyz, events = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
+    keep = t <= events[-1].t + 0.4
+    t, xyz = t[keep], xyz[keep]
+    events = [e for e in events if e.t <= t[-1]]
+    rng = np.random.default_rng(seed)
+    uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
+    uv[rng.random(len(t)) < 0.10] = np.nan
+    uv[start : start + length] += shift
+    return t, uv, events
+
+
+def test_burst_of_seven_shifted_frames_is_nulled(cam, calib):
+    """SC2 (T-211): ráfaga de 7 f desplazados (20, −15) px desde f12 (semilla 6): sin `_find_bursts`
+    (`burst_k=0`, medido) se pierden los 3 eventos reales y sobran 5; con él se recuperan todos sin ninguno de más."""
+    t, uv, events = _burst_case(cam, 6, 12, 7)
+    got = track_ball(t, uv, calib).events
+    assert _match_all(got, events) == [], [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    assert len(got) == len(events), [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    off = track_ball(t, uv, calib, params=EventParams(burst_k=0)).events
+    assert len(_match_all(off, events)) >= 1, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in off]
+    box = _find_bursts(t, uv, EventParams())
+    # la ráfaga real ocupa los fotogramas 12..18: caja (11, 18]
+    assert len(box) == 1 and abs(box[0][0] - 11) <= 1 and abs(box[0][1] - 18) <= 1, box
+
+
+@pytest.mark.parametrize("seed", [4, 7])
+def test_no_bursts_in_nominal_shots_with_close_contacts(seed):
+    """SC3a (T-211): control negativo. `shots(20, seed=4|7)` tienen pared + bote o dos paredes a 3–6 f
+    (un escalón en 2D); sin el control de dos picos libres salían 5–10 cajas. Ninguna ráfaga."""
+    prm = EventParams()
+    found = []
+    for s in shots(20, seed=seed):
+        uv = remove_outliers(s.uv)
+        for r in split_runs(uv, prm.split_gap_frames):
+            found += _find_bursts(s.t[r], uv[r], prm)
+    assert found == []
+
+
+def test_burst_k_zero_reproduces_previous_behaviour(cam, calib, monkeypatch):
+    """SC7 (T-211): `burst_k=0` desactiva la función y `track_ball` da los mismos eventos que sin ella."""
+    import padel.tracking.ball_events as be
+
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    assert _find_bursts(t, uv, EventParams(burst_k=0)) == []
+    s = shots(5, seed=0)[0]
+
+    def key(evs):
+        return [(e.kind, e.wall, e.t, e.pos) if hasattr(e, "pos") else (e.kind, e.wall, e.t) for e in evs]
+
+    with_fn = track_ball(s.t, s.uv, calib).events
+    off = track_ball(s.t, s.uv, calib, params=EventParams(burst_k=0)).events
+    monkeypatch.setattr(be, "_find_bursts", lambda *a, **k: [])
+    without = track_ball(s.t, s.uv, calib).events
+    assert key(with_fn) == key(off) == key(without)
 
 
 # ------------------------------------------------------------------ T-213: contactos gemelos
