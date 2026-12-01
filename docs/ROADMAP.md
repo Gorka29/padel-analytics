@@ -331,13 +331,39 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
     segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
   - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
-- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206) #human #gpu
-  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. Criterio: pod con volumen persistente
-  (`/workspace/padel`) unido a la tailnet; `gpuq` lanza trabajos por SSH desde el Mac; el presupuesto de
-  4 €/día (`ledger.csv`, tarifa del día en `configs/remote.env`) deja en `pending` los trabajos que lo superan;
-  el pod se para cuando la cola está vacía; el almacenamiento del volumen no cuenta en los 4 €/día; las
-  grabaciones propias se borran del volumen a la semana de subirlas. Claves de RunPod y authkey de Tailscale sólo en `configs/remote.env`
-  (ignorado por git) o en los secretos de RunPod; ninguna instancia se lanza sin el presupuesto configurado.
+- [ ] T-214 — `gpuq` remoto en RunPod: transporte desde el Mac, worker en el pod, parada por inactividad, retención de vídeos e imagen (deps: T-161, T-206)
+  Parte de código de T-162, separada el 2026-11-30 (decisión del usuario) para que el equipo la haga sin GPU; T-162
+  queda para el despliegue real. Camino crítico: T-134, T-135 y T-140 esperan a T-162 y ésta a esta tarea. Base:
+  ADR-015, `GPU_EXECUTION.md` (componentes y sincronización), `docker/runpod_start.sh`, `docker/Dockerfile.gpu`.
+  Criterio, sin GPU, sin red y sin lanzar pods reales (`ssh`, `rsync` y la API de RunPod simulados en los tests):
+  - **Transporte:** desde el Mac, `gpuq` opera la cola del pod (`submit`, `status`, `logs`, `cancel`, `resume` y
+    `fetch` de resultados) por SSH/rsync contra el host de `configs/remote.env`. Argv en lista y sin shell; un
+    `job.json` referencia un commit y el pod lo ejecuta en un worktree por SHA (`GPU_EXECUTION.md`). Tests con
+    `ssh`/`rsync` falsos en `PATH` que registran el argv: rutas con espacios, host caído (error claro, sin
+    reintentos infinitos) y `fetch` idempotente.
+  - **Worker en el pod:** `runpod_start.sh` arranca un worker de `gpuq` tras Tailscale y SSH; sin presupuesto
+    configurado (`GPUQ_EUR_PER_GPU_HOUR`, `GPUQ_DAILY_BUDGET_EUR`) no reclama trabajos y lo dice. Valor por
+    defecto documentado: 4 €/día (ADR-015); el almacenamiento del volumen no cuenta.
+  - **Parada por inactividad:** con la cola vacía N minutos (configurable), el pod se detiene por la API de
+    RunPod (desde el pod o desde el Mac: lo decide el diseño); un trabajo en `running` nunca se interrumpe.
+    Cliente de la API con transporte inyectable; test con reloj y API falsos. La API key no se escribe en logs.
+  - **Retención:** las grabaciones propias (`LicenseRef-padel-own`) se borran del volumen a los 7 días de
+    subirlas (ADR-015); los resultados derivados se conservan. Test con reloj falso: a los 6 días siguen, a los
+    7 no, y nunca se borra fuera del directorio de datos propios.
+  - **Imagen:** `docker/Dockerfile.gpu` instala `gpuq` y queda publicable en un registro (p. ej. GHCR con un
+    workflow manual de infra); sin secretos en la imagen. `bash -n` de los scripts y un test que comprueba que
+    ningún secreto aparece en ellos.
+  - **Configuración:** `configs/remote.env.example` con los nombres de todas las variables nuevas, sin valores
+    (incluida la API key de RunPod), y coherente con `gpuq` (EUR, no USD).
+  - **Runbook para T-162** en `GPU_EXECUTION.md`: plantilla del pod (imagen, volumen en `/workspace`, variables
+    `TS_AUTHKEY={{ RUNPOD_SECRET_tailscale_authkey }}`, `SSH_PUBLIC_KEY`, presupuesto), y la prueba de humo.
+- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214) #human #gpu
+  Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
+  en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
+  persistente (`/workspace/padel`) unido a la tailnet con el secreto `tailscale_authkey`; API key de RunPod sólo en
+  `configs/remote.env` (ignorado por git); presupuesto de 4 €/día configurado antes del primer arranque; prueba de
+  humo: un trabajo `nvidia-smi` enviado desde el Mac termina en `done/`, se recupera con `fetch` y su gasto aparece
+  en `ledger.csv`; el pod se para solo tras la inactividad configurada.
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
@@ -547,17 +573,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   bueno rechazado o FP) y pasa después; (b) `ball_events_eval.py 20 1 noise_px=3.0 drop=0.25` ⇒ FP = 0;
   (c) `noise_px=3.0 drop=0.25` semillas 0–7: FP totales ≤ 4 y botes/paredes acertados no bajan en ninguna semilla;
   (d) T-205 (a)–(d) siguen cumpliéndose; (e) `ball_events_cpu.py` ≤ +20 % sobre «antes».
-- [ ] T-214 — Eventos de pelota: tasa de cajas falsas de `_find_bursts` y tope de fotogramas anulados por tramo (deps: T-211)
+- [ ] T-215 — Eventos de pelota: tasa de cajas falsas de `_find_bursts` y tope de fotogramas anulados por tramo (deps: T-211)
   T-211 deja 1 caja falsa en 320 tiros nominales (seed 0, tiro 16, (18, 25], ver `docs/progress/T-211.md`) y no hay
   tope de fotogramas anulados por tramo; SC3a sólo cubre las semillas 4 y 7. Criterio: medir la tasa de cajas en el
   nominal (0–15) y con ruido/pérdidas/fricción en `padel.sim`; en datos reales (cuando haya detecciones de T-0xx),
   fracción de fotogramas anulados por tramo; añadir un tope (`burst_max_frac`) o un criterio que descarte la caja
   del seed 0 tiro 16 sin bajar los aciertos de T-211 (SC3/SC4 iguales o mejores). Test del gate que lo reproduce.
-- [ ] T-215 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
+- [ ] T-216 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
   Con T-211 el escenario «edge» sigue con 12–31 eventos de más por celda (ráfaga pegada al inicio o final del tramo,
   sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Criterio: casos en `padel.sim`
   para (a) ráfaga en el borde del tramo, (b) segunda trayectoria coherente a otra posición; eventos de más en
-  «edge» bajan respecto a T-211 (cifras en `docs/progress/T-215.md`) sin subir FP del nominal ni CPU > +20 %.
+  «edge» bajan respecto a T-211 (cifras en `docs/progress/T-216.md`) sin subir FP del nominal ni CPU > +20 %.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
