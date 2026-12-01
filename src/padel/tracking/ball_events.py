@@ -126,7 +126,8 @@ class EventParams:
     # T-212: tope de entradas de la memoria de costes de cada segmentador (`_Segmenter._cost`). La búsqueda
     # repite la mitad de sus ajustes (la 2.ª pasada de pares rehace el prefijo de la 1.ª); se guarda sólo el
     # coste (un flotante) por (corte, contactos exactos). Al llegar al tope se vacía (sigue siendo exacto: sólo
-    # se recalcula). Medido ≤ 43 k entradas por tramo en los escenarios de T-212. 0 = sin memoria (referencia).
+    # se recalcula). Medido hasta 85 871 entradas por tramo (outliers=3; SC7 de T-212) a ~0,45 KB/entrada
+    # (tracemalloc): ~39 MB por tramo y ~90 MB en el tope de 200 k. 0 = sin memoria (referencia).
     cost_memo_max: int = 200_000
 
 

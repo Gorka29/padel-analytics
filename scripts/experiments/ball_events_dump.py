@@ -69,12 +69,16 @@ def compare(pa, pb):
         print("escenarios distintos")
         return 1
     for key in a:
-        for i, (sa, sb) in enumerate(zip(a[key], b[key])):
+        if len(a[key]) != len(b[key]):
+            print(f"{key}: {len(a[key])} vs {len(b[key])} golpes")
+            bad += 1
+            continue
+        for i, (sa, sb) in enumerate(zip(a[key], b[key], strict=True)):
             if len(sa) != len(sb):
                 print(f"{key} golpe {i}: {len(sa)} vs {len(sb)} eventos")
                 bad += 1
                 continue
-            for ea, eb in zip(sa, sb):
+            for ea, eb in zip(sa, sb, strict=True):
                 n_ev += 1
                 if ea[:3] != eb[:3] or (ea[4] is None) != (eb[4] is None):
                     print(f"{key} golpe {i}: {ea} vs {eb}")
