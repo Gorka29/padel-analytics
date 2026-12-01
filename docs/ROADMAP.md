@@ -547,6 +547,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   bueno rechazado o FP) y pasa después; (b) `ball_events_eval.py 20 1 noise_px=3.0 drop=0.25` ⇒ FP = 0;
   (c) `noise_px=3.0 drop=0.25` semillas 0–7: FP totales ≤ 4 y botes/paredes acertados no bajan en ninguna semilla;
   (d) T-205 (a)–(d) siguen cumpliéndose; (e) `ball_events_cpu.py` ≤ +20 % sobre «antes».
+- [ ] T-214 — Eventos de pelota: tasa de cajas falsas de `_find_bursts` y tope de fotogramas anulados por tramo (deps: T-211)
+  T-211 deja 1 caja falsa en 320 tiros nominales (seed 0, tiro 16, (18, 25], ver `docs/progress/T-211.md`) y no hay
+  tope de fotogramas anulados por tramo; SC3a sólo cubre las semillas 4 y 7. Criterio: medir la tasa de cajas en el
+  nominal (0–15) y con ruido/pérdidas/fricción en `padel.sim`; en datos reales (cuando haya detecciones de T-0xx),
+  fracción de fotogramas anulados por tramo; añadir un tope (`burst_max_frac`) o un criterio que descarte la caja
+  del seed 0 tiro 16 sin bajar los aciertos de T-211 (SC3/SC4 iguales o mejores). Test del gate que lo reproduce.
+- [ ] T-215 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
+  Con T-211 el escenario «edge» sigue con 12–31 eventos de más por celda (ráfaga pegada al inicio o final del tramo,
+  sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Criterio: casos en `padel.sim`
+  para (a) ráfaga en el borde del tramo, (b) segunda trayectoria coherente a otra posición; eventos de más en
+  «edge» bajan respecto a T-211 (cifras en `docs/progress/T-215.md`) sin subir FP del nominal ni CPU > +20 %.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold

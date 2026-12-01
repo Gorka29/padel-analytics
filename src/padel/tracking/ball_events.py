@@ -88,7 +88,8 @@ class EventParams:
     # T-205 bit a bit); `burst_max_frames` = longitud máxima de la ráfaga; `burst_glr` = ganancia mínima (σ²)
     # de «ráfaga» frente a «física» y frente a «dos contactos libres»; `burst_inner_k` = residuo máximo (σ) dentro
     # de la caja (el desplazamiento es constante); `burst_nms_frames` = NMS de los picos de borde (1: con 2 se
-    # suprimen los bordes de ráfagas cortas). Valores del prototipo del diseño, sin ajustar contra el barrido.
+    # suprimen los bordes de ráfagas cortas). `burst_max_frames`, los bordes ±1 y el NMS van en fotogramas, así
+    # que dependen de los fps. Valores del prototipo del diseño, sin ajustar contra el barrido.
     burst_k: float = 6.0
     burst_max_frames: int = 12
     burst_glr: float = 25.0
