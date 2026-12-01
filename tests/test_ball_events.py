@@ -462,3 +462,34 @@ def test_t213_repair_disabled_reproduces_before(calib):
         assert _sig(track_ball(s.t, s.uv, calib, params=prm).events) == want
     s = shots(20, seed=1, noise_px=3.0, drop=0.25)[4]
     assert _sig(track_ball(s.t, s.uv, calib, params=prm).events) == _T213_BEFORE_SEED1
+
+
+# ------------------------------------------------------------------ T-212: memoria de costes exacta
+def _exact_events(events):
+    """Firma exacta (sin redondear) de los eventos de un golpe."""
+    return [(e.kind, e.frame_idx, e.wall, e.t, e.court_xy) for e in events]
+
+
+# (semilla, opciones del golpe, índices): golpes donde se ejecuta la 2.ª pasada de pares (los tres
+# `run_strategy` con `_pairs_enabled`) y, los de `outliers=3`, también la resegmentación (2
+# `_segment_obs`). Medido contando llamadas (docs/progress/T-212.md).
+_T212_SHOTS = [
+    (3, {"noise_px": 2.0, "drop": 0.2}, [15]),  # 2.ª pasada de pares con pérdidas
+    (7, {"outliers": 3}, [0, 4]),  # 2.ª pasada + resegmentación (el 4 tiene dos tandas de pares)
+    (3, {"noise_px": 2.0, "drop": 0.2, "friction": (0.7, 0.9)}, [11]),  # rozamiento: pares y reseg.
+]
+
+
+@pytest.mark.parametrize("seed,kw,idx", _T212_SHOTS)
+def test_t212_cost_memo_does_not_change_events(calib, seed, kw, idx):
+    """SC4 (T-212): la memoria de costes es exacta. Los eventos (kind, fotograma, pared, t y posición
+    SIN redondear) son idénticos con la memoria por defecto, sin memoria (`cost_memo_max=0`, camino
+    de referencia = `main` de partida) y con un tope de 50 entradas (fuerza muchos vaciados)."""
+    S = shots(max(idx) + 1, seed=seed, **kw)
+    for i in idx:
+        s = S[i]
+        ref = _exact_events(track_ball(s.t, s.uv, calib, params=EventParams(cost_memo_max=0)).events)
+        assert ref  # el golpe tiene eventos: la comparación no es vacía
+        for cap in (EventParams().cost_memo_max, 50):
+            got = _exact_events(track_ball(s.t, s.uv, calib, params=EventParams(cost_memo_max=cap)).events)
+            assert got == ref, (seed, kw, i, cap)

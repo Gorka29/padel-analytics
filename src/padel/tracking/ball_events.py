@@ -109,6 +109,11 @@ class EventParams:
     plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)
     reweight_iters: int = 1  # una reponderación por profundidad basta (mismo RSS que 2; T-028)
     split_gap_frames: int = 8  # un hueco más largo sin pelota parte la serie en tramos
+    # T-212: tope de entradas de la memoria de costes de cada segmentador (`_Segmenter._cost`). La búsqueda
+    # repite la mitad de sus ajustes (la 2.ª pasada de pares rehace el prefijo de la 1.ª); se guarda sólo el
+    # coste (un flotante) por (corte, contactos exactos). Al llegar al tope se vacía (sigue siendo exacto: sólo
+    # se recalcula). Medido ≤ 43 k entradas por tramo en los escenarios de T-212. 0 = sin memoria (referencia).
+    cost_memo_max: int = 200_000
 
 
 @dataclass
@@ -337,6 +342,9 @@ class _Segmenter:
         # resultado de la búsqueda de pares por cadena de contactos: las tres estrategias y
         # `replace_free` llegan a menudo a la misma cadena (T-181)
         self._pair_cache: dict[tuple, tuple[list[Contact], float] | None] = {}
+        # T-212: costes ya calculados, por (corte, contactos exactos) y por contactos (`fits_noise`)
+        self._cost_memo: dict[tuple, float] = {}
+        self._fits_memo: dict[tuple, bool] = {}
         self._cand = np.empty(0)  # candidatos 2D (los fija `run`)
         self._pairs_enabled = prm.insert_pairs_second_pass is False  # T-205: `run` lo activa en la 2ª pasada
 
@@ -380,6 +388,23 @@ class _Segmenter:
 
     # ------------------------------------------------------------ costes
     def _cost(self, contacts: list[Contact], m: slice) -> float:
+        """Coste de la cadena sobre el corte `m`. T-212: memoriza el resultado por (corte, contactos con sus
+        flotantes exactos). Vale porque `tv`, `uvv`, `sigma`, `per` y `prm` no cambian en la vida del
+        segmentador (si alguien cambia `sigma` a mitad de búsqueda hay que vaciar `_cost_memo`)."""
+        cap = self.prm.cost_memo_max
+        if cap > 0:
+            key = (m.start, m.stop, tuple([(c.t, c.plane, c.kappa) for c in contacts]))
+            hit = self._cost_memo.get(key)
+            if hit is not None:
+                return hit
+        cost = self._cost_uncached(contacts, m)
+        if cap > 0:
+            if len(self._cost_memo) >= cap:
+                self._cost_memo.clear()
+            self._cost_memo[key] = cost
+        return cost
+
+    def _cost_uncached(self, contacts: list[Contact], m: slice) -> float:
         tv = self.tv[m]
         if len(tv) < 4 or any(c.t <= tv[0] or c.t >= tv[-1] for c in contacts):
             return np.inf  # un contacto necesita observaciones a ambos lados
@@ -530,9 +555,20 @@ class _Segmenter:
     # ------------------------------------------------------------ fases
     def fits_noise(self, contacts: list[Contact]) -> bool:
         """¿La cadena explica los datos al nivel del ruido? (RSS/σ² ≲ grados de libertad)."""
+        cap = self.prm.cost_memo_max
+        if cap > 0:
+            key = tuple([(c.t, c.plane, c.kappa) for c in contacts])
+            hit = self._fits_memo.get(key)
+            if hit is not None:
+                return hit
         fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters)
         dof = 2 * len(self.tv) - _n_unknowns(contacts) - len(contacts)
-        return fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof
+        res = bool(fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof)
+        if cap > 0:
+            if len(self._fits_memo) >= cap:
+                self._fits_memo.clear()
+            self._fits_memo[key] = res
+        return res
 
     def run(self, cand_times: list[float]) -> list[Contact]:
         """Arranques múltiples con escalado: se para en el primero que explica los datos al
