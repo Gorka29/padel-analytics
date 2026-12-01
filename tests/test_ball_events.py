@@ -439,3 +439,87 @@ def test_burst_k_zero_reproduces_previous_behaviour(cam, calib, monkeypatch):
     monkeypatch.setattr(be, "_find_bursts", lambda *a, **k: [])
     without = track_ball(s.t, s.uv, calib).events
     assert key(with_fn) == key(off) == key(without)
+
+
+# ------------------------------------------------------------------ T-213: contactos gemelos
+
+
+def _sig(events):
+    """Firma exacta de los eventos (tipo, pared, fotograma, posición en pista)."""
+    return [(e.kind, e.wall, round(e.t * FPS, 4),
+             None if e.court_xy is None else tuple(round(float(x), 4) for x in e.court_xy)) for e in events]
+
+
+def test_t213_twin_bounces_around_a_lost_contact_seed1(calib):
+    """SC1 (T-213): con 3 px de ruido y 25 % de pérdidas, el golpe 4 de la semilla 1 (bote f39,56 con
+    f39-40 perdidos, pared del fondo f61,84, bote f75,42) deja dos botes gemelos a 1 f (f39,04 y
+    f40,11) que compensan la pared mal situada. Con la reparación de gemelos salen los 3 eventos
+    reales y ninguno de más; sin ella (`twin_repair_frames=0`, «antes») sobra un bote."""
+    s = shots(20, seed=1, noise_px=3.0, drop=0.25)[4]
+    got = track_ball(s.t, s.uv, calib).events
+    desc = [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    assert _match_all(got, s.events) == [], desc
+    assert len(got) == len(s.events), desc
+    off = track_ball(s.t, s.uv, calib, params=EventParams(twin_repair_frames=0)).events
+    assert len(off) > len(s.events), [(p.kind, p.wall, round(p.t * FPS, 2)) for p in off]
+
+
+def test_t213_twin_bounces_nominal_seed3(calib):
+    """SC2 (T-213): golpe 17 de la semilla 3 sin ruido extra: gemelos 40,93/42,07 alrededor del bote
+    41,47. Con la reparación, 4/4 acertados y ninguno de más. Aquí NO se afirma el «antes»: sin la
+    reparación la búsqueda de este golpe está al filo (una perturbación de 1e-14 px de la entrada cambia
+    el resultado de 5 a 4 eventos, medido; en CI de otra CPU salió 4), así que el control vive en
+    `test_t213_twin_controls_are_robust`."""
+    s = shots(20, seed=3)[17]
+    got = track_ball(s.t, s.uv, calib).events
+    desc = [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    assert _match_all(got, s.events) == [], desc
+    assert len(got) == len(s.events), desc
+
+
+@pytest.mark.parametrize("seed,kw,idx", [
+    (0, {"noise_px": 3.0}, 18),                # sin reparación: gemelos 44,4/44,9 (+1 evento)
+    (4, {"noise_px": 2.0, "drop": 0.25}, 12),       # sin reparación: 5 eventos para 3 reales
+])
+def test_t213_twin_controls_are_robust(calib, seed, kw, idx):
+    """SC2b (T-213): casos de control elegidos por ROBUSTEZ numérica: el resultado «sin reparación»
+    (defecto presente) y «con reparación» (eventos reales, ninguno de más) no cambian al perturbar la
+    entrada 1e-13..1e-9 px (medido al elegirlos), así que no dependen de la CPU/BLAS del runner. Para
+    que lo siga garantizando, aquí se comprueba también con perturbaciones de ese orden."""
+    s = shots(20, seed=seed, **kw)[idx]
+    off_prm = EventParams(twin_repair_frames=0)
+    for k, eps in enumerate((0.0, 1e-13, 1e-11, 1e-9)):
+        uv = s.uv + np.random.default_rng(k).normal(0, eps, s.uv.shape)
+        got = track_ball(s.t, uv, calib).events
+        desc = [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+        assert _match_all(got, s.events) == [] and len(got) == len(s.events), (eps, desc)
+        off = track_ball(s.t, uv, calib, params=off_prm).events
+        assert len(off) > len(s.events), (eps, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in off])
+
+
+# eventos de «antes» (main en 0bb6fea) copiados de una ejecución en ese commit
+_T213_BEFORE_SHOTS5 = [
+    [('bounce', None, 33.161, (8.6926, 7.5825)), ('wall', 'right', 39.0592, (10.0, 6.595)),
+     ('bounce', None, 59.919, (6.7564, 3.1027))],
+    [('bounce', None, 13.1273, (1.1716, 11.9008)), ('wall', 'left', 15.7162, (-0.0, 12.6235)),
+     ('wall', 'back_far', 42.1427, (8.4332, 20.0)), ('wall', 'right', 47.0525, (10.0, 19.1644)),
+     ('bounce', None, 47.3025, (9.9458, 19.1218))],
+    [('bounce', None, 46.4878, (5.7775, 12.302)), ('bounce', None, 87.6659, (8.1288, 15.2506))],
+    [('bounce', None, 20.766, (6.348, 7.924)), ('wall', 'right', 42.1803, (10.0, 3.4569)),
+     ('bounce', None, 45.3516, (9.6134, 2.7953))],
+    [('bounce', None, 40.5682, (4.5517, 16.9564)), ('wall', 'back_far', 54.4139, (3.3548, 20.0)),
+     ('bounce', None, 76.224, (1.4695, 16.7238))],
+]
+_T213_BEFORE_SEED1 = [
+    ('bounce', None, 39.0358, (5.216, 14.2529)), ('bounce', None, 40.1051, (5.1207, 14.5515)),
+    ('wall', 'back_far', 59.618, (3.3811, 20.0)), ('bounce', None, 75.6907, (1.9482, 17.4013)),
+]
+
+
+def test_t213_repair_disabled_reproduces_before(calib):
+    """SC6 (T-213): con `twin_repair_frames=0` los eventos son exactamente los de «antes»."""
+    prm = EventParams(twin_repair_frames=0)
+    for s, want in zip(shots(5, seed=0), _T213_BEFORE_SHOTS5):
+        assert _sig(track_ball(s.t, s.uv, calib, params=prm).events) == want
+    s = shots(20, seed=1, noise_px=3.0, drop=0.25)[4]
+    assert _sig(track_ball(s.t, s.uv, calib, params=prm).events) == _T213_BEFORE_SEED1
