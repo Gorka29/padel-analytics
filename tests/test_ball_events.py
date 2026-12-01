@@ -405,14 +405,35 @@ def test_t213_twin_bounces_around_a_lost_contact_seed1(calib):
 
 def test_t213_twin_bounces_nominal_seed3(calib):
     """SC2 (T-213): golpe 17 de la semilla 3 sin ruido extra: gemelos 40,93/42,07 alrededor del bote
-    41,47. Con la reparación, 4/4 acertados y ninguno de más; sin ella sobra al menos uno."""
+    41,47. Con la reparación, 4/4 acertados y ninguno de más. Aquí NO se afirma el «antes»: sin la
+    reparación la búsqueda de este golpe está al filo (una perturbación de 1e-14 px de la entrada cambia
+    el resultado de 5 a 4 eventos, medido; en CI de otra CPU salió 4), así que el control vive en
+    `test_t213_twin_controls_are_robust`."""
     s = shots(20, seed=3)[17]
     got = track_ball(s.t, s.uv, calib).events
     desc = [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
     assert _match_all(got, s.events) == [], desc
     assert len(got) == len(s.events), desc
-    off = track_ball(s.t, s.uv, calib, params=EventParams(twin_repair_frames=0)).events
-    assert len(off) > len(s.events)
+
+
+@pytest.mark.parametrize("seed,kw,idx", [
+    (0, {"noise_px": 3.0}, 18),                # sin reparación: gemelos 44,4/44,9 (+1 evento)
+    (4, {"noise_px": 2.0, "drop": 0.25}, 12),       # sin reparación: 5 eventos para 3 reales
+])
+def test_t213_twin_controls_are_robust(calib, seed, kw, idx):
+    """SC2b (T-213): casos de control elegidos por ROBUSTEZ numérica: el resultado «sin reparación»
+    (defecto presente) y «con reparación» (eventos reales, ninguno de más) no cambian al perturbar la
+    entrada 1e-13..1e-9 px (medido al elegirlos), así que no dependen de la CPU/BLAS del runner. Para
+    que lo siga garantizando, aquí se comprueba también con perturbaciones de ese orden."""
+    s = shots(20, seed=seed, **kw)[idx]
+    off_prm = EventParams(twin_repair_frames=0)
+    for k, eps in enumerate((0.0, 1e-13, 1e-11, 1e-9)):
+        uv = s.uv + np.random.default_rng(k).normal(0, eps, s.uv.shape)
+        got = track_ball(s.t, uv, calib).events
+        desc = [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+        assert _match_all(got, s.events) == [] and len(got) == len(s.events), (eps, desc)
+        off = track_ball(s.t, uv, calib, params=off_prm).events
+        assert len(off) > len(s.events), (eps, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in off])
 
 
 # eventos de «antes» (main en 0bb6fea) copiados de una ejecución en ese commit
