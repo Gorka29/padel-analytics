@@ -139,12 +139,9 @@ def _n_unknowns(contacts: list[Contact]) -> int:
     return 6 + sum(3 if c.plane == FREE else 1 for c in contacts)
 
 
-def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
-              iters: int = 2, *, P: np.ndarray | None = None) -> ChainFit:
-    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados.
-
-    Usa el núcleo compilado (`_chain_kernel`, T-028); `_fit_chain_numpy` es la referencia.
-    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces."""
+def _encode_contacts(contacts: list[Contact]):
+    """Contactos → arrays del núcleo (instante, eje del plano o -1 si libre, valor del plano, κ).
+    Una sola fuente de verdad para `fit_chain` y `_fit_cost`."""
     m = len(contacts)
     ct = np.empty(m)
     caxis = np.empty(m, np.int64)
@@ -156,6 +153,16 @@ def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[
             caxis[k] = -1
         else:
             caxis[k], cval[k], _ = PLANES[c.plane]
+    return ct, caxis, cval, ckap
+
+
+def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+              iters: int = 2, *, P: np.ndarray | None = None) -> ChainFit:
+    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados.
+
+    Usa el núcleo compilado (`_chain_kernel`, T-028); `_fit_chain_numpy` es la referencia.
+    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces."""
+    ct, caxis, cval, ckap = _encode_contacts(contacts)
     ok, rss, n_rows, pts, vin, vout = fit_chain_kernel(
         cam.P if P is None else P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
         ct, caxis, cval, ckap, iters, G)
@@ -163,6 +170,36 @@ def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[
         return ChainFit(contacts, np.inf, n_rows, ok=False)
     out = [Contact(c.t, c.plane, c.kappa, pts[k], vin[k], vout[k]) for k, c in enumerate(contacts)]
     return ChainFit(out, rss, n_rows)
+
+
+def _fit_cost(P: np.ndarray, t: np.ndarray, uv: np.ndarray, contacts: list[Contact], prm: EventParams):
+    """`(ok, rss)` de la cadena SIN crear `Contact` (T-212): equivale exactamente a
+    `fit_chain(...)` seguido de `all(contact_valid(c, prm))` (mismo núcleo, mismas expresiones y mismo
+    orden de comprobación sobre los arrays `pts/vin/vout`). `ok` es False si el ajuste falla o algún
+    contacto con plano no es válido; entonces `rss` es `inf`. `P` = `cam.P` contigua."""
+    ct, caxis, cval, ckap = _encode_contacts(contacts)
+    ok, rss, _n_rows, pts, vin, vout = fit_chain_kernel(
+        P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
+        ct, caxis, cval, ckap, prm.reweight_iters, G)
+    if not ok:
+        return False, np.inf
+    pts, vin, vout = pts.tolist(), vin.tolist(), vout.tolist()
+    mg = prm.plane_margin
+    for k, c in enumerate(contacts):
+        if c.plane == FREE:
+            continue
+        axis, _, sign = PLANES[c.plane]
+        if not (sign * vin[k][axis] < 0 < sign * vout[k][axis]):
+            return False, np.inf
+        d0, d1, d2 = (vout[k][i] - vin[k][i] for i in range(3))
+        if math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) < prm.min_dv:
+            return False, np.inf
+        x, y, z = pts[k]
+        if not (-mg <= x <= COURT_WIDTH + mg and -mg <= y <= COURT_LENGTH + mg):
+            return False, np.inf
+        if not (c.plane == "floor" or -mg <= z <= prm.max_wall_height):
+            return False, np.inf
+    return True, rss
 
 
 def _fit_chain_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
@@ -408,11 +445,11 @@ class _Segmenter:
         tv = self.tv[m]
         if len(tv) < 4 or any(c.t <= tv[0] or c.t >= tv[-1] for c in contacts):
             return np.inf  # un contacto necesita observaciones a ambos lados
-        fit = fit_chain(self.cam, tv, self.uvv[m], contacts, self.prm.reweight_iters, P=self._P)
-        if not fit.ok or not all(contact_valid(c, self.prm) for c in fit.contacts):
+        ok, rss = _fit_cost(self._P, tv, self.uvv[m], contacts, self.prm)
+        if not ok:
             return np.inf
         n_free = sum(c.plane == FREE for c in contacts)
-        return fit.rss / self.sigma**2 + self.per * _n_params(contacts) + self.prm.free_penalty * n_free
+        return rss / self.sigma**2 + self.per * _n_params(contacts) + self.prm.free_penalty * n_free
 
     def local_cost(self, contacts: list[Contact], lo: float, hi: float) -> float:
         # tv está ordenado: lo < tv < hi es un corte (vista, sin copiar) en lugar de una máscara
