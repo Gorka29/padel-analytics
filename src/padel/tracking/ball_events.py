@@ -100,6 +100,11 @@ class EventParams:
     insert_min_gain: float = 15.0  # σ²: mejora mínima (además del BIC) para insertar un contacto
     insert_horizon_frames: float = 12.0  # horizonte para puntuar una inserción
     merge_frames: float = 5.0  # dos contactos a menos de esto se prueban fusionados en uno
+    # T-213: dos contactos del mismo plano (no libre) a menos de esto son «gemelos»: un mínimo local
+    # donde dos botes a ~1 f compensan un vecino mal situado, que `merge_close` (vecinos fijos) no
+    # corrige. Se prueba quitar cada uno y recolocar el resto. Mismo valor que `merge_frames`, sin
+    # ajustar contra métricas; 0 lo desactiva (resultado idéntico a antes de T-213).
+    twin_repair_frames: float = 5.0
     noise_fit_ratio: float = 1.5  # RSS/σ² ≤ esto × g.d.l. = la cadena explica los datos
     plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)
     reweight_iters: int = 1  # una reponderación por profundidad basta (mismo RSS que 2; T-028)
@@ -551,6 +556,42 @@ class _Segmenter:
         return best
 
     def run_strategy(self, cand_times: list[float], strategy: str) -> list[Contact]:
+        contacts = self._run_strategy_core(cand_times, strategy)
+        if self.prm.twin_repair_frames > 0 and self._twins(contacts):
+            contacts, _ = self.repair_twins(contacts, self.global_cost(contacts))
+        return contacts
+
+    def _twins(self, contacts: list[Contact]) -> list[tuple[int, int]]:
+        """Pares de índices de contactos consecutivos del mismo plano (no libre) a menos de
+        `twin_repair_frames` fotogramas."""
+        lim = self.prm.twin_repair_frames
+        return [(j, j + 1) for j in range(len(contacts) - 1)
+                if contacts[j].plane == contacts[j + 1].plane and contacts[j].plane != FREE
+                and (contacts[j + 1].t - contacts[j].t) / self.dt <= lim]
+
+    def repair_twins(self, contacts, cur):
+        """Contactos gemelos: para cada par prueba quitar uno de los dos y recolocar el resto
+        (insertar, barrer, podar, refinar); acepta la mejor prueba si su coste global es
+        estrictamente menor. Repite hasta que no haya gemelos o nada mejore."""
+        for _ in range(max(1, len(contacts))):
+            best, best_cost = None, cur
+            for pair in self._twins(contacts):
+                for j in pair:
+                    trial = contacts[:j] + contacts[j + 1 :]
+                    trial_cost = self.global_cost(trial)
+                    trial, trial_cost = self.insert_missing(trial, trial_cost)
+                    trial, trial_cost = self.sweep(trial, trial_cost)
+                    trial, trial_cost = self.prune(trial, trial_cost)
+                    trial = self.refine(trial, trial_cost)
+                    trial_cost = self.global_cost(trial)
+                    if np.isfinite(trial_cost) and trial_cost < best_cost - 1e-9:
+                        best, best_cost = trial, trial_cost
+            if best is None:
+                break
+            contacts, cur = best, best_cost
+        return contacts, cur
+
+    def _run_strategy_core(self, cand_times: list[float], strategy: str) -> list[Contact]:
         prm = self.prm
         contacts: list[Contact] = []
         cur = self.global_cost(contacts)
