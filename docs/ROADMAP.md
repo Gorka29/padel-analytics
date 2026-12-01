@@ -515,7 +515,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   eventos igual que antes (no reproducida una regresión: «después» ≥ «antes» en 12 semillas × L ∈ {3,5,7,10},
   `docs/progress/T-205.md`); el revisor reportó una regresión con L=7/10 que no se pudo reproducir. Ver T-211.
   Desviación del diseño: suelo de 12 puntos (`4·min_side`) en vez de 4 para el rechazo de outliers.
-- [ ] T-211 — Eventos de pelota: robustez ante ráfagas correladas de outliers (deps: T-205)
+- [x] T-211 — Eventos de pelota: robustez ante ráfagas correladas de outliers (deps: T-205)
   Escenario en `padel.sim` con L ∈ {3,5,7,10} fotogramas consecutivos desplazados (p. ej. +20/−15 px) en varias
   posiciones y semillas de ruido, incluidos outliers pegados a un contacto (bote o pared). Medido en T-205 sin
   corregir: eventos acertados de 3 por semilla (12 semillas) L=3 30/36, L=5 28/36, L=7 27/36, L=10 21/36.
