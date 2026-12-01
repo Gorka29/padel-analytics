@@ -554,7 +554,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) T-205 (a)–(d) siguen cumpliéndose con `ball_events_eval.py` y los FP de `20 0-7` nominal no suben;
   (d) `ball_events_cpu.py` ≤ +20 % sobre «antes»; (e) un caso L=7 entra como test del gate y falla en «antes».
   Si (b) no se alcanza sin T-027: `[~]` con la tabla completa y por qué.
-- [ ] T-212 — Eventos de pelota: coste de CPU de la segunda pasada de pares y de la resegmentación (deps: T-205)
+- [x] T-212 — Eventos de pelota: coste de CPU de la segunda pasada de pares y de la resegmentación (deps: T-205)
   Notas del revisor de T-205: +62 % con `friction=(0.7,0.9)` y ≈ 2× con outliers frente a «antes». Criterio: medir
   con `ball_events_cpu.py` y reducirlo (p. ej. cacheando ajustes) sin cambiar los eventos de `ball_events_eval.py`.
   Criterio afinado (PO, sprint 8; hacer después de T-211 y T-213, que cambian el mismo módulo): s CPU/golpe con
