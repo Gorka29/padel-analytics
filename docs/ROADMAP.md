@@ -579,11 +579,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   nominal (0–15) y con ruido/pérdidas/fricción en `padel.sim`; en datos reales (cuando haya detecciones de T-0xx),
   fracción de fotogramas anulados por tramo; añadir un tope (`burst_max_frac`) o un criterio que descarte la caja
   del seed 0 tiro 16 sin bajar los aciertos de T-211 (SC3/SC4 iguales o mejores). Test del gate que lo reproduce.
+  Nota (revisión PR #40, LOW): en `_find_bursts`, si (0, 0) devuelve None el `break` impide probar ±1 y la caja puede
+  llegar a `burst_max_frames + 2`; revisarlo aquí.
 - [ ] T-216 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
   Con T-211 el escenario «edge» sigue con 12–31 eventos de más por celda (ráfaga pegada al inicio o final del tramo,
   sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Criterio: casos en `padel.sim`
   para (a) ráfaga en el borde del tramo, (b) segunda trayectoria coherente a otra posición; eventos de más en
   «edge» bajan respecto a T-211 (cifras en `docs/progress/T-216.md`) sin subir FP del nominal ni CPU > +20 %.
+  (c) Ráfaga a una posición fija de la imagen (detector enganchado a un objeto fijo: marcador, logo, mancha). T-211
+  mejora poco o nada ahí (medido por el cv-engineer en revisión: L=5 30/36 frente a 27/36, L=7 23/36 frente a 22/36,
+  L=10 igual). Criterio: escenario en `padel.sim` con la ráfaga clavada en un (u, v) constante, y aciertos y eventos
+  de más medidos antes y después; aciertos con L ≥ 5 en ese escenario no bajan y suben respecto a T-211, sin subir
+  FP del nominal ni CPU > +20 %.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
