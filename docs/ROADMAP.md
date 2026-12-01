@@ -538,7 +538,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tiempo) en `docs/progress/T-212.md`; (b) los eventos de `ball_events_eval.py` en T-205 (a)–(d) son idénticos a
   `main` de partida (mismo tipo, fotograma y pared; posición a 1e-9), comprobado por un test del gate que compara
   ambas salidas sobre al menos dos semillas.
-- [ ] T-213 — Eventos de pelota: puntos buenos rechazados cerca de contactos y FP de la semilla 1 (deps: T-205)
+- [x] T-213 — Eventos de pelota: puntos buenos rechazados cerca de contactos y FP de la semilla 1 (deps: T-205)
   En SC9 de T-205 `noise_px=3.0 drop=0.25` la semilla 1 sube 0 → 1 FP; el rechazo por residuo puede quitar puntos
   buenos cerca de un contacto. Criterio: caso en `padel.sim` que lo reproduzca y FP de la semilla 1 ≤ 0 sin bajar
   botes/paredes.
