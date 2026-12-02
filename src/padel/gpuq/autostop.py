@@ -76,9 +76,12 @@ class AutoStop:
     def _sweep(self) -> None:
         if self.queue.config.own_data_dir is None:
             return
+        errors: list[str] = []
         try:
-            for name in sweep_config(self.queue.config, self.now()):
+            for name in sweep_config(self.queue.config, self.now(), errors=errors):
                 log.info("retención: borrado %s", name)
+            for e in errors:
+                log.warning("retención: barrido incompleto: %s", e)
         except (RetentionError, OSError) as e:
             log.warning("retención: %s", e)
         except Exception:  # p. ej. RecursionError con un upload.json hostil: nunca impide parar
