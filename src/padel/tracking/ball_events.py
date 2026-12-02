@@ -95,6 +95,11 @@ class EventParams:
     burst_glr: float = 25.0
     burst_inner_k: float = 4.0
     burst_nms_frames: int = 1
+    # T-215: base polinómica de los modelos de ráfaga (3 = cúbica; 2 reproduce T-211: con pocos puntos a cada lado
+    # el Δ constante absorbía la curvatura de la proyección perspectiva) y tope de la fracción de observaciones
+    # válidas del tramo que pueden anular las cajas (adimensional; ≤ 0 lo desactiva).
+    burst_poly_deg: int = 3
+    burst_max_frac: float = 0.25
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -380,6 +385,11 @@ def _batch_lsq(A: np.ndarray, Y: np.ndarray):
     return np.einsum("bmk,bmk->b", r, r), coef, r
 
 
+def _burst_base(tt: np.ndarray, deg: int) -> np.ndarray:
+    """Base polinómica `[1, τ, …, τ^deg]` (m, deg + 1) de los modelos de ráfaga."""
+    return np.stack([tt**d for d in range(deg + 1)], 1)
+
+
 def _burst_window(t, idx, a: int, b: int, prm: EventParams):
     """Observaciones válidas de la caja (a, b] y hasta `k` a cada lado, o None si faltan."""
     inbox = idx[(idx > a) & (idx <= b)]
@@ -403,18 +413,19 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     cs = np.unique(tt)
     ks = (cs[:-1] + cs[1:]) / 2  # puntos medios entre observaciones: posiciones del pico libre
     H = np.maximum(tt[None, :] - ks[:, None], 0)  # (nk, m)
-    base = np.broadcast_to(np.stack([np.ones(m), tt, tt * tt], 1), (len(ks), m, 3))
-    A0 = np.concatenate([base, H[..., None], (H * H)[..., None]], 2)  # cuadrática con un pico libre
+    B = _burst_base(tt, prm.burst_poly_deg)
+    base = np.broadcast_to(B, (len(ks), m, B.shape[1]))
+    A0 = np.concatenate([base, H[..., None], (H * H)[..., None]], 2)  # polinomio con un pico libre
     A1 = np.concatenate([A0, np.broadcast_to(box[None, :, None], (len(ks), m, 1))], 2)  # + caja
     # H0 (física): sin pico, un pico libre o dos picos en los bordes de la caja
     ta = (t[a] - t[w].mean()) / dt + 0.5
     tb = (t[b] - t[w].mean()) / dt + 0.5
     ha, hb = np.maximum(tt - ta, 0), np.maximum(tt - tb, 0)
-    Ae = np.stack([np.ones(m), tt, tt * tt, ha, ha * ha, hb, hb * hb], 1)[None]
+    Ae = np.concatenate([B, np.stack([ha, ha * ha, hb, hb * hb], 1)], 1)[None]
     r0 = min(_batch_lsq(A0, Y)[0].min(), _batch_lsq(Ae, Y)[0][0])
     r1s, c1, rr1 = _batch_lsq(A1, Y)
     j = int(np.argmin(r1s))
-    delta = float(np.linalg.norm(c1[j, 5]))
+    delta = float(np.linalg.norm(c1[j, -1]))  # Δ: última columna de A1, sea cual sea el grado
     rin = float(np.linalg.norm(rr1[j][box > 0], axis=1).max())
     return (r0 - float(r1s[j])) / sigma**2, delta, rin, tt, Y, H, float(r1s[j])
 
@@ -429,7 +440,9 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     con «ráfaga» (cuadrática con un pico libre + Δ constante en la caja); se acepta si gana por
     > `burst_glr`, |Δ| ≥ `burst_k`·σ, el residuo dentro de la caja es ≤ `burst_inner_k`·σ y además gana por
     > `burst_glr` a «dos contactos libres» (pared + bote o dos paredes seguidas parecen un escalón en 2D).
-    Con solapes se queda la de mayor puntuación. `burst_k = 0` desactiva (devuelve [])."""
+    Los modelos usan un polinomio de grado `burst_poly_deg` (T-215) y la caja mide ≤ `burst_max_frames`.
+    Con solapes se queda la de mayor puntuación y las cajas no anulan más de `burst_max_frac` de las observaciones
+    válidas del tramo (`_select_bursts`). `burst_k = 0` desactiva (devuelve [])."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
@@ -449,11 +462,12 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
                 continue
             best = None
             for sa, sb in shifts:
-                # los picos GLR pueden caer ±1 f del borde real; sólo se prueban si (0, 0) ya da un Δ grande
-                if (sa, sb) != (0, 0) and (best is None or best[1] < prm.burst_k * sigma):
+                # los picos GLR pueden caer ±1 f del borde real; sólo se prueban si (0, 0) no dio nada
+                # (None: p. ej. sin vecinos junto a un hueco) o ya da un Δ grande
+                if (sa, sb) != (0, 0) and best is not None and best[1] < prm.burst_k * sigma:
                     break
                 a, b = ia + sa, ib + sb
-                if not (0 <= a < b < len(t)):
+                if not (0 <= a < b < len(t)) or b - a > prm.burst_max_frames:
                     continue
                 sc = _burst_score(t, uv, idx, a, b, dt, prm, sigma)
                 if sc is not None and (best is None or sc[0] > best[0][0]):
@@ -466,17 +480,32 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
             # control de dos contactos: la ráfaga también debe ganar a dos picos libres
             nk, m = H.shape
             i1, i2 = np.triu_indices(nk, 1)
-            base = np.broadcast_to(np.stack([np.ones(m), tt, tt * tt], 1), (len(i1), m, 3))
+            B = _burst_base(tt, prm.burst_poly_deg)
+            base = np.broadcast_to(B, (len(i1), m, B.shape[1]))
             A2 = np.concatenate([base, H[i1][..., None], (H[i1] ** 2)[..., None],
                                  H[i2][..., None], (H[i2] ** 2)[..., None]], 2)
             score = min(score, (_batch_lsq(A2, Y)[0].min() - r1) / sigma**2)
             if score > prm.burst_glr:
                 found.append((score, a, b))
-    out: list[tuple[float, int, int]] = []
-    for score, a, b in sorted(found, reverse=True):
-        if all(b <= a2 or a >= b2 for _, a2, b2 in out):
-            out.append((score, a, b))
-    return [(a, b) for _, a, b in out]
+    return _select_bursts(found, ~np.isnan(uv[:, 0]), prm)
+
+
+def _select_bursts(found: list[tuple[float, int, int]], valid: np.ndarray,
+                   prm: EventParams) -> list[tuple[int, int]]:
+    """De mayor a menor puntuación, acepta la caja `(a, b]` si no solapa con las aceptadas y las observaciones
+    válidas anuladas en total no superan `burst_max_frac` · válidas del tramo (≤ 0: sin tope). Nunca recorta."""
+    cap = prm.burst_max_frac * int(valid.sum()) if prm.burst_max_frac > 0 else np.inf
+    out: list[tuple[int, int]] = []
+    used = 0
+    for _score, a, b in sorted(found, reverse=True):
+        if not all(b <= a2 or a >= b2 for a2, b2 in out):
+            continue
+        n = int(valid[a + 1 : b + 1].sum())
+        if used + n > cap:
+            continue
+        out.append((a, b))
+        used += n
+    return out
 
 
 # ---------------------------------------------------------------- segmentación

@@ -23,6 +23,7 @@ from padel.tracking.ball_events import (
     _find_bursts,
     _fit_chain_numpy,
     _fit_cost,
+    _select_bursts,
     chain_residuals,
     contact_valid,
     fit_chain,
@@ -441,6 +442,93 @@ def test_burst_k_zero_reproduces_previous_behaviour(cam, calib, monkeypatch):
     monkeypatch.setattr(be, "_find_bursts", lambda *a, **k: [])
     without = track_ball(s.t, s.uv, calib).events
     assert key(with_fn) == key(off) == key(without)
+
+
+# ------------------------------------------------------------------ T-215: cajas falsas y tope de anulados
+
+
+def _bursts_of(shot, prm):
+    uv = remove_outliers(shot.uv)
+    return [b for r in split_runs(uv, prm.split_gap_frames) for b in _find_bursts(shot.t[r], uv[r], prm)]
+
+
+def test_no_false_box_in_seed0_shot16_cubic_base():
+    """SC1 (T-215): `shots(20, seed=0)[16]` daba la caja falsa (18, 25] (bote + pared con perspectiva fuerte);
+    con la base cúbica no hay caja. Con `burst_poly_deg=2` (T-211) vuelve: la causa es la curvatura."""
+    s = shots(20, seed=0)[16]
+    assert _bursts_of(s, EventParams()) == []
+    assert _bursts_of(s, EventParams(burst_poly_deg=2)) == [(18, 25)]
+
+
+def test_no_false_box_without_noise(cam):
+    """SC2 (T-215): el mismo tiro sin ruido (proyección exacta, NaN en las mismas pérdidas): sin caja."""
+    s = shots(20, seed=0)[16]
+    uv = cam.project(s.xyz)
+    uv[np.isnan(s.uv[:, 0])] = np.nan
+    assert _find_bursts(s.t, uv, EventParams()) == []
+    assert _find_bursts(s.t, uv, EventParams(burst_poly_deg=2)) == [(18, 25)]
+
+
+def test_boxes_never_exceed_burst_max_frames(cam, monkeypatch):
+    """SC4 (T-215): ninguna caja evaluada ni devuelta mide más de `burst_max_frames` (antes se evaluaban de 14 f)."""
+    import padel.tracking.ball_events as be
+
+    t, uv, _ = _burst_case(cam, 6, 12, 10)
+    orig = be._burst_score
+    seen = []
+
+    def spy(t_, uv_, idx, a, b, dt, prm, sigma):
+        seen.append((a, b))
+        return orig(t_, uv_, idx, a, b, dt, prm, sigma)
+
+    monkeypatch.setattr(be, "_burst_score", spy)
+    prm = EventParams()
+    box = _find_bursts(t, uv, prm)
+    assert seen and all(1 <= b - a <= prm.burst_max_frames for a, b in seen), max(b - a for a, b in seen)
+    assert len(box) == 1 and abs(box[0][0] - 11) <= 1 and abs(box[0][1] - 21) <= 1, box
+
+
+def test_shifts_are_tried_when_zero_shift_gives_none(cam, monkeypatch):
+    """SC5 (T-215, nota LOW de T-211): si (0, 0) no se puede puntuar (None) se prueban los ±1 en vez de abandonar."""
+    import padel.tracking.ball_events as be
+
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    orig = be._burst_score
+    monkeypatch.setattr(be, "_peaks", lambda *a, **k: [10, 18])
+    monkeypatch.setattr(be, "_burst_score",
+                        lambda t_, uv_, idx, a, b, dt, prm, sigma:
+                        None if (a, b) == (10, 18) else orig(t_, uv_, idx, a, b, dt, prm, sigma))
+    box = _find_bursts(t, uv, EventParams())
+    assert len(box) == 1 and abs(box[0][0] - 11) <= 1 and abs(box[0][1] - 18) <= 1, box
+
+
+def test_select_bursts_caps_nulled_fraction():
+    """SC6 (T-215): el tope de `burst_max_frac` sobre la unión de cajas (función pura)."""
+    valid = np.ones(60, bool)
+    cands = [(30.0, 5, 12), (20.0, 22, 29), (10.0, 40, 47)]  # 7 válidas cada una
+    assert _select_bursts(cands, valid, EventParams(burst_max_frac=0.25)) == [(5, 12), (22, 29)]
+    assert _select_bursts(cands, valid, EventParams(burst_max_frac=0)) == [(5, 12), (22, 29), (40, 47)]
+    assert _select_bursts(cands, valid, EventParams(burst_max_frac=1.0)) == [(5, 12), (22, 29), (40, 47)]
+    # con solapes sigue ganando la de mayor puntuación
+    assert _select_bursts([(5.0, 5, 12), (9.0, 8, 15)], valid, EventParams(burst_max_frac=0)) == [(8, 15)]
+    # tramo de 40 válidas (tope 10): una caja sola de 11 válidas no se acepta
+    assert _select_bursts([(1.0, 5, 16)], np.ones(40, bool), EventParams(burst_max_frac=0.25)) == []
+    # con NaN dentro de la caja cuentan sólo sus válidas: 11 posiciones, 7 NaN -> 4 de 33 válidas (tope 8,25)
+    v = np.ones(40, bool)
+    v[7:14] = False
+    assert _select_bursts([(1.0, 5, 16)], v, EventParams(burst_max_frac=0.25)) == [(5, 16)]
+
+
+def test_burst_max_frac_limits_nulled_fraction_in_find_bursts(cam):
+    """SC7 (T-215): con `burst_max_frac=0.05` la ráfaga real de 7 f (≈ 13 % de las válidas) no se anula."""
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    valid = ~np.isnan(uv[:, 0])
+    prm = EventParams(burst_max_frac=0.05)
+    box = _find_bursts(t, uv, prm)
+    nulled = sum(int(valid[a + 1 : b + 1].sum()) for a, b in box)
+    assert box == [] and nulled / valid.sum() <= prm.burst_max_frac
+    box = _find_bursts(t, uv, EventParams())
+    assert len(box) == 1 and abs(box[0][0] - 11) <= 1 and abs(box[0][1] - 18) <= 1, box
 
 
 # ------------------------------------------------------------------ T-213: contactos gemelos
