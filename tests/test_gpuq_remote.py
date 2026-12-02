@@ -287,3 +287,22 @@ def test_nota_push_rechaza_dos_ficheros_con_el_mismo_nombre(pod, tmp_path, capsy
     rc, _, err = run(["push", str(tmp_path / "a" / "v.mp4"), str(tmp_path / "b" / "v.mp4")], capsys)
     assert rc == 1 and "mismo nombre" in err
     assert sh(pod, "ssh") == [] and sh(pod, "rsync") == []
+
+
+def test_h3_parser_comentario_en_linea_con_valor_vacio_y_citas(tmp_path):
+    f = tmp_path / "e"
+    f.write_text("A=      # solo comentario\nB=#pegado\nC=\"x # y\"  # n\nD='p'#q\nE=a#b\nF=v # c\n")
+    env = remote_mod.parse_env_file(f)
+    assert env["A"] == "" and env["B"] == ""
+    assert env["C"] == "x # y" and env["D"] == "p"
+    assert env["E"] == "a#b" and env["F"] == "v"
+
+
+def test_h3_ejemplo_real_con_variables_nuevas_vacias_usa_gpuq_por_defecto(tmp_path):
+    example = Path(__file__).resolve().parents[1] / "configs" / "remote.env.example"
+    env = remote_mod.parse_env_file(example)
+    for k in ("REMOTE_GPUQ", "GPUQ_IDLE_STOP_MINUTES", "GPUQ_EUR_PER_GPU_HOUR",
+              "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR", "RUNPOD_API_KEY", "RUNPOD_POD_ID"):
+        assert env[k] == "", k
+    assert not any(v.startswith("#") for v in env.values())
+    assert Remote.load(example).gpuq == ["gpuq"]

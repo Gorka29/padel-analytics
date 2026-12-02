@@ -36,12 +36,8 @@ def test_sc19_ningun_secreto_en_los_ficheros_de_despliegue():
 
 
 def _example_vars() -> dict[str, str]:
-    out = {}
-    for ln in EXAMPLE.read_text().splitlines():
-        if ln.strip() and not ln.lstrip().startswith("#") and "=" in ln:
-            k, _, v = ln.partition("=")
-            out[k.strip()] = re.split(r"\s+#", v, maxsplit=1)[0].strip()
-    return out
+    from padel.gpuq.remote import parse_env_file  # el parser real, el mismo que usa `gpuq remote`
+    return parse_env_file(EXAMPLE)
 
 
 def test_sc19_variables_nuevas_del_ejemplo_van_sin_valor():

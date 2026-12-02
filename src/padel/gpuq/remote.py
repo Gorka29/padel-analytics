@@ -47,11 +47,11 @@ def parse_env_file(path: Path) -> dict[str, str]:
         if line.startswith("export "):
             line = line[7:].lstrip()
         key, _, val = line.partition("=")
-        key, val = key.strip(), val.strip()
+        key, val = key.strip(), val.lstrip()
         if val[:1] in ("'", '"') and val.count(val[0]) >= 2:
             val = val[1:val.index(val[0], 1)]
-        else:
-            val = re.split(r"\s+#", val, maxsplit=1)[0].strip()
+        else:  # como el shell: `#` abre comentario al inicio del valor o tras un espacio
+            val = re.split(r"(?:^|\s)#", val, maxsplit=1)[0].strip()
         if val.startswith("~"):
             val = os.path.expanduser(val)
         out[key] = val
