@@ -575,22 +575,35 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) T-205 (a)–(d) siguen cumpliéndose; (e) `ball_events_cpu.py` ≤ +20 % sobre «antes».
 - [ ] T-215 — Eventos de pelota: tasa de cajas falsas de `_find_bursts` y tope de fotogramas anulados por tramo (deps: T-211)
   T-211 deja 1 caja falsa en 320 tiros nominales (seed 0, tiro 16, (18, 25], ver `docs/progress/T-211.md`) y no hay
-  tope de fotogramas anulados por tramo; SC3a sólo cubre las semillas 4 y 7. Criterio: medir la tasa de cajas en el
-  nominal (0–15) y con ruido/pérdidas/fricción en `padel.sim`; en datos reales (cuando haya detecciones de T-0xx),
-  fracción de fotogramas anulados por tramo; añadir un tope (`burst_max_frac`) o un criterio que descarte la caja
-  del seed 0 tiro 16 sin bajar los aciertos de T-211 (SC3/SC4 iguales o mejores). Test del gate que lo reproduce.
+  tope de fotogramas anulados por tramo; SC3a sólo cubre las semillas 4 y 7.
   Nota (revisión PR #40, LOW): en `_find_bursts`, si (0, 0) devuelve None el `break` impide probar ±1 y la caja puede
   llegar a `burst_max_frames + 2`; revisarlo aquí.
+  Criterio (PO, sprint 9), todo en `padel.sim`, «antes» = `main` en d383107, cifras en `docs/progress/T-215.md`:
+  (a) un script versionado cuenta las cajas de `_find_bursts` y la fracción de fotogramas anulados por tramo (máx. y
+  p95) en `shots(20, seed=s)` nominal s = 0–15 (320 tiros) y, con semillas 0–7, en `noise_px=3.0 drop=0.25`,
+  `friction=(0.7,0.9)` y `outliers=3`, antes y después; (b) nominal 0–15: **0 cajas** (antes 1), con un test del gate
+  sobre seed 0 tiro 16 que falla en d383107; (c) tope de anulados por tramo (`burst_max_frac` o el que fije el
+  diseño), con un test en el que un tramo que lo supera no anula más del tope; (d) ninguna caja mide más de
+  `burst_max_frames` (test); (e) sin regresión: `ball_events_burst_eval.py --positions A,B --lengths 2,3,5,7,10` sin
+  bajar aciertos ni subir eventos de más en ninguna celda, y `ball_events_eval.py` en `20 0-7`, `20 8-15`,
+  `20 0-7 noise_px=3.0 drop=0.25` y `20 7 outliers=3` sin bajar botes ni paredes ni subir FP en ninguna semilla;
+  (f) CPU: `ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`, mediana ≤ 1,05× d383107.
+  La fracción anulada en datos reales queda fuera de alcance hasta que haya detecciones reales (T-140/T-141).
 - [ ] T-216 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
   Con T-211 el escenario «edge» sigue con 12–31 eventos de más por celda (ráfaga pegada al inicio o final del tramo,
-  sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Criterio: casos en `padel.sim`
-  para (a) ráfaga en el borde del tramo, (b) segunda trayectoria coherente a otra posición; eventos de más en
-  «edge» bajan respecto a T-211 (cifras en `docs/progress/T-216.md`) sin subir FP del nominal ni CPU > +20 %.
-  (c) Ráfaga a una posición fija de la imagen (detector enganchado a un objeto fijo: marcador, logo, mancha). T-211
-  mejora poco o nada ahí (medido por el cv-engineer en revisión: L=5 30/36 frente a 27/36, L=7 23/36 frente a 22/36,
-  L=10 igual). Criterio: escenario en `padel.sim` con la ráfaga clavada en un (u, v) constante, y aciertos y eventos
-  de más medidos antes y después; aciertos con L ≥ 5 en ese escenario no bajan y suben respecto a T-211, sin subir
-  FP del nominal ni CPU > +20 %.
+  sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Además, con la ráfaga a una posición
+  fija de la imagen (detector enganchado a un marcador, logo o mancha) T-211 mejora poco o nada (medido por el
+  cv-engineer en revisión: L=5 30/36 frente a 27/36, L=7 23/36 frente a 22/36, L=10 igual).
+  Criterio (PO, sprint 9), en `padel.sim` con 12 semillas y L = 2, 3, 5, 7, 10, «antes» = `main` en d383107, todos
+  los escenarios en `ball_events_burst_eval.py` (versionado) y cifras antes/después en `docs/progress/T-216.md`:
+  (a) borde: la suma de eventos de más con L ≥ 5 en `edge` + `edge_end` baja al menos un 30 % y ningún acierto
+  baja en ninguna celda; (b) segunda trayectoria balística coherente en otra zona de la imagen (pelota vecina) y
+  reflejo: escenarios nuevos, aciertos y eventos de más medidos antes y después; ningún acierto baja en ninguna
+  celda (mejorar es deseable, no exigido); (c) ráfaga clavada en un (u, v) constante: la suma de aciertos con L ≥ 5
+  sube y ninguna celda baja; (d) sin regresión: `--positions A,B` sin bajar aciertos ni subir eventos de más en
+  ninguna celda; `ball_events_eval.py` `20 0-7` y `20 8-15` sin subir FP en ninguna semilla; CPU
+  (`ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`) mediana ≤ 1,2× d383107. Si (b) o (c)
+  necesitan datos reales para fijar parámetros, se entrega lo medible y la parte restante va `[~]` con el motivo.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
