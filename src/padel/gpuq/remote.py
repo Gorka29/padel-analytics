@@ -38,7 +38,10 @@ class RemoteError(Exception):
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
-    """Parser `KEY=VALUE` propio (sin shell): comentarios, comillas envolventes y `~`."""
+    """Parser `KEY=VALUE` propio (sin shell): comentarios, comillas envolventes y `~`.
+
+    Imita a `source` sólo en lo anterior; NO soporta expansiones, escapes ni varios segmentos citados.
+    """
     out: dict[str, str] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -47,11 +50,15 @@ def parse_env_file(path: Path) -> dict[str, str]:
         if line.startswith("export "):
             line = line[7:].lstrip()
         key, _, val = line.partition("=")
-        key, val = key.strip(), val.lstrip()
+        key, val = key.strip(), val.lstrip(" \t")
         if val[:1] in ("'", '"') and val.count(val[0]) >= 2:
-            val = val[1:val.index(val[0], 1)]
-        else:  # como el shell: `#` abre comentario al inicio del valor o tras un espacio
-            val = re.split(r"(?:^|\s)#", val, maxsplit=1)[0].strip()
+            end = val.index(val[0], 1)
+            rest = re.split(r"\s#", val[end + 1:], maxsplit=1)[0].rstrip()
+            val = val[1:end] + rest  # `'p'#q` → `p#q`, como el shell
+        else:  # `#` abre comentario tras un espacio; `KEY=#x` (pegado) es el valor «#x», como en el shell
+            val = re.split(r"\s#", val, maxsplit=1)[0].strip()
+            if raw.partition("=")[2][:1] in ("", " ", "\t") and val.startswith("#"):
+                val = ""
         if val.startswith("~"):
             val = os.path.expanduser(val)
         out[key] = val

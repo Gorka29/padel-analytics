@@ -291,10 +291,11 @@ def test_nota_push_rechaza_dos_ficheros_con_el_mismo_nombre(pod, tmp_path, capsy
 
 def test_h3_parser_comentario_en_linea_con_valor_vacio_y_citas(tmp_path):
     f = tmp_path / "e"
-    f.write_text("A=      # solo comentario\nB=#pegado\nC=\"x # y\"  # n\nD='p'#q\nE=a#b\nF=v # c\n")
+    f.write_text("A=      # solo comentario\nB=#pegado\nC=\"x # y\"  # n\nD='p'#q\nE=a#b\nF=v # c\nG=\nH=\t#t\n")
     env = remote_mod.parse_env_file(f)
-    assert env["A"] == "" and env["B"] == ""
-    assert env["C"] == "x # y" and env["D"] == "p"
+    # como `source` en bash: `KEY=#x` es valor «#x»; `KEY= #x` y `KEY=<tab>#x` son vacíos
+    assert env["A"] == "" and env["B"] == "#pegado" and env["G"] == "" and env["H"] == ""
+    assert env["C"] == "x # y" and env["D"] == "p#q"
     assert env["E"] == "a#b" and env["F"] == "v"
 
 
