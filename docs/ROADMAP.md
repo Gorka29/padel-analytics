@@ -357,16 +357,44 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (incluida la API key de RunPod), y coherente con `gpuq` (EUR, no USD).
   - **Runbook para T-162** en `GPU_EXECUTION.md`: plantilla del pod (imagen, volumen en `/workspace`, variables
     `TS_AUTHKEY={{ RUNPOD_SECRET_tailscale_authkey }}`, `SSH_PUBLIC_KEY`, presupuesto), y la prueba de humo.
-- [ ] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214) #human #gpu
+- [ ] T-220 — `gpuq` en RunPod: parada por la API v2 y arreglos del despliegue hallados en la prueba de humo de T-162 (deps: T-214)
+  Origen: prueba de humo de T-162 (2026-12-02, `docs/progress/T-162.md`). Criterio, sin GPU, sin red y sin pods
+  reales (API, `ssh`, `rsync` y reloj simulados):
+  - **Parada (bloquea T-162):** `autostop` usa la API v2 de RunPod: `POST https://api.runpod.io/v2/pods/{id}/action`
+    con cuerpo `{"action": "stop"}` y `Authorization: Bearer`. La v1 (`rest.runpod.io/v1/pods/{id}/stop`, hoy en
+    `BASE_URL` de `src/padel/gpuq/runpod.py`) no resuelve desde el pod; `GET https://api.runpod.io/v2/pods/{id}`
+    con la clave del usuario devolvió 200 el 2026-12-02. Tras un 2xx, comprobar con `GET` que el pod deja de estar en
+    marcha y, si no, registrar el error y reintentar (límite de T-214). Tests: URL, método, cuerpo y cabecera exactos;
+    un no-2xx reintenta con espera y lo registra; la clave nunca aparece en logs.
+  - **Clave de despliegue:** el disco del pod (`/workspace`, MooseFS) ignora `chmod` y SSH rechaza una clave privada
+    `0666`. Al arrancar, `runpod_start.sh` copia `/workspace/padel/deploy_key` (si existe) a `/root/.ssh` con modo
+    `600` y el repo usa esa copia (`core.sshCommand`). Test con directorios temporales.
+  - **`rsync` del Mac:** el de macOS (`openrsync`) no admite `-s` y `gpuq remote fetch`/`push` fallaba con «invalid
+    option». `gpuq remote` detecta un `rsync` incompatible y dice que se instale con Homebrew (`brew install rsync`).
+    Test con un `rsync` falso.
+  - **Runbook** (`GPU_EXECUTION.md`, T-162): requisitos del Mac (app de Tailscale conectada, `rsync` de Homebrew,
+    copia aparte del repo con venv de Python ≥ 3.11); token de GitHub de sólo `read:packages` como «Container
+    Registry Auth» de RunPod; plantilla (disco de contenedor 30 GB, «Volume disk» de 50 GB en `/workspace`, sin
+    puertos expuestos); clave de despliegue de sólo lectura y clon del repo; `REMOTE_GPUQ=/opt/conda/bin/gpuq`
+    (comprobado); `gpuq remote submit` exige `commit` (SHA de 40 hex publicado) y `job.json` no admite `name`;
+    `/workspace` es MooseFS (`fuse`) y `flock` funciona con un solo worker (comprobado; el aviso de `gpuq` es esperado).
+- [ ] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
+  Origen: T-162. `tailscale up --ssh` en el pod usa la política por defecto «check», que pide aprobar un enlace de
+  `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
+  Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
+  (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
+- [~] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
   en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
   persistente (`/workspace/padel`) unido a la tailnet con el secreto `tailscale_authkey`; API key de RunPod sólo en
   `configs/remote.env` (ignorado por git); presupuesto de 4 €/día configurado antes del primer arranque; prueba de
   humo: un trabajo `nvidia-smi` enviado desde el Mac termina en `done/`, se recupera con `fetch` y su gasto aparece
-  en `ledger.csv`; el pod se para solo tras la inactividad configurada. Comprobar además (revisión de T-214): que
-  tras `stop_pod` el pod realmente se detiene (si la API responde 2xx y no se para, `autostop` queda `stopped`
-  con `gpu.lock` retenido: worker bloqueado y pod cobrando), que `REMOTE_GPUQ` con ruta absoluta funciona por SSH
-  y que la sesión SSH ve `queue/config.json` (`gpuq config-sync`).
+  en `ledger.csv`; el pod se para solo tras la inactividad configurada.
+  **Bloqueada (2026-12-02):** pod `padel-gpu` desplegado y prueba de humo hecha (`docs/progress/T-162.md`):
+  presupuesto, trabajo `nvidia-smi` en `done`, `fetch`, fila en `ledger.csv` y credenciales del pod, todo bien;
+  **la parada por inactividad falla** porque `autostop` llama a la API v1 de RunPod (`rest.runpod.io`), que no
+  resuelve → T-220. Al mergear T-220: volver a lanzar `gpu-image`, arrancar el pod, enviar un trabajo y comprobar
+  que se para solo; la retención de 7 días se comprueba una semana después de subir un vídeo.
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
