@@ -112,3 +112,10 @@ def test_remote_detect_sube_a_data_own_y_registra():
     text = (ROOT / "scripts" / "pipeline" / "remote_detect.sh").read_text()
     assert "data/own/$UPLOAD_ID" in text and "retention --register" in text
     assert "jobs/$JOB_ID/video" not in text
+
+
+def test_m1_autostop_con_supervisor_con_pausa():
+    text = START.read_text()
+    assert "autostop_supervisor()" in text and "autostop_supervisor &" in text
+    loop = text[text.index("autostop_supervisor()"):text.index("autostop_supervisor &")]
+    assert "gpuq autostop" in loop and "sleep" in loop

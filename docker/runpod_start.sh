@@ -46,7 +46,15 @@ worker_supervisor() {
   done
 }
 worker_supervisor &
-gpuq autostop --root "$Q" >>/var/log/gpuq-autostop.log 2>&1 &
+# Supervisor de la parada por inactividad: si `gpuq autostop` muere, el pod seguiría cobrando.
+autostop_supervisor() {
+  while true; do
+    gpuq autostop --root "$Q" >>/var/log/gpuq-autostop.log 2>&1 || true
+    echo "gpuq: autostop terminó; se relanza en 10 s" >>/var/log/gpuq-autostop.log
+    sleep 10
+  done
+}
+autostop_supervisor &
 
 mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri /workspace/mlruns \
   >/var/log/mlflow.log 2>&1 &

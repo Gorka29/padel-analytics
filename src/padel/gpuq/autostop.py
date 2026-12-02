@@ -17,7 +17,7 @@ from .config import IDLE_STOP_DEFAULT_MIN
 from .queue import Queue
 from .retention import RetentionError, sweep_config
 from .runpod import RunPodClient, RunPodError
-from .spec import iso, write_json
+from .spec import iso, read_json, write_json
 
 log = logging.getLogger("padel.gpuq.autostop")
 TICK_S = 30.0
@@ -60,6 +60,17 @@ class AutoStop:
         except OSError as e:
             log.warning("no se pudo escribir autostop.json: %s", e)
 
+    def _clear_disabled(self) -> None:
+        """Arranca habilitado: quita un `disabled` de una ejecución anterior (si no, `status` sigue avisando)."""
+        path = self.queue.root / "autostop.json"
+        try:
+            data = read_json(path)
+            if isinstance(data, dict) and "disabled" in data:
+                data.pop("disabled")
+                write_json(path, data)
+        except (OSError, ValueError):
+            pass
+
     def _sweep(self) -> None:
         if self.queue.config.own_data_dir is None:
             return
@@ -68,6 +79,8 @@ class AutoStop:
                 log.info("retención: borrado %s", name)
         except (RetentionError, OSError) as e:
             log.warning("retención: %s", e)
+        except Exception:  # noqa: BLE001  # p. ej. RecursionError con un upload.json hostil: nunca impide parar
+            log.exception("retención: fallo inesperado (se ignora; la parada sigue)")
 
     # -- un paso ------------------------------------------------------------
     def tick(self) -> str:
@@ -75,6 +88,9 @@ class AutoStop:
         self._sweep()
         if self.stopped:
             return "stopped"
+        if self.client is not None and not self._wrote_disabled:
+            self._clear_disabled()
+            self._wrote_disabled = True
         if self.client is None:
             if not self._wrote_disabled:
                 log.warning("parada por inactividad desactivada: %s", self.disabled_reason)
@@ -92,9 +108,8 @@ class AutoStop:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            os.close(fd)  # el worker reclama o ejecuta: no se para
-            self.idle_since = None
-            return "busy"
+            os.close(fd)  # el worker reclama o ejecuta: no se para. No se toca `idle_since`: un worker
+            return "busy"  # ocioso toma el lock cada 0,5 s; si hay trabajo real, el siguiente tick lo reinicia
         keep = False
         try:
             if self._active():  # segunda comprobación con el lock tomado
@@ -122,5 +137,8 @@ class AutoStop:
 
     def run(self) -> None:
         while True:
-            self.tick()
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001  # un fallo inesperado no debe matar la parada por inactividad
+                log.exception("fallo inesperado en el tick (se reintenta)")
             self.sleep(TICK_S)

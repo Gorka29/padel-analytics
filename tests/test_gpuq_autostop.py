@@ -218,3 +218,59 @@ def test_runpod_client_valida_pod_id_y_repr():
     with pytest.raises(ValueError):
         RunPodClient(KEY, "../x")
     assert KEY not in repr(RunPodClient(KEY, "abc"))
+
+
+# -- ronda de revisión 1 ---------------------------------------------------------------------------
+def test_m4_busy_no_reinicia_la_inactividad(env):
+    import fcntl
+    a, clock, api = mk(env)
+    q = env[0]
+    fd = os.open(q.root / "gpu.lock", os.O_RDWR | os.O_CREAT)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    clock.t += 31 * MIN
+    assert a.tick() == "busy"
+    os.close(fd)  # el worker ocioso soltó el lock: no había trabajo real
+    clock.t += 30
+    assert a.tick() == "stopped" and len(api.calls) == 1  # no hacen falta otros 30 min
+
+
+def test_m1_json_anidado_en_la_retencion_no_tumba_el_tick_ni_la_parada(env, tmp_path):
+    a, clock, api = mk(env)
+    q = env[0]
+    own = tmp_path / "pod" / "own"
+    up = own / "20260101T000000-aaaaaaaa"
+    up.mkdir(parents=True)
+    (up / "upload.json").write_text("[" * 200000 + "]" * 200000)  # RecursionError al parsear
+    object.__setattr__(q.config, "own_data_dir", own)
+    clock.t += 31 * MIN
+    assert a.tick() == "stopped" and len(api.calls) == 1
+
+
+def test_m1_run_sobrevive_a_una_excepcion_del_tick(env, caplog):
+    a, clock, api = mk(env)
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise RuntimeError("fallo inesperado")
+
+    class Stop(Exception):
+        pass
+
+    def sleep(s):
+        if len(calls) >= 3:
+            raise Stop
+
+    a.tick = boom
+    a.sleep = sleep
+    with caplog.at_level(logging.ERROR), pytest.raises(Stop):
+        a.run()
+    assert len(calls) == 3 and "fallo inesperado" in caplog.text
+
+
+def test_nota_disabled_se_limpia_al_arrancar_habilitado(env):
+    a, clock, api = mk(env)
+    q = env[0]
+    (q.root / "autostop.json").write_text(json.dumps({"disabled": "falta RUNPOD_API_KEY"}))
+    assert a.tick() == "idle"
+    assert "disabled" not in json.loads((q.root / "autostop.json").read_text())
