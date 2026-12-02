@@ -1,79 +1,84 @@
-"""Potencia de `_find_bursts` con una ráfaga inyectada (revisión de T-215).
+"""Potencia de `_find_bursts` con una ráfaga inyectada en tiros aleatorios (revisión de T-215).
 
 Uso:
-    .venv/bin/python scripts/experiments/ball_events_burst_power.py power --drop 0.25 --px 15 --lengths 3,5,7,10
-    .venv/bin/python scripts/experiments/ball_events_burst_power.py trim --frames 40 --px 60 --lengths 7,10,12 \
-        --seeds 100-103 [--cap 0]
+    .venv/bin/python scripts/experiments/ball_events_burst_power.py power [--drops 0,0.1,0.25] [--mags 15,25,40]
+    .venv/bin/python scripts/experiments/ball_events_burst_power.py trim --frames 40 --mag 60 --drop 0 \
+        [--where start|end|mid] [--cap 0]
 
-Caso base: el de `ball_events_burst_eval.py` (`simulate_ball([5,3,1],[1,14,3],2.0)` recortado a 0,4 s tras el último
-evento; 60 fotogramas), ruido de 1 px, pérdidas `drop` y a L fotogramas consecutivos se les suma `px` píxeles (dirección
-fija (0,8; -0,6)). Mismo camino que `track_ball`: `remove_outliers` -> `split_runs` -> `_find_bursts`.
-  - `power`: 80 tiros por celda (semillas 0-79), ráfaga en el f12. Acierto = la unión de cajas anula >= 80 % de las
-    observaciones válidas de la ráfaga; `bad` = cajas que no tocan la ráfaga.
-  - `trim`: el tramo se recorta a `--frames` fotogramas sin pérdidas y la ráfaga se coloca en 20 inicios repartidos
-    entre los fotogramas 3 y N-L-3 por semilla (4 semillas -> 80 tiros). Acierto = igual que arriba. `--cap` fija
-    `burst_max_frac` (por defecto, el de `EventParams`; 0 = sin tope; ignorado si el campo no existe).
+Tiros de `tests/ball_scenarios.shots(20, seed=sd, drop=...)` con `sd` en 100-103 (80 tiros por celda). Por tiro, con
+`rng = default_rng(sd + 7)` (un solo rng por semilla, consumo en orden): inicio `st ~ integers(8, T-L-8)` y ángulo
+`an ~ uniform(0, 2π)`; a `L` fotogramas desde `st` se les suma `mag` px en la dirección `an` (ángulo aleatorio por tiro,
+sin dirección escogida). Mismo camino que `track_ball`: `remove_outliers` -> `split_runs` -> `_find_bursts` por tramo.
+Acierto = la unión de cajas anula >= 80 % de las observaciones válidas de la ráfaga; `bad` = tiros con > 1 válida anulada
+fuera de la ráfaga. Es el experimento original de la ronda de revisión de T-215 (`p.py`).
+  - `power`: tiros completos; se descartan (no cuentan en `n`) los que miden < L+20 fotogramas.
+  - `trim`: cada tiro se recorta a `--frames` fotogramas (`--where`: los primeros, los últimos o los centrales);
+    se descartan (y no cuentan en `n`) los que no llegan a N o donde `integers(8, N-L-8)` no cabe (N <= L+16).
+    `--cap` fija `burst_max_frac` (0 = sin tope; se ignora si el campo no existe en la versión medida).
 Para el «antes»: `PYTHONPATH=<worktree>/src` (se imprime `padel.__file__` y el SHA de git).
 """
 
 import argparse
 import dataclasses
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+
+from ball_scenarios import shots
+
 import padel
-from padel.sim import Camera, simulate_ball
 from padel.tracking.ball import remove_outliers
 from padel.tracking.ball_events import EventParams, _find_bursts, split_runs
 
-FPS = 30.0
-DIR = np.array([0.8, -0.6])
 
-
-def _rng(s: str) -> list[int]:
-    a, _, b = s.partition("-")
-    return list(range(int(a), int(b or a) + 1))
-
-
-def _case():
-    t, xyz, ev = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
-    keep = t <= ev[-1].t + 0.4
-    return t[keep], xyz[keep]
-
-
-def _trial(t, uv0, s0, L, px, drop, seed, prm):
-    rng = np.random.default_rng(seed)
-    uv = uv0 + rng.normal(0, 1.0, uv0.shape)
-    if drop > 0:
-        uv[rng.random(len(t)) < drop] = np.nan
-    uv[s0:s0 + L] += px * DIR
-    burst = np.zeros(len(t), bool)
-    burst[s0:s0 + L] = True
-    burst &= ~np.isnan(uv[:, 0])
-    if not burst.any():
-        return None
-    uv = remove_outliers(uv)
-    cut = np.zeros(len(t), bool)
-    bad = 0
-    for r in split_runs(uv, prm.split_gap_frames):
-        for a, b in _find_bursts(t[r], uv[r], prm):
-            lo = r.start + a + 1
-            hi = r.start + b + 1
-            cut[lo:hi] = True
-            bad += not burst[lo:hi].any()
-    return cut[burst].mean() >= 0.8, bad
+def _cell(prm, drop, mag, L, frames=None, where="start"):
+    hit = n = bad = skipped = 0
+    for sd in range(100, 104):
+        rng = np.random.default_rng(sd + 7)
+        for s in shots(20, seed=sd, drop=drop):
+            t, uv0 = s.t, s.uv
+            if frames is not None:
+                if len(t) < frames or frames <= L + 16:
+                    skipped += 1
+                    continue
+                a0 = {"start": 0, "end": len(t) - frames, "mid": (len(t) - frames) // 2}[where]
+                t, uv0 = t[a0:a0 + frames], uv0[a0:a0 + frames]
+            T = len(t)
+            if T < L + 20:
+                skipped += 1
+                continue
+            st = int(rng.integers(8, T - L - 8))
+            an = rng.uniform(0, 2 * np.pi)
+            uv = uv0.copy()
+            uv[st:st + L] += mag * np.array([np.cos(an), np.sin(an)])
+            uv = remove_outliers(uv)
+            v = ~np.isnan(uv[:, 0])
+            tr = np.zeros(T, bool)
+            tr[st:st + L] = True
+            cut = np.zeros(T, bool)
+            for r in split_runs(uv, prm.split_gap_frames):
+                for a, b in _find_bursts(t[r], uv[r], prm):
+                    cut[r.start + a + 1:r.start + b + 1] = True
+            n += 1
+            hit += (cut & tr & v).sum() >= 0.8 * max(1, (tr & v).sum())
+            bad += (cut & ~tr & v).sum() > 1
+    return hit, n, bad, skipped
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["power", "trim"])
+    ap.add_argument("--drops", default="0,0.1,0.25")
+    ap.add_argument("--mags", default="15,25,40")
+    ap.add_argument("--lengths", default="2,3,5,7,10,12")
     ap.add_argument("--drop", type=float, default=0.0)
-    ap.add_argument("--px", type=float, default=15.0)
-    ap.add_argument("--lengths", default="3,5,7,10")
-    ap.add_argument("--seeds", default="0-79")
-    ap.add_argument("--frames", type=int, default=60)
+    ap.add_argument("--mag", type=float, default=60.0)
+    ap.add_argument("--frames", type=int, default=40)
+    ap.add_argument("--where", default="start", choices=["start", "end", "mid"])
     ap.add_argument("--cap", type=float, default=None)
     a = ap.parse_args()
     root = Path(padel.__file__).resolve().parents[2]
@@ -82,28 +87,22 @@ def main():
     prm = EventParams()
     if a.cap is not None and "burst_max_frac" in {f.name for f in dataclasses.fields(EventParams)}:
         prm = dataclasses.replace(prm, burst_max_frac=a.cap)
-    print(f"padel.__file__ = {padel.__file__}  git={sha}  mode={a.mode} drop={a.drop} px={a.px} "
-          f"frames={a.frames} cap={a.cap}")
-    cam = Camera.default()
-    t, xyz = _case()
-    uv0 = cam.project(xyz)
-    if a.mode == "trim":
-        t, uv0 = t[:a.frames], uv0[:a.frames]
-    for L in [int(x) for x in a.lengths.split(",")]:
-        hits = bad = n = 0
-        for seed in _rng(a.seeds):
-            if a.mode == "power":
-                starts = [12]
-            else:
-                starts = np.linspace(3, len(t) - L - 3, 20).round().astype(int)
-            for s0 in starts:
-                r = _trial(t, uv0, int(s0), L, a.px, a.drop, seed, prm)
-                if r is None:
-                    continue
-                n += 1
-                hits += r[0]
-                bad += r[1]
-        print(f"L={L:<3d} aciertos {hits}/{n}  bad {bad}")
+    print(f"padel.__file__ = {padel.__file__}  git={sha}  mode={a.mode} cap={a.cap}")
+    lengths = [int(x) for x in a.lengths.split(",")]
+    if a.mode == "power":
+        for drop in (float(x) for x in a.drops.split(",")):
+            for mag in (float(x) for x in a.mags.split(",")):
+                row = []
+                for L in lengths:
+                    h, n, b, _ = _cell(prm, drop, mag, L)
+                    row.append(f"L{L}:{h}/{n}(bad {b})")
+                print("drop", drop, "mag", mag, *row, flush=True)
+    else:
+        row = []
+        for L in lengths:
+            h, n, b, sk = _cell(prm, a.drop, a.mag, L, a.frames, a.where)
+            row.append(f"L{L}:{h}/{n}(bad {b}, descartados {sk})")
+        print("trim N", a.frames, a.where, "drop", a.drop, "mag", a.mag, *row)
 
 
 if __name__ == "__main__":
