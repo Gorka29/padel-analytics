@@ -546,8 +546,9 @@ _T212_SHOTS = [
 @pytest.mark.parametrize("seed,kw,idx", _T212_SHOTS)
 def test_t212_cost_memo_does_not_change_events(calib, seed, kw, idx):
     """SC4 (T-212): la memoria de costes es exacta. Los eventos (kind, fotograma, pared, t y posición
-    SIN redondear) son idénticos con la memoria por defecto, sin memoria (`cost_memo_max=0`, camino
-    de referencia = `main` de partida) y con un tope de 50 entradas (fuerza muchos vaciados)."""
+    SIN redondear) son idénticos con la memoria por defecto, sin memoria (`cost_memo_max=0`; la
+    equivalencia de `_fit_cost` con `fit_chain` + `contact_valid` la cubre SC5 y la de eventos con la
+    partida, SC3) y con un tope de 50 entradas (fuerza muchos vaciados)."""
     S = shots(max(idx) + 1, seed=seed, **kw)
     for i in idx:
         s = S[i]
