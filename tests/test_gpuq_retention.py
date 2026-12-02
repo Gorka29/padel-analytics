@@ -161,42 +161,91 @@ def test_cli_retention_own_dir_peligroso_sale_con_2(pod, monkeypatch, capsys):
     assert cli.main(["retention", "--root", str(q)]) == 2
 
 
-def test_barrido_aisla_errores_por_entrada_y_sigue(pod, monkeypatch):
-    UA, UB = "20261201T100000-aaaaaaaa", "20261201T100000-bbbbbbbb"
-    import shutil
+UA, UB = "20261201T100000-aaaaaaaa", "20261201T100000-bbbbbbbb"
+
+
+@pytest.fixture
+def locked_sub():
+    """Contexto que hace no borrable un subdirectorio (sin permisos de escritura) y los restaura."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def lock(d: Path):
+        if os.geteuid() == 0:
+            pytest.skip("root ignora los permisos")
+        sub = d / "sub"
+        sub.mkdir()
+        (sub / "f.bin").write_bytes(b"x")
+        sub.chmod(0o500)
+        try:
+            yield sub
+        finally:
+            sub.chmod(0o700)
+    return lock
+
+
+def test_barrido_aisla_errores_por_entrada_y_sigue(pod, locked_sub):
+    _remote, own, _q = pod
+    a, b = upload(own, UA), upload(own, UB)
+    errors: list[str] = []
+    with locked_sub(a):
+        assert sweep(own, T0 + 8 * DAY, errors=errors, **kw(pod)) == [UB]
+        assert a.exists() and not b.exists()
+        assert len(errors) == 1 and UA in errors[0]
+        with pytest.raises(RetentionError, match=UA):
+            sweep(own, T0 + 8 * DAY, **kw(pod))
+
+
+def test_borrado_a_medias_conserva_el_uploaded_at_original(pod, locked_sub):
+    import json
     _remote, own, _q = pod
     a = upload(own, UA)
-    b = upload(own, UB)
-    real = shutil.rmtree
+    with locked_sub(a):
+        errors: list[str] = []
+        assert sweep(own, T0 + 8 * DAY, errors=errors, **kw(pod)) == []
+        assert errors
+        assert json.loads((a / "upload.json").read_text())["uploaded_at"] == T0
+        assert (a / "match.mp4").exists() is False  # lo borrable ya se borró
+    assert sweep(own, T0 + 8 * DAY, **kw(pod)) == [UA]  # el siguiente barrido lo termina
+    assert not a.exists()
 
-    def flaky(p, *a_, **k):
-        if Path(p).name == UA:
-            raise OSError("boom")
-        return real(p, *a_, **k)
 
-    monkeypatch.setattr(retention.shutil, "rmtree", flaky)
+def test_upload_json_con_recursion_no_corta_el_barrido(pod):
+    _remote, own, _q = pod
+    hostile = own / "00-hostil"
+    hostile.mkdir()
+    (hostile / "upload.json").write_text("[" * 100000)
+    late = upload(own, UB)
     errors: list[str] = []
     assert sweep(own, T0 + 8 * DAY, errors=errors, **kw(pod)) == [UB]
-    assert a.exists() and not b.exists()
-    assert len(errors) == 1 and UA in errors[0]
-    with pytest.raises(RetentionError, match=UA):
-        sweep(own, T0 + 8 * DAY, **kw(pod))
+    assert not late.exists() and hostile.exists() and errors == []
+    assert retention._valid_meta(hostile) is not None  # ya registrado «visto por primera vez»
 
 
-def test_cli_retention_error_en_una_entrada_sigue_y_sale_con_1(pod, monkeypatch, capsys):
-    import shutil
+def test_excepcion_inesperada_en_una_entrada_se_registra_y_sigue(pod, monkeypatch):
+    _remote, own, _q = pod
+    a, _b = upload(own, UA), upload(own, UB)
+    real = retention._valid_meta
 
+    def boom(p):
+        if p.name == UA:
+            raise RuntimeError("inesperado")
+        return real(p)
+
+    monkeypatch.setattr(retention, "_valid_meta", boom)
+    errors: list[str] = []
+    assert sweep(own, T0 + 8 * DAY, errors=errors, **kw(pod)) == [UB]
+    assert a.exists() and len(errors) == 1 and "inesperado" in errors[0]
+
+
+def test_cli_retention_error_en_una_entrada_sigue_y_sale_con_1(pod, monkeypatch, capsys, locked_sub):
     from padel.gpuq import cli
     _remote, own, q = pod
     monkeypatch.setenv("GPUQ_OWN_DATA_DIR", str(own))
-    ua, ub = "20261201T100000-aaaaaaaa", "20261201T100000-bbbbbbbb"
-    da, db = upload(own, ua), upload(own, ub)
-    real = shutil.rmtree
-    monkeypatch.setattr(retention.shutil, "rmtree",
-                        lambda p, *a, **k: (_ for _ in ()).throw(OSError("boom"))
-                        if Path(p).name == ua else real(p, *a, **k))
+    da, db = upload(own, UA), upload(own, UB)
     monkeypatch.setattr(cli.time, "time", lambda: T0 + 8 * DAY)
-    assert cli.main(["retention", "--root", str(q)]) == 1
-    out = capsys.readouterr()
-    assert da.exists() and not db.exists()
-    assert f"borrado {ub}" in out.out and ua in out.err
+    with locked_sub(da):
+        assert cli.main(["retention", "--root", str(q)]) == 1
+        out = capsys.readouterr()
+        assert da.exists() and not db.exists()
+        assert f"borrado {UB}" in out.out and UA in out.err

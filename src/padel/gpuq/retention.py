@@ -53,7 +53,7 @@ def check_own_dir(own_dir: Path, protected: Iterable[Path] = (), remote_dir: Pat
 def _valid_meta(path: Path) -> dict | None:
     try:
         meta = read_json(path / "upload.json")
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # JSON corrupto o hostil = sin meta válido
         return None
     if isinstance(meta, dict) and is_number(meta.get("uploaded_at")) and isinstance(
             meta.get("license"), str):
@@ -86,7 +86,7 @@ def sweep(own_dir: Path, now: float, dry_run: bool = False,
           errors: list[str] | None = None) -> list[str]:
     """Un barrido. Devuelve los nombres de las entradas borradas (o que se borrarían con `dry_run`).
 
-    Un fallo en una entrada (`OSError`/`ValueError`) no corta el barrido: se anota y se sigue con las demás.
+    Un fallo en una entrada (cualquier `Exception`) no corta el barrido: se anota y se sigue con las demás.
     Con `errors` se rellena esa lista; sin ella, al final se lanza `RetentionError` con todos los fallos.
     """
     own = check_own_dir(own_dir, protected, remote_dir)
@@ -97,13 +97,37 @@ def sweep(own_dir: Path, now: float, dry_run: bool = False,
     for entry in sorted(Path(own_dir).iterdir(), key=lambda p: p.name):
         try:
             _sweep_entry(entry, own, now, dry_run, deleted)
-        except (OSError, ValueError) as e:
+        except Exception as e:  # noqa: BLE001  ninguna entrada impide las demás; siempre queda registrada
             failed.append(f"{entry.name}: {e}")
     if errors is not None:
         errors.extend(failed)
     elif failed:
         raise RetentionError("barrido incompleto: " + "; ".join(failed))
     return deleted
+
+
+def _remove_entry(entry: Path) -> None:
+    """Borra el contenido y deja `upload.json` para el final: si algo falla, la fecha original se conserva.
+
+    No sigue enlaces: un enlace interno se desenlaza sin tocar su destino.
+    """
+    first: OSError | None = None
+    for child in sorted(entry.iterdir(), key=lambda p: p.name):
+        if child.name == "upload.json" and not child.is_symlink():
+            continue
+        try:
+            if child.is_symlink() or not child.is_dir():
+                os.unlink(child)
+            else:
+                shutil.rmtree(child)
+        except OSError as e:
+            first = first or e
+    if first is not None:
+        raise first
+    meta = entry / "upload.json"
+    if meta.exists() or meta.is_symlink():
+        os.unlink(meta)
+    os.rmdir(entry)
 
 
 def _sweep_entry(entry: Path, own: Path, now: float, dry_run: bool, deleted: list[str]) -> None:
@@ -133,7 +157,7 @@ def _sweep_entry(entry: Path, own: Path, now: float, dry_run: bool, deleted: lis
     if not _inside(_real(entry), own) or _real(entry) == own:
         return
     if not dry_run:
-        shutil.rmtree(entry)
+        _remove_entry(entry)
     deleted.append(entry.name)
 
 
