@@ -10,10 +10,12 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+from .autostop import AutoStop
 from .config import BudgetNotConfigured, QueueConfig
 from .monitor import top
 from .queue import Queue, latest_finished
 from .retention import RetentionError, check_own_dir, guards, register, sweep_config
+from .runpod import RunPodClient
 from .spec import JobError, read_json
 from .worker import Worker
 
@@ -32,6 +34,38 @@ def _budget_line(q: Queue) -> str:
     return line
 
 
+def _autostop_disabled(q: Queue) -> str | None:
+    try:
+        reason = read_json(q.root / "autostop.json").get("disabled")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return reason if isinstance(reason, str) else None
+
+
+def _autostop(q: Queue, once: bool) -> None:
+    import logging
+    logging.basicConfig(level=logging.INFO, format="[gpuq autostop] %(message)s")
+    if q.config.idle_stop_warning:
+        print(f"[gpuq] AVISO: {q.config.idle_stop_warning}", file=sys.stderr)
+    pod, key = os.environ.get("RUNPOD_POD_ID", ""), os.environ.get("RUNPOD_API_KEY", "")
+    client = None
+    why = None
+    if not pod:
+        why = "falta RUNPOD_POD_ID"
+    elif not key:
+        why = "falta RUNPOD_API_KEY"
+    else:
+        try:
+            client = RunPodClient(key, pod)
+        except ValueError as e:
+            why = str(e)
+    a = AutoStop(q, client, disabled_reason=why)
+    if once:
+        print(a.tick())
+    else:
+        a.run()
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", help="directorio de la cola (o $GPUQ_ROOT)")
@@ -48,6 +82,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("resume", parents=[common]).add_argument("id")
     sub.add_parser("worker", parents=[common]).add_argument("--drain", action="store_true")
     sub.add_parser("top", parents=[common])
+    sub.add_parser("autostop", parents=[common]).add_argument("--once", action="store_true")
     s = sub.add_parser("retention", parents=[common])
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--register", metavar="UPLOAD_ID")
@@ -74,6 +109,9 @@ def main(argv: list[str] | None = None) -> int:
                 w = q.budget().fs_warning
                 if w:
                     print(f"AVISO: {w}")
+                off = _autostop_disabled(q)
+                if off:
+                    print(f"AVISO: parada por inactividad desactivada: {off}")
         elif args.cmd == "logs":
             print("\n".join(q.logs(args.id, args.n)))
         elif args.cmd == "cancel":
@@ -105,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{target.id} ({target.state})")  # type: ignore[union-attr]
                 for k, v in stats.items():
                     print(f"{k:<10} media={v['mean']:.1f} max={v['max']:.1f}")
+        elif args.cmd == "autostop":
+            _autostop(q, args.once)
         elif args.cmd == "retention":
             cfg = q.config
             if args.register:
