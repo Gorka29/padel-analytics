@@ -13,8 +13,9 @@ Acierto = la unión de cajas anula >= 80 % de las observaciones válidas de la r
 fuera de la ráfaga. Es el experimento original de la ronda de revisión de T-215 (`p.py`).
   - `power`: tiros completos; se descartan (no cuentan en `n`) los que miden < L+20 fotogramas.
   - `trim`: cada tiro se recorta a `--frames` fotogramas (`--where`: los primeros, los últimos o los centrales);
-    se descartan (y no cuentan en `n`) los que no llegan a N o donde `integers(8, N-L-8)` no cabe (N <= L+16).
-    `--cap` fija `burst_max_frac` (0 = sin tope; se ignora si el campo no existe en la versión medida).
+    se descartan (y no cuentan en `n`) los tiros que miden menos de N fotogramas y todos si N < L+20.
+    `--cap` fija `burst_max_frac` (0 = sin tope) y `--deg` fija `burst_poly_deg`; ambas se ignoran si el campo
+    no existe en la versión medida (d383107 no los tiene).
 Para el «antes»: `PYTHONPATH=<worktree>/src` (se imprime `padel.__file__` y el SHA de git).
 """
 
@@ -80,6 +81,7 @@ def main():
     ap.add_argument("--frames", type=int, default=40)
     ap.add_argument("--where", default="start", choices=["start", "end", "mid"])
     ap.add_argument("--cap", type=float, default=None)
+    ap.add_argument("--deg", type=int, default=None)
     a = ap.parse_args()
     root = Path(padel.__file__).resolve().parents[2]
     sha = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], check=False,
@@ -87,7 +89,9 @@ def main():
     prm = EventParams()
     if a.cap is not None and "burst_max_frac" in {f.name for f in dataclasses.fields(EventParams)}:
         prm = dataclasses.replace(prm, burst_max_frac=a.cap)
-    print(f"padel.__file__ = {padel.__file__}  git={sha}  mode={a.mode} cap={a.cap}")
+    if a.deg is not None and "burst_poly_deg" in {f.name for f in dataclasses.fields(EventParams)}:
+        prm = dataclasses.replace(prm, burst_poly_deg=a.deg)
+    print(f"padel.__file__ = {padel.__file__}  git={sha}  mode={a.mode} cap={a.cap} deg={a.deg}")
     lengths = [int(x) for x in a.lengths.split(",")]
     if a.mode == "power":
         for drop in (float(x) for x in a.drops.split(",")):
