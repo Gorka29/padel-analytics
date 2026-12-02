@@ -1,7 +1,7 @@
 {
-  "id": 8,
-  "goal": "Sin GPU ni datos, cerrar los flecos de T-205 en los eventos de pelota: robustos a ráfagas de outliers, sin rechazar puntos buenos cerca de los contactos y con su coste de CPU de vuelta a lo de antes de T-205.",
-  "start": "2026-11-30",
-  "end": "2026-12-07",
-  "tasks": ["T-211", "T-213", "T-212"]
+  "id": 9,
+  "goal": "Sin GPU ni datos: dejar listo el código de `gpuq` remoto en RunPod para que el usuario despliegue el pod (T-162) y cerrar los casos que T-211 dejó abiertos en los eventos de pelota (cajas falsas, tope de anulados, ráfagas en el borde, pelota vecina y posición fija).",
+  "start": "2026-12-02",
+  "end": "2026-12-09",
+  "tasks": ["T-214", "T-215", "T-216"]
 }
