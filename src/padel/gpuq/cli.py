@@ -90,12 +90,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "remote":  # transporte SSH/rsync al pod (T-214)
+        from . import remote
+        return remote.main(argv[1:])
     args = _parser().parse_args(argv)
     root = _root(args.root)
     q = Queue(QueueConfig.load(root))
     try:
         if args.cmd == "submit":
-            print(q.submit(read_json(Path(args.job))))
+            spec = json.loads(sys.stdin.read()) if args.job == "-" else read_json(Path(args.job))
+            print(q.submit(spec))
         elif args.cmd == "status":
             rows = q.status()
             if args.json:

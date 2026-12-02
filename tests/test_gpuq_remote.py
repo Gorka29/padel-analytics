@@ -1,0 +1,240 @@
+"""T-214: SC1–SC6, transporte `gpuq remote` con `ssh`/`rsync` falsos en PATH (sin red, sin pod)."""
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from gpuq_helpers import job, make_cfg
+
+from padel.gpuq import Queue, Worker
+from padel.gpuq import cli as gpuq_cli
+from padel.gpuq import remote as remote_mod
+from padel.gpuq.remote import Remote
+
+FAKES = Path(__file__).parent / "fakes"
+SHA = "a" * 40
+SENTINEL = "rpa_SENTINEL_NO_DEBE_APARECER_9f3"
+ID = re.compile(r"^\d{8}T\d{6}-[0-9a-f]{8}$")
+
+
+@pytest.fixture
+def pod(tmp_path, monkeypatch):
+    """Cola «remota» en un directorio con espacio + `ssh`/`rsync` falsos delante en PATH."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name in ("ssh", "rsync"):
+        f = bindir / name
+        f.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                     f'{shlex.quote(str(FAKES / f"fake_{name}.py"))} "$@"\n')
+        f.chmod(0o755)
+    log = tmp_path / "fake.log"
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    monkeypatch.delenv("FAKE_SSH_MODE", raising=False)
+    monkeypatch.delenv("FAKE_RSYNC_MODE", raising=False)
+    remote_dir = tmp_path / "pod dir"
+    gpuq = f"{shlex.quote(sys.executable)} -m padel.gpuq"
+    env_file = tmp_path / "remote.env"
+    env_file.write_text(
+        "# comentario\nRUNPOD_HOST=padel-gpu            # nombre MagicDNS\nRUNPOD_USER=root\n"
+        f'REMOTE_DIR="{remote_dir}"\nRUNPOD_SSH_KEY=~/.ssh/id_x\nREMOTE_GPUQ="{gpuq}"\n'
+        f"RUNPOD_API_KEY={SENTINEL}\n")
+    monkeypatch.setenv("PADEL_REMOTE_ENV", str(env_file))
+    monkeypatch.chdir(tmp_path)
+    q = Queue(make_cfg(remote_dir / "queue"))
+
+    class Pod:
+        queue = q
+        env = env_file
+        calls = lambda self: [json.loads(ln) for ln in log.read_text().splitlines()] if (
+            log.exists()) else []
+
+    return Pod()
+
+
+def sh(pod, tool):
+    return [c for c in pod.calls() if c["tool"] == tool]
+
+
+def run(argv, capsys):
+    rc = remote_mod.main(argv)
+    cap = capsys.readouterr()
+    return rc, cap.out, cap.err
+
+
+def tree(root: Path) -> dict[str, str]:
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_sc1_submit_con_rutas_con_espacios_y_comillas(pod, tmp_path, monkeypatch, capsys):
+    spec = {"command": ["python", "-c", "print('hola mundo')", "ruta con espacios/x'y"],
+            "max_gpu_minutes": 5, "commit": SHA, "env": {"A": "b c'd", "RUTA": "/a b/c"}}
+    jf = tmp_path / "job spec.json"
+    jf.write_text(json.dumps(spec))
+    seen = []
+    real = subprocess.run
+
+    def spy(args, *a, **kw):
+        seen.append((args, kw))
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    rc, out, err = run(["submit", str(jf)], capsys)
+    assert rc == 0, err
+    assert seen and all(isinstance(a, list) and kw.get("shell") is False for a, kw in seen)
+    jid = out.strip()
+    assert ID.match(jid)
+    stored = json.loads((pod.queue.root / "pending" / jid / "job.json").read_text())
+    assert {k: stored[k] for k in spec} == spec  # igualdad exacta campo a campo
+
+
+def test_sc2_status_logs_cancel_resume_igual_que_la_cli_local(pod, capsys):
+    q = pod.queue
+    done = q.submit(job("--lines", "3", minutes=100))
+    Worker(q).run_once()
+    p1, p2 = q.submit(job()), q.submit(job())
+    # status y logs
+    gpuq_cli.main(["status", "--root", str(q.root)])
+    local_status = capsys.readouterr().out
+    rc, out, _ = run(["status"], capsys)
+    assert rc == 0 and out == local_status
+    gpuq_cli.main(["logs", "--root", str(q.root), done, "-n", "2"])
+    local_logs = capsys.readouterr().out
+    rc, out, _ = run(["logs", done, "-n", "2"], capsys)
+    assert rc == 0 and out == local_logs and "line 3" in out
+    # cancel
+    gpuq_cli.main(["cancel", "--root", str(q.root), p1])
+    local_cancel = capsys.readouterr().out
+    rc, out, _ = run(["cancel", p2], capsys)
+    assert rc == 0 and out == local_cancel == "cancelled\n"
+    # resume
+    gpuq_cli.main(["resume", "--root", str(q.root), p1])
+    n_local = capsys.readouterr().out.strip()
+    rc, out, _ = run(["resume", p2], capsys)
+    n_remote = out.strip()
+    assert rc == 0 and ID.match(n_local) and ID.match(n_remote)
+    drop = ("id", "submitted_at", "submitted_ns", "resume_from")
+    jl = json.loads((q.root / "pending" / n_local / "job.json").read_text())
+    jr = json.loads((q.root / "pending" / n_remote / "job.json").read_text())
+    assert {k: v for k, v in jl.items() if k not in drop} == {
+        k: v for k, v in jr.items() if k not in drop}
+    # el id remoto se valida en local antes de abrir ssh
+    n = len(sh(pod, "ssh"))
+    with pytest.raises(SystemExit):
+        remote_mod.main(["cancel", "../../etc"])
+    assert len(sh(pod, "ssh")) == n
+    assert any(c["argv"][-1].startswith("'") or " " in c["argv"][-1] for c in sh(pod, "ssh"))
+
+
+def test_sc3_fetch_idempotente_sin_ckpt_y_running_no_llama_a_rsync(pod, tmp_path, capsys):
+    q = pod.queue
+    done = q.submit(job("--epochs", "2", "--epoch-s", "0.01", minutes=100))
+    Worker(q).run_once()
+    assert (q.config.runs / done / "ckpt").is_dir() and any((q.config.runs / done / "ckpt").iterdir())
+    dest = tmp_path / "fetched dir"
+    rc, _, err = run(["fetch", done, "--dest", str(dest)], capsys)
+    assert rc == 0, err
+    first = tree(dest)
+    rc, _, err = run(["fetch", done, "--dest", str(dest)], capsys)
+    assert rc == 0, err
+    assert tree(dest) == first
+    assert "job/result.json" in first and "out/metrics.json" in first
+    assert not any("ckpt" in k for k in first) and not (dest / "ckpt").exists()
+    # un trabajo todavía en running
+    rid = q.submit(job())
+    os.rename(q.root / "pending" / rid, q.root / "running" / rid)
+    n = len(sh(pod, "rsync"))
+    rc, _, err = run(["fetch", rid, "--dest", str(tmp_path / "x")], capsys)
+    assert rc == 1 and "aún no ha terminado (running)" in err
+    assert len(sh(pod, "rsync")) == n
+
+
+@pytest.mark.parametrize("sub", ["status", "logs", "cancel", "resume", "submit", "fetch", "push"])
+def test_sc4_host_caido_codigo_3_una_sola_llamada(pod, tmp_path, monkeypatch, capsys, sub):
+    monkeypatch.setenv("FAKE_SSH_MODE", "down")
+    monkeypatch.setenv("FAKE_RSYNC_MODE", "down")
+    jid = "20261202T010101-aabbccdd"
+    jf = tmp_path / "j.json"
+    jf.write_text(json.dumps({"command": ["x"], "max_gpu_minutes": 1, "commit": SHA}))
+    vid = tmp_path / "v.mp4"
+    vid.write_bytes(b"x")
+    argv = {"status": ["status"], "logs": ["logs", jid], "cancel": ["cancel", jid],
+            "resume": ["resume", jid], "submit": ["submit", str(jf)], "fetch": ["fetch", jid],
+            "push": ["push", str(vid)]}[sub]
+    rc, _, err = run(argv, capsys)
+    assert rc == 3
+    assert "padel-gpu" in err and "no se puede conectar" in err
+    assert len(sh(pod, "ssh")) + len(sh(pod, "rsync")) == 1
+
+
+def test_sc4_ssh_que_no_termina_agota_el_timeout_inyectado(pod, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_SSH_MODE", "hang")
+    rc = remote_mod.main(["status"], remote=Remote.load(pod.env, timeout_s=0.5))
+    err = capsys.readouterr().err
+    assert rc == 3 and "no se puede conectar" in err and "padel-gpu" in err
+    assert len(sh(pod, "ssh")) == 1
+
+
+def test_sc4_sin_binario_ssh_es_codigo_3(pod, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    rc, _, err = run(["status"], capsys)
+    assert rc == 3 and "no se puede conectar" in err
+
+
+@pytest.mark.parametrize("commit", [None, "main", "abc1234", "A" * 40])
+def test_sc5_commit_que_no_es_sha_completo_no_abre_ssh(pod, tmp_path, capsys, commit):
+    spec = {"command": ["x"], "max_gpu_minutes": 1}
+    if commit:
+        spec["commit"] = commit
+    jf = tmp_path / "j.json"
+    jf.write_text(json.dumps(spec))
+    rc, _, err = run(["submit", str(jf)], capsys)
+    assert rc == 1 and "commit" in err
+    assert sh(pod, "ssh") == []
+
+
+def test_sc6_config_ausente_o_incompleta_es_codigo_4(pod, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PADEL_REMOTE_ENV", str(tmp_path / "no-existe.env"))
+    rc, _, err = run(["status"], capsys)
+    assert rc == 4 and "no-existe.env" in err
+    bad = tmp_path / "bad.env"
+    bad.write_text(f"RUNPOD_USER=root\nREMOTE_DIR=/x\nRUNPOD_API_KEY={SENTINEL}\n")
+    monkeypatch.setenv("PADEL_REMOTE_ENV", str(bad))
+    rc, out, err = run(["status"], capsys)
+    assert rc == 4 and "RUNPOD_HOST" in err and SENTINEL not in out + err
+
+
+def test_sc6_el_secreto_no_sale_por_ningun_canal(pod, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_SSH_MODE", "down")
+    rc, out, err = run(["status"], capsys)
+    assert rc == 3
+    assert SENTINEL not in out + err
+    assert SENTINEL not in json.dumps(pod.calls())
+
+
+def test_parser_de_env_sin_shell(tmp_path):
+    f = tmp_path / "e"
+    f.write_text("A='x y'\nB=\"p q\"\n  # c\n\nC=~/k  # nota\nD=sin$(rm -rf /)\n")
+    env = remote_mod.parse_env_file(f)
+    assert env["A"] == "x y" and env["B"] == "p q"
+    assert env["C"] == os.path.expanduser("~/k") and env["D"] == "sin$(rm -rf /)"
+
+
+def test_push_sube_a_data_own_y_registra(pod, tmp_path, monkeypatch, capsys):
+    own = tmp_path / "pod dir" / "data" / "own"
+    own.mkdir(parents=True)
+    monkeypatch.setenv("GPUQ_OWN_DATA_DIR", str(own))
+    vid = tmp_path / "mi partido.mp4"
+    vid.write_bytes(b"video")
+    rc, out, err = run(["push", str(vid)], capsys)
+    assert rc == 0, err
+    (d,) = list(own.iterdir())
+    assert (d / "mi partido.mp4").read_bytes() == b"video" and (d / "upload.json").exists()
+    assert out.strip() == f"{tmp_path / 'pod dir'}/data/own/{d.name}/mi partido.mp4"
