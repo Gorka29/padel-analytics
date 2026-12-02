@@ -331,7 +331,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
     segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
   - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
-- [ ] T-214 — `gpuq` remoto en RunPod: transporte desde el Mac, worker en el pod, parada por inactividad, retención de vídeos e imagen (deps: T-161, T-206)
+- [x] T-214 — `gpuq` remoto en RunPod: transporte desde el Mac, worker en el pod, parada por inactividad, retención de vídeos e imagen (deps: T-161, T-206)
   Parte de código de T-162, separada el 2026-11-30 (decisión del usuario) para que el equipo la haga sin GPU; T-162
   queda para el despliegue real. Camino crítico: T-134, T-135 y T-140 esperan a T-162 y ésta a esta tarea. Base:
   ADR-015, `GPU_EXECUTION.md` (componentes y sincronización), `docker/runpod_start.sh`, `docker/Dockerfile.gpu`.
