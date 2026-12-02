@@ -589,18 +589,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `20 0-7 noise_px=3.0 drop=0.25` y `20 7 outliers=3` sin bajar botes ni paredes ni subir FP en ninguna semilla;
   (f) CPU: `ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`, mediana ≤ 1,05× d383107.
   La fracción anulada en datos reales queda fuera de alcance hasta que haya detecciones reales (T-140/T-141).
-- [ ] T-219 — Eventos de pelota: cajas falsas del cúbico fuera de muestra y potencia con huecos (deps: T-215)
-  Propuesta para el PO (no está en `sprint.json`). Medido en la revisión de T-215 (`docs/progress/T-215.md`, ronda de
-  revisión): fuera de las semillas del criterio el cúbico crea cajas falsas de 10–12 f con un contacto en cada borde
-  (nominal 16–99: cajas 2→3, f buenos anulados 6→24; nuevas (28,14,(34,46]) y (38,7,(23,35]); `noise_px=0.3` semillas
-  8–39: 0→3; `friction` (37,8) pierde un bote), `outliers=3` 8–23 empeora (cajas 41→58, falsas 10→19), el tope 0,25 no
-  lo frena y la potencia baja con huecos y Δ pequeño (`drop=0.25`, 15 px: aciertos/80 L=5 27→16, L=7 42→30, L=10 48→40).
-  Criterio, en `padel.sim`, «antes» = HEAD de T-215: (a) cajas falsas (sin observación con error > max(8 px,
-  5·noise_px)) en nominal 16–99, `noise_px=0.3` 8–39, `friction` 8–39 y `outliers=3` 8–23 no superan las de d383107, con
-  tests con (28,14) y (38,7) que fallan en HEAD de T-215; (b) 0 cajas en nominal 0–15; (c) potencia `drop=0.25`, 15 px,
-  L=5/7/10 no por debajo de 27/42/48 de 80; (d) SC8 y SC9 de T-215 sin regresión; (e) `ball_events_cpu.py`
-  ≤ 1,05× HEAD de T-215. Opción sin probar: exigir el control de dos picos con grado 3 y 4 (en (28,14) y (38,7) el grado 4
-  no da caja) y considerar las falsas contiguas de 3 f en `outliers=3`.
 - [ ] T-216 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
   Con T-211 el escenario «edge» sigue con 12–31 eventos de más por celda (ráfaga pegada al inicio o final del tramo,
   sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Además, con la ráfaga a una posición
