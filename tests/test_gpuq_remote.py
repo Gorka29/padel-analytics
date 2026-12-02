@@ -240,3 +240,50 @@ def test_push_sube_a_data_own_y_registra(pod, tmp_path, monkeypatch, capsys):
     (d,) = list(own.iterdir())
     assert (d / "mi partido.mp4").read_bytes() == b"video" and (d / "upload.json").exists()
     assert out.strip() == f"{tmp_path / 'pod dir'}/data/own/{d.name}/mi partido.mp4"
+
+
+def test_m5_rsync_con_separador_y_rutas_absolutas(pod, tmp_path, monkeypatch, capsys):
+    own = tmp_path / "pod dir" / "data" / "own"
+    own.mkdir(parents=True)
+    from padel.gpuq.config import sync_env_to_file
+    sync_env_to_file(pod.queue.root, {"GPUQ_OWN_DATA_DIR": str(own)})
+    odd = tmp_path / "host:vid.mp4"  # con «:» sería un host remoto para rsync
+    odd.write_bytes(b"v")
+    dash = tmp_path / "-rf.mp4"  # empieza por «-»
+    dash.write_bytes(b"w")
+    monkeypatch.chdir(tmp_path)
+    rc, out, err = run(["push", "host:vid.mp4", "./-rf.mp4"], capsys)
+    assert rc == 0, err
+    (call,) = sh(pod, "rsync")
+    argv = call["argv"]
+    k = argv.index("--")
+    ops = argv[k + 1:]
+    assert ops[:2] == [str(odd), str(dash)] and ops[2].endswith("/")
+    assert all(not a.startswith("-") for a in ops)
+    (d,) = list(own.iterdir())
+    assert (d / "host:vid.mp4").read_bytes() == b"v" and (d / "-rf.mp4").read_bytes() == b"w"
+
+
+def test_m5_fetch_dest_relativo_con_dos_puntos_va_absoluto(pod, tmp_path, monkeypatch, capsys):
+    q = pod.queue
+    done = q.submit(job(minutes=100))
+    Worker(q).run_once()
+    monkeypatch.chdir(tmp_path)
+    rc, out, err = run(["fetch", done, "--dest", "a:b"], capsys)
+    assert rc == 0, err
+    calls = sh(pod, "rsync")
+    assert calls
+    for call in calls:
+        ops = call["argv"][call["argv"].index("--") + 1:]
+        assert ops[0].startswith("root@") and ops[-1].startswith(str(tmp_path / "a:b"))
+    assert (tmp_path / "a:b" / "job" / "result.json").exists()
+
+
+def test_nota_push_rechaza_dos_ficheros_con_el_mismo_nombre(pod, tmp_path, capsys):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "v.mp4").write_bytes(b"1")
+    (tmp_path / "b" / "v.mp4").write_bytes(b"2")
+    rc, out, err = run(["push", str(tmp_path / "a" / "v.mp4"), str(tmp_path / "b" / "v.mp4")], capsys)
+    assert rc == 1 and "mismo nombre" in err
+    assert sh(pod, "ssh") == [] and sh(pod, "rsync") == []

@@ -125,7 +125,7 @@ class Remote:
 
     def rsync(self, src: list[str], dst: str, check_code: bool = True) -> subprocess.CompletedProcess:
         ssh_e = shlex.join([self._bin("ssh"), *self.ssh_args()])
-        argv = [self._bin("rsync"), "-a", "--partial", "--timeout=60", "-s", "-e", ssh_e, *src, dst]
+        argv = [self._bin("rsync"), "-a", "--partial", "--timeout=60", "-s", "-e", ssh_e, "--", *src, dst]
         cp = self._run(argv, "rsync", timeout=TRANSFER_TIMEOUT_S, conn_codes=RSYNC_CONN_CODES)
         if check_code and cp.returncode != 0:
             raise RemoteError(cp.stderr.decode("utf-8", "replace").strip()
@@ -167,7 +167,7 @@ class Remote:
             raise RemoteError(f"{job_id}: trabajo inexistente", 1)
         if state not in FINAL_STATES:
             raise RemoteError(f"{job_id}: aún no ha terminado ({state})", 1)
-        out = Path(dest) if dest else Path("runs") / "gpuq" / job_id
+        out = Path(os.path.abspath(dest if dest else Path("runs") / "gpuq" / job_id))
         (out / "job").mkdir(parents=True, exist_ok=True)
         (out / "out").mkdir(parents=True, exist_ok=True)
         self.rsync([self._remote_path(f"{self.queue_dir}/{state}/{job_id}/")], f"{out}/job/")
@@ -181,10 +181,13 @@ class Remote:
         return 0
 
     def push(self, files: list[str]) -> int:
-        paths = [Path(f) for f in files]
+        paths = [Path(os.path.abspath(f)) for f in files]  # absolutas: `a:b` o `-x` no son opciones/hosts
         missing = [str(p) for p in paths if not p.is_file()]
         if missing:
             raise RemoteError(f"no existe: {missing[0]}", 1)
+        names = [p.name for p in paths]
+        if len(set(names)) != len(names):
+            raise RemoteError("dos ficheros con el mismo nombre se pisarían en el pod: renómbralos", 1)
         upload_id = new_id()
         rdir = f"{self.remote_dir}/data/own/{upload_id}"
         mk = self.ssh(shlex.join(["mkdir", "-p", rdir]))
