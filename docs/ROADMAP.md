@@ -573,7 +573,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   bueno rechazado o FP) y pasa después; (b) `ball_events_eval.py 20 1 noise_px=3.0 drop=0.25` ⇒ FP = 0;
   (c) `noise_px=3.0 drop=0.25` semillas 0–7: FP totales ≤ 4 y botes/paredes acertados no bajan en ninguna semilla;
   (d) T-205 (a)–(d) siguen cumpliéndose; (e) `ball_events_cpu.py` ≤ +20 % sobre «antes».
-- [ ] T-215 — Eventos de pelota: tasa de cajas falsas de `_find_bursts` y tope de fotogramas anulados por tramo (deps: T-211)
+- [x] T-215 — Eventos de pelota: tasa de cajas falsas de `_find_bursts` y tope de fotogramas anulados por tramo (deps: T-211)
   T-211 deja 1 caja falsa en 320 tiros nominales (seed 0, tiro 16, (18, 25], ver `docs/progress/T-211.md`) y no hay
   tope de fotogramas anulados por tramo; SC3a sólo cubre las semillas 4 y 7.
   Nota (revisión PR #40, LOW): en `_find_bursts`, si (0, 0) devuelve None el `break` impide probar ±1 y la caja puede
