@@ -165,22 +165,27 @@ UA, UB = "20261201T100000-aaaaaaaa", "20261201T100000-bbbbbbbb"
 
 
 @pytest.fixture
-def locked_sub():
-    """Contexto que hace no borrable un subdirectorio (sin permisos de escritura) y los restaura."""
+def locked_sub(monkeypatch):
+    """Contexto que hace fallar el borrado del subdirectorio `sub` tras borrar parte (también como root)."""
     import contextlib
 
     @contextlib.contextmanager
     def lock(d: Path):
-        if os.geteuid() == 0:
-            pytest.skip("root ignora los permisos")
         sub = d / "sub"
         sub.mkdir()
         (sub / "f.bin").write_bytes(b"x")
-        sub.chmod(0o500)
-        try:
+        (sub / "g.bin").write_bytes(b"y")
+        real = retention.shutil.rmtree
+
+        def flaky(path, *args, **kwargs):
+            if Path(path).name == "sub":
+                os.unlink(Path(path) / "f.bin")  # a medias: borra una parte y falla
+                raise OSError("fallo simulado a mitad de rmtree")
+            return real(path, *args, **kwargs)
+
+        with monkeypatch.context() as m:
+            m.setattr(retention.shutil, "rmtree", flaky)
             yield sub
-        finally:
-            sub.chmod(0o700)
     return lock
 
 

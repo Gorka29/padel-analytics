@@ -282,3 +282,20 @@ def test_autostop_json_hostil_muy_anidado_no_rompe_el_tick(env):
     (q.root / "autostop.json").write_text("[" * 100000 + "]" * 100000)
     assert a.tick() == "idle"
     assert a.tick() == "idle"
+
+
+def test_low1_barrido_incompleto_registra_borrados_y_fallos(env, tmp_path, monkeypatch, caplog):
+    from padel.gpuq import autostop as autostop_mod
+    a, _, _ = mk(env)
+    object.__setattr__(env[0].config, "own_data_dir", tmp_path / "own")
+
+    def fake_sweep(cfg, now, dry_run=False, errors=None):
+        errors.append("20260101T000000-aaaaaaaa: fallo simulado")
+        return ["20260101T000000-bbbbbbbb"]
+
+    monkeypatch.setattr(autostop_mod, "sweep_config", fake_sweep)
+    with caplog.at_level(logging.INFO):
+        a._sweep()
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("borrado 20260101T000000-bbbbbbbb" in m for m in msgs)
+    assert any("barrido incompleto" in m and "20260101T000000-aaaaaaaa" in m for m in msgs)
