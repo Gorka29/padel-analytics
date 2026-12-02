@@ -123,6 +123,12 @@ class EventParams:
     plausible_margin: float = 1.0  # m: margen del filtro de plausibilidad de planos (T-028)
     reweight_iters: int = 1  # una reponderación por profundidad basta (mismo RSS que 2; T-028)
     split_gap_frames: int = 8  # un hueco más largo sin pelota parte la serie en tramos
+    # T-212: tope de entradas de la memoria de costes de cada segmentador (`_Segmenter._cost`). La búsqueda
+    # repite la mitad de sus ajustes (la 2.ª pasada de pares rehace el prefijo de la 1.ª); se guarda sólo el
+    # coste (un flotante) por (corte, contactos exactos). Al llegar al tope se vacía (sigue siendo exacto: sólo
+    # se recalcula). Medido hasta 85 871 entradas por tramo (outliers=3; SC7 de T-212) a ~0,45 KB/entrada
+    # (tracemalloc): ~39 MB por tramo y ~90 MB en el tope de 200 k. 0 = sin memoria (referencia).
+    cost_memo_max: int = 200_000
 
 
 @dataclass
@@ -148,12 +154,9 @@ def _n_unknowns(contacts: list[Contact]) -> int:
     return 6 + sum(3 if c.plane == FREE else 1 for c in contacts)
 
 
-def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
-              iters: int = 2, *, P: np.ndarray | None = None) -> ChainFit:
-    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados.
-
-    Usa el núcleo compilado (`_chain_kernel`, T-028); `_fit_chain_numpy` es la referencia.
-    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces."""
+def _encode_contacts(contacts: list[Contact]):
+    """Contactos → arrays del núcleo (instante, eje del plano o -1 si libre, valor del plano, κ).
+    Una sola fuente de verdad para `fit_chain` y `_fit_cost`."""
     m = len(contacts)
     ct = np.empty(m)
     caxis = np.empty(m, np.int64)
@@ -165,6 +168,16 @@ def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[
             caxis[k] = -1
         else:
             caxis[k], cval[k], _ = PLANES[c.plane]
+    return ct, caxis, cval, ckap
+
+
+def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+              iters: int = 2, *, P: np.ndarray | None = None) -> ChainFit:
+    """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados.
+
+    Usa el núcleo compilado (`_chain_kernel`, T-028); `_fit_chain_numpy` es la referencia.
+    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces."""
+    ct, caxis, cval, ckap = _encode_contacts(contacts)
     ok, rss, n_rows, pts, vin, vout = fit_chain_kernel(
         cam.P if P is None else P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
         ct, caxis, cval, ckap, iters, G)
@@ -172,6 +185,36 @@ def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[
         return ChainFit(contacts, np.inf, n_rows, ok=False)
     out = [Contact(c.t, c.plane, c.kappa, pts[k], vin[k], vout[k]) for k, c in enumerate(contacts)]
     return ChainFit(out, rss, n_rows)
+
+
+def _fit_cost(P: np.ndarray, t: np.ndarray, uv: np.ndarray, contacts: list[Contact], prm: EventParams):
+    """`(ok, rss)` de la cadena SIN crear `Contact` (T-212): equivale exactamente a
+    `fit_chain(...)` seguido de `all(contact_valid(c, prm))` (mismo núcleo, mismas expresiones y mismo
+    orden de comprobación sobre los arrays `pts/vin/vout`). `ok` es False si el ajuste falla o algún
+    contacto con plano no es válido; entonces `rss` es `inf`. `P` = `cam.P` contigua."""
+    ct, caxis, cval, ckap = _encode_contacts(contacts)
+    ok, rss, _n_rows, pts, vin, vout = fit_chain_kernel(
+        P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
+        ct, caxis, cval, ckap, prm.reweight_iters, G)
+    if not ok:
+        return False, np.inf
+    pts, vin, vout = pts.tolist(), vin.tolist(), vout.tolist()
+    mg = prm.plane_margin
+    for k, c in enumerate(contacts):
+        if c.plane == FREE:
+            continue
+        axis, _, sign = PLANES[c.plane]
+        if not (sign * vin[k][axis] < 0 < sign * vout[k][axis]):
+            return False, np.inf
+        d0, d1, d2 = (vout[k][i] - vin[k][i] for i in range(3))
+        if math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) < prm.min_dv:
+            return False, np.inf
+        x, y, z = pts[k]
+        if not (-mg <= x <= COURT_WIDTH + mg and -mg <= y <= COURT_LENGTH + mg):
+            return False, np.inf
+        if not (c.plane == "floor" or -mg <= z <= prm.max_wall_height):
+            return False, np.inf
+    return True, rss
 
 
 def _fit_chain_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
@@ -463,6 +506,9 @@ class _Segmenter:
         # resultado de la búsqueda de pares por cadena de contactos: las tres estrategias y
         # `replace_free` llegan a menudo a la misma cadena (T-181)
         self._pair_cache: dict[tuple, tuple[list[Contact], float] | None] = {}
+        # T-212: costes ya calculados, por (corte, contactos exactos) y por contactos (`fits_noise`)
+        self._cost_memo: dict[tuple, float] = {}
+        self._fits_memo: dict[tuple, bool] = {}
         self._cand = np.empty(0)  # candidatos 2D (los fija `run`)
         self._pairs_enabled = prm.insert_pairs_second_pass is False  # T-205: `run` lo activa en la 2ª pasada
 
@@ -506,14 +552,31 @@ class _Segmenter:
 
     # ------------------------------------------------------------ costes
     def _cost(self, contacts: list[Contact], m: slice) -> float:
+        """Coste de la cadena sobre el corte `m`. T-212: memoriza el resultado por (corte, contactos con sus
+        flotantes exactos). Vale porque `tv`, `uvv`, `sigma`, `per` y `prm` no cambian en la vida del
+        segmentador (si alguien cambia `sigma` a mitad de búsqueda hay que vaciar `_cost_memo`)."""
+        cap = self.prm.cost_memo_max
+        if cap > 0:
+            key = (m.start, m.stop, tuple([(c.t, c.plane, c.kappa) for c in contacts]))
+            hit = self._cost_memo.get(key)
+            if hit is not None:
+                return hit
+        cost = self._cost_uncached(contacts, m)
+        if cap > 0:
+            if len(self._cost_memo) >= cap:
+                self._cost_memo.clear()
+            self._cost_memo[key] = cost
+        return cost
+
+    def _cost_uncached(self, contacts: list[Contact], m: slice) -> float:
         tv = self.tv[m]
         if len(tv) < 4 or any(c.t <= tv[0] or c.t >= tv[-1] for c in contacts):
             return np.inf  # un contacto necesita observaciones a ambos lados
-        fit = fit_chain(self.cam, tv, self.uvv[m], contacts, self.prm.reweight_iters, P=self._P)
-        if not fit.ok or not all(contact_valid(c, self.prm) for c in fit.contacts):
+        ok, rss = _fit_cost(self._P, tv, self.uvv[m], contacts, self.prm)
+        if not ok:
             return np.inf
         n_free = sum(c.plane == FREE for c in contacts)
-        return fit.rss / self.sigma**2 + self.per * _n_params(contacts) + self.prm.free_penalty * n_free
+        return rss / self.sigma**2 + self.per * _n_params(contacts) + self.prm.free_penalty * n_free
 
     def local_cost(self, contacts: list[Contact], lo: float, hi: float) -> float:
         # tv está ordenado: lo < tv < hi es un corte (vista, sin copiar) en lugar de una máscara
@@ -656,9 +719,20 @@ class _Segmenter:
     # ------------------------------------------------------------ fases
     def fits_noise(self, contacts: list[Contact]) -> bool:
         """¿La cadena explica los datos al nivel del ruido? (RSS/σ² ≲ grados de libertad)."""
+        cap = self.prm.cost_memo_max
+        if cap > 0:
+            key = tuple([(c.t, c.plane, c.kappa) for c in contacts])
+            hit = self._fits_memo.get(key)
+            if hit is not None:
+                return hit
         fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters)
         dof = 2 * len(self.tv) - _n_unknowns(contacts) - len(contacts)
-        return fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof
+        res = bool(fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof)
+        if cap > 0:
+            if len(self._fits_memo) >= cap:
+                self._fits_memo.clear()
+            self._fits_memo[key] = res
+        return res
 
     def run(self, cand_times: list[float]) -> list[Contact]:
         """Arranques múltiples con escalado: se para en el primero que explica los datos al

@@ -22,7 +22,9 @@ from padel.tracking.ball_events import (
     EventParams,
     _find_bursts,
     _fit_chain_numpy,
+    _fit_cost,
     chain_residuals,
+    contact_valid,
     fit_chain,
     split_runs,
 )
@@ -523,3 +525,77 @@ def test_t213_repair_disabled_reproduces_before(calib):
         assert _sig(track_ball(s.t, s.uv, calib, params=prm).events) == want
     s = shots(20, seed=1, noise_px=3.0, drop=0.25)[4]
     assert _sig(track_ball(s.t, s.uv, calib, params=prm).events) == _T213_BEFORE_SEED1
+
+
+# ------------------------------------------------------------------ T-212: memoria de costes exacta
+def _exact_events(events):
+    """Firma exacta (sin redondear) de los eventos de un golpe."""
+    return [(e.kind, e.frame_idx, e.wall, e.t, e.court_xy) for e in events]
+
+
+# (semilla, opciones del golpe, índices): golpes donde se ejecuta la 2.ª pasada de pares (los tres
+# `run_strategy` con `_pairs_enabled`) y, los de `outliers=3`, también la resegmentación (2
+# `_segment_obs`). Medido contando llamadas (docs/progress/T-212.md).
+_T212_SHOTS = [
+    (3, {"noise_px": 2.0, "drop": 0.2}, [15]),  # 2.ª pasada de pares con pérdidas
+    (7, {"outliers": 3}, [4]),  # 2.ª pasada + resegmentación (dos tandas de pares)
+    (3, {"noise_px": 2.0, "drop": 0.2, "friction": (0.7, 0.9)}, [11]),  # rozamiento: pares y reseg.
+]
+
+
+@pytest.mark.parametrize("seed,kw,idx", _T212_SHOTS)
+def test_t212_cost_memo_does_not_change_events(calib, seed, kw, idx):
+    """SC4 (T-212): la memoria de costes es exacta. Los eventos (kind, fotograma, pared, t y posición
+    SIN redondear) son idénticos con la memoria por defecto, sin memoria (`cost_memo_max=0`; la
+    equivalencia de `_fit_cost` con `fit_chain` + `contact_valid` la cubre SC5 y la de eventos con la
+    partida, SC3) y con un tope de 50 entradas (fuerza muchos vaciados)."""
+    S = shots(max(idx) + 1, seed=seed, **kw)
+    for i in idx:
+        s = S[i]
+        ref = _exact_events(track_ball(s.t, s.uv, calib, params=EventParams(cost_memo_max=0)).events)
+        assert ref  # el golpe tiene eventos: la comparación no es vacía
+        for cap in (EventParams().cost_memo_max, 50):
+            got = _exact_events(track_ball(s.t, s.uv, calib, params=EventParams(cost_memo_max=cap)).events)
+            assert got == ref, (seed, kw, i, cap)
+
+
+def test_t212_fit_cost_matches_fit_chain_and_contact_valid(cam, calib):
+    """SC5 (T-212): `_fit_cost` da exactamente (`==`) el mismo `ok` y `rss` que `fit_chain` seguido de
+    `all(contact_valid)`, con cadenas de `simulate_ball`: contactos verdaderos, desplazados, en planos
+    erróneos y aleatorios; y con parámetros que fuerzan cada rama de `contact_valid` (signo de la
+    normal, `min_dv`, márgenes del plano, altura de pared)."""
+    pc = calib.camera()
+    P = np.ascontiguousarray(pc.P)
+    base = EventParams()
+    variants = [
+        base,
+        EventParams(min_dv=9.0),  # rama del salto de velocidad mínimo
+        EventParams(plane_margin=-1.5),  # rama de los límites x/y del plano
+        EventParams(max_wall_height=0.3),  # rama de la altura de pared
+    ]
+    rng = np.random.default_rng(5)
+    names = [n for n in PLANES]
+    n_ok = n_bad = 0
+    bad_by_variant = [0] * len(variants)
+    for s in shots(6, seed=3):
+        m = ~np.isnan(s.uv[:, 0])
+        tv, uv = s.t[m], s.uv[m]
+        true = [Contact(e.t, e.wall or "floor") for e in s.events]
+        chains = [true, [Contact(c.t + 0.4 / FPS, c.plane) for c in true],
+                  [Contact(c.t, str(rng.choice(names))) for c in true],
+                  [Contact(c.t, c.plane, 0.8) for c in true]]
+        chains += list(_random_chains(rng, tv, 20))
+        for contacts in chains:
+            if any(c.t <= tv[0] or c.t >= tv[-1] for c in contacts):
+                continue
+            for vi, prm in enumerate(variants):
+                fit = fit_chain(pc, tv, uv, contacts, prm.reweight_iters, P=P)
+                want_ok = fit.ok and all(contact_valid(c, prm) for c in fit.contacts)
+                want_rss = fit.rss if want_ok else np.inf
+                ok, rss = _fit_cost(P, tv, uv, contacts, prm)
+                assert (ok, rss) == (want_ok, want_rss)
+                n_ok += ok
+                n_bad += not ok
+                bad_by_variant[vi] += not ok
+    assert n_ok > 100 and n_bad > 100  # casos válidos e inválidos
+    assert all(b > 0 for b in bad_by_variant[1:])  # cada variante invalida alguna cadena
