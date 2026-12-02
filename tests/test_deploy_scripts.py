@@ -102,6 +102,8 @@ def test_sc22_orden_de_arranque_y_supervisor_del_worker():
     assert "sleep 60" in loop and "sleep 10" in loop
     assert "grep -qxF" in text  # authorized_keys idempotente
     assert "gpuq autostop" in text
+    # las órdenes por SSH no heredan el entorno: se persiste antes de barrer y de reclamar (H1)
+    assert text.index("gpuq config-sync") < text.index("gpuq retention") < worker
     # sin valores por defecto de presupuesto en el script
     assert not re.search(r"GPUQ_(EUR_PER_GPU_HOUR|DAILY_BUDGET_EUR)(:-|=)", text)
 

@@ -230,7 +230,9 @@ def test_parser_de_env_sin_shell(tmp_path):
 def test_push_sube_a_data_own_y_registra(pod, tmp_path, monkeypatch, capsys):
     own = tmp_path / "pod dir" / "data" / "own"
     own.mkdir(parents=True)
-    monkeypatch.setenv("GPUQ_OWN_DATA_DIR", str(own))
+    # como en el arranque del pod: el entorno se persiste y la sesión SSH (sin GPUQ_*) lo lee del fichero
+    from padel.gpuq.config import sync_env_to_file
+    sync_env_to_file(pod.queue.root, {"GPUQ_OWN_DATA_DIR": str(own)})
     vid = tmp_path / "mi partido.mp4"
     vid.write_bytes(b"video")
     rc, out, err = run(["push", str(vid)], capsys)

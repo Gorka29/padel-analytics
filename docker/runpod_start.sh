@@ -23,6 +23,10 @@ unset TS_AUTHKEY
 export GPUQ_REPO="${GPUQ_REPO:-$REMOTE_DIR/repo}"
 export GPUQ_OWN_DATA_DIR="${GPUQ_OWN_DATA_DIR:-$REMOTE_DIR/data/own}"
 
+# Persiste en queue/config.json lo recibido por entorno (rutas, presupuesto, inactividad; nunca secretos): las
+# sesiones SSH (`gpuq remote push`, `retention --register`) no heredan este entorno. No pisa lo editado a mano.
+gpuq config-sync --root "$Q" || echo "gpuq: config-sync no ejecutado (ver mensaje anterior)"
+
 # Barrido inicial de retención (las grabaciones propias se borran a los 7 días): antes de reclamar nada.
 gpuq retention --root "$Q" || echo "gpuq: retención no ejecutada (ver mensaje anterior)"
 

@@ -166,3 +166,52 @@ def fs_warning(root: Path, mounts: str = "/proc/self/mounts") -> str | None:
     if fstype.startswith(_NET_FS):
         return f"{root} está en un sistema de ficheros '{fstype}': flock puede no ser fiable"
     return None
+
+
+_SYNC_PATHS = {"repo": "GPUQ_REPO", "worktrees_root": "GPUQ_WORKTREES_ROOT",
+               "own_data_dir": "GPUQ_OWN_DATA_DIR"}
+
+
+def sync_env_to_file(root: Path, environ: Mapping[str, str] = os.environ) -> list[str]:
+    """Persiste en `config.json` lo que el pod recibe por entorno (rutas, presupuesto, inactividad).
+
+    Las sesiones SSH no heredan el entorno del arranque; así ven la misma configuración. Sólo escribe claves
+    AUSENTES (lo editado a mano manda), sólo valores válidos, sin valores por defecto (si el entorno no trae
+    presupuesto, no se escribe nada) y nunca secretos (lista cerrada de claves). Un `config.json` ilegible no
+    se toca. Devuelve las claves escritas.
+    """
+    root = Path(root)
+    cfg_file = root / "config.json"
+    data: dict[str, Any] = {}
+    if cfg_file.exists():
+        try:
+            loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            return []
+        if not isinstance(loaded, dict):
+            return []
+        data = loaded
+    new: dict[str, Any] = {}
+    for key, env_name in _SYNC_PATHS.items():
+        if key not in data and environ.get(env_name):
+            new[key] = environ[env_name]
+    for key, env_name in _BUDGET_KEYS.items():
+        if key in data or env_name not in environ:
+            continue
+        try:
+            new[key] = _parse_positive(environ[env_name], True)
+        except ValueError:
+            pass
+    raw_idle = environ.get("GPUQ_IDLE_STOP_MINUTES", "")
+    if "idle_stop_minutes" not in data and raw_idle != "":
+        try:
+            idle = _parse_positive(raw_idle, True)
+            if idle >= 1:
+                new["idle_stop_minutes"] = idle
+        except ValueError:
+            pass
+    if new:
+        from .spec import write_json  # import local: spec no depende de config
+        root.mkdir(parents=True, exist_ok=True)
+        write_json(cfg_file, {**data, **new})
+    return sorted(new)

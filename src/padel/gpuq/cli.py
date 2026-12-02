@@ -11,7 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .autostop import AutoStop
-from .config import BudgetNotConfigured, QueueConfig
+from .config import BudgetNotConfigured, QueueConfig, sync_env_to_file
 from .monitor import top
 from .queue import Queue, latest_finished
 from .retention import RetentionError, check_own_dir, guards, register, sweep_config
@@ -83,6 +83,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("worker", parents=[common]).add_argument("--drain", action="store_true")
     sub.add_parser("top", parents=[common])
     sub.add_parser("autostop", parents=[common]).add_argument("--once", action="store_true")
+    sub.add_parser("config-sync", parents=[common])  # entorno del pod -> config.json (T-214)
     s = sub.add_parser("retention", parents=[common])
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--register", metavar="UPLOAD_ID")
@@ -148,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{target.id} ({target.state})")  # type: ignore[union-attr]
                 for k, v in stats.items():
                     print(f"{k:<10} media={v['mean']:.1f} max={v['max']:.1f}")
+        elif args.cmd == "config-sync":
+            written = sync_env_to_file(q.root)
+            print("config.json: " + (", ".join(written) if written else "sin cambios"))
         elif args.cmd == "autostop":
             _autostop(q, args.once)
         elif args.cmd == "retention":

@@ -147,6 +147,13 @@ Lo hace una persona; el código está en T-214 (ADR-020).
    RunPod inyecta `RUNPOD_POD_ID` y una `RUNPOD_API_KEY` limitada al pod: **la API key personal no entra en el
    pod**. En el Mac, `configs/remote.env` (ignorado por git) lleva `RUNPOD_HOST`, `RUNPOD_USER`,
    `RUNPOD_SSH_KEY`, `REMOTE_DIR` y, si se usa, `REMOTE_GPUQ`; se parte de `configs/remote.env.example`.
+   `REMOTE_GPUQ` debe ser una **ruta absoluta** (p. ej. `/opt/conda/bin/gpuq`): el `PATH` de una sesión SSH puede no
+   incluir el de conda (pendiente de comprobar en T-162).
+
+   Las sesiones SSH no heredan el entorno de la plantilla. Al arrancar, `gpuq config-sync` copia a
+   `queue/config.json` las rutas, el presupuesto y la inactividad recibidos (sólo claves ausentes, sólo valores
+   válidos, sin valores por defecto ni secretos); lo editado a mano en `config.json` manda. Si cambias la plantilla
+   después de la primera vez, edita también `queue/config.json` (o bórralo) para que el cambio llegue a SSH.
 3. **Repositorio en el pod.** `git clone <url> /workspace/padel/repo` una vez; los trabajos crean
    `worktrees/<sha>` a partir de él (`git fetch origin <sha>` si el commit no está). Un trabajo debe llevar el SHA
    completo (40 hex) y haberse publicado en `origin`.

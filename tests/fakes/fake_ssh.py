@@ -42,4 +42,6 @@ if mode == "down":
 if mode == "hang":
     time.sleep(60)
     sys.exit(0)
-sys.exit(subprocess.run(["/bin/sh", "-c", cmd], check=False).returncode)
+# Una sesión SSH real no hereda el entorno del proceso de arranque del pod: sin GPUQ_* (T-214, ronda 1).
+env = {k: v for k, v in os.environ.items() if not k.startswith("GPUQ_")}
+sys.exit(subprocess.run(["/bin/sh", "-c", cmd], check=False, env=env).returncode)
