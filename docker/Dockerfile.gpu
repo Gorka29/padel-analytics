@@ -1,4 +1,5 @@
-# Imagen del pod GPU de RunPod (plantilla del pod: no se ejecuta docker dentro).
+# Imagen del pod GPU de RunPod (plantilla del pod: no se ejecuta docker dentro). Instala `gpuq`.
+# Sin secretos: TS_AUTHKEY, SSH_PUBLIC_KEY y el presupuesto llegan como variables de la plantilla del pod.
 FROM pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -8,7 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /opt/padel
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install -e ".[gpu,mlops]"
+RUN pip install -e ".[gpu,mlops]" \
+    && gpuq --help >/dev/null
 # TensorRT (exportación FP16 de los modelos, T-035)
 RUN pip install tensorrt==10.3.0 || echo "TensorRT no disponible para esta plataforma"
 COPY docker/runpod_start.sh /usr/local/bin/runpod_start.sh

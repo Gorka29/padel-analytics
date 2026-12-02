@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,7 +26,10 @@ from .queue import Queue, tail_lines
 from .spec import JobError, iso, read_json, validate_spec, write_json
 
 OOM_MARKERS = ("CUDA out of memory", "torch.cuda.OutOfMemoryError")
-SECRET_ENV = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR")
+SECRET_ENV = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
+              "RUNPOD_API_KEY", "TS_AUTHKEY")  # el código de un trabajo (un commit) no los hereda
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+WORKTREE_SCRIPT = str(Path(__file__).with_name("_worktree.py"))
 ORPHAN_MAX_AGE_S = 7 * 86400
 
 
@@ -219,6 +223,9 @@ class Worker:
             except JobError as e:
                 self._reject(jid, src, str(e))
                 continue
+            if cfg.repo is not None and "commit" in job and not SHA_RE.match(job["commit"]):
+                self._reject(jid, src, "commit: con repo configurado debe ser un SHA de 40 hex")
+                continue
             reserved = reserved_minutes(job["max_gpu_minutes"], cfg)
             max_eur = reserved / 60 * rate
             blocked = fits(max_eur, spent, cfg)
@@ -294,7 +301,11 @@ class Worker:
         monitor = None
         err: str | None = None
         try:
-            gate = spawn_gated(job["command"], cwd=run_dir, stdin=subprocess.DEVNULL, stdout=log,
+            command = list(job["command"])
+            if cfg.repo is not None and job.get("commit") and cfg.worktrees is not None:
+                command = [sys.executable, "-I", "-S", WORKTREE_SCRIPT, str(cfg.repo),
+                           str(cfg.worktrees), job["commit"], "--", *command]
+            gate = spawn_gated(command, cwd=run_dir, stdin=subprocess.DEVNULL, stdout=log,
                                stderr=subprocess.STDOUT, env=env)  # fmt: skip
             popen = gate.popen
             monitor = start_monitor(cfg.nvidia_smi, env, d / "gpu.csv")

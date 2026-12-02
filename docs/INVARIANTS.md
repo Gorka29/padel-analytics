@@ -88,6 +88,19 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
   valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar» o un cierre
   que no anota el gasto.
+- **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
+  orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
+  RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo. — `src/padel/gpuq/remote.py`,
+  `runpod.py`, `worker.py` (`SECRET_ENV`); ADR-020. — Violación: una f-string con una ruta en la orden remota,
+  `shell=True`, un bucle de reintentos o la clave en un mensaje de error.
+- **Parada por inactividad** — `gpuq autostop` sólo para el pod con `gpu.lock` tomado y tras comprobar de nuevo que
+  no hay trabajo en `running/` ni pendientes reclamables; no mueve trabajos. — `src/padel/gpuq/autostop.py`;
+  ADR-020. — Violación: llamar a la API de parada sin el lock o con un trabajo en curso.
+- **Retención de grabaciones propias** — las grabaciones propias (`LicenseRef-padel-own`) se borran del volumen del
+  pod a los 7 días de subirlas, contados desde `upload.json` (hora del pod), nunca desde el `mtime`; el barrido sólo
+  borra dentro de `own_dir`, no sigue enlaces y conserva los resultados derivados. El plazo es constante (ADR-015).
+  — `src/padel/gpuq/retention.py`; ADR-015, ADR-020. — Violación: borrar por `mtime`, un `rmtree` que sigue un
+  enlace o sale de `own_dir`, o un plazo configurable.
 - **Código de terceros** — nunca se ejecuta código de clones de investigación ni se cargan sus pickles fuera de un
   sandbox aprobado.
 - **Carga de pesos** — todo peso de modelo se carga con `padel.model_card.load_weights` y su ficha

@@ -331,7 +331,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Monitorización: con un `nvidia-smi` simulado en `PATH`, cada trabajo deja `gpu.csv` con ≥ 1 fila por
     segundo de ejecución; sin `nvidia-smi` el trabajo corre igual y se avisa.
   - Sólo stdlib (sin dependencias nuevas de producción) y el gate rápido sigue < 90 s.
-- [ ] T-214 — `gpuq` remoto en RunPod: transporte desde el Mac, worker en el pod, parada por inactividad, retención de vídeos e imagen (deps: T-161, T-206)
+- [x] T-214 — `gpuq` remoto en RunPod: transporte desde el Mac, worker en el pod, parada por inactividad, retención de vídeos e imagen (deps: T-161, T-206)
   Parte de código de T-162, separada el 2026-11-30 (decisión del usuario) para que el equipo la haga sin GPU; T-162
   queda para el despliegue real. Camino crítico: T-134, T-135 y T-140 esperan a T-162 y ésta a esta tarea. Base:
   ADR-015, `GPU_EXECUTION.md` (componentes y sincronización), `docker/runpod_start.sh`, `docker/Dockerfile.gpu`.
@@ -363,7 +363,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   persistente (`/workspace/padel`) unido a la tailnet con el secreto `tailscale_authkey`; API key de RunPod sólo en
   `configs/remote.env` (ignorado por git); presupuesto de 4 €/día configurado antes del primer arranque; prueba de
   humo: un trabajo `nvidia-smi` enviado desde el Mac termina en `done/`, se recupera con `fetch` y su gasto aparece
-  en `ledger.csv`; el pod se para solo tras la inactividad configurada.
+  en `ledger.csv`; el pod se para solo tras la inactividad configurada. Comprobar además (revisión de T-214): que
+  tras `stop_pod` el pod realmente se detiene (si la API responde 2xx y no se para, `autostop` queda `stopped`
+  con `gpu.lock` retenido: worker bloqueado y pod cobrando), que `REMOTE_GPUQ` con ruta absoluta funciona por SSH
+  y que la sesión SSH ve `queue/config.json` (`gpuq config-sync`).
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`

@@ -305,3 +305,30 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** volver a estados propios de `bench score` exige otro ADR que explique por qué el mismo
   motivo debe dar estados distintos.
 - **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-210.md`.
+
+## ADR-020 — `gpuq` remoto: transporte SSH sin shell local, parada por inactividad desde el pod y retención por registro de subida (T-214)
+
+- **Estado:** aceptada (diseño T-214, 2026-12-02). Aplica ADR-015 y ADR-016; no cambia la cola ni el ledger.
+- **Contexto:** T-214 lleva `gpuq` al pod de RunPod: operarlo desde el Mac, pararlo cuando no hay trabajo y borrar
+  las grabaciones propias a los 7 días (ADR-015). El criterio deja al diseño dónde vive la parada.
+- **Decisión:**
+  - **Transporte:** `gpuq remote …` en el Mac llama a `ssh`/`rsync` con argv en lista y `shell=False`; la orden
+    remota se construye siempre con `shlex.join` (ssh la pasa al shell remoto). Una llamada por orden, sin
+    reintentos; conexión imposible → código 3. Sólo stdlib (sin `paramiko`).
+  - **Worktree por SHA:** con `repo` configurado, un trabajo con `commit` (40 hex) se ejecuta en
+    `worktrees/<sha>`, preparado por un ayudante stdlib **dentro del grupo de procesos del trabajo** tras la
+    compuerta de T-206: se cobra, se cancela y cuenta para `max_gpu_minutes`.
+  - **Parada por inactividad desde el pod** (`gpuq autostop`), no desde el Mac: no depende de que el Mac esté
+    encendido. Usa `RUNPOD_POD_ID` y la `RUNPOD_API_KEY` limitada al pod que inyecta RunPod; la clave personal
+    se queda en la configuración remota del Mac. Inactiva = `running/` vacío y ningún pendiente reclamable; para
+    con `gpu.lock` tomado y tras volver a comprobar, así que nunca interrumpe un trabajo. Sin configuración
+    válida de minutos → 30 con aviso (falla hacia el lado barato).
+  - **Retención:** por directorio de subida `data/own/<upload-id>/upload.json` con la hora de subida del pod
+    (nunca el `mtime`, que `rsync -a` conserva del Mac); lo no registrado se registra al verlo por primera vez.
+    Plazo constante de 7 días; nunca se borra fuera de `own_dir` ni se siguen enlaces.
+  - Imagen publicable en GHCR por un workflow sólo manual (`workflow_dispatch`) con `GITHUB_TOKEN`.
+- **Consecuencias:** con el pod parado no corre el barrido: un vídeo puede superar los 7 días en el volumen hasta
+  el siguiente arranque. El tiempo inactivo (≤ N min por sesión) no entra en `ledger.csv`.
+- **Cómo revertirla:** parar desde el Mac con el mismo `RunPodClient` y un sondeo por `gpuq remote status`; la
+  cola y los formatos no cambian.
+- **Evidencia:** escenarios SC1–SC22 de `docs/designs/T-214.md`.
