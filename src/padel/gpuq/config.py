@@ -81,7 +81,7 @@ class QueueConfig:
 
     @classmethod
     def load(cls, root: Path, environ: Mapping[str, str] = os.environ) -> QueueConfig:
-        """Fichero + entorno (el entorno manda)."""
+        """Fichero + entorno (el entorno manda: una sesión sin él, p. ej. SSH, sólo ve el fichero)."""
         root = Path(root)
         data: dict[str, Any] = {}
         invalid: dict[str, str] = {}
@@ -176,8 +176,8 @@ def sync_env_to_file(root: Path, environ: Mapping[str, str] = os.environ) -> lis
     """Persiste en `config.json` lo que el pod recibe por entorno (rutas, presupuesto, inactividad).
 
     Las sesiones SSH no heredan el entorno del arranque; así ven la misma configuración. Sólo escribe claves
-    AUSENTES (lo editado a mano manda), sólo valores válidos, sin valores por defecto (si el entorno no trae
-    presupuesto, no se escribe nada) y nunca secretos (lista cerrada de claves). Un `config.json` ilegible no
+    AUSENTES (no pisa lo ya escrito; pero el entorno de la plantilla sigue mandando en worker y autostop),
+    sólo valores válidos, sin valores por defecto (si el entorno no trae presupuesto, no se escribe nada) y nunca secretos (lista cerrada de claves). Un `config.json` ilegible no
     se toca. Devuelve las claves escritas.
     """
     root = Path(root)

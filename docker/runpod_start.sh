@@ -24,7 +24,9 @@ export GPUQ_REPO="${GPUQ_REPO:-$REMOTE_DIR/repo}"
 export GPUQ_OWN_DATA_DIR="${GPUQ_OWN_DATA_DIR:-$REMOTE_DIR/data/own}"
 
 # Persiste en queue/config.json lo recibido por entorno (rutas, presupuesto, inactividad; nunca secretos): las
-# sesiones SSH (`gpuq remote push`, `retention --register`) no heredan este entorno. No pisa lo editado a mano.
+# sesiones SSH (`gpuq remote push`, `retention --register`) no heredan este entorno. Sólo añade
+# claves ausentes. En el worker y autostop manda el entorno de la plantilla, no el fichero: para cambiar un
+# tope, cambia la plantilla y config.json.
 gpuq config-sync --root "$Q" || echo "gpuq: config-sync no ejecutado (ver mensaje anterior)"
 
 # Barrido inicial de retención (las grabaciones propias se borran a los 7 días): antes de reclamar nada.

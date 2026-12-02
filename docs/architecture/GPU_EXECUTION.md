@@ -152,8 +152,10 @@ Lo hace una persona; el código está en T-214 (ADR-020).
 
    Las sesiones SSH no heredan el entorno de la plantilla. Al arrancar, `gpuq config-sync` copia a
    `queue/config.json` las rutas, el presupuesto y la inactividad recibidos (sólo claves ausentes, sólo valores
-   válidos, sin valores por defecto ni secretos); lo editado a mano en `config.json` manda. Si cambias la plantilla
-   después de la primera vez, edita también `queue/config.json` (o bórralo) para que el cambio llegue a SSH.
+   válidos, sin valores por defecto ni secretos). Precedencia: **el entorno de la plantilla manda** en el worker y en
+   `autostop` (y gana sobre el fichero cuando existe); editar `config.json` sólo cambia lo que ven las sesiones SSH
+   (`gpuq remote status`). Para bajar un tope (presupuesto, inactividad) cambia la plantilla **y** `queue/config.json`
+   (o bórralo) y reinicia el pod; si sólo editas el fichero, `status` mostrará un tope que el worker no aplica.
 3. **Repositorio en el pod.** `git clone <url> /workspace/padel/repo` una vez; los trabajos crean
    `worktrees/<sha>` a partir de él (`git fetch origin <sha>` si el commit no está). Un trabajo debe llevar el SHA
    completo (40 hex) y haberse publicado en `origin`.
