@@ -19,6 +19,7 @@ _BUDGET_KEYS = {
     "weekly_budget_eur": "GPUQ_WEEKLY_BUDGET_EUR",
 }
 _REQUIRED = ("eur_per_gpu_hour", "daily_budget_eur")
+IDLE_STOP_DEFAULT_MIN = 30.0  # parada por inactividad: el fallo va hacia el lado barato
 _NET_FS = ("nfs", "cifs", "smb", "9p", "fuse")
 
 
@@ -55,7 +56,18 @@ class QueueConfig:
     minute_s: float = 60.0
     poll_s: float = 0.5
     nvidia_smi: str = "nvidia-smi"
+    repo: Path | None = None  # clon git del proyecto (worktree por SHA, T-214)
+    worktrees_root: Path | None = None
+    own_data_dir: Path | None = None  # grabaciones propias (retención 7 días)
+    idle_stop_minutes: float | None = None  # None = valor por defecto (IDLE_STOP_DEFAULT_MIN)
+    idle_stop_warning: str | None = None
     invalid: Mapping[str, str] = field(default_factory=dict)  # claves presentes pero inválidas
+
+    @property
+    def worktrees(self) -> Path | None:
+        if self.worktrees_root is not None:
+            return self.worktrees_root
+        return self.repo.parent / "worktrees" if self.repo is not None else None
 
     @property
     def runs(self) -> Path:
@@ -102,8 +114,31 @@ class QueueConfig:
         if isinstance(data.get("nvidia_smi"), str):
             extra["nvidia_smi"] = data["nvidia_smi"]
         runs = data.get("runs_root")
+        paths: dict[str, Path] = {}
+        for key, env_name in (("repo", "GPUQ_REPO"), ("worktrees_root", "GPUQ_WORKTREES_ROOT"),
+                              ("own_data_dir", "GPUQ_OWN_DATA_DIR")):
+            raw = environ.get(env_name) or data.get(key)
+            if isinstance(raw, str) and raw:
+                paths[key] = Path(raw)
+        idle: float | None = None
+        idle_warn: str | None = None
+        raw_idle = environ.get("GPUQ_IDLE_STOP_MINUTES", data.get("idle_stop_minutes"))
+        if raw_idle is not None and raw_idle != "":
+            try:
+                idle = _parse_positive(raw_idle, isinstance(raw_idle, str))
+                if idle < 1:
+                    raise ValueError(f"debe ser >= 1: {raw_idle!r}")
+            except (ValueError, TypeError) as e:
+                idle = None
+                idle_warn = (f"idle_stop_minutes inválido ({e}): se usan "
+                             f"{IDLE_STOP_DEFAULT_MIN:g} min")
+        else:
+            idle_warn = f"idle_stop_minutes sin configurar: se usan {IDLE_STOP_DEFAULT_MIN:g} min"
         return cls(
             root=root,
+            idle_stop_minutes=idle,
+            idle_stop_warning=idle_warn,
+            **paths,
             runs_root=Path(runs) if isinstance(runs, str) else None,
             eur_per_gpu_hour=vals["eur_per_gpu_hour"],
             daily_budget_eur=vals["daily_budget_eur"],

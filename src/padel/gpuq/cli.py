@@ -13,6 +13,7 @@ from pathlib import Path
 from .config import BudgetNotConfigured, QueueConfig
 from .monitor import top
 from .queue import Queue, latest_finished
+from .retention import RetentionError, check_own_dir, guards, register, sweep_config
 from .spec import JobError, read_json
 from .worker import Worker
 
@@ -47,6 +48,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("resume", parents=[common]).add_argument("id")
     sub.add_parser("worker", parents=[common]).add_argument("--drain", action="store_true")
     sub.add_parser("top", parents=[common])
+    s = sub.add_parser("retention", parents=[common])
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--register", metavar="UPLOAD_ID")
     return p
 
 
@@ -101,6 +105,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{target.id} ({target.state})")  # type: ignore[union-attr]
                 for k, v in stats.items():
                     print(f"{k:<10} media={v['mean']:.1f} max={v['max']:.1f}")
+        elif args.cmd == "retention":
+            cfg = q.config
+            if args.register:
+                if cfg.own_data_dir is None:
+                    raise RetentionError("own_data_dir sin configurar (GPUQ_OWN_DATA_DIR)")
+                check_own_dir(cfg.own_data_dir, **guards(cfg))
+                print(register(cfg.own_data_dir, args.register, time.time()))
+            else:
+                for name in sweep_config(cfg, time.time(), args.dry_run):
+                    print(("borraría " if args.dry_run else "borrado ") + name)
+    except RetentionError as e:
+        print(f"gpuq: ERROR {e}", file=sys.stderr)
+        return 2
     except BudgetNotConfigured as e:
         print(f"gpuq: ERROR {e}", file=sys.stderr)
         return 2
