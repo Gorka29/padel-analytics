@@ -117,3 +117,58 @@ def test_sc9_las_claves_no_llegan_al_entorno_del_trabajo(tmp_path, monkeypatch):
     seen = json.loads((q.config.runs / jid / "out" / "env.json").read_text())
     assert [n for n in names if n in seen] == []
     assert not any("valor-secreto" in v for v in seen.values())
+
+
+@pytest.fixture
+def repo_src(tmp_path):
+    """Repo con disposición `src/` y un `padel` propio (el del commit)."""
+    r = tmp_path / "pod" / "repo"
+    (r / "src" / "padel").mkdir(parents=True)
+    r.mkdir(exist_ok=True)
+    git(r, "init", "-q", "-b", "main")
+    (r / "src" / "padel" / "__init__.py").write_text("MARCA = 'del-commit'\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-q", "-m", "uno")
+    return r, git(r, "rev-parse", "HEAD")
+
+
+IMPORT_PROBE = ("import os, json, padel;"
+                "open(os.path.join(os.environ['GPUQ_OUTPUT_DIR'], 'imp.json'), 'w').write("
+                "json.dumps({'file': os.path.realpath(padel.__file__), "
+                "'marca': getattr(padel, 'MARCA', None)}))")
+
+
+def test_h2_el_trabajo_importa_el_padel_del_commit_no_el_instalado(tmp_path, repo_src):
+    r, sha = repo_src
+    q = mkq(tmp_path, r)
+    jid = q.submit({"command": [sys.executable, "-c", IMPORT_PROBE], "max_gpu_minutes": 100,
+                    "commit": sha})
+    assert run_one(q) == jid and state_of(q, jid) == "done"
+    got = json.loads((q.config.runs / jid / "out" / "imp.json").read_text())
+    wt = os.path.realpath(tmp_path / "pod" / "worktrees" / sha)
+    assert got["file"].startswith(wt + os.sep) and got["marca"] == "del-commit"
+
+
+def test_m2_worktree_interrumpido_se_recrea(tmp_path, repo):
+    r, first = repo
+    q = mkq(tmp_path, r)
+    wt = tmp_path / "pod" / "worktrees" / first
+    wt.parent.mkdir(parents=True)
+    git(r, "worktree", "add", "--no-checkout", "--detach", str(wt), first)  # cancelado a medias
+    assert not (wt / "solo_primero.txt").exists()
+    spec = {"command": [sys.executable, "-c", PROBE], "max_gpu_minutes": 100, "commit": first}
+    jid = q.submit(spec)
+    assert run_one(q) == jid and state_of(q, jid) == "done"
+    assert (wt / "solo_primero.txt").read_text() == "contenido-del-primer-commit"
+
+
+def test_m2_directorio_sin_git_no_bloquea_el_sha(tmp_path, repo):
+    r, first = repo
+    q = mkq(tmp_path, r)
+    wt = tmp_path / "pod" / "worktrees" / first
+    wt.mkdir(parents=True)
+    (wt / "basura").write_text("x")  # `worktree add` abortado antes de crear .git
+    jid = q.submit({"command": [sys.executable, "-c", PROBE], "max_gpu_minutes": 100,
+                    "commit": first})
+    assert run_one(q) == jid and state_of(q, jid) == "done"
+    assert not (wt / "basura").exists() and (wt / "solo_primero.txt").exists()

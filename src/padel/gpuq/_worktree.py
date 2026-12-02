@@ -7,6 +7,7 @@ compuerta de `proc.json`): la preparación se cobra en `ledger.csv`, la para `ca
 """
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -19,20 +20,51 @@ def _git(repo: str, *args: str) -> subprocess.CompletedProcess:
                           check=False)
 
 
+def _marker(root: str, sha: str) -> str:
+    """Marcador de worktree completo, FUERA del árbol (el árbol lo gestiona git)."""
+    return os.path.join(root, f".complete-{sha}")
+
+
+def _discard(repo: str, wt: str) -> None:
+    """Retira un worktree incompleto o sin `.git` para poder recrearlo."""
+    _git(repo, "worktree", "remove", "--force", wt)
+    shutil.rmtree(wt, ignore_errors=True)
+    _git(repo, "worktree", "prune")
+
+
 def prepare(repo: str, root: str, sha: str) -> str:
-    """Devuelve la ruta del worktree de `sha` (lo crea si no existe). Lanza `RuntimeError`."""
+    """Devuelve la ruta del worktree de `sha` (lo crea si no existe). Lanza `RuntimeError`.
+
+    Sólo se reutiliza si el marcador de completado existe: un `worktree add` interrumpido (cancel, tope de
+    minutos) deja un árbol a medias que se retira y se recrea.
+    """
     wt = os.path.join(root, sha)
-    if os.path.exists(os.path.join(wt, ".git")):
+    marker = _marker(root, sha)
+    if os.path.exists(marker) and os.path.exists(os.path.join(wt, ".git")):
         return wt
     if _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
         r = _git(repo, "fetch", "--quiet", "origin", sha)
         if r.returncode != 0:
             raise RuntimeError(f"el commit no está en el repo ni en origin: {r.stderr.strip()[-300:]}")
     os.makedirs(root, exist_ok=True)
+    if os.path.exists(marker):
+        os.unlink(marker)
+    if os.path.lexists(wt):
+        _discard(repo, wt)
     r = _git(repo, "worktree", "add", "--detach", wt, sha)
     if r.returncode != 0:
         raise RuntimeError(f"git worktree add: {r.stderr.strip()[-300:]}")
+    with open(marker, "w") as f:
+        f.write(sha + "\n")
     return wt
+
+
+def with_source_on_path(wt: str) -> None:
+    """`<worktree>/src` delante en `PYTHONPATH`: el trabajo importa el `padel` del commit, no el instalado."""
+    src = os.path.join(wt, "src")
+    if os.path.isdir(src):
+        old = os.environ.get("PYTHONPATH")
+        os.environ["PYTHONPATH"] = src + (os.pathsep + old if old else "")
 
 
 def main(argv: list[str]) -> None:
@@ -41,6 +73,7 @@ def main(argv: list[str]) -> None:
     try:
         wt = prepare(repo, root, sha)
         os.chdir(wt)
+        with_source_on_path(wt)
     except (RuntimeError, OSError) as e:
         print(f"[gpuq] checkout {sha} falló: {e}", flush=True)
         os._exit(EXIT_CHECKOUT)
