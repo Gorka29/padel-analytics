@@ -247,7 +247,7 @@ def test_m1_json_anidado_en_la_retencion_no_tumba_el_tick_ni_la_parada(env, tmp_
 
 
 def test_m1_run_sobrevive_a_una_excepcion_del_tick(env, caplog):
-    a, clock, api = mk(env)
+    a, _, _ = mk(env)
     calls = []
 
     def boom():
@@ -269,7 +269,7 @@ def test_m1_run_sobrevive_a_una_excepcion_del_tick(env, caplog):
 
 
 def test_nota_disabled_se_limpia_al_arrancar_habilitado(env):
-    a, clock, api = mk(env)
+    a, _, _ = mk(env)
     q = env[0]
     (q.root / "autostop.json").write_text(json.dumps({"disabled": "falta RUNPOD_API_KEY"}))
     assert a.tick() == "idle"

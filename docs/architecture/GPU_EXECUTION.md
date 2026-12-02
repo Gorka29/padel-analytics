@@ -171,10 +171,10 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
 **Límites conocidos (revisión de T-214).**
 - La parada por inactividad sólo mira la cola: una subida larga con `gpuq remote push` (tope de 6 h) o un
   `padel detect` lanzado a mano o por `remote_detect.sh` **no cuentan como actividad** y el pod puede pararse a los
-  `GPUQ_IDLE_STOP_MINUTES` en mitad. Para trabajo largo, envíalo como trabajo de la cola. Pendiente en T-217.
+  `GPUQ_IDLE_STOP_MINUTES` en mitad. Para trabajo largo, envíalo como trabajo de la cola. Tarea propuesta T-217 (ver `docs/progress/T-214.md`).
 - Si la API de parada responde 2xx pero el pod no se detiene, `autostop` queda `stopped` con `gpu.lock`
   retenido (el worker no reclama y el pod sigue cobrando): se comprueba en T-162.
 - `RUNPOD_API_KEY` y `TS_AUTHKEY` pueden leerse en `/proc/<pid>/environ` por procesos del mismo usuario; `fetch`
-  no usa `--safe-links`; las acciones de GitHub van por tag. Pendiente en T-218.
+  no usa `--safe-links`; las acciones de GitHub van por tag. Tarea propuesta T-218 (ver `docs/progress/T-214.md`).
 - Un trabajo con `commit` importa el `padel` de `<worktree>/src` (se antepone a `PYTHONPATH`); si el commit no
   tiene `src/`, importa el instalado.

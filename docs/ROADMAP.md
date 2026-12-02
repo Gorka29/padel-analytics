@@ -607,21 +607,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ninguna celda; `ball_events_eval.py` `20 0-7` y `20 8-15` sin subir FP en ninguna semilla; CPU
   (`ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`) mediana ≤ 1,2× d383107. Si (b) o (c)
   necesitan datos reales para fijar parámetros, se entrega lo medible y la parte restante va `[~]` con el motivo.
-- [ ] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214)
-  Límite conocido de T-214: `autostop` sólo mira la cola (`running/`, `pending/`). Una subida larga con
-  `gpuq remote push` (tope de 6 h) o el `padel detect` directo de `remote_detect.sh` no cuentan y el pod puede
-  pararse a los 30 min a mitad. Criterio, con reloj y API falsos en `tests/test_gpuq_autostop.py`: (a) una subida
-  en curso (marcador creado por `push` antes del `rsync` y retirado al acabar, con caducidad por antigüedad para
-  que un cliente muerto no mantenga el pod encendido) impide la parada; (b) lo mismo para el `detect` directo, o
-  `remote_detect.sh` pasa a enviarlo como trabajo de la cola; (c) un marcador caducado no impide parar;
-  (d) sin marcadores el comportamiento no cambia (SC10–SC15 siguen en verde).
-- [ ] T-218 — `gpuq` remoto: endurecimiento menor (deps: T-214)
-  Aportado por la revisión de T-214 (limitaciones de baja prioridad, ya documentadas en el runbook):
-  (a) `RUNPOD_API_KEY` y `TS_AUTHKEY` pueden leerse en `/proc/<pid>/environ` por procesos del mismo usuario
-  (root en el pod); evaluar ficheros 0600 o limpiar el entorno de los hijos; (b) `rsync` de `fetch` sin
-  `--safe-links`: un enlace simbólico en el pod puede apuntar fuera de `runs/` y traer ficheros del Mac que no
-  son de ese trabajo; (c) acciones de GitHub fijadas por tag, no por SHA, en el workflow `gpu-image`.
-  Criterio: cada punto resuelto con test, o descartado con motivo en `docs/progress/T-218.md`.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold

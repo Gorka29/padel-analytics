@@ -252,7 +252,7 @@ def test_m5_rsync_con_separador_y_rutas_absolutas(pod, tmp_path, monkeypatch, ca
     dash = tmp_path / "-rf.mp4"  # empieza por «-»
     dash.write_bytes(b"w")
     monkeypatch.chdir(tmp_path)
-    rc, out, err = run(["push", "host:vid.mp4", "./-rf.mp4"], capsys)
+    rc, _, err = run(["push", "host:vid.mp4", "./-rf.mp4"], capsys)
     assert rc == 0, err
     (call,) = sh(pod, "rsync")
     argv = call["argv"]
@@ -269,7 +269,7 @@ def test_m5_fetch_dest_relativo_con_dos_puntos_va_absoluto(pod, tmp_path, monkey
     done = q.submit(job(minutes=100))
     Worker(q).run_once()
     monkeypatch.chdir(tmp_path)
-    rc, out, err = run(["fetch", done, "--dest", "a:b"], capsys)
+    rc, _, err = run(["fetch", done, "--dest", "a:b"], capsys)
     assert rc == 0, err
     calls = sh(pod, "rsync")
     assert calls
@@ -284,6 +284,6 @@ def test_nota_push_rechaza_dos_ficheros_con_el_mismo_nombre(pod, tmp_path, capsy
     (tmp_path / "b").mkdir()
     (tmp_path / "a" / "v.mp4").write_bytes(b"1")
     (tmp_path / "b" / "v.mp4").write_bytes(b"2")
-    rc, out, err = run(["push", str(tmp_path / "a" / "v.mp4"), str(tmp_path / "b" / "v.mp4")], capsys)
+    rc, _, err = run(["push", str(tmp_path / "a" / "v.mp4"), str(tmp_path / "b" / "v.mp4")], capsys)
     assert rc == 1 and "mismo nombre" in err
     assert sh(pod, "ssh") == [] and sh(pod, "rsync") == []

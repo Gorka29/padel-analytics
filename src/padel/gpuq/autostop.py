@@ -79,7 +79,7 @@ class AutoStop:
                 log.info("retención: borrado %s", name)
         except (RetentionError, OSError) as e:
             log.warning("retención: %s", e)
-        except Exception:  # noqa: BLE001  # p. ej. RecursionError con un upload.json hostil: nunca impide parar
+        except Exception:  # p. ej. RecursionError con un upload.json hostil: nunca impide parar
             log.exception("retención: fallo inesperado (se ignora; la parada sigue)")
 
     # -- un paso ------------------------------------------------------------
@@ -139,6 +139,6 @@ class AutoStop:
         while True:
             try:
                 self.tick()
-            except Exception:  # noqa: BLE001  # un fallo inesperado no debe matar la parada por inactividad
+            except Exception:  # un fallo inesperado no debe matar la parada por inactividad
                 log.exception("fallo inesperado en el tick (se reintenta)")
             self.sleep(TICK_S)
