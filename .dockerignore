@@ -1,0 +1,15 @@
+# Contexto de la imagen del pod: sin secretos, datos ni historia (T-214)
+configs/remote.env
+.env
+.env.*
+.git
+.venv
+runs/
+datasets/
+mlruns/
+*.mp4
+*.mkv
+*.mov
+**/__pycache__
+.pytest_cache
+.ruff_cache

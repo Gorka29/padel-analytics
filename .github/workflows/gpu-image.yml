@@ -1,0 +1,31 @@
+name: gpu-image
+# Publica la imagen del pod GPU (docker/Dockerfile.gpu) en GHCR. SÓLO a mano: lo dispara una persona (T-162).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Propietario en minúsculas (GHCR lo exige)
+        id: owner
+        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.gpu
+          push: true
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.name }}/padel-gpu:${{ github.sha }}
+            ghcr.io/${{ steps.owner.outputs.name }}/padel-gpu:latest
