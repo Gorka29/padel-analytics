@@ -27,7 +27,8 @@ def _marker(root: str, sha: str) -> str:
 
 def _discard(repo: str, wt: str) -> None:
     """Retira un worktree incompleto o sin `.git` para poder recrearlo."""
-    _git(repo, "worktree", "remove", "--force", wt)
+    # Doble --force: un `worktree add` matado con SIGKILL deja el metadato `locked` («initializing»).
+    _git(repo, "worktree", "remove", "--force", "--force", wt)
     shutil.rmtree(wt, ignore_errors=True)
     _git(repo, "worktree", "prune")
 
@@ -49,9 +50,8 @@ def prepare(repo: str, root: str, sha: str) -> str:
     os.makedirs(root, exist_ok=True)
     if os.path.exists(marker):
         os.unlink(marker)
-    if os.path.lexists(wt):
-        _discard(repo, wt)
-    r = _git(repo, "worktree", "add", "--detach", wt, sha)
+    _discard(repo, wt)  # también cubre metadato bloqueado sin árbol (`lexists` no lo vería)
+    r = _git(repo, "worktree", "add", "--force", "--force", "--detach", wt, sha)
     if r.returncode != 0:
         raise RuntimeError(f"git worktree add: {r.stderr.strip()[-300:]}")
     with open(marker, "w") as f:

@@ -274,3 +274,11 @@ def test_nota_disabled_se_limpia_al_arrancar_habilitado(env):
     (q.root / "autostop.json").write_text(json.dumps({"disabled": "falta RUNPOD_API_KEY"}))
     assert a.tick() == "idle"
     assert "disabled" not in json.loads((q.root / "autostop.json").read_text())
+
+
+def test_autostop_json_hostil_muy_anidado_no_rompe_el_tick(env):
+    a, _, _ = mk(env)
+    q = env[0]
+    (q.root / "autostop.json").write_text("[" * 100000 + "]" * 100000)
+    assert a.tick() == "idle"
+    assert a.tick() == "idle"

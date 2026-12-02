@@ -172,3 +172,21 @@ def test_m2_directorio_sin_git_no_bloquea_el_sha(tmp_path, repo):
                     "commit": first})
     assert run_one(q) == jid and state_of(q, jid) == "done"
     assert not (wt / "basura").exists() and (wt / "solo_primero.txt").exists()
+
+
+@pytest.mark.parametrize("con_arbol", [True, False])
+def test_m2_worktree_bloqueado_por_sigkill_se_recrea(tmp_path, repo, con_arbol):
+    """SIGKILL durante `worktree add` deja `.git/worktrees/<sha>/locked`: sin doble --force no se recrea."""
+    import shutil
+    r, first = repo
+    q = mkq(tmp_path, r)
+    wt = tmp_path / "pod" / "worktrees" / first
+    wt.parent.mkdir(parents=True)
+    git(r, "worktree", "add", "--no-checkout", "--detach", str(wt), first)
+    (r / ".git" / "worktrees" / first / "locked").write_text("initializing\n")
+    if not con_arbol:
+        shutil.rmtree(wt)  # metadato bloqueado sin árbol: `lexists(wt)` no lo ve
+    jid = q.submit({"command": [sys.executable, "-c", PROBE], "max_gpu_minutes": 100,
+                    "commit": first})
+    assert run_one(q) == jid and state_of(q, jid) == "done"
+    assert (wt / "solo_primero.txt").read_text() == "contenido-del-primer-commit"

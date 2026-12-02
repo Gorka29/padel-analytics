@@ -70,6 +70,8 @@ class AutoStop:
                 write_json(path, data)
         except (OSError, ValueError):
             pass
+        except Exception:  # p. ej. RecursionError con un autostop.json hostil: nunca rompe el tick
+            log.exception("autostop.json ilegible (se ignora)")
 
     def _sweep(self) -> None:
         if self.queue.config.own_data_dir is None:
