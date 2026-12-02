@@ -436,8 +436,8 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
 
     Una ráfaga es un salto de posición Δ a la entrada, −Δ a la salida y el mismo Δ dentro; un contacto
     real deja la posición continua y cambia la velocidad. Para cada pareja de picos del GLR 2D separados
-    ≤ `burst_max_frames` se compara «física» (cuadrática con ≤ 1 pico libre, o dos picos en los bordes)
-    con «ráfaga» (cuadrática con un pico libre + Δ constante en la caja); se acepta si gana por
+    ≤ `burst_max_frames` se compara «física» (polinomio con ≤ 1 pico libre, o dos picos en los bordes)
+    con «ráfaga» (polinomio con un pico libre + Δ constante en la caja); se acepta si gana por
     > `burst_glr`, |Δ| ≥ `burst_k`·σ, el residuo dentro de la caja es ≤ `burst_inner_k`·σ y además gana por
     > `burst_glr` a «dos contactos libres» (pared + bote o dos paredes seguidas parecen un escalón en 2D).
     Los modelos usan un polinomio de grado `burst_poly_deg` (T-215) y la caja mide ≤ `burst_max_frames`.
