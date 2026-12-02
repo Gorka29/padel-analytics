@@ -159,3 +159,44 @@ def test_cli_retention_own_dir_peligroso_sale_con_2(pod, monkeypatch, capsys):
     assert "REMOTE_DIR" in capsys.readouterr().err
     monkeypatch.delenv("GPUQ_OWN_DATA_DIR")
     assert cli.main(["retention", "--root", str(q)]) == 2
+
+
+def test_barrido_aisla_errores_por_entrada_y_sigue(pod, monkeypatch):
+    UA, UB = "20261201T100000-aaaaaaaa", "20261201T100000-bbbbbbbb"
+    import shutil
+    _remote, own, _q = pod
+    a = upload(own, UA)
+    b = upload(own, UB)
+    real = shutil.rmtree
+
+    def flaky(p, *a_, **k):
+        if Path(p).name == UA:
+            raise OSError("boom")
+        return real(p, *a_, **k)
+
+    monkeypatch.setattr(retention.shutil, "rmtree", flaky)
+    errors: list[str] = []
+    assert sweep(own, T0 + 8 * DAY, errors=errors, **kw(pod)) == [UB]
+    assert a.exists() and not b.exists()
+    assert len(errors) == 1 and UA in errors[0]
+    with pytest.raises(RetentionError, match=UA):
+        sweep(own, T0 + 8 * DAY, **kw(pod))
+
+
+def test_cli_retention_error_en_una_entrada_sigue_y_sale_con_1(pod, monkeypatch, capsys):
+    import shutil
+
+    from padel.gpuq import cli
+    _remote, own, q = pod
+    monkeypatch.setenv("GPUQ_OWN_DATA_DIR", str(own))
+    ua, ub = "20261201T100000-aaaaaaaa", "20261201T100000-bbbbbbbb"
+    da, db = upload(own, ua), upload(own, ub)
+    real = shutil.rmtree
+    monkeypatch.setattr(retention.shutil, "rmtree",
+                        lambda p, *a, **k: (_ for _ in ()).throw(OSError("boom"))
+                        if Path(p).name == ua else real(p, *a, **k))
+    monkeypatch.setattr(cli.time, "time", lambda: T0 + 8 * DAY)
+    assert cli.main(["retention", "--root", str(q)]) == 1
+    out = capsys.readouterr()
+    assert da.exists() and not db.exists()
+    assert f"borrado {ub}" in out.out and ua in out.err

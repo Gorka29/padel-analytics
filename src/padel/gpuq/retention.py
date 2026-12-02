@@ -82,41 +82,59 @@ def register(own_dir: Path, upload_id: str, now: float) -> Path:
 
 
 def sweep(own_dir: Path, now: float, dry_run: bool = False,
-          protected: Iterable[Path] = (), remote_dir: Path | None = None) -> list[str]:
-    """Un barrido. Devuelve los nombres de las entradas borradas (o que se borrarían con `dry_run`)."""
+          protected: Iterable[Path] = (), remote_dir: Path | None = None,
+          errors: list[str] | None = None) -> list[str]:
+    """Un barrido. Devuelve los nombres de las entradas borradas (o que se borrarían con `dry_run`).
+
+    Un fallo en una entrada (`OSError`/`ValueError`) no corta el barrido: se anota y se sigue con las demás.
+    Con `errors` se rellena esa lista; sin ella, al final se lanza `RetentionError` con todos los fallos.
+    """
     own = check_own_dir(own_dir, protected, remote_dir)
     if not own.is_dir():
         return []
     deleted: list[str] = []
+    failed: list[str] = []
     for entry in sorted(Path(own_dir).iterdir(), key=lambda p: p.name):
-        if entry.is_symlink():
-            deleted.append(entry.name)
-            if not dry_run:
-                os.unlink(entry)  # sólo el enlace, nunca su destino
-            continue
-        if entry.is_file():
-            if dry_run:
-                continue
-            d = own / new_id(now)
-            d.mkdir()
-            os.replace(entry, d / entry.name)
-            _write_meta(d, now)
-            continue
-        if not entry.is_dir():
-            continue
-        meta = _valid_meta(entry)
-        if meta is None:
-            if not dry_run:  # «visto por primera vez»: nunca se borra antes de 7 días
-                _write_meta(entry, now)
-            continue
-        if meta["license"] != OWN_LICENSE or now - meta["uploaded_at"] < _RETENTION_S:
-            continue
-        if not _inside(_real(entry), own) or _real(entry) == own:
-            continue
-        deleted.append(entry.name)
-        if not dry_run:
-            shutil.rmtree(entry)
+        try:
+            _sweep_entry(entry, own, now, dry_run, deleted)
+        except (OSError, ValueError) as e:
+            failed.append(f"{entry.name}: {e}")
+    if errors is not None:
+        errors.extend(failed)
+    elif failed:
+        raise RetentionError("barrido incompleto: " + "; ".join(failed))
     return deleted
+
+
+def _sweep_entry(entry: Path, own: Path, now: float, dry_run: bool, deleted: list[str]) -> None:
+    """Una entrada del barrido; conserva todas las guardas de borrado."""
+    if entry.is_symlink():
+        if not dry_run:
+            os.unlink(entry)  # sólo el enlace, nunca su destino
+        deleted.append(entry.name)
+        return
+    if entry.is_file():
+        if dry_run:
+            return
+        d = own / new_id(now)
+        d.mkdir()
+        os.replace(entry, d / entry.name)
+        _write_meta(d, now)
+        return
+    if not entry.is_dir():
+        return
+    meta = _valid_meta(entry)
+    if meta is None:
+        if not dry_run:  # «visto por primera vez»: nunca se borra antes de 7 días
+            _write_meta(entry, now)
+        return
+    if meta["license"] != OWN_LICENSE or now - meta["uploaded_at"] < _RETENTION_S:
+        return
+    if not _inside(_real(entry), own) or _real(entry) == own:
+        return
+    if not dry_run:
+        shutil.rmtree(entry)
+    deleted.append(entry.name)
 
 
 def guards(cfg) -> dict:
@@ -125,8 +143,8 @@ def guards(cfg) -> dict:
     return {"protected": prot, "remote_dir": Path(cfg.root).parent}
 
 
-def sweep_config(cfg, now: float, dry_run: bool = False) -> list[str]:
+def sweep_config(cfg, now: float, dry_run: bool = False, errors: list[str] | None = None) -> list[str]:
     """Barrido con la configuración de la cola; `RetentionError` si falta `own_data_dir`."""
     if cfg.own_data_dir is None:
         raise RetentionError("own_data_dir sin configurar (GPUQ_OWN_DATA_DIR): no se barre nada")
-    return sweep(cfg.own_data_dir, now, dry_run, **guards(cfg))
+    return sweep(cfg.own_data_dir, now, dry_run, errors=errors, **guards(cfg))

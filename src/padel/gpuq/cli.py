@@ -162,8 +162,13 @@ def main(argv: list[str] | None = None) -> int:
                 check_own_dir(cfg.own_data_dir, **guards(cfg))
                 print(register(cfg.own_data_dir, args.register, time.time()))
             else:
-                for name in sweep_config(cfg, time.time(), args.dry_run):
+                errs: list[str] = []
+                for name in sweep_config(cfg, time.time(), args.dry_run, errs):
                     print(("borraría " if args.dry_run else "borrado ") + name)
+                for e in errs:
+                    print(f"gpuq: ERROR retención: {e}", file=sys.stderr)
+                if errs:
+                    return 1
     except RetentionError as e:
         print(f"gpuq: ERROR {e}", file=sys.stderr)
         return 2
