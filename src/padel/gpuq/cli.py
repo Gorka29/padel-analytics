@@ -43,14 +43,17 @@ def _autostop_disabled(q: Queue) -> str | None:
     return reason if isinstance(reason, str) else None
 
 
-def _autostop(q: Queue, once: bool) -> None:
+def _autostop(q: Queue, once: bool, key_stdin: bool = False) -> None:
     import logging
     logging.basicConfig(level=logging.INFO, format="[gpuq autostop] %(message)s")
     if q.config.idle_stop_warning:
         print(f"[gpuq] AVISO: {q.config.idle_stop_warning}", file=sys.stderr)
     if q.config.activity_ttl_warning:
         print(f"[gpuq] AVISO: {q.config.activity_ttl_warning}", file=sys.stderr)
-    pod, key = os.environ.get("RUNPOD_POD_ID", ""), os.environ.get("RUNPOD_API_KEY", "")
+    pod = os.environ.get("RUNPOD_POD_ID", "")
+    # T-218: con `--api-key-stdin` la clave llega por la primera línea de stdin y no se mira el entorno
+    # (el script de arranque no la deja en ningún `environ`); vacía o EOF = falta.
+    key = sys.stdin.readline().strip() if key_stdin else os.environ.get("RUNPOD_API_KEY", "")
     client = None
     why = None
     if not pod:
@@ -85,7 +88,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("resume", parents=[common]).add_argument("id")
     sub.add_parser("worker", parents=[common]).add_argument("--drain", action="store_true")
     sub.add_parser("top", parents=[common])
-    sub.add_parser("autostop", parents=[common]).add_argument("--once", action="store_true")
+    s = sub.add_parser("autostop", parents=[common])
+    s.add_argument("--once", action="store_true")
+    s.add_argument("--api-key-stdin", action="store_true", help="lee RUNPOD_API_KEY de la primera línea de stdin")
     sub.add_parser("config-sync", parents=[common])  # entorno del pod -> config.json (T-214)
     s = sub.add_parser("activity", parents=[common])  # marcador de subida en curso (T-217)
     s.add_argument("action", choices=("start", "end"))
@@ -172,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             written = sync_env_to_file(q.root)
             print("config.json: " + (", ".join(written) if written else "sin cambios"))
         elif args.cmd == "autostop":
-            _autostop(q, args.once)
+            _autostop(q, args.once, args.api_key_stdin)
         elif args.cmd == "retention":
             cfg = q.config
             if args.register:

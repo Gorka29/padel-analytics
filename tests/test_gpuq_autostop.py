@@ -226,6 +226,34 @@ def test_cli_autostop_sin_variables_queda_desactivado(env, monkeypatch, capsys):
     assert "falta RUNPOD_POD_ID" in json.loads((q.root / "autostop.json").read_text())["disabled"]
 
 
+@pytest.mark.parametrize(("stdin", "flag", "pod", "expected"), [
+    ("rpa_CLAVE\n", True, "INVALIDO!", "inválido"),  # la clave llegó por stdin: la comprobación de clave pasa
+    ("\n", True, "abc123", "falta RUNPOD_API_KEY"),  # vacía: no se mira el entorno (que sí la tiene)
+    ("", True, "abc123", "falta RUNPOD_API_KEY"),  # EOF
+    ("rpa_OTRA\n", False, "INVALIDO!", "inválido"),  # sin el indicador: el entorno, como antes
+])
+def test_t218_autostop_api_key_stdin(env, monkeypatch, capsys, stdin, flag, pod, expected):
+    import io
+    q = env[0]
+    monkeypatch.setenv("RUNPOD_POD_ID", pod)
+    monkeypatch.setenv("RUNPOD_API_KEY", "rpa_DEL_ENTORNO")
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    argv = ["autostop", "--root", str(q.root), "--once", *(["--api-key-stdin"] if flag else [])]
+    assert gpuq_cli.main(argv) == 0
+    assert "disabled" in capsys.readouterr().out
+    assert expected in json.loads((q.root / "autostop.json").read_text())["disabled"]
+
+
+def test_t218_autostop_con_clave_por_stdin_y_sin_ella_en_el_entorno_arranca(env, monkeypatch, capsys):
+    import io
+    q = env[0]
+    monkeypatch.setenv("RUNPOD_POD_ID", "abc123")
+    monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO("rpa_CLAVE\n"))
+    assert gpuq_cli.main(["autostop", "--root", str(q.root), "--once", "--api-key-stdin"]) == 0
+    assert "disabled" not in capsys.readouterr().out
+
+
 def test_idle_invalido_usa_30_min_con_aviso(tmp_path, monkeypatch):
     from padel.gpuq import QueueConfig
     monkeypatch.setenv("GPUQ_IDLE_STOP_MINUTES", "0")
