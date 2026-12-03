@@ -172,8 +172,8 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
 3. **Repositorio en el pod.** El repo es privado: genera en el pod una **clave de despliegue de sólo lectura**
    (`ssh-keygen -t ed25519 -N '' -f /workspace/padel/deploy_key`), añade la pública en GitHub (Deploy keys, sin
    escritura) y clona con
-   `git clone -c core.sshCommand="ssh -i /root/.ssh/padel_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" <url> /workspace/padel/repo`
-   (antes, copia la clave a `/root/.ssh/padel_deploy_key` con modo 600). `/workspace` es MooseFS e ignora `chmod`
+   `git clone -c core.sshCommand="ssh -i /root/.ssh/padel_deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/workspace/padel/known_hosts -o StrictHostKeyChecking=accept-new" <url> /workspace/padel/repo`
+   (antes, copia la clave a `/root/.ssh/padel_deploy_key` con modo 600; el `UserKnownHostsFile` es el mismo del volumen que fija `setup_deploy_key`, así el primer clon y los `fetch` posteriores comparten `known_hosts`). `/workspace` es MooseFS e ignora `chmod`
    (la clave queda `0666` y SSH la rechaza): en cada arranque `docker/runpod_start.sh` copia
    `/workspace/padel/deploy_key` a `/root/.ssh/padel_deploy_key` con modo 600 y fija `core.sshCommand` del repo con esa
    copia (`known_hosts` se guarda en `/workspace/padel`, porque `/root/.ssh` se vacía al parar). Los trabajos crean
