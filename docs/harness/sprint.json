@@ -1,7 +1,7 @@
 {
-  "id": 11,
-  "goal": "Que el pod sirva para trabajo real sin cortes ni fugas evitables (T-217, T-218) y medir los fallos de los eventos de pelota antes de tocar el algoritmo (T-222), sin GPU ni datos.",
+  "id": 12,
+  "goal": "Que la parada del pod deje rastro y que el paso al Network Volume quede listo para el usuario (T-225, T-226), y corregir las ráfagas en posición fija sin anular datos buenos (T-223); sin GPU ni datos.",
   "start": "2026-12-03",
   "end": "2026-12-10",
-  "tasks": ["T-217", "T-218", "T-222"]
+  "tasks": ["T-225", "T-226", "T-223"]
 }
