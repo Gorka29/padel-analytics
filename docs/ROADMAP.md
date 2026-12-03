@@ -757,6 +757,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
   `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
+- [ ] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-220)
+  Origen: enmienda de ADR-015 del 2026-12-03 (Network Volume `padel-data` en US-IL-1 y GPU de reserva RTX A5000).
+  Criterio, sin GPU, sin red y sin pods reales:
+  - **Huella SSH estable:** el contenedor es nuevo en cada Start y regenera sus claves de host, así que el Mac ve
+    otra huella y `BatchMode` falla («Host key verification failed»). `runpod_start.sh`, antes de arrancar `sshd`,
+    reutiliza las claves de host guardadas en `$REMOTE_DIR/ssh_host_keys/` o, si no hay, guarda allí las del
+    contenedor. Las privadas se instalan en `/etc/ssh` con modo 600, porque MooseFS ignora `chmod`, como la clave
+    de despliegue en T-220. Nunca se imprimen. Test con directorios temporales: primer arranque guarda; el segundo
+    reutiliza las mismas; los modos son correctos aunque el origen sea `0666`.
+  - **`gpuq fscheck`** (o equivalente) sobre la cola: `flock` exclusivo entre dos procesos (el segundo no lo
+    obtiene mientras el primero lo tiene) y `rename` dentro del directorio, con un resultado verificable (OK/FALLO
+    por prueba) y sin tocar trabajos ni ledger. Tests en disco local.
+  - **Runbook** (`GPU_EXECUTION.md`):
+    - plantilla con Network Volume `padel-data` (US-IL-1) en `/workspace` y sin «Volume disk»;
+    - GPU RTX 4090, o RTX A5000 de reserva (ADR-015), y qué hacer si no hay ninguna;
+    - pasos para mover el pod actual (T-227);
+    - quitar «no uses un *network volume*» sólo cuando ADR-016 lo permita.
+  - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
+    lo hace.
+- [ ] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
+  - pod nuevo desde la plantilla `padel-gpu` con `padel-data` en `/workspace`;
+  - `gpuq fscheck` en OK, con la salida anotada en `docs/progress/T-227.md`, y la enmienda de ADR-016 hecha;
+  - clave de despliegue y clon del repo en el volumen;
+  - prueba de humo de T-162 (a)–(f) en el pod nuevo, y un Stop/Start sin que el Mac se queje de la huella;
+  - el pod anterior terminado y su nodo de Tailscale quitado, sin `padel-gpu-1`.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 

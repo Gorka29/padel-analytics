@@ -208,6 +208,35 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   representativas. Los motores TensorRT se generan en el pod y se cachean por GPU y versión de TRT.
 - **Cómo revertirla:** retomar el PC con una tarea nueva de inventario (el de T-160) y desplegar `gpuq` allí; la
   cola no cambia.
+- **Enmienda (2026-12-03, decisión del usuario): Network Volume y GPU de reserva.**
+  - **Problema:** en T-162 RunPod migró el pod tres veces en dos días. Al dar Start no había RTX 4090 libre en el
+    servidor del «Volume disk». Cada migración cambió el pod de máquina y obligó a pasos a mano: nodo de Tailscale,
+    caché DNS y huella SSH del Mac y, una vez, la clave de despliegue y el clon (el volumen llegó vacío). El
+    disco del pod parado costaba 0,014 $/h (~10 $/mes por 50 GB).
+  - **Decisión:**
+    - Los datos del pod pasan a un **Network Volume** de RunPod: `padel-data`, ID `sohhnccalc`, **US-IL-1**,
+      50 GB, 0,07 $/GB/mes (~3,5 $/mes). Como el resto del almacenamiento, no cuenta en los 4 €/día de GPU.
+    - El pod se crea desde la plantilla `padel-gpu` con ese volumen en `/workspace` y sin «Volume disk». Sólo puede
+      usar GPU de US-IL-1.
+    - **GPU de reserva: RTX A5000** (24 GB, como la 4090; ~0,27 $/h), en US-IL-1 cuando no hay 4090. El usuario
+      delegó la elección. Motivos: la misma VRAM (mismos modelos y lotes), la más barata de las que admiten el
+      volumen y Ampere con el mismo CUDA. Si no hay ninguna de las dos, se espera.
+    - Con la A5000, `GPUQ_EUR_PER_GPU_HOUR` puede quedarse en la tarifa de la 4090: sobreestima el gasto, así que
+      falla cerrado. Los benchmarks de rendimiento (B-04, T-135) se miden sólo en la 4090; un resultado en otra GPU
+      lo declara y no se compara con ella.
+  - **Comprobado por el usuario (2026-12-03), con un pod de CPU de prueba sobre `padel-data`:**
+    - el pod con Network Volume **se puede parar** (botón Stop); `autostop` no cambia;
+    - tras Stop y Start, **arranca sin migrar** y `/workspace` conserva los ficheros;
+    - el contenedor es nuevo en cada Start, y el disco del contenedor se vacía;
+    - `/workspace` es `mfs#us-il-1.runpod.net:9421` (`fuse`), **el mismo MooseFS de US-IL-1** que el «Volume disk»
+      medido en T-162.
+  - **Condición:** la enmienda de ADR-016 (T-220) excluye un *network volume* mientras no se midan `flock` y
+    `rename`. Hasta que T-227 lo mida y el TL enmiende ADR-016, el pod de trabajo sigue en el «Volume disk» actual.
+  - **Consecuencias:**
+    - Un Start puede fallar si US-IL-1 no tiene GPU libre (el 2026-12-03 todas estaban «Out of capacity»), pero los
+      datos ya no se mudan.
+    - Las claves de host SSH del contenedor cambian en cada Start → T-226.
+  - **Cómo revertirla:** desplegar con «Volume disk» como antes y borrar `padel-data` en Storage.
 
 ## ADR-016 — `gpuq`: cola GPU en el sistema de ficheros con `flock` y presupuesto en € que falla cerrado (T-161)
 
