@@ -1,5 +1,7 @@
 """`rsync` falso (T-214): registra el argv en `$FAKE_LOG`, quita el prefijo `user@host:` y copia
 (`src/` → `dst/`, sin borrar). `$FAKE_RSYNC_MODE=down` sale con 255.
+T-217 (apagados por defecto): `$FAKE_RSYNC_ACTIVITY_DIR` anota en el registro los marcadores que hay al ejecutarse;
+`$FAKE_RSYNC_EXIT` sale con ese código.
 
 T-220: `--version` NO se anota en `$FAKE_LOG` y imprime `$FAKE_RSYNC_VERSION` (por defecto el de rsync 3.4.1);
 `$FAKE_RSYNC_VERSION_RC` fija el código de salida y `$FAKE_RSYNC_VERSION_HANG=1` lo deja colgado."""
@@ -18,8 +20,15 @@ if argv == ["--version"]:
         time.sleep(120)
     print(os.environ.get("FAKE_RSYNC_VERSION", "rsync  version 3.4.1  protocol version 32"))
     sys.exit(int(os.environ.get("FAKE_RSYNC_VERSION_RC", "0")))
+entry = {"tool": "rsync", "argv": argv}
+if os.environ.get("FAKE_RSYNC_ACTIVITY_DIR"):  # T-217: marcadores de actividad vistos al ejecutarse
+    d = Path(os.environ["FAKE_RSYNC_ACTIVITY_DIR"])
+    entry["activity"] = sorted(p.name for p in d.iterdir()) if d.is_dir() else []
 with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write(json.dumps({"tool": "rsync", "argv": argv}) + "\n")
+    f.write(json.dumps(entry) + "\n")
+if os.environ.get("FAKE_RSYNC_EXIT"):  # T-217: código de salida fijo (p. ej. 23)
+    print("rsync: fallo simulado", file=sys.stderr)
+    sys.exit(int(os.environ["FAKE_RSYNC_EXIT"]))
 if os.environ.get("FAKE_RSYNC_MODE") == "down":
     print("rsync: connection unexpectedly closed", file=sys.stderr)
     sys.exit(255)

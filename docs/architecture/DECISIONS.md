@@ -208,6 +208,43 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   representativas. Los motores TensorRT se generan en el pod y se cachean por GPU y versión de TRT.
 - **Cómo revertirla:** retomar el PC con una tarea nueva de inventario (el de T-160) y desplegar `gpuq` allí; la
   cola no cambia.
+- **Enmienda (2026-12-03, decisión del usuario): Network Volume y GPU de reserva.**
+  - **Problema:** en T-162 RunPod migró el pod tres veces en dos días. Al dar Start no había RTX 4090 libre en el
+    servidor del «Volume disk». Cada migración cambió el pod de máquina y obligó a pasos a mano: nodo de Tailscale,
+    caché DNS y huella SSH del Mac y, una vez, la clave de despliegue y el clon (el volumen llegó vacío). El
+    disco del pod parado costaba 0,014 $/h (~10 $/mes por 50 GB).
+  - **Decisión:**
+    - Los datos del pod pasan a un **Network Volume** de RunPod: `padel-data`, **US-IL-1**,
+      50 GB, 0,07 $/GB/mes (~3,5 $/mes). Como el resto del almacenamiento, no cuenta en los 4 €/día de GPU.
+    - El pod se crea desde la plantilla `padel-gpu` con ese volumen en `/workspace` y sin «Volume disk». Sólo puede
+      usar GPU de US-IL-1.
+    - **GPU de reserva: RTX A5000** (24 GB, como la 4090; ~0,27 $/h), en US-IL-1 cuando no hay 4090. El usuario
+      delegó la elección. Motivos: la misma VRAM (mismos modelos y lotes), la más barata de las que admiten el
+      volumen y Ampere con el mismo CUDA. Si no hay ninguna de las dos, se espera.
+    - Con la A5000, `GPUQ_EUR_PER_GPU_HOUR` puede quedarse en la tarifa de la 4090: sobreestima el gasto, así que
+      falla cerrado. Los benchmarks de rendimiento (B-04, T-135) se miden sólo en la 4090; un resultado en otra GPU
+      lo declara y no se compara con ella.
+  - **Comprobado por el usuario (2026-12-03), con un pod de CPU de prueba sobre `padel-data`:**
+    - ese pod de CPU con Network Volume **se puede parar** (botón Stop);
+    - tras Stop y Start, ese pod de CPU **arrancó sin migrar** y `/workspace` conservó los ficheros;
+    - el contenedor es nuevo en cada Start, y el disco del contenedor se vacía;
+    - `/workspace` es `mfs#us-il-1.runpod.net:9421` (`fuse`), **el mismo MooseFS de US-IL-1** que el «Volume disk»
+      medido en T-162.
+  - **Sin medir, hasta T-227:** con un pod de **GPU** sobre Network Volume, que Stop y Start no migren y que
+    `autostop` (que no se prevé cambiar) lo pare por la API (`POST /pods/{id}/action` y `GET` con `EXITED`; prueba
+    de humo (f)). De (f) depende que deje de cobrarse: si falla, el pod se para a mano, no se le envían trabajos, se
+    sigue en el «Volume disk» y el arreglo va en una tarea nueva. Si migra, se anota y lo decide el usuario.
+  - **Condición:** la enmienda de ADR-016 (T-220) excluye un *network volume* mientras no se midan `flock` y
+    `rename`. Hasta que T-227 lo mida y el TL enmiende ADR-016, el pod de trabajo sigue en el «Volume disk» actual.
+  - **Condición de un solo pod:** un Network Volume se puede montar en varios pods, y ADR-016 sólo acepta un pod y un
+    worker. Antes de arrancar otro pod sobre `padel-data` (p. ej. con la A5000) se **termina** el que lo usaba;
+    pararlo no basta. Un `fscheck` OK no autoriza dos pods. El pod actual está en su «Volume disk», no en
+    `padel-data`: se termina al final de T-227, con sus datos ya salvados.
+  - **Consecuencias:**
+    - Un Start puede fallar si US-IL-1 no tiene GPU libre (el 2026-12-03 todas estaban «Out of capacity»), pero los
+      datos ya no se mudan.
+    - Las claves de host SSH del contenedor cambian en cada Start → T-226.
+  - **Cómo revertirla:** desplegar con «Volume disk» como antes y borrar `padel-data` en Storage.
 
 ## ADR-016 — `gpuq`: cola GPU en el sistema de ficheros con `flock` y presupuesto en € que falla cerrado (T-161)
 
@@ -349,4 +386,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   suelto entre intentos. El cuerpo de ese `GET` no se registra. Sin verificar hasta T-162: los permisos de la clave
   limitada al pod. Residual: un trabajo reclamado entre un `stop` aceptado y la parada efectiva puede interrumpirse;
   se recupera como huérfano (ADR-016).
+- **Enmienda (T-217, 2026-12-03): marcadores de actividad.** Una subida de `gpuq remote` crea
+  `queue/activity/<id>.json` antes del `rsync` y lo retira al acabar; mientras está vigente, `autostop` no para. La
+  caducidad la fija el pod (`GPUQ_ACTIVITY_TTL_MINUTES`, 120 por defecto, 360 como máximo) y lo ilegible o futuro
+  cuenta como ausente (falla hacia el lado barato). La detección remota no usa marcador: va como trabajo de la
+  cola (lock, presupuesto y ledger). Residual: un cliente muerto mantiene el pod hasta caducidad + inactividad, fuera
+  del ledger. Cómo revertirla: quitar la consulta en `AutoStop._active`.
 - **Evidencia:** escenarios SC1–SC22 de `docs/designs/T-214.md`.

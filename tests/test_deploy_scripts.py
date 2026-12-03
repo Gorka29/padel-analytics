@@ -104,12 +104,6 @@ def test_sc22_orden_de_arranque_y_supervisor_del_worker():
     assert not re.search(r"GPUQ_(EUR_PER_GPU_HOUR|DAILY_BUDGET_EUR)(:-|=)", text)
 
 
-def test_remote_detect_sube_a_data_own_y_registra():
-    text = (ROOT / "scripts" / "pipeline" / "remote_detect.sh").read_text()
-    assert "data/own/$UPLOAD_ID" in text and "retention --register" in text
-    assert "jobs/$JOB_ID/video" not in text
-
-
 def test_m1_autostop_con_supervisor_con_pausa():
     text = START.read_text()
     assert "autostop_supervisor()" in text and "autostop_supervisor &" in text

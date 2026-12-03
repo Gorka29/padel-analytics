@@ -400,12 +400,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ni la concurrencia, ni un corte se probaron. La enmienda dice qué se acepta y qué no, con un solo pod y un solo
     worker como condición, y mantiene el aviso de `gpuq`; el paso 2 del runbook queda coherente con ella. Si el TL
     concluye que no es aceptable, propone la alternativa (p. ej. cola en el disco del contenedor) y lo reporta.
-- [ ] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
+- [~] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
   Origen: T-162. `tailscale up --ssh` en el pod usa la política por defecto «check», que pide aprobar un enlace de
   `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
   Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
   (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
-- [ ] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
+  **Bloqueada (2026-12-03):** política `accept` guardada por el usuario y una comprobación sin enlace el mismo día
+  (`docs/progress/T-221.md`), sin hora del cambio ni de la prueba: no consta que pasaran 12 h. Falta que el usuario
+  repita `ssh -o BatchMode=yes root@padel-gpu true` al menos 12 h después y anote las dos horas y el resultado. Las
+  12 h cuentan desde lo más tardío de: el cambio de política y la última aprobación por el navegador. Si no se conocen,
+  valen desde la primera prueba nueva anotada, sin aprobar ningún enlace entre las dos.
+- [ ] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-218, T-220)
+  Origen: prueba de humo de T-162 (2026-12-03, `docs/progress/T-162.md`). El pod se paró solo, pero tras arrancarlo
+  no había `queue/autostop.json`. Es coherente con que el `POST /action stop` mate el contenedor (y a `autostop`) antes
+  del `GET` de confirmación y de escribir `stopped_at`: una parada correcta no deja rastro y el runbook (paso f) pide
+  un `stopped_at` que no aparecerá. Después de T-218, que toca `cli.py` y `GPU_EXECUTION.md`. Criterio, con API y
+  reloj falsos, sin red: (a) antes del `POST`, `autostop` escribe en `autostop.json` (en el volumen)
+  `stop_requested_at`, el motivo y los minutos de inactividad, con escritura atómica; (b) al arrancar, `gpuq status`
+  (y `gpuq remote status`) muestra la última parada solicitada; un `stop_requested_at` sin `stopped_at` ni
+  `last_error` se presenta como «parada solicitada» y no como error; (c) un fallo del `POST` o del `GET` sigue dejando
+  `last_error` como hoy; (d) el runbook (`GPU_EXECUTION.md`, prueba de humo de T-162) se corrige: en el paso (f), la
+  prueba es el pod en pausa en la consola más `stop_requested_at`; en el (a), el «sin verificar: puede dar 403» pasa a
+  lo que consta en el diario de T-162: `GET` con la clave del pod → 200; el 2xx del `POST` no se observó (se infiere de
+  la pausa); se conserva qué hacer ante un 403. Tests: el orden escritura → `POST` (si el proceso muere justo después
+  del `POST`, el fichero ya está), y que la clave nunca aparece en el fichero ni en logs.
+- [x] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
   Propuesta de `docs/progress/T-214.md` (M3). Después de T-220: mismo módulo (`autostop.py`). Criterio, con reloj y API
   falsos, `ssh`/`rsync` falsos, sin GPU ni red: (a) `gpuq remote push` crea un marcador antes del `rsync` y lo retira al
   acabar, también si falla; con el marcador vigente, 0 llamadas a `stop_pod` con la cola vacía hasta que se retira o
@@ -447,8 +466,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   en `ledger.csv`; el pod se para solo tras la inactividad configurada. Comprobar además (revisión de T-214): que
   tras `stop_pod` el pod realmente se detiene (si la API responde 2xx y no se para, `autostop` queda `stopped`
   con `gpu.lock` retenido: worker bloqueado y pod cobrando), que `REMOTE_GPUQ` con ruta absoluta funciona por SSH
-  y que la sesión SSH ve `queue/config.json` (`gpuq config-sync`). La primera sigue pendiente (aún no hubo un 2xx);
-  las otras dos sólo tienen evidencia indirecta (`docs/progress/T-162.md`).
+  y que la sesión SSH ve `queue/config.json` (`gpuq config-sync`). Estado de las tres: «Sigue
+  bloqueada», abajo.
   **Bloqueada (2026-12-02):** pod `padel-gpu` desplegado y prueba de humo hecha (`docs/progress/T-162.md`):
   presupuesto, trabajo `nvidia-smi` en `done`, `fetch`, fila en `ledger.csv` y credenciales presentes en el pod, bien;
   **la parada por inactividad falla** porque `autostop` llama a la API v1 de RunPod (`rest.runpod.io`), que no
@@ -459,6 +478,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   entra en el pod (ADR-020). La retención de 7 días se comprueba una semana después de subir un vídeo.
   **T-220 mergeada (2026-12-03, PR #48):** ya no espera código; falta el despliegue del usuario, con los pasos en
   `docs/progress/sprint-10.md`. La imagen publicada (ea68655) es anterior a T-220: hay que relanzar `gpu-image`.
+  **Sigue bloqueada (2026-12-03), falta evidencia:** imagen `c7a7beb` (con T-220) en un pod migrado; con la clave del
+  pod y desde él, `GET` v2 → 200; `nvidia-smi` en `done` (0,17 min, 0,0024 €), `fetch` y fila en `ledger.csv`;
+  `REMOTE_GPUQ` absoluto por SSH, con evidencia directa; y el pod se paró solo (consola de RunPod, en pausa sin
+  intervención), a las 14:21:54 como muy tarde, ≤ 17 min 47 s después de acabar el trabajo. El 2xx del `stop` no se
+  observó: se infiere de la pausa, que basta como prueba (sprint-10, paso 6). Falta, del usuario y con el pod arrancado:
+  (1) leer por SSH `/workspace/padel/queue/config.json` y anotar sus claves (sólo hay evidencia indirecta: `status`
+  muestra el presupuesto); (2) en la siguiente parada por inactividad, anotar si el coste baja al del disco y el
+  retardo (en ésta, no anotado); (3) retención: subir un vídeo con `gpuq remote push` y, 7 días después y con el pod
+  arrancado, comprobar que se borró, con las dos fechas (no consta ninguno subido); (4) sólo tras desplegar una imagen
+  con T-218: la comprobación de `/proc/1/environ` que describe su `GPU_EXECUTION.md`, sin imprimir valores; si T-218
+  no está mergeada al hacer el resto, (4) no bloquea el cierre.
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
@@ -757,6 +787,48 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
   `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
+- [ ] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-218, T-220)
+  Origen: enmienda de ADR-015 del 2026-12-03 (Network Volume `padel-data` en US-IL-1 y GPU de reserva RTX A5000).
+  Criterio, sin GPU, sin red y sin pods reales:
+  - **Huella SSH estable:** el contenedor es nuevo en cada Start y regenera sus claves de host, así que el Mac ve
+    otra huella y `BatchMode` falla («Host key verification failed»). `runpod_start.sh`, antes de arrancar `sshd`,
+    reutiliza las claves de host guardadas en `$REMOTE_DIR/ssh_host_keys/` o, si no hay, guarda allí las del
+    contenedor. Las privadas se instalan en `/etc/ssh` con modo 600, porque MooseFS ignora `chmod`, como la clave
+    de despliegue en T-220. Nunca se imprimen. Test con directorios temporales: primer arranque guarda; el segundo
+    reutiliza las mismas; los modos son correctos aunque el origen sea `0666`.
+  - **`gpuq fscheck`** (o equivalente) sobre la cola: `flock` exclusivo entre dos procesos (el segundo no lo
+    obtiene mientras el primero lo tiene) y `rename` dentro del directorio, con un resultado verificable (OK/FALLO
+    por prueba) y sin tocar trabajos ni ledger. Tests en disco local.
+  - **Runbook** (`GPU_EXECUTION.md`):
+    - plantilla con Network Volume `padel-data` (US-IL-1) en `/workspace` y sin «Volume disk»;
+    - GPU RTX 4090, o RTX A5000 de reserva (ADR-015), y qué hacer si no hay ninguna;
+    - **un solo pod por cola:** terminar el pod que use `padel-data` antes de arrancar otro sobre él (p. ej. al pasar
+      de la 4090 a la A5000); pararlo no basta. Un `fscheck` OK no autoriza dos pods: ADR-016 sólo acepta un pod y un
+      worker, y la prueba es entre dos procesos del mismo pod;
+    - pasos para mover el pod actual, en el orden de T-227;
+    - la prohibición «no uses un *network volume*» sigue en pie, y el runbook dice que estos pasos no se aplican fuera
+      de T-227 hasta enmendar ADR-016 (quitarla es de T-227).
+  - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
+    lo hace.
+- [ ] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
+  - **(1) Salvar el pod anterior** (terminarlo borra su «Volume disk»), antes de pararlo: cola sin trabajos en
+    `pending/` ni `running/` y sin subidas en curso; `queue/ledger.csv`, resultados no bajados y `/workspace/mlruns`
+    copiados fuera del pod (resultados y `mlruns` admiten descarte decidido y anotado en `docs/progress/T-227.md`); y
+    grabaciones propias borradas o, si se llevan al volumen nuevo, registradas allí en la retención sin ampliar su
+    plazo. Después se para, se quita su nodo de Tailscale y no se vuelve a arrancar mientras el nuevo esté en uso
+    (no comparte volumen con él: sigue en su «Volume disk»);
+  - **(2) pod nuevo** desde la plantilla `padel-gpu` con `padel-data` en `/workspace`, único pod sobre ese volumen, y
+    nodo `padel-gpu` sin `padel-gpu-1`; sin enviar trabajos hasta (3), y `ledger.csv` copiado a su `queue/` antes del
+    primero (si no, el gasto del día vuelve a 0 y el tope de 4 € no se aplica);
+  - **(3)** `gpuq fscheck` en OK con su salida en `docs/progress/T-227.md`, la enmienda de ADR-016 mergeada y, con
+    ella, quitada la prohibición del *network volume* de `docs/architecture/GPU_EXECUTION.md` y de
+    `configs/remote.env.example:6`; la de dos pods sobre una cola se mantiene;
+  - **(4)** clave de despliegue y clon del repo en el volumen; prueba de humo de T-162 (a)–(f) en el pod nuevo (en (f),
+    `autostop` real: `POST` 2xx, `GET` con `EXITED` y pod parado en la consola) y un Stop/Start en el que se anota si
+    migra, `/workspace` se conserva y el Mac no se queja de la huella;
+  - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
+    tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
