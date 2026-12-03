@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 
-BASE_URL = "https://api.runpod.io/v2"  # la v1 (rest.runpod.io) está retirada; T-162 verifica la clave del pod
+BASE_URL = "https://api.runpod.io/v2"  # la v1 está retirada; T-162 verifica la clave del pod
 TIMEOUT_S = 30.0
 _POD_RE = re.compile(r"^[a-z0-9]+$")
 _MAX_BODY = 200  # sólo para el texto registrado

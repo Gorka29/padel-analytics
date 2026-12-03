@@ -214,3 +214,18 @@ def test_sc14_la_llamada_del_script_no_aborta_y_va_antes_del_worker():
     assert call, "la llamada debe llevar `|| echo` para no abortar bajo set -e"
     assert "/deploy_key" in call.group(0)
     assert text.index('export GPUQ_REPO=') < call.start() < text.index("gpuq retention") < text.index("gpuq worker")
+
+
+# -- T-220: runbook (SC17) ----------------------------------------------------------------------------
+def test_sc17_runbook_sin_url_v1_y_con_todos_los_puntos():
+    runbook = ROOT / "docs" / "architecture" / "GPU_EXECUTION.md"
+    text = runbook.read_text()
+    for f in [runbook, *(ROOT / "src").rglob("*.py")]:
+        assert "rest.runpod.io" not in f.read_text(), f
+    for needle in ("api.runpod.io/v2/pods/{id}/action", "brew install rsync", "Tailscale conectada",
+                   "Python ≥ 3.11", "read:packages", "30 GB", "50 GB", "MooseFS", "sin puertos expuestos",
+                   "REMOTE_GPUQ=/opt/conda/bin/gpuq", "core.sshCommand", "`commit`", "no admite\n   `name`",
+                   "locked", "reintenta hasta confirmar", "ADR-016"):
+        assert needle in text, needle
+    assert "pendiente de comprobar en T-162" not in text and "disco local) montado" not in text
+    assert "queda `stopped` con `gpu.lock`\n  retenido (el worker no reclama y el pod sigue cobrando)" not in text
