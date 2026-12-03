@@ -237,6 +237,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   arranque y `boot_id` en Linux vía `/proc`; `lstart` de `ps` en macOS) y la recuperación de huérfanos no señala
   nada cuya identidad no coincida o no se pueda verificar: lo cierra como huérfano muerto y cobra hasta la
   última señal de vida.
+- **Enmienda (T-220, 2026-12-03): `/workspace` en MooseFS.** RunPod llama «Volume disk» (local) a `/workspace`, pero en
+  T-162 resultó ser MooseFS (`fuse`), que la decisión excluía.
+  - **Medido (T-162):** `flock` entre dos procesos del mismo pod y un trabajo completo (`pending → running → done`)
+    con un worker. **No medido:** atomicidad de `rename`, concurrencia ni un corte a mitad de escritura.
+  - **Se acepta** en la fase 0 **sólo con un pod y un worker** sobre ese volumen. El riesgo que queda (una transición
+    o una fila de `ledger.csv` perdida en un corte) se asume.
+  - **No se acepta:** dos pods o dos workers sobre la misma cola, un *network volume*, otro NFS/FUSE ni el modo SaaS.
+    Cada uno exige medir `flock` y `rename` o cambiar de almacenamiento.
+  - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene.
+  - Descartado: la cola en el disco del contenedor, que RunPod vacía al parar el pod (se perderían trabajos,
+    resultados y el gasto del día).
 - **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.
@@ -331,4 +342,11 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   el siguiente arranque. El tiempo inactivo (≤ N min por sesión) no entra en `ledger.csv`.
 - **Cómo revertirla:** parar desde el Mac con el mismo `RunPodClient` y un sondeo por `gpuq remote status`; la
   cola y los formatos no cambian.
+- **Enmienda (T-220, 2026-12-03): API v2 y parada confirmada.** `autostop` usa
+  `POST https://api.runpod.io/v2/pods/{id}/action` con `{"action": "stop"}` (RunPod anunció la retirada de v1 para el
+  2026-11-15) y sólo se da por parado tras un `GET` 2xx del pod con `status` en la lista cerrada `{EXITED}` (citas en
+  `docs/designs/T-220.md`); lo demás cuenta como en marcha y se reintenta sin abandonar (60 s → 15 min) con `gpu.lock`
+  suelto entre intentos. El cuerpo de ese `GET` no se registra. Sin verificar hasta T-162: los permisos de la clave
+  limitada al pod. Residual: un trabajo reclamado entre un `stop` aceptado y la parada efectiva puede interrumpirse;
+  se recupera como huérfano (ADR-016).
 - **Evidencia:** escenarios SC1–SC22 de `docs/designs/T-214.md`.

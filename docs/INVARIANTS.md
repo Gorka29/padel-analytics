@@ -94,8 +94,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `runpod.py`, `worker.py` (`SECRET_ENV`); ADR-020. — Violación: una f-string con una ruta en la orden remota,
   `shell=True`, un bucle de reintentos o la clave en un mensaje de error.
 - **Parada por inactividad** — `gpuq autostop` sólo para el pod con `gpu.lock` tomado y tras comprobar de nuevo que
-  no hay trabajo en `running/` ni pendientes reclamables; no mueve trabajos. — `src/padel/gpuq/autostop.py`;
-  ADR-020. — Violación: llamar a la API de parada sin el lock o con un trabajo en curso.
+  no hay trabajo en `running/` ni pendientes reclamables; no mueve trabajos. Sólo se da por parado con un `GET` 2xx
+  cuyo `status` está en la lista cerrada de estados de parado (`EXITED`); lo demás es en marcha y se reintenta sin
+  abandonar con el lock suelto. — `src/padel/gpuq/autostop.py`, `runpod.py`; ADR-020. — Violación: llamar a la API de
+  parada sin el lock o con un trabajo en curso, dar por parado un 2xx del `POST` o registrar el JSON del pod.
 - **Retención de grabaciones propias** — las grabaciones propias (`LicenseRef-padel-own`) se borran del volumen del
   pod a los 7 días de subirlas, contados desde `upload.json` (hora del pod), nunca desde el `mtime`; el barrido sólo
   borra dentro de `own_dir`, no sigue enlaces y conserva los resultados derivados. El plazo es constante (ADR-015).
