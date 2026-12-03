@@ -349,4 +349,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   suelto entre intentos. El cuerpo de ese `GET` no se registra. Sin verificar hasta T-162: los permisos de la clave
   limitada al pod. Residual: un trabajo reclamado entre un `stop` aceptado y la parada efectiva puede interrumpirse;
   se recupera como huérfano (ADR-016).
+- **Enmienda (T-217, 2026-12-03): marcadores de actividad.** Una subida de `gpuq remote` crea
+  `queue/activity/<id>.json` antes del `rsync` y lo retira al acabar; mientras está vigente, `autostop` no para. La
+  caducidad la fija el pod (`GPUQ_ACTIVITY_TTL_MINUTES`, 120 por defecto, 360 como máximo) y lo ilegible o futuro
+  cuenta como ausente (falla hacia el lado barato). La detección remota no usa marcador: va como trabajo de la
+  cola (lock, presupuesto y ledger). Residual: un cliente muerto mantiene el pod hasta caducidad + inactividad, fuera
+  del ledger. Cómo revertirla: quitar la consulta en `AutoStop._active`.
 - **Evidencia:** escenarios SC1–SC22 de `docs/designs/T-214.md`.
