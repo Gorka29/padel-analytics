@@ -400,11 +400,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ni la concurrencia, ni un corte se probaron. La enmienda dice qué se acepta y qué no, con un solo pod y un solo
     worker como condición, y mantiene el aviso de `gpuq`; el paso 2 del runbook queda coherente con ella. Si el TL
     concluye que no es aceptable, propone la alternativa (p. ej. cola en el disco del contenedor) y lo reporta.
-- [ ] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
+- [x] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
   Origen: T-162. `tailscale up --ssh` en el pod usa la política por defecto «check», que pide aprobar un enlace de
   `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
   Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
   (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
+  **Hecha (2026-12-03):** política `accept` guardada por el usuario; `ssh -o BatchMode=yes root@padel-gpu true` funciona
+  sin enlace (`docs/progress/T-221.md`).
 - [x] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
   Propuesta de `docs/progress/T-214.md` (M3). Después de T-220: mismo módulo (`autostop.py`). Criterio, con reloj y API
   falsos, `ssh`/`rsync` falsos, sin GPU ni red: (a) `gpuq remote push` crea un marcador antes del `rsync` y lo retira al
@@ -438,7 +440,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fija qué comprueba ese test en el Mac (nunca un `return` silencioso que cuente como verde). Los cambios de
   `.github/workflows/` y `docker/` son rutas de infra: el TL decide en el diseño, antes de implementar, el corte entre
   código de producto e infra y, si no cabe en un paso, por qué letra.
-- [~] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
+- [x] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
   en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
   persistente (`/workspace/padel`) unido a la tailnet con el secreto `tailscale_authkey`; API key de RunPod sólo en
@@ -459,6 +461,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   entra en el pod (ADR-020). La retención de 7 días se comprueba una semana después de subir un vídeo.
   **T-220 mergeada (2026-12-03, PR #48):** ya no espera código; falta el despliegue del usuario, con los pasos en
   `docs/progress/sprint-10.md`. La imagen publicada (ea68655) es anterior a T-220: hay que relanzar `gpu-image`.
+  **Hecha (2026-12-03):** imagen `c7a7beb` (con T-220), pod migrado a `3j875l189e51hl`. Desde el pod, `GET` v2 con su
+  clave → 200; `nvidia-smi` en `done` (0,17 min, 0,0024 €), `fetch` y fila en `ledger.csv`; el pod se paró solo hacia
+  las 14:21 (consola de RunPod), unos 17 min después de acabar el trabajo. `REMOTE_GPUQ` absoluto por SSH y
+  `config.json` visible desde SSH, con evidencia directa (`submit` y `status` remotos). Pendiente aparte: la
+  retención de 7 días, una semana después de subir un vídeo al pod (`docs/progress/T-162.md`).
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
