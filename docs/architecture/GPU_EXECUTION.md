@@ -213,7 +213,10 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
   confirmar, no evita la parada. (4) Un salto del reloj del pod hacia delante caduca antes el marcador; hacia
   atrás lo deja en el futuro (ausente) hasta alcanzarlo. (5) El trabajo de detección usa el clon del pod: un
   commit sin publicar falla con el mensaje del worktree. (6) `padel detect` aún no existe (T-033): lo verificado
-  aquí usa un `padel` falso, no el pod real.
+  aquí usa un `padel` falso, no el pod real. (7) Si el `submit` de `remote_detect.sh` lo acepta el pod y la conexión
+  cae antes de guardar `gpuq_id` en `job.json` (o si lanzas dos ejecuciones a la vez sobre el mismo `job_dir`),
+  relanzar vuelve a enviar y se cobra dos veces. Antes de relanzar tras un fallo de conexión mira
+  `gpuq remote status` y cancela con `gpuq remote cancel <id>` el trabajo duplicado.
 - Un 2xx de la API de parada no basta: `autostop` sólo queda `stopped` (con `gpu.lock` retenido) tras un `GET` que
   muestre `status = EXITED`; si no, **reintenta hasta confirmar** (60 s hasta 15 min, sin abandonar, con el lock
   suelto entre intentos). Residual: un trabajo enviado entre un `stop` aceptado y la parada real puede reclamarse y

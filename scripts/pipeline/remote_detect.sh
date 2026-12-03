@@ -57,7 +57,7 @@ result_seconds() {  # result_seconds <result.json>
 if [ "$DRY_RUN" = "1" ]; then
   run "$LOCAL_GPUQ" remote push "$VIDEO"
   run "$LOCAL_GPUQ" remote submit -
-  run "$LOCAL_GPUQ" remote fetch "<id-del-trabajo>" --dest "$JOB_DIR/gpuq"
+  run "$LOCAL_GPUQ" remote fetch "<id-del-trabajo>" --dest "$JOB_DIR/gpuq/<id-del-trabajo>"
   exit 0
 fi
 
@@ -127,15 +127,16 @@ done
 
 # 4. Resultado
 job_set "$JOB_DIR" stage fetching
-rc=0; gq fetch "$GPUQ_ID" --dest "$JOB_DIR/gpuq" >/dev/null || rc=$?
+rc=0; FETCH_DIR="$JOB_DIR/gpuq/$GPUQ_ID"  # un destino por trabajo: nunca se confunde con una salida anterior
+gq fetch "$GPUQ_ID" --dest "$FETCH_DIR" >/dev/null || rc=$?
 [ "$rc" -eq 0 ] || { echo "La descarga del resultado falló (código $rc)." >&2; exit "$rc"; }
 gq logs "$GPUQ_ID" -n 1000 > "$JOB_DIR/detect.log" 2>&1 || true
-SRC="$JOB_DIR/gpuq/out/detections.jsonl"
+SRC="$FETCH_DIR/out/detections.jsonl"
 if [ ! -s "$SRC" ]; then
   reset_ids; job_set "$JOB_DIR" stage failed
   echo "El trabajo terminó pero detections.jsonl está vacío o falta." >&2; exit 1
 fi
 cp "$SRC" "$JOB_DIR/.detections.jsonl.tmp"
 mv "$JOB_DIR/.detections.jsonl.tmp" "$JOB_DIR/detections.jsonl"
-job_set "$JOB_DIR" gpu_seconds "$(result_seconds "$JOB_DIR/gpuq/job/result.json")"
+job_set "$JOB_DIR" gpu_seconds "$(result_seconds "$FETCH_DIR/job/result.json")"
 job_set "$JOB_DIR" stage detected

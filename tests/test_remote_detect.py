@@ -37,6 +37,7 @@ if [ "$2" = "--help" ]; then [ ! -e "$d/nodetect" ]; exit; fi
 echo "detectando $2"
 while [ -e "$d/hold" ]; do sleep 0.05; done
 if [ -e "$d/fail" ]; then echo "boom-detect" >&2; exit 1; fi
+if [ -e "$d/noout" ]; then exit 0; fi
 if [ -e "$d/empty" ]; then : > "$4"; exit 0; fi
 cp "$2" "$4"
 """
@@ -242,3 +243,15 @@ def test_sc12_sin_padel_detect_sale_con_3_sin_subir_nada(det):
     assert r.returncode == 3 and "padel detect" in r.stderr
     assert sh(det.pod, "rsync") == [] and len(sh(det.pod, "ssh")) == 1
     assert list(det.own.iterdir()) == []
+
+
+def test_sc11_salida_antigua_en_el_job_dir_no_se_acepta_como_nueva(det):
+    start_worker(det)
+    stale = det.job_dir / "gpuq" / "out"
+    stale.mkdir(parents=True)
+    (stale / "detections.jsonl").write_text("VIEJO\n")
+    (det.ctl / "noout").write_text("")  # el trabajo acaba `done` sin escribir salida
+    r = run_script(det)
+    assert r.returncode == 1, r.stderr
+    assert not (det.job_dir / "detections.jsonl").exists()
+    assert (stale / "detections.jsonl").read_text() == "VIEJO\n"  # no se borra nada ajeno
