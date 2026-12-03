@@ -787,6 +787,48 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
   `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
+- [ ] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-218, T-220)
+  Origen: enmienda de ADR-015 del 2026-12-03 (Network Volume `padel-data` en US-IL-1 y GPU de reserva RTX A5000).
+  Criterio, sin GPU, sin red y sin pods reales:
+  - **Huella SSH estable:** el contenedor es nuevo en cada Start y regenera sus claves de host, así que el Mac ve
+    otra huella y `BatchMode` falla («Host key verification failed»). `runpod_start.sh`, antes de arrancar `sshd`,
+    reutiliza las claves de host guardadas en `$REMOTE_DIR/ssh_host_keys/` o, si no hay, guarda allí las del
+    contenedor. Las privadas se instalan en `/etc/ssh` con modo 600, porque MooseFS ignora `chmod`, como la clave
+    de despliegue en T-220. Nunca se imprimen. Test con directorios temporales: primer arranque guarda; el segundo
+    reutiliza las mismas; los modos son correctos aunque el origen sea `0666`.
+  - **`gpuq fscheck`** (o equivalente) sobre la cola: `flock` exclusivo entre dos procesos (el segundo no lo
+    obtiene mientras el primero lo tiene) y `rename` dentro del directorio, con un resultado verificable (OK/FALLO
+    por prueba) y sin tocar trabajos ni ledger. Tests en disco local.
+  - **Runbook** (`GPU_EXECUTION.md`):
+    - plantilla con Network Volume `padel-data` (US-IL-1) en `/workspace` y sin «Volume disk»;
+    - GPU RTX 4090, o RTX A5000 de reserva (ADR-015), y qué hacer si no hay ninguna;
+    - **un solo pod por cola:** terminar el pod que use `padel-data` antes de arrancar otro sobre él (p. ej. al pasar
+      de la 4090 a la A5000); pararlo no basta. Un `fscheck` OK no autoriza dos pods: ADR-016 sólo acepta un pod y un
+      worker, y la prueba es entre dos procesos del mismo pod;
+    - pasos para mover el pod actual, en el orden de T-227;
+    - la prohibición «no uses un *network volume*» sigue en pie, y el runbook dice que estos pasos no se aplican fuera
+      de T-227 hasta enmendar ADR-016 (quitarla es de T-227).
+  - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
+    lo hace.
+- [ ] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
+  - **(1) Salvar el pod anterior** (terminarlo borra su «Volume disk»), antes de pararlo: cola sin trabajos en
+    `pending/` ni `running/` y sin subidas en curso; `queue/ledger.csv`, resultados no bajados y `/workspace/mlruns`
+    copiados fuera del pod (resultados y `mlruns` admiten descarte decidido y anotado en `docs/progress/T-227.md`); y
+    grabaciones propias borradas o, si se llevan al volumen nuevo, registradas allí en la retención sin ampliar su
+    plazo. Después se para, se quita su nodo de Tailscale y no se vuelve a arrancar mientras el nuevo esté en uso
+    (no comparte volumen con él: sigue en su «Volume disk»);
+  - **(2) pod nuevo** desde la plantilla `padel-gpu` con `padel-data` en `/workspace`, único pod sobre ese volumen, y
+    nodo `padel-gpu` sin `padel-gpu-1`; sin enviar trabajos hasta (3), y `ledger.csv` copiado a su `queue/` antes del
+    primero (si no, el gasto del día vuelve a 0 y el tope de 4 € no se aplica);
+  - **(3)** `gpuq fscheck` en OK con su salida en `docs/progress/T-227.md`, la enmienda de ADR-016 mergeada y, con
+    ella, quitada la prohibición del *network volume* de `docs/architecture/GPU_EXECUTION.md` y de
+    `configs/remote.env.example:6`; la de dos pods sobre una cola se mantiene;
+  - **(4)** clave de despliegue y clon del repo en el volumen; prueba de humo de T-162 (a)–(f) en el pod nuevo (en (f),
+    `autostop` real: `POST` 2xx, `GET` con `EXITED` y pod parado en la consola) y un Stop/Start en el que se anota si
+    migra, `/workspace` se conserva y el Mac no se queja de la huella;
+  - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
+    tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
