@@ -424,13 +424,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   con su versión y su salida; (c) un test exige que todo `uses:` de `.github/workflows/*.yml` sea `@` + SHA de 40 hex
   con la versión en un comentario (hoy fallaría). (c) no admite descarte;
   (d) redirecciones (PO, 2026-12-03: propuesto en `docs/designs/T-220.md` y en la revisión del PR #48): con el
-  transporte real y dos servidores HTTP en 127.0.0.1, un 301, 302, 303, 307 o 308 del `POST` o del `GET` hacia el
-  segundo da `RunPodError`, 0 peticiones al segundo y la parada no se da por confirmada; los tests de T-220 pasan sin
-  relajar aserciones; (e) menores del PR #48: en el paso 3 del runbook, la copia de la clave (`install -m 600`) va
+  transporte real y dos servidores en 127.0.0.1, un 301, 302, 303, 307 o 308 del `POST` o del `GET` hacia el segundo
+  da `RunPodError`, 0 peticiones al segundo y la parada no se da por confirmada. Cada caso exige además que el primero
+  **reciba** la petición: el `POST` y, en los casos del `GET`, el `POST` (contestado 2xx) y el `GET`. El primero va por
+  HTTPS local con certificado de prueba, o por el mecanismo que fije el TL sin relajar la comprobación de `https://` ni
+  la verificación TLS de producción; el segundo debe ser alcanzable (que el 0 no se deba a un certificado no
+  aceptado). Control negativo: con el código de f9f613e fallan al menos el 302 del `POST` y el del `GET`, con su salida
+  en el diario (medido por el PO: allí el segundo recibe un `GET` con `Authorization` y la parada se da por confirmada;
+  sólo 307 y 308 del `POST` ya dan error). Los tests de T-220 pasan sin relajar aserciones; (e) menores del PR #48: en el paso 3 del runbook, la copia de la clave (`install -m 600`) va
   antes del `git clone` (test de orden sobre el texto), y `test_sc16_las_demas_ordenes_no_ejecutan_rsync` comprueba
   los códigos de salida.
-  Sin `skip` nuevos (`verify_task.py` los rechaza): lo específico de Linux de (a) y (b) se verifica en CI. Los cambios
-  de `.github/workflows/` y `docker/` son rutas de infra. Si no cabe en un paso, el TL reporta por qué letra cortar.
+  Sin `skip` nuevos (`verify_task.py` los rechaza): lo específico de Linux de (a) y (b) se verifica en CI, y el diseño
+  fija qué comprueba ese test en el Mac (nunca un `return` silencioso que cuente como verde). Los cambios de
+  `.github/workflows/` y `docker/` son rutas de infra: el TL decide en el diseño, antes de implementar, el corte entre
+  código de producto e infra y, si no cabe en un paso, por qué letra.
 - [~] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
   en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
