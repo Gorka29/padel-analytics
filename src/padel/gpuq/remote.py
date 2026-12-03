@@ -220,17 +220,37 @@ class Remote:
             raise RemoteError("dos ficheros con el mismo nombre se pisarían en el pod: renómbralos", 1)
         upload_id = new_id()
         rdir = f"{self.remote_dir}/data/own/{upload_id}"
-        mk = self.ssh(shlex.join(["mkdir", "-p", rdir]))
-        if mk.returncode != 0:
-            raise RemoteError(mk.stderr.decode("utf-8", "replace").strip(), 1)
-        self.rsync([str(p) for p in paths], self._remote_path(f"{rdir}/"))
-        cp = self.ssh(self.gpuq_cmd("retention", "--register", upload_id))
-        if cp.returncode != 0:
-            sys.stderr.write(cp.stderr.decode("utf-8", "replace"))
-            return cp.returncode
-        for p in paths:
-            print(f"{rdir}/{p.name}")
-        return 0
+        # La subida cuenta como actividad para la parada por inactividad (T-217): marcador antes del rsync.
+        st = self.ssh(self.gpuq_cmd("activity", "start", upload_id))
+        if st.returncode != 0:
+            msg = st.stderr.decode("utf-8", "replace").strip()
+            raise RemoteError(f"{msg} (¿imagen del pod sin `gpuq activity`?)".strip(), st.returncode)
+        try:
+            mk = self.ssh(shlex.join(["mkdir", "-p", rdir]))
+            if mk.returncode != 0:
+                raise RemoteError(mk.stderr.decode("utf-8", "replace").strip(), 1)
+            self.rsync([str(p) for p in paths], self._remote_path(f"{rdir}/"))
+            cp = self.ssh(self.gpuq_cmd("retention", "--register", upload_id))
+            if cp.returncode != 0:
+                sys.stderr.write(cp.stderr.decode("utf-8", "replace"))
+                return cp.returncode
+            for p in paths:
+                print(f"{rdir}/{p.name}")
+            return 0
+        finally:
+            self._activity_end(upload_id)
+
+    def _activity_end(self, upload_id: str) -> None:
+        """Retira el marcador (una vez, sin reintento). Si falla sólo avisa: caducará solo."""
+        try:
+            cp = self.ssh(self.gpuq_cmd("activity", "end", upload_id))
+            failed = cp.returncode != 0
+            why = cp.stderr.decode("utf-8", "replace").strip() if failed else ""
+        except (RemoteError, OSError) as e:  # nunca cambia el código ni el error del cuerpo
+            failed, why = True, str(e)
+        if failed:
+            print(f"gpuq: AVISO no se pudo retirar el marcador de actividad {upload_id} "
+                  f"(caducará solo): {why}", file=sys.stderr)
 
 
 def _read_job(job_file: str) -> object:

@@ -10,6 +10,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+from . import activity
 from .autostop import AutoStop
 from .config import BudgetNotConfigured, QueueConfig, sync_env_to_file
 from .monitor import top
@@ -47,6 +48,8 @@ def _autostop(q: Queue, once: bool) -> None:
     logging.basicConfig(level=logging.INFO, format="[gpuq autostop] %(message)s")
     if q.config.idle_stop_warning:
         print(f"[gpuq] AVISO: {q.config.idle_stop_warning}", file=sys.stderr)
+    if q.config.activity_ttl_warning:
+        print(f"[gpuq] AVISO: {q.config.activity_ttl_warning}", file=sys.stderr)
     pod, key = os.environ.get("RUNPOD_POD_ID", ""), os.environ.get("RUNPOD_API_KEY", "")
     client = None
     why = None
@@ -84,6 +87,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("top", parents=[common])
     sub.add_parser("autostop", parents=[common]).add_argument("--once", action="store_true")
     sub.add_parser("config-sync", parents=[common])  # entorno del pod -> config.json (T-214)
+    s = sub.add_parser("activity", parents=[common])  # marcador de subida en curso (T-217)
+    s.add_argument("action", choices=("start", "end"))
+    s.add_argument("id")
     s = sub.add_parser("retention", parents=[common])
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--register", metavar="UPLOAD_ID")
@@ -97,6 +103,19 @@ def main(argv: list[str] | None = None) -> int:
         return remote.main(argv[1:])
     args = _parser().parse_args(argv)
     root = _root(args.root)
+    if args.cmd == "activity":  # sin construir la cola: no escribe ni borra nada si el id es inválido
+        if not activity.valid_id(args.id):
+            print(f"gpuq: ERROR id de actividad inválido: {args.id!r}", file=sys.stderr)
+            return 1
+        try:
+            if args.action == "start":
+                activity.start(root, args.id, time.time())
+            else:
+                activity.end(root, args.id)
+        except OSError as e:
+            print(f"gpuq: ERROR {e}", file=sys.stderr)
+            return 1
+        return 0
     q = Queue(QueueConfig.load(root))
     try:
         if args.cmd == "submit":
