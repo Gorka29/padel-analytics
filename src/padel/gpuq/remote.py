@@ -28,6 +28,9 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAlive
 RSYNC_CONN_CODES = (255, 12, 30, 35)
 CONTROL_TIMEOUT_S = 60.0
 TRANSFER_TIMEOUT_S = 6 * 3600.0
+RSYNC_CHECK_TIMEOUT_S = 10.0
+RSYNC_VERSION_RE = re.compile(r"(?m)^rsync\s+version\s+v?(\d+)\.")
+RSYNC_MIN_MAJOR = 3  # `-s` (protect-args) no existe en el `openrsync` de macOS
 EXIT_CONFIG, EXIT_CONN = 4, 3
 
 
@@ -130,6 +133,24 @@ class Remote:
     def ssh(self, remote_cmd: str, input_: bytes | None = None) -> subprocess.CompletedProcess:
         return self._run(self.ssh_argv(remote_cmd), "ssh", input_)
 
+    def _check_rsync(self) -> None:
+        """Falla con código 4 si el `rsync` local no es el de Homebrew (≥ 3): el de macOS no admite `-s`.
+
+        Lista blanca: sólo vale una salida de `--version` que case con «rsync version N.» y N ≥ 3. Comprobación
+        local (sin red ni reintentos), antes de abrir `ssh` para no dejar un `mkdir` a medias en el pod.
+        """
+        path = self._bin("rsync")
+        hint = (f"el rsync de {path} no es compatible (hace falta rsync >= {RSYNC_MIN_MAJOR}, con `-s`): "
+                "instala rsync con Homebrew: brew install rsync")
+        try:
+            cp = subprocess.run([path, "--version"], capture_output=True, shell=False, check=False,
+                                timeout=RSYNC_CHECK_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired):
+            raise RemoteError(hint, EXIT_CONFIG) from None
+        m = RSYNC_VERSION_RE.search(cp.stdout.decode("utf-8", "replace"))
+        if cp.returncode != 0 or not m or int(m.group(1)) < RSYNC_MIN_MAJOR:
+            raise RemoteError(hint, EXIT_CONFIG)
+
     def rsync(self, src: list[str], dst: str, check_code: bool = True) -> subprocess.CompletedProcess:
         ssh_e = shlex.join([self._bin("ssh"), *self.ssh_args()])
         argv = [self._bin("rsync"), "-a", "--partial", "--timeout=60", "-s", "-e", ssh_e, "--", *src, dst]
@@ -161,6 +182,7 @@ class Remote:
         return self.forward("submit", "-", input_=json.dumps(raw).encode("utf-8"))
 
     def fetch(self, job_id: str, dest: str | None) -> int:
+        self._check_rsync()
         cp = self.ssh(self.gpuq_cmd("status", "--json"))
         if cp.returncode != 0:
             sys.stderr.write(cp.stderr.decode("utf-8", "replace"))
@@ -188,6 +210,7 @@ class Remote:
         return 0
 
     def push(self, files: list[str]) -> int:
+        self._check_rsync()
         paths = [Path(os.path.abspath(f)) for f in files]  # absolutas: `a:b` o `-x` no son opciones/hosts
         missing = [str(p) for p in paths if not p.is_file()]
         if missing:
