@@ -90,7 +90,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   que no anota el gasto.
 - **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
-  RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo. — `src/padel/gpuq/remote.py`,
+  RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque
+  `docker/runpod_start.sh` (a `autostop` le llega por stdin). El cliente de la API no sigue redirecciones y `fetch`
+  usa `--safe-links` (T-218). — `src/padel/gpuq/remote.py`,
   `runpod.py`, `worker.py` (`SECRET_ENV`); ADR-020. — Violación: una f-string con una ruta en la orden remota,
   `shell=True`, un bucle de reintentos o la clave en un mensaje de error.
 - **Parada por inactividad** — `gpuq autostop` sólo para el pod con `gpu.lock` tomado y tras comprobar de nuevo que
