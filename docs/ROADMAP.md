@@ -649,7 +649,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `20 0-7 noise_px=3.0 drop=0.25` y `20 7 outliers=3` sin bajar botes ni paredes ni subir FP en ninguna semilla;
   (f) CPU: `ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`, mediana ≤ 1,05× d383107.
   La fracción anulada en datos reales queda fuera de alcance hasta que haya detecciones reales (T-140/T-141).
-- [ ] T-216 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
+- [~] T-216 — Eventos de pelota: ráfagas en el borde del tramo, reflejos y pelota de pista vecina (deps: T-211)
   Con T-211 el escenario «edge» sigue con 12–31 eventos de más por celda (ráfaga pegada al inicio o final del tramo,
   sin segundo escalón) y no se cubren reflejos ni una pelota de la pista vecina. Además, con la ráfaga a una posición
   fija de la imagen (detector enganchado a un marcador, logo o mancha) T-211 mejora poco o nada (medido por el
@@ -664,6 +664,30 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ninguna celda; `ball_events_eval.py` `20 0-7` y `20 8-15` sin subir FP en ninguna semilla; CPU
   (`ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`) mediana ≤ 1,2× d383107. Si (b) o (c)
   necesitan datos reales para fijar parámetros, se entrega lo medible y la parte restante va `[~]` con el motivo.
+  **Bloqueada (2026-12-03, fuera del sprint 9):** no cabe en un paso de 60 min de `dev_loop.sh`; cortada sin entregar
+  (`docs/progress/sprint-9.md`). Hay implementación en la rama local `task/T-216-bordes-estaticas` (484acdf..fd95113,
+  ni en `origin` ni con PR; su `[x]` y su diario no los ha verificado QA). La revisión dio 2 HIGH: HIGH-1, con
+  `outliers=3` anula datos buenos (en los 32 tramos que cambian: aciertos 99→86 de 109, de más 21→33; contribuyen
+  `burst_edge` y `burst_static`); HIGH-2, una semicaja de un solo escalón anula datos reales si la ráfaga supera
+  `burst_max_frames` cerca del borde. Arreglo a medias, sin medir, en el stash «harness: paso 5 interrumpido
+  2026-12-03 01:15:32». No borrar rama ni stash. Los scripts del revisor en `/private/tmp/t216-cv` son efímeros.
+  **División propuesta (la aprueba el usuario; el alta exige clave en `jira_map.json`)**, cada parte en ≤ 60 min por
+  paso, en serie, en rama nueva desde `main` con lo aprovechable de la existente; «antes» = `main` al partir la parte:
+  - **A, medir sin tocar el algoritmo** (deps: T-215; reutiliza fd5b757): `--kind displaced|static|neigh|mirror` y
+    posición W en `ball_events_burst_eval.py`; script versionado que reproduce HIGH-1 (800 golpes
+    `random_shot(outliers=3)`, `default_rng([i, 9])`: aciertos, de más y observaciones buenas anuladas) y HIGH-2
+    (ráfagas L = 14, 16, 20 que empiezan o acaban a 5–7 f del borde, 80 golpes). Criterio: `src/` sin cambios; salida
+    de `displaced` sin opciones nuevas igual que en `main` salvo las líneas de suma; dos ejecuciones dan la misma
+    salida; tabla «antes» completa en el diario, semillas 0–11 y 12–23.
+  - **B, `burst_static` sólo en cajas interiores** (deps: A; parte de 29f9856 y c0727b7): criterio (c) en A y B con
+    semillas 0–11 y 12–23 (la suma con L ≥ 5 sube y ninguna celda baja); `outliers=3` con el script de A: aciertos
+    ≥ «antes», de más ≤ «antes» y observaciones buenas anuladas ≤ «antes»; test de control negativo (tiro i=57) que
+    falla con la versión de fd95113; aciertos de `neigh` y `mirror` sin bajar; (d) sin regresión; el interruptor en
+    `False` reproduce `main` bit a bit (test).
+  - **C, semicajas `burst_edge`, con HIGH-1 y HIGH-2** (deps: B; parte de 29f9856 y a5615ed): criterio (a) con semillas
+    0–11 y 12–23; `outliers=3` como en B con test de control negativo (tiro i=175); HIGH-2: observaciones buenas
+    anuladas ≤ «antes» en cada celda del script de A; (d) sin regresión. Si (a) y los HIGH no son alcanzables a la vez
+    (el revisor midió SC1 = 103 > 95 con leave-one-out), no se entrega el mecanismo: `[~]` con la tabla de variantes.
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
