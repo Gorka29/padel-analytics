@@ -43,7 +43,7 @@ def install(monkeypatch, post, get):
             raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(data))
         return FakeResp(code, data, read[m])
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(runpod, "_open", urlopen)
     return read, seen
 
 

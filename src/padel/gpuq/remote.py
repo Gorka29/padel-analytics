@@ -151,9 +151,13 @@ class Remote:
         if cp.returncode != 0 or not m or int(m.group(1)) < RSYNC_MIN_MAJOR:
             raise RemoteError(hint, EXIT_CONFIG)
 
-    def rsync(self, src: list[str], dst: str, check_code: bool = True) -> subprocess.CompletedProcess:
+    def rsync(self, src: list[str], dst: str, check_code: bool = True,
+              safe_links: bool = False) -> subprocess.CompletedProcess:
+        """`safe_links` (T-218): no crea los enlaces simbólicos que apuntan fuera del árbol recibido. Sólo lo usa
+        `fetch` (lo que llega del pod); la subida no, porque omitiría sin error un vídeo dado como enlace."""
         ssh_e = shlex.join([self._bin("ssh"), *self.ssh_args()])
-        argv = [self._bin("rsync"), "-a", "--partial", "--timeout=60", "-s", "-e", ssh_e, "--", *src, dst]
+        argv = [self._bin("rsync"), "-a", "--partial", "--timeout=60", "-s", "-e", ssh_e,
+                *(["--safe-links"] if safe_links else []), "--", *src, dst]
         cp = self._run(argv, "rsync", timeout=TRANSFER_TIMEOUT_S, conn_codes=RSYNC_CONN_CODES)
         if check_code and cp.returncode != 0:
             raise RemoteError(cp.stderr.decode("utf-8", "replace").strip()
@@ -199,9 +203,10 @@ class Remote:
         out = Path(os.path.abspath(dest if dest else Path("runs") / "gpuq" / job_id))
         (out / "job").mkdir(parents=True, exist_ok=True)
         (out / "out").mkdir(parents=True, exist_ok=True)
-        self.rsync([self._remote_path(f"{self.queue_dir}/{state}/{job_id}/")], f"{out}/job/")
+        self.rsync([self._remote_path(f"{self.queue_dir}/{state}/{job_id}/")], f"{out}/job/",
+                   safe_links=True)
         cp = self.rsync([self._remote_path(f"{self.queue_dir}/runs/{job_id}/out/")], f"{out}/out/",
-                        check_code=False)
+                        check_code=False, safe_links=True)
         if cp.returncode == 23:
             print(f"gpuq: AVISO {job_id} no tiene resultados derivados (out/)", file=sys.stderr)
         elif cp.returncode != 0:

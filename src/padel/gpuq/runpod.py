@@ -29,13 +29,25 @@ class RunPodError(Exception):
     """Fallo de la API; el mensaje ya está redactado."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Ninguna redirección se sigue (llevaría la clave de `Authorization` a otro destino): urllib lanza `HTTPError`."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open(req: urllib.request.Request, timeout: float):
+    """`urlopen` sin redirecciones; el opener se construye por llamada (sin estado global) y con el TLS por defecto."""
+    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+
+
 def _urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes | None,
                       timeout: float) -> tuple[int, bytes]:
     if not url.startswith("https://"):
         raise RunPodError("la API de RunPod sólo se usa por https")
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open(req, timeout) as resp:
             return resp.status, resp.read(_MAX_RESPONSE + 1)
     except urllib.error.HTTPError as e:
         return e.code, e.read(_MAX_RESPONSE + 1)

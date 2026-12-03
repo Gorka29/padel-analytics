@@ -175,9 +175,10 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
    (o bórralo) y reinicia el pod; si sólo editas el fichero, `status` mostrará un tope que el worker no aplica.
 3. **Repositorio en el pod.** El repo es privado: genera en el pod una **clave de despliegue de sólo lectura**
    (`ssh-keygen -t ed25519 -N '' -f /workspace/padel/deploy_key`), añade la pública en GitHub (Deploy keys, sin
-   escritura) y clona con
+   escritura), **copia la clave** con `install -d -m 700 /root/.ssh` e
+   `install -m 600 /workspace/padel/deploy_key /root/.ssh/padel_deploy_key` y **después** clona con
    `git clone -c core.sshCommand="ssh -i /root/.ssh/padel_deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/workspace/padel/known_hosts -o StrictHostKeyChecking=accept-new" <url> /workspace/padel/repo`
-   (antes, copia la clave a `/root/.ssh/padel_deploy_key` con modo 600; el `UserKnownHostsFile` es el mismo del volumen que fija `setup_deploy_key`, así el primer clon y los `fetch` posteriores comparten `known_hosts`). `/workspace` es MooseFS e ignora `chmod`
+   (el `UserKnownHostsFile` es el mismo del volumen que fija `setup_deploy_key`, así el primer clon y los `fetch` posteriores comparten `known_hosts`). `/workspace` es MooseFS e ignora `chmod`
    (la clave queda `0666` y SSH la rechaza): en cada arranque `docker/runpod_start.sh` copia
    `/workspace/padel/deploy_key` a `/root/.ssh/padel_deploy_key` con modo 600 y fija `core.sshCommand` del repo con esa
    copia (`known_hosts` se guarda en `/workspace/padel`, porque `/root/.ssh` se vacía al parar). Los trabajos crean
@@ -228,7 +229,28 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
   `EXITED` se mide en T-162.
 - Una clave del pod sin permiso (403) deja un reintento cada 15 min indefinido y el pod encendido: mira `last_error`
   en `autostop.json` y para el pod a mano.
-- `RUNPOD_API_KEY` y `TS_AUTHKEY` pueden leerse en `/proc/<pid>/environ` por procesos del mismo usuario; `fetch`
-  no usa `--safe-links`; las acciones de GitHub van por tag. Tarea propuesta T-218 (ver `docs/progress/T-214.md`).
+- **Secretos fuera de todo `environ` (T-218).** `docker/runpod_start.sh` se re-ejecuta una vez sin `RUNPOD_API_KEY`
+  ni `TS_AUTHKEY` y se los pasa a sí mismo por el descriptor 3 (variables de shell **no exportadas**); `autostop`
+  recibe la clave por stdin en cada relanzado (`gpuq autostop --api-key-stdin`). Así ni el worker, ni `autostop`, ni
+  `tailscaled`, ni `mlflow`, ni el bash raíz las tienen en `/proc/<pid>/environ` y un trabajo no las encuentra
+  (`tests/test_start_secrets.py`; el barrido de `/proc` sólo corre en Linux, en CI). Residuales **descartados**, con
+  quién puede leerlos: (1) la memoria de bash y de `autostop`: la leen `ptrace` o `/proc/<pid>/mem` del mismo
+  usuario, es decir, **root** (los trabajos corren como root; evitarlo exigiría otro usuario); (2) procesos que no
+  arranca el script (un init de RunPod como PID 1, la terminal web o `docker exec`): los lee cualquier trabajo, que es
+  root; (3) el argv de `tailscale up --authkey=…` (unos segundos, antes de que exista el worker); (4) el `printf`
+  del arranque que alimenta el descriptor 3 (instantes, antes del worker). Comprobación de una persona en T-162, sin
+  imprimir valores: `tr '\0' '\n' </proc/1/environ | cut -d= -f1 | grep -xE 'RUNPOD_API_KEY|TS_AUTHKEY'` no debe
+  imprimir nada; si imprime, el init es ajeno y el residual es real: los trabajos deben ser de confianza. Los valores
+  de los dos secretos no pueden llevar saltos de línea. Tras desplegar, comprueba que `gpuq remote status` no avisa de
+  parada por inactividad desactivada.
+- **`fetch` con `--safe-links` (T-218).** Un enlace simbólico del resultado (`out/`, `job/`) que apunta fuera del árbol
+  recibido no se crea en el Mac (sin error, código 0); un enlace relativo interno se conserva y uno absoluto, aunque
+  apunte a algo interno, tampoco se crea. Medido con rsync 3.5.2 (Homebrew): ver `docs/progress/T-218.md`. No se
+  aplica a la subida (`gpuq remote push`: omitiría sin error un vídeo dado como enlace). Los enlaces creados por un
+  `fetch` anterior no se borran.
+- **Redirecciones (T-218).** El cliente de RunPod no sigue ninguna redirección (3xx): da `RunPodError` y la parada no
+  se da por confirmada; un 3xx legítimo de RunPod deja `last_error` en `autostop.json` y se reintenta. Las acciones de
+  GitHub Actions de `.github/workflows/` van fijadas por SHA (`tests/test_workflow_pins.py`) y no reciben parches
+  solas: actualizarlas es una tarea manual.
 - Un trabajo con `commit` importa el `padel` de `<worktree>/src` (se antepone a `PYTHONPATH`); si el commit no
   tiene `src/`, importa el instalado.

@@ -5,6 +5,18 @@
 # GPUQ_DAILY_BUDGET_EUR (sin ellos el worker no reclama trabajos), GPUQ_IDLE_STOP_MINUTES,
 # GPUQ_REPO y GPUQ_OWN_DATA_DIR. Ningún valor secreto vive en este fichero (ADR-015, ADR-020).
 set -euo pipefail
+# T-218: ni RUNPOD_API_KEY ni TS_AUTHKEY quedan en el `environ` de ningún proceso que arranque este script (un
+# trabajo de la cola lee /proc/<pid>/environ de todos los suyos). `unset` no basta: `environ` es el del `exec` y lo
+# heredan los subshells. Por eso el script se re-ejecuta una vez sin los dos y se los pasa a sí mismo por el
+# descriptor 3 (nunca por fichero ni argv); quedan como variables de shell NO exportadas. Los valores no pueden
+# llevar saltos de línea. Residuales descartados: docs/architecture/GPU_EXECUTION.md.
+if [ "${1:-}" != "--secrets-on-fd3" ]; then
+  exec 3< <(printf '%s\n%s\n' "${RUNPOD_API_KEY:-}" "${TS_AUTHKEY:-}")
+  exec env -u RUNPOD_API_KEY -u TS_AUTHKEY bash "$0" --secrets-on-fd3
+fi
+IFS= read -r RUNPOD_API_KEY <&3 || true
+IFS= read -r TS_AUTHKEY <&3 || true
+exec 3<&-
 REMOTE_DIR="${REMOTE_DIR:-/workspace/padel}"
 Q="$REMOTE_DIR/queue"
 mkdir -p /root/.ssh "$REMOTE_DIR/jobs" "$Q" "$REMOTE_DIR/data/own" /workspace/mlruns
@@ -70,7 +82,7 @@ worker_supervisor &
 # Supervisor de la parada por inactividad: si `gpuq autostop` muere, el pod seguiría cobrando.
 autostop_supervisor() {
   while true; do
-    gpuq autostop --root "$Q" >>/var/log/gpuq-autostop.log 2>&1 || true
+    printf '%s\n' "$RUNPOD_API_KEY" | gpuq autostop --root "$Q" --api-key-stdin >>/var/log/gpuq-autostop.log 2>&1 || true
     echo "gpuq: autostop terminó; se relanza en 10 s" >>/var/log/gpuq-autostop.log
     sleep 10
   done

@@ -223,3 +223,36 @@ def test_sc17_runbook_sin_url_v1_y_con_todos_los_puntos():
         assert needle in text, needle
     assert "pendiente de comprobar en T-162" not in text and "disco local) montado" not in text
     assert "queda `stopped` con `gpu.lock`\n  retenido (el worker no reclama y el pod sigue cobrando)" not in text
+
+
+# -- T-218: runbook paso 3 (SC13) y límites documentados (SC15) --------------------------------------------
+def _runbook() -> str:
+    return (ROOT / "docs" / "architecture" / "GPU_EXECUTION.md").read_text()
+
+
+def _paso3(text: str) -> str:
+    return text[text.index("3. **Repositorio en el pod.**"):text.index("4. **Prueba de humo (T-162).**")]
+
+
+def test_sc13_paso3_copia_la_clave_antes_del_git_clone():
+    paso = _paso3(_runbook())
+    assert paso.count("install -m 600") == 1
+    assert paso.index("install -m 600") < paso.index("git clone")
+    assert "install -d -m 700 /root/.ssh" in paso and "(antes, copia" not in paso
+
+
+def test_sc13_el_test_de_orden_detecta_el_texto_anterior():
+    antiguo = ("3. **Repositorio en el pod.** clona con\n   `git clone -c x`\n   (antes, copia la clave a "
+               "`/root/.ssh/padel_deploy_key` con modo 600)\n4. **Prueba de humo (T-162).**")
+    paso = _paso3(antiguo)
+    assert "install -m 600" not in paso  # el test de orden falla con el texto de antes de T-218
+
+
+def test_sc15_limites_documentados_con_quien_lee_y_la_orden_de_t162():
+    text = _runbook()
+    for needle in ("ptrace", "/proc/<pid>/mem", "PID 1", "`docker exec`", "tailscale up --authkey",
+                   "`printf`", "root",
+                   "tr '\\0' '\\n' </proc/1/environ | cut -d= -f1 | grep -xE 'RUNPOD_API_KEY|TS_AUTHKEY'"):
+        assert needle in text, needle
+    assert "no usa `--safe-links`" not in text and "van por tag" not in text
+    assert "`fetch` con `--safe-links`" in text

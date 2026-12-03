@@ -433,7 +433,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cumplirse no; un marcador ilegible o con hora futura no mantiene encendido el pod más que la caducidad; (d) sin
   marcadores, los tests SC10–SC15 de T-214 y los de T-220 pasan sin cambios; (e) se actualizan los límites conocidos
   de `GPU_EXECUTION.md`.
-- [ ] T-218 — `gpuq` remoto: endurecimiento menor (deps: T-214, T-220)
+- [x] T-218 — `gpuq` remoto: endurecimiento menor (deps: T-214, T-220)
   Propuesta de `docs/progress/T-214.md`; después de T-220, que toca los mismos ficheros. Criterio, sin GPU ni red:
   (a) secretos: un trabajo no encuentra `RUNPOD_API_KEY` ni `TS_AUTHKEY` en `/proc/<pid>/environ` del worker arrancado
   como en `runpod_start.sh` (test en Linux con valores centinela); por cada otro proceso del mismo usuario que los
