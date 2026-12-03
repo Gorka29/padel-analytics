@@ -277,7 +277,7 @@ def test_sc1_linux_barrido_de_proc_ve_los_cinco_procesos_sin_centinelas(full):
 
 def test_parseo_de_cmdline_sin_argumento_vacio_final_en_las_dos_plataformas():
     ns: dict = {}
-    exec(PARSE, ns)  # el mismo código que corre la sonda
+    exec(PARSE, ns)  # noqa: S102 (constante de este fichero); el mismo código que corre la sonda
     raw = b"/usr/bin/python3\0-c\0import time\0tailscaled\0"  # así lo entrega /proc/PID/cmdline
     argv = ns["parse_cmdline"](raw)
     assert argv == ["/usr/bin/python3", "-c", "import time", "tailscaled"]
