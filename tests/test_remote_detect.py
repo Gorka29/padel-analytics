@@ -70,9 +70,15 @@ def det(pod, tmp_path):
     sync_env_to_file(pod.queue.root, {"GPUQ_OWN_DATA_DIR": str(own)})
     e.own = own
     e.flaky = tmp_path / "flaky"
+    e.lost_ack = tmp_path / "lost_ack"
+    e.bad_ack = tmp_path / "bad_ack"
     local = tmp_path / "gpuq local"
     local.write_text(f'#!/bin/sh\nif [ "$2" = status ] && [ -e {shlex.quote(str(e.flaky))} ]; then\n'
                      '  echo "gpuq: ERROR no se puede conectar" >&2; exit 3\nfi\n'
+                     f'if [ "$2" = submit ] && [ -e {shlex.quote(str(e.lost_ack))} ]; then\n'
+                     f'  {shlex.quote(sys.executable)} -m padel.gpuq "$@" >/dev/null; echo "gpuq: ERROR conexión cortada" >&2; exit 3\nfi\n'
+                     f'if [ "$2" = submit ] && [ -e {shlex.quote(str(e.bad_ack))} ]; then\n'
+                     f'  {shlex.quote(sys.executable)} -m padel.gpuq "$@" >/dev/null; echo "ok"; exit 0\nfi\n'
                      f'exec {shlex.quote(sys.executable)} -m padel.gpuq "$@"\n')
     local.chmod(0o755)
     e.local = local
@@ -255,3 +261,26 @@ def test_sc11_salida_antigua_en_el_job_dir_no_se_acepta_como_nueva(det):
     assert r.returncode == 1, r.stderr
     assert not (det.job_dir / "detections.jsonl").exists()
     assert (stale / "detections.jsonl").read_text() == "VIEJO\n"  # no se borra nada ajeno
+
+
+def _aviso_duplicado(err):
+    low = err.lower()
+    return "puede haber quedado en la cola" in low and "gpuq remote status" in low and "cancel" in low
+
+
+def test_sc11_submit_aceptado_y_cliente_sale_con_3_avisa_del_duplicado_y_no_guarda_id(det):
+    det.lost_ack.write_text("")
+    r = run_script(det)
+    assert r.returncode == 3, r.stderr
+    assert len(all_jobs(det)) == 1  # el pod sí lo aceptó
+    assert _aviso_duplicado(r.stderr), r.stderr
+    assert not job_json(det).get("gpuq_id")
+
+
+def test_sc11_respuesta_inesperada_de_la_cola_avisa_del_duplicado_y_no_guarda_id(det):
+    det.bad_ack.write_text("")
+    r = run_script(det)
+    assert r.returncode == 1, r.stderr
+    assert len(all_jobs(det)) == 1
+    assert _aviso_duplicado(r.stderr), r.stderr
+    assert not job_json(det).get("gpuq_id")

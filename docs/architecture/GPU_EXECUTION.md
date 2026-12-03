@@ -216,7 +216,11 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
   aquí usa un `padel` falso, no el pod real. (7) Si el `submit` de `remote_detect.sh` lo acepta el pod y la conexión
   cae antes de guardar `gpuq_id` en `job.json` (o si lanzas dos ejecuciones a la vez sobre el mismo `job_dir`),
   relanzar vuelve a enviar y se cobra dos veces. Antes de relanzar tras un fallo de conexión mira
-  `gpuq remote status` y cancela con `gpuq remote cancel <id>` el trabajo duplicado.
+  `gpuq remote status` y cancela con `gpuq remote cancel <id>` el trabajo duplicado (el script lo avisa en sus mensajes de error de envío).
+  (8) El sondeo de `remote_detect.sh` no tiene tope de duración: con el worker muerto (`pending` sin motivo) o
+  `status --json` ilegible el bucle no acaba (`max_gpu_minutes` sólo cuenta en ejecución y la retención borra el
+  vídeo, no el trabajo), y un `pending` reclamable cuenta como actividad, así que el pod sigue encendido. Si el
+  sondeo no avanza, cancela el trabajo y repara el worker.
 - Un 2xx de la API de parada no basta: `autostop` sólo queda `stopped` (con `gpu.lock` retenido) tras un `GET` que
   muestre `status = EXITED`; si no, **reintenta hasta confirmar** (60 s hasta 15 min, sin abandonar, con el lock
   suelto entre intentos). Residual: un trabajo enviado entre un `stop` aceptado y la parada real puede reclamarse y

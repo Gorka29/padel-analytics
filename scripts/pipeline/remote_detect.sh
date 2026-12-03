@@ -90,9 +90,15 @@ if [ -z "$GPUQ_ID" ]; then
   fi
   SPEC="$(build_spec "$REMOTE_PADEL" "$RVIDEO" "$COMMIT" "$DETECT_MAX_GPU_MINUTES")"
   rc=0; out="$(printf '%s' "$SPEC" | gq submit -)" || rc=$?
-  [ "$rc" -eq 0 ] || { echo "El envío a la cola falló (código $rc)." >&2; exit "$rc"; }
+  [ "$rc" -eq 0 ] || {
+    echo "El envío a la cola falló (código $rc). El trabajo puede haber quedado en la cola: mira 'gpuq remote status' antes de relanzar y cancela el duplicado con 'gpuq remote cancel <id>'." >&2
+    exit "$rc"
+  }
   GPUQ_ID="$(printf '%s\n' "$out" | tail -n 1)"
-  printf '%s' "$GPUQ_ID" | grep -Eq "$ID_RE" || { echo "Respuesta de la cola inesperada." >&2; exit 1; }
+  printf '%s' "$GPUQ_ID" | grep -Eq "$ID_RE" || {
+    echo "Respuesta de la cola inesperada. El trabajo puede haber quedado en la cola: mira 'gpuq remote status' antes de relanzar y cancela el duplicado con 'gpuq remote cancel <id>'." >&2
+    exit 1
+  }
   job_set "$JOB_DIR" gpuq_id "$GPUQ_ID"
 fi
 
