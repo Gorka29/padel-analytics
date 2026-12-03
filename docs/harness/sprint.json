@@ -1,7 +1,7 @@
 {
-  "id": 10,
-  "goal": "Que el pod de RunPod se pare solo y con la parada confirmada (T-220), sin GPU ni red, para que el usuario cierre T-162 y se desbloqueen T-134, T-135 y T-140.",
+  "id": 11,
+  "goal": "Que el pod sirva para trabajo real sin cortes ni fugas evitables (T-217, T-218) y medir los fallos de los eventos de pelota antes de tocar el algoritmo (T-222), sin GPU ni datos.",
   "start": "2026-12-03",
   "end": "2026-12-10",
-  "tasks": ["T-220"]
+  "tasks": ["T-217", "T-218", "T-222"]
 }

@@ -422,7 +422,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   leerlos; (b) `fetch`: el argv de `rsync` lleva `--safe-links` (test de argv) y, con `rsync` real si lo hay, un enlace
   del resultado que apunta fuera no se crea; si un `rsync` admitido no lo soporta, se descarta en `GPU_EXECUTION.md`
   con su versión y su salida; (c) un test exige que todo `uses:` de `.github/workflows/*.yml` sea `@` + SHA de 40 hex
-  con la versión en un comentario (hoy fallaría). (c) no admite descarte.
+  con la versión en un comentario (hoy fallaría). (c) no admite descarte;
+  (d) redirecciones (PO, 2026-12-03: propuesto en `docs/designs/T-220.md` y en la revisión del PR #48): con el
+  transporte real y dos servidores HTTP en 127.0.0.1, un 301, 302, 303, 307 o 308 del `POST` o del `GET` hacia el
+  segundo da `RunPodError`, 0 peticiones al segundo y la parada no se da por confirmada; los tests de T-220 pasan sin
+  relajar aserciones; (e) menores del PR #48: en el paso 3 del runbook, la copia de la clave (`install -m 600`) va
+  antes del `git clone` (test de orden sobre el texto), y `test_sc16_las_demas_ordenes_no_ejecutan_rsync` comprueba
+  los códigos de salida.
+  Sin `skip` nuevos (`verify_task.py` los rechaza): lo específico de Linux de (a) y (b) se verifica en CI. Los cambios
+  de `.github/workflows/` y `docker/` son rutas de infra. Si no cabe en un paso, el TL reporta por qué letra cortar.
 - [~] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
   en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
@@ -442,6 +450,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   2xx; enviar un trabajo y comprobar que el `stop` da 2xx y el pod se para solo (consola de RunPod); anotar la
   evidencia de los dos puntos indirectos. Si la clave da 403, parar el pod a mano y reportarlo: la clave personal no
   entra en el pod (ADR-020). La retención de 7 días se comprueba una semana después de subir un vídeo.
+  **T-220 mergeada (2026-12-03, PR #48):** ya no espera código; falta el despliegue del usuario, con los pasos en
+  `docs/progress/sprint-10.md`. La imagen publicada (ea68655) es anterior a T-220: hay que relanzar `gpu-image`.
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
