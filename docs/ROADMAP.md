@@ -407,6 +407,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
   **Hecha (2026-12-03):** política `accept` guardada por el usuario; `ssh -o BatchMode=yes root@padel-gpu true` funciona
   sin enlace (`docs/progress/T-221.md`).
+- [ ] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-220)
+  Origen: prueba de humo de T-162 (2026-12-03, `docs/progress/T-162.md`). El pod se paró solo, pero tras arrancarlo
+  no había `queue/autostop.json`: el `POST /action stop` mata el contenedor (y a `autostop`) antes del `GET` de
+  confirmación y de escribir `stopped_at`, así que una parada correcta no deja rastro y el runbook (paso f) pide un
+  `stopped_at` que nunca aparecerá. Criterio, con API y reloj falsos, sin red: (a) antes del `POST`, `autostop`
+  escribe en `autostop.json` (en el volumen) `stop_requested_at`, el motivo y los minutos de inactividad, con
+  escritura atómica; (b) al arrancar, `gpuq status` (y `gpuq remote status`) muestra la última parada solicitada; un
+  `stop_requested_at` sin `stopped_at` ni `last_error` se presenta como «parada solicitada» y no como error;
+  (c) un fallo del `POST` o del `GET` sigue dejando `last_error` como hoy; (d) el runbook (`GPU_EXECUTION.md`,
+  paso f) se corrige: la prueba es el pod en pausa en la consola más `stop_requested_at`. Tests: el orden
+  escritura → `POST` (si el proceso muere justo después del `POST`, el fichero ya está), y que la clave nunca
+  aparece en el fichero ni en logs.
 - [x] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
   Propuesta de `docs/progress/T-214.md` (M3). Después de T-220: mismo módulo (`autostop.py`). Criterio, con reloj y API
   falsos, `ssh`/`rsync` falsos, sin GPU ni red: (a) `gpuq remote push` crea un marcador antes del `rsync` y lo retira al
