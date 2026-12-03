@@ -19,10 +19,12 @@
     10 → 19; y el tope anula ráfagas reales en tramos cortos (`trim` N=40, L=12: 65 → 1 de 80).
 - **No hecho, y por qué:**
   - **T-216** (bordes, pelota vecina, posición fija): `[~]`, fuera del sprint. Los pasos que la llevaban se cortaron a
-    los 60,0 min (rc=124). El usuario cuenta dos cortes; `.harness/dev_loop.log` y `ledger.csv` muestran **tres**:
+    los 60,0 min. El usuario cuenta dos cortes; `.harness/dev_loop.log` (rc=124) y `ledger.csv` (`failed`, ≈ 3600 s,
+    sin rc) muestran **tres**:
     2026-12-02 14:18→15:18 (implementación), 16:14→17:14 (fin de la implementación y revisión) y 2026-12-03
-    00:15→01:15 (revisión y arreglo de HIGH). Cada paso llevaba más de un rol, y el diseño junta dos mecanismos con
-    cuatro familias de escenarios. Causa probable, no comprobada: el tamaño de la tarea y los barridos de medida.
+    00:15→01:15 (revisión y arreglo de HIGH). Dos de los tres pasos llevaban más de un rol; el
+    primero, sólo la implementación, también agotó los 60 min. El diseño junta dos mecanismos con cuatro familias de
+    escenarios. Causa probable, no comprobada: el tamaño de la tarea y los barridos de medida.
     - Cifras de su diario (**rama local, no verificado por QA**): eventos de más en borde L ≥ 5 136 → 56; aciertos con
       (u, v) fijo L ≥ 5 A+B 128 → 214 de 216; CPU ×1,01 y ×0,95; pero cajas con `outliers=3` 28 → 32.
     - Hallazgos de la revisión del paso 5 (`.harness/logs/20261203-001530-step5.jsonl`), no reproducidos por QA.
@@ -32,14 +34,15 @@
     - Se conserva: rama `task/T-216-bordes-estaticas` (484acdf..fd95113, sólo en este equipo) y `stash@{0}` (33
       líneas añadidas en `ball_events.py`, sin medir). `/private/tmp/t216-cv` (scripts del revisor) puede
       desaparecer al reiniciar.
-    - División propuesta en el cuerpo de T-216 en el ROADMAP (A: medir; B: `burst_static` interior; C: `burst_edge`).
-      Sin filas nuevas: cada fila exige clave de Jira (`test_real_map_matches_roadmap`) y la división la aprueba el
-      usuario.
+    - El usuario aprobó el 2026-12-03 dividirla: T-222 (medir), T-223 (`burst_static` interior) y T-224
+      (`burst_edge`), con fila en el ROADMAP. T-216 queda `[~]` hasta que se resuelvan.
 - **Durante el sprint:** el usuario desplegó el pod (T-162, PR #46, `docs/progress/T-162.md`): todo bien salvo la
   parada (`rest.runpod.io` no resuelve desde el pod). De ahí T-220 y T-221; T-162 queda `[~]` hasta T-220.
-- **Propuestas sin alta** (esperan clave de Jira con `/sync-jira`): T-217 y T-218 (`docs/progress/T-214.md`), T-219
-  (`docs/progress/T-215.md`), tests herméticos frente a `MLFLOW_TRACKING_URI` («T-222» en la rama de T-216),
-  `bench score` con los motivos de entorno (sprint 7) y la división de T-216.
+- **Altas del 2026-12-03** (aprobadas por el usuario, con claves de Jira por `/sync-jira`): T-217 y T-218
+  (propuestas en `docs/progress/T-214.md`), T-219 (`docs/progress/T-215.md`) y T-222 a T-224. T-217 y T-218 añaden la
+  dependencia T-220 (tocan los mismos ficheros).
+- **Propuestas sin alta** (no aprobadas aún): tests herméticos frente a `MLFLOW_TRACKING_URI` (el diario de la rama
+  de T-216 los llama «T-222»; ese ID ya es de otra tarea) y `bench score` con los motivos de entorno (sprint 7).
 - **Lecciones:** una tarea de algoritmo con varios mecanismos no cabe en un paso con su revisión; a partir de aquí, un
   mecanismo por tarea y la herramienta de medida en una tarea previa. El script «después» debe incluir desde el
   principio un control negativo (`outliers`), no sólo los escenarios que se quieren mejorar.
@@ -54,11 +57,11 @@ Orden:
    ya medible; no se cambia. Si un paso de desarrollo se acerca a 60 min, el orden de trabajo es parada → clave de
    despliegue → `rsync` → runbook y ADR-016, con commits por punto.
 
-**Una sola tarea, no de 3 a 6:** es la única elegible sin quitar etiquetas. Candidatas si el usuario las aprueba y
-tienen clave de Jira: la parte A de T-216, los tests herméticos y T-217.
+**Una sola tarea, no de 3 a 6:** decisión del usuario del 2026-12-03 («El sprint 10 se queda sólo con T-220»). T-219
+y T-222 quedan elegibles en el backlog, pero fuera de este sprint.
 
 Fuera, con motivo:
-- T-216: `[~]`, pendiente de aprobar la división.
+- T-216: `[~]`, dividida; T-217, T-218, T-219, T-222, T-223 y T-224 no entran (decisión del usuario).
 - T-162 (`#human #gpu`, `[~]`): espera a T-220; después, despliegue y prueba real del usuario.
 - T-134, T-135, T-140 (`#gpu`): dependen de T-162. T-221 (`#human`): consola de Tailscale.
 - El resto de `#human`, `#data` y `#hold`: sin cambios respecto al sprint 9.

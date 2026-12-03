@@ -405,6 +405,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
   Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
   (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
+- [ ] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
+  Propuesta de `docs/progress/T-214.md` (M3). Después de T-220: mismo módulo (`autostop.py`). Criterio, con reloj y API
+  falsos, `ssh`/`rsync` falsos, sin GPU ni red: (a) `gpuq remote push` crea un marcador antes del `rsync` y lo retira al
+  acabar, también si falla; con el marcador vigente, 0 llamadas a `stop_pod` con la cola vacía hasta que se retira o
+  caduca; (b) lo mismo para un `padel detect` directo, o `remote_detect.sh` lo envía como trabajo de la cola (test de
+  lo que se elija); (c) la caducidad es configurable (valor por defecto en el diseño): justo antes impide parar y al
+  cumplirse no; un marcador ilegible o con hora futura no mantiene encendido el pod más que la caducidad; (d) sin
+  marcadores, los tests SC10–SC15 de T-214 y los de T-220 pasan sin cambios; (e) se actualizan los límites conocidos
+  de `GPU_EXECUTION.md`.
+- [ ] T-218 — `gpuq` remoto: endurecimiento menor (deps: T-214, T-220)
+  Propuesta de `docs/progress/T-214.md`; después de T-220, que toca los mismos ficheros. Criterio, sin GPU ni red:
+  (a) secretos: un trabajo no encuentra `RUNPOD_API_KEY` ni `TS_AUTHKEY` en `/proc/<pid>/environ` del worker arrancado
+  como en `runpod_start.sh` (test en Linux con valores centinela); por cada otro proceso del mismo usuario que los
+  conserve (PID 1, `autostop`), se quitan con test o se descarta en `GPU_EXECUTION.md` con el motivo y quién podría
+  leerlos; (b) `fetch`: el argv de `rsync` lleva `--safe-links` (test de argv) y, con `rsync` real si lo hay, un enlace
+  del resultado que apunta fuera no se crea; si un `rsync` admitido no lo soporta, se descarta en `GPU_EXECUTION.md`
+  con su versión y su salida; (c) un test exige que todo `uses:` de `.github/workflows/*.yml` sea `@` + SHA de 40 hex
+  con la versión en un comentario (hoy fallaría). (c) no admite descarte.
 - [~] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
   en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
@@ -671,23 +689,56 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `burst_edge` y `burst_static`); HIGH-2, una semicaja de un solo escalón anula datos reales si la ráfaga supera
   `burst_max_frames` cerca del borde. Arreglo a medias, sin medir, en el stash «harness: paso 5 interrumpido
   2026-12-03 01:15:32». No borrar rama ni stash. Los scripts del revisor en `/private/tmp/t216-cv` son efímeros.
-  **División propuesta (la aprueba el usuario; el alta exige clave en `jira_map.json`)**, cada parte en ≤ 60 min por
-  paso, en serie, en rama nueva desde `main` con lo aprovechable de la existente; «antes» = `main` al partir la parte:
-  - **A, medir sin tocar el algoritmo** (deps: T-215; reutiliza fd5b757): `--kind displaced|static|neigh|mirror` y
-    posición W en `ball_events_burst_eval.py`; script versionado que reproduce HIGH-1 (800 golpes
-    `random_shot(outliers=3)`, `default_rng([i, 9])`: aciertos, de más y observaciones buenas anuladas) y HIGH-2
-    (ráfagas L = 14, 16, 20 que empiezan o acaban a 5–7 f del borde, 80 golpes). Criterio: `src/` sin cambios; salida
-    de `displaced` sin opciones nuevas igual que en `main` salvo las líneas de suma; dos ejecuciones dan la misma
-    salida; tabla «antes» completa en el diario, semillas 0–11 y 12–23.
-  - **B, `burst_static` sólo en cajas interiores** (deps: A; parte de 29f9856 y c0727b7): criterio (c) en A y B con
-    semillas 0–11 y 12–23 (la suma con L ≥ 5 sube y ninguna celda baja); `outliers=3` con el script de A: aciertos
-    ≥ «antes», de más ≤ «antes» y observaciones buenas anuladas ≤ «antes»; test de control negativo (tiro i=57) que
-    falla con la versión de fd95113; aciertos de `neigh` y `mirror` sin bajar; (d) sin regresión; el interruptor en
-    `False` reproduce `main` bit a bit (test).
-  - **C, semicajas `burst_edge`, con HIGH-1 y HIGH-2** (deps: B; parte de 29f9856 y a5615ed): criterio (a) con semillas
-    0–11 y 12–23; `outliers=3` como en B con test de control negativo (tiro i=175); HIGH-2: observaciones buenas
-    anuladas ≤ «antes» en cada celda del script de A; (d) sin regresión. Si (a) y los HIGH no son alcanzables a la vez
-    (el revisor midió SC1 = 103 > 95 con leave-one-out), no se entrega el mecanismo: `[~]` con la tabla de variantes.
+  **Dividida (usuario, 2026-12-03)** en T-222 (medir), T-223 (posición fija) y T-224 (borde), en ese orden y en rama
+  nueva desde `main` con lo aprovechable de la existente. Se cierra cuando se resuelvan las tres. Los tests
+  herméticos que el diario de la rama llamaba «T-222» no están dados de alta y ese ID ya no es suyo.
+- [ ] T-219 — Eventos de pelota: cajas falsas del cúbico fuera de muestra y potencia con huecos (deps: T-215)
+  Propuesta de `docs/progress/T-215.md`; el criterio (f) es el de «ronda de revisión 2, precisiones», que sustituye a
+  los anteriores. Con grado 3 hay cajas falsas de 10–12 f con un contacto en cada borde fuera de las semillas de T-215
+  y el tope 0,25 anula ráfagas reales en tramos cortos. Criterio en `padel.sim`, sin datos, «antes» = ea2d0bf (`main`
+  con T-215), cifras en `docs/progress/T-219.md`. Caja falsa = ninguna observación con error > max(8 px, 5·noise_px)
+  frente a `cam.project(xyz)`:
+  (a) un script versionado cuenta cajas falsas y en HEAD no superan las que él mismo dé en d383107, en nominal 16–99,
+  `noise_px=0.3` 8–39, `friction=(0.7,0.9)` 8–39 y `outliers=3` 8–23 (diario: 0 en ruido y rozamiento, 10 en
+  `outliers=3`). Tests del gate con (semilla 28, tiro 14) y (38, 7), sin caja, que fallan en ea2d0bf;
+  (b) 0 cajas en nominal 0–15;
+  (c) `ball_events_burst_power.py power --drops 0.25 --mags 15 --lengths 5,7,10`: ≥ 27/42/48 de 80;
+  (d) `ball_events_burst_eval.py --positions A,B --lengths 2,3,5,7,10` sin bajar aciertos ni subir eventos de más en
+  ninguna celda, y `ball_events_eval.py` `20 0-7`, `20 8-15`, `20 0-7 noise_px=3.0 drop=0.25` y `20 7 outliers=3` sin
+  bajar botes ni paredes ni subir FP en ninguna semilla; tests SC6/SC7 de T-215 en verde;
+  (e) `ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`, mediana ≤ 1,05× ea2d0bf;
+  (f1) `ball_events_burst_power.py trim --frames N --mag 60 --drop 0.1 --lengths 10,12` con el tope activo, aciertos
+  de 80: N=40 ≥ 64/60 y N=32 ≥ 21/22, con `bad` = 0; (f2) `trim --frames N --mag 60 --lengths 6,7`: con `--drop 0.1`,
+  N=32 ≥ 30/42 y N=34 ≥ 46/55; con `--drop 0`, N=32 ≥ 57/59 y N=34 L=7 ≥ 73. Si no se alcanzan todos a la vez: `[~]`
+  con la tabla de variantes.
+- [ ] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
+  Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
+  con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la
+  salida de `main` salvo las líneas de suma; (b) script versionado de control negativo HIGH-1 (800 golpes
+  `random_shot(outliers=3)`, ruido 1 px, `drop=0.1`, `default_rng([i, 9])`: tramos que cambian, aciertos, de más y
+  observaciones buenas anuladas) y HIGH-2 (ráfaga desplazada de 25 px y ángulo aleatorio, L = 14, 16, 20, que empieza
+  o acaba a 5–7 f del borde, 80 golpes, `default_rng([i, 5])`: cajas mayoritariamente sobre datos reales);
+  (c) el de (b) sobre fd95113, con sus interruptores a `False` frente a por defecto, reproduce HIGH-1 (32 tramos,
+  aciertos 99→86 de 109, de más 21→33) y HIGH-2 (cerca del inicio L=14 3→35 y L=20 6→39; cerca del final L=14 5→24 y
+  L=20 7→28), o el diario explica la diferencia; (d) dos ejecuciones dan la misma salida; (e) tabla «antes» de
+  `main` (todos los escenarios, semillas 0–11 y 12–23, L = 2, 3, 5, 7, 10) en `docs/progress/T-222.md`.
+- [ ] T-223 — Eventos de pelota: ráfaga en posición fija, sólo cajas interiores (`burst_static`) (deps: T-222)
+  Parte B de T-216 (parte de 29f9856 y c0727b7, sin semicajas). «Antes» = `main` al partir la tarea, escenarios y
+  scripts de T-222, semillas 0–11 y 12–23 por separado. Criterio: (a) `static` A y B: la suma de aciertos con L ≥ 5
+  sube y ninguna celda baja; (b) HIGH-1 con `outliers=3`: aciertos ≥, y de más y observaciones buenas anuladas ≤,
+  «antes», con un test de control negativo (golpe i=57) que falla con `burst_static` de fd95113; (c) `neigh` (−12 y
+  12) y `mirror`: ningún acierto baja en ninguna celda; (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
+  (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
+  último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
+- [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+  Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223. Criterio:
+  (a) `displaced` `edge` + `edge_end`: la suma de eventos de más con L ≥ 5 baja ≥ 30 % y ningún acierto baja en ninguna
+  celda, en 0–11 y en 12–23; (b) HIGH-1 como T-223 (b), con test de control negativo (golpe i=175) que falla con
+  `burst_edge` de fd95113; (c) HIGH-2: las cajas mayoritariamente sobre datos reales no superan «antes» en ninguna
+  celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
+  `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
+  de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
+
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
