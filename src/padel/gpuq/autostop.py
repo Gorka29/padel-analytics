@@ -2,7 +2,8 @@
 
 Inactiva ⇔ `running/` vacío y ningún pendiente reclamable (sin `blocked.json`). Al llegar a `idle_s` toma
 `flock` NO bloqueante sobre `gpu.lock` (si no puede, el worker está reclamando o ejecutando: no para), vuelve a
-comprobar y llama a la API CON el lock tomado. No mueve trabajos ni escribe en sus directorios.
+comprobar y llama a la API CON el lock tomado y sólo da la parada por
+buena si un `GET` confirma `EXITED`; si no, suelta el lock y reintenta (espera exponencial, sin abandonar). No mueve trabajos ni escribe en sus directorios.
 """
 
 from __future__ import annotations
@@ -124,8 +125,8 @@ class AutoStop:
                 self.client.stop_pod()
             except RunPodError as e:
                 self.failures += 1
-                wait = min(BACKOFF_FIRST_S * 2 ** (self.failures - 1), BACKOFF_MAX_S)
-                self.next_try = t + wait
+                wait = min(BACKOFF_FIRST_S * 2 ** min(self.failures - 1, 10), BACKOFF_MAX_S)
+                self.next_try = self.now() + wait  # desde que vuelven las llamadas (hasta 2 x 30 s)
                 log.error("no se pudo parar el pod (intento %d, reintento en %.0f s): %s",
                           self.failures, wait, e)
                 self._write(last_error=str(e), failures=self.failures, updated_at=iso(t))
@@ -134,7 +135,7 @@ class AutoStop:
             keep = True  # se retiene el lock hasta que el pod muera
             self._lock_fd = fd
             self._write(stopped_at=iso(t), reason=f"inactivo {self.idle_s / 60:g} min")
-            log.info("pod parado por inactividad")
+            log.info("pod parado por inactividad (parada confirmada)")
             return "stopped"
         finally:
             if not keep:
