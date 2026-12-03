@@ -32,9 +32,16 @@ SENTINELS = (RUNPOD_S, TS_S)
 WAIT_S = 120.0  # tope de la espera del trabajo y de la prueba: >= 10x lo medido (unos segundos)
 IS_LINUX = Path("/proc/self/environ").exists()
 
+PARSE = r'''
+def parse_cmdline(raw):
+    # /proc/PID/cmdline termina en NUL: sin quitarlo, argv acaba en "" y " ".join(argv) en un espacio
+    return raw.decode("utf-8", "replace").rstrip("\0").split("\0")
+'''
+
 PROBE = r'''
 import json, os, sys, time
 from pathlib import Path
+''' + PARSE + r'''
 
 out = Path(os.environ["GPUQ_OUTPUT_DIR"])
 dump = Path(os.environ["T218_DUMP"])
@@ -66,7 +73,7 @@ if (proc / "self" / "environ").exists():
         if not d.name.isdigit():
             continue
         try:
-            argv = (d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+            argv = parse_cmdline((d / "cmdline").read_bytes())
             environ = (d / "environ").read_bytes().decode("utf-8", "replace").split("\0")
         except OSError:
             continue  # de otro usuario, o ya terminado
@@ -266,6 +273,17 @@ def test_sc1_linux_barrido_de_proc_ve_los_cinco_procesos_sin_centinelas(full):
         # las mismas cuatro comprobaciones por volcados están en test_sc2.
         assert full.sweep == {"procs": None, "chain": []}
         assert len(full.dumps) == 4 and leaks(full) == []
+
+
+def test_parseo_de_cmdline_sin_argumento_vacio_final_en_las_dos_plataformas():
+    ns: dict = {}
+    exec(PARSE, ns)  # el mismo código que corre la sonda
+    raw = b"/usr/bin/python3\0-c\0import time\0tailscaled\0"  # así lo entrega /proc/PID/cmdline
+    argv = ns["parse_cmdline"](raw)
+    assert argv == ["/usr/bin/python3", "-c", "import time", "tailscaled"]
+    assert " ".join(argv).endswith("tailscaled")
+    assert ns["parse_cmdline"](b"bash\0/x/s.sh\0") == ["bash", "/x/s.sh"]
+    assert ns["parse_cmdline"](b"") == [""]
 
 
 def test_sc3_el_detector_ve_los_centinelas_si_el_script_no_quita_las_variables(tmp_path):
