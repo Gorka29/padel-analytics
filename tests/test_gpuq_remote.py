@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -343,7 +344,8 @@ def test_sc16_rsync_moderno_transfiere_como_en_t214(pod, tmp_path, monkeypatch, 
     rc, _, err = run(["fetch", done, "--dest", str(tmp_path / "d")], capsys)
     assert rc == 0, err
     argv = sh(pod, "rsync")[0]["argv"]
-    assert argv[:4] == ["-a", "--partial", "--timeout=60", "-s"] and argv[4] == "-e" and argv[6] == "--"
+    assert argv[:4] == ["-a", "--partial", "--timeout=60", "-s"] and argv[4] == "-e"
+    assert argv[6:8] == ["--safe-links", "--"]
     assert "--version" not in [a for c in sh(pod, "rsync") for a in c["argv"]]
 
 
@@ -355,4 +357,73 @@ def test_sc16_las_demas_ordenes_no_ejecutan_rsync(pod, tmp_path, monkeypatch, ca
     jf = tmp_path / "j.json"
     jf.write_text(json.dumps({"command": ["x"], "max_gpu_minutes": 1, "commit": SHA}))
     for argv in (["status"], ["logs", jid], ["cancel", jid], ["resume", jid], ["submit", str(jf)]):
-        run(argv, capsys)
+        rc, _, err = run(argv, capsys)
+        assert rc == 0, (argv, err)
+
+
+# -- T-218 (b): `--safe-links` sólo en `fetch` (SC6, SC7) ---------------------------------------------------
+def test_sc6_fetch_lleva_safe_links_en_sus_dos_llamadas_y_push_no(pod, tmp_path, capsys):
+    done = pod.queue.submit(job("--lines", "1", minutes=100))
+    Worker(pod.queue).run_once()
+    rc, _, err = run(["fetch", done, "--dest", str(tmp_path / "d")], capsys)
+    assert rc == 0, err
+    calls = sh(pod, "rsync")
+    assert len(calls) == 2
+    for c in calls:
+        a = c["argv"]
+        assert "--safe-links" in a and a.index("--safe-links") < a.index("--"), a
+    from padel.gpuq.config import sync_env_to_file
+    own = tmp_path / "pod dir" / "data" / "own"
+    own.mkdir(parents=True)
+    sync_env_to_file(pod.queue.root, {"GPUQ_OWN_DATA_DIR": str(own)})
+    vid = tmp_path / "v.mp4"
+    vid.write_bytes(b"x")
+    rc, _, err = run(["push", str(vid)], capsys)
+    assert rc == 0, err
+    assert "--safe-links" not in sh(pod, "rsync")[-1]["argv"]
+
+
+def _real_rsync() -> str | None:
+    """El `rsync` del sistema, resuelto sin el directorio de los falsos (el primero de PATH que pone `pod`)."""
+    rest = os.environ["PATH"].split(os.pathsep)[1:]
+    return shutil.which("rsync", path=os.pathsep.join(rest))
+
+
+def test_sc7_fetch_con_rsync_real_no_crea_enlaces_que_salen(pod, tmp_path, monkeypatch, capsys):
+    real = _real_rsync()
+    ok = False
+    if real is not None:
+        probe = subprocess.run([real, "--version"], capture_output=True, text=True, check=False)
+        m = remote_mod.RSYNC_VERSION_RE.search(probe.stdout)  # la misma regla que `_check_rsync`
+        ok = probe.returncode == 0 and m is not None and int(m.group(1)) >= remote_mod.RSYNC_MIN_MAJOR
+    done = pod.queue.submit(job("--lines", "1", minutes=100))
+    Worker(pod.queue).run_once()
+    outside = tmp_path / "fuera.txt"
+    outside.write_text("secreto")
+    out = pod.queue.config.runs / done / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "dentro.txt").write_text("hola")
+    (out / "abs_fuera").symlink_to(outside)
+    (out / "rel_fuera").symlink_to("../../../../../../../../fuera.txt")
+    (out / "rel_dentro").symlink_to("dentro.txt")
+    dest = tmp_path / "d"
+    if ok:
+        bindir = tmp_path / "realbin"
+        bindir.mkdir()
+        (bindir / "rsync").symlink_to(real)
+        (bindir / "ssh").write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                                    f'{shlex.quote(str(FAKES / "fake_ssh.py"))} "$@"\n')
+        (bindir / "ssh").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+        for _ in range(2):  # repetir da lo mismo
+            rc, _, err = run(["fetch", done, "--dest", str(dest)], capsys)
+            assert rc == 0, err
+            got = (os.path.lexists(dest / "out" / "abs_fuera"), os.path.lexists(dest / "out" / "rel_fuera"),
+                   (dest / "out" / "rel_dentro").is_symlink() and (dest / "out" / "rel_dentro").read_text() == "hola",
+                   (dest / "out" / "dentro.txt").read_text() == "hola")
+            assert got == (False, False, True, True)
+    else:
+        assert not os.environ.get("CI"), "en CI tiene que haber un rsync >= 3 (T-218 SC7)"
+        rc, _, err = run(["fetch", done, "--dest", str(dest)], capsys)
+        assert rc in (remote_mod.EXIT_CONN, remote_mod.EXIT_CONFIG), err  # sin binario: 3; incompatible: 4
+        assert not os.path.lexists(dest / "out" / "abs_fuera") and not os.path.lexists(dest / "out" / "rel_fuera")
