@@ -405,7 +405,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
   Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
   (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
-- [ ] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
+- [x] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
   Propuesta de `docs/progress/T-214.md` (M3). Después de T-220: mismo módulo (`autostop.py`). Criterio, con reloj y API
   falsos, `ssh`/`rsync` falsos, sin GPU ni red: (a) `gpuq remote push` crea un marcador antes del `rsync` y lo retira al
   acabar, también si falla; con el marcador vigente, 0 llamadas a `stop_pod` con la cola vacía hasta que se retira o
