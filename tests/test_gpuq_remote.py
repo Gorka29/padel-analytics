@@ -307,3 +307,52 @@ def test_h3_ejemplo_real_con_variables_nuevas_vacias_usa_gpuq_por_defecto(tmp_pa
         assert env[k] == "", k
     assert not any(v.startswith("#") for v in env.values())
     assert Remote.load(example).gpuq == ["gpuq"]
+
+
+# -- T-220: `rsync` incompatible (SC15, SC16) ------------------------------------------------------------
+BAD_RSYNC = [
+    {"FAKE_RSYNC_VERSION": "openrsync: protocol version 29\nrsync version 2.6.9 compatible"},
+    {"FAKE_RSYNC_VERSION": "rsync version 2.6.9 compatible"},
+    {"FAKE_RSYNC_VERSION": ""},
+    {"FAKE_RSYNC_VERSION": "rsync  version 3.4.1  protocol version 32", "FAKE_RSYNC_VERSION_RC": "1"},
+    {"FAKE_RSYNC_VERSION_HANG": "1"},
+]
+
+
+@pytest.mark.parametrize("sub", ["fetch", "push"])
+@pytest.mark.parametrize("env", BAD_RSYNC, ids=lambda e: "-".join(f"{k[11:]}={v[:12]}" for k, v in e.items()))
+def test_sc15_rsync_incompatible_es_codigo_4_sin_ssh_ni_transferencias(
+        pod, tmp_path, monkeypatch, capsys, sub, env):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(remote_mod, "RSYNC_CHECK_TIMEOUT_S", 0.5)
+    vid = tmp_path / "v.mp4"
+    vid.write_bytes(b"x")
+    argv = ["fetch", "20261202T010101-aabbccdd"] if sub == "fetch" else ["push", str(vid)]
+    rc, _, err = run(argv, capsys)
+    assert rc == 4 and "brew install rsync" in err
+    assert sh(pod, "ssh") == [] and sh(pod, "rsync") == []
+
+
+@pytest.mark.parametrize("version", ["rsync  version 3.4.1  protocol version 32", "rsync version v3.2.3"])
+def test_sc16_rsync_moderno_transfiere_como_en_t214(pod, tmp_path, monkeypatch, capsys, version):
+    monkeypatch.setenv("FAKE_RSYNC_VERSION", version)
+    q = pod.queue
+    done = q.submit(job("--lines", "1", minutes=100))
+    Worker(q).run_once()
+    rc, _, err = run(["fetch", done, "--dest", str(tmp_path / "d")], capsys)
+    assert rc == 0, err
+    argv = sh(pod, "rsync")[0]["argv"]
+    assert argv[:4] == ["-a", "--partial", "--timeout=60", "-s"] and argv[4] == "-e" and argv[6] == "--"
+    assert "--version" not in [a for c in sh(pod, "rsync") for a in c["argv"]]
+
+
+def test_sc16_las_demas_ordenes_no_ejecutan_rsync(pod, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_RSYNC_VERSION", "openrsync")  # incompatible: si se consultara, fallaría
+    monkeypatch.setattr(remote_mod.Remote, "_check_rsync", lambda self: pytest.fail("no debe consultarse"))
+    q = pod.queue
+    jid = q.submit(job())
+    jf = tmp_path / "j.json"
+    jf.write_text(json.dumps({"command": ["x"], "max_gpu_minutes": 1, "commit": SHA}))
+    for argv in (["status"], ["logs", jid], ["cancel", jid], ["resume", jid], ["submit", str(jf)]):
+        run(argv, capsys)

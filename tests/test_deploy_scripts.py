@@ -115,3 +115,117 @@ def test_m1_autostop_con_supervisor_con_pausa():
     assert "autostop_supervisor()" in text and "autostop_supervisor &" in text
     loop = text[text.index("autostop_supervisor()"):text.index("autostop_supervisor &")]
     assert "gpuq autostop" in loop and "sleep" in loop
+
+
+# -- T-220: clave de despliegue (SC13, SC14) -----------------------------------------------------------
+import os
+import stat
+
+KEY_TEXT = "-----BEGIN-FAKE-----\nSECRETO-DE-PRUEBA-123\n"
+
+
+def _function_text() -> str:
+    m = re.search(r"^setup_deploy_key\(\) \{\n.*?^\}\n", START.read_text(), re.MULTILINE | re.DOTALL)
+    assert m, "falta setup_deploy_key en runpod_start.sh"
+    return m.group(0)
+
+
+def _run_setup(src, ssh_dir, repo):
+    script = (f"set -euo pipefail\n{_function_text()}\n"
+              'setup_deploy_key "$1" "$2" "$3" || echo "AVISO-FALLO rc=$?"\necho FIN\n')
+    return subprocess.run(["bash", "-c", script, "x", str(src), str(ssh_dir), str(repo)],
+                          capture_output=True, text=True, check=False)
+
+
+def _git_repo(path):
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    return path
+
+
+def _ssh_command(repo) -> str:
+    return subprocess.run(["git", "-C", str(repo), "config", "core.sshCommand"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+def _mode(p) -> int:
+    return stat.S_IMODE(os.stat(p).st_mode)
+
+
+def test_sc13_copia_la_clave_con_modo_600_y_configura_el_repo(tmp_path):
+    vol = tmp_path / "vol"
+    vol.mkdir()
+    src = vol / "deploy_key"
+    src.write_text(KEY_TEXT)
+    src.chmod(0o666)
+    ssh_dir, repo = tmp_path / "ssh", _git_repo(tmp_path / "repo")
+    for _ in range(2):  # idempotente
+        r = _run_setup(src, ssh_dir, repo)
+        assert r.returncode == 0 and "FIN" in r.stdout and "AVISO-FALLO" not in r.stdout
+        copy = ssh_dir / "padel_deploy_key"
+        assert copy.read_text() == KEY_TEXT and _mode(copy) == 0o600 and _mode(ssh_dir) == 0o700
+        assert _mode(src) == 0o666 and src.read_text() == KEY_TEXT  # origen intacto
+        cmd = _ssh_command(repo)
+        assert str(copy) in cmd and "IdentitiesOnly=yes" in cmd and "BatchMode=yes" in cmd
+        assert f"UserKnownHostsFile='{vol}/known_hosts'" in cmd and "accept-new" in cmd
+        assert "SECRETO-DE-PRUEBA" not in r.stdout + r.stderr
+    src.write_text(KEY_TEXT + "NUEVA\n")  # rotación: la nueva sustituye a la vieja
+    assert _run_setup(src, ssh_dir, repo).returncode == 0
+    assert (ssh_dir / "padel_deploy_key").read_text().endswith("NUEVA\n")
+    assert _mode(ssh_dir / "padel_deploy_key") == 0o600
+
+
+def test_sc14_sin_clave_no_toca_nada(tmp_path):
+    repo = _git_repo(tmp_path / "repo")
+    r = _run_setup(tmp_path / "no_existe", tmp_path / "ssh", repo)
+    assert r.returncode == 0 and "FIN" in r.stdout and "AVISO-FALLO" not in r.stdout
+    assert not (tmp_path / "ssh").exists()
+    assert subprocess.run(["git", "-C", str(repo), "config", "core.sshCommand"], capture_output=True,
+                          check=False).returncode == 1
+
+
+def test_sc14_sin_repo_copia_y_avisa(tmp_path):
+    src = tmp_path / "deploy_key"
+    src.write_text(KEY_TEXT)
+    r = _run_setup(src, tmp_path / "ssh", tmp_path / "sin_clon")
+    assert r.returncode == 0 and "FIN" in r.stdout and "AVISO-FALLO" not in r.stdout
+    assert (tmp_path / "ssh" / "padel_deploy_key").read_text() == KEY_TEXT
+    assert "clon" in r.stdout + r.stderr
+    assert "SECRETO-DE-PRUEBA" not in r.stdout + r.stderr
+
+
+def test_sc14_repo_corrupto_y_ssh_dir_no_creable_avisan_sin_abortar(tmp_path):
+    src = tmp_path / "deploy_key"
+    src.write_text(KEY_TEXT)
+    bad = tmp_path / "bad"
+    (bad / ".git").mkdir(parents=True)
+    (bad / ".git" / "config").write_text("[core\nbasura")
+    r = _run_setup(src, tmp_path / "ssh", bad)
+    assert "AVISO-FALLO" in r.stdout and "FIN" in r.stdout
+    blocker = tmp_path / "fichero"
+    blocker.write_text("x")
+    r = _run_setup(src, blocker / "ssh", _git_repo(tmp_path / "repo2"))
+    assert "AVISO-FALLO" in r.stdout and "FIN" in r.stdout
+    assert "SECRETO-DE-PRUEBA" not in r.stdout + r.stderr
+
+
+def test_sc14_la_llamada_del_script_no_aborta_y_va_antes_del_worker():
+    text = START.read_text()
+    call = re.search(r'^setup_deploy_key "[^"]+" "[^"]+" "[^"]+" \|\| echo ', text, re.MULTILINE)
+    assert call, "la llamada debe llevar `|| echo` para no abortar bajo set -e"
+    assert "/deploy_key" in call.group(0)
+    assert text.index('export GPUQ_REPO=') < call.start() < text.index("gpuq retention") < text.index("gpuq worker")
+
+
+# -- T-220: runbook (SC17) ----------------------------------------------------------------------------
+def test_sc17_runbook_sin_url_v1_y_con_todos_los_puntos():
+    runbook = ROOT / "docs" / "architecture" / "GPU_EXECUTION.md"
+    text = runbook.read_text()
+    for f in [runbook, *(ROOT / "src").rglob("*.py")]:
+        assert "rest.runpod.io" not in f.read_text(), f
+    for needle in ("api.runpod.io/v2/pods/{id}/action", "brew install rsync", "Tailscale conectada",
+                   "Python ≥ 3.11", "read:packages", "30 GB", "50 GB", "MooseFS", "sin puertos expuestos",
+                   "REMOTE_GPUQ=/opt/conda/bin/gpuq", "core.sshCommand", "`commit`", "no admite\n   `name`",
+                   "locked", "reintenta hasta confirmar", "ADR-016"):
+        assert needle in text, needle
+    assert "pendiente de comprobar en T-162" not in text and "disco local) montado" not in text
+    assert "queda `stopped` con `gpu.lock`\n  retenido (el worker no reclama y el pod sigue cobrando)" not in text

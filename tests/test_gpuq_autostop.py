@@ -26,21 +26,46 @@ class Clock:
         return self.t
 
 
-class FakeApi:
-    """Transporte falso: registra las llamadas; `mode` = ok | 500 | urlerror."""
+def pod_json(status="EXITED", **extra):
+    return json.dumps({"id": "abc123", "status": status, **extra}).encode()
 
-    def __init__(self, mode="ok"):
-        self.mode = mode
+
+class FakeApi:
+    """Transporte falso por método. `post`/`get`: listas de respuestas `(código, cuerpo)`, excepciones (se
+    lanzan) o callables; se consumen en orden y la última se repite. `on_call(method)` se ejecuta antes de
+    responder (adelanta el reloj, etc.). `mode` (T-214) = ok | 500 | urlerror."""
+
+    def __init__(self, mode="ok", post=None, get=None, on_call=None):
         self.calls = []
+        self.on_call = on_call
+        self.script = {"POST": list(post) if post is not None else [(200, b"{}")],
+                       "GET": list(get) if get is not None else [(200, pod_json())]}
+        if mode == "500":
+            self.script["POST"] = [(500, f"error interno {KEY}".encode())]
+        elif mode == "urlerror":
+            self.script["POST"] = [None]
+        self.mode = mode
+
+    @property
+    def posts(self):
+        return [c for c in self.calls if c[0] == "POST"]
+
+    @property
+    def gets(self):
+        return [c for c in self.calls if c[0] == "GET"]
 
     def __call__(self, method, url, headers, body, timeout):
         self.calls.append((method, url, dict(headers), body, timeout))
-        if self.mode == "urlerror":
+        if self.on_call:
+            self.on_call(method)
+        q = self.script[method]
+        item = q.pop(0) if len(q) > 1 else q[0]
+        if item is None:
             import urllib.error
             raise urllib.error.URLError(f"fallo con {headers['Authorization']}")
-        if self.mode == "500":
-            return 500, f"error interno {KEY}".encode()
-        return 200, b"{}"
+        if isinstance(item, BaseException):
+            raise item
+        return item
 
 
 @pytest.fixture
@@ -62,14 +87,14 @@ def test_sc10_para_a_los_30_min_exactos(env):
     a, clock, api = mk(env)
     t0 = clock.t
     clock.t = t0 + 30 * MIN - 1
-    assert a.tick() == "idle" and api.calls == []
+    assert a.tick() == "idle" and api.posts == []
     clock.t = t0 + 30 * MIN
-    assert a.tick() == "stopped" and len(api.calls) == 1
+    assert a.tick() == "stopped" and len(api.posts) == 1
     method, url, headers, _, _ = api.calls[0]
-    assert method == "POST" and url.endswith("/pods/abc123/stop")
+    assert method == "POST" and url.endswith("/pods/abc123/action")
     assert headers["Authorization"] == f"Bearer {KEY}" and KEY not in url
     a.tick()
-    assert len(api.calls) == 1  # una sola parada
+    assert len(api.posts) == 1  # una sola parada
     stopped = json.loads((env[0].root / "autostop.json").read_text())
     assert "stopped_at" in stopped and KEY not in json.dumps(stopped)
 
@@ -81,7 +106,7 @@ def test_sc11_trabajo_en_running_nunca_para(env):
     for _ in range(240):  # 2 h en pasos de 30 s
         clock.t += 30
         assert a.tick() == "active"
-    assert api.calls == []
+    assert api.posts == []
 
 
 def test_sc11_lock_tomado_por_un_worker_real_no_para_y_el_trabajo_termina(env):
@@ -96,7 +121,7 @@ def test_sc11_lock_tomado_por_un_worker_real_no_para_y_el_trabajo_termina(env):
         clock.t += 30
         assert a.tick() in ("active", "busy")
     th.join(20)
-    assert api.calls == []
+    assert api.posts == []
     res = json.loads((q.root / "done" / jid / "result.json").read_text())
     assert res["signal"] is None
 
@@ -109,7 +134,7 @@ def test_sc11_lock_ocupado_sin_running_devuelve_busy(env):
     fcntl.flock(fd, fcntl.LOCK_EX)
     try:
         clock.t += 31 * MIN
-        assert a.tick() == "busy" and api.calls == []
+        assert a.tick() == "busy" and api.posts == []
     finally:
         os.close(fd)
 
@@ -127,7 +152,7 @@ def test_sc12_parada_no_antes_de_fin_de_trabajo_mas_n(env):
         if step == 51:
             os.rename(q.root / "running" / jid, q.root / "done" / jid)
         a.tick()
-        if api.calls and first is None:
+        if api.posts and first is None:
             first = step
     # la inactividad cuenta desde el primer tick que ve la cola vacía (51): nunca antes de fin + 30 min
     assert first == 51 + 30
@@ -139,7 +164,7 @@ def test_sc13_pendiente_bloqueado_no_mantiene_encendido(env):
     jid = q.submit(job("--sleep", "0", minutes=1))
     (q.root / "pending" / jid / "blocked.json").write_text('{"reason": "budget_exhausted"}')
     clock.t += 30 * MIN
-    assert a.tick() == "stopped" and len(api.calls) == 1
+    assert a.tick() == "stopped" and len(api.posts) == 1
 
 
 def test_sc14_api_con_error_reintenta_con_espera_exponencial_y_sin_filtrar_la_clave(
@@ -154,9 +179,9 @@ def test_sc14_api_con_error_reintenta_con_espera_exponencial_y_sin_filtrar_la_cl
         with caplog.at_level(logging.DEBUG):
             for s in range(0, 3 * 3600, 30):
                 clock.t = t0 + s
-                n = len(api.calls)
+                n = len(api.posts)
                 a.tick()
-                if len(api.calls) > n:
+                if len(api.posts) > n:
                     times.append(s)
         gaps = [b - a_ for a_, b in itertools.pairwise(times)]
         assert times[0] == 30 * MIN
@@ -231,7 +256,7 @@ def test_m4_busy_no_reinicia_la_inactividad(env):
     assert a.tick() == "busy"
     os.close(fd)  # el worker ocioso soltó el lock: no había trabajo real
     clock.t += 30
-    assert a.tick() == "stopped" and len(api.calls) == 1  # no hacen falta otros 30 min
+    assert a.tick() == "stopped" and len(api.posts) == 1  # no hacen falta otros 30 min
 
 
 def test_m1_json_anidado_en_la_retencion_no_tumba_el_tick_ni_la_parada(env, tmp_path):
@@ -243,7 +268,7 @@ def test_m1_json_anidado_en_la_retencion_no_tumba_el_tick_ni_la_parada(env, tmp_
     (up / "upload.json").write_text("[" * 200000 + "]" * 200000)  # RecursionError al parsear
     object.__setattr__(q.config, "own_data_dir", own)
     clock.t += 31 * MIN
-    assert a.tick() == "stopped" and len(api.calls) == 1
+    assert a.tick() == "stopped" and len(api.posts) == 1
 
 
 def test_m1_run_sobrevive_a_una_excepcion_del_tick(env, caplog):
@@ -299,3 +324,227 @@ def test_low1_barrido_incompleto_registra_borrados_y_fallos(env, tmp_path, monke
     msgs = [r.getMessage() for r in caplog.records]
     assert any("borrado 20260101T000000-bbbbbbbb" in m for m in msgs)
     assert any("barrido incompleto" in m and "20260101T000000-aaaaaaaa" in m for m in msgs)
+
+
+# -- T-220: parada por la API v2 (SC1–SC10, SC12) -------------------------------------------------
+import fcntl
+import shutil
+import urllib.error
+
+ENVKEY = "ENVSECRET_zzz999"
+POST_URL = "https://api.runpod.io/v2/pods/abc123/action"
+GET_URL = "https://api.runpod.io/v2/pods/abc123"
+
+
+def lock_free(q) -> bool:
+    fd = os.open(q.root / "gpu.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def mk2(tmp_path, **api_kw):
+    q = Queue(make_cfg(tmp_path / "q"))
+    clock = Clock()
+    api = FakeApi(**api_kw)
+    a = AutoStop(q, RunPodClient(KEY, "abc123", transport=api), idle_s=30 * MIN, now=clock,
+                 sleep=lambda s: None)
+    clock.t += 30 * MIN
+    return a, q, clock, api
+
+
+def last_error(q):
+    return json.loads((q.root / "autostop.json").read_text()).get("last_error", "")
+
+
+def test_sc1_post_y_get_exactos_y_stopped_retiene_el_lock(tmp_path):
+    a, q, _clock, api = mk2(tmp_path)
+    assert a.tick() == "stopped"
+    assert [c[0] for c in api.calls] == ["POST", "GET"]
+    m, url, headers, body, _ = api.calls[0]
+    assert (m, url, body) == ("POST", POST_URL, b'{"action": "stop"}')
+    assert headers == {"Authorization": f"Bearer {KEY}", "Accept": "application/json",
+                       "Content-Type": "application/json"}
+    m, url, headers, body, _ = api.calls[1]
+    assert (m, url, body) == ("GET", GET_URL, None)
+    assert headers == {"Authorization": f"Bearer {KEY}", "Accept": "application/json"}
+    assert not lock_free(q)
+    assert a.tick() == "stopped" and len(api.calls) == 2
+    data = json.loads((q.root / "autostop.json").read_text())
+    assert "stopped_at" in data and "last_error" not in data
+
+
+def test_sc2_get_en_marcha_reintenta_con_el_lock_libre_hasta_confirmar(tmp_path):
+    a, q, clock, api = mk2(tmp_path, get=[(200, pod_json("RUNNING")), (200, pod_json("RUNNING")),
+                                          (200, pod_json("EXITED"))])
+    t0, times, results = clock.t, [], []
+    for s in range(0, 600, 30):
+        clock.t = t0 + s
+        n = len(api.posts)
+        r = a.tick()
+        if len(api.posts) > n:
+            times.append(s)
+            results.append(r)
+            if r == "retry":
+                assert lock_free(q)
+        if r == "stopped":
+            break
+    assert results == ["retry", "retry", "stopped"]
+    assert [b - a_ for a_, b in itertools.pairwise(times)] == [60, 120]
+    assert not lock_free(q)
+
+
+NOT_STOPPED = [pod_json(s) for s in ("PROVISIONING", "STARTING", "RUNNING", "ERROR", "TERMINATED",
+                                     "exited", " EXITED", "NUEVO", "", None, 3, ["EXITED"])] + [
+    b'{"id": "abc123"}', b'["EXITED"]', b'"EXITED"', b"", b"{roto", b'{"status": "\xff\xfe"}',
+    b"[" * 200000 + b"]" * 200000]
+
+
+@pytest.mark.parametrize("body", NOT_STOPPED, ids=lambda b: b[:40].decode("latin1"))
+def test_sc3_cualquier_otro_status_cuenta_como_en_marcha(tmp_path, body):
+    a, q, _clock, _api = mk2(tmp_path, get=[(200, body)])
+    assert a.tick() == "retry"
+    assert lock_free(q)
+    assert "stopped_at" not in json.loads((q.root / "autostop.json").read_text())
+
+
+@pytest.mark.parametrize("get", [urllib.error.URLError("sin red"), TimeoutError("lento"), (302, b""),
+                                 (401, b"no"), (404, b"no"), (429, b"no"), (500, b"no")],
+                         ids=str)
+def test_sc4_get_fallido_reintenta(tmp_path, get):
+    a, q, _clock, api = mk2(tmp_path, get=[get])
+    assert a.tick() == "retry" and lock_free(q)
+    assert len(api.gets) == 1
+
+
+@pytest.mark.parametrize("post", [(400, b""), (401, b""), (404, b""), (429, b""), (500, b""),
+                                  urllib.error.URLError("sin red")], ids=str)
+def test_sc5_post_fallido_no_consulta(tmp_path, post):
+    a, q, _clock, api = mk2(tmp_path, post=[post])
+    assert a.tick() == "retry" and lock_free(q)
+    assert len(api.posts) == 1 and api.gets == []
+
+
+@pytest.mark.parametrize("get,expected", [((200, pod_json("EXITED")), "stopped"),
+                                          ((200, pod_json("RUNNING")), "retry"),
+                                          ((500, b"x"), "retry")])
+def test_sc6_409_se_resuelve_con_el_get(tmp_path, get, expected):
+    a, _q, _clock, api = mk2(tmp_path, post=[(409, b'{"error": "conflict"}')], get=[get])
+    assert a.tick() == expected
+    assert len(api.gets) == 1
+
+
+@pytest.mark.parametrize("post,get,what", [((403, b"prohibido"), (200, pod_json()), "parar"),
+                                           ((200, b"{}"), (403, b"prohibido"), "consultar")])
+def test_sc7_403_queda_como_fallo_de_permisos(tmp_path, post, get, what):
+    a, q, _clock, _api = mk2(tmp_path, post=[post], get=[get])
+    assert a.tick() == "retry" and lock_free(q)
+    err = last_error(q)
+    assert "sin permisos" in err and "403" in err and what in err
+
+
+CAUSES = {
+    "500": {"post": [(500, b"x")]},
+    "running": {"get": [(200, pod_json("RUNNING"))]},
+    "red": {"post": [urllib.error.URLError("sin red")]},
+}
+
+
+@pytest.mark.parametrize("cause", CAUSES)
+def test_sc8_diez_fallos_no_abandonan_y_la_espera_no_pasa_de_15_min(tmp_path, cause):
+    a, _q, clock, api = mk2(tmp_path, **CAUSES[cause])
+    t0, times = clock.t, []
+    s = 0
+    while len(times) < 10:
+        clock.t = t0 + s
+        n = len(api.posts)
+        assert a.tick() in ("retry", "idle")
+        if len(api.posts) > n:
+            times.append(s)
+        s += 30
+    assert [b - a_ for a_, b in itertools.pairwise(times)] == [60, 120, 240, 480, 900, 900, 900, 900, 900]
+    api.script["POST"] = [(200, b"{}")]
+    api.script["GET"] = [(200, pod_json())]
+    clock.t = t0 + s + 900
+    assert a.tick() == "stopped"
+
+
+def test_sc8_contador_enorme_no_desborda(tmp_path):
+    a, _q, clock, api = mk2(tmp_path, post=[(500, b"x")])
+    a.failures = 1500
+    assert a.tick() == "retry"
+    assert a.next_try - clock.t == 900
+    api.script["POST"] = [(200, b"{}")]
+    clock.t += 900
+    assert a.tick() == "stopped"
+
+
+@pytest.mark.parametrize("kind", ["pending", "running"])
+def test_sc9_trabajo_entre_intentos_bloquea_y_exige_idle_completo(tmp_path, kind):
+    a, q, clock, api = mk2(tmp_path, get=[(200, pod_json("RUNNING"))])
+    assert a.tick() == "retry"
+    clock.t += 5 * MIN
+    path = q.root / "pending" / q.submit(job("--sleep", "0", minutes=1)) if kind == "pending" else (
+        q.root / "running" / "J1")
+    path.mkdir(exist_ok=True)
+    n = len(api.posts)
+    for _ in range(10):
+        clock.t += 30
+        assert a.tick() == "active"
+    assert len(api.posts) == n
+    shutil.rmtree(path)
+    assert a.tick() == "idle"
+    clock.t += 30 * MIN - 30
+    assert a.tick() == "idle" and len(api.posts) == n
+    clock.t += 30
+    assert a.tick() == "retry" and len(api.posts) == n + 1
+
+
+def test_sc10_la_espera_cuenta_desde_que_vuelve_la_llamada(tmp_path):
+    box = {}
+    a, _q, clock, api = mk2(tmp_path, get=[(200, pod_json("RUNNING"))],
+                           on_call=lambda m: box["c"].__setattr__("t", box["c"].t + 60))
+    box["c"] = clock
+    starts, t_ret = [], None
+    orig = api.on_call
+    api.on_call = lambda m: (starts.append(clock.t) if m == "POST" else None, orig(m))
+    for _ in range(60):
+        n = len(api.posts)
+        a.tick()
+        if len(api.posts) > n:
+            if t_ret is not None:
+                assert starts[-1] >= t_ret + 60
+            t_ret = clock.t
+        clock.t += 30
+        if len(starts) == 3:
+            break
+    assert len(starts) == 3
+
+
+def test_sc12_la_clave_no_aparece_en_ninguna_salida(tmp_path, caplog, capsys):
+    long_body = ("A" * 190 + KEY + "B" * 50).encode()
+    scenarios = [
+        {"post": [(500, long_body)]},
+        {"post": [(403, long_body)]},
+        {"post": [urllib.error.URLError(f"x {KEY}")]},
+        {"get": [(200, pod_json("RUNNING", env={"SECRET": ENVKEY, "K": KEY}))]},
+        {"get": [(200, pod_json(KEY + "x", env={"SECRET": ENVKEY}))]},
+        {"get": [(500, long_body)]},
+        {"get": [(200, b'{"env": {"S": "' + ENVKEY.encode() + b'"}')]},
+    ]
+    for i, sc in enumerate(scenarios):
+        a, q, _clock, api = mk2(tmp_path / str(i), **sc)
+        with caplog.at_level(logging.DEBUG):
+            assert a.tick() == "retry"
+        out = capsys.readouterr()
+        blob = "\n".join([caplog.text, out.out, out.err, repr(a.client),
+                          (q.root / "autostop.json").read_text(), *(c[1] for c in api.calls)])
+        with pytest.raises(RunPodError) as ei:
+            a.client.stop_pod()
+        blob += str(ei.value) + repr(ei.value)
+        assert KEY not in blob and ENVKEY not in blob, i
+        caplog.clear()

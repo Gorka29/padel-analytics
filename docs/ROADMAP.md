@@ -357,7 +357,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (incluida la API key de RunPod), y coherente con `gpuq` (EUR, no USD).
   - **Runbook para T-162** en `GPU_EXECUTION.md`: plantilla del pod (imagen, volumen en `/workspace`, variables
     `TS_AUTHKEY={{ RUNPOD_SECRET_tailscale_authkey }}`, `SSH_PUBLIC_KEY`, presupuesto), y la prueba de humo.
-- [ ] T-220 — `gpuq` en RunPod: parada por la API v2 y arreglos del despliegue hallados en la prueba de humo de T-162 (deps: T-214)
+- [x] T-220 — `gpuq` en RunPod: parada por la API v2 y arreglos del despliegue hallados en la prueba de humo de T-162 (deps: T-214)
   Origen: prueba de humo de T-162 (2026-12-02, `docs/progress/T-162.md`). Criterio, sin GPU, sin red y sin pods
   reales (API, `ssh`, `rsync` y reloj simulados):
   - **Parada (bloquea T-162):** `autostop` usa la API v2 de RunPod: `POST https://api.runpod.io/v2/pods/{id}/action`

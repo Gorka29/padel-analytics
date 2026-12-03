@@ -1,7 +1,7 @@
 # Ejecución remota en GPU (Mac mini → pod de RunPod con RTX 4090)
 
-Estado: **código hecho (T-161, T-206, T-214); despliegue real pendiente (T-162)**. Nada instalado ni lanzado en
-ninguna máquina ni pod. Las secciones del PC con la RTX 3080 en WSL2 son el plan aplazado (ADR-015).
+Estado: **código hecho (T-161, T-206, T-214, T-220); despliegue real hecho a medias (T-162: falta repetir la
+parada por inactividad con la API v2)**. Este documento no instala ni lanza nada. Las secciones del PC con la RTX 3080 en WSL2 son el plan aplazado (ADR-015).
 
 > **Actualización 2026-12-02 (T-214, ADR-020):** el host de la cola es el **pod de RunPod** (RTX 4090,
 > presupuesto inicial de 4 €/día, grabaciones propias autorizadas en el volumen del pod). Donde el diagrama
@@ -40,7 +40,7 @@ gpuq remote status / logs   ──ssh──▶ worker (1 proceso, flock $REMOTE_
 gpuq remote cancel <id>     ──ssh──▶   └─ ejecuta en su propio process group, en worktrees/<sha>
 gpuq remote fetch <id>      ◀─rsync─ queue/done/<id>/ y queue/runs/<id>/out/ (los ckpt/ no se traen)
 gpuq remote push <vídeo>    ──rsync─▶ data/own/<upload-id>/ (retención 7 días)
-                                       gpuq autostop: cola vacía N min → API de RunPod → pod parado
+                                       gpuq autostop: cola vacía N min → API v2 de RunPod → pod parado (confirmado con un GET)
 MLflow server (Mac)  ◀─HTTP── el trabajo registra parámetros, métricas y artefactos
                               nvidia-smi --query-gpu … -l 1 → gpu.csv (por trabajo)
 ```
@@ -123,14 +123,26 @@ sesión) no entra en el ledger y lo acota la parada por inactividad.
 
 ## Runbook de despliegue (T-162)
 
-Lo hace una persona; el código está en T-214 (ADR-020).
+Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
+
+**Requisitos del Mac:**
+- App de **Tailscale conectada** a la misma tailnet que el pod (sin ella `ssh root@padel-gpu` no resuelve).
+- **`rsync` de Homebrew** (`brew install rsync`): el de macOS (`openrsync`) no admite `-s` y `gpuq remote fetch`/`push`
+  salen con código 4 y ese mensaje.
+- Una **copia aparte del repo** (p. ej. `~/padel-ops`, en `main`) con su venv de **Python ≥ 3.11** y `pip install -e .`;
+  desde ahí se ejecuta `gpuq remote …` con el fichero de configuración remota (no versionado).
 
 1. **Imagen.** Disparar a mano el workflow `gpu-image` (GitHub Actions, `workflow_dispatch`): publica
    `ghcr.io/<owner>/padel-gpu:<sha>` y `:latest` (`docker/Dockerfile.gpu`, que instala `gpuq`). Sin secretos en la
    imagen.
-2. **Plantilla del pod.** Imagen anterior; GPU RTX 4090; **volumen de pod (disco local) montado en `/workspace`**,
-   no un *network volume* (ADR-016 exige `flock`/`rename` locales; `gpuq` avisa si lo detecta en NFS/FUSE);
-   puertos: SSH sólo por Tailscale (no se expone ninguno), MLflow 5000 sólo dentro de la tailnet. Variables:
+2. **Plantilla del pod.** Imagen anterior (privada: en «Container Registry Auth» de RunPod, un token de GitHub de
+   **sólo `read:packages`**); GPU RTX 4090; **disco de contenedor 30 GB** y **«Volume disk» de 50 GB en `/workspace`**,
+   sin puertos expuestos (SSH sólo por Tailscale; MLflow 5000 sólo dentro de la tailnet). El «Volume disk» **no es
+   un disco local**: en T-162 resultó ser MooseFS (`fuse`) y ADR-016 (enmienda de T-220) lo acepta en la fase 0
+   **sólo con un pod y un worker**; no uses un *network volume* ni dos pods sobre la misma cola. `gpuq` seguirá
+   avisando por el sistema de ficheros de red. El disco de contenedor se vacía al parar el pod; `/workspace` no.
+   **No bloquees (`locked`) el pod en la consola:** la parada por la API fallaría y se reintentaría para siempre.
+   Variables:
 
    | Variable | Valor |
    |---|---|
@@ -147,8 +159,9 @@ Lo hace una persona; el código está en T-214 (ADR-020).
    RunPod inyecta `RUNPOD_POD_ID` y una `RUNPOD_API_KEY` limitada al pod: **la API key personal no entra en el
    pod**. En el Mac, `configs/remote.env` (ignorado por git) lleva `RUNPOD_HOST`, `RUNPOD_USER`,
    `RUNPOD_SSH_KEY`, `REMOTE_DIR` y, si se usa, `REMOTE_GPUQ`; se parte de `configs/remote.env.example`.
-   `REMOTE_GPUQ` debe ser una **ruta absoluta** (p. ej. `/opt/conda/bin/gpuq`): el `PATH` de una sesión SSH puede no
-   incluir el de conda (pendiente de comprobar en T-162).
+   `REMOTE_GPUQ` debe ser una **ruta absoluta**: `REMOTE_GPUQ=/opt/conda/bin/gpuq` (esa ruta existe en el pod, T-162); el
+   `PATH` de una sesión SSH puede no incluir el de conda. De T-162 consta que existe y que `gpuq remote status`
+   respondió; no consta el valor de `REMOTE_GPUQ` que se usó.
 
    Las sesiones SSH no heredan el entorno de la plantilla. Al arrancar, `gpuq config-sync` copia a
    `queue/config.json` las rutas, el presupuesto y la inactividad recibidos (sólo claves ausentes, sólo valores
@@ -156,12 +169,22 @@ Lo hace una persona; el código está en T-214 (ADR-020).
    `autostop` (y gana sobre el fichero cuando existe); editar `config.json` sólo cambia lo que ven las sesiones SSH
    (`gpuq remote status`). Para bajar un tope (presupuesto, inactividad) cambia la plantilla **y** `queue/config.json`
    (o bórralo) y reinicia el pod; si sólo editas el fichero, `status` mostrará un tope que el worker no aplica.
-3. **Repositorio en el pod.** `git clone <url> /workspace/padel/repo` una vez; los trabajos crean
-   `worktrees/<sha>` a partir de él (`git fetch origin <sha>` si el commit no está). Un trabajo debe llevar el SHA
-   completo (40 hex) y haberse publicado en `origin`.
-4. **Prueba de humo (T-162).** (a) comprobar que el pod tiene `RUNPOD_POD_ID` y `RUNPOD_API_KEY` y que el
-   endpoint REST de parada (`POST https://rest.runpod.io/v1/pods/{id}/stop`, constante `BASE_URL` en
-   `runpod.py`) responde; (b) `gpuq remote status` muestra el presupuesto; (c) enviar un trabajo `nvidia-smi`
+3. **Repositorio en el pod.** El repo es privado: genera en el pod una **clave de despliegue de sólo lectura**
+   (`ssh-keygen -t ed25519 -N '' -f /workspace/padel/deploy_key`), añade la pública en GitHub (Deploy keys, sin
+   escritura) y clona con
+   `git clone -c core.sshCommand="ssh -i /root/.ssh/padel_deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/workspace/padel/known_hosts -o StrictHostKeyChecking=accept-new" <url> /workspace/padel/repo`
+   (antes, copia la clave a `/root/.ssh/padel_deploy_key` con modo 600; el `UserKnownHostsFile` es el mismo del volumen que fija `setup_deploy_key`, así el primer clon y los `fetch` posteriores comparten `known_hosts`). `/workspace` es MooseFS e ignora `chmod`
+   (la clave queda `0666` y SSH la rechaza): en cada arranque `docker/runpod_start.sh` copia
+   `/workspace/padel/deploy_key` a `/root/.ssh/padel_deploy_key` con modo 600 y fija `core.sshCommand` del repo con esa
+   copia (`known_hosts` se guarda en `/workspace/padel`, porque `/root/.ssh` se vacía al parar). Los trabajos crean
+   `worktrees/<sha>` a partir del clon (`git fetch origin <sha>` si el commit no está). Un trabajo debe llevar
+   `commit` con el SHA completo (40 hex, publicado en `origin`): `gpuq remote submit` lo exige, y `job.json` **no admite
+   `name`**.
+4. **Prueba de humo (T-162).** (a) comprobar que el pod tiene `RUNPOD_POD_ID` y `RUNPOD_API_KEY` y que la API v2
+   (`GET https://api.runpod.io/v2/pods/{id}` y `POST https://api.runpod.io/v2/pods/{id}/action` con
+   `{"action": "stop"}`, constante `BASE_URL` en `runpod.py`) responde **con la clave del pod**, no con la personal
+   (sin verificar: puede dar 403; en ese caso `autostop.json` trae `last_error` con «sin permisos»: para el pod a mano
+   y repórtalo); (b) `gpuq remote status` muestra el presupuesto; (c) enviar un trabajo `nvidia-smi`
    (`gpuq remote submit`) → termina en `done/`; (d) `gpuq remote fetch <id>` trae `job/result.json` y `out/`;
    (e) hay una fila en `ledger.csv`; (f) el pod se para solo tras `GPUQ_IDLE_STOP_MINUTES` sin trabajo
    (`autostop.json` con `stopped_at`); (g) un vídeo subido con `gpuq remote push` se borra a los 7 días.
@@ -174,8 +197,13 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
 - La parada por inactividad sólo mira la cola: una subida larga con `gpuq remote push` (tope de 6 h) o un
   `padel detect` lanzado a mano o por `remote_detect.sh` **no cuentan como actividad** y el pod puede pararse a los
   `GPUQ_IDLE_STOP_MINUTES` en mitad. Para trabajo largo, envíalo como trabajo de la cola. Tarea propuesta T-217 (ver `docs/progress/T-214.md`).
-- Si la API de parada responde 2xx pero el pod no se detiene, `autostop` queda `stopped` con `gpu.lock`
-  retenido (el worker no reclama y el pod sigue cobrando): se comprueba en T-162.
+- Un 2xx de la API de parada no basta: `autostop` sólo queda `stopped` (con `gpu.lock` retenido) tras un `GET` que
+  muestre `status = EXITED`; si no, **reintenta hasta confirmar** (60 s hasta 15 min, sin abandonar, con el lock
+  suelto entre intentos). Residual: un trabajo enviado entre un `stop` aceptado y la parada real puede reclamarse y
+  caer con el pod; se recupera al arrancar como huérfano y se cobra lo vivido. Cuánto tarda el pod en pasar a
+  `EXITED` se mide en T-162.
+- Una clave del pod sin permiso (403) deja un reintento cada 15 min indefinido y el pod encendido: mira `last_error`
+  en `autostop.json` y para el pod a mano.
 - `RUNPOD_API_KEY` y `TS_AUTHKEY` pueden leerse en `/proc/<pid>/environ` por procesos del mismo usuario; `fetch`
   no usa `--safe-links`; las acciones de GitHub van por tag. Tarea propuesta T-218 (ver `docs/progress/T-214.md`).
 - Un trabajo con `commit` importa el `padel` de `<worktree>/src` (se antepone a `PYTHONPATH`); si el commit no
