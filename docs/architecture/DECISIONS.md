@@ -214,7 +214,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     caché DNS y huella SSH del Mac y, una vez, la clave de despliegue y el clon (el volumen llegó vacío). El
     disco del pod parado costaba 0,014 $/h (~10 $/mes por 50 GB).
   - **Decisión:**
-    - Los datos del pod pasan a un **Network Volume** de RunPod: `padel-data`, ID `sohhnccalc`, **US-IL-1**,
+    - Los datos del pod pasan a un **Network Volume** de RunPod: `padel-data`, **US-IL-1**,
       50 GB, 0,07 $/GB/mes (~3,5 $/mes). Como el resto del almacenamiento, no cuenta en los 4 €/día de GPU.
     - El pod se crea desde la plantilla `padel-gpu` con ese volumen en `/workspace` y sin «Volume disk». Sólo puede
       usar GPU de US-IL-1.
@@ -225,13 +225,21 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
       falla cerrado. Los benchmarks de rendimiento (B-04, T-135) se miden sólo en la 4090; un resultado en otra GPU
       lo declara y no se compara con ella.
   - **Comprobado por el usuario (2026-12-03), con un pod de CPU de prueba sobre `padel-data`:**
-    - el pod con Network Volume **se puede parar** (botón Stop); `autostop` no cambia;
-    - tras Stop y Start, **arranca sin migrar** y `/workspace` conserva los ficheros;
+    - ese pod de CPU con Network Volume **se puede parar** (botón Stop);
+    - tras Stop y Start, ese pod de CPU **arrancó sin migrar** y `/workspace` conservó los ficheros;
     - el contenedor es nuevo en cada Start, y el disco del contenedor se vacía;
     - `/workspace` es `mfs#us-il-1.runpod.net:9421` (`fuse`), **el mismo MooseFS de US-IL-1** que el «Volume disk»
       medido en T-162.
+  - **Sin medir, hasta T-227:** con un pod de **GPU** sobre Network Volume, que Stop y Start no migren y que
+    `autostop` (que no se prevé cambiar) lo pare por la API (`POST /pods/{id}/action` y `GET` con `EXITED`; prueba
+    de humo (f)). De (f) depende que deje de cobrarse: si falla, el pod se para a mano, no se le envían trabajos, se
+    sigue en el «Volume disk» y el arreglo va en una tarea nueva. Si migra, se anota y lo decide el usuario.
   - **Condición:** la enmienda de ADR-016 (T-220) excluye un *network volume* mientras no se midan `flock` y
     `rename`. Hasta que T-227 lo mida y el TL enmiende ADR-016, el pod de trabajo sigue en el «Volume disk» actual.
+  - **Condición de un solo pod:** un Network Volume se puede montar en varios pods, y ADR-016 sólo acepta un pod y un
+    worker. Antes de arrancar otro pod sobre `padel-data` (p. ej. con la A5000) se **termina** el que lo usaba;
+    pararlo no basta. Un `fscheck` OK no autoriza dos pods. El pod actual está en su «Volume disk», no en
+    `padel-data`: se termina al final de T-227, con sus datos ya salvados.
   - **Consecuencias:**
     - Un Start puede fallar si US-IL-1 no tiene GPU libre (el 2026-12-03 todas estaban «Out of capacity»), pero los
       datos ya no se mudan.
