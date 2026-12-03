@@ -23,6 +23,25 @@ unset TS_AUTHKEY
 export GPUQ_REPO="${GPUQ_REPO:-$REMOTE_DIR/repo}"
 export GPUQ_OWN_DATA_DIR="${GPUQ_OWN_DATA_DIR:-$REMOTE_DIR/data/own}"
 
+# Clave de despliegue (sólo lectura) para `git fetch` del repo: /workspace (MooseFS) ignora chmod y SSH
+# rechaza una clave privada 0666, así que se copia a /root/.ssh con modo 600 y el repo usa esa copia. Se repite
+# en cada arranque (el disco del contenedor se vacía al parar; así también se puede rotar). `known_hosts` va al
+# volumen por lo mismo. Un fallo avisa y no impide arrancar: sin autostop el pod seguiría cobrando. Como se
+# llama con `||`, `set -e` no actúa dentro: cada paso lleva su `|| return 1`. Nunca imprime la clave.
+setup_deploy_key() {
+  local src="$1" ssh_dir="$2" repo="$3" dst
+  [ -f "$src" ] || return 0
+  dst="$ssh_dir/padel_deploy_key"
+  install -d -m 700 "$ssh_dir" || return 1
+  install -m 600 "$src" "$dst" || return 1
+  if [ -d "$repo/.git" ]; then
+    git -C "$repo" config core.sshCommand "ssh -i '$dst' -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile='$(dirname "$src")/known_hosts' -o StrictHostKeyChecking=accept-new" || return 1
+  else
+    echo "gpuq: aviso: clave de despliegue copiada, pero no hay clon en $repo (clónalo con git clone -c core.sshCommand=...)"
+  fi
+}
+setup_deploy_key "$REMOTE_DIR/deploy_key" "/root/.ssh" "$GPUQ_REPO" || echo "gpuq: clave de despliegue no configurada (ver mensaje anterior)"
+
 # Persiste en queue/config.json lo recibido por entorno (rutas, presupuesto, inactividad; nunca secretos): las
 # sesiones SSH (`gpuq remote push`, `retention --register`) no heredan este entorno. Sólo añade
 # claves ausentes. En el worker y autostop manda el entorno de la plantilla, no el fichero: para cambiar un
