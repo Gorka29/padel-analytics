@@ -93,3 +93,52 @@ def test_transporte_real_envia_cabeceras_y_cuerpo_de_la_v2(monkeypatch):
     assert (m2, u2, b2) == ("GET", "https://api.runpod.io/v2/pods/abc123", None)
     assert h1["Authorization"] == f"Bearer {KEY}" and h2["Authorization"] == f"Bearer {KEY}"
     assert runpod.BASE_URL == "https://api.runpod.io/v2"
+
+
+# -- T-220 M1: la clave no sale ni a caballo del recorte ni por la cadena de excepciones ------------------
+import traceback
+
+
+def _stop_error(transport) -> RunPodError:
+    with pytest.raises(RunPodError) as ei:
+        RunPodClient(KEY, "abc123", transport=transport).stop_pod()
+    return ei.value
+
+
+def _everything(e: BaseException) -> str:
+    return "".join(traceback.format_exception(e)) + str(e) + repr(e) + repr(e.args)
+
+
+def test_m1a_excepcion_de_transporte_con_la_clave_no_sale_ni_por_el_traceback():
+    def boom(method, url, headers, body, timeout):
+        raise OSError(f"fallo con {headers['Authorization']} y {KEY}")
+
+    e = _stop_error(boom)
+    assert KEY not in _everything(e) and e.__cause__ is None and e.__suppress_context__
+
+
+@pytest.mark.parametrize("solape", [3, 8, 15])  # caracteres de la clave que caen dentro de los 200
+def test_m1b_clave_a_caballo_del_caracter_200_en_una_excepcion_de_red(solape):
+    prefijo = len("parar el pod: OSError: ")  # lo que antepone `_call` al texto de la excepción
+
+    def boom(method, url, headers, body, timeout):
+        raise OSError("A" * (200 - prefijo - solape) + KEY + "B" * 30)
+
+    e = _stop_error(boom)
+    text = _everything(e)
+    assert KEY not in text and KEY[:3] not in text and len(str(e)) <= 200
+
+
+@pytest.mark.parametrize("cut", [200 - 24, 200 - 10, 200 - 3])  # varios solapes con el recorte
+def test_m1b_clave_a_caballo_del_200_en_el_cuerpo_de_un_error_http(cut):
+    body = ("A" * cut + KEY + "B" * 50).encode()
+    e = _stop_error(lambda *a: (500, body))
+    assert KEY not in str(e) and KEY[:8] not in str(e)
+
+
+@pytest.mark.parametrize("pad", range(0, 40, 7))
+def test_m1c_clave_a_caballo_del_40_en_status(pad):
+    status = "A" * (40 - 2 - pad) + KEY
+    calls = iter([(200, b"{}"), (200, json.dumps({"status": status}).encode())])
+    e = _stop_error(lambda *a: next(calls))
+    assert KEY not in _everything(e) and KEY[:8] not in _everything(e)
