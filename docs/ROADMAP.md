@@ -692,6 +692,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Dividida (usuario, 2026-12-03)** en T-222 (medir), T-223 (posición fija) y T-224 (borde), en ese orden y en rama
   nueva desde `main` con lo aprovechable de la existente. Se cierra cuando se resuelvan las tres. Los tests
   herméticos que el diario de la rama llamaba «T-222» no están dados de alta y ese ID ya no es suyo.
+  Los controles de T-222 a T-224 sobre fd95113 dependen de ese commit, que sólo existe en este equipo (rama local).
 - [ ] T-219 — Eventos de pelota: cajas falsas del cúbico fuera de muestra y potencia con huecos (deps: T-215)
   Propuesta de `docs/progress/T-215.md`; el criterio (f) es el de «ronda de revisión 2, precisiones», que sustituye a
   los anteriores. Con grado 3 hay cajas falsas de 10–12 f con un contacto en cada borde fuera de las semillas de T-215
@@ -726,15 +727,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Parte B de T-216 (parte de 29f9856 y c0727b7, sin semicajas). «Antes» = `main` al partir la tarea, escenarios y
   scripts de T-222, semillas 0–11 y 12–23 por separado. Criterio: (a) `static` A y B: la suma de aciertos con L ≥ 5
   sube y ninguna celda baja; (b) HIGH-1 con `outliers=3`: aciertos ≥, y de más y observaciones buenas anuladas ≤,
-  «antes», con un test de control negativo (golpe i=57) que falla con `burst_static` de fd95113; (c) `neigh` (−12 y
-  12) y `mirror`: ningún acierto baja en ninguna celda; (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
+  «antes», con un test de control negativo (golpe i=57) que falla en fd95113 con `burst_edge=False` (aciertos/de más
+  4/0 → 2/3); (c) `neigh` (−12 y 12) y `mirror`: ningún acierto baja en ninguna celda; (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
 - [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
   Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223. Criterio:
   (a) `displaced` `edge` + `edge_end`: la suma de eventos de más con L ≥ 5 baja ≥ 30 % y ningún acierto baja en ninguna
-  celda, en 0–11 y en 12–23; (b) HIGH-1 como T-223 (b), con test de control negativo (golpe i=175) que falla con
-  `burst_edge` de fd95113; (c) HIGH-2: las cajas mayoritariamente sobre datos reales no superan «antes» en ninguna
+  celda, en 0–11 y en 12–23; (b) HIGH-1 como T-223 (b), con test de control negativo (golpe i=612) que falla en
+  fd95113 con `burst_static=False` (aciertos/de más 4/0 → 3/1, semicaja (55, 61]), y otro con los dos interruptores
+  activos (i=175, 3/0 → 0/2, que no falla con uno solo); (c) HIGH-2: las cajas mayoritariamente sobre datos reales no superan «antes» en ninguna
   celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
   `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
