@@ -1,7 +1,7 @@
 {
-  "id": 9,
-  "goal": "Sin GPU ni datos: dejar listo el código de `gpuq` remoto en RunPod para que el usuario despliegue el pod (T-162) y cerrar los casos que T-211 dejó abiertos en los eventos de pelota (cajas falsas, tope de anulados, ráfagas en el borde, pelota vecina y posición fija).",
-  "start": "2026-12-02",
-  "end": "2026-12-09",
-  "tasks": ["T-214", "T-215", "T-216"]
+  "id": 10,
+  "goal": "Que el pod de RunPod se pare solo y con la parada confirmada (T-220), sin GPU ni red, para que el usuario cierre T-162 y se desbloqueen T-134, T-135 y T-140.",
+  "start": "2026-12-03",
+  "end": "2026-12-10",
+  "tasks": ["T-220"]
 }
