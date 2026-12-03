@@ -14,7 +14,8 @@ import os
 import time
 from collections.abc import Callable
 
-from .config import IDLE_STOP_DEFAULT_MIN
+from . import activity
+from .config import ACTIVITY_TTL_DEFAULT_MIN, IDLE_STOP_DEFAULT_MIN
 from .queue import Queue
 from .retention import RetentionError, sweep_config
 from .runpod import RunPodClient, RunPodError
@@ -29,11 +30,13 @@ BACKOFF_MAX_S = 900.0
 class AutoStop:
     def __init__(self, queue: Queue, client: RunPodClient | None, idle_s: float | None = None,
                  now: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 disabled_reason: str | None = None):
+                 disabled_reason: str | None = None, activity_ttl_s: float | None = None):
         self.queue = queue
         self.client = client
         self.idle_s = idle_s if idle_s is not None else (
             (queue.config.idle_stop_minutes or IDLE_STOP_DEFAULT_MIN) * 60)
+        self.activity_ttl_s = activity_ttl_s if activity_ttl_s is not None else (
+            (queue.config.activity_ttl_minutes or ACTIVITY_TTL_DEFAULT_MIN) * 60)
         self.now = now
         self.sleep = sleep
         self.disabled_reason = disabled_reason or (None if client else "falta RUNPOD_POD_ID o RUNPOD_API_KEY")
@@ -53,7 +56,7 @@ class AutoStop:
             if not p.name.startswith(".") and (p / "job.json").exists() and not (
                     p / "blocked.json").exists():
                 return True
-        return False
+        return activity.active(root, self.now(), self.activity_ttl_s)  # subidas en curso (T-217)
 
     def _write(self, **data) -> None:
         try:

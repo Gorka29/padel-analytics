@@ -20,6 +20,8 @@ _BUDGET_KEYS = {
 }
 _REQUIRED = ("eur_per_gpu_hour", "daily_budget_eur")
 IDLE_STOP_DEFAULT_MIN = 30.0  # parada por inactividad: el fallo va hacia el lado barato
+ACTIVITY_TTL_DEFAULT_MIN = 120.0  # caducidad de un marcador de subida (T-217): supuesto, no medida
+ACTIVITY_TTL_MAX_MIN = 360.0
 _NET_FS = ("nfs", "cifs", "smb", "9p", "fuse")
 
 
@@ -30,6 +32,14 @@ class BudgetNotConfigured(Exception):
         self.missing = missing
         self.invalid = invalid
         super().__init__(f"presupuesto no configurado: missing={missing} invalid={invalid}")
+
+
+def _parse_activity_ttl(raw: Any, from_env: bool) -> float:
+    """Minutos finitos entre 1 y 360; ValueError si no."""
+    val = _parse_positive(raw, from_env)
+    if not 1 <= val <= ACTIVITY_TTL_MAX_MIN:
+        raise ValueError(f"debe estar entre 1 y {ACTIVITY_TTL_MAX_MIN:g}: {raw!r}")
+    return val
 
 
 def _parse_positive(raw: Any, from_env: bool) -> float:
@@ -61,6 +71,8 @@ class QueueConfig:
     own_data_dir: Path | None = None  # grabaciones propias (retención 7 días)
     idle_stop_minutes: float | None = None  # None = valor por defecto (IDLE_STOP_DEFAULT_MIN)
     idle_stop_warning: str | None = None
+    activity_ttl_minutes: float | None = None  # None = ACTIVITY_TTL_DEFAULT_MIN
+    activity_ttl_warning: str | None = None
     invalid: Mapping[str, str] = field(default_factory=dict)  # claves presentes pero inválidas
 
     @property
@@ -134,8 +146,19 @@ class QueueConfig:
                              f"{IDLE_STOP_DEFAULT_MIN:g} min")
         else:
             idle_warn = f"idle_stop_minutes sin configurar: se usan {IDLE_STOP_DEFAULT_MIN:g} min"
+        ttl: float | None = None
+        ttl_warn: str | None = None
+        raw_ttl = environ.get("GPUQ_ACTIVITY_TTL_MINUTES", data.get("activity_ttl_minutes"))
+        if raw_ttl is not None and raw_ttl != "":
+            try:
+                ttl = _parse_activity_ttl(raw_ttl, isinstance(raw_ttl, str))
+            except (ValueError, TypeError) as e:
+                ttl_warn = (f"activity_ttl_minutes inválido ({e}): se usan "
+                            f"{ACTIVITY_TTL_DEFAULT_MIN:g} min")
         return cls(
             root=root,
+            activity_ttl_minutes=ttl,
+            activity_ttl_warning=ttl_warn,
             idle_stop_minutes=idle,
             idle_stop_warning=idle_warn,
             **paths,
@@ -208,6 +231,12 @@ def sync_env_to_file(root: Path, environ: Mapping[str, str] = os.environ) -> lis
             idle = _parse_positive(raw_idle, True)
             if idle >= 1:
                 new["idle_stop_minutes"] = idle
+        except ValueError:
+            pass
+    raw_ttl = environ.get("GPUQ_ACTIVITY_TTL_MINUTES", "")
+    if "activity_ttl_minutes" not in data and raw_ttl != "":
+        try:
+            new["activity_ttl_minutes"] = _parse_activity_ttl(raw_ttl, True)
         except ValueError:
             pass
     if new:
