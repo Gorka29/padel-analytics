@@ -13,8 +13,9 @@ edge (inicio en f0), edge_end (acaba en el último fotograma) y W (acaba justo a
 proyección de f`s0` + `--shift` + N(0, 1 px): detector enganchado a un punto fijo), `neigh` (los L fotogramas
 valen la proyección de una pelota de la pista vecina, `--neigh-offset` m en x, + ruido) y `mirror` (reflejo de
 la pelota en el cristal del fondo, `(x, 40 - y, z)`). Los tres últimos sobrescriben el tramo sin pérdidas,
-con NaN fuera de imagen. Orden de la RNG: ruido de la serie, máscara de pérdidas, ruido del tramo. Acertado = evento real con uno predicho del
-mismo tipo (y pared) a ±2 f. `clave=valor` sobreescribe campos de `EventParams` (p. ej. `burst_k=0`).
+con NaN fuera de imagen. Orden de la RNG: ruido de la serie, máscara de pérdidas, ruido del tramo.
+Acertado = evento real con uno predicho del mismo tipo (y pared) a ±2 f. `clave=valor` sobreescribe campos de
+`EventParams` (p. ej. `burst_k=0`).
 Para el «antes»: `PYTHONPATH=<worktree>/src` (la salida imprime `padel.__file__` y el SHA de git).
 """
 
@@ -56,6 +57,25 @@ def _hits(got, events):
     return n
 
 
+def _series(cam, t, xyz, other, kind, s0, L, shift, seed):
+    """Serie de píxeles con la ráfaga; devuelve `(uv, fotogramas fuera de imagen)`. Orden de la RNG fijo."""
+    rng = np.random.default_rng(seed)
+    uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
+    uv[rng.random(len(t)) < 0.10] = np.nan
+    if kind == "displaced":
+        uv[s0:s0 + L] += shift
+        return uv, 0
+    if kind == "static":
+        val = np.tile(cam.project(xyz)[s0] + shift, (L, 1))
+    else:
+        val = cam.project(other[s0:s0 + L])
+    val = val + rng.normal(0, 1.0, (L, 2))
+    out = ~((val[:, 0] >= 0) & (val[:, 0] < cam.width) & (val[:, 1] >= 0) & (val[:, 1] < cam.height))
+    val[out] = np.nan
+    uv[s0:s0 + L] = val
+    return uv, int(out.sum())
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", default="0-11")
@@ -74,8 +94,10 @@ def main():
     root = Path(padel.__file__).resolve().parents[2]
     sha = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], check=False,
                          capture_output=True, text=True).stdout.strip()
-    print(f"padel.__file__ = {padel.__file__}  git={sha}  params={kv}  kind={a.kind}  "
-          f"neigh_offset={a.neigh_offset}  shift={shift.tolist()}")
+    head = f"padel.__file__ = {padel.__file__}  git={sha}  params={kv}"
+    if a.kind != "displaced":  # con `displaced` la cabecera es la de `main`, byte a byte
+        head += f"  kind={a.kind}  neigh_offset={a.neigh_offset}  shift={shift.tolist()}"
+    print(head)
 
     cam = Camera.default()
     calib = CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
@@ -100,21 +122,8 @@ def main():
                 s0 = starts[pos]
             tot = extra = outside = 0
             for seed in seeds:
-                rng = np.random.default_rng(seed)
-                uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
-                uv[rng.random(len(t)) < 0.10] = np.nan
-                if a.kind == "displaced":
-                    uv[s0:s0 + L] += shift
-                else:
-                    if a.kind == "static":
-                        val = np.tile(cam.project(xyz)[s0] + shift, (L, 1))
-                    else:
-                        val = cam.project(other[s0:s0 + L])
-                    val = val + rng.normal(0, 1.0, (L, 2))
-                    out = ~((val[:, 0] >= 0) & (val[:, 0] < cam.width) & (val[:, 1] >= 0) & (val[:, 1] < cam.height))
-                    val[out] = np.nan
-                    outside += int(out.sum())
-                    uv[s0:s0 + L] = val
+                uv, n_out = _series(cam, t, xyz, other, a.kind, s0, L, shift, seed)
+                outside += n_out
                 got = track_ball(t, uv, calib, params=prm).events
                 h = _hits(got, events)
                 tot += h
