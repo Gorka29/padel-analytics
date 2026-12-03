@@ -759,7 +759,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de 80: N=40 ≥ 64/60 y N=32 ≥ 21/22, con `bad` = 0; (f2) `trim --frames N --mag 60 --lengths 6,7`: con `--drop 0.1`,
   N=32 ≥ 30/42 y N=34 ≥ 46/55; con `--drop 0`, N=32 ≥ 57/59 y N=34 L=7 ≥ 73. Si no se alcanzan todos a la vez: `[~]`
   con la tabla de variantes.
-- [ ] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
+- [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la
   salida de `main` salvo las líneas de suma; (b) script versionado de control negativo HIGH-1 (800 golpes
