@@ -400,25 +400,30 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ni la concurrencia, ni un corte se probaron. La enmienda dice qué se acepta y qué no, con un solo pod y un solo
     worker como condición, y mantiene el aviso de `gpuq`; el paso 2 del runbook queda coherente con ella. Si el TL
     concluye que no es aceptable, propone la alternativa (p. ej. cola en el disco del contenedor) y lo reporta.
-- [x] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
+- [~] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
   Origen: T-162. `tailscale up --ssh` en el pod usa la política por defecto «check», que pide aprobar un enlace de
   `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
   Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
   (usuario `root`), y `ssh -o BatchMode=yes root@padel-gpu true` funciona sin enlace pasadas 12 h.
-  **Hecha (2026-12-03):** política `accept` guardada por el usuario; `ssh -o BatchMode=yes root@padel-gpu true` funciona
-  sin enlace (`docs/progress/T-221.md`).
-- [ ] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-220)
+  **Bloqueada (2026-12-03):** política `accept` guardada por el usuario y una comprobación sin enlace el mismo día
+  (`docs/progress/T-221.md`), sin hora del cambio ni de la prueba: no consta que pasaran 12 h. Falta que el usuario
+  repita `ssh -o BatchMode=yes root@padel-gpu true` al menos 12 h después y anote las dos horas y el resultado. Las
+  12 h cuentan desde lo más tardío de: el cambio de política y la última aprobación por el navegador. Si no se conocen,
+  valen desde la primera prueba nueva anotada, sin aprobar ningún enlace entre las dos.
+- [ ] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-218, T-220)
   Origen: prueba de humo de T-162 (2026-12-03, `docs/progress/T-162.md`). El pod se paró solo, pero tras arrancarlo
-  no había `queue/autostop.json`: el `POST /action stop` mata el contenedor (y a `autostop`) antes del `GET` de
-  confirmación y de escribir `stopped_at`, así que una parada correcta no deja rastro y el runbook (paso f) pide un
-  `stopped_at` que nunca aparecerá. Criterio, con API y reloj falsos, sin red: (a) antes del `POST`, `autostop`
-  escribe en `autostop.json` (en el volumen) `stop_requested_at`, el motivo y los minutos de inactividad, con
-  escritura atómica; (b) al arrancar, `gpuq status` (y `gpuq remote status`) muestra la última parada solicitada; un
-  `stop_requested_at` sin `stopped_at` ni `last_error` se presenta como «parada solicitada» y no como error;
-  (c) un fallo del `POST` o del `GET` sigue dejando `last_error` como hoy; (d) el runbook (`GPU_EXECUTION.md`,
-  paso f) se corrige: la prueba es el pod en pausa en la consola más `stop_requested_at`. Tests: el orden
-  escritura → `POST` (si el proceso muere justo después del `POST`, el fichero ya está), y que la clave nunca
-  aparece en el fichero ni en logs.
+  no había `queue/autostop.json`. Es coherente con que el `POST /action stop` mate el contenedor (y a `autostop`) antes
+  del `GET` de confirmación y de escribir `stopped_at`: una parada correcta no deja rastro y el runbook (paso f) pide
+  un `stopped_at` que no aparecerá. Después de T-218, que toca `cli.py` y `GPU_EXECUTION.md`. Criterio, con API y
+  reloj falsos, sin red: (a) antes del `POST`, `autostop` escribe en `autostop.json` (en el volumen)
+  `stop_requested_at`, el motivo y los minutos de inactividad, con escritura atómica; (b) al arrancar, `gpuq status`
+  (y `gpuq remote status`) muestra la última parada solicitada; un `stop_requested_at` sin `stopped_at` ni
+  `last_error` se presenta como «parada solicitada» y no como error; (c) un fallo del `POST` o del `GET` sigue dejando
+  `last_error` como hoy; (d) el runbook (`GPU_EXECUTION.md`, prueba de humo de T-162) se corrige: en el paso (f), la
+  prueba es el pod en pausa en la consola más `stop_requested_at`; en el (a), el «sin verificar: puede dar 403» pasa a
+  lo que consta en el diario de T-162: `GET` con la clave del pod → 200; el 2xx del `POST` no se observó (se infiere de
+  la pausa); se conserva qué hacer ante un 403. Tests: el orden escritura → `POST` (si el proceso muere justo después
+  del `POST`, el fichero ya está), y que la clave nunca aparece en el fichero ni en logs.
 - [x] T-217 — Parada por inactividad: contar subidas y `padel detect` directo como actividad (deps: T-214, T-220)
   Propuesta de `docs/progress/T-214.md` (M3). Después de T-220: mismo módulo (`autostop.py`). Criterio, con reloj y API
   falsos, `ssh`/`rsync` falsos, sin GPU ni red: (a) `gpuq remote push` crea un marcador antes del `rsync` y lo retira al
@@ -452,7 +457,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fija qué comprueba ese test en el Mac (nunca un `return` silencioso que cuente como verde). Los cambios de
   `.github/workflows/` y `docker/` son rutas de infra: el TL decide en el diseño, antes de implementar, el corte entre
   código de producto e infra y, si no cabe en un paso, por qué letra.
-- [x] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
+- [~] T-162 — Desplegar `gpuq` en un pod de RunPod con RTX 4090 (deps: T-161, T-206, T-214, T-220) #human #gpu
   Era «desplegar `gpuq` en el PC»; cambiada el 2026-11-30 por ADR-015. El 2026-11-30 se separó su parte de código
   en T-214; queda el despliegue real, siguiendo el runbook de T-214. Criterio: pod con RTX 4090 y volumen
   persistente (`/workspace/padel`) unido a la tailnet con el secreto `tailscale_authkey`; API key de RunPod sólo en
@@ -461,8 +466,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   en `ledger.csv`; el pod se para solo tras la inactividad configurada. Comprobar además (revisión de T-214): que
   tras `stop_pod` el pod realmente se detiene (si la API responde 2xx y no se para, `autostop` queda `stopped`
   con `gpu.lock` retenido: worker bloqueado y pod cobrando), que `REMOTE_GPUQ` con ruta absoluta funciona por SSH
-  y que la sesión SSH ve `queue/config.json` (`gpuq config-sync`). La primera sigue pendiente (aún no hubo un 2xx);
-  las otras dos sólo tienen evidencia indirecta (`docs/progress/T-162.md`).
+  y que la sesión SSH ve `queue/config.json` (`gpuq config-sync`). Estado de las tres: «Sigue
+  bloqueada», abajo.
   **Bloqueada (2026-12-02):** pod `padel-gpu` desplegado y prueba de humo hecha (`docs/progress/T-162.md`):
   presupuesto, trabajo `nvidia-smi` en `done`, `fetch`, fila en `ledger.csv` y credenciales presentes en el pod, bien;
   **la parada por inactividad falla** porque `autostop` llama a la API v1 de RunPod (`rest.runpod.io`), que no
@@ -473,11 +478,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   entra en el pod (ADR-020). La retención de 7 días se comprueba una semana después de subir un vídeo.
   **T-220 mergeada (2026-12-03, PR #48):** ya no espera código; falta el despliegue del usuario, con los pasos en
   `docs/progress/sprint-10.md`. La imagen publicada (ea68655) es anterior a T-220: hay que relanzar `gpu-image`.
-  **Hecha (2026-12-03):** imagen `c7a7beb` (con T-220), pod migrado a `3j875l189e51hl`. Desde el pod, `GET` v2 con su
-  clave → 200; `nvidia-smi` en `done` (0,17 min, 0,0024 €), `fetch` y fila en `ledger.csv`; el pod se paró solo hacia
-  las 14:21 (consola de RunPod), unos 17 min después de acabar el trabajo. `REMOTE_GPUQ` absoluto por SSH y
-  `config.json` visible desde SSH, con evidencia directa (`submit` y `status` remotos). Pendiente aparte: la
-  retención de 7 días, una semana después de subir un vídeo al pod (`docs/progress/T-162.md`).
+  **Sigue bloqueada (2026-12-03), falta evidencia:** imagen `c7a7beb` (con T-220) en un pod migrado; con la clave del
+  pod y desde él, `GET` v2 → 200; `nvidia-smi` en `done` (0,17 min, 0,0024 €), `fetch` y fila en `ledger.csv`;
+  `REMOTE_GPUQ` absoluto por SSH, con evidencia directa; y el pod se paró solo (consola de RunPod, en pausa sin
+  intervención), a las 14:21:54 como muy tarde, ≤ 17 min 47 s después de acabar el trabajo. El 2xx del `stop` no se
+  observó: se infiere de la pausa, que basta como prueba (sprint-10, paso 6). Falta, del usuario y con el pod arrancado:
+  (1) leer por SSH `/workspace/padel/queue/config.json` y anotar sus claves (sólo hay evidencia indirecta: `status`
+  muestra el presupuesto); (2) en la siguiente parada por inactividad, anotar si el coste baja al del disco y el
+  retardo (en ésta, no anotado); (3) retención: subir un vídeo con `gpuq remote push` y, 7 días después y con el pod
+  arrancado, comprobar que se borró, con las dos fechas (no consta ninguno subido); (4) sólo tras desplegar una imagen
+  con T-218: la comprobación de `/proc/1/environ` que describe su `GPU_EXECUTION.md`, sin imprimir valores; si T-218
+  no está mergeada al hacer el resto, (4) no bloquea el cierre.
 - [x] T-206 — `gpuq`: verificar la identidad del proceso antes de señalar a un huérfano (deps: T-161)
   Aportado por la revisión de T-161. En el pod `/workspace` persiste entre reinicios y los PID/pgid se reutilizan:
   un `running/<id>/proc.json` de < 7 días puede apuntar a un grupo ajeno y `_recover_orphans`
