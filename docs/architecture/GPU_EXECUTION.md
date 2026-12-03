@@ -39,7 +39,10 @@ gpuq remote submit job.json ──ssh──▶ $REMOTE_DIR/queue/pending/<id>/jo
 gpuq remote status / logs   ──ssh──▶ worker (1 proceso, flock $REMOTE_DIR/queue/gpu.lock)
 gpuq remote cancel <id>     ──ssh──▶   └─ ejecuta en su propio process group, en worktrees/<sha>
 gpuq remote fetch <id>      ◀─rsync─ queue/done/<id>/ y queue/runs/<id>/out/ (los ckpt/ no se traen)
-gpuq remote push <vídeo>    ──rsync─▶ data/own/<upload-id>/ (retención 7 días)
+gpuq remote push <vídeo>    ──rsync─▶ data/own/<upload-id>/ (retención 7 días); marcador queue/activity/<id>.json
+                                       mientras sube (cuenta como actividad, T-217)
+remote_detect.sh <job_dir>  ──push + submit──▶ `padel detect` como trabajo de la cola (T-217): un trabajo de GPU
+                                       a la vez, presupuesto y actividad; sondea `status`, `fetch` del resultado
                                        gpuq autostop: cola vacía N min → API v2 de RunPod → pod parado (confirmado con un GET)
 MLflow server (Mac)  ◀─HTTP── el trabajo registra parámetros, métricas y artefactos
                               nvidia-smi --query-gpu … -l 1 → gpu.csv (por trabajo)
@@ -152,6 +155,7 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
    | `GPUQ_DAILY_BUDGET_EUR` | `4` (ADR-015: sólo GPU; el almacenamiento del volumen no cuenta) |
    | `GPUQ_WEEKLY_BUDGET_EUR` | opcional |
    | `GPUQ_IDLE_STOP_MINUTES` | minutos con la cola vacía antes de parar (30 si falta o es inválido) |
+   | `GPUQ_ACTIVITY_TTL_MINUTES` | caducidad en minutos de un marcador de subida (entre 1 y 360; 120 si falta, con aviso si es inválido). 120 es un supuesto, no una medida: 10 GB a 20 Mbit/s son ~67 min; para una subida mayor, súbelo |
    | `GPUQ_REPO` | `/workspace/padel/repo` (por defecto) |
    | `GPUQ_OWN_DATA_DIR` | `/workspace/padel/data/own` (por defecto) |
    | `RUNPOD_API_KEY` | sólo si el pod no trae la suya: `{{ RUNPOD_SECRET_runpod_api_key }}` (clave limitada al pod) |
@@ -194,9 +198,22 @@ encendido (el pod parado no cobra GPU y no puede ejecutarlo hasta otro día); co
 que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el barrido corre al arrancar).
 
 **Límites conocidos (revisión de T-214).**
-- La parada por inactividad sólo mira la cola: una subida larga con `gpuq remote push` (tope de 6 h) o un
-  `padel detect` lanzado a mano o por `remote_detect.sh` **no cuentan como actividad** y el pod puede pararse a los
-  `GPUQ_IDLE_STOP_MINUTES` en mitad. Para trabajo largo, envíalo como trabajo de la cola. Tarea propuesta T-217 (ver `docs/progress/T-214.md`).
+- **Subidas y detección como actividad (T-217).** `gpuq remote push` crea `queue/activity/<id>.json` antes del
+  `rsync` y lo retira al acabar (también si falla). Mientras haya un marcador vigente, `autostop` no cuenta
+  inactividad; al retirarse o caducar empieza a contar **otra** inactividad entera (`GPUQ_IDLE_STOP_MINUTES`). La
+  caducidad (`GPUQ_ACTIVITY_TTL_MINUTES`, 120 por defecto) la pone el pod, no el cliente: un marcador ilegible, de
+  más de 4 KiB, con hora futura o que no sea un fichero normal cuenta como ausente. `remote_detect.sh` sube con
+  `push` y envía `padel detect` **como trabajo de la cola**, así que cuenta como trabajo (`running/`, `pending/`).
+  Un `padel detect` tecleado **a mano** en el pod **sigue sin contar** (y el invariante «Un trabajo de GPU a la
+  vez» lo prohíbe): envíalo siempre como trabajo.
+- Residuales de T-217: (1) un cliente que muere deja el pod encendido como mucho caducidad + inactividad (150 min
+  por defecto, más un tick) desde el inicio de la subida; ese tiempo **no entra en el ledger**. (2) Una subida más
+  larga que la caducidad queda protegida caducidad + inactividad y después puede cortarse (falla con 3).
+  (3) Un marcador creado después de la segunda comprobación de `autostop`, o con un `stop` ya aceptado y sin
+  confirmar, no evita la parada. (4) Un salto del reloj del pod hacia delante caduca antes el marcador; hacia
+  atrás lo deja en el futuro (ausente) hasta alcanzarlo. (5) El trabajo de detección usa el clon del pod: un
+  commit sin publicar falla con el mensaje del worktree. (6) `padel detect` aún no existe (T-033): lo verificado
+  aquí usa un `padel` falso, no el pod real.
 - Un 2xx de la API de parada no basta: `autostop` sólo queda `stopped` (con `gpu.lock` retenido) tras un `GET` que
   muestre `status = EXITED`; si no, **reintenta hasta confirmar** (60 s hasta 15 min, sin abandonar, con el lock
   suelto entre intentos). Residual: un trabajo enviado entre un `stop` aceptado y la parada real puede reclamarse y

@@ -443,3 +443,15 @@ def test_sc8_marcador_entre_la_primera_y_la_segunda_comprobacion_no_para_y_suelt
     fd = os.open(q.root / "gpu.lock", os.O_RDWR)
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # libre al volver
     os.close(fd)
+
+
+# -- SC14: documentación -------------------------------------------------------------------------------
+def test_sc14_gpu_execution_documenta_los_marcadores_y_sus_residuales():
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "architecture" / "GPU_EXECUTION.md").read_text()
+    flat = " ".join(doc.split())
+    assert "no cuentan como actividad" not in flat  # la afirmación vieja ya no está
+    for needle in ("GPUQ_ACTIVITY_TTL_MINUTES", "120", "caducidad + inactividad", "a mano", "como trabajo de la cola",
+                   "no entra en el ledger", "segunda comprobación", "padel` falso"):
+        assert needle in flat, needle
+    example = (Path(__file__).resolve().parents[1] / "configs" / "remote.env.example").read_text()
+    assert re.search(r"(?m)^GPUQ_ACTIVITY_TTL_MINUTES=\s*(#.*)?$", example)
