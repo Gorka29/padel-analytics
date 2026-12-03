@@ -416,7 +416,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del `GET` de confirmación y de escribir `stopped_at`: una parada correcta no deja rastro y el runbook (paso f) pide
   un `stopped_at` que no aparecerá. Después de T-218, que toca `cli.py` y `GPU_EXECUTION.md`. Criterio, con API y
   reloj falsos, sin red: (a) antes del `POST`, `autostop` escribe en `autostop.json` (en el volumen)
-  `stop_requested_at`, el motivo y los minutos de inactividad, con escritura atómica; (b) al arrancar, `gpuq status`
+  `stop_requested_at`, el motivo y los minutos de inactividad, con escritura atómica; un `autostop` nuevo sobre la misma
+  cola (pod rearrancado) no los pierde hasta que se solicite otra parada (test); (b) al arrancar, `gpuq status`
   (y `gpuq remote status`) muestra la última parada solicitada; un `stop_requested_at` sin `stopped_at` ni
   `last_error` se presenta como «parada solicitada» y no como error; (c) un fallo del `POST` o del `GET` sigue dejando
   `last_error` como hoy; (d) el runbook (`GPU_EXECUTION.md`, prueba de humo de T-162) se corrige: en el paso (f), la
@@ -772,14 +773,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `main` (todos los escenarios, semillas 0–11 y 12–23, L = 2, 3, 5, 7, 10) en `docs/progress/T-222.md`.
 - [ ] T-223 — Eventos de pelota: ráfaga en posición fija, sólo cajas interiores (`burst_static`) (deps: T-222)
   Parte B de T-216 (parte de 29f9856 y c0727b7, sin semicajas). «Antes» = `main` al partir la tarea, escenarios y
-  scripts de T-222, semillas 0–11 y 12–23 por separado. Criterio: (a) `static` A y B: la suma de aciertos con L ≥ 5
-  sube y ninguna celda baja; (b) HIGH-1 con `outliers=3`: aciertos ≥, y de más y observaciones buenas anuladas ≤,
+  scripts de T-222, semillas 0–11 y 12–23 por separado. **«Antes» medido en T-222** (vale mientras no cambien
+  `src/padel/tracking/` ni `tests/ball_scenarios.py`; si no, se remide): `static` A+B, L ≥ 5, 137 (0–11) y 134 (12–23); HIGH-1
+  sobre `main`, 2518 aciertos de 2707, 391 de más y 408 buenas anuladas. Las salidas se comparan sin la cabecera (lleva
+  el SHA). Criterio: (a) `static` (`--shift` por defecto, 20,-15) A y B: la suma de aciertos con L ≥ 5
+  sube y ninguna celda baja (L = 2, 3, 5, 7, 10); `--shift 0,0` se mide y se anota, sin umbral; (b) HIGH-1 con `outliers=3`: aciertos ≥, y de más y observaciones buenas anuladas ≤,
   «antes», con un test de control negativo (golpe i=57) que falla en fd95113 con `burst_edge=False` (aciertos/de más
-  4/0 → 2/3); (c) `neigh` (−12 y 12) y `mirror`: ningún acierto baja en ninguna celda; (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
+  4/0 → 2/3); (c) `neigh` (−12 y 12) y `mirror`: ningún acierto baja en ninguna celda (incluidas las `*`
+  del diario, que miden un hueco: son control de regresión, nunca evidencia de mejora, ni ellas ni las sumas que las incluyen); (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
 - [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
-  Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223. Criterio:
+  Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223, remedidos
+  sobre `main` si T-223 cambió `src/`. Referencia de T-222, sin T-223: eventos de más con L ≥ 5 en `displaced`
+  `edge` + `edge_end`, 136 (0–11) y 125 (12–23); HIGH-2, cajas mayoritariamente reales, inicio L = 14/16/20: 3/8/6,
+  final: 5/7/7. Las celdas `*` de `neigh`/`mirror`, como en T-223 (c). Criterio:
   (a) `displaced` `edge` + `edge_end`: la suma de eventos de más con L ≥ 5 baja ≥ 30 % y ningún acierto baja en ninguna
   celda, en 0–11 y en 12–23; (b) HIGH-1 como T-223 (b), con test de control negativo (golpe i=612) que falla en
   fd95113 con `burst_static=False` (aciertos/de más 4/0 → 3/1, semicaja (55, 61]), y otro con los dos interruptores
@@ -789,7 +797,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
 - [ ] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-218, T-220)
   Origen: enmienda de ADR-015 del 2026-12-03 (Network Volume `padel-data` en US-IL-1 y GPU de reserva RTX A5000).
-  Criterio, sin GPU, sin red y sin pods reales:
+  Criterio, sin GPU, sin red y sin pods reales (después de T-225 y sin solape: coinciden en `cli.py` y el runbook; si el
+  TL ve que no cabe en un paso de 60 min, lo dice en el diseño y el PO la divide antes de implementar):
   - **Huella SSH estable:** el contenedor es nuevo en cada Start y regenera sus claves de host, así que el Mac ve
     otra huella y `BatchMode` falla («Host key verification failed»). `runpod_start.sh`, antes de arrancar `sshd`,
     reutiliza las claves de host guardadas en `$REMOTE_DIR/ssh_host_keys/` o, si no hay, guarda allí las del
