@@ -410,7 +410,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   repita `ssh -o BatchMode=yes root@padel-gpu true` al menos 12 h después y anote las dos horas y el resultado. Las
   12 h cuentan desde lo más tardío de: el cambio de política y la última aprobación por el navegador. Si no se conocen,
   valen desde la primera prueba nueva anotada, sin aprobar ningún enlace entre las dos.
-- [ ] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-218, T-220)
+- [x] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-218, T-220)
   Origen: prueba de humo de T-162 (2026-12-03, `docs/progress/T-162.md`). El pod se paró solo, pero tras arrancarlo
   no había `queue/autostop.json`. Es coherente con que el `POST /action stop` mate el contenedor (y a `autostop`) antes
   del `GET` de confirmación y de escribir `stopped_at`: una parada correcta no deja rastro y el runbook (paso f) pide
