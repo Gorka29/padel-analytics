@@ -623,7 +623,7 @@ def _stop_with_fail(tmp_path, exc_method):
 def test_t225_sc1_constancia_antes_del_post(tmp_path):
     q = Queue(make_cfg(tmp_path / "q"))
     seen: list = []
-    a, q, clock, api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
+    a, q, clock, _api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
     t0 = clock.t
     clock.t = t0 + 31.5 * MIN
     assert a.tick() == "stopped"
@@ -635,7 +635,7 @@ def test_t225_sc1_constancia_antes_del_post(tmp_path):
 
 @pytest.mark.parametrize("where", ["POST", "GET"])
 def test_t225_sc2_si_el_proceso_muere_el_fichero_ya_esta(tmp_path, where):
-    q, clock = _stop_with_fail(tmp_path, where)
+    q, _clock = _stop_with_fail(tmp_path, where)
     d = _auto(q)
     assert set(d) == set(REQ_KEYS) and d["idle_minutes"] == 31.5 and KEY not in json.dumps(d)
 
@@ -643,7 +643,7 @@ def test_t225_sc2_si_el_proceso_muere_el_fichero_ya_esta(tmp_path, where):
 def test_t225_sc3_rearranque_conserva_la_constancia(tmp_path):
     q, clock = _stop_with_fail(tmp_path, "POST")
     before = _req(_auto(q))
-    a, q, clock2, _ = _mk225(tmp_path, q=q)
+    a, q, _c, _ = _mk225(tmp_path, q=q)
     assert a.tick() == "idle"
     assert _req(_auto(q)) == before
     off = AutoStop(q, None, now=clock, sleep=lambda s: None, disabled_reason="falta RUNPOD_API_KEY")
@@ -675,7 +675,7 @@ def test_t225_sc4_otra_solicitud_reemplaza_la_anterior(tmp_path, old):
     (q.root / "autostop.json").write_text(json.dumps(
         {"stop_requested_at": "2026-01-01T00:00:00Z", "reason": "viejo", "idle_minutes": 1, **old}))
     seen: list = []
-    a, q, clock, api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
+    a, q, clock, _api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
     clock.t += 3600 + 30 * MIN
     a.tick()
     (data, _), = seen
@@ -688,7 +688,7 @@ def test_t225_sc4_otra_solicitud_reemplaza_la_anterior(tmp_path, old):
     ({"post": [None]}, "retry"), ({"get": [(403, b"no")]}, "retry"), ({"get": [(500, b"no")]}, "retry"),
     ({"get": [(200, pod_json("RUNNING"))]}, "retry"), ({}, "stopped")])
 def test_t225_sc5_fichero_final(tmp_path, kw, res):
-    a, q, clock, api = _mk225(tmp_path, FakeApi(**kw))
+    a, q, clock, _api = _mk225(tmp_path, FakeApi(**kw))
     clock.t += 31.5 * MIN
     assert a.tick() == res
     d = _auto(q)

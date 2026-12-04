@@ -35,12 +35,44 @@ def _budget_line(q: Queue) -> str:
     return line
 
 
-def _autostop_disabled(q: Queue) -> str | None:
+def _autostop_file(q: Queue) -> dict:
+    """`autostop.json` como objeto; ausente, ilegible, no objeto o hostil (muy anidado) = `{}`."""
     try:
-        reason = read_json(q.root / "autostop.json").get("disabled")
-    except (OSError, ValueError, AttributeError):
-        return None
+        data = read_json(q.root / "autostop.json")
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _autostop_disabled(q: Queue) -> str | None:
+    reason = _autostop_file(q).get("disabled")
     return reason if isinstance(reason, str) else None
+
+
+def _clean(v: object, limit: int = 200) -> str:
+    """Texto de la API a una línea: lo no imprimible pasa a espacio y se recorta (T-225)."""
+    return "".join(c if c.isprintable() else " " for c in str(v))[:limit]
+
+
+def _autostop_stop_line(q: Queue) -> str | None:
+    d = _autostop_file(q)
+    at = d.get("stop_requested_at")
+    if not isinstance(at, str) or not at:
+        return None
+    reason, idle = d.get("reason"), d.get("idle_minutes")
+    idle_ok = isinstance(idle, (int, float)) and not isinstance(idle, bool)
+    parts = [_clean(reason)] if isinstance(reason, str) and reason else []
+    if idle_ok:
+        parts.append(f"{idle:g} min sin actividad")
+    tail = f" ({'; '.join(parts)})" if parts else ""
+    err, done = d.get("last_error"), d.get("stopped_at")
+    if isinstance(err, str) and err:
+        why = f" ({_clean(reason)})" if isinstance(reason, str) and reason else ""
+        return f"AVISO: parada solicitada {_clean(at)}{why}, con error: {_clean(err)}"
+    if isinstance(done, str) and done:
+        why = f" ({_clean(reason)})" if isinstance(reason, str) and reason else ""
+        return f"parada confirmada: {_clean(done)}, solicitada {_clean(at)}{why}"
+    return f"parada solicitada: {_clean(at)}{tail}"
 
 
 def _autostop(q: Queue, once: bool, key_stdin: bool = False) -> None:
@@ -139,6 +171,9 @@ def main(argv: list[str] | None = None) -> int:
                 w = q.budget().fs_warning
                 if w:
                     print(f"AVISO: {w}")
+                stop = _autostop_stop_line(q)
+                if stop:
+                    print(stop)
                 off = _autostop_disabled(q)
                 if off:
                     print(f"AVISO: parada por inactividad desactivada: {off}")
