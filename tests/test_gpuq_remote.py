@@ -492,3 +492,13 @@ def test_t225_sc7_reason_o_idle_de_otro_tipo_se_omite(pod, capsys):
         {"stop_requested_at": AT, "reason": ["x"], "idle_minutes": "mucho"}))
     _, out = _status(q, capsys)
     assert f"parada solicitada: {AT}" in out.splitlines()
+
+
+@pytest.mark.parametrize("idle", ["1" + "0" * 400, "NaN", "Infinity", "-Infinity"])
+def test_t225_sc7_idle_minutes_no_finito_se_omite(pod, capsys, idle):
+    q = pod.queue
+    (q.root / "autostop.json").write_text(
+        f'{{"stop_requested_at": "{AT}", "reason": "{WHY}", "idle_minutes": {idle}}}')
+    rc, out = _status(q, capsys)
+    assert rc == 0 and f"parada solicitada: {AT} ({WHY})" in out.splitlines()
+    assert "nan" not in out.lower() and "inf" not in out.lower() and "sin actividad" not in out

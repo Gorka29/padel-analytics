@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -60,7 +61,12 @@ def _autostop_stop_line(q: Queue) -> str | None:
     if not isinstance(at, str) or not at:
         return None
     reason, idle = d.get("reason"), d.get("idle_minutes")
-    idle_ok = isinstance(idle, (int, float)) and not isinstance(idle, bool)
+    idle_ok = False
+    if isinstance(idle, (int, float)) and not isinstance(idle, bool):
+        try:
+            idle_ok = math.isfinite(float(idle))
+        except OverflowError:  # entero enorme
+            idle_ok = False
     parts = [_clean(reason)] if isinstance(reason, str) and reason else []
     if idle_ok:
         parts.append(f"{idle:g} min sin actividad")
