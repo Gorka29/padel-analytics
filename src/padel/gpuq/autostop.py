@@ -4,6 +4,10 @@ Inactiva ⇔ `running/` vacío y ningún pendiente reclamable (sin `blocked.json
 `flock` NO bloqueante sobre `gpu.lock` (si no puede, el worker está reclamando o ejecutando: no para), vuelve a
 comprobar y llama a la API CON el lock tomado y sólo da la parada por
 buena si un `GET` confirma `EXITED`; si no, suelta el lock y reintenta (espera exponencial, sin abandonar). No mueve trabajos ni escribe en sus directorios.
+
+Constancia (T-225): justo ANTES del `POST` escribe en `autostop.json` `stop_requested_at`, `reason` e
+`idle_minutes` (escritura atómica), porque el pod puede morir antes de que el `GET` confirme. Cada solicitud
+reemplaza el fichero; un rearranque (`disabled`) conserva esas claves. Un fallo al escribir no impide parar.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ log = logging.getLogger("padel.gpuq.autostop")
 TICK_S = 30.0
 BACKOFF_FIRST_S = 60.0
 BACKOFF_MAX_S = 900.0
+_KEPT_KEYS = ("stop_requested_at", "reason", "idle_minutes", "stopped_at", "last_error", "failures")
 
 
 class AutoStop:
@@ -61,8 +66,19 @@ class AutoStop:
     def _write(self, **data) -> None:
         try:
             write_json(self.queue.root / "autostop.json", data)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             log.warning("no se pudo escribir autostop.json: %s", e)
+
+    def _kept(self) -> dict:
+        """Constancia de una parada anterior que sobrevive a un rearranque (T-225)."""
+        try:
+            data = read_json(self.queue.root / "autostop.json")
+        except (OSError, ValueError, RecursionError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: data[k] for k in _KEPT_KEYS
+                if k in data and isinstance(data[k], (str, int, float)) and not isinstance(data[k], bool)}
 
     def _clear_disabled(self) -> None:
         """Arranca habilitado: quita un `disabled` de una ejecución anterior (si no, `status` sigue avisando)."""
@@ -103,7 +119,7 @@ class AutoStop:
         if self.client is None:
             if not self._wrote_disabled:
                 log.warning("parada por inactividad desactivada: %s", self.disabled_reason)
-                self._write(disabled=self.disabled_reason, updated_at=iso(t))
+                self._write(**self._kept(), disabled=self.disabled_reason, updated_at=iso(t))
                 self._wrote_disabled = True
             return "disabled"
         if self._active():
@@ -124,6 +140,11 @@ class AutoStop:
             if self._active():  # segunda comprobación con el lock tomado
                 self.idle_since = None
                 return "active"
+            now = self.now()
+            req = {"stop_requested_at": iso(now), "reason": f"inactivo {self.idle_s / 60:g} min",
+                   "idle_minutes": round((now - (self.idle_since if self.idle_since is not None else now))
+                                         / 60, 1)}
+            self._write(**req)  # constancia ANTES del POST: el pod puede morir sin que el GET confirme
             try:
                 self.client.stop_pod()
             except RunPodError as e:
@@ -132,12 +153,12 @@ class AutoStop:
                 self.next_try = self.now() + wait  # desde que vuelven las llamadas (hasta 2 x 30 s)
                 log.error("no se pudo parar el pod (intento %d, reintento en %.0f s): %s",
                           self.failures, wait, e)
-                self._write(last_error=str(e), failures=self.failures, updated_at=iso(t))
+                self._write(**req, last_error=str(e), failures=self.failures, updated_at=iso(t))
                 return "retry"
             self.stopped = True
             keep = True  # se retiene el lock hasta que el pod muera
             self._lock_fd = fd
-            self._write(stopped_at=iso(t), reason=f"inactivo {self.idle_s / 60:g} min")
+            self._write(**req, stopped_at=iso(t))
             log.info("pod parado por inactividad (parada confirmada)")
             return "stopped"
         finally:

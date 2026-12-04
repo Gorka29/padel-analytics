@@ -13,6 +13,7 @@ from padel.gpuq import Queue, Worker
 from padel.gpuq import cli as gpuq_cli
 from padel.gpuq.autostop import AutoStop
 from padel.gpuq.runpod import RunPodClient, RunPodError
+from padel.gpuq.spec import iso
 
 KEY = "rpa_SENTINELKEY123456"
 MIN = 60.0
@@ -576,3 +577,152 @@ def test_sc12_la_clave_no_aparece_en_ninguna_salida(tmp_path, caplog, capsys):
         blob += str(ei.value) + repr(ei.value)
         assert KEY not in blob and ENVKEY not in blob, i
         caplog.clear()
+
+
+# -- T-225: constancia de la parada antes del POST ---------------------------------------------------------
+REQ_KEYS = ("stop_requested_at", "reason", "idle_minutes")
+
+
+def _auto(q):
+    return json.loads((q.root / "autostop.json").read_text())
+
+
+def _req(d):
+    return {k: d[k] for k in REQ_KEYS}
+
+
+def _seen_at_post(q, seen, **api_kw):
+    """FakeApi que, al llegar el POST, copia lo que hay en autostop.json (y la raíz)."""
+    def on_call(m):
+        if m == "POST":
+            seen.append((_auto(q), sorted(p.name for p in q.root.iterdir())))
+    return FakeApi(on_call=on_call, **api_kw)
+
+
+def _mk225(tmp_path, api=None, clock=None, q=None):
+    q = q or Queue(make_cfg(tmp_path / "q"))
+    clock = clock or Clock()
+    api = api or FakeApi()
+    a = AutoStop(q, RunPodClient(KEY, "abc123", transport=api), idle_s=30 * MIN, now=clock,
+                 sleep=lambda s: None)
+    return a, q, clock, api
+
+
+def _stop_with_fail(tmp_path, exc_method):
+    q = Queue(make_cfg(tmp_path / "q"))
+    clock = Clock()
+    api = FakeApi(post=[SystemExit()] if exc_method == "POST" else None,
+                  get=[SystemExit()] if exc_method == "GET" else None)
+    a, q, clock, api = _mk225(tmp_path, api, clock, q)
+    clock.t += 31.5 * MIN
+    with pytest.raises(SystemExit):
+        a.tick()
+    return q, clock
+
+
+def test_t225_sc1_constancia_antes_del_post(tmp_path):
+    q = Queue(make_cfg(tmp_path / "q"))
+    seen: list = []
+    a, q, clock, api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
+    t0 = clock.t
+    clock.t = t0 + 31.5 * MIN
+    assert a.tick() == "stopped"
+    (data, names), = seen
+    assert data == {"stop_requested_at": iso(clock.t),
+        "reason": "inactivo 30 min", "idle_minutes": 31.5}
+    assert not any(n.startswith(".") and n.endswith(".tmp") for n in names)
+
+
+@pytest.mark.parametrize("where", ["POST", "GET"])
+def test_t225_sc2_si_el_proceso_muere_el_fichero_ya_esta(tmp_path, where):
+    q, clock = _stop_with_fail(tmp_path, where)
+    d = _auto(q)
+    assert set(d) == set(REQ_KEYS) and d["idle_minutes"] == 31.5 and KEY not in json.dumps(d)
+
+
+def test_t225_sc3_rearranque_conserva_la_constancia(tmp_path):
+    q, clock = _stop_with_fail(tmp_path, "POST")
+    before = _req(_auto(q))
+    a, q, clock2, _ = _mk225(tmp_path, q=q)
+    assert a.tick() == "idle"
+    assert _req(_auto(q)) == before
+    off = AutoStop(q, None, now=clock, sleep=lambda s: None, disabled_reason="falta RUNPOD_API_KEY")
+    assert off.tick() == "disabled"
+    d = _auto(q)
+    assert _req(d) == before and d["disabled"] == "falta RUNPOD_API_KEY"
+    a2, _, _, _ = _mk225(tmp_path, q=q)
+    a2.tick()
+    d = _auto(q)
+    assert _req(d) == before and "disabled" not in d
+
+
+@pytest.mark.parametrize("extra", [{"last_error": "x", "failures": 2}, {"stopped_at": "2027-01-01T00:00:00Z"}])
+def test_t225_sc3_rearranque_conserva_last_error_y_stopped_at(tmp_path, extra):
+    q = Queue(make_cfg(tmp_path / "q"))
+    base = {"stop_requested_at": "2027-01-01T00:00:00Z", "reason": "inactivo 30 min", "idle_minutes": 30.0}
+    (q.root / "autostop.json").write_text(json.dumps({**base, **extra, "otra": "x", "anidado": {"a": 1}}))
+    off = AutoStop(q, None, now=Clock(), sleep=lambda s: None, disabled_reason="falta RUNPOD_API_KEY")
+    off.tick()
+    d = _auto(q)
+    assert {k: d[k] for k in (*base, *extra)} == {**base, **extra}
+    assert "otra" not in d and "anidado" not in d and d["disabled"]
+
+
+@pytest.mark.parametrize("old", [{"stopped_at": "2026-01-01T00:00:00Z"},
+                                 {"last_error": "viejo", "failures": 3, "updated_at": "x"}])
+def test_t225_sc4_otra_solicitud_reemplaza_la_anterior(tmp_path, old):
+    q = Queue(make_cfg(tmp_path / "q"))
+    (q.root / "autostop.json").write_text(json.dumps(
+        {"stop_requested_at": "2026-01-01T00:00:00Z", "reason": "viejo", "idle_minutes": 1, **old}))
+    seen: list = []
+    a, q, clock, api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
+    clock.t += 3600 + 30 * MIN
+    a.tick()
+    (data, _), = seen
+    assert data["stop_requested_at"] != "2026-01-01T00:00:00Z" and data["reason"] == "inactivo 30 min"
+    assert not {"stopped_at", "last_error", "failures"} & set(data)
+
+
+@pytest.mark.parametrize(("kw", "res"), [
+    ({"post": [(403, b"no")]}, "retry"), ({"post": [(500, b"no")]}, "retry"),
+    ({"post": [None]}, "retry"), ({"get": [(403, b"no")]}, "retry"), ({"get": [(500, b"no")]}, "retry"),
+    ({"get": [(200, pod_json("RUNNING"))]}, "retry"), ({}, "stopped")])
+def test_t225_sc5_fichero_final(tmp_path, kw, res):
+    a, q, clock, api = _mk225(tmp_path, FakeApi(**kw))
+    clock.t += 31.5 * MIN
+    assert a.tick() == res
+    d = _auto(q)
+    assert set(REQ_KEYS) <= set(d) and d["idle_minutes"] == 31.5 and KEY not in json.dumps(d)
+    if res == "retry":
+        assert {"last_error", "failures", "updated_at"} <= set(d) and "stopped_at" not in d
+    else:
+        assert "stopped_at" in d and "last_error" not in d
+
+
+def test_t225_sc6_fallo_al_escribir_no_impide_parar(tmp_path, monkeypatch, caplog):
+    q = Queue(make_cfg(tmp_path / "q"))
+    old = {"stopped_at": "2026-01-01T00:00:00Z"}
+    (q.root / "autostop.json").write_text(json.dumps(old))
+    seen: list = []
+    a, q, clock, api = _mk225(tmp_path, _seen_at_post(q, seen), q=q)
+
+    def boom(*_a, **_k):
+        raise OSError("disco lleno")
+    monkeypatch.setattr(os, "replace", boom)
+    clock.t += 31 * MIN
+    with caplog.at_level(logging.WARNING):
+        assert a.tick() == "stopped"
+    assert len(api.posts) == 1 and seen[0][0] == old
+    assert "no se pudo escribir autostop.json" in caplog.text
+
+
+def test_t225_sc8_la_clave_no_esta_en_el_fichero_ni_en_logs(tmp_path, caplog, capsys):
+    q = Queue(make_cfg(tmp_path / "q"))
+    seen: list = []
+    api = _seen_at_post(q, seen, post=[(500, f"error {KEY}".encode())])
+    a, q, clock, api = _mk225(tmp_path, api, q=q)
+    clock.t += 31 * MIN
+    with caplog.at_level(logging.DEBUG):
+        a.tick()
+    out = capsys.readouterr()
+    assert KEY not in json.dumps(seen) + (q.root / "autostop.json").read_text() + caplog.text + out.out + out.err
