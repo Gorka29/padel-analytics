@@ -30,6 +30,7 @@
       "Bash(mkdir:*)",
       "Bash(scripts/pipeline/status.sh:*)",
       "Bash(scripts/harness/backlog.py:*)",
+      "Bash(gh run rerun:*)",
       "Edit(src/**)",
       "Edit(tests/**)",
       "Edit(docs/**)",
