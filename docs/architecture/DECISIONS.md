@@ -392,4 +392,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cuenta como ausente (falla hacia el lado barato). La detección remota no usa marcador: va como trabajo de la
   cola (lock, presupuesto y ledger). Residual: un cliente muerto mantiene el pod hasta caducidad + inactividad, fuera
   del ledger. Cómo revertirla: quitar la consulta en `AutoStop._active`.
+- **Enmienda (T-225, 2026-12-03): constancia antes del `POST`.** Un `stop` aceptado puede matar el contenedor antes del
+  `GET`, así que `stopped_at` puede no escribirse nunca tras una parada correcta. `autostop.json` recibe
+  `stop_requested_at`, `reason` e `idle_minutes` antes de cada `POST` y se conservan al rearrancar; «solicitada» no
+  es «confirmada»: la prueba es eso más el pod en pausa en la consola. No poder escribirlo no impide parar.
 - **Evidencia:** escenarios SC1–SC22 de `docs/designs/T-214.md`.

@@ -188,11 +188,14 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
 4. **Prueba de humo (T-162).** (a) comprobar que el pod tiene `RUNPOD_POD_ID` y `RUNPOD_API_KEY` y que la API v2
    (`GET https://api.runpod.io/v2/pods/{id}` y `POST https://api.runpod.io/v2/pods/{id}/action` con
    `{"action": "stop"}`, constante `BASE_URL` en `runpod.py`) responde **con la clave del pod**, no con la personal
-   (sin verificar: puede dar 403; en ese caso `autostop.json` trae `last_error` con «sin permisos»: para el pod a mano
+   (constancia de T-162: el `GET` con la clave del pod desde el pod devolvió 200; el 2xx del `POST` **no se observó**,
+   se infiere de la pausa del pod; si da 403, `autostop.json` trae `last_error` con «sin permisos»: para el pod a mano
    y repórtalo); (b) `gpuq remote status` muestra el presupuesto; (c) enviar un trabajo `nvidia-smi`
    (`gpuq remote submit`) → termina en `done/`; (d) `gpuq remote fetch <id>` trae `job/result.json` y `out/`;
    (e) hay una fila en `ledger.csv`; (f) el pod se para solo tras `GPUQ_IDLE_STOP_MINUTES` sin trabajo
-   (`autostop.json` con `stopped_at`); (g) un vídeo subido con `gpuq remote push` se borra a los 7 días.
+   (la prueba es el pod en pausa en la consola de RunPod **más** `stop_requested_at` en `autostop.json`, que se
+   escribe antes del `POST` y `gpuq status` muestra al rearrancar; `stopped_at` no se espera: el `POST` mata el
+   contenedor antes del `GET` de confirmación); (g) un vídeo subido con `gpuq remote push` se borra a los 7 días.
 
 Supuestos que conviene conocer: un pendiente bloqueado por presupuesto (`blocked.json`) no mantiene el pod
 encendido (el pod parado no cobra GPU y no puede ejecutarlo hasta otro día); con el pod parado nadie borra, así
@@ -227,6 +230,10 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
   suelto entre intentos). Residual: un trabajo enviado entre un `stop` aceptado y la parada real puede reclamarse y
   caer con el pod; se recupera al arrancar como huérfano y se cobra lo vivido. Cuánto tarda el pod en pasar a
   `EXITED` se mide en T-162.
+- **Constancia de la parada (T-225).** `stop_requested_at`, `reason` e `idle_minutes` se escriben antes del `POST`
+  y sobreviven al rearranque; «parada solicitada» no es una confirmación (el proceso pudo morir entre la escritura y
+  el `POST`) y manda la consola de RunPod. Si el `GET` llegó a tiempo con `RUNNING` y el pod murió después, queda un
+  `last_error` («el pod sigue en marcha») de una parada que sí ocurrió.
 - Una clave del pod sin permiso (403) deja un reintento cada 15 min indefinido y el pod encendido: mira `last_error`
   en `autostop.json` y para el pod a mano.
 - **Secretos fuera de todo `environ` (T-218).** `docker/runpod_start.sh` se re-ejecuta una vez sin `RUNPOD_API_KEY`

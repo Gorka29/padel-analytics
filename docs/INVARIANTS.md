@@ -99,7 +99,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   no hay trabajo en `running/`, pendientes reclamables ni marcador de actividad vigente; no mueve trabajos. Un
   marcador siempre caduca (plazo del pod, no del marcador) y el ilegible o futuro cuenta como ausente. Sólo se da por parado con un `GET` 2xx
   cuyo `status` está en la lista cerrada de estados de parado (`EXITED`); lo demás es en marcha y se reintenta sin
-  abandonar con el lock suelto. — `src/padel/gpuq/autostop.py`, `activity.py`, `runpod.py`; ADR-020. — Violación: llamar a la API de
+  abandonar con el lock suelto. Antes de cada `POST` queda `stop_requested_at` en `autostop.json` (si no se puede
+  escribir, se para igual) y sólo otra solicitud lo sustituye (T-225). — `src/padel/gpuq/autostop.py`, `activity.py`, `runpod.py`; ADR-020. — Violación: llamar a la API de
   parada sin el lock o con un trabajo en curso, dar por parado un 2xx del `POST` o registrar el JSON del pod.
 - **Retención de grabaciones propias** — las grabaciones propias (`LicenseRef-padel-own`) se borran del volumen del
   pod a los 7 días de subirlas, contados desde `upload.json` (hora del pod), nunca desde el `mtime`; el barrido sólo

@@ -427,3 +427,78 @@ def test_sc7_fetch_con_rsync_real_no_crea_enlaces_que_salen(pod, tmp_path, monke
         rc, _, err = run(["fetch", done, "--dest", str(dest)], capsys)
         assert rc in (remote_mod.EXIT_CONN, remote_mod.EXIT_CONFIG), err  # sin binario: 3; incompatible: 4
         assert not os.path.lexists(dest / "out" / "abs_fuera") and not os.path.lexists(dest / "out" / "rel_fuera")
+
+
+# -- T-225: `status` muestra la última parada solicitada ---------------------------------------------------
+AT, WHY = "2027-01-15T08:00:00Z", "inactivo 30 min"
+STOP_ROWS = [
+    ({"stop_requested_at": AT, "reason": WHY, "idle_minutes": 31.5, "last_error": "boom"},
+     f"AVISO: parada solicitada {AT} ({WHY}), con error: boom"),
+    ({"stop_requested_at": AT, "reason": WHY, "idle_minutes": 31.5, "stopped_at": "2027-01-15T08:00:05Z"},
+     f"parada confirmada: 2027-01-15T08:00:05Z, solicitada {AT} ({WHY})"),
+    ({"stop_requested_at": AT, "reason": WHY, "idle_minutes": 31.5},
+     f"parada solicitada: {AT} ({WHY}; 31.5 min sin actividad)"),
+]
+
+
+def _status(q, capsys):
+    rc = gpuq_cli.main(["status", "--root", str(q.root)])
+    return rc, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("data", "line"), STOP_ROWS)
+def test_t225_sc7_status_muestra_la_parada(pod, capsys, data, line):
+    q = pod.queue
+    (q.root / "autostop.json").write_text(json.dumps({**data, "disabled": "falta RUNPOD_API_KEY"}))
+    rc, out = _status(q, capsys)
+    assert rc == 0 and line in out.splitlines()
+    assert "AVISO: parada por inactividad desactivada: falta RUNPOD_API_KEY" in out
+    rc, rout, _ = run(["status"], capsys)  # el remoto reenvía la orden: idéntico
+    assert rc == 0 and rout == out
+
+
+def test_t225_sc7_solicitada_no_es_un_error(pod, capsys):
+    q = pod.queue
+    (q.root / "autostop.json").write_text(json.dumps(STOP_ROWS[2][0]))
+    _, out = _status(q, capsys)
+    assert "AVISO" not in out and "error" not in out
+
+
+@pytest.mark.parametrize("content", [
+    None, "[1, 2]", "{roto", "[" * 100000 + "]" * 100000, '{"reason": "x"}', '{"stop_requested_at": ""}',
+    '{"stop_requested_at": 5}', '{"stopped_at": "x", "last_error": "y"}'])
+def test_t225_sc7_sin_constancia_no_imprime_nada(pod, capsys, content):
+    q = pod.queue
+    if content is not None:
+        (q.root / "autostop.json").write_text(content)
+    rc, out = _status(q, capsys)
+    assert rc == 0 and "parada" not in out and "AVISO" not in out
+
+
+def test_t225_sc7_texto_de_la_api_sin_caracteres_de_control_y_recortado(pod, capsys):
+    q = pod.queue
+    (q.root / "autostop.json").write_text(json.dumps({
+        "stop_requested_at": AT, "reason": WHY, "last_error": "a\nb\x1b[31mc" + "z" * 500}))
+    rc, out = _status(q, capsys)
+    line, = [ln for ln in out.splitlines() if "parada solicitada" in ln]
+    assert rc == 0 and "\x1b" not in out and "\r" not in out
+    err = line.split("con error: ")[1]
+    assert err.startswith("a b [31mc") and len(err) == 200
+
+
+def test_t225_sc7_reason_o_idle_de_otro_tipo_se_omite(pod, capsys):
+    q = pod.queue
+    (q.root / "autostop.json").write_text(json.dumps(
+        {"stop_requested_at": AT, "reason": ["x"], "idle_minutes": "mucho"}))
+    _, out = _status(q, capsys)
+    assert f"parada solicitada: {AT}" in out.splitlines()
+
+
+@pytest.mark.parametrize("idle", ["1" + "0" * 400, "NaN", "Infinity", "-Infinity"])
+def test_t225_sc7_idle_minutes_no_finito_se_omite(pod, capsys, idle):
+    q = pod.queue
+    (q.root / "autostop.json").write_text(
+        f'{{"stop_requested_at": "{AT}", "reason": "{WHY}", "idle_minutes": {idle}}}')
+    rc, out = _status(q, capsys)
+    assert rc == 0 and f"parada solicitada: {AT} ({WHY})" in out.splitlines()
+    assert "nan" not in out.lower() and "inf" not in out.lower() and "sin actividad" not in out
