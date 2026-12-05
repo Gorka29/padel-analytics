@@ -29,7 +29,8 @@ SCRIPT = REPO / "docker" / "runpod_start.sh"
 RUNPOD_S = "rpa_SENTINEL_RUNPOD_KEY_0001"
 TS_S = "tskey-auth-SENTINEL_TS_0002"
 SENTINELS = (RUNPOD_S, TS_S)
-WAIT_S = 120.0  # tope de la espera del trabajo y de la prueba: >= 10x lo medido (unos segundos)
+HOST_KEY = "ssh_host_ed25519_key"
+WAIT_S = 120.0 # tope de la espera del trabajo y de la prueba: >= 10x lo medido (unos segundos)
 IS_LINUX = Path("/proc/self/environ").exists()
 
 PARSE = r'''
@@ -103,12 +104,12 @@ class Result:
 
 
 def make_script(base: Path, text: str) -> Path:
-    """Copia con `/root/`, `/var/log/` y `/workspace` dentro de `base`; cada sustitución comprobada."""
-    for old in ("/root/", "/var/log/", "/workspace"):
+    """Copia con `/root/`, `/var/log/`, `/etc/ssh` y `/workspace` dentro de `base`; cada sustitución comprobada."""
+    for old in ("/root/", "/var/log/", "/etc/ssh", "/workspace"):
         assert old in text, old
     text = text.replace("/root/", f"{base}/root/").replace("/var/log/", f"{base}/log/")
-    text = text.replace("/workspace", f"{base}/workspace")
-    for old in ("/root/", "/var/log/", "/workspace"):
+    text = text.replace("/etc/ssh", f"{base}/etc/ssh").replace("/workspace", f"{base}/workspace")
+    for old in ("/root/", "/var/log/", "/etc/ssh", "/workspace"):
         assert not re.search(rf"(?<!{re.escape(str(base))}){re.escape(old)}", text), f"queda {old} fuera de tmp_path"
     path = base / "runpod_start_test.sh"
     path.write_text(text, encoding="utf-8")
@@ -156,6 +157,9 @@ def run_start(tmp: Path, script_text: str, *, with_ts: bool = True, with_job: bo
     base = tmp / "t"  # sin espacios: el volcado de Linux busca este directorio en argv y environ
     base.mkdir()
     (base / "log").mkdir()
+    (base / "etc" / "ssh").mkdir(parents=True)  # /etc/ssh falso con una clave de host de prueba (T-226)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(base / "etc" / "ssh" / HOST_KEY)],
+                   check=True)
     script = make_script(base, script_text)
     bindir, dump = make_fakes(base)
     pod = base / "pod"
@@ -248,6 +252,19 @@ def test_sc5_ningun_centinela_en_salidas_logs_ni_cola(full):
             seen.append(p.read_text(errors="replace"))
     assert len(seen) > 6
     assert not any(s in txt for txt in seen for s in SENTINELS)
+
+
+def test_t226_sc5_la_clave_privada_de_host_se_guarda_y_no_sale_en_salidas_ni_logs(full):
+    priv = full.base / "etc" / "ssh" / HOST_KEY
+    saved = full.pod / "ssh_host_keys" / HOST_KEY
+    assert saved.read_bytes() == priv.read_bytes()  # primer arranque: se guardó la del contenedor
+    body = [ln for ln in priv.read_text().splitlines() if ln and not ln.startswith("-----")]
+    assert body
+    seen = [full.stdout, full.stderr]
+    for p in [*full.pod.rglob("*"), *(full.base / "log").rglob("*")]:
+        if p.is_file() and p != saved:
+            seen.append(p.read_text(errors="replace"))
+    assert not any(ln in txt for txt in seen for ln in body)
 
 
 def test_sc1_linux_barrido_de_proc_ve_los_cinco_procesos_sin_centinelas(full):

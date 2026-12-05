@@ -256,3 +256,164 @@ def test_sc15_limites_documentados_con_quien_lee_y_la_orden_de_t162():
         assert needle in text, needle
     assert "no usa `--safe-links`" not in text and "van por tag" not in text
     assert "`fetch` con `--safe-links`" in text
+
+
+# -- T-226: huella SSH estable (SC1-SC4) ---------------------------------------------------------------
+KEY_FILES = ("ssh_host_ed25519_key", "ssh_host_rsa_key")
+
+
+def _host_function() -> str:
+    m = re.search(r"^setup_host_keys\(\) \{\n.*?^\}\n", START.read_text(), re.MULTILINE | re.DOTALL)
+    assert m, "falta setup_host_keys en runpod_start.sh"
+    return m.group(0)
+
+
+def _run_host(saved, etc):
+    script = (f"set -euo pipefail\n{_host_function()}\n"
+              'setup_host_keys "$1" "$2" || echo "AVISO-FALLO rc=$?"\necho FIN\n')
+    return subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
+                          check=False)
+
+
+def _gen_keys(d: Path) -> dict[str, bytes]:
+    """Dos claves de host nuevas (ed25519 y rsa) en `d`; devuelve nombre -> bytes de la privada."""
+    d.mkdir(parents=True, exist_ok=True)
+    for name, kind in zip(KEY_FILES, ("ed25519", "rsa"), strict=True):
+        subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-f", str(d / name)], check=True)
+    return {n: (d / n).read_bytes() for n in KEY_FILES}
+
+
+def _fp(p) -> str:
+    return subprocess.run(["ssh-keygen", "-lf", str(p)], capture_output=True, text=True, check=True).stdout.split()[1]
+
+
+def _bodies(keys: dict[str, bytes]) -> list[str]:
+    return [ln for k in keys.values() for ln in k.decode().splitlines() if ln and not ln.startswith("-----")]
+
+
+def _tree(d: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+def _final(r) -> None:
+    assert "FIN" in r.stdout  # nunca aborta
+
+
+@pytest.mark.parametrize("empty_dir", [False, True])
+def test_sc1_primer_arranque_guarda_las_claves_del_contenedor(tmp_path, empty_dir):
+    etc, saved = tmp_path / "etc", tmp_path / "vol" / "ssh_host_keys"
+    keys = _gen_keys(etc)
+    before = _tree(etc)
+    if empty_dir:
+        saved.mkdir(parents=True)
+    else:
+        saved.parent.mkdir()
+    r = _run_host(saved, etc)
+    assert r.returncode == 0 and "FIN" in r.stdout and "AVISO-FALLO" not in r.stdout, r.stdout + r.stderr
+    assert {p.name: p.read_bytes() for p in saved.iterdir()} == keys
+    assert not (tmp_path / "vol" / "ssh_host_keys.tmp").exists()
+    assert _tree(etc) == before  # etc intacto
+    assert not any(b in r.stdout + r.stderr for b in _bodies(keys))
+
+
+def test_sc2_segundo_y_tercer_arranque_reutilizan_las_guardadas(tmp_path):
+    saved_dir = tmp_path / "vol" / "ssh_host_keys"
+    saved = _gen_keys(saved_dir)
+    for p in saved_dir.iterdir():
+        p.chmod(0o666)  # MooseFS
+    before = _tree(saved_dir)
+    for i in range(3):
+        etc = tmp_path / f"etc{i}"  # contenedor nuevo con otras claves
+        assert _gen_keys(etc) != saved
+        r = _run_host(saved_dir, etc)
+        assert r.returncode == 0 and "AVISO-FALLO" not in r.stdout, r.stdout + r.stderr
+        for n in KEY_FILES:
+            assert (etc / n).read_bytes() == saved[n] and _mode(etc / n) == 0o600
+            assert _mode(etc / f"{n}.pub") == 0o644
+            assert _fp(etc / n) == _fp(etc / f"{n}.pub") == _fp(saved_dir / n)
+        assert sorted(p.name for p in etc.iterdir()) == sorted([*KEY_FILES, *(f"{n}.pub" for n in KEY_FILES)])
+        assert _tree(saved_dir) == before and all(_mode(p) == 0o666 for p in saved_dir.iterdir())
+        assert not any(b in r.stdout + r.stderr for b in _bodies(saved))
+
+
+@pytest.mark.parametrize("broken", [b"", b"-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n"])
+def test_sc3_clave_guardada_invalida_no_instala_ninguna(tmp_path, broken):
+    saved, etc = tmp_path / "saved", tmp_path / "etc"
+    good = _gen_keys(saved)
+    (saved / "ssh_host_rsa_key").write_bytes(broken)
+    container = _gen_keys(etc)
+    before_saved, before_etc = _tree(saved), _tree(etc)
+    r = _run_host(saved, etc)
+    _final(r)
+    assert "no es válida" in r.stdout and "ssh_host_rsa_key" in r.stdout
+    assert _tree(saved) == before_saved and _tree(etc) == before_etc
+    assert (etc / "ssh_host_ed25519_key").read_bytes() == container["ssh_host_ed25519_key"]
+    assert container["ssh_host_ed25519_key"] != good["ssh_host_ed25519_key"]
+    assert [p.name for p in etc.iterdir() if p.name.startswith(".")] == []
+
+
+def test_sc3_saved_ajeno_fichero_etc_sin_claves_y_etc_fichero(tmp_path):
+    # saved con sólo un fichero ajeno: aviso y no se toca
+    etc, saved = tmp_path / "e1", tmp_path / "v1" / "ssh_host_keys"
+    _gen_keys(etc)
+    saved.mkdir(parents=True)
+    (saved / "otro.txt").write_text("x")
+    r = _run_host(saved, etc)
+    _final(r)
+    assert "AVISO-FALLO" in r.stdout and "no se toca" in r.stdout
+    assert [p.name for p in saved.iterdir()] == ["otro.txt"] and not (saved.parent / "ssh_host_keys.tmp").exists()
+    # saved es un fichero
+    (tmp_path / "v2").mkdir()
+    (tmp_path / "v2" / "ssh_host_keys").write_text("x")
+    r = _run_host(tmp_path / "v2" / "ssh_host_keys", etc)
+    _final(r)
+    assert "AVISO-FALLO" in r.stdout and (tmp_path / "v2" / "ssh_host_keys").read_text() == "x"
+    # etc sin claves
+    (tmp_path / "e3").mkdir()
+    (tmp_path / "v3").mkdir()
+    r = _run_host(tmp_path / "v3" / "ssh_host_keys", tmp_path / "e3")
+    _final(r)
+    assert "no hay claves" in r.stdout and not (tmp_path / "v3" / "ssh_host_keys").exists()
+    # etc que es un fichero, con claves guardadas: no aborta, saved intacto
+    saved4 = tmp_path / "v4" / "ssh_host_keys"
+    _gen_keys(saved4)
+    (tmp_path / "e4").write_text("x")
+    before = _tree(saved4)
+    r = _run_host(saved4, tmp_path / "e4")
+    _final(r)
+    assert "AVISO-FALLO" in r.stdout and _tree(saved4) == before and (tmp_path / "e4").read_text() == "x"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root escribe en directorios de sólo lectura")
+def test_sc3_etc_no_escribible_no_mezcla_claves(tmp_path):
+    saved, etc = tmp_path / "v" / "ssh_host_keys", tmp_path / "etc"
+    _gen_keys(saved)
+    container = _gen_keys(etc)
+    before = _tree(saved)
+    etc.chmod(0o500)
+    try:
+        r = _run_host(saved, etc)
+    finally:
+        etc.chmod(0o700)
+    _final(r)
+    assert "AVISO-FALLO" in r.stdout and _tree(saved) == before
+    assert {n: (etc / n).read_bytes() for n in KEY_FILES} == container
+
+
+def test_sc3_resto_tmp_de_un_corte_se_borra_y_se_guarda_normal(tmp_path):
+    etc, vol = tmp_path / "etc", tmp_path / "vol"
+    keys = _gen_keys(etc)
+    (vol / "ssh_host_keys.tmp").mkdir(parents=True)
+    (vol / "ssh_host_keys.tmp" / "ssh_host_rsa_key").write_text("a medias")
+    r = _run_host(vol / "ssh_host_keys", etc)
+    assert r.returncode == 0 and "AVISO-FALLO" not in r.stdout
+    assert {p.name: p.read_bytes() for p in (vol / "ssh_host_keys").iterdir()} == keys
+    assert not (vol / "ssh_host_keys.tmp").exists()
+
+
+def test_sc4_llamada_con_echo_antes_de_sshd_y_sin_volcar_claves():
+    text = START.read_text()
+    call = re.search(r'^setup_host_keys "\$REMOTE_DIR/ssh_host_keys" "/etc/ssh" \|\| echo ', text, re.MULTILINE)
+    assert call, "la llamada debe llevar `|| echo` para no abortar bajo set -e"
+    assert call.start() < text.index("service ssh start") < text.index("tailscaled --tun")
+    assert "cat " not in _host_function()  # nada imprime la clave
