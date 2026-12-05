@@ -795,7 +795,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
   `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
-- [ ] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-218, T-220)
+- [x] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-218, T-220)
   Origen: enmienda de ADR-015 del 2026-12-03 (Network Volume `padel-data` en US-IL-1 y GPU de reserva RTX A5000).
   Criterio, sin GPU, sin red y sin pods reales (después de T-225 y sin solape: coinciden en `cli.py` y el runbook; si el
   TL ve que no cabe en un paso de 60 min, lo dice en el diseño y el PO la divide antes de implementar):
