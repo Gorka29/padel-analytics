@@ -384,20 +384,24 @@ def test_sc3_saved_ajeno_fichero_etc_sin_claves_y_etc_fichero(tmp_path):
     assert "AVISO-FALLO" in r.stdout and _tree(saved4) == before and (tmp_path / "e4").read_text() == "x"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root escribe en directorios de sólo lectura")
-def test_sc3_etc_no_escribible_no_mezcla_claves(tmp_path):
+def test_sc3_escritura_en_etc_que_falla_no_mezcla_claves(tmp_path):
+    # `mv` falso que siempre falla: la escritura en etc falla también para root
     saved, etc = tmp_path / "v" / "ssh_host_keys", tmp_path / "etc"
     _gen_keys(saved)
     container = _gen_keys(etc)
-    before = _tree(saved)
-    etc.chmod(0o500)
-    try:
-        r = _run_host(saved, etc)
-    finally:
-        etc.chmod(0o700)
+    before, before_etc = _tree(saved), _tree(etc)
+    fakebin = tmp_path / "bin"
+    fakebin.mkdir()
+    (fakebin / "mv").write_text("#!/bin/sh\nexit 1\n")
+    (fakebin / "mv").chmod(0o755)
+    script = (f"set -euo pipefail\n{_host_function()}\n"
+              'setup_host_keys "$1" "$2" || echo "AVISO-FALLO rc=$?"\necho FIN\n')
+    r = subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
+                       check=False, env={**os.environ, "PATH": f"{fakebin}{os.pathsep}{os.environ['PATH']}"})
     _final(r)
     assert "AVISO-FALLO" in r.stdout and _tree(saved) == before
     assert {n: (etc / n).read_bytes() for n in KEY_FILES} == container
+    assert _tree(etc) == before_etc and [p.name for p in etc.iterdir() if p.name.startswith(".")] == []
 
 
 def test_sc3_resto_tmp_de_un_corte_se_borra_y_se_guarda_normal(tmp_path):

@@ -7,12 +7,10 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from gpuq_helpers import job, make_cfg
 
 from padel.gpuq import Queue, fscheck
@@ -139,15 +137,15 @@ def test_sc7_raiz_inexistente_o_fichero_no_se_crea_nada(tmp_path, capsys):
     assert "ERROR" in cap.err and f.read_text() == "x" and sorted(p.name for p in tmp_path.iterdir()) == ["fichero"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root escribe en directorios de sólo lectura")
-def test_sc7_raiz_no_escribible(tmp_path, capsys):
+def test_sc7_raiz_no_escribible(tmp_path, capsys, monkeypatch):
     root = tmp_path / "ro"
     root.mkdir()
-    root.chmod(0o500)
-    try:
-        assert main(["fscheck", "--root", str(root)]) == 1
-    finally:
-        root.chmod(0o700)
+
+    def denied(*a, **k):  # la creación del temporal falla también para root
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(fscheck.tempfile, "mkdtemp", denied)
+    assert main(["fscheck", "--root", str(root)]) == 1
     cap = capsys.readouterr()
     assert "ERROR" in cap.err and "Traceback" not in cap.err and list(root.iterdir()) == []
 
