@@ -122,6 +122,10 @@ la nube), y aun así nunca forzado ni a main.
   al llegar a N, no arranca más pasos y sale con código 3.
 - Una tarea nunca para el bucle: sólo lo paran un fallo de herramienta, el presupuesto, un límite de uso, nada
   accionable o, en modo atendido, el fin de sprint.
+- `CONTINUOUS=1 scripts/harness/dev_loop.sh`: sin límite de pasos y sin salir por bloqueos. Si `STALL_STEPS` (2)
+  pasos seguidos no cambian el estado (huella de `snapshot.py` y ramas), si no hay nada accionable o si se encadenan
+  `MAX_FAILS` fallos, el bucle se aparca: notifica (macOS; `NTFY_TOPIC` para ntfy.sh), escribe `.harness/BLOCKED.md`
+  y comprueba cada `PARK_SLEEP` (900 s) si el usuario ha cambiado algo; en cuanto cambia, sigue solo.
 
 ## Lo mecánico lo decide un script
 
