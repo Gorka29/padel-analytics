@@ -11,9 +11,18 @@
 #   MAX_ITERS=3 scripts/harness/dev_loop.sh
 #   ALLOW_TAGS=gpu scripts/harness/dev_loop.sh  # incluir tareas #gpu (en un pod con GPU)
 #   touch .harness/STOP                         # parar limpiamente tras la iteración actual
+#   CONTINUOUS=1 scripts/harness/dev_loop.sh    # modo continuo: sin límite de pasos; si se atasca, avisa y espera
+#
+# Modo continuo (CONTINUOUS=1): MAX_ITERS por defecto 0 (sin límite). Tras cada paso se compara una huella del
+# estado (snapshot.py: sprint, ROADMAP, diseños, PR, base y fila sugerida; más las ramas de git). Si STALL_STEPS
+# pasos seguidos no la cambian (salvo `waiting`), si no hay nada accionable (`idle`) o si se llega a MAX_FAILS
+# fallos seguidos, el bucle se APARCA: notifica (macOS y, con NTFY_TOPIC, ntfy.sh), escribe .harness/BLOCKED.md y
+# comprueba la huella cada PARK_SLEEP s; en cuanto cambia (has arreglado algo), avisa y sigue solo.
 #
 # Variables:
-#   MAX_ITERS (10 pasos)  ITER_TIMEOUT (3600 s)  MAX_FAILS (2 seguidos)  WAIT_SLEEP (300 s, checks pendientes)
+#   MAX_ITERS (10 pasos; 0 = sin límite)  ITER_TIMEOUT (3600 s)  MAX_FAILS (2 seguidos)  WAIT_SLEEP (300 s, checks pendientes)
+#   CONTINUOUS (0)  STALL_STEPS (2)  PARK_SLEEP (900 s)  PARK_MAX_CHECKS (0 = sin límite; sale con 4 al agotarse)
+#   NOTIFY_CMD (orden propia: recibe título y mensaje)  NTFY_TOPIC (tema de ntfy.sh para el móvil; vacío = no)
 #   MODEL (vacío = el de la cuenta)
 #   PERMISSION_MODE (acceptEdits | auto | bypassPermissions — este último sólo en Docker)
 #   LIMIT_SLEEP (1800 s, espera si se agota la ventana de uso de Max y no se sabe cuándo vuelve)
@@ -21,10 +30,28 @@
 #     al alcanzarlo no se arranca otro paso y el script sale con código 3 (0 normal, 1 error, 2 fallos seguidos).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="${DEV_LOOP_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$ROOT"
 
-MAX_ITERS="${MAX_ITERS:-10}"
+# Cada paso cambia de rama y bash lee el script a trozos mientras corre: si la versión de este fichero difiere
+# entre ramas, el bucle ejecutaría una mezcla. Se ejecuta siempre una copia fuera del árbol versionado.
+if [ -z "${DEV_LOOP_COPY:-}" ]; then
+  mkdir -p "$ROOT/.harness"
+  copy="$ROOT/.harness/dev_loop.run.$$.sh"
+  cp "$0" "$copy"
+  DEV_LOOP_COPY="$copy" DEV_LOOP_ROOT="$ROOT" exec bash "$copy" "$@"
+fi
+trap 'rm -f "$DEV_LOOP_COPY"' EXIT
+
+CONTINUOUS="${CONTINUOUS:-0}"
+if [ "$CONTINUOUS" = "1" ]; then
+  MAX_ITERS="${MAX_ITERS:-0}"
+else
+  MAX_ITERS="${MAX_ITERS:-10}"
+fi
+STALL_STEPS="${STALL_STEPS:-2}"
+PARK_SLEEP="${PARK_SLEEP:-900}"
+PARK_MAX_CHECKS="${PARK_MAX_CHECKS:-0}"
 ITER_TIMEOUT="${ITER_TIMEOUT:-3600}"
 MAX_FAILS="${MAX_FAILS:-2}"
 MODEL="${MODEL:-}"
@@ -64,7 +91,13 @@ if [ -n "$WEEKLY_TURN_BUDGET" ]; then
     *[!0-9]*|0) die "WEEKLY_TURN_BUDGET debe ser un entero positivo (recibido: «${WEEKLY_TURN_BUDGET}»)." ;;
   esac
 fi
-log "Modo: $PERMISSION_MODE  máx. pasos: $MAX_ITERS  etiquetas: ${ALLOW_TAGS:-ninguna}"
+for n in MAX_ITERS STALL_STEPS PARK_SLEEP PARK_MAX_CHECKS; do
+  case "${!n}" in
+    ""|*[!0-9]*) die "$n debe ser un entero >= 0 (recibido: «${!n}»)." ;;
+  esac
+done
+[ "$STALL_STEPS" -ge 1 ] || die "STALL_STEPS debe ser >= 1."
+log "Modo: $PERMISSION_MODE  máx. pasos: $MAX_ITERS  etiquetas: ${ALLOW_TAGS:-ninguna}  continuo: $CONTINUOUS"
 
 # ---------------------------------------------------------------- utilidades
 
@@ -165,9 +198,88 @@ run_with_timeout() {
   fi
 }
 
+# ---------------------------------------------------------------- modo continuo
+
+# Huella del estado que un paso puede cambiar: ramas de git (sin stashes: guardar restos no es avanzar) y, si
+# existe snapshot.py, sus hechos estables y la fila sugerida. Nunca falla: un error deja su propia marca.
+fingerprint() {
+  {
+    git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes 2>/dev/null || true
+    if [ -f scripts/harness/snapshot.py ] && [ -x .venv/bin/python ]; then
+      .venv/bin/python scripts/harness/snapshot.py --json ${ALLOW_TAGS:+--allow "$ALLOW_TAGS"} 2>/dev/null \
+        | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print("snapshot-error"); sys.exit()
+f = d.get("facts", {})
+keep = {k: f.get(k) for k in ("sprint", "designs", "prs", "base", "trackedChanges")}
+keep["roadmap"] = [(t.get("id"), t.get("status")) for t in f.get("roadmap", [])]
+keep["suggested"] = d.get("suggested")
+print(json.dumps(keep, sort_keys=True, ensure_ascii=False))
+' 2>/dev/null || echo "snapshot-error"
+    fi
+  } | cksum | tr -d ' \t'
+}
+
+# Aviso al usuario. Un fallo al notificar se anota y nunca para el bucle.
+notify() {
+  local title=$1 msg=$2
+  if [ -n "${NOTIFY_CMD:-}" ]; then
+    "$NOTIFY_CMD" "$title" "$msg" || log "  AVISO: NOTIFY_CMD falló"
+  elif command -v osascript >/dev/null 2>&1; then
+    osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"' \
+      -e 'end run' "$title" "$msg" >/dev/null 2>&1 || log "  AVISO: osascript no pudo notificar"
+  fi
+  if [ -n "${NTFY_TOPIC:-}" ] && command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 15 -H "Title: padel-analytics harness" --data-binary "$title: $msg" \
+      "https://ntfy.sh/${NTFY_TOPIC}" >/dev/null 2>&1 || log "  AVISO: ntfy.sh no respondió"
+  fi
+  return 0
+}
+
+# Aparca el bucle hasta que cambie la huella (o STOP). Devuelve 0 para seguir; sale del script con STOP o con 4
+# al agotar PARK_MAX_CHECKS.
+park() {
+  local reason=$1 fp checks=0
+  git fetch -q origin 2>/dev/null || true
+  fp=$(fingerprint)
+  {
+    printf '# Bucle aparcado %s\n\n' "$(date '+%F %T')"
+    printf 'Motivo: %s\n\nÚltimas líneas de .harness/dev_loop.log:\n\n```\n' "$reason"
+    tail -n 25 "$STATE_DIR/dev_loop.log" 2>/dev/null || true
+    printf '```\n\nArregla el bloqueo: el bucle lo detecta solo (cada %s s) y sigue. Para pararlo: touch .harness/STOP\n' \
+      "$PARK_SLEEP"
+  } > "$STATE_DIR/BLOCKED.md"
+  log "APARCADO: $reason. Detalle en .harness/BLOCKED.md; compruebo cada ${PARK_SLEEP} s."
+  notify "Harness parado: necesita tu ayuda" "$reason"
+  while :; do
+    if [ -f "$STATE_DIR/STOP" ]; then
+      log "STOP encontrado mientras estaba aparcado. Fin."
+      rm -f "$STATE_DIR/STOP"
+      exit 0
+    fi
+    sleep "$PARK_SLEEP"
+    checks=$((checks + 1))
+    git fetch -q origin 2>/dev/null || true
+    if [ "$(fingerprint)" != "$fp" ]; then
+      rm -f "$STATE_DIR/BLOCKED.md"
+      log "El estado ha cambiado: reanudo."
+      notify "Harness reanudado" "El estado cambió; sigo con el sprint."
+      return 0
+    fi
+    if [ "$PARK_MAX_CHECKS" -gt 0 ] && [ "$checks" -ge "$PARK_MAX_CHECKS" ]; then
+      log "Sin cambios tras $checks comprobaciones aparcado. Fin."
+      exit 4
+    fi
+  done
+}
+
 fails=0
+stall=0
 final_rc=0
-for ((i = 1; i <= MAX_ITERS; i++)); do
+for ((i = 1; MAX_ITERS == 0 || i <= MAX_ITERS; i++)); do
   [ -f "$STATE_DIR/STOP" ] && { log "STOP encontrado. Fin."; rm -f "$STATE_DIR/STOP"; break; }
 
   if [ -n "$WEEKLY_TURN_BUDGET" ]; then
@@ -188,6 +300,7 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
   args=(-p "/sprint next ${ALLOW_TAGS:+--allow $ALLOW_TAGS}" --permission-mode "$PERMISSION_MODE"
         --output-format stream-json --verbose)
   [ -n "$MODEL" ] && args+=(--model "$MODEL")
+  [ "$CONTINUOUS" = "1" ] && fp_before=$(fingerprint)
   set +e
   run_with_timeout "$ITER_TIMEOUT" claude "${args[@]}" > "$logfile" 2>&1
   rc=$?
@@ -222,6 +335,42 @@ for ((i = 1; i <= MAX_ITERS; i++)); do
     *)             v=failed ;;
   esac
   ledger_append "$i" "$v" "$logfile"
+
+  if [ "$CONTINUOUS" = "1" ]; then
+    [ -n "$(git status --porcelain --untracked-files=no)" ] && save_leftovers "$i"
+    case "$v" in
+      locked) log "Otra ejecución tiene el bloqueo del sprint. Fin."; break ;;
+      idle)
+        stall=0; fails=0
+        park "nada accionable (${result:-sin RESULT})"
+        continue
+        ;;
+      failed)
+        fails=$((fails + 1))
+        log "  Paso sin RESULT válido o fallido (fallos seguidos: $fails/$MAX_FAILS)."
+        if [ "$fails" -ge "$MAX_FAILS" ]; then
+          fails=0; stall=0
+          park "$MAX_FAILS pasos fallidos seguidos (mira $logfile)"
+          continue
+        fi
+        ;;
+      *) fails=0 ;;
+    esac
+    if [ "$v" = "waiting" ]; then
+      stall=0
+      sleep "${WAIT_SLEEP:-300}"
+    elif [ "$(fingerprint)" = "$fp_before" ]; then
+      stall=$((stall + 1))
+      log "  Sin avance en el estado ($stall/$STALL_STEPS)."
+      if [ "$stall" -ge "$STALL_STEPS" ]; then
+        stall=0
+        park "$STALL_STEPS pasos sin avanzar; último: ${result:-sin RESULT}"
+      fi
+    else
+      stall=0
+    fi
+    continue
+  fi
 
   case "$result" in
     *"— idle"*)   log "Nada accionable. Fin."; break ;;

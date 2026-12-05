@@ -297,3 +297,101 @@ def test_dl9_no_result_line_in_any_event_is_still_a_failure(tmp_path):
     p, calls, _ = run_dev_loop(tmp_path, [step, step, _res("idle")])
     assert p.returncode == 2, p.stderr
     assert len(calls) == 2
+
+
+# ---------------------------------------------------------------- modo continuo (CONTINUOUS=1)
+
+def _notifier(tmp_path: Path, on_stop: str = "") -> Path:
+    """Orden de aviso falsa: anota título y mensaje; con `on_stop`, lo ejecuta al recibir el aviso de parada."""
+    script = tmp_path / "notify.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s|%s\\n" "$1" "$2" >> "{tmp_path}/notify.log"\n'
+        f'case "$1" in *parado*) {on_stop or ":"} ;; esac\n'
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _notes(tmp_path: Path) -> list[str]:
+    f = tmp_path / "notify.log"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def _cont(tmp_path: Path, scen: list[dict], on_stop: str = "", **env: str):
+    knobs = {"CONTINUOUS": "1", "MAX_ITERS": "", "PARK_SLEEP": "13", "PARK_MAX_CHECKS": "1",
+             "NOTIFY_CMD": str(_notifier(tmp_path, on_stop))}
+    knobs.update(env)
+    knobs = {k: v for k, v in knobs.items() if v != ""}
+    return run_dev_loop(tmp_path, scen, **knobs)
+
+
+def test_c1_blocked_without_progress_parks_and_notifies(tmp_path):
+    p, calls, sleeps = _cont(tmp_path, [_res("blocked"), _res("blocked"), _res("idle")], MAX_ITERS="0")
+    assert p.returncode == 4, p.stderr
+    assert len(calls) == 2
+    log = _log(tmp_path)
+    assert "Sin avance en el estado (1/2)" in log and "APARCADO: 2 pasos sin avanzar" in log
+    assert "máx. pasos: 0" in log
+    notes = _notes(tmp_path)
+    assert len(notes) == 1 and notes[0].startswith("Harness parado") and "RESULT: tl T-001 — blocked" in notes[0]
+    blocked = (tmp_path / "repo/.harness/BLOCKED.md").read_text()
+    assert "2 pasos sin avanzar" in blocked
+    assert sleeps == ["13"]
+
+
+def test_c2_idle_parks_immediately_instead_of_ending(tmp_path):
+    p, calls, _ = _cont(tmp_path, [_res("idle"), _res("idle")])
+    assert p.returncode == 4, p.stderr
+    assert len(calls) == 1
+    assert "APARCADO: nada accionable" in _log(tmp_path)
+    assert len(_notes(tmp_path)) == 1
+
+
+def test_c3_state_change_while_parked_resumes(tmp_path):
+    """El usuario arregla el bloqueo (aquí: aparece una rama nueva) y el bucle sigue solo."""
+    fix = f'git -C "{tmp_path}/repo" branch arreglo-humano'
+    p, calls, _ = _cont(tmp_path, [_res("blocked"), _res("blocked"), _res("idle")], on_stop=fix,
+                        PARK_MAX_CHECKS="2")
+    assert p.returncode == 4, p.stderr
+    assert len(calls) == 3
+    log = _log(tmp_path)
+    assert "reanudo" in log
+    titles = [n.split("|")[0] for n in _notes(tmp_path)]
+    assert titles == ["Harness parado: necesita tu ayuda", "Harness reanudado", "Harness parado: necesita tu ayuda"]
+
+
+def test_c4_waiting_never_counts_as_stall(tmp_path):
+    p, calls, sleeps = _cont(tmp_path, [_res("waiting")] * 3 + [_res("idle")])
+    assert p.returncode == 4, p.stderr
+    assert len(calls) == 4
+    assert sleeps == ["7", "7", "7", "13"]
+    assert "Sin avance" not in _log(tmp_path)
+
+
+def test_c5_failures_park_instead_of_exit_2(tmp_path):
+    p, calls, _ = _cont(tmp_path, [_res("failed"), _res("failed"), _res("idle")])
+    assert p.returncode == 4, p.stderr
+    assert len(calls) == 2
+    assert "APARCADO: 2 pasos fallidos seguidos" in _log(tmp_path)
+
+
+def test_c6_stop_while_parked_ends_cleanly(tmp_path):
+    stop = f'touch "{tmp_path}/repo/.harness/STOP"'
+    p, calls, sleeps = _cont(tmp_path, [_res("idle")], on_stop=stop, PARK_MAX_CHECKS="0")
+    assert p.returncode == 0, p.stderr
+    assert len(calls) == 1
+    assert sleeps == []
+    assert "STOP encontrado mientras estaba aparcado" in _log(tmp_path)
+
+
+def test_c7_runs_from_a_copy_and_removes_it(tmp_path):
+    p, _, _ = run_dev_loop(tmp_path, [_res("idle")])
+    assert p.returncode == 0, p.stderr
+    assert list((tmp_path / "repo/.harness").glob("dev_loop.run.*.sh")) == []
+
+
+def test_c8_invalid_stall_steps_dies(tmp_path):
+    p, calls, _ = _cont(tmp_path, [_res("idle")], STALL_STEPS="0")
+    assert p.returncode == 1, p.stderr
+    assert calls == []
