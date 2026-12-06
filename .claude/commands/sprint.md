@@ -31,6 +31,13 @@ foto la pide (está en `actions`); si no, termina con `RESULT: R <acción> — �
 barrera con varios elementos, o el lote del TL (fila 20), llega con `--item` y los elementos unidos por comas:
 trátalos como el conjunto de esa fila.
 
+- La fila 2 (base en rojo: global y sin elementos) también llega así, con `--row 2` y sin `--item`; se trata igual
+  que las barreras sin elementos.
+- Lote de la fila 20: si la foto trae un conjunto de tareas distinto del recibido, ejecuta sólo las tareas recibidas
+  que la foto siga pidiendo (nunca añadas otras). Si no queda ninguna, termina con `stale`.
+- `refs/stash` es común a todos los worktrees: en un carril, nunca hagas `git stash pop` ni `git stash apply` de un
+  stash que no haya creado este mismo paso (puede ser de otro carril o de la carpeta principal).
+
 ## Foto (al empezar cada paso)
 
 `.venv/bin/python scripts/harness/snapshot.py --json [--allow …]`. Usa sus `facts` tal cual; no los rehagas a
