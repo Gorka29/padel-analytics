@@ -7,7 +7,11 @@ trabajan la misma tarea (un PR cuenta como su tarea; un PR sin tarea, como `PR-<
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from dataclasses import dataclass
+from pathlib import Path
 
 # Tipo de cada fila de la tabla de decisión:
 # - barrier: sólo arranca con todos los carriles vacíos y, mientras corre, no se lanza nada más (el PO);
@@ -123,3 +127,107 @@ def assign(cands: list[Candidate], st: DispatchState, free_lanes: list[int], ite
         out.append((lanes.pop(0), c))
         busy |= c.keys
     return out
+
+
+# ---------------------------------------------------------------- huellas
+
+_PR_FP_FIELDS = ("headSha", "labels", "checks", "mergeable", "verdictAtHead", "qaPassAtHead", "qaFailAtHead")
+
+
+def _sha(obj: object) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+
+
+def global_fingerprint(snapshot: dict, refs: str) -> str:
+    """Huella del estado global: los mismos campos que `fingerprint()` de `dev_loop.sh` más el texto de `refs`.
+
+    Entran sprint, designs, prs, base, trackedChanges, los pares (id, estado) del ROADMAP y `suggested`;
+    no `today` ni `currentBranch`.
+    """
+    f = snapshot.get("facts", {})
+    keep = {k: f.get(k) for k in ("sprint", "designs", "prs", "base", "trackedChanges")}
+    keep["roadmap"] = [(t.get("id"), t.get("status")) for t in f.get("roadmap", [])]
+    keep["suggested"] = snapshot.get("suggested")
+    return _sha([keep, refs])
+
+
+def item_fingerprints(facts: dict, branch_shas: dict[str, str]) -> dict[str, str]:
+    """Huella por tarea (o `PR-<n>`): su PR, su estado en el ROADMAP, su diseño y el SHA de su rama.
+
+    Hay una entrada por cada tarea del sprint y por cada PR; cambiar el PR de una tarea no toca las demás.
+    """
+    prs = facts.get("prs") or []
+    status = {t.get("id"): t.get("status") for t in facts.get("roadmap", [])}
+    designs = facts.get("designs") or {}
+    keys = list((facts.get("sprint") or {}).get("tasks") or [])
+    keys += [task_key(p["number"], prs) for p in prs]
+    out: dict[str, str] = {}
+    for k in dict.fromkeys(keys):
+        pr_facts = [{f: p.get(f) for f in _PR_FP_FIELDS} for p in prs if task_key(p["number"], prs) == k]
+        out[k] = _sha([pr_facts, status.get(k), designs.get(k), branch_shas.get(k)])
+    return out
+
+
+# ---------------------------------------------------------------- resultado de una sesión
+
+_VERDICT_RE = re.compile(r"—\s*(idle|locked|ok|waiting|blocked|stale)\b")
+_LIMIT_RE = re.compile(r"(usage|rate) limit|limit reached|out of extra usage", re.IGNORECASE)
+_RESET_RE = re.compile(r"usage limit reached\|(\d+)", re.IGNORECASE)
+_AUTH_RE = re.compile(r"Failed to authenticate|claude auth login|setup-token")
+
+
+@dataclass
+class Outcome:
+    """Resultado de una sesión `claude -p`: veredicto, línea resumen, fin del límite (epoch) y consumo."""
+
+    verdict: str
+    line: str
+    reset: int | None
+    turns: int
+    minutes: float
+
+
+def classify_log(path: Path) -> Outcome:
+    """Clasifica el log de una sesión (`classify_result` y `summary_line` de `dev_loop.sh`).
+
+    Precedencia: auth > limit > is_error > línea `RESULT:`. Sin evento `result`, `failed`. Turnos y
+    minutos se suman de todos los eventos `result`.
+    """
+    results: list[dict] = []
+    stray: list[str] = []
+    try:
+        lines = Path(path).read_text(errors="ignore").splitlines()
+    except OSError:
+        lines = []
+    for raw in lines:
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            stray.append(raw)
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            results.append(ev)
+        elif not isinstance(ev, dict):
+            stray.append(raw)
+    texts = [str(e.get("result", "")) for e in results]
+    turns = sum(e.get("num_turns") or 0 for e in results)
+    minutes = round(sum(e.get("duration_ms") or 0 for e in results) / 60000, 1)
+    result_lines = [ln for t in texts for ln in t.splitlines() if ln.startswith("RESULT:")]
+    lasts = [t.strip().splitlines()[-1] for t in texts if t.strip()]
+    line = (result_lines[-1] if result_lines else lasts[-1] if lasts else "")[:300]
+
+    if _AUTH_RE.search("\n".join(texts + stray)):
+        return Outcome("auth", line, None, turns, minutes)
+    if not results:
+        return Outcome("failed", line, None, turns, minutes)
+    last = results[-1]
+    last_text = texts[-1] + " " + str(last.get("subtype", ""))
+    m = _RESET_RE.search(last_text)
+    if m:
+        return Outcome("limit", line, int(m.group(1)), turns, minutes)
+    if _LIMIT_RE.search(last_text):
+        return Outcome("limit", line, None, turns, minutes)
+    if last.get("is_error") or not result_lines:
+        return Outcome("failed", line, None, turns, minutes)
+    v = _VERDICT_RE.findall(result_lines[-1])
+    return Outcome(v[-1] if v else "failed", line, None, turns, minutes)

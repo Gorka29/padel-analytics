@@ -169,3 +169,98 @@ def test_free_lanes_filtered_against_running():
     st = _state(running={1: _c("19", "qa", "T-9", "T-9")})
     got = _run([_act("21", "dev", ["T-1"], allItems=["T-1", "T-2", "T-3"])], st=st, lanes=[1, 2, 2, 3, 1])
     assert got == [(2, _c("21", "dev", "T-1", "T-1")), (3, _c("21", "dev", "T-2", "T-2"))]
+
+
+# ---------------------------------------------------------------- huellas y clasificación de sesiones
+
+import json
+
+
+def _facts(head="a1", today="2026-12-06", branch="main"):
+    return {
+        "today": today, "currentBranch": branch, "trackedChanges": False,
+        "sprint": {"id": 1, "tasks": ["T-1", "T-2"]},
+        "roadmap": [{"id": "T-1", "status": " "}, {"id": "T-2", "status": "x"}],
+        "designs": {"T-1": "listo"},
+        "prs": [
+            {"number": 10, "task": "T-1", "headSha": "h1", "labels": [], "checks": "green"},
+            {"number": 11, "task": "T-2", "headSha": head, "labels": [], "checks": "green"},
+            {"number": 12, "task": None, "headSha": "h3", "labels": [], "checks": "green"},
+        ],
+        "base": "green",
+    }
+
+
+def test_item_fp_changes_only_with_its_pr():
+    a = lc.item_fingerprints(_facts(head="a1"), {})
+    b = lc.item_fingerprints(_facts(head="a2"), {})
+    assert a["T-1"] == b["T-1"]
+    assert a["T-2"] != b["T-2"]
+    assert "PR-12" in a
+
+
+def test_item_fp_changes_with_branch_sha():
+    a = lc.item_fingerprints(_facts(), {"T-1": "s1"})
+    b = lc.item_fingerprints(_facts(), {"T-1": "s2"})
+    assert a["T-1"] != b["T-1"] and a["T-2"] == b["T-2"]
+
+
+def test_global_fp_ignores_today_and_branch():
+    snap1 = {"facts": _facts(), "suggested": {"row": "19"}}
+    snap2 = {"facts": _facts(today="2026-12-07", branch="otra"), "suggested": {"row": "19"}}
+    assert lc.global_fingerprint(snap1, "refs") == lc.global_fingerprint(snap2, "refs")
+    assert lc.global_fingerprint(snap1, "refs") != lc.global_fingerprint(snap1, "refs2")
+    assert lc.global_fingerprint(snap1, "refs") != lc.global_fingerprint(
+        {"facts": _facts(head="zz"), "suggested": {"row": "19"}}, "refs")
+
+
+def _log(tmp_path, *lines):
+    p = tmp_path / "s.log"
+    p.write_text("\n".join(x if isinstance(x, str) else json.dumps(x) for x in lines) + "\n")
+    return p
+
+
+def _res(text, **kw):
+    return {"type": "result", "result": text, "num_turns": 1, "duration_ms": 0, **kw}
+
+
+def test_classify_ok_waiting_blocked_idle_locked_stale(tmp_path):
+    for word in ("ok", "waiting", "blocked", "idle", "locked", "stale"):
+        o = lc.classify_log(_log(tmp_path, _res(f"hecho\nRESULT: qa T-1 — {word}")))
+        assert o.verdict == word, word
+        assert o.line == f"RESULT: qa T-1 — {word}"
+    assert lc.classify_log(_log(tmp_path, _res("RESULT: qa T-1 — raro"))).verdict == "failed"
+    assert lc.classify_log(_log(tmp_path, _res("sin veredicto"))).verdict == "failed"
+
+
+def test_classify_last_result_among_several_events(tmp_path):
+    p = _log(tmp_path, _res("a", num_turns=17, duration_ms=312000),
+             _res("x\nRESULT: tl T-001 — ok", num_turns=3, duration_ms=66000),
+             _res("", num_turns=0))
+    o = lc.classify_log(p)
+    assert o.verdict == "ok" and o.line == "RESULT: tl T-001 — ok"
+    assert o.turns == 20 and o.minutes == 6.3
+
+
+def test_classify_limit_with_reset(tmp_path):
+    o = lc.classify_log(_log(tmp_path, _res("Claude AI usage limit reached|1765000000", is_error=True)))
+    assert o.verdict == "limit" and o.reset == 1765000000
+    o = lc.classify_log(_log(tmp_path, _res("You are out of extra usage", is_error=True)))
+    assert o.verdict == "limit" and o.reset is None
+
+
+def test_classify_auth_expired(tmp_path):
+    msg = "Failed to authenticate: this login reached its time limit"
+    assert lc.classify_log(_log(tmp_path, _res(msg, is_error=True))).verdict == "auth"
+    assert lc.classify_log(_log(tmp_path, "Please run claude auth login")).verdict == "auth"
+
+
+def test_classify_no_result_is_failed(tmp_path):
+    o = lc.classify_log(_log(tmp_path, "texto suelto", {"type": "assistant"}))
+    assert o.verdict == "failed" and o.turns == 0
+    assert lc.classify_log(tmp_path / "no-existe.log").verdict == "failed"
+
+
+def test_classify_is_error_without_result_line_is_failed(tmp_path):
+    o = lc.classify_log(_log(tmp_path, _res("algo falló", is_error=True)))
+    assert o.verdict == "failed" and o.line == "algo falló"
