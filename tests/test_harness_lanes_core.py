@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -173,7 +174,6 @@ def test_free_lanes_filtered_against_running():
 
 # ---------------------------------------------------------------- huellas y clasificación de sesiones
 
-import json
 
 
 def _facts(head="a1", today="2026-12-06", branch="main"):
@@ -264,3 +264,22 @@ def test_classify_no_result_is_failed(tmp_path):
 def test_classify_is_error_without_result_line_is_failed(tmp_path):
     o = lc.classify_log(_log(tmp_path, _res("algo falló", is_error=True)))
     assert o.verdict == "failed" and o.line == "algo falló"
+
+
+def test_ok_result_mentioning_setup_token_is_ok(tmp_path):
+    o = lc.classify_log(_log(tmp_path, _res("infra: aconseja claude setup-token\nRESULT: infra T-1 — ok")))
+    assert o.verdict == "ok"
+
+
+def test_auth_error_then_recovered_ok_is_ok(tmp_path):
+    p = _log(tmp_path, _res("Failed to authenticate", is_error=True), _res("RESULT: dev T-1 — ok"))
+    assert lc.classify_log(p).verdict == "ok"
+
+
+def test_stray_auth_without_result_is_auth(tmp_path):
+    assert lc.classify_log(_log(tmp_path, "Error: Failed to authenticate")).verdict == "auth"
+
+
+def test_ok_result_mentioning_rate_limit_is_ok(tmp_path):
+    o = lc.classify_log(_log(tmp_path, _res("arreglado rate limit handling\nRESULT: dev T-1 — ok")))
+    assert o.verdict == "ok"

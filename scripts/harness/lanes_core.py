@@ -190,7 +190,8 @@ class Outcome:
 def classify_log(path: Path) -> Outcome:
     """Clasifica el log de una sesión (`classify_result` y `summary_line` de `dev_loop.sh`).
 
-    Precedencia: auth > limit > is_error > línea `RESULT:`. Sin evento `result`, `failed`. Turnos y
+    `auth` sólo sin `result` (líneas sueltas) o con el último `result` en error; `limit` sólo si el último
+    `result` no trae un `RESULT:` válido; si no, manda la línea `RESULT:` (y `is_error` es `failed`). Sin evento `result`, `failed`. Turnos y
     minutos se suman de todos los eventos `result`.
     """
     results: list[dict] = []
@@ -216,17 +217,20 @@ def classify_log(path: Path) -> Outcome:
     lasts = [t.strip().splitlines()[-1] for t in texts if t.strip()]
     line = (result_lines[-1] if result_lines else lasts[-1] if lasts else "")[:300]
 
-    if _AUTH_RE.search("\n".join(texts + stray)):
-        return Outcome("auth", line, None, turns, minutes)
     if not results:
-        return Outcome("failed", line, None, turns, minutes)
+        auth = _AUTH_RE.search("\n".join(stray))
+        return Outcome("auth" if auth else "failed", line, None, turns, minutes)
     last = results[-1]
     last_text = texts[-1] + " " + str(last.get("subtype", ""))
-    m = _RESET_RE.search(last_text)
-    if m:
-        return Outcome("limit", line, int(m.group(1)), turns, minutes)
-    if _LIMIT_RE.search(last_text):
-        return Outcome("limit", line, None, turns, minutes)
+    if last.get("is_error") and _AUTH_RE.search(last_text):
+        return Outcome("auth", line, None, turns, minutes)
+    last_valid = any(_VERDICT_RE.search(ln) for ln in texts[-1].splitlines() if ln.startswith("RESULT:"))
+    if not last_valid:
+        m = _RESET_RE.search(last_text)
+        if m:
+            return Outcome("limit", line, int(m.group(1)), turns, minutes)
+        if _LIMIT_RE.search(last_text):
+            return Outcome("limit", line, None, turns, minutes)
     if last.get("is_error") or not result_lines:
         return Outcome("failed", line, None, turns, minutes)
     v = _VERDICT_RE.findall(result_lines[-1])
