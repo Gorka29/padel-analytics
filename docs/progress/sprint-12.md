@@ -15,7 +15,7 @@
   - **T-226** (PR #58, cabeza a1902cc, merge 9c5c70b): `runpod_start.sh` reutiliza las claves de host guardadas en el
     volumen (privadas con modo 600, nunca impresas). Se añade `gpuq fscheck` (`flock` entre dos procesos, `rename`,
     `replace`; OK/FALLO por prueba) y la sección «Pod sobre Network Volume (T-227)» del runbook. Gate: 1340 pasan y
-    3 se saltan; 20 tests nuevos. Hubo una ronda de revisión: un `UnicodeDecodeError` daba Traceback y ahora sale como
+    3 se saltan; 21 tests nuevos (20 en la primera ronda y 1 en la de revisión). Hubo una ronda de revisión: un `UnicodeDecodeError` daba Traceback y ahora sale como
     FALLO.
   - **T-223** (PR #59, cabeza e6d84c3, merge 3806d63): `burst_static` (H1s: cúbico sin pico libre fuera de la caja y
     posición constante dentro) se adopta sólo si se cumplen sus cuatro condiciones a la vez. Cifras medidas por QA en
@@ -32,7 +32,7 @@
   - La escritura de `autostop` en MooseFS antes de que muera el contenedor (T-225).
   - Las claves de host con el SSH de Tailscale, el Stop/Start y `flock`/`rename` en MooseFS (T-226). Las tres son de
     T-227, que hace el usuario.
-  - SC9 de T-223 sobre fd95113 y la mutación «A0 en H1s» (las midió el desarrollador, no QA).
+  - SC9 de T-223 sobre fd95113 y la mutación «`A0` en `A1s`» (las midió el desarrollador, no QA).
 - **CI:** `main` en 3806d63, en verde según la foto del 2026-12-06.
 - **Lecciones:**
   - **Un test no puede usar como oráculo una huella de bits de coma flotante ni un empate de la ruta antigua:** cambian
@@ -48,7 +48,11 @@
 - **Altas pendientes por Jira:** `test_real_map_matches_roadmap` exige una incidencia de Jira en `jira_map.json`
   por cada tarea del ROADMAP. Mientras no haya Jira, el PO no puede dar de alta tareas nuevas, y eso afecta a:
   - la división de T-219;
-  - las propuestas LOW de los sprints 9 y 11.
+  - las propuestas LOW de los sprints 9 y 11;
+  - de la revisión de T-223 (PR #59): la búsqueda global de `main` da resultados distintos según la plataforma con
+    datos corruptos ((0, 5) en macOS y (3, 3) en Linux);
+  - de la misma revisión: escenarios nuevos (ráfagas `static` con geometría variada en `random_shot`, un caso con 3+3
+    puntos exteriores y una ráfaga estática junto a un golpe).
 
 ## Sprint 13 (2026-12-06 → 2026-12-13)
 
@@ -60,7 +64,8 @@ Orden (las dos cambian `ball_events.py`, así que van en serie):
 1. **T-224** (borde, `burst_edge`). Su «antes» se vuelve a medir sobre 3806d63. El criterio (e) pasa a equivalencia en
    el mismo proceso, por la lección de T-223. Si (a) a (c) no se alcanzan a la vez: `[~]` con la tabla de variantes y
    se sigue con T-219.
-2. **T-219** (grado 3 y tope). No se diseña hasta que T-224 esté mergeada o `[~]`. Junta dos mecanismos:
+2. **T-219** (grado 3 y tope). No se diseña hasta que T-224 esté mergeada o `[~]`, y lleva `deps: T-224` para que
+   el harness lo respete (si T-224 queda `[~]`, el PO quita la dependencia). Junta dos mecanismos:
    - grado 3: criterios (a), (b), (c) y (f2);
    - tope: criterio (f1).
 

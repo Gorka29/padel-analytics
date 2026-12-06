@@ -741,7 +741,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   nueva desde `main` con lo aprovechable de la existente. Se cierra cuando se resuelvan las tres. Los tests
   herméticos que el diario de la rama llamaba «T-222» no están dados de alta y ese ID ya no es suyo.
   Los controles de T-222 a T-224 sobre fd95113 dependen de ese commit, que sólo existe en este equipo (rama local).
-- [ ] T-219 — Eventos de pelota: cajas falsas del cúbico fuera de muestra y potencia con huecos (deps: T-215)
+- [ ] T-219 — Eventos de pelota: cajas falsas del cúbico fuera de muestra y potencia con huecos (deps: T-215, T-224)
   Propuesta de `docs/progress/T-215.md`; el criterio (f) es el de «ronda de revisión 2, precisiones», que sustituye a
   los anteriores. Con grado 3 hay cajas falsas de 10–12 f con un contacto en cada borde fuera de las semillas de T-215
   y el tope 0,25 anula ráfagas reales en tramos cortos. Criterio en `padel.sim`, sin datos, «antes» = ea2d0bf (`main`
@@ -761,7 +761,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   N=32 ≥ 30/42 y N=34 ≥ 46/55; con `--drop 0`, N=32 ≥ 57/59 y N=34 L=7 ≥ 73. Si no se alcanzan todos a la vez: `[~]`
   con la tabla de variantes.
   **Precisiones (PO, sprint 13, 2026-12-06):** no se diseña hasta que T-224 esté mergeada o `[~]`: las dos tocan
-  `ball_events.py`.
+  `ball_events.py`. Por eso depende de T-224; si T-224 queda `[~]`, el PO quita esa dependencia.
   - **«Antes».** Las comparaciones de (d) y (e) se hacen contra `main` al partir la tarea, que ya incluye T-223 y
     T-224, y no contra ea2d0bf. Los umbrales absolutos de (a), (b), (c) y (f) se mantienen. En (d) entran también
     `static` A+B y `displaced` `edge` + `edge_end`, sin bajar aciertos ni subir eventos de más en ninguna celda, para
