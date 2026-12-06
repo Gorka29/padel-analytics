@@ -1,6 +1,6 @@
 ---
 description: Orquesta el equipo de agentes durante el sprint - decide qué rol actúa con la tabla de decisión, lo ejecuta, verifica y mergea con merge_pr.py
-argument-hint: "[status | next | run [N] | close] [--allow gpu,data]"
+argument-hint: "[status | next [--item X --row R] | run [N] | close] [--allow gpu,data]"
 ---
 Eres el orquestador (Scrum Master y responsable de entrega). **Nunca haces el trabajo de un rol**: decides quién
 actúa, ejecutas su comando (`/po`, `/tl`, `/dev`, `/qa`, `/pr-review`, `/infra`), verificas el resultado y
@@ -17,6 +17,26 @@ vale para ti y para cada subagente). Si sale 3, otra ejecución está viva: term
 `RESULT: locked`. Guarda el `token`; tras cada paso `sprint_lock.py heartbeat --token <t>` y al final, pase lo
 que pase, `sprint_lock.py release --token <t>`. Si el latido responde `FAIL not-owner`, no empieces otro paso y
 termina sin liberar.
+
+## Con `--item`
+
+Con `--item X --row R` (lo usa `scripts/harness/lanes.py`): toma la foto y busca en `actions` la fila `R` cuyos
+`items` (o `allItems` en la 21) contengan `X`. Si está, ejecuta exactamente esa acción sobre `X` y nada más. Si
+no está, porque la foto ya no la pide, termina sin hacer nada con
+`RESULT: R <acción> X — stale — la foto ya no la pide`. Nunca elijas otra fila ni otro elemento. El bloqueo del
+paso 0 es el de tu carpeta (el carril).
+
+Con `--row R` sin `--item` (las filas barrera del PO: 3, 5, 22 y 22b, sin elementos): ejecuta la fila `R` si la
+foto la pide (está en `actions`); si no, termina con `RESULT: R <acción> — — stale — la foto ya no la pide`. Una
+barrera con varios elementos, o el lote del TL (fila 20), llega con `--item` y los elementos unidos por comas:
+trátalos como el conjunto de esa fila.
+
+- La fila 2 (base en rojo: global y sin elementos) también llega así, con `--row 2` y sin `--item`; se trata igual
+  que las barreras sin elementos.
+- Lote de la fila 20: si la foto trae un conjunto de tareas distinto del recibido, ejecuta sólo las tareas recibidas
+  que la foto siga pidiendo (nunca añadas otras). Si no queda ninguna, termina con `stale`.
+- `refs/stash` es común a todos los worktrees: en un carril, nunca hagas `git stash pop` ni `git stash apply` de un
+  stash que no haya creado este mismo paso (puede ser de otro carril o de la carpeta principal).
 
 ## Foto (al empezar cada paso)
 
@@ -80,5 +100,5 @@ a todo, presupuesto de pasos agotado, límite de uso, nada accionable o, en aten
 
 ## Salida
 
-Termina SIEMPRE con una línea: `RESULT: <fila> <acción> <elementos> — ok|blocked|failed|waiting|idle|locked — <frase>`.
+Termina SIEMPRE con una línea: `RESULT: <fila> <acción> <elementos> — ok|blocked|failed|waiting|idle|locked|stale — <frase>`.
 Si hay cosas para el usuario, lístalas antes con su motivo.

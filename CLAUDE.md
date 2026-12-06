@@ -41,6 +41,8 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # setup (CPU)
 .venv/bin/ruff check src tests scripts/harness               # lint
 .venv/bin/python scripts/harness/doctor.py --offline          # salud del harness
 .venv/bin/python scripts/harness/snapshot.py --json           # foto del sprint y fila sugerida
+.venv/bin/python scripts/harness/lanes.py setup            # carriles paralelos: crea los worktrees
+.venv/bin/python scripts/harness/lanes.py run              # carriles paralelos: reparte pasos de /sprint next
 .venv/bin/pip install -e ".[gpu,mlops]"                       # sólo en máquina con GPU
 ```
 

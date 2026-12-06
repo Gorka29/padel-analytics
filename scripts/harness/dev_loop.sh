@@ -25,9 +25,11 @@
 #   NOTIFY_CMD (orden propia: recibe título y mensaje)  NTFY_TOPIC (tema de ntfy.sh para el móvil; vacío = no)
 #   MODEL (vacío = el de la cuenta)
 #   PERMISSION_MODE (acceptEdits | auto | bypassPermissions — este último sólo en Docker)
+#   AUTH_PROBE_CMD (claude auth status: sale con 0 si la sesión vale; el modo continuo la comprueba aparcado)
+#   AUTH_PROBE_TIMEOUT (60 s: plazo de cada sonda; si vence, la sesión sigue contando como caducada)
 #   LIMIT_SLEEP (1800 s, espera si se agota la ventana de uso de Max y no se sabe cuándo vuelve)
 #   WEEKLY_TURN_BUDGET (vacío = sin límite) turnos máximos en los últimos 7 días según .harness/ledger.csv;
-#     al alcanzarlo no se arranca otro paso y el script sale con código 3 (0 normal, 1 error, 2 fallos seguidos).
+#     al alcanzarlo no se arranca otro paso y el script sale con código 3 (0 normal, 1 error, 2 fallos seguidos, 4 aparcado sin cambios, 5 sesión de Claude caducada).
 set -euo pipefail
 
 ROOT="${DEV_LOOP_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
@@ -57,6 +59,7 @@ MAX_FAILS="${MAX_FAILS:-2}"
 MODEL="${MODEL:-}"
 PERMISSION_MODE="${PERMISSION_MODE:-acceptEdits}"
 LIMIT_SLEEP="${LIMIT_SLEEP:-1800}"
+AUTH_PROBE_CMD="${AUTH_PROBE_CMD:-claude auth status}"
 ALLOW_TAGS="${ALLOW_TAGS:-}"
 WEEKLY_TURN_BUDGET="${WEEKLY_TURN_BUDGET:-}"
 STATE_DIR="$ROOT/.harness"
@@ -101,25 +104,41 @@ log "Modo: $PERMISSION_MODE  máx. pasos: $MAX_ITERS  etiquetas: ${ALLOW_TAGS:-n
 
 # ---------------------------------------------------------------- utilidades
 
-# Devuelve: ok | limit:<epoch o vacío> | error:<mensaje>
+# Devuelve: ok | auth: | limit:<epoch o vacío> | error:<mensaje>. Misma regla que `classify_log` (lanes_core.py):
+# `auth` sólo sin evento `result` (líneas sueltas que no son JSON) o con el ÚLTIMO `result` en error; `limit` sólo
+# si el ÚLTIMO `result` no trae ninguna línea `RESULT:` con veredicto válido.
 classify_result() {
   python3 - "$1" <<'PY'
 import json, re, sys
-res = None
-for line in open(sys.argv[1], errors="ignore"):
+AUTH = re.compile(r"Failed to authenticate|claude auth login|setup-token")
+VERDICT = re.compile(r"—\s*(idle|locked|ok|waiting|blocked|stale)\b")
+results, stray = [], []
+for line in open(sys.argv[1], errors="ignore").read().splitlines():
     try:
         ev = json.loads(line)
     except ValueError:
+        stray.append(line)
         continue
-    if ev.get("type") == "result":
-        res = ev
-if res is None:
-    print("error:sin evento result (¿timeout o caída?)"); sys.exit()
-text = str(res.get("result", "")) + " " + str(res.get("subtype", ""))
-m = re.search(r"usage limit reached\|(\d+)", text, re.I)
+    if isinstance(ev, dict) and ev.get("type") == "result":
+        results.append(ev)
+    elif not isinstance(ev, dict):
+        stray.append(line)
+if not results:
+    if AUTH.search("\n".join(stray)):
+        print("auth:")
+    else:
+        print("error:sin evento result (¿timeout o caída?)")
+    sys.exit()
+res = results[-1]
+body = str(res.get("result", ""))
+text = body + " " + str(res.get("subtype", ""))
+if res.get("is_error") and AUTH.search(text):
+    print("auth:"); sys.exit()
+valid = any(VERDICT.search(l) for l in body.splitlines() if l.startswith("RESULT:"))
+m = None if valid else re.search(r"usage limit reached\|(\d+)", text, re.I)
 if m:
     print(f"limit:{m.group(1)}")
-elif re.search(r"(usage|rate) limit|limit reached|out of extra usage", text, re.I):
+elif not valid and re.search(r"(usage|rate) limit|limit reached|out of extra usage", text, re.I):
     print("limit:")
 elif res.get("is_error"):
     print("error:" + text.strip()[:200])
@@ -276,6 +295,42 @@ park() {
   done
 }
 
+# Sesión de Claude caducada (modo continuo): aparca y, cada PARK_SLEEP s, ejecuta AUTH_PROBE_CMD (sale con 0 si la
+# sesión vale). Al volver a valer avisa y devuelve 0 para repetir el paso. Su contador de comprobaciones es propio:
+# con PARK_MAX_CHECKS > 0 sale con 4 al alcanzar el máximo (misma semántica que park).
+park_auth() {
+  local checks=0 reason="la sesión de Claude ha caducado: inicia sesión con claude auth login o CLAUDE_CODE_OAUTH_TOKEN"
+  {
+    printf '# Bucle aparcado %s\n\n' "$(date '+%F %T')"
+    printf 'Motivo: %s\n\nÚltimas líneas de .harness/dev_loop.log:\n\n```\n' "$reason"
+    tail -n 25 "$STATE_DIR/dev_loop.log" 2>/dev/null || true
+    printf '```\n\nInicia sesión: el bucle lo detecta solo (cada %s s) y sigue. Para pararlo: touch .harness/STOP\n' \
+      "$PARK_SLEEP"
+  } > "$STATE_DIR/BLOCKED.md"
+  log "APARCADO: $reason. Detalle en .harness/BLOCKED.md; compruebo cada ${PARK_SLEEP} s."
+  notify "Harness parado: inicia sesión" "claude auth login o CLAUDE_CODE_OAUTH_TOKEN"
+  while :; do
+    if [ -f "$STATE_DIR/STOP" ]; then
+      log "STOP encontrado mientras estaba aparcado. Fin."
+      rm -f "$STATE_DIR/STOP"
+      exit 0
+    fi
+    sleep "$PARK_SLEEP"
+    checks=$((checks + 1))
+    # Con plazo: una sonda colgada (red caída, prompt interactivo) cuenta como sesión aún caducada.
+    if run_with_timeout "${AUTH_PROBE_TIMEOUT:-60}" bash -c "$AUTH_PROBE_CMD" >/dev/null 2>&1; then
+      rm -f "$STATE_DIR/BLOCKED.md"
+      log "La sesión de Claude vuelve a valer: reanudo."
+      notify "Harness reanudado" "La sesión de Claude vuelve a valer; sigo con el sprint."
+      return 0
+    fi
+    if [ "$PARK_MAX_CHECKS" -gt 0 ] && [ "$checks" -ge "$PARK_MAX_CHECKS" ]; then
+      log "Sesión sin renovar tras $checks comprobaciones. Fin."
+      exit 4
+    fi
+  done
+}
+
 fails=0
 stall=0
 final_rc=0
@@ -319,6 +374,17 @@ for ((i = 1; MAX_ITERS == 0 || i <= MAX_ITERS; i++)); do
       sleep "$wait_s"
       ((i--)) || true
       continue
+      ;;
+    auth:*)
+      ledger_append "$i" auth "$logfile"
+      save_leftovers "$i"
+      if [ "$CONTINUOUS" = "1" ]; then
+        park_auth
+        ((i--)) || true
+        continue
+      fi
+      log "Sesión de Claude caducada: ejecuta 'claude auth login' (o exporta CLAUDE_CODE_OAUTH_TOKEN) y relanza el bucle."
+      exit 5
       ;;
     error:*)
       log "Paso con error (rc=$rc): ${verdict#error:}"

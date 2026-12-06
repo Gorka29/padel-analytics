@@ -127,6 +127,62 @@ la nube), y aun así nunca forzado ni a main.
   `MAX_FAILS` fallos, el bucle se aparca: notifica (macOS; `NTFY_TOPIC` para ntfy.sh), escribe `.harness/BLOCKED.md`
   y comprueba cada `PARK_SLEEP` (900 s) si el usuario ha cambiado algo; en cuanto cambia, sigue solo.
 
+## Carriles paralelos (`scripts/harness/lanes.py`)
+
+Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X --row R` entre varios worktrees
+(«carriles») para que tareas independientes avancen a la vez.
+
+- Configuración (`.claude/harness.json`): `"lanes": {"count": 3, "poll": 60, "stallRounds": 2, "root": ""}`. Los
+  carriles viven en `<padre>/<repo>-lanes/lane-K` (o en `lanes.root` si no está vacío), cada uno con su `.venv`.
+- Órdenes (todas aceptan `--root`):
+  - `lanes.py setup [--count N] [--skip-install]`: crea o repara los carriles; nunca borra nada (un carril sucio se
+    aparca en el stash, una rama abierta se suelta con `git switch --detach origin/main`, los commits sin rama se guardan en `rescue/lane-K-<fecha>`).
+    El venv del carril se crea con el mismo intérprete que ejecuta `lanes.py` (no con el `python3` del PATH) y sólo
+    se da por bueno si su python importa `padel` y `pytest` y `padel` sale de `<carril>/src`; si no, se rehace.
+  - `lanes.py status`: una línea por carril.
+  - `lanes.py run [--count N] [--allow TAGS]`: el repartidor. Al arrancar comprueba el venv de cada uno de los N
+    carriles con esa misma validación; si alguno falla, se niega (sale con 1) y pide `lanes.py setup --count N`.
+    Después separa la carpeta principal en el `origin/main` recién traído (sin cambios rastreados ni commits sin
+    rama; si no, se niega), para que la foto use el mismo código que los carriles.
+- Cómo decide: toma la foto de la carpeta principal y asigna a cada carril libre una fila de `actions` con su
+  elemento; cada carril ejecuta `claude -p` con `/sprint next --item X --row R`. Las filas barrera (PO: 3, 5, 22,
+  22b) sin elementos se lanzan con `--row R` y sin `--item`; si traen varios (y el lote del TL, fila 20), llegan con `--item` y los elementos unidos por comas.
+- Bloqueo: el repartidor toma `.harness/sprint.lock` de la carpeta principal y cada carril el suyo. No deben correr a
+  la vez `dev_loop.sh` y `lanes.py run` sobre la misma carpeta. `dev_loop.sh` no toma el bloqueo él mismo (lo toma la
+  sesión `/sprint` en el paso 0): si va segundo, su paso termina con `RESULT: locked` y el bucle se corta; si va
+  segundo `lanes.py run`, sale con 6. El repartidor tiene cada carril en exclusiva, así que borra siempre el
+  `sprint.lock` del carril al terminar cada paso y antes de lanzar el siguiente, sin mirar su `pid` (es el del
+  `sprint_lock.py acquire` de la sesión, que ya salió).
+- Tras un merge lanzado por el repartidor, éste frena nuevos lanzamientos hasta que el CI de la base termina para el
+  nuevo head de `origin/main`; si `git fetch` falla, el freno sigue puesto. Si el freno dura más de `HOLD_MAX`
+  segundos (por defecto 2 × `ITER_TIMEOUT`) desde que acabó el merge (fetch que falla siempre, Actions apagado,
+  workflow mal configurado), el repartidor se aparca con aviso y `.harness/BLOCKED.md` lleva el motivo (el último
+  error de fetch o el `headSha` que da la foto); al reanudar, el plazo vuelve a contar.
+- Una tarea se aparta («aparcada») tras `MAX_FAILS` fallos seguidos (veredicto blocked, failed, idle o locked) con la
+  misma huella de su elemento, o tras `MAX_FAILS` `stale` seguidos con la misma huella (la foto de la carpeta
+  principal la sigue pidiendo y el carril no: se relanzaría sin fin); cada racha es propia y la otra clase de
+  veredicto, `ok` o `waiting` la cortan. Una barrera con elementos apartados no se lanza y no frena el resto. Un
+  cambio de huella reinicia la cuenta y la devuelve al reparto. `stallRounds` nunca
+  aparta una tarea: sólo aparca al repartidor entero (ver abajo). Un lote del TL (fila 20) llega con `--item` y sus
+  elementos unidos por comas; si una de sus tareas está apartada, el lote queda bloqueado entero: comportamiento
+  conservador conocido. La fila 2 (base en rojo) convive con las filas de elemento.
+- Si pasan `stallRounds` vueltas sin nada que lanzar y sin cambios en el estado, el repartidor se aparca como
+  `dev_loop.sh`: avisa, escribe `.harness/BLOCKED.md` y vuelve a mirar cada `PARK_SLEEP` (900 s). Si existe
+  `.harness/STOP`, no lanza nada más, espera a los carriles en curso y sale con 0. Una foto que falla o trae basura
+  (acciones sin `row`/`items`, PR sin `number`…) cuenta como foto fallida, nunca rompe el bucle, y su último error va
+  en el motivo del aviso.
+- Variables de entorno (las compartidas con `dev_loop.sh` significan lo mismo): `LANES`, `POLL`, `STALL_ROUNDS`,
+  `PARK_SLEEP`, `PARK_MAX_CHECKS` (0 = sin límite), `LIMIT_SLEEP` (1800), `ITER_TIMEOUT` (3600), `MAX_FAILS` (2),
+  `WEEKLY_TURN_BUDGET`, `PERMISSION_MODE` (acceptEdits), `MODEL`, `NOTIFY_CMD`, `NTFY_TOPIC`, `ALLOW_TAGS`,
+  `AUTH_PROBE_CMD` (`claude auth status`), `SNAPSHOT_CMD` (orden que imprime la foto JSON), `CLAUDE_BIN` y
+  `KILL_GRACE` (10 s entre el INT y el KILL de un paso que vence `ITER_TIMEOUT` o se corta al salir) y `HOLD_MAX`
+  (2 × `ITER_TIMEOUT`, ver el freno del merge). `POLL` y `lanes.poll` deben ser >= 0.01. En `dev_loop.sh`, cada
+  sonda `AUTH_PROBE_CMD` tiene un plazo de `AUTH_PROBE_TIMEOUT` (60 s).
+- Códigos de salida: 0 STOP; 1 error de arranque; 3 presupuesto semanal; 4 aparcado sin cambios tras
+  `PARK_MAX_CHECKS`; 6 bloqueo ocupado o perdido; 128 + señal al cortarlo (130 SIGINT, 143 SIGTERM, 129 SIGHUP).
+- Logs: `.harness/lanes.log` (el del repartidor), `.harness/logs/<fecha>-lane<k>-<fila>-<item>.jsonl` (uno por
+  paso) y `.harness/ledger.csv` (turnos, el que lee `WEEKLY_TURN_BUDGET`).
+
 ## Lo mecánico lo decide un script
 
 | Script | Qué resuelve | Qué queda para el modelo |

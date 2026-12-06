@@ -395,3 +395,55 @@ def test_c8_invalid_stall_steps_dies(tmp_path):
     p, calls, _ = _cont(tmp_path, [_res("idle")], STALL_STEPS="0")
     assert p.returncode == 1, p.stderr
     assert calls == []
+
+
+# ---------------------------------------------------------------- sesión de Claude caducada
+
+_EXPIRED = {"result": "Failed to authenticate: this login reached its time limit", "is_error": True}
+
+
+def test_c9_auth_expired_parks_and_resumes_when_probe_ok(tmp_path):
+    probe = tmp_path / "probe.sh"   # sale 1 la primera vez y 0 la segunda (contador en un fichero)
+    probe.write_text(
+        "#!/bin/sh\n"
+        f'n=$(cat "{tmp_path}/probe.n" 2>/dev/null || echo 0)\n'
+        f'echo $((n + 1)) > "{tmp_path}/probe.n"\n'
+        '[ "$n" -ge 1 ]\n'
+    )
+    probe.chmod(0o755)
+    _, calls, sleeps = _cont(tmp_path, [_EXPIRED, _res("idle")], AUTH_PROBE_CMD=str(probe), PARK_MAX_CHECKS="2")
+    assert len(calls) == 2
+    assert sleeps[:2] == ["13", "13"]
+    titles = [n.split("|")[0] for n in _notes(tmp_path)]
+    assert titles[:2] == ["Harness parado: inicia sesión", "Harness reanudado"]
+    assert "claude auth login o CLAUDE_CODE_OAUTH_TOKEN" in _notes(tmp_path)[0]
+    assert "fallos seguidos" not in _log(tmp_path)
+
+
+def test_c10_auth_probe_has_a_timeout(tmp_path):
+    """Una sonda AUTH_PROBE_CMD que se cuelga no congela park_auth: vence AUTH_PROBE_TIMEOUT y cuenta como fallo."""
+    state = tmp_path / ".harness"
+    state.mkdir()
+    stubs = ('log() { :; }\nnotify() { :; }\nsleep() { :; }\n'
+             f'STATE_DIR="{state}" PARK_SLEEP=0 PARK_MAX_CHECKS=1 AUTH_PROBE_TIMEOUT=1 '
+             'AUTH_PROBE_CMD="exec /bin/sleep 30"\n')
+    script = stubs + function_source("run_with_timeout") + function_source("park_auth") + "park_auth\n"
+    t0 = time.monotonic()
+    r = bash(script, env={"PATH": "/usr/bin:/bin", "RWT_FORCE_PERL": "1"})
+    assert r.returncode == 4, r.stderr
+    assert time.monotonic() - t0 < 15
+
+
+def test_dl10_auth_expired_without_continuous_exits_5(tmp_path):
+    p, calls, _ = run_dev_loop(tmp_path, [_EXPIRED, _res("idle")])
+    assert p.returncode == 5 and len(calls) == 1
+    assert "Sesión de Claude caducada" in _log(tmp_path)
+
+
+def test_dl11_stray_non_json_auth_lines_without_result_exit_5(tmp_path):
+    fn = function_source("classify_result")
+    log = tmp_path / "s.jsonl"
+    log.write_text("Failed to authenticate: expired\n")
+    assert bash(fn + f'classify_result "{log}"').stdout.strip() == "auth:"
+    log.write_text('{"type": "result", "result": "hecho\\nRESULT: tl T-001 — ok\\nFailed to authenticate"}\n')
+    assert bash(fn + f'classify_result "{log}"').stdout.strip() == "ok"

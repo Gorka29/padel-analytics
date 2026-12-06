@@ -560,3 +560,26 @@ def test_po_is_not_called_again_while_its_docs_pr_is_open():
     assert hl.suggested(acts)["action"] == "merge"
     late = hl.decide(facts(today="2026-12-07", prs=[docs]), CFG)
     assert not [a for a in late if a["action"] == "po review"]
+
+
+def test_row21_exposes_all_ready_tasks():
+    roadmap = hl.backlog.parse(ROADMAP.replace("- [ ] T-003 — Pelota (deps: T-002)", "- [ ] T-003 — Pelota (deps: T-001)"))
+    designs = {"T-002": "listo", "T-003": "listo"}
+    acts = hl.decide(facts(designs=designs, roadmap=roadmap), CFG)
+    a21 = next(a for a in acts if a["row"] == "21")
+    assert a21["items"] == ["T-002"]
+    assert a21["allItems"] == ["T-002", "T-003"]
+
+
+def test_lanes_config_defaults_and_override():
+    assert hl.lanes_config({}) == {"count": 3, "poll": 60.0, "stallRounds": 2, "root": ""}
+    assert hl.lanes_config({"lanes": {"count": 2}})["count"] == 2
+
+
+def test_lanes_config_invalid_types_refused():
+    base = json.loads(json.dumps(CFG))
+    for bad in ({"count": "3"}, {"count": True}, {"count": 0}, {"poll": "x"}, {"stallRounds": 1.5}, {"root": 3}, []):
+        cfg = {**base, "lanes": bad}
+        with pytest.raises(hl.Refusal):
+            hl.validate_config(cfg)
+    assert hl.validate_config({**base, "lanes": {"count": 2, "poll": 30, "root": "/x"}})
