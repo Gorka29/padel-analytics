@@ -799,7 +799,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del diario, que miden un hueco: son control de regresión, nunca evidencia de mejora, ni ellas ni las sumas que las incluyen); (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
-- [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+- [~] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+  **Parada (2026-12-06, precriba del diseño):** (a) se cumple con V1 (136 → 58 y 125 → 82 eventos de más, ningún acierto baja),
+  pero ninguna guarda HIGH-2 cumple a la vez E1/E2 y rechazar los 22 casos: la de la ronda 1 sube SC4 en las seis celdas; H2a
+  rechaza 7 de 22 y H2b/H2c rechazan 20 de 22 pero también las semicajas de E1/E2 y las 43 de SC1. Sin mecanismo entregado
+  (mecanismo revertido: `src/` y `tests/` iguales que `main`; el código queda en `cf3740b`); diario en `docs/progress/T-224.md`. Propuesta de tarea nueva (HIGH-2) para el PO al final de `docs/progress/T-224.md`.
   Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223, remedidos
   sobre `main` si T-223 cambió `src/`. Referencia de T-222, sin T-223: eventos de más con L ≥ 5 en `displaced`
   `edge` + `edge_end`, 136 (0–11) y 125 (12–23); HIGH-2, cajas mayoritariamente reales, inicio L = 14/16/20: 3/8/6,
