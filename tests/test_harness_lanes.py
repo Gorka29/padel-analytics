@@ -9,9 +9,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from harness_fakes import FAKE_CLAUDE, ROOT, git, harness_env, init_repo
 
 sys.path.insert(0, str(ROOT / "scripts" / "harness"))
+import harnesslib as hl
 import lanes
 
 LANES_PY = ROOT / "scripts" / "harness" / "lanes.py"
@@ -152,3 +154,67 @@ def test_lanes_root_from_config(tmp_path):
     assert lanes.lanes_root(root, {}) == tmp_path / "repo-lanes"
     assert lanes.lanes_root(root, {"lanes": {"root": str(tmp_path / "otro")}}) == tmp_path / "otro"
     assert lanes.lane_path(root, {}, 2) == tmp_path / "repo-lanes" / "lane-2"
+
+
+def test_detached_commits_are_rescued(tmp_path):
+    repo, env = _clone_with_origin(tmp_path)
+    base = _setup(repo, env)
+    lane = base / "lane-1"
+    (lane / "b.txt").write_text("b\n")
+    git(lane, "add", "b.txt", env=env)
+    git(lane, "commit", "-qm", "huerfano", env=env)
+    sha = git(lane, "rev-parse", "HEAD", env=env).stdout.strip()
+    p = _lanes(repo, env, "setup", "--count", "2", "--skip-install")
+    assert p.returncode == 0, p.stderr
+    assert "rescue/lane-1-" in p.stdout
+    branches = git(repo, "branch", "--list", "rescue/lane-1-*", "--format=%(objectname)", env=env).stdout
+    assert sha in branches
+    assert not (lane / "b.txt").exists()
+
+
+def test_venv_failure_is_refusal(tmp_path, monkeypatch):
+    repo, env = _clone_with_origin(tmp_path)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    lane = tmp_path / "repo-lanes" / "lane-1"
+    bad = [[sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(3)"]]
+    with pytest.raises(hl.Refusal) as ei:
+        lanes.ensure_lane(repo, lane, True, commands=bad)
+    assert "venv" in str(ei.value) and "boom" in str(ei.value)
+    # carril ya existente y sin pip: también se intenta instalar el venv
+    with pytest.raises(hl.Refusal):
+        lanes.ensure_lane(repo, lane, True, commands=bad)
+
+
+def test_setup_without_origin_refuses_cleanly(tmp_path):
+    repo, env = _clone_with_origin(tmp_path)
+    git(repo, "remote", "remove", "origin", env=env)
+    p = _lanes(repo, env, "setup", "--count", "1", "--skip-install")
+    assert p.returncode == 1
+    assert "Traceback" not in p.stderr
+    assert "fetch" in p.stderr
+
+
+def test_foreign_repo_at_lane_path_refused(tmp_path):
+    repo, env = _clone_with_origin(tmp_path)
+    foreign = tmp_path / "repo-lanes" / "lane-1"
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(foreign), env=env)
+    (foreign / "a.txt").write_text("mío\n")
+    p = _lanes(repo, env, "setup", "--count", "1", "--skip-install")
+    assert p.returncode == 1
+    assert "Traceback" not in p.stderr
+    assert (foreign / "a.txt").read_text() == "mío\n"
+
+
+def test_count_must_be_positive(tmp_path):
+    repo, env = _clone_with_origin(tmp_path)
+    p = _lanes(repo, env, "setup", "--count", "0", "--skip-install")
+    assert p.returncode == 1
+    assert not (tmp_path / "repo-lanes").exists()
+
+
+def test_lanes_root_expands_user_and_relative(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "h"))
+    root = tmp_path / "repo"
+    assert lanes.lanes_root(root, {"lanes": {"root": "~/carriles"}}) == tmp_path / "h" / "carriles"
+    assert lanes.lanes_root(root, {"lanes": {"root": "x"}}) == root / "x"

@@ -20,9 +20,15 @@ import harnesslib as hl
 
 
 def lanes_root(root: Path, cfg: dict) -> Path:
-    """Carpeta que contiene los carriles: `lanes.root` o, vacío, `<padre>/<nombre>-lanes`."""
+    """Carpeta que contiene los carriles: `lanes.root` o, vacío, `<padre>/<nombre>-lanes`.
+
+    El valor de la configuración admite `~` y, si es relativo, se resuelve contra `root`.
+    """
     custom = hl.lanes_config(cfg)["root"]
-    return Path(custom) if custom else root.parent / f"{root.name}-lanes"
+    if not custom:
+        return root.parent / f"{root.name}-lanes"
+    path = Path(custom).expanduser()
+    return path if path.is_absolute() else root / path
 
 
 def lane_path(root: Path, cfg: dict, k: int) -> Path:
@@ -37,29 +43,65 @@ def venv_commands(lane: Path) -> list[list[str]]:
     ]
 
 
-def _git(path: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(path), *args], check=True, text=True,
-                          capture_output=True).stdout
+def _git(path: Path, *args: str, code: str = "git") -> str:
+    """Ejecuta git en `path`; un fallo sale como `Refusal` con su stderr, sin traza."""
+    try:
+        return subprocess.run(["git", "-C", str(path), *args], check=True, text=True,
+                              capture_output=True).stdout
+    except subprocess.CalledProcessError as e:
+        raise hl.Refusal(code, (e.stderr or "").strip() or f"git {' '.join(args)} falló") from None
+
+
+def fetch_origin(root: Path) -> None:
+    _git(root, "fetch", "-q", "origin", "main", code="fetch")
 
 
 def _is_dirty(lane: Path) -> bool:
     return bool(_git(lane, "status", "--porcelain", "--untracked-files=no").strip())
 
 
-def ensure_lane(root: Path, lane: Path, install: bool) -> str:
-    """Deja el carril en `origin/main` y separado. Devuelve `created`, `repaired` u `ok`."""
-    _git(root, "fetch", "-q", "origin", "main")
+def _common_dir(path: Path) -> Path:
+    return Path(_git(path, "rev-parse", "--path-format=absolute", "--git-common-dir",
+                     code="lane-path").strip()).resolve()
+
+
+def _install_venv(lane: Path, commands: list[list[str]] | None) -> None:
+    for cmd in commands if commands is not None else venv_commands(lane):
+        try:
+            subprocess.run(cmd, cwd=lane, check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as e:
+            raise hl.Refusal("venv", (e.stderr or "").strip() or f"{cmd[0]} falló") from None
+        except OSError as e:
+            raise hl.Refusal("venv", f"{cmd[0]}: {e}") from None
+
+
+def ensure_lane(root: Path, lane: Path, install: bool, fetch: bool = True,
+                commands: list[list[str]] | None = None) -> str:
+    """Deja el carril en `origin/main` y separado. Devuelve `created`, `repaired` u `ok`.
+
+    `fetch=False` si el llamante ya actualizó `origin/main`; `commands` sustituye a `venv_commands`.
+    """
+    if fetch:
+        fetch_origin(root)
     if not (lane / ".git").exists():
         lane.parent.mkdir(parents=True, exist_ok=True)
         try:
-            _git(root, "worktree", "add", "--detach", str(lane), "origin/main")
+            subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(lane), "origin/main"],
+                           check=True, text=True, capture_output=True)
         except subprocess.CalledProcessError as e:
-            raise hl.Refusal("lane-path", f"{lane} existe y no es un worktree: {e.stderr.strip()}") from None
+            raise hl.Refusal("lane-path", f"{lane} existe y no es un worktree: {(e.stderr or '').strip()}") from None
         if install:
-            for cmd in venv_commands(lane):
-                subprocess.run(cmd, cwd=lane, check=True)
+            _install_venv(lane, commands)
         return "created"
+    if _common_dir(lane) != _common_dir(root):
+        raise hl.Refusal("lane-path", f"{lane} es un repositorio ajeno a {root}: no se toca")
     state = "ok"
+    # Commits que sólo alcanza HEAD (carril separado): se salvan en una rama antes de moverlo.
+    if _git(lane, "rev-list", "-n1", "HEAD", "--not", "--exclude=HEAD", "--all").strip():
+        rescue = f"rescue/{lane.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+        _git(lane, "branch", rescue, "HEAD")
+        print(f"{lane.name}: commits sin rama salvados en {rescue}")
+        state = "repaired"
     if _is_dirty(lane):
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         _git(lane, "stash", "push", "-m", f"harness: carril {lane.name} sucio {stamp}")
@@ -67,6 +109,9 @@ def ensure_lane(root: Path, lane: Path, install: bool) -> str:
     if _git(lane, "branch", "--show-current").strip():
         state = "repaired"
     _git(lane, "switch", "-q", "--detach", "origin/main")
+    if install and not (lane / ".venv/bin/pip").exists():
+        _install_venv(lane, commands)
+        state = "repaired"
     return state
 
 
@@ -91,11 +136,16 @@ def main():
     a = ap.parse_args()
     root = a.root.resolve()
     cfg = hl.load_config(root)
-    count = getattr(a, "count", None) or hl.lanes_config(cfg)["count"]
+    count = getattr(a, "count", None)
+    if count is None:
+        count = hl.lanes_config(cfg)["count"]
+    if count < 1:
+        raise hl.Refusal("usage", f"--count debe ser >= 1 (recibido {count})")
     if a.cmd == "setup":
+        fetch_origin(root)
         for k in range(1, count + 1):
             lane = lane_path(root, cfg, k)
-            print(f"lane-{k}: {ensure_lane(root, lane, not a.skip_install)} ({lane})")
+            print(f"lane-{k}: {ensure_lane(root, lane, not a.skip_install, fetch=False)} ({lane})")
     else:
         for k in range(1, count + 1):
             print(status_line(root, cfg, k))
