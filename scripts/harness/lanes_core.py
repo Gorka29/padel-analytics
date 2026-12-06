@@ -60,8 +60,9 @@ def task_key(item: str | int, prs: list[dict]) -> str:
 def expand(actions: list[dict], facts: dict) -> list[Candidate]:
     """Convierte las acciones en candidatos, en el orden de `actions`.
 
-    La fila 21 da uno por cada elemento de `allItems`; la 20, uno solo que ocupa todas sus tareas; el resto,
-    uno por elemento (una barrera sin elementos da `item=""`). Se omiten las filas `inline` y `none`.
+    La fila 21 da uno por cada elemento de `allItems`; la 20 y las barreras, uno solo con los elementos
+    unidos por comas que ocupa todas sus tareas (sin elementos, `item=""`); el resto, uno por elemento. Se
+    omiten las filas `inline` y `none`.
     """
     prs = facts.get("prs") or []
     out: list[Candidate] = []
@@ -71,7 +72,7 @@ def expand(actions: list[dict], facts: dict) -> list[Candidate]:
         if kind in ("inline", "none"):
             continue
         items = a.get("allItems", a["items"]) if row == "21" else a["items"]
-        if row == "20":
+        if row == "20" or kind == "barrier":
             keys = frozenset(task_key(i, prs) for i in items)
             out.append(Candidate(row, action, ",".join(str(i) for i in items), keys))
         elif not items:
@@ -100,7 +101,8 @@ def assign(cands: list[Candidate], st: DispatchState, free_lanes: list[int], ite
         return []
     busy = set().union(*(c.keys for c in st.running.values()))
     global_on = any(ROW_KIND.get(c.row) == "global" for c in st.running.values())
-    lanes = list(free_lanes)
+    # Sin duplicados (conservando el orden) y sin carriles que ya estén ocupados.
+    lanes = [k for k in dict.fromkeys(free_lanes) if k not in st.running]
     out: list[tuple[int, Candidate]] = []
     for c in cands:
         if not lanes:

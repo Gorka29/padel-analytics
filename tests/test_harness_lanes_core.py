@@ -153,3 +153,19 @@ def test_task_key_maps_pr_and_docs():
     assert lc.task_key("7", prs) == "T-1"
     assert lc.task_key(9, prs) == "PR-9"
     assert lc.task_key("T-5", prs) == "T-5"
+
+
+def test_barrier_with_items_is_single_candidate():
+    actions = [_act("5", "po groom", ["T-1", "T-2"]), _act("22b", "po groom", ["T-3", "T-4"])]
+    assert lc.expand(actions, {"prs": []}) == [
+        _c("5", "po groom", "T-1,T-2", "T-1", "T-2"),
+        _c("22b", "po groom", "T-3,T-4", "T-3", "T-4"),
+    ]
+    got = _run([_act("22b", "po groom", ["T-3", "T-4"])])
+    assert got == [(1, _c("22b", "po groom", "T-3,T-4", "T-3", "T-4"))]
+
+
+def test_free_lanes_filtered_against_running():
+    st = _state(running={1: _c("19", "qa", "T-9", "T-9")})
+    got = _run([_act("21", "dev", ["T-1"], allItems=["T-1", "T-2", "T-3"])], st=st, lanes=[1, 2, 2, 3, 1])
+    assert got == [(2, _c("21", "dev", "T-1", "T-1")), (3, _c("21", "dev", "T-2", "T-2"))]
