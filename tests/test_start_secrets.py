@@ -30,7 +30,7 @@ RUNPOD_S = "rpa_SENTINEL_RUNPOD_KEY_0001"
 TS_S = "tskey-auth-SENTINEL_TS_0002"
 SENTINELS = (RUNPOD_S, TS_S)
 HOST_KEY = "ssh_host_ed25519_key"
-WAIT_S = 120.0 # tope de la espera del trabajo y de la prueba: >= 10x lo medido (unos segundos)
+WAIT_S = 120.0  # tope de la espera del trabajo y de la prueba: >= 10x lo medido (unos segundos)
 IS_LINUX = Path("/proc/self/environ").exists()
 
 PARSE = r'''

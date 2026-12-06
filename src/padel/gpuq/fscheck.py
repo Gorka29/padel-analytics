@@ -22,6 +22,8 @@ from .config import fs_warning
 
 CHILD_TIMEOUT_S = 10.0  # tope del proceso hijo: unos ms medidos en disco local; >= 100x
 
+# El hijo responde `busy` ante cualquier OSError; si no era un flock ocupado, la comprobación `got` posterior
+# (tras soltarlo) no lo obtiene y lo convierte en FALLO.
 _CHILD = (
     "import fcntl, sys\n"
     "f = open(sys.argv[1], 'a+')\n"
@@ -109,7 +111,7 @@ def run(root: Path, *, flock: Callable = fcntl.flock, rename: Callable = os.rena
             try:
                 fn()
                 print(f"{name}: OK")
-            except OSError as e:
+            except (OSError, ValueError) as e:  # ValueError: UnicodeDecodeError con bytes no UTF-8
                 ok = False
                 print(f"{name}: FALLO ({e})")
     finally:

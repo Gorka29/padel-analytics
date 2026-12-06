@@ -118,6 +118,20 @@ def test_sc6_rename_sin_efecto_y_con_oserror(tmp_path, capsys):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_sc6_rename_que_deja_bytes_no_utf8_es_fallo_sin_traceback(tmp_path, capsys):
+    def corrupto(src, dst):  # mueve, pero deja contenido ilegible como UTF-8
+        Path(src).rename(dst)
+        (Path(dst) / "f").write_bytes(b"\xff\xfe\xfa")
+
+    rc = fscheck.run(tmp_path, rename=corrupto)
+    captured = capsys.readouterr()
+    out = [ln for ln in captured.out.splitlines() if ln]
+    assert rc == 1 and "Traceback" not in captured.out + captured.err
+    assert any(ln.startswith("rename: FALLO (") for ln in out)
+    assert "replace: OK" in out and out[-1] == "fscheck: FALLO"
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_sc6_replace_sin_efecto(tmp_path, capsys):
     rc = fscheck.run(tmp_path, replace=lambda src, dst: None)
     out = lines(capsys)
