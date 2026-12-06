@@ -103,7 +103,7 @@ class EventParams:
     # T-223: ráfaga con el detector enganchado a una posición FIJA (no un desplazamiento Δ de la trayectoria):
     # `_burst_score` prueba además «polinomio sin pico libre + posición constante en la caja» (con ≥ `min_side`
     # válidas dentro y a cada lado, así que ninguna caja toca el primer ni el último fotograma del tramo).
-    # False reproduce T-215 bit a bit.
+    # False reproduce T-215 bit a bit en la misma plataforma (ruta de código idéntica).
     burst_static: bool = True
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
