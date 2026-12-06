@@ -771,7 +771,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   aciertos 99→86 de 109, de más 21→33) y HIGH-2 (cerca del inicio L=14 3→35 y L=20 6→39; cerca del final L=14 5→24 y
   L=20 7→28), o el diario explica la diferencia; (d) dos ejecuciones dan la misma salida; (e) tabla «antes» de
   `main` (todos los escenarios, semillas 0–11 y 12–23, L = 2, 3, 5, 7, 10) en `docs/progress/T-222.md`.
-- [ ] T-223 — Eventos de pelota: ráfaga en posición fija, sólo cajas interiores (`burst_static`) (deps: T-222)
+- [x] T-223 — Eventos de pelota: ráfaga en posición fija, sólo cajas interiores (`burst_static`) (deps: T-222)
   Parte B de T-216 (parte de 29f9856 y c0727b7, sin semicajas). «Antes» = `main` al partir la tarea, escenarios y
   scripts de T-222, semillas 0–11 y 12–23 por separado. **«Antes» medido en T-222** (vale mientras no cambien
   `src/padel/tracking/` ni `tests/ball_scenarios.py`; si no, se remide): `static` A+B, L ≥ 5, 137 (0–11) y 134 (12–23); HIGH-1
