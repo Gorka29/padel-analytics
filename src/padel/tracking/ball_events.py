@@ -100,6 +100,11 @@ class EventParams:
     # válidas del tramo que pueden anular las cajas (adimensional; ≤ 0 lo desactiva).
     burst_poly_deg: int = 3
     burst_max_frac: float = 0.25
+    # T-223: ráfaga con el detector enganchado a una posición FIJA (no un desplazamiento Δ de la trayectoria):
+    # `_burst_score` prueba además «polinomio sin pico libre + posición constante en la caja» (con ≥ `min_side`
+    # válidas dentro y a cada lado, así que ninguna caja toca el primer ni el último fotograma del tramo).
+    # False reproduce T-215 bit a bit en la misma plataforma (ruta de código idéntica).
+    burst_static: bool = True
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -401,7 +406,13 @@ def _burst_window(t, idx, a: int, b: int, prm: EventParams):
 
 
 def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float):
-    """Puntuación de la caja (a, b]: (score, |Δ|, residuo máximo dentro de la caja, ventana, tt, Y, H, rss H1)."""
+    """Puntuación de la caja (a, b]: (score, |Δ|, residuo máximo dentro de la caja, ventana, tt, Y, H, rss del modelo).
+
+    «Ráfaga» (H1) = polinomio con un pico libre + Δ constante en la caja. Con `burst_static` (T-223) y al menos
+    `min_side` observaciones válidas dentro de la caja se prueba además H1s: polinomio SIN pico libre fuera de la
+    caja y una posición constante `c` dentro (detector enganchado a un punto fijo; Δ = mediana de ‖c − trayectoria‖).
+    H1s sustituye a H1 sólo si a la vez gana en RSS, Δs ≥ `burst_k`·σ y los residuos dentro y fuera de la caja son
+    ≤ `burst_inner_k`·σ; si no, se devuelve H1 intacto. Nunca se mezclan campos de los dos modelos."""
     win = _burst_window(t, idx, a, b, prm)
     if win is None:
         return None
@@ -427,7 +438,19 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     j = int(np.argmin(r1s))
     delta = float(np.linalg.norm(c1[j, -1]))  # Δ: última columna de A1, sea cual sea el grado
     rin = float(np.linalg.norm(rr1[j][box > 0], axis=1).max())
-    return (r0 - float(r1s[j])) / sigma**2, delta, rin, tt, Y, H, float(r1s[j])
+    out = ((r0 - float(r1s[j])) / sigma**2, delta, rin, tt, Y, H, float(r1s[j]))
+    if prm.burst_static and len(inbox) >= prm.min_side:
+        keep = (box == 0)[:, None]
+        As = np.concatenate([B * keep, box[:, None]], 1)[None]  # polinomio fuera de la caja + constante dentro
+        rss_s, cs_, rr_s = _batch_lsq(As, Y)
+        traj = B[box > 0] @ cs_[0, :-1]
+        delta_s = float(np.median(np.linalg.norm(cs_[0, -1] - traj, axis=1)))
+        res = np.linalg.norm(rr_s[0], axis=1)
+        rin_s, rext_s = float(res[box > 0].max()), float(res[box == 0].max())
+        lim = prm.burst_inner_k * sigma
+        if float(rss_s[0]) < out[6] and delta_s >= prm.burst_k * sigma and rin_s <= lim and rext_s <= lim:
+            return (r0 - float(rss_s[0])) / sigma**2, delta_s, rin_s, tt, Y, H, float(rss_s[0])
+    return out
 
 
 def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
@@ -440,6 +463,7 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     con «ráfaga» (polinomio con un pico libre + Δ constante en la caja); se acepta si gana por
     > `burst_glr`, |Δ| ≥ `burst_k`·σ, el residuo dentro de la caja es ≤ `burst_inner_k`·σ y además gana por
     > `burst_glr` a «dos contactos libres» (pared + bote o dos paredes seguidas parecen un escalón en 2D).
+    Con `burst_static` (T-223) «ráfaga» también puede ser posición fija en la caja (ver `_burst_score`).
     Los modelos usan un polinomio de grado `burst_poly_deg` (T-215) y la caja mide ≤ `burst_max_frames`.
     Con solapes se queda la de mayor puntuación y las cajas no anulan más de `burst_max_frac` de las observaciones
     válidas del tramo (`_select_bursts`). `burst_k = 0` desactiva (devuelve [])."""

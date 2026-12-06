@@ -5,13 +5,15 @@ recall de botes ≥ 95 %, error de posición del bote < 0,25 m, error temporal �
 paredes detectadas ≥ 85 %.
 """
 
+import dataclasses
 import os
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pytest
-from ball_scenarios import FPS, evaluate, shots
+from ball_scenarios import FPS, evaluate, random_shot, shots
 
+import padel.tracking.ball_events as be
 from padel.court import CourtCalibration
 from padel.sim import Camera, player_bbox, simulate_ball
 from padel.tracking.ball import remove_outliers, track_ball
@@ -687,3 +689,268 @@ def test_t212_fit_cost_matches_fit_chain_and_contact_valid(cam, calib):
                 bad_by_variant[vi] += not ok
     assert n_ok > 100 and n_bad > 100  # casos válidos e inválidos
     assert all(b > 0 for b in bad_by_variant[1:])  # cada variante invalida alguna cadena
+
+
+# ------------------------------------------------------------------ T-223: ráfaga en posición fija (burst_static)
+def _burst_fixed_case(cam, seed, start, length, kind, shift=(20.0, -15.0), offset=-12.0):
+    """Caso de `_burst_case` (60 f, 1 px, 10 % de pérdidas con `seed`) con una ráfaga de otro tipo que el
+    desplazado (como `_series` de `ball_events_burst_eval`, mismo orden de la RNG): `static` (L fotogramas valen la
+    proyección de f`start` + `shift` + ruido), `neigh` (pelota de la pista vecina, `offset` m en x) o `mirror`
+    (reflejo en el cristal del fondo). Fuera de imagen = NaN."""
+    t, xyz, events = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
+    keep = t <= events[-1].t + 0.4
+    t, xyz = t[keep], xyz[keep]
+    events = [e for e in events if e.t <= t[-1]]
+    rng = np.random.default_rng(seed)
+    uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
+    uv[rng.random(len(t)) < 0.10] = np.nan
+    if kind == "static":
+        val = np.tile(cam.project(xyz)[start] + np.asarray(shift), (length, 1))
+    elif kind == "neigh":
+        _, xyz_n, _ = simulate_ball([5 + offset, 6, 1], [1, 10, 4], 2.0, fps=FPS)
+        val = cam.project(xyz_n[: len(t)][start : start + length])
+    else:
+        val = cam.project((xyz * np.array([1.0, -1.0, 1.0]) + np.array([0.0, 40.0, 0.0]))[start : start + length])
+    val = val + rng.normal(0, 1.0, (length, 2))
+    out = ~((val[:, 0] >= 0) & (val[:, 0] < cam.width) & (val[:, 1] >= 0) & (val[:, 1] < cam.height))
+    val[out] = np.nan
+    uv[start : start + length] = val
+    return t, uv, events
+
+
+_OFF = EventParams(burst_static=False)
+
+
+def _hits_extra(got, events):
+    """(aciertos, de más) con la métrica de `ball_events_burst_eval`: real con predicho del mismo tipo a ±2 f."""
+    h = len(events) - len(_match_all(got, events))
+    return h, len(got) - h
+
+
+def test_t223_static_burst_of_seven_is_nulled_exactly(cam, calib):
+    """T1: ráfaga `static` de 7 f desde f12 (semilla 0): caja exacta (11, 18], 3 de 3 y ninguno de más. Con
+    `burst_static=False` (main) no hay caja y salen 7 eventos predichos con 2 aciertos y 5 de más (medido)."""
+    t, uv, events = _burst_fixed_case(cam, 0, 12, 7, "static")
+    assert _find_bursts(t, uv, EventParams()) == [(11, 18)]
+    got = track_ball(t, uv, calib).events
+    assert _hits_extra(got, events) == (3, 0), [(p.kind, p.wall, round(p.t * FPS, 2)) for p in got]
+    assert _find_bursts(t, uv, _OFF) == []
+    off = track_ball(t, uv, calib, params=_OFF).events
+    # sólo lo estable entre plataformas: el reparto exacto aciertos/de más de la búsqueda global no es portable
+    assert _hits_extra(off, events)[1] >= 3, [(p.kind, p.wall, round(p.t * FPS, 2)) for p in off]
+
+
+def test_t223_static_burst_of_three_with_min_side_valid_observations(cam, calib):
+    """T2: `static` L=3 desde f12, semilla 3 (en 0–11 «antes» falla: 0 de 3 y 5 de más; medido). La caja (11, 14]
+    sólo tiene 3 observaciones válidas dentro: con un mínimo de 4 no habría H1s y vuelve el fallo."""
+    t, uv, events = _burst_fixed_case(cam, 3, 12, 3, "static")
+    assert int((~np.isnan(uv[12:15, 0])).sum()) == 3
+    assert _find_bursts(t, uv, EventParams()) == [(11, 14)]
+    assert _hits_extra(track_ball(t, uv, calib).events, events) == (3, 0)
+    # sin burst_static (main) el caso queda mal resuelto: salen eventos de más. El reparto exacto de aciertos
+    # (0 de 3 en local, 3 de 3 en CI) depende de empates de la búsqueda global en coma flotante: sólo se fija
+    # lo que no depende de la plataforma, que es el fallo (eventos de más) que burst_static corrige.
+    assert _hits_extra(track_ball(t, uv, calib, params=_OFF).events, events)[1] >= 3
+
+
+def test_t223_negative_control_hit57_quiet_ball_is_not_a_static_box(cam, calib):
+    """T3: HIGH-1 i=57 (`random_shot(default_rng([57, 9]), outliers=3)`): sin caja nueva y 4 de 4 sin ninguno de más.
+    Con el pico libre `A0` (fd95113, `burst_edge=False`) salía la caja (44, 52] y 2 de 4 con 3 de más."""
+    s = random_shot(np.random.default_rng([57, 9]), cam, 1.0, 0.1, outliers=3)
+
+    def boxes(prm):
+        uv = remove_outliers(s.uv)
+        return [b for r in split_runs(uv, prm.split_gap_frames) for b in _find_bursts(s.t[r], uv[r], prm)]
+
+    assert boxes(EventParams()) == boxes(_OFF)
+    assert not any(40 <= b <= 56 for _, b in boxes(EventParams()))
+    assert _hits_extra(track_ball(s.t, s.uv, calib).events, s.events) == (4, 0)
+
+
+def _static_stats(t, uv, a, b, prm):
+    """Modelo H1s recalculado aparte con `lstsq`: polinomio cúbico ajustado SÓLO fuera de la caja y constante `c` (la
+    media) dentro. Devuelve (rss, Δs, residuo dentro, residuo fuera)."""
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    inbox, w = be._burst_window(t, idx, a, b, prm)
+    tt = (t[w] - t[w].mean()) / float(np.median(np.diff(t)))
+    box = np.isin(w, inbox)
+    B = np.stack([tt**d for d in range(prm.burst_poly_deg + 1)], 1)
+    Y = uv[w]
+    fit = B @ np.linalg.lstsq(B[~box], Y[~box], rcond=None)[0]
+    c = Y[box].mean(0)
+    rin = np.linalg.norm(Y[box] - c, axis=1)
+    rext = np.linalg.norm(Y[~box] - fit[~box], axis=1)
+    delta = float(np.median(np.linalg.norm(c - fit[box], axis=1)))
+    return float((rin**2).sum() + (rext**2).sum()), delta, float(rin.max()), float(rext.max())
+
+
+def _score_pair(t, uv, a, b, sigma, prm=None):
+    prm = prm or EventParams()
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    dt = float(np.median(np.diff(t)))
+    return (be._burst_score(t, uv, idx, a, b, dt, prm, sigma),
+            be._burst_score(t, uv, idx, a, b, dt, dataclasses.replace(prm, burst_static=False), sigma))
+
+
+def _same_scalars(x, y):
+    return all(x[i] == y[i] for i in (0, 1, 2, 6))
+
+
+def test_t223_h1s_is_adopted_only_with_all_four_conditions(cam):
+    """T4: `_burst_score` directo con σ fijo sobre la ráfaga `static` de 7 f (caja (11, 18]). Sin perturbar se adopta
+    H1s con SUS cuatro campos (rss, Δs, residuo dentro y score del mismo modelo). Cada condición, rota sola
+    (con las otras tres cumplidas y comprobadas aparte), devuelve H1 exacto: residuo exterior (una observación
+    exterior no contigua a la caja), Δs y residuo interior."""
+    t, uv0, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    prm, sig = EventParams(), 1.4
+    lim, kd = prm.burst_inner_k * sig, prm.burst_k * sig
+    on, off = _score_pair(t, uv0, 11, 18, sig)
+    rss_s, delta_s, rin_s, rext_s = _static_stats(t, uv0, 11, 18, prm)
+    assert rss_s < off[6] and delta_s >= kd and rin_s <= lim and rext_s <= lim
+    assert on[6] == pytest.approx(rss_s, rel=1e-6) and on[1] == pytest.approx(delta_s, rel=1e-6)
+    assert on[2] == pytest.approx(rin_s, rel=1e-6)
+    assert on[0] == pytest.approx((off[0] * sig**2 + off[6] - rss_s) / sig**2, rel=1e-6)  # mismo r0 de H0
+    assert not _same_scalars(on, off)
+    # residuo exterior: una observación exterior (f9, no contigua a la caja) desplazada 8 px
+    uv = uv0.copy()
+    uv[9] += [8.0, 0.0]
+    rss_s, delta_s, rin_s, rext_s = _static_stats(t, uv, 11, 18, prm)
+    on, off = _score_pair(t, uv, 11, 18, sig)
+    assert rss_s < off[6] and delta_s >= kd and rin_s <= lim and rext_s > lim
+    assert _same_scalars(on, off)
+    # Δs pequeño: σ alto (6σ = 21 px > Δs = 19,3 px) con las otras tres cumplidas
+    on, off = _score_pair(t, uv0, 11, 18, 3.5)
+    rss_s, delta_s, rin_s, rext_s = _static_stats(t, uv0, 11, 18, prm)
+    assert rss_s < off[6] and delta_s < prm.burst_k * 3.5 and rin_s <= prm.burst_inner_k * 3.5
+    assert rext_s <= prm.burst_inner_k * 3.5
+    assert _same_scalars(on, off)
+    # residuo interior: una observación de la caja (f13) desplazada 12 px
+    uv = uv0.copy()
+    uv[13] += [12.0, 0.0]
+    rss_s, delta_s, rin_s, rext_s = _static_stats(t, uv, 11, 18, prm)
+    on, off = _score_pair(t, uv, 11, 18, sig)
+    assert rss_s < off[6] and delta_s >= kd and rext_s <= lim and rin_s > lim
+    assert _same_scalars(on, off)
+    # RSS: ráfaga DESPLAZADA (la pelota se mueve dentro de la caja; H1 la explica mejor que una posición fija) con σ
+    # alto para que Δs y los residuos pasen: H1s no gana en RSS y se devuelve H1
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    prm = EventParams(burst_k=4.0, burst_inner_k=6.0)
+    on, off = _score_pair(t, uv, 11, 18, 3.0, prm)
+    rss_s, delta_s, rin_s, rext_s = _static_stats(t, uv, 11, 18, prm)
+    assert delta_s >= prm.burst_k * 3.0 and rin_s <= prm.burst_inner_k * 3.0 and rext_s <= prm.burst_inner_k * 3.0
+    assert rss_s >= off[6]
+    assert _same_scalars(on, off)
+
+
+# ráfaga desplazada de T-211 en `main` (sin `burst_static`): sólo estructura discreta (tipo, pared, fotograma)
+_T223_MAIN_BURST_CASE = [("bounce", None, 25), ("wall", "back_far", 37), ("bounce", None, 50)]
+
+
+def test_t223_burst_static_false_reproduces_main(cam, calib, monkeypatch):
+    """T5 (e): `burst_static=False` es `main`. Sin huella de bits (no es portable: la búsqueda global da otro
+    resultado en otra plataforma/versión de numpy). Se comprueba en el mismo proceso: (1) en `shots(20, seed=4)`,
+    cuando H1s no se adopta en ninguna caja, activar `burst_static` no cambia NI UN campo de los eventos (y con
+    `False` la rama nueva no se evalúa nunca, ver T6); (2) la ráfaga desplazada de T-211 conserva su estructura."""
+    adopted = []
+    orig = be._burst_score
+
+    def spy(t_, uv_, idx, a, b, dt, prm_, sigma):
+        r = orig(t_, uv_, idx, a, b, dt, prm_, sigma)
+        if r is not None and prm_.burst_static:
+            r0 = orig(t_, uv_, idx, a, b, dt, dataclasses.replace(prm_, burst_static=False), sigma)
+            adopted.append(r[6] != r0[6])
+        return r
+
+    monkeypatch.setattr(be, "_burst_score", spy)
+    n_same = 0
+    for s in shots(20, seed=4):
+        adopted.clear()
+        on = _sig(track_ball(s.t, s.uv, calib).events)
+        if not any(adopted):
+            assert on == _sig(track_ball(s.t, s.uv, calib, params=_OFF).events)
+            n_same += 1
+    assert n_same >= 10
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    got = track_ball(t, uv, calib, params=_OFF).events
+    assert len(got) == len(_T223_MAIN_BURST_CASE)
+    for e, (kind, wall, f) in zip(got, _T223_MAIN_BURST_CASE, strict=True):
+        assert (e.kind, e.wall) == (kind, wall) and abs(e.frame_idx - f) <= 1, (e.kind, e.wall, e.frame_idx)
+    t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    assert _find_bursts(t, uv, _OFF) == []
+
+
+def test_t223_new_branch_is_not_executed_when_off(cam, monkeypatch):
+    """T6 (e): `_batch_lsq` se llama 3 veces por `_burst_score` con `burst_static=False` y 4 con `True` (la de H1s);
+    con menos de `min_side` válidas dentro de la caja (aquí 2) no hay H1s ni con `True`."""
+    t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    dt = float(np.median(np.diff(t)))
+    calls = []
+    orig = be._batch_lsq
+    monkeypatch.setattr(be, "_batch_lsq", lambda A, Y: calls.append(A.shape) or orig(A, Y))
+
+    def n_calls(prm, a, b):
+        calls.clear()
+        assert be._burst_score(t, uv, idx, a, b, dt, prm, 1.4) is not None
+        return len(calls)
+
+    assert n_calls(_OFF, 11, 18) == 3 and n_calls(EventParams(), 11, 18) == 4
+    assert int((~np.isnan(uv[12:14, 0])).sum()) == 2
+    assert n_calls(EventParams(), 11, 13) == 3
+
+
+def _static_flags(t, uv, prm, monkeypatch):
+    """Espía de `_burst_score`: (a, b, ¿ganó H1s?) de cada caja evaluada, y las cajas devueltas. Gana H1s si el rss
+    devuelto difiere del que da el mismo modelo con `burst_static=False`."""
+    seen = []
+    orig = be._burst_score
+
+    def spy(t_, uv_, idx, a, b, dt, prm_, sigma):
+        r = orig(t_, uv_, idx, a, b, dt, prm_, sigma)
+        if r is not None:
+            r0 = orig(t_, uv_, idx, a, b, dt, dataclasses.replace(prm_, burst_static=False), sigma)
+            seen.append((a, b, r[6] != r0[6], int((idx > b).sum()), int((idx <= a).sum())))
+        return r
+
+    monkeypatch.setattr(be, "_burst_score", spy)
+    return seen, _find_bursts(t, uv, prm)
+
+
+@pytest.mark.parametrize("start", [0, 1, 2])
+@pytest.mark.parametrize("end", [False, True])
+def test_t223_static_boxes_never_touch_the_first_or_last_frame(cam, monkeypatch, start, end):
+    """T7 (f): NaN en los 2 primeros y 2 últimos fotogramas y una ráfaga `static` de 5 f pegada a cada borde (f0, f1,
+    f2 y el espejo): ninguna caja evaluada con H1s (incluidos los desplazamientos ±1) cubre el primer ni el último
+    fotograma y siempre hay `min_side` válidas a cada lado. No es vacuo: la ráfaga interior de T1 sí gana con H1s."""
+    prm = EventParams()
+    t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    seen, boxes = _static_flags(t, uv, prm, monkeypatch)
+    assert boxes == [(11, 18)] and any(st for _, _, st, _, _ in seen)
+    seen.clear()
+    t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    n = len(t)
+    s0 = n - 5 - start if end else start
+    if end:  # el espejo: la ráfaga acaba a `start` fotogramas del último
+        uv[s0 : s0 + 5] = uv[s0] + np.random.default_rng(1).normal(0, 1.0, (5, 2)) + [20.0, -15.0]
+    else:
+        uv[s0 : s0 + 5] = uv[min(s0 + 5, n - 1)] + np.random.default_rng(1).normal(0, 1.0, (5, 2)) + [20.0, -15.0]
+    uv[:2] = np.nan
+    uv[-2:] = np.nan
+    seen, boxes = _static_flags(t, uv, prm, monkeypatch)
+    stat = [(a, b, l, r) for a, b, st, r, l in seen if st]
+    assert all(a >= 0 and b <= n - 2 and l >= prm.min_side and r >= prm.min_side for a, b, l, r in stat), stat
+    assert all(a >= 0 and b <= n - 2 for a, b in boxes), boxes
+
+
+def test_t223_regressions_neighbour_mirror_and_cap(cam, calib):
+    """T8: casos que cayeron con el pico libre. `neigh` −12 L=3 en f24 (semilla 0): 3 de 3 y sin la caja (18, 23];
+    `neigh` +12 A L=7 (semilla 6) y `mirror` A L=7 (semilla 10): ninguna caja nueva respecto a `burst_static=False`;
+    con `burst_max_frac=0.05` la ráfaga estática de T1 no se anula."""
+    t, uv, events = _burst_fixed_case(cam, 0, 24, 3, "neigh")
+    assert (18, 23) not in _find_bursts(t, uv, EventParams())
+    assert _hits_extra(track_ball(t, uv, calib).events, events)[0] == 3
+    for seed, kind, offset in [(6, "neigh", 12.0), (10, "mirror", -12.0)]:
+        t, uv, _ = _burst_fixed_case(cam, seed, 12, 7, kind, offset=offset)
+        assert _find_bursts(t, uv, EventParams()) == _find_bursts(t, uv, _OFF), (seed, kind)
+    t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    assert _find_bursts(t, uv, EventParams(burst_max_frac=0.05)) == []
