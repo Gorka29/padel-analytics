@@ -296,7 +296,7 @@ park() {
 
 # Sesión de Claude caducada (modo continuo): aparca y, cada PARK_SLEEP s, ejecuta AUTH_PROBE_CMD (sale con 0 si la
 # sesión vale). Al volver a valer avisa y devuelve 0 para repetir el paso. Su contador de comprobaciones es propio:
-# con PARK_MAX_CHECKS > 0 sale con 4 cuando una comprobación fallida deja el contador por encima del máximo.
+# con PARK_MAX_CHECKS > 0 sale con 4 al alcanzar el máximo (misma semántica que park).
 park_auth() {
   local checks=0 reason="la sesión de Claude ha caducado: inicia sesión con claude auth login o CLAUDE_CODE_OAUTH_TOKEN"
   {
@@ -322,7 +322,7 @@ park_auth() {
       notify "Harness reanudado" "La sesión de Claude vuelve a valer; sigo con el sprint."
       return 0
     fi
-    if [ "$PARK_MAX_CHECKS" -gt 0 ] && [ "$checks" -gt "$PARK_MAX_CHECKS" ]; then
+    if [ "$PARK_MAX_CHECKS" -gt 0 ] && [ "$checks" -ge "$PARK_MAX_CHECKS" ]; then
       log "Sesión sin renovar tras $checks comprobaciones. Fin."
       exit 4
     fi

@@ -411,7 +411,7 @@ def test_c9_auth_expired_parks_and_resumes_when_probe_ok(tmp_path):
         '[ "$n" -ge 1 ]\n'
     )
     probe.chmod(0o755)
-    _, calls, sleeps = _cont(tmp_path, [_EXPIRED, _res("idle")], AUTH_PROBE_CMD=str(probe), PARK_MAX_CHECKS="1")
+    _, calls, sleeps = _cont(tmp_path, [_EXPIRED, _res("idle")], AUTH_PROBE_CMD=str(probe), PARK_MAX_CHECKS="2")
     assert len(calls) == 2
     assert sleeps[:2] == ["13", "13"]
     titles = [n.split("|")[0] for n in _notes(tmp_path)]
