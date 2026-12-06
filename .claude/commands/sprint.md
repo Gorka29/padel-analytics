@@ -28,8 +28,8 @@ paso 0 es el de tu carpeta (el carril).
 
 Con `--row R` sin `--item` (las filas barrera del PO: 3, 5, 22 y 22b, sin elementos): ejecuta la fila `R` si la
 foto la pide (está en `actions`); si no, termina con `RESULT: R <acción> — — stale — la foto ya no la pide`. Una
-barrera con varios elementos llega con `--item` y los elementos unidos por comas: trátalos como el conjunto de
-esa fila.
+barrera con varios elementos, o el lote del TL (fila 20), llega con `--item` y los elementos unidos por comas:
+trátalos como el conjunto de esa fila.
 
 ## Foto (al empezar cada paso)
 
@@ -93,5 +93,5 @@ a todo, presupuesto de pasos agotado, límite de uso, nada accionable o, en aten
 
 ## Salida
 
-Termina SIEMPRE con una línea: `RESULT: <fila> <acción> <elementos> — ok|blocked|failed|waiting|idle|locked — <frase>`.
+Termina SIEMPRE con una línea: `RESULT: <fila> <acción> <elementos> — ok|blocked|failed|waiting|idle|locked|stale — <frase>`.
 Si hay cosas para el usuario, lístalas antes con su motivo.

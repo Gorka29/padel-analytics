@@ -136,19 +136,23 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
   carriles viven en `<padre>/<repo>-lanes/lane-K` (o en `lanes.root` si no está vacío), cada uno con su `.venv`.
 - Órdenes (todas aceptan `--root`):
   - `lanes.py setup [--count N] [--skip-install]`: crea o repara los carriles; nunca borra nada (un carril sucio se
-    aparca en el stash, una rama abierta se suelta con `git switch --detach origin/main`).
+    aparca en el stash, una rama abierta se suelta con `git switch --detach origin/main`, los commits sin rama se guardan en `rescue/lane-K-<fecha>`).
   - `lanes.py status`: una línea por carril.
   - `lanes.py run [--count N] [--allow TAGS]`: el repartidor.
 - Cómo decide: toma la foto de la carpeta principal y asigna a cada carril libre una fila de `actions` con su
   elemento; cada carril ejecuta `claude -p` con `/sprint next --item X --row R`. Las filas barrera (PO: 3, 5, 22,
-  22b) sin elementos se lanzan con `--row R` y sin `--item`; si traen varios, llegan unidos por comas.
-- Bloqueo: el repartidor toma `.harness/sprint.lock` de la carpeta principal y cada carril el suyo. No deben correr
-  a la vez `dev_loop.sh` y `lanes.py run` sobre la misma carpeta: ambos toman ese bloqueo y el segundo sale con 6.
+  22b) sin elementos se lanzan con `--row R` y sin `--item`; si traen varios (y el lote del TL, fila 20), llegan con `--item` y los elementos unidos por comas.
+- Bloqueo: el repartidor toma `.harness/sprint.lock` de la carpeta principal y cada carril el suyo. No deben correr a
+  la vez `dev_loop.sh` y `lanes.py run` sobre la misma carpeta. `dev_loop.sh` no toma el bloqueo él mismo (lo toma la
+  sesión `/sprint` en el paso 0): si va segundo, su paso termina con `RESULT: locked` y el bucle se corta; si va
+  segundo `lanes.py run`, sale con 6.
 - Tras un merge lanzado por el repartidor, éste frena nuevos lanzamientos hasta que el CI de la base termina para el
   nuevo head de `origin/main`; si `git fetch` falla, el freno sigue puesto.
-- Una tarea que falla `MAX_FAILS` veces o no cambia la foto en `stallRounds` rondas se aparta («aparcada»). Un lote
-  del TL con una tarea apartada queda bloqueado entero: comportamiento conservador conocido. La fila 2 (base en
-  rojo) convive con las filas de elemento.
+- Una tarea se aparta («aparcada») tras `MAX_FAILS` fallos seguidos (veredicto blocked, failed, idle o locked) con la
+  misma huella de su elemento; un cambio de huella reinicia la cuenta y la devuelve al reparto. `stallRounds` nunca
+  aparta una tarea: sólo aparca al repartidor entero (ver abajo). Un lote del TL (fila 20) llega con `--item` y sus
+  elementos unidos por comas; si una de sus tareas está apartada, el lote queda bloqueado entero: comportamiento
+  conservador conocido. La fila 2 (base en rojo) convive con las filas de elemento.
 - Si pasan `stallRounds` vueltas sin nada que lanzar y sin cambios en el estado, el repartidor se aparca como
   `dev_loop.sh`: avisa, escribe `.harness/BLOCKED.md` y vuelve a mirar cada `PARK_SLEEP` (900 s). Si existe
   `.harness/STOP`, no lanza nada más, espera a los carriles en curso y sale con 0.
