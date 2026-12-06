@@ -275,7 +275,7 @@ def _rig(tmp_path: Path, scenario: dict, snaps: list[dict], count: int = 2, **kn
         "FAKE_CLAUDE_SCENARIO": str(tmp_path / "scenario.json"),
         "FAKE_CLAUDE_STATE": str(state),
         "SNAPSHOT_CMD": f'"{sys.executable}" "{FAKE_SNAPSHOT}" "{tmp_path / "snaps.json"}" '
-                        f'"{tmp_path / "snapstate"}" "{state}"',
+                        f'"{tmp_path / "snapstate"}"',
         "POLL": "0.05", "PARK_SLEEP": "0.05", "PARK_MAX_CHECKS": "1", "MAX_FAILS": "2",
         "ITER_TIMEOUT": "30", "LIMIT_SLEEP": "0.2", "AUTH_PROBE_CMD": "true",
         "NOTIFY_CMD": str(_notifier(tmp_path)),
@@ -322,7 +322,7 @@ def _lanes_log(repo: Path) -> str:
 
 def test_two_tasks_run_in_parallel(tmp_path):
     scenario = {"T-1": [_ok("21", "T-1", sleep_s=0.5)], "T-2": [_ok("21", "T-2", sleep_s=0.5)]}
-    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_calls": 2}]
+    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 2}]
     repo, env = _rig(tmp_path, scenario, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -333,7 +333,7 @@ def test_two_tasks_run_in_parallel(tmp_path):
 
 
 def test_prompt_carries_item_and_row(tmp_path):
-    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
     repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps, MODEL="opus")
     p = _run(repo, env, "--allow", "gpu")
     assert p.returncode == 4, p.stdout + p.stderr
@@ -350,7 +350,7 @@ def test_prompt_carries_item_and_row(tmp_path):
 
 def test_barrier_waits_for_running_lane(tmp_path):
     scenario = {"T-1": [_ok("19", "T-1", sleep_s=0.4)], "": [_ok("22", "-")]}
-    snaps = [_snap([("19", ["T-1"])]), _snap([("22", [])]), {**IDLE, "after_calls": 2}]
+    snaps = [_snap([("19", ["T-1"])]), _snap([("22", [])]), {**IDLE, "after_steps": 2}]
     repo, env = _rig(tmp_path, scenario, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -370,9 +370,9 @@ def test_merge_holds_new_launches_while_base_ci(tmp_path):
     busy = _snap([("21", ["T-1"])], tasks=tasks, in_progress=True)
     snaps = [
         _snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs),
-        {**busy, "after_calls": 1}, busy, busy,
+        {**busy, "after_steps": 1}, busy, busy,
         _snap([("21", ["T-1"])], tasks=tasks, head="@ORIGIN_MAIN@"),
-        {**_snap([("23", [])], tasks=tasks), "after_calls": 2},
+        {**_snap([("23", [])], tasks=tasks), "after_steps": 2},
     ]
     scenario = {"7": [_ok("15", "7", sleep_s=0.3, run=MERGE_PUSH)], "T-1": [_ok("21", "T-1")]}
     repo, env = _rig(tmp_path, scenario, snaps)
@@ -390,7 +390,7 @@ def test_merge_holds_new_launches_while_base_ci(tmp_path):
 def test_stuck_item_parked_others_continue(tmp_path):
     scenario = {"T-1": [_verdict("21", "T-1", "blocked"), _verdict("21", "T-1", "blocked")],
                 "T-2": [_ok("21", "T-2", sleep_s=0.2)] * 3}
-    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_calls": 5}]
+    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 5}]
     repo, env = _rig(tmp_path, scenario, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -404,7 +404,7 @@ def test_stuck_item_parked_others_continue(tmp_path):
 
 
 def test_all_waiting_parks_and_resumes(tmp_path):
-    snaps = [IDLE, IDLE, _snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    snaps = [IDLE, IDLE, _snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
     repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -423,9 +423,9 @@ def test_merge_hold_waits_for_new_base_head(tmp_path):
     stale = _snap([("21", ["T-1"])], tasks=tasks, head="0" * 40)
     snaps = [
         _snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs),
-        {**stale, "after_calls": 1}, stale, stale,
+        {**stale, "after_steps": 1}, stale, stale,
         _snap([("21", ["T-1"])], tasks=tasks, head="@ORIGIN_MAIN@"),
-        {**_snap([("23", [])], tasks=tasks), "after_calls": 2},
+        {**_snap([("23", [])], tasks=tasks), "after_steps": 2},
     ]
     scenario = {"7": [_ok("15", "7", run=MERGE_PUSH)], "T-1": [_ok("21", "T-1")]}
     repo, env = _rig(tmp_path, scenario, snaps)
@@ -441,8 +441,8 @@ def test_merge_hold_waits_for_new_base_head(tmp_path):
 def test_usage_limit_pauses_launches(tmp_path):
     limit = {"result": "Claude AI usage limit reached", "is_error": True}
     scenario = {"T-1": [limit, _ok("21", "T-1")], "T-2": [_ok("21", "T-2")]}
-    snaps = [_snap([("21", ["T-1"])]), {**_snap([("21", ["T-1", "T-2"])]), "after_calls": 1},
-             {**IDLE, "after_calls": 3}]
+    snaps = [_snap([("21", ["T-1"])]), {**_snap([("21", ["T-1", "T-2"])]), "after_steps": 1},
+             {**IDLE, "after_steps": 2}]
     repo, env = _rig(tmp_path, scenario, snaps, LIMIT_SLEEP="1.0")
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -463,7 +463,7 @@ def test_auth_expired_parks_until_probe_ok(tmp_path):
     )
     probe.chmod(0o755)
     expired = {"result": "Failed to authenticate: this login reached its time limit", "is_error": True}
-    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 2}]
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 2}]
     repo, env = _rig(tmp_path, {"T-1": [expired, _ok("21", "T-1")]}, snaps,
                      AUTH_PROBE_CMD=str(probe), PARK_MAX_CHECKS="2")
     p = _run(repo, env)
@@ -489,7 +489,7 @@ def test_lock_held_refuses_to_start(tmp_path):
 
 
 def test_snapshot_failure_does_not_crash(tmp_path):
-    snaps = [{"exit": 1}, {"exit": 1}, _snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    snaps = [{"exit": 1}, {"exit": 1}, _snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
     repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -524,7 +524,7 @@ def test_sigint_forwards_and_releases_lock(tmp_path):
 def test_timeout_frees_lane(tmp_path):
     import time as _t
     scenario = {"T-1": [_ok("21", "T-1", sleep_s=5), _ok("21", "T-1")]}
-    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 2}]
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 2}]
     repo, env = _rig(tmp_path, scenario, snaps, count=1, ITER_TIMEOUT="1")
     t0 = _t.time()
     p = _run(repo, env, count=1)
@@ -551,7 +551,7 @@ def test_run_detaches_main_folder(tmp_path):
 
 def test_lane_back_to_detached_after_step(tmp_path):
     step = _ok("21", "T-1", run=["git switch -q -c task/T-1-algo", "echo x >> a.txt"])
-    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
     repo, env = _rig(tmp_path, {"T-1": [step]}, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -567,7 +567,7 @@ def test_lane_back_to_detached_after_step(tmp_path):
 
 def test_ledger_rows_per_lane_step(tmp_path):
     scenario = {"T-1": [_ok("21", "T-1", num_turns=4)], "T-2": [_verdict("21", "T-2", "waiting", sleep_s=0.3)]}
-    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_calls": 1}]  # T-1 acaba antes: no se relanza
+    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 1}]  # T-1 acaba antes: no se relanza
     repo, env = _rig(tmp_path, scenario, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -636,8 +636,8 @@ def test_idle_counts_as_failure(tmp_path):
 
 
 def test_lane_lock_removed_after_timeout(tmp_path):
-    step = _ok("21", "T-1", sleep_s=5, run=["mkdir -p .harness", "echo '{}' > .harness/sprint.lock"])
-    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    step = _ok("21", "T-1", sleep_s=5, run=["mkdir -p .harness", 'echo "{\\"pid\\": $$}" > .harness/sprint.lock'])
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
     repo, env = _rig(tmp_path, {"T-1": [step]}, snaps, count=1, ITER_TIMEOUT="0.5")
     p = _run(repo, env, count=1)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -648,12 +648,12 @@ def test_lane_lock_removed_after_timeout(tmp_path):
 def test_kill_after_grace_when_int_ignored(tmp_path):
     import time as _t
     step = _ok("21", "T-1", sleep_s=8, ignore_int=True)
-    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
     repo, env = _rig(tmp_path, {"T-1": [step]}, snaps, count=1, ITER_TIMEOUT="0.5", KILL_GRACE="0.3",
                      MAX_FAILS="1")
     t0 = _t.time()
     p = _run(repo, env, count=1)
-    # El KILL no deja fila en calls.jsonl; con MAX_FAILS=1 la tarea queda apartada y sale por aparcamiento.
+    # El KILL no deja fila en calls.jsonl; con MAX_FAILS=1 la tarea queda apartada y sale aparcado.
     assert p.returncode == 4, p.stdout + p.stderr
     assert _t.time() - t0 < 6
     assert _calls(tmp_path) == []
@@ -707,7 +707,7 @@ def test_heartbeat_not_owner_exits_6_keeping_lock(tmp_path):
 
 def test_running_barrier_blocks_other_tasks(tmp_path):
     scenario = {"": [_ok("22", "-", sleep_s=0.4)], "T-1": [_ok("21", "T-1")]}
-    snaps = [_snap([("22", [])]), _snap([("21", ["T-1"])]), {**IDLE, "after_calls": 2}]
+    snaps = [_snap([("22", [])]), _snap([("21", ["T-1"])]), {**IDLE, "after_steps": 2}]
     repo, env = _rig(tmp_path, scenario, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -723,3 +723,47 @@ def test_lanes_env_must_be_integer(tmp_path):
                        capture_output=True, text=True, check=False, timeout=30)
     assert p.returncode == 1
     assert "FAIL usage" in p.stderr and "Traceback" not in p.stderr
+
+
+def test_lane_lock_of_live_foreign_pid_is_kept(tmp_path):
+    """Un `sprint.lock` del carril cuyo pid vive fuera del grupo del paso cortado no se borra."""
+    step = _ok("21", "T-1", sleep_s=5)
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [step]}, snaps, count=1, ITER_TIMEOUT="0.5")
+    lane_lock = tmp_path / "repo-lanes" / "lane-1" / ".harness" / "sprint.lock"
+    lane_lock.parent.mkdir(parents=True)
+    held = json.dumps({"token": "ajeno", "pid": os.getpid()})  # el propio pytest: vivo y ajeno
+    lane_lock.write_text(held)
+    p = _run(repo, env, count=1)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert lane_lock.read_text() == held
+    assert "no lo borro" in _lanes_log(repo)
+
+
+def test_merge_hold_kept_when_fetch_fails(tmp_path):
+    """Si el `fetch` falla tras el merge, el `origin/main` local es el viejo: el freno no se suelta (falla cerrado)."""
+    import time as _t
+    origin = tmp_path / "origin.git"
+    merge_run = ["git commit -q --allow-empty -m merge",
+                 f'git push -q "{origin}" HEAD:main',  # sin mover el origin/main local
+                 "git remote set-url origin /no/existe/origin.git"]
+    prs = [{"number": 7, "task": "T-9"}]
+    tasks = ("T-1", "T-9")
+    stale = _snap([("21", ["T-1"])], tasks=tasks, head="@LOCAL_ORIGIN_MAIN@")
+    snaps = [_snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs), {**stale, "after_steps": 1}]
+    repo, env = _rig(tmp_path, {"7": [_ok("15", "7", run=merge_run)], "T-1": [_ok("21", "T-1")]}, snaps)
+    proc = _start(repo, env)
+    log = tmp_path / "snapstate" / "snap.log"
+    deadline = _t.time() + 20
+    while _t.time() < deadline:
+        shown = log.read_text().split("\n") if log.exists() else []
+        if sum(1 for line in shown if line.startswith("1 ")) >= 5:
+            break
+        _t.sleep(0.05)
+    (repo / ".harness" / "STOP").write_text("")
+    proc.communicate(timeout=20)
+    assert proc.returncode == 0
+    assert [_prompt(c) for c in _calls(tmp_path)] == ["/sprint next --item 7 --row 15"]
+    text = _lanes_log(repo)
+    assert "git fetch falló" in text and "mantengo el freno" in text
+    assert "CI de la base terminado" not in text

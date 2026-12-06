@@ -199,11 +199,16 @@ class Dispatcher:
                 self.log("  AVISO: ntfy.sh no respondió")
 
     def git_out(self, *args: str) -> str:
+        return self.git_run(*args)[1]
+
+    def git_run(self, *args: str) -> tuple[int, str, str]:
+        """(código, stdout, stderr) de git en la carpeta principal; un fallo al lanzarlo es el código -1."""
         try:
-            return subprocess.run(["git", "-C", str(self.root), *args], check=False, capture_output=True, text=True,
-                                  timeout=120).stdout
-        except (OSError, subprocess.SubprocessError):
-            return ""
+            p = subprocess.run(["git", "-C", str(self.root), *args], check=False, capture_output=True, text=True,
+                               timeout=120)
+        except (OSError, subprocess.SubprocessError) as e:
+            return -1, "", str(e)
+        return p.returncode, p.stdout, p.stderr
 
     def keys_of(self, c: core.Candidate) -> list[str]:
         """Tareas del candidato; uno sin tareas (p. ej. el PO sin elementos) cuenta como `fila-<fila>`."""
@@ -350,13 +355,41 @@ class Dispatcher:
         except OSError as e:
             self.log(f"  AVISO: no pude escribir en ledger.csv ({e})")
 
-    def clear_lane_lock(self, p: LaneProc) -> None:
-        """Borra el `sprint.lock` del carril que deja un paso muerto: el repartidor ya da el carril en exclusiva."""
-        lock = p.lane / ".harness" / "sprint.lock"
+    @staticmethod
+    def _lock_owner_gone(pid: object, pgid: int) -> bool:
+        """El dueño del bloqueo ya no cuenta: su proceso está muerto o es del grupo del paso que hemos cortado."""
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+            return False
         try:
-            if lock.exists():
-                lock.unlink()
-                self.log(f"  L{p.k}: borro el sprint.lock que dejó {p.step} al morir")
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False  # vivo y de otro usuario
+        try:
+            return os.getpgid(pid) == pgid
+        except ProcessLookupError:
+            return True
+
+    def clear_lane_lock(self, p: LaneProc) -> None:
+        """Borra el `sprint.lock` que deja en el carril un paso muerto, sólo si su dueño ya no cuenta.
+
+        El repartidor da el carril en exclusiva, pero un bloqueo cuyo `pid` sigue vivo fuera del grupo del paso
+        (otra sesión abierta a mano en el carril, por ejemplo) no se toca: se anota y se deja.
+        """
+        lock = p.lane / ".harness" / "sprint.lock"
+        if not lock.exists():
+            return
+        try:
+            pid = json.loads(lock.read_text()).get("pid")
+        except (OSError, ValueError, AttributeError):
+            pid = None
+        if not self._lock_owner_gone(pid, p.popen.pid):
+            self.log(f"  L{p.k}: {lock} es de pid {pid}, vivo o desconocido y ajeno a {p.step}: no lo borro")
+            return
+        try:
+            lock.unlink()
+            self.log(f"  L{p.k}: borro el sprint.lock (pid {pid}) que dejó {p.step} al morir")
         except OSError as e:
             self.log(f"  L{p.k}: no pude borrar {lock}: {e}")
 
@@ -454,13 +487,20 @@ class Dispatcher:
         """El CI de la base terminó tras el merge: su `headSha` es el `origin/main` recién traído y no está en curso.
 
         Justo tras el push el run de la base aún no existe o está en cola, y la foto lo da por terminado con el
-        SHA anterior: por eso no basta `inProgress == False`.
+        SHA anterior: por eso no basta `inProgress == False`. Falla cerrado: si el `fetch` falla, el
+        `origin/main` local puede ser el de antes del merge (y casar con el último run terminado), así que el
+        freno sigue puesto.
         """
         if base.get("inProgress"):
             return False
-        self.git_out("fetch", "-q", "origin")
-        head = self.git_out("rev-parse", "origin/main").strip()
-        return bool(head) and base.get("headSha") == head
+        rc, _, err = self.git_run("fetch", "-q", "origin")
+        if rc != 0:
+            tail = (err.strip().splitlines() or [""])[-1][:200]
+            self.log(f"git fetch falló ({rc}) {tail}: mantengo el freno del merge")
+            return False
+        rc, out, _ = self.git_run("rev-parse", "origin/main")
+        head = out.strip()
+        return rc == 0 and bool(head) and base.get("headSha") == head
 
     # ------------------------------------------------------------ aparcar
 
@@ -606,6 +646,10 @@ class Dispatcher:
 
     def loop(self) -> int:
         stop_file = self.state_dir / "STOP"
+        # Cada vuelta es secuencial: las llamadas bloqueantes largas (git y `pr_labels.py`/gh con timeout de
+        # 120 s, la foto con 600 s, la sonda de auth con 120 s, NOTIFY_CMD con 60 s) retrasan el latido del
+        # bloqueo y la reacción a señales (el manejador sólo marca; se actúa al volver aquí). El TTL del bloqueo
+        # (`sprint.lockStaleMinutes`) debe cubrir con holgura POLL más la suma de esas esperas en una vuelta.
         while True:
             if self.interrupted:
                 name = signal.Signals(self.signum).name
