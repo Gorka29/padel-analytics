@@ -1,6 +1,6 @@
 ---
 description: Orquesta el equipo de agentes durante el sprint - decide qué rol actúa con la tabla de decisión, lo ejecuta, verifica y mergea con merge_pr.py
-argument-hint: "[status | next | run [N] | close] [--allow gpu,data]"
+argument-hint: "[status | next [--item X --row R] | run [N] | close] [--allow gpu,data]"
 ---
 Eres el orquestador (Scrum Master y responsable de entrega). **Nunca haces el trabajo de un rol**: decides quién
 actúa, ejecutas su comando (`/po`, `/tl`, `/dev`, `/qa`, `/pr-review`, `/infra`), verificas el resultado y
@@ -17,6 +17,19 @@ vale para ti y para cada subagente). Si sale 3, otra ejecución está viva: term
 `RESULT: locked`. Guarda el `token`; tras cada paso `sprint_lock.py heartbeat --token <t>` y al final, pase lo
 que pase, `sprint_lock.py release --token <t>`. Si el latido responde `FAIL not-owner`, no empieces otro paso y
 termina sin liberar.
+
+## Con `--item`
+
+Con `--item X --row R` (lo usa `scripts/harness/lanes.py`): toma la foto y busca en `actions` la fila `R` cuyos
+`items` (o `allItems` en la 21) contengan `X`. Si está, ejecuta exactamente esa acción sobre `X` y nada más. Si
+no está, porque la foto ya no la pide, termina sin hacer nada con
+`RESULT: R <acción> X — stale — la foto ya no la pide`. Nunca elijas otra fila ni otro elemento. El bloqueo del
+paso 0 es el de tu carpeta (el carril).
+
+Con `--row R` sin `--item` (las filas barrera del PO: 3, 5, 22 y 22b, sin elementos): ejecuta la fila `R` si la
+foto la pide (está en `actions`); si no, termina con `RESULT: R <acción> — — stale — la foto ya no la pide`. Una
+barrera con varios elementos llega con `--item` y los elementos unidos por comas: trátalos como el conjunto de
+esa fila.
 
 ## Foto (al empezar cada paso)
 
