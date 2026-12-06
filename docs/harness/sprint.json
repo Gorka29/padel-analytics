@@ -1,7 +1,7 @@
 {
-  "id": 12,
-  "goal": "Que la parada del pod deje rastro y que el paso al Network Volume quede listo para el usuario (T-225, T-226), y corregir las ráfagas en posición fija sin anular datos buenos (T-223); sin GPU ni datos.",
-  "start": "2026-12-03",
-  "end": "2026-12-10",
-  "tasks": ["T-225", "T-226", "T-223"]
+  "id": 13,
+  "goal": "Terminar los eventos de pelota que quedan sin datos reales: ráfagas pegadas al borde del tramo sin anular datos buenos (T-224, cierra T-216) y, después, cajas falsas del cúbico y potencia perdida con huecos y con el tope (T-219); sin GPU ni datos.",
+  "start": "2026-12-06",
+  "end": "2026-12-13",
+  "tasks": ["T-224", "T-219"]
 }

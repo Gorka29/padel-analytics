@@ -760,6 +760,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de 80: N=40 ≥ 64/60 y N=32 ≥ 21/22, con `bad` = 0; (f2) `trim --frames N --mag 60 --lengths 6,7`: con `--drop 0.1`,
   N=32 ≥ 30/42 y N=34 ≥ 46/55; con `--drop 0`, N=32 ≥ 57/59 y N=34 L=7 ≥ 73. Si no se alcanzan todos a la vez: `[~]`
   con la tabla de variantes.
+  **Precisiones (PO, sprint 13, 2026-12-06):** no se diseña hasta que T-224 esté mergeada o `[~]`: las dos tocan
+  `ball_events.py`.
+  - **«Antes».** Las comparaciones de (d) y (e) se hacen contra `main` al partir la tarea, que ya incluye T-223 y
+    T-224, y no contra ea2d0bf. Los umbrales absolutos de (a), (b), (c) y (f) se mantienen. En (d) entran también
+    `static` A+B y `displaced` `edge` + `edge_end`, sin bajar aciertos ni subir eventos de más en ninguna celda, para
+    no deshacer T-223 ni T-224.
+  - **Tests (28, 14) y (38, 7).** Fallan en ea2d0bf. Si en `main` al partir ya no hay caja, el diario lo dice y se
+    quedan como tests de regresión.
+  - **Dos mecanismos, dos cambios.** Grado 3 (cajas falsas y potencia: (a), (b), (c), (f2)) y tope ((f1)) van en
+    commits separables, cada uno con su interruptor en `EventParams`. Con los dos apagados se reproduce `main` en el
+    mismo proceso, con un test como T5/T6 de T-223 y sin huella de bits. Las cifras de cada mecanismo se dan por
+    separado.
+  - **Si no cabe en un paso de 60 min,** el TL lo dice en el diseño y el PO la divide en T-228 (grado 3) y T-229
+    (tope) cuando existan sus incidencias de Jira. Si sólo se alcanza uno de los dos, se entrega activo el que
+    cumple, con (d) y (e) en verde, y la tarea queda `[~]` con la tabla de variantes del otro.
+  - **Reserva para QA:** semillas 36–47 en (d).
 - [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la
@@ -795,6 +811,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   celda; (d) `static` A y B, `neigh` y `mirror`: ningún acierto baja en ninguna celda, y T-223 (d); (e)
   `burst_edge=False` reproduce `main` bit a bit (test). Si no se alcanzan a la vez (el revisor midió 103 > 95 eventos
   de más con leave-one-out): no se entrega el mecanismo, `[~]` con la tabla de variantes.
+  **Precisiones (PO, sprint 13, 2026-12-06):** T-223 cambió `ball_events.py`, así que el «antes» es `main` en 3806d63.
+  Se mide entero antes de tocar código y se deja en `docs/progress/T-224.md`: todos los escenarios de T-222, 0–11 y
+  12–23, y HIGH-1/HIGH-2. Las referencias de T-222 de arriba sólo sirven para comparar. Lo que T-223 ya ganó entra en
+  (d): `static` A+B con L ≥ 5 no baja de 212 (0–11) ni de 216 (12–23). (e) se sustituye por un test de equivalencia
+  en el mismo proceso, como T5/T6 de T-223, porque una huella de bits no es portable entre plataformas:
+  - con `burst_edge=True` y sin adoptar ninguna semicaja, los eventos son idénticos, campo a campo, a los de
+    `burst_edge=False` en `shots(20, seed=4)`;
+  - con `False`, la rama nueva no se evalúa.
+
+  (f) reserva para QA: semillas 36–47, que el desarrollador no mide. En ellas (a) baja al menos un 20 % y no baja
+  ningún acierto.
 - [x] T-226 — Pod sobre Network Volume: huella SSH estable, comprobación de `flock`/`rename` y runbook (deps: T-218, T-220)
   Origen: enmienda de ADR-015 del 2026-12-03 (Network Volume `padel-data` en US-IL-1 y GPU de reserva RTX A5000).
   Criterio, sin GPU, sin red y sin pods reales (después de T-225 y sin solape: coinciden en `cli.py` y el runbook; si el
