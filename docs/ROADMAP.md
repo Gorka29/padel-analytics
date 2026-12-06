@@ -799,7 +799,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del diario, que miden un hueco: son control de regresión, nunca evidencia de mejora, ni ellas ni las sumas que las incluyen); (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
-- [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+- [~] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+  **Parada (2026-12-06, precriba del diseño):** (a) se cumple con V1 (136 → 58 y 125 → 82 eventos de más, ningún acierto baja),
+  pero ninguna guarda HIGH-2 cumple a la vez E1/E2 y rechazar los 22 casos: la de la ronda 1 sube SC4 en las seis celdas; H2a
+  rechaza 7 de 22 y H2b/H2c rechazan 20 de 22 pero también las semicajas de E1/E2 y las 43 de SC1. Sin mecanismo entregado
+  (`git revert` de `cf3740b` pendiente: el harness lo denegó; con `burst_edge=False` por defecto el código es `main`); diario en `docs/progress/T-224.md`. Hallazgo nuevo: T-228.
   Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223, remedidos
   sobre `main` si T-223 cambió `src/`. Referencia de T-222, sin T-223: eventos de más con L ≥ 5 en `displaced`
   `edge` + `edge_end`, 136 (0–11) y 125 (12–23); HIGH-2, cajas mayoritariamente reales, inicio L = 14/16/20: 3/8/6,
@@ -865,6 +869,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
+
+- [ ] T-228 — Eventos de pelota: detectar la ráfaga larga junto al borde (HIGH-2) para poder entregar las semicajas (deps: T-224)
+  Origen: parada de T-224. Con semicajas la ráfaga pegada al borde baja de 136 a 58 y de 125 a 82 eventos de más, pero una
+  ráfaga de L = 14–20 f que empieza a 5–7 f del borde hace que la semicaja tome los datos REALES del borde por ráfaga (SC4
+  sube en las seis celdas: inicio 3/8/6 → 5/12/10, final 5/7/7 → 10/11/10). Falla `s_p ≈ c`: contactos reales dentro de la
+  ráfaga o a 1–4 f de su salida contaminan el escalón local (error 7–18 px frente a tolerancia 6–9). H2a (escalón local conjunto
+  con pico libre) rechaza 7 de 22; H2b (caja larga `(b, p]` con `_burst_score`) se satisface con la propia semicaja (el escalón en
+  `b` hace de caja contra los datos del lado cerrado) y rechaza también E1/E2. Criterio: una guarda con SC4 ≤ «antes» en las seis
+  celdas, E1/E2 intactos y SC1 ≥ 30 % en los dos bloques sin bajar aciertos; sólo después, HIGH-1 (V1 da i=245, 392 y 612 peores).
+  Ideas sin probar: contraste de modelos «ráfaga larga con contactos» frente a «semicaja» sobre toda la ventana, o limitar
+  las semicajas a tramos sin otro escalón real a menos de N f del borde cerrado.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
