@@ -1,0 +1,155 @@
+"""Unitarios de `scripts/harness/lanes_core.py`: expandir, clasificar y asignar acciones a carriles."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/harness"))
+import lanes_core as lc
+from lanes_core import Candidate, DispatchState
+
+
+def _act(row, action, items=(), **extra):
+    return {"row": row, "action": action, "items": list(items), "why": "", "fallThrough": False,
+            "needsJudgement": False, **extra}
+
+
+def _pr(number, task=None, kind="task"):
+    return {"number": number, "task": task, "kind": kind}
+
+
+def _c(row, action, item, *keys):
+    return Candidate(row, action, item, frozenset(keys))
+
+
+def _state(**kw):
+    kw.setdefault("running", {})
+    kw.setdefault("parked", {})
+    return DispatchState(**kw)
+
+
+def _run(actions, prs=(), st=None, lanes=(1, 2, 3), fps=None, now=100.0):
+    cands = lc.expand(actions, {"prs": list(prs)})
+    return lc.assign(cands, st or _state(), list(lanes), fps or {}, now)
+
+
+def test_row_kind_table():
+    kinds = {}
+    for row, kind in lc.ROW_KIND.items():
+        kinds.setdefault(kind, set()).add(row)
+    assert kinds == {
+        "barrier": {"3", "5", "22", "22b"},
+        "global": {"2", "15", "20"},
+        "item": {"7/11", "9", "12", "12b", "13", "14", "19", "21"},
+        "inline": {"1", "4", "13b"},
+        "none": {"23", "24"},
+    }
+
+
+def test_expand_shapes_and_order():
+    prs = [_pr(7, "T-1"), _pr(9, None, "docs")]
+    actions = [
+        _act("1", "leave-base"),
+        _act("4", "label-needs-human", [8]),
+        _act("3", "po plan"),
+        _act("14", "pr-review", [7, 9]),
+        _act("20", "tl design", ["T-3", "T-4"]),
+        _act("21", "dev", ["T-5"], allItems=["T-5", "T-6"]),
+        _act("13b", "mark-ready", [7]),
+        _act("23", "wait-checks", [7]),
+        _act("24", "idle"),
+    ]
+    assert lc.expand(actions, {"prs": prs}) == [
+        _c("3", "po plan", ""),
+        _c("14", "pr-review", "7", "T-1"),
+        _c("14", "pr-review", "9", "PR-9"),
+        _c("20", "tl design", "T-3,T-4", "T-3", "T-4"),
+        _c("21", "dev", "T-5", "T-5"),
+        _c("21", "dev", "T-6", "T-6"),
+    ]
+
+
+def test_two_ready_tasks_go_to_two_lanes():
+    got = _run([_act("21", "dev", ["T-1"], allItems=["T-1", "T-2"])], lanes=[1, 2])
+    assert got == [(1, _c("21", "dev", "T-1", "T-1")), (2, _c("21", "dev", "T-2", "T-2"))]
+
+
+def test_same_task_never_twice():
+    got = _run([_act("14", "pr-review", [7]), _act("19", "qa", ["T-1"])], prs=[_pr(7, "T-1")])
+    assert got == [(1, _c("14", "pr-review", "7", "T-1"))]
+
+
+def test_busy_task_skipped():
+    st = _state(running={1: _c("21", "dev", "T-1", "T-1")})
+    got = _run([_act("21", "dev", ["T-1"], allItems=["T-1", "T-2"])], st=st, lanes=[2, 3])
+    assert got == [(2, _c("21", "dev", "T-2", "T-2"))]
+
+
+def test_barrier_waits_for_empty_lanes():
+    st = _state(running={1: _c("21", "dev", "T-1", "T-1")})
+    got = _run([_act("22", "po review"), _act("21", "dev", ["T-2"], allItems=["T-2"])], st=st, lanes=[2, 3])
+    assert got == []
+
+
+def test_barrier_after_assigned_item_stops_the_walk():
+    got = _run([_act("19", "qa", ["T-1"]), _act("22", "po review"),
+                _act("21", "dev", ["T-2"], allItems=["T-2"])])
+    assert got == [(1, _c("19", "qa", "T-1", "T-1"))]
+
+
+def test_barrier_alone_when_empty():
+    got = _run([_act("22", "po review"), _act("21", "dev", ["T-2"], allItems=["T-2"])])
+    assert got == [(1, _c("22", "po review", ""))]
+
+
+def test_running_barrier_blocks_everything():
+    st = _state(running={1: _c("3", "po plan", "")})
+    got = _run([_act("21", "dev", ["T-2"], allItems=["T-2"])], st=st, lanes=[2, 3])
+    assert got == []
+
+
+def test_one_global_at_a_time():
+    actions = [_act("15", "merge", [56]), _act("20", "tl design", ["T-3"])]
+    prs = [_pr(56, "T-9")]
+    assert _run(actions, prs=prs) == [(1, _c("15", "merge", "56", "T-9"))]
+    st = _state(running={1: _c("15", "merge", "56", "T-9")})
+    assert _run([_act("20", "tl design", ["T-3"])], st=st, lanes=[2, 3]) == []
+
+
+def test_tl_occupies_all_its_tasks():
+    st = _state(running={1: _c("20", "tl design", "T-3,T-4", "T-3", "T-4")})
+    got = _run([_act("21", "dev", ["T-4"], allItems=["T-4", "T-5"])], st=st, lanes=[2, 3])
+    assert got == [(2, _c("21", "dev", "T-5", "T-5"))]
+
+
+def test_hold_blocks_new_launches():
+    got = _run([_act("21", "dev", ["T-1"], allItems=["T-1"])], st=_state(hold=True))
+    assert got == []
+
+
+def test_pause_until_blocks_new_launches():
+    actions = [_act("21", "dev", ["T-1"], allItems=["T-1"])]
+    assert _run(actions, st=_state(paused_until=200.0), now=100.0) == []
+    assert _run(actions, st=_state(paused_until=50.0), now=100.0) == [(1, _c("21", "dev", "T-1", "T-1"))]
+
+
+def test_parked_item_skipped_until_fp_changes():
+    actions = [_act("21", "dev", ["T-1"], allItems=["T-1"])]
+    st = _state(parked={"T-1": "a"})
+    assert _run(actions, st=st, fps={"T-1": "a"}) == []
+    assert _run(actions, st=st, fps={}) == []
+    assert _run(actions, st=st, fps={"T-1": "b"}) == [(1, _c("21", "dev", "T-1", "T-1"))]
+
+
+def test_free_lanes_limit():
+    got = _run([_act("21", "dev", ["T-1"], allItems=["T-1", "T-2", "T-3"])], lanes=[2])
+    assert got == [(2, _c("21", "dev", "T-1", "T-1"))]
+
+
+def test_task_key_maps_pr_and_docs():
+    prs = [_pr(7, "T-1"), _pr(9, None, "docs")]
+    assert lc.task_key(7, prs) == "T-1"
+    assert lc.task_key("7", prs) == "T-1"
+    assert lc.task_key(9, prs) == "PR-9"
+    assert lc.task_key("T-5", prs) == "T-5"
