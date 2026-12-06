@@ -129,6 +129,7 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("autostop", parents=[common])
     s.add_argument("--once", action="store_true")
     s.add_argument("--api-key-stdin", action="store_true", help="lee RUNPOD_API_KEY de la primera línea de stdin")
+    sub.add_parser("fscheck", parents=[common])  # flock/rename del sistema de ficheros de la cola (T-226)
     sub.add_parser("config-sync", parents=[common])  # entorno del pod -> config.json (T-214)
     s = sub.add_parser("activity", parents=[common])  # marcador de subida en curso (T-217)
     s.add_argument("action", choices=("start", "end"))
@@ -146,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
         return remote.main(argv[1:])
     args = _parser().parse_args(argv)
     root = _root(args.root)
+    if args.cmd == "fscheck":  # sin construir la cola (crearía directorios) ni tocar trabajos ni ledger
+        from . import fscheck
+        return fscheck.run(root)
     if args.cmd == "activity":  # sin construir la cola: no escribe ni borra nada si el id es inválido
         if not activity.valid_id(args.id):
             print(f"gpuq: ERROR id de actividad inválido: {args.id!r}", file=sys.stderr)

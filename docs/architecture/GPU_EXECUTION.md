@@ -261,3 +261,46 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
   solas: actualizarlas es una tarea manual.
 - Un trabajo con `commit` importa el `padel` de `<worktree>/src` (se antepone a `PYTHONPATH`); si el commit no
   tiene `src/`, importa el instalado.
+
+## Pod sobre Network Volume (T-227)
+
+**Estos pasos no se aplican fuera de T-227 hasta enmendar ADR-016.** Mientras tanto sigue en pie la prohibición del
+runbook de despliegue («no uses un *network volume*») y la de `configs/remote.env.example`; quitarlas es parte de
+T-227, no de T-226. Origen: enmienda de ADR-015 del 2026-12-03. Nada de lo que sigue está medido todavía: los
+resultados de T-227 (montaje, `fscheck`, huella) se anotan en `docs/progress/T-227.md` cuando existan.
+
+- **Plantilla.** `padel-gpu` con el Network Volume `padel-data` (US-IL-1) montado en `/workspace` y
+  **sin** «Volume disk». El centro de datos del volumen fija dónde puede arrancar el pod.
+- **GPU.** RTX 4090; si no hay, la RTX A5000 de reserva (ADR-015). Si no hay ninguna libre en US-IL-1, no se mueve
+  nada: se sigue en el pod actual y se reintenta más tarde (no se cambia de centro de datos ni de volumen).
+- **Un solo pod por cola.** Termina el pod que use `padel-data` antes de arrancar otro sobre él (por ejemplo, al
+  pasar de la 4090 a la A5000); pararlo no basta. Un `fscheck` OK **no** autoriza dos pods: ADR-016 sólo acepta un
+  pod y un worker, y la prueba es entre dos procesos del mismo pod.
+- **Pasos para mover el pod actual, en este orden** (detalle y criterios en T-227 del `ROADMAP.md`):
+  1. Salvar el pod anterior antes de pararlo: cola sin trabajos ni subidas, `queue/ledger.csv`, resultados y
+     `/workspace/mlruns` copiados fuera. Después se para, se quita su nodo de Tailscale y no se vuelve a arrancar.
+  2. Crear el pod nuevo desde la plantilla con `padel-data`, único sobre el volumen y sin enviar trabajos; copiar
+     `ledger.csv` a su `queue/` antes del primero.
+  3. Comprobar el montaje y ejecutar `fscheck` en el pod nuevo:
+     `grep ' /workspace ' /proc/self/mounts` (debe ser el volumen de red, no el disco del contenedor) y
+     `/opt/conda/bin/gpuq fscheck --root /workspace/padel/queue`. Cada prueba (`flock`, `rename`, `replace`) dice OK o
+     FALLO; el código es 0 sólo con las tres en OK. No toca trabajos ni ledger y puede correr con el worker en
+     marcha. Un `fscheck` matado con `SIGKILL` deja `.fscheck-XXXX` en la raíz: la cola no lo mira; bórralo a mano.
+  4. Clave de despliegue y clon del repo en el volumen, prueba de humo de T-162 y un Stop/Start para ver si el
+     `/workspace` se conserva y el Mac no se queja de la huella.
+  5. Sólo con 1–4 en verde, terminar el pod anterior. Si 3 o 4 fallan, parar el pod nuevo, copiar su `ledger.csv` de
+     vuelta y seguir en el anterior.
+- **Huella SSH.** El contenedor es nuevo en cada Start y regenera sus claves de host; `docker/runpod_start.sh`
+  (`setup_host_keys`) las guarda en `$REMOTE_DIR/ssh_host_keys/` la primera vez y las reinstala en `/etc/ssh`
+  (modo 600) en los siguientes arranques. Para el pod nuevo, quita la huella antigua en el Mac
+  (`ssh-keygen -R padel-gpu`) y acepta la nueva a mano **una sola vez**, comparándola con `ssh-keygen -lf` en la
+  consola del pod. Que el Mac no se queje tras un Stop/Start es una comprobación de T-227 (paso 4), no está medida.
+- **Riesgo asumido.** Las claves privadas de host están en `$REMOTE_DIR/ssh_host_keys/` con modo 0666 (MooseFS ignora
+  `chmod`): las lee cualquier proceso del pod (los trabajos ya son root) y quien monte el volumen. Para rotarlas,
+  borra ese directorio y haz Stop/Start.
+- **Qué basta para enmendar ADR-016 (lo hace el Tech Lead en la rama de T-227).** Todo esto, con la salida literal en
+  `docs/progress/T-227.md`: `fscheck` en el pod de GPU nuevo, único sobre `padel-data`, con su worker en marcha y sin
+  trabajos; `/workspace` sobre el volumen de red en `/proc/self/mounts` y el SHA de la imagen; tres ejecuciones
+  seguidas con las tres pruebas en OK. Un solo FALLO o una salida parcial no basta. Alcance: el volumen `padel-data`
+  de US-IL-1 con un pod y un worker. `fscheck` **no** prueba `flock` entre pods, un corte a mitad de escritura ni la
+  concurrencia: es el riesgo que T-220 ya asume con el mismo MooseFS.

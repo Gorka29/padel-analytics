@@ -25,6 +25,64 @@ if [ -n "${SSH_PUBLIC_KEY:-}" ]; then
   grep -qxF "$SSH_PUBLIC_KEY" /root/.ssh/authorized_keys || echo "$SSH_PUBLIC_KEY" >> /root/.ssh/authorized_keys
 fi
 chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
+
+# T-226: huella SSH estable. El contenedor es nuevo en cada Start y regenera sus claves de host; el Mac vería otra
+# huella y `BatchMode` fallaría. Si en `saved` (volumen) hay claves, se instalan en `etc` (disco del contenedor)
+# con modo 600 (MooseFS ignora chmod: el origen suele ser 0666 y sshd lo rechazaría); si no, se guardan las del
+# contenedor. Sólo ficheros normales ssh_host_*_key; el .pub se deriva. Todo o nada: si alguna guardada no valida
+# no se instala ninguna y `saved` no se toca. Se llama con `||` (set -e no actúa dentro): cada paso lleva su
+# `|| return 1`; un fallo avisa y no impide arrancar. Nunca imprime el contenido de una clave.
+setup_host_keys() {
+  local saved="$1" etc="$2" f b tmp
+  local -a keys=()
+  if [ -e "$saved" ] && [ ! -d "$saved" ]; then
+    echo "gpuq: aviso: $saved no es un directorio; claves de host del contenedor sin guardar"
+    return 1
+  fi
+  if [ -d "$saved" ]; then
+    for f in "$saved"/ssh_host_*_key; do
+      if [ -f "$f" ] && [ ! -L "$f" ]; then keys+=("$f"); fi
+    done
+  fi
+  if [ "${#keys[@]}" -gt 0 ]; then
+    tmp="$(mktemp -d "$etc/.hostkeys.XXXXXX")" || return 1
+    for f in "${keys[@]}"; do
+      b="$(basename "$f")"
+      if ! install -m 600 "$f" "$tmp/$b" || ! ssh-keygen -y -P '' -f "$tmp/$b" >"$tmp/$b.pub" 2>/dev/null; then
+        echo "gpuq: aviso: la clave de host guardada $b no es válida; quedan las del contenedor"
+        rm -rf "$tmp"
+        return 1
+      fi
+      chmod 644 "$tmp/$b.pub" || { rm -rf "$tmp"; return 1; }
+    done
+    for f in "${keys[@]}"; do
+      b="$(basename "$f")"
+      mv -f "$tmp/$b" "$etc/$b" && mv -f "$tmp/$b.pub" "$etc/$b.pub" || { rm -rf "$tmp"; return 1; }
+    done
+    rm -rf "$tmp" || return 1
+    return 0
+  fi
+  for f in "$etc"/ssh_host_*_key; do
+    if [ -f "$f" ] && [ ! -L "$f" ]; then keys+=("$f"); fi
+  done
+  if [ "${#keys[@]}" -eq 0 ]; then
+    echo "gpuq: aviso: no hay claves de host en $etc que guardar"
+    return 0
+  fi
+  rm -rf "$saved.tmp" || return 1
+  if ! ( umask 077; mkdir "$saved.tmp" && cp "${keys[@]}" "$saved.tmp/" ); then
+    rm -rf "$saved.tmp"
+    return 1
+  fi
+  if [ -d "$saved" ]; then rmdir "$saved" 2>/dev/null || true; fi
+  if [ -e "$saved" ]; then
+    echo "gpuq: aviso: $saved existe sin claves de host y no está vacío; no se toca"
+    rm -rf "$saved.tmp"
+    return 1
+  fi
+  mv "$saved.tmp" "$saved" || { rm -rf "$saved.tmp"; return 1; }
+}
+setup_host_keys "$REMOTE_DIR/ssh_host_keys" "/etc/ssh" || echo "gpuq: huella SSH no estabilizada (ver mensaje anterior)"
 service ssh start
 tailscaled --tun=userspace-networking --state=/workspace/tailscaled.state \
   --socks5-server=localhost:1055 >/var/log/tailscaled.log 2>&1 &
