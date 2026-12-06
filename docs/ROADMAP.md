@@ -840,7 +840,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     8–23 frente a 10 en d383107). Criterio: (a) en `outliers=3` 8–23 ≤ lo que dé d383107 con `--false`. Sin bajar
     (d) en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y
     (f2) de T-228 se conservan, y la CPU queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
-- [ ] T-231 — Harness: latido y liberación de `sprint.lock` sin carrera con otra ejecución (base en rojo) (deps: —)
+- [x] T-231 — Harness: latido y liberación de `sprint.lock` sin carrera con otra ejecución (base en rojo) (deps: —)
   Origen: CI de `main` en rojo (run 47703345456 sobre 113b04c, sólo docs; af67e94 en verde):
   `tests/test_harness_lanes.py::test_heartbeat_not_owner_exits_6_keeping_lock` falla de forma intermitente con el
   bloqueo ajeno corrompido (`{… "pid": 1}92, "pid": 9735}`). `sprint_lock.heartbeat()` lee, comprueba el token y
