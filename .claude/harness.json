@@ -39,6 +39,12 @@
     "lockStaleMinutes": 90,
     "lengthDays": 7
   },
+  "lanes": {
+    "count": 3,
+    "poll": 60,
+    "stallRounds": 2,
+    "root": ""
+  },
   "specialists": [
     {
       "agent": "license-auditor",

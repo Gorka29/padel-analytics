@@ -124,6 +124,16 @@ def validate_config(cfg: dict) -> dict:
             spec.get("paths"), list
         ):
             raise Refusal("config-invalid", "cada especialista necesita agent (str) y paths (lista)")
+    lanes = cfg.get("lanes", {})
+    if not isinstance(lanes, dict):
+        raise Refusal("config-invalid", "lanes debe ser un objeto")
+    for key, typ in (("count", int), ("stallRounds", int), ("poll", (int, float)), ("root", str)):
+        if key in lanes:
+            val = lanes[key]
+            if isinstance(val, bool) or not isinstance(val, typ):
+                raise Refusal("config-invalid", f"lanes.{key} tiene un tipo inválido")
+    if lanes.get("count", 1) < 1 or lanes.get("stallRounds", 1) < 1 or lanes.get("poll", 1) <= 0:
+        raise Refusal("config-invalid", "lanes.count, lanes.stallRounds y lanes.poll deben ser positivos")
     return cfg
 
 
@@ -136,6 +146,13 @@ def load_config(root: Path = ROOT) -> dict:
     except (OSError, ValueError):
         raise Refusal("config-unreadable", f"{CONFIG_REL} no se puede leer como JSON") from None
     return validate_config(cfg)
+
+
+def lanes_config(cfg: dict) -> dict:
+    """Configuración de carriles paralelos con valores por defecto (`lanes` es opcional)."""
+    lanes = cfg.get("lanes", {})
+    return {"count": int(lanes.get("count", 3)), "poll": float(lanes.get("poll", 60)),
+            "stallRounds": int(lanes.get("stallRounds", 2)), "root": str(lanes.get("root", ""))}
 
 
 def blocking_labels(cfg: dict) -> tuple[str, ...]:
@@ -438,9 +455,9 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
     base_branch = cfg["repo"]["baseBranch"]
     limits = cfg["sprint"]
 
-    def act(row, action, items=(), why="", fall=False, judgement=False):
+    def act(row, action, items=(), why="", fall=False, judgement=False, **extra):
         acts.append({"row": row, "action": action, "items": list(items), "why": why,
-                     "fallThrough": fall, "needsJudgement": judgement})
+                     "fallThrough": fall, "needsJudgement": judgement, **extra})
 
     if facts.get("currentBranch") == base_branch:
         act("1", "leave-base", why="estás en la rama base: stash de cambios rastreados y switch --detach",
@@ -536,7 +553,7 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
         ready = [t for t in workable if designs.get(t) == "listo"
                  and all(d in done for d in roadmap[t]["deps"])]
         if ready:
-            act("21", "dev", ready[:1], "diseño listo y dependencias hechas")
+            act("21", "dev", ready[:1], "diseño listo y dependencias hechas", allItems=list(ready))
         stuck = [t for t in open_tasks if t not in workable]
         if open_tasks and not workable and not po_busy and not [p for p in prs if p["task"] in open_tasks]:
             act("22b", "po groom", stuck, "todo lo abierto del sprint espera a un humano o a una etiqueta")
