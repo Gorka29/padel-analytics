@@ -3,15 +3,17 @@
 
   lanes.py [--root RUTA] setup [--count N] [--skip-install]   -> crea o repara los carriles
   lanes.py [--root RUTA] status                               -> una línea por carril
+  lanes.py [--root RUTA] run [--count N] [--allow TAGS]       -> repartidor (ver lanes_run.py)
 
 `setup` nunca borra nada: un carril sucio (cambios rastreados) se aparca en el stash, una rama abierta
-se suelta con `git switch --detach origin/main` y lo no rastreado no se toca. La orden `run` (reparto de
-pasos de `/sprint next` entre carriles) se añade en la tarea 7.
+se suelta con `git switch --detach origin/main` y lo no rastreado no se toca. `run` reparte pasos de
+`/sprint next --item X --row R` entre los carriles; su bucle vive en `lanes_run.py`.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -133,14 +135,24 @@ def main():
     p_setup.add_argument("--count", type=int)
     p_setup.add_argument("--skip-install", action="store_true")
     sub.add_parser("status", help="estado de cada carril")
+    p_run = sub.add_parser("run", help="reparte pasos de /sprint next entre los carriles")
+    p_run.add_argument("--count", type=int)
+    p_run.add_argument("--allow", default=None, help="etiquetas bloqueantes permitidas, p. ej. gpu,data")
     a = ap.parse_args()
     root = a.root.resolve()
     cfg = hl.load_config(root)
     count = getattr(a, "count", None)
+    if count is None and os.environ.get("LANES", "").isdigit():
+        count = int(os.environ["LANES"])
     if count is None:
         count = hl.lanes_config(cfg)["count"]
     if count < 1:
         raise hl.Refusal("usage", f"--count debe ser >= 1 (recibido {count})")
+    if a.cmd == "run":
+        import lanes_run
+
+        allow = a.allow if a.allow is not None else os.environ.get("ALLOW_TAGS", "")
+        return lanes_run.run(root, cfg, count, allow)
     if a.cmd == "setup":
         fetch_origin(root)
         for k in range(1, count + 1):

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from harness_fakes import FAKE_CLAUDE, ROOT, git, harness_env, init_repo
+from harness_fakes import FAKE_CLAUDE, ROOT, fake_bin, git, harness_env, init_repo
 
 sys.path.insert(0, str(ROOT / "scripts" / "harness"))
 import harnesslib as hl
@@ -218,3 +218,366 @@ def test_lanes_root_expands_user_and_relative(tmp_path, monkeypatch):
     root = tmp_path / "repo"
     assert lanes.lanes_root(root, {"lanes": {"root": "~/carriles"}}) == tmp_path / "h" / "carriles"
     assert lanes.lanes_root(root, {"lanes": {"root": "x"}}) == root / "x"
+
+
+# ---------------------------------------------------------------- lanes.py run (tarea 7)
+
+FAKE_SNAPSHOT = ROOT / "tests" / "fakes" / "fake_snapshot.py"
+
+
+def _ok(row: str, item: str, **extra) -> dict:
+    return {"result": f"hecho\nRESULT: {row} paso {item} — ok", **extra}
+
+
+def _verdict(row: str, item: str, verdict: str, **extra) -> dict:
+    return {"result": f"hecho\nRESULT: {row} paso {item} — {verdict}", **extra}
+
+
+def _snap(actions: list[tuple], tasks=("T-1", "T-2"), in_progress=False, prs=None, **extra) -> dict:
+    """Foto mínima: `actions` es una lista de (fila, elementos); la 21 lleva también `allItems`."""
+    acts = []
+    for row, items in actions:
+        a = {"row": row, "action": f"accion-{row}", "items": list(items)[:1] if row == "21" else list(items)}
+        if row == "21":
+            a["allItems"] = list(items)
+        acts.append(a)
+    snap = {"facts": {"sprint": {"tasks": list(tasks)}, "roadmap": [{"id": t, "status": "[ ]"} for t in tasks],
+                      "designs": {}, "prs": prs or [], "base": {"inProgress": in_progress}, "trackedChanges": False},
+            "actions": acts, "suggested": acts[0] if acts else None}
+    snap.update(extra)
+    return snap
+
+
+IDLE = _snap([("23", [])])
+
+
+def _notifier(tmp: Path) -> Path:
+    p = tmp / "notify.sh"
+    p.write_text(f'#!/bin/sh\nprintf "%s|%s\\n" "$1" "$2" >> "{tmp}/notify.log"\n')
+    p.chmod(0o755)
+    return p
+
+
+def _rig(tmp_path: Path, scenario: dict, snaps: list[dict], count: int = 2, **knobs: str):
+    """Repo con origen y `count` carriles, claude simulado con guion por elemento y fotos en secuencia."""
+    repo, env = _clone_with_origin(tmp_path)
+    fake_bin(tmp_path)
+    _setup(repo, env, count=count)
+    (tmp_path / "scenario.json").write_text(json.dumps(scenario))
+    (tmp_path / "snaps.json").write_text(json.dumps(snaps))
+    state = tmp_path / "state"
+    env.update({
+        "FAKE_CLAUDE_SCENARIO": str(tmp_path / "scenario.json"),
+        "FAKE_CLAUDE_STATE": str(state),
+        "SNAPSHOT_CMD": f'"{sys.executable}" "{FAKE_SNAPSHOT}" "{tmp_path / "snaps.json"}" '
+                        f'"{tmp_path / "snapstate"}" "{state}"',
+        "POLL": "0.05", "PARK_SLEEP": "0.05", "PARK_MAX_CHECKS": "1", "MAX_FAILS": "2",
+        "ITER_TIMEOUT": "30", "LIMIT_SLEEP": "0.2", "AUTH_PROBE_CMD": "true",
+        "NOTIFY_CMD": str(_notifier(tmp_path)),
+    })
+    env.update(knobs)
+    return repo, env
+
+
+def _run(repo: Path, env: dict, *args: str, count: int = 2, timeout: float = 60) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(LANES_PY), "--root", str(repo), "run", "--count", str(count), *args],
+                          env=env, cwd=repo, capture_output=True, text=True, check=False, timeout=timeout)
+
+
+def _calls(tmp_path: Path) -> list[dict]:
+    f = tmp_path / "state" / "calls.jsonl"
+    calls = [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
+    return sorted(calls, key=lambda c: c["start"])
+
+
+def _prompt(call: dict) -> str:
+    return call["argv"][call["argv"].index("-p") + 1]
+
+
+def _notes(tmp_path: Path) -> list[str]:
+    f = tmp_path / "notify.log"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def _titles(tmp_path: Path) -> list[str]:
+    return [n.split("|")[0] for n in _notes(tmp_path)]
+
+
+def _ledger(repo: Path) -> list[dict]:
+    import csv
+    f = repo / ".harness" / "ledger.csv"
+    with f.open(newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def _lanes_log(repo: Path) -> str:
+    f = repo / ".harness" / "lanes.log"
+    return f.read_text() if f.exists() else ""
+
+
+def test_two_tasks_run_in_parallel(tmp_path):
+    scenario = {"T-1": [_ok("21", "T-1", sleep_s=0.5)], "T-2": [_ok("21", "T-2", sleep_s=0.5)]}
+    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_calls": 2}]
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    a, b = _calls(tmp_path)
+    assert a["start"] < b["end"] and b["start"] < a["end"]
+    assert a["cwd"] != b["cwd"]
+    assert {Path(a["cwd"]).name, Path(b["cwd"]).name} == {"lane-1", "lane-2"}
+
+
+def test_prompt_carries_item_and_row(tmp_path):
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps, MODEL="opus")
+    p = _run(repo, env, "--allow", "gpu")
+    assert p.returncode == 4, p.stdout + p.stderr
+    (call,) = _calls(tmp_path)
+    assert _prompt(call) == "/sprint next --item T-1 --row 21 --allow gpu"
+    argv = call["argv"]
+    assert argv[argv.index("--output-format") + 1] == "stream-json"
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+    assert argv[argv.index("--model") + 1] == "opus"
+    assert "--verbose" in argv
+    logs = sorted((repo / ".harness" / "logs").glob("*-lane1-21-T-1.jsonl"))
+    assert len(logs) == 1
+
+
+def test_barrier_waits_for_running_lane(tmp_path):
+    scenario = {"T-1": [_ok("19", "T-1", sleep_s=0.4)], "": [_ok("22", "-")]}
+    snaps = [_snap([("19", ["T-1"])]), _snap([("22", [])]), {**IDLE, "after_calls": 2}]
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    t1, po = _calls(tmp_path)
+    assert "--row 19" in _prompt(t1)
+    assert _prompt(po) == "/sprint next --row 22"
+    assert po["start"] >= t1["end"]
+
+
+def test_merge_holds_new_launches_while_base_ci(tmp_path):
+    prs = [{"number": 7, "task": "T-9"}]
+    tasks = ("T-1", "T-9")
+    busy = _snap([("21", ["T-1"])], tasks=tasks, in_progress=True)
+    snaps = [
+        _snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs),
+        {**busy, "after_calls": 1}, busy, busy,
+        _snap([("21", ["T-1"])], tasks=tasks),
+        {**_snap([("23", [])], tasks=tasks), "after_calls": 2},
+    ]
+    scenario = {"7": [_ok("15", "7", sleep_s=0.3)], "T-1": [_ok("21", "T-1")]}
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    merge, t1 = _calls(tmp_path)
+    assert "--row 15" in _prompt(merge) and "--item T-1" in _prompt(t1)
+    assert t1["start"] >= merge["end"]
+    shown = [line.split() for line in (tmp_path / "snapstate" / "snap.log").read_text().splitlines()]
+    last_busy = max(float(t) for i, t in shown if i in ("1", "2", "3"))
+    assert sum(1 for i, _ in shown if i in ("1", "2", "3")) == 3
+    assert t1["start"] > last_busy
+
+
+def test_stuck_item_parked_others_continue(tmp_path):
+    scenario = {"T-1": [_verdict("21", "T-1", "blocked"), _verdict("21", "T-1", "blocked")],
+                "T-2": [_ok("21", "T-2", sleep_s=0.2)] * 3}
+    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_calls": 5}]
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    state = tmp_path / "state"
+    assert (state / "counter-T-1").read_text() == "2"
+    assert (state / "counter-T-2").read_text() == "3"
+    parked = [n for n in _notes(tmp_path) if n.startswith("Harness: tarea apartada")]
+    assert len(parked) == 1 and "T-1" in parked[0] and "blocked" in parked[0]
+    blocked = (repo / ".harness" / "BLOCKED.md").read_text()
+    assert "T-1" in blocked and "apartada" in blocked
+
+
+def test_all_waiting_parks_and_resumes(tmp_path):
+    snaps = [IDLE, IDLE, _snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert len(_calls(tmp_path)) == 1
+    assert _titles(tmp_path) == ["Harness parado: necesita tu ayuda", "Harness reanudado",
+                                 "Harness parado: necesita tu ayuda"]
+    assert (repo / ".harness" / "BLOCKED.md").exists()
+    log = _lanes_log(repo)
+    assert "aparcado" in log.lower() and "reanudo" in log.lower()
+
+
+def test_usage_limit_pauses_launches(tmp_path):
+    limit = {"result": "Claude AI usage limit reached", "is_error": True}
+    scenario = {"T-1": [limit, _ok("21", "T-1")], "T-2": [_ok("21", "T-2")]}
+    snaps = [_snap([("21", ["T-1"])]), {**_snap([("21", ["T-1", "T-2"])]), "after_calls": 1},
+             {**IDLE, "after_calls": 3}]
+    repo, env = _rig(tmp_path, scenario, snaps, LIMIT_SLEEP="0.6")
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    first, *rest = _calls(tmp_path)
+    assert len(rest) == 2
+    assert all(c["start"] - first["end"] >= 0.5 for c in rest)
+    assert next(r["verdict"] for r in _ledger(repo)) == "limit"
+    assert not [t for t in _titles(tmp_path) if t == "Harness: tarea apartada"]
+
+
+def test_auth_expired_parks_until_probe_ok(tmp_path):
+    probe = tmp_path / "probe.sh"  # sale 1 la primera vez y 0 la segunda
+    probe.write_text(
+        "#!/bin/sh\n"
+        f'n=$(cat "{tmp_path}/probe.n" 2>/dev/null || echo 0)\n'
+        f'echo $((n + 1)) > "{tmp_path}/probe.n"\n'
+        '[ "$n" -ge 1 ]\n'
+    )
+    probe.chmod(0o755)
+    expired = {"result": "Failed to authenticate: this login reached its time limit", "is_error": True}
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 2}]
+    repo, env = _rig(tmp_path, {"T-1": [expired, _ok("21", "T-1")]}, snaps,
+                     AUTH_PROBE_CMD=str(probe), PARK_MAX_CHECKS="2")
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert len(_calls(tmp_path)) == 2
+    assert (tmp_path / "probe.n").read_text().strip() == "2"
+    assert _titles(tmp_path)[:2] == ["Harness parado: inicia sesión", "Harness reanudado"]
+    assert "claude auth login o CLAUDE_CODE_OAUTH_TOKEN" in _notes(tmp_path)[0]
+    assert [r["verdict"] for r in _ledger(repo)] == ["auth", "ok"]
+
+
+def test_lock_held_refuses_to_start(tmp_path):
+    import time as _t
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, [_snap([("21", ["T-1"])])])
+    lock = repo / ".harness" / "sprint.lock"
+    lock.parent.mkdir(exist_ok=True)
+    held = json.dumps({"token": "otro", "started": _t.time(), "heartbeat": _t.time(), "pid": 1})
+    lock.write_text(held)
+    p = _run(repo, env)
+    assert p.returncode == 6
+    assert _calls(tmp_path) == []
+    assert lock.read_text() == held
+
+
+def test_snapshot_failure_does_not_crash(tmp_path):
+    snaps = [{"exit": 1}, {"exit": 1}, _snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert "Traceback" not in p.stderr
+    assert len(_calls(tmp_path)) == 1
+    assert "foto fallida" in _lanes_log(repo)
+
+
+def test_sigint_forwards_and_releases_lock(tmp_path):
+    import signal
+    import time as _t
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1", sleep_s=5)]}, [_snap([("21", ["T-1"])])])
+    proc = subprocess.Popen([sys.executable, str(LANES_PY), "--root", str(repo), "run", "--count", "2"],
+                            env=env, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    counter = tmp_path / "state" / "counter-T-1"
+    deadline = _t.time() + 15
+    while not counter.exists() and _t.time() < deadline:
+        _t.sleep(0.05)
+    assert counter.exists()
+    _t.sleep(0.5)  # el simulado ya está dentro de su espera
+    sent = _t.time()
+    proc.send_signal(signal.SIGINT)
+    proc.communicate(timeout=20)
+    assert proc.returncode in (130, 0)
+    assert _t.time() - sent < 4
+    (call,) = _calls(tmp_path)
+    assert call["end"] - call["start"] < 4  # el hijo recibió INT y no completó su espera
+    assert not (repo / ".harness" / "sprint.lock").exists()
+    assert (tmp_path / "repo-lanes" / "lane-1" / ".git").exists()
+
+
+def test_timeout_frees_lane(tmp_path):
+    import time as _t
+    scenario = {"T-1": [_ok("21", "T-1", sleep_s=5), _ok("21", "T-1")]}
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 2}]
+    repo, env = _rig(tmp_path, scenario, snaps, count=1, ITER_TIMEOUT="1")
+    t0 = _t.time()
+    p = _run(repo, env, count=1)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert _t.time() - t0 < 5
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "2"
+    assert [r["verdict"] for r in _ledger(repo)] == ["failed", "ok"]
+    assert "timeout" in _lanes_log(repo)
+
+
+def test_run_detaches_main_folder(tmp_path):
+    repo, env = _rig(tmp_path, {}, [IDLE])
+    git(repo, "switch", "-q", "-c", "task/T-1", env=env)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert git(repo, "branch", "--show-current", env=env).stdout.strip() == ""
+    (repo / "a.txt").write_text("cambio\n")
+    p = _run(repo, env)
+    assert p.returncode == 1
+    assert "Traceback" not in p.stderr
+    assert not (repo / ".harness" / "sprint.lock").exists()
+    assert _calls(tmp_path) == []
+
+
+def test_lane_back_to_detached_after_step(tmp_path):
+    step = _ok("21", "T-1", run=["git switch -q -c task/T-1-algo", "echo x >> a.txt"])
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [step]}, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    lane = tmp_path / "repo-lanes" / "lane-1"
+    assert git(lane, "branch", "--show-current", env=env).stdout.strip() == ""
+    assert git(lane, "rev-parse", "HEAD", env=env).stdout == git(repo, "rev-parse", "origin/main", env=env).stdout
+    assert "task/T-1-algo" in git(repo, "branch", env=env).stdout
+    assert "harness: paso L1:1" in git(lane, "stash", "list", env=env).stdout
+    # el stash (común a todos los worktrees) sale del carril: la carpeta principal queda intacta
+    assert (repo / "a.txt").read_text() == "uno\n"
+    assert git(repo, "status", "--porcelain", "--untracked-files=no", env=env).stdout == ""
+
+
+def test_ledger_rows_per_lane_step(tmp_path):
+    scenario = {"T-1": [_ok("21", "T-1", num_turns=4)], "T-2": [_verdict("21", "T-2", "waiting", sleep_s=0.3)]}
+    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_calls": 1}]  # T-1 acaba antes: no se relanza
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    rows = {(r["step"], r["verdict"], r["num_turns"]) for r in _ledger(repo)}
+    assert rows == {("L1:1", "ok", "4"), ("L2:2", "waiting", "3")}
+    log = _lanes_log(repo)
+    assert "L1 RESULT: 21 paso T-1 — ok" in log
+    assert "L2 RESULT: 21 paso T-2 — waiting" in log
+
+
+def test_weekly_budget_stops_after_running_lanes(tmp_path):
+    snaps = [_snap([("21", ["T-1", "T-2"])])]
+    scenario = {"T-1": [_ok("21", "T-1", num_turns=5)], "T-2": [_ok("21", "T-2", sleep_s=0.3)]}
+    repo, env = _rig(tmp_path, scenario, snaps, WEEKLY_TURN_BUDGET="4")
+    p = _run(repo, env)
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert len(_calls(tmp_path)) == 2  # T-2 en curso termina; no se lanza nada más
+    assert not (repo / ".harness" / "sprint.lock").exists()
+
+
+def test_stop_file_waits_and_exits_zero(tmp_path):
+    step = _ok("21", "T-1", sleep_s=0.3, run=[f'touch "{tmp_path}/repo/.harness/STOP"'])
+    repo, env = _rig(tmp_path, {"T-1": [step]}, [_snap([("21", ["T-1", "T-2"])])], count=1)
+    p = _run(repo, env, count=1)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert len(_calls(tmp_path)) == 1
+    assert [r["verdict"] for r in _ledger(repo)] == ["ok"]
+    assert not (repo / ".harness" / "sprint.lock").exists()
+
+
+def test_passthrough_rows_run_pr_labels(tmp_path):
+    snaps = [_snap([("4", [7]), ("13b", [8]), ("23", [])])]
+    repo, env = _rig(tmp_path, {}, snaps)
+    py = repo / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/labels.log"\nexit 97\n')
+    py.chmod(0o755)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    labels = (tmp_path / "labels.log").read_text()
+    assert "pr_labels.py 7 --add needs-human" in labels
+    assert "pr_labels.py 8 --ready" in labels
+    assert "falló" in _lanes_log(repo)
+    assert _calls(tmp_path) == []

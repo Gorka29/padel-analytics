@@ -17,6 +17,7 @@ Campos de un paso (todos opcionales):
   no_result  sólo emite `system`/`assistant` (simula caída o timeout).
   before, after  listas de eventos `result` extra (dicts con los mismos campos) emitidos antes y después del
              principal: simulan una sesión que se reanuda al terminar subagentes en segundo plano.
+  run     lista de órdenes de shell que se ejecutan en el directorio actual (p. ej. `git switch -c …`).
   sleep_s  segundos de espera antes de emitir el `result` (simula una sesión larga para ver el solape).
   exit    código de salida.
 Si se invoca más veces que pasos hay: no emite nada y sale 99.
@@ -27,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -82,6 +84,8 @@ def run_step(steps: list, n: int) -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a") as fh:
             fh.write("cambio del simulado\n")
+    for cmd in step.get("run", []):
+        subprocess.run(cmd, shell=True, check=False)
     if step.get("sleep_s"):
         time.sleep(float(step["sleep_s"]))
     if not step.get("no_result"):
