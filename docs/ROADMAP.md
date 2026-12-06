@@ -741,7 +741,41 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   nueva desde `main` con lo aprovechable de la existente. Se cierra cuando se resuelvan las tres. Los tests
   herméticos que el diario de la rama llamaba «T-222» no están dados de alta y ese ID ya no es suyo.
   Los controles de T-222 a T-224 sobre fd95113 dependen de ese commit, que sólo existe en este equipo (rama local).
-- [ ] T-219 — Eventos de pelota: cajas falsas del cúbico fuera de muestra y potencia con huecos (deps: T-215, T-224)
+- [ ] T-219 — Eventos de pelota: tope de anulados con suelo de válidas para no perder ráfagas reales en tramos cortos (deps: T-215)
+  **División (PO, groom del sprint 13, 2026-12-06).** El diseño del TL (rama `task/T-219-cajas-grado3-tope`,
+  `Estado: bloqueado`) separa dos mecanismos independientes que juntos no caben en un paso de 60 min. T-219 se
+  queda con el mecanismo B (tope, criterio (f1)), que cabe solo y tiene ya su precriba. El mecanismo A (grado 3:
+  (a), (b), (c), (f2)) pasa a T-228 y las cajas falsas de 3 f entre outliers que A no quita pasan a T-229 (ver
+  «Pendientes de alta» al final). Se quita la dependencia de T-224, que quedó `[~]`, como preveía la precisión de abajo.
+  **Criterio (B), PO, 2026-12-06.** Todo en `padel.sim`, sin datos. «Antes» = `main` al partir (af67e94 o posterior).
+  Cifras antes/después en `docs/progress/T-219.md`. Interruptor `EventParams.burst_cap_min_valid`: con `0` se aplica
+  exactamente la fórmula de `main`.
+  (f1) `ball_events_burst_power.py trim --frames N --mag 60 --drop 0.1 --lengths 10,12` con los valores por
+  defecto: N=40 ≥ 64/60 y N=32 ≥ 21/22 aciertos de 80, `bad` = 0 en todas (precriba del TL: 69/65 y 26/27);
+  (d) sin regresión frente al «antes», semillas 0–11 y 12–23: `ball_events_burst_eval.py --lengths 2,3,5,7,10`
+  `displaced` `--positions A,B` y `edge,edge_end` y `--kind static --positions A,B`, sin que ninguna celda baje aciertos
+  ni suba eventos de más; `ball_events_eval.py` `20 0-7`, `20 8-15`, `20 0-7 noise_px=3.0 drop=0.25` y
+  `20 7 outliers=3`, sin que ninguna semilla baje botes ni paredes ni suba FP;
+  (g) datos buenos en tramos cortos (el suelo deja anular más en tramos de menos de 48 válidas):
+  `ball_events_burst_control.py all` con los valores por defecto frente a `burst_cap_min_valid=0`. En HIGH-1 no suben las
+  observaciones buenas anuladas ni los eventos de más, y no bajan los aciertos. En HIGH-2, ninguna celda baja de
+  aciertos. Además, `ball_events_burst_count.py` en `outliers=3` 8–23 no sube el número de cajas (precriba: 58, igual que `main`);
+  (e) `ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`: mediana ≤ 1,05× «antes»;
+  (h) tests del gate:
+  - Una caja de 11 válidas en un tramo de 36 se acepta con los valores por defecto y se rechaza con
+    `burst_cap_min_valid=0`. Falla en `main`.
+  - Con los valores por defecto el tope sigue actuando en tramos largos: en 60 válidas, unas cajas que suman más de
+    0,25·60 no anulan más de 15.
+  - Con `burst_cap_min_valid=0`, `_select_bursts` da lo mismo que en `main` en todos los casos de SC6 de T-215.
+  - SC7 de T-215 sigue en verde sin tocarlo.
+  **SC6 de T-215 (`tests/test_ball_events.py:517`), decisión del PO.** Esa aserción fija la fórmula del tope por
+  fracción y choca a propósito con (f1): ningún tope que dependa sólo de cuentas cumple las dos. Se cambia a
+  `EventParams(burst_max_frac=0.25, burst_cap_min_valid=0)`, que conserva lo que prueba, y al lado se añade una aserción
+  con los valores por defecto que acepta esa caja. Es el único test existente que se toca; el cambio se explica en el
+  diario y en el PR. No se relaja ningún otro umbral ni se exime del tope a las cajas de score alto.
+  Si (f1) y (d)/(g)/(e) no se cumplen a la vez: `[~]` con la tabla de variantes del suelo (p. ej. 36, 48, 60). El 48
+  depende de los fps, igual que `burst_max_frames`; se explica en el comentario de `EventParams`.
+  **Criterio original (hasta la división del 2026-12-06; (a), (b), (c) y (f2) pasan a T-228):**
   Propuesta de `docs/progress/T-215.md`; el criterio (f) es el de «ronda de revisión 2, precisiones», que sustituye a
   los anteriores. Con grado 3 hay cajas falsas de 10–12 f con un contacto en cada borde fuera de las semillas de T-215
   y el tope 0,25 anula ráfagas reales en tramos cortos. Criterio en `padel.sim`, sin datos, «antes» = ea2d0bf (`main`
@@ -776,6 +810,36 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (tope) cuando existan sus incidencias de Jira. Si sólo se alcanza uno de los dos, se entrega activo el que
     cumple, con (d) y (e) en verde, y la tarea queda `[~]` con la tabla de variantes del otro.
   - **Reserva para QA:** semillas 36–47 en (d).
+  **Pendientes de alta (PO, 2026-12-06).** Todavía no son tareas: `test_real_map_matches_roadmap` (gate) exige que
+  cada tarea del ROADMAP tenga incidencia en `docs/harness/jira_map.json`. Cuando el usuario cree las incidencias, el
+  PO las pasa a líneas de tarea con este texto. T-229 **ya no es «tope»**: el tope se queda en T-219. La propuesta
+  HIGH-2 de `docs/progress/T-224.md` («T-NNN») tomará el siguiente ID libre (T-230) cuando se dé de alta.
+  - T-228 — Eventos de pelota: cajas falsas del cúbico y potencia con huecos (grado 3, mecanismo A del diseño de
+    T-219) (deps: T-219). Todo en `padel.sim`, sin datos. «Antes» = `main` al partir, salvo en (a) (d383107) y en (c)
+    y (f2) (umbrales absolutos). Interruptor `burst_cubic_guard`; con él apagado, `_find_bursts` no entra en ninguna
+    rama nueva. Variante: la V2 del TL (`burst_subframe_min_frames=6`). La V1 queda descartada porque baja (d) B L=3
+    (32→31 aciertos, de 9 a 12 eventos de más).
+    (a) `ball_events_burst_count.py --false` (versionado, y que funcione sobre d383107) da en HEAD ≤ lo que da en
+    d383107 en nominal 16–99, `noise_px=0.3` 8–39 y `friction=(0.7,0.9)` 8–39. En `outliers=3` 8–23 basta con no
+    superar a `main` al partir (decisión del PO: el resto va a T-229). Tests del gate: (semilla 28, tiro 14) y (38, 7)
+    sin caja por defecto, y con caja con `burst_cubic_guard=False`, para que no sean vacuos;
+    (b) 0 cajas en nominal 0–15;
+    (c) `ball_events_burst_power.py power --drops 0.25 --mags 15 --lengths 5,7,10`: ≥ 27/42/48 de 80. Como la
+    tolerancia 1,5 se eligió viendo (c), el diario incluye la tabla con tolerancia 1,0, 1,5 y 2,0. Además, (c) se
+    repite con golpes de reserva (una opción nueva de semilla en `ball_events_burst_power.py`; sin ella la salida no
+    cambia) y no baja de `main` en ninguna L;
+    (f2) `trim --frames N --mag 60 --lengths 6,7`: con `--drop 0.1`, N=32 ≥ 30/42 y N=34 ≥ 46/55; con `--drop 0`,
+    N=32 ≥ 57/59 y N=34 L=7 ≥ 73;
+    (d) y (e): como en T-219, con la reserva de QA en las semillas 36–47;
+    tests: con `burst_cubic_guard=False` se reproduce `main` en el mismo proceso (SC10 del diseño, como T5/T6 de
+    T-223, sin huella de bits), y SC12 (tiro de `trim` N=32 que falla en `main` por σ inflado).
+    Si (c) con los golpes de reserva o (d) en 36–47 no cumplen: `[~]` con la tabla y `burst_cubic_guard=False` por
+    defecto.
+  - T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228). Son las
+    que la V2 de T-228 deja: cajas de 3 f entre dos outliers separados 4 f (precriba del TL: 19 falsas en `outliers=3`
+    8–23 frente a 10 en d383107). Criterio: (a) en `outliers=3` 8–23 ≤ lo que dé d383107 con `--false`. Sin bajar
+    (d) en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y
+    (f2) de T-228 se conservan, y la CPU queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
 - [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la

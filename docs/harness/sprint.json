@@ -1,6 +1,6 @@
 {
   "id": 13,
-  "goal": "Terminar los eventos de pelota que quedan sin datos reales: ráfagas pegadas al borde del tramo sin anular datos buenos (T-224, cierra T-216) y, después, cajas falsas del cúbico y potencia perdida con huecos y con el tope (T-219); sin GPU ni datos.",
+  "goal": "Terminar los eventos de pelota que quedan sin datos reales: ráfagas pegadas al borde del tramo sin anular datos buenos (T-224, cierra T-216) y, después, que el tope de anulados no pierda ráfagas reales en tramos cortos (T-219, mecanismo B; el grado 3 pasa a T-228, pendiente de alta en Jira); sin GPU ni datos.",
   "start": "2026-12-06",
   "end": "2026-12-13",
   "tasks": ["T-224", "T-219"]
