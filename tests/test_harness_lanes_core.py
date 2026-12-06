@@ -166,6 +166,36 @@ def test_barrier_with_items_is_single_candidate():
     assert got == [(1, _c("22b", "po groom", "T-3,T-4", "T-3", "T-4"))]
 
 
+def test_parked_barrier_with_items_is_skipped_without_cutting_the_walk():
+    """Una barrera con elementos apartados (misma huella) no se lanza y no frena lo que viene detrás."""
+    actions = [_act("22b", "po groom", ["T-3", "T-4"]), _act("21", "dev", ["T-1"], allItems=["T-1"])]
+    st = _state(parked={"T-3": "a"})
+    assert _run(actions, st=st, fps={"T-3": "a"}) == [(1, _c("21", "dev", "T-1", "T-1"))]
+    # con la huella cambiada vuelve a ser lanzable y, como barrera, sale sola
+    assert _run(actions, st=st, fps={"T-3": "b"}) == [(1, _c("22b", "po groom", "T-3,T-4", "T-3", "T-4"))]
+
+
+def test_validate_snapshot_rejects_garbage():
+    import pytest
+
+    good = {"actions": [_act("21", "dev", ["T-1"], allItems=["T-1"])],
+            "facts": {"prs": [_pr(7, "T-1")], "roadmap": [{"id": "T-1"}], "sprint": {"tasks": ["T-1"]}}}
+    lc.validate_snapshot(good)
+    bad = [
+        [],
+        {"actions": [{"row": "21", "action": "dev"}]},           # sin items
+        {"actions": [{"items": [], "action": "dev"}]},           # sin row
+        {"actions": ["21"]},
+        {"actions": [], "facts": {"prs": [{"task": "T-1"}]}},    # PR sin number
+        {"actions": [], "facts": {"roadmap": ["T-1"]}},
+        {"actions": [], "facts": {"sprint": {"tasks": "T-1"}}},
+        {"actions": [], "facts": []},
+    ]
+    for snap in bad:
+        with pytest.raises(TypeError):
+            lc.validate_snapshot(snap)
+
+
 def test_free_lanes_filtered_against_running():
     st = _state(running={1: _c("19", "qa", "T-9", "T-9")})
     got = _run([_act("21", "dev", ["T-1"], allItems=["T-1", "T-2", "T-3"])], st=st, lanes=[1, 2, 2, 3, 1])

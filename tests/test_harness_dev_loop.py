@@ -420,6 +420,20 @@ def test_c9_auth_expired_parks_and_resumes_when_probe_ok(tmp_path):
     assert "fallos seguidos" not in _log(tmp_path)
 
 
+def test_c10_auth_probe_has_a_timeout(tmp_path):
+    """Una sonda AUTH_PROBE_CMD que se cuelga no congela park_auth: vence AUTH_PROBE_TIMEOUT y cuenta como fallo."""
+    state = tmp_path / ".harness"
+    state.mkdir()
+    stubs = ('log() { :; }\nnotify() { :; }\nsleep() { :; }\n'
+             f'STATE_DIR="{state}" PARK_SLEEP=0 PARK_MAX_CHECKS=1 AUTH_PROBE_TIMEOUT=1 '
+             'AUTH_PROBE_CMD="exec /bin/sleep 30"\n')
+    script = stubs + function_source("run_with_timeout") + function_source("park_auth") + "park_auth\n"
+    t0 = time.monotonic()
+    r = bash(script, env={"PATH": "/usr/bin:/bin", "RWT_FORCE_PERL": "1"})
+    assert r.returncode == 4, r.stderr
+    assert time.monotonic() - t0 < 15
+
+
 def test_dl10_auth_expired_without_continuous_exits_5(tmp_path):
     p, calls, _ = run_dev_loop(tmp_path, [_EXPIRED, _res("idle")])
     assert p.returncode == 5 and len(calls) == 1

@@ -26,6 +26,7 @@
 #   MODEL (vacío = el de la cuenta)
 #   PERMISSION_MODE (acceptEdits | auto | bypassPermissions — este último sólo en Docker)
 #   AUTH_PROBE_CMD (claude auth status: sale con 0 si la sesión vale; el modo continuo la comprueba aparcado)
+#   AUTH_PROBE_TIMEOUT (60 s: plazo de cada sonda; si vence, la sesión sigue contando como caducada)
 #   LIMIT_SLEEP (1800 s, espera si se agota la ventana de uso de Max y no se sabe cuándo vuelve)
 #   WEEKLY_TURN_BUDGET (vacío = sin límite) turnos máximos en los últimos 7 días según .harness/ledger.csv;
 #     al alcanzarlo no se arranca otro paso y el script sale con código 3 (0 normal, 1 error, 2 fallos seguidos, 4 aparcado sin cambios, 5 sesión de Claude caducada).
@@ -316,7 +317,8 @@ park_auth() {
     fi
     sleep "$PARK_SLEEP"
     checks=$((checks + 1))
-    if bash -c "$AUTH_PROBE_CMD" >/dev/null 2>&1; then
+    # Con plazo: una sonda colgada (red caída, prompt interactivo) cuenta como sesión aún caducada.
+    if run_with_timeout "${AUTH_PROBE_TIMEOUT:-60}" bash -c "$AUTH_PROBE_CMD" >/dev/null 2>&1; then
       rm -f "$STATE_DIR/BLOCKED.md"
       log "La sesión de Claude vuelve a valer: reanudo."
       notify "Harness reanudado" "La sesión de Claude vuelve a valer; sigo con el sprint."

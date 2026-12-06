@@ -10,6 +10,8 @@ Variables de entorno (las compartidas con `dev_loop.sh` significan lo mismo):
   AUTH_PROBE_CMD (`claude auth status`), SNAPSHOT_CMD (orden de shell que imprime la foto JSON) y CLAUDE_BIN.
 
   KILL_GRACE (10): segundos entre el INT y el KILL de un paso que vence ITER_TIMEOUT o que se corta al salir.
+  HOLD_MAX (2 × ITER_TIMEOUT): segundos que puede durar el freno tras un merge (esperando el CI de la base) antes
+  de aparcar con aviso; el motivo lleva el último error de fetch o el estado de la base.
 
 Salidas: 0 STOP; 1 error de arranque; 3 presupuesto semanal; 4 aparcado sin cambios tras PARK_MAX_CHECKS;
 6 bloqueo ocupado o perdido; 128 + señal al cortarlo: 130 SIGINT (Ctrl-C), 143 SIGTERM, 129 SIGHUP.
@@ -36,10 +38,11 @@ import ledger
 import sprint_lock
 
 TICK = 0.2  # s máximos entre comprobaciones mientras se espera
+POLL_MIN = 0.01  # mínimo de POLL y de `lanes.poll`
 EXIT_STOP, EXIT_BUDGET, EXIT_PARK, EXIT_LOCK = 0, 3, 4, 6
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-# Veredictos que cuentan como fallo de la tarea: `idle` y `locked` de un carril (p. ej. un `sprint.lock` heredado
-# en su worktree) se relanzarían sin fin si no contaran.
+# Veredictos que cuentan como fallo de la tarea: `idle` y `locked` de un carril se relanzarían sin fin si no
+# contaran. `stale` lleva su propia cuenta (sólo seguidas y con la misma huella; ver `finish`).
 FAIL_VERDICTS = ("blocked", "failed", "idle", "locked")
 PASSTHROUGH = {"4": ["--add", "needs-human"], "13b": ["--ready"]}
 _TASK_BRANCH = re.compile(r"^task/(T-\d+)")
@@ -67,6 +70,7 @@ class Knobs:
     park_max_checks: int
     limit_sleep: float
     iter_timeout: float
+    hold_max: float
     max_fails: int
     stall_rounds: int
     weekly_budget: int | None
@@ -80,13 +84,17 @@ class Knobs:
     @classmethod
     def from_env(cls, env, cfg: dict) -> Knobs:
         lc = hl.lanes_config(cfg)
+        if lc["poll"] < POLL_MIN:
+            raise hl.Refusal("usage", f"lanes.poll debe ser >= {POLL_MIN} (recibido «{lc['poll']:g}»)")
         budget = _number(env, "WEEKLY_TURN_BUDGET", None, int, 1)
+        iter_timeout = _number(env, "ITER_TIMEOUT", 3600.0, float, 0.01)
         return cls(
-            poll=_number(env, "POLL", lc["poll"], float, 0.01),
+            poll=_number(env, "POLL", lc["poll"], float, POLL_MIN),
             park_sleep=_number(env, "PARK_SLEEP", 900.0),
             park_max_checks=_number(env, "PARK_MAX_CHECKS", 0, int),
             limit_sleep=_number(env, "LIMIT_SLEEP", 1800.0),
-            iter_timeout=_number(env, "ITER_TIMEOUT", 3600.0, float, 0.01),
+            iter_timeout=iter_timeout,
+            hold_max=_number(env, "HOLD_MAX", 2 * iter_timeout, float, 0.01),
             max_fails=_number(env, "MAX_FAILS", 2, int, 1),
             stall_rounds=_number(env, "STALL_ROUNDS", lc["stallRounds"], int, 1),
             weekly_budget=budget,
@@ -148,9 +156,13 @@ class Dispatcher:
         self.stall = 0
         self.stall_fp: str | None = None
         self.fails: dict[str, tuple[int, str | None]] = {}
+        self.stales: dict[str, tuple[int, str | None]] = {}
         self.pending_park: set[str] = set()
         self.last_result: dict[str, str] = {}
+        self.last_snap_error: str | None = None
         self.merge_pending = False
+        self.hold_since: float | None = None  # desde cuándo espera el CI de la base tras el merge
+        self.hold_reason = "el CI de la base aún no ha terminado"
         self.mode = "run"  # run | park | auth
         self.park_fp: str | None = None
         self.park_checks = 0
@@ -221,7 +233,11 @@ class Dispatcher:
     # ------------------------------------------------------------ arranque
 
     def prepare_main(self) -> None:
-        """Carpeta principal sin cambios rastreados y en HEAD separado (los carriles abren las ramas)."""
+        """Carpeta principal separada en el `origin/main` recién traído (los carriles abren las ramas).
+
+        Así la foto se toma con el mismo código que usan los carriles. Antes comprueba que es seguro: sin cambios
+        rastreados y sin commits que sólo alcance su HEAD separado (se perderían de vista); si no, `Refusal`.
+        """
         status = subprocess.run(["git", "-C", str(self.root), "status", "--porcelain", "--untracked-files=no"],
                                 check=False, capture_output=True, text=True)
         if status.returncode != 0:
@@ -229,9 +245,14 @@ class Dispatcher:
         if status.stdout.strip():
             raise hl.Refusal("dirty", "la carpeta principal tiene cambios rastreados sin confirmar: commit o stash")
         branch = self.git_out("branch", "--show-current").strip()
-        if branch:
-            lanes._git(self.root, "switch", "-q", "--detach")
-            self.log(f"Carpeta principal: suelto la rama {branch} (HEAD separado)")
+        if not branch and lanes._git(self.root, "rev-list", "-n1", "HEAD", "--not", "--exclude=HEAD",
+                                     "--all").strip():
+            raise hl.Refusal("dirty", "la carpeta principal tiene commits sin rama en HEAD separado: crea una rama")
+        lanes.fetch_origin(self.root)
+        lanes._git(self.root, "switch", "-q", "--detach", "origin/main")
+        sha = self.git_out("rev-parse", "--short=7", "HEAD").strip()
+        self.log(f"Carpeta principal: separada en origin/main ({sha})" + (f"; suelto la rama {branch}" if branch
+                                                                          else ""))
 
     # ------------------------------------------------------------ foto
 
@@ -250,11 +271,12 @@ class Dispatcher:
                 tail = (p.stderr or "").strip().splitlines()[-1:] or [""]
                 raise ValueError(f"sale con {p.returncode} {tail[0][:200]}".strip())
             snap = json.loads(p.stdout)
-            if not isinstance(snap, dict) or not isinstance(snap.get("actions"), list):
-                raise TypeError("la foto no trae `actions`")
+            core.validate_snapshot(snap)  # basura (p. ej. una acción sin `items`) = foto fallida
         except (OSError, subprocess.SubprocessError, ValueError, TypeError) as e:
-            self.log(f"foto fallida: {e}")
+            self.last_snap_error = str(e) or type(e).__name__
+            self.log(f"foto fallida: {self.last_snap_error}")
             return None, "snapshot-error\n" + refs
+        self.last_snap_error = None
         return snap, core.global_fingerprint(snap, refs)
 
     def branch_shas(self) -> dict[str, str]:
@@ -294,6 +316,7 @@ class Dispatcher:
         except hl.Refusal as e:
             self.log(f"L{k}: no puedo preparar el carril: {e}")
             return False
+        self.clear_lane_lock(k, lane, "antes de lanzar")
         self.n += 1
         step = f"L{k}:{self.n}"
         name = f"{time.strftime('%Y%m%d-%H%M%S')}-lane{k}-{_safe(c.row)}-{_safe(c.item) or 'sin-elemento'}"
@@ -314,12 +337,17 @@ class Dispatcher:
             return False
         self.procs[k] = LaneProc(k, c, popen, time.time(), log_path, lane, step, fps)
         for key in self.keys_of(c):
-            if self.st.parked.pop(key, None) is not None:
+            old, new = self.st.parked.get(key), fps.get(key)
+            # Sólo si la huella cambió de verdad (una desconocida cuenta como la misma, igual que en `assign`).
+            if old is not None and new is not None and new != old:
+                del self.st.parked[key]
                 self.fails.pop(key, None)
+                self.stales.pop(key, None)
                 self.log(f"{key} vuelve al reparto: su huella ha cambiado")
         if c.row == "15":
             self.merge_pending = True
             self.st.hold = True
+            self.hold_since = None  # el plazo de HOLD_MAX empieza al terminar el merge
         self.log(f"L{k} lanza {step}: fila {c.row} {c.action} {c.item or '-'} → {log_path.name}")
         return True
 
@@ -355,49 +383,28 @@ class Dispatcher:
         except OSError as e:
             self.log(f"  AVISO: no pude escribir en ledger.csv ({e})")
 
-    @staticmethod
-    def _lock_owner_gone(pid: object, pgid: int) -> bool:
-        """El dueño del bloqueo ya no cuenta: su proceso está muerto o es del grupo del paso que hemos cortado."""
-        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-            return False
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        except PermissionError:
-            return False  # vivo y de otro usuario
-        try:
-            return os.getpgid(pid) == pgid
-        except ProcessLookupError:
-            return True
+    def clear_lane_lock(self, k: int, lane: Path, when: str) -> None:
+        """Borra el `sprint.lock` del carril, siempre: al terminar cada paso y antes de lanzar el siguiente.
 
-    def clear_lane_lock(self, p: LaneProc) -> None:
-        """Borra el `sprint.lock` que deja en el carril un paso muerto, sólo si su dueño ya no cuenta.
-
-        El repartidor da el carril en exclusiva, pero un bloqueo cuyo `pid` sigue vivo fuera del grupo del paso
-        (otra sesión abierta a mano en el carril, por ejemplo) no se toca: se anota y se deja.
+        El repartidor tiene el carril en exclusiva (y el bloqueo de la carpeta principal), así que ningún bloqueo
+        del carril es legítimo fuera de un paso en curso. No se mira su `pid`: es el del `sprint_lock.py acquire`
+        de la sesión, que ya ha salido, así que no dice nada del dueño real.
         """
-        lock = p.lane / ".harness" / "sprint.lock"
-        if not lock.exists():
-            return
-        try:
-            pid = json.loads(lock.read_text()).get("pid")
-        except (OSError, ValueError, AttributeError):
-            pid = None
-        if not self._lock_owner_gone(pid, p.popen.pid):
-            self.log(f"  L{p.k}: {lock} es de pid {pid}, vivo o desconocido y ajeno a {p.step}: no lo borro")
-            return
+        lock = lane / ".harness" / "sprint.lock"
         try:
             lock.unlink()
-            self.log(f"  L{p.k}: borro el sprint.lock (pid {pid}) que dejó {p.step} al morir")
+        except FileNotFoundError:
+            return
         except OSError as e:
-            self.log(f"  L{p.k}: no pude borrar {lock}: {e}")
+            self.log(f"  L{k}: no pude borrar {lock}: {e}")
+            return
+        self.log(f"  L{k}: borro el sprint.lock del carril ({when})")
 
     def finish(self, p: LaneProc) -> None:
         if p.int_sent is not None:
-            # Paso cortado (timeout o salida): KILL al grupo para no dejar nietos vivos y fuera su bloqueo.
+            # Paso cortado (timeout o salida): KILL al grupo para no dejar nietos vivos.
             _signal(p, signal.SIGKILL)
-            self.clear_lane_lock(p)
+        self.clear_lane_lock(p.k, p.lane, f"fin de {p.step}")
         out = core.classify_log(p.log)
         verdict = "failed" if p.timed_out else out.verdict
         self.append_ledger(p.step, verdict, p.log)
@@ -412,34 +419,42 @@ class Dispatcher:
         keys = self.keys_of(p.cand)
         for key in keys:
             self.last_result[key] = f"{line} [{verdict}]"
+        now = time.time()
         if p.cand.row == "15":
             self.merge_pending = True
             self.st.hold = True
-        now = time.time()
+            self.hold_since = now
+            self.hold_reason = "el CI de la base aún no ha terminado"
         if verdict == "limit":
             until = out.reset + 60 if out.reset and out.reset > now else now + self.k.limit_sleep
             self.st.paused_until = max(self.st.paused_until, until)
             self.log(f"  Límite de uso: no lanzo nada hasta {time.strftime('%H:%M:%S', time.localtime(until))}")
         elif verdict == "auth":
             self.enter_auth_park()
-        elif verdict in FAIL_VERDICTS:
+        elif verdict in FAIL_VERDICTS or verdict == "stale":
+            # Un `stale` suelto no es un fallo, pero MAX_FAILS seguidos con la misma huella sí: la foto de la
+            # carpeta principal y la del carril no se ponen de acuerdo y se relanzaría sin fin. Cada clase lleva
+            # su propia racha: un fallo corta la de `stale` y al revés.
+            counts, other = (self.stales, self.fails) if verdict == "stale" else (self.fails, self.stales)
             for key in keys:
-                count, fp0 = self.fails.get(key, (0, None))
+                other.pop(key, None)
+                count, fp0 = counts.get(key, (0, None))
                 fp = p.fps.get(key)
                 count = count + 1 if count and fp0 == fp else 1
-                self.fails[key] = (count, fp)
+                counts[key] = (count, fp)
                 self.log(f"  {key}: {verdict} {count}/{self.k.max_fails} con la misma huella")
                 if count >= self.k.max_fails:
                     self.pending_park.add(key)
-        elif verdict in ("ok", "waiting", "stale"):
+        elif verdict in ("ok", "waiting"):
             for key in keys:
                 self.fails.pop(key, None)
+                self.stales.pop(key, None)
 
     def park_task(self, key: str, fp: str | None) -> None:
         self.pending_park.discard(key)
         self.st.parked[key] = fp or ""
         result = self.last_result.get(key, "(sin RESULT)")
-        self.log(f"{key} apartada tras {self.k.max_fails} fallos con la misma huella: {result}")
+        self.log(f"{key} apartada tras {self.k.max_fails} fallos (o stale) seguidos con la misma huella: {result}")
         self.notify("Harness: tarea apartada", f"{key}: {result}")
 
     # ------------------------------------------------------------ reparto
@@ -456,6 +471,7 @@ class Dispatcher:
         merge_running = any(p.cand.row == "15" for p in self.procs.values())
         if self.merge_pending and not merge_running and self.base_ci_done(facts.get("base") or {}):
             self.merge_pending = False
+            self.hold_since = None
             self.log("CI de la base terminado tras el merge: vuelvo a lanzar")
         self.st.hold = merge_running or self.merge_pending
         cands = []
@@ -492,15 +508,21 @@ class Dispatcher:
         freno sigue puesto.
         """
         if base.get("inProgress"):
+            self.hold_reason = f"el CI de la base sigue en curso (base.headSha {base.get('headSha') or '?'})"
             return False
         rc, _, err = self.git_run("fetch", "-q", "origin")
         if rc != 0:
             tail = (err.strip().splitlines() or [""])[-1][:200]
+            self.hold_reason = f"git fetch falló ({rc}) {tail}".strip()
             self.log(f"git fetch falló ({rc}) {tail}: mantengo el freno del merge")
             return False
-        rc, out, _ = self.git_run("rev-parse", "origin/main")
+        rc, out, err = self.git_run("rev-parse", "origin/main")
         head = out.strip()
-        return rc == 0 and bool(head) and base.get("headSha") == head
+        if rc == 0 and head and base.get("headSha") == head:
+            return True
+        got = base.get("headSha") or "ausente: ¿gh falla, Actions apagado o el workflow mal configurado?"
+        self.hold_reason = f"la foto no da por terminado el CI de origin/main {head or '?'} (base.headSha {got})"
+        return False
 
     # ------------------------------------------------------------ aparcar
 
@@ -540,6 +562,8 @@ class Dispatcher:
     def resume(self, msg: str) -> None:
         self.blocked.unlink(missing_ok=True)
         self.mode, self.stall, self.stall_fp = "run", 0, None
+        if self.merge_pending and self.hold_since is not None:
+            self.hold_since = time.time()  # el freno sigue: HOLD_MAX vuelve a contar desde aquí
         self.log(f"Reanudo: {msg}")
         self.notify("Harness reanudado", msg)
 
@@ -567,8 +591,19 @@ class Dispatcher:
         self.next_check = time.time() + self.k.park_sleep
         return None, None
 
+    def _snap_note(self) -> str:
+        return f"; última foto fallida: {self.last_snap_error}" if self.last_snap_error else ""
+
     def check_stall(self, gfp: str, launched: bool) -> None:
         now = time.time()
+        merge_running = any(p.cand.row == "15" for p in self.procs.values())
+        if (self.merge_pending and not merge_running and self.hold_since is not None
+                and now - self.hold_since > self.k.hold_max):
+            # Freno del merge eterno (fetch que falla siempre, Actions apagado, workflow mal configurado): aviso.
+            self.stall, self.stall_fp = 0, None
+            self.enter_park(f"el freno del merge dura más de HOLD_MAX ({self.k.hold_max:g} s): "
+                            f"{self.hold_reason}{self._snap_note()}", gfp)
+            return
         if launched or self.procs or self.st.hold or self.st.paused_until > now:
             self.stall, self.stall_fp = 0, None
             return
@@ -576,7 +611,8 @@ class Dispatcher:
         self.stall_fp = gfp
         if self.stall >= self.k.stall_rounds:
             self.stall, self.stall_fp = 0, None
-            self.enter_park(f"{self.k.stall_rounds} vueltas sin nada que lanzar y sin cambios en el estado", gfp)
+            self.enter_park(f"{self.k.stall_rounds} vueltas sin nada que lanzar y sin cambios en el estado"
+                            f"{self._snap_note()}", gfp)
 
     # ------------------------------------------------------------ esperas y salida
 
@@ -636,7 +672,7 @@ class Dispatcher:
                 _signal(p, signal.SIGKILL)
                 p.popen.wait()
             _signal(p, signal.SIGKILL)  # nietos que sobrevivieran al INT
-            self.clear_lane_lock(p)
+            self.clear_lane_lock(p.k, p.lane, f"{p.step} interrumpido")
             self.append_ledger(p.step, "interrupted", p.log)
             self.log(f"L{p.k}: {p.step} interrumpido (el worktree queda como está)")
         self.procs.clear()
@@ -705,6 +741,11 @@ def run(root: Path, cfg: dict, count: int, allow: str, env=None) -> int:
                                     "(haz unset o ALLOW_API_KEY=1)")
     if not shutil.which(knobs.claude_bin, path=env.get("PATH")):
         raise hl.Refusal("claude", f"no encuentro «{knobs.claude_bin}» en el PATH")
+    # Cada carril prueba su propio código: sin un venv que importe `padel` desde su `src/` no se arranca.
+    bad = [f"lane-{k}" for k in range(1, count + 1) if not lanes.venv_ok(lanes.lane_path(root, cfg, k))]
+    if bad:
+        raise hl.Refusal("venv", f"{', '.join(bad)} sin un venv válido (padel y pytest desde su src/): ejecuta "
+                                 f"scripts/harness/lanes.py setup --count {count}")
     lock = root / ".harness" / "sprint.lock"
     got = sprint_lock.acquire(lock, cfg["sprint"]["lockStaleMinutes"])
     if not got["acquired"]:

@@ -143,10 +143,58 @@ def test_status_missing_lane(tmp_path):
 
 
 def test_venv_commands_use_lane_paths(tmp_path):
+    """El venv se crea con el mismo intérprete que ejecuta lanes.py (>=3.11), no con el `python3` del PATH."""
     lane = tmp_path / "lane-1"
     cmds = lanes.venv_commands(lane)
-    assert cmds[0] == ["python3", "-m", "venv", str(lane / ".venv")]
+    assert cmds[0] == [sys.executable, "-m", "venv", "--clear", str(lane / ".venv")]
     assert cmds[1] == [str(lane / ".venv/bin/pip"), "install", "-q", "-e", ".[dev]"]
+
+
+def _fake_python(lane: Path, target: Path) -> None:
+    """`.venv/bin/python` simulado: a cualquier orden responde con `target` como ruta de `padel`."""
+    py = lane / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text(f'#!/bin/sh\necho "{target}/padel/__init__.py"\n')
+    py.chmod(0o755)
+
+
+def _writer(lane: Path, target: Path) -> list[str]:
+    """Orden de «instalación» inyectada: escribe un python simulado que resuelve `padel` a `target`."""
+    code = ("import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True); "
+            "p.write_text('#!/bin/sh\\necho \"' + sys.argv[2] + '/padel/__init__.py\"\\n'); p.chmod(0o755)")
+    return [sys.executable, "-c", code, str(lane / ".venv/bin/python"), str(target)]
+
+
+def test_venv_ok_requires_padel_from_lane_src(tmp_path):
+    lane = tmp_path / "lane-1"
+    assert not lanes.venv_ok(lane)  # sin venv
+    _fake_python(lane, tmp_path / "otra" / "src")
+    assert not lanes.venv_ok(lane)  # padel de otra carpeta
+    _fake_python(lane, lane / "src")
+    assert lanes.venv_ok(lane)
+    bad = lane / ".venv" / "bin" / "python"
+    bad.write_text("#!/bin/sh\nexit 1\n")  # p. ej. python 3.9 sin el proyecto instalado
+    assert not lanes.venv_ok(lane)
+
+
+def test_invalid_venv_is_reinstalled(tmp_path, monkeypatch):
+    """Un venv con `pip` pero que no importa `padel` desde el carril se reinstala; uno válido no se toca."""
+    repo, env = _clone_with_origin(tmp_path)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    lane = _setup(repo, env, count=1) / "lane-1"
+    pip = lane / ".venv" / "bin" / "pip"
+    _fake_python(lane, repo / "src")  # venv roto: padel de la carpeta principal
+    pip.write_text("#!/bin/sh\n")
+    assert lanes.ensure_lane(repo, lane, True, fetch=False, commands=[_writer(lane, lane / "src")]) == "repaired"
+    assert lanes.venv_ok(lane)
+    never = [[sys.executable, "-c", "import sys; sys.exit(9)"]]
+    assert lanes.ensure_lane(repo, lane, True, fetch=False, commands=never) == "ok"
+    # una instalación que acaba sin dejar el venv válido es un error, no un carril «bueno»
+    _fake_python(lane, repo / "src")
+    with pytest.raises(hl.Refusal) as ei:
+        lanes.ensure_lane(repo, lane, True, fetch=False, commands=[_writer(lane, repo / "src")])
+    assert "venv" in str(ei.value)
 
 
 def test_lanes_root_from_config(tmp_path):
@@ -267,7 +315,9 @@ def _rig(tmp_path: Path, scenario: dict, snaps: list[dict], count: int = 2, **kn
     """Repo con origen y `count` carriles, claude simulado con guion por elemento y fotos en secuencia."""
     repo, env = _clone_with_origin(tmp_path)
     fake_bin(tmp_path)
-    _setup(repo, env, count=count)
+    base = _setup(repo, env, count=count)
+    for k in range(1, count + 1):  # venv simulado y válido: `run` comprueba el de cada carril al arrancar
+        _fake_python(base / f"lane-{k}", base / f"lane-{k}" / "src")
     (tmp_path / "scenario.json").write_text(json.dumps(scenario))
     (tmp_path / "snaps.json").write_text(json.dumps(snaps))
     state = tmp_path / "state"
@@ -725,19 +775,162 @@ def test_lanes_env_must_be_integer(tmp_path):
     assert "FAIL usage" in p.stderr and "Traceback" not in p.stderr
 
 
-def test_lane_lock_of_live_foreign_pid_is_kept(tmp_path):
-    """Un `sprint.lock` del carril cuyo pid vive fuera del grupo del paso cortado no se borra."""
-    step = _ok("21", "T-1", sleep_s=5)
+def _record_lock(tmp_path: Path, name: str) -> str:
+    """Orden de shell del paso simulado: anota si el carril tiene `sprint.lock` al empezar."""
+    return f'if [ -e .harness/sprint.lock ]; then echo si > "{tmp_path}/{name}"; else echo no > "{tmp_path}/{name}"; fi'
+
+
+def test_lane_lock_left_by_finished_session_is_removed(tmp_path):
+    """Una sesión que acaba (sin cortarla) dejando un `sprint.lock` fresco, con pid vivo, no bloquea el siguiente paso."""
+    fresh = json.dumps({"token": "x", "started": 9999999999, "heartbeat": 9999999999, "pid": os.getpid()})
+    leave = _ok("21", "T-1", run=["mkdir -p .harness", f"echo '{fresh}' > .harness/sprint.lock"])
+    check = _ok("21", "T-1", run=[_record_lock(tmp_path, "seen")])
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 2}]
+    repo, env = _rig(tmp_path, {"T-1": [leave, check]}, snaps, count=1)
+    p = _run(repo, env, count=1, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "seen").read_text().strip() == "no"
+    assert [r["verdict"] for r in _ledger(repo)] == ["ok", "ok"]
+    assert not (tmp_path / "repo-lanes" / "lane-1" / ".harness" / "sprint.lock").exists()
+
+
+def test_lane_lock_present_before_launch_is_removed(tmp_path):
+    """El repartidor tiene el carril en exclusiva: borra su `sprint.lock` antes de lanzar, sea de quien sea."""
     snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
-    repo, env = _rig(tmp_path, {"T-1": [step]}, snaps, count=1, ITER_TIMEOUT="0.5")
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1", run=[_record_lock(tmp_path, "seen")])]}, snaps, count=1)
     lane_lock = tmp_path / "repo-lanes" / "lane-1" / ".harness" / "sprint.lock"
     lane_lock.parent.mkdir(parents=True)
-    held = json.dumps({"token": "ajeno", "pid": os.getpid()})  # el propio pytest: vivo y ajeno
-    lane_lock.write_text(held)
-    p = _run(repo, env, count=1)
+    lane_lock.write_text(json.dumps({"token": "ajeno", "heartbeat": 9999999999, "pid": os.getpid()}))
+    p = _run(repo, env, count=1, timeout=30)
     assert p.returncode == 4, p.stdout + p.stderr
-    assert lane_lock.read_text() == held
-    assert "no lo borro" in _lanes_log(repo)
+    assert (tmp_path / "seen").read_text().strip() == "no"
+
+
+def test_parked_barrier_with_items_is_not_relaunched(tmp_path):
+    """Una barrera con elementos (fila 5) que falla MAX_FAILS veces queda apartada y el repartidor acaba aparcado."""
+    snaps = [_snap([("5", ["T-1"])])]
+    repo, env = _rig(tmp_path, {"T-1": [_verdict("5", "T-1", "blocked")] * 5}, snaps)
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "2"
+    assert "vuelve al reparto" not in _lanes_log(repo)
+    assert [t for t in _titles(tmp_path) if t == "Harness: tarea apartada"] == ["Harness: tarea apartada"]
+
+
+def test_launch_keeps_parked_when_fingerprint_unchanged(tmp_path, monkeypatch):
+    """`launch()` sólo devuelve al reparto (y borra la racha de fallos) si la huella cambió de verdad."""
+    import lanes_core
+    import lanes_run
+    root = tmp_path / "repo"
+    (tmp_path / "repo-lanes" / "lane-1").mkdir(parents=True)
+    monkeypatch.setattr(lanes, "ensure_lane", lambda *a, **k: "ok")
+    knobs = lanes_run.Knobs.from_env({"CLAUDE_BIN": "true"}, {})
+    d = lanes_run.Dispatcher(root, {}, 1, "", knobs, {}, "tok")
+    cand = lanes_core.Candidate("5", "po groom", "T-1", frozenset({"T-1"}))
+    d.st.parked["T-1"] = "a"
+    d.fails["T-1"] = (2, "a")
+    assert d.launch(1, cand, {"T-1": "a"})
+    d.procs[1].popen.wait()
+    assert d.st.parked == {"T-1": "a"} and d.fails["T-1"] == (2, "a")
+    del d.procs[1]
+    assert d.launch(1, cand, {"T-1": None})  # huella desconocida: cuenta como la misma
+    d.procs[1].popen.wait()
+    assert "T-1" in d.st.parked
+    del d.procs[1]
+    assert d.launch(1, cand, {"T-1": "b"})
+    d.procs[1].popen.wait()
+    assert "T-1" not in d.st.parked and "T-1" not in d.fails
+
+
+def test_run_detaches_main_folder_at_fresh_origin_main(tmp_path):
+    """La carpeta principal queda separada en el `origin/main` recién traído, no en su HEAD de antes."""
+    repo, env = _rig(tmp_path, {}, [IDLE])
+    seed = tmp_path / "seed"
+    (seed / "b.txt").write_text("nuevo\n")
+    git(seed, "add", "b.txt", env=env)
+    git(seed, "commit", "-qm", "nuevo en el origen", env=env)
+    git(seed, "push", "-q", str(tmp_path / "origin.git"), "HEAD:main", env=env)
+    new = git(seed, "rev-parse", "HEAD", env=env).stdout.strip()
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert git(repo, "rev-parse", "HEAD", env=env).stdout.strip() == new
+    assert git(repo, "branch", "--show-current", env=env).stdout.strip() == ""
+
+
+def test_repeated_stale_with_same_fingerprint_parks_task(tmp_path):
+    """`stale` MAX_FAILS veces seguidas con la misma huella aparta el elemento (no se relanza sin fin)."""
+    snaps = [_snap([("21", ["T-1"])])]
+    repo, env = _rig(tmp_path, {"T-1": [_verdict("21", "T-1", "stale")] * 5}, snaps)
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "2"
+    parked = [n for n in _notes(tmp_path) if n.startswith("Harness: tarea apartada")]
+    assert len(parked) == 1 and "stale" in parked[0]
+
+
+def test_stale_then_ok_does_not_park(tmp_path):
+    scenario = {"T-1": [_verdict("21", "T-1", "stale"), _ok("21", "T-1"), _verdict("21", "T-1", "stale")]}
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_steps": 3}]
+    repo, env = _rig(tmp_path, scenario, snaps, count=1)
+    p = _run(repo, env, count=1, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "3"
+    assert "Harness: tarea apartada" not in _titles(tmp_path)
+
+
+def test_merge_hold_parks_after_hold_max(tmp_path):
+    """Si el freno del merge dura más de HOLD_MAX, el repartidor aparca con aviso y el motivo en BLOCKED.md."""
+    prs = [{"number": 7, "task": "T-9"}]
+    tasks = ("T-1", "T-9")
+    stale = _snap([("21", ["T-1"])], tasks=tasks, head="0" * 40)  # la base nunca llega al nuevo head
+    snaps = [_snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs), {**stale, "after_steps": 1}]
+    repo, env = _rig(tmp_path, {"7": [_ok("15", "7", run=MERGE_PUSH)], "T-1": [_ok("21", "T-1")]}, snaps,
+                     HOLD_MAX="0.5")
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert [_prompt(c) for c in _calls(tmp_path)] == ["/sprint next --item 7 --row 15"]
+    blocked = (repo / ".harness" / "BLOCKED.md").read_text()
+    assert "freno del merge" in blocked and "0" * 40 in blocked
+    assert "Harness parado: necesita tu ayuda" in _titles(tmp_path)
+
+
+def test_run_refuses_lane_without_valid_venv(tmp_path):
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, [_snap([("21", ["T-1"])])])
+    shutil.rmtree(tmp_path / "repo-lanes" / "lane-2" / ".venv")
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 1
+    assert "lane-2" in p.stderr and "lanes.py setup --count 2" in p.stderr
+    assert "Traceback" not in p.stderr
+    assert _calls(tmp_path) == []
+    assert not (repo / ".harness" / "sprint.lock").exists()
+
+
+def test_garbage_snapshot_is_a_failed_snapshot(tmp_path):
+    garbage = {"actions": [{"row": "21", "action": "dev"}], "facts": {"prs": [{"task": "T-1"}]}}
+    snaps = [garbage, _snap([("21", ["T-1"])]), {**IDLE, "after_steps": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")]}, snaps)
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert "Traceback" not in p.stderr
+    assert len(_calls(tmp_path)) == 1
+    assert "foto fallida" in _lanes_log(repo)
+
+
+def test_blocked_reason_carries_last_snapshot_error(tmp_path):
+    repo, env = _rig(tmp_path, {}, [{"exit": 3}])
+    p = _run(repo, env, timeout=30)
+    assert p.returncode == 4, p.stdout + p.stderr
+    blocked = (repo / ".harness" / "BLOCKED.md").read_text()
+    assert "foto" in blocked and "sale con 3" in blocked
+    assert any("sale con 3" in n for n in _notes(tmp_path))
+
+
+def test_config_poll_has_the_same_minimum_as_env():
+    import lanes_run
+    with pytest.raises(hl.Refusal):
+        lanes_run.Knobs.from_env({}, {"lanes": {"poll": 0}})
+    assert lanes_run.Knobs.from_env({}, {"lanes": {"poll": 5}}).poll == 5
+    assert lanes_run.Knobs.from_env({}, {}).hold_max == 2 * 3600
 
 
 def test_merge_hold_kept_when_fetch_fails(tmp_path):

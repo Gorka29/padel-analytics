@@ -49,6 +49,43 @@ class DispatchState:
     paused_until: float = 0.0
 
 
+def validate_snapshot(snap: object) -> None:
+    """Comprueba la forma de la foto que usan `expand`, `item_fingerprints` y el repartidor.
+
+    Lanza `TypeError` con el primer defecto: así una foto con basura cuenta como foto fallida y no rompe el bucle.
+    """
+    if not isinstance(snap, dict):
+        raise TypeError("la foto no es un objeto JSON")
+    actions = snap.get("actions")
+    if not isinstance(actions, list):
+        raise TypeError("la foto no trae `actions`")
+    for i, a in enumerate(actions):
+        if not isinstance(a, dict):
+            raise TypeError(f"actions[{i}] no es un objeto")
+        if not isinstance(a.get("row"), str) or not isinstance(a.get("action"), str):
+            raise TypeError(f"actions[{i}] sin `row` o `action` de texto")
+        if not isinstance(a.get("items"), list):
+            raise TypeError(f"actions[{i}] sin lista `items`")
+        if "allItems" in a and not isinstance(a["allItems"], list):
+            raise TypeError(f"actions[{i}].allItems no es una lista")
+    facts = snap.get("facts", {})
+    if not isinstance(facts, dict):
+        raise TypeError("`facts` no es un objeto")
+    prs = facts.get("prs") or []
+    if not isinstance(prs, list) or not all(isinstance(p, dict) and isinstance(p.get("number"), int)
+                                            and not isinstance(p.get("number"), bool) for p in prs):
+        raise TypeError("`facts.prs` debe ser una lista de PR con `number` entero")
+    roadmap = facts.get("roadmap") or []
+    if not isinstance(roadmap, list) or not all(isinstance(t, dict) for t in roadmap):
+        raise TypeError("`facts.roadmap` debe ser una lista de objetos")
+    sprint = facts.get("sprint") or {}
+    if not isinstance(sprint, dict) or not isinstance(sprint.get("tasks") or [], list):
+        raise TypeError("`facts.sprint.tasks` debe ser una lista")
+    for name in ("designs", "base"):
+        if not isinstance(facts.get(name) or {}, dict):
+            raise TypeError(f"`facts.{name}` no es un objeto")
+
+
 def task_key(item: str | int, prs: list[dict]) -> str:
     """Tarea que ocupa un elemento: un número de PR pasa a su tarea (o `PR-<n>`); un ID de tarea se queda."""
     text = str(item)
@@ -97,7 +134,8 @@ def assign(cands: list[Candidate], st: DispatchState, free_lanes: list[int], ite
 
     Nada arranca con `hold` o con la pausa vigente, ni con una barrera en curso. Una barrera sólo arranca
     con todos los carriles vacíos y sin nada asignado antes en esta llamada; la primera barrera que no puede
-    arrancar corta el recorrido para que nada se le cuele por detrás. Como mucho una global en curso.
+    arrancar corta el recorrido para que nada se le cuele por detrás. Una barrera con alguna tarea apartada
+    (misma huella) no es lanzable y se salta sin cortar. Como mucho una global en curso.
     """
     if st.hold or st.paused_until > now:
         return []
@@ -113,6 +151,8 @@ def assign(cands: list[Candidate], st: DispatchState, free_lanes: list[int], ite
             break
         kind = ROW_KIND.get(c.row, "none")
         if kind == "barrier":
+            if _parked(c, st, item_fps):
+                continue  # apartada con la misma huella: no lanzable, como una barrera sin elementos filtrada
             if not st.running and not out:
                 out.append((lanes.pop(0), c))
             break

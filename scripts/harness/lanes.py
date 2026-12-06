@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -38,11 +39,38 @@ def lane_path(root: Path, cfg: dict, k: int) -> Path:
 
 
 def venv_commands(lane: Path) -> list[list[str]]:
-    """Órdenes (con `cwd=lane`) que crean el venv del carril e instalan el proyecto."""
+    """Órdenes (con `cwd=lane`) que (re)crean el venv del carril e instalan el proyecto.
+
+    Usa el intérprete que ejecuta `lanes.py` (el del `.venv` del proyecto, >=3.11), no el `python3` del PATH, que
+    en macOS puede ser 3.9. `--clear` rehace un venv roto en lugar de mezclarlo.
+    """
     return [
-        ["python3", "-m", "venv", str(lane / ".venv")],
+        [sys.executable, "-m", "venv", "--clear", str(lane / ".venv")],
         [str(lane / ".venv/bin/pip"), "install", "-q", "-e", ".[dev]"],
     ]
+
+
+_VENV_PROBE = "import padel, pytest; print(padel.__file__)"
+
+
+def venv_ok(lane: Path) -> bool:
+    """El venv del carril vale: su python importa `padel` y `pytest`, y `padel` sale de `<carril>/src`.
+
+    Se ejecuta sin `PYTHONPATH`/`PYTHONHOME`/`VIRTUAL_ENV` heredados, para medir sólo la instalación del carril.
+    """
+    py = lane / ".venv" / "bin" / "python"
+    if not py.exists():
+        return False
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
+    try:
+        p = subprocess.run([str(py), "-c", _VENV_PROBE], cwd=lane, env=env, check=False, capture_output=True,
+                           text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    lines = (p.stdout or "").strip().splitlines()
+    if p.returncode != 0 or not lines:
+        return False
+    return Path(lines[-1]).resolve().is_relative_to((lane / "src").resolve())
 
 
 def _git(path: Path, *args: str, code: str = "git") -> str:
@@ -68,6 +96,7 @@ def _common_dir(path: Path) -> Path:
 
 
 def _install_venv(lane: Path, commands: list[list[str]] | None) -> None:
+    """Ejecuta las órdenes de instalación y exige que el venv quede válido (`venv_ok`)."""
     for cmd in commands if commands is not None else venv_commands(lane):
         try:
             subprocess.run(cmd, cwd=lane, check=True, capture_output=True, text=True)
@@ -75,6 +104,9 @@ def _install_venv(lane: Path, commands: list[list[str]] | None) -> None:
             raise hl.Refusal("venv", (e.stderr or "").strip() or f"{cmd[0]} falló") from None
         except OSError as e:
             raise hl.Refusal("venv", f"{cmd[0]}: {e}") from None
+    if not venv_ok(lane):
+        raise hl.Refusal("venv", f"tras instalar, {lane}/.venv/bin/python no importa padel y pytest desde "
+                                 f"{lane}/src")
 
 
 def ensure_lane(root: Path, lane: Path, install: bool, fetch: bool = True,
@@ -111,7 +143,7 @@ def ensure_lane(root: Path, lane: Path, install: bool, fetch: bool = True,
     if _git(lane, "branch", "--show-current").strip():
         state = "repaired"
     _git(lane, "switch", "-q", "--detach", "origin/main")
-    if install and not (lane / ".venv/bin/pip").exists():
+    if install and not venv_ok(lane):
         _install_venv(lane, commands)
         state = "repaired"
     return state
