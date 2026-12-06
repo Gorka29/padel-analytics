@@ -954,3 +954,160 @@ def test_t223_regressions_neighbour_mirror_and_cap(cam, calib):
         assert _find_bursts(t, uv, EventParams()) == _find_bursts(t, uv, _OFF), (seed, kind)
     t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
     assert _find_bursts(t, uv, EventParams(burst_max_frac=0.05)) == []
+
+
+# ------------------------------------------------------------------ T-224: semicajas de borde (burst_edge)
+_EDGE = EventParams(burst_edge=True)
+_NO_EDGE = EventParams(burst_edge=False)
+
+
+def _edge_case(cam, seed, end, length=7):
+    """`_burst_case` con la ráfaga desplazada pegada al primer fotograma (`end=False`) o acabando en el último."""
+    t, _uv, _ev = _burst_case(cam, seed, 0, 1)
+    return _burst_case(cam, seed, len(t) - length if end else 0, length)
+
+
+def test_t224_burst_at_first_frame_is_nulled_with_a_half_box(cam, calib):
+    """E1: ráfaga de 7 f desplazados (20, −15) px en los fotogramas 0–6 (semilla 0): `burst_edge` da la semicaja (−1, 6],
+    3 de 3 y ninguno de más. Sin `burst_edge` no hay caja y sobran eventos (medido en 0–11: 1–2 de más; se exige ≥ 1)."""
+    t, uv, events = _edge_case(cam, 0, False)
+    assert _find_bursts(t, uv, _EDGE) == [(-1, 6)]
+    assert _hits_extra(track_ball(t, uv, calib, params=_EDGE).events, events) == (3, 0)
+    assert _find_bursts(t, uv, _NO_EDGE) == []
+    off = _hits_extra(track_ball(t, uv, calib, params=_NO_EDGE).events, events)
+    assert off[1] >= 1, off
+
+
+def test_t224_burst_at_last_frame_is_nulled_with_a_half_box(cam, calib):
+    """E2: lo mismo con la ráfaga en los 7 últimos fotogramas (semilla 2): semicaja (n−8, n−1] = (52, 59]."""
+    t, uv, events = _edge_case(cam, 2, True)
+    n = len(t)
+    assert _find_bursts(t, uv, _EDGE) == [(n - 8, n - 1)]
+    assert _hits_extra(track_ball(t, uv, calib, params=_EDGE).events, events) == (3, 0)
+    assert _find_bursts(t, uv, _NO_EDGE) == []
+    off = _hits_extra(track_ball(t, uv, calib, params=_NO_EDGE).events, events)
+    assert off[1] >= 1, off
+
+
+def test_t224_burst_edge_equals_off_when_no_half_box_is_adopted(calib, monkeypatch):
+    """E6 (e): en `shots(20, seed=4)` (nominal) ninguna caja devuelta toca el borde (una semicaja ahí sería una caja
+    falsa) y `burst_edge=True` da los mismos eventos, campo a campo, que `False`, en el mismo proceso (una huella de
+    bits no es portable entre plataformas)."""
+    orig = be._find_bursts
+    boxes = []
+
+    def spy(t_, uv_, prm, *a, **k):
+        r = orig(t_, uv_, prm, *a, **k)
+        boxes.extend((len(t_), x, y) for x, y in r)
+        return r
+
+    monkeypatch.setattr(be, "_find_bursts", spy)
+    for s in shots(20, seed=4):
+        on = _sig(track_ball(s.t, s.uv, calib, params=_EDGE).events)
+        off = _sig(track_ball(s.t, s.uv, calib, params=_NO_EDGE).events)
+        assert on == off
+    assert not [(n, a, b) for n, a, b in boxes if a == -1 or b == n - 1], boxes
+
+
+_SEMIBOX_FUNCS = ("_semibox_window", "_semibox_score", "_semibox_offset", "_far_pairs", "_edge_ambiguous")
+
+
+def test_t224_new_branch_is_not_executed_when_off(cam, calib, monkeypatch):
+    """E7 (e): con `burst_edge=False` no se llama a ninguna función de semicaja y `_burst_score` nunca recibe
+    `a == -1` ni `b == n-1` (`shots(20, seed=4)`, E1 y HIGH-1 i=612). No es vacuo: con `True` en E1 se llaman."""
+    t1, uv1, _ = _edge_case(cam, 0, False)
+    called, seen = [], []
+
+    def wrap(name):
+        f = getattr(be, name)
+        return lambda *a, **k: called.append(name) or f(*a, **k)
+
+    for name in _SEMIBOX_FUNCS:
+        monkeypatch.setattr(be, name, wrap(name))
+    orig = be._burst_score
+    monkeypatch.setattr(be, "_burst_score", lambda t_, uv_, idx, a, b, dt, prm, sg: (
+        seen.append((a, b == len(t_) - 1)) or orig(t_, uv_, idx, a, b, dt, prm, sg)))
+    assert _find_bursts(t1, uv1, _EDGE) == [(-1, 6)]
+    assert set(called) >= set(_SEMIBOX_FUNCS)
+    called.clear()
+    seen.clear()
+    for s in shots(20, seed=4):
+        track_ball(s.t, s.uv, calib, params=_NO_EDGE)
+    _find_bursts(t1, uv1, _NO_EDGE)
+    s612 = random_shot(np.random.default_rng([612, 9]), cam, 1.0, 0.1, outliers=3)
+    track_ball(s612.t, s612.uv, calib, params=_NO_EDGE)
+    assert called == [] and seen and not any(a == -1 or last for a, last in seen), (called, seen[:5])
+
+
+def test_t224_half_boxes_do_not_evaluate_the_static_model(cam, monkeypatch):
+    """E8: H1s (T-223) no se evalúa en semicajas aunque `burst_static=True`: `_semibox_score` hace 3 llamadas a
+    `_batch_lsq` (H0 con pico libre, H0 con el pico del borde, H1) y una caja interior con H1s hace 4."""
+    calls = []
+    orig = be._batch_lsq
+    monkeypatch.setattr(be, "_batch_lsq", lambda A, Y: calls.append(A.shape) or orig(A, Y))
+    t, uv, _ = _burst_fixed_case(cam, 0, 0, 7, "static")  # estática pegada al primer fotograma
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    dt = float(np.median(np.diff(t)))
+    assert be._semibox_score(t, uv, idx, -1, 6, dt, EventParams(burst_static=True), 1.4) is not None
+    assert len(calls) == 3
+    calls.clear()
+    t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    assert be._burst_score(t, uv, idx, 11, 18, dt, EventParams(burst_static=True, burst_edge=True), 1.4) is not None
+    assert len(calls) == 4
+
+
+def test_t224_semibox_window_and_far_pairs(cam):
+    """E9: `_semibox_window` pide ≥ `min_side + 1` válidas dentro y ≥ `min_side` en el lado cerrado (observaciones, no
+    fotogramas); `_far_pairs` quita los pares a menos de `burst_edge_gap` y sin pares la semicaja se rechaza."""
+    prm = EventParams()
+    t = np.arange(30) / FPS
+    idx = np.arange(30)
+    assert be._semibox_window(t, idx, -1, 2, prm) is None  # 3 = min_side dentro
+    inbox, w = be._semibox_window(t, idx, -1, 3, prm)  # 4 = min_side + 1
+    assert list(inbox) == [0, 1, 2, 3] and list(w) == list(range(9))
+    assert be._semibox_window(t, np.r_[0:4, 4, 5], -1, 3, prm) is None  # lado cerrado con min_side - 1 = 2
+    assert be._semibox_window(t, np.r_[0:4, 4, 5, 6], -1, 3, prm) is not None
+    assert be._semibox_window(t, idx, 26, 29, prm) is None
+    inbox, w = be._semibox_window(t, idx, 25, 29, prm)
+    assert list(inbox) == [26, 27, 28, 29] and list(w) == list(range(21, 30))
+    assert be._semibox_window(t, np.r_[25:30], 25, 29, prm) is None  # 1 válida a la izquierda
+    assert be._semibox_window(t, idx, -1, 29, prm) is None  # sin lado cerrado
+    tt = np.arange(9.0)
+    i1, i2 = np.triu_indices(len(np.unique(tt)) - 1, 1)
+    j1, j2 = be._far_pairs(tt, i1, i2, 4)
+    assert 0 < len(j1) < len(i1) and (j2 - j1).min() >= 4 and (i2 - i1).min() == 1
+    assert len(be._far_pairs(tt, i1, i2, 1000)[0]) == 0
+    t0, uv0, _ = _edge_case(cam, 0, False)
+    assert _find_bursts(t0, uv0, dataclasses.replace(_EDGE, burst_edge_gap=1000)) == []  # sin pares: se rechaza
+
+
+def test_t224_select_bursts_puts_full_boxes_before_half_boxes(cam):
+    """E10: con `burst_edge` una caja completa de menor puntuación que solapa con una semicaja gana; con `False` manda
+    sólo la puntuación. El tope `burst_max_frac` vale para las semicajas (E1 con 0,05 ⇒ sin cajas)."""
+    valid = np.ones(60, bool)
+    found = [(30.0, -1, 6), (10.0, 4, 11)]
+    assert _select_bursts(found, valid, _EDGE) == [(4, 11)]
+    assert _select_bursts(found, valid, _NO_EDGE) == [(-1, 6)]
+    assert _select_bursts([(30.0, 53, 59), (10.0, 50, 56)], valid, _EDGE) == [(50, 56)]
+    t, uv, _ = _edge_case(cam, 0, False)
+    assert _find_bursts(t, uv, dataclasses.replace(_EDGE, burst_max_frac=0.05)) == []
+    assert _find_bursts(t, uv, _EDGE) == [(-1, 6)]
+
+
+@pytest.mark.parametrize("end", [False, True])
+def test_t224_half_boxes_never_exceed_burst_max_frames(cam, monkeypatch, end):
+    """E11: ninguna semicaja evaluada ni devuelta mide más de `burst_max_frames` (`b ≤ 11` para `(−1, b]`) con una
+    ráfaga de borde de 13 f."""
+    t, uv, _ = _edge_case(cam, 0, end, length=13)
+    prm = _EDGE
+    seen = []
+    orig = be._burst_score
+    monkeypatch.setattr(be, "_burst_score", lambda t_, uv_, idx, a, b, dt, p, sg: (
+        seen.append((a, b)) or orig(t_, uv_, idx, a, b, dt, p, sg)))
+    boxes = _find_bursts(t, uv, prm)
+    n = len(t)
+    half = [(a, b) for a, b in seen if a == -1 or b == n - 1]
+    assert half and all(b - a <= prm.burst_max_frames for a, b in half), half
+    assert all(b <= 11 for a, b in half if a == -1)
+    assert all(b - a <= prm.burst_max_frames for a, b in boxes), boxes

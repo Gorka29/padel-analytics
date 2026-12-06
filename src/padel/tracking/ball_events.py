@@ -105,6 +105,15 @@ class EventParams:
     # válidas dentro y a cada lado, así que ninguna caja toca el primer ni el último fotograma del tramo).
     # False reproduce T-215 bit a bit en la misma plataforma (ruta de código idéntica).
     burst_static: bool = True
+    # T-224: ráfaga pegada al primer o último fotograma del tramo (sólo hay UN escalón de posición, así que no hay dos
+    # picos GLR). Con `burst_edge` `_find_bursts` añade picos virtuales en `-1` y `n-1` y evalúa «semicajas» `(-1, b]` y
+    # `(a, n-1]` con un modelo propio (`_semibox_score`: H1 sin pico libre, H1s no se evalúa), el control de «dos
+    # contactos» sólo con pares de picos libres separados ≥ `burst_edge_gap` fotogramas y la guarda de ráfaga larga
+    # (`_edge_ambiguous`). `burst_edge_gap` va en fotogramas (depende de los fps como `burst_max_frames`): dos picos
+    # libres a menos de eso imitan cualquier escalón de posición con pocos fotogramas de rampa. False reproduce T-223
+    # (el camino de código es el de antes: la rama nueva no se evalúa).
+    burst_edge: bool = False
+    burst_edge_gap: int = 4
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -413,6 +422,8 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     caja y una posición constante `c` dentro (detector enganchado a un punto fijo; Δ = mediana de ‖c − trayectoria‖).
     H1s sustituye a H1 sólo si a la vez gana en RSS, Δs ≥ `burst_k`·σ y los residuos dentro y fuera de la caja son
     ≤ `burst_inner_k`·σ; si no, se devuelve H1 intacto. Nunca se mezclan campos de los dos modelos."""
+    if prm.burst_edge and (a == -1 or b == len(t) - 1):  # T-224: semicaja de borde (modelo propio)
+        return _semibox_score(t, uv, idx, a, b, dt, prm, sigma)
     win = _burst_window(t, idx, a, b, prm)
     if win is None:
         return None
@@ -453,6 +464,118 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     return out
 
 
+# ---------------------------------------------------------------- semicajas de borde (T-224)
+def _semibox_window(t, idx, a: int, b: int, prm: EventParams, closed_min: int | None = None):
+    """Ventana de la semicaja `(-1, b]` o `(a, n-1]`: `(observaciones dentro, ventana)` o None.
+
+    El lado abierto (el del borde del tramo) está vacío; el lado cerrado exige `closed_min` válidas (por defecto
+    `min_side`; son observaciones, no fotogramas) y dentro hacen falta ≥ `min_side + 1` (sin apoyo exterior: con
+    `min_side` un escalón siempre «es una constante»). Una semicaja con los dos lados abiertos no existe."""
+    if a == -1 and b == len(t) - 1:
+        return None
+    need = prm.min_side if closed_min is None else closed_min
+    inbox = idx[(idx > a) & (idx <= b)]
+    if a == -1:
+        closed = idx[idx > b][: prm.k]
+    else:
+        closed = idx[idx <= a][-prm.k :]
+    if len(closed) < need or len(inbox) < prm.min_side + 1:
+        return None
+    return inbox, (np.r_[inbox, closed] if a == -1 else np.r_[closed, inbox])
+
+
+def _semibox_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float):
+    """Puntuación de la semicaja: misma tupla de 7 campos que `_burst_score`.
+
+    H1 = base polinómica SIN pico libre + una columna de caja (un único escalón: con un pico libre absorbía el segundo
+    escalón de una ráfaga interior y la daba por «ráfaga desde el borde»). H0 = el mínimo entre «base + un pico libre»
+    y «base + el pico del borde cerrado» (el borde virtual no es un contacto). H1s (posición fija) no se evalúa."""
+    win = _semibox_window(t, idx, a, b, prm)
+    if win is None:
+        return None
+    inbox, w = win
+    tt = (t[w] - t[w].mean()) / dt
+    Y = uv[w]
+    m = len(w)
+    box = np.isin(w, inbox).astype(float)
+    cs = np.unique(tt)
+    ks = (cs[:-1] + cs[1:]) / 2
+    H = np.maximum(tt[None, :] - ks[:, None], 0)
+    B = _burst_base(tt, prm.burst_poly_deg)
+    base = np.broadcast_to(B, (len(ks), m, B.shape[1]))
+    A0 = np.concatenate([base, H[..., None], (H * H)[..., None]], 2)
+    he = np.maximum(tt - ((t[b if a == -1 else a] - t[w].mean()) / dt + 0.5), 0)  # pico del borde cerrado
+    Ae = np.concatenate([B, np.stack([he, he * he], 1)], 1)[None]
+    r0 = min(_batch_lsq(A0, Y)[0].min(), _batch_lsq(Ae, Y)[0][0])
+    A1 = np.concatenate([B[None], box[None, :, None]], 2)
+    r1, c1, rr1 = _batch_lsq(A1, Y)
+    delta = float(np.linalg.norm(c1[0, -1]))
+    rin = float(np.linalg.norm(rr1[0][box > 0], axis=1).max())
+    return (r0 - float(r1[0])) / sigma**2, delta, rin, tt, Y, H, float(r1[0])
+
+
+def _semibox_offset(t, uv, idx, a: int, b: int, dt: float, prm: EventParams):
+    """Escalón `c` (vector en px) de la columna de caja de H1 en la ventana de la semicaja (`lstsq` de `[base | caja]`),
+    o None si la ventana no existe."""
+    win = _semibox_window(t, idx, a, b, prm)
+    if win is None:
+        return None
+    inbox, w = win
+    tt = (t[w] - t[w].mean()) / dt
+    A = np.concatenate([_burst_base(tt, prm.burst_poly_deg), np.isin(w, inbox).astype(float)[:, None]], 1)
+    return np.linalg.lstsq(A, uv[w], rcond=None)[0][-1]
+
+
+def _far_pairs(tt, i1, i2, gap):
+    """Pares `(i1, i2)` de posiciones candidatas del pico libre (puntos medios entre fotogramas distintos de `tt`)
+    cuyos picos distan ≥ `gap` fotogramas. El control de «dos contactos libres» de una semicaja sólo usa estos
+    pares: dos picos pegados imitan cualquier escalón de posición y siempre ganarían a la ráfaga."""
+    cs = np.unique(tt)
+    ks = (cs[:-1] + cs[1:]) / 2
+    ok = np.abs(ks[i2] - ks[i1]) >= gap
+    return i1[ok], i2[ok]
+
+
+def _local_step(t, uv, idx, p: int, dt: float, prm: EventParams):
+    """Escalón local de la posición en la frontera `p|p+1` (derecha − izquierda): una cuadrática por lado con las `k`
+    válidas más cercanas dentro de `max_window` (como `candidate_scores`), extrapoladas al punto medio. None si a algún
+    lado le faltan `min_side + 1` válidas."""
+    left = idx[(idx <= p) & (idx > p - prm.max_window)][-prm.k :]
+    right = idx[(idx > p) & (idx <= p + prm.max_window)][: prm.k]
+    if len(left) < prm.min_side + 1 or len(right) < prm.min_side + 1:
+        return None
+    tm = (t[p] + t[p + 1]) / 2
+    step = np.empty(2)
+    for d in range(2):
+        cl = np.polyfit((t[left] - tm) / dt, uv[left, d], 2)
+        cr = np.polyfit((t[right] - tm) / dt, uv[right, d], 2)
+        step[d] = cr[-1] - cl[-1]
+    return step
+
+
+def _edge_ambiguous(t, uv, idx, a: int, b: int, peaks, c, sigma: float, dt: float, prm: EventParams) -> bool:
+    """Guarda de ráfaga larga junto al borde (HIGH-2 de T-216): ¿la semicaja `(-1, b]` / `(a, n-1]` toma los datos
+    REALES del borde por ráfaga (y a la ráfaga larga, > `burst_max_frames`, por trayectoria)?
+
+    Su firma: más allá del borde cerrado (pico real `p > b`, o `p < a` para `(a, n-1]`) hay otro escalón de posición
+    que vuelve al nivel de la caja, es decir ‖s_p − c‖ ≤ min(`burst_k`·σ, ‖c‖/2) con `s_p` el escalón local (con el
+    signo cambiado en `(a, n-1]`) y `c` el escalón de la caja. Un contacto real deja la posición continua (s_p ≈ 0) y
+    nunca empareja (‖c‖/2). Se mira todo el tramo, sin tope de distancia. `c` None → ambigua (falla cerrado)."""
+    if c is None:
+        return True
+    tol = min(prm.burst_k * sigma, float(np.linalg.norm(c)) / 2)
+    first = a == -1
+    for p in peaks:
+        if not (p > b if first else p < a):
+            continue
+        s = _local_step(t, uv, idx, p, dt, prm)
+        if s is None:
+            continue
+        if float(np.linalg.norm((s if first else -s) - c)) <= tol:
+            return True
+    return False
+
+
 def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
                  sigma: float | None = None) -> list[tuple[int, int]]:
     """Intervalos `(a, b]` (índices de fotograma del tramo) de ráfagas de outliers correlados a anular.
@@ -464,6 +587,10 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     > `burst_glr`, |Δ| ≥ `burst_k`·σ, el residuo dentro de la caja es ≤ `burst_inner_k`·σ y además gana por
     > `burst_glr` a «dos contactos libres» (pared + bote o dos paredes seguidas parecen un escalón en 2D).
     Con `burst_static` (T-223) «ráfaga» también puede ser posición fija en la caja (ver `_burst_score`).
+    Con `burst_edge` (T-224) hay picos virtuales en `-1` y `n-1` y se evalúan también semicajas `(-1, b]` y `(a, n-1]`
+    (ráfaga pegada al borde del tramo, un solo escalón): modelo propio (`_semibox_score`), control de «dos contactos»
+    sólo con pares de picos libres separados ≥ `burst_edge_gap` fotogramas y rechazo si hay otro escalón real que
+    vuelve al nivel de la caja (`_edge_ambiguous`). El lado virtual no se desplaza.
     Los modelos usan un polinomio de grado `burst_poly_deg` (T-215) y la caja mide ≤ `burst_max_frames`.
     Con solapes se queda la de mayor puntuación y las cajas no anulan más de `burst_max_frac` de las observaciones
     válidas del tramo (`_select_bursts`). `burst_k = 0` desactiva (devuelve [])."""
@@ -475,23 +602,34 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     if glr is None or sigma is None:
         glr, sigma = candidate_scores(t, uv, prm)
     pk = _peaks(glr, prm.glr_threshold, prm.burst_nms_frames)
-    if len(pk) < 2:
+    n = len(t)
+    real = pk
+    if prm.burst_edge:
+        if len(pk) < 1:
+            return []
+        pk = [-1] + pk + [n - 1]  # picos virtuales en los bordes del tramo (semicajas)
+    elif len(pk) < 2:
         return []
     dt = float(np.median(np.diff(t)))
     shifts = [(0, 0)] + [(x, y) for x in (-1, 0, 1) for y in (-1, 0, 1) if (x, y) != (0, 0)]
     found = []
     for ia in pk:
         for ib in pk:
-            if not 1 <= ib - ia <= prm.burst_max_frames:
+            if not 1 <= ib - ia <= prm.burst_max_frames or (ia == -1 and ib == n - 1):
                 continue
             best = None
             for sa, sb in shifts:
+                if prm.burst_edge and ((ia == -1 and sa != 0) or (ib == n - 1 and sb != 0)):
+                    continue  # el lado virtual no se desplaza
                 # los picos GLR pueden caer ±1 f del borde real; sólo se prueban si (0, 0) no dio nada
                 # (None: p. ej. sin vecinos junto a un hueco) o ya da un Δ grande
                 if (sa, sb) != (0, 0) and best is not None and best[1] < prm.burst_k * sigma:
                     break
                 a, b = ia + sa, ib + sb
-                if not (0 <= a < b < len(t)) or b - a > prm.burst_max_frames:
+                if prm.burst_edge:  # a == -1 sólo con el pico virtual inicial; b == n - 1 sólo con el final
+                    if not ((a >= 0 or ia == -1) and (b < n - 1 or ib == n - 1) and a < b) or b - a > prm.burst_max_frames:
+                        continue
+                elif not (0 <= a < b < len(t)) or b - a > prm.burst_max_frames:
                     continue
                 sc = _burst_score(t, uv, idx, a, b, dt, prm, sigma)
                 if sc is not None and (best is None or sc[0] > best[0][0]):
@@ -504,6 +642,15 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
             # control de dos contactos: la ráfaga también debe ganar a dos picos libres
             nk, m = H.shape
             i1, i2 = np.triu_indices(nk, 1)
+            if prm.burst_edge and (a == -1 or b == n - 1):
+                # semicaja: sólo pares de picos libres lejanos (sin ellos no hay control: se rechaza) y la guarda de
+                # ráfaga larga (`_edge_ambiguous`)
+                i1, i2 = _far_pairs(tt, i1, i2, prm.burst_edge_gap)
+                if len(i1) == 0:
+                    continue
+                if _edge_ambiguous(t, uv, idx, a, b, real, _semibox_offset(t, uv, idx, a, b, dt, prm),
+                                   sigma, dt, prm):
+                    continue
             B = _burst_base(tt, prm.burst_poly_deg)
             base = np.broadcast_to(B, (len(i1), m, B.shape[1]))
             A2 = np.concatenate([base, H[i1][..., None], (H[i1] ** 2)[..., None],
@@ -517,11 +664,21 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
 def _select_bursts(found: list[tuple[float, int, int]], valid: np.ndarray,
                    prm: EventParams) -> list[tuple[int, int]]:
     """De mayor a menor puntuación, acepta la caja `(a, b]` si no solapa con las aceptadas y las observaciones
-    válidas anuladas en total no superan `burst_max_frac` · válidas del tramo (≤ 0: sin tope). Nunca recorta."""
+    válidas anuladas en total no superan `burst_max_frac` · válidas del tramo (≤ 0: sin tope). Nunca recorta.
+    Con `burst_edge` (T-224) primero las cajas completas y después las semicajas (`a == -1` o `b == n-1`), por
+    puntuación dentro de cada grupo; el tope vale para las dos."""
     cap = prm.burst_max_frac * int(valid.sum()) if prm.burst_max_frac > 0 else np.inf
     out: list[tuple[int, int]] = []
     used = 0
-    for _score, a, b in sorted(found, reverse=True):
+    if prm.burst_edge:
+        # las semicajas (a == -1 o b == n - 1) también se explican con un único escalón interior y no deben quitarle
+        # sitio (ni tope) a la caja de dos escalones: primero las completas
+        last = len(valid) - 1
+        ordered = [(sc, a, b) for _full, sc, a, b in
+                   sorted(((a != -1 and b != last, sc, a, b) for sc, a, b in found), reverse=True)]
+    else:
+        ordered = sorted(found, reverse=True)
+    for _score, a, b in ordered:
         if not all(b <= a2 or a >= b2 for a2, b2 in out):
             continue
         n = int(valid[a + 1 : b + 1].sum())
