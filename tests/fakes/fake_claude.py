@@ -2,8 +2,11 @@
 """`claude` simulado y guionizado (sólo stdlib) para probar `dev_loop.sh` sin red (T-199; reutilizable por T-170).
 
 Entorno:
-  FAKE_CLAUDE_SCENARIO  ruta a un JSON con una lista de pasos; cada invocación consume el siguiente.
-  FAKE_CLAUDE_STATE     directorio de estado: `counter` (invocaciones) y `calls.jsonl` (argv y cwd por llamada).
+  FAKE_CLAUDE_SCENARIO  ruta a un JSON con una lista de pasos; cada invocación consume el siguiente. Si es un
+                        dict, la clave es el valor que sigue a `--item` en el prompt (argumento de `-p`) y cada
+                        clave tiene su propia lista y su propio contador (`counter-<clave>`).
+  FAKE_CLAUDE_STATE     directorio de estado: `counter` (invocaciones) y `calls.jsonl` (argv, cwd, `start` y
+                        `end` por llamada; una sola escritura en modo append, segura con llamadas concurrentes).
 
 Campos de un paso (todos opcionales):
   result, is_error, subtype  evento `result` (texto, error, subtipo).
@@ -14,6 +17,7 @@ Campos de un paso (todos opcionales):
   no_result  sólo emite `system`/`assistant` (simula caída o timeout).
   before, after  listas de eventos `result` extra (dicts con los mismos campos) emitidos antes y después del
              principal: simulan una sesión que se reanuda al terminar subagentes en segundo plano.
+  sleep_s  segundos de espera antes de emitir el `result` (simula una sesión larga para ver el solape).
   exit    código de salida.
 Si se invoca más veces que pasos hay: no emite nada y sale 99.
 """
@@ -22,7 +26,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import time
 from pathlib import Path
 
 
@@ -31,15 +37,41 @@ def emit(ev: dict) -> None:
     sys.stdout.flush()
 
 
+def item_of(argv: list[str]) -> str | None:
+    """Elemento (`--item X`) del prompt que sigue a `-p`; None si no hay."""
+    for i, a in enumerate(argv):
+        if a == "-p" and i + 1 < len(argv):
+            m = re.search(r"--item (\S+)", argv[i + 1])
+            return m.group(1) if m else None
+    return None
+
+
 def main() -> int:
-    steps = json.loads(Path(os.environ["FAKE_CLAUDE_SCENARIO"]).read_text())
+    start = time.time()
+    scenario = json.loads(Path(os.environ["FAKE_CLAUDE_SCENARIO"]).read_text())
     state = Path(os.environ["FAKE_CLAUDE_STATE"])
     state.mkdir(parents=True, exist_ok=True)
-    counter = state / "counter"
+    if isinstance(scenario, dict):
+        key = item_of(sys.argv[1:]) or ""
+        steps = scenario.get(key, [])
+        counter = state / ("counter-" + re.sub(r"[^A-Za-z0-9._-]", "_", key))
+    else:
+        steps = scenario
+        counter = state / "counter"
     n = int(counter.read_text()) if counter.exists() else 0
     counter.write_text(str(n + 1))
-    with (state / "calls.jsonl").open("a") as fh:
-        fh.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+    try:
+        return run_step(steps, n)
+    finally:
+        line = json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "start": start, "end": time.time()}) + "\n"
+        fd = os.open(state / "calls.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+
+
+def run_step(steps: list, n: int) -> int:
     if n >= len(steps):
         return 99
     step = steps[n]
@@ -50,6 +82,8 @@ def main() -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a") as fh:
             fh.write("cambio del simulado\n")
+    if step.get("sleep_s"):
+        time.sleep(float(step["sleep_s"]))
     if not step.get("no_result"):
         for extra in step.get("before", []):
             emit(result_event(extra))
