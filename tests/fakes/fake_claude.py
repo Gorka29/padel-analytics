@@ -17,6 +17,7 @@ Campos de un paso (todos opcionales):
   no_result  sólo emite `system`/`assistant` (simula caída o timeout).
   before, after  listas de eventos `result` extra (dicts con los mismos campos) emitidos antes y después del
              principal: simulan una sesión que se reanuda al terminar subagentes en segundo plano.
+  ignore_int  ignora SIGINT (simula una sesión que sólo muere con KILL).
   run     lista de órdenes de shell que se ejecutan en el directorio actual (p. ej. `git switch -c …`).
   sleep_s  segundos de espera antes de emitir el `result` (simula una sesión larga para ver el solape).
   exit    código de salida.
@@ -28,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -77,6 +79,8 @@ def run_step(steps: list, n: int) -> int:
     if n >= len(steps):
         return 99
     step = steps[n]
+    if step.get("ignore_int"):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     emit({"type": "system", "subtype": "init", "session_id": f"fake-{n}"})
     emit({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}]}})
     for rel in step.get("touch", []):

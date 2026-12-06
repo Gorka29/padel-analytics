@@ -142,7 +142,9 @@ def main():
     root = a.root.resolve()
     cfg = hl.load_config(root)
     count = getattr(a, "count", None)
-    if count is None and os.environ.get("LANES", "").isdigit():
+    if count is None and os.environ.get("LANES", ""):
+        if not os.environ["LANES"].isdigit():
+            raise hl.Refusal("usage", f"LANES debe ser un entero (recibido «{os.environ['LANES']}»)")
         count = int(os.environ["LANES"])
     if count is None:
         count = hl.lanes_config(cfg)["count"]

@@ -8,12 +8,14 @@ Una entrada puede llevar:
   after_calls  no se llega a ella hasta que `calls.jsonl` del claude simulado tenga al menos ese número de
                líneas (pasos terminados): así la secuencia sigue a los pasos y no al número de vueltas.
   exit         código de salida sin imprimir nada (foto fallida).
-El resto de la entrada es la foto. Cada llamada añade `<índice> <hora>` a `snap.log` en el dir de estado.
+El resto de la entrada es la foto; el texto `@ORIGIN_MAIN@` se sustituye por el SHA de `main` en el origen
+(`git ls-remote origin main` desde el directorio actual, sin tocar sus refs). Cada llamada añade `<índice> <hora>` a `snap.log` en el dir de estado.
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -39,7 +41,11 @@ def main() -> int:
     entry.pop("after_calls", None)
     if "exit" in entry:
         return int(entry["exit"])
-    print(json.dumps(entry))
+    text = json.dumps(entry)
+    if "@ORIGIN_MAIN@" in text:
+        out = subprocess.run(["git", "ls-remote", "origin", "main"], capture_output=True, text=True, check=False)
+        text = text.replace("@ORIGIN_MAIN@", out.stdout.split()[0] if out.stdout.split() else "")
+    print(text)
     return 0
 
 

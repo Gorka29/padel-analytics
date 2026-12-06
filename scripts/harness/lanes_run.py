@@ -9,8 +9,10 @@ Variables de entorno (las compartidas con `dev_loop.sh` significan lo mismo):
   WEEKLY_TURN_BUDGET, PERMISSION_MODE (acceptEdits), MODEL, NOTIFY_CMD, NTFY_TOPIC, ALLOW_TAGS,
   AUTH_PROBE_CMD (`claude auth status`), SNAPSHOT_CMD (orden de shell que imprime la foto JSON) y CLAUDE_BIN.
 
+  KILL_GRACE (10): segundos entre el INT y el KILL de un paso que vence ITER_TIMEOUT o que se corta al salir.
+
 Salidas: 0 STOP; 1 error de arranque; 3 presupuesto semanal; 4 aparcado sin cambios tras PARK_MAX_CHECKS;
-6 bloqueo ocupado o perdido; 130 Ctrl-C.
+6 bloqueo ocupado o perdido; 128 + señal al cortarlo: 130 SIGINT (Ctrl-C), 143 SIGTERM, 129 SIGHUP.
 """
 
 from __future__ import annotations
@@ -33,9 +35,12 @@ import lanes_core as core
 import ledger
 import sprint_lock
 
-KILL_GRACE = 10.0  # s entre el INT y el KILL de un carril
 TICK = 0.2  # s máximos entre comprobaciones mientras se espera
-EXIT_STOP, EXIT_BUDGET, EXIT_PARK, EXIT_LOCK, EXIT_INT = 0, 3, 4, 6, 130
+EXIT_STOP, EXIT_BUDGET, EXIT_PARK, EXIT_LOCK = 0, 3, 4, 6
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# Veredictos que cuentan como fallo de la tarea: `idle` y `locked` de un carril (p. ej. un `sprint.lock` heredado
+# en su worktree) se relanzarían sin fin si no contaran.
+FAIL_VERDICTS = ("blocked", "failed", "idle", "locked")
 PASSTHROUGH = {"4": ["--add", "needs-human"], "13b": ["--ready"]}
 _TASK_BRANCH = re.compile(r"^task/(T-\d+)")
 
@@ -70,6 +75,7 @@ class Knobs:
     auth_probe: str
     snapshot_cmd: str
     claude_bin: str
+    kill_grace: float
 
     @classmethod
     def from_env(cls, env, cfg: dict) -> Knobs:
@@ -89,6 +95,7 @@ class Knobs:
             auth_probe=env.get("AUTH_PROBE_CMD") or "claude auth status",
             snapshot_cmd=env.get("SNAPSHOT_CMD", ""),
             claude_bin=env.get("CLAUDE_BIN") or "claude",
+            kill_grace=_number(env, "KILL_GRACE", 10.0),
         )
 
 
@@ -149,6 +156,7 @@ class Dispatcher:
         self.park_checks = 0
         self.next_check = 0.0
         self.interrupted = False
+        self.signum = signal.SIGINT
         self.stopping = False
         self.budget_hit = False
         self.release_lock = True
@@ -320,7 +328,7 @@ class Dispatcher:
                     p.int_sent = now
                     self.log(f"L{k} timeout ({self.k.iter_timeout:g} s): envío INT a {p.step}")
                     _signal(p, signal.SIGINT)
-                elif p.int_sent is not None and now - p.int_sent > KILL_GRACE:
+                elif p.int_sent is not None and now - p.int_sent > self.k.kill_grace:
                     self.log(f"L{k}: {p.step} sigue vivo tras INT: KILL")
                     _signal(p, signal.SIGKILL)
                 continue
@@ -342,7 +350,21 @@ class Dispatcher:
         except OSError as e:
             self.log(f"  AVISO: no pude escribir en ledger.csv ({e})")
 
+    def clear_lane_lock(self, p: LaneProc) -> None:
+        """Borra el `sprint.lock` del carril que deja un paso muerto: el repartidor ya da el carril en exclusiva."""
+        lock = p.lane / ".harness" / "sprint.lock"
+        try:
+            if lock.exists():
+                lock.unlink()
+                self.log(f"  L{p.k}: borro el sprint.lock que dejó {p.step} al morir")
+        except OSError as e:
+            self.log(f"  L{p.k}: no pude borrar {lock}: {e}")
+
     def finish(self, p: LaneProc) -> None:
+        if p.int_sent is not None:
+            # Paso cortado (timeout o salida): KILL al grupo para no dejar nietos vivos y fuera su bloqueo.
+            _signal(p, signal.SIGKILL)
+            self.clear_lane_lock(p)
         out = core.classify_log(p.log)
         verdict = "failed" if p.timed_out else out.verdict
         self.append_ledger(p.step, verdict, p.log)
@@ -367,7 +389,7 @@ class Dispatcher:
             self.log(f"  Límite de uso: no lanzo nada hasta {time.strftime('%H:%M:%S', time.localtime(until))}")
         elif verdict == "auth":
             self.enter_auth_park()
-        elif verdict in ("blocked", "failed"):
+        elif verdict in FAIL_VERDICTS:
             for key in keys:
                 count, fp0 = self.fails.get(key, (0, None))
                 fp = p.fps.get(key)
@@ -399,7 +421,7 @@ class Dispatcher:
         for key in sorted(self.pending_park):
             self.park_task(key, self.fp_of(key, item_fps, gfp))
         merge_running = any(p.cand.row == "15" for p in self.procs.values())
-        if self.merge_pending and not merge_running and not (facts.get("base") or {}).get("inProgress"):
+        if self.merge_pending and not merge_running and self.base_ci_done(facts.get("base") or {}):
             self.merge_pending = False
             self.log("CI de la base terminado tras el merge: vuelvo a lanzar")
         self.st.hold = merge_running or self.merge_pending
@@ -427,6 +449,18 @@ class Dispatcher:
                     break  # tras un merge no se lanza nada nuevo hasta que termine el CI de la base
         self.st.running = {k: p.cand for k, p in self.procs.items()}
         return launched
+
+    def base_ci_done(self, base: dict) -> bool:
+        """El CI de la base terminó tras el merge: su `headSha` es el `origin/main` recién traído y no está en curso.
+
+        Justo tras el push el run de la base aún no existe o está en cola, y la foto lo da por terminado con el
+        SHA anterior: por eso no basta `inProgress == False`.
+        """
+        if base.get("inProgress"):
+            return False
+        self.git_out("fetch", "-q", "origin")
+        head = self.git_out("rev-parse", "origin/main").strip()
+        return bool(head) and base.get("headSha") == head
 
     # ------------------------------------------------------------ aparcar
 
@@ -511,8 +545,9 @@ class Dispatcher:
             return False
         try:
             used, _ = ledger.turns_since(self.ledger, datetime.now().astimezone() - timedelta(days=7))
-        except OSError as e:
-            raise hl.Refusal("budget", f"no pude leer ledger.csv con WEEKLY_TURN_BUDGET definido: {e}") from None
+        except (OSError, ValueError) as e:
+            self.log(f"  AVISO: no pude leer ledger.csv para WEEKLY_TURN_BUDGET ({e}); sigo")
+            return False
         if used >= self.k.weekly_budget:
             self.log(f"Presupuesto semanal de turnos agotado ({used}/{self.k.weekly_budget} en 7 días): "
                      "no lanzo más y espero a los carriles en curso.")
@@ -524,7 +559,7 @@ class Dispatcher:
         now = time.time()
         deadline = min(now + self.k.poll, until if until is not None else float("inf"))
         for p in self.procs.values():
-            due = p.started + self.k.iter_timeout if p.int_sent is None else p.int_sent + KILL_GRACE
+            due = p.started + self.k.iter_timeout if p.int_sent is None else p.int_sent + self.k.kill_grace
             deadline = min(deadline, due + 0.01)
         while True:
             if self.interrupted or any(p.popen.poll() is not None for p in self.procs.values()):
@@ -534,7 +569,10 @@ class Dispatcher:
                 return
             time.sleep(min(TICK, left))
 
-    def on_sigint(self, signum, frame) -> None:
+    def on_signal(self, signum, frame) -> None:
+        """SIGINT, SIGTERM o SIGHUP: marca la salida y reenvía INT a los pasos en curso."""
+        if not self.interrupted:
+            self.signum = signum
         self.interrupted = True
         for p in list(self.procs.values()):
             if p.int_sent is None:
@@ -550,13 +588,15 @@ class Dispatcher:
             if p.int_sent is None:
                 p.int_sent = now
                 _signal(p, signal.SIGINT)
-        deadline = max(p.int_sent for p in self.procs.values()) + KILL_GRACE
+        deadline = max(p.int_sent for p in self.procs.values()) + self.k.kill_grace
         while time.time() < deadline and any(p.popen.poll() is None for p in self.procs.values()):
             time.sleep(0.05)
         for p in self.procs.values():
             if p.popen.poll() is None:
                 _signal(p, signal.SIGKILL)
                 p.popen.wait()
+            _signal(p, signal.SIGKILL)  # nietos que sobrevivieran al INT
+            self.clear_lane_lock(p)
             self.append_ledger(p.step, "interrupted", p.log)
             self.log(f"L{p.k}: {p.step} interrumpido (el worktree queda como está)")
         self.procs.clear()
@@ -568,8 +608,9 @@ class Dispatcher:
         stop_file = self.state_dir / "STOP"
         while True:
             if self.interrupted:
-                self.log("Ctrl-C: corto los carriles en curso y salgo.")
-                return self.shutdown(EXIT_INT)
+                name = signal.Signals(self.signum).name
+                self.log(f"{name}: corto los carriles en curso y salgo.")
+                return self.shutdown(128 + int(self.signum))
             if stop_file.exists() and not self.stopping:
                 self.stopping = True
                 self.log("STOP encontrado: no lanzo nada más y espero a los carriles en curso.")
@@ -626,19 +667,24 @@ def run(root: Path, cfg: dict, count: int, allow: str, env=None) -> int:
         print(f"FAIL locked: otra ejecución tiene {lock} (desde hace {got['heldSinceMinutes']} min)",
               file=sys.stderr)
         return EXIT_LOCK
-    d = Dispatcher(root, cfg, count, allow, knobs, env, got["token"])
-    if got.get("tookOver"):
-        d.log("Bloqueo caducado de una ejecución cortada: lo tomo.")
-    old = signal.signal(signal.SIGINT, d.on_sigint)
+    d = None
+    old: dict = {}
     try:
+        d = Dispatcher(root, cfg, count, allow, knobs, env, got["token"])
+        for sig in STOP_SIGNALS:
+            old[sig] = signal.signal(sig, d.on_signal)
+        if got.get("tookOver"):
+            d.log("Bloqueo caducado de una ejecución cortada: lo tomo.")
         d.prepare_main()
         d.log(f"Repartidor: {count} carriles, etiquetas: {allow or 'ninguna'}, modo {knobs.permission_mode}")
         return d.loop()
     finally:
-        d.shutdown(0)
-        signal.signal(signal.SIGINT, old)
-        if d.release_lock:
+        if d is not None:
+            d.shutdown(0)
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+        if d is None or d.release_lock:
             try:
-                sprint_lock.release(lock, d.token)
+                sprint_lock.release(lock, got["token"])
             except hl.Refusal:
                 pass

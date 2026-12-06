@@ -233,8 +233,11 @@ def _verdict(row: str, item: str, verdict: str, **extra) -> dict:
     return {"result": f"hecho\nRESULT: {row} paso {item} — {verdict}", **extra}
 
 
-def _snap(actions: list[tuple], tasks=("T-1", "T-2"), in_progress=False, prs=None, **extra) -> dict:
-    """Foto mínima: `actions` es una lista de (fila, elementos); la 21 lleva también `allItems`."""
+def _snap(actions: list[tuple], tasks=("T-1", "T-2"), in_progress=False, prs=None, head=None, **extra) -> dict:
+    """Foto mínima: `actions` es una lista de (fila, elementos); la 21 lleva también `allItems`.
+
+    `head` es `base.headSha` (`@ORIGIN_MAIN@` = el `main` del origen en el momento de la foto).
+    """
     acts = []
     for row, items in actions:
         a = {"row": row, "action": f"accion-{row}", "items": list(items)[:1] if row == "21" else list(items)}
@@ -244,6 +247,8 @@ def _snap(actions: list[tuple], tasks=("T-1", "T-2"), in_progress=False, prs=Non
     snap = {"facts": {"sprint": {"tasks": list(tasks)}, "roadmap": [{"id": t, "status": "[ ]"} for t in tasks],
                       "designs": {}, "prs": prs or [], "base": {"inProgress": in_progress}, "trackedChanges": False},
             "actions": acts, "suggested": acts[0] if acts else None}
+    if head:
+        snap["facts"]["base"]["headSha"] = head
     snap.update(extra)
     return snap
 
@@ -355,6 +360,10 @@ def test_barrier_waits_for_running_lane(tmp_path):
     assert po["start"] >= t1["end"]
 
 
+# El merge simulado publica un commit en el origen bare temporal del test.
+MERGE_PUSH = ["git commit -q --allow-empty -m merge", "git push -q origin HEAD:main"]
+
+
 def test_merge_holds_new_launches_while_base_ci(tmp_path):
     prs = [{"number": 7, "task": "T-9"}]
     tasks = ("T-1", "T-9")
@@ -362,10 +371,10 @@ def test_merge_holds_new_launches_while_base_ci(tmp_path):
     snaps = [
         _snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs),
         {**busy, "after_calls": 1}, busy, busy,
-        _snap([("21", ["T-1"])], tasks=tasks),
+        _snap([("21", ["T-1"])], tasks=tasks, head="@ORIGIN_MAIN@"),
         {**_snap([("23", [])], tasks=tasks), "after_calls": 2},
     ]
-    scenario = {"7": [_ok("15", "7", sleep_s=0.3)], "T-1": [_ok("21", "T-1")]}
+    scenario = {"7": [_ok("15", "7", sleep_s=0.3, run=MERGE_PUSH)], "T-1": [_ok("21", "T-1")]}
     repo, env = _rig(tmp_path, scenario, snaps)
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
@@ -407,17 +416,39 @@ def test_all_waiting_parks_and_resumes(tmp_path):
     assert "aparcado" in log.lower() and "reanudo" in log.lower()
 
 
+def test_merge_hold_waits_for_new_base_head(tmp_path):
+    """Tras el merge, `inProgress=False` con el `headSha` anterior (run aún sin crear) no suelta el freno."""
+    prs = [{"number": 7, "task": "T-9"}]
+    tasks = ("T-1", "T-9")
+    stale = _snap([("21", ["T-1"])], tasks=tasks, head="0" * 40)
+    snaps = [
+        _snap([("15", [7]), ("21", ["T-1"])], tasks=tasks, prs=prs),
+        {**stale, "after_calls": 1}, stale, stale,
+        _snap([("21", ["T-1"])], tasks=tasks, head="@ORIGIN_MAIN@"),
+        {**_snap([("23", [])], tasks=tasks), "after_calls": 2},
+    ]
+    scenario = {"7": [_ok("15", "7", run=MERGE_PUSH)], "T-1": [_ok("21", "T-1")]}
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    _merge, t1 = _calls(tmp_path)
+    shown = [line.split() for line in (tmp_path / "snapstate" / "snap.log").read_text().splitlines()]
+    assert sum(1 for i, _ in shown if i in ("1", "2", "3")) == 3
+    assert t1["start"] > max(float(t) for i, t in shown if i in ("1", "2", "3"))
+    assert "CI de la base terminado" in _lanes_log(repo)
+
+
 def test_usage_limit_pauses_launches(tmp_path):
     limit = {"result": "Claude AI usage limit reached", "is_error": True}
     scenario = {"T-1": [limit, _ok("21", "T-1")], "T-2": [_ok("21", "T-2")]}
     snaps = [_snap([("21", ["T-1"])]), {**_snap([("21", ["T-1", "T-2"])]), "after_calls": 1},
              {**IDLE, "after_calls": 3}]
-    repo, env = _rig(tmp_path, scenario, snaps, LIMIT_SLEEP="0.6")
+    repo, env = _rig(tmp_path, scenario, snaps, LIMIT_SLEEP="1.0")
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
     first, *rest = _calls(tmp_path)
     assert len(rest) == 2
-    assert all(c["start"] - first["end"] >= 0.5 for c in rest)
+    assert all(c["start"] - first["end"] >= 0.7 for c in rest)
     assert next(r["verdict"] for r in _ledger(repo)) == "limit"
     assert not [t for t in _titles(tmp_path) if t == "Harness: tarea apartada"]
 
@@ -581,3 +612,114 @@ def test_passthrough_rows_run_pr_labels(tmp_path):
     assert "pr_labels.py 8 --ready" in labels
     assert "falló" in _lanes_log(repo)
     assert _calls(tmp_path) == []
+
+
+def test_inherited_lane_lock_parks_task_after_max_fails(tmp_path):
+    """`locked` (y `idle`) cuentan como fallo: con un `sprint.lock` heredado la tarea acaba apartada."""
+    snaps = [_snap([("21", ["T-1"])])]
+    repo, env = _rig(tmp_path, {"T-1": [_verdict("21", "T-1", "locked")] * 5}, snaps)
+    lane_lock = tmp_path / "repo-lanes" / "lane-1" / ".harness" / "sprint.lock"
+    lane_lock.parent.mkdir(parents=True)
+    lane_lock.write_text('{"token": "viejo", "started": 0, "heartbeat": 9999999999}')
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "2"
+    assert [r["verdict"] for r in _ledger(repo)] == ["locked", "locked"]
+    assert [t for t in _titles(tmp_path) if t == "Harness: tarea apartada"] == ["Harness: tarea apartada"]
+
+
+def test_idle_counts_as_failure(tmp_path):
+    repo, env = _rig(tmp_path, {"T-1": [_verdict("21", "T-1", "idle")] * 5}, [_snap([("21", ["T-1"])])])
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "2"
+
+
+def test_lane_lock_removed_after_timeout(tmp_path):
+    step = _ok("21", "T-1", sleep_s=5, run=["mkdir -p .harness", "echo '{}' > .harness/sprint.lock"])
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [step]}, snaps, count=1, ITER_TIMEOUT="0.5")
+    p = _run(repo, env, count=1)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert not (tmp_path / "repo-lanes" / "lane-1" / ".harness" / "sprint.lock").exists()
+    assert [r["verdict"] for r in _ledger(repo)] == ["failed"]
+
+
+def test_kill_after_grace_when_int_ignored(tmp_path):
+    import time as _t
+    step = _ok("21", "T-1", sleep_s=8, ignore_int=True)
+    snaps = [_snap([("21", ["T-1"])]), {**IDLE, "after_calls": 1}]
+    repo, env = _rig(tmp_path, {"T-1": [step]}, snaps, count=1, ITER_TIMEOUT="0.5", KILL_GRACE="0.3",
+                     MAX_FAILS="1")
+    t0 = _t.time()
+    p = _run(repo, env, count=1)
+    # El KILL no deja fila en calls.jsonl; con MAX_FAILS=1 la tarea queda apartada y sale por aparcamiento.
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert _t.time() - t0 < 6
+    assert _calls(tmp_path) == []
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "1"
+    assert "KILL" in _lanes_log(repo)
+    assert [r["verdict"] for r in _ledger(repo)] == ["failed"]
+
+
+def _start(repo, env):
+    return subprocess.Popen([sys.executable, str(LANES_PY), "--root", str(repo), "run", "--count", "2"],
+                            env=env, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _wait_for(path: Path, timeout: float = 15) -> None:
+    import time as _t
+    deadline = _t.time() + timeout
+    while not path.exists() and _t.time() < deadline:
+        _t.sleep(0.05)
+    assert path.exists()
+
+
+def test_sigterm_forwards_and_releases_lock(tmp_path):
+    import signal
+    import time as _t
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1", sleep_s=5)]}, [_snap([("21", ["T-1"])])])
+    proc = _start(repo, env)
+    _wait_for(tmp_path / "state" / "counter-T-1")
+    _t.sleep(0.5)
+    proc.send_signal(signal.SIGTERM)
+    proc.communicate(timeout=20)
+    assert proc.returncode == 143
+    (call,) = _calls(tmp_path)
+    assert call["end"] - call["start"] < 4
+    assert not (repo / ".harness" / "sprint.lock").exists()
+
+
+def test_heartbeat_not_owner_exits_6_keeping_lock(tmp_path):
+    import time as _t
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1", sleep_s=5)]}, [_snap([("21", ["T-1"])])])
+    proc = _start(repo, env)
+    _wait_for(tmp_path / "state" / "counter-T-1")
+    _t.sleep(0.5)
+    foreign = json.dumps({"token": "otro", "started": _t.time(), "heartbeat": _t.time(), "pid": 1})
+    (repo / ".harness" / "sprint.lock").write_text(foreign)
+    proc.communicate(timeout=20)
+    assert proc.returncode == 6
+    assert (repo / ".harness" / "sprint.lock").read_text() == foreign
+    (call,) = _calls(tmp_path)
+    assert call["end"] - call["start"] < 4  # el paso en curso se cortó
+
+
+def test_running_barrier_blocks_other_tasks(tmp_path):
+    scenario = {"": [_ok("22", "-", sleep_s=0.4)], "T-1": [_ok("21", "T-1")]}
+    snaps = [_snap([("22", [])]), _snap([("21", ["T-1"])]), {**IDLE, "after_calls": 2}]
+    repo, env = _rig(tmp_path, scenario, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    po, t1 = _calls(tmp_path)
+    assert "--row 22" in _prompt(po) and "--item T-1" in _prompt(t1)
+    assert t1["start"] >= po["end"]
+
+
+def test_lanes_env_must_be_integer(tmp_path):
+    repo, env = _rig(tmp_path, {}, [IDLE])
+    env["LANES"] = "tres"
+    p = subprocess.run([sys.executable, str(LANES_PY), "--root", str(repo), "run"], env=env, cwd=repo,
+                       capture_output=True, text=True, check=False, timeout=30)
+    assert p.returncode == 1
+    assert "FAIL usage" in p.stderr and "Traceback" not in p.stderr
