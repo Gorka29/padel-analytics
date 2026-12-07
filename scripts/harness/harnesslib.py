@@ -409,7 +409,12 @@ def evaluate_merge_gates(pr: dict, base: dict, account: str, cfg: dict) -> list[
             ok = False
         gate("task", ok, "" if ok else "ROADMAP ilegible en la cabeza")
 
-    gate("main-healthy", base.get("conclusion") == "success", f"base: {base.get('conclusion')}")
+    # Con la base en rojo sólo puede entrar el arreglo (`fix/`): sus checks, ya exigidos en verde, corren
+    # sobre la base más el arreglo. Sin conclusión conocida, o en otro estado, falla cerrado también para él.
+    conclusion = base.get("conclusion")
+    fixes_red_base = kind == "fix" and conclusion in ("failure", "timed_out")
+    gate("main-healthy", conclusion == "success" or fixes_red_base,
+         f"base: {conclusion}" + (" (se admite: PR fix/ que arregla la base)" if fixes_red_base else ""))
     return out
 
 
@@ -465,7 +470,10 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
 
     base = facts.get("base") or {}
     base_red = base.get("conclusion") in ("failure", "timed_out")
-    if base_red:
+    # Con el arreglo de la base ya abierto en un PR `fix/`, la fila 2 está hecha: el PR sigue su ciclo
+    # (QA, revisión, merge); repetir la fila 2 sólo relanzaría al mismo agente para decir que espera.
+    fix_in_flight = any(p["kind"] == "fix" for p in facts.get("prs", []))
+    if base_red and not fix_in_flight:
         act("2", "base-red", why="la base está en rojo: sin merges; clasificar el fallo (config→infra, "
             "código→dev en una rama fix/)", judgement=True)
 
@@ -520,7 +528,8 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
             act("14", "pr-review", [p["number"]], "sin veredicto para la cabeza actual")
     for p in green:
         if not p["draft"] and p["verdictAtHead"] == "APPROVED":
-            if base_red or base.get("inProgress"):
+            # Con la base en rojo sólo entra el PR que la arregla (`fix/`; su CI ya corre sobre base + arreglo).
+            if base.get("inProgress") or (base_red and p["kind"] != "fix"):
                 continue
             act("15", "merge" if cfg["merge"]["auto"] else "report-approved", [p["number"]],
                 "aprobado en la cabeza y checks en verde", fall=not cfg["merge"]["auto"])
@@ -547,9 +556,10 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
             if (task["tags"] & backlog.BLOCKING_TAGS) - allow:
                 continue
             workable.append(t)
-        undesigned = [t for t in workable if t not in designs]
+        # `replanteado`: diseño bloqueado, pero el PO ya cambió la tarea en el ROADMAP después; rediseña el TL.
+        undesigned = [t for t in workable if t not in designs or designs[t] == "replanteado"]
         if undesigned:
-            act("20", "tl design", undesigned, "tareas del sprint sin diseño")
+            act("20", "tl design", undesigned, "tareas del sprint sin diseño o replanteadas por el PO")
         ready = [t for t in workable if designs.get(t) == "listo"
                  and all(d in done for d in roadmap[t]["deps"])]
         if ready:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -233,6 +234,28 @@ def test_item_fp_changes_with_branch_sha():
     a = lc.item_fingerprints(_facts(), {"T-1": "s1"})
     b = lc.item_fingerprints(_facts(), {"T-1": "s2"})
     assert a["T-1"] != b["T-1"] and a["T-2"] == b["T-2"]
+
+
+def test_item_fp_changes_when_a_dependency_changes_status():
+    """Una tarea apartada por esperar a su dependencia vuelve al reparto cuando la dependencia cambia."""
+    f = _facts()
+    f["roadmap"] = [{"id": "T-1", "status": " ", "deps": ["T-3"]}, {"id": "T-2", "status": "x", "deps": []},
+                    {"id": "T-3", "status": "~", "deps": []}]
+    a = lc.item_fingerprints(f, {})
+    f["roadmap"][2]["status"] = "x"
+    b = lc.item_fingerprints(f, {})
+    assert a["T-1"] != b["T-1"] and a["T-2"] == b["T-2"]
+
+
+def test_item_fp_changes_when_its_roadmap_entry_is_rewritten():
+    """Un groom que cambia título, dependencias o etiquetas de la tarea cambia su huella."""
+    f = _facts()
+    f["roadmap"][0].update({"title": "Antes", "deps": ["T-2"], "tags": []})
+    a = lc.item_fingerprints(f, {})
+    for change in ({"title": "Después"}, {"deps": []}, {"tags": ["gpu"]}):
+        g = copy.deepcopy(f)
+        g["roadmap"][0].update(change)
+        assert lc.item_fingerprints(g, {})["T-1"] != a["T-1"], change
 
 
 def test_global_fp_ignores_today_and_branch():
