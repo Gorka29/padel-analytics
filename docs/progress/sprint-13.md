@@ -26,6 +26,8 @@
     - CPU: 1,00× y 1,003× (límite 1,05×).
     - En la revisión se añadió un test que mide el suelo contra `padel.sim`: un tramo corto de 36 f, semilla 2. Da la
       caja con el suelo y `[]` sin él.
+    - SC11 (reserva de QA, `burst_eval` con las semillas 36–47 en 3 órdenes): salidas **idénticas** antes y después,
+      PASS. La cifra no está en el diario de la tarea sino en el comentario de QA del PR #66 (QA-PASS sobre 4b1a4e0).
 - **No hecho:**
   - **T-224** (`[~]` desde el 2026-12-06, mecanismo revertido; código en `cf3740b`). (a) se cumplía con V1: los
     eventos de más con L ≥ 5 en `edge` + `edge_end` bajaban de **136 → 58** (−57 %, 0–11) y de **125 → 82** (−34 %,
@@ -38,9 +40,7 @@
     - **Por qué no se avanzó:** el bloqueo es técnico, no de GPU ni de datos. La tarea de seguimiento que proponía el
       diario necesitaba una incidencia de Jira nueva para entrar en el ROADMAP.
   - **T-216** sigue `[~]`: se cierra cuando se resuelva T-224.
-- **Sin verificar:** SC11 de T-219 (`burst_eval` con la reserva 36–47) no tiene cifra en el diario. El QA-PASS de la
-  cabeza del PR #66 cubre la tarea, pero aquí no hay número que citar. Tampoco hay en el repo cifras de T-224 sobre
-  36–47, porque no se llegó a entregar.
+- **Sin verificar:** no hay en el repo cifras de T-224 sobre la reserva 36–47, porque no se llegó a entregar.
 - **CI:** `main` en 74a2499, en verde según la foto del 2026-12-07.
 - **Lecciones:**
   - Una regla de parada escrita en el diseño antes de medir funcionó: T-224 se paró en la precriba sin gastar
@@ -48,7 +48,8 @@
   - Partir una tarea cuando el diseño dice que no cabe (T-219 → mecanismo B solo) dejó entregar la mitad que cabía
     en un sprint.
   - Exigir una incidencia de Jira por tarea frena el trabajo autónomo. Tres altas siguen esperando: T-228, T-229 y
-    la propuesta de T-219 sobre el suelo en tramos muy cortos.
+    T-230 (control negativo del suelo de T-219 en tramos cortos, propuesta de la revisión del PR #66). Las tres
+    tienen texto y criterio en «Pendientes de alta» del ROADMAP.
 
 ## Sprint 14 (2026-12-07 → 2026-12-14)
 
@@ -68,14 +69,14 @@ ráfaga larga. Sin GPU ni datos.
   ronda 3), no del desarrollador.
 - **Por qué sólo una tarea:** `backlog.py next` no devuelve ninguna elegible. El resto del backlog lleva `#human`,
   `#gpu`, `#data` o `#hold`, o depende de tareas que los llevan, y no se ha permitido ninguna etiqueta. Las altas
-  T-228 y T-229 esperan su incidencia de Jira.
+  T-228, T-229 y T-230 esperan su incidencia de Jira.
 
 ## Para el usuario
 
-- **Jira:** hacen falta incidencias para T-228 (grado 3) y T-229 (cajas de 3 f entre outliers). Su texto está en
-  «Pendientes de alta», bajo T-219 en el ROADMAP. La otra opción es decidir que `test_real_map_matches_roadmap` deje
+- **Jira:** hacen falta incidencias para T-228 (grado 3), T-229 (cajas de 3 f entre outliers) y T-230 (control
+  negativo del suelo de T-219 en tramos cortos). Su texto está en «Pendientes de alta», bajo T-219 en el ROADMAP. La otra opción es decidir que `test_real_map_matches_roadmap` deje
   de exigirlas. Además, hay que confirmar que SCRUM-123 corresponde a T-231.
 - **T-227:** mover el pod al Network Volume con el runbook de T-226. Con eso se verifican T-225 y T-226 en un pod
   real.
-- **Trabajo autónomo:** después de T-224 no queda nada sin etiquetas. Para seguir hace falta dar de alta T-228/T-229,
+- **Trabajo autónomo:** después de T-224 no queda nada sin etiquetas. Para seguir hace falta dar de alta T-228/T-229/T-230,
   hacer T-227/T-162, grabar partidos (T-204, T-120) o permitir etiquetas con `--allow`.
