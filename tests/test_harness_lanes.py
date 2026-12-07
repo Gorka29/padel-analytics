@@ -708,6 +708,35 @@ def test_needs_human_pr_is_notified_once_per_head(tmp_path):
     assert all("https://github.com/o/r/pull/64" in n for n in notes)
 
 
+def test_pending_pr_checks_wait_instead_of_parking(tmp_path):
+    """Sólo queda esperar el CI de un PR (fila 23 con elementos): no aparca ni avisa; sigue mirando cada POLL y
+    lanza en cuanto la foto cambia, aunque pasen más vueltas que STALL_ROUNDS con la misma huella."""
+    pr = {"number": 71, "task": "T-1", "headSha": "h1", "labels": ["dev-done"], "checks": "pending"}
+    ci = _snap([("23", [71])], prs=[pr])
+    snaps = [ci, ci, ci, ci, ci, _snap([("21", ["T-2"])]), {**IDLE, "after_steps": 1}]
+    repo, env = _rig(tmp_path, {"T-2": [_ok("21", "T-2")]}, snaps)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert len(_calls(tmp_path)) == 1
+    # El único aparcamiento es el del final (IDLE), no la espera del CI.
+    assert _titles(tmp_path) == ["Harness parado: necesita tu ayuda"]
+    log = _lanes_log(repo)
+    assert log.count("espero el CI del PR #71") == 1
+    assert log.count("APARCADO:") == 1
+
+
+def test_pending_pr_checks_park_after_hold_max(tmp_path):
+    """Un CI de PR que no termina nunca no deja el repartidor esperando para siempre: tras HOLD_MAX aparca con
+    el número del PR en el motivo."""
+    pr = {"number": 71, "task": "T-1", "headSha": "h1", "labels": [], "checks": "pending"}
+    repo, env = _rig(tmp_path, {}, [_snap([("23", [71])], prs=[pr])], HOLD_MAX="0.3")
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert _titles(tmp_path) == ["Harness parado: necesita tu ayuda"]
+    blocked = (repo / ".harness" / "BLOCKED.md").read_text()
+    assert "CI del PR #71" in blocked and "HOLD_MAX" in blocked
+
+
 def test_idle_counts_as_failure(tmp_path):
     repo, env = _rig(tmp_path, {"T-1": [_verdict("21", "T-1", "idle")] * 5}, [_snap([("21", ["T-1"])])])
     p = _run(repo, env)

@@ -11,7 +11,9 @@ Variables de entorno (las compartidas con `dev_loop.sh` significan lo mismo):
 
   KILL_GRACE (10): segundos entre el INT y el KILL de un paso que vence ITER_TIMEOUT o que se corta al salir.
   HOLD_MAX (2 × ITER_TIMEOUT): segundos que puede durar el freno tras un merge (esperando el CI de la base) antes
-  de aparcar con aviso; el motivo lleva el último error de fetch o el estado de la base.
+  de aparcar con aviso; el motivo lleva el último error de fetch o el estado de la base. También es el tope de la
+  espera al CI de un PR abierto (fila 23) cuando no hay nada más que lanzar: esa espera no cuenta como vuelta
+  parada ni aparca, mira cada POLL y relanza en cuanto el CI termina.
 
 Salidas: 0 STOP; 1 error de arranque; 3 presupuesto semanal; 4 aparcado sin cambios tras PARK_MAX_CHECKS;
 6 bloqueo ocupado o perdido; 128 + señal al cortarlo: 130 SIGINT (Ctrl-C), 143 SIGTERM, 129 SIGHUP.
@@ -164,6 +166,9 @@ class Dispatcher:
         self.merge_pending = False
         self.hold_since: float | None = None  # desde cuándo espera el CI de la base tras el merge
         self.hold_reason = "el CI de la base aún no ha terminado"
+        self.ci_prs: list = []  # PR con checks pendientes de la última foto (fila 23)
+        self.ci_since: float | None = None  # desde cuándo sólo queda esperar ese CI
+        self.ci_logged: list = []
         self.mode = "run"  # run | park | auth
         self.park_fp: str | None = None
         self.park_checks = 0
@@ -481,6 +486,8 @@ class Dispatcher:
         if snap is None:
             return False
         facts = snap.get("facts") or {}
+        self.ci_prs = sorted({i for a in snap["actions"] if a.get("row") == "23" for i in a.get("items") or []},
+                             key=str)
         self.passthrough(snap["actions"])
         item_fps = core.item_fingerprints(facts, self.branch_shas())
         for key in sorted(self.pending_park):
@@ -622,9 +629,25 @@ class Dispatcher:
                             f"{self.hold_reason}{self._snap_note()}", gfp)
             return
         if launched or self.procs or self.st.hold or self.st.paused_until > now:
-            self.stall, self.stall_fp = 0, None
+            self.stall, self.stall_fp, self.ci_since, self.ci_logged = 0, None, None, []
             return
-        self.stall = self.stall + 1 if gfp == self.stall_fp else 1
+        if self.ci_prs:
+            # Sólo queda esperar el CI de uno o más PR: no es un bloqueo. Se sigue mirando cada POLL (no cada
+            # PARK_SLEEP) para relanzar en cuanto termine; con HOLD_MAX de tope por si el CI no acaba nunca.
+            self.stall, self.stall_fp = 0, None
+            prs = ", ".join(f"#{n}" for n in self.ci_prs)
+            if self.ci_since is None:
+                self.ci_since = now
+            if self.ci_prs != self.ci_logged:
+                self.ci_logged = list(self.ci_prs)
+                self.log(f"espero el CI del PR {prs}: no hay nada más que lanzar")
+            if now - self.ci_since > self.k.hold_max:
+                self.ci_since, self.ci_logged = None, []
+                self.enter_park(f"el CI del PR {prs} dura más de HOLD_MAX ({self.k.hold_max:g} s)"
+                                f"{self._snap_note()}", gfp)
+            return
+        self.ci_since, self.ci_logged = None, []
+        self.stall =self.stall + 1 if gfp == self.stall_fp else 1
         self.stall_fp = gfp
         if self.stall >= self.k.stall_rounds:
             self.stall, self.stall_fp = 0, None
