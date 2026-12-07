@@ -514,7 +514,11 @@ def test_select_bursts_caps_nulled_fraction():
     # con solapes sigue ganando la de mayor puntuación
     assert _select_bursts([(5.0, 5, 12), (9.0, 8, 15)], valid, EventParams(burst_max_frac=0)) == [(8, 15)]
     # tramo de 40 válidas (tope 10): una caja sola de 11 válidas no se acepta
-    assert _select_bursts([(1.0, 5, 16)], np.ones(40, bool), EventParams(burst_max_frac=0.25)) == []
+    # T-219, decisión del PO: la fórmula por fracción pura se fija con `burst_cap_min_valid=0` (interruptor que
+    # reproduce `main`); con los valores por defecto el suelo (48) sube el tope a 12 y la caja sí se acepta.
+    assert _select_bursts([(1.0, 5, 16)], np.ones(40, bool),
+                          EventParams(burst_max_frac=0.25, burst_cap_min_valid=0)) == []
+    assert _select_bursts([(1.0, 5, 16)], np.ones(40, bool), EventParams()) == [(5, 16)]
     # con NaN dentro de la caja cuentan sólo sus válidas: 11 posiciones, 7 NaN -> 4 de 33 válidas (tope 8,25)
     v = np.ones(40, bool)
     v[7:14] = False
@@ -531,6 +535,81 @@ def test_burst_max_frac_limits_nulled_fraction_in_find_bursts(cam):
     assert box == [] and nulled / valid.sum() <= prm.burst_max_frac
     box = _find_bursts(t, uv, EventParams())
     assert len(box) == 1 and abs(box[0][0] - 11) <= 1 and abs(box[0][1] - 18) <= 1, box
+
+
+# ------------------------------------------------------------------ T-219: suelo del tope de anulados
+
+
+def _select_bursts_main(found, valid, prm):
+    """Copia literal de `_select_bursts` de `main` (b65b924), sin el suelo `burst_cap_min_valid`."""
+    cap = prm.burst_max_frac * int(valid.sum()) if prm.burst_max_frac > 0 else np.inf
+    out: list[tuple[int, int]] = []
+    used = 0
+    for _score, a, b in sorted(found, reverse=True):
+        if not all(b <= a2 or a >= b2 for a2, b2 in out):
+            continue
+        n = int(valid[a + 1 : b + 1].sum())
+        if used + n > cap:
+            continue
+        out.append((a, b))
+        used += n
+    return out
+
+
+def test_t219_floor_accepts_box_in_short_run():
+    """SC1 (T-219): caja de 11 válidas en un tramo de 36 (tope 0,25·36 = 9): con el suelo (48 -> tope 12) se
+    acepta; con `burst_cap_min_valid=0` (fórmula de `main`) se rechaza."""
+    valid = np.ones(36, bool)
+    assert _select_bursts([(1.0, 5, 16)], valid, EventParams()) == [(5, 16)]
+    assert _select_bursts([(1.0, 5, 16)], valid, EventParams(burst_cap_min_valid=0)) == []
+
+
+def test_t219_floor_finds_true_box_in_short_sim_run(cam):
+    """SC1 (T-219) contra `padel.sim`: `_burst_case` (semilla 2, ráfaga de 12 f desde f12) recortado a 36 f
+    desde f8 (33 válidas, ráfaga en 3..15 con ~11 válidas > tope 0,25·33 = 8,25). Con el suelo se halla la caja
+    verdadera (±1 f); con `burst_cap_min_valid=0` (fórmula de `main`) no queda ninguna."""
+    t, uv, _ = _burst_case(cam, 2, 12, 12)
+    t, uv = t[8:44], uv[8:44]
+    assert len(t) == 36
+    valid = ~np.isnan(uv[:, 0])
+    assert valid.sum() == 33 and valid[4:16].sum() > 0.25 * valid.sum()
+    box = _find_bursts(t, uv, EventParams())
+    assert len(box) == 1 and abs(box[0][0] - 3) <= 1 and abs(box[0][1] - 15) <= 1, box
+    assert _find_bursts(t, uv, EventParams(burst_cap_min_valid=0)) == []
+
+
+def test_t219_cap_still_acts_in_long_run():
+    """SC2 (T-219): con los valores por defecto el tope sigue actuando en tramos largos (60 válidas, tope 15)."""
+    valid = np.ones(60, bool)
+    cands = [(30.0, 5, 12), (20.0, 22, 29), (10.0, 40, 47)]  # 7 válidas cada una, 21 > 15
+    out = _select_bursts(cands, valid, EventParams())
+    assert out == [(5, 12), (22, 29)]
+    assert sum(int(valid[a + 1 : b + 1].sum()) for a, b in out) <= 15
+
+
+def test_t219_switch_off_equals_main():
+    """SC3 (T-219): con `burst_cap_min_valid=0`, `_select_bursts` es idéntico al de `main` en los casos de SC6 de
+    T-215 y en 300 casos aleatorios (tramos de 10-80 con NaN, 0-5 cajas solapadas o no, varios topes)."""
+    v60 = np.ones(60, bool)
+    cands = [(30.0, 5, 12), (20.0, 22, 29), (10.0, 40, 47)]
+    v40 = np.ones(40, bool)
+    vnan = np.ones(40, bool)
+    vnan[7:14] = False
+    cases = [(cands, v60, 0.25), (cands, v60, 0), (cands, v60, 1.0),
+             ([(5.0, 5, 12), (9.0, 8, 15)], v60, 0), ([(1.0, 5, 16)], v40, 0.25), ([(1.0, 5, 16)], vnan, 0.25)]
+    rng = np.random.default_rng(219)
+    for _ in range(300):
+        n = int(rng.integers(10, 81))
+        valid = rng.random(n) > rng.choice([0.0, 0.2, 0.5])
+        found = []
+        for _k in range(int(rng.integers(0, 6))):
+            a = int(rng.integers(0, n - 1))
+            b = int(min(n - 1, a + rng.integers(1, 13)))
+            found.append((float(rng.random() * 100), a, b))
+        cases.append((found, valid, float(rng.choice([0, 0.05, 0.25, 1]))))
+    for found, valid, frac in cases:
+        prm = EventParams(burst_max_frac=frac, burst_cap_min_valid=0)
+        assert _select_bursts(found, valid, prm) == _select_bursts_main(found, valid, prm), (found, frac)
 
 
 # ------------------------------------------------------------------ T-213: contactos gemelos
