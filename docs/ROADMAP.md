@@ -813,7 +813,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Pendientes de alta (PO, 2026-12-06).** Todavía no son tareas: `test_real_map_matches_roadmap` (gate) exige que
   cada tarea del ROADMAP tenga incidencia en `docs/harness/jira_map.json`. Cuando el usuario cree las incidencias, el
   PO las pasa a líneas de tarea con este texto. T-229 **ya no es «tope»**: el tope se queda en T-219. La propuesta
-  HIGH-2 de `docs/progress/T-224.md` («T-NNN») tomará el siguiente ID libre (T-230) cuando se dé de alta.
+  HIGH-2 de `docs/progress/T-224.md` («T-NNN») ya no se da de alta: pasa a la ronda 3 de T-224 (PO, 2026-12-07).
   - T-228 — Eventos de pelota: cajas falsas del cúbico y potencia con huecos (grado 3, mecanismo A del diseño de
     T-219) (deps: T-219). Todo en `padel.sim`, sin datos. «Antes» = `main` al partir, salvo en (a) (d383107) y en (c)
     y (f2) (umbrales absolutos). Interruptor `burst_cubic_guard`; con él apagado, `_find_bursts` no entra en ninguna
@@ -881,7 +881,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del diario, que miden un hueco: son control de regresión, nunca evidencia de mejora, ni ellas ni las sumas que las incluyen); (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
-- [~] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+- [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+  **Ronda 3 (PO, review del sprint 13, 2026-12-07): reabierta para buscar la guarda HIGH-2.** El bloqueo de las
+  rondas 1–2 es técnico (ninguna guarda HIGH-2 probada sirve), no de GPU ni de datos, así que se sigue en esta misma
+  tarea en vez de en la «T-NNN» propuesta en el diario, que no tiene incidencia de Jira. Lo que cambia:
+  - **Diseño nuevo antes de tocar código.** El diseño de las rondas 1–2 (`docs/designs/T-224.md`, rama
+    `task/T-224-semicajas-borde`) está agotado: su regla de parada ya saltó. El TL escribe la ronda 3 y el desarrollador
+    no implementa sobre la escalera H2a/H2b/H2c. Punto de partida: el código de `cf3740b` (V1 y guarda de la ronda 1).
+  - **Como mucho 3 guardas candidatas, fijadas en el diseño antes de ver cifras** (sin barridos ni umbrales
+    reajustados contra 0–23). Entre ellas, las dos ideas del diario: contraste de modelos sobre toda la ventana
+    («ráfaga larga con contactos» frente a «semicaja»), y no adoptar la semicaja si hay otro escalón real a ≤ N f del
+    borde cerrado, con N fijado en el diseño.
+  - **Precriba antes de la medida completa**, con las cifras en el diario. Para cada candidata: cuántos de los 22 casos
+    HIGH-2 de la ronda 2 rechaza, si conserva E1 (`[(-1, 6)]`) y E2 (`[(52, 59)]`), y cuántas de las 43 semicajas de SC1
+    pierde. Pasa a la medida completa la primera candidata que conserve E1 y E2, rechace ≥ 20 de 22 y pierda ≤ 21 de 43.
+  - **«Antes»:** `main` al partir (74a2499 o posterior, con T-219), medido entero antes de tocar `src/`. Incluye `neigh`
+    −12 y `mirror` en 0–11 y 12–23, que faltaron en la ronda 1; si una orden pasa del tope de tiempo, se parte por
+    posiciones. El criterio de aceptación sigue siendo (a)–(f) de abajo, con los mismos umbrales.
+  - **Si no cabe en un paso de 60 min,** el TL lo dice en el diseño y la ronda se parte en dos pasos de la misma tarea:
+    precriba y medida.
+  - **Parada definitiva:** si ninguna candidata pasa la precriba, o la que pasa no cumple a la vez (a), (b) y (c), se
+    revierte `src/` y la tarea vuelve a `[~]`, ya sin más rondas autónomas. Se retoma sólo con vídeo real (T-120). La
+    tabla de candidatas va al diario.
   **Parada (2026-12-06, precriba del diseño):** (a) se cumple con V1 (136 → 58 y 125 → 82 eventos de más, ningún acierto baja),
   pero ninguna guarda HIGH-2 cumple a la vez E1/E2 y rechazar los 22 casos: la de la ronda 1 sube SC4 en las seis celdas; H2a
   rechaza 7 de 22 y H2b/H2c rechazan 20 de 22 pero también las semicajas de E1/E2 y las 43 de SC1. Sin mecanismo entregado
