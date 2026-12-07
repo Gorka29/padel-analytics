@@ -100,6 +100,12 @@ class EventParams:
     # válidas del tramo que pueden anular las cajas (adimensional; ≤ 0 lo desactiva).
     burst_poly_deg: int = 3
     burst_max_frac: float = 0.25
+    # T-219: suelo del tope. El tope es `burst_max_frac` · max(válidas del tramo, `burst_cap_min_valid`), así que
+    # en tramos de menos de `burst_cap_min_valid` válidas cabe una caja real larga (48 = 4·`burst_max_frames`:
+    # la caja más larga posible, 12 válidas, cabe bajo el tope 0,25 en cualquier tramo). 0 reproduce `main`
+    # (tope por fracción pura). Se cuenta en observaciones, no en segundos: depende de los fps igual que
+    # `burst_max_frames` (48 válidas ≈ 1,6 s a 30 fps, 0,8 s a 60 fps). Sin ajustar contra (d)/(g): sale de 4·12.
+    burst_cap_min_valid: int = 48
     # T-223: ráfaga con el detector enganchado a una posición FIJA (no un desplazamiento Δ de la trayectoria):
     # `_burst_score` prueba además «polinomio sin pico libre + posición constante en la caja» (con ≥ `min_side`
     # válidas dentro y a cada lado, así que ninguna caja toca el primer ni el último fotograma del tramo).
@@ -466,7 +472,7 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     Con `burst_static` (T-223) «ráfaga» también puede ser posición fija en la caja (ver `_burst_score`).
     Los modelos usan un polinomio de grado `burst_poly_deg` (T-215) y la caja mide ≤ `burst_max_frames`.
     Con solapes se queda la de mayor puntuación y las cajas no anulan más de `burst_max_frac` de las observaciones
-    válidas del tramo (`_select_bursts`). `burst_k = 0` desactiva (devuelve [])."""
+    válidas del tramo, contando al menos `burst_cap_min_valid` (T-219: suelo para tramos cortos; `_select_bursts`). `burst_k = 0` desactiva (devuelve [])."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
@@ -517,8 +523,10 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
 def _select_bursts(found: list[tuple[float, int, int]], valid: np.ndarray,
                    prm: EventParams) -> list[tuple[int, int]]:
     """De mayor a menor puntuación, acepta la caja `(a, b]` si no solapa con las aceptadas y las observaciones
-    válidas anuladas en total no superan `burst_max_frac` · válidas del tramo (≤ 0: sin tope). Nunca recorta."""
-    cap = prm.burst_max_frac * int(valid.sum()) if prm.burst_max_frac > 0 else np.inf
+    válidas anuladas en total no superan `burst_max_frac` · max(válidas del tramo, `burst_cap_min_valid`)
+    (≤ 0: sin tope; el suelo sólo sube el tope y con `burst_cap_min_valid=0` es la fórmula de T-215). Nunca recorta."""
+    cap = (prm.burst_max_frac * max(int(valid.sum()), prm.burst_cap_min_valid)
+           if prm.burst_max_frac > 0 else np.inf)
     out: list[tuple[int, int]] = []
     used = 0
     for _score, a, b in sorted(found, reverse=True):
