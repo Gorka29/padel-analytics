@@ -564,6 +564,20 @@ def test_t219_floor_accepts_box_in_short_run():
     assert _select_bursts([(1.0, 5, 16)], valid, EventParams(burst_cap_min_valid=0)) == []
 
 
+def test_t219_floor_finds_true_box_in_short_sim_run(cam):
+    """SC1 (T-219) contra `padel.sim`: `_burst_case` (semilla 2, ráfaga de 12 f desde f12) recortado a 36 f
+    desde f8 (33 válidas, ráfaga en 3..15 con ~11 válidas > tope 0,25·33 = 8,25). Con el suelo se halla la caja
+    verdadera (±1 f); con `burst_cap_min_valid=0` (fórmula de `main`) no queda ninguna."""
+    t, uv, _ = _burst_case(cam, 2, 12, 12)
+    t, uv = t[8:44], uv[8:44]
+    assert len(t) == 36
+    valid = ~np.isnan(uv[:, 0])
+    assert valid.sum() == 33 and valid[4:16].sum() > 0.25 * valid.sum()
+    box = _find_bursts(t, uv, EventParams())
+    assert len(box) == 1 and abs(box[0][0] - 3) <= 1 and abs(box[0][1] - 15) <= 1, box
+    assert _find_bursts(t, uv, EventParams(burst_cap_min_valid=0)) == []
+
+
 def test_t219_cap_still_acts_in_long_run():
     """SC2 (T-219): con los valores por defecto el tope sigue actuando en tramos largos (60 válidas, tope 15)."""
     valid = np.ones(60, bool)
