@@ -1,7 +1,7 @@
 {
   "id": 15,
-  "goal": "Eventos de pelota tras T-219: primero comprobar con padel.sim que el suelo burst_cap_min_valid no anula datos reales en tramos cortos de 16-32 válidas (T-230, con tope duro si hace falta) y después quitar las cajas falsas del cúbico sin perder potencia con huecos (T-228, grado 3 con interruptor). Sin GPU ni datos.",
+  "goal": "Eventos de pelota tras T-219: comprobar con padel.sim que el suelo burst_cap_min_valid no anula datos reales en tramos cortos de 16-32 válidas (T-230, con tope duro si hace falta). Al cerrarse T-230 ([x] o [~]) el PO mete T-228 (grado 3 con interruptor) en el sprint, con «antes» = main en ese momento. Sin GPU ni datos.",
   "start": "2026-12-07",
   "end": "2026-12-14",
-  "tasks": ["T-230", "T-228"]
+  "tasks": ["T-230"]
 }

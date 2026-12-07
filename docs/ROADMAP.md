@@ -839,7 +839,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   defecto.
   **Precisión (PO, plan del sprint 15, 2026-12-07):** T-230 va antes y puede tocar `ball_events.py` (tope duro de
   su (c)): T-228 se diseña cuando T-230 esté mergeada o `[~]`, y su «antes» es `main` en ese momento. El diseño parte
-  del mecanismo A de la rama `task/T-219-cajas-grado3-tope` y se rehace sobre ese `main`.
+  del mecanismo A de la rama `task/T-219-cajas-grado3-tope` y se rehace sobre ese `main`. Para que el flujo lo
+  respete, T-228 no está en `sprint.json` al abrir el sprint 15: el PO la mete en el groom o review que siga al
+  cierre de T-230 (`[x]` o `[~]`).
 - [ ] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
   Son las que la V2 de T-228 deja: cajas de 3 f entre dos outliers separados 4 f (precriba del TL: 19 falsas en
   `outliers=3` 8–23 frente a 10 en d383107). Todo en `padel.sim`, sin datos; cifras en `docs/progress/T-229.md`.
