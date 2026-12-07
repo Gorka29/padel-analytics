@@ -813,7 +813,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Pendientes de alta (PO, 2026-12-06).** Todavía no son tareas: `test_real_map_matches_roadmap` (gate) exige que
   cada tarea del ROADMAP tenga incidencia en `docs/harness/jira_map.json`. Cuando el usuario cree las incidencias, el
   PO las pasa a líneas de tarea con este texto. T-229 **ya no es «tope»**: el tope se queda en T-219. La propuesta
-  HIGH-2 de `docs/progress/T-224.md` («T-NNN») tomará el siguiente ID libre (T-230) cuando se dé de alta.
+  HIGH-2 de `docs/progress/T-224.md` («T-NNN») ya no se da de alta: pasa a la ronda 3 de T-224 (PO, 2026-12-07).
+  Por eso T-230, que tenía reservado, queda libre y lo toma el control de tramos cortos de T-219 (PO, 2026-12-07).
   - T-228 — Eventos de pelota: cajas falsas del cúbico y potencia con huecos (grado 3, mecanismo A del diseño de
     T-219) (deps: T-219). Todo en `padel.sim`, sin datos. «Antes» = `main` al partir, salvo en (a) (d383107) y en (c)
     y (f2) (umbrales absolutos). Interruptor `burst_cubic_guard`; con él apagado, `_find_bursts` no entra en ninguna
@@ -840,6 +841,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     8–23 frente a 10 en d383107). Criterio: (a) en `outliers=3` 8–23 ≤ lo que dé d383107 con `--false`. Sin bajar
     (d) en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y
     (f2) de T-228 se conservan, y la CPU queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
+  - T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219).
+    Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
+    tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
+    falsas ni contactos reales seguidos en tramos así. Todo en `padel.sim`, sin datos. «Antes» = `main` al partir.
+    (a) Un escenario versionado de `padel.sim`: ≥ 80 tramos de 16 a 32 válidas, con contactos reales seguidos (dos
+    a ≤ 8 f) y con `outliers=3`, semilla fija. Mide, con los valores por defecto frente a `burst_cap_min_valid=0`:
+    observaciones buenas anuladas, botes y paredes perdidos frente al ground truth y eventos de más. Cifras en
+    `docs/progress/T-230.md`; dos ejecuciones dan la misma salida.
+    (b) Si con los valores por defecto las tres cifras de (a) son ≤ que con `burst_cap_min_valid=0`, la tarea se
+    cierra con la medida y un test del gate que fija esa comparación en un tramo de 16–32 válidas.
+    (c) Si alguna es mayor, se añade un tope duro por longitud con interruptor que, apagado, reproduce `main` bit a
+    bit (test). Con él, las tres cifras de (a) quedan ≤ que con `burst_cap_min_valid=0`; (f1) de T-219 se mantiene
+    (N=40 ≥ 64/60, N=32 ≥ 21/22, `bad` = 0); (d) y (e) como en T-219, con la reserva de QA en 36–47. Si no se
+    cumple todo a la vez: `[~]` con la tabla de variantes.
 - [x] T-231 — Harness: latido y liberación de `sprint.lock` sin carrera con otra ejecución (base en rojo) (deps: —)
   Origen: CI de `main` en rojo (run 47703345456 sobre 113b04c, sólo docs; af67e94 en verde):
   `tests/test_harness_lanes.py::test_heartbeat_not_owner_exits_6_keeping_lock` falla de forma intermitente con el
@@ -881,11 +896,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del diario, que miden un hueco: son control de regresión, nunca evidencia de mejora, ni ellas ni las sumas que las incluyen); (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
-- [~] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
-  **Parada (2026-12-06, precriba del diseño):** (a) se cumple con V1 (136 → 58 y 125 → 82 eventos de más, ningún acierto baja),
+- [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+  **Ronda 3 (PO, review del sprint 13, 2026-12-07): reabierta para buscar la guarda HIGH-2.** El bloqueo de las
+  rondas 1–2 es técnico (ninguna guarda HIGH-2 probada sirve), no de GPU ni de datos, así que se sigue en esta misma
+  tarea en vez de en la «T-NNN» propuesta en el diario, que no tiene incidencia de Jira. Lo que cambia:
+  - **Diseño nuevo antes de tocar código.** El diseño de las rondas 1–2 (`docs/designs/T-224.md`, rama
+    `task/T-224-semicajas-borde`) está agotado: su regla de parada ya saltó. El TL escribe la ronda 3 y el desarrollador
+    no implementa sobre la escalera H2a/H2b/H2c. Punto de partida: el código de `cf3740b` (V1 y guarda de la ronda 1).
+  - **Como mucho 3 guardas candidatas, fijadas en el diseño antes de ver cifras** (sin barridos ni umbrales
+    reajustados contra 0–23). Entre ellas, las dos ideas del diario: contraste de modelos sobre toda la ventana
+    («ráfaga larga con contactos» frente a «semicaja»), y no adoptar la semicaja si hay otro escalón real a ≤ N f del
+    borde cerrado, con N fijado en el diseño.
+  - **Precriba antes de la medida completa**, con las cifras en el diario. Para cada candidata: cuántos de los 22 casos
+    HIGH-2 de la ronda 2 rechaza, si conserva E1 (`[(-1, 6)]`) y E2 (`[(52, 59)]`), y cuántas de las 43 semicajas de SC1
+    pierde. Pasa a la medida completa la primera candidata que conserve E1 y E2, rechace ≥ 20 de 22 y pierda ≤ 21 de 43.
+  - **«Antes»:** `main` al partir (74a2499 o posterior, con T-219), medido entero antes de tocar `src/`. Incluye `neigh`
+    −12 y `mirror` en 0–11 y 12–23, que faltaron en la ronda 1; si una orden pasa del tope de tiempo, se parte por
+    posiciones. El criterio de aceptación sigue siendo (a)–(f) de abajo, con los mismos umbrales.
+  - **Si no cabe en un paso de 60 min,** el TL lo dice en el diseño y la ronda se parte en dos pasos de la misma tarea:
+    precriba y medida.
+  - **Parada definitiva:** si ninguna candidata pasa la precriba, o la que pasa no cumple a la vez (a), (b) y (c), se
+    revierte `src/` y la tarea vuelve a `[~]`, ya sin más rondas autónomas. Se retoma sólo con vídeo real (T-120). La
+    tabla de candidatas va al diario.
+  **Histórico (rondas 1–2; superado por la ronda 3 de arriba). Parada (2026-12-06, precriba del diseño):** (a) se cumple con V1 (136 → 58 y 125 → 82 eventos de más, ningún acierto baja),
   pero ninguna guarda HIGH-2 cumple a la vez E1/E2 y rechazar los 22 casos: la de la ronda 1 sube SC4 en las seis celdas; H2a
   rechaza 7 de 22 y H2b/H2c rechazan 20 de 22 pero también las semicajas de E1/E2 y las 43 de SC1. Sin mecanismo entregado
-  (mecanismo revertido: `src/` y `tests/` iguales que `main`; el código queda en `cf3740b`); diario en `docs/progress/T-224.md`. Propuesta de tarea nueva (HIGH-2) para el PO al final de `docs/progress/T-224.md`.
+  (mecanismo revertido: `src/` y `tests/` iguales que `main`; el código queda en `cf3740b`); diario en `docs/progress/T-224.md`. La propuesta de tarea nueva (HIGH-2) del final de `docs/progress/T-224.md` no se da de alta: pasa a la ronda 3.
   Parte C de T-216 (parte de 29f9856 y a5615ed), con HIGH-1 y HIGH-2. «Antes» y escenarios como en T-223, remedidos
   sobre `main` si T-223 cambió `src/`. Referencia de T-222, sin T-223: eventos de más con L ≥ 5 en `displaced`
   `edge` + `edge_end`, 136 (0–11) y 125 (12–23); HIGH-2, cajas mayoritariamente reales, inicio L = 14/16/20: 3/8/6,

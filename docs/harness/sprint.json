@@ -1,7 +1,7 @@
 {
-  "id": 13,
-  "goal": "Terminar los eventos de pelota que quedan sin datos reales: ráfagas pegadas al borde del tramo sin anular datos buenos (T-224, cierra T-216) y, después, que el tope de anulados no pierda ráfagas reales en tramos cortos (T-219, mecanismo B; el grado 3 pasa a T-228, pendiente de alta en Jira); sin GPU ni datos.",
-  "start": "2026-12-06",
-  "end": "2026-12-13",
-  "tasks": ["T-231", "T-224", "T-219"]
+  "id": 14,
+  "goal": "Ronda 3 de T-224: encontrar una guarda HIGH-2 que deje entregar las semicajas de borde (eventos de más con L >= 5 en edge + edge_end, -30 % sin bajar aciertos) sin que la semicaja anule datos reales junto a una ráfaga larga; diseño nuevo, como mucho 3 candidatas fijadas de antemano y parada definitiva si ninguna cumple. Sin GPU ni datos.",
+  "start": "2026-12-07",
+  "end": "2026-12-14",
+  "tasks": ["T-224"]
 }
