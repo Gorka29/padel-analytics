@@ -741,7 +741,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   nueva desde `main` con lo aprovechable de la existente. Se cierra cuando se resuelvan las tres. Los tests
   herméticos que el diario de la rama llamaba «T-222» no están dados de alta y ese ID ya no es suyo.
   Los controles de T-222 a T-224 sobre fd95113 dependen de ese commit, que sólo existe en este equipo (rama local).
-- [ ] T-219 — Eventos de pelota: tope de anulados con suelo de válidas para no perder ráfagas reales en tramos cortos (deps: T-215)
+- [x] T-219 — Eventos de pelota: tope de anulados con suelo de válidas para no perder ráfagas reales en tramos cortos (deps: T-215)
   **División (PO, groom del sprint 13, 2026-12-06).** El diseño del TL (rama `task/T-219-cajas-grado3-tope`,
   `Estado: bloqueado`) separa dos mecanismos independientes que juntos no caben en un paso de 60 min. T-219 se
   queda con el mecanismo B (tope, criterio (f1)), que cabe solo y tiene ya su precriba. El mecanismo A (grado 3:
