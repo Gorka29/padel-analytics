@@ -11,7 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pytest
-from ball_scenarios import FPS, evaluate, random_shot, shots
+from ball_scenarios import FPS, evaluate, random_shot, short_run_case, shots
 
 import padel.tracking.ball_events as be
 from padel.court import CourtCalibration
@@ -1033,3 +1033,71 @@ def test_t223_regressions_neighbour_mirror_and_cap(cam, calib):
         assert _find_bursts(t, uv, EventParams()) == _find_bursts(t, uv, _OFF), (seed, kind)
     t, uv, _ = _burst_fixed_case(cam, 0, 12, 7, "static")
     assert _find_bursts(t, uv, EventParams(burst_max_frac=0.05)) == []
+
+
+# ------------------------------------------------------------------ T-230: control negativo del suelo en tramos cortos
+
+
+def _t230_match(got, events) -> int:
+    """Aciertos uno a uno (mismo tipo y pared, |dt|·30 <= 2), como `match_events` del banco de experimentos."""
+    used: set[int] = set()
+    n = 0
+    for e in events:
+        k = "bounce" if e.kind == "bounce" else "wall"
+        c = [(abs(p.t - e.t) * FPS, j) for j, p in enumerate(got)
+             if j not in used and p.kind == k and abs(p.t - e.t) * FPS <= 2.0 and (k == "bounce" or p.wall == e.wall)]
+        if c:
+            used.add(min(c)[1])
+            n += 1
+    return n
+
+
+def _t230_figures(run, prm, calib) -> tuple[int, int, int]:
+    """(buenas anuladas, botes+paredes perdidos, eventos de más) de un tramo corto con `prm`."""
+    clean = remove_outliers(run.uv)
+    cut = np.zeros(len(run.t), bool)
+    for r in split_runs(clean, prm.split_gap_frames):
+        for a, b in _find_bursts(run.t[r], clean[r], prm):
+            cut[r.start + a + 1 : r.start + b + 1] = True
+    good = int((cut & (np.hypot(*(clean - run.proj).T) < 12.0)).sum())
+    ev = track_ball(run.t, run.uv, calib, params=prm).events
+    hits = _t230_match(ev, run.events)
+    return good, len(run.events) - hits, len(ev) - hits
+
+
+def test_t230_short_run_case_preconditions(cam):
+    """SC3: el generador es determinista y cumple lo que dice (un tramo, 16-32 válidas, par a <= 8 f, outliers dentro)."""
+    for i in (0, 59):
+        r, r2 = short_run_case(i, cam), short_run_case(i, cam)
+        assert r is not None and r2 is not None
+        assert np.array_equal(r.uv, r2.uv, equal_nan=True) and r.pair == r2.pair and r.injected == r2.injected
+        clean = remove_outliers(r.uv)
+        assert len(split_runs(clean, 8)) == 1 and 16 <= r.n_valid <= 32
+        assert r.n_valid == int((~np.isnan(clean[:, 0])).sum())
+        assert len(set(r.injected)) == 3 and all(0 <= j < len(r.t) for j in r.injected)
+        assert all(np.hypot(*(r.uv[j] - r.proj[j])) > 24.9 for j in r.injected)  # outliers a 25 px de la real
+        # el par de contactos seguidos (a <= 8 f) cae dentro del recorte
+        k0, k1 = r.pair
+        assert k1 == k0 + 1 and len(r.events) >= 2
+
+
+def test_t230_floor_no_worse_in_short_sim_runs(cam, calib):
+    """SC4 (T-230, rama b): en tramos de 16-32 válidas con contactos reales seguidos y 3 outliers dentro, el suelo
+    de 48 (`EventParams()`) no empeora ninguna de las tres cifras frente a `burst_cap_min_valid=0` (`main` antes
+    de T-219). Alfiler de regresión (en `main` ya se cumple, no es un test que falle sin cambio de código): el
+    tramo i=59 (27 válidas) tiene una caja (22, 24] que pasa por `_select_bursts` en las dos configuraciones, así
+    que no es vacuo."""
+    nocap = dataclasses.replace(EventParams(), burst_max_frac=0.0)
+    boxes_59 = 0
+    for i in (0, 59):
+        run = short_run_case(i, cam)
+        assert run is not None and 16 <= run.n_valid <= 32
+        clean = remove_outliers(run.uv)
+        if i == 59:
+            boxes_59 = sum(len(_find_bursts(run.t[r], clean[r], nocap)) for r in split_runs(clean, 8))
+            for prm in (EventParams(), EventParams(burst_cap_min_valid=0)):  # la caja pasa el tope en las dos
+                assert sum(len(_find_bursts(run.t[r], clean[r], prm)) for r in split_runs(clean, 8)) >= 1
+        floor = _t230_figures(run, EventParams(), calib)
+        ref = _t230_figures(run, EventParams(burst_cap_min_valid=0), calib)
+        assert all(f <= r for f, r in zip(floor, ref, strict=True)), (i, floor, ref)
+    assert boxes_59 >= 1
