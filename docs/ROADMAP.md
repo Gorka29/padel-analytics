@@ -896,7 +896,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del diario, que miden un hueco: son control de regresión, nunca evidencia de mejora, ni ellas ni las sumas que las incluyen); (d) T-216 (d) con ese «antes» (CPU: mediana ≤ 1,2× d383107);
   (e) `burst_static=False` reproduce `main` bit a bit (test); (f) ninguna caja de `burst_static` toca el primer ni el
   último fotograma del tramo (test). Si (a) y (b) no se alcanzan a la vez: no se entrega, `[~]` con la tabla de variantes.
-- [ ] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+- [~] T-224 — Eventos de pelota: ráfagas en el borde del tramo con semicajas (`burst_edge`) (deps: T-223)
+  **Parada definitiva de la ronda 3 (2026-12-07, precriba, paso 1):** ninguna de G1/G2/G3 pasa (las tres rechazan 22/22 de los
+  casos HIGH-2 pero pierden E1 y E2; pierden 27, 43 y 43 de las 43 semicajas de SC1). `src/` sin tocar. Sin más rondas
+  autónomas; se retoma sólo con vídeo real (T-120). Tabla y script (`scripts/experiments/ball_events_edge_probe.py`) en
+  `docs/progress/T-224.md`.
   **Ronda 3 (PO, review del sprint 13, 2026-12-07): reabierta para buscar la guarda HIGH-2.** El bloqueo de las
   rondas 1–2 es técnico (ninguna guarda HIGH-2 probada sirve), no de GPU ni de datos, así que se sigue en esta misma
   tarea en vez de en la «T-NNN» propuesta en el diario, que no tiene incidencia de Jira. Lo que cambia:
