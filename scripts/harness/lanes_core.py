@@ -192,20 +192,33 @@ def global_fingerprint(snapshot: dict, refs: str) -> str:
 
 
 def item_fingerprints(facts: dict, branch_shas: dict[str, str]) -> dict[str, str]:
-    """Huella por tarea (o `PR-<n>`): su PR, su estado en el ROADMAP, su diseño y el SHA de su rama.
+    """Huella por tarea (o `PR-<n>`): su PR, su entrada del ROADMAP, el estado de sus dependencias, su diseño
+    y el SHA de su rama.
 
-    Hay una entrada por cada tarea del sprint y por cada PR; cambiar el PR de una tarea no toca las demás.
+    De la entrada entran estado, título, dependencias y etiquetas: un groom que la reescribe cambia la huella.
+    El estado de cada dependencia también, para que una tarea apartada por esperarla vuelva al reparto cuando
+    la dependencia cambia. Hay una entrada por cada tarea del sprint y por cada PR; cambiar el PR de una
+    tarea no toca las demás.
     """
     prs = facts.get("prs") or []
-    status = {t.get("id"): t.get("status") for t in facts.get("roadmap", [])}
+    roadmap = {t.get("id"): t for t in facts.get("roadmap", [])}
     designs = facts.get("designs") or {}
     keys = list((facts.get("sprint") or {}).get("tasks") or [])
     keys += [task_key(p["number"], prs) for p in prs]
     out: dict[str, str] = {}
     for k in dict.fromkeys(keys):
         pr_facts = [{f: p.get(f) for f in _PR_FP_FIELDS} for p in prs if task_key(p["number"], prs) == k]
-        out[k] = _sha([pr_facts, status.get(k), designs.get(k), branch_shas.get(k)])
+        task = roadmap.get(k) or {}
+        entry = {f: task.get(f) for f in ("status", "title", "deps", "tags")}
+        deps = [(d, (roadmap.get(d) or {}).get("status")) for d in task.get("deps") or []]
+        out[k] = _sha([pr_facts, entry, deps, designs.get(k), branch_shas.get(k)])
     return out
+
+
+def human_prs(facts: dict) -> list[tuple[int, str, str]]:
+    """PR abiertos que esperan a una persona (etiqueta `needs-human`): (número, SHA de cabeza, URL)."""
+    return [(p["number"], p.get("headSha") or "", p.get("url") or f"PR #{p['number']}")
+            for p in facts.get("prs") or [] if "needs-human" in (p.get("labels") or [])]
 
 
 # ---------------------------------------------------------------- resultado de una sesión

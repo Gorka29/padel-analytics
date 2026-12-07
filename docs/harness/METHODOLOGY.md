@@ -96,7 +96,7 @@ Todos fallan cerrados (un dato que falta es un fallo) y cada fallo se imprime co
 | `qa` | `QA-PASS <sha>` de esta cuenta, o todos los ficheros en `repo.qaExemptPaths` | `/qa recheck` |
 | `labels` | Ninguna de `merge.blockingLabels` | La fila de esa etiqueta, o esperar al usuario |
 | `task` | PR de tarea: la tarea está `[x]` o `[~]` en el ROADMAP de la cabeza. PR de docs: el ROADMAP sigue legible | `/dev` |
-| `main-healthy` | El último CI completo de `main` está en verde | Arreglar la base primero |
+| `main-healthy` | El último CI completo de `main` está en verde, o en rojo y el PR es el arreglo (`fix/`) | Arreglar la base primero |
 
 El merge usa `--match-head-commit <sha>` (el SHA que leyeron los gates), nunca `--admin` ni auto-merge, y se
 confirma releyendo el PR. Con `merge.auto: false` se niega aunque todo pase. **Este proyecto tiene
