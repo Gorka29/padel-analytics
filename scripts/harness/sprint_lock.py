@@ -5,13 +5,16 @@
   sprint_lock.py heartbeat --token T        -> renueva; `FAIL not-owner` si otra lo ha tomado
   sprint_lock.py release --token T          -> libera; `FAIL not-owner` si no es tuyo
 
-El fichero es `.harness/sprint.lock` y sólo se toca con este script. Un bloqueo cuyo latido tiene
+El fichero es `.harness/sprint.lock` y sólo se toca con este script y bajo `flock` de `sprint.lock.flock`
+(que no se borra nunca); sólo cambia por temporal + `os.replace`. Excepción: el repartidor borra el de los carriles. Un bloqueo cuyo latido tiene
 `sprint.lockStaleMinutes` o más es el resto de una ejecución cortada: `acquire` lo toma y lo dice.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import secrets
@@ -32,41 +35,64 @@ def read(path: Path):
         raise hl.Refusal("lock-unreadable", f"{path} no se puede leer: bórralo a mano si no hay ejecuciones") from None
 
 
+@contextlib.contextmanager
+def exclusive(path: Path):
+    """Exclusión sobre `<path>.flock` (nunca se borra: borrarlo reabriría la carrera). `flock` es por descripción
+    de fichero abierto, así que también excluye dos `open()` del mismo proceso."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path.with_name(path.name + ".flock"), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Temporal + `os.replace`; sólo se llama con la exclusión tomada (basta un nombre de temporal)."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
 def acquire(path: Path, stale_minutes: int, now: float | None = None) -> dict:
     now = time.time() if now is None else now
-    cur = read(path)
-    took_over = False
-    if cur is not None:
-        if now - cur.get("heartbeat", 0) < stale_minutes * 60:
-            return {"acquired": False, "heldSinceMinutes": round((now - cur.get("started", now)) / 60, 1)}
-        took_over = True
-    token = secrets.token_hex(8)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"token": token, "started": now, "heartbeat": now, "pid": os.getpid()}))
-    tmp.replace(path)
-    return {"acquired": True, "token": token, "tookOver": took_over}
+    with exclusive(path):
+        cur = read(path)
+        took_over = False
+        if cur is not None:
+            if now - cur.get("heartbeat", 0) < stale_minutes * 60:
+                return {"acquired": False, "heldSinceMinutes": round((now - cur.get("started", now)) / 60, 1)}
+            took_over = True
+        token = secrets.token_hex(8)
+        write_atomic(path, json.dumps({"token": token, "started": now, "heartbeat": now, "pid": os.getpid()}))
+        return {"acquired": True, "token": token, "tookOver": took_over}
 
 
 def heartbeat(path: Path, token: str, now: float | None = None) -> dict:
-    cur = read(path)
-    if cur is None:
-        raise hl.Refusal("not-held", "no hay bloqueo")
-    if cur.get("token") != token:
-        raise hl.Refusal("not-owner", "otra ejecución tomó el bloqueo")
-    cur["heartbeat"] = time.time() if now is None else now
-    path.write_text(json.dumps(cur))
-    return {"ok": True}
+    with exclusive(path):
+        cur = read(path)
+        if cur is None:
+            raise hl.Refusal("not-held", "no hay bloqueo")
+        if cur.get("token") != token:
+            raise hl.Refusal("not-owner", "otra ejecución tomó el bloqueo")
+        cur["heartbeat"] = time.time() if now is None else now
+        write_atomic(path, json.dumps(cur))
+        return {"ok": True}
 
 
 def release(path: Path, token: str) -> dict:
-    cur = read(path)
-    if cur is None:
-        raise hl.Refusal("not-held", "no hay bloqueo")
-    if cur.get("token") != token:
-        raise hl.Refusal("not-owner", "el bloqueo no es tuyo")
-    path.unlink()
-    return {"released": True}
+    with exclusive(path):
+        cur = read(path)
+        if cur is None:
+            raise hl.Refusal("not-held", "no hay bloqueo")
+        if cur.get("token") != token:
+            raise hl.Refusal("not-owner", "el bloqueo no es tuyo")
+        path.unlink()
+        return {"released": True}
 
 
 @hl.main_guard

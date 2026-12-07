@@ -840,6 +840,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     8–23 frente a 10 en d383107). Criterio: (a) en `outliers=3` 8–23 ≤ lo que dé d383107 con `--false`. Sin bajar
     (d) en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y
     (f2) de T-228 se conservan, y la CPU queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
+- [x] T-231 — Harness: latido y liberación de `sprint.lock` sin carrera con otra ejecución (base en rojo) (deps: —)
+  Origen: CI de `main` en rojo (run 47703345456 sobre 113b04c, sólo docs; af67e94 en verde):
+  `tests/test_harness_lanes.py::test_heartbeat_not_owner_exits_6_keeping_lock` falla de forma intermitente con el
+  bloqueo ajeno corrompido (`{… "pid": 1}92, "pid": 9735}`). `sprint_lock.heartbeat()` lee, comprueba el token y
+  escribe con `write_text` sin fichero temporal ni exclusión: si otra ejecución toma el bloqueo entre la lectura y la
+  escritura, el latido (que `lanes_run.py` llama en bucle) lo pisa o lo corrompe. `release()` tiene la misma ventana
+  entre leer y `unlink`. Desbloquea todo merge: va primero. Criterio, sin GPU ni red:
+  (a) `heartbeat()` y `release()` nunca pisan, corrompen ni borran un bloqueo cuyo token no es el suyo: la escritura
+  es atómica (temporal + `os.replace`, como `acquire()`) y la comprobación de dueño no deja ventana entre leer y
+  escribir/borrar; ante un bloqueo ajeno salen con `not-owner` y el fichero queda byte a byte igual;
+  (b) test nuevo en `tests/test_harness_*.py` que reproduce la carrera de forma **determinista** (sin `sleep` ni
+  tiempos: p. ej. un gancho o *monkeypatch* que cambia el bloqueo entre la lectura y la escritura) y falla contra
+  `sprint_lock.py` de 113b04c (control negativo anotado en el diario); lo mismo para `release()`;
+  (c) `test_heartbeat_not_owner_exits_6_keeping_lock` pasa 50 de 50 repeticiones locales seguidas (orden y salida en
+  `docs/progress/T-231.md`) sin relajar sus aserciones (si el test escribe su bloqueo ajeno de forma no atómica, puede
+  pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
+  (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
+  `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
 - [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la

@@ -15,6 +15,7 @@ from harness_fakes import FAKE_CLAUDE, ROOT, fake_bin, git, harness_env, init_re
 sys.path.insert(0, str(ROOT / "scripts" / "harness"))
 import harnesslib as hl
 import lanes
+import sprint_lock
 
 LANES_PY = ROOT / "scripts" / "harness" / "lanes.py"
 
@@ -747,7 +748,9 @@ def test_heartbeat_not_owner_exits_6_keeping_lock(tmp_path):
     _wait_for(tmp_path / "state" / "counter-T-1")
     _t.sleep(0.5)
     foreign = json.dumps({"token": "otro", "started": _t.time(), "heartbeat": _t.time(), "pid": 1})
-    (repo / ".harness" / "sprint.lock").write_text(foreign)
+    lock = repo / ".harness" / "sprint.lock"
+    with sprint_lock.exclusive(lock):  # como otra ejecución: bajo la exclusión y de forma atómica
+        sprint_lock.write_atomic(lock, foreign)
     proc.communicate(timeout=20)
     assert proc.returncode == 6
     assert (repo / ".harness" / "sprint.lock").read_text() == foreign

@@ -136,6 +136,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - Commits `T-XXX: …` en la rama de la tarea; el diario de cada tarea va en `docs/progress/T-XXX.md` y sólo crece (el histórico `docs/PROGRESS.md` ya no se escribe); ROADMAP en su formato.
 - Ningún secreto en el repo: el fichero de configuración remota y los `.env*` nunca se leen ni se versionan.
 - Las guardas (`.claude/settings.json`, `scripts/harness/hooks/`) sólo las cambia una persona.
+- **Bloqueo del sprint** — `.harness/sprint.lock` se lee para decidir y se escribe o borra sólo bajo `flock` de
+  `.harness/sprint.lock.flock` (que nunca se borra), y sólo cambia por temporal + `os.replace`; quien simula otra
+  ejecución en un test usa la misma exclusión. Única excepción: `clear_lane_lock` del repartidor borra el de los
+  carriles sin mirar dueño. — `scripts/harness/sprint_lock.py`, T-231. — Violación: leer-comprobar-escribir sin la
+  exclusión, `write_text` directo sobre el bloqueo o `fcntl.lockf` en lugar de `flock`.
 
 ## Cambios radicales (los decide el usuario, nunca un agente)
 
