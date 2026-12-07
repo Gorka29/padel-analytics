@@ -248,6 +248,74 @@ def test_blocked_design_goes_to_po_groom():
     assert (s["action"], s["items"]) == ("po groom", ["T-002"])
 
 
+def test_regroomed_design_goes_back_to_tl_not_po():
+    """Un diseño bloqueado cuya tarea ya replanteó el PO se rediseña; no se vuelve a pedir groom."""
+    acts = hl.decide(facts(designs={"T-002": "replanteado", "T-003": "listo"}), CFG)
+    assert [a["row"] for a in acts if a["row"] == "5"] == []
+    s = first(facts(designs={"T-002": "replanteado", "T-003": "listo"}))
+    assert (s["action"], s["items"]) == ("tl design", ["T-002"])
+
+
+def _commit_at(root, when, msg):
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@x", "PATH": "/usr/bin:/bin",
+           "GIT_AUTHOR_DATE": f"{when} +0000", "GIT_COMMITTER_DATE": f"{when} +0000"}
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
+    subprocess.run(["git", "commit", "-qm", msg], cwd=root, check=True, env=env)
+
+
+def test_regroomed_compares_design_and_roadmap_commit_times(tmp_path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, "docs/ROADMAP.md", ROADMAP)
+    _commit_at(tmp_path, "2026-12-01T10:00:00", "base")
+    git(tmp_path, "switch", "-qc", "task/T-002-tracking")
+    write(tmp_path, "docs/designs/T-002.md", "# T-002\n\nEstado: bloqueado — falta decisión\n")
+    _commit_at(tmp_path, "2026-12-01T11:00:00", "T-002: diseño")
+    git(tmp_path, "switch", "-q", "main")
+    run = hl.Runner(tmp_path)
+    # Sin cambios del ROADMAP después del diseño: sigue bloqueado (va al PO).
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-002") is False
+    # Un cambio posterior que no toca T-002 no cuenta.
+    write(tmp_path, "docs/ROADMAP.md", ROADMAP + "\n- [ ] T-020 Otra cosa\n")
+    _commit_at(tmp_path, "2026-12-01T12:00:00", "docs: otra tarea")
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-002") is False
+    # El groom de T-002, posterior al diseño, sí.
+    write(tmp_path, "docs/ROADMAP.md", (ROADMAP + "\n- [ ] T-020 Otra cosa\n").replace(
+        "- [ ] T-002", "- [ ] T-002 (replanteada)", 1))
+    _commit_at(tmp_path, "2026-12-01T13:00:00", "docs: groom de T-002")
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-002") is True
+    # Una tarea sin diseño en esa rama no cuenta.
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-003") is False
+    # Un rediseño posterior al groom vuelve a dejarlo como bloqueado normal.
+    git(tmp_path, "switch", "-q", "task/T-002-tracking")
+    write(tmp_path, "docs/designs/T-002.md", "# T-002\n\nEstado: bloqueado — sigue faltando\n")
+    _commit_at(tmp_path, "2026-12-01T14:00:00", "T-002: diseño")
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-002") is False
+
+
+def test_regroomed_uses_when_the_groom_reached_the_base(tmp_path):
+    """Un groom escrito antes del diseño pero mergeado después cuenta: vale la hora del merge en la base."""
+    git(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, "docs/ROADMAP.md", ROADMAP)
+    _commit_at(tmp_path, "2026-12-01T10:00:00", "base")
+    git(tmp_path, "switch", "-qc", "docs/groom")
+    write(tmp_path, "docs/ROADMAP.md", ROADMAP.replace("- [ ] T-002", "- [ ] T-002 (replanteada)", 1))
+    _commit_at(tmp_path, "2026-12-01T10:30:00", "docs: groom de T-002")
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "switch", "-qc", "task/T-002-tracking")
+    write(tmp_path, "docs/designs/T-002.md", "# T-002\n\nEstado: bloqueado — falta decisión\n")
+    _commit_at(tmp_path, "2026-12-01T11:00:00", "T-002: diseño")
+    git(tmp_path, "switch", "-q", "main")
+    run = hl.Runner(tmp_path)
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-002") is False
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@x", "PATH": "/usr/bin:/bin",
+           "GIT_AUTHOR_DATE": "2026-12-01T12:00:00 +0000", "GIT_COMMITTER_DATE": "2026-12-01T12:00:00 +0000"}
+    subprocess.run(["git", "merge", "-q", "--no-ff", "-m", "Merge groom", "docs/groom"], cwd=tmp_path,
+                   check=True, env=env)
+    assert snapshot.regroomed(run, "main", "task/T-002-tracking", "T-002") is True
+
+
 def test_blocking_tags_are_not_worked_unless_allowed():
     sp = {**SPRINT, "tasks": ["T-004"]}
     s = first(facts(sprint=sp))
@@ -282,6 +350,34 @@ def test_red_base_blocks_merges_and_needs_judgement():
     acts = hl.decide(facts(base={"conclusion": "failure"}, prs=[pr()]), CFG)
     assert hl.suggested(acts)["row"] == "2" and hl.suggested(acts)["needsJudgement"]
     assert not [a for a in acts if a["action"] == "merge"]
+
+
+def test_red_base_with_fix_pr_in_flight_does_not_relaunch_row_2():
+    """Con el arreglo de la base ya en un PR `fix/`, la fila 2 no se repite: el PR sigue su ciclo y se mergea."""
+    red = {"conclusion": "failure", "inProgress": False}
+    fix = pr(headRef="fix/T-002-lock")
+    acts = hl.decide(facts(base=red, prs=[fix]), CFG)
+    assert not [a for a in acts if a["row"] == "2"]
+    assert hl.suggested(acts)["action"] == "merge" and hl.suggested(acts)["items"] == [fix["number"]]
+    # Un PR de tarea normal sigue sin mergearse con la base en rojo.
+    acts = hl.decide(facts(base=red, prs=[fix, pr(number=8)]), CFG)
+    assert [a["items"] for a in acts if a["action"] == "merge"] == [[fix["number"]]]
+    # Con el arreglo aún en borrador (sin QA), la fila 2 tampoco vuelve.
+    draft = pr(headRef="fix/T-002-lock", draft=True, labels=["dev-done"], comments=[])
+    acts = hl.decide(facts(base=red, prs=[draft]), CFG)
+    assert not [a for a in acts if a["row"] == "2"]
+    # Mientras la base está ejecutándose no se mergea ni el arreglo.
+    acts = hl.decide(facts(base={"conclusion": "failure", "inProgress": True}, prs=[fix]), CFG)
+    assert not [a for a in acts if a["action"] == "merge"]
+
+
+def test_main_healthy_gate_lets_only_the_fix_branch_through_a_red_base():
+    red = {"conclusion": "failure", "headSha": OLD}
+    assert failed_gates(good_pr(headRef="fix/T-002-lock"), base=red) == []
+    assert failed_gates(good_pr(headRef="fix/T-002-lock"), base={"conclusion": "timed_out"}) == []
+    assert failed_gates(good_pr(), base=red) == ["main-healthy"]
+    # Sin conclusión conocida falla cerrado también para un arreglo.
+    assert failed_gates(good_pr(headRef="fix/T-002-lock"), base={}) == ["main-healthy"]
 
 
 def test_escalation_falls_through_and_skips_the_pr():

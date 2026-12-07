@@ -31,6 +31,19 @@ def design_state(text: str | None) -> str | None:
     return m[1].lower() if m else "incompleto"
 
 
+def regroomed(run: hl.Runner, ref: str, branch: str, tid: str) -> bool:
+    """True si el ROADMAP de `ref` cambió una línea con `tid` después del último commit del diseño en `branch`.
+
+    Es la señal de que el PO ya replanteó la tarea (groom) tras el diseño bloqueado: toca rediseñar (TL),
+    no volver a llamar al PO. Del lado de `ref` cuenta la hora en que el cambio llegó a la base (`--first-parent`:
+    el merge del PR, no el commit del PO); sin alguno de los dos commits, False.
+    """
+    design = run.git("log", "-1", "--format=%ct", branch, "--", f"{hl.DESIGN_DIR}/{tid}.md").strip()
+    roadmap = run.git("log", "-1", "--first-parent", "--format=%ct",
+                      f"-G{tid}([^0-9]|$)", ref, "--", hl.ROADMAP_REL).strip()
+    return bool(design and roadmap) and int(roadmap) > int(design)
+
+
 def collect(run: hl.Runner, cfg: dict, offline: bool) -> dict:
     base = cfg["repo"]["baseBranch"]
     ref = f"origin/{base}"
@@ -47,6 +60,8 @@ def collect(run: hl.Runner, cfg: dict, offline: bool) -> dict:
         tid = hl.task_of_branch(br, cfg)
         if tid:
             st = design_state(run.show(br, f"{hl.DESIGN_DIR}/{tid}.md"))
+            if st == "bloqueado" and regroomed(run, ref, br, tid):
+                st = "replanteado"
             if st:
                 designs[tid] = st
 

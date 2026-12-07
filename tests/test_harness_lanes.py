@@ -15,6 +15,7 @@ from harness_fakes import FAKE_CLAUDE, ROOT, fake_bin, git, harness_env, init_re
 sys.path.insert(0, str(ROOT / "scripts" / "harness"))
 import harnesslib as hl
 import lanes
+import sprint_lock
 
 LANES_PY = ROOT / "scripts" / "harness" / "lanes.py"
 
@@ -678,6 +679,35 @@ def test_inherited_lane_lock_parks_task_after_max_fails(tmp_path):
     assert [t for t in _titles(tmp_path) if t == "Harness: tarea apartada"] == ["Harness: tarea apartada"]
 
 
+def test_waiting_row_without_items_is_not_relaunched_until_state_changes(tmp_path):
+    """Fila global sin elementos que responde `waiting` (p. ej. la 2 con el arreglo en un PR): no se relanza
+    en bucle con la misma huella global; vuelve sólo cuando cambia el estado."""
+    waiting = [_verdict("2", "-", "waiting")] * 6
+    pr = {"number": 5, "task": None, "headSha": "h1", "labels": [], "checks": "pending"}
+    snaps = [_snap([("2", [])], prs=[pr]), {**_snap([("2", [])], prs=[{**pr, "checks": "green"}]), "after_steps": 1}]
+    repo, env = _rig(tmp_path, {"": waiting}, snaps, PARK_MAX_CHECKS="2")
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    # Una vez con la primera huella y otra tras el cambio de estado; nunca más con la misma.
+    assert (tmp_path / "state" / "counter-").read_text() == "2"
+    assert "fila-2 espera" in _lanes_log(repo)
+    assert not [n for n in _notes(tmp_path) if n.startswith("Harness: tarea apartada")]
+
+
+def test_needs_human_pr_is_notified_once_per_head(tmp_path):
+    """Un PR con `needs-human` avisa en cuanto aparece, con su enlace; una vez por cabeza, no en cada foto."""
+    pr = {"number": 64, "task": "T-1", "headSha": "h1", "labels": ["needs-human"], "checks": "green",
+          "url": "https://github.com/o/r/pull/64"}
+    snaps = [_snap([("23", [])], prs=[pr]), _snap([("23", [])], prs=[pr]),
+             _snap([("23", [])], prs=[{**pr, "headSha": "h2"}])]
+    repo, env = _rig(tmp_path, {}, snaps, PARK_MAX_CHECKS="3")
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    notes = [n for n in _notes(tmp_path) if n.startswith("Harness: PR #64 te necesita")]
+    assert len(notes) == 2, _notes(tmp_path)
+    assert all("https://github.com/o/r/pull/64" in n for n in notes)
+
+
 def test_idle_counts_as_failure(tmp_path):
     repo, env = _rig(tmp_path, {"T-1": [_verdict("21", "T-1", "idle")] * 5}, [_snap([("21", ["T-1"])])])
     p = _run(repo, env)
@@ -747,7 +777,9 @@ def test_heartbeat_not_owner_exits_6_keeping_lock(tmp_path):
     _wait_for(tmp_path / "state" / "counter-T-1")
     _t.sleep(0.5)
     foreign = json.dumps({"token": "otro", "started": _t.time(), "heartbeat": _t.time(), "pid": 1})
-    (repo / ".harness" / "sprint.lock").write_text(foreign)
+    lock = repo / ".harness" / "sprint.lock"
+    with sprint_lock.exclusive(lock):  # como otra ejecución: bajo la exclusión y de forma atómica
+        sprint_lock.write_atomic(lock, foreign)
     proc.communicate(timeout=20)
     assert proc.returncode == 6
     assert (repo / ".harness" / "sprint.lock").read_text() == foreign

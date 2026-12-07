@@ -20,7 +20,9 @@ Eres el Tech Lead. Decides **cómo** se implementa una tarea, sin implementarla.
 ## Diseño (modo `design T-XXX`)
 
 1. Rama: `git fetch origin main`; si existe `task/T-XXX-*` en local, cámbiate a ella; si no,
-   `git switch -c task/T-XXX-<2-4 palabras> origin/main`. Nunca dos ramas para la misma tarea.
+   `git switch -c task/T-XXX-<2-4 palabras> origin/main`. Nunca dos ramas para la misma tarea. Si la rama
+   ya tenía un diseño `bloqueado` (rediseño tras el groom del PO), haz antes `git merge origin/main` para leer
+   la tarea replanteada, y reescribe el diseño entero contra ella.
 2. Lee la tarea (`scripts/harness/backlog.py show T-XXX`), el código implicado y sus tests.
 3. Escribe `docs/designs/T-XXX.md` con la plantilla de `docs/designs/README.md`: primera línea útil
    `Estado: listo` (o `Estado: bloqueado — motivo`), enfoque (el más simple que cumpla el criterio, con

@@ -159,6 +159,7 @@ class Dispatcher:
         self.stales: dict[str, tuple[int, str | None]] = {}
         self.pending_park: set[str] = set()
         self.last_result: dict[str, str] = {}
+        self.human_notified: set[tuple[int, str]] = set()  # (PR, cabeza) ya avisados por `needs-human`
         self.last_snap_error: str | None = None
         self.merge_pending = False
         self.hold_since: float | None = None  # desde cuándo espera el CI de la base tras el merge
@@ -277,7 +278,17 @@ class Dispatcher:
             self.log(f"foto fallida: {self.last_snap_error}")
             return None, "snapshot-error\n" + refs
         self.last_snap_error = None
+        self.notify_human_prs(snap.get("facts") or {})
         return snap, core.global_fingerprint(snap, refs)
+
+    def notify_human_prs(self, facts: dict) -> None:
+        """Avisa una vez por PR y cabeza en cuanto un PR pide a una persona (`needs-human`)."""
+        for number, sha, url in core.human_prs(facts):
+            if (number, sha) in self.human_notified:
+                continue
+            self.human_notified.add((number, sha))
+            self.log(f"PR #{number} espera a una persona (needs-human): {url}")
+            self.notify(f"Harness: PR #{number} te necesita", f"needs-human: revísalo y decide. {url}")
 
     def branch_shas(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -449,6 +460,12 @@ class Dispatcher:
             for key in keys:
                 self.fails.pop(key, None)
                 self.stales.pop(key, None)
+                # Una fila sin elementos que dice que espera no tiene nada que hacer hasta que cambie el
+                # estado: se aparta con la huella global del lanzamiento (sin aviso; no es un fallo). Si no,
+                # se relanzaría cada pocos segundos para volver a decir que espera.
+                if verdict == "waiting" and key.startswith("fila-"):
+                    self.st.parked[key] = p.fps.get(key) or ""
+                    self.log(f"  {key} espera: no la relanzo hasta que cambie el estado")
 
     def park_task(self, key: str, fp: str | None) -> None:
         self.pending_park.discard(key)
