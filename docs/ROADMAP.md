@@ -815,7 +815,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Dadas de alta (PO, 2026-12-07)** como T-228, T-229 y T-230, con las incidencias SCRUM-124, SCRUM-125 y SCRUM-126
   que creó el usuario (épica SCRUM-8). T-229 **ya no es «tope»**: el tope se queda en T-219. La propuesta HIGH-2 de
   `docs/progress/T-224.md` («T-NNN») no se da de alta: pasó a la ronda 3 de T-224 (PO, 2026-12-07).
-- [ ] T-228 — Eventos de pelota: cajas falsas del cúbico y potencia con huecos (grado 3, mecanismo A del diseño de T-219) (deps: T-219)
+- [x] T-228 — Eventos de pelota: cajas falsas del cúbico y potencia con huecos (grado 3, mecanismo A del diseño de T-219) (deps: T-219)
   Todo en `padel.sim`, sin datos. «Antes» = `main` al partir, salvo en (a) (d383107) y en (c) y (f2) (umbrales
   absolutos). Interruptor `burst_cubic_guard`; con él apagado, `_find_bursts` no entra en ninguna rama nueva. Variante:
   la V2 del TL (`burst_subframe_min_frames=6`). La V1 queda descartada porque baja (d) B L=3 (32→31 aciertos, de 9 a 12
