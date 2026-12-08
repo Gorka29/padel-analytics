@@ -44,6 +44,22 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   4. Sólo hay 2 partidos: un split por partido deja **un único partido de test**. Las métricas tendrán varianza
      alta.
   5. "Dropshot" está muy poco representado: 25 y 66 ejemplos.
+- **Según el paper** (Data in Brief 65, 112546; leído el 2026-12-08 por texto pegado, T-106, nivel [A]):
+  - dos clips recortados a la cámara principal de vídeos de ~3 h: `FinalF_1` 25:31 (45 934 fotogramas) y
+    `FinalM_1` 29:58 (53 953), a 30 fps exactos. «2 partidos» son en realidad 2 clips (~55 min en total) de dos
+    finales con jugadores distintos: el split por partido es también por jugadores;
+  - cámara a 7,6 m de altura y 15,5 m detrás de los cristales (teleobjetivo lejano, perspectiva muy plana frente a
+    una cámara de club);
+  - pelota semiautomática (3000 fotogramas a mano + YOLOv8 en 3 rondas + revisión que sólo retira falsos
+    positivos); IoU entre anotadores 0,677 (pelota) y 0,826 (jugadores). Presencia de pelota: 82,5 % en F y
+    35,8 % en M (el paper da 64,19 % y 64,91 % para los vacíos de M; correcto 64,19 %);
+  - posición = media de los dos tobillos proyectada con una homografía marcada a mano; la malla cubre de la red a
+    cerca de la línea de saque contraria; ejes y origen de `location_m` no declarados; sin error declarado;
+  - golpes etiquetados en ventanas alrededor del golpe (sirven para tipo, no para instante); keypoints de cabeza
+    excluidos de la revisión de pose;
+  - el paper cita la versión 14653706 del dataset; la vigente es 17020011.
+  - **Pendiente:** T-234 (convención de `location_m`, fracción fuera de `extent`, reconciliación de 37 904/37 905,
+    19 320/19 386 y 53 953/53 888, instantes del recorte) y T-235 (auditoría manual de la GT de pelota).
 - **Uso recomendado:**
   - preentrenamiento de pelota y pose;
   - **ground truth de posiciones para benchmark de tracking** (B-02);
