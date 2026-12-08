@@ -861,8 +861,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Regla de parada ampliada: si (g1) o (g2) no se cumplen, `[~]` con la tabla y `burst_cubic_guard=False` por defecto,
   como con (c) de reserva y (d) en 36–47.
 - [~] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
+  **QA (2026-12-08): con los valores por defecto (guarda APAGADA) (a) y (g2) NO se cumplen.** `ball_events_burst_count.py
+  --false 20 8-23 outliers=3`: 72 cajas, 19 falsas (umbral ≤ 10), 132 buenas anuladas (umbral ≤ 114); `ball_events_burst_short.py
+  --outliers 2 --n-runs 300`: 17/163/97 (umbral ≤ 12/163/97, anuladas 17 > 12), i=278 sin resolver. (c), (b) y (g) con 3
+  outliers sí se cumplen por defecto (28/42/50; 7/139/64). Las cifras 5 falsas/60 anuladas y 7/159/92 valen **sólo con la
+  guarda encendida** (re-medidas con `burst_coherence_guard=True` en f3f7083: 58 cajas/5/60 y 7/159/92). **Decisión
+  pendiente del PO:** (i) mergear con la guarda apagada y T-229 `[~]` sin (a)/(g2), o (ii) encenderla aceptando por
+  escrito que `neigh`/`mirror` empeoren (rompe (d)). El desarrollador no puede decidirlo.
   **Bloqueada (desarrollador, ronda de revisión 2, 2026-12-08):** la guarda cumple (a), (b), (c), (f2), (g) y la CPU de
-  (e), pero con ella `neigh` y `mirror` L=3 de `ball_events_burst_eval.py` empeoran frente a bbba509 (neigh A 33/36 con 4
+  (e) sólo encendida, pero con ella `neigh` y `mirror` L=3 de `ball_events_burst_eval.py` empeoran frente a bbba509 (neigh A 33/36 con 4
   de más → 25/36 con 16; neigh B 33/36 con 4 → 24/36 con 9; mirror B 26/36 con 34 → 25/36 con 37), y la precisión del PO
   del plan del sprint 17 pide que ninguna de las 15 salidas de T-228 empeore. Regla de parada del diseño (tarea 4):
   `[~]` con `burst_coherence_guard=False` por defecto. La guarda queda implementada y testeada (los tests la activan
@@ -905,7 +912,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   no bajan (se descarta la opción 2, L=10 = 49). i=45 e i=300 pasan a una tarea nueva (T-233, cuya alta en el
   backlog espera su clave de Jira), y el diario de T-229 los lista con «resuelto: no» y su causa. El resto del
   criterio (precisión del plan del sprint 17) no cambia.
-  **Hecho (desarrollador, 2026-12-08):** guarda V-H con `burst_side_gap=1` (decisión del TL, ver diseño). (a) 5 falsas /
+  **Hecho (desarrollador, 2026-12-08), SÓLO CON LA GUARDA ENCENDIDA (`burst_coherence_guard=True`, no es el valor por
+  defecto):** guarda V-H con `burst_side_gap=1` (decisión del TL, ver diseño). (a) 5 falsas /
   60 buenas; (c) 28/42/50 y reserva 19/29/33; (g) 7/139/64 (3 outliers) y 7/159/92 (2 outliers). i=45, i=300, i=469 e
   i=273 siguen anulados (propuesta de T-233); i=278 e i=335 resueltos. Detalle y `neigh`/`mirror` en el diario (empeoran
   sin umbral en el diseño, pero la precisión del PO del sprint 17 sí las cuenta: ver «Bloqueada» arriba; causa medida y
