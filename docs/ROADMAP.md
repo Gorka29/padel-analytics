@@ -888,6 +888,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `ball_events_burst_eval.py` (las 15 salidas de T-228) baja de aciertos ni sube de eventos de más frente a bbba509.
   CPU de (e) ≤ 1,05× bbba509 en `20 0 2 5 7` y `20 7 outliers=3`. (g) como en la precisión anterior (≤ 0/139/64 y
   ≤ 12/163/97, «antes» 78bee9d).
+  **Precisión (PO, groom del sprint 17, 2026-12-08):** el diseño (precriba del TL sobre b9d12b2) muestra que 0 buenas
+  anuladas en (g) con 3 outliers sólo se alcanza volviendo a puntuar la caja, y eso hunde (c) de 42/50 a 4/3: los dos
+  tramos que quedan (i=45, tres contactos en < 3 f con dos outliers en la entrada; i=300, outlier dentro del borde de
+  la caja y otro fuera) no se separan de ráfagas reales con la información de la caja. Se elige la opción 1 del TL:
+  (g) con 3 outliers (`ball_events_burst_short.py`, configuración por defecto) pasa a ser buenas anuladas/perdidos/
+  eventos de más ≤ 7/139/64, es decir, no sube frente a bbba509 (`main` al partir). (g) con `--outliers 2 --n-runs
+  300` sigue en ≤ 12/163/97 («antes» 78bee9d); el diario dice si i=278 e i=469 quedan resueltos. Los umbrales de (c)
+  no bajan (se descarta la opción 2, L=10 = 49). i=45 e i=300 pasan a una tarea nueva (T-233, cuya alta en el
+  backlog espera su clave de Jira), y el diario de T-229 los lista con «resuelto: no» y su causa. El resto del
+  criterio (precisión del plan del sprint 17) no cambia.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
