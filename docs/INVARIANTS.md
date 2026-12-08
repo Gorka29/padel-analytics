@@ -124,10 +124,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **El gate no se rodea** — ningún test se borra, se salta ni se marca `xfail` para pasar; una tolerancia sólo se
   amplía con justificación medida en el diseño.
 - **Topes de reloj real con margen** — en un test con reloj real, el tope de tiempo de un trabajo o de una espera
-  que no es lo que el test prueba es al menos 10× la duración medida de lo que acota; un test que sí prueba el
+  que no es lo que el test prueba es al menos 10× la duración medida de lo que acota (en `gpuq`, el tope de un
+  trabajo cuenta desde antes del lanzamiento: lanzador, identidad del proceso e intérprete entran en lo que
+  acota, medido con carga; T-232); un test que sí prueba el
   tope fuerza la condición (latencia o reloj inyectados) en vez de depender de la velocidad de la máquina. —
   `tests/test_gpuq_*.py`, `tests/gpuq_helpers.py` (`minute_s=0.1`). — Un gate que falla al azar enseña a
-  reintentar (T-209). — Violación: `job("--sleep", "0.05", minutes=1)` con `minute_s=0.1` esperando `done/`.
+  reintentar (T-209). — Violación: `job("--sleep", "0.05", minutes=1)` con `minute_s=0.1` esperando `done/`, o
+  `job("--sleep", "0.1", minutes=2)` (tope 0,2 s) en un test de presupuesto que espera `done/` (T-232).
 - **Cifras reales** — las métricas del diario (`docs/progress/`), PR y ROADMAP salen de una orden ejecutada y reproducible; si no
   se ha medido, se dice "no medido".
 
