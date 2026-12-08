@@ -892,6 +892,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
+  **Pendientes de alta (PO, 2026-12-08).** Todavía no es tarea: `test_real_map_matches_roadmap` (gate) exige que
+  cada tarea del ROADMAP tenga incidencia en `docs/harness/jira_map.json`. Cuando el usuario cree la incidencia, el PO
+  la pasa a línea de tarea con este texto (fuera del sprint 15; no entra en un sprint hasta tener línea):
+  - T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —).
+    Hecho observado (2026-12-08, `main` en 5e5b110, sin cambios locales): el gate falló una vez en
+    `tests/test_gpuq_worker.py::test_sc7b_filas_de_ayer_no_cuentan` (`assert rc == 0 and state_of(q, jid) == "done"`:
+    el estado era `failed`). Al repetir, el fichero y la batería pasaron en verde. El test siembra 3,99 € de gasto de
+    hace 2 días, encola un trabajo `--sleep 0.1` (`minutes=2`, `retries=0`, subproceso) y drena la cola por la CLI.
+    Hipótesis sin verificar: carga/tiempos (había carriles del repartidor en marcha). Criterio, sin GPU ni red:
+    (a) causa raíz identificada y explicada en `docs/progress/T-232.md`, con la evidencia (traza, `result.json` o log
+    del trabajo fallido, o la condición que lo provoca);
+    (b) reproducción determinista: un test del gate que fuerza esa condición (reloj, tiempos o subproceso inyectados,
+    sin depender de la carga real de la máquina) y falla contra `main` en 7994af8 (control negativo anotado en el
+    diario); si la causa es del código de `gpuq`, el arreglo va al código; si es de la fijación del test, a la
+    fijación;
+    (c) sin relajar aserciones de `test_sc7b` ni de otros tests de `test_gpuq_worker.py`, sin `xfail`, `skip`,
+    reintentos ni tiempos de espera más largos como único arreglo;
+    (d) `test_sc7b_filas_de_ayer_no_cuentan` pasa 50 de 50 ejecuciones seguidas en reposo y otras 50 de 50 con al menos
+    4 procesos que ocupen CPU al 100 % a la vez (p. ej. la batería del gate en paralelo); órdenes y salida en el diario;
+    (e) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
+    `test (3.13)`.
 - [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la
