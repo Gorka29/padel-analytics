@@ -597,10 +597,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 - [ ] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
   Alta (PO, 2026-12-08, SCRUM-128): sale de T-106; es dependencia de T-132 y T-039.
-  Sin vídeo ni GPU: sólo `labels.zip` (69,7 MB) y `scripts.zip` de Zenodo 17020011 (CC BY 4.0) en un directorio
-  ignorado por git; si el entorno no tiene red, `[~]` con `#data`. Antes de usarlos, el SHA-256 de `labels.zip`
-  debe coincidir con el de `research/inventory/datasets.json` (si no, `[~]` y se para); el tamaño y el SHA-256 de
-  `scripts.zip` se registran en `datasets.json`. Las cifras salen de un script versionado en
+  Sin vídeo ni GPU: sólo `labels.zip` (69,7 MB) y `scripts.zip` de Zenodo 17020011 (CC BY 4.0 según el registro;
+  verificada sólo para `labels`) en un directorio ignorado por git; si el entorno no tiene red, `[~]` con `#data`.
+  Antes de usarlos, el SHA-256 de `labels.zip` debe coincidir con el de `research/inventory/datasets.json` (si no,
+  `[~]` y se para); el tamaño, el SHA-256 y la licencia verificada de `scripts.zip` se anotan en `datasets.json`, y
+  no se reutiliza código de `scripts.zip` en `scripts/research/` hasta que su licencia esté anotada. Las cifras salen de un script versionado en
   `scripts/research/` (dos ejecuciones dan la misma salida) y van a `DATASET_INVENTORY.md`, `datasets.json` y
   `docs/progress/T-234.md`. Criterio:
   (a) ejes, origen y sentido de `location_m` deducidos de `H` y `extent` y la transformación a nuestra convención
@@ -614,11 +615,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   vídeo de YouTube); si no lo dicen, se escribe «alineación etiqueta↔vídeo no reproducible sin los instantes de
   corte»;
   (e) con la API de Zenodo, lista de ficheros y tamaños de la versión 14653706 (la que cita el paper) frente a
-  17020011, si difieren en contenido y la licencia declarada de la versión 14653706.
+  17020011, si difieren en contenido y la licencia declarada de la versión 14653706 (sin usar sus ficheros hasta
+  cerrar este apartado).
 - [ ] T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
   Alta (PO, 2026-12-08, SCRUM-129): sale de T-106; no es dependencia de nadie (T-140 la usa si está hecha).
   Necesita el vídeo de la final masculina descargado por el usuario y alineado con las etiquetas (T-234 (d)); los
-  fotogramas no se versionan (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
+  fotogramas no se versionan ni sus etiquetas por fotograma ni recortes, sólo agregados (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
   (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
   CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
   error mediano y p90 en px (1080p) entre centros de GT y reetiquetado en los fotogramas donde ambos tienen pelota;
