@@ -57,7 +57,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   GT de pelota semiautomática (YOLOv8 + revisión; IoU entre anotadores 0,677), presencia de pelota 82,5 % (F) frente
   a 35,8 % (M), `location_m` = media de tobillos sin ejes declarados, golpes por ventanas. Reddit: ninguna cifra
   utilizable (sin protocolo o in-sample). Impacto aplicado a T-039, T-132, T-140 y T-141; nuevas T-234 y T-235
-  (pendientes de alta, al final de la Fase 0).
+  (SCRUM-128 y SCRUM-129, al final de la Fase 0).
 - [x] T-110 — Revisar la idea de calibración automática por líneas (yashsakhuja) (deps: T-104)
   Sólo lectura. Criterio: nota en `REPOSITORY_AUDIT.md` sobre su viabilidad con cámara fija; no copiar código.
   Hecho 2026-11-29 (`REPOSITORY_AUDIT.md`): 3 estrategias de un fotograma (color, Hough, contorno) que sólo usan las
@@ -178,7 +178,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
   apoyo de 0,20 m) se descartó al integrar. El criterio de esta tarea (4 cámaras sintéticas, rejilla 10×20)
   no se ha medido con la implementación de `main`: queda dentro de T-038.
-- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007) #data
+- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234) #data
   `#data` (PO, 2026-11-30): necesita PadelTracker100 y el mocap de PadelVic descargados; sin ellos no es abordable.
   Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
@@ -197,15 +197,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
-- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002) #data
+- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234) #data
   `#data` (PO, 2026-11-30): necesita PT100 descargado. Primer paso: congelar con la herramienta de T-131 el
   manifiesto de PT100 (split por partido F↔M) y verificarlo antes de medir.
   CPU. Detecciones simuladas a partir de la GT (ruido, fallos y falsos positivos calibrados). Comparar nuestro
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.
   Aportado por T-105: `trackers==2.7.1` sin extras en un venv aislado; mismo `detections.jsonl` con `timestamp`
   real para todos; métricas con IDs crudos y tras reetiquetar a P1–P4; su ByteTrack se llama «trackers-ByteTrack».
-  Aportado por T-106 (PO, 2026-12-08): antes de medir hace falta T-234 (pendiente de alta; pasa a dependencia al
-  darse de alta). El informe de `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen,
+  Aportado por T-106 (PO, 2026-12-08): antes de medir hace falta T-234 (dependencia). El informe de `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen,
   sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
   de cada JSON por separado; (c) da IDF1/HOTA/IDsw dentro de `extent` (zona cubierta por la homografía) y, aparte, la
   fracción de posiciones fuera; (d) declara que la GT de posición no tiene error publicado.
@@ -592,11 +591,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Analyzer (F1 0,95 in-sample) no se citan como referencia ni como línea base.
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
-Pendientes de alta (PO, 2026-12-08). Salen de T-106; pasan a línea `- [ ]` en esta fase (épica de la Fase 0) cuando
-tengan su clave de Jira. Entonces T-234 entra como dependencia de T-132 y T-039, y T-235 de nadie (T-140 la usa si
-está hecha).
-
-  T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
+- [ ] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
+  Alta (PO, 2026-12-08, SCRUM-128): sale de T-106; es dependencia de T-132 y T-039.
   Sin vídeo ni GPU: sólo `labels.zip` y `scripts.zip` de Zenodo 17020011 (CC BY 4.0, 69,7 MB) en un directorio
   ignorado por git; si el entorno no tiene red, `[~]` con `#data`. Las cifras salen de un script versionado en
   `scripts/research/` (dos ejecuciones dan la misma salida) y van a `DATASET_INVENTORY.md`, `datasets.json` y
@@ -613,7 +609,8 @@ está hecha).
   corte»;
   (e) con la API de Zenodo, lista de ficheros y tamaños de la versión 14653706 (la que cita el paper) frente a
   17020011, y si difieren en contenido.
-  T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
+- [ ] T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
+  Alta (PO, 2026-12-08, SCRUM-129): sale de T-106; no es dependencia de nadie (T-140 la usa si está hecha).
   Necesita el vídeo de la final masculina descargado por el usuario y alineado con las etiquetas (T-234 (d)); los
   fotogramas no se versionan (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
   (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
