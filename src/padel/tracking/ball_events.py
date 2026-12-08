@@ -122,6 +122,21 @@ class EventParams:
     burst_cubic_guard: bool = True
     burst_subframe_min_frames: int = 6
     burst_sigma_tol: float = 1.5
+    # T-229: guarda de coherencia de la caja (False reproduce `main` en la misma ruta de código). Con la mejor caja
+    # (a, b] que ya pasó la puerta de score/Δ/residuo: (1) lado corto: una caja de >= `min_side` fotogramas se
+    # rechaza si, más allá de `burst_side_gap` fotogramas de cada borde (<= a - gap o > b + gap), un lado tiene
+    # < `min_side` válidas (el cúbico, el pico libre y el Δ se confunden: la caja absorbe un bote o el final del
+    # tramo); (2) coherencia: se repite el ajuste de `_burst_score` en una ventana que excluye `burst_coherence_gap`
+    # fotogramas junto a cada borde (el lado que se quedara con < `min_side` válidas conserva su ventana) y la caja
+    # sólo se acepta si más de la mitad de sus válidas están a >= Δ/2 de la trayectoria sin la columna de caja: una
+    # «caja» de datos buenos entre dos outliers aislados deja de ver desplazados los bordes que la fabricaban. Los dos
+    # huecos van en fotogramas (dependen de los fps, como `burst_max_frames`) y se eligieron viendo (c) y (g) en la
+    # precriba del diseño; el ½ y `min_side` no se ajustaron. `burst_side_gap` es 1 y no 2: con 2 la regla de lado
+    # corto rechaza una ráfaga real de 12 f al inicio de un tramo corto (test de T-219) y con 1 no; el coste es que
+    # no se resuelven i=469 (bote en 2,8 al inicio del tramo) ni i=273 de `burst_short --outliers 2`.
+    burst_coherence_guard: bool = True
+    burst_coherence_gap: int = 1
+    burst_side_gap: int = 1
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -428,11 +443,14 @@ def _burst_base(tt: np.ndarray, deg: int) -> np.ndarray:
     return np.stack([tt**d for d in range(deg + 1)], 1)
 
 
-def _burst_window(t, idx, a: int, b: int, prm: EventParams):
-    """Observaciones válidas de la caja (a, b] y hasta `k` a cada lado, o None si faltan."""
+def _burst_window(t, idx, a: int, b: int, prm: EventParams, gap: tuple[int, int] = (0, 0)):
+    """Observaciones válidas de la caja (a, b] y hasta `k` a cada lado, o None si faltan.
+
+    `gap = (gl, gr)` (T-229): excluye las observaciones de `a - gl + 1 … a` y de `b + 1 … b + gr` (la ventana de
+    coherencia deja fuera los fotogramas junto a la caja). Con (0, 0) es la ventana de siempre."""
     inbox = idx[(idx > a) & (idx <= b)]
-    left = idx[idx <= a][-prm.k :]
-    right = idx[idx > b][: prm.k]
+    left = idx[idx <= a - gap[0]][-prm.k :]
+    right = idx[idx > b + gap[1]][: prm.k]
     if len(inbox) < 1 or len(left) < prm.min_side or len(right) < prm.min_side:
         return None
     return inbox, np.r_[left, inbox, right]
@@ -450,6 +468,22 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     if win is None:
         return None
     inbox, w = win
+    tt, Y, H, B, A0, _box, (rss, delta, rin, _traj) = _burst_fit(uv, w, inbox, t, dt, prm, sigma)
+    # H0 (física): sin pico, un pico libre o dos picos en los bordes de la caja
+    ta = (t[a] - t[w].mean()) / dt + 0.5
+    tb = (t[b] - t[w].mean()) / dt + 0.5
+    ha, hb = np.maximum(tt - ta, 0), np.maximum(tt - tb, 0)
+    Ae = np.concatenate([B, np.stack([ha, ha * ha, hb, hb * hb], 1)], 1)[None]
+    r0 = min(_batch_lsq(A0, Y)[0].min(), _batch_lsq(Ae, Y)[0][0])
+    return (r0 - rss) / sigma**2, delta, rin, tt, Y, H, rss
+
+
+def _burst_fit(uv, w, inbox, t, dt: float, prm: EventParams, sigma: float):
+    """Ajuste de «ráfaga» sobre la ventana `w` (T-229: sale de `_burst_score` para que la coherencia use el mismo).
+
+    Devuelve `(tt, Y, H, B, A0, box, (rss, |Δ|, residuo máximo dentro de la caja, trayectoria))`: el modelo es H1 o,
+    si `burst_static` y se cumplen las cuatro condiciones de `_burst_score`, H1s. La trayectoria (m_caja, 2) es la del
+    modelo sin la columna de caja, en las filas de la caja."""
     tt = (t[w] - t[w].mean()) / dt
     Y = uv[w]
     m = len(w)
@@ -461,17 +495,11 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     base = np.broadcast_to(B, (len(ks), m, B.shape[1]))
     A0 = np.concatenate([base, H[..., None], (H * H)[..., None]], 2)  # polinomio con un pico libre
     A1 = np.concatenate([A0, np.broadcast_to(box[None, :, None], (len(ks), m, 1))], 2)  # + caja
-    # H0 (física): sin pico, un pico libre o dos picos en los bordes de la caja
-    ta = (t[a] - t[w].mean()) / dt + 0.5
-    tb = (t[b] - t[w].mean()) / dt + 0.5
-    ha, hb = np.maximum(tt - ta, 0), np.maximum(tt - tb, 0)
-    Ae = np.concatenate([B, np.stack([ha, ha * ha, hb, hb * hb], 1)], 1)[None]
-    r0 = min(_batch_lsq(A0, Y)[0].min(), _batch_lsq(Ae, Y)[0][0])
     r1s, c1, rr1 = _batch_lsq(A1, Y)
     j = int(np.argmin(r1s))
     delta = float(np.linalg.norm(c1[j, -1]))  # Δ: última columna de A1, sea cual sea el grado
     rin = float(np.linalg.norm(rr1[j][box > 0], axis=1).max())
-    out = ((r0 - float(r1s[j])) / sigma**2, delta, rin, tt, Y, H, float(r1s[j]))
+    model = (float(r1s[j]), delta, rin, (A0[j] @ c1[j, :-1])[box > 0])
     if prm.burst_static and len(inbox) >= prm.min_side:
         keep = (box == 0)[:, None]
         As = np.concatenate([B * keep, box[:, None]], 1)[None]  # polinomio fuera de la caja + constante dentro
@@ -481,9 +509,9 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
         res = np.linalg.norm(rr_s[0], axis=1)
         rin_s, rext_s = float(res[box > 0].max()), float(res[box == 0].max())
         lim = prm.burst_inner_k * sigma
-        if float(rss_s[0]) < out[6] and delta_s >= prm.burst_k * sigma and rin_s <= lim and rext_s <= lim:
-            return (r0 - float(rss_s[0])) / sigma**2, delta_s, rin_s, tt, Y, H, float(rss_s[0])
-    return out
+        if float(rss_s[0]) < model[0] and delta_s >= prm.burst_k * sigma and rin_s <= lim and rext_s <= lim:
+            model = (float(rss_s[0]), delta_s, rin_s, traj)
+    return tt, Y, H, B, A0, box, model
 
 
 _SUBFRAME_DELTAS = np.array([0.1, 0.3, 0.5, 0.7, 0.9])  # fracciones de fotograma de los nudos (T-228)
@@ -524,6 +552,23 @@ def _subframe_two_contacts(t, idx, a: int, b: int, dt: float, prm: EventParams, 
     return float((_batch_lsq(A, Y)[0].min() - r1) / sigma**2)
 
 
+def _box_coherent(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float, delta: float) -> bool:
+    """¿Es coherente la caja (a, b]? (T-229). Ajusta el modelo de `_burst_score` (H1 o H1s) en una ventana sin los
+    `burst_coherence_gap` fotogramas junto a cada borde (el lado que se quedara con < `min_side` válidas conserva el
+    hueco 0) y mide d_i = ‖Y_i − trayectoria sin la columna de caja‖ en las válidas de la caja. Se acepta si más de la
+    mitad tienen d_i >= Δ/2, con Δ el de la caja ya puntuada. Sin ventana posible no se juzga (True)."""
+    g = prm.burst_coherence_gap
+    gl = g if int((idx <= a - g).sum()) >= prm.min_side else 0
+    gr = g if int((idx > b + g).sum()) >= prm.min_side else 0
+    win = _burst_window(t, idx, a, b, prm, (gl, gr))
+    if win is None:
+        return True
+    inbox, w = win
+    traj = _burst_fit(uv, w, inbox, t, dt, prm, sigma)[6][3]
+    d = np.linalg.norm(uv[inbox] - traj, axis=1)
+    return int((d >= 0.5 * delta).sum()) > 0.5 * len(d)
+
+
 def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
                  sigma: float | None = None, local: np.ndarray | None = None) -> list[tuple[int, int]]:
     """Intervalos `(a, b]` (índices de fotograma del tramo) de ráfagas de outliers correlados a anular.
@@ -541,7 +586,11 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
 
     Con `burst_cubic_guard` y `burst_poly_deg >= 3` (T-228) actúa además la guarda del cúbico (ver `EventParams`): σ local
     de la pareja (`local` = σ locales de `_candidate_scores_full`; si llega None se calcula aquí), σ_b de la caja
-    y control de dos contactos con fracciones de fotograma. Apagada, el camino es el de `main`."""
+    y control de dos contactos con fracciones de fotograma. Apagada, el camino es el de `main`.
+
+    Con `burst_coherence_guard` (T-229) cada caja que pasa la puerta de score/Δ/residuo se rechaza además si tiene un
+    lado corto (cajas de >= `min_side` f) o si no es coherente con una trayectoria ajustada sin los fotogramas junto a
+    sus bordes (`_box_coherent`); va antes del control de dos contactos y sólo quita cajas."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
@@ -589,6 +638,13 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
                 score *= (sigma / sig_b) ** 2
             if not (score > prm.burst_glr and delta >= prm.burst_k * sig_b and rin <= prm.burst_inner_k * sig_b):
                 continue
+            if prm.burst_coherence_guard:  # T-229
+                sg = prm.burst_side_gap
+                if b - a >= prm.min_side and (int((idx <= a - sg).sum()) < prm.min_side
+                                              or int((idx > b + sg).sum()) < prm.min_side):
+                    continue
+                if not _box_coherent(t, uv, idx, a, b, dt, prm, sigma, delta):
+                    continue
             # control de dos contactos: la ráfaga también debe ganar a dos picos libres
             nk, m = H.shape
             i1, i2 = np.triu_indices(nk, 1)
