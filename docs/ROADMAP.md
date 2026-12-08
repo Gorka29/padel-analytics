@@ -894,7 +894,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
   **Pendientes de alta (PO, 2026-12-08).** Todavía no es tarea: `test_real_map_matches_roadmap` (gate) exige que
   cada tarea del ROADMAP tenga incidencia en `docs/harness/jira_map.json`. Cuando el usuario cree la incidencia, el PO
-  la pasa a línea de tarea con este texto (fuera del sprint 15; no entra en un sprint hasta tener línea):
+  la pasa a línea de tarea con este texto (no entra en ningún sprint hasta tener línea):
   - T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —).
     Hecho observado (2026-12-08, `main` en 5e5b110, sin cambios locales): el gate falló una vez en
     `tests/test_gpuq_worker.py::test_sc7b_filas_de_ayer_no_cuentan` (`assert rc == 0 and state_of(q, jid) == "done"`:
