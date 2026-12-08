@@ -1101,3 +1101,102 @@ def test_t230_floor_no_worse_in_short_sim_runs(cam, calib):
         ref = _t230_figures(run, EventParams(burst_cap_min_valid=0), calib)
         assert all(f <= r for f, r in zip(floor, ref, strict=True)), (i, floor, ref)
     assert boxes_59 >= 1
+
+
+# ------------------------------------------------------------------ T-228: guarda del cúbico (cajas falsas, σ inflado)
+_T228_OFF = EventParams(burst_cubic_guard=False)
+
+
+def _t228_raise(*a, **k):
+    raise AssertionError("rama de la guarda del cúbico ejecutada con la guarda apagada")
+
+
+def test_t228_sc2_false_boxes_of_the_cubic_are_gone():
+    """SC2 (a): los tiros (semilla 28, tiro 14) y (38, 7) de `shots(20)` dan una caja falsa de 12 f con el cúbico
+    de `main` (todas las observaciones de la caja son buenas: el ground truth del sim no tiene ráfaga). Con la
+    guarda (`EventParams()`) no hay caja; con `burst_cubic_guard=False` salen, así que el test no es vacuo."""
+    for seed, i, box in [(28, 14, (34, 46)), (38, 7, (23, 35))]:
+        s = shots(20, seed=seed)[i]
+        assert _bursts_of(s, EventParams()) == [], (seed, i)
+        assert _bursts_of(s, _T228_OFF) == [box], (seed, i)
+
+
+def test_t228_sc10_off_never_enters_the_new_branches(cam, calib, monkeypatch):
+    """SC10 (1)-(3): (1) con `burst_cubic_guard=False` ni `_candidate_scores_full` (desde `_segment_run`) ni
+    `_subframe_two_contacts` se llaman nunca; (2) donde ninguna caja cambia (≥ 10 tiros de `shots(20, seed=4)`)
+    los eventos de `EventParams()` y de la guarda apagada coinciden campo a campo; (3) `candidate_scores` da el
+    mismo `(glr, σ)` que `_candidate_scores_full[:2]`, bit a bit."""
+    shs = shots(20, seed=4)
+    same_boxes = []
+    for s in shs:
+        if _bursts_of(s, EventParams()) == _bursts_of(s, _T228_OFF):
+            same_boxes.append(s)
+    assert len(same_boxes) >= 10
+    for s in same_boxes:
+        assert _sig(track_ball(s.t, s.uv, calib).events) == _sig(track_ball(s.t, s.uv, calib, params=_T228_OFF).events)
+    for s in shots(5, seed=0):
+        uv = remove_outliers(s.uv)
+        glr, sig = be.candidate_scores(s.t, uv, EventParams())
+        glr2, sig2, loc = be._candidate_scores_full(s.t, uv, EventParams())
+        assert sig == sig2 and np.array_equal(glr, glr2, equal_nan=True)
+        assert loc.shape[1] == 5 and len(loc) > 0
+    monkeypatch.setattr(be, "_candidate_scores_full", _t228_raise)
+    monkeypatch.setattr(be, "_subframe_two_contacts", _t228_raise)
+    for s in shs:
+        track_ball(s.t, s.uv, calib, params=_T228_OFF)
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    got = track_ball(t, uv, calib, params=_T228_OFF).events
+    assert len(got) == len(_T223_MAIN_BURST_CASE)  # la ráfaga de T-211 sigue dando lo de `main`
+    assert _find_bursts(t, uv, _T228_OFF) == [(11, 18)]
+
+
+def test_t228_sc11_degree_two_is_untouched(cam, monkeypatch):
+    """SC11: con `burst_poly_deg=2` la guarda no actúa aunque `burst_cubic_guard=True`: ni `_subframe_two_contacts` ni
+    `_candidate_scores_full`. Con el cúbico sí se llama al ayudante en la ráfaga de 7 f (no es vacuo)."""
+    t, uv, _ = _burst_case(cam, 6, 12, 7)
+    calls = []
+    orig = be._subframe_two_contacts
+    monkeypatch.setattr(be, "_subframe_two_contacts", lambda *a, **k: calls.append(1) or orig(*a, **k))
+    assert _find_bursts(t, uv, EventParams()) == [(11, 18)] and calls  # el cúbico llega al ayudante
+    calls.clear()
+    monkeypatch.setattr(be, "_subframe_two_contacts", _t228_raise)
+    monkeypatch.setattr(be, "_candidate_scores_full", _t228_raise)
+    assert _find_bursts(t, uv, EventParams(burst_poly_deg=2)) == _find_bursts(
+        t, uv, EventParams(burst_poly_deg=2, burst_cubic_guard=False))
+    assert not calls
+
+
+def test_t228_sc12_inflated_sigma_hides_the_burst_in_a_short_run():
+    """SC12 (f2): tiro 1 de la semilla 100 recortado a 32 f, 10 % de pérdidas y una ráfaga de 7 f a 60 px desde f13
+    (el caso `trim --frames 32 --mag 60 --drop 0.1` de `ball_events_burst_power.py`). En `main` el σ global se infla
+    con la propia ráfaga (el tramo es corto) y no hay caja; con la guarda se anula ≥ 80 % de la ráfaga y nada fuera."""
+    L, N, mag, sd = 7, 32, 60.0, 100
+    rng = np.random.default_rng(sd + 7)
+    for k, s in enumerate(shots(20, seed=sd, drop=0.1)):
+        if len(s.t) < N:
+            continue
+        st = int(rng.integers(8, N - L - 8))
+        an = rng.uniform(0, 2 * np.pi)
+        if k < 1:
+            continue
+        t, uv0 = s.t[:N], s.uv[:N]
+        uv = uv0.copy()
+        uv[st : st + L] += mag * np.array([np.cos(an), np.sin(an)])
+        uv = remove_outliers(uv)
+        valid = ~np.isnan(uv[:, 0])
+        tr = np.zeros(N, bool)
+        tr[st : st + L] = True
+        assert st == 13
+
+        def cut_of(prm, t=t, uv=uv):
+            cut = np.zeros(N, bool)
+            for r in split_runs(uv, prm.split_gap_frames):
+                for a, b in _find_bursts(t[r], uv[r], prm):
+                    cut[r.start + a + 1 : r.start + b + 1] = True
+            return cut
+
+        on, off = cut_of(EventParams()), cut_of(_T228_OFF)
+        assert (on & tr & valid).sum() >= 0.8 * (tr & valid).sum() and (on & ~tr & valid).sum() <= 1
+        assert (off & tr & valid).sum() < 0.8 * (tr & valid).sum()
+        return
+    raise AssertionError("no se encontró el tiro")
