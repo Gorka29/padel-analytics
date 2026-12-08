@@ -860,7 +860,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a 78bee9d no se da por buena: la devuelve T-229 (su (g)).
   Regla de parada ampliada: si (g1) o (g2) no se cumplen, `[~]` con la tabla y `burst_cubic_guard=False` por defecto,
   como con (c) de reserva y (d) en 36–47.
-- [ ] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
+- [x] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
   Son las que la V2 de T-228 deja: cajas de 3 f entre dos outliers separados 4 f (precriba del TL: 19 falsas en
   `outliers=3` 8–23 frente a 10 en d383107). Todo en `padel.sim`, sin datos; cifras en `docs/progress/T-229.md`.
   Criterio: (a) `ball_events_burst_count.py --false` en `outliers=3` 8–23 ≤ lo que dé d383107. Sin bajar (d) de T-219
@@ -898,6 +898,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   no bajan (se descarta la opción 2, L=10 = 49). i=45 e i=300 pasan a una tarea nueva (T-233, cuya alta en el
   backlog espera su clave de Jira), y el diario de T-229 los lista con «resuelto: no» y su causa. El resto del
   criterio (precisión del plan del sprint 17) no cambia.
+  **Hecho (desarrollador, 2026-12-08):** guarda V-H con `burst_side_gap=1` (decisión del TL, ver diseño). (a) 5 falsas /
+  60 buenas; (c) 28/42/50 y reserva 19/29/33; (g) 7/139/64 (3 outliers) y 7/159/92 (2 outliers). i=45, i=300, i=469 e
+  i=273 siguen anulados (propuesta de T-233); i=278 e i=335 resueltos. Detalle y `neigh`/`mirror` en el diario.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
