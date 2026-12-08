@@ -848,6 +848,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `--outliers 2 --n-runs 300`, en HEAD con `burst_cubic_guard` activo: buenas anuladas, perdidos y eventos de más de la
   configuración por defecto ≤ los de 78bee9d (hoy 0/139/64 y 12/163/97). Los tests de T-230 (SC3, SC4) siguen
   en verde. Las cifras van en `docs/progress/T-228.md`.
+  **Precisión (PO, groom del sprint 16, 2026-12-08):** el diseño quedó bloqueado porque la V2 sube las buenas
+  anuladas de (g) (precriba del TL sobre 78bee9d: 0 → 7 con 3 outliers y 12 → 17 con `--outliers 2 --n-runs 300`) con
+  perdidos y eventos de más iguales. Las cajas que las anulan están delimitadas por outliers inyectados (familia de
+  T-229). Se elige la opción 1 del diseño: se entrega la V2 tal cual, sin ajustar parámetros a la vista de (g). (g)
+  queda así, en HEAD con `burst_cubic_guard` activo y la configuración por defecto:
+  (g1) perdidos y eventos de más ≤ 78bee9d: ≤ 139/64 (3 outliers) y ≤ 163/97 (`--outliers 2 --n-runs 300`);
+  (g2) buenas anuladas con tope: ≤ 7 (3 outliers) y ≤ 17 (`--outliers 2 --n-runs 300`), las cifras de la precriba. El
+  diario da la lista de tramos que cambian frente a 78bee9d (en la precriba, i=45 e i=300 con 3 outliers; i=469, i=370
+  e i=411 con 2), con la caja, sus buenas y si está delimitada por outliers inyectados. La subida de buenas anuladas
+  frente a 78bee9d no se da por buena: la devuelve T-229 (su (g)).
+  Regla de parada ampliada: si (g1) o (g2) no se cumplen, `[~]` con la tabla y `burst_cubic_guard=False` por defecto,
+  como con (c) de reserva y (d) en 36–47.
 - [ ] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
   Son las que la V2 de T-228 deja: cajas de 3 f entre dos outliers separados 4 f (precriba del TL: 19 falsas en
   `outliers=3` 8–23 frente a 10 en d383107). Todo en `padel.sim`, sin datos; cifras en `docs/progress/T-229.md`.
@@ -860,6 +872,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   defecto (buenas anuladas, perdidos, eventos de más) no suben respecto a `main` al partir. En 78bee9d son 12/163/97.
   El diario dice si `i=278` queda resuelto. Igualar a `burst_cap_min_valid=0` (5/161/94) es el objetivo, pero no se
   exige: si no se alcanza, el diario da la tabla de lo probado.
+  **Precisión (PO, groom del sprint 16, 2026-12-08):** T-228 entra con las buenas anuladas de (g) por encima de
+  78bee9d (ver su precisión de esta fecha). Para que no suba la referencia, el «antes» de (g) en T-229 es 78bee9d, no
+  `main` al partir, y (g) pasa a ser, con la configuración por defecto: en `ball_events_burst_short.py` (3 outliers),
+  buenas anuladas/perdidos/eventos de más ≤ 0/139/64; en `--outliers 2 --n-runs 300`, ≤ 12/163/97. Es decir, T-229
+  tiene que devolver los tramos que T-228 deja anulados entre outliers (i=45, i=300 e i=469 en la precriba de T-228, o
+  los que liste `docs/progress/T-228.md`), y el diario dice para cada uno si queda resuelto, igual que con `i=278`. El
+  resto del criterio de T-229 no cambia.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
