@@ -189,7 +189,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   circular). Criterio: altura de tobillo y radio de apoyo ajustados con IC95 **sólo con el mocap de PadelVic**; con
   PT100 sólo se mide el error del pie de nuestro método frente a su GT en el partido de test, dentro de `extent` y
   con la convención de ejes de T-234, comparado con el método ingenuo y avisando de que esa GT es «a nivel de
-  tobillo».
+  tobillo». Licencia: los parámetros derivados de PadelVic (research-only, `LICENSE_AUDIT.md`) se anotan así en
+  `docs/progress/T-039.md` y en el código; antes del SaaS, consultar a PadelVic o recalibrar con datos propios
+  (`LicenseRef-padel-own`).
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -204,8 +206,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.
   Aportado por T-105: `trackers==2.7.1` sin extras en un venv aislado; mismo `detections.jsonl` con `timestamp`
   real para todos; métricas con IDs crudos y tras reetiquetar a P1–P4; su ByteTrack se llama «trackers-ByteTrack».
-  Aportado por T-106 (PO, 2026-12-08): antes de medir hace falta T-234 (dependencia). El informe de `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen,
-  sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
+  Aportado por T-106 (PO, 2026-12-08): antes de medir hace falta T-234 (dependencia). El informe de
+  `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen, sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
   de cada JSON por separado; (c) da IDF1/HOTA/IDsw dentro de `extent` (zona cubierta por la homografía) y, aparte, la
   fracción de posiciones fuera; (d) declara que la GT de posición no tiene error publicado.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
@@ -584,6 +586,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   secundaria, con el suelo de ruido de la GT escrito (medido por T-235 si está hecha; si no, «≈ 2 px, estimado, no
   medido»); (c) advierte del posible sesgo de la GT a favor de detectores tipo YOLO; (d) prueba como variante de
   postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
+  Licencia: la ficha `.card.json` de todo modelo entrenado con fotogramas de PT100 lo marca `research_only`
+  (fotogramas de TV, `LICENSE_AUDIT.md`), aunque las etiquetas sean CC-BY-4.0.
 - [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
@@ -593,8 +597,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 - [ ] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
   Alta (PO, 2026-12-08, SCRUM-128): sale de T-106; es dependencia de T-132 y T-039.
-  Sin vídeo ni GPU: sólo `labels.zip` y `scripts.zip` de Zenodo 17020011 (CC BY 4.0, 69,7 MB) en un directorio
-  ignorado por git; si el entorno no tiene red, `[~]` con `#data`. Las cifras salen de un script versionado en
+  Sin vídeo ni GPU: sólo `labels.zip` (69,7 MB) y `scripts.zip` de Zenodo 17020011 (CC BY 4.0) en un directorio
+  ignorado por git; si el entorno no tiene red, `[~]` con `#data`. Antes de usarlos, el SHA-256 de `labels.zip`
+  debe coincidir con el de `research/inventory/datasets.json` (si no, `[~]` y se para); el tamaño y el SHA-256 de
+  `scripts.zip` se registran en `datasets.json`. Las cifras salen de un script versionado en
   `scripts/research/` (dos ejecuciones dan la misma salida) y van a `DATASET_INVENTORY.md`, `datasets.json` y
   `docs/progress/T-234.md`. Criterio:
   (a) ejes, origen y sentido de `location_m` deducidos de `H` y `extent` y la transformación a nuestra convención
@@ -608,7 +614,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   vídeo de YouTube); si no lo dicen, se escribe «alineación etiqueta↔vídeo no reproducible sin los instantes de
   corte»;
   (e) con la API de Zenodo, lista de ficheros y tamaños de la versión 14653706 (la que cita el paper) frente a
-  17020011, y si difieren en contenido.
+  17020011, si difieren en contenido y la licencia declarada de la versión 14653706.
 - [ ] T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
   Alta (PO, 2026-12-08, SCRUM-129): sale de T-106; no es dependencia de nadie (T-140 la usa si está hecha).
   Necesita el vídeo de la final masculina descargado por el usuario y alineado con las etiquetas (T-234 (d)); los
