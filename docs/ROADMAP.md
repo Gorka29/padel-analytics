@@ -866,8 +866,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   --outliers 2 --n-runs 300`: 17/163/97 (umbral ≤ 12/163/97, anuladas 17 > 12), i=278 sin resolver. (c), (b) y (g) con 3
   outliers sí se cumplen por defecto (28/42/50; 7/139/64). Las cifras 5 falsas/60 anuladas y 7/159/92 valen **sólo con la
   guarda encendida** (re-medidas con `burst_coherence_guard=True` en f3f7083: 58 cajas/5/60 y 7/159/92). **Decisión
-  pendiente del PO:** (i) mergear con la guarda apagada y T-229 `[~]` sin (a)/(g2), o (ii) encenderla aceptando por
-  escrito que `neigh`/`mirror` empeoren (rompe (d)). El desarrollador no puede decidirlo.
+  del usuario (2026-12-08): opción (i).** T-229 se mergea `[~]` con la guarda apagada por defecto; (a) y (g2) no se
+  exigen en este PR y quedan para T-236, que enciende la guarda cuando quite la regresión de `neigh`/`mirror`. No se
+  acepta empeorar `neigh`/`mirror` ni romper (d); la opción (ii) queda descartada. El PR #81 se cerró al llegar al
+  límite de 3 fallos de QA y la rama sigue en un PR nuevo.
   **Bloqueada (desarrollador, ronda de revisión 2, 2026-12-08):** la guarda cumple (a), (b), (c), (f2), (g) y la CPU de
   (e) sólo encendida, pero con ella `neigh` y `mirror` L=3 de `ball_events_burst_eval.py` empeoran frente a bbba509 (neigh A 33/36 con 4
   de más → 25/36 con 16; neigh B 33/36 con 4 → 24/36 con 9; mirror B 26/36 con 34 → 25/36 con 37), y la precisión del PO
