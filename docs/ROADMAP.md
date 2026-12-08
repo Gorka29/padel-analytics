@@ -882,7 +882,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Precisión (PO, plan del sprint 17, 2026-12-08):** umbrales en cifras, tomadas de `docs/progress/T-228.md` (HEAD
   c4c93ee = `main` bbba509). (a) `ball_events_burst_count.py --false 20 8-23 outliers=3`: falsas ≤ la cifra de d383107
   medida en el diario con el mismo método «as of» que T-228 (la precriba del TL dio 10), y buenas anuladas ≤ 114
-  (78bee9d). (b) `--false 20 0-15`: 0 falsas; nominal `--false 20 16-99`: ≤ 1; `noise_px=0.3` y
+  (78bee9d). (b) `--false 20 0-15`: 0 cajas (y por tanto 0 falsas); nominal `--false 20 16-99`: ≤ 1; `noise_px=0.3` y
   `friction=(0.7,0.9)` 8–39: 0. (c) `ball_events_burst_power.py --drops 0.25 --mags 15 --lengths 5,7,10` ≥ 28/42/50
   y reserva `--seeds 104-107` ≥ 19/29/33. (f2) las cuatro celdas de `trim` de T-228 ≥ 79/79. (d) ninguna celda de
   `ball_events_burst_eval.py` (las 15 salidas de T-228) baja de aciertos ni sube de eventos de más frente a bbba509.
