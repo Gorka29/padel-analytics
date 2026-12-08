@@ -58,7 +58,13 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
 ## Qué no se ha podido verificar en esta fase
 
 - **Nada ejecutado:** ni código ni pesos de terceros. Sin GPU en el entorno de auditoría.
-- **Paper de PadelTracker100** (PMC12926558): reCAPTCHA. Los hechos del dataset salen de Zenodo y de los ficheros.
-- **Posts de Reddit** (PadelOptic, Padel Video Analyzer): bloqueados para herramientas automáticas. Pendiente
-  de que el usuario pegue el texto si interesa.
+- **Paper de PadelTracker100** (PMC12926558) y **posts de Reddit** (PadelOptic, Padel Video Analyzer): ya no
+  pendientes. Siguen bloqueados para herramientas automáticas, pero el usuario pegó el texto y se leyeron el
+  2026-12-08 (T-106, nivel [A]). Del paper: la GT de pelota es semiautomática (IoU entre anotadores 0,677 con cajas
+  de ~10 px, suelo de ruido estimado en ~2 px [D], posible sesgo a favor de detectores tipo YOLO), la presencia de
+  pelota es muy distinta entre partidos (82,5 % en F, 35,8 % en M), `location_m` no documenta ejes y supone el
+  tobillo a altura 0 (no sirve para calibrar esa altura, T-039), y los golpes son ventanas (no dan el instante,
+  T-141). De Reddit: ninguna cifra utilizable (91 % sin protocolo; F1 0,95 in-sample); confirman la calibración
+  manual, el audio como vía de golpes y que el fin de punto necesita revisión humana (hallazgo 9). Pendiente: T-234
+  (convención de `location_m` y conteos) y T-235 (auditoría manual de la GT de pelota).
 - **CVZone:** de pago.

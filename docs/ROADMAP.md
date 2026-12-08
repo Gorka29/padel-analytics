@@ -50,8 +50,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   propios, entrada fija múltiplo de 32, sin cifras de VRAM, pesos Apache sólo según el README. trackers: 6 algoritmos,
   sin N fijo, Re-ID por defecto NC y con vuelta a pickle. WASB: pesos sin licencia, entrenamiento no publicado,
   checkpoint elegido con el test, `unet2d` GPL-3.0. Recomendaciones añadidas a T-132, T-134, T-135 y T-140.
-- [ ] T-106 — Texto de los posts de Reddit (PadelOptic, Padel Video Analyzer) y del paper PMC12926558 (deps: —) #human
+- [x] T-106 — Texto de los posts de Reddit (PadelOptic, Padel Video Analyzer) y del paper PMC12926558 (deps: —) #human
   Bloqueados para herramientas automáticas: el usuario pega el texto o el PDF.
+  Hecho 2026-12-08 (texto pegado por el usuario, analizado por `researcher`; diario `docs/progress/T-106.md`):
+  `evidence` de las tres fuentes en `papers.json`, `RESEARCH_FINDINGS.md` y `DATASET_INVENTORY.md`. Del paper [A]:
+  GT de pelota semiautomática (YOLOv8 + revisión; IoU entre anotadores 0,677), presencia de pelota 82,5 % (F) frente
+  a 35,8 % (M), `location_m` = media de tobillos sin ejes declarados, golpes por ventanas. Reddit: ninguna cifra
+  utilizable (sin protocolo o in-sample). Impacto aplicado a T-039, T-132, T-140 y T-141; nuevas T-234 y T-235
+  (pendientes de alta, al final de la Fase 0).
 - [x] T-110 — Revisar la idea de calibración automática por líneas (yashsakhuja) (deps: T-104)
   Sólo lectura. Criterio: nota en `REPOSITORY_AUDIT.md` sobre su viabilidad con cámara fija; no copiar código.
   Hecho 2026-11-29 (`REPOSITORY_AUDIT.md`): 3 estrategias de un fotograma (color, Hough, contorno) que sólo usan las
@@ -178,6 +184,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
   comparado con el método ingenuo. Tobillo real ±0,04 m ya da medianas de 0,07–0,13 m (tests).
   Numerada T-007 en `auto/dev`; renumerada al integrar (T-007 ya era el punto de apoyo de `main`).
+  **Precisión (PO, 2026-12-08, por T-106):** la posición GT de PT100 es la media de los tobillos proyectada con la
+  homografía del suelo, es decir, ya supone el tobillo a altura 0: no puede calibrar la altura de tobillo (sería
+  circular). Criterio: altura de tobillo y radio de apoyo ajustados con IC95 **sólo con el mocap de PadelVic**; con
+  PT100 sólo se mide el error del pie de nuestro método frente a su GT en el partido de test, dentro de `extent` y
+  con la convención de ejes de T-234, comparado con el método ingenuo y avisando de que esa GT es «a nivel de
+  tobillo».
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -192,6 +204,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.
   Aportado por T-105: `trackers==2.7.1` sin extras en un venv aislado; mismo `detections.jsonl` con `timestamp`
   real para todos; métricas con IDs crudos y tras reetiquetar a P1–P4; su ByteTrack se llama «trackers-ByteTrack».
+  Aportado por T-106 (PO, 2026-12-08): antes de medir hace falta T-234 (pendiente de alta; pasa a dependencia al
+  darse de alta). El informe de `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen,
+  sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
+  de cada JSON por separado; (c) da IDF1/HOTA/IDsw dentro de `extent` (zona cubierta por la homografía) y, aparte, la
+  fracción de posiciones fuera; (d) declara que la GT de posición no tiene error publicado.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
@@ -561,8 +578,49 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.
   Splits: reutiliza el manifiesto congelado de PT100 (F/M) que produce T-132 con la herramienta de T-131; no
   congela otro.
+  Aportado por T-106 (PO, 2026-12-08). La GT de pelota de PT100 es semiautomática (YOLOv8 + revisión que sólo quitó
+  falsos positivos; IoU entre anotadores 0,677 con cajas de ~10 px) y la presencia de pelota es 82,5 % en F y 35,8 %
+  en M. El informe de B-03: (a) da precisión, recall y F1 por separado en fotogramas con pelota y sin pelota, y los
+  falsos positivos por cada 1000 fotogramas vacíos; (b) toma `ball_f1@8px` como métrica principal y `@4px` como
+  secundaria, con el suelo de ruido de la GT escrito (medido por T-235 si está hecha; si no, «≈ 2 px, estimado, no
+  medido»); (c) advierte del posible sesgo de la GT a favor de detectores tipo YOLO; (d) prueba como variante de
+  postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
 - [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
+  Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
+  contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
+  la tolerancia usada) y de nuestra grabación. Las cifras de PadelOptic (91 % «quién golpea») y de Padel Video
+  Analyzer (F1 0,95 in-sample) no se citan como referencia ni como línea base.
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
+
+Pendientes de alta (PO, 2026-12-08). Salen de T-106; pasan a línea `- [ ]` en esta fase (épica de la Fase 0) cuando
+tengan su clave de Jira. Entonces T-234 entra como dependencia de T-132 y T-039, y T-235 de nadie (T-140 la usa si
+está hecha).
+
+  T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
+  Sin vídeo ni GPU: sólo `labels.zip` y `scripts.zip` de Zenodo 17020011 (CC BY 4.0, 69,7 MB) en un directorio
+  ignorado por git; si el entorno no tiene red, `[~]` con `#data`. Las cifras salen de un script versionado en
+  `scripts/research/` (dos ejecuciones dan la misma salida) y van a `DATASET_INVENTORY.md`, `datasets.json` y
+  `docs/progress/T-234.md`. Criterio:
+  (a) ejes, origen y sentido de `location_m` deducidos de `H` y `extent` y la transformación a nuestra convención
+  (`x∈[0,10]` ancho, `y∈[0,20]` largo, `y<10` mitad cercana a la cámara); con ella, ≥ 95 % de las posiciones de
+  jugador de cada clip caen dentro de [0,10]×[0,20] m; si no se llega, la causa medida y la tarea en `[~]`;
+  (b) por clip, la fracción de posiciones de jugador fuera de `extent`;
+  (c) reconciliación de los conteos del paper con los ficheros, con la causa de cada diferencia o «sin explicar» y el
+  dato: pelota F 37 904 frente a 37 905 cajas, pelota M 19 320 frente a 19 386 cajas (¿fotogramas con más de una
+  caja?), fotogramas M 53 953 frente a 53 888 imágenes (¿los 65 sin jugador?);
+  (d) qué dicen `scripts.zip` y el notebook sobre el recorte de los vídeos (instantes de inicio y fin dentro del
+  vídeo de YouTube); si no lo dicen, se escribe «alineación etiqueta↔vídeo no reproducible sin los instantes de
+  corte»;
+  (e) con la API de Zenodo, lista de ficheros y tamaños de la versión 14653706 (la que cita el paper) frente a
+  17020011, y si difieren en contenido.
+  T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
+  Necesita el vídeo de la final masculina descargado por el usuario y alineado con las etiquetas (T-234 (d)); los
+  fotogramas no se versionan (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
+  (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
+  CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
+  error mediano y p90 en px (1080p) entre centros de GT y reetiquetado en los fotogramas donde ambos tienen pelota;
+  tasa de pelotas omitidas por la GT (reetiquetado sí, GT no) y de cajas de la GT sin pelota (GT sí, reetiquetado
+  no), cada una con IC95. La mediana es el suelo de ruido que usa T-140 (b).
 
 ## F0 — Base y calidad (semilla)
 

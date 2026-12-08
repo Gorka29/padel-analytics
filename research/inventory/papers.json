@@ -42,17 +42,19 @@
   {
    "id": "padeltracker100-paper",
    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12926558/",
-   "evidence": "NO LEÍDO: PMC devuelve reCAPTCHA a clientes automáticos"
+   "title": "PadelTracker100: A dataset for intelligent player and ball tracking in padel sports",
+   "venue": "Data in Brief 65 (2026) 112546, doi:10.1016/j.dib.2026.112546, PMID 41737792",
+   "evidence": "LEÍDO (texto pegado por el usuario el 2026-12-08; PMC sigue con reCAPTCHA para clientes automáticos). Nivel [A] salvo lo cruzado con nuestros ficheros [C] (T-106). GT de pelota semiautomática: 3000 fotogramas a mano, 3 rondas de YOLOv8 y revisión que sólo retira falsos positivos; IoU entre anotadores 0,677 (pelota) y 0,826 (jugadores). Clips recortados a la cámara principal: 45 934 y 53 953 fotogramas a 30 fps. Cámara a 7,6 m de altura y 15,5 m tras los cristales. location_m = media de tobillos con homografía manual; ejes y origen no declarados; malla entre la red y cerca de la línea de saque contraria. Golpes por ventanas, no instante de contacto. Cabeza excluida de la revisión de pose. Erratas: da 64,19 % y 64,91 % para el mismo dato (correcto 64,19 % por aritmética); la referencia del dataset cita la versión 14653706, la vigente es 17020011. Sin error declarado de la GT de posición."
   },
   {
    "id": "reddit-padeloptic",
    "url": "https://www.reddit.com/r/computervision/comments/1xhwhf6/",
-   "evidence": "NO LEÍDO: reddit bloqueado para herramientas automáticas"
+   "evidence": "LEÍDO (texto pegado por el usuario el 2026-12-08; Reddit sigue bloqueado para herramientas automáticas). Nivel [A], demo comercial sin código ni paper (T-106): RF-DETR Nano para jugadores y palas, TrackNet V3 ajustado a pádel con pseudoetiquetas filtradas, identidad por color de camiseta y lado, golpes combinando audio, pelota y jugador, pose con MediaPipe. Declara un 91 % de acierto en quién golpea sin n, definición ni split, sobre retransmisión profesional: no comparable ni utilizable como línea base. Velocidades como cota inferior en el plano, como en este proyecto."
   },
   {
    "id": "reddit-padel-video-analyzer",
    "url": "https://www.reddit.com/r/computervision/comments/1w9yhwm/",
-   "evidence": "NO LEÍDO"
+   "evidence": "LEÍDO (texto pegado por el usuario el 2026-12-08). Nivel [A]; el autor declara que el código y la descripción los generó una IA; sin código ni datos públicos (T-106). Cámara fija de club (3 pistas, 6 cámaras), calibración manual por puntos, WASB ajustado, pose YOLO11, candidatos a golpe por inversión de velocidad, decodificación tipo Viterbi con costes a mano, segunda pasada de pose sobre recorte ampliado para los jugadores del fondo. F1 0,9507 medido sobre la misma muestra del ajuste (in-sample, no generalizable); el fin de punto se corrige a mano; 1,63x tiempo real en hardware no indicado."
   }
  ]
 }
