@@ -879,6 +879,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tiene que devolver los tramos que T-228 deja anulados entre outliers (i=45, i=300 e i=469 en la precriba de T-228, o
   los que liste `docs/progress/T-228.md`), y el diario dice para cada uno si queda resuelto, igual que con `i=278`. El
   resto del criterio de T-229 no cambia.
+  **Precisión (PO, plan del sprint 17, 2026-12-08):** umbrales en cifras, tomadas de `docs/progress/T-228.md` (HEAD
+  c4c93ee = `main` bbba509). (a) `ball_events_burst_count.py --false 20 8-23 outliers=3`: falsas ≤ la cifra de d383107
+  medida en el diario con el mismo método «as of» que T-228 (la precriba del TL dio 10), y buenas anuladas ≤ 114
+  (78bee9d). (b) `--false 20 0-15`: 0 falsas; nominal `--false 20 16-99`: ≤ 1; `noise_px=0.3` y
+  `friction=(0.7,0.9)` 8–39: 0. (c) `ball_events_burst_power.py --drops 0.25 --mags 15 --lengths 5,7,10` ≥ 28/42/50
+  y reserva `--seeds 104-107` ≥ 19/29/33. (f2) las cuatro celdas de `trim` de T-228 ≥ 79/79. (d) ninguna celda de
+  `ball_events_burst_eval.py` (las 15 salidas de T-228) baja de aciertos ni sube de eventos de más frente a bbba509.
+  CPU de (e) ≤ 1,05× bbba509 en `20 0 2 5 7` y `20 7 outliers=3`. (g) como en la precisión anterior (≤ 0/139/64 y
+  ≤ 12/163/97, «antes» 78bee9d).
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
