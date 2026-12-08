@@ -1271,3 +1271,43 @@ def test_t229_burst_window_gap_excludes_the_frames_next_to_the_box():
     assert list(inbox) == [6, 7] and list(w) == [3, 4, 5, 6, 7, 8, 9, 10]
     inbox, w = be._burst_window(t, idx, 5, 7, prm, gap=(1, 2))
     assert list(inbox) == [6, 7] and list(w) == [2, 3, 4, 6, 7, 10, 11, 12]
+
+
+def test_t229_box_coherent_without_a_possible_window_does_not_judge():
+    """Casos límite de `_box_coherent`: si ni con hueco 0 hay ventana (sólo 2 válidas a la izquierda de la caja,
+    `min_side` = 3), devuelve True aunque `delta` sea absurdo (con una ventana lo juzgaría incoherente)."""
+    prm = EventParams()
+    t = np.arange(40) / 30.0
+    uv = np.stack([100.0 + 3.0 * np.arange(40), 200.0 - 2.0 * np.arange(40)], 1)
+    uv[:2] = np.nan  # válidas: 2, 3 (<= a = 3) y todas las de la derecha
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    assert be._burst_window(t, idx, 3, 5, prm) is None
+    assert be._burst_window(t, idx, 3, 5, prm, (1, 1)) is None
+    assert be._box_coherent(t, uv, idx, 3, 5, 1 / 30.0, prm, 1.0, 1e6) is True
+    # con ventana (hueco 0 en el lado corto) sí juzga: la caja de datos lineales no se separa de la trayectoria
+    uv2 = np.stack([100.0 + 3.0 * np.arange(40), 200.0 - 2.0 * np.arange(40)], 1)
+    idx2 = np.arange(40)
+    assert be._burst_window(t, idx2, 3, 5, prm, (1, 1)) is not None
+    assert be._box_coherent(t, uv2, idx2, 3, 5, 1 / 30.0, prm, 1.0, 1e6) is False
+
+
+def test_t229_short_side_rule_applies_from_min_side_frames_and_counts_valid_samples(cam):
+    """Borde de la regla de lado corto: caja de `b - a == min_side` (3 f, (3, 6] tras recortar 8 f al inicio de
+    `_burst_case(cam, 0, 12, 3)`). Con `burst_side_gap=1` quedan 3 válidas (= `min_side`) a la izquierda y la caja
+    se conserva; con 2 quedan 2 (< `min_side`) y se rechaza. Y el tramo con 2 válidas a la derecha de `b + 1`
+    (cola recortada a 22 f) rechaza la caja de 7 f que con 3 válidas (23 f) se conserva."""
+    prm = EventParams()
+    assert prm.min_side == 3
+    t, uv, _ = _burst_case(cam, 0, 12, 3, (40.0, -30.0))
+    t, uv = t[8:], uv[8:]
+    idx = np.flatnonzero(~np.isnan(uv[:, 0]))
+    assert _find_bursts(t, uv, _T229_OFF) == [(3, 6)]
+    assert int((idx <= 3 - 1).sum()) == 3 and int((idx <= 3 - 2).sum()) == 2
+    assert _find_bursts(t, uv, EventParams(burst_side_gap=1)) == [(3, 6)]
+    assert _find_bursts(t, uv, EventParams(burst_side_gap=2)) == []
+    t, uv, _ = _burst_case(cam, 0, 12, 7, (40.0, -30.0))
+    for n, right, kept in [(22, 2, False), (23, 3, True)]:
+        u = uv[:n]
+        assert int((np.flatnonzero(~np.isnan(u[:, 0])) > 18 + 1).sum()) == right
+        assert _find_bursts(t[:n], u, _T229_OFF) == [(11, 18)], n
+        assert _find_bursts(t[:n], u, EventParams()) == ([(11, 18)] if kept else []), n

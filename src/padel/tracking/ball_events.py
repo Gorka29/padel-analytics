@@ -590,7 +590,10 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
 
     Con `burst_coherence_guard` (T-229) cada caja que pasa la puerta de score/Δ/residuo se rechaza además si tiene un
     lado corto (cajas de >= `min_side` f) o si no es coherente con una trayectoria ajustada sin los fotogramas junto a
-    sus bordes (`_box_coherent`); va antes del control de dos contactos y sólo quita cajas."""
+    sus bordes (`_box_coherent`); va antes del control de dos contactos. La guarda sólo rechaza candidatas (no mueve
+    ni añade cajas), pero al rechazar una puede dejar entrar otra que antes solapaba en `_select_bursts` (p. ej.
+    `shots(20, seed=13, outliers=3)[6]`: con guarda `[(49, 50)]`, apagada `[(49, 53)]`). Además sólo juzga la
+    mejor caja entre los desplazamientos ±1 de la pareja: si la rechaza no prueba la siguiente."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
