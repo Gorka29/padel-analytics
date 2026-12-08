@@ -111,6 +111,17 @@ class EventParams:
     # válidas dentro y a cada lado, así que ninguna caja toca el primer ni el último fotograma del tramo).
     # False reproduce T-215 bit a bit en la misma plataforma (ruta de código idéntica).
     burst_static: bool = True
+    # T-228: guarda del cúbico (sólo con `burst_poly_deg` >= 3; False reproduce `main` en la misma ruta de código).
+    # (1) σ de una pareja de picos = mediana de los σ locales de las fronteras cuyas dos ventanas NO mezclan la caja
+    # (con >= 5 así; si no, el σ global): el σ global se infla con la propia ráfaga en tramos cortos. (2) Con la
+    # mejor caja, σ_b = min(σ global, σ local si el residuo de H1 (σ_h1) <= `burst_sigma_tol`·σ local, si no σ_h1) y la
+    # puntuación se reescala (σ/σ_b)²; las puertas Δ y residuo usan σ_b. (3) Las cajas de >= `burst_subframe_min_frames`
+    # fotogramas deben ganar además a «dos contactos libres con instante fraccionario» (nudos a ±0,1…0,9 f de los
+    # bordes), que el control de nudos enteros no ve. `burst_sigma_tol` = 1,5 se eligió viendo (c) de T-228 (el diario
+    # mide 1,0 y 2,0). Los fotogramas de `burst_subframe_min_frames`, la rejilla y las ventanas dependen de los fps.
+    burst_cubic_guard: bool = True
+    burst_subframe_min_frames: int = 6
+    burst_sigma_tol: float = 1.5
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -350,10 +361,23 @@ def _poly_rss(t: np.ndarray, uv: np.ndarray, deg: int = 2) -> float:
 def candidate_scores(t: np.ndarray, uv: np.ndarray, prm: EventParams):
     """GLR 2D por frontera i|i+1: una cuadrática en la imagen para ambos lados frente a una por
     lado. Devuelve (glr, σ en px estimado de los residuos locales)."""
+    glr, sigma, _ = _candidate_scores_impl(t, uv, prm, False)
+    return glr, sigma
+
+
+def _candidate_scores_full(t: np.ndarray, uv: np.ndarray, prm: EventParams):
+    """Como `candidate_scores` (T-228) y además, por frontera con σ local, `(left[0], left[-1], right[0], right[-1],
+    σ local)` en un array (n, 5): `_find_bursts` los usa para el σ de una pareja de picos. Mismas operaciones y mismo
+    orden que `candidate_scores` (los dos comparten `_candidate_scores_impl`): `(glr, σ)` idénticos bit a bit."""
+    return _candidate_scores_impl(t, uv, prm, True)
+
+
+def _candidate_scores_impl(t: np.ndarray, uv: np.ndarray, prm: EventParams, want_local: bool):
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
     n = len(t)
     glr_num = np.full(n, np.nan)
     sig = []
+    loc = []
     for i in range(n - 1):
         left = idx[(idx <= i) & (idx > i - prm.max_window)][-prm.k :]
         right = idx[(idx > i) & (idx <= i + prm.max_window)][: prm.k]
@@ -364,9 +388,12 @@ def candidate_scores(t: np.ndarray, uv: np.ndarray, prm: EventParams):
         glr_num[i] = _poly_rss(t[both], uv[both]) - rl - rr
         dof = 2 * (len(left) - 3) + 2 * (len(right) - 3)
         if dof > 0:
-            sig.append(np.sqrt((rl + rr) / dof))
+            s_loc = np.sqrt((rl + rr) / dof)
+            sig.append(s_loc)
+            if want_local:
+                loc.append((left[0], left[-1], right[0], right[-1], s_loc))
     sigma = max(prm.min_sigma_px, float(np.median(sig)) if sig else prm.min_sigma_px)
-    return glr_num / sigma**2, sigma
+    return glr_num / sigma**2, sigma, (np.array(loc, float) if loc else np.zeros((0, 5)))
 
 
 def _peaks(score: np.ndarray, threshold: float, nms: int) -> list[int]:
@@ -459,8 +486,46 @@ def _burst_score(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma:
     return out
 
 
+_SUBFRAME_DELTAS = np.array([0.1, 0.3, 0.5, 0.7, 0.9])  # fracciones de fotograma de los nudos (T-228)
+
+
+def _local_sigma(local: np.ndarray, ia: int, ib: int, sigma: float, prm: EventParams) -> float:
+    """σ_e de la pareja de picos (ia, ib) (T-228): mediana de los σ locales de las fronteras sin ningún lado
+    «mezclado» (un lado mezclado contiene índices <= ia y > ia, o <= ib y > ib: abarca un borde de la caja y su σ
+    incluye el salto). Con < 5 fronteras así, σ. Nunca sube de σ ni baja de `min_sigma_px`."""
+    if len(local) == 0:
+        return sigma
+    l0, l1, r0, r1, s = local.T
+    mixed = ((l0 <= ia) & (l1 > ia)) | ((l0 <= ib) & (l1 > ib)) | ((r0 <= ia) & (r1 > ia)) | ((r0 <= ib) & (r1 > ib))
+    keep = ~mixed
+    if int(keep.sum()) < 5:
+        return sigma
+    return max(prm.min_sigma_px, min(sigma, float(np.median(s[keep]))))
+
+
+def _subframe_two_contacts(t, idx, a: int, b: int, dt: float, prm: EventParams, tt: np.ndarray, Y: np.ndarray,
+                           r1: float, sigma: float) -> float:
+    """Ganancia (σ_b²) de la ráfaga (a, b] frente a «dos contactos libres con instante fraccionario» (T-228): dos
+    picos con nudos a `t[a]` y `t[b]` más δ fotogramas, δ en `_SUBFRAME_DELTAS`, con ta < tb. El control de nudos
+    enteros de `_find_bursts` no ve un bote + pared a fracciones de fotograma de los bordes."""
+    w = _burst_window(t, idx, a, b, prm)[1]
+    tbar = t[w].mean()
+    ta = (t[a] - tbar) / dt + _SUBFRAME_DELTAS
+    tb = (t[b] - tbar) / dt + _SUBFRAME_DELTAS
+    TA, TB = np.meshgrid(ta, tb, indexing="ij")
+    TA, TB = TA.ravel(), TB.ravel()
+    ok = TA < TB
+    TA, TB = TA[ok], TB[ok]
+    B = _burst_base(tt, prm.burst_poly_deg)
+    ha = np.maximum(tt[None, :] - TA[:, None], 0)
+    hb = np.maximum(tt[None, :] - TB[:, None], 0)
+    base = np.broadcast_to(B, (len(TA), len(tt), B.shape[1]))
+    A = np.concatenate([base, ha[..., None], (ha * ha)[..., None], hb[..., None], (hb * hb)[..., None]], 2)
+    return float((_batch_lsq(A, Y)[0].min() - r1) / sigma**2)
+
+
 def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
-                 sigma: float | None = None) -> list[tuple[int, int]]:
+                 sigma: float | None = None, local: np.ndarray | None = None) -> list[tuple[int, int]]:
     """Intervalos `(a, b]` (índices de fotograma del tramo) de ráfagas de outliers correlados a anular.
 
     Una ráfaga es un salto de posición Δ a la entrada, −Δ a la salida y el mismo Δ dentro; un contacto
@@ -472,13 +537,22 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     Con `burst_static` (T-223) «ráfaga» también puede ser posición fija en la caja (ver `_burst_score`).
     Los modelos usan un polinomio de grado `burst_poly_deg` (T-215) y la caja mide ≤ `burst_max_frames`.
     Con solapes se queda la de mayor puntuación y las cajas no anulan más de `burst_max_frac` de las observaciones
-    válidas del tramo, contando al menos `burst_cap_min_valid` (T-219: suelo para tramos cortos; `_select_bursts`). `burst_k = 0` desactiva (devuelve [])."""
+    válidas del tramo, contando al menos `burst_cap_min_valid` (T-219: suelo para tramos cortos; `_select_bursts`). `burst_k = 0` desactiva (devuelve []).
+
+    Con `burst_cubic_guard` y `burst_poly_deg >= 3` (T-228) actúa además la guarda del cúbico (ver `EventParams`): σ local
+    de la pareja (`local` = σ locales de `_candidate_scores_full`; si llega None se calcula aquí), σ_b de la caja
+    y control de dos contactos con fracciones de fotograma. Apagada, el camino es el de `main`."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
     if len(idx) < 4 * prm.min_side:
         return []
-    if glr is None or sigma is None:
+    guard = prm.burst_cubic_guard and prm.burst_poly_deg >= 3
+    if guard and local is None:
+        g_, s_, local = _candidate_scores_full(t, uv, prm)
+        if glr is None or sigma is None:
+            glr, sigma = g_, s_
+    elif glr is None or sigma is None:
         glr, sigma = candidate_scores(t, uv, prm)
     pk = _peaks(glr, prm.glr_threshold, prm.burst_nms_frames)
     if len(pk) < 2:
@@ -491,10 +565,11 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
             if not 1 <= ib - ia <= prm.burst_max_frames:
                 continue
             best = None
+            sig_e = _local_sigma(local, ia, ib, sigma, prm) if guard else sigma  # T-228
             for sa, sb in shifts:
                 # los picos GLR pueden caer ±1 f del borde real; sólo se prueban si (0, 0) no dio nada
                 # (None: p. ej. sin vecinos junto a un hueco) o ya da un Δ grande
-                if (sa, sb) != (0, 0) and best is not None and best[1] < prm.burst_k * sigma:
+                if (sa, sb) != (0, 0) and best is not None and best[1] < prm.burst_k * sig_e:
                     break
                 a, b = ia + sa, ib + sb
                 if not (0 <= a < b < len(t)) or b - a > prm.burst_max_frames:
@@ -505,7 +580,14 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
             if best is None:
                 continue
             (score, delta, rin, tt, Y, H, r1), _d, a, b = best
-            if not (score > prm.burst_glr and delta >= prm.burst_k * sigma and rin <= prm.burst_inner_k * sigma):
+            sig_b = sigma
+            if guard:
+                # T-228: σ_b <= σ; con σ_h1 (residuo de H1) <= tol·σ_e se usa σ_e, si no σ_h1
+                sig_h1 = float(np.sqrt(r1 / max(1, 2 * len(Y) - 2 * (prm.burst_poly_deg + 4))))
+                sig_b = max(prm.min_sigma_px,
+                            min(sigma, sig_e if sig_h1 <= prm.burst_sigma_tol * sig_e else sig_h1))
+                score *= (sigma / sig_b) ** 2
+            if not (score > prm.burst_glr and delta >= prm.burst_k * sig_b and rin <= prm.burst_inner_k * sig_b):
                 continue
             # control de dos contactos: la ráfaga también debe ganar a dos picos libres
             nk, m = H.shape
@@ -514,7 +596,9 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
             base = np.broadcast_to(B, (len(i1), m, B.shape[1]))
             A2 = np.concatenate([base, H[i1][..., None], (H[i1] ** 2)[..., None],
                                  H[i2][..., None], (H[i2] ** 2)[..., None]], 2)
-            score = min(score, (_batch_lsq(A2, Y)[0].min() - r1) / sigma**2)
+            score = min(score, (_batch_lsq(A2, Y)[0].min() - r1) / sig_b**2)
+            if guard and score > prm.burst_glr and b - a >= prm.burst_subframe_min_frames:
+                score = min(score, _subframe_two_contacts(t, idx, a, b, dt, prm, tt, Y, r1, sig_b))
             if score > prm.burst_glr:
                 found.append((score, a, b))
     return _select_bursts(found, ~np.isnan(uv[:, 0]), prm)
@@ -1203,8 +1287,13 @@ def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
                  prm: EventParams) -> tuple[list[Contact], float]:
     scores = None
     if prm.burst_k > 0:
-        scores = candidate_scores(t, uv, prm)
-        boxes = _find_bursts(t, uv, prm, *scores)
+        if prm.burst_cubic_guard and prm.burst_poly_deg >= 3:  # T-228: una sola pasada da (glr, σ) y los σ locales
+            glr, sig, local = _candidate_scores_full(t, uv, prm)
+            scores = (glr, sig)
+            boxes = _find_bursts(t, uv, prm, glr, sig, local)
+        else:
+            scores = candidate_scores(t, uv, prm)
+            boxes = _find_bursts(t, uv, prm, *scores)
         if boxes:
             # T-211: los fotogramas de las ráfagas pasan a NaN en una copia (nunca valores corregidos)
             uv = uv.copy()

@@ -5,7 +5,8 @@ Uso:
     .venv/bin/python scripts/experiments/ball_events_burst_power.py trim --frames 40 --mag 60 --drop 0 \
         [--where start|end|mid] [--cap 0]
 
-Tiros de `tests/ball_scenarios.shots(20, seed=sd, drop=...)` con `sd` en 100-103 (80 tiros por celda). Por tiro, con
+Tiros de `tests/ball_scenarios.shots(20, seed=sd, drop=...)` con `sd` en 100-103 (80 tiros por celda; `--seeds LO-HI`
+los cambia, T-228). Por tiro, con
 `rng = default_rng(sd + 7)` (un solo rng por semilla, consumo en orden): inicio `st ~ integers(8, T-L-8)` y ángulo
 `an ~ uniform(0, 2π)`; a `L` fotogramas desde `st` se les suma `mag` px en la dirección `an` (ángulo aleatorio por tiro,
 sin dirección escogida). Mismo camino que `track_ball`: `remove_outliers` -> `split_runs` -> `_find_bursts` por tramo.
@@ -36,9 +37,9 @@ from padel.tracking.ball import remove_outliers
 from padel.tracking.ball_events import EventParams, _find_bursts, split_runs
 
 
-def _cell(prm, drop, mag, L, frames=None, where="start"):
+def _cell(prm, drop, mag, L, frames=None, where="start", seeds=range(100, 104)):
     hit = n = bad = skipped = 0
-    for sd in range(100, 104):
+    for sd in seeds:
         rng = np.random.default_rng(sd + 7)
         for s in shots(20, seed=sd, drop=drop):
             t, uv0 = s.t, s.uv
@@ -82,7 +83,13 @@ def main():
     ap.add_argument("--where", default="start", choices=["start", "end", "mid"])
     ap.add_argument("--cap", type=float, default=None)
     ap.add_argument("--deg", type=int, default=None)
+    ap.add_argument("--seeds", default=None,
+                    help="semillas de los tiros LO-HI (por defecto 100-103; golpes de reserva de T-228: 104-107)")
     a = ap.parse_args()
+    seeds = range(100, 104)
+    if a.seeds is not None:
+        lo, _, hi = a.seeds.partition("-")
+        seeds = range(int(lo), int(hi or lo) + 1)
     root = Path(padel.__file__).resolve().parents[2]
     sha = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], check=False,
                          capture_output=True, text=True).stdout.strip()
@@ -91,20 +98,21 @@ def main():
         prm = dataclasses.replace(prm, burst_max_frac=a.cap)
     if a.deg is not None and "burst_poly_deg" in {f.name for f in dataclasses.fields(EventParams)}:
         prm = dataclasses.replace(prm, burst_poly_deg=a.deg)
-    print(f"padel.__file__ = {padel.__file__}  git={sha}  mode={a.mode} cap={a.cap} deg={a.deg}")
+    extra = f" seeds={a.seeds}" if a.seeds is not None else ""
+    print(f"padel.__file__ = {padel.__file__}  git={sha}  mode={a.mode} cap={a.cap} deg={a.deg}{extra}")
     lengths = [int(x) for x in a.lengths.split(",")]
     if a.mode == "power":
         for drop in (float(x) for x in a.drops.split(",")):
             for mag in (float(x) for x in a.mags.split(",")):
                 row = []
                 for L in lengths:
-                    h, n, b, _ = _cell(prm, drop, mag, L)
+                    h, n, b, _ = _cell(prm, drop, mag, L, seeds=seeds)
                     row.append(f"L{L}:{h}/{n}(bad {b})")
                 print("drop", drop, "mag", mag, *row, flush=True)
     else:
         row = []
         for L in lengths:
-            h, n, b, sk = _cell(prm, a.drop, a.mag, L, a.frames, a.where)
+            h, n, b, sk = _cell(prm, a.drop, a.mag, L, a.frames, a.where, seeds)
             row.append(f"L{L}:{h}/{n}(bad {b}, descartados {sk})")
         print("trim N", a.frames, a.where, "drop", a.drop, "mag", a.mag, *row)
 
