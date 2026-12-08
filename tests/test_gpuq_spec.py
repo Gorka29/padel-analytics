@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 
 import pytest
-from gpuq_helpers import job, make_cfg
+from gpuq_helpers import job, lanzamiento_lento, make_cfg
 
 from padel.gpuq import BudgetNotConfigured, JobError, Queue, QueueConfig, Worker
 from padel.gpuq.config import fs_warning
@@ -307,20 +307,6 @@ def test_huerfano_con_pgid_del_propio_worker_no_se_senala(tmp_path, monkeypatch)
 C_MAX_GPU_MINUTES = 100
 
 
-def _lanzamiento_lento(monkeypatch, lag_s=0.3):
-    """Simula una máquina lenta: `spawn_gated` tarda `lag_s` s antes de devolver la compuerta."""
-    import padel.gpuq.worker as w
-
-    real = w.spawn_gated
-
-    def lento(*a, **kw):
-        gate = real(*a, **kw)
-        time.sleep(lag_s)
-        return gate
-
-    monkeypatch.setattr(w, "spawn_gated", lento)
-
-
 def _huerfano_roto_y_spec_nan(tmp_path):
     q = Queue(make_cfg(tmp_path))
     a = q.submit(job())
@@ -345,13 +331,13 @@ def test_job_json_ilegible_en_huerfano_y_spec_invalida_al_reclamar(tmp_path):
 
 
 def test_t209_huerfano_y_spec_nan_resisten_un_lanzamiento_lento(tmp_path, monkeypatch):
-    _lanzamiento_lento(monkeypatch)
+    lanzamiento_lento(monkeypatch)
     _huerfano_roto_y_spec_nan(tmp_path)
 
 
 def test_t209_tope_cuenta_desde_antes_del_lanzamiento(tmp_path, monkeypatch):
     # Contrato (ADR-016): el arranque ocupa la GPU reservada y cuenta para el tope y el cobro.
-    _lanzamiento_lento(monkeypatch)
+    lanzamiento_lento(monkeypatch)
     q = Queue(make_cfg(tmp_path))
     jid = q.submit(job("--sleep", "0.05", minutes=1))
     assert Worker(q).run_once() == jid
