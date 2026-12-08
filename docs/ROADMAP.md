@@ -900,7 +900,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   criterio (precisión del plan del sprint 17) no cambia.
   **Hecho (desarrollador, 2026-12-08):** guarda V-H con `burst_side_gap=1` (decisión del TL, ver diseño). (a) 5 falsas /
   60 buenas; (c) 28/42/50 y reserva 19/29/33; (g) 7/139/64 (3 outliers) y 7/159/92 (2 outliers). i=45, i=300, i=469 e
-  i=273 siguen anulados (propuesta de T-233); i=278 e i=335 resueltos. Detalle y `neigh`/`mirror` en el diario.
+  i=273 siguen anulados (propuesta de T-233); i=278 e i=335 resueltos. Detalle y `neigh`/`mirror` en el diario (empeoran
+  sin umbral: causa medida y tarea T-234).
+  **Tarea nueva T-234 (desarrollador, regla 6, ronda de revisión; alta en el backlog pendiente de su clave de Jira, como
+  T-233, por eso no lleva casilla):** «Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de
+  3 f de `neigh`/`mirror`» (deps: T-229). Causa medida (`docs/progress/T-229.md`, «ronda de revisión»): en
+  `ball_events_burst_eval.py --seeds 0-11 --lengths 3`, `neigh` A baja de 33/36 (4 de más) a 25/36 (16), `neigh` B de
+  33/36 (4) a 24/36 (9) y `mirror` B de 26/36 (34) a 25/36 (37). Lo causa `_box_coherent`, no la regla de lado corto
+  (con `burst_side_gap=-100` las cifras no cambian; con `burst_coherence_guard=False` vuelven las de bbba509). La caja
+  ganadora es un trozo de 1–2 f de la ráfaga real (p. ej. (11, 12] con la ráfaga en (11, 14]): con hueco 1 la ventana
+  de coherencia deja dentro los otros fotogramas de la ráfaga y la trayectoria sale contaminada. Además la guarda sólo
+  juzga la mejor caja entre los desplazamientos ±1 y no prueba la siguiente (en las 14/13/5 cajas rechazadas de
+  A/B/mirror B hay al menos un desplazamiento coherente; sin verificar si pasaría la puerta de score). Criterio, todo en
+  `padel.sim`: (a) `ball_events_burst_eval.py --seeds 0-11 --lengths 3 --kind neigh` y `--kind mirror` (A y B): ninguna
+  celda con menos aciertos ni más eventos de más que bbba509 (neigh 33/36 con 4 en A y B; mirror A 36/36 con 3 y B 26/36
+  con 34); (b) sin perder T-229: `--false 20 8-23 outliers=3` ≤ 5 falsas y ≤ 60 buenas anuladas, (c) 28/42/50 y reserva
+  19/29/33, (g) 7/139/64 y 7/159/92, (f2) 79/79 ×4, las 15 salidas de `burst_eval` no peores que HEAD y CPU de (e) ≤
+  1,05×. Variantes a medir, sin elegir de antemano: juzgar también el siguiente desplazamiento ±1 antes de descartar la
+  pareja; excluir de la ventana de coherencia sólo los fotogramas que la caja ya cubre.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
