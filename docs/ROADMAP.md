@@ -39,10 +39,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   2,24 GB), 1080p25 con audio mono, 2377 golpes anotados y ~320 con jugador; sin pelota. **Ninguna licencia
   declarada** (README, repositorio y paper); derechos de Play Sports. Faltan los 2 partidos completos que
   anuncia el paper → T-107. Uso propuesto → T-153.
-- [ ] T-107 — Pedir a los autores (IDLab, Decorte et al.) los 2 partidos completos que anuncia el paper y una licencia o permiso de uso por escrito (Play Sports) (deps: T-103) #human
-  Hallado en T-103: el enlace sólo tiene los 99 rallies (55,5 min), no las 5 h 28 min con 2 partidos completos
-  «con comentarios», y no declara licencia. Criterio: respuesta de los autores registrada en `datasets.json`
-  (ficheros nuevos con tamaños y hashes, y la licencia o el permiso con su alcance).
+- [ ] T-107 — Permiso de uso por escrito (Play Sports / autores IDLab, Decorte et al.) del dataset de Decorte antes de pasar a producto (deps: T-103) #human #hold
+  Hallado en T-103: el enlace no declara licencia y los derechos son de Play Sports. **Decisión del usuario
+  (2026-12-08):** los 99 rallies publicados (55,5 min) bastan; ya no se piden los 2 partidos completos que anuncia
+  el paper. En fase personal el uso ya está cubierto por ADR-006 (T-153: investigación/evaluación sin
+  redistribuir, modelos `research_only`). En espera hasta que el usuario decida pasar a producto/SaaS.
+  Criterio: permiso escrito recibido y registrado en la entrada `decorte-playsports-hits` de
+  `research/inventory/datasets.json`, con quién lo concede, fecha y alcance (uso comercial sí/no, entrenamiento de
+  modelos desplegables sí/no, redistribución sí/no); sin ese registro los modelos entrenados con él siguen
+  `research_only`. Diario: `docs/progress/T-107.md`.
 - [x] T-105 — Lectura a fondo de RF-DETR, roboflow/trackers y WASB-SBDT (deps: T-104)
   Agente `researcher`. Rutas de exportación ONNX/TensorRT, resolución de entrada, coste de fine-tuning en
   10 GB de VRAM, licencia de los pesos del model zoo de WASB. Resultado en `MODEL_COMPARISON.md` con [C].
