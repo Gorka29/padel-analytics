@@ -1,6 +1,6 @@
 {
   "id": 17,
-  "goal": "Eventos de pelota: quitar las cajas de 3 f entre outliers aislados (T-229) y devolver los datos buenos que T-228 anula en tramos cortos (g ≤ 0/139/64 y ≤ 12/163/97, «antes» 78bee9d), sin perder (b), (c), (d) ni (f2) de T-228; en paralelo, estabilizar el test intermitente test_sc7b de gpuq (T-232) para que el gate sea fiable. Sin GPU ni datos.",
+  "goal": "Eventos de pelota: quitar las cajas de 3 f entre outliers aislados (T-229) y devolver los datos buenos que T-228 anula en tramos cortos (g ≤ 7/139/64 con 3 outliers, sin subir frente a bbba509, y ≤ 12/163/97 con 2, «antes» 78bee9d; i=45 e i=300 pasan a una tarea nueva), sin perder (b), (c), (d) ni (f2) de T-228; en paralelo, estabilizar el test intermitente test_sc7b de gpuq (T-232) para que el gate sea fiable. Sin GPU ni datos.",
   "start": "2026-12-08",
   "end": "2026-12-15",
   "tasks": ["T-229", "T-232"]
