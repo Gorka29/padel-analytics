@@ -60,6 +60,61 @@ def random_shot(rng: np.random.Generator, cam: Camera, noise_px: float = 1.0, dr
     return Shot(t=t, xyz=xyz, events=events, uv=uv)
 
 
+@dataclass
+class ShortRun:
+    """Tramo corto (16-32 válidas tras `remove_outliers`) recortado de un golpe, con ground truth (T-230)."""
+
+    i: int
+    t: np.ndarray
+    uv: np.ndarray  # con los outliers inyectados
+    xyz: np.ndarray
+    proj: np.ndarray  # proyección real (sin ruido)
+    events: list[TrueEvent]  # botes y paredes dentro del recorte
+    n_valid: int  # válidas tras remove_outliers
+    pair: tuple[int, int]  # índices (en los eventos ordenados del golpe) del par de contactos seguidos
+    injected: tuple[int, ...] = ()  # índices (en el recorte) de los outliers inyectados
+
+
+def short_run_case(i: int, cam: Camera, outliers: int = 3, outlier_px: float = 25.0,
+                   shot_outliers: bool = False) -> ShortRun | None:
+    """Tramo corto con dos contactos reales seguidos (a <= 8 f) y `outliers` falsos DENTRO del recorte (T-230).
+
+    El orden de consumo de la RNG (clave `[i, 230]`) es parte del escenario: no se reordena. Con
+    `shot_outliers=True` los outliers son los de `random_shot(outliers=3)` (lectura literal; quedan 0-3)."""
+    from padel.tracking.ball import remove_outliers
+    from padel.tracking.ball_events import split_runs
+
+    rng = np.random.default_rng([i, 230])
+    s = random_shot(rng, cam, noise_px=1.0, drop=0.10, outliers=3 if shot_outliers else 0)
+    ev = sorted(s.events, key=lambda e: e.t)
+    for k in range(len(ev) - 1):
+        f1 = int(np.floor(ev[k].t * FPS))
+        f2 = int(np.ceil(ev[k + 1].t * FPS))
+        if f2 - f1 > 8:
+            continue
+        w = int(rng.integers(18, 37))
+        lo = max(0, f2 + 4 - w + 1)
+        hi = min(f1 - 4, len(s.t) - w)
+        if hi < lo:
+            continue
+        a0 = int(rng.integers(lo, hi + 1))
+        t, uv, xyz = s.t[a0:a0 + w], s.uv[a0:a0 + w].copy(), s.xyz[a0:a0 + w]
+        proj = cam.project(xyz)
+        injected: tuple[int, ...] = ()
+        if not shot_outliers:
+            idx = rng.choice(w, size=outliers, replace=False)
+            for j in idx:
+                ang = rng.uniform(0, 2 * np.pi)
+                uv[j] = proj[j] + outlier_px * np.array([np.cos(ang), np.sin(ang)])
+            injected = tuple(int(j) for j in idx)
+        clean = remove_outliers(uv)
+        nv = int((~np.isnan(clean[:, 0])).sum())
+        if len(split_runs(clean, 8)) != 1 or not 16 <= nv <= 32:
+            continue
+        return ShortRun(i, t, uv, xyz, proj, [e for e in ev if t[0] <= e.t <= t[-1]], nv, (k, k + 1), injected)
+    return None
+
+
 def shots(n: int, seed: int = 0, cam: Camera | None = None, **kw) -> list[Shot]:
     cam = cam or Camera.default()
     rng = np.random.default_rng(seed)

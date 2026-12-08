@@ -848,7 +848,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Criterio: (a) `ball_events_burst_count.py --false` en `outliers=3` 8–23 ≤ lo que dé d383107. Sin bajar (d) de T-219
   en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y (f2) de
   T-228 se conservan, y la CPU de (e) queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
-- [ ] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
+- [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
   falsas ni contactos reales seguidos en tramos así. Todo en `padel.sim`, sin datos. «Antes» = `main` al partir.
