@@ -842,12 +842,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del mecanismo A de la rama `task/T-219-cajas-grado3-tope` y se rehace sobre ese `main`. Para que el flujo lo
   respete, T-228 no está en `sprint.json` al abrir el sprint 15: el PO la mete en el groom o review que siga al
   cierre de T-230 (`[x]` o `[~]`).
+  **Precisión (PO, cierre del sprint 15, 2026-12-08):** T-230 cerró por la rama (b) sin tocar `src/`. El «antes»
+  de T-228 es `main` en 78bee9d (su `src/` es el de aa51a94). Se añade:
+  (g) `scripts/experiments/ball_events_burst_short.py` (valores por defecto del script, 3 outliers) y
+  `--outliers 2 --n-runs 300`, en HEAD con `burst_cubic_guard` activo: buenas anuladas, perdidos y eventos de más de la
+  configuración por defecto ≤ los de 78bee9d (hoy 0/139/64 y 12/163/97). Los tests de T-230 (SC3, SC4) siguen
+  en verde. Las cifras van en `docs/progress/T-228.md`.
 - [ ] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
   Son las que la V2 de T-228 deja: cajas de 3 f entre dos outliers separados 4 f (precriba del TL: 19 falsas en
   `outliers=3` 8–23 frente a 10 en d383107). Todo en `padel.sim`, sin datos; cifras en `docs/progress/T-229.md`.
   Criterio: (a) `ball_events_burst_count.py --false` en `outliers=3` 8–23 ≤ lo que dé d383107. Sin bajar (d) de T-219
   en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y (f2) de
   T-228 se conservan, y la CPU de (e) queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
+  **Precisión (PO, cierre del sprint 15, 2026-12-08):** propuesta de `docs/progress/T-230.md`. Con 2 outliers por
+  tramo, el suelo `burst_cap_min_valid` acepta una caja que anula datos reales (`i=278`, caja (22, 30] con 7 buenas de
+  8). Se añade (g): en `ball_events_burst_short.py --outliers 2 --n-runs 300`, las tres cifras de la configuración por
+  defecto (buenas anuladas, perdidos, eventos de más) no suben respecto a `main` al partir. En 78bee9d son 12/163/97.
+  El diario dice si `i=278` queda resuelto. Igualar a `burst_cap_min_valid=0` (5/161/94) es el objetivo, pero no se
+  exige: si no se alcanza, el diario da la tabla de lo probado.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas

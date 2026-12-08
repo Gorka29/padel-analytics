@@ -1,7 +1,7 @@
 {
-  "id": 15,
-  "goal": "Eventos de pelota tras T-219: comprobar con padel.sim que el suelo burst_cap_min_valid no anula datos reales en tramos cortos de 16-32 válidas (T-230, con tope duro si hace falta). Al cerrarse T-230 ([x] o [~]) el PO mete T-228 (grado 3 con interruptor) en el sprint, con «antes» = main en ese momento. Sin GPU ni datos.",
-  "start": "2026-12-07",
-  "end": "2026-12-14",
-  "tasks": ["T-230"]
+  "id": 16,
+  "goal": "Eventos de pelota: grado 3 en _find_bursts (T-228, mecanismo A de T-219 con interruptor burst_cubic_guard) para quitar cajas falsas del cúbico y recuperar potencia con huecos, sin deshacer T-219, T-223, T-224 ni T-230; «antes» = main 78bee9d. Al cerrarse T-228 ([x] o [~]) el PO mete T-229 (cajas de 3 f entre outliers) en el sprint. Sin GPU ni datos.",
+  "start": "2026-12-08",
+  "end": "2026-12-15",
+  "tasks": ["T-228"]
 }
