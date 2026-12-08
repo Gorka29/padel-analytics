@@ -134,7 +134,11 @@ class EventParams:
     # precriba del diseño; el ½ y `min_side` no se ajustaron. `burst_side_gap` es 1 y no 2: con 2 la regla de lado
     # corto rechaza una ráfaga real de 12 f al inicio de un tramo corto (test de T-219) y con 1 no; el coste es que
     # no se resuelven i=469 (bote en 2,8 al inicio del tramo) ni i=273 de `burst_short --outliers 2`.
-    burst_coherence_guard: bool = True
+    # APAGADA por defecto (regla de parada del diseño, ronda de revisión 2): con la guarda `neigh` (pelota de la pista
+    # vecina) y `mirror` (reflejo) pierden ráfagas reales de 3 f y empeoran frente a `main`, y la precisión del PO exige
+    # que ninguna celda de `ball_events_burst_eval.py` empeore. Se activa con `burst_coherence_guard=True` cuando la
+    # tarea de seguimiento (T-236) lo resuelva.
+    burst_coherence_guard: bool = False
     burst_coherence_gap: int = 1
     burst_side_gap: int = 1
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
