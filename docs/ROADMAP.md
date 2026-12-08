@@ -400,7 +400,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ni la concurrencia, ni un corte se probaron. La enmienda dice qué se acepta y qué no, con un solo pod y un solo
     worker como condición, y mantiene el aviso de `gpuq`; el paso 2 del runbook queda coherente con ella. Si el TL
     concluye que no es aceptable, propone la alternativa (p. ej. cola en el disco del contenedor) y lo reporta.
-- [~] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
+- [x] T-221 — Tailscale SSH sin aprobación en el navegador para `padel-gpu` (deps: —) #human
   Origen: T-162. `tailscale up --ssh` en el pod usa la política por defecto «check», que pide aprobar un enlace de
   `login.tailscale.com` cada ~12 h; `gpuq remote` (y los agentes) no pueden hacerlo. Criterio: en la consola de
   Tailscale (Access controls), regla `ssh` con `action: accept` sólo para tus dispositivos hacia `padel-gpu`
@@ -410,6 +410,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   repita `ssh -o BatchMode=yes root@padel-gpu true` al menos 12 h después y anote las dos horas y el resultado. Las
   12 h cuentan desde lo más tardío de: el cambio de política y la última aprobación por el navegador. Si no se conocen,
   valen desde la primera prueba nueva anotada, sin aprobar ningún enlace entre las dos.
+  **Cerrada (2026-12-08):** `ssh -o BatchMode=yes -o ConnectTimeout=15 root@padel-gpu true` → salida 0 a las
+  19:03–19:04 (Europe/Madrid), dos veces, sin enlace ni aviso de huella, contra el pod migrado
+  (`RUNPOD_POD_ID=fs7cnjzax89u3f`). El cambio de política es del 2026-12-03 y el usuario no ha visto (ni aprobado)
+  ningún enlace desde entonces: lo más tardío de ambos es ≤ 2026-12-03 23:59, más de 12 h (≈4 d 19 h) antes de la
+  prueba (`docs/progress/T-221.md`).
 - [x] T-225 — `autostop`: dejar constancia de la parada antes de que el pod muera (deps: T-218, T-220)
   Origen: prueba de humo de T-162 (2026-12-03, `docs/progress/T-162.md`). El pod se paró solo, pero tras arrancarlo
   no había `queue/autostop.json`. Es coherente con que el `POST /action stop` mate el contenedor (y a `autostop`) antes
