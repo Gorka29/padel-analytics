@@ -412,7 +412,11 @@ def _candidate_scores_impl(t: np.ndarray, uv: np.ndarray, prm: EventParams, want
 
 
 def _peaks(score: np.ndarray, threshold: float, nms: int) -> list[int]:
-    order = np.argsort(-np.nan_to_num(score, nan=-np.inf))
+    # Desempate determinista (T-229): con GLR exactamente iguales (p. ej. un outlier aislado da el mismo valor en los
+    # fotogramas a cada lado) manda el índice mayor. El `argsort` por defecto no es estable y su desempate cambia con
+    # la plataforma (macOS/ARM vs. Linux/x86), lo que movía los picos y, con ellos, las cajas.
+    sc = np.nan_to_num(score, nan=-np.inf)[::-1]
+    order = len(score) - 1 - np.argsort(-sc, kind="stable")
     taken = np.zeros(len(score), bool)
     out = []
     for i in order:

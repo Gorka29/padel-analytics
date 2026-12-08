@@ -1224,6 +1224,23 @@ def test_t229_sc7_false_boxes_between_isolated_outliers_are_gone():
         assert sorted(_bursts_of(s, _T229_OFF)) == sorted([false_box, kept]), (seed, i)
 
 
+def test_t229_peaks_ties_resolve_to_the_later_index():
+    """`_peaks` desempata GLR exactamente iguales por el índice mayor, sin depender de la plataforma: un outlier aislado
+    da el mismo GLR en los dos fotogramas contiguos (`shots(20, seed=13, outliers=3)[11]`: 30 y 31) y el `argsort` por
+    defecto lo resolvía distinto en macOS y en Linux (la caja extra (31, 32) sólo salía en Linux)."""
+    score = np.zeros(64)
+    score[[10, 11]] = 50.0
+    score[[40, 41]] = 60.0
+    score[[20, 21, 22]] = 40.0
+    assert be._peaks(score, 12.0, 2) == [11, 22, 41]
+    score[5] = np.nan
+    assert be._peaks(score, 12.0, 2) == [11, 22, 41]
+    s = shots(20, seed=13, outliers=3)[11]
+    uv = remove_outliers(s.uv)
+    glr = be.candidate_scores(s.t, uv, EventParams())[0]
+    assert glr[30] == glr[31] and 31 in be._peaks(glr, 12.0, EventParams().burst_nms_frames)
+
+
 def test_t229_sc8_short_side_rejects_boxes_that_swallow_the_run_end(cam):
     """SC8: con 2 outliers, i=278 (caja (22, 30] en un tramo de 31: nada a la derecha) da `[]` con `EventParams()` y
     la caja con `burst_coherence_guard=False`. i=469 (bote en 2,8, caja (3, 10]) no se fija: con `burst_side_gap=1`
