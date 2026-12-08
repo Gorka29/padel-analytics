@@ -26,6 +26,20 @@ def job(*args: str, minutes: float = 100, **kw) -> dict:
     return spec
 
 
+def lanzamiento_lento(monkeypatch, lag_s: float = 0.3) -> None:
+    """Simula una máquina lenta: `spawn_gated` tarda `lag_s` s antes de devolver la compuerta."""
+    import padel.gpuq.worker as w
+
+    real = w.spawn_gated
+
+    def lento(*a, **kw):
+        gate = real(*a, **kw)
+        time.sleep(lag_s)
+        return gate
+
+    monkeypatch.setattr(w, "spawn_gated", lento)
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)

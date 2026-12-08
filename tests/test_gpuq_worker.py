@@ -11,7 +11,16 @@ import time
 from pathlib import Path
 
 import pytest
-from gpuq_helpers import FAKE_SMI, alive, job, make_cfg, result, state_of, wait_for
+from gpuq_helpers import (
+    FAKE_SMI,
+    alive,
+    job,
+    lanzamiento_lento,
+    make_cfg,
+    result,
+    state_of,
+    wait_for,
+)
 
 from padel.gpuq import Queue, Worker
 from padel.gpuq import cli as gpuq_cli
@@ -192,14 +201,42 @@ def test_sc7a_presupuesto_diario_agotado_deja_pendiente_con_motivo(tmp_path, mon
     assert len(Ledger(root / "ledger.csv").rows()) == 1
 
 
-def test_sc7b_filas_de_ayer_no_cuentan(tmp_path, monkeypatch, capsys):
+# SC7b prueba la ventana del día del ledger, no la duración del trabajo (T-232): el trabajo sale al arrancar y el
+# tope (`minutes x minute_s` = 10 s) lleva margen sobre lo que acota (lanzamiento incluido; invariante «Topes de
+# reloj real con margen»). Con `--sleep 0.1` y `minutes=2` (tope 0,2 s) el test fallaba al azar bajo carga.
+SC7B_ARGS: tuple[str, ...] = ()  # 7994af8: ("--sleep", "0.1")
+SC7B_MINUTES = 100  # 7994af8: 2  (tope = minutes x minute_s = 10 s)
+
+
+def sc7b(tmp_path, monkeypatch, capsys, *, seeded_at, args=SC7B_ARGS, minutes=SC7B_MINUTES):
+    """Escenario SC7b: 3,99 EUR sembrados en `seeded_at`, un trabajo, drenado por la CLI. Devuelve (rc, q, jid)."""
     root = tmp_path / "q"
     cfg_file(root)
     q = Queue(make_cfg(root))
-    seed(q, 3.99, time.time() - 2 * 86400)
-    jid = q.submit(job("--sleep", "0.1", minutes=2, retries=0))
+    seed(q, 3.99, seeded_at)
+    jid = q.submit(job(*args, minutes=minutes, retries=0))
     rc, _ = drain_cli(root, monkeypatch, capsys)
+    return rc, q, jid
+
+
+def test_sc7b_filas_de_ayer_no_cuentan(tmp_path, monkeypatch, capsys):
+    rc, q, jid = sc7b(tmp_path, monkeypatch, capsys, seeded_at=time.time() - 2 * 86400)
     assert rc == 0 and state_of(q, jid) == "done"
+
+
+def test_sc7b_resiste_un_lanzamiento_lento(tmp_path, monkeypatch, capsys):
+    # Reproducción determinista (T-232): `spawn_gated` tarda >= 0,3 s (cota inferior, no depende de la carga).
+    lanzamiento_lento(monkeypatch, lag_s=0.3)
+    rc, q, jid = sc7b(tmp_path, monkeypatch, capsys, seeded_at=time.time() - 2 * 86400)
+    assert rc == 0 and state_of(q, jid) == "done", result(q, jid, state_of(q, jid))
+
+
+def test_sc7b_control_fila_de_hoy_bloquea(tmp_path, monkeypatch, capsys):
+    # Discriminación: con la misma especificación, la fila de 3,99 EUR de hoy sí cuenta y bloquea el trabajo.
+    rc, q, jid = sc7b(tmp_path, monkeypatch, capsys, seeded_at=time.time())
+    assert rc == 0 and state_of(q, jid) == "pending"
+    blocked = json.loads((q.root / "pending" / jid / "blocked.json").read_text())
+    assert blocked["reason"] == "daily_budget" and blocked["spent_eur"] == pytest.approx(3.99)
 
 
 def test_sc7c_limite_semanal_con_reloj_inyectado(tmp_path):

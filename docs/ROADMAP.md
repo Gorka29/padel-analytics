@@ -940,8 +940,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
-- [ ] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
+- [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
+  Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
+  duró 0,216-0,225 s); medidas en `docs/progress/T-232.md`: 50/50 en reposo, 50/50 con 4 y con 10 procesos al
+  100 %; duración máx. con carga 0,093 s frente a un tope de 10 s (107x). CI del PR en verde (`test (3.11)` y `test (3.13)`).
   Hecho observado (2026-12-08, `main` en 5e5b110, sin cambios locales): el gate falló una vez en
   `tests/test_gpuq_worker.py::test_sc7b_filas_de_ayer_no_cuentan` (`assert rc == 0 and state_of(q, jid) == "done"`:
   el estado era `failed`). Al repetir, el fichero y la batería pasaron en verde. El test siembra 3,99 € de gasto de
