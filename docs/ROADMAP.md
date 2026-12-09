@@ -1306,7 +1306,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
   `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
   diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
-- [ ] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
+- [x] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
   camino de seguridad del presupuesto.
   Observado en T-232 (2 de 400 ejecuciones con carga): la CLI sale con rc 1 y `gpuq: ERROR [Errno 1] Operation not

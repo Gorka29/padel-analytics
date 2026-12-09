@@ -48,25 +48,44 @@ def group_alive(pgid: int) -> bool:
     return True
 
 
-def stop_group(pgid: int, proc: subprocess.Popen | None, grace_s: float) -> None:
-    """TERM al grupo, hasta `grace_s` de gracia, luego KILL; espera a que quede vacío."""
+KILL_WAIT_S = 2.0  # espera tras SIGKILL a que el grupo quede vacío
+
+
+def _signal_group(pgid: int, sig: int) -> bool:
+    """Envía `sig` al grupo. `False` sólo si el grupo no existe (`ESRCH`).
+
+    `EPERM` no prueba nada (en Darwin `killpg` sobre un grupo de zombis lo da; también un miembro de otro
+    uid): se ignora y `group_alive` decide si el grupo sigue vivo. Otro `OSError` sube (falla cerrado).
+    """
     try:
-        os.killpg(pgid, signal.SIGTERM)
+        os.killpg(pgid, sig)
     except ProcessLookupError:
+        return False
+    except PermissionError:
         pass
-    for limit, kill in ((grace_s, True), (2.0, False)):
+    return True
+
+
+def stop_group(pgid: int, proc: subprocess.Popen | None, grace_s: float) -> bool:
+    """TERM al grupo, hasta `grace_s` de gracia, luego KILL; espera a que quede vacío.
+
+    `EPERM` al señalar no aborta: se sigue esperando (el sondeo cosecha al líder zombi y `group_alive` ve el
+    grupo vacío) y se escala a KILL tras la gracia. Devuelve `True` sólo si vio el grupo vacío; `False` si
+    sigue vivo tras KILL y `KILL_WAIT_S` (no se da por parado).
+    """
+    if not _signal_group(pgid, signal.SIGTERM):
+        return True
+    for limit, kill in ((grace_s, True), (KILL_WAIT_S, False)):
         end = time.monotonic() + limit
         while time.monotonic() < end:
             if proc is not None:
                 proc.poll()
             if not group_alive(pgid):
-                return
+                return True
             time.sleep(0.01)
-        if kill:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
-                return
+        if kill and not _signal_group(pgid, signal.SIGKILL):
+            return True
+    return not group_alive(pgid)
 
 
 def log_has_oom(log: Path) -> bool:
@@ -152,7 +171,9 @@ class Worker:
                 if fresh and valid_pid(pgid) and group_alive(pgid):
                     orphan_check = check_identity(pgid, proc.get("identity"))
                     if orphan_check == "match":
-                        stop_group(pgid, None, self.cfg.grace_s)
+                        if not stop_group(pgid, None, self.cfg.grace_s):
+                            print(f"[gpuq] AVISO: {d.name}: el grupo {pgid} sigue vivo tras SIGKILL; "
+                                  "no se da por parado", file=sys.stderr)  # fmt: skip
                         killed_at = time.time()  # estaba vivo: se cobra hasta que se mata
                     else:
                         print(f"[gpuq] AVISO: {d.name}: pgid {pgid} no verificado "
@@ -365,8 +386,11 @@ class Worker:
                 if reason:
                     break
                 time.sleep(cfg.poll_s)
-            if reason or group_alive(pgid):
-                stop_group(pgid, popen, cfg.grace_s)
+            if (reason or group_alive(pgid)) and not stop_group(pgid, popen, cfg.grace_s):
+                msg = f"[gpuq] AVISO: el grupo {pgid} sigue vivo tras SIGKILL; no se da por parado"
+                print(msg, file=sys.stderr)
+                log.write((msg + "\n").encode())
+                log.flush()
             if popen.returncode is None:
                 popen.wait()
         finally:
