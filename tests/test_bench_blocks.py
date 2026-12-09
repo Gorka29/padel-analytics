@@ -101,3 +101,34 @@ def test_sc17_un_bloque_no_da_ic_y_el_ic_es_determinista(seq):
     for k, ci in a.items():
         assert ci is not None and ci[0] <= ci[1], k
     assert a["IDF1"][0] <= pt["IDF1"] <= a["IDF1"][1] + 0.05
+
+
+def _fragmented(n: int, every: int):
+    """2 jugadores perfectos (sin ruido ni fallos) con un ID nuevo cada `every` fotogramas."""
+    frames = []
+    for k in range(n):
+        xy = np.array([[2.0 + 0.001 * k, 5.0], [8.0 - 0.001 * k, 15.0]])
+        ids = [2 * (k // every), 2 * (k // every) + 1]
+        frames.append(([0, 1], xy, ids, xy.copy()))
+    return tracking.from_points(frames)
+
+
+@pytest.mark.parametrize("every", [50, 2000, 100000])
+def test_hallazgo_ic_idf1_hota_contiene_el_punto_con_ids_fragmentados(every):
+    """El IC no puede quedar por encima del punto (sesgo de Jensen al recalcular la biyección)."""
+    s = _fragmented(18000, every)  # 20 bloques: con 3 el remuestreo degenera y el sesgo no se ve
+    parts = tracking.block_parts(s, tracking.block_ids(np.arange(len(s))))
+    pt = tracking.resample_metrics(parts)
+    ci = tracking.block_bootstrap(parts, n_boot=400)
+    for k in ("IDF1", "HOTA", "IDSW", "MOTA"):
+        assert ci[k][0] <= pt[k] <= ci[k][1], (k, pt[k], ci[k])
+    if every == 50:
+        assert pt["IDF1"] < 0.05  # IDs fragmentados: el caso donde el IC recalculado quedaba por encima del punto
+
+
+def test_hallazgo_ic_contiene_el_punto_en_la_secuencia_con_ruido():
+    seq = make_sequence(12000)  # 13 bloques; con el IC anterior el punto quedaba por debajo (IDF1 y HOTA)
+    parts = tracking.block_parts(seq, tracking.block_ids(np.arange(len(seq))))
+    pt, ci = tracking.resample_metrics(parts), tracking.block_bootstrap(parts, n_boot=400)
+    for k in ci:
+        assert ci[k][0] <= pt[k] <= ci[k][1], (k, pt[k], ci[k])

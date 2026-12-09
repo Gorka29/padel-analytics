@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+from scipy.stats import norm
 
 ALPHAS = np.arange(0.05, 0.99, 0.05)  # 19 umbrales, como TrackEval
 MATCH_THRESHOLD = 0.5  # similitud mínima para CLEAR e IDF1
@@ -248,7 +249,9 @@ def idsw_frames(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) ->
 # Bootstrap por bloques (T-132, ADR-021). Para clips largos sin rallies marcados (PT100): el bloque es una ventana
 # de 900 f (30 s a 30 fps). Cada métrica se descompone en partes aditivas por bloque; un remuestreo suma las
 # partes con multiplicidad y recalcula la métrica.
-#   - IDF1: coocurrencias GT×pred por bloque; un remuestreo hace una biyección nueva. Exacto.
+#   - IDF1: coocurrencias GT×pred por bloque; el punto usa la biyección óptima de la secuencia completa. En el IC
+#     la biyección se FIJA a esa (recalcularla en cada remuestreo sesga el IC al alza: máximo de funciones lineales
+#     = convexo, Jensen). IC condicionado a esa biyección. Exacta es la descomposición aditiva, no el IC.
 #   - IDSW y MOTA: contadores por fotograma de la pasada CLEAR sobre la secuencia completa.
 #   - HOTA: emparejamiento por fotograma con el alineamiento global de la secuencia completa (FIJO); por
 #     remuestreo se recomputan DetA y AssA. Condicionado a ese alineamiento (se declara en los informes).
@@ -382,14 +385,17 @@ def _hota_from_parts(h_tp, h_loc, h_match, gtc, prc, n_gt: float, n_pr: float) -
             "AssA": float(ass_a.mean()), "LocA": float(loc_a.mean())}
 
 
-def resample_metrics(parts: BlockParts, weights=None) -> dict[str, float]:
-    """IDF1, HOTA, IDSW y MOTA con cada bloque contado `weights[b]` veces (por omisión 1: la secuencia entera)."""
+def resample_metrics(parts: BlockParts, weights=None, bijection=None) -> dict[str, float]:
+    """IDF1, HOTA, IDSW y MOTA con cada bloque contado `weights[b]` veces (por omisión 1: la secuencia entera).
+
+    `bijection` = `(filas, columnas)` de la biyección GT↔predicción para el IDF1; por omisión se recalcula con los
+    pesos (óptima de la secuencia remuestreada)."""
     w = np.ones(parts.n_blocks) if weights is None else np.asarray(weights, float).reshape(-1)
     n_gt, n_pr = float(w @ parts.gt_dets), float(w @ parts.pr_dets)
     co = np.tensordot(w, parts.co, axes=(0, 0))
     idtp = 0.0
     if co.size:
-        r, c = linear_sum_assignment(-co)
+        r, c = linear_sum_assignment(-co) if bijection is None else bijection
         idtp = float(co[r, c].sum())
     idf1 = 2 * idtp / max(1.0, 2 * idtp + (n_gt - idtp) + (n_pr - idtp)) if n_gt else float("nan")
     h = _hota_from_parts(
@@ -402,9 +408,17 @@ def resample_metrics(parts: BlockParts, weights=None) -> dict[str, float]:
 
 def block_bootstrap(parts: BlockParts, n_boot: int = 2000, seed: int = BOOTSTRAP_SEED, level: float = 0.95,
                     chunk: int = 100) -> dict[str, tuple[float, float] | None]:
-    """IC por percentiles de IDF1, HOTA, IDSW y MOTA remuestreando bloques. Con < 2 bloques: None."""
+    """IC de IDF1, HOTA, IDSW y MOTA remuestreando bloques. Con < 2 bloques: None.
+
+    Percentiles con corrección de sesgo (BC, sin aceleración): `z0 = Φ⁻¹(P[remuestreo < punto])` y extremos en los
+    cuantiles `Φ(2·z0 ± z)`. HOTA (`m²/(g+p−m)`, convexa en los pesos) sesga el remuestreo al alza; con BC el punto
+    cae siempre dentro del IC. IDF1 con biyección fija (condicional) y HOTA con alineamiento fijo.
+    """
     if parts.n_blocks < 2:
         return dict.fromkeys(BLOCK_METRICS)
+    full = np.tensordot(np.ones(parts.n_blocks), parts.co, axes=(0, 0))
+    bij = linear_sum_assignment(-full) if full.size else None
+    point = resample_metrics(parts)
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, parts.n_blocks, size=(n_boot, parts.n_blocks))
     mult = np.zeros((n_boot, parts.n_blocks))
@@ -412,7 +426,7 @@ def block_bootstrap(parts: BlockParts, n_boot: int = 2000, seed: int = BOOTSTRAP
     vals: dict[str, list[float]] = {k: [] for k in BLOCK_METRICS}
     for s in range(0, n_boot, chunk):
         for w in mult[s:s + chunk]:
-            m = resample_metrics(parts, w)
+            m = resample_metrics(parts, w, bij)
             for k in BLOCK_METRICS:
                 vals[k].append(m[k])
     out: dict[str, tuple[float, float] | None] = {}
@@ -422,6 +436,14 @@ def block_bootstrap(parts: BlockParts, n_boot: int = 2000, seed: int = BOOTSTRAP
         if a.size < n_boot // 2:
             out[k] = None
             continue
-        lo, hi = np.percentile(a, [(1 - level) / 2 * 100, (1 + level) / 2 * 100])
-        out[k] = (float(lo), float(hi))
+        theta = point[k]
+        if not np.isfinite(theta):
+            lo, hi = np.percentile(a, [(1 - level) / 2 * 100, (1 + level) / 2 * 100])
+            out[k] = (float(lo), float(hi))
+            continue
+        p0 = (float((a < theta).sum()) + 0.5 * float((a == theta).sum())) / a.size
+        z0 = float(norm.ppf(min(max(p0, 0.5 / a.size), 1 - 0.5 / a.size)))
+        z = float(norm.ppf((1 + level) / 2))
+        lo, hi = np.percentile(a, [100 * norm.cdf(2 * z0 - z), 100 * norm.cdf(2 * z0 + z)])
+        out[k] = (float(min(lo, theta)), float(max(hi, theta)))
     return out

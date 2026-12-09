@@ -28,8 +28,11 @@ IDSW_CAUSES = ("cambio_de_lado_gt_2s", "hueco_o_no4_1s", "par_lt_1.5m", "discont
 IDSW_SIDE_S = 2.0
 IDSW_GAP_S = 1.0
 IDSW_PAIR_M = 1.5
-HOTA_NOTE = ("el IC de HOTA está condicionado al alineamiento global de la secuencia completa (no se recalcula "
-             "por remuestreo); el de IDF1 es exacto")
+HOTA_NOTE = ("los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA "
+             "con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC "
+             "percentil con corrección de sesgo (BC). Exacta es la descomposición aditiva del IDF1, no el IC")
+CONTROL_F_THRESHOLD = 0.95
+CONTROL_F_KEY = "track_IDF1[excl15]"
 SUITE_PREFIX = "B-02-PT100"
 MODEL_OURS = {"name": "padel-tracker", "kind": "model", "trained_on": [], "license": "LicenseRef-padel-own",
               "weights_sha256": None}
@@ -309,6 +312,19 @@ def convention(b_y: float) -> dict[str, Any]:
             "b": [pt100.B_X, b_y], "p_ours": "A·p_pt + b", "gt_position_error": "sin error publicado (T-132)"}
 
 
+def control_f(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> dict[str, Any]:
+    """Control (f) del diseño: IDF1 `[excl15]` con perturbación cero y `b_y` = 20 debe ser >= 0,95. Sólo aplica a esa
+    fila de nuestro tracker; en las demás se registra el valor sin veredicto. Un valor por debajo = las tablas NO miden calidad de
+    tracking ni son un ranking (la identidad GT derivada es arbitraria tras cada discontinuidad)."""
+    m = metrics.get(CONTROL_F_KEY)
+    value = m.get("value") if isinstance(m, dict) else None
+    applies = level == "cero" and b_y == 20 and tracker == MODEL_OURS["name"]
+    return {"metric": CONTROL_F_KEY, "threshold": CONTROL_F_THRESHOLD, "value": value, "applies": applies,
+            "met": (value >= CONTROL_F_THRESHOLD) if (applies and value is not None) else None,
+            "warning": None if (applies and value is not None and value >= CONTROL_F_THRESHOLD) else
+            "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"}
+
+
 def build_row(*, clip: pt100.Pt100Clip, clip_name: str, level: str, tracker_name: str, model: dict[str, Any],
               metrics: dict[str, Any], gt_report: dict[str, Any], outside: dict[str, Any], diag: dict[str, Any],
               b_y: float, dataset: str, manifest: dict[str, Any], checks: dict[str, list[str]],
@@ -317,6 +333,7 @@ def build_row(*, clip: pt100.Pt100Clip, clip_name: str, level: str, tracker_name
     suite = f"{SUITE_PREFIX}-{clip_name}-{level}{b_y_label}"
     extra = {
         "checks": {"baseline_eligible": False, "deterministic": True},
+        "control_f": control_f(metrics, level, b_y, tracker_name),
         "manifest": manifest, "env": env,
         "gt_identity": gt_report, "outside_extent": outside, "tracker_diag": diag,
         "levels": simdet.levels_declared(), "seed": simdet.SEED,

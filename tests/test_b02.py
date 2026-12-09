@@ -194,7 +194,7 @@ def test_sc18_extremo_a_extremo_nivel_cero(pt_env):
     seg = row["tracker_diag"]["segmented_idf1"]  # sin discontinuidades hay un único tramo: igual que el global
     assert (seg["breaks"], seg["segments"]) == (0, 1) and row["gt_identity"]["gt_discontinuities"] == 0
     assert seg["idf1_excl15"] == pytest.approx(sc["metrics"]["track_IDF1[excl15]"]["value"])
-    assert row["bootstrap"]["block_frames"] == 900 and "condicionado" in row["bootstrap"]["hota_note"]
+    assert row["bootstrap"]["block_frames"] == 900 and "condicionales" in row["bootstrap"]["hota_note"]
 
 
 # --------------------------------------------------------------------------------------------------- SC19
@@ -345,3 +345,21 @@ def test_sc22_dos_score_mismos_bytes(pt_env, monkeypatch):
     v = ours["metrics"]["track_IDF1"]["value"]
     assert f"{v:.3f}".replace(".", ",") in md and "no medido" in md and "FinalF_1" in md
     assert "Cambios de lado tracker" in md and "IDsw (nivel cero) por causa" in md
+    cf = ours["control_f"]
+    assert cf["threshold"] == 0.95 and cf["applies"] is True and cf["value"] == ours["metrics"]["track_IDF1[excl15]"]["value"]
+
+
+def test_control_f_queda_en_el_json_con_valor_umbral_y_aviso():
+    from padel.bench import b02
+
+    bad = b02.control_f({"track_IDF1[excl15]": {"value": 0.34}}, "cero", 20, "padel-tracker")
+    assert (bad["value"], bad["threshold"], bad["applies"], bad["met"]) == (0.34, 0.95, True, False)
+    assert "no miden calidad" in bad["warning"]
+    ok = b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, "cero", 20, "padel-tracker")
+    assert ok["met"] is True and ok["warning"] is None
+    for lv, by, tr in (("medio", 20, "padel-tracker"), ("cero", 19.035, "padel-tracker"),
+                       ("cero", 20, "trackers-ByteTrack")):
+        o = b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, lv, by, tr)
+        assert o["applies"] is False and o["met"] is None and o["warning"]
+    assert b02.control_f({}, "cero", 20, "padel-tracker")["value"] is None
+    assert "condicional" in b02.HOTA_NOTE and "IDF1 es exacto" not in b02.HOTA_NOTE
