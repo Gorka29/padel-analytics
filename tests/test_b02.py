@@ -1,0 +1,389 @@
+"""T-132: B-02 sobre PT100 con datos sintéticos (SC14, SC18-SC22): zona ignorada, extremo a extremo, `b_y`, tracker
+externo, venv ausente y determinismo. Sin red ni datos reales."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import types
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pytest
+from player_scenarios import times, wander
+from pt100_synth import write_clip
+
+from padel.bench import b02, pt100, simdet, tracking
+from padel.bench import env as envm
+from padel.bench import gt_identity as gi
+from padel.bench import manifest as manm
+from padel.bench import result as resm
+from padel.detections_io import DetectionsHeader, read_detections, write_detections
+from padel.tracking.players import ground_position
+from padel.types import FrameDetections, PlayerDetection
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / "research" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+script = _load("pt100_b02")
+bt = _load("trackers_bytetrack")
+PROBES = envm.EnvProbes(gpu=lambda: None, runtime=dict,
+                        deps=lambda repo: {"source": "test", "sha256": "0" * 64})
+GIT = {"sha": "a" * 40, "dirty": False}
+
+
+# --------------------------------------------------------------------------------------------------- SC14
+
+
+def _fake_clip(rows):
+    """rows: por fotograma, lista de (x_pt, y_pt, etiqueta). Cajas y keypoints irrelevantes."""
+    frames, labels, k = {}, {}, 0
+    for f, pts in enumerate(rows):
+        frames[f], labels[f] = [], {}
+        for x, y, lab in pts:
+            k += 1
+            frames[f].append(pt100.Player(k, np.array([x, y], float), np.array([0.0, 0, 10, 20]), np.zeros((17, 3))))
+            labels[f][k] = lab
+    clip = pt100.Pt100Clip("fake", frames, 0, len(rows) - 1, np.eye(3), (0.0, 10.0, 0.0, 20.0), (1920, 1080), {})
+    return clip, gi.GTIdentity("truth", 0, labels, [])
+
+
+def test_sc14_zona_ignorada_conteos_exactos():
+    base = [(2.0, 3.0, 0), (7.0, 4.0, 1), (3.0, 16.0, 2), (8.0, 15.0, 3)]
+    f0 = [*base[:3], (-1.0, 15.0, 3)]  # el cuarto, etiquetado, está fuera de `extent`
+    clip, ident = _fake_clip([f0, base, base])
+    ours = {f: pt100.to_ours(np.array([p.loc for p in clip.frames[f]]), 20.0) for f in range(3)}
+    ids = {f: np.array([100 + ident.labels[f][p.ann_id] for p in clip.frames[f]]) for f in range(3)}
+    xy = {f: ours[f].copy() for f in range(3)}
+    # f0: la predicción del cuarto está sobre su GT fuera de extent (emparejada: se quita con ella)
+    # f1: una predicción SIN pareja fuera de extent (x = −2)
+    ids[1], xy[1] = np.append(ids[1], 777), np.vstack([xy[1], [-2.0, 10.0]])
+    # f2: una predicción SIN pareja dentro de extent
+    ids[2], xy[2] = np.append(ids[2], 888), np.vstack([xy[2], [5.0, 10.0]])
+    seq = b02.build_sequence(clip, ident, b02.Pred(ids, xy, {}), 20.0)
+    m = tracking.clear(tracking.from_points(seq.frames, 0.5))
+    assert (m["CLR_TP"], m["CLR_FP"], m["CLR_FN"]) == (11.0, 1.0, 0.0)  # 3 + 4 + 4 TP; sólo f2 da un FP
+    assert seq.ignored_gt == 1 and seq.ignored_pred == 2 and len(seq.errors) == 11
+    out = b02.outside_extent_counts(clip)
+    assert (out["gt_positions"], out["outside_extent"]) == (12, 1) and out["fraction_outside"] == 1 / 12
+
+
+def test_sc14_gt_sin_etiqueta_es_zona_ignorada():
+    rows = [[(2.0, 3.0, 0), (7.0, 4.0, 1), (3.0, 16.0, 2), (8.0, 15.0, 3), (5.0, 10.0, -1)]]
+    clip, ident = _fake_clip(rows)
+    xy = pt100.to_ours(np.array([p.loc for p in clip.frames[0]]), 20.0)
+    seq = b02.build_sequence(clip, ident, b02.Pred({0: np.arange(5)}, {0: xy}, {}), 20.0)
+    m = tracking.clear(tracking.from_points(seq.frames, 0.5))
+    assert (m["CLR_TP"], m["CLR_FP"], m["CLR_FN"]) == (4.0, 0.0, 0.0)  # el 5.º (sin etiqueta) y su predicción no cuentan
+
+
+def test_discontinuidades_de_la_gt_y_idf1_por_tramos():
+    """Un jugador se «teletransporta» a mitad de clip (corte de cámara): la identidad se parte en dos tramos. Con una
+    biyección global el IDF1 baja; por tramos (cada uno con la suya) no."""
+    rows = []
+    for f in range(100):
+        a = (2.0, 3.0) if f < 50 else (2.0, 12.0)  # el jugador 0 salta 9 m entre f = 49 y f = 50
+        rows.append([(*a, 0), (7.0, 4.0, 1), (3.0, 16.0, 2), (8.0, 15.0, 3)])
+    clip, ident = _fake_clip(rows)
+    assert gi.discontinuities(clip) == [50]
+    assert gi.report(clip, ident)["gt_discontinuities"] == 1
+    ids, xy = {}, {}
+    for f in range(100):
+        ids[f] = np.array([100 if f < 50 else 200, 101, 102, 103])  # el tracker pone un id nuevo tras el salto
+        xy[f] = pt100.to_ours(np.array([p.loc for p in clip.frames[f]]), 20.0)
+    seq = b02.build_sequence(clip, ident, b02.Pred(ids, xy, {}), 20.0)
+    overall = tracking.identity(tracking.from_points(seq.frames, 0.5))["IDF1"]
+    seg = b02.segmented_idf1(seq, gi.discontinuities(clip), np.zeros(100, bool))
+    assert overall == pytest.approx(2 * 350 / (2 * 350 + 50 + 50)) and seg["idf1"] == 1.0
+    assert (seg["breaks"], seg["segments"]) == (1, 2)
+    assert b02.classify_idsw(clip, ident, seq, 20.0)["discontinuidad_gt_1s"] == 1  # el IDSW se atribuye al corte
+    assert gi.discontinuities(_fake_clip([rows[0], rows[1]])[0]) == []
+
+
+# --------------------------------------------------------------------------------------------------- entorno sintético
+
+
+@pytest.fixture(scope="module")
+def pt_env(tmp_path_factory):
+    """datasets/pt100 sintético (dos clips de 60 s con `extent` recortado), specs y manifiestos sólo de etiquetas."""
+    tmp = tmp_path_factory.mktemp("b02")
+    data = tmp / "pt100"
+    (data / "labels").mkdir(parents=True)
+    synth = {}
+    for c, seed in (("FinalF_1", 1), ("FinalM_1", 2)):
+        synth[c] = write_clip(data / "labels", wander(times(60.0), seed=seed), name=c, extent=(0.0, 10.0, 0.0, 12.0),
+                              seed=seed)
+    dj = tmp / "datasets.json"
+    dj.write_text(json.dumps({"datasets": [{"id": "padeltracker100", "files": [{"name": "labels.zip", "sha256": "x"}],
+                                             "audit_t234": {"clips": {"FinalF_1": {"b": [0.0, 19.0]},
+                                                                      "FinalM_1": {"b": [0.0, 19.5]}}}}]}))
+    assert script.main(["--data", str(data), "specs", "--out", str(tmp / "specs")]) == 0
+    for name in ("FM", "MF"):
+        sp = tmp / "specs" / f"PT100-z17020011-{name}@v1.json"
+        man = manm.freeze(manm.load_spec(sp, data), data, phash=False)
+        manm.write_manifest(man, tmp / "manifests")
+    assert script.main(["--data", str(data), "--datasets-json", str(dj), "detections", "--levels", "cero"]) == 0
+    return types.SimpleNamespace(tmp=tmp, data=data, dj=dj, synth=synth)
+
+
+def truth_identity(synth):
+    return gi.GTIdentity("truth", 0, {k: dict(v) for k, v in synth.truth.items()})
+
+
+def _row(env, clip, ident, pred, b_y, excl, level="cero", manifest_name="PT100-z17020011-FM@v1", **kw):
+    tmp = env.tmp
+    man = manm.parse_manifest((tmp / "manifests" / f"{manifest_name}.json").read_bytes(), "m")
+    e, host, _, missing = envm.capture("mac", ROOT, PROBES, {"simdet": simdet.SEED})
+    checks = b02.result_checks(man, tmp / "specs" / f"{manifest_name}.json", env.data, manifest_name, GIT, missing)
+    sc = b02.score_prediction(clip, ident, pred, b_y, excl, 40, classify=True)
+    row = b02.build_row(clip=clip, clip_name=clip.name, level=level, tracker_name="padel-tracker",
+                        model=b02.MODEL_OURS, metrics=sc["metrics"], gt_report=gi.report(clip, ident, None, b_y),
+                        outside=sc["outside"], diag=sc["diag"], b_y=b_y, dataset=manifest_name,
+                        manifest={"path": "m.json", "sha256": "0" * 64}, checks=checks, env=e, host=host, git=GIT,
+                        **kw)
+    return sc, row
+
+
+# --------------------------------------------------------------------------------------------------- SC18
+
+
+def test_sc18_extremo_a_extremo_nivel_cero(pt_env):
+    clip = script.load(pt_env.data, "FinalM_1")
+    ident = gi.link(clip, "image", (20.0, 19.5))
+    excl = gi.exclusion_mask(clip.lo, clip.hi, set(gi.count_not4(clip)) | set(gi.ambiguous_frames(clip)))
+    frames = read_detections(script.det_path(pt_env.data, "FinalM_1", "cero"))[1]
+    pred = b02.track_ours(clip, frames, 20.0)
+    assert pred.diag["camera_recovered"] is True
+    sc, row = _row(pt_env, clip, ident, pred, 20.0, excl)
+    truth = truth_identity(pt_env.synth["FinalM_1"])
+    sc_truth = b02.score_prediction(clip, truth, pred, 20.0, excl, 40)
+    assert sc["metrics"]["track_IDF1[excl15]"]["value"] >= 0.99  # frente a la identidad derivada
+    assert sc_truth["metrics"]["track_IDF1[excl15]"]["value"] >= 0.99  # y frente a la verdadera
+    assert sc["metrics"]["track_IDF1[excl15]"]["ci95"] is not None  # 60 s = 2 bloques de 900 f
+    # resultado válido y NUNCA `valid`: manifiesto sin pHash
+    assert row["schema"] == "padel-bench-result/v1" and row["status"] == "incomplete"
+    assert "manifiesto sin control pHash" in row["notes"]
+    assert row["checks"]["baseline_eligible"] is False and row["model"]["kind"] == "model"
+    assert row["suite"] == "B-02-PT100-FinalM_1-cero" and row["split"] == "test"
+    json.dumps(row, allow_nan=False)
+    # fracción fuera de `extent` = conteo exacto sobre el JSON crudo (extent hasta y = 12)
+    hom = json.loads((pt_env.data / "labels" / "FinalM_1_homography.json").read_text())["homography"]
+    seen, n, out = set(), 0, 0
+    for e in hom:
+        if e["image_id"] in seen:
+            continue
+        seen.add(e["image_id"])
+        for _x, y in e["location_m"].values():
+            n += 1
+            out += not (0.0 <= y <= 12.0)
+    assert 0 < out < n
+    assert row["outside_extent"] == {"gt_positions": n, "outside_extent": out, "fraction_outside": out / n}
+    assert row["clip"]["images_pose_json"] == 1800 and row["clip"]["fps"] == 30.0
+    assert row["gt_identity"]["frames"] == 1800 and "DERIVADA" in row["identity_note"]
+    assert row["tracker_diag"]["idsw_causes"].keys() == set(b02.IDSW_CAUSES)
+    seg = row["tracker_diag"]["segmented_idf1"]  # sin discontinuidades hay un único tramo: igual que el global
+    assert (seg["breaks"], seg["segments"]) == (0, 1) and row["gt_identity"]["gt_discontinuities"] == 0
+    assert seg["idf1_excl15"] == pytest.approx(sc["metrics"]["track_IDF1[excl15]"]["value"])
+    assert row["bootstrap"]["block_frames"] == 900 and "condicionales" in row["bootstrap"]["hota_note"]
+
+
+# --------------------------------------------------------------------------------------------------- SC19
+
+
+def test_sc19_fila_con_el_b_y_estimado(pt_env):
+    clip = script.load(pt_env.data, "FinalM_1")
+    ident = gi.link(clip, "image", (20.0, 19.0))
+    excl = gi.exclusion_mask(clip.lo, clip.hi, set(gi.count_not4(clip)) | set(gi.ambiguous_frames(clip)))
+    frames = read_detections(script.det_path(pt_env.data, "FinalM_1", "cero"))[1]
+    main = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, 20.0), 20.0, excl, 40)
+    alt = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, 19.0), 19.0, excl, 40)
+    oc = b02.origin_control(main, alt, 20.0, 19.0)
+    for key in ("track_IDF1", "track_IDF1[excl15]"):
+        assert oc[key]["delta"] == alt["metrics"][key]["value"] - main["metrics"][key]["value"]
+    assert oc["side_changes_tracker_main"] == main["diag"]["side_changes"] == []
+    assert oc["side_changes_tracker_estimated"] == [] and oc["side_changes_gt_estimated"] == []
+    assert alt["metrics"]["track_IDF1[excl15]"]["value"] >= 0.99
+    _, row = _row(pt_env, clip, ident, b02.track_ours(clip, frames, 19.0), 19.0, excl, b_y_label="-by19",
+                  extra_more={"origin_control": oc})
+    assert row["suite"] == "B-02-PT100-FinalM_1-cero-by19" and row["origin_control"]["b_y_estimated"] == 19.0
+
+
+# --------------------------------------------------------------------------------------------------- SC20
+
+
+def test_sc20_tracker_externo_con_ids_crudos(pt_env):
+    clip = script.load(pt_env.data, "FinalM_1")
+    ident = gi.link(clip, "image", (20.0,))
+    _, frames = read_detections(script.det_path(pt_env.data, "FinalM_1", "cero"))
+    calib = pt100.calibration(clip, 20.0)
+    cam = calib.camera()
+    ext = []
+    for fd in frames:  # ids crudos > 4: 1000·bloque + etiqueta, y el id cambia a mitad de camino (un IDSW real)
+        pl = []
+        for k, (det, gt) in enumerate(zip(fd.players, clip.frames.get(fd.frame, []), strict=True)):
+            lab = ident.labels[fd.frame][gt.ann_id]
+            pl.append(PlayerDetection(det.bbox, det.conf, det.keypoints, None, 1000 * (fd.frame // 900) + 10 * lab + 7))
+            assert k < 4
+        ext.append(FrameDetections(fd.frame, fd.t, pl, None))
+    pred = b02.track_external(clip, ext, 20.0)
+    for fd in ext[:50]:
+        want = np.array([ground_position(p, calib, cam) for p in fd.players])
+        assert np.array_equal(pred.xy[fd.frame], want)  # posición = ground_position de la detección de entrada
+        assert pred.ids[fd.frame].min() >= 7
+    excl = np.zeros(clip.hi - clip.lo + 1, bool)
+    got = b02.score_prediction(clip, ident, pred, 20.0, excl, 20)["metrics"]
+    seq = []  # a mano: GT etiquetada (todo dentro de extent salvo y > 12) frente a las predicciones
+    for f in range(clip.lo, clip.hi + 1):
+        gt = clip.frames[f]
+        loc = np.array([p.loc for p in gt])
+        inside = pt100.inside_extent(clip, loc)
+        gl = [ident.labels[f][p.ann_id] for p in gt]
+        gxy = pt100.to_ours(loc, 20.0)
+        d = np.linalg.norm(gxy[:, None] - pred.xy[f][None], axis=-1)
+        matched_out = {int(j) for i in range(len(gt)) if not inside[i] for j in np.flatnonzero(d[i] <= 0.5)}
+        keep_p = [j for j in range(len(pred.ids[f])) if j not in matched_out]
+        seq.append(([gl[i] for i in range(len(gt)) if inside[i]], gxy[inside],
+                    pred.ids[f][keep_p], pred.xy[f][keep_p]))
+    ref = tracking.tracking_metrics(tracking.from_points(seq))
+    assert got["track_IDF1"]["value"] == pytest.approx(ref["IDF1"], abs=1e-12)
+    assert got["track_IDSW"]["value"] == ref["IDSW"] and ref["IDSW"] >= 2  # los ids crudos cambian a los 900 f
+    assert got["track_HOTA"]["value"] == pytest.approx(ref["HOTA"], abs=1e-12)
+
+
+# --------------------------------------------------------------------------------------------------- SC21
+
+
+def test_sc21_venv_ausente_no_medido_sin_traza(pt_env, capsys, monkeypatch):
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: GIT)  # el árbol de desarrollo puede estar sucio
+    code = script.main(["--data", str(pt_env.data), "bytetrack", "--venv", str(pt_env.tmp / "no-venv"),
+                        "--levels", "cero"])
+    err = capsys.readouterr().err
+    assert code == script.EXIT_NOTRACKERS != 0 and "no medido" in err and "Traceback" not in err
+    out = pt_env.tmp / "res-sc21"
+    paths = script.run_score(pt_env.data, out, pt_env.tmp / "manifests", pt_env.tmp / "specs", pt_env.dj,
+                             levels=("cero",), clips=("FinalM_1",), n_boot=10, day=date(2026, 12, 9))
+    rows = [json.loads(p.read_text()) for p in paths]
+    bt_rows = [r for r in rows if r["model"]["name"] == "trackers-ByteTrack"]
+    assert len(bt_rows) == 1 and bt_rows[0]["metrics"] == {}
+    assert bt_rows[0]["not_measured"].startswith("no medido") and "no medido" in bt_rows[0]["notes"]
+    assert bt_rows[0]["status"] == "incomplete"
+
+
+def test_runner_de_bytetrack_con_trackers_simulado(tmp_path, monkeypatch):
+    """E/S del script autónomo con un `trackers`/`supervision` de pega: SÓLO prueba la lectura/escritura y el
+    emparejamiento de la salida con la entrada, no la API real (que no se pudo verificar sin red)."""
+    class Det:
+        def __init__(self, xyxy, confidence, class_id):
+            self.xyxy, self.confidence, self.class_id = xyxy, confidence, class_id
+
+    class FakeByteTrack:
+        def __init__(self, frame_rate=30.0):
+            self.n = 0
+
+        def update(self, det):
+            keep = det.confidence >= 0.5  # confirma sólo las de conf alta
+            out = Det(det.xyxy[keep], det.confidence[keep], None)
+            out.tracker_id = np.arange(int(keep.sum())) + 10 * (self.n + 1)
+            self.n += 1
+            return out
+
+    monkeypatch.setitem(sys.modules, "supervision", types.SimpleNamespace(Detections=Det))
+    monkeypatch.setitem(sys.modules, "trackers", types.SimpleNamespace(ByteTrackTracker=FakeByteTrack))
+    mk = lambda conf, x: PlayerDetection((x, 0.0, x + 10, 20.0), conf, None)
+    frames = [FrameDetections(0, 0.0, [mk(0.9, 0), mk(0.3, 100), mk(0.8, 200)], None),
+              FrameDetections(1, 1 / 30, [], None)]
+    src, dst = tmp_path / "in.jsonl.gz", tmp_path / "out" / "o.jsonl.gz"
+    write_detections(src, DetectionsHeader(30.0, (1920, 1080), {"a": 1}), frames)
+    assert bt.run(src, dst) == 0
+    h, out = read_detections(dst)
+    assert h.meta["a"] == 1 and "trackers" in h.meta and h.fps == 30.0
+    assert [(p.bbox[0], p.track_id) for p in out[0].players] == [(0.0, 10), (200.0, 11)]  # la de conf 0,3 se omite
+    assert out[1].players == [] and out[1].frame == 1
+
+
+def test_runner_de_bytetrack_sin_trackers_instalado(tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "trackers", None)  # import → ImportError
+    src = tmp_path / "in.jsonl"
+    write_detections(src, DetectionsHeader(30.0, (1920, 1080)), [FrameDetections(0, 0.0, [], None)])
+    assert bt.run(src, tmp_path / "o.jsonl") in (5, 6)
+    assert "Traceback" not in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------------------------------- SC22
+
+
+def test_sc22_dos_score_mismos_bytes(pt_env, monkeypatch):
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: GIT)
+    outs = []
+    for name in ("a", "b"):
+        out = pt_env.tmp / f"res-{name}"
+        assert script.main(["--data", str(pt_env.data), "--datasets-json", str(pt_env.dj), "score", "--out", str(out),
+                            "--manifests", str(pt_env.tmp / "manifests"), "--specs", str(pt_env.tmp / "specs"),
+                            "--clips", "FinalF_1", "--levels", "cero", "--n-boot", "30", "--day", "2026-12-09"]) == 0
+        outs.append(out)
+    fa, fb = sorted(p.name for p in outs[0].iterdir()), sorted(p.name for p in outs[1].iterdir())
+    assert fa == fb and len(fa) == 3  # nuestro tracker + fila (e) + ByteTrack «no medido»
+    for n in fa:
+        assert (outs[0] / n).read_bytes() == (outs[1] / n).read_bytes()
+    row = json.loads((outs[0] / next(n for n in fa if "FinalF-1-cero-by19" in n)).read_text())
+    assert row["origin_control"]["b_y_estimated"] == 19.0 and "-by19" in row["suite"]
+    ours = json.loads((outs[0] / next(n for n in fa if "FinalF-1-cero_padel-tracker" in n)).read_text())
+    assert ours["dataset"] == "PT100-z17020011-MF@v1"  # F se evalúa como `test` en el manifiesto MF
+    assert ours["status"] == "incomplete" and "manifiesto sin control pHash" in ours["notes"]
+    # la tabla de BASELINE_RESULTS sale de esos mismos JSON
+    md = script.markdown([json.loads((outs[0] / n).read_text()) for n in fa])
+    v = ours["metrics"]["track_IDF1"]["value"]
+    assert f"{v:.3f}".replace(".", ",") in md and "no medido" in md and "FinalF_1" in md
+    assert "Cambios de lado tracker" in md and "IDsw (nivel cero) por causa" in md
+    cf = ours["control_f"]
+    assert cf["threshold"] == 0.95 and cf["applies"] is True and cf["value"] == ours["metrics"]["track_IDF1[excl15]"]["value"]
+
+
+def test_control_f_queda_en_el_json_con_valor_umbral_y_aviso():
+    from padel.bench import b02
+
+    bad = b02.control_f({"track_IDF1[excl15]": {"value": 0.34}}, "cero", 20, "padel-tracker")
+    assert (bad["value"], bad["threshold"], bad["applies"], bad["met"]) == (0.34, 0.95, True, False)
+    assert "no miden calidad" in bad["warning"]
+    ok = b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, "cero", 20, "padel-tracker")
+    assert ok["met"] is True and ok["warning"] is None
+    for lv, by, tr in (("medio", 20, "padel-tracker"), ("cero", 19.035, "padel-tracker"),
+                       ("cero", 20, "trackers-ByteTrack")):
+        o = b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, lv, by, tr)
+        assert o["applies"] is False and o["met"] is None and o["warning"]
+    assert b02.control_f({}, "cero", 20, "padel-tracker")["value"] is None
+    assert "condicional" in b02.HOTA_NOTE and "IDF1 es exacto" not in b02.HOTA_NOTE
+
+
+def test_control_f_compara_b_y_con_tolerancia():
+    from padel.bench import b02
+
+    o = b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, "cero", 20.0 + 1e-12, "padel-tracker")
+    assert o["applies"] is True and o["met"] is True
+    assert b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, "cero", 20.01, "padel-tracker")["applies"] is False
+
+
+def _fila_md(by, ci, outside):
+    mm = {f"track_{k}{s}": {"value": 0.5, "ci95": [0.4, 0.6]} for k in ("IDF1", "IDSW", "MOTA") for s in ("", "[excl15]")}
+    mm["track_HOTA"] = {"value": 0.108, "ci95": ci, "ci_diag": {"z0": -4.0, "z0_saturated": True, "point_outside": outside}}
+    mm["track_HOTA[excl15]"] = {"value": 0.5, "ci95": [0.4, 0.6]}
+    return {"suite": "B-02-PT100-FinalF-1-cero", "level": "cero", "b_y": by, "model": {"name": "otro"},
+            "metrics": mm, "outside_extent": {"gt_positions": 1, "outside_extent": 0, "fraction_outside": 0.0},
+            "clip": {"video_frames_at_30fps": 1, "images_pose_json": 1, "images_homography_json": 1}}
+
+
+def test_tabla_marca_con_asterisco_el_ic_fuera_del_punto_y_avisa_de_gt_discontinua():
+    md = script.markdown([_fila_md(19, [0.110, 0.114], True), _fila_md(18, [0.100, 0.300], False)])
+    assert "0,108 [0,110; 0,114]*" in md and "0,108 [0,100; 0,300]*" not in md and "0,108 [0,100; 0,300]" in md
+    assert md.count("GT discontinua") == 2  # una por tabla (todos los fotogramas y [excl15])
+    assert "no miden calidad" in md

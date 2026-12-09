@@ -397,3 +397,26 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   `stop_requested_at`, `reason` e `idle_minutes` antes de cada `POST` y se conservan al rearrancar; «solicitada» no
   es «confirmada»: la prueba es eso más el pod en pausa en la consola. No poder escribirlo no impide parar.
 - **Evidencia:** escenarios SC1–SC22 de `docs/designs/T-214.md`.
+
+## ADR-021 — Conjuntos sólo de etiquetas y bootstrap por bloques para tracking sin rallies (T-132)
+
+- **Estado:** aceptada (diseño T-132, 2026-12-09). Amplía ADR-008 y ADR-010 sin cambiar los estados ni su prioridad.
+- **Contexto:** B-02 usa sólo las etiquetas de PadelTracker100 (`labels.zip`): no hay vídeo que hashear ni
+  fotogramas para el pHash, y el spec de T-131 exige un `video` por clip. PT100 tampoco marca rallies, y el bootstrap
+  de `padel.bench.stats` remuestrea rallies; recalcular IDF1/HOTA en cada remuestreo de ~50 000 fotogramas no cabe en
+  CPU.
+- **Decisión:**
+  - Un clip de la spec puede tener `"video": null`; el manifiesto lo guarda así. Un clip sin vídeo sólo se congela sin
+    pHash (`--no-phash`), así que todo resultado sobre ese manifiesto es, como mínimo, `incomplete` («manifiesto sin
+    control pHash»): nunca `valid` ni `baseline_eligible`. La fuga por unidad se sigue comprobando; la de vídeo ignora
+    los nulos. `video` nunca apunta a un fichero de etiquetas.
+  - Sin rallies, el IC95 de tracking se calcula por bloques fijos de fotogramas (900 f en PT100; resto < medio bloque
+    unido al anterior) con contribuciones aditivas por bloque: IDF1 exacto (coocurrencias sumadas y una biyección por
+    remuestreo, igual que concatenar los bloques con los IDs), IDSW/MOTA por fotograma de la pasada completa, y HOTA
+    con el emparejamiento de la secuencia completa (IC condicionado al alineamiento global, declarado como tal).
+- **Consecuencias:** las cifras de B-02 sobre PT100 se publican pero, por la regla «un resultado no `valid` no se usa
+  para decidir», no pueden decidir ADR-011 (T-180) mientras el conjunto sea sólo de etiquetas. T-140 necesitará un
+  manifiesto nuevo con vídeo (versión nueva) para su pHash.
+- **Cómo revertirla:** permitir `valid` sin pHash para conjuntos sin vídeo exige otro ADR con un control de fuga
+  sustituto medido; volver al bootstrap por rallies, que el conjunto marque rallies.
+- **Evidencia:** escenarios SC1–SC3 y SC15–SC17 de `docs/designs/T-132.md`.
