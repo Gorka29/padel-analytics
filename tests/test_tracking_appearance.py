@@ -329,6 +329,31 @@ def test_b3_detections_jsonl_v1_without_and_with_descriptors(cam, calib, tmp_pat
     assert before == after and after["origin"] == 0
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        lambda e: np.full_like(e, np.inf),
+        lambda e: np.where(np.arange(len(e)) == 3, np.nan, e),
+        lambda e: np.where(np.arange(len(e)) == 0, -np.inf, e),
+        lambda e: e[: len(e) // 2] + 1.0,  # dimensión distinta de la del flujo
+        lambda e: np.append(e, 1.0),
+    ],
+    ids=["inf", "nan", "menos_inf", "dim_menor", "dim_mayor"],
+)
+def test_c1_invalid_descriptor_is_no_descriptor(cam, calib, bad):
+    """Ronda de revisión: un descriptor no finito o de otra dimensión que la del flujo equivale a
+    «sin descriptor» (antes: NaN en el coste o ValueError en `linear_sum_assignment`/`@`)."""
+    _, truth, frames = _meet(cam, "ruidosos")
+    for k in range(40, len(frames), 7):  # varios fotogramas, con prototipos ya aprendidos
+        for d in frames[k].players[:2]:
+            d.embedding = bad(np.asarray(d.embedding, float))
+    got = _track(calib, frames).result()
+    for k in range(40, len(frames), 7):
+        for d in frames[k].players[:2]:
+            d.embedding = None  # lo mismo, pero explícitamente sin descriptor
+    _same(got, _track(calib, frames).result())
+
+
 def test_add_descriptors_modes(cam):
     t = _times(1.0)
     frames = detections(cam, t, wander(t, 0), tag_origin=True)

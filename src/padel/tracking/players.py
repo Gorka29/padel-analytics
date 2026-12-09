@@ -63,7 +63,7 @@ INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 
 PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
 PERSON_HEIGHT = 1.8  # m
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
-EDGE_PX = 1.0 # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
+EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
 
 
 def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
@@ -249,6 +249,7 @@ class PlayerTracker:
         self.meas_noise_px = meas_noise_px
         self.motion_sigma = motion_sigma
         self.appearance = appearance
+        self._emb_dim: int | None = None  # dimensión del flujo de descriptores (la fija el primero válido)
         self.appearance_iso_m = appearance_iso_m
         self.appearance_n_max = appearance_n_max
         self.appearance_warm = appearance_warm
@@ -291,6 +292,20 @@ class PlayerTracker:
         x, y = float(xy[0]), float(xy[1])
         return -sx <= x <= COURT_WIDTH + sx and -sy <= y <= COURT_LENGTH + sy
 
+    def _clean_embedding(self, raw) -> np.ndarray | None:
+        """Descriptor unitario, o None («sin descriptor») si es nulo, no finito (inf/NaN) o de
+        otra dimensión que la del primer descriptor válido del flujo (no se mezclan espacios)."""
+        emb = np.asarray(raw, float)
+        if emb.ndim != 1 or emb.size == 0 or not np.isfinite(emb).all():
+            return None
+        if self._emb_dim is not None and emb.size != self._emb_dim:
+            return None
+        norm = float(np.linalg.norm(emb))
+        if not np.isfinite(norm) or norm <= 1e-12:  # descriptor nulo (o norma desbordada) = sin descriptor
+            return None
+        self._emb_dim = emb.size
+        return emb / norm
+
     def _project(self, fd: FrameDetections):
         out = []
         for det in fd.players:
@@ -298,9 +313,7 @@ class PlayerTracker:
             if xy is not None and in_court(xy, self.court_margin):
                 emb = None
                 if self.appearance and det.embedding is not None:
-                    emb = np.asarray(det.embedding, float)
-                    norm = float(np.linalg.norm(emb))
-                    emb = emb / norm if norm > 1e-12 else None  # descriptor nulo = sin descriptor
+                    emb = self._clean_embedding(det.embedding)
                 out.append((xy, det.conf, emb, det.bbox, self._inside_lines(xy)))
         return out
 
