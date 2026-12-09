@@ -1,7 +1,7 @@
 {
   "id": 19,
-  "goal": "Primer benchmark de tracking (B-02) sobre datos reales: nuestro tracker frente a trackers-ByteTrack con las posiciones GT de PadelTracker100 (manifiesto congelado, identidad GT derivada y declarada, detecciones simuladas a 3 niveles, IDF1/HOTA/IDsw con IC95 dentro de extent), en CPU y sin vídeo (T-132).",
+  "goal": "Primer benchmark de tracking (B-02) sobre datos reales: nuestro tracker frente a trackers-ByteTrack con las posiciones GT de PadelTracker100 (manifiesto congelado, identidad GT derivada y declarada, detecciones simuladas a 3 niveles, IDF1/HOTA/IDsw con IC95 dentro de extent), en CPU y sin vídeo (T-132); y asociación por apariencia en el tracker probada con descriptores simulados en padel.sim (T-009, groom del 2026-12-09). Mientras T-132 y T-009 esperan al usuario (PR #89 y #91, needs-human), el sprint sigue con trabajo sin humano (groom 2, 2026-12-09): la guarda de coherencia de eventos de pelota encendida por defecto sin empeorar neigh/mirror (T-236) y el desempate determinista de _peaks (T-237), en padel.sim; y la robustez de gpuq ante EPERM en killpg (T-239) y el tope con margen de SC14 (T-238).",
   "start": "2026-12-09",
   "end": "2026-12-16",
-  "tasks": ["T-132"]
+  "tasks": ["T-242", "T-132", "T-009", "T-236", "T-239", "T-237", "T-238"]
 }

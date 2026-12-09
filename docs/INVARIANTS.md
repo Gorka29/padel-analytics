@@ -88,8 +88,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
   parada) cabe en lo que queda del día; todo trabajo ejecutado,
   también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
-  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar» o un cierre
-  que no anota el gasto.
+  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar», un cierre
+  que no anota el gasto o una excepción al parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/`
+  (T-239).
 - **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
   RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque
@@ -133,6 +134,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tests/test_gpuq_*.py`, `tests/gpuq_helpers.py` (`minute_s=0.1`). — Un gate que falla al azar enseña a
   reintentar (T-209). — Violación: `job("--sleep", "0.05", minutes=1)` con `minute_s=0.1` esperando `done/`, o
   `job("--sleep", "0.1", minutes=2)` (tope 0,2 s) en un test de presupuesto que espera `done/` (T-232).
+- **Fotos simuladas coherentes con los pasos recogidos** — en los tests del repartidor (`fake_snapshot.py`), mientras
+  un carril sigue en curso la foto simulada refleja los pasos ya recogidos: con varios carriles en paralelo, la foto
+  siguiente llega con el primer paso recogido (`after_steps` del primero), y un elemento cuyo paso ya se recogió sólo
+  reaparece si el test prueba su relanzamiento. — `tests/test_harness_lanes.py`, `tests/fakes/fake_snapshot.py`. —
+  Si no, el repartidor relanza con razón lo que la foto sigue ofreciendo y el test falla según la carga (T-242). —
+  Violación: `[_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 2}]` con los dos pasos en paralelo.
 - **Cifras reales** — las métricas del diario (`docs/progress/`), PR y ROADMAP salen de una orden ejecutada y reproducible; si no
   se ha medido, se dice "no medido".
 

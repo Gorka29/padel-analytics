@@ -1207,7 +1207,7 @@ def test_t228_sc12_inflated_sigma_hides_the_burst_in_a_short_run():
 
 # ------------------------------------------------------------------ T-229: coherencia de la caja entre outliers aislados
 _T229_OFF = EventParams(burst_coherence_guard=False)
-# la guarda está apagada por defecto (ronda de revisión 2: empeora `neigh`/`mirror`); sus tests la activan explícitamente
+# T-236 enciende la guarda por defecto; estos tests la fijan explícitamente para no depender del valor por defecto
 _T229_ON = EventParams(burst_coherence_guard=True)
 
 
@@ -1269,13 +1269,20 @@ def test_t229_sc9_off_reproduces_main_and_a_real_burst_keeps_its_box(cam, calib,
     assert len(track_ball(t, uv, calib, params=_T229_OFF).events) == len(_T223_MAIN_BURST_CASE)
 
 
-def test_t229_guard_is_off_by_default_until_neigh_and_mirror_are_fixed(monkeypatch):
-    """Regla de parada del diseño (ronda de revisión 2): con la guarda `neigh` y `mirror` L=3 empeoran frente a `main`,
-    así que `EventParams()` no la activa y no llama a `_box_coherent`. Quien la active (T-236) cambia este test."""
-    assert EventParams().burst_coherence_guard is False
-    monkeypatch.setattr(be, "_box_coherent", _t229_raise)
+def test_t236_guard_is_on_by_default(monkeypatch):
+    """SC11: T-236 enciende la guarda de coherencia por defecto (ya no empeora `neigh`/`mirror`); con
+    `burst_coherence_guard=False` no se llama a `_box_coherent` (comportamiento de `main` anterior a T-229)."""
+    assert EventParams().burst_coherence_guard is True
     s = shots(20, seed=13, outliers=3)[11]
-    assert _bursts_of(s, EventParams()) == _bursts_of(s, _T229_OFF)
+    calls = []
+    orig = be._box_coherent
+    monkeypatch.setattr(be, "_box_coherent", lambda *a, **k: calls.append(1) or orig(*a, **k))
+    default = _bursts_of(s, EventParams())
+    assert calls and (32, 35) not in default
+    calls.clear()
+    monkeypatch.setattr(be, "_box_coherent", _t229_raise)
+    assert (32, 35) in _bursts_of(s, _T229_OFF)
+    assert not calls
 
 
 def test_t229_burst_window_gap_excludes_the_frames_next_to_the_box():
@@ -1312,7 +1319,9 @@ def test_t229_short_side_rule_applies_from_min_side_frames_and_counts_valid_samp
     """Borde de la regla de lado corto: caja de `b - a == min_side` (3 f, (3, 6] tras recortar 8 f al inicio de
     `_burst_case(cam, 0, 12, 3)`). Con `burst_side_gap=1` quedan 3 válidas (= `min_side`) a la izquierda y la caja
     se conserva; con 2 quedan 2 (< `min_side`) y se rechaza. Y el tramo con 2 válidas a la derecha de `b + 1`
-    (cola recortada a 22 f) rechaza la caja de 7 f que con 3 válidas (23 f) se conserva."""
+    (cola recortada a 22 f) rechaza la caja de 7 f que con 3 válidas (23 f) se conserva. Las aserciones de la regla de
+    lado corto fijan `burst_coherence_gap_max=1` (guarda de T-229); con el hueco ampliado de T-236 queda además la
+    sub-caja (5, 6] de la misma ráfaga."""
     prm = EventParams()
     assert prm.min_side == 3
     t, uv, _ = _burst_case(cam, 0, 12, 3, (40.0, -30.0))
@@ -1321,10 +1330,118 @@ def test_t229_short_side_rule_applies_from_min_side_frames_and_counts_valid_samp
     assert _find_bursts(t, uv, _T229_OFF) == [(3, 6)]
     assert int((idx <= 3 - 1).sum()) == 3 and int((idx <= 3 - 2).sum()) == 2
     assert _find_bursts(t, uv, EventParams(burst_coherence_guard=True, burst_side_gap=1)) == [(3, 6)]
-    assert _find_bursts(t, uv, EventParams(burst_coherence_guard=True, burst_side_gap=2)) == []
+    assert _find_bursts(t, uv, EventParams(burst_coherence_guard=True, burst_side_gap=2,
+                                           burst_coherence_gap_max=1)) == []
+    # T-236: con el hueco de coherencia ampliable (por defecto 3) la sub-caja (5, 6] de la misma ráfaga sí se conserva
+    assert _find_bursts(t, uv, EventParams(burst_coherence_guard=True, burst_side_gap=2)) == [(5, 6)]
     t, uv, _ = _burst_case(cam, 0, 12, 7, (40.0, -30.0))
     for n, right, kept in [(22, 2, False), (23, 3, True)]:
         u = uv[:n]
         assert int((np.flatnonzero(~np.isnan(u[:, 0])) > 18 + 1).sum()) == right
         assert _find_bursts(t[:n], u, _T229_OFF) == [(11, 18)], n
         assert _find_bursts(t[:n], u, _T229_ON) == ([(11, 18)] if kept else []), n
+
+
+# ------------------------------------------------------------------ T-236: la coherencia amplía el hueco sólo sobre outliers
+def _t236_neigh_series(cam):
+    """Serie `neigh` A L=3 semilla 1 de `ball_events_burst_eval.py` (pelota vecina en f12-14), reconstruida aquí con
+    el mismo orden de la RNG: ruido de la serie, máscara de pérdidas, ruido del tramo."""
+    t, xyz, ev = simulate_ball([5, 3, 1], [1, 14, 3], 2.0, fps=FPS)
+    keep = t <= ev[-1].t + 0.4
+    t, xyz, ev = t[keep], xyz[keep], [e for e in ev if e.t <= t[keep][-1]]
+    _, xyz_n, _ = simulate_ball([-7, 6, 1], [1, 10, 4], 2.0, fps=FPS)
+    rng = np.random.default_rng(1)
+    uv = cam.project(xyz) + rng.normal(0, 1.0, (len(t), 2))
+    uv[rng.random(len(t)) < 0.10] = np.nan
+    uv[12:15] = cam.project(xyz_n[12:15]) + rng.normal(0, 1.0, (3, 2))
+    return t, uv, ev
+
+
+def _t236_hits(got, events):
+    n = 0
+    for e in events:
+        k = "bounce" if e.kind == "bounce" else "wall"
+        if any(p.kind == k and abs(p.t - e.t) * FPS <= 2 and (k == "bounce" or p.wall == e.wall) for p in got):
+            n += 1
+    return n
+
+
+def test_t236_sc8_neighbour_ball_burst_keeps_its_box_with_the_widened_gap(cam, calib):
+    """SC8: en `neigh` A L=3 (semilla 1) la caja (11, 12] es un trozo de la ráfaga de f12-14 (la caja de tres f no pasa
+    la puerta). Con la guarda de T-229 (`burst_coherence_gap_max=1`) se rechaza porque f14 dobla el ajuste y se pierden
+    los 3 eventos reales; con el hueco ampliado sobre outliers la caja está y se aciertan los 3."""
+    t, uv, events = _t236_neigh_series(cam)
+    assert len(events) == 3
+    for prm in (EventParams(burst_coherence_guard=True), EventParams(burst_coherence_guard=False)):
+        assert _find_bursts(t, uv, prm) == [(11, 12)]
+        got = track_ball(t, uv, calib, params=prm).events
+        assert _t236_hits(got, events) == 3 and len(got) == 3
+    old = EventParams(burst_coherence_guard=True, burst_coherence_gap_max=1)
+    assert _find_bursts(t, uv, old) == []
+    got = track_ball(t, uv, calib, params=old).events
+    assert _t236_hits(got, events) == 0 and len(got) == 3
+
+
+def test_t236_sc10_wider_gap_only_over_outliers():
+    """SC10: (1) caja de datos buenos (18, 22] entre dos outliers aislados (f18 y f23) con datos buenos detrás: los
+    fotogramas que quitaría un hueco mayor (f17, f24) son datos buenos, así que sigue incoherente con
+    `burst_coherence_gap_max=3`; (2) caja de 1 f (f20) seguida de dos outliers en la misma dirección (f21, f22, como
+    `neigh`): incoherente con hueco máximo 1 y coherente con 3. La condición «sólo sobre outliers»
+    (`_gap_frames_are_outliers`) NO la discriminan estas partes (la 1 da False con o sin condición) ni
+    `test_t229_box_coherent_without_a_possible_window_does_not_judge` (esa caja se decide por `min_side`, no por el
+    residuo): la fija `test_t236_sc10_box_with_a_clean_window_is_not_widened_over_good_frames`, con cajas falsas de
+    ventana limpia que sólo la condición rechaza (`return True` o `.any()` la rompen)."""
+    t = np.arange(40) / 30.0
+    base = np.stack([100.0 + 3.0 * np.arange(40), 200.0 - 2.0 * np.arange(40)], 1)
+    idx = np.arange(40)
+    shift = np.array([40.0, -30.0])
+    delta = float(np.linalg.norm(shift))
+    uv = base.copy()
+    uv[[18, 23]] += shift
+    for gmax in (1, 3):
+        prm = EventParams(burst_coherence_gap_max=gmax)
+        assert be._box_coherent(t, uv, idx, 18, 22, 1 / 30.0, prm, 1.0, delta) is False, gmax
+    uv = base.copy()
+    uv[20:23] += shift
+    assert be._box_coherent(t, uv, idx, 19, 20, 1 / 30.0, EventParams(burst_coherence_gap_max=1), 1.0, delta) is False
+    assert be._box_coherent(t, uv, idx, 19, 20, 1 / 30.0, EventParams(burst_coherence_gap_max=3), 1.0, delta) is True
+
+
+@pytest.mark.parametrize("seed, shot, false_box, kept", [
+    (10, 6, (28, 31), [(31, 32)]),
+    (16, 5, (32, 40), []),
+    (17, 6, (18, 21), [(27, 28)]),
+])
+def test_t236_sc10_box_with_a_clean_window_is_not_widened_over_good_frames(monkeypatch, seed, shot, false_box, kept):
+    """SC10 (3): fija la condición «sólo sobre outliers» (`_gap_frames_are_outliers`: residuo >= Δ/2 de TODOS los
+    fotogramas que quita el hueco mayor). Son cajas falsas de `shots(20, seed, outliers=3)[shot]` con ventana limpia
+    (>= `min_side` válidas a ambos lados incluso con el hueco máximo) que con el hueco ampliado saldrían coherentes
+    (V2 literal, sin la condición: `_find_bursts` las deja pasar, comprobado abajo), pero el hueco quita algún
+    fotograma bueno, así que `_box_coherent` es False y sólo quedan las cajas reales `kept`. Discrimina: `return True`
+    acepta las tres cajas falsas y `.any()` en lugar de `.all()` acepta (32, 40) y (18, 21) (la de la semilla 10 tiene
+    todos sus extra buenos)."""
+    s = shots(20, seed=seed, outliers=3)[shot]
+    uv = remove_outliers(s.uv)
+    runs = split_runs(uv, EventParams().split_gap_frames)
+    assert len(runs) == 1
+    r = runs[0]
+    t, u = s.t[r], uv[r]
+    calls = []
+    orig = be._box_coherent
+
+    def spy(*a, **k):
+        res = orig(*a, **k)
+        calls.append((a, res))
+        return res
+
+    monkeypatch.setattr(be, "_box_coherent", spy)
+    assert sorted(_find_bursts(t, u, EventParams())) == kept
+    judged = [c for c in calls if c[0][3:5] == false_box]
+    assert judged and all(res is False for _, res in judged)
+    args = judged[0][0]
+    idx, prm = args[2], args[6]
+    a, b = false_box
+    gmax = prm.burst_coherence_gap_max
+    assert int((idx <= a - gmax).sum()) >= prm.min_side and int((idx > b + gmax).sum()) >= prm.min_side
+    monkeypatch.setattr(be, "_gap_frames_are_outliers", lambda *a_, **k_: True)
+    assert false_box in _find_bursts(t, u, EventParams())
