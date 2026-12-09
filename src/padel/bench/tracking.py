@@ -221,3 +221,186 @@ def clear(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> dict[
 
 def tracking_metrics(frames: list[TrackFrame]) -> dict[str, float]:
     return {**hota(frames), **identity(frames), **clear(frames)}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Bootstrap por bloques (T-132, ADR-021). Para clips largos sin rallies marcados (PT100): el bloque es una ventana
+# de 900 f (30 s a 30 fps). Cada métrica se descompone en partes aditivas por bloque; un remuestreo suma las
+# partes con multiplicidad y recalcula la métrica.
+#   - IDF1: coocurrencias GT×pred por bloque; un remuestreo hace una biyección nueva. Exacto.
+#   - IDSW y MOTA: contadores por fotograma de la pasada CLEAR sobre la secuencia completa.
+#   - HOTA: emparejamiento por fotograma con el alineamiento global de la secuencia completa (FIJO); por
+#     remuestreo se recomputan DetA y AssA. Condicionado a ese alineamiento (se declara en los informes).
+# ---------------------------------------------------------------------------------------------------------------
+
+BLOCK_FRAMES = 900
+BOOTSTRAP_SEED = 132
+BLOCK_METRICS = ("IDF1", "HOTA", "IDSW", "MOTA")
+
+
+def block_ids(frame_idx, size: int = BLOCK_FRAMES) -> np.ndarray:
+    """Bloque de cada fotograma: `(índice − primero) // size`; un resto de menos de `size/2` se une al anterior."""
+    idx = np.asarray(frame_idx, dtype=np.int64).reshape(-1)
+    if idx.size == 0:
+        return np.zeros(0, dtype=np.int64)
+    rel = idx - idx[0]
+    b = rel // size
+    last = int(b.max())
+    if last > 0 and int(rel.max()) - last * size + 1 < size / 2:
+        b = np.where(b == last, last - 1, b)
+    return b
+
+
+@dataclass
+class BlockParts:
+    n_blocks: int
+    gt_dets: np.ndarray  # (B,)
+    pr_dets: np.ndarray  # (B,)
+    co: np.ndarray  # (B, G, C1) coocurrencias con sim ≥ umbral, sólo columnas con alguna
+    tp: np.ndarray  # (B,) CLEAR
+    fp: np.ndarray  # (B,)
+    idsw: np.ndarray  # (B,)
+    h_tp: np.ndarray  # (B, A)
+    h_loc: np.ndarray  # (B, A)
+    h_match: np.ndarray  # (B, A, G, C2) emparejamientos por α, sólo columnas con alguno
+    h_gtc: np.ndarray  # (B, G) apariciones de cada GT
+    h_prc: np.ndarray  # (B, C2) apariciones de cada predicción de las columnas de arriba
+
+
+def block_parts(frames: list[TrackFrame], blocks, threshold: float = MATCH_THRESHOLD) -> BlockParts:
+    blocks = np.asarray(blocks, dtype=np.int64).reshape(-1)
+    if len(blocks) != len(frames):
+        raise ValueError("blocks y frames con distinta longitud")
+    nb = int(blocks.max()) + 1 if len(blocks) else 0
+    ng, npr, idx = _index(frames)
+    na = len(ALPHAS)
+    gt_dets = np.zeros(nb)
+    pr_dets = np.zeros(nb)
+    co = np.zeros((nb, ng, npr))
+    gtc = np.zeros((nb, ng))
+    prc = np.zeros((nb, npr))
+    # alineamiento global de HOTA (como `hota`)
+    pmc = np.zeros((ng, npr))
+    gcount = np.zeros(ng)
+    pcount = np.zeros(npr)
+    for f, (gi, pi) in zip(frames, idx, strict=True):
+        gcount[gi] += 1
+        pcount[pi] += 1
+        if f.sim.size:
+            denom = f.sim.sum(0)[None, :] + f.sim.sum(1)[:, None] - f.sim
+            pmc[np.ix_(gi, pi)] += np.where(denom > _EPS, f.sim / np.where(denom > _EPS, denom, 1), 0.0)
+    gas = pmc / np.maximum(gcount[:, None] + pcount[None, :] - pmc, _EPS) if ng and npr else pmc
+    tp = np.zeros(nb)
+    fp = np.zeros(nb)
+    idsw = np.zeros(nb)
+    ev_b: list[np.ndarray] = []
+    ev_g: list[np.ndarray] = []
+    ev_p: list[np.ndarray] = []
+    ev_s: list[np.ndarray] = []
+    last = np.full(ng, -1)
+    prev = np.full(ng, -1)
+    for f, (gi, pi), b in zip(frames, idx, blocks, strict=True):
+        gt_dets[b] += len(gi)
+        pr_dets[b] += len(pi)
+        gtc[b, gi] += 1
+        prc[b, pi] += 1
+        if not f.sim.size:
+            fp[b] += len(pi)
+            continue
+        co[b][np.ix_(gi, pi)] += f.sim >= threshold - _EPS
+        r, c = linear_sum_assignment(-(gas[np.ix_(gi, pi)] * f.sim))  # HOTA
+        ev_b.append(np.full(len(r), b))
+        ev_g.append(gi[r])
+        ev_p.append(pi[c])
+        ev_s.append(f.sim[r, c])
+        score = f.sim + 1000.0 * (prev[gi][:, None] == pi[None, :])  # CLEAR (como `clear`)
+        score[f.sim < threshold - _EPS] = 0
+        r2, c2 = linear_sum_assignment(-score)
+        ok = f.sim[r2, c2] >= threshold - _EPS
+        g_m, p_m = gi[r2[ok]], pi[c2[ok]]
+        tp[b] += len(g_m)
+        fp[b] += len(pi) - len(g_m)
+        idsw[b] += int(((last[g_m] >= 0) & (last[g_m] != p_m)).sum())
+        last[g_m] = p_m
+        prev = np.full(ng, -1)
+        prev[g_m] = p_m
+    eb = np.concatenate(ev_b) if ev_b else np.zeros(0, int)
+    eg = np.concatenate(ev_g) if ev_g else np.zeros(0, int)
+    ep = np.concatenate(ev_p) if ev_p else np.zeros(0, int)
+    es = np.concatenate(ev_s) if ev_s else np.zeros(0)
+    ok0 = es >= ALPHAS[0] - _EPS
+    cols2 = np.unique(ep[ok0])
+    cmap = np.full(max(npr, 1), -1)
+    cmap[cols2] = np.arange(len(cols2))
+    h_tp = np.zeros((nb, na))
+    h_loc = np.zeros((nb, na))
+    h_match = np.zeros((nb, na, ng, len(cols2)))
+    for a, alpha in enumerate(ALPHAS):
+        k = es >= alpha - _EPS
+        np.add.at(h_tp[:, a], eb[k], 1.0)
+        np.add.at(h_loc[:, a], eb[k], es[k])
+        np.add.at(h_match[:, a], (eb[k], eg[k], cmap[ep[k]]), 1.0)
+    cols1 = np.flatnonzero(co.sum(axis=(0, 1)) > 0)
+    return BlockParts(nb, gt_dets, pr_dets, co[:, :, cols1], tp, fp, idsw, h_tp, h_loc, h_match, gtc,
+                      prc[:, cols2])
+
+
+def _hota_from_parts(h_tp, h_loc, h_match, gtc, prc, n_gt: float, n_pr: float) -> dict[str, float]:
+    """HOTA y compañía desde las partes sumadas (con la misma convención de casos límite que `hota`)."""
+    if n_gt == 0:
+        nan = float("nan")
+        return {"HOTA": nan, "DetA": nan, "AssA": nan, "LocA": nan}
+    if n_pr == 0:
+        return {"HOTA": 0.0, "DetA": 0.0, "AssA": 0.0, "LocA": 1.0}
+    fn, fpp = n_gt - h_tp, n_pr - h_tp
+    det_a = h_tp / np.maximum(1.0, h_tp + fn + fpp)
+    denom = np.maximum(1.0, gtc[None, :, None] + prc[None, None, :] - h_match)
+    ass_a = (h_match * (h_match / denom)).sum(axis=(1, 2)) / np.maximum(1.0, h_tp)
+    loc_a = np.maximum(1e-10, h_loc) / np.maximum(1e-10, h_tp)
+    return {"HOTA": float(np.sqrt(det_a * ass_a).mean()), "DetA": float(det_a.mean()),
+            "AssA": float(ass_a.mean()), "LocA": float(loc_a.mean())}
+
+
+def resample_metrics(parts: BlockParts, weights=None) -> dict[str, float]:
+    """IDF1, HOTA, IDSW y MOTA con cada bloque contado `weights[b]` veces (por omisión 1: la secuencia entera)."""
+    w = np.ones(parts.n_blocks) if weights is None else np.asarray(weights, float).reshape(-1)
+    n_gt, n_pr = float(w @ parts.gt_dets), float(w @ parts.pr_dets)
+    co = np.tensordot(w, parts.co, axes=(0, 0))
+    idtp = 0.0
+    if co.size:
+        r, c = linear_sum_assignment(-co)
+        idtp = float(co[r, c].sum())
+    idf1 = 2 * idtp / max(1.0, 2 * idtp + (n_gt - idtp) + (n_pr - idtp)) if n_gt else float("nan")
+    h = _hota_from_parts(
+        np.tensordot(w, parts.h_tp, axes=(0, 0)), np.tensordot(w, parts.h_loc, axes=(0, 0)),
+        np.tensordot(w, parts.h_match, axes=(0, 0)), w @ parts.h_gtc, w @ parts.h_prc, n_gt, n_pr)
+    tp, fp, sw = float(w @ parts.tp), float(w @ parts.fp), float(w @ parts.idsw)
+    return {"IDF1": idf1, "HOTA": h["HOTA"], "IDSW": sw,
+            "MOTA": (tp - fp - sw) / n_gt if n_gt else float("nan")}
+
+
+def block_bootstrap(parts: BlockParts, n_boot: int = 2000, seed: int = BOOTSTRAP_SEED, level: float = 0.95,
+                    chunk: int = 100) -> dict[str, tuple[float, float] | None]:
+    """IC por percentiles de IDF1, HOTA, IDSW y MOTA remuestreando bloques. Con < 2 bloques: None."""
+    if parts.n_blocks < 2:
+        return dict.fromkeys(BLOCK_METRICS)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, parts.n_blocks, size=(n_boot, parts.n_blocks))
+    mult = np.zeros((n_boot, parts.n_blocks))
+    np.add.at(mult, (np.repeat(np.arange(n_boot), parts.n_blocks), idx.ravel()), 1.0)
+    vals: dict[str, list[float]] = {k: [] for k in BLOCK_METRICS}
+    for s in range(0, n_boot, chunk):
+        for w in mult[s:s + chunk]:
+            m = resample_metrics(parts, w)
+            for k in BLOCK_METRICS:
+                vals[k].append(m[k])
+    out: dict[str, tuple[float, float] | None] = {}
+    for k, v in vals.items():
+        a = np.asarray(v)
+        a = a[np.isfinite(a)]
+        if a.size < n_boot // 2:
+            out[k] = None
+            continue
+        lo, hi = np.percentile(a, [(1 - level) / 2 * 100, (1 + level) / 2 * 100])
+        out[k] = (float(lo), float(hi))
+    return out
