@@ -8,6 +8,9 @@ Una entrada puede llevar:
   after_steps  no se llega a ella hasta que `.harness/ledger.csv` tenga al menos ese número de filas, es
                decir, pasos ya RECOGIDOS por el repartidor. (`calls.jsonl` del simulado no sirve: se escribe
                antes de que el proceso salga, y una foto podía adelantarse a la recogida del paso.)
+               Con varios carriles en paralelo, la foto siguiente debe llegar con el PRIMER paso recogido
+               (`after_steps: 1`) salvo que el test quiera el relanzamiento: con N, el elemento que acabó
+               antes se relanza mientras el otro sigue en curso (T-242).
   exit         código de salida sin imprimir nada (foto fallida).
 El resto de la entrada es la foto; el texto `@ORIGIN_MAIN@` se sustituye por el SHA de `main` en el origen
 (`git ls-remote origin main` desde el directorio actual, sin tocar sus refs) y `@LOCAL_ORIGIN_MAIN@` por el
