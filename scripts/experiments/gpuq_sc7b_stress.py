@@ -90,6 +90,7 @@ def run_legacy(args, work: Path) -> int:
 
     states: Counter[str] = Counter()
     frames: Counter[str] = Counter()
+    sin_traza: Counter[str] = Counter()
     first_trace: str | None = None
     hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(args.hogs)]
     try:
@@ -104,7 +105,7 @@ def run_legacy(args, work: Path) -> int:
                 frames[last_frame(trace)] += 1
                 first_trace = first_trace or f"run-{i}\n{trace}"
             elif proc.returncode != 0:
-                frames[f"(rc={proc.returncode} sin traza) {proc.stderr.strip()[-200:]}"] += 1
+                sin_traza[f"(rc={proc.returncode} sin traza) {proc.stderr.strip()[-200:]}"] += 1
             found = [p.parent.parent.name for p in root.glob("*/*/result.json")
                      if p.parent.parent.name in ("done", "failed", "cancelled")]  # fmt: skip
             running = [p.name for p in (root / "running").iterdir() if not p.name.startswith(".")]
@@ -120,9 +121,10 @@ def run_legacy(args, work: Path) -> int:
     print(f"runs={args.runs} hogs={args.hogs} cpu_count={os.cpu_count()} platform={sys.platform} workdir={work}")
     print(f"estados={dict(states)}")
     print(f"trazas={sum(frames.values())} por_ultimo_frame={dict(frames)}")
+    print(f"sin_traza={sum(sin_traza.values())} detalle={dict(sin_traza)}")
     if first_trace:
         print("primera traza:\n" + first_trace)
-    return 0 if set(states) <= {"done"} and not frames else 1
+    return 0 if set(states) <= {"done"} and not frames and not sin_traza else 1
 
 
 def main(argv: list[str] | None = None) -> int:

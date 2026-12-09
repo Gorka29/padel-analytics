@@ -36,13 +36,20 @@ def eperm() -> PermissionError:
     return PermissionError(errno.EPERM, "Operation not permitted")
 
 
-def inject_killpg(monkeypatch, *, fail_first_term=False, fail_all_signals=False, fail_always=False):
+def inject_killpg(monkeypatch, *, fail_first_term=False, fail_all_signals=False, fail_always=False,
+                  kill_esrch=False, einval=False):  # fmt: skip
     """Sustituye `os.killpg`; devuelve la lista de `(pgid, sig)` intentados."""
     calls: list[tuple[int, int]] = []
     state = {"term_failed": False}
 
     def fake(pgid, sig):
         calls.append((pgid, sig))
+        if einval and sig != 0:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        if kill_esrch:  # TERM y sondeo dan EPERM; el KILL ve que el grupo ya no existe
+            if sig == signal.SIGKILL:
+                raise ProcessLookupError(errno.ESRCH, "No such process")
+            raise eperm()
         if fail_always:
             raise eperm()
         if fail_all_signals and sig != 0:
@@ -91,15 +98,16 @@ def test_sc2_eperm_en_el_primer_term_el_trabajo_termina_en_failed_budget(tmp_pat
 def test_sc3_eperm_con_el_lider_zombi_no_aborta_y_se_cobra_hasta_que_muere(tmp_path, monkeypatch):
     root = tmp_path / "q"
     root.mkdir()
-    q = Queue(make_cfg(root, grace_s=5))
-    jid = q.submit(job("--sleep", "0.3", minutes=2, retries=0))
+    # El tope (2 min x 0,1 s = 0,2 s) vence con el trabajo vivo (1,0 s): >= 0,8 s de margen ante máquina cargada.
+    q = Queue(make_cfg(root, grace_s=20))
+    jid = q.submit(job("--sleep", "1.0", minutes=2, retries=0))
     inject_killpg(monkeypatch, fail_all_signals=True)  # killpg(pgid, 0) real: el bucle ve el grupo vacío
-    rc = drain_cli(root, monkeypatch, grace_s=5)
+    rc = drain_cli(root, monkeypatch, grace_s=20)
     assert rc == 0
     res = result(q, jid, "failed")
     assert res["reason"] == "budget"
-    assert res["gpu_minutes"] >= 3
-    assert res["gpu_minutes"] < (0.2 + 5 + 2.0) / 0.1
+    assert res["gpu_minutes"] >= 10  # vivió >= 1,0 s: se cobra hasta que el grupo muere de verdad
+    assert res["gpu_minutes"] < (0.2 + 20 + 2.0) / 0.1  # volvió al ver el grupo vacío, no al agotar la gracia
     assert len(q.ledger.rows()) == 1
     assert not alive(leader_pid(q, jid))
 
@@ -150,3 +158,43 @@ def test_sc6_huerfano_con_eperm_en_el_term_se_mata_y_se_cobra(tmp_path, monkeypa
     assert res["reason"] == "interrupted" and res["orphan_check"] == "match"
     rows = q.ledger.rows()
     assert len(rows) == 1 and rows[0]["source"] == "orphan_kill"
+
+
+def test_otro_oserror_en_killpg_sigue_subiendo(monkeypatch):
+    inject_killpg(monkeypatch, einval=True)
+    with pytest.raises(OSError) as exc:
+        worker_mod.stop_group(999999, None, 0.05)
+    assert exc.value.errno == errno.EINVAL and not isinstance(exc.value, PermissionError)
+
+
+def test_esrch_en_sigkill_se_da_por_parado(monkeypatch):
+    calls = inject_killpg(monkeypatch, kill_esrch=True)
+    monkeypatch.setattr(worker_mod, "KILL_WAIT_S", 0.05, raising=False)
+    assert worker_mod.stop_group(999999, None, 0.05) is True
+    sigs = [s for _, s in calls if s != 0]
+    assert sigs == [signal.SIGTERM, signal.SIGKILL]
+
+
+def test_huerfano_que_no_se_puede_parar_avisa_y_no_aborta(tmp_path, monkeypatch, capsys):
+    q = Queue(make_cfg(tmp_path / "q", grace_s=0.1))
+    jid = q.submit(job("--epochs", "2"))
+    run = q.root / "running" / jid
+    os.rename(q.root / "pending" / jid, run)
+    orphan = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    threading.Thread(target=orphan.wait, daemon=True).start()
+    try:
+        (run / "proc.json").write_text(json.dumps({"pid": orphan.pid, "pgid": orphan.pid,
+                                                   "identity": proc_identity(orphan.pid),
+                                                   "monitor_pid": None, "started_at": time.time() - 3,
+                                                   "eur_per_gpu_hour": 0.6}))  # fmt: skip
+        (run / "heartbeat").touch()
+        inject_killpg(monkeypatch, fail_all_signals=True)  # ninguna señal llega: el grupo sigue vivo
+        monkeypatch.setattr(worker_mod, "KILL_WAIT_S", 0.05, raising=False)
+        assert Worker(q).run_once() is None
+        err = capsys.readouterr().err
+        assert f"{jid}: el grupo {orphan.pid} sigue vivo tras SIGKILL" in err
+        assert orphan.poll() is None
+        res = result(q, jid, "failed")
+        assert res["reason"] == "interrupted" and res["orphan_check"] == "match"
+    finally:
+        REAL_KILLPG(orphan.pid, signal.SIGKILL)
