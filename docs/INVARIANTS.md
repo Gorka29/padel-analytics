@@ -28,6 +28,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Violación: reasignar IDs por posición tras un cambio de lado.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
   homografía, nunca el centro de la caja. — `tracking/players.py`. — Violación: usar el centro de la bbox.
+- **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
+  camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
+  intercambios entre compañeros; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
+  informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
+  `update()`. — `tracking/players.py`, T-009. — Violación: actualizar el prototipo con una asignación ambigua, que la
+  apariencia saque una detección de la puerta o de la prueba de clutter, o una salida distinta sin descriptores.
 
 ## Datos y etapas
 
