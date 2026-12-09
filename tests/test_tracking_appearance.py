@@ -343,7 +343,7 @@ def test_b3_detections_jsonl_v1_without_and_with_descriptors(cam, calib, tmp_pat
 def test_c1_invalid_descriptor_is_no_descriptor(cam, calib, bad):
     """Ronda de revisión: un descriptor no finito o de otra dimensión que la del flujo equivale a
     «sin descriptor» (antes: NaN en el coste o ValueError en `linear_sum_assignment`/`@`)."""
-    _, truth, frames = _meet(cam, "ruidosos")
+    frames = _meet(cam, "ruidosos")[2]
     for k in range(40, len(frames), 7):  # varios fotogramas, con prototipos ya aprendidos
         for d in frames[k].players[:2]:
             d.embedding = bad(np.asarray(d.embedding, float))
@@ -352,6 +352,35 @@ def test_c1_invalid_descriptor_is_no_descriptor(cam, calib, bad):
         for d in frames[k].players[:2]:
             d.embedding = None  # lo mismo, pero explícitamente sin descriptor
     _same(got, _track(calib, frames).result())
+
+
+def _drop_descriptors(frames, frac, seed):
+    rng = np.random.default_rng((seed, 77))
+    for fd in frames:
+        for d in fd.players:
+            if rng.random() < frac:
+                d.embedding = None
+
+
+def test_c3_mixed_descriptors_degrade_towards_geometry_never_below(cam, calib):
+    """Ronda de revisión (hallazgo 3): con descriptores en sólo una parte de las detecciones, una sin
+    descriptor tiene coste de apariencia 0. Medido (semillas 0 y 6 de `coinciden`, y el cruce 9, 2 px):
+    sin el 10 % de descriptores la apariencia sigue acertando (origin 0); sin el 50 % se queda en
+    lo que da la geometría o mejor. No hay política nueva: se fija lo medido."""
+    for seed in (0, 6):
+        _, truth, frames = _meet(cam, "ninguno", seed)
+        geo, _ = _origin(calib, truth, frames)
+        _, truth, frames = _meet(cam, "ruidosos", seed)
+        _drop_descriptors(frames, 0.1, seed)
+        assert _origin(calib, truth, frames)[0]["origin"] == 0, seed
+        _, truth, frames = _meet(cam, "ruidosos", seed)
+        _drop_descriptors(frames, 0.5, seed)
+        assert _origin(calib, truth, frames)[0]["origin"] <= geo["origin"], seed
+    _, truth, frames = _cross9(cam, "ninguno")
+    geo, _ = _origin(calib, truth, frames)
+    _, truth, frames = _cross9(cam, "ruidosos")
+    _drop_descriptors(frames, 0.5, 9)
+    assert _origin(calib, truth, frames)[0]["origin"] <= geo["origin"]
 
 
 def test_add_descriptors_modes(cam):

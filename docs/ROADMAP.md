@@ -218,6 +218,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   60 s de `player_scenarios.rally` con descriptores ≤ 2× sin ellos (mediana de 5 repeticiones); dos ejecuciones del
   barrido dan la misma salida.
   Si (c) y (e) no se cumplen a la vez: `[~]` con la tabla de variantes probadas y la apariencia apagada por defecto.
+  **Tarea nueva T-242 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja** (alta
+  pendiente de su clave de Jira, sin casilla; deps: T-009; relacionada con T-241).
+  Hallado en la revisión previa a la entrega de T-009 (cv-engineer): el descriptor simulado de T-009 es demasiado
+  favorable (ruido independiente por fotograma, latentes de compañeros no correlados); un descriptor real (histograma
+  de color, OSNet) se contamina con el vecino durante varios fotogramas seguidos en los solapes y los compañeros
+  comparten ropa/color. Sin esto, las cifras de T-009 (y la decisión de encender `appearance`) sobreestiman la mejora.
+  Criterio: (a) `add_descriptors` con un modo «contaminado»: durante los fotogramas en que un vecino está a < 0,7 m, el
+  latente de la detección se mezcla con el del vecino (peso y duración de la racha declarados, rachas de varios
+  fotogramas seguidos, no independientes) y, por pareja, un componente común (latentes de compañeros con correlación
+  declarada); `padel.sim` no se toca. (b) El barrido de `sweep_player_tracker.py` con ese modo, semillas 0–19 y varias
+  realizaciones, da en `cruce_ocluido` y `coinciden` la cifra de la apariencia frente a geometría pura; si no mejora o
+  empeora, el diario lo dice y T-009 sigue apagada. (c) Sin tocar umbrales de T-009 para ajustar el resultado: si hay que
+  cambiarlos, es una decisión del TL con el «antes/después» y semillas de reserva (20–59).
+  **Tarea nueva T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir** (alta pendiente de su
+  clave de Jira, sin casilla; deps: T-009; `#hold` hasta que T-242 diga si la apariencia merece la pena).
+  Hallados en la revisión previa a la entrega de T-009 (cv-engineer); cada uno se mide con un escenario de `padel.sim`
+  antes de decidir arreglo: (1) episodio que no se cierra si un compañero se pierde o sale de pista; (2) punto de
+  cambio (CUSUM) que sólo cuenta fotogramas con evidencia y deja sin corregir los que no la tienen; (3) sin corrección
+  entre rivales ni en un cambio de lado; (4) puerta por separación de prototipos global (una identidad con ropa
+  parecida a otra apaga la apariencia para las cuatro); (5) procesamiento por trozos (estado de prototipos y episodios
+  entre trozos). Criterio: por cada punto, un escenario que falla (o la medida que lo descarta) y, si falla, la
+  corrección sin empeorar las 9 celdas de T-009.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
