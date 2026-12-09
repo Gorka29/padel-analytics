@@ -73,16 +73,13 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   invariantes al nombre de los IDs, la cifra con IDs crudos es la comparable. Si el PO lo quiere, tarea nueva.
 - **trackers-ByteTrack: medido (ronda QA, 2026-12-09) con `trackers==2.7.1` real, parámetros por defecto y
   `frame_rate` = 30.** La API real (`trackers.ByteTrackTracker(frame_rate=…)`, `update(sv.Detections)` con `tracker_id`)
-  coincide con la del runner: no hizo falta cambiarlo. **Desviación del diseño:** `pip install` en el venv aislado
-  `datasets/venvs/trackers-2.7.1` pidió aprobación y no se rodeó; se instaló en el `.venv` del proyecto
-  (`pip install trackers==2.7.1`) y se ejecutó `bytetrack --venv .venv`. Por eso el `pip freeze` registrado en los JSON
-  (también `env.count` 15 → 42 en las filas de nuestro tracker) es el del `.venv`, no el de un venv limpio. Las cifras
-  no dependen de ello. **Dos hashes distintos, no un fallo:** `model.pip_freeze_sha256` (`da05abb3…`) es el SHA-256 de la
-  salida literal de `pip freeze` (nombres con su grafía, orden de `pip` y la línea `-e git+…@<commit>` del paquete del
-  proyecto), calculada por el runner de ByteTrack; `env.deps.sha256` (`376e17f0…`) es el de las líneas
-  `nombre-normalizado==versión` ordenadas de `importlib.metadata`, sin esa línea editable (`env.py`, `_deps`). Ambos
-  cuentan 42 distribuciones del mismo `.venv`, pero serializan distinto, así que no son comparables entre sí; el
-  primero cambia además con cada commit. IDs crudos (sin reetiquetar): 277 IDs distintos en F y 350 en M a nivel cero, frente a 4
+  coincide con la del runner: no hizo falta cambiarlo. **Procedencia limpia (ronda 2026-12-09):** `bytetrack --venv
+  datasets/venvs/trackers-2.7.1` (venv aislado, Python 3.13, 31 distribuciones sin el paquete del proyecto) y los JSON
+  generados con el árbol limpio (`git.dirty: false`, `git.sha` `253456915ccb…`, el commit anterior a los JSON). El
+  `model.pip_freeze_sha256` (`e9073fd5…`) es el SHA-256 de la salida literal de `pip freeze` de ese venv; el
+  `env.deps.sha256` (`4f188f54…`, `env.count` 15) es el de las líneas `nombre-normalizado==versión` ordenadas de
+  `importlib.metadata` del `.venv` del proyecto que ejecuta `score` (las 8 filas de nuestro tracker llevan el mismo
+  `env`). Son dos entornos y dos serializaciones, no comparables entre sí. IDs crudos (sin reetiquetar): 277 IDs distintos en F y 350 en M a nivel cero, frente a 4
   identidades GT; IDF1 ≈ 0,05–0,08 refleja esa fragmentación **y** las discontinuidades de la GT, así que **no es una
   medida de calidad de ByteTrack** (ver Hallazgos). Con el IC BC **sin recortar al punto** (versión final), el IDF1, IDsw y MOTA de las 14 filas (y el HOTA de
   las 8 de nuestro tracker) contienen su punto. **No lo contiene el HOTA de las 6 filas de ByteTrack** (12 de 12
@@ -201,23 +198,19 @@ Los 445 de M incluyen los 65 índices sin imagen. Discontinuidades de la GT (> 1
 **Diagnóstico del tracker** (sin detecciones con punto de apoyo `None` en ninguna fila; cámara recuperada desde `H_pt`
 en todas): error de posición mediana / p95 frente a la GT emparejada 0,26–0,27 / 0,36–0,44 m.
 
-### Pendiente (una persona)
+### Procedencia y reproducción
 
-El bucle no puede crear el venv aislado (`pip` de `datasets/venvs/trackers-2.7.1` pide aprobación). Para dejar la
-procedencia limpia (`pip freeze` del venv aislado), una persona ejecuta, una orden cada vez:
+Los 14 JSON se generaron con el árbol limpio y ByteTrack del venv aislado. Para reproducir (una orden cada vez):
 
 ```
-rm -rf datasets/venvs/trackers-2.7.1
-python3 -m venv datasets/venvs/trackers-2.7.1
-datasets/venvs/trackers-2.7.1/bin/pip install trackers==2.7.1
-.venv/bin/python scripts/research/pt100_b02.py bytetrack
-.venv/bin/python scripts/research/pt100_b02.py score --out benchmarks/results
+.venv/bin/python scripts/research/pt100_b02.py bytetrack --venv datasets/venvs/trackers-2.7.1
+.venv/bin/python scripts/research/pt100_b02.py score --out <dir fuera de benchmarks/results>
 ```
 
-Los valores puntuales no deberían cambiar (determinismo comprobado: dos `score` completos dan los 14 JSON idénticos);
-cambiarían `env`, `git` y la procedencia de ByteTrack (`pip_freeze_sha256`). El control
-(f) seguirá sin cumplirse mientras la GT tenga discontinuidades (tarea nueva propuesta al PO en
-`docs/progress/T-132.md`).
+`score` no sobrescribe (añade `-2`) y un árbol con JSON sin commit es `dirty`: para regenerar, se retiran los JSON
+versionados en un commit y se genera con el árbol limpio. Determinismo comprobado: dos `score` completos dan los 14 JSON
+idénticos byte a byte. El control (f) sigue sin cumplirse mientras la GT tenga discontinuidades (bloqueo de datos aceptado
+por el PO; T-132 `[~]`, su `[x]` llega con T-240).
 
 ## Primeros benchmarks a ejecutar (orden)
 
