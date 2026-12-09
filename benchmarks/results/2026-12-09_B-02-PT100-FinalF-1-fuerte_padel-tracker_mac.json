@@ -1,0 +1,334 @@
+{
+ "schema": "padel-bench-result/v1",
+ "suite": "B-02-PT100-FinalF_1-fuerte",
+ "dataset": "PT100-z17020011-MF@v1",
+ "split": "test",
+ "model": {
+  "name": "padel-tracker",
+  "kind": "model",
+  "trained_on": [],
+  "license": "LicenseRef-padel-own",
+  "weights_sha256": null
+ },
+ "host": {
+  "name": "mac",
+  "gpu": null,
+  "driver": null,
+  "cuda": null,
+  "cudnn": null,
+  "trt": null
+ },
+ "git": {
+  "sha": "d54476a42a2e951ebaa7a2988b2715f886bd3f8e",
+  "dirty": false
+ },
+ "metrics": {
+  "track_IDF1": {
+   "value": 0.2919849051152881,
+   "ci95": [
+    0.27478223287851433,
+    0.3660490137329956
+   ]
+  },
+  "track_HOTA": {
+   "value": 0.24374804273896275,
+   "ci95": [
+    0.2387197184040215,
+    0.2637496125875918
+   ]
+  },
+  "track_IDSW": {
+   "value": 181.0,
+   "ci95": [
+    144.0,
+    220.0
+   ]
+  },
+  "track_MOTA": {
+   "value": 0.7784533712784588,
+   "ci95": [
+    0.7702388605065501,
+    0.7872630450365032
+   ]
+  },
+  "track_IDF1[excl15]": {
+   "value": 0.2914216338376193,
+   "ci95": [
+    0.27395755076010647,
+    0.3671325533606952
+   ]
+  },
+  "track_HOTA[excl15]": {
+   "value": 0.24371487218027163,
+   "ci95": [
+    0.2386987370826411,
+    0.26387774668594627
+   ]
+  },
+  "track_IDSW[excl15]": {
+   "value": 178.0,
+   "ci95": [
+    142.0,
+    214.0
+   ]
+  },
+  "track_MOTA[excl15]": {
+   "value": 0.7784865742697604,
+   "ci95": [
+    0.77029864566195,
+    0.787266263229166
+   ]
+  }
+ },
+ "status": "incomplete",
+ "notes": "B-02 PT100 FinalF_1 nivel fuerte padel-tracker: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
+ "checks": {
+  "baseline_eligible": false,
+  "deterministic": true
+ },
+ "manifest": {
+  "path": "benchmarks/manifests/PT100-z17020011-MF@v1.json",
+  "sha256": "fadfc27765ec02fcf4b8bded32a870e369d58d0fde0d801461d027dde4ad28a2"
+ },
+ "env": {
+  "python": "3.13.18",
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "deps": {
+   "source": "pip-freeze",
+   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
+   "count": 15
+  },
+  "seeds": {
+   "simdet": 132,
+   "bootstrap": 132
+  }
+ },
+ "gt_identity": {
+  "method": "image",
+  "seed_frame": 0,
+  "frames": 45934,
+  "players_per_frame_hist": {
+   "0": 1,
+   "3": 9,
+   "4": 45907,
+   "5": 17
+  },
+  "frames_not_4_players": 27,
+  "frames_ambiguous_lt_1m": 37,
+  "ambiguous_threshold_m": 1.0,
+  "window_frames": 15,
+  "frames_excluded_by_windows": 743,
+  "gt_discontinuities": 77,
+  "discontinuity_threshold_m": 1.5,
+  "discontinuities_first": [
+   363,
+   494,
+   825,
+   1147,
+   1823,
+   2291,
+   3082,
+   3411,
+   3869,
+   4834
+  ],
+  "cuts_outside_windows_at_discontinuity": 150,
+  "cuts_by_cause": {
+   "iou": 83,
+   "margen": 78,
+   "hueco": 26
+  },
+  "cuts_total": 187,
+  "cuts_outside_windows_by_cause": {
+   "iou": 82,
+   "margen": 75,
+   "hueco": 0
+  },
+  "cuts_outside_windows": 157,
+  "unlabeled_players": 17,
+  "agreement_idf1_vs_metric_link": 0.36018898014946416
+ },
+ "outside_extent": {
+  "gt_positions": 183740,
+  "outside_extent": 1018,
+  "fraction_outside": 0.005540437574834005
+ },
+ "tracker_diag": {
+  "camera_recovered": true,
+  "warnings": [],
+  "detections": 200011,
+  "ground_position_none": 0,
+  "side_changes": [
+   {
+    "frame": 17516,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 17615,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 42649,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 42732,
+    "team": "T1",
+    "new_side": "near"
+   }
+  ],
+  "position_error_m": {
+   "n": 145999,
+   "median": 0.26553756918819066,
+   "p95": 0.43730641953672167
+  },
+  "ignored_gt": 1020,
+  "ignored_pred": 742,
+  "segmented_idf1": {
+   "breaks": 77,
+   "segments": 78,
+   "idf1": 0.8415699161595916,
+   "idf1_excl15": 0.8416468652617608,
+   "first_frame": 0
+  },
+  "gt_side_changes": [
+   {
+    "frame": 3869,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 3869,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T2",
+    "new_side": "far"
+   }
+  ]
+ },
+ "levels": {
+  "cero": {
+   "name": "cero",
+   "box_sigma": 0.0,
+   "kp_sigma": 0.0,
+   "miss_rate": 0.0,
+   "miss_burst": 1.0,
+   "fp_rate": 0.0
+  },
+  "medio": {
+   "name": "medio",
+   "box_sigma": 0.02,
+   "kp_sigma": 0.01,
+   "miss_rate": 0.05,
+   "miss_burst": 5.0,
+   "fp_rate": 0.2
+  },
+  "fuerte": {
+   "name": "fuerte",
+   "box_sigma": 0.05,
+   "kp_sigma": 0.025,
+   "miss_rate": 0.15,
+   "miss_burst": 15.0,
+   "fp_rate": 1.0
+  }
+ },
+ "seed": 132,
+ "level": "fuerte",
+ "tracker": "padel-tracker",
+ "b_y": 20.0,
+ "convention": {
+  "source": "T-234 (audit_t234 de research/inventory/datasets.json)",
+  "A": [
+   [
+    1,
+    0
+   ],
+   [
+    0,
+    -1
+   ]
+  ],
+  "b": [
+   0.0,
+   20.0
+  ],
+  "p_ours": "A·p_pt + b",
+  "gt_position_error": "sin error publicado (T-132)"
+ },
+ "bootstrap": {
+  "block_frames": 900,
+  "n_boot": 2000,
+  "seed": 132,
+  "level": 0.95,
+  "hota_note": "el IC de HOTA está condicionado al alineamiento global de la secuencia completa (no se recalcula por remuestreo); el de IDF1 es exacto"
+ },
+ "clip": {
+  "video_frames_at_30fps": 45934,
+  "index_range": [
+   0,
+   45933
+  ],
+  "images_pose_json": 45934,
+  "images_homography_json": 45933,
+  "counts": {
+   "images_pose": 45934,
+   "hom_images": 45933,
+   "hom_entries": 91868,
+   "hom_duplicate_entries": 45935,
+   "loc_keys_without_pose": 0,
+   "pose_without_loc": 4,
+   "hom_to_pose_image_id_offset": {
+    "-1": 45933
+   }
+  },
+  "image_size": [
+   1920,
+   1080
+  ],
+  "extent": [
+   0.0,
+   10.0,
+   0.0,
+   20.0
+  ],
+  "fps": 30.0
+ },
+ "identity_note": "identidad GT DERIVADA (enlace imagen IoU+OKS), no identidad GT de PT100",
+ "frames_evaluated": {
+  "frames[all]": 45934,
+  "blocks[all]": 51,
+  "frames[excl15]": 45191,
+  "blocks[excl15]": 51
+ }
+}

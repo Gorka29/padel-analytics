@@ -214,7 +214,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
-- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
+- [~] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
+  **Bloqueada (desarrollador, 2026-12-09); falta para `[x]`:** (1) «trackers-ByteTrack» no medido: `trackers==2.7.1` no
+  se puede instalar en el bucle; una persona ejecuta las órdenes de `BASELINE_RESULTS.md` («Cómo completar») y verifica
+  la API del runner; (2) el control (f) no se cumple: IDF1 `[excl15]` nivel cero 0,341 (F) / 0,344 (M) < 0,95 porque la
+  GT tiene discontinuidades (77 / 98 saltos > 1,5 m/f) que hacen arbitraria la identidad; tarea nueva propuesta al PO
+  en el diario (el backlog exige alta en Jira, que el desarrollador no hace). Hecho y medido:
+  (a)–(e), nuestro tracker en 3 niveles, 14 JSON, determinismo verificado. Detalle en `docs/progress/T-132.md`.
   ~~`#data` (PO, 2026-11-30): necesita PT100 descargado.~~ **Sin `#data` (PO, cierre del sprint 18, 2026-12-09):** sólo
   hacen falta las etiquetas, y `scripts/research/pt100_fetch.py` (T-234) descarga `labels.zip` sin intervención y
   verifica su SHA-256; ni vídeo ni GPU. Si el entorno no tiene red, `[~]` con `#data`. Primer paso: congelar con la herramienta de T-131 el

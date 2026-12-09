@@ -4,7 +4,8 @@ Fecha: 2026-11-29.
 
 ## Estado: **sin resultados de percepción medidos todavía**
 
-No se ha ejecutado ningún benchmark de detección, tracking ni rendimiento. Motivos:
+Excepción: B-02 (tracking sobre detecciones simuladas) se midió en parte con T-132; ver su sección más abajo.
+No se ha ejecutado ningún benchmark de detección ni de rendimiento. Motivos:
 
 - El entorno de auditoría no tiene GPU. La RTX 3080 aún no está conectada al harness (T-160, T-161).
 - El protocolo exige manifiestos congelados (T-131) y el harness `padel bench` (T-130), que todavía no existen.
@@ -32,10 +33,143 @@ Esta página se rellenará **sólo** con resultados que tengan su fichero en `be
 | Padex (docs) | Pipeline completo | ~5 FPS en Apple Silicon | Sin metodología |
 | padel-cv-pipeline (README) | Pipeline completo | 25–30 fps en RTX 3090; 5–10 fps en CPU i7 | Sin metodología |
 
+## B-02 tracking sobre PadelTracker100 (T-132, 2026-12-09): nuestro tracker medido; ByteTrack no medido; control (f) no cumplido
+
+Todo lo de esta sección sale de los 14 JSON `padel-bench-result/v1` de `benchmarks/results/2026-12-09_B-02-PT100-*`
+(SHA-256 en `docs/progress/T-132.md`, SR8) y se regenera con `.venv/bin/python scripts/research/pt100_b02.py table`.
+Código de la cabeza de la rama `task/T-132-baseline-tracking-pt100`; tracker sin tocar (`players.py` igual que `main`).
+
+**Estado de los resultados: `incomplete`, `baseline_eligible: false`** (manifiesto sin control pHash: PT100 se usa sólo
+con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `valid`). Manifiestos
+`PT100-z17020011-FM@v1` y `-MF@v1` (`verify` código 0 con el aviso de pHash).
+
+### Declaraciones (SR10)
+
+- **Convención (T-234).** `location_m` de PT100 se traduce con `A = diag(1, −1)` y `b = (0, b_y)`: `(x, y) → (x, b_y − y)`.
+  Fila principal con `b_y = 20` (la que da `extent`); fila de (e) con el `b_y` estimado por T-234 (19,035 en F;
+  19,45 en M). `extent` está en coordenadas de PT100.
+- **Fotogramas.** FinalF_1: 45 934 fotogramas de vídeo a 30 fps (T-234); JSON de pose 45 934 imágenes, JSON de
+  homografía 45 933. FinalM_1: 53 953 fotogramas; pose 53 888 imágenes, homografía 53 887.
+- **GT de posición sin error publicado.** Los autores de PT100 no dan el error de `location_m`; no se puede separar
+  error del tracker de error de la GT.
+- **Identidad derivada, no GT.** La GT de PT100 no trae identidad de jugador. P1–P4 se derivan enlazando poses en
+  espacio imagen (IoU de cajas + OKS, húngaro) con un método distinto de nuestro tracker. El acuerdo de ese enlace con
+  un segundo, métrico, es IDF1 0,36 (F) y 0,38 (M): la identidad derivada es frágil, ver «Hallazgos».
+- **Control (f): cordura, no rendimiento.** Con perturbación cero el tracker debería reproducir la identidad derivada.
+- **Detecciones simuladas con niveles declarados, no calibrados** (no hay detector real con el que calibrar). Sin
+  apariencia (no hay píxeles), ruido independiente por fotograma, los falsos positivos no persisten entre fotogramas
+  (un reflejo real sí; el nivel `fuerte` lo subestima). Semilla 132.
+
+  | Nivel | Ruido de caja (σ) | Ruido de keypoints | Fallos (Markov) | Falsos positivos |
+  |---|---|---|---|---|
+  | `cero` | 0 | 0 | 0 | 0 |
+  | `medio` | 0,02·h px | 0,01·h px | 5 %, ráfaga media 5 f | Poisson 0,2 / f |
+  | `fuerte` | 0,05·h px | 0,025·h px | 15 %, ráfaga media 15 f | Poisson 1,0 / f |
+- **IC95 por bootstrap por bloques de 900 f** (30 s; PT100 no marca rallies), 2000 remuestreos, semilla 132.
+  IDF1 exacto; IDsw y MOTA por fotograma; **HOTA con IC condicionado** al alineamiento global por fotograma.
+- **Reetiquetado a P1–P4 de trackers-ByteTrack (T-105): no medido, fuera del alcance de T-132.** IDF1/HOTA son
+  invariantes al nombre de los IDs, la cifra con IDs crudos es la comparable. Si el PO lo quiere, tarea nueva.
+- **trackers-ByteTrack: no medido.** Causa: `trackers==2.7.1` no se pudo instalar en el bucle (el `pip install` pide
+  aprobación). Las 6 filas existen en los JSON con `metrics: {}` y `not_measured`. El runner
+  `scripts/research/trackers_bytetrack.py` sólo se probó con un `trackers` simulado; la API real no se contrastó.
+- **Consecuencia para T-009.** Su segunda mitad («mejora de IDF1 en B-02») necesita fotogramas, y este B-02 no los tiene.
+
+### Hallazgos que condicionan la lectura de las tablas
+
+- **La GT de PT100 tiene discontinuidades**: 77 (F) y 98 (M) saltos de > 1,5 m entre fotogramas consecutivos
+  (típicos 3–11 m en 1/30 s), con una `H` única por clip (cortes de cámara, repeticiones o errores de etiquetado; sin
+  vídeo no se distingue). Tras cada salto la identidad es arbitraria para cualquier método de continuidad. Por eso el
+  IDF1/HOTA/IDsw **globales de las tablas no miden calidad de tracking**: con una biyección por tramo continuo, el IDF1
+  `[excl15]` del nivel cero es 0,9887 (F, 78 tramos) y 0,9866 (M, 99 tramos), sólo diagnóstico.
+- **Control (f): NO se cumple** (IDF1 `[excl15]`, nivel cero, `b_y` = 20: 0,3411 F y 0,3444 M, frente a ≥ 0,95).
+  IDsw de nivel cero por causa (F; M): cambio de lado GT a ≤ 2 s 8; 9. Hueco o ≠ 4 a ≤ 1 s 0; 18. Par a < 1,5 m 0; 0.
+  Discontinuidad GT a ≤ 1 s 83; 123. Otro 3; 19. La causa dominante es la GT, no el tracker.
+- **Offset −1 entre homografía y pose:** la entrada de homografía con `image_id = k` lleva las anotaciones de la imagen
+  de pose `k − 1`. Se une por id de anotación (`H · tobillos` = `location_m` a 4 mm).
+- **Sesgo de posición** del tracker frente a la GT: mediana 0,26–0,27 m (tobillo elevado 8 cm, ADR-005, frente a la
+  proyección al suelo); no se corrige.
+
+### Tablas (`pt100_b02.py table`)
+
+Posiciones fuera de `extent`: F 1 018 / 183 740 (0,0055), M 2 621 / 215 169 (0,0122) (= T-234). Las tablas dan los dos
+casos: «todos los fotogramas» y excluyendo ±15 f de cada fotograma ambiguo (< 1 m) o con ≠ 4 jugadores; las métricas se
+calculan con la zona ignorada (GT fuera de `extent` o sin etiqueta).
+
+**FinalF_1 — todos los fotogramas**
+
+| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
+|---|---|---|---|---|---|---|
+| cero | padel-tracker | 19,035 | 0,324 [0,306; 0,406] | 0,290 [0,284; 0,318] | 96 [71; 121] | 0,977 [0,974; 0,980] |
+| cero | padel-tracker | 20 | 0,340 [0,322; 0,424] | 0,297 [0,289; 0,324] | 94 [69; 119] | 0,977 [0,974; 0,980] |
+| medio | padel-tracker | 20 | 0,315 [0,300; 0,403] | 0,276 [0,269; 0,303] | 94 [68; 120] | 0,928 [0,924; 0,932] |
+| fuerte | padel-tracker | 20 | 0,292 [0,275; 0,366] | 0,244 [0,239; 0,264] | 181 [144; 220] | 0,778 [0,770; 0,787] |
+| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+
+**FinalF_1 — excluyendo ±15 f**
+
+| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
+|---|---|---|---|---|---|---|
+| cero | padel-tracker | 19,035 | 0,324 [0,306; 0,406] | 0,290 [0,284; 0,317] | 96 [71; 121] | 0,977 [0,974; 0,980] |
+| cero | padel-tracker | 20 | 0,341 [0,322; 0,425] | 0,297 [0,289; 0,325] | 94 [69; 119] | 0,977 [0,974; 0,980] |
+| medio | padel-tracker | 20 | 0,314 [0,300; 0,403] | 0,276 [0,269; 0,303] | 94 [68; 120] | 0,928 [0,924; 0,932] |
+| fuerte | padel-tracker | 20 | 0,291 [0,274; 0,367] | 0,244 [0,239; 0,264] | 178 [142; 214] | 0,778 [0,770; 0,787] |
+| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+
+**FinalM_1 — todos los fotogramas**
+
+| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
+|---|---|---|---|---|---|---|
+| cero | padel-tracker | 19,45 | 0,306 [0,291; 0,376] | 0,276 [0,274; 0,295] | 173 [138; 208] | 0,970 [0,965; 0,974] |
+| cero | padel-tracker | 20 | 0,344 [0,312; 0,404] | 0,286 [0,281; 0,307] | 169 [134; 204] | 0,970 [0,965; 0,975] |
+| medio | padel-tracker | 20 | 0,346 [0,299; 0,415] | 0,273 [0,266; 0,296] | 176 [143; 209] | 0,923 [0,918; 0,928] |
+| fuerte | padel-tracker | 20 | 0,310 [0,285; 0,381] | 0,248 [0,241; 0,268] | 293 [241; 346] | 0,773 [0,764; 0,783] |
+| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+
+**FinalM_1 — excluyendo ±15 f**
+
+| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
+|---|---|---|---|---|---|---|
+| cero | padel-tracker | 19,45 | 0,308 [0,291; 0,380] | 0,277 [0,275; 0,296] | 173 [138; 208] | 0,973 [0,969; 0,977] |
+| cero | padel-tracker | 20 | 0,344 [0,312; 0,405] | 0,287 [0,282; 0,308] | 169 [134; 204] | 0,973 [0,969; 0,978] |
+| medio | padel-tracker | 20 | 0,346 [0,301; 0,415] | 0,273 [0,267; 0,296] | 174 [141; 206] | 0,926 [0,921; 0,931] |
+| fuerte | padel-tracker | 20 | 0,312 [0,286; 0,383] | 0,249 [0,242; 0,269] | 283 [234; 332] | 0,775 [0,766; 0,784] |
+| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+
+**Fila (e) (origen `b_y`)**, IDF1 `[excl15]` nivel cero: F 0,3411 (`b_y` 20) → 0,3242 (19,035), Δ −0,0169; M 0,3444 →
+0,3077 (19,45), Δ −0,0367 (con todos los fotogramas: −0,0156 y −0,0377). Cambios de lado detectados por el tracker:
+F 0 → 0, M 4 → 4; los de la GT derivada, 8 en cada clip con las dos `b_y` (son las discontinuidades).
+
+**Identidad GT derivada por clip**
+
+| Clip | Fotogramas | ≠ 4 jug. | Ambiguos < 1 m | Excluidos (±15 f) | Cortes iou / margen / hueco | Fuera de ventanas | Acuerdo con enlace métrico |
+|---|---|---|---|---|---|---|---|
+| FinalF_1 | 45 934 | 27 | 37 | 743 | 83 / 78 / 26 | 157 (82 / 75 / 0) | 0,3602 |
+| FinalM_1 | 53 953 | 445 | 242 | 2 721 | 123 / 94 / 380 | 159 (90 / 69 / 0) | 0,3783 |
+
+Los 445 de M incluyen los 65 índices sin imagen. Discontinuidades de la GT (> 1,5 m/f): 77 (F), 98 (M).
+
+**Diagnóstico del tracker** (sin detecciones con punto de apoyo `None` en ninguna fila; cámara recuperada desde `H_pt`
+en todas): error de posición mediana / p95 frente a la GT emparejada 0,26–0,27 / 0,36–0,44 m.
+
+### Cómo completar (una persona; el bucle no puede instalar paquetes)
+
+```
+python3 -m venv datasets/venvs/trackers-2.7.1
+datasets/venvs/trackers-2.7.1/bin/pip install trackers==2.7.1
+.venv/bin/python scripts/research/pt100_b02.py bytetrack
+.venv/bin/python scripts/research/pt100_b02.py score --out benchmarks/results
+```
+
+Si la API de `trackers` 2.7.1 difiere de la que supone el runner, `bytetrack` termina con código 6; el cambio va sólo
+en `_make_tracker`/`_update` de `scripts/research/trackers_bytetrack.py`. Repetir `score` con otro `--out` y comparar
+SHA-256 (determinismo). Esto rellena la fila «trackers-ByteTrack»; el control (f) seguirá sin cumplirse mientras la GT
+tenga discontinuidades (tarea nueva propuesta al PO en `docs/progress/T-132.md`).
+
 ## Primeros benchmarks a ejecutar (orden)
 
 1. **B-02 tracking** sobre las posiciones GT de PT100. Barato: CPU, sin entrenar. Valida nuestro tracker frente a
    ByteTrack y `trackers` usando detecciones simuladas a partir de la GT con ruido realista.
+   *Hecho en parte (T-132): sólo nuestro tracker; ver la sección anterior.*
 2. **B-01 detección de jugadores** en `PV-main`. Inferencia con pesos COCO oficiales en la 3080, sin entrenar.
 3. **B-04 runtime** con un clip fijo de 60 s: PyTorch FP32/FP16 frente a ONNX frente a TensorRT FP16.
 4. **B-03 pelota.** Requiere entrenamiento: va después de tener la cola GPU y los manifiestos.
