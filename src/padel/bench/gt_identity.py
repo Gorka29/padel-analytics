@@ -32,6 +32,7 @@ IOU_CUT = 0.3
 MARGIN_CUT = 0.1
 AMBIGUOUS_M = 1.0
 WINDOW_FRAMES = 15
+DISCONTINUITY_M = 1.5
 SEED_NET_MARGIN_M = 0.5
 MIN_COMMON_KPS = 3
 MAX_ENUM_PLAYERS = 7
@@ -226,6 +227,27 @@ def ambiguous_frames(clip, threshold_m: float = AMBIGUOUS_M) -> list[int]:
     return out
 
 
+def discontinuities(clip, threshold_m: float = DISCONTINUITY_M) -> list[int]:
+    """Fotogramas `b` (primero de un tramo nuevo) tal que entre `b − 1` y `b` los jugadores se «teletransportan»: el
+    emparejamiento óptimo por distancia (rectangular, sin etiquetas) tiene un par a más de `threshold_m`. A 30 fps
+    1,5 m son 45 m/s: no es movimiento, es un corte de cámara, una repetición o un error de etiquetado. Sin
+    jugadores en alguno de los dos fotogramas no se juzga."""
+    from scipy.optimize import linear_sum_assignment
+
+    out = []
+    for b in range(clip.lo + 1, clip.hi + 1):
+        a, c = clip.frames.get(b - 1, []), clip.frames.get(b, [])
+        if not a or not c:
+            continue
+        A = np.array([p.loc for p in a], float)
+        B = np.array([p.loc for p in c], float)
+        d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=-1)
+        r, k = linear_sum_assignment(d)
+        if float(d[r, k].max()) > threshold_m:
+            out.append(b)
+    return out
+
+
 def exclusion_mask(lo: int, hi: int, special, radius: int = WINDOW_FRAMES) -> np.ndarray:
     """Máscara (hi − lo + 1,) de los fotogramas a ≤ `radius` de algún fotograma de `special` (bordes incluidos)."""
     n = hi - lo + 1
@@ -298,6 +320,7 @@ def report(clip, ident: GTIdentity, other: GTIdentity | None = None, b_y: float 
     not4 = count_not4(clip)
     amb = ambiguous_frames(clip)
     excluded = exclusion_mask(clip.lo, clip.hi, set(not4) | set(amb))
+    brk = discontinuities(clip)
     by_cause = {c: 0 for c in CAUSES}
     outside = {c: 0 for c in CAUSES}
     for c in ident.cuts:
@@ -315,6 +338,10 @@ def report(clip, ident: GTIdentity, other: GTIdentity | None = None, b_y: float 
         "frames_not_4_players": len(not4), "frames_ambiguous_lt_1m": len(amb),
         "ambiguous_threshold_m": AMBIGUOUS_M, "window_frames": WINDOW_FRAMES,
         "frames_excluded_by_windows": int(excluded.sum()),
+        "gt_discontinuities": len(brk), "discontinuity_threshold_m": DISCONTINUITY_M,
+        "discontinuities_first": brk[:10],
+        "cuts_outside_windows_at_discontinuity": sum(
+            1 for c in ident.cuts if c.frame in set(brk) and not excluded[c.frame - clip.lo]),
         "cuts_by_cause": by_cause, "cuts_total": len(ident.cuts),
         "cuts_outside_windows_by_cause": outside, "cuts_outside_windows": sum(outside.values()),
         "unlabeled_players": unlabeled,

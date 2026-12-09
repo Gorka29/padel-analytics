@@ -24,7 +24,7 @@ from padel.types import PLAYER_IDS, FrameDetections
 
 MATCH_M = tracking.MATCH_THRESHOLD  # metros: el umbral del protocolo (0,5 m)
 VIDEO_FRAMES = {"FinalF_1": 45934, "FinalM_1": 53953}  # a 30 fps (paper y duración del notebook, T-234)
-IDSW_CAUSES = ("cambio_de_lado_gt_2s", "hueco_o_no4_1s", "par_lt_1.5m", "otro")
+IDSW_CAUSES = ("cambio_de_lado_gt_2s", "hueco_o_no4_1s", "par_lt_1.5m", "discontinuidad_gt_1s", "otro")
 IDSW_SIDE_S = 2.0
 IDSW_GAP_S = 1.0
 IDSW_PAIR_M = 1.5
@@ -186,13 +186,17 @@ def evaluate(seq: Sequence, lo: int, hi: int, excluded: np.ndarray, n_boot: int 
     return out
 
 
-def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_y: float) -> dict[str, int]:
+def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_y: float,
+                  breaks: list[int] | None = None) -> dict[str, int]:
     """Cada IDSW de la pasada CLEAR sobre todos los fotogramas, en este orden: cambio de lado GT a ≤ 2 s, hueco o
-    ≠ 4 a ≤ 1 s, par de jugadores a < 1,5 m, otro."""
+    ≠ 4 a ≤ 1 s, par de jugadores a < 1,5 m, discontinuidad de la GT a ≤ 1 s (corte: los jugadores se teletransportan)
+    y otro."""
     tf = tracking.from_points(seq.frames, MATCH_M)
     sw = [int(seq.frame_idx[k]) for k in tracking.idsw_frames(tf)]
     side = [c["frame"] for c in gi.side_changes(clip, ident, b_y)]
     near_gap = gi.exclusion_mask(clip.lo, clip.hi, gi.count_not4(clip), radius=round(IDSW_GAP_S * pt100.FPS))
+    brk = gi.discontinuities(clip) if breaks is None else breaks
+    near_brk = gi.exclusion_mask(clip.lo, clip.hi, brk, radius=round(IDSW_GAP_S * pt100.FPS))
     hist = dict.fromkeys(IDSW_CAUSES, 0)
     for f in sw:
         if any(abs(f - s) <= IDSW_SIDE_S * pt100.FPS for s in side):
@@ -201,9 +205,33 @@ def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_
             hist["hueco_o_no4_1s"] += 1
         elif _pair_close(clip, f):
             hist["par_lt_1.5m"] += 1
+        elif near_brk[f - clip.lo]:
+            hist["discontinuidad_gt_1s"] += 1
         else:
             hist["otro"] += 1
     return hist
+
+
+def segmented_idf1(seq: Sequence, breaks: list[int], excluded: np.ndarray | None = None) -> dict[str, Any]:
+    """IDF1 con una biyección de identidades POR TRAMO continuo (se parte en cada discontinuidad de la GT): mide si el
+    tracker mantiene la identidad dentro de cada tramo aunque la identidad GT derivada sea arbitraria tras un corte.
+    Diagnóstico de la causa cuando el control (f) no llega: no sustituye a las métricas del informe."""
+    lo = int(seq.frame_idx[0]) if len(seq.frame_idx) else 0
+    cut = sorted(set(breaks))
+    seg_of = np.searchsorted(np.array(cut, int), seq.frame_idx, side="right") if cut else np.zeros(len(seq.frames), int)
+    out: dict[str, Any] = {"breaks": len(cut), "segments": len(set(seg_of.tolist()))}
+    for tag, keep in (("idf1", np.ones(len(seq.frames), bool)),
+                      ("idf1_excl15", np.ones(len(seq.frames), bool) if excluded is None else ~excluded)):
+        idtp = n_gt = n_pr = 0.0
+        for s in sorted(set(seg_of[keep].tolist())):
+            sel = np.flatnonzero(keep & (seg_of == s))
+            m = tracking.identity(tracking.from_points([seq.frames[k] for k in sel], MATCH_M))
+            if m["IDTP"] + m["IDFN"] + m["IDFP"] == 0:
+                continue
+            idtp, n_gt, n_pr = idtp + m["IDTP"], n_gt + m["IDTP"] + m["IDFN"], n_pr + m["IDTP"] + m["IDFP"]
+        out[tag] = 2 * idtp / (n_gt + n_pr) if (n_gt + n_pr) else None
+    out["first_frame"] = lo
+    return out
 
 
 def _pair_close(clip: pt100.Pt100Clip, f: int) -> bool:
@@ -221,8 +249,10 @@ def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_
     seq = build_sequence(clip, ident, pred, b_y)
     metrics = evaluate(seq, clip.lo, clip.hi, excluded, n_boot)
     diag = tracker_diag(pred, seq)
+    breaks = gi.discontinuities(clip)
+    diag["segmented_idf1"] = segmented_idf1(seq, breaks, excluded)
     if classify:
-        diag["idsw_causes"] = classify_idsw(clip, ident, seq, b_y)
+        diag["idsw_causes"] = classify_idsw(clip, ident, seq, b_y, breaks)
     diag["gt_side_changes"] = gi.side_changes(clip, ident, b_y)
     return {"metrics": {k: v for k, v in metrics.items() if k.startswith("track_")},
             "frames": {k: v for k, v in metrics.items() if not k.startswith("track_")},

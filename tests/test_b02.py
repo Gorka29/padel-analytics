@@ -87,6 +87,29 @@ def test_sc14_gt_sin_etiqueta_es_zona_ignorada():
     assert (m["CLR_TP"], m["CLR_FP"], m["CLR_FN"]) == (4.0, 0.0, 0.0)  # el 5.º (sin etiqueta) y su predicción no cuentan
 
 
+def test_discontinuidades_de_la_gt_y_idf1_por_tramos():
+    """Un jugador se «teletransporta» a mitad de clip (corte de cámara): la identidad se parte en dos tramos. Con una
+    biyección global el IDF1 baja; por tramos (cada uno con la suya) no."""
+    rows = []
+    for f in range(100):
+        a = (2.0, 3.0) if f < 50 else (2.0, 12.0)  # el jugador 0 salta 9 m entre f = 49 y f = 50
+        rows.append([(*a, 0), (7.0, 4.0, 1), (3.0, 16.0, 2), (8.0, 15.0, 3)])
+    clip, ident = _fake_clip(rows)
+    assert gi.discontinuities(clip) == [50]
+    assert gi.report(clip, ident)["gt_discontinuities"] == 1
+    ids, xy = {}, {}
+    for f in range(100):
+        ids[f] = np.array([100 if f < 50 else 200, 101, 102, 103])  # el tracker pone un id nuevo tras el salto
+        xy[f] = pt100.to_ours(np.array([p.loc for p in clip.frames[f]]), 20.0)
+    seq = b02.build_sequence(clip, ident, b02.Pred(ids, xy, {}), 20.0)
+    overall = tracking.identity(tracking.from_points(seq.frames, 0.5))["IDF1"]
+    seg = b02.segmented_idf1(seq, gi.discontinuities(clip), np.zeros(100, bool))
+    assert overall == pytest.approx(2 * 350 / (2 * 350 + 50 + 50)) and seg["idf1"] == 1.0
+    assert (seg["breaks"], seg["segments"]) == (1, 2)
+    assert b02.classify_idsw(clip, ident, seq, 20.0)["discontinuidad_gt_1s"] == 1  # el IDSW se atribuye al corte
+    assert gi.discontinuities(_fake_clip([rows[0], rows[1]])[0]) == []
+
+
 # --------------------------------------------------------------------------------------------------- entorno sintético
 
 
@@ -168,6 +191,9 @@ def test_sc18_extremo_a_extremo_nivel_cero(pt_env):
     assert row["clip"]["images_pose_json"] == 1800 and row["clip"]["fps"] == 30.0
     assert row["gt_identity"]["frames"] == 1800 and "DERIVADA" in row["identity_note"]
     assert row["tracker_diag"]["idsw_causes"].keys() == set(b02.IDSW_CAUSES)
+    seg = row["tracker_diag"]["segmented_idf1"]  # sin discontinuidades hay un único tramo: igual que el global
+    assert (seg["breaks"], seg["segments"]) == (0, 1) and row["gt_identity"]["gt_discontinuities"] == 0
+    assert seg["idf1_excl15"] == pytest.approx(sc["metrics"]["track_IDF1[excl15]"]["value"])
     assert row["bootstrap"]["block_frames"] == 900 and "condicionado" in row["bootstrap"]["hota_note"]
 
 
@@ -314,3 +340,8 @@ def test_sc22_dos_score_mismos_bytes(pt_env, monkeypatch):
     ours = json.loads((outs[0] / next(n for n in fa if "FinalF-1-cero_padel-tracker" in n)).read_text())
     assert ours["dataset"] == "PT100-z17020011-MF@v1"  # F se evalúa como `test` en el manifiesto MF
     assert ours["status"] == "incomplete" and "manifiesto sin control pHash" in ours["notes"]
+    # la tabla de BASELINE_RESULTS sale de esos mismos JSON
+    md = script.markdown([json.loads((outs[0] / n).read_text()) for n in fa])
+    v = ours["metrics"]["track_IDF1"]["value"]
+    assert f"{v:.3f}".replace(".", ",") in md and "no medido" in md and "FinalF_1" in md
+    assert "Cambios de lado tracker" in md and "IDsw (nivel cero) por causa" in md

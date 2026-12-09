@@ -287,6 +287,110 @@ def _bytetrack_row(data, c, lv, clip, ident, excluded, n_boot, b_main, common) -
                                      "reid_relabel": "no medido: fuera del alcance de T-132"}, **common)
 
 
+# ------------------------------------------------------------------------------------------------ tablas
+
+
+def _num(v, nd: int = 3) -> str:
+    return "n/d" if v is None else f"{v:.{nd}f}".replace(".", ",")
+
+
+def _cell(m: dict | None, nd: int = 3) -> str:
+    if not m or m.get("value") is None:
+        return "n/d"
+    ci = m.get("ci95")
+    return f"{_num(m['value'], nd)}" + (f" [{_num(ci[0], nd)}; {_num(ci[1], nd)}]" if ci else " [sin IC]")
+
+
+def _key(r: dict) -> tuple:
+    lv = simdet.LEVEL_ORDER.index(r["level"]) if r["level"] in simdet.LEVEL_ORDER else 9
+    return (r["suite"].split("-")[3], lv, r["model"]["name"] != "padel-tracker", r["b_y"])
+
+
+def markdown(results: list[dict]) -> str:
+    """Tablas de `BASELINE_RESULTS.md` a partir de los JSON de `benchmarks/results/` (las mismas cifras)."""
+    rows = sorted((r for r in results if r["suite"].startswith(b02.SUITE_PREFIX)), key=_key)
+    out: list[str] = []
+    for clip in sorted({r["suite"].split("-")[3] for r in rows}):
+        rs = [r for r in rows if r["suite"].split("-")[3] == clip]
+        for suffix, title in (("", "todos los fotogramas"), ("[excl15]", "excluyendo ±15 f de cada fotograma ambiguo o con ≠ 4")):
+            out += [f"**{clip} — {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw en cuenta; IC95 por bloques de 900 f)", "",
+                    "| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |", "|---|---|---|---|---|---|---|"]
+            for r in rs:
+                m = r["metrics"]
+                if not m:
+                    out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | " + " | ".join(["no medido"] * 4) + " |")
+                    continue
+                out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | {_cell(m[f'track_IDF1{suffix}'])} | "
+                           f"{_cell(m[f'track_HOTA{suffix}'])} | {_cell(m[f'track_IDSW{suffix}'], 0)} | "
+                           f"{_cell(m[f'track_MOTA{suffix}'])} |")
+            out.append("")
+    out += ["**Identidad GT derivada por clip** (método de imagen; acuerdo = IDF1 frente al enlace métrico)", "",
+            ("| Clip | Fotogramas | ≠ 4 jug. | Ambiguos < 1 m | Excluidos (±15 f) | Cortes iou / margen / hueco | "
+            "Fuera de ventanas | Sin etiqueta | Discontinuidades GT (> 1,5 m/f) | Semilla | Acuerdo |"),
+            "|---|---|---|---|---|---|---|---|---|---|---|"]
+    seen = set()
+    for r in rows:
+        clip = r["suite"].split("-")[3]
+        if clip in seen or r["model"]["name"] != "padel-tracker" or r["level"] != "cero" or r["b_y"] != pt100.B_Y_CANONICAL:
+            continue
+        seen.add(clip)
+        g = r["gt_identity"]
+        c, o = g["cuts_by_cause"], g["cuts_outside_windows_by_cause"]
+        out.append(f"| {clip} | {g['frames']} | {g['frames_not_4_players']} | {g['frames_ambiguous_lt_1m']} | "
+                   f"{g['frames_excluded_by_windows']} | {c['iou']} / {c['margen']} / {c['hueco']} | "
+                   f"{g['cuts_outside_windows']} ({o['iou']} / {o['margen']} / {o['hueco']}) | {g['unlabeled_players']} | "
+                   f"{g['gt_discontinuities']} | {g['seed_frame']} | {_num(g['agreement_idf1_vs_metric_link'], 4)} |")
+    out += ["", "**Posiciones fuera de `extent`** (zona ignorada) y hechos del clip", "",
+            ("| Clip | Posiciones GT | Fuera de `extent` | Fracción | Fotogramas de vídeo | Imágenes JSON pose | "
+            "Imágenes JSON homografía |"), "|---|---|---|---|---|---|---|"]
+    seen = set()
+    for r in rows:
+        clip = r["suite"].split("-")[3]
+        if clip in seen:
+            continue
+        seen.add(clip)
+        o, f = r["outside_extent"], r["clip"]
+        out.append(f"| {clip} | {o['gt_positions']} | {o['outside_extent']} | {_num(o['fraction_outside'], 4)} | "
+                   f"{f['video_frames_at_30fps']} | {f['images_pose_json']} | {f['images_homography_json']} |")
+    out += ["", ("**Nuestro tracker: diagnóstico** (cámara recuperada, detecciones con punto de apoyo `None`, error de "
+            "posición frente a la GT emparejada, cambios de lado detectados)"), "",
+            ("| Clip | Nivel | `b_y` | Cámara | `None` / detecciones | Error mediana / p95 (m) | Cambios de lado tracker | "
+            "Cambios de lado GT |"), "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        if r["model"]["name"] != "padel-tracker":
+            continue
+        d = r["tracker_diag"]
+        e = d["position_error_m"]
+        out.append(f"| {r['suite'].split('-')[3]} | {r['level']} | {r['b_y']:g} | {d['camera_recovered']} | "
+                   f"{d['ground_position_none']} / {d['detections']} | {_num(e['median'], 3)} / {_num(e['p95'], 3)} | "
+                   f"{len(d['side_changes'])} | {len(d['gt_side_changes'])} |")
+    out += ["", "**Control (f) y origen (e)**", "",
+            ("| Clip | IDF1 [excl15] `b_y` = 20 | IDF1 [excl15] `b_y` estimado | ΔIDF1 (todos) | ΔIDF1 [excl15] | "
+            "IDF1 [excl15] por tramos (diagnóstico) | IDsw (nivel cero) por causa |"), "|---|---|---|---|---|---|---|"]
+    for r in rows:
+        oc = r.get("origin_control")
+        if not oc:
+            continue
+        clip = r["suite"].split("-")[3]
+        main = next(x for x in rows if x["suite"] == f"{b02.SUITE_PREFIX}-{clip}-cero" and x["model"]["name"] == "padel-tracker")
+        ex = oc["track_IDF1[excl15]"]
+        seg = main["tracker_diag"].get("segmented_idf1", {})
+        causes = ", ".join(f"{k}: {v}" for k, v in main["tracker_diag"].get("idsw_causes", {}).items())
+        out.append(f"| {clip} | {_num(ex['main'], 4)} | {_num(ex['estimated'], 4)} (`b_y` = {oc['b_y_estimated']:g}) | "
+                   f"{_num(oc['track_IDF1']['delta'], 4)} | {_num(ex['delta'], 4)} | "
+                   f"{_num(seg.get('idf1_excl15'), 4)} ({seg.get('segments')} tramos) | {causes} |")
+    return "\n".join(out) + "\n"
+
+
+def cmd_table(results: Path) -> int:
+    rs = [json.loads(p.read_text()) for p in sorted(results.glob("*B-02-PT100*.json"))]
+    if not rs:
+        print(f"sin resultados B-02 en {results}", file=sys.stderr)
+        return EXIT_DATA
+    sys.stdout.write(markdown(rs))
+    return EXIT_OK
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 
 
@@ -298,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("prepare")
     sp = sub.add_parser("specs")
     sp.add_argument("--out", type=Path, default=ROOT / "benchmarks" / "specs")
+    tb = sub.add_parser("table")
+    tb.add_argument("--results", type=Path, default=ROOT / "benchmarks" / "results")
     for name in ("detections", "bytetrack", "score"):
         s = sub.add_parser(name)
         s.add_argument("--clips", default=",".join(CLIPS))
@@ -316,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_prepare(a.data, a.datasets_json)
     if a.cmd == "specs":
         return cmd_specs(a.data, a.out)
+    if a.cmd == "table":
+        return cmd_table(a.results)
     clips = tuple(x for x in a.clips.split(",") if x)
     levels = tuple(x for x in a.levels.split(",") if x)
     if not set(clips) <= set(CLIPS) or not set(levels) <= set(simdet.LEVEL_ORDER):
