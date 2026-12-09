@@ -1173,7 +1173,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (b) y (f2) de T-228, ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que `main` y CPU de (e) ≤ 1,05×;
   (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se alcanzan sin romper (c) (la precriba
   de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la tabla de variantes probadas.
-- [ ] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
+- [x] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
   Alta (PO, 2026-12-09, SCRUM-130). Contexto y causa medida en las notas de T-229 («Tarea nueva T-236» y su
   «Precisión (PO, 2026-12-09)») y en `docs/progress/T-229.md`, «ronda de revisión». `deps: T-228` y no T-229 porque
   T-229 sigue `[~]` hasta que esta tarea cumpla, y el código de la guarda ya está en `main` (5cb8d8d). Va primero de
