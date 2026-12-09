@@ -1,7 +1,7 @@
 {
-  "id": 17,
-  "goal": "Eventos de pelota: quitar las cajas de 3 f entre outliers aislados (T-229) y devolver los datos buenos que T-228 anula en tramos cortos (g ≤ 7/139/64 con 3 outliers, sin subir frente a bbba509, y ≤ 12/163/97 con 2, «antes» 78bee9d; i=45 e i=300 pasan a una tarea nueva), sin perder (b), (c), (d) ni (f2) de T-228; en paralelo, estabilizar el test intermitente test_sc7b de gpuq (T-232) para que el gate sea fiable. Sin GPU ni datos.",
-  "start": "2026-12-08",
-  "end": "2026-12-15",
-  "tasks": ["T-229", "T-232"]
+  "id": 18,
+  "goal": "PadelTracker100 utilizable como referencia: fijar la convención de location_m frente a la nuestra (>= 95 % de posiciones de jugador dentro de [0,10]x[0,20] m por clip), la cobertura de la homografía y la reconciliación de conteos con el paper (T-234), para desbloquear T-132 y T-039. Sin GPU ni vídeo; sólo labels.zip y scripts.zip de Zenodo.",
+  "start": "2026-12-09",
+  "end": "2026-12-16",
+  "tasks": ["T-234"]
 }

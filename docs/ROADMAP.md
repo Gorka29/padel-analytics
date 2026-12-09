@@ -1037,6 +1037,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el límite de (c), reserva de (c) y (g) y decir si se cumplen; (b) si no, o si se cambia el desempate, una regla
   determinista que conserve (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 (el desempate «índice mayor» da 31/41/48,
   17/29/33 y 7/140/66; «índice menor» 28/40/50: no sirven tal cual), o bien umbrales con margen decididos por el PO.
+  **Precisión (PO, cierre del sprint 17, 2026-12-09), dependencias de T-233, T-236 y T-237:** T-229 se queda `[~]`
+  hasta que T-236 cumpla (a) y (g2), así que una dependencia «T-229» las dejaría sin elegir para siempre. Cuando
+  tengan su clave de Jira y su casilla, sus líneas llevan `deps: T-228` (T-236 y T-237) y `deps: T-236` (T-233): el
+  código de la guarda de T-229 ya está en `main` (5cb8d8d), que es lo que necesitan. Orden: T-236, T-237, T-233.
+  **Tarea nueva T-233 (PO, 2026-12-09; alta pendiente de su clave de Jira, sin casilla):** «Eventos de pelota: datos
+  buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve» (deps: T-236). Tramos (diario de
+  T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers); i=469 (3, 10] con 5 e i=273
+  (25, 28] con 2 (`--outliers 2 --n-runs 300`). Todo en `padel.sim`, «antes» = `main` al partir, con la guarda
+  encendida por defecto (T-236). Criterio: (a) `ball_events_burst_short.py` (3 outliers): buenas anuladas < 7 sin
+  subir perdidos ni eventos de más (≤ 139/64); (b) `--outliers 2 --n-runs 300`: buenas anuladas < las de `main` al
+  partir (7 tras T-236) con perdidos/eventos de más ≤ los de `main`; (c) sin bajar (c) 28/42/50, reserva 19/29/33,
+  (b) y (f2) de T-228, ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que `main` y CPU de (e) ≤ 1,05×;
+  (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se alcanzan sin romper (c) (la precriba
+  de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la tabla de variantes probadas.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
@@ -1091,6 +1105,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   4 procesos que ocupen CPU al 100 % a la vez (p. ej. la batería del gate en paralelo); órdenes y salida en el diario;
   (e) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`.
+  **Tareas nuevas T-238 y T-239 (PO, cierre del sprint 17, 2026-12-09; propuestas de `docs/progress/T-232.md`; alta
+  pendiente de su clave de Jira, sin casilla).** Orden: T-239 antes (es un camino de seguridad del presupuesto).
+  **T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM`** (deps: —).
+  Observado en T-232 (2 de 400 ejecuciones con carga): la CLI sale con rc 1 y `gpuq: ERROR [Errno 1] Operation not
+  permitted`, el trabajo queda en `running/` sin `result.json` ni fila de `ledger.csv`; el origen (`os.killpg` en
+  `stop_group`, `src/padel/gpuq/worker.py`) es hipótesis, sin traza. Sin GPU ni red. Criterio: (a) traza del `OSError`
+  real capturada (p. ej. registrando el traceback en `cli.main`) con la fijación antigua de SC7b bajo carga
+  (`scripts/experiments/gpuq_sc7b_stress.py`), o «no reproducido en N ejecuciones» con N ≥ 400 y la orden en el diario;
+  (b) test del gate que inyecta `PermissionError` en `os.killpg` al vencer el tope y falla contra `main` en 5cb8d8d
+  (control negativo anotado); (c) con el arreglo, ese trabajo termina en `failed/` con `result.json`
+  (`reason == "budget"`), su fila en `ledger.csv` y la CLI con el código de salida que ya da un `budget` normal
+  (invariante «El presupuesto de GPU falla cerrado»); un grupo que sigue vivo tras `EPERM` no se da por parado;
+  (d) sin relajar aserciones de `tests/test_gpuq_*.py`; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+  **T-238 — gpuq: tope con margen en `test_sc14_admision_por_coste_maximo`** (deps: —). Usa `job("--sleep", "0.1",
+  minutes=3)` con `minute_s=0.1` (tope 0,3 s) y espera `done/`: el patrón que T-232 quitó de SC7b y que prohíbe el
+  invariante «Topes de reloj real con margen». Criterio, como T-232: (a) test de latencia con `lanzamiento_lento`
+  (`tests/gpuq_helpers.py`) que falla con la fijación de 5cb8d8d (control negativo anotado) y pasa con la nueva;
+  (b) tope ≥ 10× la duración máxima medida con 4 procesos al 100 % (`gpuq_sc7b_stress.py --nodeid …sc14…`); (c) la
+  admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
+  `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
+  diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
 - [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la
