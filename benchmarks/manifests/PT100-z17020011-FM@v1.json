@@ -1,0 +1,53 @@
+{
+ "clips": [
+  {
+   "frames": [
+    0,
+    45933
+   ],
+   "id": "FinalF_1",
+   "labels": [
+    {
+     "bytes": 153355137,
+     "path": "labels/FinalF_1_homography.json",
+     "sha256": "f5eb302f0dd7cb7e3b7f25602b6a2757ffd85fad52c85dbd87bf1cbfc5030003"
+    },
+    {
+     "bytes": 111818891,
+     "path": "labels/FinalF_1_pose.json",
+     "sha256": "8739b17e19e5e700d59c7341f8b05f4a98ba76236ce6ac7021cca119854dfbef"
+    }
+   ],
+   "split": "train",
+   "unit": "FinalF",
+   "video": null
+  },
+  {
+   "frames": [
+    0,
+    53952
+   ],
+   "id": "FinalM_1",
+   "labels": [
+    {
+     "bytes": 179828277,
+     "path": "labels/FinalM_1_homography.json",
+     "sha256": "321d5dd80df659489ee4d33f44a75a498c27a2f75595e0545f9e2ae1a04779ea"
+    },
+    {
+     "bytes": 130958143,
+     "path": "labels/FinalM_1_pose.json",
+     "sha256": "6048ba6b3823b22b110fb47225bc8e278f682f082272495e379cc57f82863073"
+    }
+   ],
+   "split": "test",
+   "unit": "FinalM",
+   "video": null
+  }
+ ],
+ "phash": null,
+ "schema": "padel-bench-manifest/v1",
+ "set": "PT100-z17020011-FM",
+ "split_unit": "match",
+ "version": "v1"
+}
