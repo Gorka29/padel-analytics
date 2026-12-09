@@ -1213,7 +1213,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (b) y (f2) de T-228, ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que `main` y CPU de (e) ≤ 1,05×;
   (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se alcanzan sin romper (c) (la precriba
   de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la tabla de variantes probadas.
-- [ ] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
+- [x] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
   Alta (PO, 2026-12-09, SCRUM-130). Contexto y causa medida en las notas de T-229 («Tarea nueva T-236» y su
   «Precisión (PO, 2026-12-09)») y en `docs/progress/T-229.md`, «ronda de revisión». `deps: T-228` y no T-229 porque
   T-229 sigue `[~]` hasta que esta tarea cumpla, y el código de la guarda ya está en `main` (5cb8d8d). Va primero de
@@ -1227,6 +1227,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   elegir de antemano: juzgar también el siguiente desplazamiento ±1 antes de descartar la pareja; excluir de la ventana
   de coherencia sólo los fotogramas que la caja ya cubre. Al cerrarse, T-236 pone `burst_coherence_guard=True` por
   defecto (y ajusta `test_t229_guard_is_off_by_default_until_neigh_and_mirror_are_fixed`).
+  **Precisión (PO, groom de T-237, 2026-12-09):** si T-237 (desempate estable `lo` en `_peaks`) está en `main` al
+  partir o al hacer merge de `origin/main`, en (b) (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 se sustituyen por
+  los umbrales con margen de la precisión de T-237: (c) ≥ 28/40/48, reserva ≥ 17/27/31, suma 100–111 ≥ 293 y (g)
+  ≤ 7/139/64. El resto de (b) no cambia. Si T-236 entra antes, su criterio queda como está.
 - [ ] T-237 — Eventos de pelota: `_peaks` desempata con `np.argsort` no estable (deps: T-228)
   Alta (PO, 2026-12-09, SCRUM-131). Contexto en las notas de T-229 («Tarea nueva T-237»). `deps: T-228` por el mismo
   motivo que T-236; va después de T-236. `_peaks` (`ball_events.py`) ordena con `np.argsort(-score)`: con empates
@@ -1236,6 +1240,26 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   una regla determinista que conserve (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 (el desempate «índice mayor» da
   31/41/48, 17/29/33 y 7/140/66; «índice menor» 28/40/50: no sirven tal cual), o bien umbrales con margen decididos
   por el PO.
+  **Precisión (PO, groom 2 del sprint 19, 2026-12-09):** entra al sprint 19 detrás de T-236. «Antes» = `main` al
+  partir: si T-236 ya está mergeada, (a) y (b) se miden con la guarda encendida por defecto y con las cifras que deje
+  T-236 en su diario (que deben ser las de (b) de T-236); si no, con la guarda como esté en `main`, y el diario lo dice.
+  Las dos tocan `ball_events.py`: si chocan, la que entre después hace merge de `origin/main` y vuelve a medir (a)/(b).
+  **Precisión (PO, groom de T-237, 2026-12-09)** — responde a «Decisión que necesita el PO» de `docs/designs/T-237.md`
+  (precriba del TL: ninguna regla determinista cae exactamente en 28/42/50; las diferencias son ruido de 1–3 tiros de
+  80 por celda). (1) **Regla: `lo`**, `np.argsort(-s, kind="stable")` en `_peaks` (a igualdad, índice menor); no
+  `both_lo`. (2) **Umbrales con margen**, absolutos, sustituyen a los de (b) para esta tarea: (c) `power --drops 0.25
+  --mags 15 --lengths 5,7,10` semillas 100–103 ≥ **28/40/48**; reserva 104–107 ≥ **17/27/31**; y además la suma de
+  L5+L7+L10 de las semillas 100–111 (720 tiros) ≥ **293** (antes 300 en macOS sin T-236; no más de 7 por debajo);
+  (g) 3 outliers ≤ **7/139/64** buenas/perdidos/de más sin margen; `--outliers 2 --n-runs 300` y `--false 20 8-23
+  outliers=3`, `0-15`, `16-99` no peores que «antes». En las 15 salidas de `burst_eval` se acepta un margen de 2 por
+  celda (≤ 2 aciertos de 36 menos y ≤ 2 de más que «antes»); (f2) sigue ≥ 79/79 sin margen; CPU de (e) ≤ 1,05×.
+  (3) **(a) se responde de forma indirecta, sin medición manual**: el `argsort` actual no es reproducible entre
+  plataformas (evidencia del CI de T-229) y se sustituye por `lo`; la medición de Linux son los tests SC2 (celdas de (c)
+  y reserva) y SC3 (huella de picos de (g)) del diseño, con las cifras medidas en macOS fijadas, en verde en el CI de
+  Linux (3.11 y 3.13) del PR. Si fallan en Linux: `[~]` con las cifras de Linux del mensaje de la aserción, sin
+  relajar el test. (4) **Base**: los umbrales de (2) valen con o sin T-236 mergeada; el diario dice cuál se midió,
+  con plataforma y `np.__version__`. Si T-237 se mergea antes que T-236, los umbrales de (c), reserva y (g) de (b) de
+  T-236 pasan a ser los de (2) de esta precisión (ver la precisión de T-236).
 - [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
   Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
   T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);
@@ -1279,6 +1303,33 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
+- [x] T-242 — Harness: el repartidor de carriles lanza más pasos de los repartidos en `test_two_tasks_run_in_parallel` (base en rojo) (deps: —)
+  Hecho (desarrollador, 2026-12-09): causa en la fijación, no en el repartidor: con `after_steps: 2` la foto de reposo
+  no llega hasta recoger los dos pasos y, si un carril acabó y el otro sigue vivo, la foto sigue ofreciendo `T-1` y se
+  relanza. Arreglo: `PARALLEL_SNAPS` con `after_steps: 1` (aserciones intactas). Test determinista
+  `test_parallel_snaps_survive_skewed_finish` (gancho en el simulado): con la fijación vieja falla 5/5 con 3
+  llamadas (la 3.ª `T-1` en `lane-1`). 50/50 en reposo y 50/50 con 4 procesos al 100 %; diario en `docs/progress/T-242.md`.
+  Alta (PO, 2026-12-09). Origen: CI de `main` en rojo (run 48334882709 sobre 45a1e8f, merge del PR #96 de T-239, que
+  no toca lanes; 612a553 y los cinco runs anteriores en verde). Fallo único, en `test (3.13)` (1542 pasan):
+  `tests/test_harness_lanes.py::test_two_tasks_run_in_parallel`, línea 380, `a, b = _calls(tmp_path)` da
+  `ValueError: too many values to unpack (expected 2)`: con `lanes.py run --count 2` y las fotos simuladas
+  `[_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 2}]`, `state/calls.jsonl` registra más de 2 pasos
+  (`returncode == 4` sí se cumple). Aparenta intermitente y dependiente de tiempos. Causa raíz **sin verificar**;
+  hipótesis: una foto tomada mientras un carril sigue en curso devuelve otra vez la fila 21 y se reparte un paso de
+  más, o el contador `after_steps` del simulador avanza tarde. Desbloquea todo merge: va primero. Criterio, sin GPU
+  ni red:
+  (a) causa raíz identificada y explicada en `docs/progress/T-242.md`, con la evidencia (contenido de
+  `calls.jsonl` del fallo reproducido, orden de fotos y lanzamientos, o la condición que lo provoca);
+  (b) reproducción **determinista** en un test nuevo del gate (`tests/test_harness_*.py`) que fuerza esa condición con
+  tiempos o un gancho inyectados, sin depender de la carga real de la máquina, y falla contra `main` en 45a1e8f
+  (control negativo anotado en el diario);
+  (c) arreglo en el repartidor (`scripts/harness/lanes.py` / `lanes_run.py`) o, si la causa está en la fijación del
+  test, en la fijación; sin relajar las aserciones de `test_two_tasks_run_in_parallel` (sigue exigiendo exactamente 2
+  llamadas, en paralelo y en carriles distintos, y `returncode == 4`), sin `xfail`, `skip`, reintentos ni esperas más
+  largas como único arreglo; el test pasa 50 de 50 repeticiones locales seguidas en reposo y otras 50 de 50 con al
+  menos 4 procesos ocupando CPU al 100 % (órdenes y salida en el diario);
+  (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
+  `test (3.13)`; los demás tests de `test_harness_lanes.py` pasan sin cambios en sus aserciones.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
@@ -1322,7 +1373,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
   `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
   diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
-- [ ] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
+- [x] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
   camino de seguridad del presupuesto.
   Observado en T-232 (2 de 400 ejecuciones con carga): la CLI sale con rc 1 y `gpuq: ERROR [Errno 1] Operation not
@@ -1335,7 +1386,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (`reason == "budget"`), su fila en `ledger.csv` y la CLI con el código de salida que ya da un `budget` normal
   (invariante «El presupuesto de GPU falla cerrado»); un grupo que sigue vivo tras `EPERM` no se da por parado;
   (d) sin relajar aserciones de `tests/test_gpuq_*.py`; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [ ] T-238 — gpuq: tope con margen en `test_sc14_admision_por_coste_maximo` (deps: —)
+- [x] T-238 — gpuq: tope con margen en `test_sc14_admision_por_coste_maximo` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-134), propuesta de `docs/progress/T-232.md` (notas de T-232). Después de T-239.
   Usa `job("--sleep", "0.1", minutes=3)` con `minute_s=0.1` (tope 0,3 s) y espera `done/`: el patrón que T-232 quitó
   de SC7b y que prohíbe el invariante «Topes de reloj real con margen». Criterio, como T-232: (a) test de latencia con

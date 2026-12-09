@@ -371,10 +371,49 @@ def _lanes_log(repo: Path) -> str:
     return f.read_text() if f.exists() else ""
 
 
+def _wait_snapshot_after_first_step(repo: Path, tmp_path: Path) -> str:
+    """Orden de shell para un paso simulado: bloquea hasta que el repartidor tome una foto tras recoger el
+    primer paso (ledger con cabecera + 1 fila). Sondea cada 0,02 s; tope de 20 s (sale con 3)."""
+    code = (
+        "import sys, time, pathlib\n"
+        "led, log = map(pathlib.Path, sys.argv[1:3])\n"
+        "def n(p): return len(p.read_text().splitlines()) if p.exists() else 0\n"
+        "def wait(p, k):\n"
+        "    end = time.time() + 20\n"
+        "    while n(p) < k:\n"
+        "        if time.time() > end: sys.exit(3)\n"
+        "        time.sleep(0.02)\n"
+        "wait(led, 2)\n"
+        "wait(log, n(log) + 1)\n"
+    )
+    return (f'"{sys.executable}" -c "{code}" "{repo / ".harness" / "ledger.csv"}" '
+            f'"{tmp_path / "snapstate" / "snap.log"}"')
+
+
+# Fotos de dos tareas en paralelo: la de reposo llega al recoger el primer paso, termine el que termine.
+# 45a1e8f: {**IDLE, "after_steps": 2} (relanzaba la que acabó primero si la otra seguía en curso; T-242).
+PARALLEL_SNAPS = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 1}]
+
+
+def test_parallel_snaps_survive_skewed_finish(tmp_path):
+    """T-1 acaba y se recoge mientras T-2 sigue vivo y se toma una foto: no se relanza T-1 (T-242)."""
+    repo, env = _rig(tmp_path, {"T-1": [_ok("21", "T-1")], "T-2": [_ok("21", "T-2")]}, PARALLEL_SNAPS)
+    scenario = {"T-1": [_ok("21", "T-1")],
+                "T-2": [_ok("21", "T-2", run=[_wait_snapshot_after_first_step(repo, tmp_path)])]}
+    (tmp_path / "scenario.json").write_text(json.dumps(scenario))
+    p = _run(repo, env)
+    snap_log = (tmp_path / "snapstate" / "snap.log").read_text()
+    calls = [(_prompt(c), Path(c["cwd"]).name) for c in _calls(tmp_path)]
+    assert p.returncode == 4, p.stdout + p.stderr + f"\nllamadas: {calls}\nsnap.log:\n{snap_log}"
+    assert len(calls) == 2, f"llamadas: {calls}\nsnap.log:\n{snap_log}"
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "1"
+    assert [r["verdict"] for r in _ledger(repo)] == ["ok", "ok"]
+
+
 def test_two_tasks_run_in_parallel(tmp_path):
     scenario = {"T-1": [_ok("21", "T-1", sleep_s=0.5)], "T-2": [_ok("21", "T-2", sleep_s=0.5)]}
-    snaps = [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 2}]
-    repo, env = _rig(tmp_path, scenario, snaps)
+    snaps = PARALLEL_SNAPS
+    repo, env = _rig(tmp_path, scenario, snaps)  # T-242: fotos coherentes con el primer paso recogido
     p = _run(repo, env)
     assert p.returncode == 4, p.stdout + p.stderr
     a, b = _calls(tmp_path)
