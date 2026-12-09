@@ -1187,6 +1187,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   elegir de antemano: juzgar también el siguiente desplazamiento ±1 antes de descartar la pareja; excluir de la ventana
   de coherencia sólo los fotogramas que la caja ya cubre. Al cerrarse, T-236 pone `burst_coherence_guard=True` por
   defecto (y ajusta `test_t229_guard_is_off_by_default_until_neigh_and_mirror_are_fixed`).
+  **Precisión (PO, groom de T-237, 2026-12-09):** si T-237 (desempate estable `lo` en `_peaks`) está en `main` al
+  partir o al hacer merge de `origin/main`, en (b) (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 se sustituyen por
+  los umbrales con margen de la precisión de T-237: (c) ≥ 28/40/48, reserva ≥ 17/27/31, suma 100–111 ≥ 293 y (g)
+  ≤ 7/139/64. El resto de (b) no cambia. Si T-236 entra antes, su criterio queda como está.
 - [ ] T-237 — Eventos de pelota: `_peaks` desempata con `np.argsort` no estable (deps: T-228)
   Alta (PO, 2026-12-09, SCRUM-131). Contexto en las notas de T-229 («Tarea nueva T-237»). `deps: T-228` por el mismo
   motivo que T-236; va después de T-236. `_peaks` (`ball_events.py`) ordena con `np.argsort(-score)`: con empates
@@ -1200,6 +1204,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   partir: si T-236 ya está mergeada, (a) y (b) se miden con la guarda encendida por defecto y con las cifras que deje
   T-236 en su diario (que deben ser las de (b) de T-236); si no, con la guarda como esté en `main`, y el diario lo dice.
   Las dos tocan `ball_events.py`: si chocan, la que entre después hace merge de `origin/main` y vuelve a medir (a)/(b).
+  **Precisión (PO, groom de T-237, 2026-12-09)** — responde a «Decisión que necesita el PO» de `docs/designs/T-237.md`
+  (precriba del TL: ninguna regla determinista cae exactamente en 28/42/50; las diferencias son ruido de 1–3 tiros de
+  80 por celda). (1) **Regla: `lo`**, `np.argsort(-s, kind="stable")` en `_peaks` (a igualdad, índice menor); no
+  `both_lo`. (2) **Umbrales con margen**, absolutos, sustituyen a los de (b) para esta tarea: (c) `power --drops 0.25
+  --mags 15 --lengths 5,7,10` semillas 100–103 ≥ **28/40/48**; reserva 104–107 ≥ **17/27/31**; y además la suma de
+  L5+L7+L10 de las semillas 100–111 (720 tiros) ≥ **293** (antes 300 en macOS sin T-236; no más de 7 por debajo);
+  (g) 3 outliers ≤ **7/139/64** buenas/perdidos/de más sin margen; `--outliers 2 --n-runs 300` y `--false 20 8-23
+  outliers=3`, `0-15`, `16-99` no peores que «antes». En las 15 salidas de `burst_eval` se acepta un margen de 2 por
+  celda (≤ 2 aciertos de 36 menos y ≤ 2 de más que «antes»); (f2) sigue ≥ 79/79 sin margen; CPU de (e) ≤ 1,05×.
+  (3) **(a) se responde de forma indirecta, sin medición manual**: el `argsort` actual no es reproducible entre
+  plataformas (evidencia del CI de T-229) y se sustituye por `lo`; la medición de Linux son los tests SC2 (celdas de (c)
+  y reserva) y SC3 (huella de picos de (g)) del diseño, con las cifras medidas en macOS fijadas, en verde en el CI de
+  Linux (3.11 y 3.13) del PR. Si fallan en Linux: `[~]` con las cifras de Linux del mensaje de la aserción, sin
+  relajar el test. (4) **Base**: los umbrales de (2) valen con o sin T-236 mergeada; el diario dice cuál se midió,
+  con plataforma y `np.__version__`. Si T-237 se mergea antes que T-236, los umbrales de (c), reserva y (g) de (b) de
+  T-236 pasan a ser los de (2) de esta precisión (ver la precisión de T-236).
 - [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
   Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
   T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);
