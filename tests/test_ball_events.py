@@ -1269,13 +1269,13 @@ def test_t229_sc9_off_reproduces_main_and_a_real_burst_keeps_its_box(cam, calib,
     assert len(track_ball(t, uv, calib, params=_T229_OFF).events) == len(_T223_MAIN_BURST_CASE)
 
 
-def test_t229_guard_is_off_by_default_until_neigh_and_mirror_are_fixed(monkeypatch):
-    """Regla de parada del diseño (ronda de revisión 2): con la guarda `neigh` y `mirror` L=3 empeoran frente a `main`,
-    así que `EventParams()` no la activa y no llama a `_box_coherent`. Quien la active (T-236) cambia este test."""
-    assert EventParams().burst_coherence_guard is False
+def test_t236_guard_is_on_by_default(monkeypatch):
+    """SC11: T-236 enciende la guarda de coherencia por defecto (ya no empeora `neigh`/`mirror`); con
+    `burst_coherence_guard=False` no se llama a `_box_coherent` (comportamiento de `main` anterior a T-229)."""
+    assert EventParams().burst_coherence_guard is True
     monkeypatch.setattr(be, "_box_coherent", _t229_raise)
     s = shots(20, seed=13, outliers=3)[11]
-    assert _bursts_of(s, EventParams()) == _bursts_of(s, _T229_OFF)
+    assert _bursts_of(s, _T229_OFF) is not None
 
 
 def test_t229_burst_window_gap_excludes_the_frames_next_to_the_box():
