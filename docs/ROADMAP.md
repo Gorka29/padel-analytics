@@ -219,8 +219,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   60 s de `player_scenarios.rally` con descriptores ≤ 2× sin ellos (mediana de 5 repeticiones); dos ejecuciones del
   barrido dan la misma salida.
   Si (c) y (e) no se cumplen a la vez: `[~]` con la tabla de variantes probadas y la apariencia apagada por defecto.
-  **Tarea nueva T-242 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja** (alta
-  pendiente de su clave de Jira, sin casilla; deps: T-009; relacionada con T-241).
+  **Tarea nueva T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja** (alta
+  pendiente de su clave de Jira, sin casilla; deps: T-009; relacionada con T-241). (Antes T-242, renumerada porque
+  T-242 ya existe en main.)
   Hallado en la revisión previa a la entrega de T-009 (cv-engineer): el descriptor simulado de T-009 es demasiado
   favorable (ruido independiente por fotograma, latentes de compañeros no correlados); un descriptor real (histograma
   de color, OSNet) se contamina con el vecino durante varios fotogramas seguidos en los solapes y los compañeros
@@ -234,9 +235,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cambiarlos, es una decisión del TL con el «antes/después» y semillas de reserva (20–59).
   (d) Recalibrar `appearance_sep_lo` (0,3) y `swap_min_mean` (0,1) con el descriptor realista de (a). (e) Antes de
   cambiar el valor por defecto de `appearance`, la suite de T-002 (`tests/test_tracking_players.py`) pasa con
-  `appearance=True` y descriptores `ruidosos`, sin tocar sus aserciones.
+  `appearance=True` y descriptores `ruidosos`, sin tocar sus aserciones. Además (revisión ronda 4), la apariencia no se
+  enciende por defecto mientras T-243(9) (segundos frente a fotogramas en el cierre del episodio) siga abierto.
   **Tarea nueva T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir** (alta pendiente de su
-  clave de Jira, sin casilla; deps: T-009; `#hold` hasta que T-242 diga si la apariencia merece la pena).
+  clave de Jira, sin casilla; deps: T-009; `#hold` hasta que T-244 diga si la apariencia merece la pena).
   Hallados en la revisión previa a la entrega de T-009 (cv-engineer); cada uno se mide con un escenario de `padel.sim`
   antes de decidir arreglo: (1) episodio que no se cierra si un compañero se pierde o sale de pista; (2) punto de
   cambio (CUSUM) que sólo cuenta fotogramas con evidencia y deja sin corregir los que no la tienen; (3) sin corrección
@@ -252,6 +254,25 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   reflejo o un extra sin descriptor sale más barato (escenario: público o reflejo sin descriptor dentro de la puerta;
   arreglo candidato: coste neutro, p. ej. la mediana de la fila); (8) `_weight_eff` (`players.py:424-431`) con
   prototipos inmaduros: la separación se calcula con prototipos de pocas observaciones (medir antes de decidir).
+  Añadidos en la revisión ronda 4 (PR-REVIEW a7d91fa; la numeración sigue la de la revisión):
+  (1, ampliación; punto (10) de la revisión) mecanismo: `dist` (`players.py:481-496`) usa `ta.pos` aunque el track
+  esté perdido, una posición rancia y congelada; si el compañero sigue a menos de `swap_amb_m` de ella, el episodio no
+  se cierra nunca y, mientras dura, `_learn` (`players.py:455`) no aprende para ninguno de los dos (la pareja deja de
+  aprender). Escenario `padel.sim`: compañero perdido más de `max_missing_s` cerca del otro. Arreglo candidato, decide
+  el TL: tope de duración del episodio, o cerrarlo/ignorarlo cuando un track supera `max_missing_s`.
+  (9) MEDIUM, segundos frente a fotogramas en el cierre del episodio (`players.py:226-227`, `:496`, `:509`): el episodio
+  se cierra a los `swap_post_s = 0.5` s pero el intercambio exige `swap_min_obs = 10` observaciones; por debajo de
+  ~20 fps la corrección no puede dispararse nunca y no avisa (a 15 fps caben ~8 fotogramas), contra «Unidades
+  explícitas» (`docs/INVARIANTS.md:17-19`); todos los tests van a 30 fps. Requisito para encender la apariencia (ver
+  T-244(e)). Escenario: T-A2/T-A3 a 15 y 25 fps. Arreglo candidato, decide el TL: derivar `swap_min_obs` del fps real,
+  o exigir una fracción de los fotogramas de la ventana posterior.
+  (10) Episodio que no se cierra: recogido como ampliación de (1), arriba.
+  (11) MEDIUM, el episodio se abre por distancia en pista y no por solape en imagen (`players.py:481-487`): al fondo,
+  dos compañeros separados 1,5–2 m en profundidad pueden ocluirse del todo sin que se abra episodio. Escenario
+  `padel.sim`: cruce ocluido al fondo con separación en `y` de 1,5 m.
+  (12) LOW, posible NaN en `_learn` (`players.py:467-468`): con `e = −p` y `n = 2`, `p` sale 0, `p/‖p‖` da NaN y
+  `linear_sum_assignment` lanza `ValueError` (teórico). Arreglo: guarda `norm ≤ 1e-12` → no aprender; test con
+  descriptor antipodal.
   Criterio: por cada punto, un escenario que falla (o la medida que lo descarta) y, si falla, la
   corrección sin empeorar las 9 celdas de T-009.
 - [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-009, T-134)
