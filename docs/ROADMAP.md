@@ -933,10 +933,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a 78bee9d no se da por buena: la devuelve T-229 (su (g)).
   Regla de parada ampliada: si (g1) o (g2) no se cumplen, `[~]` con la tabla y `burst_cubic_guard=False` por defecto,
   como con (c) de reserva y (d) en 36–47.
-- [ ] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
+- [~] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
+  **QA (2026-12-08): con los valores por defecto (guarda APAGADA) (a) y (g2) NO se cumplen.** `ball_events_burst_count.py
+  --false 20 8-23 outliers=3`: 72 cajas, 19 falsas (umbral ≤ 10), 132 buenas anuladas (umbral ≤ 114); `ball_events_burst_short.py
+  --outliers 2 --n-runs 300`: 17/163/97 (umbral ≤ 12/163/97, anuladas 17 > 12), i=278 sin resolver. (c), (b) y (g) con 3
+  outliers sí se cumplen por defecto (28/42/50; 7/139/64). Las cifras 5 falsas/60 anuladas y 7/159/92 valen **sólo con la
+  guarda encendida** (re-medidas con `burst_coherence_guard=True` en f3f7083: 58 cajas/5/60 y 7/159/92). **Decisión
+  del usuario (2026-12-08): opción (i).** T-229 se mergea `[~]` con la guarda apagada por defecto; (a) y (g2) no se
+  exigen en este PR y quedan para T-236, que enciende la guarda cuando quite la regresión de `neigh`/`mirror`. No se
+  acepta empeorar `neigh`/`mirror` ni romper (d); la opción (ii) queda descartada. El PR #81 se cerró al llegar al
+  límite de 3 fallos de QA y la rama sigue en un PR nuevo.
+  **Bloqueada (desarrollador, ronda de revisión 2, 2026-12-08):** la guarda cumple (a), (b), (c), (f2), (g) y la CPU de
+  (e) sólo encendida, pero con ella `neigh` y `mirror` L=3 de `ball_events_burst_eval.py` empeoran frente a bbba509 (neigh A 33/36 con 4
+  de más → 25/36 con 16; neigh B 33/36 con 4 → 24/36 con 9; mirror B 26/36 con 34 → 25/36 con 37), y la precisión del PO
+  del plan del sprint 17 pide que ninguna de las 15 salidas de T-228 empeore. Regla de parada del diseño (tarea 4):
+  `[~]` con `burst_coherence_guard=False` por defecto. La guarda queda implementada y testeada (los tests la activan
+  explícitamente); se enciende cuando T-236 quite la regresión, o si el PO acepta por escrito que `neigh`/`mirror`
+  empeoren.
   Son las que la V2 de T-228 deja: cajas de 3 f entre dos outliers separados 4 f (precriba del TL: 19 falsas en
   `outliers=3` 8–23 frente a 10 en d383107). Todo en `padel.sim`, sin datos; cifras en `docs/progress/T-229.md`.
-  Criterio: (a) `ball_events_burst_count.py --false` en `outliers=3` 8–23 ≤ lo que dé d383107. Sin bajar (d) de T-219
+  Criterio (histórico; (a) y (g) con 2 outliers trasladados a T-236: ver «Precisión (PO, 2026-12-09)» abajo):
+  (a) `ball_events_burst_count.py --false` en `outliers=3` 8–23 ≤ lo que dé d383107. Sin bajar (d) de T-219
   en ninguna celda, en especial `burst_eval` B L=3, donde la ráfaga real de 3 f empieza en un bote. (b), (c) y (f2) de
   T-228 se conservan, y la CPU de (e) queda ≤ 1,05× `main`. El diario mide también un `outlier_px` mayor.
   **Precisión (PO, cierre del sprint 15, 2026-12-08):** propuesta de `docs/progress/T-230.md`. Con 2 outliers por
@@ -971,6 +988,55 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   no bajan (se descarta la opción 2, L=10 = 49). i=45 e i=300 pasan a una tarea nueva (T-233, cuya alta en el
   backlog espera su clave de Jira), y el diario de T-229 los lista con «resuelto: no» y su causa. El resto del
   criterio (precisión del plan del sprint 17) no cambia.
+  **Precisión (PO, 2026-12-09), criterio de cierre `[~]` de T-229 tras la decisión del usuario del 2026-12-08 (opción
+  (i), comentario del orquestador en el PR #81 y commit b09c92f):** (a) (`--false 20 8-23 outliers=3` ≤ 10 falsas y ≤
+  114 buenas anuladas) y (g) con 2 outliers (`ball_events_burst_short.py --outliers 2 --n-runs 300` ≤ 12/163/97) **se
+  trasladan a T-236 y ya no forman parte del criterio de T-229**. El criterio con el que QA cierra T-229 `[~]` es sólo,
+  con la configuración por defecto (guarda apagada) salvo donde se diga: (b) `--false 20 0-15` 0 cajas, nominal
+  `--false 20 16-99` ≤ 1, `noise_px=0.3` y `friction=(0.7,0.9)` 8–39 0; (c) ≥ 28/42/50 y reserva `--seeds 104-107` ≥
+  19/29/33; (d) ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que bbba509; (e) CPU ≤ 1,05× bbba509 en
+  `20 0 2 5 7` y `20 7 outliers=3`; (f2) las cuatro celdas de `trim` ≥ 79/79; (g) con 3 outliers
+  (`ball_events_burst_short.py`) ≤ 7/139/64; `burst_coherence_guard=False` por defecto, con salida idéntica bit a bit a
+  `main` (bbba509); y los tests SC7–SC9 de la guarda, que la encienden explícitamente, en verde. T-229 queda `[~]`
+  (no `[x]`) hasta que T-236 cumpla (a) y (g2) con la guarda encendida por defecto.
+  **Hecho (desarrollador, 2026-12-08), SÓLO CON LA GUARDA ENCENDIDA (`burst_coherence_guard=True`, no es el valor por
+  defecto):** guarda V-H con `burst_side_gap=1` (decisión del TL, ver diseño). (a) 5 falsas /
+  60 buenas; (c) 28/42/50 y reserva 19/29/33; (g) 7/139/64 (3 outliers) y 7/159/92 (2 outliers). i=45, i=300, i=469 e
+  i=273 siguen anulados (propuesta de T-233); i=278 e i=335 resueltos. Detalle y `neigh`/`mirror` en el diario (empeoran
+  sin umbral en el diseño, pero la precisión del PO del sprint 17 sí las cuenta: ver «Bloqueada» arriba; causa medida y
+  tarea T-236).
+  **Tarea nueva T-236 (desarrollador, regla 6, ronda de revisión; alta en el backlog pendiente de su clave de Jira, como
+  T-233, por eso no lleva casilla; antes T-234, renumerada porque T-234 y T-235 son del PR #84):** «Eventos de pelota:
+  la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror`» (deps: T-229). Causa medida (`docs/progress/T-229.md`, «ronda de revisión»): en
+  `ball_events_burst_eval.py --seeds 0-11 --lengths 3`, `neigh` A baja de 33/36 (4 de más) a 25/36 (16), `neigh` B de
+  33/36 (4) a 24/36 (9) y `mirror` B de 26/36 (34) a 25/36 (37). Lo causa `_box_coherent`, no la regla de lado corto
+  (con `burst_side_gap=-100` las cifras no cambian; con `burst_coherence_guard=False` vuelven las de bbba509). La caja
+  ganadora es un trozo de 1–2 f de la ráfaga real (p. ej. (11, 12] con la ráfaga en (11, 14]): con hueco 1 la ventana
+  de coherencia deja dentro los otros fotogramas de la ráfaga y la trayectoria sale contaminada. Además la guarda sólo
+  juzga la mejor caja entre los desplazamientos ±1 y no prueba la siguiente (en las 14/13/5 cajas rechazadas de
+  A/B/mirror B hay al menos un desplazamiento coherente; sin verificar si pasaría la puerta de score). Criterio, todo en
+  `padel.sim`: (a) `ball_events_burst_eval.py --seeds 0-11 --lengths 3 --kind neigh` y `--kind mirror` (A y B): ninguna
+  celda con menos aciertos ni más eventos de más que bbba509 (neigh 33/36 con 4 en A y B; mirror A 36/36 con 3 y B 26/36
+  con 34); (b) sin perder T-229: `--false 20 8-23 outliers=3` ≤ 5 falsas y ≤ 60 buenas anuladas, (c) 28/42/50 y reserva
+  19/29/33, (g) 7/139/64 y 7/159/92, (f2) 79/79 ×4, las 15 salidas de `burst_eval` no peores que HEAD y CPU de (e) ≤
+  1,05×. Variantes a medir, sin elegir de antemano: juzgar también el siguiente desplazamiento ±1 antes de descartar la
+  pareja; excluir de la ventana de coherencia sólo los fotogramas que la caja ya cubre. Al cerrarse, T-236 pone
+  `burst_coherence_guard=True` por defecto (y ajusta `test_t229_guard_is_off_by_default_until_neigh_and_mirror_are_fixed`).
+  **Precisión (PO, 2026-12-09):** por la decisión del usuario del 2026-12-08 (opción (i)), T-236 hereda (a) y (g2) de
+  T-229: (a) `--false 20 8-23 outliers=3` ≤ 10 falsas y ≤ 114 buenas anuladas, y (g2) `ball_events_burst_short.py
+  --outliers 2 --n-runs 300` ≤ 12/163/97, ambos medidos con la guarda encendida por defecto. Como su (b) ya pide ≤ 5
+  falsas/≤ 60 anuladas y 7/159/92, más estrictos, **mandan los umbrales más estrictos que ya tiene T-236** (≤ 5/60 y
+  ≤ 7/159/92); los heredados sólo dejan constancia de que (a) y (g2) de T-229 se cierran aquí.
+  **Tarea nueva T-237 (desarrollador, regla 6, ronda de revisión; alta pendiente de su clave de Jira, sin casilla):**
+  «Eventos de pelota: `_peaks` desempata con `np.argsort` no estable» (deps: T-229). `_peaks` (`ball_events.py`) ordena
+  con `np.argsort(-score)` por defecto: con empates exactos de GLR (un outlier aislado da el mismo GLR en dos fotogramas
+  contiguos; en `power` L=7 hay empates en 80 de 80 llamadas) el pico que sobrevive al NMS depende de la plataforma.
+  Las cifras de (c), de la reserva de (c) y de (g) de T-228/T-229 sólo están medidas en macOS (con (c) 28/42/50, reserva
+  19/29/33 y (g) 3 outliers 7/139/64 en el límite); en Linux, `shots(20, seed=13, outliers=3)[11]` da además la caja
+  (31, 32), sin medir si es falsa. Criterio, todo en `padel.sim`: (a) medir en Linux (CI o contenedor) los umbrales en
+  el límite de (c), reserva de (c) y (g) y decir si se cumplen; (b) si no, o si se cambia el desempate, una regla
+  determinista que conserve (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 (el desempate «índice mayor» da 31/41/48,
+  17/29/33 y 7/140/66; «índice menor» 28/40/50: no sirven tal cual), o bien umbrales con margen decididos por el PO.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
