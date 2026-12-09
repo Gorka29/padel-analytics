@@ -1207,7 +1207,7 @@ def test_t228_sc12_inflated_sigma_hides_the_burst_in_a_short_run():
 
 # ------------------------------------------------------------------ T-229: coherencia de la caja entre outliers aislados
 _T229_OFF = EventParams(burst_coherence_guard=False)
-# la guarda está apagada por defecto (ronda de revisión 2: empeora `neigh`/`mirror`); sus tests la activan explícitamente
+# T-236 enciende la guarda por defecto; estos tests la fijan explícitamente para no depender del valor por defecto
 _T229_ON = EventParams(burst_coherence_guard=True)
 
 
@@ -1273,9 +1273,16 @@ def test_t236_guard_is_on_by_default(monkeypatch):
     """SC11: T-236 enciende la guarda de coherencia por defecto (ya no empeora `neigh`/`mirror`); con
     `burst_coherence_guard=False` no se llama a `_box_coherent` (comportamiento de `main` anterior a T-229)."""
     assert EventParams().burst_coherence_guard is True
-    monkeypatch.setattr(be, "_box_coherent", _t229_raise)
     s = shots(20, seed=13, outliers=3)[11]
-    assert _bursts_of(s, _T229_OFF) is not None
+    calls = []
+    orig = be._box_coherent
+    monkeypatch.setattr(be, "_box_coherent", lambda *a, **k: calls.append(1) or orig(*a, **k))
+    default = _bursts_of(s, EventParams())
+    assert calls and (32, 35) not in default
+    calls.clear()
+    monkeypatch.setattr(be, "_box_coherent", _t229_raise)
+    assert (32, 35) in _bursts_of(s, _T229_OFF)
+    assert not calls
 
 
 def test_t229_burst_window_gap_excludes_the_frames_next_to_the_box():
@@ -1379,7 +1386,10 @@ def test_t236_sc10_wider_gap_only_over_outliers():
     """SC10: (1) caja de datos buenos (18, 22] entre dos outliers aislados (f18 y f23) con datos buenos detrás: los
     fotogramas que quitaría un hueco mayor (f17, f24) son datos buenos, así que sigue incoherente con
     `burst_coherence_gap_max=3`; (2) caja de 1 f (f20) seguida de dos outliers en la misma dirección (f21, f22, como
-    `neigh`): incoherente con hueco máximo 1 y coherente con 3."""
+    `neigh`): incoherente con hueco máximo 1 y coherente con 3. La condición «sólo sobre outliers»
+    (`_gap_frames_are_outliers`) la discrimina `test_t229_box_coherent_without_a_possible_window_does_not_judge`: si
+    `_gap_frames_are_outliers` devolviera siempre True, la caja de datos lineales de ese test (sin outliers) se
+    aceptaría al ampliar el hueco. (La parte 1 de arriba no la discrimina: con o sin condición da False.)"""
     t = np.arange(40) / 30.0
     base = np.stack([100.0 + 3.0 * np.arange(40), 200.0 - 2.0 * np.arange(40)], 1)
     idx = np.arange(40)
