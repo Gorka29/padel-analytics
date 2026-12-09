@@ -427,15 +427,50 @@ def test_el_trabajo_no_hereda_tarifa_ni_presupuesto(q, monkeypatch):
 
 
 # -- SC14 --------------------------------------------------------------------
-def test_sc14_admision_por_coste_maximo(tmp_path):
-    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=0.05, grace_s=0.05))
-    a = q.submit(job(minutes=10, priority=5))  # 0.10 € > 0.05
-    b = q.submit(job("--sleep", "0.1", minutes=3, priority=1))  # 0.03 €
+# SC14 prueba la admisión por coste máximo, no la duración de `b` (T-238): `b` sale al arrancar y su tope
+# (`minutes x minute_s` = 10 s) lleva margen sobre lo que acota (lanzamiento incluido; invariante «Topes de reloj
+# real con margen»). Con `--sleep 0.1` y `minutes=3` (tope 0,3 s) el test fallaba al azar bajo carga. Un tope de 10 s
+# no cabe en 0,05 € a 0,6 €/h, así que se baja la tarifa (0,025 €/h) y se conserva el presupuesto y sus aserciones.
+SC14_EUR_PER_GPU_HOUR = 0.025  # 5cb8d8d: 0.6 (valor por defecto de make_cfg)
+SC14_A_MINUTES = 200  # 5cb8d8d: 10
+SC14_B_ARGS: tuple[str, ...] = ()  # 5cb8d8d: ("--sleep", "0.1")
+SC14_B_MINUTES = 100  # 5cb8d8d: 3  (tope = minutes x minute_s = 10 s)
+
+
+def sc14(tmp_path, *, budget=0.05, submit_a=True) -> tuple[Queue, str | None, str]:
+    """Escenario SC14: cola con presupuesto `budget`, `a` (prioridad 5) y `b` (prioridad 1), drenada en proceso."""
+    q = Queue(make_cfg(tmp_path / "q", daily_budget_eur=budget, grace_s=0.05,
+                       eur_per_gpu_hour=SC14_EUR_PER_GPU_HOUR))  # fmt: skip
+    a = q.submit(job(minutes=SC14_A_MINUTES, priority=5)) if submit_a else None  # reserva > 0.05 €
+    b = q.submit(job(*SC14_B_ARGS, minutes=SC14_B_MINUTES, priority=1))  # reserva 0.041958 € <= 0.05
     Worker(q).run(drain=True)
+    return q, a, b
+
+
+def test_sc14_admision_por_coste_maximo(tmp_path):
+    q, a, b = sc14(tmp_path)
     assert state_of(q, a) == "pending" and state_of(q, b) == "done"
     reason = json.loads((q.root / "pending" / a / "blocked.json").read_text())["reason"]
     assert reason == "exceeds_daily_budget"
     assert sum(float(r["eur"]) for r in q.ledger.rows()) <= 0.05
+
+
+def test_sc14_resiste_un_lanzamiento_lento(tmp_path, monkeypatch):
+    # Reproducción determinista (T-238): `spawn_gated` tarda >= 0,3 s (cota inferior, no depende de la carga).
+    lanzamiento_lento(monkeypatch, lag_s=0.3)
+    q, a, b = sc14(tmp_path)
+    assert state_of(q, b) == "done", result(q, b, state_of(q, b))
+    assert state_of(q, a) == "pending"
+
+
+def test_sc14_control_b_por_encima_del_presupuesto(tmp_path):
+    # Discriminación: el tope grande de `b` entra en la admisión; con 0,04 € no cabe (reserva 0,041958 €).
+    q, _, b = sc14(tmp_path, budget=0.04, submit_a=False)
+    assert state_of(q, b) == "pending"
+    blocked = json.loads((q.root / "pending" / b / "blocked.json").read_text())
+    assert blocked["reason"] == "exceeds_daily_budget"
+    assert blocked["max_eur"] == pytest.approx(0.041958, abs=1e-6)
+    assert q.ledger.rows() == []
 
 
 def test_sc14_variante_con_gasto_previo(tmp_path):
