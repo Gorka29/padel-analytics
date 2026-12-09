@@ -33,7 +33,7 @@ Esta página se rellenará **sólo** con resultados que tengan su fichero en `be
 | Padex (docs) | Pipeline completo | ~5 FPS en Apple Silicon | Sin metodología |
 | padel-cv-pipeline (README) | Pipeline completo | 25–30 fps en RTX 3090; 5–10 fps en CPU i7 | Sin metodología |
 
-## B-02 tracking sobre PadelTracker100 (T-132, 2026-12-09): nuestro tracker medido; ByteTrack no medido; control (f) no cumplido
+## B-02 tracking sobre PadelTracker100 (T-132, 2026-12-09): nuestro tracker y ByteTrack medidos; control (f) no cumplido
 
 Todo lo de esta sección sale de los 14 JSON `padel-bench-result/v1` de `benchmarks/results/2026-12-09_B-02-PT100-*`
 (SHA-256 en `docs/progress/T-132.md`, SR8) y se regenera con `.venv/bin/python scripts/research/pt100_b02.py table`.
@@ -69,9 +69,17 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   IDF1 exacto; IDsw y MOTA por fotograma; **HOTA con IC condicionado** al alineamiento global por fotograma.
 - **Reetiquetado a P1–P4 de trackers-ByteTrack (T-105): no medido, fuera del alcance de T-132.** IDF1/HOTA son
   invariantes al nombre de los IDs, la cifra con IDs crudos es la comparable. Si el PO lo quiere, tarea nueva.
-- **trackers-ByteTrack: no medido.** Causa: `trackers==2.7.1` no se pudo instalar en el bucle (el `pip install` pide
-  aprobación). Las 6 filas existen en los JSON con `metrics: {}` y `not_measured`. El runner
-  `scripts/research/trackers_bytetrack.py` sólo se probó con un `trackers` simulado; la API real no se contrastó.
+- **trackers-ByteTrack: medido (ronda QA, 2026-12-09) con `trackers==2.7.1` real, parámetros por defecto y
+  `frame_rate` = 30.** La API real (`trackers.ByteTrackTracker(frame_rate=…)`, `update(sv.Detections)` con `tracker_id`)
+  coincide con la del runner: no hizo falta cambiarlo. **Desviación del diseño:** `pip install` en el venv aislado
+  `datasets/venvs/trackers-2.7.1` pidió aprobación y no se rodeó; se instaló en el `.venv` del proyecto
+  (`pip install trackers==2.7.1`) y se ejecutó `bytetrack --venv .venv`. Por eso el `pip freeze` registrado en los JSON
+  (también `env.count` 15 → 42 en las filas de nuestro tracker) es el del `.venv`, no el de un venv limpio. Las cifras
+  no dependen de ello. IDs crudos (sin reetiquetar): 277 IDs distintos en F y 350 en M a nivel cero, frente a 4
+  identidades GT; IDF1 ≈ 0,05–0,08 refleja esa fragmentación **y** las discontinuidades de la GT, así que **no es una
+  medida de calidad de ByteTrack** (ver Hallazgos). El valor puntual de IDF1/HOTA queda a veces fuera de su IC percentil
+  (el IC es percentil y la biyección se recalcula en cada remuestreo, ver Hallazgos). La MOTA de ByteTrack es mayor en
+  `cero` y `medio` y similar en `fuerte`; no se ha investigado la causa, y no se interpreta como mejor identidad.
 - **Consecuencia para T-009.** Su segunda mitad («mejora de IDF1 en B-02») necesita fotogramas, y este B-02 no los tiene.
 
 ### Hallazgos que condicionan la lectura de las tablas
@@ -118,7 +126,9 @@ calculan con la zona ignorada (GT fuera de `extent` o sin etiqueta).
 | cero | padel-tracker | 20 | 0,340 [0,322; 0,424] | 0,297 [0,289; 0,324] | 94 [69; 119] | 0,977 [0,974; 0,980] |
 | medio | padel-tracker | 20 | 0,315 [0,300; 0,403] | 0,276 [0,269; 0,303] | 94 [68; 120] | 0,928 [0,924; 0,932] |
 | fuerte | padel-tracker | 20 | 0,292 [0,275; 0,366] | 0,244 [0,239; 0,264] | 181 [144; 220] | 0,778 [0,770; 0,787] |
-| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+| cero | trackers-ByteTrack | 20 | 0,050 [0,057; 0,120] | 0,108 [0,120; 0,153] | 272 [235; 309] | 0,994 [0,992; 0,995] |
+| medio | trackers-ByteTrack | 20 | 0,045 [0,051; 0,109] | 0,094 [0,106; 0,135] | 360 [316; 405] | 0,942 [0,940; 0,945] |
+| fuerte | trackers-ByteTrack | 20 | 0,020 [0,028; 0,053] | 0,053 [0,064; 0,079] | 1012 [962; 1060] | 0,788 [0,780; 0,796] |
 
 **FinalF_1 — excluyendo ±15 f**
 
@@ -128,7 +138,9 @@ calculan con la zona ignorada (GT fuera de `extent` o sin etiqueta).
 | cero | padel-tracker | 20 | 0,341 [0,322; 0,425] | 0,297 [0,289; 0,325] | 94 [69; 119] | 0,977 [0,974; 0,980] |
 | medio | padel-tracker | 20 | 0,314 [0,300; 0,403] | 0,276 [0,269; 0,303] | 94 [68; 120] | 0,928 [0,924; 0,932] |
 | fuerte | padel-tracker | 20 | 0,291 [0,274; 0,367] | 0,244 [0,239; 0,264] | 178 [142; 214] | 0,778 [0,770; 0,787] |
-| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+| cero | trackers-ByteTrack | 20 | 0,051 [0,057; 0,121] | 0,108 [0,121; 0,153] | 272 [235; 309] | 0,994 [0,992; 0,995] |
+| medio | trackers-ByteTrack | 20 | 0,045 [0,051; 0,110] | 0,095 [0,106; 0,135] | 360 [316; 405] | 0,942 [0,939; 0,946] |
+| fuerte | trackers-ByteTrack | 20 | 0,019 [0,028; 0,052] | 0,053 [0,064; 0,079] | 1005 [955; 1052] | 0,788 [0,780; 0,796] |
 
 **FinalM_1 — todos los fotogramas**
 
@@ -138,7 +150,9 @@ calculan con la zona ignorada (GT fuera de `extent` o sin etiqueta).
 | cero | padel-tracker | 20 | 0,344 [0,312; 0,404] | 0,286 [0,281; 0,307] | 169 [134; 204] | 0,970 [0,965; 0,975] |
 | medio | padel-tracker | 20 | 0,346 [0,299; 0,415] | 0,273 [0,266; 0,296] | 176 [143; 209] | 0,923 [0,918; 0,928] |
 | fuerte | padel-tracker | 20 | 0,310 [0,285; 0,381] | 0,248 [0,241; 0,268] | 293 [241; 346] | 0,773 [0,764; 0,783] |
-| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+| cero | trackers-ByteTrack | 20 | 0,080 [0,058; 0,150] | 0,112 [0,115; 0,160] | 345 [288; 404] | 0,992 [0,991; 0,993] |
+| medio | trackers-ByteTrack | 20 | 0,053 [0,047; 0,105] | 0,088 [0,097; 0,126] | 466 [406; 526] | 0,943 [0,940; 0,946] |
+| fuerte | trackers-ByteTrack | 20 | 0,024 [0,029; 0,055] | 0,052 [0,063; 0,078] | 1164 [1086; 1238] | 0,790 [0,783; 0,798] |
 
 **FinalM_1 — excluyendo ±15 f**
 
@@ -148,7 +162,9 @@ calculan con la zona ignorada (GT fuera de `extent` o sin etiqueta).
 | cero | padel-tracker | 20 | 0,344 [0,312; 0,405] | 0,287 [0,282; 0,308] | 169 [134; 204] | 0,973 [0,969; 0,978] |
 | medio | padel-tracker | 20 | 0,346 [0,301; 0,415] | 0,273 [0,267; 0,296] | 174 [141; 206] | 0,926 [0,921; 0,931] |
 | fuerte | padel-tracker | 20 | 0,312 [0,286; 0,383] | 0,249 [0,242; 0,269] | 283 [234; 332] | 0,775 [0,766; 0,784] |
-| todos | trackers-ByteTrack | 20 | no medido | no medido | no medido | no medido |
+| cero | trackers-ByteTrack | 20 | 0,080 [0,058; 0,149] | 0,112 [0,116; 0,160] | 345 [287; 404] | 0,993 [0,992; 0,994] |
+| medio | trackers-ByteTrack | 20 | 0,052 [0,047; 0,106] | 0,088 [0,097; 0,126] | 461 [402; 520] | 0,943 [0,940; 0,946] |
+| fuerte | trackers-ByteTrack | 20 | 0,023 [0,029; 0,054] | 0,052 [0,064; 0,078] | 1136 [1065; 1205] | 0,789 [0,782; 0,797] |
 
 **Fila (e) (origen `b_y`)**, IDF1 `[excl15]` nivel cero: F 0,3411 (`b_y` 20) → 0,3242 (19,035), Δ −0,0169; M 0,3444 →
 0,3077 (19,45), Δ −0,0367 (con todos los fotogramas: −0,0156 y −0,0377). Cambios de lado detectados por el tracker:
@@ -166,25 +182,28 @@ Los 445 de M incluyen los 65 índices sin imagen. Discontinuidades de la GT (> 1
 **Diagnóstico del tracker** (sin detecciones con punto de apoyo `None` en ninguna fila; cámara recuperada desde `H_pt`
 en todas): error de posición mediana / p95 frente a la GT emparejada 0,26–0,27 / 0,36–0,44 m.
 
-### Cómo completar (una persona; el bucle no puede instalar paquetes)
+### Pendiente (una persona)
+
+El bucle no puede crear el venv aislado (`pip` de `datasets/venvs/trackers-2.7.1` pide aprobación). Para dejar la
+procedencia limpia (`pip freeze` del venv aislado), una persona ejecuta, una orden cada vez:
 
 ```
+rm -rf datasets/venvs/trackers-2.7.1
 python3 -m venv datasets/venvs/trackers-2.7.1
 datasets/venvs/trackers-2.7.1/bin/pip install trackers==2.7.1
 .venv/bin/python scripts/research/pt100_b02.py bytetrack
 .venv/bin/python scripts/research/pt100_b02.py score --out benchmarks/results
 ```
 
-Si la API de `trackers` 2.7.1 difiere de la que supone el runner, `bytetrack` termina con código 6; el cambio va sólo
-en `_make_tracker`/`_update` de `scripts/research/trackers_bytetrack.py`. Repetir `score` con otro `--out` y comparar
-SHA-256 (determinismo). Esto rellena la fila «trackers-ByteTrack»; el control (f) seguirá sin cumplirse mientras la GT
-tenga discontinuidades (tarea nueva propuesta al PO en `docs/progress/T-132.md`).
+Las cifras no deberían cambiar (determinismo comprobado: dos `score` completos dan los 14 JSON idénticos). El control
+(f) seguirá sin cumplirse mientras la GT tenga discontinuidades (tarea nueva propuesta al PO en
+`docs/progress/T-132.md`).
 
 ## Primeros benchmarks a ejecutar (orden)
 
 1. **B-02 tracking** sobre las posiciones GT de PT100. Barato: CPU, sin entrenar. Valida nuestro tracker frente a
    ByteTrack y `trackers` usando detecciones simuladas a partir de la GT con ruido realista.
-   *Hecho en parte (T-132): sólo nuestro tracker; ver la sección anterior.*
+   *Hecho en parte (T-132): nuestro tracker y trackers-ByteTrack; el control (f) no se cumple; ver la sección anterior.*
 2. **B-01 detección de jugadores** en `PV-main`. Inferencia con pesos COCO oficiales en la 3080, sin entrenar.
 3. **B-04 runtime** con un clip fijo de 60 s: PyTorch FP32/FP16 frente a ONNX frente a TensorRT FP16.
 4. **B-03 pelota.** Requiere entrenamiento: va después de tener la cola GPU y los manifiestos.

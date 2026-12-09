@@ -7,7 +7,10 @@
   "name": "trackers-ByteTrack",
   "kind": "model",
   "trained_on": [],
-  "weights_sha256": null
+  "weights_sha256": null,
+  "version": "2.7.1",
+  "license": "Apache License 2.0",
+  "pip_freeze_sha256": "da05abb3c8da825889ada3d54ee2e6fe5547156c2d1767cf1b64c759de3afb6c"
  },
  "host": {
   "name": "mac",
@@ -18,12 +21,69 @@
   "trt": null
  },
  "git": {
-  "sha": "d54476a42a2e951ebaa7a2988b2715f886bd3f8e",
+  "sha": "ddcaa4437cafd0a2a036cf1f5cf6d6f61284586f",
   "dirty": false
  },
- "metrics": {},
+ "metrics": {
+  "track_IDF1": {
+   "value": 0.019501308342060587,
+   "ci95": [
+    0.028421150665103638,
+    0.05283759188886194
+   ]
+  },
+  "track_HOTA": {
+   "value": 0.05264049872329292,
+   "ci95": [
+    0.06423406054708705,
+    0.07900230898678477
+   ]
+  },
+  "track_IDSW": {
+   "value": 1012.0,
+   "ci95": [
+    962.0,
+    1060.0
+   ]
+  },
+  "track_MOTA": {
+   "value": 0.7881622154115586,
+   "ci95": [
+    0.7800745180483412,
+    0.7962712483443937
+   ]
+  },
+  "track_IDF1[excl15]": {
+   "value": 0.019427719062085024,
+   "ci95": [
+    0.02840454200772017,
+    0.05224722418752626
+   ]
+  },
+  "track_HOTA[excl15]": {
+   "value": 0.0526797096149346,
+   "ci95": [
+    0.0642795373356097,
+    0.07894659623183913
+   ]
+  },
+  "track_IDSW[excl15]": {
+   "value": 1005.0,
+   "ci95": [
+    954.975,
+    1052.0
+   ]
+  },
+  "track_MOTA[excl15]": {
+   "value": 0.788286133790127,
+   "ci95": [
+    0.7800810272827389,
+    0.796454825603539
+   ]
+  }
+ },
  "status": "incomplete",
- "notes": "B-02 PT100 FinalF_1 nivel fuerte trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash; no medido: no existe datasets/pt100/b02/FinalF_1/fuerte.trackers-bytetrack.jsonl.gz (venv de trackers==2.7.1 no creado o `bytetrack` no ejecutado)",
+ "notes": "B-02 PT100 FinalF_1 nivel fuerte trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_IDF1 fuera de su IC95; aviso: track_HOTA fuera de su IC95; aviso: track_IDF1[excl15] fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
@@ -37,8 +97,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
-   "count": 15
+   "sha256": "376e17f067d60c41a855b086dd85ecf99a3b9833f4c256c890f44f123d2a8ebc",
+   "count": 42
   },
   "seeds": {
    "simdet": 132,
@@ -95,7 +155,67 @@
   "outside_extent": 1018,
   "fraction_outside": 0.005540437574834005
  },
- "tracker_diag": {},
+ "tracker_diag": {
+  "camera_recovered": true,
+  "detections_with_track_id": 154971,
+  "ground_position_none": 0,
+  "position_error_m": {
+   "n": 148731,
+   "median": 0.26559667043324486,
+   "p95": 0.43759945146483403
+  },
+  "ignored_gt": 1020,
+  "ignored_pred": 2534,
+  "segmented_idf1": {
+   "breaks": 77,
+   "segments": 78,
+   "idf1": 0.506884833078229,
+   "idf1_excl15": 0.5066305277136048,
+   "first_frame": 0
+  },
+  "gt_side_changes": [
+   {
+    "frame": 3869,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 3869,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T2",
+    "new_side": "far"
+   }
+  ]
+ },
  "levels": {
   "cero": {
    "name": "cero",
@@ -184,5 +304,11 @@
   "fps": 30.0
  },
  "identity_note": "identidad GT DERIVADA (enlace imagen IoU+OKS), no identidad GT de PT100",
- "not_measured": "no medido: no existe datasets/pt100/b02/FinalF_1/fuerte.trackers-bytetrack.jsonl.gz (venv de trackers==2.7.1 no creado o `bytetrack` no ejecutado)"
+ "frames_evaluated": {
+  "frames[all]": 45934,
+  "blocks[all]": 51,
+  "frames[excl15]": 45191,
+  "blocks[excl15]": 51
+ },
+ "reid_relabel": "no medido: fuera del alcance de T-132"
 }

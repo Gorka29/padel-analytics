@@ -19,7 +19,7 @@
   "trt": null
  },
  "git": {
-  "sha": "d54476a42a2e951ebaa7a2988b2715f886bd3f8e",
+  "sha": "ddcaa4437cafd0a2a036cf1f5cf6d6f61284586f",
   "dirty": false
  },
  "metrics": {
@@ -95,8 +95,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
-   "count": 15
+   "sha256": "376e17f067d60c41a855b086dd85ecf99a3b9833f4c256c890f44f123d2a8ebc",
+   "count": 42
   },
   "seeds": {
    "simdet": 132,

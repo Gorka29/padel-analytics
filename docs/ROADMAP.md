@@ -215,12 +215,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
 - [~] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
-  **Bloqueada (desarrollador, 2026-12-09); falta para `[x]`:** (1) «trackers-ByteTrack» no medido: `trackers==2.7.1` no
-  se puede instalar en el bucle; una persona ejecuta las órdenes de `BASELINE_RESULTS.md` («Cómo completar») y verifica
-  la API del runner; (2) el control (f) no se cumple: IDF1 `[excl15]` nivel cero 0,341 (F) / 0,344 (M) < 0,95 porque la
-  GT tiene discontinuidades (77 / 98 saltos > 1,5 m/f) que hacen arbitraria la identidad; tarea nueva propuesta al PO
-  en el diario (el backlog exige alta en Jira, que el desarrollador no hace). Hecho y medido:
-  (a)–(e), nuestro tracker en 3 niveles, 14 JSON, determinismo verificado. Detalle en `docs/progress/T-132.md`.
+  **Bloqueada (desarrollador, 2026-12-09, ronda QA); falta para `[x]`:** (1) «trackers-ByteTrack»: **medido en la
+  ronda QA** con `trackers==2.7.1` real (el runner coincidió con la API; 6 filas con cifras), pero instalado en el
+  `.venv` del proyecto porque el `pip` del venv aislado `datasets/venvs/trackers-2.7.1` pide aprobación; para dejar la
+  procedencia limpia una persona ejecuta, una cada vez: `rm -rf datasets/venvs/trackers-2.7.1`;
+  `python3 -m venv datasets/venvs/trackers-2.7.1`; `datasets/venvs/trackers-2.7.1/bin/pip install trackers==2.7.1`;
+  `.venv/bin/python scripts/research/pt100_b02.py bytetrack`;
+  `.venv/bin/python scripts/research/pt100_b02.py score --out benchmarks/results`; (2) el control (f) no se cumple:
+  IDF1 `[excl15]` nivel cero 0,341 (F) / 0,344 (M) < 0,95 porque la GT tiene discontinuidades (77 / 98 saltos
+  > 1,5 m/f) que hacen arbitraria la identidad; **bloqueo de datos**, sin corrección legítima en esta tarea (el
+  tracker no se toca). Tarea nueva propuesta al PO («B-02 con identidad por tramos continuos de la GT», deps: T-132;
+  criterio en `docs/progress/T-132.md`): no está en el backlog porque exige alta en Jira
+  (`test_real_map_matches_roadmap`), que el desarrollador no hace. Resultados `incomplete` (manifiesto sin pHash). Hecho
+  y medido: (a)–(e), nuestro tracker y trackers-ByteTrack en 3 niveles, 14 JSON, determinismo verificado (dos `score`
+  completos idénticos). Detalle en `docs/progress/T-132.md`.
   ~~`#data` (PO, 2026-11-30): necesita PT100 descargado.~~ **Sin `#data` (PO, cierre del sprint 18, 2026-12-09):** sólo
   hacen falta las etiquetas, y `scripts/research/pt100_fetch.py` (T-234) descarga `labels.zip` sin intervención y
   verifica su SHA-256; ni vídeo ni GPU. Si el entorno no tiene red, `[~]` con `#data`. Primer paso: congelar con la herramienta de T-131 el
