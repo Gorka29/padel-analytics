@@ -53,7 +53,7 @@ class Clip:
     unit: str
     split: str
     frames: tuple[int, int]  # [inicio, fin], ambos incluidos
-    video: str
+    video: str | None  # None: clip sólo de etiquetas (T-132); sólo se congela con `phash=False`
     labels: tuple[str, ...]
 
 
@@ -133,9 +133,10 @@ def parse_spec(data: Any, root: Path | None = None) -> Spec:
         if cid in seen:
             raise SpecError(f"spec: clip {cid}: `id` repetido")
         seen.add(cid)
-        for key in ("unit", "video"):
-            if not isinstance(c.get(key), str) or not c[key]:
-                raise SpecError(f"spec: clip {cid}: falta `{key}`")
+        if not isinstance(c.get("unit"), str) or not c["unit"]:
+            raise SpecError(f"spec: clip {cid}: falta `unit`")
+        if "video" not in c or not (c["video"] is None or (isinstance(c["video"], str) and c["video"])):
+            raise SpecError(f"spec: clip {cid}: falta `video` (texto, o null en un clip sólo de etiquetas)")
         if c.get("split") not in SPLITS:
             raise SpecError(f"spec: clip {cid}: `split` debe ser uno de {SPLITS}, no {c.get('split')!r}")
         fr = c.get("frames")
@@ -148,7 +149,7 @@ def parse_spec(data: Any, root: Path | None = None) -> Spec:
         if len(set(lab)) != len(lab):
             raise SpecError(f"spec: clip {cid}: `labels` con rutas repetidas")
         if root is not None:
-            for rel in [c["video"], *lab]:
+            for rel in [r for r in (c["video"], *lab) if r is not None]:
                 check_rel_path(rel, root, f"spec: clip {cid}")
         clips.append(Clip(cid, c["unit"], c["split"], (fr[0], fr[1]), c["video"], tuple(sorted(lab))))
     return Spec(name, version, unit, step, tuple(sorted(clips, key=lambda x: x.id)))
@@ -184,7 +185,7 @@ def build_manifest(spec: Spec, root: Path) -> dict[str, Any]:
     for c in spec.clips:
         clips.append({
             "id": c.id, "unit": c.unit, "split": c.split, "frames": list(c.frames),
-            "video": _file_entry(c.video, root, c.id),
+            "video": _file_entry(c.video, root, c.id) if c.video is not None else None,
             "labels": [_file_entry(p, root, c.id) for p in c.labels],
         })
     return {"schema": MANIFEST_SCHEMA, "set": spec.set, "version": spec.version,
@@ -198,6 +199,8 @@ def check_leaks(manifest: dict[str, Any]) -> list[str]:
     videos: dict[str, dict[str, set[str]]] = {}
     for c in manifest["clips"]:
         units.setdefault(c["unit"], set()).add(c["split"])
+        if c["video"] is None:  # clip sólo de etiquetas: la fuga por unidad sigue valiendo
+            continue
         videos.setdefault(c["video"]["sha256"], {}).setdefault(c["split"], set()).add(c["video"]["path"])
     kind = "partido" if manifest["split_unit"] == "match" else "sesión"
     for u, sp in sorted(units.items()):
@@ -228,7 +231,7 @@ def trained_on_leaks(trained_on: Iterable[str], man: dict[str, Any], split: str)
                        f"{split} (clips {ids})")
             continue
         for c in clips:
-            if entry in (c["id"], c["unit"], c["video"]["sha256"]):
+            if entry in (c["id"], c["unit"], c["video"]["sha256"] if c["video"] else None):
                 out.append(f"fuga: el adaptador declara trained_on {entry!r}, que es el clip "
                            f"{c['id']} (unidad {c['unit']}) del split {split}")
     return out
@@ -304,6 +307,10 @@ def freeze(spec: Spec, root: str | Path, *, frames: FrameSource | None = None,
            phash: bool = True) -> dict[str, Any]:
     """Construye el manifiesto, comprueba fugas y casi-duplicados. No escribe nada."""
     root = Path(root)
+    if phash:
+        for c in spec.clips:
+            if c.video is None:
+                raise SpecError(f"clip {c.id}: sin vídeo no hay pHash (congela con --no-phash)")
     manifest = build_manifest(spec, root)
     leaks = check_leaks(manifest)
     if leaks:
@@ -388,7 +395,10 @@ def _validate_manifest(m: Any, path: str | Path) -> dict[str, Any]:
         if not (isinstance(c.get("unit"), str) and c.get("split") in SPLITS
                 and isinstance(c.get("frames"), list) and isinstance(c.get("labels"), list)):
             raise SpecError(f"manifiesto: clip {cid}: campos malformados")
-        _check_entry(c.get("video"), f"clip {cid} vídeo")
+        if "video" not in c:
+            raise SpecError(f"manifiesto: clip {cid}: falta `video`")
+        if c["video"] is not None:
+            _check_entry(c["video"], f"clip {cid} vídeo")
         for e in c["labels"]:
             _check_entry(e, f"clip {cid} etiquetas")
     return m
@@ -442,13 +452,19 @@ def verify_loaded(man: dict[str, Any], spec_path: str | Path, root: str | Path) 
         for key, actual in (("unit", c.unit), ("split", c.split), ("frames", list(c.frames))):
             if m.get(key) != actual:
                 probs.append(f"clip {cid}: {key} cambiado (manifiesto {m.get(key)!r}, spec {actual!r})")
-        entries: list[tuple[str, Any]] = [("vídeo", m.get("video"))]
+        entries: list[tuple[str, Any]] = [("vídeo", m.get("video"))] if m.get("video") else []
         mlabels = m.get("labels") if isinstance(m.get("labels"), list) else []
         if sorted(e.get("path") for e in mlabels if isinstance(e, dict)) != sorted(c.labels):
             probs.append(f"clip {cid}: la lista de etiquetas cambió respecto al manifiesto")
         entries += [("etiquetas", e) for e in mlabels]
-        paths = {c.video: "vídeo", **dict.fromkeys(c.labels, "etiquetas")}
-        if not isinstance(m.get("video"), dict) or m["video"].get("path") != c.video:
+        paths = {**({c.video: "vídeo"} if c.video is not None else {}),
+                 **dict.fromkeys(c.labels, "etiquetas")}
+        if c.video is None and m.get("video") is not None:
+            probs.append(f"clip {cid}: vídeo quitado (la spec no lo tiene y el manifiesto sí)")
+        elif c.video is not None and m.get("video") is None:
+            probs.append(f"clip {cid}: vídeo añadido (la spec lo tiene y el manifiesto no)")
+        elif c.video is not None and (not isinstance(m.get("video"), dict)
+                                      or m["video"].get("path") != c.video):
             probs.append(f"clip {cid}: la ruta del vídeo cambió respecto al manifiesto")
         for rel, kind in paths.items():
             full = check_rel_path(rel, root, f"clip {cid}")

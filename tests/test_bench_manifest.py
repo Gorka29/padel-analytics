@@ -546,7 +546,8 @@ def test_verify_rejects_empty_frames_hashed(ds):
 
 @pytest.mark.parametrize("edit", [
     lambda m: m["clips"].__setitem__(0, 5),
-    lambda m: m["clips"][0].update(video=None),
+    lambda m: m["clips"][0].update(video={"path": 3}),  # T-132: `video: null` ya es legal (clip sin vídeo)
+    lambda m: m["clips"][0].pop("video"),
     lambda m: m["clips"][0].update(labels=[{"path": 3}]),
     lambda m: m.update(phash=7),
 ])
@@ -600,3 +601,117 @@ def test_cli_oserror_exits_2(ds, capsys, monkeypatch):
     monkeypatch.setattr(manm, "verify", lambda *a: (_ for _ in ()).throw(PermissionError("denegado")))
     assert verify_cli(tmp / "m.json", sp, root) == 2
     assert "denegado" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------- T-132: manifiestos sólo de etiquetas (SC1-SC3)
+
+
+def build_label_only(root: Path) -> dict:
+    """Dos clips `video: null` (F train, M test) con una etiqueta cada uno (como PT100)."""
+    (root / "labels").mkdir(parents=True, exist_ok=True)
+    clips = []
+    for unit, split in (("FinalF", "train"), ("FinalM", "test")):
+        lab = f"labels/{unit}_1.jsonl"
+        frames = [FrameDetections(k, k / FPS, [], None) for k in range(20)]
+        write_detections(root / lab, DetectionsHeader(fps=FPS, image_size=(1280, 720)), frames)
+        clips.append({"id": f"{unit}_1", "unit": unit, "split": split, "frames": [0, 19],
+                      "video": None, "labels": [lab]})
+    return {"schema": manm.SPEC_SCHEMA, "set": "LAB-FM", "version": "v1", "split_unit": "match",
+            "phash_step": 10, "clips": clips}
+
+
+@pytest.fixture
+def lab(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    spec = build_label_only(root)
+    return root, spec, write_spec(tmp_path / "spec.json", spec), tmp_path
+
+
+def test_sc1_label_only_manifest_freezes_and_verifies(lab, capsys):
+    root, spec, sp, tmp = lab
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 0
+    man = tmp / "o" / "LAB-FM@v1.json"
+    m = json.loads(man.read_text())
+    assert m["phash"] is None and [c["video"] for c in m["clips"]] == [None, None]
+    capsys.readouterr()
+    assert verify_cli(man, sp, root) == 0
+    assert "pHash" in capsys.readouterr().err
+    p = root / spec["clips"][1]["labels"][0]
+    b = bytearray(p.read_bytes())
+    b[40] ^= 1
+    p.write_bytes(bytes(b))
+    assert verify_cli(man, sp, root) == 1
+    err = capsys.readouterr().err
+    assert err.count("error:") == 1 and spec["clips"][1]["labels"][0] in err
+
+
+def test_sc2_without_no_phash_names_the_clip(lab, capsys):
+    root, spec, sp, tmp = lab
+    assert freeze_cli(sp, root, tmp / "o") == 2
+    err = capsys.readouterr().err
+    assert "sin vídeo no hay pHash" in err and spec["clips"][0]["id"] in err
+    with pytest.raises(manm.SpecError, match="FinalF_1"):
+        manm.freeze(manm.load_spec(sp, root), root)
+
+
+def test_sc2_video_added_or_removed_is_a_discrepancy(lab):
+    root, spec, sp, tmp = lab
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 0
+    man = tmp / "o" / "LAB-FM@v1.json"
+    (root / "videos").mkdir()
+    (root / "videos" / "f.mp4").write_bytes(b"x" * 64)
+    spec["clips"][0]["video"] = "videos/f.mp4"  # la spec añade un vídeo que el manifiesto no tiene
+    write_spec(sp, spec)
+    probs = manm.verify(man, sp, root)
+    assert any("FinalF_1" in p and "vídeo añadido" in p for p in probs)
+    # al revés: manifiesto con vídeo, spec sin él
+    assert freeze_cli(sp, root, tmp / "o2", "--no-phash") == 0
+    man2 = tmp / "o2" / "LAB-FM@v1.json"
+    spec["clips"][0]["video"] = None
+    write_spec(sp, spec)
+    assert any("FinalF_1" in p and "vídeo quitado" in p for p in manm.verify(man2, sp, root))
+
+
+def test_sc2_unit_leak_still_applies_without_video(lab, capsys):
+    root, spec, sp, tmp = lab
+    spec["clips"][1]["unit"] = "FinalF"  # la misma unidad en train y test
+    write_spec(sp, spec)
+    assert freeze_cli(sp, root, tmp / "o", "--no-phash") == 1
+    assert "fuga" in capsys.readouterr().err
+
+
+def test_sc2_trained_on_ignores_null_videos(lab):
+    root, _, sp, _tmp = lab
+    man = manm.freeze(manm.load_spec(sp, root), root, phash=False)
+    assert manm.trained_on_leaks(["FinalF"], man, "test") == []
+    assert manm.trained_on_leaks(["FinalM_1"], man, "test") != []
+    assert manm.check_leaks(man) == []
+
+
+def test_sc3_run_passes_video_none_to_the_adapter(lab):
+    from types import SimpleNamespace
+
+    from padel.bench import run as runm
+
+    root, _, sp, _ = lab
+    man = manm.freeze(manm.load_spec(sp, root), root, phash=False)
+    (ci,) = runm._clip_inputs(man, SimpleNamespace(split="test", seed=1), root)
+    assert ci.id == "FinalM_1" and ci.video is None and ci.frames == (0, 19)
+
+
+def test_sc3_score_with_label_only_manifest_is_incomplete(lab, monkeypatch):
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: {"sha": "a" * 40, "dirty": False})
+    root, spec, sp, tmp = lab
+    assert freeze_cli(sp, root, tmp / "man", "--no-phash") == 0
+    hdr = DetectionsHeader(fps=FPS, image_size=(1280, 720))
+    write_detections(tmp / "pred.jsonl", hdr, [FrameDetections(k, k / FPS, [], None) for k in range(20)])
+    gt = root / spec["clips"][1]["labels"][0]
+    argv = ["bench", "score", "--gt", str(gt), "--pred", str(tmp / "pred.jsonl"), "--suite", "ball@v1",
+            "--dataset", "LAB-FM@v1", "--model", "m", "--host", "h", "--components", "tracking",
+            "--out", str(tmp / "r"), "--manifest", str(tmp / "man" / "LAB-FM@v1.json"),
+            "--spec", str(sp), "--data-root", str(root)]
+    assert main(argv) == 0
+    (p,) = (tmp / "r").iterdir()
+    res = json.loads(p.read_text())
+    assert res["status"] == "incomplete" and "manifiesto sin control pHash" in res["notes"]
