@@ -1,7 +1,7 @@
 {
-  "id": 18,
-  "goal": "PadelTracker100 utilizable como referencia: fijar la convención de location_m frente a la nuestra (>= 95 % de posiciones de jugador dentro de [0,10]x[0,20] m por clip), la cobertura de la homografía y la reconciliación de conteos con el paper (T-234), para desbloquear T-132 y T-039. Sin GPU ni vídeo; sólo labels.zip y scripts.zip de Zenodo.",
+  "id": 19,
+  "goal": "Primer benchmark de tracking (B-02) sobre datos reales: nuestro tracker frente a trackers-ByteTrack con las posiciones GT de PadelTracker100 (manifiesto congelado, identidad GT derivada y declarada, detecciones simuladas a 3 niveles, IDF1/HOTA/IDsw con IC95 dentro de extent), en CPU y sin vídeo (T-132).",
   "start": "2026-12-09",
   "end": "2026-12-16",
-  "tasks": ["T-234"]
+  "tasks": ["T-132"]
 }
