@@ -715,3 +715,14 @@ def test_sc3_score_with_label_only_manifest_is_incomplete(lab, monkeypatch):
     (p,) = (tmp / "r").iterdir()
     res = json.loads(p.read_text())
     assert res["status"] == "incomplete" and "manifiesto sin control pHash" in res["notes"]
+
+
+def test_status_checks_flags_null_video_even_with_phash(lab):
+    root, _, sp, _ = lab
+    man = manm.freeze(manm.load_spec(sp, root), root, phash=False)
+    assert man["phash"] is None
+    ds = f"{man['set']}@{man['version']}"
+    assert manm.status_checks(man, sp, root, ds)["incomplete"] == ["manifiesto sin control pHash"]
+    man["phash"] = {"step": 1}  # manifiesto manipulado: declara pHash pero un clip no tiene vídeo
+    checks = manm.status_checks(man, sp, root, ds)
+    assert any("sin vídeo" in r and "FinalM_1" in r for r in checks["incomplete"])

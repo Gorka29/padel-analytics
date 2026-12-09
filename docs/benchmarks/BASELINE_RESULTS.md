@@ -83,11 +83,26 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   `[excl15]` del nivel cero es 0,9887 (F, 78 tramos) y 0,9866 (M, 99 tramos), sólo diagnóstico.
 - **Control (f): NO se cumple** (IDF1 `[excl15]`, nivel cero, `b_y` = 20: 0,3411 F y 0,3444 M, frente a ≥ 0,95).
   IDsw de nivel cero por causa (F; M): cambio de lado GT a ≤ 2 s 8; 9. Hueco o ≠ 4 a ≤ 1 s 0; 18. Par a < 1,5 m 0; 0.
-  Discontinuidad GT a ≤ 1 s 83; 123. Otro 3; 19. La causa dominante es la GT, no el tracker.
+  Discontinuidad GT a ≤ 1 s 83; 123. Otro 3; 19. Es **consistente con** que la GT sea la causa dominante, pero no lo
+  prueba: el IDF1 por tramos usa 78 / 99 biyecciones independientes y por eso no distingue cambios de identidad
+  dentro de un tramo; y en M quedan 37 IDsw no atribuibles a la GT (18 hueco o ≠ 4, 19 otro).
 - **Offset −1 entre homografía y pose:** la entrada de homografía con `image_id = k` lleva las anotaciones de la imagen
   de pose `k − 1`. Se une por id de anotación (`H · tobillos` = `location_m` a 4 mm).
 - **Sesgo de posición** del tracker frente a la GT: mediana 0,26–0,27 m (tobillo elevado 8 cm, ADR-005, frente a la
-  proyección al suelo); no se corrige.
+  proyección al suelo); no se corrige. Con umbral de 0,5 m afecta a TP, MOTA, DetA y LocA (no está medido cuánto
+  a cada una); el p95 en nivel `fuerte` (0,437–0,438 m) ya roza el umbral.
+- **Los falsos positivos simulados no se penalizan.** Por diseño (`docs/designs/T-132.md` §3 y §5), todos los FP de
+  `medio` y `fuerte` caen fuera de `extent` (fuera de pista y reflejos con `y < 0` en PT100) y la zona ignorada descarta
+  toda predicción sin pareja fuera de `extent`. La columna «Falsos positivos» de la tabla de niveles **no actúa sobre
+  FP ni MOTA**: la caída de MOTA de `cero` a `medio`/`fuerte` sale sólo de los fallos. Los FP sí pueden alterar las
+  asociaciones del tracker (IDsw), pero no cuentan como FP, así que esta B-02 **no puede comparar la precisión** de
+  trackers frente a FP; sólo continuidad de identidad ante fallos y ruido. Medir precisión pide FP dentro de pista:
+  trabajo nuevo.
+- **IC95 y fila (e).** El IC percentil de IDF1/HOTA es asimétrico (el valor puntual queda cerca del extremo inferior
+  porque la biyección se recalcula en cada remuestreo): «exacto» vale para la descomposición aditiva del IDF1, no para
+  el IC. Los ΔIDF1 de la fila (e) (−0,017 F, −0,037 M) no llevan IC y los IC95 de las dos filas se solapan: según el
+  protocolo **no es una diferencia medida**.
+- **Manifiestos.** F se puntúa con `PT100-z17020011-MF@v1` y M con `PT100-z17020011-FM@v1` (cada clip como `test`).
 
 ### Tablas (`pt100_b02.py table`)
 

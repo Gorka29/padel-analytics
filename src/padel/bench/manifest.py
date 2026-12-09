@@ -491,6 +491,12 @@ def status_checks(man: dict[str, Any], spec_path: str | Path, root: str | Path,
     if dataset != f"{man['set']}@{man['version']}":
         probs.append(f"dataset {dataset!r} ≠ manifiesto {man['set']}@{man['version']}")
     checks: dict[str, list[str]] = {"invalid_leak": leaks, "invalid_manifest": probs}
+    reasons = []
     if man.get("phash") is None:
-        checks["incomplete"] = ["manifiesto sin control pHash"]
+        reasons.append("manifiesto sin control pHash")
+    nulls = [str(c.get("id")) for c in man.get("clips", []) if c.get("video") is None]
+    if nulls and man.get("phash") is not None:  # sin phash, el primer motivo ya lo cubre
+        reasons.append("clips sin vídeo (sin pHash): " + ", ".join(nulls))
+    if reasons:
+        checks["incomplete"] = reasons
     return checks
