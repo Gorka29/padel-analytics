@@ -169,7 +169,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho 2026-11-29 en la línea de `main` (`tests/test_tracking_players.py`, `tests/player_scenarios.py`;
   métricas en `docs/PROGRESS.md`). La implementación paralela de `auto/dev` (velocidad ≤ 8 m/s y
   extrapolación amortiguada) se descartó al integrar; sus entradas del diario se conservan.
-- [ ] T-009 — Descriptor de apariencia (re-ID) real para el tracker (deps: T-002, T-132)
+- [ ] T-009 — Asociación por apariencia (re-ID) en el tracker, probada con descriptores simulados en `padel.sim` (deps: T-002)
   Hallado en T-002 (las dos líneas paralelas lo midieron):
   - `auto/dev`: compañeros que coinciden en el mismo punto y se paran son ambiguos sólo con geometría
     (control: ≥ 3/20 intercambios); con apariencia, 0/20.
@@ -182,6 +182,37 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fotogramas, así que no puede medir un descriptor de apariencia. La segunda mitad del criterio pide un B-02 con
   imágenes (PadelVic con T-134, o vídeo propio con T-120). Cuando T-132 se cierre, el PO decide si T-009 se divide
   (la parte de `padel.sim` sí es elegible) o espera.
+  **División (PO, groom del sprint 19, 2026-12-09).** T-132 está parada con `needs-human` (PR #89) y ya se sabe lo que
+  aporta a T-009: su B-02 no tiene fotogramas. Por eso T-009 se queda **sólo con la parte de `padel.sim`** (asociación
+  por apariencia en el tracker, probada con descriptores simulados) y deja de depender de T-132. El descriptor real
+  (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes pasan a **T-241**
+  (alta pendiente de su clave de Jira, sin casilla; deps: T-009, y T-134 o T-120 para tener imágenes). Todo en CPU, sin
+  datos ni GPU; «antes» = `main` al partir; cifras antes/después en `docs/progress/T-009.md`. Criterio:
+  (a) **Descriptor simulado, declarado.** Cada jugador P1–P4 y cada persona de `extra_people` tiene un vector latente
+  fijo (dimensión, semilla y ruido escritos en el diario y en el código); cada detección lleva el latente más ruido. El
+  nivel «ruidoso» se elige para que un descriptor suelto, asignado al latente más cercano, acierte el jugador entre el
+  70 % y el 90 % de las veces (la cifra medida va al diario): la apariencia ayuda pero no resuelve sola.
+  (b) **Sin descriptor, nada cambia.** Si las detecciones no traen descriptor, `track_players` da exactamente la salida
+  de `main` (test en el mismo proceso, como T5/T6 de T-223, sin huella de bits). Si el descriptor viaja en
+  `detections.jsonl`, es un campo opcional y un fichero v1 sin él se lee igual (test de ida y vuelta).
+  (c) **Barrido de `main`.** `scripts/experiments/sweep_player_tracker.py` (versionado, con una opción nueva de
+  descriptores; sin ella la salida es la de hoy), semillas 0–19: con descriptores ruidosos, `cruce_ocluido` con 2 px
+  pasa de 5/20 casos con error de identidad a **0/20**, y ninguna de las 9 celdas (3 escenarios × 0/1/2 px) sube casos
+  con error ni detecciones perdidas frente al «antes».
+  (d) **Caso «coinciden y se paran»** (medido en `auto/dev`): escenario nuevo versionado en el barrido en el que dos
+  compañeros llegan al mismo punto (≤ 0,1 m), se quedan quietos 1 s y salen en direcciones de semilla. Sólo con
+  geometría debe dar ≥ 3/20 casos con error (si no, el escenario no discrimina: se ajusta **antes** de medir con
+  descriptores y el diario lo dice); con descriptores ruidosos, 0/20.
+  (e) **Controles negativos.** Descriptores no informativos (el mismo vector para todos): cada celda igual que sólo
+  geometría. Descriptores engañosos (10 % de las detecciones con el latente de otro jugador, semilla fija): ninguna
+  celda peor que sólo geometría.
+  (f) **Reserva de QA:** semillas 20–39, que el desarrollador no mide: `cruce_ocluido` 2 px con descriptores ruidosos
+  ≤ 1/20 y (d) ≤ 1/20.
+  (g) **Sin regresión:** los tests de T-002 (`tests/test_tracking_players.py`) en verde sin tocar sus aserciones (0
+  cambios de identidad, error medio < 5 cm sin ruido, cambio de lado con ±1 s); CPU de `track_players` en el rally de
+  60 s de `player_scenarios.rally` con descriptores ≤ 2× sin ellos (mediana de 5 repeticiones); dos ejecuciones del
+  barrido dan la misma salida.
+  Si (c) y (e) no se cumplen a la vez: `[~]` con la tabla de variantes probadas y la apariencia apagada por defecto.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
@@ -257,6 +288,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fuera de los tramos ambiguos. Si no llega, se mide la causa y se informa, la tarea queda `[~]` y **no se toca el
   tracker** dentro de esta tarea (sería trabajo nuevo, regla 6). Dos ejecuciones dan el mismo JSON.
   Consecuencia para T-009: su segunda mitad («mejora de IDF1 en B-02») necesita fotogramas, y este B-02 no los tiene.
+  **Decisiones (PO, groom del sprint 19, 2026-12-09), a las preguntas de QA del PR #89:**
+  - **Control (f): bloqueo de datos aceptado.** La GT de PT100 tiene saltos de > 1,5 m/f (77 en F, 98 en M) que hacen
+    arbitraria cualquier identidad global, así que IDF1 0,341/0,344 no mide el tracker. (f) no se rebaja dentro de
+    T-132: la tarea se cierra `[~]` con ese motivo y el `[x]` llega con T-240.
+  - **Se acepta la tarea propuesta, como T-240** (alta pendiente de su clave de Jira, sin casilla, como T-233 y
+    T-236–T-239): «B-02 con identidad por tramos continuos de la GT» (deps: T-234; no se diseña hasta que el PR #89 de
+    T-132 esté mergeado, porque usa su código). Todo en CPU, sin vídeo y sin tocar `src/padel/tracking/`. Criterio:
+    (a) `gt_identity` marca los cortes de la GT (salto > 1,5 m/f) y el diario da su número por clip (hoy 77 F / 98 M);
+    (b) IDF1, HOTA e IDsw con biyección por tramo continuo, con IC95 por bootstrap por bloques de 900 f, para nuestro
+    tracker y trackers-ByteTrack en los 3 niveles y los 2 clips, en `benchmarks/results/` (`padel-bench-result/v1`) y
+    en `BASELINE_RESULTS.md`; (c) control: nivel cero, `b_y` = 20, IDF1 por tramos `[excl15]` ≥ 0,95 por clip (el
+    diagnóstico de T-132 da 0,9887 F y 0,9866 M); (d) los falsos positivos simulados caen también dentro de pista (el
+    HIGH declarado en la revisión interna de T-132) y la tabla da FP/MOTA con ellos; (e) dos ejecuciones de `score` dan
+    los mismos JSON, generados desde un árbol limpio (`git.dirty: false`). Al cerrarse T-240, T-132 pasa a `[x]`.
+  - **trackers-ByteTrack** se instaló en el `.venv` del proyecto y no en el venv aislado que pide el criterio (d): la
+    procedencia limpia (órdenes en la tarea y en `BASELINE_RESULTS.md` de la rama del PR #89) y quitar `needs-human` del PR #89 (HIGH: los 14 JSON se
+    regeneraron con el árbol sucio) son del usuario. Si acepta la desviación del `.venv`, basta con regenerar desde un
+    árbol limpio y quitar la etiqueta.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
