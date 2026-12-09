@@ -10,7 +10,7 @@
   "weights_sha256": null,
   "version": "2.7.1",
   "license": "Apache License 2.0",
-  "pip_freeze_sha256": "da05abb3c8da825889ada3d54ee2e6fe5547156c2d1767cf1b64c759de3afb6c"
+  "pip_freeze_sha256": "e9073fd50a8256bc7eadd041b82b7f2ff2b67e7fe257762bd56e6268c84b9736"
  },
  "host": {
   "name": "mac",
@@ -21,8 +21,8 @@
   "trt": null
  },
  "git": {
-  "sha": "662fe0c4b2fba6a5f0d44d9750da0334355b0239",
-  "dirty": true
+  "sha": "253456915ccbbae1d4455485fcab153b7860cb6d",
+  "dirty": false
  },
  "metrics": {
   "track_IDF1": {
@@ -122,8 +122,8 @@
    }
   }
  },
- "status": "invalid_environment",
- "notes": "B-02 PT100 FinalF_1 nivel fuerte trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_HOTA fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; árbol de git con cambios sin commit; manifiesto sin control pHash",
+ "status": "incomplete",
+ "notes": "B-02 PT100 FinalF_1 nivel fuerte trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_HOTA fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
@@ -145,8 +145,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "376e17f067d60c41a855b086dd85ecf99a3b9833f4c256c890f44f123d2a8ebc",
-   "count": 42
+   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
+   "count": 15
   },
   "seeds": {
    "simdet": 132,
