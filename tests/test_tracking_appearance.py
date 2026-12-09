@@ -24,7 +24,7 @@ from test_tracking_players import _crossing
 from padel.court import CourtCalibration
 from padel.detections_io import DetectionsHeader, frame_to_dict, read_detections, write_detections
 from padel.sim import Camera, player_bbox
-from padel.tracking.players import PlayerTracker
+from padel.tracking.players import PlayerTracker, track_players
 from padel.types import PLAYER_IDS, TEAMS
 
 
@@ -129,6 +129,7 @@ def _meet(cam, mode, seed=MEET_SEED, noise=2.0):
 
 
 def _track(calib, frames, **kw):
+    kw.setdefault("appearance", True)  # apagada por defecto (T-009 [~]); los tests la piden
     tr = PlayerTracker(calib, **kw)
     for fd in frames:
         tr.update(fd)
@@ -190,7 +191,7 @@ def test_a4_prototype_learns_only_when_reliable(cam, calib):
     """T-A4: un track a menos de 1 m de otro, o en un episodio abierto, no cambia `embedding` ni
     `n_emb`; uno aislado sí."""
     _, truth, frames = _meet(cam, "ruidosos", 3, noise=0.0)
-    tr = PlayerTracker(calib)
+    tr = PlayerTracker(calib, appearance=True)
     dist = np.linalg.norm(truth["P1"] - truth["P2"], axis=1)
     learned_alone = frozen_close = frozen_episode = 0
     for k, fd in enumerate(frames):
@@ -280,6 +281,17 @@ def test_b2_descriptors_ignored_or_uninformative_are_identical(cam, calib):
         for make in (lambda m: _cross9(cam, m), lambda m: _meet(cam, m)):
             ref = _track(calib, make("ninguno")[2]).result()
             _same(_track(calib, make(mode)[2]).result(), ref)
+
+
+def test_default_tracker_ignores_descriptors(cam, calib):
+    """T-009 [~]: la apariencia está apagada por defecto; con descriptores el tracker por defecto es el geométrico."""
+    frames = _meet(cam, "ruidosos")[2]
+    with_desc = track_players(calib, frames)
+    for fd in frames:
+        for d in fd.players:
+            d.embedding = None
+    _same(with_desc, track_players(calib, frames))
+    assert PlayerTracker(calib).appearance is False
 
 
 def test_b3_detections_jsonl_v1_without_and_with_descriptors(cam, calib, tmp_path):

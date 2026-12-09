@@ -24,11 +24,11 @@ from padel.tracking.players import track_players
 REPS = 5
 
 
-def median_cpu(calib, frames) -> float:
+def median_cpu(calib, frames, **kw) -> float:
     runs = []
     for _ in range(REPS):
         t0 = time.process_time()
-        track_players(calib, frames)
+        track_players(calib, frames, **kw)
         runs.append(time.process_time() - t0)
     return statistics.median(runs)
 
@@ -41,7 +41,7 @@ def main(seconds: float = 60.0) -> float:
     plain = add_ankle_noise(detections(cam, t, truth, tag_origin=True), 1.0, 0)
     desc = add_descriptors(add_ankle_noise(detections(cam, t, truth, tag_origin=True), 1.0, 0), "ruidosos", 0, 4)
     track_players(calib, plain)  # calentamiento
-    base, with_desc = median_cpu(calib, plain), median_cpu(calib, desc)
+    base, with_desc = median_cpu(calib, plain, appearance=True), median_cpu(calib, desc, appearance=True)
     print(f"rally({seconds:.0f}) {len(t)} fotogramas, mediana de {REPS} (process_time)")
     print(f"sin descriptores: {base:.3f} s | con descriptores ruidosos: {with_desc:.3f} s | cociente {with_desc / base:.2f}")
     return with_desc / base

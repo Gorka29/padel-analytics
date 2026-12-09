@@ -138,6 +138,10 @@ if __name__ == "__main__":
                     help="descriptores simulados (T-009); sin la opción, el barrido de siempre")
     ap.add_argument("--seeds", default="0-19", help="rango de semillas, p. ej. 0-19 (por defecto)")
     ap.add_argument("--no-appearance", action="store_true", help="apariencia apagada en el tracker (geometría pura)")
+    ap.add_argument("--set", action="append", default=[], metavar="PARAM=VALOR",
+                    help="parámetro numérico de PlayerTracker (variantes), p. ej. --set appearance_weight=1.5")
     args = ap.parse_args()
-    main(parse_seeds(args.seeds), args.descriptors,
-         {"appearance": False} if args.no_appearance else None)
+    # la apariencia está apagada por defecto en el tracker (T-009 [~]): el barrido la enciende con --descriptors
+    kw = {"appearance": args.descriptors is not None and not args.no_appearance}
+    kw.update({k: float(v) for k, v in (s.split("=", 1) for s in args.set)})
+    main(parse_seeds(args.seeds), args.descriptors, kw or None)

@@ -21,8 +21,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
      jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
      un jugador que ha dejado de verse.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
-  6. Apariencia opcional (T-009; `appearance=True` y descriptores en las detecciones; sin
-     descriptores no se ejecuta nada de esto, y con `appearance=False` se ignoran):
+  6. Apariencia opcional (T-009; hay que pedirla con `appearance=True` y las detecciones deben
+     traer descriptor; está APAGADA por defecto. Sin descriptores no se ejecuta nada de esto, y
+     con `appearance=False` se ignoran):
        - cada identidad tiene un prototipo unitario que sólo aprende de asociaciones fiables
          (nadie a menos de `appearance_iso_m`, fuera de un episodio de ambigüedad);
        - se suma al coste `w_eff · warm · (1 − cos)`, DESPUÉS de la puerta y del clutter: sólo
@@ -214,7 +215,9 @@ class PlayerTracker:
         motion_sigma: float = 2.5,
         clutter_inside: float = 1e-4,
         clutter_outside: float = 0.05,
-        appearance: bool = True,  # False = ignorar los descriptores (geometría pura)
+        # False (por defecto) = ignorar los descriptores (geometría pura). Apagado en T-009: con descriptores
+        # engañosos el diseño (peso 2) no cumple el control (e) en las 9 celdas; ver docs/progress/T-009.md.
+        appearance: bool = False,
         appearance_iso_m: float = 1.0,  # el prototipo sólo aprende si nadie más está a menos de esto
         appearance_n_max: int = 30,  # tope de la media incremental del prototipo
         appearance_warm: int = 10,  # observaciones para que el prototipo pese entero
