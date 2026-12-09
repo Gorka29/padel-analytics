@@ -223,6 +223,27 @@ def tracking_metrics(frames: list[TrackFrame]) -> dict[str, float]:
     return {**hota(frames), **identity(frames), **clear(frames)}
 
 
+def idsw_frames(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> list[int]:
+    """Posición (en `frames`) de cada ID switch de `clear`, con su misma pasada (T-132: diagnóstico del control)."""
+    ng, _, idx = _index(frames)
+    last = np.full(ng, -1)
+    prev = np.full(ng, -1)
+    out: list[int] = []
+    for k, (f, (gi, pi)) in enumerate(zip(frames, idx, strict=True)):
+        if len(gi) == 0 or len(pi) == 0:
+            continue
+        score = f.sim + 1000.0 * (prev[gi][:, None] == pi[None, :])
+        score[f.sim < threshold - _EPS] = 0
+        r, c = linear_sum_assignment(-score)
+        ok = f.sim[r, c] >= threshold - _EPS
+        g_m, p_m = gi[r[ok]], pi[c[ok]]
+        out += [k] * int(((last[g_m] >= 0) & (last[g_m] != p_m)).sum())
+        last[g_m] = p_m
+        prev = np.full(ng, -1)
+        prev[g_m] = p_m
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Bootstrap por bloques (T-132, ADR-021). Para clips largos sin rallies marcados (PT100): el bloque es una ventana
 # de 900 f (30 s a 30 fps). Cada métrica se descompone en partes aditivas por bloque; un remuestreo suma las

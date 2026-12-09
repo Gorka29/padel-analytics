@@ -140,7 +140,8 @@ def load_clip(hom_path: str | Path, pose_path: str | Path, name: str = "") -> Pt
     for pl in frames.values():
         pl.sort(key=lambda p: p.ann_id)
     loc_without_pose = sum(len(set(e["location_m"]) - matched.get(iid, set())) for iid, e in by_image.items())
-    counts = {"images_pose": len(images), "hom_entries": len(hom), "hom_duplicate_entries": dup,
+    counts = {"images_pose": len(images), "hom_images": len(by_image), "hom_entries": len(hom),
+              "hom_duplicate_entries": dup,
               "loc_keys_without_pose": loc_without_pose, "pose_without_loc": pose_without_loc,
               "frame_index_mismatch": index_mismatch}
     return Pt100Clip(name or Path(pose_path).stem, frames, lo, hi, H, extent, sizes.pop(), counts)
