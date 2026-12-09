@@ -10,12 +10,15 @@ import pytest
 from player_scenarios import (
     DESC_DIM,
     DESC_SIGMA,
+    FPS,
+    HOME,
     add_ankle_noise,
     add_descriptors,
     desc_latent,
     detections,
     meet_and_stop,
     origin_report,
+    segment,
     wander,
 )
 from player_scenarios import times as _times
@@ -381,6 +384,41 @@ def test_c3_mixed_descriptors_degrade_towards_geometry_never_below(cam, calib):
     _, truth, frames = _cross9(cam, "ruidosos")
     _drop_descriptors(frames, 0.5, 9)
     assert _origin(calib, truth, frames)[0]["origin"] <= geo["origin"]
+
+
+def _together_then_apart(gap):
+    """Compañeros juntos (`gap` m) desde el fotograma 0, quietos 0,5 s, que se separan sin cruzarse."""
+    n_hold, n_move, n_end = 15, 30, 30
+    t = _times((n_hold + n_move + n_end) / FPS)
+    c = np.array([5.0, 6.0])
+    a0, b0 = c - [gap / 2, 0], c + [gap / 2, 0]
+    a1, b1 = np.array([2.5, 6.0]), np.array([7.5, 6.0])
+    truth = {
+        "P1": np.vstack([np.tile(a0, (n_hold, 1)), segment(a0, a1, n_move), np.tile(a1, (n_end, 1))]),
+        "P2": np.vstack([np.tile(b0, (n_hold, 1)), segment(b0, b1, n_move), np.tile(b1, (n_end, 1))]),
+        "P3": np.tile(HOME["P3"], (len(t), 1)).astype(float),
+        "P4": np.tile(HOME["P4"], (len(t), 1)).astype(float),
+    }
+    return t, truth
+
+
+@pytest.mark.parametrize("mode", ["no_informativos_ruido", "ruidosos"])
+@pytest.mark.parametrize("gap", [0.3, 0.6])
+def test_high1_immature_prototypes_never_decide_a_swap(cam, calib, mode, gap):
+    """Ronda de revisión (HIGH-1): con los compañeros juntos desde el fotograma 0 los prototipos
+    nacen con n_emb = 1 y `_learn` no aprende dentro del episodio; separarse sin cruzarse no puede
+    producir un intercambio (salida idéntica a la geometría) con prototipos inmaduros."""
+    def frames(t, truth, seed, m):
+        fs = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+        add_descriptors(fs, m, seed, 4)
+        return add_ankle_noise(fs, 2.0, seed)
+
+    for seed in range(12):
+        t, truth = _together_then_apart(gap)
+        geo = _track(calib, frames(t, truth, seed, "ninguno"), appearance=False)
+        app = _track(calib, frames(t, truth, seed, mode))
+        assert app.swaps == [], (mode, gap, seed)
+        _same(geo.result(), app.result())
 
 
 def test_add_descriptors_modes(cam):

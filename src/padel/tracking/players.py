@@ -249,6 +249,7 @@ class PlayerTracker:
         self.meas_noise_px = meas_noise_px
         self.motion_sigma = motion_sigma
         self.appearance = appearance
+        self._warned_dim = False  # avisa una sola vez al descartar un descriptor de otra dimensión
         self._emb_dim: int | None = None  # dimensión del flujo de descriptores (la fija el primero válido)
         self.appearance_iso_m = appearance_iso_m
         self.appearance_n_max = appearance_n_max
@@ -299,6 +300,12 @@ class PlayerTracker:
         if emb.ndim != 1 or emb.size == 0 or not np.isfinite(emb).all():
             return None
         if self._emb_dim is not None and emb.size != self._emb_dim:
+            if not self._warned_dim:
+                self._warned_dim = True
+                warnings.warn(
+                    f"descriptor de dimensión {emb.size} distinta de {self._emb_dim}: se descarta (sin descriptor)",
+                    stacklevel=2,
+                )
             return None
         norm = float(np.linalg.norm(emb))
         if not np.isfinite(norm) or norm <= 1e-12:  # descriptor nulo (o norma desbordada) = sin descriptor
@@ -497,6 +504,8 @@ class PlayerTracker:
         post = [e for _, e in ep.ev[ep.post_from:]]
         if pa is None or pb is None or 1.0 - float(pa @ pb) < self.appearance_sep_lo:
             return
+        if min(ta.n_emb, tb.n_emb) < self.appearance_warm:
+            return  # prototipos inmaduros (p. ej. compañeros juntos desde el inicio): no se decide
         if len(post) < self.swap_min_obs or float(np.mean(post)) <= self.swap_min_mean:
             return
         # punto de cambio (CUSUM): el fotograma desde el que la suma de evidencia hasta el final es máxima
