@@ -88,5 +88,26 @@ def write_clip(tmp: Path, players: dict[str, np.ndarray], *, kp_sigma_px: float 
     return Synth(hp, pp, cam, Hc, truth, n)
 
 
+def memory_clip(positions: list[tuple[float, float]], n_frames: int, name: str = "Mem_1", b_y: float = 20.0):
+    """Clip en memoria con jugadores ESTÁTICOS (los mismos objetos `Player` en cada fotograma): sirve para muestras
+    grandes sin pasar por JSON. Devuelve (clip, identidad con la etiqueta = índice de la posición)."""
+    from padel.bench.gt_identity import GTIdentity
+    from padel.bench.pt100 import Player, Pt100Clip
+
+    cam = tv_camera()
+    Hc = court_homography(cam)
+    H_pt = np.array([[1.0, 0, 0], [0, -1.0, b_y], [0, 0, 1.0]]) @ Hc
+    players = []
+    for i, xy in enumerate(positions):
+        kps = np.array(player_keypoints(cam, xy), float)
+        kps[:, 2] = np.where(kps[:, 2] > 0, 2.0, 0.0)
+        loc = to_pt(apply_homography(Hc, kps[15:17, :2].mean(axis=0))[0], b_y)
+        players.append(Player(i + 1, loc, np.array(player_bbox(cam, xy)), kps))
+    clip = Pt100Clip(name, dict.fromkeys(range(n_frames), players), 0, n_frames - 1, H_pt,
+                     (0.0, 10.0, 0.0, 20.0), IMAGE, {})
+    lab = {p.ann_id: i for i, p in enumerate(players)}
+    return clip, GTIdentity("truth", 0, dict.fromkeys(range(n_frames), lab), [])
+
+
 def seconds(s: float) -> int:
     return round(s * FPS)
