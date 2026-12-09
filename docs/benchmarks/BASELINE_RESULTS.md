@@ -9,7 +9,8 @@ control (f) no se cumple por las discontinuidades de la GT; ver su sección más
 benchmark de detección ni de rendimiento. Motivos:
 
 - El entorno de auditoría no tiene GPU. La RTX 3080 aún no está conectada al harness (T-160, T-161).
-- El protocolo exige manifiestos congelados (T-131) y el harness `padel bench` (T-130), que todavía no existen.
+- El harness `padel bench` (T-130) y la herramienta de manifiestos (T-131) ya existen; B-02 usa manifiestos
+  congelados de PT100 (`benchmarks/manifests/`). Faltan los de PadelVic y los de los demás benchmarks.
 - No se ejecuta código ni se cargan pesos de terceros sin revisión ni sandbox (ADR-007).
 
 Esta página se rellenará **sólo** con resultados que tengan su fichero en `benchmarks/results/`.
@@ -61,7 +62,12 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
 - **Control (f): cordura, no rendimiento.** Con perturbación cero el tracker debería reproducir la identidad derivada.
 - **Detecciones simuladas con niveles declarados, no calibrados** (no hay detector real con el que calibrar). Sin
   apariencia (no hay píxeles), ruido independiente por fotograma, los falsos positivos no persisten entre fotogramas
-  (un reflejo real sí; el nivel `fuerte` lo subestima). La confianza `DET_CONF` es constante (0,9). Semilla 132.
+  (un reflejo real sí; el nivel `fuerte` lo subestima). La confianza `DET_CONF` es constante (0,9) sólo
+  en las detecciones reales; los FP simulados llevan conf ~ U(0,3; 0,6) y no llevan keypoints (`simdet.py`, `FP_CONF`).
+  Nuestro tracker no filtra por la conf de la caja (sólo usa la de keypoints), pero ByteTrack con umbrales por defecto
+  previsiblemente no abre pista con esos FP: sesgo a favor de ByteTrack en `medio` y `fuerte` (asociaciones e IDsw), en
+  sentido contrario al sesgo ya declarado; no se ha medido cuánto. Una sola semilla de simdet (132) por nivel: su
+  variabilidad no está en el IC95.
 
   | Nivel | Ruido de caja (σ) | Ruido de keypoints | Fallos (Markov) | Falsos positivos |
   |---|---|---|---|---|
@@ -93,6 +99,9 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   alineamiento fijo es sesgado al alza en el remuestreo y BC satura (`z0` = −3,48 en F cero). **Esos IC de HOTA de
   ByteTrack no se citan como evidencia** (marcados con `*` en las tablas). La MOTA de ByteTrack es mayor en
   `cero` y `medio` y similar en `fuerte`; no se ha investigado la causa, y no se interpreta como mejor identidad.
+  **Los IC de HOTA de nuestro tracker también están condicionados y sesgados al alza** (mismo mecanismo: alineamiento
+  global fijo; `z0` ≈ −0,6 a −0,9, p. ej. −0,885 en el JSON de FinalM_1 nivel cero). Que contengan el punto no los
+  valida: BC los corrige sin saturar, y se leen con la misma cautela.
 - **Consecuencia para T-009.** Su segunda mitad («mejora de IDF1 en B-02») necesita fotogramas, y este B-02 no los tiene.
 
 ### Hallazgos que condicionan la lectura de las tablas
@@ -115,7 +124,8 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
 - **Los falsos positivos simulados no se penalizan.** Por diseño (`docs/designs/T-132.md` §3 y §5), todos los FP de
   `medio` y `fuerte` caen fuera de `extent` (fuera de pista y reflejos con `y < 0` en PT100) y la zona ignorada descarta
   toda predicción sin pareja fuera de `extent`. La columna «Falsos positivos» de la tabla de niveles **no actúa sobre
-  FP ni MOTA**: la caída de MOTA de `cero` a `medio`/`fuerte` sale sólo de los fallos. Los FP sí pueden alterar las
+  FP ni MOTA**: la caída de MOTA de `cero` a `medio`/`fuerte` sale de los fallos y del ruido de
+  posición (saca emparejamientos del umbral de 0,5 m; p95 de `fuerte` 0,437 m), no de los FP. Los FP sí pueden alterar las
   asociaciones del tracker (IDsw), pero no cuentan como FP, así que esta B-02 **no puede comparar la precisión** de
   trackers frente a FP; sólo continuidad de identidad ante fallos y ruido. Medir precisión pide FP dentro de pista:
   trabajo nuevo.
