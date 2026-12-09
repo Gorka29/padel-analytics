@@ -1263,7 +1263,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
-- [ ] T-242 — Harness: el repartidor de carriles lanza más pasos de los repartidos en `test_two_tasks_run_in_parallel` (base en rojo) (deps: —)
+- [x] T-242 — Harness: el repartidor de carriles lanza más pasos de los repartidos en `test_two_tasks_run_in_parallel` (base en rojo) (deps: —)
+  Hecho (desarrollador, 2026-12-09): causa en la fijación, no en el repartidor: con `after_steps: 2` la foto de reposo
+  no llega hasta recoger los dos pasos y, si un carril acabó y el otro sigue vivo, la foto sigue ofreciendo `T-1` y se
+  relanza. Arreglo: `PARALLEL_SNAPS` con `after_steps: 1` (aserciones intactas). Test determinista
+  `test_parallel_snaps_survive_skewed_finish` (gancho en el simulado): con la fijación vieja falla 5/5 con 3
+  llamadas (la 3.ª `T-1` en `lane-1`). 50/50 en reposo y 50/50 con 4 procesos al 100 %; diario en `docs/progress/T-242.md`.
   Alta (PO, 2026-12-09). Origen: CI de `main` en rojo (run 48334882709 sobre 45a1e8f, merge del PR #96 de T-239, que
   no toca lanes; 612a553 y los cinco runs anteriores en verde). Fallo único, en `test (3.13)` (1542 pasan):
   `tests/test_harness_lanes.py::test_two_tasks_run_in_parallel`, línea 380, `a, b = _calls(tmp_path)` da
