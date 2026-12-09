@@ -21,29 +21,29 @@
   "trt": null
  },
  "git": {
-  "sha": "ddcaa4437cafd0a2a036cf1f5cf6d6f61284586f",
+  "sha": "fc3aecf3c6b363c81f31a6db5258a03f42ce0326",
   "dirty": false
  },
  "metrics": {
   "track_IDF1": {
    "value": 0.04498297121404566,
    "ci95": [
-    0.05087847532911737,
-    0.10932466106783831
+    0.011483572476640337,
+    0.10751430492209212
    ]
   },
   "track_HOTA": {
    "value": 0.09430634850407384,
    "ci95": [
-    0.10606965994535693,
-    0.1346870466408646
+    0.09430634850407384,
+    0.10125672731681248
    ]
   },
   "track_IDSW": {
    "value": 360.0,
    "ci95": [
-    315.975,
-    405.02499999999986
+    318.0,
+    409.0
    ]
   },
   "track_MOTA": {
@@ -56,37 +56,45 @@
   "track_IDF1[excl15]": {
    "value": 0.04521858313583279,
    "ci95": [
-    0.05125133379708972,
-    0.1100914292372144
+    0.01165049957796498,
+    0.10809598879446598
    ]
   },
   "track_HOTA[excl15]": {
    "value": 0.09454385413568468,
    "ci95": [
-    0.10629895747655883,
-    0.13504839344099664
+    0.09454385413568468,
+    0.10113625884424353
    ]
   },
   "track_IDSW[excl15]": {
    "value": 360.0,
    "ci95": [
-    315.975,
-    405.02499999999986
+    318.0,
+    409.0
    ]
   },
   "track_MOTA[excl15]": {
    "value": 0.9424484438610932,
    "ci95": [
-    0.9394791269283347,
-    0.9456320000043262
+    0.9395255866450776,
+    0.9456507052111855
    ]
   }
  },
  "status": "incomplete",
- "notes": "B-02 PT100 FinalF_1 nivel medio trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_IDF1 fuera de su IC95; aviso: track_HOTA fuera de su IC95; aviso: track_IDF1[excl15] fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; manifiesto sin control pHash",
+ "notes": "B-02 PT100 FinalF_1 nivel medio trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
+ },
+ "control_f": {
+  "metric": "track_IDF1[excl15]",
+  "threshold": 0.95,
+  "value": 0.04521858313583279,
+  "applies": false,
+  "met": null,
+  "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
  },
  "manifest": {
   "path": "benchmarks/manifests/PT100-z17020011-MF@v1.json",
@@ -270,7 +278,7 @@
   "n_boot": 2000,
   "seed": 132,
   "level": 0.95,
-  "hota_note": "el IC de HOTA está condicionado al alineamiento global de la secuencia completa (no se recalcula por remuestreo); el de IDF1 es exacto"
+  "hota_note": "los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC percentil con corrección de sesgo (BC). Exacta es la descomposición aditiva del IDF1, no el IC"
  },
  "clip": {
   "video_frames_at_30fps": 45934,

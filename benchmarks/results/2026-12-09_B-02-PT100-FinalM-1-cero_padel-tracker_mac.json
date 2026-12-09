@@ -19,64 +19,64 @@
   "trt": null
  },
  "git": {
-  "sha": "ddcaa4437cafd0a2a036cf1f5cf6d6f61284586f",
+  "sha": "fc3aecf3c6b363c81f31a6db5258a03f42ce0326",
   "dirty": false
  },
  "metrics": {
   "track_IDF1": {
    "value": 0.3435260460126356,
    "ci95": [
-    0.3124263691374685,
-    0.40419969811487844
+    0.28462574562264786,
+    0.4070318208004261
    ]
   },
   "track_HOTA": {
    "value": 0.28647400946260754,
    "ci95": [
-    0.28113159124276943,
-    0.3070424007461788
+    0.2751113404239385,
+    0.2931627819087788
    ]
   },
   "track_IDSW": {
    "value": 169.0,
    "ci95": [
-    134.0,
-    204.0
+    135.0,
+    204.33593559632868
    ]
   },
   "track_MOTA": {
    "value": 0.9700819112949136,
    "ci95": [
-    0.9652638849058508,
-    0.9746330174782416
+    0.9652074429637922,
+    0.9745458959050511
    ]
   },
   "track_IDF1[excl15]": {
    "value": 0.344412942127804,
    "ci95": [
-    0.31243887639146384,
-    0.4047278924621005
+    0.2852995291894449,
+    0.4058528225433659
    ]
   },
   "track_HOTA[excl15]": {
    "value": 0.2869071372649474,
    "ci95": [
-    0.2815878342137293,
-    0.30758319632799896
+    0.2756166861252944,
+    0.2934962412730753
    ]
   },
   "track_IDSW[excl15]": {
    "value": 169.0,
    "ci95": [
-    134.0,
-    204.0
+    135.0,
+    204.33593559632868
    ]
   },
   "track_MOTA[excl15]": {
    "value": 0.97344272647439,
    "ci95": [
-    0.9689076706491139,
-    0.9775532386303095
+    0.9686815082948796,
+    0.9773147831242593
    ]
   }
  },
@@ -85,6 +85,14 @@
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
+ },
+ "control_f": {
+  "metric": "track_IDF1[excl15]",
+  "threshold": 0.95,
+  "value": 0.344412942127804,
+  "applies": true,
+  "met": false,
+  "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
  },
  "manifest": {
   "path": "benchmarks/manifests/PT100-z17020011-FM@v1.json",
@@ -299,7 +307,7 @@
   "n_boot": 2000,
   "seed": 132,
   "level": 0.95,
-  "hota_note": "el IC de HOTA está condicionado al alineamiento global de la secuencia completa (no se recalcula por remuestreo); el de IDF1 es exacto"
+  "hota_note": "los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC percentil con corrección de sesgo (BC). Exacta es la descomposición aditiva del IDF1, no el IC"
  },
  "clip": {
   "video_frames_at_30fps": 53953,

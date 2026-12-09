@@ -66,7 +66,8 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   | `medio` | 0,02·h px | 0,01·h px | 5 %, ráfaga media 5 f | Poisson 0,2 / f |
   | `fuerte` | 0,05·h px | 0,025·h px | 15 %, ráfaga media 15 f | Poisson 1,0 / f |
 - **IC95 por bootstrap por bloques de 900 f** (30 s; PT100 no marca rallies), 2000 remuestreos, semilla 132.
-  IDF1 exacto; IDsw y MOTA por fotograma; **HOTA con IC condicionado** al alineamiento global por fotograma.
+  IDsw y MOTA por fotograma; **IDF1 y HOTA con IC condicionales**: biyección óptima (IDF1) y alineamiento global (HOTA)
+  de la secuencia completa, fijos en los remuestreos; percentil con corrección de sesgo (BC).
 - **Reetiquetado a P1–P4 de trackers-ByteTrack (T-105): no medido, fuera del alcance de T-132.** IDF1/HOTA son
   invariantes al nombre de los IDs, la cifra con IDs crudos es la comparable. Si el PO lo quiere, tarea nueva.
 - **trackers-ByteTrack: medido (ronda QA, 2026-12-09) con `trackers==2.7.1` real, parámetros por defecto y
@@ -77,8 +78,8 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   (también `env.count` 15 → 42 en las filas de nuestro tracker) es el del `.venv`, no el de un venv limpio. Las cifras
   no dependen de ello. IDs crudos (sin reetiquetar): 277 IDs distintos en F y 350 en M a nivel cero, frente a 4
   identidades GT; IDF1 ≈ 0,05–0,08 refleja esa fragmentación **y** las discontinuidades de la GT, así que **no es una
-  medida de calidad de ByteTrack** (ver Hallazgos). El valor puntual de IDF1/HOTA queda a veces fuera de su IC percentil
-  (el IC es percentil y la biyección se recalcula en cada remuestreo, ver Hallazgos). La MOTA de ByteTrack es mayor en
+  medida de calidad de ByteTrack** (ver Hallazgos). Con el IC corregido (biyección fija, BC) el valor puntual de IDF1 queda dentro de su IC en las 14
+  filas; el de HOTA de ByteTrack coincide con el extremo (p. ej. 0,108 [0,108; 0,114]). La MOTA de ByteTrack es mayor en
   `cero` y `medio` y similar en `fuerte`; no se ha investigado la causa, y no se interpreta como mejor identidad.
 - **Consecuencia para T-009.** Su segunda mitad («mejora de IDF1 en B-02») necesita fotogramas, y este B-02 no los tiene.
 
@@ -106,9 +107,8 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   asociaciones del tracker (IDsw), pero no cuentan como FP, así que esta B-02 **no puede comparar la precisión** de
   trackers frente a FP; sólo continuidad de identidad ante fallos y ruido. Medir precisión pide FP dentro de pista:
   trabajo nuevo.
-- **IC95 y fila (e).** El IC percentil de IDF1/HOTA es asimétrico (el valor puntual queda cerca del extremo inferior
-  porque la biyección se recalcula en cada remuestreo): «exacto» vale para la descomposición aditiva del IDF1, no para
-  el IC. Los ΔIDF1 de la fila (e) (−0,017 F, −0,037 M) no llevan IC y los IC95 de las dos filas se solapan: según el
+- **IC95 y fila (e).** Los IC de IDF1/HOTA son condicionales (biyección y alineamiento fijos, percentil BC): no
+  incorporan la incertidumbre de la propia asociación. «Exacta» es sólo la descomposición aditiva del IDF1, no el IC. Los ΔIDF1 de la fila (e) (−0,017 F, −0,037 M) no llevan IC y los IC95 de las dos filas se solapan: según el
   protocolo **no es una diferencia medida**.
 - **Manifiestos.** F se puntúa con `PT100-z17020011-MF@v1` y M con `PT100-z17020011-FM@v1` (cada clip como `test`).
 
@@ -122,49 +122,49 @@ calculan con la zona ignorada (GT fuera de `extent` o sin etiqueta).
 
 | Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
 |---|---|---|---|---|---|---|
-| cero | padel-tracker | 19,035 | 0,324 [0,306; 0,406] | 0,290 [0,284; 0,318] | 96 [71; 121] | 0,977 [0,974; 0,980] |
-| cero | padel-tracker | 20 | 0,340 [0,322; 0,424] | 0,297 [0,289; 0,324] | 94 [69; 119] | 0,977 [0,974; 0,980] |
-| medio | padel-tracker | 20 | 0,315 [0,300; 0,403] | 0,276 [0,269; 0,303] | 94 [68; 120] | 0,928 [0,924; 0,932] |
-| fuerte | padel-tracker | 20 | 0,292 [0,275; 0,366] | 0,244 [0,239; 0,264] | 181 [144; 220] | 0,778 [0,770; 0,787] |
-| cero | trackers-ByteTrack | 20 | 0,050 [0,057; 0,120] | 0,108 [0,120; 0,153] | 272 [235; 309] | 0,994 [0,992; 0,995] |
-| medio | trackers-ByteTrack | 20 | 0,045 [0,051; 0,109] | 0,094 [0,106; 0,135] | 360 [316; 405] | 0,942 [0,940; 0,945] |
-| fuerte | trackers-ByteTrack | 20 | 0,020 [0,028; 0,053] | 0,053 [0,064; 0,079] | 1012 [962; 1060] | 0,788 [0,780; 0,796] |
+| cero | padel-tracker | 19,035 | 0,324 [0,263; 0,391] | 0,290 [0,277; 0,298] | 96 [72; 123] | 0,977 [0,974; 0,980] |
+| cero | padel-tracker | 20 | 0,340 [0,271; 0,415] | 0,297 [0,281; 0,307] | 94 [70; 120] | 0,977 [0,974; 0,980] |
+| medio | padel-tracker | 20 | 0,315 [0,253; 0,383] | 0,276 [0,264; 0,284] | 94 [70; 122] | 0,928 [0,924; 0,932] |
+| fuerte | padel-tracker | 20 | 0,292 [0,236; 0,352] | 0,244 [0,233; 0,251] | 181 [146; 221] | 0,778 [0,770; 0,787] |
+| cero | trackers-ByteTrack | 20 | 0,050 [0,016; 0,100] | 0,108 [0,108; 0,114] | 272 [236; 312] | 0,994 [0,992; 0,995] |
+| medio | trackers-ByteTrack | 20 | 0,045 [0,011; 0,108] | 0,094 [0,094; 0,101] | 360 [318; 409] | 0,942 [0,940; 0,945] |
+| fuerte | trackers-ByteTrack | 20 | 0,020 [0,008; 0,035] | 0,053 [0,053; 0,061] | 1012 [965; 1063] | 0,788 [0,780; 0,796] |
 
 **FinalF_1 — excluyendo ±15 f**
 
 | Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
 |---|---|---|---|---|---|---|
-| cero | padel-tracker | 19,035 | 0,324 [0,306; 0,406] | 0,290 [0,284; 0,317] | 96 [71; 121] | 0,977 [0,974; 0,980] |
-| cero | padel-tracker | 20 | 0,341 [0,322; 0,425] | 0,297 [0,289; 0,325] | 94 [69; 119] | 0,977 [0,974; 0,980] |
-| medio | padel-tracker | 20 | 0,314 [0,300; 0,403] | 0,276 [0,269; 0,303] | 94 [68; 120] | 0,928 [0,924; 0,932] |
-| fuerte | padel-tracker | 20 | 0,291 [0,274; 0,367] | 0,244 [0,239; 0,264] | 178 [142; 214] | 0,778 [0,770; 0,787] |
-| cero | trackers-ByteTrack | 20 | 0,051 [0,057; 0,121] | 0,108 [0,121; 0,153] | 272 [235; 309] | 0,994 [0,992; 0,995] |
-| medio | trackers-ByteTrack | 20 | 0,045 [0,051; 0,110] | 0,095 [0,106; 0,135] | 360 [316; 405] | 0,942 [0,939; 0,946] |
-| fuerte | trackers-ByteTrack | 20 | 0,019 [0,028; 0,052] | 0,053 [0,064; 0,079] | 1005 [955; 1052] | 0,788 [0,780; 0,796] |
+| cero | padel-tracker | 19,035 | 0,324 [0,264; 0,391] | 0,290 [0,277; 0,298] | 96 [72; 123] | 0,977 [0,974; 0,980] |
+| cero | padel-tracker | 20 | 0,341 [0,271; 0,417] | 0,297 [0,281; 0,308] | 94 [70; 120] | 0,977 [0,974; 0,980] |
+| medio | padel-tracker | 20 | 0,314 [0,252; 0,381] | 0,276 [0,263; 0,284] | 94 [70; 122] | 0,928 [0,924; 0,932] |
+| fuerte | padel-tracker | 20 | 0,291 [0,235; 0,351] | 0,244 [0,233; 0,251] | 178 [144; 217] | 0,778 [0,770; 0,787] |
+| cero | trackers-ByteTrack | 20 | 0,051 [0,016; 0,101] | 0,108 [0,108; 0,114] | 272 [236; 312] | 0,994 [0,992; 0,995] |
+| medio | trackers-ByteTrack | 20 | 0,045 [0,012; 0,108] | 0,095 [0,095; 0,101] | 360 [318; 409] | 0,942 [0,940; 0,946] |
+| fuerte | trackers-ByteTrack | 20 | 0,019 [0,008; 0,035] | 0,053 [0,053; 0,061] | 1005 [958; 1055] | 0,788 [0,780; 0,796] |
 
 **FinalM_1 — todos los fotogramas**
 
 | Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
 |---|---|---|---|---|---|---|
-| cero | padel-tracker | 19,45 | 0,306 [0,291; 0,376] | 0,276 [0,274; 0,295] | 173 [138; 208] | 0,970 [0,965; 0,974] |
-| cero | padel-tracker | 20 | 0,344 [0,312; 0,404] | 0,286 [0,281; 0,307] | 169 [134; 204] | 0,970 [0,965; 0,975] |
-| medio | padel-tracker | 20 | 0,346 [0,299; 0,415] | 0,273 [0,266; 0,296] | 176 [143; 209] | 0,923 [0,918; 0,928] |
-| fuerte | padel-tracker | 20 | 0,310 [0,285; 0,381] | 0,248 [0,241; 0,268] | 293 [241; 346] | 0,773 [0,764; 0,783] |
-| cero | trackers-ByteTrack | 20 | 0,080 [0,058; 0,150] | 0,112 [0,115; 0,160] | 345 [288; 404] | 0,992 [0,991; 0,993] |
-| medio | trackers-ByteTrack | 20 | 0,053 [0,047; 0,105] | 0,088 [0,097; 0,126] | 466 [406; 526] | 0,943 [0,940; 0,946] |
-| fuerte | trackers-ByteTrack | 20 | 0,024 [0,029; 0,055] | 0,052 [0,063; 0,078] | 1164 [1086; 1238] | 0,790 [0,783; 0,798] |
+| cero | padel-tracker | 19,45 | 0,306 [0,249; 0,369] | 0,276 [0,271; 0,279] | 173 [139; 210] | 0,970 [0,965; 0,974] |
+| cero | padel-tracker | 20 | 0,344 [0,285; 0,407] | 0,286 [0,275; 0,293] | 169 [135; 204] | 0,970 [0,965; 0,975] |
+| medio | padel-tracker | 20 | 0,346 [0,285; 0,418] | 0,273 [0,261; 0,283] | 176 [144; 210] | 0,923 [0,918; 0,929] |
+| fuerte | padel-tracker | 20 | 0,310 [0,252; 0,372] | 0,248 [0,238; 0,258] | 293 [242; 349] | 0,773 [0,764; 0,782] |
+| cero | trackers-ByteTrack | 20 | 0,080 [0,027; 0,154] | 0,112 [0,108; 0,112] | 345 [289; 406] | 0,992 [0,991; 0,993] |
+| medio | trackers-ByteTrack | 20 | 0,053 [0,016; 0,106] | 0,088 [0,088; 0,092] | 466 [408; 527] | 0,943 [0,940; 0,946] |
+| fuerte | trackers-ByteTrack | 20 | 0,024 [0,007; 0,048] | 0,052 [0,052; 0,061] | 1164 [1089; 1241] | 0,790 [0,783; 0,798] |
 
 **FinalM_1 — excluyendo ±15 f**
 
 | Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |
 |---|---|---|---|---|---|---|
-| cero | padel-tracker | 19,45 | 0,308 [0,291; 0,380] | 0,277 [0,275; 0,296] | 173 [138; 208] | 0,973 [0,969; 0,977] |
-| cero | padel-tracker | 20 | 0,344 [0,312; 0,405] | 0,287 [0,282; 0,308] | 169 [134; 204] | 0,973 [0,969; 0,978] |
-| medio | padel-tracker | 20 | 0,346 [0,301; 0,415] | 0,273 [0,267; 0,296] | 174 [141; 206] | 0,926 [0,921; 0,931] |
-| fuerte | padel-tracker | 20 | 0,312 [0,286; 0,383] | 0,249 [0,242; 0,269] | 283 [234; 332] | 0,775 [0,766; 0,784] |
-| cero | trackers-ByteTrack | 20 | 0,080 [0,058; 0,149] | 0,112 [0,116; 0,160] | 345 [287; 404] | 0,993 [0,992; 0,994] |
-| medio | trackers-ByteTrack | 20 | 0,052 [0,047; 0,106] | 0,088 [0,097; 0,126] | 461 [402; 520] | 0,943 [0,940; 0,946] |
-| fuerte | trackers-ByteTrack | 20 | 0,023 [0,029; 0,054] | 0,052 [0,064; 0,078] | 1136 [1065; 1205] | 0,789 [0,782; 0,797] |
+| cero | padel-tracker | 19,45 | 0,308 [0,250; 0,371] | 0,277 [0,271; 0,280] | 173 [139; 210] | 0,973 [0,968; 0,977] |
+| cero | padel-tracker | 20 | 0,344 [0,285; 0,406] | 0,287 [0,276; 0,293] | 169 [135; 204] | 0,973 [0,969; 0,977] |
+| medio | padel-tracker | 20 | 0,346 [0,287; 0,417] | 0,273 [0,262; 0,283] | 174 [142; 206] | 0,926 [0,921; 0,931] |
+| fuerte | padel-tracker | 20 | 0,312 [0,253; 0,375] | 0,249 [0,238; 0,259] | 283 [236; 334] | 0,775 [0,765; 0,784] |
+| cero | trackers-ByteTrack | 20 | 0,080 [0,026; 0,153] | 0,112 [0,109; 0,112] | 345 [288; 406] | 0,993 [0,992; 0,994] |
+| medio | trackers-ByteTrack | 20 | 0,052 [0,016; 0,105] | 0,088 [0,088; 0,093] | 461 [403; 522] | 0,943 [0,940; 0,946] |
+| fuerte | trackers-ByteTrack | 20 | 0,023 [0,007; 0,046] | 0,052 [0,052; 0,061] | 1136 [1069; 1209] | 0,789 [0,782; 0,797] |
 
 **Fila (e) (origen `b_y`)**, IDF1 `[excl15]` nivel cero: F 0,3411 (`b_y` 20) → 0,3242 (19,035), Δ −0,0169; M 0,3444 →
 0,3077 (19,45), Δ −0,0367 (con todos los fotogramas: −0,0156 y −0,0377). Cambios de lado detectados por el tracker:
