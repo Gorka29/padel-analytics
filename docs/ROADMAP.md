@@ -231,6 +231,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   realizaciones, da en `cruce_ocluido` y `coinciden` la cifra de la apariencia frente a geometría pura; si no mejora o
   empeora, el diario lo dice y T-009 sigue apagada. (c) Sin tocar umbrales de T-009 para ajustar el resultado: si hay que
   cambiarlos, es una decisión del TL con el «antes/después» y semillas de reserva (20–59).
+  (d) Recalibrar `appearance_sep_lo` (0,3) y `swap_min_mean` (0,1) con el descriptor realista de (a). (e) Antes de
+  cambiar el valor por defecto de `appearance`, la suite de T-002 (`tests/test_tracking_players.py`) pasa con
+  `appearance=True` y descriptores `ruidosos`, sin tocar sus aserciones.
   **Tarea nueva T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir** (alta pendiente de su
   clave de Jira, sin casilla; deps: T-009; `#hold` hasta que T-242 diga si la apariencia merece la pena).
   Hallados en la revisión previa a la entrega de T-009 (cv-engineer); cada uno se mide con un escenario de `padel.sim`
@@ -238,7 +241,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cambio (CUSUM) que sólo cuenta fotogramas con evidencia y deja sin corregir los que no la tienen; (3) sin corrección
   entre rivales ni en un cambio de lado; (4) puerta por separación de prototipos global (una identidad con ropa
   parecida a otra apaga la apariencia para las cuatro); (5) procesamiento por trozos (estado de prototipos y episodios
-  entre trozos). Criterio: por cada punto, un escenario que falla (o la medida que lo descarta) y, si falla, la
+  entre trozos); (6) contaminación del prototipo tras un intercambio no decidido: `_learn` (`players.py:451-468`) sólo
+  exige que nadie esté cerca, no que la identidad sea correcta; un intercambio no decidido (menos de `swap_min_obs`
+  observaciones posteriores, evidencia ocluida o prototipos inmaduros) arrastra el prototipo hacia el otro jugador en
+  ~30 fotogramas (`appearance_n_max`) y luego no se recupera (escenario `padel.sim`: intercambio real con evidencia
+  posterior ocluida y `origen` medido 5 s después; arreglo candidato, decide el TL: aprender sólo si
+  e·p_propio > e·p_compañero, o congelar el prototipo una vez maduro); (7) una detección sin descriptor suma 0 de coste
+  de apariencia (`players.py:444-445`) mientras una correcta con descriptor paga `w·warm·(1−cos)` (≈1 con w=2), así un
+  reflejo o un extra sin descriptor sale más barato (escenario: público o reflejo sin descriptor dentro de la puerta;
+  arreglo candidato: coste neutro, p. ej. la mediana de la fila); (8) `_weight_eff` (`players.py:424-431`) con
+  prototipos inmaduros: la separación se calcula con prototipos de pocas observaciones (medir antes de decidir).
+  Criterio: por cada punto, un escenario que falla (o la medida que lo descarta) y, si falla, la
   corrección sin empeorar las 9 celdas de T-009.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.

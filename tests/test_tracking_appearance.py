@@ -365,7 +365,7 @@ def _drop_descriptors(frames, frac, seed):
                 d.embedding = None
 
 
-def test_c3_mixed_descriptors_degrade_towards_geometry_never_below(cam, calib):
+def test_c3_mixed_descriptors_three_fractions_not_below_geometry(cam, calib):
     """Ronda de revisión (hallazgo 3): con descriptores en sólo una parte de las detecciones, una sin
     descriptor tiene coste de apariencia 0. Medido (semillas 0 y 6 de `coinciden`, y el cruce 9, 2 px):
     sin el 10 % de descriptores la apariencia sigue acertando (origin 0); sin el 50 % se queda en
