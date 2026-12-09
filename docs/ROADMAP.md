@@ -260,8 +260,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   IDF1 `[excl15]` nivel cero 0,341 (F) / 0,344 (M) < 0,95 porque la GT tiene discontinuidades (77 / 98 saltos
   > 1,5 m/f) que hacen arbitraria la identidad; **bloqueo de datos**, sin corrección legítima en esta tarea (el
   tracker no se toca). Tarea nueva propuesta al PO («B-02 con identidad por tramos continuos de la GT», deps: T-132;
-  criterio en `docs/progress/T-132.md`): no está en el backlog porque exige alta en Jira
-  (`test_real_map_matches_roadmap`), que el desarrollador no hace. Resultados `incomplete` (manifiesto sin pHash). Hecho
+  criterio en `docs/progress/T-132.md`): ya dada de alta como T-240 (SCRUM-135). Resultados `incomplete` (manifiesto sin pHash). Hecho
   y medido: (a)–(e), nuestro tracker y trackers-ByteTrack en 3 niveles, 14 JSON, determinismo verificado (dos `score`
   completos idénticos). Detalle en `docs/progress/T-132.md`.
   ~~`#data` (PO, 2026-11-30): necesita PT100 descargado.~~ **Sin `#data` (PO, cierre del sprint 18, 2026-12-09):** sólo

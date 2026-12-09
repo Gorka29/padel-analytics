@@ -6,8 +6,8 @@ de cada fotograma, ejecuta ByteTrack con parámetros por defecto y `frame_rate =
 mismo fichero con `track_id` en cada detección que el tracker confirma (las no confirmadas se omiten: no hay
 predicción). El punto de apoyo y la calibración los pone el que puntúa (`padel.bench.b02.track_external`).
 
-La API de `trackers` NO se ha podido verificar en el entorno donde se escribió este script (sin red ni `pip`): el
-acceso a `trackers`/`supervision` está aislado en `_make_tracker` y `_update`; una API distinta da el código 6 con un
+La API de `trackers` se verificó con `trackers==2.7.1` real (ronda QA, 2026-12-09): el acceso a
+`trackers`/`supervision` está aislado en `_make_tracker` y `_update`; una API distinta da el código 6 con un
 mensaje, nunca una traza.
 
 Códigos: 0 bien; 2 entrada ilegible; 5 `trackers` no instalado; 6 API distinta de la esperada.

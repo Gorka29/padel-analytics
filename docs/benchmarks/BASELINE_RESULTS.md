@@ -56,10 +56,12 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
 - **Identidad derivada, no GT.** La GT de PT100 no trae identidad de jugador. P1–P4 se derivan enlazando poses en
   espacio imagen (IoU de cajas + OKS, húngaro) con un método distinto de nuestro tracker. El acuerdo de ese enlace con
   un segundo, métrico, es IDF1 0,36 (F) y 0,38 (M): la identidad derivada es frágil, ver «Hallazgos».
+- **Calibración oráculo.** Ambos trackers usan `T_b · H_pt` de la propia GT (`pt100.calibration(clip, b_y)`). Afecta
+  a los valores absolutos de posición, TP y MOTA, no al contraste entre trackers.
 - **Control (f): cordura, no rendimiento.** Con perturbación cero el tracker debería reproducir la identidad derivada.
 - **Detecciones simuladas con niveles declarados, no calibrados** (no hay detector real con el que calibrar). Sin
   apariencia (no hay píxeles), ruido independiente por fotograma, los falsos positivos no persisten entre fotogramas
-  (un reflejo real sí; el nivel `fuerte` lo subestima). Semilla 132.
+  (un reflejo real sí; el nivel `fuerte` lo subestima). La confianza `DET_CONF` es constante (0,9). Semilla 132.
 
   | Nivel | Ruido de caja (σ) | Ruido de keypoints | Fallos (Markov) | Falsos positivos |
   |---|---|---|---|---|
@@ -80,8 +82,11 @@ con etiquetas, sin vídeo ni fotogramas; un manifiesto sin vídeo nunca da `vali
   `env.deps.sha256` (`4f188f54…`, `env.count` 15) es el de las líneas `nombre-normalizado==versión` ordenadas de
   `importlib.metadata` del `.venv` del proyecto que ejecuta `score` (las 8 filas de nuestro tracker llevan el mismo
   `env`). Son dos entornos y dos serializaciones, no comparables entre sí. IDs crudos (sin reetiquetar): 277 IDs distintos en F y 350 en M a nivel cero, frente a 4
-  identidades GT; IDF1 ≈ 0,05–0,08 refleja esa fragmentación **y** las discontinuidades de la GT, así que **no es una
-  medida de calidad de ByteTrack** (ver Hallazgos). Con el IC BC **sin recortar al punto** (versión final), el IDF1, IDsw y MOTA de las 14 filas (y el HOTA de
+  identidades GT; el IDF1 de ByteTrack es 0,050 (F) y 0,080 (M) a nivel `cero`, 0,045 y 0,053 a `medio` y 0,020 y
+  0,024 a `fuerte` (todos los fotogramas), y refleja esa fragmentación **y** las discontinuidades de la GT, así que
+  **no es una medida de calidad de ByteTrack** (ver Hallazgos). **Sesgo del contraste:** ByteTrack, sin reetiquetado y
+  con las salidas no confirmadas omitidas (asignación por IoU ≥ 0,5), queda en desventaja estructural en IDF1/IDsw
+  frente a los 4 slots de nuestro tracker; esas dos métricas no ordenan a los trackers. Con el IC BC **sin recortar al punto** (versión final), el IDF1, IDsw y MOTA de las 14 filas (y el HOTA de
   las 8 de nuestro tracker) contienen su punto. **No lo contiene el HOTA de las 6 filas de ByteTrack** (12 de 12
   entradas con `ci_diag.point_outside`, en todos los fotogramas y `[excl15]`): el IC es degenerado (anchura ≤ 0,002 en
   las 6 filas; p. ej. nivel cero F 0,108 [0,114; 0,114]*, M 0,112 [0,108; 0,109]*) porque el HOTA con
