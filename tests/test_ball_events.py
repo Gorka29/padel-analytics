@@ -1387,9 +1387,10 @@ def test_t236_sc10_wider_gap_only_over_outliers():
     fotogramas que quitaría un hueco mayor (f17, f24) son datos buenos, así que sigue incoherente con
     `burst_coherence_gap_max=3`; (2) caja de 1 f (f20) seguida de dos outliers en la misma dirección (f21, f22, como
     `neigh`): incoherente con hueco máximo 1 y coherente con 3. La condición «sólo sobre outliers»
-    (`_gap_frames_are_outliers`) la discrimina `test_t229_box_coherent_without_a_possible_window_does_not_judge`: si
-    `_gap_frames_are_outliers` devolviera siempre True, la caja de datos lineales de ese test (sin outliers) se
-    aceptaría al ampliar el hueco. (La parte 1 de arriba no la discrimina: con o sin condición da False.)"""
+    (`_gap_frames_are_outliers`) NO la discriminan estas partes (la 1 da False con o sin condición) ni
+    `test_t229_box_coherent_without_a_possible_window_does_not_judge` (esa caja se decide por `min_side`, no por el
+    residuo): la fija `test_t236_sc10_box_with_a_clean_window_is_not_widened_over_good_frames`, con cajas falsas de
+    ventana limpia que sólo la condición rechaza (`return True` o `.any()` la rompen)."""
     t = np.arange(40) / 30.0
     base = np.stack([100.0 + 3.0 * np.arange(40), 200.0 - 2.0 * np.arange(40)], 1)
     idx = np.arange(40)
@@ -1404,3 +1405,43 @@ def test_t236_sc10_wider_gap_only_over_outliers():
     uv[20:23] += shift
     assert be._box_coherent(t, uv, idx, 19, 20, 1 / 30.0, EventParams(burst_coherence_gap_max=1), 1.0, delta) is False
     assert be._box_coherent(t, uv, idx, 19, 20, 1 / 30.0, EventParams(burst_coherence_gap_max=3), 1.0, delta) is True
+
+
+@pytest.mark.parametrize("seed, shot, false_box, kept", [
+    (10, 6, (28, 31), [(31, 32)]),
+    (16, 5, (32, 40), []),
+    (17, 6, (18, 21), [(27, 28)]),
+])
+def test_t236_sc10_box_with_a_clean_window_is_not_widened_over_good_frames(monkeypatch, seed, shot, false_box, kept):
+    """SC10 (3): fija la condición «sólo sobre outliers» (`_gap_frames_are_outliers`: residuo >= Δ/2 de TODOS los
+    fotogramas que quita el hueco mayor). Son cajas falsas de `shots(20, seed, outliers=3)[shot]` con ventana limpia
+    (>= `min_side` válidas a ambos lados incluso con el hueco máximo) que con el hueco ampliado saldrían coherentes
+    (V2 literal, sin la condición: `_find_bursts` las deja pasar, comprobado abajo), pero el hueco quita algún
+    fotograma bueno, así que `_box_coherent` es False y sólo quedan las cajas reales `kept`. Discrimina: `return True`
+    acepta las tres cajas falsas y `.any()` en lugar de `.all()` acepta (32, 40) y (18, 21) (la de la semilla 10 tiene
+    todos sus extra buenos)."""
+    s = shots(20, seed=seed, outliers=3)[shot]
+    uv = remove_outliers(s.uv)
+    runs = split_runs(uv, EventParams().split_gap_frames)
+    assert len(runs) == 1
+    r = runs[0]
+    t, u = s.t[r], uv[r]
+    calls = []
+    orig = be._box_coherent
+
+    def spy(*a, **k):
+        res = orig(*a, **k)
+        calls.append((a, res))
+        return res
+
+    monkeypatch.setattr(be, "_box_coherent", spy)
+    assert sorted(_find_bursts(t, u, EventParams())) == kept
+    judged = [c for c in calls if c[0][3:5] == false_box]
+    assert judged and all(res is False for _, res in judged)
+    args = judged[0][0]
+    idx, prm = args[2], args[6]
+    a, b = false_box
+    gmax = prm.burst_coherence_gap_max
+    assert int((idx <= a - gmax).sum()) >= prm.min_side and int((idx > b + gmax).sum()) >= prm.min_side
+    monkeypatch.setattr(be, "_gap_frames_are_outliers", lambda *a_, **k_: True)
+    assert false_box in _find_bursts(t, u, EventParams())
