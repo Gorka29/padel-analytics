@@ -1196,6 +1196,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   una regla determinista que conserve (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 (el desempate «índice mayor» da
   31/41/48, 17/29/33 y 7/140/66; «índice menor» 28/40/50: no sirven tal cual), o bien umbrales con margen decididos
   por el PO.
+  **Precisión (PO, groom 2 del sprint 19, 2026-12-09):** entra al sprint 19 detrás de T-236. «Antes» = `main` al
+  partir: si T-236 ya está mergeada, (a) y (b) se miden con la guarda encendida por defecto y con las cifras que deje
+  T-236 en su diario (que deben ser las de (b) de T-236); si no, con la guarda como esté en `main`, y el diario lo dice.
+  Las dos tocan `ball_events.py`: si chocan, la que entre después hace merge de `origin/main` y vuelve a medir (a)/(b).
 - [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
   Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
   T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);
