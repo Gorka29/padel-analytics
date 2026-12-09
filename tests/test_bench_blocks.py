@@ -177,3 +177,30 @@ def test_ic_dos_bloques_y_metricas_nan():
     p2 = tracking.block_parts(s2, tracking.block_ids(np.arange(1800)))
     assert p2.n_blocks == 2
     assert all(v is not None and v[0] <= v[1] for v in tracking.block_bootstrap(p2, n_boot=100).values())
+
+
+def test_theta_no_finito_con_remuestreos_finitos_usa_percentiles_simples(monkeypatch):
+    """Rama `not isfinite(theta)`: IC por percentiles planos del remuestreo y sin diagnóstico BC para esa métrica."""
+    seq = make_sequence(12000)
+    parts = tracking.block_parts(seq, tracking.block_ids(np.arange(len(seq))))
+    real = tracking.resample_metrics
+
+    def fake(p, weights=None, bijection=None):
+        m = real(p, weights, bijection)
+        if weights is None:
+            m["IDF1"] = float("nan")  # el punto no es finito, los remuestreos sí
+        return m
+
+    monkeypatch.setattr(tracking, "resample_metrics", fake)
+    n_boot = 200
+    dg: dict = {}
+    ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg)
+    rng = np.random.default_rng(tracking.BOOTSTRAP_SEED)
+    idx = rng.integers(0, parts.n_blocks, size=(n_boot, parts.n_blocks))
+    ws = np.stack([np.bincount(r, minlength=parts.n_blocks) for r in idx]).astype(float)
+    from scipy.optimize import linear_sum_assignment
+    bij = linear_sum_assignment(-parts.co.sum(axis=0))  # biyección fija de la secuencia entera
+    a = np.array([real(parts, w, bij)["IDF1"] for w in ws])
+    lo, hi = np.percentile(a, [2.5, 97.5])
+    assert ci["IDF1"] == (pytest.approx(lo), pytest.approx(hi))
+    assert "IDF1" not in dg and {"HOTA", "IDSW", "MOTA"} <= set(dg)

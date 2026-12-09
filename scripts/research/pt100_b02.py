@@ -298,12 +298,18 @@ def _cell(m: dict | None, nd: int = 3) -> str:
     if not m or m.get("value") is None:
         return "n/d"
     ci = m.get("ci95")
-    return f"{_num(m['value'], nd)}" + (f" [{_num(ci[0], nd)}; {_num(ci[1], nd)}]" if ci else " [sin IC]")
+    star = "*" if (m.get("ci_diag") or {}).get("point_outside") else ""  # IC que no contiene el punto: no es evidencia
+    return f"{_num(m['value'], nd)}" + (f" [{_num(ci[0], nd)}; {_num(ci[1], nd)}]{star}" if ci else " [sin IC]")
 
 
 def _key(r: dict) -> tuple:
     lv = simdet.LEVEL_ORDER.index(r["level"]) if r["level"] in simdet.LEVEL_ORDER else 9
     return (r["suite"].split("-")[3], lv, r["model"]["name"] != "padel-tracker", r["b_y"])
+
+
+AVISO_GT = ("> **Aviso:** con la GT discontinua de PT100 (identidades derivadas, saltos > 1,5 m/f) IDF1, HOTA e IDsw "
+            "no miden calidad de tracking ni ordenan trackers (control (f) no cumplido). `*` = el IC95 no contiene el "
+            "punto (`ci_diag.point_outside`): no citarlo como evidencia.")
 
 
 def markdown(results: list[dict]) -> str:
@@ -314,6 +320,7 @@ def markdown(results: list[dict]) -> str:
         rs = [r for r in rows if r["suite"].split("-")[3] == clip]
         for suffix, title in (("", "todos los fotogramas"), ("[excl15]", "excluyendo ±15 f de cada fotograma ambiguo o con ≠ 4")):
             out += [f"**{clip} — {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw en cuenta; IC95 por bloques de 900 f)", "",
+                    AVISO_GT, "",
                     "| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |", "|---|---|---|---|---|---|---|"]
             for r in rs:
                 m = r["metrics"]

@@ -7,6 +7,7 @@ Entrada: un clip de PT100 (`pt100.Pt100Clip`), su identidad GT derivada (`gt_ide
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass
 from typing import Any
@@ -323,7 +324,7 @@ def control_f(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> 
     tracking ni son un ranking (la identidad GT derivada es arbitraria tras cada discontinuidad)."""
     m = metrics.get(CONTROL_F_KEY)
     value = m.get("value") if isinstance(m, dict) else None
-    applies = level == "cero" and b_y == 20 and tracker == MODEL_OURS["name"]
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
     return {"metric": CONTROL_F_KEY, "threshold": CONTROL_F_THRESHOLD, "value": value, "applies": applies,
             "met": (value >= CONTROL_F_THRESHOLD) if (applies and value is not None) else None,
             "warning": None if (applies and value is not None and value >= CONTROL_F_THRESHOLD) else

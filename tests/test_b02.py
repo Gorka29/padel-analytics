@@ -363,3 +363,27 @@ def test_control_f_queda_en_el_json_con_valor_umbral_y_aviso():
         assert o["applies"] is False and o["met"] is None and o["warning"]
     assert b02.control_f({}, "cero", 20, "padel-tracker")["value"] is None
     assert "condicional" in b02.HOTA_NOTE and "IDF1 es exacto" not in b02.HOTA_NOTE
+
+
+def test_control_f_compara_b_y_con_tolerancia():
+    from padel.bench import b02
+
+    o = b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, "cero", 20.0 + 1e-12, "padel-tracker")
+    assert o["applies"] is True and o["met"] is True
+    assert b02.control_f({"track_IDF1[excl15]": {"value": 0.97}}, "cero", 20.01, "padel-tracker")["applies"] is False
+
+
+def _fila_md(by, ci, outside):
+    mm = {f"track_{k}{s}": {"value": 0.5, "ci95": [0.4, 0.6]} for k in ("IDF1", "IDSW", "MOTA") for s in ("", "[excl15]")}
+    mm["track_HOTA"] = {"value": 0.108, "ci95": ci, "ci_diag": {"z0": -4.0, "z0_saturated": True, "point_outside": outside}}
+    mm["track_HOTA[excl15]"] = {"value": 0.5, "ci95": [0.4, 0.6]}
+    return {"suite": "B-02-PT100-FinalF-1-cero", "level": "cero", "b_y": by, "model": {"name": "otro"},
+            "metrics": mm, "outside_extent": {"gt_positions": 1, "outside_extent": 0, "fraction_outside": 0.0},
+            "clip": {"video_frames_at_30fps": 1, "images_pose_json": 1, "images_homography_json": 1}}
+
+
+def test_tabla_marca_con_asterisco_el_ic_fuera_del_punto_y_avisa_de_gt_discontinua():
+    md = script.markdown([_fila_md(19, [0.110, 0.114], True), _fila_md(18, [0.100, 0.300], False)])
+    assert "0,108 [0,110; 0,114]*" in md and "0,108 [0,100; 0,300]*" not in md and "0,108 [0,100; 0,300]" in md
+    assert md.count("GT discontinua") == 2  # una por tabla (todos los fotogramas y [excl15])
+    assert "no miden calidad" in md
