@@ -1299,7 +1299,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (`reason == "budget"`), su fila en `ledger.csv` y la CLI con el código de salida que ya da un `budget` normal
   (invariante «El presupuesto de GPU falla cerrado»); un grupo que sigue vivo tras `EPERM` no se da por parado;
   (d) sin relajar aserciones de `tests/test_gpuq_*.py`; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [ ] T-238 — gpuq: tope con margen en `test_sc14_admision_por_coste_maximo` (deps: —)
+- [x] T-238 — gpuq: tope con margen en `test_sc14_admision_por_coste_maximo` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-134), propuesta de `docs/progress/T-232.md` (notas de T-232). Después de T-239.
   Usa `job("--sleep", "0.1", minutes=3)` con `minute_s=0.1` (tope 0,3 s) y espera `done/`: el patrón que T-232 quitó
   de SC7b y que prohíbe el invariante «Topes de reloj real con margen». Criterio, como T-232: (a) test de latencia con
