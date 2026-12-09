@@ -1219,12 +1219,13 @@ def test_t229_sc7_false_boxes_between_isolated_outliers_are_gone():
     """SC7: en `shots(20, seed=12, outliers=3)[14]` y `shots(20, seed=13, outliers=3)[11]` la guarda del cúbico deja
     una caja falsa de 3 f de datos buenos entre dos outliers aislados ((55, 58] y (32, 35], con los outliers en el
     borde, fuera de la caja). Con la guarda activa la caja falsa no está y sí la de 1 f del propio outlier; con
-    `burst_coherence_guard=False` están las dos (no es vacuo). Las listas completas no se comparan: dependen de la
-    plataforma por el desempate de `_peaks`."""
+    `burst_coherence_guard=False` están las dos (no es vacuo). Las listas completas no se comparan: el test sólo
+    fija las cajas de interés (desde T-237 el desempate de `_peaks` es determinista, índice menor, y ya no depende de
+    la plataforma, pero este test sigue sin depender del pico elegido)."""
     for seed, i, false_box, kept in [(12, 14, (55, 58), (58, 59)), (13, 11, (32, 35), (35, 36))]:
         s = shots(20, seed=seed, outliers=3)[i]
-        # sin comparar la lista entera: los GLR de dos fotogramas contiguos de un outlier aislado son iguales y el
-        # `argsort` de `_peaks` los desempata según la plataforma (en Linux sale además una caja (31, 32))
+        # sin comparar la lista entera: los GLR de dos fotogramas contiguos de un outlier aislado son iguales; antes de
+        # T-237 el `argsort` de `_peaks` los desempataba según la plataforma (en Linux salía además una caja (31, 32))
         assert false_box not in _bursts_of(s, _T229_ON), (seed, i)
         assert kept in _bursts_of(s, _T229_ON), (seed, i)
         assert false_box in _bursts_of(s, _T229_OFF) and kept in _bursts_of(s, _T229_OFF), (seed, i)
@@ -1328,3 +1329,37 @@ def test_t229_short_side_rule_applies_from_min_side_frames_and_counts_valid_samp
         assert int((np.flatnonzero(~np.isnan(u[:, 0])) > 18 + 1).sum()) == right
         assert _find_bursts(t[:n], u, _T229_OFF) == [(11, 18)], n
         assert _find_bursts(t[:n], u, _T229_ON) == ([(11, 18)] if kept else []), n
+
+
+# ------------------------------------------------------------------ T-237: desempate determinista de `_peaks`
+def test_t237_sc1_peaks_tie_breaks_to_the_lower_index():
+    """SC1 (i)/(ii): con GLR exactamente iguales `_peaks` conserva el índice menor, también con un vector largo (≥ 64,
+    donde el `argsort` por defecto no es estable) y con varios empates; el resultado no depende de los valores de los
+    elementos no empatados (se permutan)."""
+    assert be._peaks(np.array([0.0, 20.0, 20.0, 0.0, 0.0]), 1.0, 1) == [1]
+    tied = {10: 5.0, 30: 7.0, 50: 9.0}  # pares (i, i + 1) con el mismo valor
+    lone = [5, 20, 40, 60, 70, 75]  # picos aislados con valores distintos entre 2 y 4
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        score = np.zeros(80)
+        for i, v in tied.items():
+            score[i] = score[i + 1] = v
+        score[lone] = rng.permutation(np.linspace(2.0, 4.0, len(lone)))
+        assert be._peaks(score, 1.0, 1) == sorted([*tied, *lone])
+    # tres iguales seguidos con nms=1: el menor y el que queda fuera de su ventana
+    assert be._peaks(np.array([0.0, 9.0, 9.0, 9.0, 0.0]), 1.0, 1) == [1, 3]
+
+
+def test_t237_sc1_real_tie_of_an_isolated_outlier_picks_frame_30():
+    """SC1 (iii): `shots(20, seed=13, outliers=3)[11]` (el caso 30/31 de T-229): el GLR de ráfagas del tramo (mismo
+    camino que `_find_bursts`) vale exactamente lo mismo en los fotogramas 30 y 31 (no es vacuo), y `_peaks` se queda
+    con el 30 en todas las plataformas."""
+    prm = EventParams()
+    s = shots(20, seed=13, outliers=3)[11]
+    uv = remove_outliers(s.uv)
+    runs = split_runs(uv, prm.split_gap_frames)
+    assert len(runs) == 1
+    glr, _, _ = be._candidate_scores_full(s.t[runs[0]], uv[runs[0]], prm)
+    assert glr[30] == glr[31] and glr[30] > prm.glr_threshold
+    pk = be._peaks(glr, prm.glr_threshold, prm.burst_nms_frames)
+    assert 30 in pk and 31 not in pk
