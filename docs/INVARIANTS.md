@@ -28,6 +28,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Violación: reasignar IDs por posición tras un cambio de lado.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
   homografía, nunca el centro de la caja. — `tracking/players.py`. — Violación: usar el centro de la bbox.
+- **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
+  camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
+  intercambios entre compañeros; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
+  informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
+  `update()`. — `tracking/players.py`, T-009. — Violación: actualizar el prototipo con una asignación ambigua, que la
+  apariencia saque una detección de la puerta o de la prueba de clutter, o una salida distinta sin descriptores.
 
 ## Datos y etapas
 
@@ -41,8 +47,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Benchmarks con manifiesto congelado** — un resultado `valid` exige un manifiesto `benchmarks/manifests/<set>@<version>.json` que `verify` acepta (SHA-256 de vídeo y etiquetas, clips y rangos),
   con control pHash hecho (`phash` no nulo), sin la misma unidad (partido/sesión) ni el mismo vídeo en dos splits,
   y con el GT puntuado entre sus etiquetas. Un manifiesto congelado nunca se sobrescribe: un cambio es versión
-  nueva. — `src/padel/bench/manifest.py`, `phash.py`, `cli.py`; ADR-008. — Violación: `valid` sin `--manifest`,
-  con `phash: null`, o reescribir un manifiesto existente con otro contenido.
+  nueva. Un clip sin vídeo (`video: null`, conjunto sólo de etiquetas) sólo se congela con `--no-phash`, así que
+  ningún resultado sobre él es `valid` (ADR-021). — `src/padel/bench/manifest.py`, `phash.py`, `cli.py`; ADR-008. —
+  Violación: `valid` sin `--manifest`, con `phash: null`, un clip sin vídeo congelado con pHash o un `video` que
+  apunta a un fichero de etiquetas, o reescribir un manifiesto existente con otro contenido.
 - **Estados de `bench run` y `bench score`** — los dos comandos comparten estados, prioridad y textos de motivo
   (ADR-019: mismo hecho, mismo estado; `bench score` sin `--manifest` es `incomplete`, con un manifiesto que no
   verifica o un GT ajeno al split es `invalid_manifest`, con árbol sucio es `invalid_environment`). Prioridad `invalid_leak` > `invalid_manifest` > `invalid_environment` (árbol con

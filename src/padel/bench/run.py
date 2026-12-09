@@ -101,7 +101,9 @@ def _clip_inputs(man: dict[str, Any], suite: Suite, data_root: Path) -> list[Cli
     out = []
     for c in clips:
         out.append(ClipInput(
-            id=c["id"], video=manm.check_rel_path(c["video"]["path"], data_root, f"clip {c['id']}"),
+            id=c["id"],
+            video=(manm.check_rel_path(c["video"]["path"], data_root, f"clip {c['id']}")
+                   if c["video"] is not None else None),
             labels=tuple(manm.check_rel_path(e["path"], data_root, f"clip {c['id']}")
                          for e in c["labels"]),
             frames=(int(c["frames"][0]), int(c["frames"][1])), seed=suite.seed))

@@ -1,0 +1,37 @@
+{
+ "clips": [
+  {
+   "frames": [
+    0,
+    45933
+   ],
+   "id": "FinalF_1",
+   "labels": [
+    "labels/FinalF_1_homography.json",
+    "labels/FinalF_1_pose.json"
+   ],
+   "split": "train",
+   "unit": "FinalF",
+   "video": null
+  },
+  {
+   "frames": [
+    0,
+    53952
+   ],
+   "id": "FinalM_1",
+   "labels": [
+    "labels/FinalM_1_homography.json",
+    "labels/FinalM_1_pose.json"
+   ],
+   "split": "test",
+   "unit": "FinalM",
+   "video": null
+  }
+ ],
+ "phash_step": 10,
+ "schema": "padel-bench-spec/v1",
+ "set": "PT100-z17020011-FM",
+ "split_unit": "match",
+ "version": "v1"
+}

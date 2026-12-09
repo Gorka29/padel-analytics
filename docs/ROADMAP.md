@@ -169,7 +169,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho 2026-11-29 en la línea de `main` (`tests/test_tracking_players.py`, `tests/player_scenarios.py`;
   métricas en `docs/PROGRESS.md`). La implementación paralela de `auto/dev` (velocidad ≤ 8 m/s y
   extrapolación amortiguada) se descartó al integrar; sus entradas del diario se conservan.
-- [ ] T-009 — Asociación por apariencia (re-ID) en el tracker, probada con descriptores simulados en `padel.sim` (deps: T-002)
+- [~] T-009 — Asociación por apariencia (re-ID) en el tracker, probada con descriptores simulados en `padel.sim` (deps: T-002)
+  **Estado (desarrollador, 2026-12-09): implementada, apagada por defecto (`appearance=False`).** (c) y (d) se cumplen
+  con peso 2 (`cruce_ocluido` 2 px `origen` 0/20; «coinciden» 2 px 16/20 → 0/20), pero el control (e) con descriptores
+  engañosos no: `cruce_ocluido` 2 px sube de 5/20 a 6/20 casos con error (y 5 → 6 detecciones perdidas; `origen` igual,
+  1/20). Ningún peso probado (1,0 / 1,5 / 2,0 / 3,0) cumple (c) y (e) a la vez; detalle y tabla de variantes en
+  `docs/progress/T-009.md`. Falta decisión del TL/PO sobre (e) antes de encender la apariencia.
   Hallado en T-002 (las dos líneas paralelas lo midieron):
   - `auto/dev`: compañeros que coinciden en el mismo punto y se paran son ambiguos sólo con geometría
     (control: ≥ 3/20 intercambios); con apariencia, 0/20.
@@ -214,6 +219,62 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   60 s de `player_scenarios.rally` con descriptores ≤ 2× sin ellos (mediana de 5 repeticiones); dos ejecuciones del
   barrido dan la misma salida.
   Si (c) y (e) no se cumplen a la vez: `[~]` con la tabla de variantes probadas y la apariencia apagada por defecto.
+  **Tarea nueva T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja** (alta
+  pendiente de su clave de Jira, sin casilla; deps: T-009; relacionada con T-241). (Antes T-242, renumerada porque
+  T-242 ya existe en main.)
+  Hallado en la revisión previa a la entrega de T-009 (cv-engineer): el descriptor simulado de T-009 es demasiado
+  favorable (ruido independiente por fotograma, latentes de compañeros no correlados); un descriptor real (histograma
+  de color, OSNet) se contamina con el vecino durante varios fotogramas seguidos en los solapes y los compañeros
+  comparten ropa/color. Sin esto, las cifras de T-009 (y la decisión de encender `appearance`) sobreestiman la mejora.
+  Criterio: (a) `add_descriptors` con un modo «contaminado»: durante los fotogramas en que un vecino está a < 0,7 m, el
+  latente de la detección se mezcla con el del vecino (peso y duración de la racha declarados, rachas de varios
+  fotogramas seguidos, no independientes) y, por pareja, un componente común (latentes de compañeros con correlación
+  declarada); `padel.sim` no se toca. (b) El barrido de `sweep_player_tracker.py` con ese modo, semillas 0–19 y varias
+  realizaciones, da en `cruce_ocluido` y `coinciden` la cifra de la apariencia frente a geometría pura; si no mejora o
+  empeora, el diario lo dice y T-009 sigue apagada. (c) Sin tocar umbrales de T-009 para ajustar el resultado: si hay que
+  cambiarlos, es una decisión del TL con el «antes/después» y semillas de reserva (20–59).
+  (d) Recalibrar `appearance_sep_lo` (0,3) y `swap_min_mean` (0,1) con el descriptor realista de (a). (e) Antes de
+  cambiar el valor por defecto de `appearance`, la suite de T-002 (`tests/test_tracking_players.py`) pasa con
+  `appearance=True` y descriptores `ruidosos`, sin tocar sus aserciones. Además (revisión ronda 4), la apariencia no se
+  enciende por defecto mientras T-243(9) (segundos frente a fotogramas en el cierre del episodio) siga abierto.
+  **Tarea nueva T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir** (alta pendiente de su
+  clave de Jira, sin casilla; deps: T-009; `#hold` hasta que T-244 diga si la apariencia merece la pena).
+  Hallados en la revisión previa a la entrega de T-009 (cv-engineer); cada uno se mide con un escenario de `padel.sim`
+  antes de decidir arreglo: (1) episodio que no se cierra si un compañero se pierde o sale de pista; (2) punto de
+  cambio (CUSUM) que sólo cuenta fotogramas con evidencia y deja sin corregir los que no la tienen; (3) sin corrección
+  entre rivales ni en un cambio de lado; (4) puerta por separación de prototipos global (una identidad con ropa
+  parecida a otra apaga la apariencia para las cuatro); (5) procesamiento por trozos (estado de prototipos y episodios
+  entre trozos); (6) contaminación del prototipo tras un intercambio no decidido: `_learn` (`players.py:451-468`) sólo
+  exige que nadie esté cerca, no que la identidad sea correcta; un intercambio no decidido (menos de `swap_min_obs`
+  observaciones posteriores, evidencia ocluida o prototipos inmaduros) arrastra el prototipo hacia el otro jugador en
+  ~30 fotogramas (`appearance_n_max`) y luego no se recupera (escenario `padel.sim`: intercambio real con evidencia
+  posterior ocluida y `origen` medido 5 s después; arreglo candidato, decide el TL: aprender sólo si
+  e·p_propio > e·p_compañero, o congelar el prototipo una vez maduro); (7) una detección sin descriptor suma 0 de coste
+  de apariencia (`players.py:444-445`) mientras una correcta con descriptor paga `w·warm·(1−cos)` (≈1 con w=2), así un
+  reflejo o un extra sin descriptor sale más barato (escenario: público o reflejo sin descriptor dentro de la puerta;
+  arreglo candidato: coste neutro, p. ej. la mediana de la fila); (8) `_weight_eff` (`players.py:424-431`) con
+  prototipos inmaduros: la separación se calcula con prototipos de pocas observaciones (medir antes de decidir).
+  Añadidos en la revisión ronda 4 (PR-REVIEW a7d91fa; la numeración sigue la de la revisión):
+  (1, ampliación; punto (10) de la revisión) mecanismo: `dist` (`players.py:481-496`) usa `ta.pos` aunque el track
+  esté perdido, una posición rancia y congelada; si el compañero sigue a menos de `swap_amb_m` de ella, el episodio no
+  se cierra nunca y, mientras dura, `_learn` (`players.py:455`) no aprende para ninguno de los dos (la pareja deja de
+  aprender). Escenario `padel.sim`: compañero perdido más de `max_missing_s` cerca del otro. Arreglo candidato, decide
+  el TL: tope de duración del episodio, o cerrarlo/ignorarlo cuando un track supera `max_missing_s`.
+  (9) MEDIUM, segundos frente a fotogramas en el cierre del episodio (`players.py:226-227`, `:496`, `:509`): el episodio
+  se cierra a los `swap_post_s = 0.5` s pero el intercambio exige `swap_min_obs = 10` observaciones; por debajo de
+  ~20 fps la corrección no puede dispararse nunca y no avisa (a 15 fps caben ~8 fotogramas), contra «Unidades
+  explícitas» (`docs/INVARIANTS.md:17-19`); todos los tests van a 30 fps. Requisito para encender la apariencia (ver
+  T-244(e)). Escenario: T-A2/T-A3 a 15 y 25 fps. Arreglo candidato, decide el TL: derivar `swap_min_obs` del fps real,
+  o exigir una fracción de los fotogramas de la ventana posterior.
+  (10) Episodio que no se cierra: recogido como ampliación de (1), arriba.
+  (11) MEDIUM, el episodio se abre por distancia en pista y no por solape en imagen (`players.py:481-487`): al fondo,
+  dos compañeros separados 1,5–2 m en profundidad pueden ocluirse del todo sin que se abra episodio. Escenario
+  `padel.sim`: cruce ocluido al fondo con separación en `y` de 1,5 m.
+  (12) LOW, posible NaN en `_learn` (`players.py:467-468`): con `e = −p` y `n = 2`, `p` sale 0, `p/‖p‖` da NaN y
+  `linear_sum_assignment` lanza `ValueError` (teórico). Arreglo: guarda `norm ≤ 1e-12` → no aprender; test con
+  descriptor antipodal.
+  Criterio: por cada punto, un escenario que falla (o la medida que lo descarta) y, si falla, la
+  corrección sin empeorar las 9 celdas de T-009.
 - [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-009, T-134)
   Alta (PO, 2026-12-09, SCRUM-136). Sale de la división de T-009 (groom del sprint 19): el descriptor real
   (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes.
@@ -253,7 +314,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
-- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
+- [~] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
+  **Bloqueada (desarrollador, 2026-12-09); falta para `[x]`:** (1) «trackers-ByteTrack»: **medido** con `trackers==2.7.1`
+  real en el venv aislado `datasets/venvs/trackers-2.7.1` y JSON con árbol limpio (`git.dirty: false`); resuelto;
+  (2) el control (f) no se cumple:
+  IDF1 `[excl15]` nivel cero 0,341 (F) / 0,344 (M) < 0,95 porque la GT tiene discontinuidades (77 / 98 saltos
+  > 1,5 m/f) que hacen arbitraria la identidad; **bloqueo de datos**, sin corrección legítima en esta tarea (el
+  tracker no se toca). Tarea nueva propuesta al PO («B-02 con identidad por tramos continuos de la GT», deps: T-132;
+  criterio en `docs/progress/T-132.md`): ya dada de alta como T-240 (SCRUM-135). Resultados `incomplete` (manifiesto sin pHash). Hecho
+  y medido: (a)–(e), nuestro tracker y trackers-ByteTrack en 3 niveles, 14 JSON, determinismo verificado (dos `score`
+  completos idénticos). Detalle en `docs/progress/T-132.md`.
   ~~`#data` (PO, 2026-11-30): necesita PT100 descargado.~~ **Sin `#data` (PO, cierre del sprint 18, 2026-12-09):** sólo
   hacen falta las etiquetas, y `scripts/research/pt100_fetch.py` (T-234) descarga `labels.zip` sin intervención y
   verifica su SHA-256; ni vídeo ni GPU. Si el entorno no tiene red, `[~]` con `#data`. Primer paso: congelar con la herramienta de T-131 el
@@ -266,6 +336,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen, sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
   de cada JSON por separado; (c) da IDF1/HOTA/IDsw dentro de `extent` (zona cubierta por la homografía) y, aparte, la
   fracción de posiciones fuera; (d) declara que la GT de posición no tiene error publicado.
+  Criterio (histórico; el control (f) se traslada a T-240: ver «Precisión (PO, 2026-12-09), criterio de cierre `[~]`
+  para QA» abajo):
   **Precisión (PO, cierre del sprint 18, 2026-12-09), criterio con el que QA cierra T-132.** Hecho comprobado por el
   PO en `labels.zip` (17020011): **la GT de PT100 no trae identidad de jugador**. Las claves de `location_m` son los
   `id` de las anotaciones de pose, únicos por anotación (183 744 claves distintas en F), y la pose tiene una sola
@@ -314,6 +386,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     procedencia limpia (órdenes en la tarea y en `BASELINE_RESULTS.md` de la rama del PR #89) y quitar `needs-human` del PR #89 (HIGH: los 14 JSON se
     regeneraron con el árbol sucio) son del usuario. Si acepta la desviación del `.venv`, basta con regenerar desde un
     árbol limpio y quitar la etiqueta.
+  **Precisión (PO, 2026-12-09), criterio de cierre `[~]` para QA:** por decisión del usuario (2026-12-09), T-132 se
+  mergea `[~]`, igual que T-229 (PR #85). QA verifica sólo esto: (a)–(e) del criterio histórico de arriba; el gate
+  (`pytest -m "not gpu and not e2e"` y `ruff check`) en verde; que los JSON de `benchmarks/results/` son de árbol
+  limpio (`git.dirty: false`); y que la fila «trackers-ByteTrack» está medida con `trackers==2.7.1` en el venv
+  aislado (`datasets/venvs/trackers-2.7.1`), no en el `.venv` del proyecto. El control (f) **no se exige en este
+  PR**: se documenta como no cumplido (IDF1 `[excl15]` nivel cero 0,341 F / 0,344 M por los saltos > 1,5 m/f de la
+  GT, 77 F / 98 M; 0,989 F / 0,987 M medido por tramos continuos) y su cumplimiento es el criterio (c) de T-240. El
+  determinismo (dos `score` dan los mismos JSON) se verifica si el carril tiene `datasets/pt100`; si falta, QA lo
+  apunta como «no verificado por falta de datos locales», no como fallo, porque ya se reprodujo en aecd568 y en las
+  ejecuciones del desarrollador. T-132 pasa a `[x]` cuando se cierre T-240.
 - [ ] T-240 — B-02 con identidad por tramos continuos de la GT (deps: T-234)
   Alta (PO, 2026-12-09, SCRUM-135). Contexto en las notas de T-132 («Decisiones (PO, groom del sprint 19)»).
   **No se diseña ni entra en sprint hasta que el PR #89 de T-132 esté mergeado**, porque usa su código. T-132 no va
@@ -1220,6 +1302,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   relajar el test. (4) **Base**: los umbrales de (2) valen con o sin T-236 mergeada; el diario dice cuál se midió,
   con plataforma y `np.__version__`. Si T-237 se mergea antes que T-236, los umbrales de (c), reserva y (g) de (b) de
   T-236 pasan a ser los de (2) de esta precisión (ver la precisión de T-236).
+  **Precisión (PO, groom 2 de T-237, 2026-12-09)** — responde a la «Decisión que necesita el PO» de
+  `docs/designs/T-237.md` (2026-12-09). Con `lo` y T-236 en `main` (diario de T-237, macOS arm64, numpy 2.5.5) cumplen
+  SC1–SC6 y (f2); no cumplen el margen 2 por celda de `burst_eval` (12 de 150 celdas fuera) ni CPU ≤ 1,05× (1,06×
+  intercalado, 3 pares). **Decisión: opción (A) del TL para SC7 y ≤ 1,08× para SC8; la regla sigue siendo `lo`.**
+  Razón: el objetivo de la tarea es que el resultado no dependa de la plataforma; el agregado de `burst_eval` es neutro
+  (aciertos 4193→4185, −0,15 %; de más 2478→2457) y las celdas de 36 tiros se mueven ±3–5 en los dos sentidos con
+  cualquier regla de desempate (precriba del TL), así que un margen de 2 por celda mide ruido, no la regla, y buscar
+  otra regla que lo pase sería ajustarla a estos escenarios. El 6 % de CPU es de la etapa analyze (CPU, fuera de
+  línea) y lo explica la cascada de segmentación, no el orden; se acepta a cambio de la reproducibilidad. Los
+  umbrales nuevos se fijan después de ver las cifras: se dice aquí y no se vuelven a mover en esta tarea.
+  Sustituyen, sólo para T-237, a los de `burst_eval` y CPU de la precisión anterior (el resto no cambia):
+  **SC7** (15 salidas de `ball_events_burst_eval.py`, lista en `docs/designs/T-236.md`, «antes» = la base del diario):
+  en el total de las 15 salidas, aciertos ≥ 0,99 × «antes» y eventos de más ≤ 1,01 × «antes»; y en cada salida
+  (10 celdas, 360 tiros), aciertos ≥ «antes» − 12 y eventos de más ≤ «antes» + 12. (f2): ≥ 79 aciertos de 80 en cada
+  una de las 4 ejecuciones de `trim`, sin margen (el «79/79» anterior se refería a eso; el script da 79/80).
+  **SC8**: `ball_events_cpu.py 20 0 2 5 7 --repeat 5`, al menos 3 pares «antes»/«después» intercalados en la misma
+  máquina; cociente de la mediana de las medianas ≤ **1,08×**. El diario da las cifras por salida de SC7 y las 6
+  medianas de SC8. (a) sigue igual: SC2/SC3 en verde en el CI de Linux (3.11 y 3.13) del PR o `[~]` sin relajarlos.
 - [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
   Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
   T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);

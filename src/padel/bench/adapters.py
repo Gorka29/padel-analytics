@@ -45,7 +45,7 @@ LICENSE = "LicenseRef-padel-own"
 @dataclass(frozen=True)
 class ClipInput:
     id: str
-    video: Path  # absoluta, bajo --data-root
+    video: Path | None  # absoluta, bajo --data-root; None en un clip sólo de etiquetas (T-132)
     labels: tuple[Path, ...]
     frames: tuple[int, int]  # [inicio, fin] incluidos
     seed: int

@@ -1,0 +1,367 @@
+"""B-02: benchmark de tracking sobre las posiciones GT de PT100 (T-132). Sólo CPU y etiquetas, sin vídeo.
+
+Entrada: un clip de PT100 (`pt100.Pt100Clip`), su identidad GT derivada (`gt_identity`) y las detecciones simuladas
+(`simdet`). Salida: IDF1, HOTA, IDsw y MOTA con IC95 por bootstrap de bloques de 900 f, en metros con el umbral de
+0,5 m de `padel.bench.tracking`, dentro de `extent` y con la identidad derivada (NO es identidad GT).
+"""
+
+from __future__ import annotations
+
+import math
+import warnings
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from padel.bench import gt_identity as gi
+from padel.bench import manifest as manm
+from padel.bench import pt100, simdet, stats, tracking
+from padel.bench import result as resm
+from padel.court import CourtCalibration
+from padel.tracking.players import PlayerTracker, ground_position
+from padel.types import PLAYER_IDS, FrameDetections
+
+MATCH_M = tracking.MATCH_THRESHOLD  # metros: el umbral del protocolo (0,5 m)
+VIDEO_FRAMES = {"FinalF_1": 45934, "FinalM_1": 53953}  # a 30 fps (paper y duración del notebook, T-234)
+IDSW_CAUSES = ("cambio_de_lado_gt_2s", "hueco_o_no4_1s", "par_lt_1.5m", "discontinuidad_gt_1s", "otro")
+IDSW_SIDE_S = 2.0
+IDSW_GAP_S = 1.0
+IDSW_PAIR_M = 1.5
+HOTA_NOTE = ("los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA "
+             "con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC "
+             "percentil con corrección de sesgo (BC) SIN recorte: el punto puede quedar fuera del IC (en HOTA el IC es "
+             "estrecho y el remuestreo sesgado al alza; ver `ci_diag` por métrica) y no autoriza a concluir diferencias. "
+             "Exacta es la descomposición aditiva del IDF1, no el IC")
+CONTROL_F_THRESHOLD = 0.95
+CONTROL_F_KEY = "track_IDF1[excl15]"
+SUITE_PREFIX = "B-02-PT100"
+MODEL_OURS = {"name": "padel-tracker", "kind": "model", "trained_on": [], "license": "LicenseRef-padel-own",
+              "weights_sha256": None}
+
+
+@dataclass
+class Pred:
+    ids: dict[int, np.ndarray]  # fotograma → ids (n,)
+    xy: dict[int, np.ndarray]  # fotograma → posiciones (n, 2) en nuestra convención con el `b_y` del cálculo
+    diag: dict[str, Any]
+
+
+# ------------------------------------------------------------------------------------------------ predicciones
+
+
+def _calibration(clip: pt100.Pt100Clip, b_y: float) -> tuple[CourtCalibration, Any]:
+    calib = pt100.calibration(clip, b_y)
+    try:
+        cam = calib.camera()
+    except ValueError:
+        cam = None
+    return calib, cam
+
+
+def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float) -> Pred:
+    """`PlayerTracker(calib)` con parámetros por defecto (no se toca: criterio (f))."""
+    calib, _ = _calibration(clip, b_y)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        tracker = PlayerTracker(calib)
+    ids: dict[int, np.ndarray] = {}
+    xy: dict[int, np.ndarray] = {}
+    n_none = n_det = 0
+    for fd in frames:
+        res = tracker.update(fd)
+        got = [(k, p) for k, pid in enumerate(PLAYER_IDS) if (p := res[pid]) is not None]
+        ids[fd.frame] = np.array([k for k, _ in got], int)
+        xy[fd.frame] = np.array([p for _, p in got], float).reshape(-1, 2)
+        for det in fd.players:
+            n_det += 1
+            n_none += ground_position(det, calib, tracker.cam) is None
+    diag = {"camera_recovered": tracker.cam is not None, "warnings": sorted({str(w.message) for w in caught}),
+            "detections": n_det, "ground_position_none": n_none,
+            "side_changes": [{"frame": c.frame, "team": c.team, "new_side": c.new_side}
+                             for c in tracker.side_changes]}
+    return Pred(ids, xy, diag)
+
+
+def track_external(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float) -> Pred:
+    """Predicción de un tracker externo (`track_id` por detección): posición = `ground_position` de la detección de
+    entrada con la misma calibración y punto de apoyo que nuestro tracker; sólo cambia la asociación."""
+    calib, cam = _calibration(clip, b_y)
+    ids: dict[int, np.ndarray] = {}
+    xy: dict[int, np.ndarray] = {}
+    n_none = n_det = 0
+    for fd in frames:
+        keep_i, keep_p = [], []
+        for det in fd.players:
+            if det.track_id is None:
+                continue
+            n_det += 1
+            p = ground_position(det, calib, cam)
+            if p is None:
+                n_none += 1
+                continue
+            keep_i.append(det.track_id)
+            keep_p.append(p)
+        ids[fd.frame] = np.array(keep_i, int)
+        xy[fd.frame] = np.array(keep_p, float).reshape(-1, 2)
+    return Pred(ids, xy, {"camera_recovered": cam is not None, "detections_with_track_id": n_det,
+                          "ground_position_none": n_none})
+
+
+# ------------------------------------------------------------------------------------------------ zona ignorada
+
+
+@dataclass
+class Sequence:
+    frames: list[tuple]  # (gt_ids, gt_xy, pred_ids, pred_xy) por fotograma de `frame_idx`
+    frame_idx: np.ndarray
+    errors: np.ndarray  # distancias (m) de los pares GT↔predicción emparejados a ≤ 0,5 m (GT etiquetado y dentro)
+    ignored_gt: int  # GT sin etiqueta o fuera de `extent` (zona ignorada)
+    ignored_pred: int  # predicciones quitadas por emparejarse con una GT ignorada o caer fuera de `extent`
+
+
+def ignore_zone(gt_xy: np.ndarray, gt_keep: np.ndarray, pred_xy: np.ndarray, pred_outside: np.ndarray,
+                ) -> tuple[np.ndarray, np.ndarray, list[tuple[int, int, float]]]:
+    """Un fotograma. `gt_keep`: GT etiquetada y dentro de `extent`; `pred_outside`: la predicción cae fuera de
+    `extent` (en PT100, con el mismo `b_y`). Húngaro GT (todas) ↔ predicciones a ≤ 0,5 m; se quitan las GT no
+    mantenidas y las predicciones emparejadas con ellas, y las predicciones sin pareja fuera de `extent`.
+    Devuelve (máscara de GT que se quedan, máscara de predicciones que se quedan, pares (i, j, d))."""
+    g, p = len(gt_xy), len(pred_xy)
+    pairs: list[tuple[int, int, float]] = []
+    if g and p:
+        d = np.linalg.norm(gt_xy[:, None, :] - pred_xy[None, :, :], axis=-1)
+        r, c = linear_sum_assignment(np.where(d <= MATCH_M, d, 1e6))
+        pairs = [(int(i), int(j), float(d[i, j])) for i, j in zip(r, c, strict=True) if d[i, j] <= MATCH_M]
+    keep_p = np.ones(p, bool)
+    matched = set()
+    for i, j, _ in pairs:
+        matched.add(j)
+        if not gt_keep[i]:
+            keep_p[j] = False
+    for j in range(p):
+        if j not in matched and pred_outside[j]:
+            keep_p[j] = False
+    return gt_keep.copy(), keep_p, pairs
+
+
+def build_sequence(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_y: float) -> Sequence:
+    frames, idx, errs = [], [], []
+    ig = ip = 0
+    empty = np.zeros((0, 2))
+    for f in range(clip.lo, clip.hi + 1):
+        gt = clip.frames.get(f, [])
+        pxy = pred.xy.get(f, empty)
+        pid = pred.ids.get(f, np.zeros(0, int))
+        if gt:
+            loc = np.array([p.loc for p in gt], float)
+            lab = np.array([ident.labels.get(f, {}).get(p.ann_id, -1) for p in gt])
+            gxy = pt100.to_ours(loc, b_y)
+            keep_g = (lab >= 0) & pt100.inside_extent(clip, loc)
+        else:
+            lab, gxy, keep_g = np.zeros(0, int), empty, np.zeros(0, bool)
+        out = ~pt100.inside_extent(clip, pt100.to_pt(pxy, b_y)) if len(pxy) else np.zeros(0, bool)
+        kg, kp, pairs = ignore_zone(gxy, keep_g, pxy, out)
+        ig += int((~kg).sum())
+        ip += int((~kp).sum())
+        errs += [d for i, j, d in pairs if kg[i] and kp[j]]
+        frames.append((lab[kg], gxy[kg], pid[kp], pxy[kp]))
+        idx.append(f)
+    return Sequence(frames, np.array(idx), np.array(errs), ig, ip)
+
+
+# ------------------------------------------------------------------------------------------------ métricas
+
+
+def evaluate(seq: Sequence, lo: int, hi: int, excluded: np.ndarray, n_boot: int = stats.N_BOOTSTRAP,
+             ) -> dict[str, Any]:
+    """Métricas puntuales (`tracking_metrics`) con IC95 por bloques, en todos los fotogramas y con `[excl15]`."""
+    block = tracking.block_ids(np.arange(lo, hi + 1))
+    out: dict[str, Any] = {}
+    for suffix, keep in (("", np.ones(len(seq.frames), bool)), ("[excl15]", ~excluded)):
+        sel = np.flatnonzero(keep)
+        tf = tracking.from_points([seq.frames[k] for k in sel], MATCH_M)
+        point = tracking.tracking_metrics(tf)
+        _, b = np.unique(block[sel], return_inverse=True)
+        parts = tracking.block_parts(tf, b)
+        dg: dict[str, dict] = {}
+        ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg)
+        for m in tracking.BLOCK_METRICS:
+            out[f"track_{m}{suffix}"] = resm.metric(point[m], ci[m])
+            if m in dg:
+                out[f"track_{m}{suffix}"]["ci_diag"] = dg[m]
+        out[f"frames{suffix or '[all]'}"] = len(sel)
+        out[f"blocks{suffix or '[all]'}"] = int(parts.n_blocks)
+    return out
+
+
+def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_y: float,
+                  breaks: list[int] | None = None) -> dict[str, int]:
+    """Cada IDSW de la pasada CLEAR sobre todos los fotogramas, en este orden: cambio de lado GT a ≤ 2 s, hueco o
+    ≠ 4 a ≤ 1 s, par de jugadores a < 1,5 m, discontinuidad de la GT a ≤ 1 s (corte: los jugadores se teletransportan)
+    y otro."""
+    tf = tracking.from_points(seq.frames, MATCH_M)
+    sw = [int(seq.frame_idx[k]) for k in tracking.idsw_frames(tf)]
+    side = [c["frame"] for c in gi.side_changes(clip, ident, b_y)]
+    near_gap = gi.exclusion_mask(clip.lo, clip.hi, gi.count_not4(clip), radius=round(IDSW_GAP_S * pt100.FPS))
+    brk = gi.discontinuities(clip) if breaks is None else breaks
+    near_brk = gi.exclusion_mask(clip.lo, clip.hi, brk, radius=round(IDSW_GAP_S * pt100.FPS))
+    hist = dict.fromkeys(IDSW_CAUSES, 0)
+    for f in sw:
+        if any(abs(f - s) <= IDSW_SIDE_S * pt100.FPS for s in side):
+            hist["cambio_de_lado_gt_2s"] += 1
+        elif near_gap[f - clip.lo]:
+            hist["hueco_o_no4_1s"] += 1
+        elif _pair_close(clip, f):
+            hist["par_lt_1.5m"] += 1
+        elif near_brk[f - clip.lo]:
+            hist["discontinuidad_gt_1s"] += 1
+        else:
+            hist["otro"] += 1
+    return hist
+
+
+def segmented_idf1(seq: Sequence, breaks: list[int], excluded: np.ndarray | None = None) -> dict[str, Any]:
+    """IDF1 con una biyección de identidades POR TRAMO continuo (se parte en cada discontinuidad de la GT): mide si el
+    tracker mantiene la identidad dentro de cada tramo aunque la identidad GT derivada sea arbitraria tras un corte.
+    Diagnóstico de la causa cuando el control (f) no llega: no sustituye a las métricas del informe."""
+    lo = int(seq.frame_idx[0]) if len(seq.frame_idx) else 0
+    cut = sorted(set(breaks))
+    seg_of = np.searchsorted(np.array(cut, int), seq.frame_idx, side="right") if cut else np.zeros(len(seq.frames), int)
+    out: dict[str, Any] = {"breaks": len(cut), "segments": len(set(seg_of.tolist()))}
+    for tag, keep in (("idf1", np.ones(len(seq.frames), bool)),
+                      ("idf1_excl15", np.ones(len(seq.frames), bool) if excluded is None else ~excluded)):
+        idtp = n_gt = n_pr = 0.0
+        for s in sorted(set(seg_of[keep].tolist())):
+            sel = np.flatnonzero(keep & (seg_of == s))
+            m = tracking.identity(tracking.from_points([seq.frames[k] for k in sel], MATCH_M))
+            if m["IDTP"] + m["IDFN"] + m["IDFP"] == 0:
+                continue
+            idtp, n_gt, n_pr = idtp + m["IDTP"], n_gt + m["IDTP"] + m["IDFN"], n_pr + m["IDTP"] + m["IDFP"]
+        out[tag] = 2 * idtp / (n_gt + n_pr) if (n_gt + n_pr) else None
+    out["first_frame"] = lo
+    return out
+
+
+def _pair_close(clip: pt100.Pt100Clip, f: int) -> bool:
+    pl = clip.frames.get(f, [])
+    if len(pl) < 2:
+        return False
+    loc = np.array([p.loc for p in pl], float)
+    d = np.linalg.norm(loc[:, None, :] - loc[None, :, :], axis=-1)
+    return float(d[np.triu_indices(len(pl), 1)].min()) < IDSW_PAIR_M
+
+
+def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_y: float, excluded: np.ndarray,
+                     n_boot: int = stats.N_BOOTSTRAP, classify: bool = False) -> dict[str, Any]:
+    """Todo lo que se puntúa de una predicción: métricas, diagnóstico del tracker y fracción fuera de `extent`."""
+    seq = build_sequence(clip, ident, pred, b_y)
+    metrics = evaluate(seq, clip.lo, clip.hi, excluded, n_boot)
+    diag = tracker_diag(pred, seq)
+    breaks = gi.discontinuities(clip)
+    diag["segmented_idf1"] = segmented_idf1(seq, breaks, excluded)
+    if classify:
+        diag["idsw_causes"] = classify_idsw(clip, ident, seq, b_y, breaks)
+    diag["gt_side_changes"] = gi.side_changes(clip, ident, b_y)
+    return {"metrics": {k: v for k, v in metrics.items() if k.startswith("track_")},
+            "frames": {k: v for k, v in metrics.items() if not k.startswith("track_")},
+            "diag": diag, "outside": outside_extent_counts(clip)}
+
+
+def origin_control(main: dict[str, Any], est: dict[str, Any], b_y_main: float, b_y_est: float) -> dict[str, Any]:
+    """(e): la fila principal (`b_y = 20`) frente a la del `b_y` estimado (T-234): ΔIDF1 y cambios de lado detectados
+    por el tracker y por la GT derivada en cada caso."""
+    out: dict[str, Any] = {"b_y_main": b_y_main, "b_y_estimated": b_y_est}
+    for key in ("track_IDF1", "track_IDF1[excl15]"):
+        a, b = main["metrics"][key]["value"], est["metrics"][key]["value"]
+        out[key] = {"main": a, "estimated": b, "delta": b - a}
+    for tag, row in (("main", main), ("estimated", est)):
+        out[f"side_changes_tracker_{tag}"] = row["diag"].get("side_changes")
+        out[f"side_changes_gt_{tag}"] = row["diag"].get("gt_side_changes")
+    return out
+
+
+def outside_extent_counts(clip: pt100.Pt100Clip) -> dict[str, Any]:
+    n = out = 0
+    for f in range(clip.lo, clip.hi + 1):
+        pl = clip.frames.get(f, [])
+        if pl:
+            m = pt100.inside_extent(clip, np.array([p.loc for p in pl], float))
+            n += len(pl)
+            out += int((~m).sum())
+    return {"gt_positions": n, "outside_extent": out, "fraction_outside": out / n if n else None}
+
+
+def tracker_diag(pred: Pred, seq: Sequence) -> dict[str, Any]:
+    e = seq.errors
+    d = dict(pred.diag)
+    d.update(position_error_m={"n": int(e.size), "median": float(np.median(e)) if e.size else None,
+                               "p95": float(np.percentile(e, 95)) if e.size else None},
+             ignored_gt=seq.ignored_gt, ignored_pred=seq.ignored_pred)
+    return d
+
+
+# ------------------------------------------------------------------------------------------------ resultado
+
+
+def clip_facts(clip: pt100.Pt100Clip) -> dict[str, Any]:
+    return {"video_frames_at_30fps": VIDEO_FRAMES.get(clip.name),
+            "index_range": [clip.lo, clip.hi],
+            "images_pose_json": clip.counts.get("images_pose"),
+            "images_homography_json": clip.counts.get("hom_images"),
+            "counts": dict(clip.counts), "image_size": list(clip.image_size), "extent": list(clip.extent),
+            "fps": pt100.FPS}
+
+
+def convention(b_y: float) -> dict[str, Any]:
+    return {"source": "T-234 (audit_t234 de research/inventory/datasets.json)", "A": [[1, 0], [0, -1]],
+            "b": [pt100.B_X, b_y], "p_ours": "A·p_pt + b", "gt_position_error": "sin error publicado (T-132)"}
+
+
+def control_f(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> dict[str, Any]:
+    """Control (f) del diseño: IDF1 `[excl15]` con perturbación cero y `b_y` = 20 debe ser >= 0,95. Sólo aplica a esa
+    fila de nuestro tracker; en las demás se registra el valor sin veredicto. Un valor por debajo = las tablas NO miden calidad de
+    tracking ni son un ranking (la identidad GT derivada es arbitraria tras cada discontinuidad)."""
+    m = metrics.get(CONTROL_F_KEY)
+    value = m.get("value") if isinstance(m, dict) else None
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
+    return {"metric": CONTROL_F_KEY, "threshold": CONTROL_F_THRESHOLD, "value": value, "applies": applies,
+            "met": (value >= CONTROL_F_THRESHOLD) if (applies and value is not None) else None,
+            "warning": None if (applies and value is not None and value >= CONTROL_F_THRESHOLD) else
+            "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"}
+
+
+def build_row(*, clip: pt100.Pt100Clip, clip_name: str, level: str, tracker_name: str, model: dict[str, Any],
+              metrics: dict[str, Any], gt_report: dict[str, Any], outside: dict[str, Any], diag: dict[str, Any],
+              b_y: float, dataset: str, manifest: dict[str, Any], checks: dict[str, list[str]],
+              env: dict[str, Any], host: dict[str, Any], git: dict[str, Any], b_y_label: str = "",
+              extra_more: dict[str, Any] | None = None) -> dict[str, Any]:
+    suite = f"{SUITE_PREFIX}-{clip_name}-{level}{b_y_label}"
+    extra = {
+        "checks": {"baseline_eligible": False, "deterministic": True},
+        "control_f": control_f(metrics, level, b_y, tracker_name),
+        "manifest": manifest, "env": env,
+        "gt_identity": gt_report, "outside_extent": outside, "tracker_diag": diag,
+        "levels": simdet.levels_declared(), "seed": simdet.SEED,
+        "level": level, "tracker": tracker_name, "b_y": b_y, "convention": convention(b_y),
+        "bootstrap": {"block_frames": tracking.BLOCK_FRAMES, "n_boot": stats.N_BOOTSTRAP,
+                      "seed": tracking.BOOTSTRAP_SEED, "level": 0.95, "hota_note": HOTA_NOTE},
+        "clip": clip_facts(clip),
+        "identity_note": "identidad GT DERIVADA (enlace imagen IoU+OKS), no identidad GT de PT100",
+        **(extra_more or {}),
+    }
+    return resm.build_result(
+        suite=suite, dataset=dataset, split="test", model=model, host=host, metrics=metrics, git=git,
+        checks=checks, extra=extra,
+        notes=f"B-02 PT100 {clip_name} nivel {level} {tracker_name}: detecciones simuladas con niveles declarados "
+              "(no calibrados)")
+
+
+def result_checks(man: dict[str, Any], spec_path, root, dataset: str, git: dict[str, Any], missing: list[str],
+                  ) -> dict[str, list[str]]:
+    """Estado del resultado de B-02: motivos del manifiesto (incluye «sin control pHash») + git + entorno."""
+    checks = manm.status_checks(man, spec_path, root, dataset)
+    for k, v in resm.git_checks(git).items():
+        checks.setdefault(k, []).extend(v)
+    checks.setdefault("incomplete", []).extend(f"falta {m} (campo de entorno obligatorio)" for m in missing)
+    return checks
