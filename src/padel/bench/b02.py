@@ -30,7 +30,9 @@ IDSW_GAP_S = 1.0
 IDSW_PAIR_M = 1.5
 HOTA_NOTE = ("los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA "
              "con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC "
-             "percentil con corrección de sesgo (BC). Exacta es la descomposición aditiva del IDF1, no el IC")
+             "percentil con corrección de sesgo (BC) SIN recorte: el punto puede quedar fuera del IC (en HOTA el IC es "
+             "estrecho y el remuestreo sesgado al alza; ver `ci_diag` por métrica) y no autoriza a concluir diferencias. "
+             "Exacta es la descomposición aditiva del IDF1, no el IC")
 CONTROL_F_THRESHOLD = 0.95
 CONTROL_F_KEY = "track_IDF1[excl15]"
 SUITE_PREFIX = "B-02-PT100"
@@ -181,9 +183,12 @@ def evaluate(seq: Sequence, lo: int, hi: int, excluded: np.ndarray, n_boot: int 
         point = tracking.tracking_metrics(tf)
         _, b = np.unique(block[sel], return_inverse=True)
         parts = tracking.block_parts(tf, b)
-        ci = tracking.block_bootstrap(parts, n_boot=n_boot)
+        dg: dict[str, dict] = {}
+        ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg)
         for m in tracking.BLOCK_METRICS:
             out[f"track_{m}{suffix}"] = resm.metric(point[m], ci[m])
+            if m in dg:
+                out[f"track_{m}{suffix}"]["ci_diag"] = dg[m]
         out[f"frames{suffix or '[all]'}"] = len(sel)
         out[f"blocks{suffix or '[all]'}"] = int(parts.n_blocks)
     return out

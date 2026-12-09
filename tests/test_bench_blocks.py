@@ -113,22 +113,67 @@ def _fragmented(n: int, every: int):
     return tracking.from_points(frames)
 
 
+def _diag(parts, n_boot=400):
+    dg: dict = {}
+    ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg)
+    return tracking.resample_metrics(parts), ci, dg
+
+
 @pytest.mark.parametrize("every", [50, 2000, 100000])
-def test_hallazgo_ic_idf1_hota_contiene_el_punto_con_ids_fragmentados(every):
-    """El IC no puede quedar por encima del punto (sesgo de Jensen al recalcular la biyección)."""
+def test_ic_sin_recorte_idf1_idsw_mota_contienen_el_punto_y_hota_se_marca(every):
+    """El IC se devuelve tal cual (BC sin recorte). IDF1/IDSW/MOTA lo contienen; el de HOTA (alineamiento fijo,
+    remuestreo sesgado al alza) puede no contenerlo, y entonces `point_outside` lo dice."""
     s = _fragmented(18000, every)  # 20 bloques: con 3 el remuestreo degenera y el sesgo no se ve
-    parts = tracking.block_parts(s, tracking.block_ids(np.arange(len(s))))
-    pt = tracking.resample_metrics(parts)
-    ci = tracking.block_bootstrap(parts, n_boot=400)
-    for k in ("IDF1", "HOTA", "IDSW", "MOTA"):
+    pt, ci, dg = _diag(tracking.block_parts(s, tracking.block_ids(np.arange(len(s)))))
+    for k in ("IDF1", "IDSW", "MOTA"):
         assert ci[k][0] <= pt[k] <= ci[k][1], (k, pt[k], ci[k])
+    for k in ("IDF1", "HOTA", "IDSW", "MOTA"):  # el flag es coherente con el IC devuelto
+        assert dg[k]["point_outside"] == (not (ci[k][0] <= pt[k] <= ci[k][1])), k
     if every == 50:
-        assert pt["IDF1"] < 0.05  # IDs fragmentados: el caso donde el IC recalculado quedaba por encima del punto
+        assert pt["IDF1"] < 0.05
+        assert ci["HOTA"][0] > pt["HOTA"]  # sin recorte: el extremo inferior queda POR ENCIMA del punto
+        assert dg["HOTA"] == {"z0": dg["HOTA"]["z0"], "z0_saturated": True, "point_outside": True}
+        assert dg["HOTA"]["z0"] < -3  # saturado en el límite 0,5/n_boot
+        assert not dg["IDF1"]["point_outside"]
 
 
-def test_hallazgo_ic_contiene_el_punto_en_la_secuencia_con_ruido():
-    seq = make_sequence(12000)  # 13 bloques; con el IC anterior el punto quedaba por debajo (IDF1 y HOTA)
+def test_ic_sin_recorte_secuencia_con_ruido_marca_hota_fuera():
+    seq = make_sequence(12000)  # 13 bloques
+    pt, ci, dg = _diag(tracking.block_parts(seq, tracking.block_ids(np.arange(len(seq)))))
+    assert ci["HOTA"][0] > pt["HOTA"] and dg["HOTA"]["point_outside"] and dg["HOTA"]["z0_saturated"]
+    for k in ("IDF1", "IDSW", "MOTA"):
+        assert ci[k][0] <= pt[k] <= ci[k][1] and not dg[k]["point_outside"], k
+
+
+def test_bc_corrige_el_sesgo_conocido_y_es_simetrico_sin_sesgo():
+    """z0 = Φ⁻¹(P[remuestreo < punto]) y extremos Φ(2·z0 ± z) calculados a mano a partir de los mismos remuestreos."""
+    from scipy.stats import norm
+    seq = make_sequence(12000)
     parts = tracking.block_parts(seq, tracking.block_ids(np.arange(len(seq))))
-    pt, ci = tracking.resample_metrics(parts), tracking.block_bootstrap(parts, n_boot=400)
-    for k in ci:
-        assert ci[k][0] <= pt[k] <= ci[k][1], (k, pt[k], ci[k])
+    n_boot = 400
+    pt, ci, dg = _diag(parts, n_boot)
+    rng = np.random.default_rng(tracking.BOOTSTRAP_SEED)
+    idx = rng.integers(0, parts.n_blocks, size=(n_boot, parts.n_blocks))
+    ws = np.stack([np.bincount(r, minlength=parts.n_blocks) for r in idx]).astype(float)
+    a = np.array([tracking.resample_metrics(parts, w)["IDSW"] for w in ws])
+    p0 = ((a < pt["IDSW"]).sum() + 0.5 * (a == pt["IDSW"]).sum()) / n_boot
+    z0 = float(norm.ppf(p0))
+    z = float(norm.ppf(0.975))
+    lo, hi = np.percentile(a, [100 * norm.cdf(2 * z0 - z), 100 * norm.cdf(2 * z0 + z)])
+    assert dg["IDSW"]["z0"] == pytest.approx(z0)
+    assert ci["IDSW"] == (pytest.approx(lo), pytest.approx(hi))
+    assert not dg["IDSW"]["z0_saturated"]
+
+
+def test_ic_dos_bloques_y_metricas_nan():
+    s = tracking.from_points([([], np.zeros((0, 2)), [1], np.array([[5.0, 5.0]]))] * 1800)  # sin GT
+    parts = tracking.block_parts(s, tracking.block_ids(np.arange(1800)))
+    assert parts.n_blocks == 2
+    dg: dict = {}
+    ci = tracking.block_bootstrap(parts, n_boot=50, diagnostics=dg)
+    assert ci["IDF1"] is None and ci["HOTA"] is None and ci["MOTA"] is None  # NaN: sin IC
+    assert ci["IDSW"] == (0.0, 0.0) and set(dg) == {"IDSW"}
+    s2 = make_sequence(1800)  # dos bloques con datos: IC finito, sin error
+    p2 = tracking.block_parts(s2, tracking.block_ids(np.arange(1800)))
+    assert p2.n_blocks == 2
+    assert all(v is not None and v[0] <= v[1] for v in tracking.block_bootstrap(p2, n_boot=100).values())

@@ -407,12 +407,15 @@ def resample_metrics(parts: BlockParts, weights=None, bijection=None) -> dict[st
 
 
 def block_bootstrap(parts: BlockParts, n_boot: int = 2000, seed: int = BOOTSTRAP_SEED, level: float = 0.95,
-                    chunk: int = 100) -> dict[str, tuple[float, float] | None]:
+                    chunk: int = 100, diagnostics: dict[str, dict] | None = None,
+                    ) -> dict[str, tuple[float, float] | None]:
     """IC de IDF1, HOTA, IDSW y MOTA remuestreando bloques. Con < 2 bloques: None.
 
     Percentiles con corrección de sesgo (BC, sin aceleración): `z0 = Φ⁻¹(P[remuestreo < punto])` y extremos en los
-    cuantiles `Φ(2·z0 ± z)`. HOTA (`m²/(g+p−m)`, convexa en los pesos) sesga el remuestreo al alza; con BC el punto
-    cae siempre dentro del IC. IDF1 con biyección fija (condicional) y HOTA con alineamiento fijo.
+    cuantiles `Φ(2·z0 ± z)`. IDF1 con biyección fija y HOTA con alineamiento fijo (IC condicionales). El IC se devuelve
+    TAL CUAL: no se recorta para contener el punto. HOTA (`m²/(g+p−m)`, convexa en los pesos) sesga el remuestreo al
+    alza y BC puede no corregirlo (z0 saturado): entonces el punto puede quedar fuera del IC. Si se pasa `diagnostics`,
+    se rellena por métrica con `z0`, `z0_saturated` (p0 en el límite 0,5/n_boot o 1−0,5/n_boot) y `point_outside`.
     """
     if parts.n_blocks < 2:
         return dict.fromkeys(BLOCK_METRICS)
@@ -442,8 +445,12 @@ def block_bootstrap(parts: BlockParts, n_boot: int = 2000, seed: int = BOOTSTRAP
             out[k] = (float(lo), float(hi))
             continue
         p0 = (float((a < theta).sum()) + 0.5 * float((a == theta).sum())) / a.size
-        z0 = float(norm.ppf(min(max(p0, 0.5 / a.size), 1 - 0.5 / a.size)))
+        p0c = min(max(p0, 0.5 / a.size), 1 - 0.5 / a.size)
+        z0 = float(norm.ppf(p0c))
         z = float(norm.ppf((1 + level) / 2))
         lo, hi = np.percentile(a, [100 * norm.cdf(2 * z0 - z), 100 * norm.cdf(2 * z0 + z)])
-        out[k] = (float(min(lo, theta)), float(max(hi, theta)))
+        out[k] = (float(lo), float(hi))
+        if diagnostics is not None:
+            diagnostics[k] = {"z0": z0, "z0_saturated": bool(p0c != p0),
+                              "point_outside": bool(not (lo <= theta <= hi))}
     return out
