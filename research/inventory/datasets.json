@@ -15,14 +15,28 @@
     "video": "NO INCLUIDO: retransmisiones WPT en YouTube (Mdq42o4jdg0, tCuZ6i-aVbY); derechos del titular de la emisión"
    },
    "license_evidence": "verified",
-   "source": "2 partidos, finales World Padel Tour 2022 Barcelona (F y M), 1920x1080@30, cámara de TV (homografía por fotograma: la cámara se mueve)",
+   "source": "2 partidos, finales World Padel Tour 2022 Barcelona (F y M), 1920x1080@30, cámara de TV; una única homografía por clip en las etiquetas (T-234: distinct_H = 1 en F y en M), no por fotograma",
    "camera_type": "broadcast",
-   "fixed_camera": false,
+   "fixed_camera": "no verificado con vídeo: las etiquetas traen una única H por clip (T-234), lo que sólo es válido con cámara fija o H sin actualizar",
    "files": [
     {
      "name": "labels.zip",
      "bytes": 69739976,
      "sha256": "5d278d17a33f852ea2524377700b6c6b6389dc70c67c64ec6d790d3464331b46"
+    },
+    {
+     "name": "scripts.zip",
+     "bytes": 2596,
+     "sha256": "b05e9abb3bcdcb4cd4e9b9887a2a223463c94a15855375bed9cdd61325ebaf92",
+     "license": "CC-BY-4.0 (declarada por el registro)",
+     "license_evidence": "registry-only: la API de Zenodo declara 'cc-by-4.0' para el registro 17020011 (T-234); ni scripts.zip ni el notebook traen LICENSE ni cabecera de licencia (license_hints vacío); no se reutiliza código de scripts.zip"
+    },
+    {
+     "name": "explore-padeltracker100-annotations.ipynb",
+     "bytes": 39161,
+     "sha256": "ade4d6870e6fdbe976fc6a4aa7a01da40ee035c79c4497886d6e3f0304398055",
+     "license": "CC-BY-4.0 (declarada por el registro)",
+     "license_evidence": "registry-only: la API de Zenodo declara 'cc-by-4.0' para el registro 17020011 (T-234); ni scripts.zip ni el notebook traen LICENSE ni cabecera de licencia (license_hints vacío); no se reutiliza código de scripts.zip"
     }
    ],
    "annotations_verified": {
@@ -77,7 +91,646 @@
     ]
    },
    "evidence": "verified",
-   "split_advice": "por partido: 1 partido train/val, el otro test; nunca por fotograma"
+   "split_advice": "por partido: 1 partido train/val, el otro test; nunca por fotograma",
+   "audit_t234": {
+    "clips": {
+     "FinalF_1": {
+      "A": [
+       [
+        1,
+        0
+       ],
+       [
+        0,
+        -1
+       ]
+      ],
+      "ankle_residual": {
+       "median_m": 0.0402,
+       "n": 183634,
+       "p95_m": 0.1772
+      },
+      "axes": {
+       "agreement": 1.0,
+       "det_A": -1,
+       "dominant_fraction": 1.0,
+       "majority": [
+        1,
+        0,
+        0,
+        -1
+       ],
+       "majority_matrix": [
+        [
+         1,
+         0
+        ],
+        [
+         0,
+         -1
+        ]
+       ],
+       "n_codes": 1,
+       "n_frames": 45933,
+       "n_invalid_frames": 0,
+       "segments": [],
+       "segments_total": 0
+      },
+      "b": [
+       0.0,
+       19.035
+      ],
+      "canonical_origin": false,
+      "counts": {
+       "ball": {
+        "annotations_with_unknown_image": 0,
+        "boxes": 37905,
+        "boxes_other_category": 0,
+        "boxes_per_image_hist": {
+         "1": 37903,
+         "2": 1,
+         "3+": 0
+        },
+        "category_hist": {
+         "1": 37905
+        },
+        "duplicate_boxes": 0,
+        "gaps": 0,
+        "gaps_with_players_in_homography": 0,
+        "gaps_with_players_in_pose": 0,
+        "images": 45934,
+        "images_with_2_boxes_or_more": 1,
+        "images_with_box": 37904,
+        "images_without_box": 8030,
+        "index_max": 45933,
+        "index_min": 0,
+        "index_span": 45934,
+        "zero_area_boxes": 0
+       },
+       "ball_vs_paper": {
+        "boxes": 37905,
+        "cause": "el paper cuenta fotogramas con pelota; 1 imágenes con más de una caja",
+        "difference_boxes_minus_paper": 1,
+        "explained": true,
+        "images_with_box": 37904,
+        "images_with_more_than_one_box": 1,
+        "paper": 37904
+       },
+       "frames_vs_paper": {
+        "cause": "el rango de índices casa con el paper y no hay huecos",
+        "difference_span_minus_images": 0,
+        "explained": true,
+        "gaps": 0,
+        "images": 45934,
+        "index_span": 45934,
+        "paper": 45934
+       },
+       "paper_presence": {
+        "paper_ball_frames": 37904,
+        "paper_frames": 45934,
+        "ratio": 0.8252
+       },
+       "pose": {
+        "annotations_with_unknown_image": 0,
+        "boxes": 183744,
+        "boxes_other_category": null,
+        "boxes_per_image_hist": {
+         "1": 0,
+         "2": 0,
+         "3+": 45934
+        },
+        "category_hist": {
+         "1": 183744
+        },
+        "duplicate_boxes": 2,
+        "gaps": 0,
+        "gaps_with_players_in_homography": 0,
+        "gaps_with_players_in_pose": 0,
+        "images": 45934,
+        "images_with_2_boxes_or_more": 45934,
+        "images_with_box": 45934,
+        "images_without_box": 0,
+        "index_max": 45933,
+        "index_min": 0,
+        "index_span": 45934,
+        "zero_area_boxes": 0
+       }
+      },
+      "direction": {
+       "direction": "image_to_court",
+       "n_positions": 183740,
+       "size": [
+        1920,
+        1080
+       ],
+       "tried": [
+        {
+         "frac_H_in_image": 1.0,
+         "frac_Hinv_in_image": 1.0,
+         "size": [
+          1920,
+          1080
+         ],
+         "spread_H": [
+          0.0006,
+          0.0036
+         ],
+         "spread_Hinv": [
+          0.3914,
+          0.4688
+         ]
+        }
+       ]
+      },
+      "extent_corroboration": {
+       "distinct_extents": 1,
+       "extent_ours": [
+        0.0,
+        10.0,
+        -0.965,
+        19.035
+       ],
+       "matches": [
+        {
+         "axis": "x",
+         "line": "lateral izq.",
+         "value_m": 0.0
+        },
+        {
+         "axis": "x",
+         "line": "lateral der.",
+         "value_m": 10.0
+        },
+        {
+         "axis": "y",
+         "line": null,
+         "value_m": -0.965
+        },
+        {
+         "axis": "y",
+         "line": null,
+         "value_m": 19.035
+        }
+       ]
+      },
+      "homography": {
+       "distinct_H": 1,
+       "dup_entries": 45935,
+       "dup_nonidentical": 2,
+       "entries": 91868,
+       "frames": 45933,
+       "players_per_frame_hist": {
+        "3": 9,
+        "4": 45907,
+        "5": 17
+       },
+       "singular_h_frames": 0
+      },
+      "inside_court": {
+       "alt_canonical_origin": {
+        "b": [
+         0.0,
+         20.0
+        ],
+        "fraction_inside": 0.9945,
+        "inside": 182722
+       },
+       "breakdown": {
+        "inside_court_inside_extent": 181174,
+        "inside_court_outside_extent": 879,
+        "outside_court_inside_extent": 1548,
+        "outside_court_outside_extent": 139
+       },
+       "fraction_inside": 0.9908,
+       "inside": 182053,
+       "n": 183740,
+       "non_finite": 0,
+       "outside": 1687,
+       "singular_h": 0
+      },
+      "origin": {
+       "b": [
+        0.0,
+        19.035
+       ],
+       "b_x_est": -0.05,
+       "b_y_est": 19.035,
+       "c_hat": 5.05,
+       "canonical": false,
+       "label": "origen no canónico",
+       "n_four_frames": 45907,
+       "n_hat": -9.035,
+       "net_midgap_median": -9.5,
+       "separating_fraction": 0.9998,
+       "x_p1": 0.94,
+       "x_p99": 9.16
+      },
+      "outside_extent": {
+       "fraction_outside": 0.0055,
+       "inside": 182722,
+       "n": 183740,
+       "non_finite": 0,
+       "outside": 1018,
+       "semantics": "metros"
+      },
+      "px_raw_residual": {
+       "median_m": 0.004,
+       "n": 183740,
+       "p95_m": 0.006
+      },
+      "scale": {
+       "label": "escala plausible",
+       "ok": true,
+       "width_m": 8.743
+      }
+     },
+     "FinalM_1": {
+      "A": [
+       [
+        1,
+        0
+       ],
+       [
+        0,
+        -1
+       ]
+      ],
+      "ankle_residual": {
+       "median_m": 0.0412,
+       "n": 215032,
+       "p95_m": 0.1965
+      },
+      "axes": {
+       "agreement": 1.0,
+       "det_A": -1,
+       "dominant_fraction": 1.0,
+       "majority": [
+        1,
+        0,
+        0,
+        -1
+       ],
+       "majority_matrix": [
+        [
+         1,
+         0
+        ],
+        [
+         0,
+         -1
+        ]
+       ],
+       "n_codes": 1,
+       "n_frames": 53887,
+       "n_invalid_frames": 0,
+       "segments": [],
+       "segments_total": 0
+      },
+      "b": [
+       0.0,
+       19.45
+      ],
+      "canonical_origin": false,
+      "counts": {
+       "ball": {
+        "annotations_with_unknown_image": 0,
+        "boxes": 19386,
+        "boxes_other_category": 0,
+        "boxes_per_image_hist": {
+         "1": 19259,
+         "2": 56,
+         "3+": 5
+        },
+        "category_hist": {
+         "1": 19386
+        },
+        "duplicate_boxes": 5,
+        "gaps": 65,
+        "gaps_with_players_in_homography": 0,
+        "gaps_with_players_in_pose": 0,
+        "images": 53888,
+        "images_with_2_boxes_or_more": 61,
+        "images_with_box": 19320,
+        "images_without_box": 34568,
+        "index_max": 53952,
+        "index_min": 0,
+        "index_span": 53953,
+        "zero_area_boxes": 0
+       },
+       "ball_vs_paper": {
+        "boxes": 19386,
+        "cause": "el paper cuenta fotogramas con pelota; 61 imágenes con más de una caja",
+        "difference_boxes_minus_paper": 66,
+        "explained": true,
+        "images_with_box": 19320,
+        "images_with_more_than_one_box": 61,
+        "paper": 19320
+       },
+       "frames_vs_paper": {
+        "cause": "los 65 huecos del índice de fotograma son fotogramas sin jugador (ni en homografía ni en pose)",
+        "difference_span_minus_images": 65,
+        "explained": true,
+        "gaps": 65,
+        "images": 53888,
+        "index_span": 53953,
+        "paper": 53953
+       },
+       "paper_presence": {
+        "paper_ball_frames": 19320,
+        "paper_frames": 53953,
+        "ratio": 0.3581
+       },
+       "pose": {
+        "annotations_with_unknown_image": 0,
+        "boxes": 215173,
+        "boxes_other_category": null,
+        "boxes_per_image_hist": {
+         "1": 0,
+         "2": 8,
+         "3+": 53880
+        },
+        "category_hist": {
+         "1": 215173
+        },
+        "duplicate_boxes": 1,
+        "gaps": 65,
+        "gaps_with_players_in_homography": 0,
+        "gaps_with_players_in_pose": 0,
+        "images": 53888,
+        "images_with_2_boxes_or_more": 53888,
+        "images_with_box": 53888,
+        "images_without_box": 0,
+        "index_max": 53952,
+        "index_min": 0,
+        "index_span": 53953,
+        "zero_area_boxes": 0
+       }
+      },
+      "direction": {
+       "direction": "image_to_court",
+       "n_positions": 215169,
+       "size": [
+        1920,
+        1080
+       ],
+       "tried": [
+        {
+         "frac_H_in_image": 1.0,
+         "frac_Hinv_in_image": 1.0,
+         "size": [
+          1920,
+          1080
+         ],
+         "spread_H": [
+          0.0006,
+          0.0036
+         ],
+         "spread_Hinv": [
+          0.3702,
+          0.4763
+         ]
+        }
+       ]
+      },
+      "extent_corroboration": {
+       "distinct_extents": 1,
+       "extent_ours": [
+        0.0,
+        10.0,
+        -0.55,
+        19.45
+       ],
+       "matches": [
+        {
+         "axis": "x",
+         "line": "lateral izq.",
+         "value_m": 0.0
+        },
+        {
+         "axis": "x",
+         "line": "lateral der.",
+         "value_m": 10.0
+        },
+        {
+         "axis": "y",
+         "line": null,
+         "value_m": -0.55
+        },
+        {
+         "axis": "y",
+         "line": null,
+         "value_m": 19.45
+        }
+       ]
+      },
+      "homography": {
+       "distinct_H": 1,
+       "dup_entries": 53889,
+       "dup_nonidentical": 2,
+       "entries": 107776,
+       "frames": 53887,
+       "players_per_frame_hist": {
+        "2": 8,
+        "3": 367,
+        "4": 53508,
+        "5": 4
+       },
+       "singular_h_frames": 0
+      },
+      "inside_court": {
+       "alt_canonical_origin": {
+        "b": [
+         0.0,
+         20.0
+        ],
+        "fraction_inside": 0.9878,
+        "inside": 212548
+       },
+       "breakdown": {
+        "inside_court_inside_extent": 211514,
+        "inside_court_outside_extent": 1861,
+        "outside_court_inside_extent": 1034,
+        "outside_court_outside_extent": 760
+       },
+       "fraction_inside": 0.9917,
+       "inside": 213375,
+       "n": 215169,
+       "non_finite": 0,
+       "outside": 1794,
+       "singular_h": 0
+      },
+      "origin": {
+       "b": [
+        0.0,
+        19.45
+       ],
+       "b_x_est": 0.07,
+       "b_y_est": 19.45,
+       "c_hat": 4.93,
+       "canonical": false,
+       "label": "origen no canónico",
+       "n_four_frames": 53508,
+       "n_hat": -9.45,
+       "net_midgap_median": -9.435,
+       "separating_fraction": 0.991,
+       "x_p1": 0.66,
+       "x_p99": 9.2
+      },
+      "outside_extent": {
+       "fraction_outside": 0.0122,
+       "inside": 212548,
+       "n": 215169,
+       "non_finite": 0,
+       "outside": 2621,
+       "semantics": "metros"
+      },
+      "px_raw_residual": {
+       "median_m": 0.004,
+       "n": 215169,
+       "p95_m": 0.006
+      },
+      "scale": {
+       "label": "escala plausible",
+       "ok": true,
+       "width_m": 9.0
+      }
+     }
+    },
+    "cut_markers": {
+     "license_hints": [],
+     "matches": [
+      {
+       "file": "explore-padeltracker100-annotations.ipynb",
+       "line": 610,
+       "patterns": [
+        "timestamp"
+       ]
+      },
+      {
+       "file": "explore-padeltracker100-annotations.ipynb",
+       "line": 617,
+       "patterns": [
+        "timestamp"
+       ]
+      }
+     ],
+     "members": [
+      {
+       "bytes": 209,
+       "name": "ball.yaml"
+      },
+      {
+       "bytes": 1169,
+       "name": "extract_frames.py"
+      },
+      {
+       "bytes": 263,
+       "name": "person.yaml"
+      },
+      {
+       "bytes": 367,
+       "name": "pose.yaml"
+      },
+      {
+       "bytes": 471,
+       "name": "train_yolo_bboxes.py"
+      },
+      {
+       "bytes": 295,
+       "name": "train_yolo_pose.py"
+      }
+     ],
+     "notebook_clip_lengths": [
+      {
+       "frames_at_30fps": 45934.0,
+       "seconds": 1531.1333
+      },
+      {
+       "frames_at_30fps": 53953.0,
+       "seconds": 1798.4333
+      }
+     ],
+     "notebooks": [
+      "explore-padeltracker100-annotations.ipynb"
+     ]
+    },
+    "downloaded_files": [
+     {
+      "bytes": 39161,
+      "name": "explore-padeltracker100-annotations.ipynb",
+      "sha256": "ade4d6870e6fdbe976fc6a4aa7a01da40ee035c79c4497886d6e3f0304398055"
+     },
+     {
+      "bytes": 69739976,
+      "name": "labels.zip",
+      "sha256": "5d278d17a33f852ea2524377700b6c6b6389dc70c67c64ec6d790d3464331b46"
+     },
+     {
+      "bytes": 2596,
+      "name": "scripts.zip",
+      "sha256": "b05e9abb3bcdcb4cd4e9b9887a2a223463c94a15855375bed9cdd61325ebaf92"
+     }
+    ],
+    "schema": "pt100-audit/v1",
+    "zenodo_versions": {
+     "differ_in_content": true,
+     "different_checksum": [],
+     "new": {
+      "files": [
+       {
+        "checksum": "md5:0f7b386b52296b5215def52c19c99409",
+        "key": "explore-padeltracker100-annotations.ipynb",
+        "size": 39161
+       },
+       {
+        "checksum": "md5:8f8e6ab3fd520c7bbeae9eff9b396265",
+        "key": "labels.zip",
+        "size": 69739976
+       },
+       {
+        "checksum": "md5:2fffe260ac8f0fe4dce254af423027b6",
+        "key": "scripts.zip",
+        "size": 2596
+       }
+      ],
+      "id": 17020011,
+      "license": "cc-by-4.0"
+     },
+     "old": {
+      "files": [
+       {
+        "checksum": "md5:0f7b386b52296b5215def52c19c99409",
+        "key": "explore-padeltracker100-annotations.ipynb",
+        "size": 39161
+       },
+       {
+        "checksum": "md5:8711f5d584f602fba1dcb745c2ba70a6",
+        "key": "padel-data-labels.zip",
+        "size": 7143110555
+       }
+      ],
+      "id": 14653706,
+      "license": "cc-by-4.0"
+     },
+     "only_new": [
+      "labels.zip",
+      "scripts.zip"
+     ],
+     "only_old": [
+      "padel-data-labels.zip"
+     ],
+     "same": [
+      "explore-padeltracker100-annotations.ipynb"
+     ],
+     "unpaired_new_by_checksum": [
+      "labels.zip",
+      "scripts.zip"
+     ],
+     "unpaired_old_by_checksum": [
+      "padel-data-labels.zip"
+     ]
+    }
+   }
   },
   {
    "id": "padelvic",
