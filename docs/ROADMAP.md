@@ -276,6 +276,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen, sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
   de cada JSON por separado; (c) da IDF1/HOTA/IDsw dentro de `extent` (zona cubierta por la homografía) y, aparte, la
   fracción de posiciones fuera; (d) declara que la GT de posición no tiene error publicado.
+  Criterio (histórico; el control (f) se traslada a T-240: ver «Precisión (PO, 2026-12-09), criterio de cierre `[~]`
+  para QA» abajo):
   **Precisión (PO, cierre del sprint 18, 2026-12-09), criterio con el que QA cierra T-132.** Hecho comprobado por el
   PO en `labels.zip` (17020011): **la GT de PT100 no trae identidad de jugador**. Las claves de `location_m` son los
   `id` de las anotaciones de pose, únicos por anotación (183 744 claves distintas en F), y la pose tiene una sola
@@ -324,6 +326,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     procedencia limpia (órdenes en la tarea y en `BASELINE_RESULTS.md` de la rama del PR #89) y quitar `needs-human` del PR #89 (HIGH: los 14 JSON se
     regeneraron con el árbol sucio) son del usuario. Si acepta la desviación del `.venv`, basta con regenerar desde un
     árbol limpio y quitar la etiqueta.
+  **Precisión (PO, 2026-12-09), criterio de cierre `[~]` para QA:** por decisión del usuario (2026-12-09), T-132 se
+  mergea `[~]`, igual que T-229 (PR #85). QA verifica sólo esto: (a)–(e) del criterio histórico de arriba; el gate
+  (`pytest -m "not gpu and not e2e"` y `ruff check`) en verde; que los JSON de `benchmarks/results/` son de árbol
+  limpio (`git.dirty: false`); y que la fila «trackers-ByteTrack» está medida con `trackers==2.7.1` en el venv
+  aislado (`datasets/venvs/trackers-2.7.1`), no en el `.venv` del proyecto. El control (f) **no se exige en este
+  PR**: se documenta como no cumplido (IDF1 `[excl15]` nivel cero 0,341 F / 0,344 M por los saltos > 1,5 m/f de la
+  GT, 77 F / 98 M; 0,989 F / 0,987 M medido por tramos continuos) y su cumplimiento es el criterio (c) de T-240. El
+  determinismo (dos `score` dan los mismos JSON) se verifica si el carril tiene `datasets/pt100`; si falta, QA lo
+  apunta como «no verificado por falta de datos locales», no como fallo, porque ya se reprodujo en aecd568 y en las
+  ejecuciones del desarrollador. T-132 pasa a `[x]` cuando se cierre T-240.
 - [ ] T-240 — B-02 con identidad por tramos continuos de la GT (deps: T-234)
   Alta (PO, 2026-12-09, SCRUM-135). Contexto en las notas de T-132 («Decisiones (PO, groom del sprint 19)»).
   **No se diseña ni entra en sprint hasta que el PR #89 de T-132 esté mergeado**, porque usa su código. T-132 no va
