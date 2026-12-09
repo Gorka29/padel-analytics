@@ -1363,3 +1363,92 @@ def test_t237_sc1_real_tie_of_an_isolated_outlier_picks_frame_30():
     assert glr[30] == glr[31] and glr[30] > prm.glr_threshold
     pk = be._peaks(glr, prm.glr_threshold, prm.burst_nms_frames)
     assert 30 in pk and 31 not in pk
+
+
+def _t237_cell(drop, mag, L, seeds):
+    """Una celda de `ball_events_burst_power.py power` (T-228): aciertos de `_find_bursts` sobre 80 tiros por 4 semillas.
+    Mismo camino y misma regla que el script (reimplementado: los tests no importan `scripts/`)."""
+    prm = EventParams()
+    hit = 0
+    for sd in seeds:
+        rng = np.random.default_rng(sd + 7)
+        for s in shots(20, seed=sd, drop=drop):
+            T = len(s.t)
+            if T < L + 20:
+                continue
+            st = int(rng.integers(8, T - L - 8))
+            an = rng.uniform(0, 2 * np.pi)
+            uv = s.uv.copy()
+            uv[st : st + L] += mag * np.array([np.cos(an), np.sin(an)])
+            uv = remove_outliers(uv)
+            v = ~np.isnan(uv[:, 0])
+            tr = np.zeros(T, bool)
+            tr[st : st + L] = True
+            cut = np.zeros(T, bool)
+            for r in split_runs(uv, prm.split_gap_frames):
+                for a, b in _find_bursts(s.t[r], uv[r], prm):
+                    cut[r.start + a + 1 : r.start + b + 1] = True
+            hit += (cut & tr & v).sum() >= 0.8 * max(1, (tr & v).sum())
+    return int(hit)
+
+
+# aciertos/80 de `power --drops 0.25 --mags 15 --lengths 5,7,10` con el desempate `lo` de T-237, medidos en macOS
+# arm64 (numpy 2.5.5) con el script versionado sobre a805565; el CI de Linux (3.11/3.13) los comprueba (T-237 (a))
+_T237_C_MACOS = {(100, 103): (28, 40, 50), (104, 107): (18, 29, 34)}
+_T237_C_FLOOR = {(100, 103): (28, 40, 48), (104, 107): (17, 27, 31)}  # umbrales con margen decididos por el PO
+
+
+def test_t237_sc2_power_cells_equal_the_macos_figures_on_every_platform():
+    """SC2: las seis celdas de (c) (drop 0.25, mag 15, L 5/7/10; semillas 100–103 y reserva 104–107) dan exactamente
+    las cifras medidas en macOS (desempate determinista) y no bajan de los umbrales con margen del PO. En Linux es la
+    medición de (a) de T-237: si falla sólo allí, el mensaje trae las seis cifras obtenidas."""
+    got = {k: tuple(_t237_cell(0.25, 15.0, L, range(k[0], k[1] + 1)) for L in (5, 7, 10)) for k in _T237_C_MACOS}
+    msg = f"aciertos/80 L5/L7/L10 por semillas: {got} (macOS: {_T237_C_MACOS})"
+    assert got == _T237_C_MACOS, msg
+    for k, floor in _T237_C_FLOOR.items():
+        assert all(g >= f for g, f in zip(got[k], floor, strict=True)), msg
+
+
+def _t237_peaks_fingerprint(cam, n_runs):
+    """Picos de `_peaks` (ráfagas con el GLR de `_find_bursts` y eventos con el de `_segment_obs`) en cada uno de los
+    primeros `n_runs` tramos de `ball_events_burst_short.py` (3 outliers)."""
+    prm = EventParams()
+    rows, i = [], 0
+    while len(rows) < n_runs:
+        run = short_run_case(i, cam, outliers=3)
+        i += 1
+        if run is None:
+            continue
+        clean = remove_outliers(run.uv)
+        (r,) = split_runs(clean, prm.split_gap_frames)
+        glr_b, _, _ = be._candidate_scores_full(run.t[r], clean[r], prm)
+        glr_e, _ = be.candidate_scores(run.t[r], clean[r], prm)
+        rows.append((run.i, be._peaks(glr_b, prm.glr_threshold, prm.burst_nms_frames),
+                     be._peaks(glr_e, prm.glr_threshold, prm.nms_frames)))
+    return rows
+
+
+_T237_PEAKS_RUNS = 200
+_T237_PEAKS_BLOCK = 10
+# huella por bloques de 10 tramos (sha256[:12]) medida en macOS arm64, numpy 2.5.5, sobre a805565
+_T237_PEAKS_SHA = [
+    "e32ee7242caf", "3683bc6fe9a3", "8a96858d00a3", "e2cb2ddef310", "54afafa90104",
+    "f7a132b97f5e", "7621eff387d8", "74bc0dab17ac", "42db5aa71fad", "35531d3ed2b6",
+    "52020164e441", "b03e84e02851", "8657dfa72adb", "34b98d436908", "d599e4948539",
+    "e187d81355a7", "58416feeedbe", "55570e473ca3", "76f31258a0a5", "500061ba9883",
+]  # fmt: skip
+
+
+def test_t237_sc3_peaks_fingerprint_of_the_short_runs_is_platform_independent(cam):
+    """SC3: los picos de `_peaks` (ráfagas y eventos) de los 200 tramos de (g) (`ball_events_burst_short.py`, 3
+    outliers) tienen la huella medida en macOS: un `sha256` por bloque de 10 tramos. Si falla (Linux), el mensaje
+    imprime el primer bloque distinto y sus picos, para localizar el tramo."""
+    import hashlib
+
+    rows = _t237_peaks_fingerprint(cam, _T237_PEAKS_RUNS)
+    n = _T237_PEAKS_BLOCK
+    got = [hashlib.sha256(repr(rows[k : k + n]).encode()).hexdigest()[:12] for k in range(0, len(rows), n)]
+    bad = next((k for k, (g, w) in enumerate(zip(got, _T237_PEAKS_SHA, strict=False)) if g != w), None)
+    assert got == _T237_PEAKS_SHA, (
+        f"primer bloque distinto: {bad} (tramos {None if bad is None else bad * n}..); "
+        f"picos del bloque: {None if bad is None else rows[bad * n : bad * n + n]}; huella obtenida: {got}")
