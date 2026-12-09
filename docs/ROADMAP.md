@@ -1263,6 +1263,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
+- [ ] T-242 — Harness: el repartidor de carriles lanza más pasos de los repartidos en `test_two_tasks_run_in_parallel` (base en rojo) (deps: —)
+  Alta (PO, 2026-12-09). Origen: CI de `main` en rojo (run 48334882709 sobre 45a1e8f, merge del PR #96 de T-239, que
+  no toca lanes; 612a553 y los cinco runs anteriores en verde). Fallo único, en `test (3.13)` (1542 pasan):
+  `tests/test_harness_lanes.py::test_two_tasks_run_in_parallel`, línea 380, `a, b = _calls(tmp_path)` da
+  `ValueError: too many values to unpack (expected 2)`: con `lanes.py run --count 2` y las fotos simuladas
+  `[_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 2}]`, `state/calls.jsonl` registra más de 2 pasos
+  (`returncode == 4` sí se cumple). Aparenta intermitente y dependiente de tiempos. Causa raíz **sin verificar**;
+  hipótesis: una foto tomada mientras un carril sigue en curso devuelve otra vez la fila 21 y se reparte un paso de
+  más, o el contador `after_steps` del simulador avanza tarde. Desbloquea todo merge: va primero. Criterio, sin GPU
+  ni red:
+  (a) causa raíz identificada y explicada en `docs/progress/T-242.md`, con la evidencia (contenido de
+  `calls.jsonl` del fallo reproducido, orden de fotos y lanzamientos, o la condición que lo provoca);
+  (b) reproducción **determinista** en un test nuevo del gate (`tests/test_harness_*.py`) que fuerza esa condición con
+  tiempos o un gancho inyectados, sin depender de la carga real de la máquina, y falla contra `main` en 45a1e8f
+  (control negativo anotado en el diario);
+  (c) arreglo en el repartidor (`scripts/harness/lanes.py` / `lanes_run.py`) o, si la causa está en la fijación del
+  test, en la fijación; sin relajar las aserciones de `test_two_tasks_run_in_parallel` (sigue exigiendo exactamente 2
+  llamadas, en paralelo y en carriles distintos, y `returncode == 4`), sin `xfail`, `skip`, reintentos ni esperas más
+  largas como único arreglo; el test pasa 50 de 50 repeticiones locales seguidas en reposo y otras 50 de 50 con al
+  menos 4 procesos ocupando CPU al 100 % (órdenes y salida en el diario);
+  (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
+  `test (3.13)`; los demás tests de `test_harness_lanes.py` pasan sin cambios en sus aserciones.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
