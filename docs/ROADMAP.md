@@ -178,6 +178,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Candidatos: histograma de color por zonas del torso (sin GPU, idea de CVZone) frente a OSNet (Apache-2.0,
   a verificar). Criterio: 0/20 en el barrido de `main` con descriptores ruidosos sin empeorar el resto de
   escenarios, y mejora de IDF1 en B-02 con IC95.
+  **Precisión (PO, cierre del sprint 18, 2026-12-09):** el B-02 de T-132 funciona sólo con etiquetas de PT100, sin
+  fotogramas, así que no puede medir un descriptor de apariencia. La segunda mitad del criterio pide un B-02 con
+  imágenes (PadelVic con T-134, o vídeo propio con T-120). Cuando T-132 se cierre, el PO decide si T-009 se divide
+  (la parte de `padel.sim` sí es elegible) o espera.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
@@ -197,6 +201,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tobillo». Licencia: los parámetros derivados de PadelVic (research-only, `LICENSE_AUDIT.md`) se anotan así en
   `docs/progress/T-039.md` y en el código; antes del SaaS, consultar a PadelVic o recalibrar con datos propios
   (`LicenseRef-padel-own`).
+  **Sigue con `#data` (PO, cierre del sprint 18, 2026-12-09):** T-234 resuelve la parte de PT100 (ejes `A = diag(1, −1)`,
+  `b_x = 0`; `b_y` entre 19,0 y 20 m, con aviso), pero el ajuste con IC95 necesita el mocap Xsens de PadelVic (BVH, 183
+  MB), que no está descargado ni verificado (SHA-256, licencia «research only» en `LICENSE_AUDIT.md`). La parte de PT100
+  sola no basta: T-234 ya midió tobillos COCO → `location_m` con mediana 0,040 m (F) y 0,041 m (M), que es el
+  componente circular. Cuando T-039 se retome, el error del pie frente a PT100 se da con `b_y = 20` y con el `b_y`
+  estimado (19,04 m en F y 19,45 m en M).
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -204,8 +214,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
-- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234) #data
-  `#data` (PO, 2026-11-30): necesita PT100 descargado. Primer paso: congelar con la herramienta de T-131 el
+- [ ] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
+  ~~`#data` (PO, 2026-11-30): necesita PT100 descargado.~~ **Sin `#data` (PO, cierre del sprint 18, 2026-12-09):** sólo
+  hacen falta las etiquetas, y `scripts/research/pt100_fetch.py` (T-234) descarga `labels.zip` sin intervención y
+  verifica su SHA-256; ni vídeo ni GPU. Si el entorno no tiene red, `[~]` con `#data`. Primer paso: congelar con la herramienta de T-131 el
   manifiesto de PT100 (split por partido F↔M) y verificarlo antes de medir.
   CPU. Detecciones simuladas a partir de la GT (ruido, fallos y falsos positivos calibrados). Comparar nuestro
   tracker, ByteTrack y `trackers`. Criterio: tabla IDF1/HOTA/IDsw con IC95 en `BASELINE_RESULTS.md`.
@@ -215,6 +227,36 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `BASELINE_RESULTS.md` además (a) usa la convención de `location_m` (ejes, origen, sentido) fijada por T-234; (b) registra por clip los fotogramas del vídeo (45 934 / 53 953 a 30 fps) y las imágenes
   de cada JSON por separado; (c) da IDF1/HOTA/IDsw dentro de `extent` (zona cubierta por la homografía) y, aparte, la
   fracción de posiciones fuera; (d) declara que la GT de posición no tiene error publicado.
+  **Precisión (PO, cierre del sprint 18, 2026-12-09), criterio con el que QA cierra T-132.** Hecho comprobado por el
+  PO en `labels.zip` (17020011): **la GT de PT100 no trae identidad de jugador**. Las claves de `location_m` son los
+  `id` de las anotaciones de pose, únicos por anotación (183 744 claves distintas en F), y la pose tiene una sola
+  categoría (`person`) sin `track_id` ni atributos de identidad. Por eso «IDF1/HOTA/IDsw frente a la GT» necesita antes
+  una identidad derivada, y se declara como tal. Todo en CPU, sin vídeo; datos en un directorio ignorado por git;
+  cifras en `BASELINE_RESULTS.md`, `benchmarks/results/` (esquema `padel-bench-result/v1`) y `docs/progress/T-132.md`.
+  (a) **Manifiesto:** `benchmarks/manifests/` con PT100@17020011 congelado con la herramienta de T-131 sobre los
+  ficheros de `labels.zip`, split por clip (FinalF_1 ↔ FinalM_1), y `verify` pasa. Sin vídeo ni fotogramas, el pHash
+  no se aplica, y así se dice en el manifiesto o en el diario.
+  (b) **Identidad GT derivada:** P1–P4 por clip, enlazando `location_m` fotograma a fotograma con un método que no sea
+  nuestro tracker (lo decide el TL). Se informa por clip: los fotogramas con ≠ 4 jugadores, los fotogramas ambiguos
+  (dos jugadores a < 1,0 m) y los cortes de identidad que haya tenido que tomar el método. Las métricas de (d) se dan
+  dos veces: en todos los fotogramas y excluyendo ±15 f alrededor de cada fotograma ambiguo o con ≠ 4 jugadores.
+  (c) **Detecciones simuladas** a partir de la GT de pose (cajas en px y tobillos) y de la `H` del clip, en
+  `detections.jsonl` con `timestamp` a 30 fps, con semilla fija y como mínimo 3 niveles declarados: perturbación
+  cero, uno medio y uno fuerte (ruido en px, fallos y falsos positivos por fotograma, con sus valores escritos).
+  «Calibrado» quiere decir declarado: aún no hay un detector real con el que calibrar.
+  (d) **Tabla** IDF1, HOTA e IDsw (`padel.bench.tracking`, en metros con umbral de 0,5 m), con IC95 por bootstrap
+  por bloques de 900 f (30 s; PT100 no marca rallies), para nuestro tracker y para «trackers-ByteTrack»
+  (`trackers==2.7.1` en un venv aislado, fuera de las dependencias del proyecto; si no se puede instalar, su fila
+  queda «no medido» con la causa y la tarea en `[~]`). Hay una tabla por clip y nivel, dentro de `extent`, y aparte
+  la fracción de posiciones que queda fuera.
+  (e) **Convención:** GT y predicciones en nuestra convención con `A = diag(1, −1)` y `b = (0, 20)` (la que da
+  `extent`). Como el origen en `y` es incierto (T-234: `b_y` estimado 19,04 m en F y 19,45 m en M), se repite la
+  fila de nuestro tracker con perturbación cero usando el `b_y` estimado y se dan la diferencia de IDF1 y los cambios
+  de lado detectados en cada caso.
+  (f) **Control:** con perturbación cero, nuestro tracker da IDF1 ≥ 0,95 por clip frente a la identidad derivada,
+  fuera de los tramos ambiguos. Si no llega, se mide la causa y se informa, la tarea queda `[~]` y **no se toca el
+  tracker** dentro de esta tarea (sería trabajo nuevo, regla 6). Dos ejecuciones dan el mismo JSON.
+  Consecuencia para T-009: su segunda mitad («mejora de IDF1 en B-02») necesita fotogramas, y este B-02 no los tiene.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
