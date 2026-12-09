@@ -1281,6 +1281,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   relajar el test. (4) **Base**: los umbrales de (2) valen con o sin T-236 mergeada; el diario dice cuál se midió,
   con plataforma y `np.__version__`. Si T-237 se mergea antes que T-236, los umbrales de (c), reserva y (g) de (b) de
   T-236 pasan a ser los de (2) de esta precisión (ver la precisión de T-236).
+  **Precisión (PO, groom 2 de T-237, 2026-12-09)** — responde a la «Decisión que necesita el PO» de
+  `docs/designs/T-237.md` (2026-12-09). Con `lo` y T-236 en `main` (diario de T-237, macOS arm64, numpy 2.5.5) cumplen
+  SC1–SC6 y (f2); no cumplen el margen 2 por celda de `burst_eval` (12 de 150 celdas fuera) ni CPU ≤ 1,05× (1,06×
+  intercalado, 3 pares). **Decisión: opción (A) del TL para SC7 y ≤ 1,08× para SC8; la regla sigue siendo `lo`.**
+  Razón: el objetivo de la tarea es que el resultado no dependa de la plataforma; el agregado de `burst_eval` es neutro
+  (aciertos 4193→4185, −0,15 %; de más 2478→2457) y las celdas de 36 tiros se mueven ±3–5 en los dos sentidos con
+  cualquier regla de desempate (precriba del TL), así que un margen de 2 por celda mide ruido, no la regla, y buscar
+  otra regla que lo pase sería ajustarla a estos escenarios. El 6 % de CPU es de la etapa analyze (CPU, fuera de
+  línea) y lo explica la cascada de segmentación, no el orden; se acepta a cambio de la reproducibilidad. Los
+  umbrales nuevos se fijan después de ver las cifras: se dice aquí y no se vuelven a mover en esta tarea.
+  Sustituyen, sólo para T-237, a los de `burst_eval` y CPU de la precisión anterior (el resto no cambia):
+  **SC7** (15 salidas de `ball_events_burst_eval.py`, lista en `docs/designs/T-236.md`, «antes» = la base del diario):
+  en el total de las 15 salidas, aciertos ≥ 0,99 × «antes» y eventos de más ≤ 1,01 × «antes»; y en cada salida
+  (10 celdas, 360 tiros), aciertos ≥ «antes» − 12 y eventos de más ≤ «antes» + 12. (f2): ≥ 79 aciertos de 80 en cada
+  una de las 4 ejecuciones de `trim`, sin margen (el «79/79» anterior se refería a eso; el script da 79/80).
+  **SC8**: `ball_events_cpu.py 20 0 2 5 7 --repeat 5`, al menos 3 pares «antes»/«después» intercalados en la misma
+  máquina; cociente de la mediana de las medianas ≤ **1,08×**. El diario da las cifras por salida de SC7 y las 6
+  medianas de SC8. (a) sigue igual: SC2/SC3 en verde en el CI de Linux (3.11 y 3.13) del PR o `[~]` sin relajarlos.
 - [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
   Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
   T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);
