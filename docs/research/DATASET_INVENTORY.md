@@ -6,7 +6,7 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 
 | Dataset | Cámara | Tamaño | Etiquetas útiles | Licencia | Encaje con nuestro caso |
 |---|---|---|---|---|---|
-| **PadelTracker100** | Broadcast TV (se mueve), 1080p30 | 2 partidos, ~100k fotogramas | Pelota (bbox), pose COCO-17, **posición en metros de los 4 jugadores por fotograma**, tipo de golpe | Etiquetas **CC-BY-4.0**. **Vídeos no incluidos** (YouTube / WPT) | Medio: buen preentrenamiento, mala similitud de dominio |
+| **PadelTracker100** | Broadcast TV (una única H por clip en las etiquetas, T-234), 1080p30 | 2 partidos, ~100k fotogramas | Pelota (bbox), pose COCO-17, **posición en metros de los 4 jugadores por fotograma**, tipo de golpe | Etiquetas **CC-BY-4.0**. **Vídeos no incluidos** (YouTube / WPT) | Medio: buen preentrenamiento, mala similitud de dominio |
 | **PadelVic** | **Fija** (6 m y 7,5 m) + 2 a nivel de pista | 1 partido, 4 cámaras, 4K a 50/60 fps + mocap de 1 jugador + sintéticos | Mocap (BVH), GT sintética. **Sin etiquetas de pelota** | "Sólo investigación", licencia "CC-BY-like" pendiente | **Alto** en dominio (cámara fija elevada). Uso limitado a investigación |
 | **Decorte / Play Sports** | Broadcast, plano general fijo por torneo, 1080p25 | 99 rallies, 55,5 min, 11 torneos, con audio (2,24 GB) | 2377 golpes (ventanas), jugador que golpea (~320). **Sin pelota** | **Ninguna declarada** (T-103); derechos de Play Sports | Alto para audio y golpes; sólo investigación |
 | Tesis de Calvanese (WPT) | Broadcast 25 fps | 5 vídeos | Pelota | No publicado | — |
@@ -31,7 +31,7 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 | `*_ball.json` (COCO) | 45 934 imágenes, 37 905 bboxes de pelota | 53 888 imágenes, 19 386 bboxes |
 | Ancho del bbox de pelota | mediana 10,2 px (4–21) | mediana 10,0 px (3,6–28) |
 | `*_pose.json` (COCO-17) | 183 744 anotaciones | 215 173 anotaciones |
-| `*_homography.json` | homografía y posiciones de jugadores **en metros por fotograma** | ídem |
+| `*_homography.json` | **una única `H`** por clip (medido en T-234) y posiciones de jugadores en metros por fotograma | ídem |
 | `*_shots.csv` (`;`) | 20 100 fotogramas; 7 502 con golpe | 20 035; 5 748 con golpe |
 | Clases de golpe | Forehand 2 336, Smash 2 020, Backhand 1 730, Serve 843, Other 548, Dropshot 25 | Backhand 1 649, Forehand 1 528, Smash 1 204, Serve 891, Other 410, Dropshot 66 |
 
@@ -39,8 +39,10 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   1. Las categorías `Wall`, `shot-event`, `serve-event`… **están declaradas pero vacías**: 0 anotaciones.
      **No hay etiquetas de botes, paredes ni puntos.**
   2. La atribución `occluded` nunca está marcada: 0 de 57 291. No se puede evaluar el comportamiento en oclusión.
-  3. La homografía cambia en cada fotograma: es una **cámara de TV que se mueve**. Es otro dominio respecto a una
-     cámara fija de club.
+  3. ~~La homografía cambia en cada fotograma~~ **Corregido en T-234:** hay **una única `H` por clip** (una sola
+     matriz en las 91 868 y 107 776 entradas; `distinct_H = 1`). Sigue siendo una cámara de TV (otro dominio
+     respecto a una cámara fija de club), pero las etiquetas no demuestran que se mueva: o es fija o la `H` no se
+     actualizó. Sin vídeo no se puede distinguir.
   4. Sólo hay 2 partidos: un split por partido deja **un único partido de test**. Las métricas tendrán varianza
      alta.
   5. "Dropshot" está muy poco representado: 25 y 66 ejemplos.
@@ -58,8 +60,66 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   - golpes etiquetados en ventanas alrededor del golpe (sirven para tipo, no para instante); keypoints de cabeza
     excluidos de la revisión de pose;
   - el paper cita la versión 14653706 del dataset; la vigente es 17020011.
-  - **Pendiente:** T-234 (convención de `location_m`, fracción fuera de `extent`, reconciliación de 37 904/37 905,
-    19 320/19 386 y 53 953/53 888, instantes del recorte) y T-235 (auditoría manual de la GT de pelota).
+  - **Pendiente:** T-235 (auditoría manual de la GT de pelota).
+- **Auditoría T-234** (`scripts/research/pt100_fetch.py` y `pt100_audit.py`; cifras en el bloque `audit_t234` de
+  `research/inventory/datasets.json`, copia literal de la salida del script; sin vídeo ni GPU):
+  - **Datos verificados:** el SHA-256 de `labels.zip` coincide con el de este inventario. `scripts.zip`: 2 596 bytes,
+    sha256 `b05e9abb…ebaf92`; notebook: 39 161 bytes, sha256 `ade4d687…398055`. Licencia de ambos: la del registro
+    (`cc-by-4.0`, API de Zenodo); no traen `LICENSE` ni cabecera de licencia (evidencia sólo de registro) y no se
+    reutiliza código suyo.
+  - **Esquema real** de `*_homography.json`: lista `homography` con, por entrada, `H` (3×3), `extent` (4 valores),
+    `image_id`, `file_name`, `location_m` y `location_px_raw` (diccionarios por identificador de anotación, 2
+    valores). **Cada `image_id` aparece dos veces** (91 868 entradas = 45 933 imágenes en F; 107 776 = 53 887 en M;
+    las dos copias son idénticas salvo una imagen por clip con 4 entradas no idénticas) y la `image_id` 1
+    (`frame_000000`) no tiene entrada. Hay una **única `H` por clip** y `extent = [0, 10, 0, 20]` en todas las entradas.
+    Jugadores por fotograma (F): 3 en 9, 4 en 45 907, 5 en 17; (M): 2 en 8, 3 en 367, 4 en 53 508, 5 en 4.
+  - **(a) Convención de `location_m`** (deducida de `H`; las dos finales coinciden):
+    - `H` va **imagen → `location_m`** (la inversa de `H` aplicada a `location_m` reparte los jugadores por la imagen;
+      `H` aplicada a `location_px_raw` reproduce `location_m` con residuo mediano 0,004 m y p95 0,006 m [C]; a los
+      tobillos COCO 15/16 de la pose, mediana 0,040 m (F) y 0,041 m (M), p95 0,177 m y 0,197 m [C]).
+    - `location_m = (x, y)` con `x` en metros hacia la **derecha** de la imagen y `y` **creciendo hacia la cámara**
+      (el jugador de abajo en la imagen tiene `y` ≈ 18). Nuestra convención es `p_ours = A·p_pt + b` con
+      `A = [[1, 0], [0, −1]]` (`x` igual, `y` invertida; `det A = −1`: PT100 es levógiro respecto al nuestro).
+      Acuerdo de `A` por fotograma: 100 % en F y en M, sin tramos discrepantes; `|d_down[largo]| ≥ 3·|d_down[ancho]|`
+      en el 100 %. Ancho de `x` (p0,5–p99,5): 8,74 m (F) y 9,00 m (M): escala en metros.
+    - **Origen:** `b_x = 0` (centro lateral estimado 5,05 m y 4,93 m: canónico). `b_y` **no canónico** [D]: la red
+      deducida de la separación 2+2 está en `y_pt` ≈ 9,04 m (F, separa el 99,98 % de fotogramas) y 9,45 m (M, 99,1 %),
+      es decir `b_y` = 19,04 m (F) y 19,45 m (M), a 0,96 m y 0,55 m del canónico 20 m (umbral 0,5 m); la mediana del
+      punto medio del hueco 2+2 da `y_pt` 9,50 m y 9,44 m. Con ese `b_y` estimado el 99,08 % (F) y el 99,17 % (M) de las
+      posiciones caen en [0,10]×[0,20]; con `b_y = 20` (el que corresponde a `extent`), 99,45 % y 98,78 %. Los dos
+      cumplen ≥ 95 %. **Queda sin resolver, sin vídeo, si el `y` de PT100 tiene la red en 10 m o desplazada ~0,5–1 m**
+      (la incertidumbre del origen en `y` es de ese orden; el sentido y la escala no).
+    - **`extent`** está en metros (`[0, 10, 0, 20]` = x0, x1, y0, y1): la malla declarada es la pista entera,
+      lateral a lateral y fondo a fondo (con `b_y = 20` coincide con los fondos y laterales). No coincide con la
+      frase del paper («de la red a cerca de la línea de saque contraria»); sólo se mide el `extent` del fichero.
+  - **(b) Fuera de `extent`:** 1 018 de 183 740 posiciones en F (0,55 %) y 2 621 de 215 169 en M (1,22 %), sin
+    posiciones no finitas. Con `b_y = 20` las posiciones fuera de pista son exactamente las de fuera de `extent`.
+  - **(c) Reconciliación de conteos:**
+
+| Cifra del paper | En los ficheros | Causa |
+|---|---|---|
+| Pelota F 37 904 | 37 905 cajas en 37 904 imágenes con pelota (1 imagen con 2 cajas) | el paper cuenta fotogramas con pelota: 37 904/45 934 = 82,52 % |
+| Pelota M 19 320 | 19 386 cajas en 19 320 imágenes con pelota (61 imágenes con ≥ 2 cajas: 56 con 2 y 5 con ≥ 3; 5 cajas duplicadas idénticas) | el paper cuenta fotogramas con pelota: 19 320/53 953 = 35,81 % |
+| Fotogramas M 53 953 | 53 888 imágenes; índices 0–53 952 con **65 huecos**, ninguno con jugadores en homografía ni en pose | los 65 fotogramas no tienen etiquetas de jugador; por las etiquetas no se distingue «sin jugador» de «descartado» |
+| Fotogramas F 45 934 | 45 934 imágenes, índices 0–45 933, sin huecos | coincide |
+
+  - **(d) Recorte de los vídeos:** `scripts.zip` tiene 6 ficheros (`extract_frames.py`, `train_yolo_bboxes.py`,
+    `train_yolo_pose.py`, `ball.yaml`, `pose.yaml`, `person.yaml`). `extract_frames.py` recorre un vídeo con OpenCV y
+    guarda todos los fotogramas a partir del índice 10 200 (continuación de una extracción previa); su ejemplo usa un
+    vídeo con otro nombre (`..._FinalF_2`) y no contiene instantes de inicio ni de fin, ni los identificadores de
+    YouTube, ni `ffmpeg`/`yt-dlp`. El notebook sólo da las **duraciones** de los clips (1 531,13 s = 45 934
+    fotogramas y 1 798,43 s = 53 953 a 30 fps, coherentes con el paper), no dónde empiezan dentro del vídeo de
+    YouTube. **Alineación etiqueta↔vídeo no reproducible sin los instantes de corte.**
+  - **(e) Versiones de Zenodo** (API):
+
+| Versión | Ficheros (tamaño) | Licencia |
+|---|---|---|
+| 14653706 (la que cita el paper) | `padel-data-labels.zip` (7 143 110 555 B), notebook (39 161 B) | `cc-by-4.0` |
+| 17020011 (vigente) | `labels.zip` (69 739 976 B), `scripts.zip` (2 596 B), notebook (39 161 B) | `cc-by-4.0` |
+
+  Difieren en contenido: sí (el notebook es idéntico, mismo md5; `padel-data-labels.zip` no tiene par por checksum en la
+  nueva y `labels.zip`/`scripts.zip` no lo tienen en la vieja). No se descargó nada de 14653706: si `labels.zip` es
+  un subconjunto del zip de 7,1 GB no se puede saber sin descargarlo.
 - **Uso recomendado:**
   - preentrenamiento de pelota y pose;
   - **ground truth de posiciones para benchmark de tracking** (B-02);

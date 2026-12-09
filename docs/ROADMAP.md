@@ -605,7 +605,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Analyzer (F1 0,95 in-sample) no se citan como referencia ni como línea base.
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
-- [ ] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
+- [x] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
   Alta (PO, 2026-12-08, SCRUM-128): sale de T-106; es dependencia de T-132 y T-039.
   Sin vídeo ni GPU: sólo `labels.zip` (69,7 MB) y `scripts.zip` de Zenodo 17020011 (CC BY 4.0 según el registro;
   verificada sólo para `labels`) en un directorio ignorado por git; si el entorno no tiene red, `[~]` con `#data`.
@@ -627,6 +627,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) con la API de Zenodo, lista de ficheros y tamaños de la versión 14653706 (la que cita el paper) frente a
   17020011, si difieren en contenido y la licencia declarada de la versión 14653706 (sin usar sus ficheros hasta
   cerrar este apartado).
+  Resultado (desarrollador, 2026-12-09; detalle en `docs/progress/T-234.md` y `DATASET_INVENTORY.md`): SHA-256 de
+  `labels.zip` verificado. (a) `H` va imagen→`location_m`; `A = [[1,0],[0,−1]]` (`x` igual, `y` invertida, `det A = −1`),
+  acuerdo 100 % en F y M; `b_x = 0`; `b_y` **no canónico [D]** (19,04 m F, 19,45 m M frente a 20): 99,08 % (F) y
+  99,17 % (M) de posiciones dentro de [0,10]×[0,20] (99,45 % y 98,78 % con `b_y = 20`). (b) fuera de `extent`
+  (`[0,10,0,20]` m): 0,55 % F, 1,22 % M. (c) las cifras del paper de pelota son fotogramas con pelota (37 904 y
+  19 320), los 65 huecos de M no tienen jugadores en las etiquetas. (d) «alineación etiqueta↔vídeo no reproducible
+  sin los instantes de corte». (e) versiones distintas en contenido, ambas `cc-by-4.0`. Hallazgo: la `H` es única por
+  clip (el inventario decía una por fotograma).
 - [ ] T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
   Alta (PO, 2026-12-08, SCRUM-129): sale de T-106; no es dependencia de nadie (T-140 la usa si está hecha).
   Necesita el vídeo de la final masculina descargado por el usuario y alineado con las etiquetas (T-234 (d)); los
