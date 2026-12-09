@@ -86,8 +86,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
   parada) cabe en lo que queda del día; todo trabajo ejecutado,
   también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
-  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar» o un cierre
-  que no anota el gasto.
+  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar», un cierre
+  que no anota el gasto o una excepción al parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/`
+  (T-239).
 - **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
   RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque
