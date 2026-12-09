@@ -186,7 +186,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   aporta a T-009: su B-02 no tiene fotogramas. Por eso T-009 se queda **sólo con la parte de `padel.sim`** (asociación
   por apariencia en el tracker, probada con descriptores simulados) y deja de depender de T-132. El descriptor real
   (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes pasan a **T-241**
-  (alta pendiente de su clave de Jira, sin casilla; deps: T-009, y T-134 o T-120 para tener imágenes). Todo en CPU, sin
+  (dada de alta el 2026-12-09 como línea propia T-241, SCRUM-136, debajo de T-009; deps: T-009, y T-134 o T-120
+  para tener imágenes). Todo en CPU, sin
   datos ni GPU; «antes» = `main` al partir; cifras antes/después en `docs/progress/T-009.md`. Criterio:
   (a) **Descriptor simulado, declarado.** Cada jugador P1–P4 y cada persona de `extra_people` tiene un vector latente
   fijo (dimensión, semilla y ruido escritos en el diario y en el código); cada detección lleva el latente más ruido. El
@@ -213,6 +214,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   60 s de `player_scenarios.rally` con descriptores ≤ 2× sin ellos (mediana de 5 repeticiones); dos ejecuciones del
   barrido dan la misma salida.
   Si (c) y (e) no se cumplen a la vez: `[~]` con la tabla de variantes probadas y la apariencia apagada por defecto.
+- [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-009, T-134)
+  Alta (PO, 2026-12-09, SCRUM-136). Sale de la división de T-009 (groom del sprint 19): el descriptor real
+  (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes.
+  **Dependencia «o»:** necesita T-009 **y** un B-02 con fotogramas, que da **T-134 (PadelVic) o T-120 (vídeo
+  propio)**. `backlog.py` sólo entiende dependencias en conjunción, así que la línea lleva T-134; si T-120 se cierra
+  antes, el PO cambia `T-134` por `T-120` en la línea. OSNet sólo con su licencia verificada (`LICENSE_AUDIT.md`,
+  ADR-006, decisión del usuario). Criterio (el de T-009 antes de dividirse): mejora de IDF1 en ese B-02 con IC95.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
@@ -292,8 +300,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **Control (f): bloqueo de datos aceptado.** La GT de PT100 tiene saltos de > 1,5 m/f (77 en F, 98 en M) que hacen
     arbitraria cualquier identidad global, así que IDF1 0,341/0,344 no mide el tracker. (f) no se rebaja dentro de
     T-132: la tarea se cierra `[~]` con ese motivo y el `[x]` llega con T-240.
-  - **Se acepta la tarea propuesta, como T-240** (alta pendiente de su clave de Jira, sin casilla, como T-233 y
-    T-236–T-239): «B-02 con identidad por tramos continuos de la GT» (deps: T-234; no se diseña hasta que el PR #89 de
+  - **Se acepta la tarea propuesta, como T-240** (dada de alta el 2026-12-09 como línea propia T-240, SCRUM-135,
+    debajo de T-132): «B-02 con identidad por tramos continuos de la GT» (deps: T-234; no se diseña hasta que el PR #89 de
     T-132 esté mergeado, porque usa su código). Todo en CPU, sin vídeo y sin tocar `src/padel/tracking/`. Criterio:
     (a) `gt_identity` marca los cortes de la GT (salto > 1,5 m/f) y el diario da su número por clip (hoy 77 F / 98 M);
     (b) IDF1, HOTA e IDsw con biyección por tramo continuo, con IC95 por bootstrap por bloques de 900 f, para nuestro
@@ -306,6 +314,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     procedencia limpia (órdenes en la tarea y en `BASELINE_RESULTS.md` de la rama del PR #89) y quitar `needs-human` del PR #89 (HIGH: los 14 JSON se
     regeneraron con el árbol sucio) son del usuario. Si acepta la desviación del `.venv`, basta con regenerar desde un
     árbol limpio y quitar la etiqueta.
+- [ ] T-240 — B-02 con identidad por tramos continuos de la GT (deps: T-234)
+  Alta (PO, 2026-12-09, SCRUM-135). Contexto en las notas de T-132 («Decisiones (PO, groom del sprint 19)»).
+  **No se diseña ni entra en sprint hasta que el PR #89 de T-132 esté mergeado**, porque usa su código. T-132 no va
+  en `deps`: se cierra `[~]` y sólo pasa a `[x]` al cerrarse esta tarea, así que como dependencia la bloquearía para
+  siempre; el PO comprueba el merge del PR #89 al planificar. Todo en CPU, sin vídeo y sin tocar
+  `src/padel/tracking/`. Criterio: (a) `gt_identity` marca los cortes de la GT (salto > 1,5 m/f) y el diario da su
+  número por clip (hoy 77 F / 98 M); (b) IDF1, HOTA e IDsw con biyección por tramo continuo, con IC95 por bootstrap
+  por bloques de 900 f, para nuestro tracker y trackers-ByteTrack en los 3 niveles y los 2 clips, en
+  `benchmarks/results/` (`padel-bench-result/v1`) y en `BASELINE_RESULTS.md`; (c) control: nivel cero, `b_y` = 20,
+  IDF1 por tramos `[excl15]` ≥ 0,95 por clip (el diagnóstico de T-132 da 0,9887 F y 0,9866 M); (d) los falsos
+  positivos simulados caen también dentro de pista (el HIGH declarado en la revisión interna de T-132) y la tabla da
+  FP/MOTA con ellos; (e) dos ejecuciones de `score` dan los mismos JSON, generados desde un árbol limpio
+  (`git.dirty: false`). Al cerrarse T-240, T-132 pasa a `[x]`.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
@@ -1084,8 +1105,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (g) con 3 outliers (`ball_events_burst_short.py`, configuración por defecto) pasa a ser buenas anuladas/perdidos/
   eventos de más ≤ 7/139/64, es decir, no sube frente a bbba509 (`main` al partir). (g) con `--outliers 2 --n-runs
   300` sigue en ≤ 12/163/97 («antes» 78bee9d); el diario dice si i=278 e i=469 quedan resueltos. Los umbrales de (c)
-  no bajan (se descarta la opción 2, L=10 = 49). i=45 e i=300 pasan a una tarea nueva (T-233, cuya alta en el
-  backlog espera su clave de Jira), y el diario de T-229 los lista con «resuelto: no» y su causa. El resto del
+  no bajan (se descarta la opción 2, L=10 = 49). i=45 e i=300 pasan a una tarea nueva (T-233, dada de alta el
+  2026-12-09 con SCRUM-132), y el diario de T-229 los lista con «resuelto: no» y su causa. El resto del
   criterio (precisión del plan del sprint 17) no cambia.
   **Precisión (PO, 2026-12-09), criterio de cierre `[~]` de T-229 tras la decisión del usuario del 2026-12-08 (opción
   (i), comentario del orquestador en el PR #81 y commit b09c92f):** (a) (`--false 20 8-23 outliers=3` ≤ 10 falsas y ≤
@@ -1104,8 +1125,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   i=273 siguen anulados (propuesta de T-233); i=278 e i=335 resueltos. Detalle y `neigh`/`mirror` en el diario (empeoran
   sin umbral en el diseño, pero la precisión del PO del sprint 17 sí las cuenta: ver «Bloqueada» arriba; causa medida y
   tarea T-236).
-  **Tarea nueva T-236 (desarrollador, regla 6, ronda de revisión; alta en el backlog pendiente de su clave de Jira, como
-  T-233, por eso no lleva casilla; antes T-234, renumerada porque T-234 y T-235 son del PR #84):** «Eventos de pelota:
+  **Tarea nueva T-236 (desarrollador, regla 6, ronda de revisión; dada de alta el 2026-12-09 como línea propia T-236,
+  SCRUM-130, debajo de T-229; antes T-234, renumerada porque T-234 y T-235 son del PR #84):** «Eventos de pelota:
   la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror`» (deps: T-229). Causa medida (`docs/progress/T-229.md`, «ronda de revisión»): en
   `ball_events_burst_eval.py --seeds 0-11 --lengths 3`, `neigh` A baja de 33/36 (4 de más) a 25/36 (16), `neigh` B de
   33/36 (4) a 24/36 (9) y `mirror` B de 26/36 (34) a 25/36 (37). Lo causa `_box_coherent`, no la regla de lado corto
@@ -1126,7 +1147,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   --outliers 2 --n-runs 300` ≤ 12/163/97, ambos medidos con la guarda encendida por defecto. Como su (b) ya pide ≤ 5
   falsas/≤ 60 anuladas y 7/159/92, más estrictos, **mandan los umbrales más estrictos que ya tiene T-236** (≤ 5/60 y
   ≤ 7/159/92); los heredados sólo dejan constancia de que (a) y (g2) de T-229 se cierran aquí.
-  **Tarea nueva T-237 (desarrollador, regla 6, ronda de revisión; alta pendiente de su clave de Jira, sin casilla):**
+  **Tarea nueva T-237 (desarrollador, regla 6, ronda de revisión; dada de alta el 2026-12-09 como línea propia
+  T-237, SCRUM-131, debajo de T-229):**
   «Eventos de pelota: `_peaks` desempata con `np.argsort` no estable» (deps: T-229). `_peaks` (`ball_events.py`) ordena
   con `np.argsort(-score)` por defecto: con empates exactos de GLR (un outlier aislado da el mismo GLR en dos fotogramas
   contiguos; en `power` L=7 hay empates en 80 de 80 llamadas) el pico que sobrevive al NMS depende de la plataforma.
@@ -1140,7 +1162,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   hasta que T-236 cumpla (a) y (g2), así que una dependencia «T-229» las dejaría sin elegir para siempre. Cuando
   tengan su clave de Jira y su casilla, sus líneas llevan `deps: T-228` (T-236 y T-237) y `deps: T-236` (T-233): el
   código de la guarda de T-229 ya está en `main` (5cb8d8d), que es lo que necesitan. Orden: T-236, T-237, T-233.
-  **Tarea nueva T-233 (PO, 2026-12-09; alta pendiente de su clave de Jira, sin casilla):** «Eventos de pelota: datos
+  **Tarea nueva T-233 (PO, 2026-12-09; dada de alta el 2026-12-09 como línea propia T-233, SCRUM-132, debajo de
+  T-229):** «Eventos de pelota: datos
   buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve» (deps: T-236). Tramos (diario de
   T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers); i=469 (3, 10] con 5 e i=273
   (25, 28] con 2 (`--outliers 2 --n-runs 300`). Todo en `padel.sim`, «antes» = `main` al partir, con la guarda
@@ -1150,6 +1173,40 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (b) y (f2) de T-228, ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que `main` y CPU de (e) ≤ 1,05×;
   (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se alcanzan sin romper (c) (la precriba
   de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la tabla de variantes probadas.
+- [ ] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
+  Alta (PO, 2026-12-09, SCRUM-130). Contexto y causa medida en las notas de T-229 («Tarea nueva T-236» y su
+  «Precisión (PO, 2026-12-09)») y en `docs/progress/T-229.md`, «ronda de revisión». `deps: T-228` y no T-229 porque
+  T-229 sigue `[~]` hasta que esta tarea cumpla, y el código de la guarda ya está en `main` (5cb8d8d). Va primero de
+  las tres (T-236, T-237, T-233). Criterio, todo en `padel.sim`:
+  (a) `ball_events_burst_eval.py --seeds 0-11 --lengths 3 --kind neigh` y `--kind mirror` (A y B): ninguna celda con
+  menos aciertos ni más eventos de más que bbba509 (neigh 33/36 con 4 en A y B; mirror A 36/36 con 3 y B 26/36 con 34);
+  (b) sin perder T-229: `--false 20 8-23 outliers=3` ≤ 5 falsas y ≤ 60 buenas anuladas, (c) 28/42/50 y reserva
+  19/29/33, (g) 7/139/64 y 7/159/92, (f2) 79/79 ×4, las 15 salidas de `burst_eval` no peores que HEAD y CPU de (e) ≤
+  1,05×. Estos umbrales de (b) son los más estrictos y mandan sobre los heredados de T-229 ((a) ≤ 10/114 y (g2) ≤
+  12/163/97), que quedan cerrados aquí, todos medidos con la guarda encendida por defecto. Variantes a medir, sin
+  elegir de antemano: juzgar también el siguiente desplazamiento ±1 antes de descartar la pareja; excluir de la ventana
+  de coherencia sólo los fotogramas que la caja ya cubre. Al cerrarse, T-236 pone `burst_coherence_guard=True` por
+  defecto (y ajusta `test_t229_guard_is_off_by_default_until_neigh_and_mirror_are_fixed`).
+- [ ] T-237 — Eventos de pelota: `_peaks` desempata con `np.argsort` no estable (deps: T-228)
+  Alta (PO, 2026-12-09, SCRUM-131). Contexto en las notas de T-229 («Tarea nueva T-237»). `deps: T-228` por el mismo
+  motivo que T-236; va después de T-236. `_peaks` (`ball_events.py`) ordena con `np.argsort(-score)`: con empates
+  exactos de GLR el pico que sobrevive al NMS depende de la plataforma; las cifras de (c), reserva de (c) y (g) de
+  T-228/T-229 sólo están medidas en macOS. Criterio, todo en `padel.sim`: (a) medir en Linux (CI o contenedor) los
+  umbrales en el límite de (c), reserva de (c) y (g) y decir si se cumplen; (b) si no, o si se cambia el desempate,
+  una regla determinista que conserve (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 (el desempate «índice mayor» da
+  31/41/48, 17/29/33 y 7/140/66; «índice menor» 28/40/50: no sirven tal cual), o bien umbrales con margen decididos
+  por el PO.
+- [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
+  Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
+  T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);
+  i=469 (3, 10] con 5 e i=273 (25, 28] con 2 (`--outliers 2 --n-runs 300`). Todo en `padel.sim`, «antes» = `main` al
+  partir, con la guarda encendida por defecto (T-236). Criterio: (a) `ball_events_burst_short.py` (3 outliers):
+  buenas anuladas < 7 sin subir perdidos ni eventos de más (≤ 139/64); (b) `--outliers 2 --n-runs 300`: buenas
+  anuladas < las de `main` al partir (7 tras T-236) con perdidos/eventos de más ≤ los de `main`; (c) sin bajar (c)
+  28/42/50, reserva 19/29/33, (b) y (f2) de T-228, ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que
+  `main` y CPU de (e) ≤ 1,05×; (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se
+  alcanzan sin romper (c) (la precriba de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la
+  tabla de variantes probadas.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
@@ -1204,8 +1261,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   4 procesos que ocupen CPU al 100 % a la vez (p. ej. la batería del gate en paralelo); órdenes y salida en el diario;
   (e) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`.
-  **Tareas nuevas T-238 y T-239 (PO, cierre del sprint 17, 2026-12-09; propuestas de `docs/progress/T-232.md`; alta
-  pendiente de su clave de Jira, sin casilla).** Orden: T-239 antes (es un camino de seguridad del presupuesto).
+  **Tareas nuevas T-238 y T-239 (PO, cierre del sprint 17, 2026-12-09; propuestas de `docs/progress/T-232.md`; dadas
+  de alta el 2026-12-09 como líneas propias T-239 (SCRUM-133) y T-238 (SCRUM-134), justo debajo de T-232).** Orden: T-239 antes (es un camino de seguridad del presupuesto).
   **T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM`** (deps: —).
   Observado en T-232 (2 de 400 ejecuciones con carga): la CLI sale con rc 1 y `gpuq: ERROR [Errno 1] Operation not
   permitted`, el trabajo queda en `running/` sin `result.json` ni fila de `ledger.csv`; el origen (`os.killpg` en
@@ -1225,6 +1282,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
   `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
   diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
+- [ ] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
+  Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
+  camino de seguridad del presupuesto.
+  Observado en T-232 (2 de 400 ejecuciones con carga): la CLI sale con rc 1 y `gpuq: ERROR [Errno 1] Operation not
+  permitted`, el trabajo queda en `running/` sin `result.json` ni fila de `ledger.csv`; el origen (`os.killpg` en
+  `stop_group`, `src/padel/gpuq/worker.py`) es hipótesis, sin traza. Sin GPU ni red. Criterio: (a) traza del `OSError`
+  real capturada (p. ej. registrando el traceback en `cli.main`) con la fijación antigua de SC7b bajo carga
+  (`scripts/experiments/gpuq_sc7b_stress.py`), o «no reproducido en N ejecuciones» con N ≥ 400 y la orden en el diario;
+  (b) test del gate que inyecta `PermissionError` en `os.killpg` al vencer el tope y falla contra `main` en 5cb8d8d
+  (control negativo anotado); (c) con el arreglo, ese trabajo termina en `failed/` con `result.json`
+  (`reason == "budget"`), su fila en `ledger.csv` y la CLI con el código de salida que ya da un `budget` normal
+  (invariante «El presupuesto de GPU falla cerrado»); un grupo que sigue vivo tras `EPERM` no se da por parado;
+  (d) sin relajar aserciones de `tests/test_gpuq_*.py`; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+- [ ] T-238 — gpuq: tope con margen en `test_sc14_admision_por_coste_maximo` (deps: —)
+  Alta (PO, 2026-12-09, SCRUM-134), propuesta de `docs/progress/T-232.md` (notas de T-232). Después de T-239.
+  Usa `job("--sleep", "0.1", minutes=3)` con `minute_s=0.1` (tope 0,3 s) y espera `done/`: el patrón que T-232 quitó
+  de SC7b y que prohíbe el invariante «Topes de reloj real con margen». Criterio, como T-232: (a) test de latencia con
+  `lanzamiento_lento` (`tests/gpuq_helpers.py`) que falla con la fijación de 5cb8d8d (control negativo anotado) y pasa
+  con la nueva; (b) tope ≥ 10× la duración máxima medida con 4 procesos al 100 % (`gpuq_sc7b_stress.py --nodeid
+  …sc14…`); (c) la admisión por coste máximo sigue discriminando: un control con coste máximo por encima del
+  presupuesto queda `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y
+  salida en el diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
 - [x] T-222 — Eventos de pelota: medir ráfagas de borde, posición fija, pelota vecina y reflejos, sin tocar el algoritmo (deps: T-215)
   Parte A de T-216 (reutiliza fd5b757). Criterio, sin datos y sin cambios en `src/`: (a) `ball_events_burst_eval.py`
   con `--kind displaced|static|neigh|mirror`, `--neigh-offset` y posición W; `displaced` sin opciones nuevas da la
