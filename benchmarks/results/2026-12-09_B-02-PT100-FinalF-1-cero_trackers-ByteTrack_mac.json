@@ -21,8 +21,8 @@
   "trt": null
  },
  "git": {
-  "sha": "fc3aecf3c6b363c81f31a6db5258a03f42ce0326",
-  "dirty": false
+  "sha": "662fe0c4b2fba6a5f0d44d9750da0334355b0239",
+  "dirty": true
  },
  "metrics": {
   "track_IDF1": {
@@ -30,60 +30,100 @@
    "ci95": [
     0.016171801819224865,
     0.09961735114048777
-   ]
+   ],
+   "ci_diag": {
+    "z0": 0.04889873121265639,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   },
   "track_HOTA": {
    "value": 0.10821460451169602,
    "ci95": [
-    0.10821460451169602,
+    0.11408559274402102,
     0.11408596265785884
-   ]
+   ],
+   "ci_diag": {
+    "z0": -3.480756404346212,
+    "z0_saturated": true,
+    "point_outside": true
+   }
   },
   "track_IDSW": {
    "value": 272.0,
    "ci95": [
     236.0,
     312.0
-   ]
+   ],
+   "ci_diag": {
+    "z0": 0.043880072299401045,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   },
   "track_MOTA": {
    "value": 0.9936569614711033,
    "ci95": [
     0.992359242130403,
     0.9946519174422852
-   ]
+   ],
+   "ci_diag": {
+    "z0": -0.10547362176886804,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   },
   "track_IDF1[excl15]": {
    "value": 0.050859626762248776,
    "ci95": [
     0.01644184369923852,
     0.10055459535709617
-   ]
+   ],
+   "ci_diag": {
+    "z0": 0.04889873121265639,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   },
   "track_HOTA[excl15]": {
    "value": 0.10848576320424258,
    "ci95": [
-    0.10848576320424258,
+    0.11437516985802698,
     0.11437539587909089
-   ]
+   ],
+   "ci_diag": {
+    "z0": -3.480756404346212,
+    "z0_saturated": true,
+    "point_outside": true
+   }
   },
   "track_IDSW[excl15]": {
    "value": 272.0,
    "ci95": [
     236.0,
     312.0
-   ]
+   ],
+   "ci_diag": {
+    "z0": 0.043880072299401045,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   },
   "track_MOTA[excl15]": {
    "value": 0.993637516406754,
    "ci95": [
     0.9923077362262356,
     0.9946588028367117
-   ]
+   ],
+   "ci_diag": {
+    "z0": -0.10925529964619018,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   }
  },
- "status": "incomplete",
- "notes": "B-02 PT100 FinalF_1 nivel cero trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
+ "status": "invalid_environment",
+ "notes": "B-02 PT100 FinalF_1 nivel cero trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_HOTA fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; árbol de git con cambios sin commit; manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
@@ -278,7 +318,7 @@
   "n_boot": 2000,
   "seed": 132,
   "level": 0.95,
-  "hota_note": "los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC percentil con corrección de sesgo (BC). Exacta es la descomposición aditiva del IDF1, no el IC"
+  "hota_note": "los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC percentil con corrección de sesgo (BC) SIN recorte: el punto puede quedar fuera del IC (en HOTA el IC es estrecho y el remuestreo sesgado al alza; ver `ci_diag` por métrica) y no autoriza a concluir diferencias. Exacta es la descomposición aditiva del IDF1, no el IC"
  },
  "clip": {
   "video_frames_at_30fps": 45934,
