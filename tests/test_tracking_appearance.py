@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,6 +10,7 @@ import pytest
 from player_scenarios import (
     DESC_DIM,
     DESC_SIGMA,
+    add_ankle_noise,
     add_descriptors,
     desc_latent,
     detections,
@@ -17,10 +19,13 @@ from player_scenarios import (
     wander,
 )
 from player_scenarios import times as _times
+from test_tracking_players import _crossing
 
 from padel.court import CourtCalibration
+from padel.detections_io import DetectionsHeader, frame_to_dict, read_detections, write_detections
 from padel.sim import Camera, player_bbox
-from padel.types import PLAYER_IDS
+from padel.tracking.players import PlayerTracker
+from padel.types import PLAYER_IDS, TEAMS
 
 
 @pytest.fixture(scope="module")
@@ -96,6 +101,220 @@ def test_descriptor_calibration():
     acc2 = float(np.mean(d[mate][:, :2].argmin(axis=1) == who[mate]))
     assert 0.70 <= acc4 <= 0.90, acc4
     assert acc2 > acc4
+
+
+# ---------------------------------------------------------------------- escenarios fijos
+
+# La semilla 9 de `cruce_ocluido` 2 px del barrido (rng = default_rng(109), tercer nivel de ruido):
+CROSS9 = {"depth_gap": 0.5997046901632633, "cross_s": 1.7870871228108085, "occ": 6, "seed": 9}
+MEET_SEED = 0  # semilla de `meet_and_stop` que falla sólo con geometría a 2 px (origin = 68)
+
+
+def _cross9(cam, mode, noise=2.0):
+    t, truth, k = _crossing(CROSS9["depth_gap"], CROSS9["cross_s"])
+    obs = {p: v.copy() for p, v in truth.items()}
+    for back in ("P2", "P4"):
+        obs[back][k - CROSS9["occ"] // 2 : k + CROSS9["occ"] // 2] = np.nan
+    s = CROSS9["seed"]
+    frames = detections(cam, t, obs, shuffle_seed=s, tag_origin=True)
+    add_descriptors(frames, mode, s, 4)
+    return t, truth, add_ankle_noise(frames, noise, s)
+
+
+def _meet(cam, mode, seed=MEET_SEED, noise=2.0):
+    t, truth = meet_and_stop(seed)
+    frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, mode, seed, 4)
+    return t, truth, add_ankle_noise(frames, noise, seed)
+
+
+def _track(calib, frames, **kw):
+    tr = PlayerTracker(calib, **kw)
+    for fd in frames:
+        tr.update(fd)
+    return tr
+
+
+def _origin(calib, truth, frames, **kw):
+    tr = _track(calib, frames, **kw)
+    return origin_report(tr.result(), frames, truth), tr
+
+
+def test_a1_cross_occluded_noisy(cam, calib):
+    """T-A1 (c): cruce a 0,60 m con el de detrás ocluido y 2 px: la geometría intercambia a P3/P4
+    de forma persistente; con descriptores ruidosos no."""
+    _, truth, frames = _cross9(cam, "ninguno")
+    geo, _ = _origin(calib, truth, frames)
+    assert geo["origin"] > 0 and geo["ambiguous"] == 0
+    _, truth, frames = _cross9(cam, "ruidosos")
+    rep, _ = _origin(calib, truth, frames)
+    assert rep["origin"] == 0 and rep["ambiguous"] == 0
+
+
+def test_a2_meet_and_stop(cam, calib):
+    """T-A2 (d): dos compañeros coinciden y se paran 1 s: sólo geometría falla, con apariencia no."""
+    _, truth, frames = _meet(cam, "ninguno")
+    geo, _ = _origin(calib, truth, frames)
+    assert geo["origin"] > 0
+    _, truth, frames = _meet(cam, "ruidosos")
+    rep, _ = _origin(calib, truth, frames)
+    assert rep["origin"] == 0 and rep["ambiguous"] == 0
+
+
+def test_a3_correction_alone(cam, calib):
+    """T-A3: con `appearance_weight=0` (sin coste por fotograma) la corrección de intercambios
+    entre compañeros resuelve sola el caso; los fotogramas anteriores al cambio conservan su etiqueta."""
+    for seed in (0, 6):
+        _, truth, frames = _meet(cam, "ruidosos", seed)
+        rep, tr = _origin(calib, truth, frames, appearance_weight=0.0)
+        assert tr.swaps, seed
+        assert rep["origin"] == 0, (seed, rep)
+        res = tr.result()
+        for team, s, _close in tr.swaps:
+            for pid in TEAMS[team]:
+                i = PLAYER_IDS.index(pid)
+                a, b = TEAMS[team]
+                for k in range(s):
+                    bb = res.bboxes[pid][k]
+                    if np.isnan(bb).any() or np.linalg.norm(truth[a][k] - truth[b][k]) < 0.5:
+                        continue  # a < 0,5 m las dos personas se solapan: la etiqueta no es medible
+                    (hit,) = [d for d in frames[k].players if np.allclose(d.bbox, bb, atol=1e-9)]
+                    assert hit.track_id == i, (seed, pid, k, s)
+    # sin la corrección (episodios nunca se cierran) el mismo caso falla
+    _, truth, frames = _meet(cam, "ruidosos", 0)
+    rep, tr = _origin(calib, truth, frames, appearance_weight=0.0, swap_amb_m=0.0)
+    assert not tr.swaps and rep["origin"] > 0
+
+
+def test_a4_prototype_learns_only_when_reliable(cam, calib):
+    """T-A4: un track a menos de 1 m de otro, o en un episodio abierto, no cambia `embedding` ni
+    `n_emb`; uno aislado sí."""
+    _, truth, frames = _meet(cam, "ruidosos", 3, noise=0.0)
+    tr = PlayerTracker(calib)
+    dist = np.linalg.norm(truth["P1"] - truth["P2"], axis=1)
+    learned_alone = frozen_close = frozen_episode = 0
+    for k, fd in enumerate(frames):
+        before = {p: (tr.tracks[p].n_emb, tr.tracks[p].embedding.copy()) for p in tr.tracks} if tr.initialized else {}
+        in_ep = {p: tr._in_episode(p) for p in tr.tracks}
+        tr.update(fd)
+        if not before:
+            continue
+        for p in ("P1", "P2"):
+            same = tr.tracks[p].n_emb == before[p][0] and np.array_equal(tr.tracks[p].embedding, before[p][1])
+            if dist[k] < 1.0 or in_ep[p]:
+                assert same, (k, p)
+                frozen_close += dist[k] < 1.0
+                frozen_episode += in_ep[p]
+        for p in ("P3", "P4"):  # la otra pareja está lejos entre sí y de los demás casi siempre
+            d34 = float(np.linalg.norm(truth["P3"][k] - truth["P4"][k]))
+            if d34 > 1.5 and not in_ep[p] and tr.tracks[p].n_emb < 30:
+                learned_alone += tr.tracks[p].n_emb > before[p][0]
+    assert frozen_close > 20 and frozen_episode > 0 and learned_alone > 20
+    for p in PLAYER_IDS:
+        assert abs(np.linalg.norm(tr.tracks[p].embedding) - 1.0) < 1e-9
+
+
+def test_a5_misleading_descriptors_not_worse(cam, calib):
+    """T-A5 (e): con 10 % de descriptores engañosos, `origin` no empeora la geometría."""
+    for make in (lambda m: _cross9(cam, m), lambda m: _meet(cam, m)):
+        _, truth, frames = make("ninguno")
+        geo, _ = _origin(calib, truth, frames)
+        _, truth, frames = make("enganosos")
+        mis, _ = _origin(calib, truth, frames)
+        assert mis["origin"] <= geo["origin"], (mis, geo)
+
+
+# ---------------------------------------------------------------------- sin descriptores nada cambia
+
+
+def _no_desc_streams(cam):
+    t = _times(6.0)
+    out = {"wander": detections(cam, t, wander(t, 1))}
+    tt, truth, k = _crossing(0.5, 1.5)
+    obs = {p: v.copy() for p, v in truth.items()}
+    for back in ("P2", "P4"):
+        obs[back][k - 3 : k + 3] = np.nan
+    out["cruce"] = add_ankle_noise(detections(cam, tt, obs, shuffle_seed=9), 2.0, 9)
+    t = _times(10.0)
+    truth = wander(t, 2)
+    truth["P1"][120:150] = np.nan
+    out["publico"] = detections(cam, t, truth, extra_people=[(-0.4, 6.5)])
+    t, truth = meet_and_stop(MEET_SEED)
+    out["meet"] = add_ankle_noise(detections(cam, t, truth, shuffle_seed=MEET_SEED), 2.0, MEET_SEED)
+    return out
+
+
+def test_b1_no_descriptors_runs_nothing_new(cam, calib, monkeypatch):
+    """T-B1 (b): sin descriptores no se llama ni al coste de apariencia ni a los episodios."""
+    def boom(*a, **k):
+        raise AssertionError("camino de apariencia ejecutado sin descriptores")
+
+    monkeypatch.setattr(PlayerTracker, "_appearance_cost", boom)
+    monkeypatch.setattr(PlayerTracker, "_update_swap_episodes", boom)
+    for name, frames in _no_desc_streams(cam).items():
+        tr = _track(calib, frames)
+        assert tr.initialized, name
+        assert all(p.embedding is None for p in tr.tracks.values())
+
+
+def _same(a, b):
+    assert a.side_changes == b.side_changes
+    assert np.array_equal(a.times, b.times)
+    for p in PLAYER_IDS:
+        assert np.array_equal(a.positions[p], b.positions[p], equal_nan=True), p
+        assert np.array_equal(a.bboxes[p], b.bboxes[p], equal_nan=True), p
+
+
+def test_b2_descriptors_ignored_or_uninformative_are_identical(cam, calib):
+    """T-B2 (b): los mismos fotogramas con descriptores y `appearance=False`, o con descriptores
+    no informativos, dan exactamente la salida de los fotogramas sin descriptores."""
+    for build in (lambda: _cross9(cam, "ruidosos")[2], lambda: _meet(cam, "ruidosos")[2]):
+        with_desc = build()
+        plain = build()
+        for fd in plain:
+            for d in fd.players:
+                d.embedding = None
+        ref = _track(calib, plain).result()
+        _same(_track(calib, with_desc, appearance=False).result(), ref)
+    for mode in ("no_informativos", "no_informativos_ruido"):
+        for make in (lambda m: _cross9(cam, m), lambda m: _meet(cam, m)):
+            ref = _track(calib, make("ninguno")[2]).result()
+            _same(_track(calib, make(mode)[2]).result(), ref)
+
+
+def test_b3_detections_jsonl_v1_without_and_with_descriptors(cam, calib, tmp_path):
+    """T-B3 (b): un fichero v1 sin la clave `embedding` se lee con `embedding is None` y el tracker da
+    la misma salida; con descriptores de 16 dimensiones la ida y vuelta conserva el descriptor (1e-5)
+    y las identidades."""
+    header = DetectionsHeader(fps=30.0, image_size=(cam.width, cam.height))
+    # v1 a mano, sin `embedding` (ni `track_id`)
+    t, truth = meet_and_stop(MEET_SEED)
+    plain = add_ankle_noise(detections(cam, t, truth, shuffle_seed=MEET_SEED), 2.0, MEET_SEED)
+    p = tmp_path / "v1.jsonl"
+    lines = [json.dumps(header.to_dict())]
+    for fd in plain:
+        d = frame_to_dict(fd)
+        for pl in d["players"]:
+            del pl["embedding"]
+        lines.append(json.dumps(d))
+    p.write_text("\n".join(lines) + "\n")
+    _, back = read_detections(p)
+    assert all(pl.embedding is None for fd in back for pl in fd.players)
+    ref, got = _track(calib, plain).result(), _track(calib, back).result()
+    for q in PLAYER_IDS:  # el redondeo del formato (1e-3 px) mueve las posiciones < 1 mm
+        assert np.allclose(ref.positions[q], got.positions[q], atol=1e-2, equal_nan=True)
+        assert np.array_equal(np.isnan(ref.positions[q]), np.isnan(got.positions[q]))
+    # ida y vuelta con descriptores
+    _, truth, frames = _meet(cam, "ruidosos")
+    write_detections(tmp_path / "d.jsonl", header, frames)
+    _, back = read_detections(tmp_path / "d.jsonl")
+    assert len(frames[0].players[0].embedding) == 16
+    for fa, fb in zip(frames, back):
+        for pa, pb in zip(fa.players, fb.players):
+            assert np.allclose(pa.embedding, pb.embedding, atol=1e-5) and pa.track_id == pb.track_id
+    before, _ = _origin(calib, truth, frames)
+    after, _ = _origin(calib, truth, back)
+    assert before == after and after["origin"] == 0
 
 
 def test_add_descriptors_modes(cam):

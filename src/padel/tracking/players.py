@@ -21,6 +21,19 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
      jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
      un jugador que ha dejado de verse.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
+  6. Apariencia opcional (T-009; `appearance=True` y descriptores en las detecciones; sin
+     descriptores no se ejecuta nada de esto, y con `appearance=False` se ignoran):
+       - cada identidad tiene un prototipo unitario que sólo aprende de asociaciones fiables
+         (nadie a menos de `appearance_iso_m`, fuera de un episodio de ambigüedad);
+       - se suma al coste `w_eff · warm · (1 − cos)`, DESPUÉS de la puerta y del clutter: sólo
+         desempata entre lo que la geometría admite. `w_eff` se apaga si los prototipos no se
+         distinguen entre sí (descriptores no informativos);
+       - dos compañeros a menos de `swap_amb_m` abren un episodio; al separarse `swap_post_s`
+         segundos, si la evidencia posterior de apariencia apunta a un cruce, se intercambian sus
+         identidades desde el punto de cambio más verosímil (CUSUM) y se reetiqueta la historia.
+
+SEMÁNTICA de `update`: con apariencia, lo que devuelve es PROVISIONAL, porque un intercambio
+reetiqueta fotogramas pasados. La salida definitiva es `result()` (`track_players` la usa).
 """
 
 from __future__ import annotations
@@ -48,7 +61,8 @@ INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 
 
 PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
 PERSON_HEIGHT = 1.8  # m
-EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
+_SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
+EDGE_PX = 1.0 # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
 
 
 def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
@@ -148,7 +162,18 @@ class _Track:
     pos: np.ndarray
     vel: np.ndarray = field(default_factory=lambda: np.zeros(2))
     last_t: float = 0.0
-    embedding: np.ndarray | None = None
+    embedding: np.ndarray | None = None  # prototipo de apariencia (unitario)
+    n_emb: int = 0  # observaciones fiables que lleva el prototipo (tope `appearance_n_max`)
+
+
+@dataclass
+class _Episode:
+    """Cercanía de dos compañeros (< `swap_amb_m`): la geometría sola no distingue quién es quién."""
+
+    start: int  # índice de fotograma (de la historia grabada) en que se abrió
+    ev: list[tuple[int, float]] = field(default_factory=list)  # (fotograma, evidencia de intercambio)
+    sep_t: float | None = None  # desde cuándo están separados (None = cerca)
+    post_from: int = 0  # índice en `ev` donde empieza la evidencia "posterior" (ya separados)
 
 
 @dataclass
@@ -189,6 +214,15 @@ class PlayerTracker:
         motion_sigma: float = 2.5,
         clutter_inside: float = 1e-4,
         clutter_outside: float = 0.05,
+        appearance: bool = True,  # False = ignorar los descriptores (geometría pura)
+        appearance_iso_m: float = 1.0,  # el prototipo sólo aprende si nadie más está a menos de esto
+        appearance_n_max: int = 30,  # tope de la media incremental del prototipo
+        appearance_warm: int = 10,  # observaciones para que el prototipo pese entero
+        appearance_sep_lo: float = 0.3,  # separación (1 − cos) entre prototipos bajo la que no se usa
+        swap_amb_m: float = 1.0,  # compañeros a menos de esto: episodio de ambigüedad
+        swap_post_s: float = 0.5,  # s separados para cerrar el episodio
+        swap_min_obs: int = 10,  # fotogramas de evidencia posterior mínimos para intercambiar
+        swap_min_mean: float = 0.1,  # evidencia media posterior mínima
     ):
         self.calib = calib
         # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
@@ -211,6 +245,17 @@ class PlayerTracker:
         self.outside_gate_m = outside_gate_m
         self.meas_noise_px = meas_noise_px
         self.motion_sigma = motion_sigma
+        self.appearance = appearance
+        self.appearance_iso_m = appearance_iso_m
+        self.appearance_n_max = appearance_n_max
+        self.appearance_warm = appearance_warm
+        self.appearance_sep_lo = appearance_sep_lo
+        self.swap_amb_m = swap_amb_m
+        self.swap_post_s = swap_post_s
+        self.swap_min_obs = swap_min_obs
+        self.swap_min_mean = swap_min_mean
+        self._episodes: dict[str, _Episode] = {}  # por pareja (clave de TEAMS)
+        self.swaps: list[tuple[str, int, int]] = []  # intercambios decididos: (pareja, fotograma de cambio, de cierre)
         # Prueba de verosimilitud frente a detecciones espurias (público, recogepelotas...): se
         # asigna sólo si N(r; Σ) supera su densidad por m², muy baja dentro de las líneas y alta
         # en los pasillos (ahí está el público). Sin ella un espectador a 10 cm de la línea
@@ -248,7 +293,11 @@ class PlayerTracker:
         for det in fd.players:
             xy = ground_position(det, self.calib, self.cam)
             if xy is not None and in_court(xy, self.court_margin):
-                emb = np.asarray(det.embedding, float) if det.embedding is not None else None
+                emb = None
+                if self.appearance and det.embedding is not None:
+                    emb = np.asarray(det.embedding, float)
+                    norm = float(np.linalg.norm(emb))
+                    emb = emb / norm if norm > 1e-12 else None  # descriptor nulo = sin descriptor
                 out.append((xy, det.conf, emb, det.bbox, self._inside_lines(xy)))
         return out
 
@@ -266,7 +315,7 @@ class PlayerTracker:
             return False
         self._init_bboxes = {}
         for pid, (xy, _, emb, bb, _inside) in zip(PLAYER_IDS, near + far):
-            self.tracks[pid] = _Track(pid, np.array(xy), last_t=t, embedding=emb)
+            self.tracks[pid] = _Track(pid, np.array(xy), last_t=t, embedding=emb, n_emb=int(emb is not None))
             self._init_bboxes[pid] = bb
         self._team_side = {"T1": "near", "T2": "far"}
         return True
@@ -286,6 +335,8 @@ class PlayerTracker:
 
         pids = list(self.tracks)
         bbs: dict[str, tuple] = {}
+        assigned: dict[str, np.ndarray] = {}  # descriptor de la detección que tomó cada identidad
+        has_proto = any(tr.embedding is not None for tr in self.tracks.values())
         if dets:
             cost = np.full((len(pids), len(dets)), INF_COST)
             for i, pid in enumerate(pids):
@@ -314,14 +365,14 @@ class PlayerTracker:
                         continue  # menos probable que una detección espuria: no asignar
                     if side_of(xy[1]) != side_of(tr.pos[1]):
                         c += self.net_cross_penalty
-                    if emb is not None and tr.embedding is not None:
-                        cos = float(
-                            emb
-                            @ tr.embedding
-                            / (np.linalg.norm(emb) * np.linalg.norm(tr.embedding) + 1e-9)
-                        )
-                        c += self.appearance_weight * (1.0 - cos)
                     cost[i, j] = c
+            # La apariencia se suma DESPUÉS de la puerta y de la prueba contra clutter: sólo
+            # desempata entre entradas que la geometría ya admite.
+            any_emb = any(d[2] is not None for d in dets)
+            if has_proto and any_emb:
+                finite = cost < INF_COST
+                cost[finite] += self._appearance_cost(pids, dets)[finite]
+            pre_pos = {p: self.tracks[p].pos.copy() for p in pids} if any_emb else {}
             rows, cols = linear_sum_assignment(cost)
             for i, j in zip(rows, cols):
                 if cost[i, j] >= INF_COST:
@@ -336,12 +387,118 @@ class PlayerTracker:
                 tr.pos = np.asarray(xy, float)
                 tr.last_t = fd.t
                 if emb is not None:
-                    tr.embedding = emb if tr.embedding is None else 0.9 * tr.embedding + 0.1 * emb
+                    assigned[tr.pid] = emb
+                    self._learn(tr, emb, j, dets, pre_pos)
                 result[tr.pid] = (float(xy[0]), float(xy[1]))
 
+        if has_proto or assigned:
+            self._update_swap_episodes(fd, result, bbs, assigned)
         self._check_side_change(fd)
         self._record(fd, result, bbs)
         return result
+
+    # ------------------------------------------------------------------ apariencia (T-009)
+    def _weight_eff(self) -> float:
+        """Peso de la apariencia, apagado si los prototipos de las identidades no se distinguen
+        (descriptores no informativos o ropa igual): con ellos sólo metería ruido."""
+        protos = [tr.embedding for tr in self.tracks.values() if tr.embedding is not None]
+        if len(protos) < 2:
+            return self.appearance_weight
+        sep = 1.0 - max(float(protos[i] @ protos[k]) for i in range(len(protos)) for k in range(i))
+        return self.appearance_weight * float(np.clip((sep - self.appearance_sep_lo) / _SEP_SPAN, 0.0, 1.0))
+
+    def _appearance_cost(self, pids: list[str], dets) -> np.ndarray:
+        """Coste de apariencia (filas = identidades, columnas = detecciones):
+        `w_eff · warm · (1 − cos)` con el prototipo de la identidad; 0 donde falta un descriptor."""
+        out = np.zeros((len(pids), len(dets)))
+        w = self._weight_eff()
+        for i, pid in enumerate(pids):
+            tr = self.tracks[pid]
+            if tr.embedding is None:
+                continue
+            warm = min(1.0, tr.n_emb / self.appearance_warm)
+            for j, d in enumerate(dets):
+                if d[2] is not None:
+                    out[i, j] = w * warm * (1.0 - float(d[2] @ tr.embedding))
+        return out
+
+    def _in_episode(self, pid: str) -> bool:
+        return any(pid in TEAMS[team] for team in self._episodes)
+
+    def _learn(self, tr: _Track, emb: np.ndarray, j: int, dets, pre_pos) -> None:
+        """Actualiza el prototipo sólo con asociaciones fiables: nadie más cerca (detecciones ni
+        tracks, `appearance_iso_m`) y fuera de un episodio de ambigüedad. Media incremental
+        (peso 1/n, n ≤ `appearance_n_max`)."""
+        if self._in_episode(tr.pid):
+            return
+        xy = dets[j][0]
+        if any(m != j and float(np.linalg.norm(d[0] - xy)) < self.appearance_iso_m for m, d in enumerate(dets)):
+            return
+        me = pre_pos[tr.pid]
+        if any(q != tr.pid and float(np.linalg.norm(p - me)) < self.appearance_iso_m for q, p in pre_pos.items()):
+            return
+        if tr.embedding is None:
+            tr.embedding, tr.n_emb = emb, 1
+            return
+        n = min(tr.n_emb + 1, self.appearance_n_max)
+        p = tr.embedding + (emb - tr.embedding) / n
+        tr.embedding, tr.n_emb = p / np.linalg.norm(p), n
+
+    def _update_swap_episodes(self, fd: FrameDetections, result, bbs, assigned) -> None:
+        """Contabilidad de episodios entre compañeros (sólo pares de `TEAMS`).
+
+        Un episodio se abre cuando los dos están a menos de `swap_amb_m`; guarda, fotograma a
+        fotograma, la evidencia de que las etiquetas están cruzadas
+        `ev = (ea·pb + eb·pa) − (ea·pa + eb·pb)` (e = descriptor asignado, p = prototipo). Se cierra
+        tras `swap_post_s` s seguidos separados; si lo posterior apunta a un cruce, se intercambian
+        las identidades desde el punto de cambio más verosímil (`_close_episode`)."""
+        idx = len(self._times)  # índice del fotograma que se va a grabar
+        for team, (a, b) in TEAMS.items():
+            ta, tb = self.tracks[a], self.tracks[b]
+            dist = float(np.linalg.norm(ta.pos - tb.pos))
+            ep = self._episodes.get(team)
+            if ep is None:
+                if dist >= self.swap_amb_m:
+                    continue
+                ep = self._episodes[team] = _Episode(start=idx)
+            if dist >= self.swap_amb_m:
+                if ep.sep_t is None:
+                    ep.sep_t, ep.post_from = fd.t, len(ep.ev)
+            else:
+                ep.sep_t = None  # vuelven a acercarse: lo posterior se pone a cero
+            pa, pb = ta.embedding, tb.embedding
+            if pa is not None and pb is not None and a in assigned and b in assigned:
+                ea, eb = assigned[a], assigned[b]
+                ep.ev.append((idx, float(ea @ pb + eb @ pa - ea @ pa - eb @ pb)))
+            if ep.sep_t is not None and fd.t - ep.sep_t >= self.swap_post_s:
+                self._close_episode(team, ep, result, bbs)
+
+    def _close_episode(self, team: str, ep: _Episode, result, bbs) -> None:
+        del self._episodes[team]
+        a, b = TEAMS[team]
+        ta, tb = self.tracks[a], self.tracks[b]
+        pa, pb = ta.embedding, tb.embedding
+        post = [e for _, e in ep.ev[ep.post_from:]]
+        if pa is None or pb is None or 1.0 - float(pa @ pb) < self.appearance_sep_lo:
+            return
+        if len(post) < self.swap_min_obs or float(np.mean(post)) <= self.swap_min_mean:
+            return
+        # punto de cambio (CUSUM): el fotograma desde el que la suma de evidencia hasta el final es máxima
+        evs = np.array([e for _, e in ep.ev])
+        s = ep.ev[int(np.argmax(np.cumsum(evs[::-1])[::-1]))][0]
+        for attr in ("pos", "vel", "last_t"):
+            va, vb = getattr(ta, attr), getattr(tb, attr)
+            setattr(ta, attr, vb)
+            setattr(tb, attr, va)
+        for hist in (self._pos, self._bb):
+            hist[a][s:], hist[b][s:] = hist[b][s:], hist[a][s:]
+        result[a], result[b] = result[b], result[a]
+        ba, bb_ = bbs.pop(a, None), bbs.pop(b, None)
+        if bb_ is not None:
+            bbs[a] = bb_
+        if ba is not None:
+            bbs[b] = ba
+        self.swaps.append((team, s, len(self._times)))
 
     def _record(self, fd: FrameDetections, result, bbs) -> None:
         self._times.append(fd.t)

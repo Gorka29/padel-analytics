@@ -232,6 +232,9 @@ def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.
     return {"strict": strict, "origin": origin, "unassigned": unassigned, "ambiguous": ambiguous}
 
 
+MEET_EXIT_SEP_M = 1.5  # separación mínima entre compañeros al empezar y al acabar `meet_and_stop`
+
+
 def meet_and_stop(seed: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """(d) de T-009: en cada pareja, los dos compañeros llegan al mismo punto (separados 5–10 cm),
     se quedan quietos 1 s y salen en direcciones de semilla (`default_rng((seed, 0xD))`; no consume
@@ -245,13 +248,17 @@ def meet_and_stop(seed: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
         th0 = rng.uniform(0, 2 * np.pi)
         off = rng.uniform(0.05, 0.1) * np.array([np.cos(th0), np.sin(th0)])
         meet = {a: m, b: m + off}
-        ends = {}
-        for pid in (a, b):
-            ends[pid] = []
-            for _ in range(2):  # origen y destino a 2,0–3,0 m, en dirección aleatoria, dentro de la mitad
-                th, r = rng.uniform(0, 2 * np.pi), rng.uniform(2.0, 3.0)
-                p = meet[pid] + r * np.array([np.cos(th), np.sin(th)])
-                ends[pid].append(np.clip(p, [1.0, y_lo], [9.0, y_hi]))
+        ends: dict[str, list[np.ndarray]] = {a: [], b: []}
+        for _ in range(2):  # origen y destino a 2,0–3,0 m en dirección aleatoria, dentro de la mitad
+            while True:  # separados ≥ MEET_EXIT_SEP_M: si no, el episodio no puede cerrarse (limitación declarada)
+                pts = []
+                for pid in (a, b):
+                    th, r = rng.uniform(0, 2 * np.pi), rng.uniform(2.0, 3.0)
+                    pts.append(np.clip(meet[pid] + r * np.array([np.cos(th), np.sin(th)]), [1.0, y_lo], [9.0, y_hi]))
+                if float(np.linalg.norm(pts[0] - pts[1])) >= MEET_EXIT_SEP_M:
+                    break
+            ends[a].append(pts[0])
+            ends[b].append(pts[1])
         if ends[a][0][0] > ends[b][0][0]:  # el tracker inicializa P1/P3 = el de más a la izquierda
             ends[a][0], ends[b][0] = ends[b][0], ends[a][0]
         for pid in (a, b):
