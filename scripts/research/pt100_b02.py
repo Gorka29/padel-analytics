@@ -198,7 +198,8 @@ def cmd_bytetrack(data: Path, venv: Path, clips: tuple[str, ...], levels: tuple[
             r = subprocess.run([str(py), str(BYTETRACK_SCRIPT), "--in", str(src), "--out", str(dst)],
                                check=False, capture_output=True, text=True)
             if r.returncode != 0:
-                print(f"no medido: trackers_bytetrack.py devolvió {r.returncode}: {r.stderr.strip()[-400:]}",
+                lines = r.stderr.strip().splitlines()
+                print(f"no medido: trackers_bytetrack.py devolvió {r.returncode}: {lines[-1] if lines else ''}",
                       file=sys.stderr)
                 return EXIT_NOTRACKERS
             print(dst)

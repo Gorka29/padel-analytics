@@ -52,7 +52,9 @@ def test_load_clip_convencion_y_contadores(tmp_path):
     assert clip.image_size == (1920, 1080) and clip.extent == (0.0, 10.0, 0.0, 20.0)
     assert all(len(clip.frames[f]) == 4 for f in range(60))
     assert clip.counts["hom_duplicate_entries"] == 60 and clip.counts["pose_without_loc"] == 0
-    assert clip.counts["loc_keys_without_pose"] == 0 and clip.counts["frame_index_mismatch"] == 0
+    assert clip.counts["loc_keys_without_pose"] == 0
+    # el emparejamiento es por id de anotación: la entrada de homografía image_id = k + 2 lleva la imagen de pose k + 1
+    assert clip.counts["hom_to_pose_image_id_offset"] == {"-1": 60} and clip.counts["hom_images"] == 60
     # con b_y = 20: location_m = (x, 20 − y) ⇒ de vuelta a nuestra pista coincide con la verdad (± ankle 8 cm)
     f = 10
     got = sorted(map(tuple, np.round(pt100.to_ours(np.array([p.loc for p in clip.frames[f]]), 20.0), 1)))

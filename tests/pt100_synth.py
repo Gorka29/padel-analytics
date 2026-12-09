@@ -79,8 +79,9 @@ def write_clip(tmp: Path, players: dict[str, np.ndarray], *, kp_sigma_px: float 
             truth[k][ann_id] = i
         images.append({"id": k + 1, "width": IMAGE[0], "height": IMAGE[1], "file_name": f"frame_{k:06d}.PNG"})
         if loc:
-            e = {"location_m": loc, "H": H_pt.tolist(), "extent": list(extent), "image_id": k + 1,
-                 "file_name": f"frame_{k:06d}.PNG"}
+            # como en los datos reales: la entrada con image_id = k + 2 lleva las anotaciones de la imagen de pose k + 1
+            e = {"location_m": loc, "H": H_pt.tolist(), "extent": list(extent), "image_id": k + 2,
+                 "file_name": f"frame_{k + 1:06d}.PNG"}
             hom += [e, e]
     hp, pp = tmp / f"{name}_homography.json", tmp / f"{name}_pose.json"
     hp.write_text(json.dumps({"homography": hom}))

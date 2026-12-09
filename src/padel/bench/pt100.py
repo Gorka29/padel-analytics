@@ -50,7 +50,7 @@ class Pt100Clip:
     H_pt: np.ndarray  # (3, 3) imagen → `location_m`
     extent: tuple[float, float, float, float]  # x0, x1, y0, y1 en las unidades de `location_m`
     image_size: tuple[int, int]
-    counts: dict[str, int]
+    counts: dict[str, Any]
 
     def players_in(self, f: int) -> list[Player]:
         return self.frames.get(f, [])
@@ -118,30 +118,36 @@ def load_clip(hom_path: str | Path, pose_path: str | Path, name: str = "") -> Pt
         raise ValueError(f"{name or pose_path}: image_size no constante {sorted(sizes)}")
     idx_of = {iid: frame_index(im.get("file_name", ""), iid) for iid, im in images.items()}
     lo, hi = min(idx_of.values()), max(idx_of.values())
+    # Unión por `id` de anotación (las claves de `location_m`), NO por `image_id`: en los datos reales cada entrada de
+    # homografía con `image_id = k` lleva las anotaciones de la imagen de pose `k − 1` (offset −1 en las 45 933
+    # entradas de F, T-132). El fotograma de un jugador es el de su imagen de pose; la posición, la de su clave.
+    loc_of: dict[int, tuple[np.ndarray, int]] = {}
+    for iid, e in by_image.items():
+        for key, v in e["location_m"].items():
+            loc_of[int(key)] = (np.array([float(v[0]), float(v[1])]), iid)
     frames: dict[int, list[Player]] = {}
-    pose_without_loc = index_mismatch = 0
-    matched: dict[int, set[str]] = {}
+    pose_without_loc = 0
+    offsets: dict[int, set[int]] = {}
+    used: set[int] = set()
     for a in pose["annotations"]:
-        iid = int(a["image_id"])
-        e = by_image.get(iid)
-        key = str(a["id"])
-        loc = e["location_m"].get(key) if e is not None else None
-        if loc is None:
+        got = loc_of.get(int(a["id"]))
+        if got is None:
             pose_without_loc += 1
             continue
-        f = idx_of[iid]
-        if frame_index(e.get("file_name", ""), iid) != f:
-            index_mismatch += 1
+        loc, hom_iid = got
+        offsets.setdefault(hom_iid, set()).add(int(a["image_id"]) - hom_iid)
+        used.add(int(a["id"]))
         x, y, w, h = (float(v) for v in a["bbox"])
         kps = np.asarray(a["keypoints"], float).reshape(N_KEYPOINTS, 3)
-        frames.setdefault(f, []).append(
-            Player(int(a["id"]), np.array([float(loc[0]), float(loc[1])]), np.array([x, y, x + w, y + h]), kps))
-        matched.setdefault(iid, set()).add(key)
+        frames.setdefault(idx_of[int(a["image_id"])], []).append(
+            Player(int(a["id"]), loc, np.array([x, y, x + w, y + h]), kps))
     for pl in frames.values():
         pl.sort(key=lambda p: p.ann_id)
-    loc_without_pose = sum(len(set(e["location_m"]) - matched.get(iid, set())) for iid, e in by_image.items())
+    hist: dict[str, int] = {}
+    for offs in offsets.values():
+        k = str(next(iter(offs))) if len(offs) == 1 else "varios"
+        hist[k] = hist.get(k, 0) + 1
     counts = {"images_pose": len(images), "hom_images": len(by_image), "hom_entries": len(hom),
-              "hom_duplicate_entries": dup,
-              "loc_keys_without_pose": loc_without_pose, "pose_without_loc": pose_without_loc,
-              "frame_index_mismatch": index_mismatch}
+              "hom_duplicate_entries": dup, "loc_keys_without_pose": len(set(loc_of) - used),
+              "pose_without_loc": pose_without_loc, "hom_to_pose_image_id_offset": dict(sorted(hist.items()))}
     return Pt100Clip(name or Path(pose_path).stem, frames, lo, hi, H, extent, sizes.pop(), counts)
