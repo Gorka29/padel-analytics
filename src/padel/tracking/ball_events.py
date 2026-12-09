@@ -134,12 +134,15 @@ class EventParams:
     # precriba del diseño; el ½ y `min_side` no se ajustaron. `burst_side_gap` es 1 y no 2: con 2 la regla de lado
     # corto rechaza una ráfaga real de 12 f al inicio de un tramo corto (test de T-219) y con 1 no; el coste es que
     # no se resuelven i=469 (bote en 2,8 al inicio del tramo) ni i=273 de `burst_short --outliers 2`.
-    # APAGADA por defecto (regla de parada del diseño, ronda de revisión 2): con la guarda `neigh` (pelota de la pista
-    # vecina) y `mirror` (reflejo) pierden ráfagas reales de 3 f y empeoran frente a `main`, y la precisión del PO exige
-    # que ninguna celda de `ball_events_burst_eval.py` empeore. Se activa con `burst_coherence_guard=True` cuando la
-    # tarea de seguimiento (T-236) lo resuelva.
-    burst_coherence_guard: bool = False
+    # T-236 la ENCIENDE por defecto: la guarda de T-229 pierde ráfagas reales de 3 f de `neigh` (pelota de la pista
+    # vecina) y `mirror` (reflejo) porque un fotograma de la propia ráfaga que queda dentro de la ventana dobla el
+    # ajuste; `burst_coherence_gap_max` amplía el hueco de la coherencia, pero sólo si lo que quita de más son
+    # outliers, así que la caja de datos buenos entre outliers aislados sigue rechazada. Con
+    # `burst_coherence_gap_max <= burst_coherence_gap` es la guarda de T-229 bit a bit; con False, `main` previo.
+    burst_coherence_guard: bool = True
     burst_coherence_gap: int = 1
+    # T-236: hueco máximo (fotogramas, por lado; como `burst_max_frames` depende de los fps) de la coherencia.
+    burst_coherence_gap_max: int = 3
     burst_side_gap: int = 1
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
@@ -562,14 +565,11 @@ def _subframe_two_contacts(t, idx, a: int, b: int, dt: float, prm: EventParams, 
     return float((_batch_lsq(A, Y)[0].min() - r1) / sigma**2)
 
 
-def _box_coherent(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float, delta: float) -> bool:
-    """¿Es coherente la caja (a, b]? (T-229). Ajusta el modelo de `_burst_score` (H1 o H1s) en una ventana sin los
-    `burst_coherence_gap` fotogramas junto a cada borde (el lado que se quedara con < `min_side` válidas conserva el
-    hueco 0) y mide d_i = ‖Y_i − trayectoria sin la columna de caja‖ en las válidas de la caja. Se acepta si más de la
-    mitad tienen d_i >= Δ/2, con Δ el de la caja ya puntuada. Sin ventana posible no se juzga (True)."""
-    g = prm.burst_coherence_gap
-    gl = g if int((idx <= a - g).sum()) >= prm.min_side else 0
-    gr = g if int((idx > b + g).sum()) >= prm.min_side else 0
+def _coherent_with_gap(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float, delta: float,
+                       gl: int, gr: int) -> bool:
+    """¿Es coherente la caja (a, b] con la trayectoria ajustada sin `gl`/`gr` fotogramas junto a cada borde? (T-229).
+    Ajusta el modelo de `_burst_score` (H1 o H1s) en esa ventana y mide d_i = ‖Y_i − trayectoria sin la columna de caja‖
+    en las válidas de la caja; se acepta si más de la mitad tienen d_i >= Δ/2. Sin ventana posible no se juzga (True)."""
     win = _burst_window(t, idx, a, b, prm, (gl, gr))
     if win is None:
         return True
@@ -577,6 +577,55 @@ def _box_coherent(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma
     traj = _burst_fit(uv, w, inbox, t, dt, prm, sigma)[6][3]
     d = np.linalg.norm(uv[inbox] - traj, axis=1)
     return int((d >= 0.5 * delta).sum()) > 0.5 * len(d)
+
+
+def _gap_frames_are_outliers(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, delta: float,
+                             g: int, g1: int, g2: int) -> bool:
+    """¿Son todos los fotogramas que el hueco (g1, g2) quita de más que el hueco `g` outliers? (T-236). `extra` =
+    válidas de (a − g1, a − g] y (b + g, b + g2]; el polinomio de grado `burst_poly_deg` se ajusta a las `k` válidas
+    anteriores a a − g1 y las `k` posteriores a b + g2 (cada lado con >= `min_side`, sin vuelta a 0) y cada fotograma
+    de `extra` debe quedar a >= Δ/2 de él. Sin `extra` o sin ventana limpia, False."""
+    extra = idx[((idx > a - g1) & (idx <= a - g)) | ((idx > b + g) & (idx <= b + g2))]
+    if len(extra) == 0:
+        return False
+    left = idx[idx <= a - g1][-prm.k :]
+    right = idx[idx > b + g2][: prm.k]
+    if len(left) < prm.min_side or len(right) < prm.min_side:
+        return False
+    w = np.r_[left, right]
+    tbar = t[w].mean()
+    B = _burst_base((t[w] - tbar) / dt, prm.burst_poly_deg)
+    coef = np.linalg.lstsq(B, uv[w], rcond=None)[0]
+    pred = _burst_base((t[extra] - tbar) / dt, prm.burst_poly_deg) @ coef
+    return bool((np.linalg.norm(uv[extra] - pred, axis=1) >= 0.5 * delta).all())
+
+
+def _box_coherent(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma: float, delta: float) -> bool:
+    """¿Es coherente la caja (a, b]? (T-229, T-236). Con `g = burst_coherence_gap` ajusta el modelo de `_burst_score`
+    sin los `g` fotogramas junto a cada borde (el lado que se quedara con < `min_side` válidas conserva el hueco 0) y
+    acepta si más de la mitad de las válidas de la caja tienen d_i >= Δ/2, con Δ el de la caja ya puntuada. Sin ventana
+    posible no se juzga (True).
+
+    T-236: si no es coherente, se prueban huecos mayores (g1, g2), `g <= g1, g2 <= burst_coherence_gap_max`, pero sólo
+    si todos los fotogramas que quitan de más son outliers de la trayectoria limpia (`_gap_frames_are_outliers`): una
+    ráfaga de la que la caja es un trozo (pelota vecina, reflejo) deja fuera del hueco `g` otros fotogramas de la
+    ráfaga; una caja de datos buenos entre dos outliers aislados no, y sigue rechazada."""
+    g = prm.burst_coherence_gap
+    gl = g if int((idx <= a - g).sum()) >= prm.min_side else 0
+    gr = g if int((idx > b + g).sum()) >= prm.min_side else 0
+    if _burst_window(t, idx, a, b, prm, (gl, gr)) is None:
+        return True
+    if _coherent_with_gap(t, uv, idx, a, b, dt, prm, sigma, delta, gl, gr):
+        return True
+    gmax = prm.burst_coherence_gap_max
+    for g1 in range(g, gmax + 1):
+        for g2 in range(g, gmax + 1):
+            if (g1, g2) == (g, g):
+                continue
+            if (_gap_frames_are_outliers(t, uv, idx, a, b, dt, prm, delta, g, g1, g2)
+                    and _coherent_with_gap(t, uv, idx, a, b, dt, prm, sigma, delta, g1, g2)):
+                return True
+    return False
 
 
 def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
@@ -603,7 +652,8 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     sus bordes (`_box_coherent`); va antes del control de dos contactos. La guarda sólo rechaza candidatas (no mueve
     ni añade cajas), pero al rechazar una puede dejar entrar otra que antes solapaba en `_select_bursts` (p. ej.
     `shots(20, seed=13, outliers=3)[6]`: con guarda `[(49, 50)]`, apagada `[(49, 53)]`). Además sólo juzga la
-    mejor caja entre los desplazamientos ±1 de la pareja: si la rechaza no prueba la siguiente."""
+    mejor caja entre los desplazamientos ±1 de la pareja: si la rechaza no prueba la siguiente. T-236: la coherencia
+    amplía el hueco sólo sobre outliers (`_box_coherent`)."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))

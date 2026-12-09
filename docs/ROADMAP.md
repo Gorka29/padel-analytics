@@ -1173,7 +1173,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (b) y (f2) de T-228, ninguna de las 15 salidas de `ball_events_burst_eval.py` peor que `main` y CPU de (e) ≤ 1,05×;
   (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se alcanzan sin romper (c) (la precriba
   de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la tabla de variantes probadas.
-- [ ] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
+- [x] T-236 — Eventos de pelota: la guarda de coherencia de T-229 no debe quitar las ráfagas de 3 f de `neigh`/`mirror` (deps: T-228)
   Alta (PO, 2026-12-09, SCRUM-130). Contexto y causa medida en las notas de T-229 («Tarea nueva T-236» y su
   «Precisión (PO, 2026-12-09)») y en `docs/progress/T-229.md`, «ronda de revisión». `deps: T-228` y no T-229 porque
   T-229 sigue `[~]` hasta que esta tarea cumpla, y el código de la guarda ya está en `main` (5cb8d8d). Va primero de
@@ -1263,6 +1263,33 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pasar a escribirlo atómicamente, pero sigue exigiendo salida 6 y el fichero idéntico al ajeno);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` y de `sprint_lock` pasan sin cambios en sus aserciones.
+- [x] T-242 — Harness: el repartidor de carriles lanza más pasos de los repartidos en `test_two_tasks_run_in_parallel` (base en rojo) (deps: —)
+  Hecho (desarrollador, 2026-12-09): causa en la fijación, no en el repartidor: con `after_steps: 2` la foto de reposo
+  no llega hasta recoger los dos pasos y, si un carril acabó y el otro sigue vivo, la foto sigue ofreciendo `T-1` y se
+  relanza. Arreglo: `PARALLEL_SNAPS` con `after_steps: 1` (aserciones intactas). Test determinista
+  `test_parallel_snaps_survive_skewed_finish` (gancho en el simulado): con la fijación vieja falla 5/5 con 3
+  llamadas (la 3.ª `T-1` en `lane-1`). 50/50 en reposo y 50/50 con 4 procesos al 100 %; diario en `docs/progress/T-242.md`.
+  Alta (PO, 2026-12-09). Origen: CI de `main` en rojo (run 48334882709 sobre 45a1e8f, merge del PR #96 de T-239, que
+  no toca lanes; 612a553 y los cinco runs anteriores en verde). Fallo único, en `test (3.13)` (1542 pasan):
+  `tests/test_harness_lanes.py::test_two_tasks_run_in_parallel`, línea 380, `a, b = _calls(tmp_path)` da
+  `ValueError: too many values to unpack (expected 2)`: con `lanes.py run --count 2` y las fotos simuladas
+  `[_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 2}]`, `state/calls.jsonl` registra más de 2 pasos
+  (`returncode == 4` sí se cumple). Aparenta intermitente y dependiente de tiempos. Causa raíz **sin verificar**;
+  hipótesis: una foto tomada mientras un carril sigue en curso devuelve otra vez la fila 21 y se reparte un paso de
+  más, o el contador `after_steps` del simulador avanza tarde. Desbloquea todo merge: va primero. Criterio, sin GPU
+  ni red:
+  (a) causa raíz identificada y explicada en `docs/progress/T-242.md`, con la evidencia (contenido de
+  `calls.jsonl` del fallo reproducido, orden de fotos y lanzamientos, o la condición que lo provoca);
+  (b) reproducción **determinista** en un test nuevo del gate (`tests/test_harness_*.py`) que fuerza esa condición con
+  tiempos o un gancho inyectados, sin depender de la carga real de la máquina, y falla contra `main` en 45a1e8f
+  (control negativo anotado en el diario);
+  (c) arreglo en el repartidor (`scripts/harness/lanes.py` / `lanes_run.py`) o, si la causa está en la fijación del
+  test, en la fijación; sin relajar las aserciones de `test_two_tasks_run_in_parallel` (sigue exigiendo exactamente 2
+  llamadas, en paralelo y en carriles distintos, y `returncode == 4`), sin `xfail`, `skip`, reintentos ni esperas más
+  largas como único arreglo; el test pasa 50 de 50 repeticiones locales seguidas en reposo y otras 50 de 50 con al
+  menos 4 procesos ocupando CPU al 100 % (órdenes y salida en el diario);
+  (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
+  `test (3.13)`; los demás tests de `test_harness_lanes.py` pasan sin cambios en sus aserciones.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
@@ -1306,7 +1333,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
   `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
   diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
-- [ ] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
+- [x] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
   camino de seguridad del presupuesto.
   Observado en T-232 (2 de 400 ejecuciones con carga): la CLI sale con rc 1 y `gpuq: ERROR [Errno 1] Operation not
