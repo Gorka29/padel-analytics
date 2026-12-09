@@ -169,7 +169,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho 2026-11-29 en la línea de `main` (`tests/test_tracking_players.py`, `tests/player_scenarios.py`;
   métricas en `docs/PROGRESS.md`). La implementación paralela de `auto/dev` (velocidad ≤ 8 m/s y
   extrapolación amortiguada) se descartó al integrar; sus entradas del diario se conservan.
-- [ ] T-009 — Asociación por apariencia (re-ID) en el tracker, probada con descriptores simulados en `padel.sim` (deps: T-002)
+- [~] T-009 — Asociación por apariencia (re-ID) en el tracker, probada con descriptores simulados en `padel.sim` (deps: T-002)
+  **Estado (desarrollador, 2026-12-09): implementada, apagada por defecto (`appearance=False`).** (c) y (d) se cumplen
+  con peso 2 (`cruce_ocluido` 2 px `origen` 0/20; «coinciden» 2 px 16/20 → 0/20), pero el control (e) con descriptores
+  engañosos no: `cruce_ocluido` 2 px sube de 5/20 a 6/20 casos con error (y 5 → 6 detecciones perdidas; `origen` igual,
+  1/20). Ningún peso probado (1,0 / 1,5 / 2,0 / 3,0) cumple (c) y (e) a la vez; detalle y tabla de variantes en
+  `docs/progress/T-009.md`. Falta decisión del TL/PO sobre (e) antes de encender la apariencia.
   Hallado en T-002 (las dos líneas paralelas lo midieron):
   - `auto/dev`: compañeros que coinciden en el mismo punto y se paran son ambiguos sólo con geometría
     (control: ≥ 3/20 intercambios); con apariencia, 0/20.
