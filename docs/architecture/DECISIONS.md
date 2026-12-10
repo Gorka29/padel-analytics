@@ -420,3 +420,24 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** permitir `valid` sin pHash para conjuntos sin vídeo exige otro ADR con un control de fuga
   sustituto medido; volver al bootstrap por rallies, que el conjunto marque rallies.
 - **Evidencia:** escenarios SC1–SC3 y SC15–SC17 de `docs/designs/T-132.md`.
+
+## ADR-022 — Métricas de identidad por tramos continuos cuando la GT no tiene identidad continua (T-240)
+
+- **Estado:** aceptada (diseño T-240, 2026-12-10). Amplía ADR-010 y ADR-021.
+- **Contexto:** la GT de PT100 no trae identidad de jugador y tiene saltos de > 1,5 m entre fotogramas (cortes de
+  cámara, repeticiones o errores de etiquetado). Tras cada salto cualquier identidad derivada es arbitraria, así que
+  IDF1/HOTA/IDsw con biyección global miden la GT, no el tracker (control (f) de T-132: 0,34 frente a 0,99 por tramos).
+- **Decisión:**
+  - Un **tramo** es el intervalo maximal de fotogramas sin salto de la GT (> 1,5 m entre un fotograma con jugadores y
+    el anterior con jugadores, crucen o no fotogramas vacíos). Los saltos se marcan en la identidad derivada.
+  - Las métricas de identidad «por tramos» se calculan reetiquetando cada id de GT **y** de predicción como el par
+    `(tramo, id)` y aplicando las fórmulas de siempre (`padel.bench.tracking`): equivale a una biyección independiente
+    por tramo, pondera por detección y no cuenta como IDsw el cambio de id en un salto.
+  - El IC95 sigue siendo el bootstrap por bloques de ADR-021 (bloques independientes de los tramos; condicionado a la
+    biyección y al alineamiento de la secuencia completa). Las cifras globales se conservan sólo como referencia.
+- **Consecuencias:** la métrica no ve un intercambio de identidad que coincida con un salto ni la identidad entre
+  tramos; se declara en cada informe. Vale para cualquier GT con identidad sólo local (PT100 hoy; otra fuente sólo si
+  mide sus saltos igual).
+- **Cómo revertirla:** con una GT que traiga identidad continua (o un vídeo con el que auditar los cortes), se vuelve a
+  la biyección global.
+- **Evidencia:** escenarios SC1–SC6 de `docs/designs/T-240.md` (incluido el control negativo del PO).

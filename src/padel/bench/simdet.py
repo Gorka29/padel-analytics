@@ -4,7 +4,8 @@
 supuestos, no medidas). Supuestos que van a `BASELINE_RESULTS.md`:
 
 - sin apariencia (no hay píxeles); ruido independiente por fotograma;
-- los falsos positivos no persisten entre fotogramas (un reflejo real sí persiste: el nivel fuerte lo subestima);
+- los falsos positivos no persisten entre fotogramas (un reflejo real sí persiste: el nivel fuerte lo subestima); T-240:
+  ½ caen DENTRO de pista (con 0,5 m de margen), ¼ en el cristal del fondo (reflejo) y ¼ fuera de las líneas laterales;
 - los fallos son ráfagas (cadena de Markov de 2 estados por identidad GT).
 
 La detección es la caja y los keypoints de la pose GT (`conf` 0,9; keypoints con visibilidad 0 → `conf` 0 con las
@@ -95,6 +96,7 @@ def simulate(clip: Pt100Clip, identity: GTIdentity, level: str | Level, seed: in
     W, H = clip.image_size
     fail = rng.random(4) < lv.miss_rate  # estado inicial: estacionario
     frames: list[FrameDetections] = []
+    fp_counts = dict.fromkeys(FP_KINDS, 0)
     for f in range(clip.lo, clip.hi + 1):
         gt = clip.frames.get(f, [])
         if len(gt) > MAX_PLAYERS:
@@ -122,30 +124,43 @@ def simulate(clip: Pt100Clip, identity: GTIdentity, level: str | Level, seed: in
             kps = [(float(kxy[i, 0]), float(kxy[i, 1]), DET_CONF if vis[i] else 0.0) for i in range(17)]
             players.append(PlayerDetection(tuple(float(x) for x in box), DET_CONF, kps))
         for i in range(n_fp if gt else 0):
-            det = _false_positive(clip, gt, Hinv, fp_u[i], float(fp_c[i]))
-            if det is not None:
-                players.append(det)
+            det, kind = _false_positive(clip, gt, Hinv, fp_u[i], float(fp_c[i]))
+            players.append(det)
+            fp_counts[kind] += 1
         frames.append(FrameDetections(frame=f, t=f / FPS, players=players, ball=None))
     meta = {"source": "padel.bench.simdet", "clip": clip.name, "level": lv.name, "seed": seed,
-            "levels": levels_declared()}
+            "levels": levels_declared(), "fp_counts": fp_counts}
     return DetectionsHeader(fps=FPS, image_size=(W, H), meta=meta), frames
 
 
-def _false_positive(clip: Pt100Clip, gt, Hinv: np.ndarray, u: np.ndarray, conf: float) -> PlayerDetection | None:
-    """Mitad «fuera de pista» (pie uniforme fuera de las líneas laterales) y mitad «reflejo» en el cristal del fondo
-    (un jugador de la mitad lejana con `y_pt → −y_pt`). Sin keypoints."""
+FP_KINDS = ("fuera", "reflejo", "dentro")
+FP_OUTSIDE_BELOW, FP_REFLECTION_BELOW = 0.25, 0.5  # umbrales de `u[0]`: fuera < 0,25 ≤ reflejo < 0,5 ≤ dentro
+FP_INSIDE_MARGIN_M = 0.5  # los FP «dentro» caen a ≥ 0,5 m de las líneas (convención PT100: x∈[0,10], y∈[0,20])
+
+
+def _false_positive(clip: Pt100Clip, gt, Hinv: np.ndarray, u: np.ndarray, conf: float) -> tuple[PlayerDetection, str]:
+    """Falso positivo sin keypoints y su tipo. Reparto por `u[0]` (T-240; la misma variable que en T-132, el flujo no
+    cambia): ¼ «fuera de pista» (pie uniforme fuera de las líneas laterales), ¼ «reflejo» en el cristal del fondo (un
+    jugador de la mitad lejana con `y_pt → −y_pt`; sin lejanos cuenta como fuera) y ½ «dentro» de pista (pie uniforme en
+    la pista con 0,5 m de margen a las líneas)."""
     far = [p for p in gt if p.loc[1] < 10.0]  # PT100 con b_y = 20: y_pt < 10 ⇔ mitad lejana (y_ours > 10)
-    reflection = u[0] >= 0.5 and bool(far)
-    if reflection:
+    kind = "fuera" if u[0] < FP_OUTSIDE_BELOW else "reflejo" if u[0] < FP_REFLECTION_BELOW else "dentro"
+    if kind == "reflejo" and not far:
+        kind = "fuera"
+    if kind == "reflejo":
         src = far[min(int(u[3] * len(far)), len(far) - 1)]
         dest = np.array([src.loc[0], -src.loc[1]])
     else:
         src = gt[min(int(u[3] * len(gt)), len(gt) - 1)]
-        side = OFF_COURT_X[0] if u[1] < 0.5 else OFF_COURT_X[1]
-        dest = np.array([side[0] + (side[1] - side[0]) * u[2],
-                         OFF_COURT_Y[0] + (OFF_COURT_Y[1] - OFF_COURT_Y[0]) * u[4]])
+        if kind == "dentro":
+            m = FP_INSIDE_MARGIN_M
+            dest = np.array([m + (10.0 - 2 * m) * u[2], m + (20.0 - 2 * m) * u[4]])
+        else:
+            side = OFF_COURT_X[0] if u[1] < 0.5 else OFF_COURT_X[1]
+            dest = np.array([side[0] + (side[1] - side[0]) * u[2],
+                             OFF_COURT_Y[0] + (OFF_COURT_Y[1] - OFF_COURT_Y[0]) * u[4]])
     s = float(np.sqrt(_jac_det(Hinv, dest) / _jac_det(Hinv, np.asarray(src.loc, float))))
     w, h = (src.bbox[2] - src.bbox[0]) * s, (src.bbox[3] - src.bbox[1]) * s
     uf, vf = _project(Hinv, dest)
     box = _clip_box(np.array([uf - w / 2, vf - h, uf + w / 2, vf]), clip.image_size)
-    return PlayerDetection(tuple(float(x) for x in box), conf, None)
+    return PlayerDetection(tuple(float(x) for x in box), conf, None), kind

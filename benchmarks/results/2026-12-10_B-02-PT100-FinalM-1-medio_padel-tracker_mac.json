@@ -1,6 +1,6 @@
 {
  "schema": "padel-bench-result/v1",
- "suite": "B-02-PT100-FinalM_1-cero-by19.45",
+ "suite": "B-02-PT100-FinalM_1-medio",
  "dataset": "PT100-z17020011-FM@v1",
  "split": "test",
  "model": {
@@ -19,109 +19,253 @@
   "trt": null
  },
  "git": {
-  "sha": "253456915ccbbae1d4455485fcab153b7860cb6d",
+  "sha": "329271e09e484d9fed81f5f6907ca6e1d7341c0a",
   "dirty": false
  },
  "metrics": {
   "track_IDF1": {
-   "value": 0.3058472337462924,
+   "value": 0.2961809644407436,
    "ci95": [
-    0.24857612669377227,
-    0.3690795160161602
+    0.23449303468936358,
+    0.36392079429463514
    ],
    "ci_diag": {
-    "z0": 0.020054370352950636,
+    "z0": 0.0401168101849681,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_HOTA": {
-   "value": 0.2763899034080983,
+   "value": 0.2612217863796589,
    "ci95": [
-    0.27053493977044285,
-    0.279115243074551
+    0.25334256674889977,
+    0.26524588023631984
    ],
    "ci_diag": {
-    "z0": -1.2901459165086897,
+    "z0": -1.091620367434168,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_IDSW": {
-   "value": 173.0,
+   "value": 171.0,
    "ci95": [
-    139.0,
-    210.43974768662474
+    140.0,
+    204.0
    ],
    "ci_diag": {
-    "z0": 0.038862518354400355,
+    "z0": 0.026322636310952642,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_MOTA": {
-   "value": 0.9698843079413024,
+   "value": 0.9041482589733094,
    "ci95": [
-    0.9650331361091671,
-    0.9744507808363703
+    0.895617871979773,
+    0.9125513614531809
    ],
    "ci_diag": {
-    "z0": -0.01378689226308428,
+    "z0": -0.020054370352950636,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP": {
+   "value": 511.0,
+   "ci95": [
+    449.42550898568425,
+    578.0
+   ],
+   "ci_diag": {
+    "z0": 0.033845942621651186,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_IDF1[excl15]": {
-   "value": 0.3077464525066457,
+   "value": 0.29462615797769565,
    "ci95": [
-    0.24973463465710147,
-    0.37118327745892155
+    0.2317825910501978,
+    0.36267770510719805
    ],
    "ci_diag": {
-    "z0": 0.018800819591187533,
+    "z0": 0.02256156839022472,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_HOTA[excl15]": {
-   "value": 0.27703772391300463,
+   "value": 0.2616125192595678,
    "ci95": [
-    0.2708445451957715,
-    0.28016515673088127
+    0.25412386297611766,
+    0.26570716477649403
    ],
    "ci_diag": {
-    "z0": -1.2535654384704504,
+    "z0": -1.1007625841705069,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_IDSW[excl15]": {
-   "value": 173.0,
+   "value": 170.0,
    "ci95": [
-    139.0,
-    210.43974768662474
+    138.43118826147892,
+    203.0
    ],
    "ci_diag": {
-    "z0": 0.038862518354400355,
+    "z0": 0.03008407662018911,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_MOTA[excl15]": {
-   "value": 0.9732207169427808,
+   "value": 0.9069977404363228,
    "ci95": [
-    0.9684175296512343,
-    0.9771435829322668
+    0.8984992348726247,
+    0.9149882312422366
+   ],
+   "ci_diag": {
+    "z0": -0.045134628481421316,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[excl15]": {
+   "value": 465.0,
+   "ci95": [
+    410.0,
+    532.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos]": {
+   "value": 0.9352522948210704,
+   "ci95": [
+    0.9117158171508278,
+    0.9496188469851297
+   ],
+   "ci_diag": {
+    "z0": -0.1206099341193072,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos]": {
+   "value": 0.6566817684528109,
+   "ci95": [
+    0.647138183581124,
+    0.6624853731423739
+   ],
+   "ci_diag": {
+    "z0": -0.4887764111146695,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos]": {
+   "value": 8.0,
+   "ci95": [
+    2.0,
+    17.0
+   ],
+   "ci_diag": {
+    "z0": 0.09161995038847481,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos]": {
+   "value": 0.904915148178991,
+   "ci95": [
+    0.8965336538941334,
+    0.9132127934682228
+   ],
+   "ci_diag": {
+    "z0": -0.018800819591187675,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos]": {
+   "value": 511.0,
+   "ci95": [
+    449.42550898568425,
+    578.0
+   ],
+   "ci_diag": {
+    "z0": 0.033845942621651186,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos,excl15]": {
+   "value": 0.9361232286907597,
+   "ci95": [
+    0.9113814645933148,
+    0.9510383798761357
+   ],
+   "ci_diag": {
+    "z0": -0.1243981980690547,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos,excl15]": {
+   "value": 0.6584885186092633,
+   "ci95": [
+    0.6484661670870769,
+    0.6641851719385664
+   ],
+   "ci_diag": {
+    "z0": -0.5015273989777081,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos,excl15]": {
+   "value": 8.0,
+   "ci95": [
+    2.0,
+    17.0
+   ],
+   "ci_diag": {
+    "z0": 0.09161995038847481,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos,excl15]": {
+   "value": 0.9077969747501159,
+   "ci95": [
+    0.8994212972643647,
+    0.9156859218211003
    ],
    "ci_diag": {
     "z0": -0.05015358346473367,
     "z0_saturated": false,
     "point_outside": false
    }
+  },
+  "track_FP[tramos,excl15]": {
+   "value": 465.0,
+   "ci95": [
+    410.0,
+    532.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   }
  },
  "status": "incomplete",
- "notes": "B-02 PT100 FinalM_1 nivel cero padel-tracker: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
+ "notes": "B-02 PT100 FinalM_1 nivel medio padel-tracker: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
@@ -129,10 +273,18 @@
  "control_f": {
   "metric": "track_IDF1[excl15]",
   "threshold": 0.95,
-  "value": 0.3077464525066457,
+  "value": 0.29462615797769565,
   "applies": false,
   "met": null,
   "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
+ },
+ "control_c": {
+  "metric": "track_IDF1[tramos,excl15]",
+  "threshold": 0.95,
+  "value": 0.9361232286907597,
+  "applies": false,
+  "met": null,
+  "warning": "control (c) no cumplido o no aplicable: la identidad por tramos no está validada con esta fila"
  },
  "manifest": {
   "path": "benchmarks/manifests/PT100-z17020011-FM@v1.json",
@@ -143,8 +295,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
-   "count": 15
+   "sha256": "df22f662f0b2a2e83892c5a53cc29c237646a3bf9460a39ba837d58766ec90ca",
+   "count": 36
   },
   "seeds": {
    "simdet": 132,
@@ -169,6 +321,14 @@
   "frames_excluded_by_windows": 2721,
   "gt_discontinuities": 98,
   "discontinuity_threshold_m": 1.5,
+  "gt_discontinuities_consecutive": 98,
+  "gt_discontinuities_across_gaps": 0,
+  "gt_segments": {
+   "n": 99,
+   "min_len": 1,
+   "median_len": 402.0,
+   "lt_30f": 3
+  },
   "discontinuities_first": [
    848,
    1361,
@@ -185,15 +345,17 @@
   "cuts_by_cause": {
    "iou": 123,
    "margen": 94,
-   "hueco": 380
+   "hueco": 380,
+   "salto": 98
   },
-  "cuts_total": 597,
+  "cuts_total": 695,
   "cuts_outside_windows_by_cause": {
    "iou": 90,
    "margen": 69,
-   "hueco": 0
+   "hueco": 0,
+   "salto": 73
   },
-  "cuts_outside_windows": 159,
+  "cuts_outside_windows": 232,
   "unlabeled_players": 4,
   "agreement_idf1_vs_metric_link": 0.3782678409592638
  },
@@ -205,47 +367,47 @@
  "tracker_diag": {
   "camera_recovered": true,
   "warnings": [],
-  "detections": 215169,
+  "detections": 215712,
   "ground_position_none": 0,
   "side_changes": [
    {
-    "frame": 31464,
+    "frame": 11893,
     "team": "T1",
     "new_side": "far"
    },
    {
-    "frame": 31554,
+    "frame": 11895,
     "team": "T2",
     "new_side": "near"
    },
    {
-    "frame": 40850,
+    "frame": 25923,
     "team": "T1",
     "new_side": "near"
    },
    {
-    "frame": 40944,
-    "team": "T2",
+    "frame": 32011,
+    "team": "T1",
     "new_side": "far"
    }
   ],
   "position_error_m": {
-   "n": 206592,
-   "median": 0.2700674512256078,
-   "p95": 0.3581423953907453
+   "n": 192856,
+   "median": 0.2718090561051567,
+   "p95": 0.3873583585563564
   },
   "ignored_gt": 2622,
-  "ignored_pred": 2152,
+  "ignored_pred": 1971,
   "segmented_idf1": {
    "breaks": 98,
    "segments": 99,
-   "idf1": 0.984645169904533,
-   "idf1_excl15": 0.986458996343305,
+   "idf1": 0.9352522948210704,
+   "idf1_excl15": 0.9361232286907597,
    "first_frame": 0
   },
   "gt_side_changes": [
    {
-    "frame": 5826,
+    "frame": 5823,
     "team": "T1",
     "new_side": "far"
    },
@@ -313,9 +475,9 @@
   }
  },
  "seed": 132,
- "level": "cero",
+ "level": "medio",
  "tracker": "padel-tracker",
- "b_y": 19.45,
+ "b_y": 20.0,
  "convention": {
   "source": "T-234 (audit_t234 de research/inventory/datasets.json)",
   "A": [
@@ -330,7 +492,7 @@
   ],
   "b": [
    0.0,
-   19.45
+   20.0
   ],
   "p_ours": "A·p_pt + b",
   "gt_position_error": "sin error publicado (T-132)"
@@ -378,148 +540,17 @@
   "frames[all]": 53953,
   "blocks[all]": 60,
   "frames[excl15]": 51232,
-  "blocks[excl15]": 60
+  "blocks[excl15]": 60,
+  "frames[tramos]": 53953,
+  "blocks[tramos]": 60,
+  "frames[tramos,excl15]": 51232,
+  "blocks[tramos,excl15]": 60
  },
- "origin_control": {
-  "b_y_main": 20.0,
-  "b_y_estimated": 19.45,
-  "track_IDF1": {
-   "main": 0.3435260460126356,
-   "estimated": 0.3058472337462924,
-   "delta": -0.037678812266343176
-  },
-  "track_IDF1[excl15]": {
-   "main": 0.344412942127804,
-   "estimated": 0.3077464525066457,
-   "delta": -0.036666489621158316
-  },
-  "side_changes_tracker_main": [
-   {
-    "frame": 32123,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 32162,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 41998,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 42022,
-    "team": "T2",
-    "new_side": "far"
-   }
-  ],
-  "side_changes_gt_main": [
-   {
-    "frame": 5823,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 5826,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 12098,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 12098,
-    "team": "T2",
-    "new_side": "far"
-   },
-   {
-    "frame": 22910,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 22910,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 24145,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 24145,
-    "team": "T2",
-    "new_side": "far"
-   }
-  ],
-  "side_changes_tracker_estimated": [
-   {
-    "frame": 31464,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 31554,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 40850,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 40944,
-    "team": "T2",
-    "new_side": "far"
-   }
-  ],
-  "side_changes_gt_estimated": [
-   {
-    "frame": 5826,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 5826,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 12098,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 12098,
-    "team": "T2",
-    "new_side": "far"
-   },
-   {
-    "frame": 22910,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 22910,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 24145,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 24145,
-    "team": "T2",
-    "new_side": "far"
-   }
-  ]
+ "simdet": {
+  "fp_counts": {
+   "fuera": 2738,
+   "reflejo": 2742,
+   "dentro": 5498
+  }
  }
 }

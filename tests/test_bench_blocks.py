@@ -204,3 +204,61 @@ def test_theta_no_finito_con_remuestreos_finitos_usa_percentiles_simples(monkeyp
     lo, hi = np.percentile(a, [2.5, 97.5])
     assert ci["IDF1"] == (pytest.approx(lo), pytest.approx(hi))
     assert "IDF1" not in dg and {"HOTA", "IDSW", "MOTA"} <= set(dg)
+
+
+def _many_ids(n: int = 3000):
+    """T-240 SC8: 400 ids GT (4 por tramo de 30 f) y 2000 ids de predicción (cambian cada 6 f) + falsos positivos."""
+    rng = np.random.default_rng(8)
+    base = np.array([[2.0, 4.0], [4.0, 6.0], [6.0, 14.0], [8.0, 16.0]])
+    frames = []
+    for k in range(n):
+        gt = base + rng.normal(0, 0.05, (4, 2))
+        gids = [4 * (k // 30) + j for j in range(4)]
+        pids = [4 * (k // 6) + j for j in range(4)]
+        pxy = gt + rng.normal(0, 0.1, (4, 2))
+        keep = rng.random(4) > 0.05
+        pids = [p for p, kk in zip(pids, keep, strict=True) if kk]
+        pxy = pxy[keep]
+        if rng.random() < 0.2:
+            pids.append(100000 + k)
+            pxy = np.vstack([pxy, [[0.2, 19.0]]])
+        frames.append((gids, gt, pids, pxy))
+    return tracking.from_points(frames)
+
+
+def test_sc8_partes_dispersas_igualan_las_metricas_y_ocupan_poco():
+    s = _many_ids()
+    parts = tracking.block_parts(s, tracking.block_ids(np.arange(len(s))))
+    got, ref = tracking.resample_metrics(parts), tracking.tracking_metrics(s)
+    assert parts.n_gt_ids == 400
+    for k in ("IDF1", "HOTA", "IDSW", "MOTA"):
+        assert got[k] == pytest.approx(ref[k], abs=1e-9), k
+    assert got["FP"] == ref["CLR_FP"]
+    assert ref["CLR_FP"] > 100 and ref["IDSW"] > 100  # hay qué medir
+    assert parts.h_vals.nbytes + parts.co_vals.nbytes < 50e6
+    assert parts.co.shape == (parts.n_blocks, 400, parts.n_co_cols)  # la vista densa se conserva
+
+
+def test_sc9_block_bootstrap_metricas_por_omision_y_con_fp():
+    from scipy.stats import norm
+    seq = make_sequence(12000)
+    parts = tracking.block_parts(seq, tracking.block_ids(np.arange(len(seq))))
+    n_boot = 400
+    dg0: dict = {}
+    ci0 = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg0)
+    assert set(ci0) == {"IDF1", "HOTA", "IDSW", "MOTA"} and "FP" not in dg0
+    dg: dict = {}
+    ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg, metrics=(*tracking.BLOCK_METRICS, "FP"))
+    assert set(ci) == {"IDF1", "HOTA", "IDSW", "MOTA", "FP"}
+    assert {k: ci[k] for k in ci0} == ci0  # añadir una métrica no cambia las demás
+    rng = np.random.default_rng(tracking.BOOTSTRAP_SEED)
+    idx = rng.integers(0, parts.n_blocks, size=(n_boot, parts.n_blocks))
+    ws = np.stack([np.bincount(r, minlength=parts.n_blocks) for r in idx]).astype(float)
+    a = ws @ parts.fp
+    pt = float(parts.fp.sum())
+    assert pt > 0
+    p0 = ((a < pt).sum() + 0.5 * (a == pt).sum()) / n_boot
+    z0, z = float(norm.ppf(p0)), float(norm.ppf(0.975))
+    lo, hi = np.percentile(a, [100 * norm.cdf(2 * z0 - z), 100 * norm.cdf(2 * z0 + z)])
+    assert ci["FP"] == (pytest.approx(lo), pytest.approx(hi))
+    assert tracking.resample_metrics(parts)["FP"] == pt

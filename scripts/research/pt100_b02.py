@@ -243,12 +243,13 @@ def run_score(data: Path, out: Path, manifests: Path, specs: Path, datasets_json
         common = {"clip": clip, "clip_name": c, "gt_report": gt_report, "dataset": dataset,
                   "manifest": manifest_info, "checks": checks, "env": env, "host": host, "git": git}
         for lv in levels:
-            frames = read_detections(det_path(data, c, lv))[1]
+            det_header, frames = read_detections(det_path(data, c, lv))
+            sim_meta = {"simdet": {"fp_counts": det_header.meta.get("fp_counts")}}  # conteo de FP por tipo (T-240)
             main = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, b_main), b_main, excluded,
                                         n_boot, classify=(lv == "cero"))
             row = b02.build_row(level=lv, tracker_name="padel-tracker", model=b02.MODEL_OURS, b_y=b_main,
                                 metrics=main["metrics"], outside=main["outside"], diag=main["diag"],
-                                extra_more={"frames_evaluated": main["frames"]}, **common)
+                                extra_more={"frames_evaluated": main["frames"], **sim_meta}, **common)
             paths.append(resm.write_result(out, row, day))
             if lv == "cero":  # (e): la misma fila con el `b_y` estimado de T-234
                 alt = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, b_est), b_est, excluded,
@@ -256,17 +257,17 @@ def run_score(data: Path, out: Path, manifests: Path, specs: Path, datasets_json
                 row = b02.build_row(level=lv, tracker_name="padel-tracker", model=b02.MODEL_OURS, b_y=b_est,
                                     metrics=alt["metrics"], outside=alt["outside"], diag=alt["diag"],
                                     b_y_label=f"-by{b_est:g}",
-                                    extra_more={"frames_evaluated": alt["frames"],
+                                    extra_more={"frames_evaluated": alt["frames"], **sim_meta,
                                                 "origin_control": b02.origin_control(main, alt, b_main, b_est)},
                                     **common)
                 paths.append(resm.write_result(out, row, day))
             if bytetrack:
                 paths.append(resm.write_result(out, _bytetrack_row(data, c, lv, clip, ident, excluded, n_boot,
-                                                                   b_main, common), day))
+                                                                   b_main, common, sim_meta), day))
     return paths
 
 
-def _bytetrack_row(data, c, lv, clip, ident, excluded, n_boot, b_main, common) -> dict:
+def _bytetrack_row(data, c, lv, clip, ident, excluded, n_boot, b_main, common, sim_meta) -> dict:
     p = det_path(data, c, lv, "trackers-bytetrack")
     model = {"name": BYTETRACK_NAME, "kind": "model", "trained_on": [], "weights_sha256": None}
     if not p.is_file():
@@ -275,7 +276,7 @@ def _bytetrack_row(data, c, lv, clip, ident, excluded, n_boot, b_main, common) -
         checks.setdefault("incomplete", []).append(cause)
         return b02.build_row(level=lv, tracker_name=BYTETRACK_NAME, model=model, b_y=b_main, metrics={},
                              outside=b02.outside_extent_counts(clip), diag={},
-                             extra_more={"not_measured": cause}, **{**common, "checks": checks})
+                             extra_more={"not_measured": cause, **sim_meta}, **{**common, "checks": checks})
     header, frames = read_detections(p)
     info = header.meta.get("trackers", {})
     model.update(version=info.get("version"), license=info.get("license"),
@@ -283,7 +284,7 @@ def _bytetrack_row(data, c, lv, clip, ident, excluded, n_boot, b_main, common) -
     res = b02.score_prediction(clip, ident, b02.track_external(clip, frames, b_main), b_main, excluded, n_boot)
     return b02.build_row(level=lv, tracker_name=BYTETRACK_NAME, model=model, b_y=b_main, metrics=res["metrics"],
                          outside=res["outside"], diag=res["diag"],
-                         extra_more={"frames_evaluated": res["frames"],
+                         extra_more={"frames_evaluated": res["frames"], **sim_meta,
                                      "reid_relabel": "no medido: fuera del alcance de T-132"}, **common)
 
 
@@ -312,29 +313,64 @@ AVISO_GT = ("> **Aviso:** con la GT discontinua de PT100 (identidades derivadas,
             "punto (`ci_diag.point_outside`): no citarlo como evidencia.")
 
 
+AVISO_TRAMOS = ("> **Aviso:** identidad por tramos continuos de la GT derivada (cada tramo, entre saltos > 1,5 m/f, con su "
+                "propia biyección): mide si el tracker mantiene la identidad DENTRO de cada tramo, no entre tramos, y no ve un "
+                "intercambio que coincida con un salto. IC95 condicionados a la biyección y al alineamiento de la secuencia "
+                "completa. `*` = el IC95 no contiene el punto (`ci_diag.point_outside`): no citarlo como evidencia. FP incluye "
+                "los falsos positivos simulados dentro de pista. Resultados `incomplete` (manifiesto sin pHash).")
+
+
 def markdown(results: list[dict]) -> str:
     """Tablas de `BASELINE_RESULTS.md` a partir de los JSON de `benchmarks/results/` (las mismas cifras)."""
     rows = sorted((r for r in results if r["suite"].startswith(b02.SUITE_PREFIX)), key=_key)
     out: list[str] = []
+    has_tramos = any("track_IDF1[tramos]" in r["metrics"] for r in rows)
     for clip in sorted({r["suite"].split("-")[3] for r in rows}):
         rs = [r for r in rows if r["suite"].split("-")[3] == clip]
+        if has_tramos:
+            for suffix, title in (("[tramos]", "todos los fotogramas"),
+                                  ("[tramos,excl15]", "excluyendo ±15 f de cada fotograma ambiguo o con ≠ 4")):
+                out += [f"**{clip} — por tramos continuos `{suffix}`, {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw y FP "
+                        "en cuenta; IC95 por bloques de 900 f)", "", AVISO_TRAMOS, "",
+                        "| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | FP | MOTA |", "|---|---|---|---|---|---|---|---|"]
+                for r in rs:
+                    m = r["metrics"]
+                    if not m:
+                        out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | "
+                                   + " | ".join(["no medido"] * 5) + " |")
+                        continue
+                    out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | {_cell(m[f'track_IDF1{suffix}'])} | "
+                               f"{_cell(m[f'track_HOTA{suffix}'])} | {_cell(m[f'track_IDSW{suffix}'], 0)} | "
+                               f"{_cell(m[f'track_FP{suffix}'], 0)} | {_cell(m[f'track_MOTA{suffix}'])} |")
+                out.append("")
         for suffix, title in (("", "todos los fotogramas"), ("[excl15]", "excluyendo ±15 f de cada fotograma ambiguo o con ≠ 4")):
-            out += [f"**{clip} — {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw en cuenta; IC95 por bloques de 900 f)", "",
-                    AVISO_GT, "",
-                    "| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |", "|---|---|---|---|---|---|---|"]
+            if has_tramos:
+                out += [f"**{clip} — referencia, biyección global, {title}** (IDF1 en [0, 1]; IDsw en cuenta; IC95 por "
+                        "bloques de 900 f; NO mide calidad de tracking: se conserva para trazabilidad con T-132)", "",
+                        AVISO_GT, "", "| Nivel | Tracker | `b_y` | IDF1 | IDsw |", "|---|---|---|---|---|"]
+            else:
+                out += [f"**{clip} — {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw en cuenta; IC95 por bloques de 900 f)", "",
+                        AVISO_GT, "",
+                        "| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | MOTA |", "|---|---|---|---|---|---|---|"]
             for r in rs:
                 m = r["metrics"]
                 if not m:
-                    out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | " + " | ".join(["no medido"] * 4) + " |")
+                    out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | "
+                               + " | ".join(["no medido"] * (2 if has_tramos else 4)) + " |")
+                    continue
+                if has_tramos:
+                    out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | {_cell(m[f'track_IDF1{suffix}'])} | "
+                               f"{_cell(m[f'track_IDSW{suffix}'], 0)} |")
                     continue
                 out.append(f"| {r['level']} | {r['model']['name']} | {r['b_y']:g} | {_cell(m[f'track_IDF1{suffix}'])} | "
                            f"{_cell(m[f'track_HOTA{suffix}'])} | {_cell(m[f'track_IDSW{suffix}'], 0)} | "
                            f"{_cell(m[f'track_MOTA{suffix}'])} |")
             out.append("")
     out += ["**Identidad GT derivada por clip** (método de imagen; acuerdo = IDF1 frente al enlace métrico)", "",
-            ("| Clip | Fotogramas | ≠ 4 jug. | Ambiguos < 1 m | Excluidos (±15 f) | Cortes iou / margen / hueco | "
-            "Fuera de ventanas | Sin etiqueta | Discontinuidades GT (> 1,5 m/f) | Semilla | Acuerdo |"),
-            "|---|---|---|---|---|---|---|---|---|---|---|"]
+            ("| Clip | Fotogramas | ≠ 4 jug. | Ambiguos < 1 m | Excluidos (±15 f) | Cortes iou / margen / hueco / salto | "
+            "Fuera de ventanas | Sin etiqueta | Discontinuidades GT (> 1,5 m/f): total (consecutivas / a través de huecos) | "
+            "Tramos: n (mín. / mediana / < 30 f) | Semilla | Acuerdo |"),
+            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     seen = set()
     for r in rows:
         clip = r["suite"].split("-")[3]
@@ -343,10 +379,14 @@ def markdown(results: list[dict]) -> str:
         seen.add(clip)
         g = r["gt_identity"]
         c, o = g["cuts_by_cause"], g["cuts_outside_windows_by_cause"]
+        sg = g.get("gt_segments") or {}
         out.append(f"| {clip} | {g['frames']} | {g['frames_not_4_players']} | {g['frames_ambiguous_lt_1m']} | "
-                   f"{g['frames_excluded_by_windows']} | {c['iou']} / {c['margen']} / {c['hueco']} | "
-                   f"{g['cuts_outside_windows']} ({o['iou']} / {o['margen']} / {o['hueco']}) | {g['unlabeled_players']} | "
-                   f"{g['gt_discontinuities']} | {g['seed_frame']} | {_num(g['agreement_idf1_vs_metric_link'], 4)} |")
+                   f"{g['frames_excluded_by_windows']} | {c['iou']} / {c['margen']} / {c['hueco']} / {c.get('salto', 'n/d')} | "
+                   f"{g['cuts_outside_windows']} ({o['iou']} / {o['margen']} / {o['hueco']} / {o.get('salto', 'n/d')}) | "
+                   f"{g['unlabeled_players']} | {g['gt_discontinuities']} "
+                   f"({g.get('gt_discontinuities_consecutive', 'n/d')} / {g.get('gt_discontinuities_across_gaps', 'n/d')}) | "
+                   f"{sg.get('n', 'n/d')} ({sg.get('min_len', 'n/d')} / {sg.get('median_len', 'n/d')} / "
+                   f"{sg.get('lt_30f', 'n/d')}) | {g['seed_frame']} | {_num(g['agreement_idf1_vs_metric_link'], 4)} |")
     out += ["", "**Posiciones fuera de `extent`** (zona ignorada) y hechos del clip", "",
             ("| Clip | Posiciones GT | Fuera de `extent` | Fracción | Fotogramas de vídeo | Imágenes JSON pose | "
             "Imágenes JSON homografía |"), "|---|---|---|---|---|---|---|"]
@@ -386,6 +426,32 @@ def markdown(results: list[dict]) -> str:
         out.append(f"| {clip} | {_num(ex['main'], 4)} | {_num(ex['estimated'], 4)} (`b_y` = {oc['b_y_estimated']:g}) | "
                    f"{_num(oc['track_IDF1']['delta'], 4)} | {_num(ex['delta'], 4)} | "
                    f"{_num(seg.get('idf1_excl15'), 4)} ({seg.get('segments')} tramos) | {causes} |")
+    if has_tramos:
+        out += ["", "**Control (c) y origen (e)** (T-240: IDF1 por tramos `[tramos,excl15]`, umbral 0,95, sólo nivel cero con "
+                "`b_y` = 20 y nuestro tracker; ΔIDF1 por tramos con el `b_y` estimado)", "",
+                ("| Clip | Control (c): IDF1 `[tramos,excl15]` | Umbral | Cumplido | IDF1 `[tramos,excl15]` `b_y` estimado | "
+                 "ΔIDF1 `[tramos]` | ΔIDF1 `[tramos,excl15]` | IDsw nivel cero por causa (por tramos) |"),
+                "|---|---|---|---|---|---|---|---|"]
+        for r in rows:  # la fila principal lleva el control (c); la de `b_y` estimado, `origin_control`
+            cc = r.get("control_c")
+            if not (cc and cc["applies"]):
+                continue
+            clip = r["suite"].split("-")[3]
+            est = next((x for x in rows if x["suite"].split("-")[3] == clip and x.get("origin_control")), None)
+            oc = est["origin_control"] if est else None
+            ex, ts = (oc["track_IDF1[tramos,excl15]"], oc["track_IDF1[tramos]"]) if oc else ({}, {})
+            causes = ", ".join(f"{k}: {v}" for k, v in r["tracker_diag"].get("idsw_causes_tramos", {}).items())
+            by = f" (`b_y` = {oc['b_y_estimated']:g})" if oc else ""
+            out.append(f"| {clip} | {_num(cc['value'], 4)} | {_num(cc['threshold'], 2)} | "
+                       f"{'sí' if cc['met'] else 'no'} | {_num(ex.get('estimated'), 4)}{by} | "
+                       f"{_num(ts.get('delta'), 4)} | {_num(ex.get('delta'), 4)} | {causes} |")
+        out += ["", "**Falsos positivos simulados por tipo** (`extra.simdet.fp_counts`: fuera de pista / reflejo / dentro "
+                "de pista)", "", "| Clip | Nivel | Fuera | Reflejo | Dentro |", "|---|---|---|---|---|"]
+        for r in rows:
+            fc = (r.get("simdet") or {}).get("fp_counts")
+            if r["model"]["name"] != "padel-tracker" or r["b_y"] != pt100.B_Y_CANONICAL or not fc:
+                continue
+            out.append(f"| {r['suite'].split('-')[3]} | {r['level']} | {fc['fuera']} | {fc['reflejo']} | {fc['dentro']} |")
     return "\n".join(out) + "\n"
 
 

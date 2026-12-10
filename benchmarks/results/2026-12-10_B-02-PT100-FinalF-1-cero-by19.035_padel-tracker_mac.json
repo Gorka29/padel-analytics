@@ -19,7 +19,7 @@
   "trt": null
  },
  "git": {
-  "sha": "253456915ccbbae1d4455485fcab153b7860cb6d",
+  "sha": "329271e09e484d9fed81f5f6907ca6e1d7341c0a",
   "dirty": false
  },
  "metrics": {
@@ -71,6 +71,18 @@
     "point_outside": false
    }
   },
+  "track_FP": {
+   "value": 210.0,
+   "ci95": [
+    159.99585874387174,
+    267.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
   "track_IDF1[excl15]": {
    "value": 0.3242172685516835,
    "ci95": [
@@ -118,6 +130,138 @@
     "z0_saturated": false,
     "point_outside": false
    }
+  },
+  "track_FP[excl15]": {
+   "value": 206.0,
+   "ci95": [
+    156.99585874387174,
+    265.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos]": {
+   "value": 0.9886469497143078,
+   "ci95": [
+    0.9870842664976217,
+    0.9899753929366412
+   ],
+   "ci_diag": {
+    "z0": -0.08155573793071842,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos]": {
+   "value": 0.7231024514578385,
+   "ci95": [
+    0.7201690572141618,
+    0.7247521249868757
+   ],
+   "ci_diag": {
+    "z0": -0.5577721243412649,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos]": {
+   "value": 0.0,
+   "ci95": [
+    0.0,
+    0.0
+   ],
+   "ci_diag": {
+    "z0": 0.0,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos]": {
+   "value": 0.9775229859894922,
+   "ci95": [
+    0.9744674669203971,
+    0.9801298218021752
+   ],
+   "ci_diag": {
+    "z0": -0.08155573793071842,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos]": {
+   "value": 210.0,
+   "ci95": [
+    159.99585874387174,
+    267.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos,excl15]": {
+   "value": 0.9886084306041324,
+   "ci95": [
+    0.9869892334381931,
+    0.9899760631287032
+   ],
+   "ci_diag": {
+    "z0": -0.10547362176886804,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos,excl15]": {
+   "value": 0.7230958745078624,
+   "ci95": [
+    0.7200994160550228,
+    0.7249191049390461
+   ],
+   "ci_diag": {
+    "z0": -0.511501411920353,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos,excl15]": {
+   "value": 0.0,
+   "ci95": [
+    0.0,
+    0.0
+   ],
+   "ci_diag": {
+    "z0": 0.0,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos,excl15]": {
+   "value": 0.9774476652354787,
+   "ci95": [
+    0.9742820347116593,
+    0.980129000860976
+   ],
+   "ci_diag": {
+    "z0": -0.10547362176886804,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos,excl15]": {
+   "value": 206.0,
+   "ci95": [
+    156.99585874387174,
+    265.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   }
  },
  "status": "incomplete",
@@ -134,6 +278,14 @@
   "met": null,
   "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
  },
+ "control_c": {
+  "metric": "track_IDF1[tramos,excl15]",
+  "threshold": 0.95,
+  "value": 0.9886084306041324,
+  "applies": false,
+  "met": null,
+  "warning": "control (c) no cumplido o no aplicable: la identidad por tramos no está validada con esta fila"
+ },
  "manifest": {
   "path": "benchmarks/manifests/PT100-z17020011-MF@v1.json",
   "sha256": "fadfc27765ec02fcf4b8bded32a870e369d58d0fde0d801461d027dde4ad28a2"
@@ -143,8 +295,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
-   "count": 15
+   "sha256": "df22f662f0b2a2e83892c5a53cc29c237646a3bf9460a39ba837d58766ec90ca",
+   "count": 36
   },
   "seeds": {
    "simdet": 132,
@@ -168,6 +320,14 @@
   "frames_excluded_by_windows": 743,
   "gt_discontinuities": 77,
   "discontinuity_threshold_m": 1.5,
+  "gt_discontinuities_consecutive": 77,
+  "gt_discontinuities_across_gaps": 0,
+  "gt_segments": {
+   "n": 78,
+   "min_len": 107,
+   "median_len": 474.5,
+   "lt_30f": 0
+  },
   "discontinuities_first": [
    363,
    494,
@@ -184,15 +344,17 @@
   "cuts_by_cause": {
    "iou": 83,
    "margen": 78,
-   "hueco": 26
+   "hueco": 26,
+   "salto": 77
   },
-  "cuts_total": 187,
+  "cuts_total": 264,
   "cuts_outside_windows_by_cause": {
    "iou": 82,
    "margen": 75,
-   "hueco": 0
+   "hueco": 0,
+   "salto": 76
   },
-  "cuts_outside_windows": 157,
+  "cuts_outside_windows": 233,
   "unlabeled_players": 17,
   "agreement_idf1_vs_metric_link": 0.36018898014946416
  },
@@ -356,7 +518,18 @@
   "frames[all]": 45934,
   "blocks[all]": 51,
   "frames[excl15]": 45191,
-  "blocks[excl15]": 51
+  "blocks[excl15]": 51,
+  "frames[tramos]": 45934,
+  "blocks[tramos]": 51,
+  "frames[tramos,excl15]": 45191,
+  "blocks[tramos,excl15]": 51
+ },
+ "simdet": {
+  "fp_counts": {
+   "fuera": 0,
+   "reflejo": 0,
+   "dentro": 0
+  }
  },
  "origin_control": {
   "b_y_main": 20.0,
@@ -370,6 +543,16 @@
    "main": 0.34111466936344736,
    "estimated": 0.3242172685516835,
    "delta": -0.016897400811763885
+  },
+  "track_IDF1[tramos]": {
+   "main": 0.9886888834833374,
+   "estimated": 0.9886469497143078,
+   "delta": -4.193376902961177e-05
+  },
+  "track_IDF1[tramos,excl15]": {
+   "main": 0.9886510478116748,
+   "estimated": 0.9886084306041324,
+   "delta": -4.261720754239473e-05
   },
   "side_changes_tracker_main": [],
   "side_changes_gt_main": [
