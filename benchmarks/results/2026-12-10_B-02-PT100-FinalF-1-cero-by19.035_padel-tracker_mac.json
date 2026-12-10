@@ -1,0 +1,644 @@
+{
+ "schema": "padel-bench-result/v1",
+ "suite": "B-02-PT100-FinalF_1-cero-by19.035",
+ "dataset": "PT100-z17020011-MF@v1",
+ "split": "test",
+ "model": {
+  "name": "padel-tracker",
+  "kind": "model",
+  "trained_on": [],
+  "license": "LicenseRef-padel-own",
+  "weights_sha256": null
+ },
+ "host": {
+  "name": "mac",
+  "gpu": null,
+  "driver": null,
+  "cuda": null,
+  "cudnn": null,
+  "trt": null
+ },
+ "git": {
+  "sha": "329271e09e484d9fed81f5f6907ca6e1d7341c0a",
+  "dirty": false
+ },
+ "metrics": {
+  "track_IDF1": {
+   "value": 0.32400560603505707,
+   "ci95": [
+    0.26327178146045876,
+    0.3905222933846071
+   ],
+   "ci_diag": {
+    "z0": 0.018800819591187533,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA": {
+   "value": 0.28971314462055614,
+   "ci95": [
+    0.27691831589285826,
+    0.2977165857554939
+   ],
+   "ci_diag": {
+    "z0": -0.9039913275644015,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW": {
+   "value": 96.0,
+   "ci95": [
+    72.0,
+    123.0
+   ],
+   "ci_diag": {
+    "z0": 0.04638925570538985,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA": {
+   "value": 0.976997591943958,
+   "ci95": [
+    0.9738346593263644,
+    0.9796724331947597
+   ],
+   "ci_diag": {
+    "z0": -0.0828132919318812,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP": {
+   "value": 210.0,
+   "ci95": [
+    159.99585874387174,
+    267.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[excl15]": {
+   "value": 0.3242172685516835,
+   "ci95": [
+    0.2644172086478737,
+    0.39109532571041206
+   ],
+   "ci_diag": {
+    "z0": 0.03008407662018911,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[excl15]": {
+   "value": 0.2897406674192076,
+   "ci95": [
+    0.27721820819343623,
+    0.2975339807223408
+   ],
+   "ci_diag": {
+    "z0": -0.9172722404040337,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[excl15]": {
+   "value": 96.0,
+   "ci95": [
+    72.0,
+    123.0
+   ],
+   "ci_diag": {
+    "z0": 0.04638925570538985,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[excl15]": {
+   "value": 0.976913750528353,
+   "ci95": [
+    0.9736655075494961,
+    0.9796968289990965
+   ],
+   "ci_diag": {
+    "z0": -0.10169345168304682,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[excl15]": {
+   "value": 206.0,
+   "ci95": [
+    156.99585874387174,
+    265.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos]": {
+   "value": 0.9886469497143078,
+   "ci95": [
+    0.9870842664976217,
+    0.9899753929366412
+   ],
+   "ci_diag": {
+    "z0": -0.08155573793071842,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos]": {
+   "value": 0.7231024514578385,
+   "ci95": [
+    0.7201690572141618,
+    0.7247521249868757
+   ],
+   "ci_diag": {
+    "z0": -0.5577721243412649,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos]": {
+   "value": 0.0,
+   "ci95": [
+    0.0,
+    0.0
+   ],
+   "ci_diag": {
+    "z0": 0.0,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos]": {
+   "value": 0.9775229859894922,
+   "ci95": [
+    0.9744674669203971,
+    0.9801298218021752
+   ],
+   "ci_diag": {
+    "z0": -0.08155573793071842,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos]": {
+   "value": 210.0,
+   "ci95": [
+    159.99585874387174,
+    267.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos,excl15]": {
+   "value": 0.9886084306041324,
+   "ci95": [
+    0.9869892334381931,
+    0.9899760631287032
+   ],
+   "ci_diag": {
+    "z0": -0.10547362176886804,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos,excl15]": {
+   "value": 0.7230958745078624,
+   "ci95": [
+    0.7200994160550228,
+    0.7249191049390461
+   ],
+   "ci_diag": {
+    "z0": -0.511501411920353,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos,excl15]": {
+   "value": 0.0,
+   "ci95": [
+    0.0,
+    0.0
+   ],
+   "ci_diag": {
+    "z0": 0.0,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos,excl15]": {
+   "value": 0.9774476652354787,
+   "ci95": [
+    0.9742820347116593,
+    0.980129000860976
+   ],
+   "ci_diag": {
+    "z0": -0.10547362176886804,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos,excl15]": {
+   "value": 206.0,
+   "ci95": [
+    156.99585874387174,
+    265.0
+   ],
+   "ci_diag": {
+    "z0": 0.07087153270294824,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  }
+ },
+ "status": "incomplete",
+ "notes": "B-02 PT100 FinalF_1 nivel cero padel-tracker: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
+ "checks": {
+  "baseline_eligible": false,
+  "deterministic": true
+ },
+ "control_f": {
+  "metric": "track_IDF1[excl15]",
+  "threshold": 0.95,
+  "value": 0.3242172685516835,
+  "applies": false,
+  "met": null,
+  "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
+ },
+ "control_c": {
+  "metric": "track_IDF1[tramos,excl15]",
+  "threshold": 0.95,
+  "value": 0.9886084306041324,
+  "applies": false,
+  "met": null,
+  "warning": "control (c) no cumplido o no aplicable: la identidad por tramos no está validada con esta fila"
+ },
+ "manifest": {
+  "path": "benchmarks/manifests/PT100-z17020011-MF@v1.json",
+  "sha256": "fadfc27765ec02fcf4b8bded32a870e369d58d0fde0d801461d027dde4ad28a2"
+ },
+ "env": {
+  "python": "3.13.18",
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "deps": {
+   "source": "pip-freeze",
+   "sha256": "df22f662f0b2a2e83892c5a53cc29c237646a3bf9460a39ba837d58766ec90ca",
+   "count": 36
+  },
+  "seeds": {
+   "simdet": 132,
+   "bootstrap": 132
+  }
+ },
+ "gt_identity": {
+  "method": "image",
+  "seed_frame": 0,
+  "frames": 45934,
+  "players_per_frame_hist": {
+   "0": 1,
+   "3": 9,
+   "4": 45907,
+   "5": 17
+  },
+  "frames_not_4_players": 27,
+  "frames_ambiguous_lt_1m": 37,
+  "ambiguous_threshold_m": 1.0,
+  "window_frames": 15,
+  "frames_excluded_by_windows": 743,
+  "gt_discontinuities": 77,
+  "discontinuity_threshold_m": 1.5,
+  "gt_discontinuities_consecutive": 77,
+  "gt_discontinuities_across_gaps": 0,
+  "gt_segments": {
+   "n": 78,
+   "min_len": 107,
+   "median_len": 474.5,
+   "lt_30f": 0
+  },
+  "discontinuities_first": [
+   363,
+   494,
+   825,
+   1147,
+   1823,
+   2291,
+   3082,
+   3411,
+   3869,
+   4834
+  ],
+  "cuts_outside_windows_at_discontinuity": 150,
+  "cuts_by_cause": {
+   "iou": 83,
+   "margen": 78,
+   "hueco": 26,
+   "salto": 77
+  },
+  "cuts_total": 264,
+  "cuts_outside_windows_by_cause": {
+   "iou": 82,
+   "margen": 75,
+   "hueco": 0,
+   "salto": 76
+  },
+  "cuts_outside_windows": 233,
+  "unlabeled_players": 17,
+  "agreement_idf1_vs_metric_link": 0.36018898014946416
+ },
+ "outside_extent": {
+  "gt_positions": 183740,
+  "outside_extent": 1018,
+  "fraction_outside": 0.005540437574834005
+ },
+ "tracker_diag": {
+  "camera_recovered": true,
+  "warnings": [],
+  "detections": 183740,
+  "ground_position_none": 0,
+  "side_changes": [],
+  "position_error_m": {
+   "n": 178823,
+   "median": 0.26360778539291463,
+   "p95": 0.3578615902426813
+  },
+  "ignored_gt": 1020,
+  "ignored_pred": 974,
+  "segmented_idf1": {
+   "breaks": 77,
+   "segments": 78,
+   "idf1": 0.9886469497143078,
+   "idf1_excl15": 0.9886084306041324,
+   "first_frame": 0
+  },
+  "gt_side_changes": [
+   {
+    "frame": 3869,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 3869,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T2",
+    "new_side": "far"
+   }
+  ]
+ },
+ "levels": {
+  "cero": {
+   "name": "cero",
+   "box_sigma": 0.0,
+   "kp_sigma": 0.0,
+   "miss_rate": 0.0,
+   "miss_burst": 1.0,
+   "fp_rate": 0.0
+  },
+  "medio": {
+   "name": "medio",
+   "box_sigma": 0.02,
+   "kp_sigma": 0.01,
+   "miss_rate": 0.05,
+   "miss_burst": 5.0,
+   "fp_rate": 0.2
+  },
+  "fuerte": {
+   "name": "fuerte",
+   "box_sigma": 0.05,
+   "kp_sigma": 0.025,
+   "miss_rate": 0.15,
+   "miss_burst": 15.0,
+   "fp_rate": 1.0
+  }
+ },
+ "seed": 132,
+ "level": "cero",
+ "tracker": "padel-tracker",
+ "b_y": 19.035,
+ "convention": {
+  "source": "T-234 (audit_t234 de research/inventory/datasets.json)",
+  "A": [
+   [
+    1,
+    0
+   ],
+   [
+    0,
+    -1
+   ]
+  ],
+  "b": [
+   0.0,
+   19.035
+  ],
+  "p_ours": "A·p_pt + b",
+  "gt_position_error": "sin error publicado (T-132)"
+ },
+ "bootstrap": {
+  "block_frames": 900,
+  "n_boot": 2000,
+  "seed": 132,
+  "level": 0.95,
+  "hota_note": "los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC percentil con corrección de sesgo (BC) SIN recorte: el punto puede quedar fuera del IC (en HOTA el IC es estrecho y el remuestreo sesgado al alza; ver `ci_diag` por métrica) y no autoriza a concluir diferencias. Exacta es la descomposición aditiva del IDF1, no el IC"
+ },
+ "clip": {
+  "video_frames_at_30fps": 45934,
+  "index_range": [
+   0,
+   45933
+  ],
+  "images_pose_json": 45934,
+  "images_homography_json": 45933,
+  "counts": {
+   "images_pose": 45934,
+   "hom_images": 45933,
+   "hom_entries": 91868,
+   "hom_duplicate_entries": 45935,
+   "loc_keys_without_pose": 0,
+   "pose_without_loc": 4,
+   "hom_to_pose_image_id_offset": {
+    "-1": 45933
+   }
+  },
+  "image_size": [
+   1920,
+   1080
+  ],
+  "extent": [
+   0.0,
+   10.0,
+   0.0,
+   20.0
+  ],
+  "fps": 30.0
+ },
+ "identity_note": "identidad GT DERIVADA (enlace imagen IoU+OKS), no identidad GT de PT100",
+ "frames_evaluated": {
+  "frames[all]": 45934,
+  "blocks[all]": 51,
+  "frames[excl15]": 45191,
+  "blocks[excl15]": 51,
+  "frames[tramos]": 45934,
+  "blocks[tramos]": 51,
+  "frames[tramos,excl15]": 45191,
+  "blocks[tramos,excl15]": 51
+ },
+ "simdet": {
+  "fp_counts": {
+   "fuera": 0,
+   "reflejo": 0,
+   "dentro": 0
+  }
+ },
+ "origin_control": {
+  "b_y_main": 20.0,
+  "b_y_estimated": 19.035,
+  "track_IDF1": {
+   "main": 0.3395878021273302,
+   "estimated": 0.32400560603505707,
+   "delta": -0.015582196092273126
+  },
+  "track_IDF1[excl15]": {
+   "main": 0.34111466936344736,
+   "estimated": 0.3242172685516835,
+   "delta": -0.016897400811763885
+  },
+  "track_IDF1[tramos]": {
+   "main": 0.9886888834833374,
+   "estimated": 0.9886469497143078,
+   "delta": -4.193376902961177e-05
+  },
+  "track_IDF1[tramos,excl15]": {
+   "main": 0.9886510478116748,
+   "estimated": 0.9886084306041324,
+   "delta": -4.261720754239473e-05
+  },
+  "side_changes_tracker_main": [],
+  "side_changes_gt_main": [
+   {
+    "frame": 3869,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 3869,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T2",
+    "new_side": "far"
+   }
+  ],
+  "side_changes_tracker_estimated": [],
+  "side_changes_gt_estimated": [
+   {
+    "frame": 3869,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 3869,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 35086,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 36584,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 42320,
+    "team": "T2",
+    "new_side": "far"
+   }
+  ]
+ }
+}

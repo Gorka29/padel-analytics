@@ -1,0 +1,536 @@
+{
+ "schema": "padel-bench-result/v1",
+ "suite": "B-02-PT100-FinalM_1-medio",
+ "dataset": "PT100-z17020011-FM@v1",
+ "split": "test",
+ "model": {
+  "name": "trackers-ByteTrack",
+  "kind": "model",
+  "trained_on": [],
+  "weights_sha256": null,
+  "version": "2.7.1",
+  "license": "Apache License 2.0",
+  "pip_freeze_sha256": "e9073fd50a8256bc7eadd041b82b7f2ff2b67e7fe257762bd56e6268c84b9736"
+ },
+ "host": {
+  "name": "mac",
+  "gpu": null,
+  "driver": null,
+  "cuda": null,
+  "cudnn": null,
+  "trt": null
+ },
+ "git": {
+  "sha": "329271e09e484d9fed81f5f6907ca6e1d7341c0a",
+  "dirty": false
+ },
+ "metrics": {
+  "track_IDF1": {
+   "value": 0.050718569377239876,
+   "ci95": [
+    0.021501427124909153,
+    0.09184272248815493
+   ],
+   "ci_diag": {
+    "z0": 0.07149977955531345,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA": {
+   "value": 0.08723208712049119,
+   "ci95": [
+    0.09184945555108733,
+    0.09184967538842694
+   ],
+   "ci_diag": {
+    "z0": -3.480756404346212,
+    "z0_saturated": true,
+    "point_outside": true
+   }
+  },
+  "track_IDSW": {
+   "value": 477.0,
+   "ci95": [
+    421.0,
+    540.0
+   ],
+   "ci_diag": {
+    "z0": 0.04764395595447656,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA": {
+   "value": 0.9424503756816139,
+   "ci95": [
+    0.9394176391689669,
+    0.945303889406395
+   ],
+   "ci_diag": {
+    "z0": 0.005013277548926657,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP": {
+   "value": 513.0,
+   "ci95": [
+    442.0,
+    596.4067679231916
+   ],
+   "ci_diag": {
+    "z0": 0.04889873121265639,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[excl15]": {
+   "value": 0.050169018075825356,
+   "ci95": [
+    0.021082135621292526,
+    0.09127635849521326
+   ],
+   "ci_diag": {
+    "z0": 0.07652679141629223,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[excl15]": {
+   "value": 0.08749053340983926,
+   "ci95": [
+    0.09188915855121434,
+    0.0918897467727207
+   ],
+   "ci_diag": {
+    "z0": -3.480756404346212,
+    "z0_saturated": true,
+    "point_outside": true
+   }
+  },
+  "track_IDSW[excl15]": {
+   "value": 472.0,
+   "ci95": [
+    415.0,
+    533.4397476866247
+   ],
+   "ci_diag": {
+    "z0": 0.038862518354400355,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[excl15]": {
+   "value": 0.9428991484701077,
+   "ci95": [
+    0.9397715920178837,
+    0.9459238906277189
+   ],
+   "ci_diag": {
+    "z0": 0.005013277548926657,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[excl15]": {
+   "value": 469.0,
+   "ci95": [
+    402.0,
+    553.0
+   ],
+   "ci_diag": {
+    "z0": 0.060195411728956635,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos]": {
+   "value": 0.8459739601559012,
+   "ci95": [
+    0.8124603398296717,
+    0.8761764640651715
+   ],
+   "ci_diag": {
+    "z0": -0.0025066308995717666,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos]": {
+   "value": 0.6306790024258789,
+   "ci95": [
+    0.6117266422423485,
+    0.6387406247153322
+   ],
+   "ci_diag": {
+    "z0": -0.9326513718458571,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos]": {
+   "value": 140.0,
+   "ci95": [
+    119.0,
+    159.0
+   ],
+   "ci_diag": {
+    "z0": -0.02945714178004615,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos]": {
+   "value": 0.9440359073522562,
+   "ci95": [
+    0.9410760704268356,
+    0.9468284542792649
+   ],
+   "ci_diag": {
+    "z0": -0.005013277548926657,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos]": {
+   "value": 513.0,
+   "ci95": [
+    442.0,
+    596.4067679231916
+   ],
+   "ci_diag": {
+    "z0": 0.04889873121265639,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos,excl15]": {
+   "value": 0.8478634900714531,
+   "ci95": [
+    0.8161966567401809,
+    0.876755802267994
+   ],
+   "ci_diag": {
+    "z0": -0.01378689226308428,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos,excl15]": {
+   "value": 0.6316146529244845,
+   "ci95": [
+    0.6131730463411085,
+    0.6396181517625891
+   ],
+   "ci_diag": {
+    "z0": -0.9326513718458571,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos,excl15]": {
+   "value": 134.0,
+   "ci95": [
+    113.10158610722584,
+    153.090795981753
+   ],
+   "ci_diag": {
+    "z0": -0.008146632003740304,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos,excl15]": {
+   "value": 0.9445666867297503,
+   "ci95": [
+    0.9414963586062142,
+    0.947541192444992
+   ],
+   "ci_diag": {
+    "z0": 0.005013277548926657,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos,excl15]": {
+   "value": 469.0,
+   "ci95": [
+    402.0,
+    553.0
+   ],
+   "ci_diag": {
+    "z0": 0.060195411728956635,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  }
+ },
+ "status": "incomplete",
+ "notes": "B-02 PT100 FinalM_1 nivel medio trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_HOTA fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; manifiesto sin control pHash",
+ "checks": {
+  "baseline_eligible": false,
+  "deterministic": true
+ },
+ "control_f": {
+  "metric": "track_IDF1[excl15]",
+  "threshold": 0.95,
+  "value": 0.050169018075825356,
+  "applies": false,
+  "met": null,
+  "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
+ },
+ "control_c": {
+  "metric": "track_IDF1[tramos,excl15]",
+  "threshold": 0.95,
+  "value": 0.8478634900714531,
+  "applies": false,
+  "met": null,
+  "warning": "control (c) no cumplido o no aplicable: la identidad por tramos no está validada con esta fila"
+ },
+ "manifest": {
+  "path": "benchmarks/manifests/PT100-z17020011-FM@v1.json",
+  "sha256": "b335410c1b656139eddac7d5bcbe8a2320decbc62cfca00cad1b7a9b058e038a"
+ },
+ "env": {
+  "python": "3.13.18",
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "deps": {
+   "source": "pip-freeze",
+   "sha256": "df22f662f0b2a2e83892c5a53cc29c237646a3bf9460a39ba837d58766ec90ca",
+   "count": 36
+  },
+  "seeds": {
+   "simdet": 132,
+   "bootstrap": 132
+  }
+ },
+ "gt_identity": {
+  "method": "image",
+  "seed_frame": 0,
+  "frames": 53953,
+  "players_per_frame_hist": {
+   "0": 66,
+   "2": 8,
+   "3": 367,
+   "4": 53508,
+   "5": 4
+  },
+  "frames_not_4_players": 445,
+  "frames_ambiguous_lt_1m": 242,
+  "ambiguous_threshold_m": 1.0,
+  "window_frames": 15,
+  "frames_excluded_by_windows": 2721,
+  "gt_discontinuities": 98,
+  "discontinuity_threshold_m": 1.5,
+  "gt_discontinuities_consecutive": 98,
+  "gt_discontinuities_across_gaps": 0,
+  "gt_segments": {
+   "n": 99,
+   "min_len": 1,
+   "median_len": 402.0,
+   "lt_30f": 3
+  },
+  "discontinuities_first": [
+   848,
+   1361,
+   2335,
+   2526,
+   2739,
+   3141,
+   3273,
+   3732,
+   4260,
+   5191
+  ],
+  "cuts_outside_windows_at_discontinuity": 140,
+  "cuts_by_cause": {
+   "iou": 123,
+   "margen": 94,
+   "hueco": 380,
+   "salto": 98
+  },
+  "cuts_total": 695,
+  "cuts_outside_windows_by_cause": {
+   "iou": 90,
+   "margen": 69,
+   "hueco": 0,
+   "salto": 73
+  },
+  "cuts_outside_windows": 232,
+  "unlabeled_players": 4,
+  "agreement_idf1_vs_metric_link": 0.3782678409592638
+ },
+ "outside_extent": {
+  "gt_positions": 215169,
+  "outside_extent": 2621,
+  "fraction_outside": 0.01218112274537689
+ },
+ "tracker_diag": {
+  "camera_recovered": true,
+  "detections_with_track_id": 204352,
+  "ground_position_none": 0,
+  "position_error_m": {
+   "n": 201305,
+   "median": 0.2716808943049308,
+   "p95": 0.38810215938344433
+  },
+  "ignored_gt": 2622,
+  "ignored_pred": 2534,
+  "segmented_idf1": {
+   "breaks": 98,
+   "segments": 99,
+   "idf1": 0.8459739601559012,
+   "idf1_excl15": 0.8478634900714531,
+   "first_frame": 0
+  },
+  "gt_side_changes": [
+   {
+    "frame": 5823,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 5826,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 12098,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 12098,
+    "team": "T2",
+    "new_side": "far"
+   },
+   {
+    "frame": 22910,
+    "team": "T1",
+    "new_side": "far"
+   },
+   {
+    "frame": 22910,
+    "team": "T2",
+    "new_side": "near"
+   },
+   {
+    "frame": 24145,
+    "team": "T1",
+    "new_side": "near"
+   },
+   {
+    "frame": 24145,
+    "team": "T2",
+    "new_side": "far"
+   }
+  ]
+ },
+ "levels": {
+  "cero": {
+   "name": "cero",
+   "box_sigma": 0.0,
+   "kp_sigma": 0.0,
+   "miss_rate": 0.0,
+   "miss_burst": 1.0,
+   "fp_rate": 0.0
+  },
+  "medio": {
+   "name": "medio",
+   "box_sigma": 0.02,
+   "kp_sigma": 0.01,
+   "miss_rate": 0.05,
+   "miss_burst": 5.0,
+   "fp_rate": 0.2
+  },
+  "fuerte": {
+   "name": "fuerte",
+   "box_sigma": 0.05,
+   "kp_sigma": 0.025,
+   "miss_rate": 0.15,
+   "miss_burst": 15.0,
+   "fp_rate": 1.0
+  }
+ },
+ "seed": 132,
+ "level": "medio",
+ "tracker": "trackers-ByteTrack",
+ "b_y": 20.0,
+ "convention": {
+  "source": "T-234 (audit_t234 de research/inventory/datasets.json)",
+  "A": [
+   [
+    1,
+    0
+   ],
+   [
+    0,
+    -1
+   ]
+  ],
+  "b": [
+   0.0,
+   20.0
+  ],
+  "p_ours": "A·p_pt + b",
+  "gt_position_error": "sin error publicado (T-132)"
+ },
+ "bootstrap": {
+  "block_frames": 900,
+  "n_boot": 2000,
+  "seed": 132,
+  "level": 0.95,
+  "hota_note": "los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección óptima de la secuencia completa y HOTA con su alineamiento global, ambos fijos en los remuestreos (recalcularlos sesga el IC al alza); IC percentil con corrección de sesgo (BC) SIN recorte: el punto puede quedar fuera del IC (en HOTA el IC es estrecho y el remuestreo sesgado al alza; ver `ci_diag` por métrica) y no autoriza a concluir diferencias. Exacta es la descomposición aditiva del IDF1, no el IC"
+ },
+ "clip": {
+  "video_frames_at_30fps": 53953,
+  "index_range": [
+   0,
+   53952
+  ],
+  "images_pose_json": 53888,
+  "images_homography_json": 53887,
+  "counts": {
+   "images_pose": 53888,
+   "hom_images": 53887,
+   "hom_entries": 107776,
+   "hom_duplicate_entries": 53889,
+   "loc_keys_without_pose": 0,
+   "pose_without_loc": 4,
+   "hom_to_pose_image_id_offset": {
+    "-1": 53887
+   }
+  },
+  "image_size": [
+   1920,
+   1080
+  ],
+  "extent": [
+   0.0,
+   10.0,
+   0.0,
+   20.0
+  ],
+  "fps": 30.0
+ },
+ "identity_note": "identidad GT DERIVADA (enlace imagen IoU+OKS), no identidad GT de PT100",
+ "frames_evaluated": {
+  "frames[all]": 53953,
+  "blocks[all]": 60,
+  "frames[excl15]": 51232,
+  "blocks[excl15]": 60,
+  "frames[tramos]": 53953,
+  "blocks[tramos]": 60,
+  "frames[tramos,excl15]": 51232,
+  "blocks[tramos,excl15]": 60
+ },
+ "simdet": {
+  "fp_counts": {
+   "fuera": 2738,
+   "reflejo": 2742,
+   "dentro": 5498
+  }
+ },
+ "reid_relabel": "no medido: fuera del alcance de T-132"
+}
