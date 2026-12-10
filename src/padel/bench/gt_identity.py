@@ -10,6 +10,9 @@ movimiento ni metros.
 - Asignación óptima entre las 4 etiquetas y las poses del fotograma (se enumeran todas: óptima y segunda mejor).
 - Corte (se registra fotograma, etiquetas y causa; la identidad sigue con la asignación óptima): `iou` (algún par
   asignado con IoU < 0,3), `margen` (segunda − óptima < 0,1) y `hueco` (el fotograma anterior falta o tenía ≠ 4).
+- T-240: `GTIdentity.breaks` = discontinuidades de la GT (`discontinuities`: salto > 1,5 m contra el último fotograma con
+  jugadores) y un corte `salto` por cada una. Dentro de un tramo la identidad es la de arriba; entre tramos no hay
+  identidad GT continua (las métricas por tramos reetiquetan `(tramo, id)`: `b02.by_segment`).
 - Semilla: primer fotograma con 4 jugadores que separa 2 + 2 por la red con ≥ 0,5 m con TODOS los `b_y` dados; cercana
   = T1 (P1 de menor `x`), lejana = T2 (la regla de `PlayerTracker._try_init`). Pasada hacia delante y hacia atrás.
 - `method="metric"`: mismo esquema con coste = distancia (m) de `location_m`; es un diagnóstico («acuerdo entre
@@ -19,7 +22,7 @@ movimiento ni metros.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from itertools import permutations
+from itertools import pairwise, permutations
 from typing import Any
 
 import numpy as np
@@ -40,7 +43,7 @@ NET_Y = 10.0
 SIDE_MARGIN_M = 1.0
 SIDE_MIN_S = 5.0
 COCO_SIGMAS = np.array([.26, .25, .25, .35, .35, .79, .79, .72, .72, .62, .62, 1.07, 1.07, .87, .87, .89, .89]) / 10
-CAUSES = ("iou", "margen", "hueco")
+CAUSES = ("iou", "margen", "hueco", "salto")  # `salto` (T-240): discontinuidad de la GT, al final: no reordena las demás
 LABEL_NAMES = ("P1", "P2", "P3", "P4")
 
 
@@ -57,6 +60,7 @@ class GTIdentity:
     seed: int
     labels: dict[int, dict[int, int]] = field(default_factory=dict)  # fotograma → {ann_id: etiqueta 0..3 | −1}
     cuts: list[Cut] = field(default_factory=list)
+    breaks: list[int] = field(default_factory=list)  # T-240: primer fotograma de cada tramo continuo de la GT
 
 
 class NoSeedError(ValueError):
@@ -200,6 +204,9 @@ def link(clip, method: str = "image", b_ys: tuple[float, ...] = (20.0,)) -> GTId
                 if j >= 0:
                     last[k] = pl[j]
             ident.labels[t] = lbl
+    ident.breaks = discontinuities(clip)
+    for b in ident.breaks:  # la identidad dentro de cada tramo es la de arriba; tras un salto no hay identidad continua
+        ident.cuts.append(Cut(b, tuple(sorted(v for v in ident.labels.get(b, {}).values() if v >= 0)), "salto"))
     ident.cuts.sort(key=lambda c: (c.frame, CAUSES.index(c.cause)))
     return ident
 
@@ -227,25 +234,49 @@ def ambiguous_frames(clip, threshold_m: float = AMBIGUOUS_M) -> list[int]:
     return out
 
 
-def discontinuities(clip, threshold_m: float = DISCONTINUITY_M) -> list[int]:
-    """Fotogramas `b` (primero de un tramo nuevo) tal que entre `b − 1` y `b` los jugadores se «teletransportan»: el
-    emparejamiento óptimo por distancia (rectangular, sin etiquetas) tiene un par a más de `threshold_m`. A 30 fps
-    1,5 m son 45 m/s: no es movimiento, es un corte de cámara, una repetición o un error de etiquetado. Sin
-    jugadores en alguno de los dos fotogramas no se juzga."""
+def discontinuity_pairs(clip, threshold_m: float = DISCONTINUITY_M) -> list[tuple[int, int]]:
+    """Pares `(b, a)`: `b` = primer fotograma de un tramo nuevo y `a` = último fotograma anterior CON jugadores.
+
+    Entre `a` y `b` los jugadores se «teletransportan»: el emparejamiento óptimo por distancia (rectangular, sin
+    etiquetas) tiene un par a más de `threshold_m`. A 30 fps 1,5 m son 45 m/s: no es movimiento, es un corte de cámara,
+    una repetición o un error de etiquetado. T-240: los fotogramas vacíos no ocultan un salto (se compara con el último
+    fotograma con jugadores, `b − a ≥ 1`); el umbral es fijo (no se escala con `b − a`: conservador, un hueco largo casi
+    siempre parte)."""
     from scipy.optimize import linear_sum_assignment
 
-    out = []
-    for b in range(clip.lo + 1, clip.hi + 1):
-        a, c = clip.frames.get(b - 1, []), clip.frames.get(b, [])
-        if not a or not c:
+    out: list[tuple[int, int]] = []
+    prev: tuple[int, np.ndarray] | None = None
+    for b in range(clip.lo, clip.hi + 1):
+        c = clip.frames.get(b, [])
+        if not c:
             continue
-        A = np.array([p.loc for p in a], float)
         B = np.array([p.loc for p in c], float)
-        d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=-1)
-        r, k = linear_sum_assignment(d)
-        if float(d[r, k].max()) > threshold_m:
-            out.append(b)
+        if prev is not None:
+            a, A = prev
+            d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=-1)
+            r, k = linear_sum_assignment(d)
+            if float(d[r, k].max()) > threshold_m:
+                out.append((b, a))
+        prev = (b, B)
     return out
+
+
+def discontinuities(clip, threshold_m: float = DISCONTINUITY_M) -> list[int]:
+    """Fotogramas `b` (primero de un tramo nuevo), ordenados; ver `discontinuity_pairs`."""
+    return [b for b, _ in discontinuity_pairs(clip, threshold_m)]
+
+
+def segment_of(frame_idx, breaks) -> np.ndarray:
+    """Tramo de cada fotograma: nº de cortes `≤ frame_idx` (un corte `b` es el primer fotograma de su tramo)."""
+    idx = np.asarray(frame_idx, dtype=np.int64)
+    cut = np.asarray(sorted(set(breaks)), dtype=np.int64)
+    return np.searchsorted(cut, idx, side="right") if cut.size else np.zeros(idx.shape, dtype=np.int64)
+
+
+def segment_lengths(lo: int, hi: int, breaks) -> list[int]:
+    """Longitud (en fotogramas de `[lo, hi]`) de cada tramo continuo."""
+    edges = [lo, *sorted(b for b in set(breaks) if lo < b <= hi), hi + 1]
+    return [b - a for a, b in pairwise(edges)]
 
 
 def exclusion_mask(lo: int, hi: int, special, radius: int = WINDOW_FRAMES) -> np.ndarray:
@@ -320,7 +351,10 @@ def report(clip, ident: GTIdentity, other: GTIdentity | None = None, b_y: float 
     not4 = count_not4(clip)
     amb = ambiguous_frames(clip)
     excluded = exclusion_mask(clip.lo, clip.hi, set(not4) | set(amb))
-    brk = discontinuities(clip)
+    pairs = discontinuity_pairs(clip)
+    brk = [b for b, _ in pairs]
+    consecutive = sum(1 for b, a in pairs if b - a == 1)
+    lens = segment_lengths(clip.lo, clip.hi, brk)
     by_cause = {c: 0 for c in CAUSES}
     outside = {c: 0 for c in CAUSES}
     for c in ident.cuts:
@@ -339,9 +373,12 @@ def report(clip, ident: GTIdentity, other: GTIdentity | None = None, b_y: float 
         "ambiguous_threshold_m": AMBIGUOUS_M, "window_frames": WINDOW_FRAMES,
         "frames_excluded_by_windows": int(excluded.sum()),
         "gt_discontinuities": len(brk), "discontinuity_threshold_m": DISCONTINUITY_M,
+        "gt_discontinuities_consecutive": consecutive, "gt_discontinuities_across_gaps": len(brk) - consecutive,
+        "gt_segments": {"n": len(lens), "min_len": min(lens), "median_len": float(np.median(lens)),
+                        "lt_30f": sum(1 for n in lens if n < 30)},
         "discontinuities_first": brk[:10],
         "cuts_outside_windows_at_discontinuity": sum(
-            1 for c in ident.cuts if c.frame in set(brk) and not excluded[c.frame - clip.lo]),
+            1 for c in ident.cuts if c.cause != "salto" and c.frame in set(brk) and not excluded[c.frame - clip.lo]),
         "cuts_by_cause": by_cause, "cuts_total": len(ident.cuts),
         "cuts_outside_windows_by_cause": outside, "cuts_outside_windows": sum(outside.values()),
         "unlabeled_players": unlabeled,
