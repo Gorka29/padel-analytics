@@ -316,6 +316,34 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) Antes de cambiar el valor por defecto de `appearance`, `tests/test_tracking_players.py` pasa con
   `appearance=True` y descriptores ruidosos sin tocar sus aserciones; y la apariencia no se enciende por defecto
   mientras T-243(9) siga abierto.
+  **Precisión (PO, cierre del sprint 20, 2026-12-10), criterio medible para QA.** Entra en el sprint 21. Cifras
+  antes/después en `docs/progress/T-244.md`; «geometría» = `--descriptors ninguno` en `main` al partir. Las métricas son
+  las de T-009 por celda (casos con error y detecciones perdidas de la columna de hoy, `origen` en casos y fotogramas)
+  en las 12 celdas del barrido (4 escenarios × 0/1/2 px), semillas 0–19.
+  (a1) **Control de identidad del modo:** con peso de mezcla 0 y correlación de pareja 0, el modo «contaminado» da
+  exactamente la salida de `ruidosos` (test en el mismo proceso). Dos ejecuciones del barrido con el modo dan la misma
+  salida (`diff` vacío).
+  (a2) **El modo contamina de verdad:** el diario da el acierto del descriptor suelto (asignado al latente más cercano)
+  por separado en las detecciones con vecino a < 0,7 m y en el resto. En las primeras tiene que ser al menos 10 puntos
+  más bajo que en las segundas; si no, se sube el peso **antes** de medir (b) y el diario lo dice.
+  (b1) **Varias realizaciones:** 8 (r = 0–7, semilla de descriptores `seed + 1000·r`, como en T-009), con la media y el
+  máximo por celda frente a geometría.
+  (b2) **Regla de decisión, fijada antes de medir.** La apariencia «merece la pena» si se cumplen las tres:
+  - en `cruce_ocluido` 2 px y en `coinciden` 2 px, la media de `origen` (casos) sobre las 8 realizaciones es menor
+    que la de geometría;
+  - en esas dos celdas, al menos 6 de las 8 realizaciones son ≤ geometría;
+  - ninguna de las 12 celdas tiene la media de `origen` por encima de geometría.
+  Si no se cumplen, el resultado es «no merece la pena» y se escribe así. **Las dos salidas cierran la tarea `[x]`:**
+  lo que se entrega es la medida, no un resultado concreto.
+  (d1) **Recalibración y reserva de QA.** `appearance_sep_lo` y `swap_min_mean` se eligen con las semillas 0–19 y su
+  tabla va al diario. QA repite (b2) con esos valores en las semillas 20–59 con 8 realizaciones, sin que el
+  desarrollador las haya medido. Si la reserva da otra salida que 0–19, vale la de la reserva y el diario lo dice.
+  (e1) **La apariencia sigue apagada:** en esta tarea `appearance` sigue `False` por defecto (test), sea cual sea el
+  resultado. Encenderla es otra tarea y necesita T-243(9).
+  (g) **Sin regresión:** `tests/test_tracking_players.py` y los tests de T-009 en verde sin tocar sus aserciones. CPU
+  de `track_players` con el modo contaminado ≤ 2× sin descriptores en el rally de 60 s (mediana de 5).
+  Al cerrarse, el PO cita la salida de (b2) en el cierre de sprint y propone al usuario qué hacer con el `#hold` de
+  T-243 (quitar `#hold` es decisión del usuario).
 - [ ] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002) #hold
   Alta (PO, 2026-12-10, SCRUM-138). `#hold` hasta que T-244 diga si la apariencia merece la pena (el PO lo quita al
   cerrar T-244 si la cifra con descriptor realista mejora a la geometría pura). Los puntos (1)–(12), con su escenario
@@ -324,6 +352,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   citada en `docs/progress/T-243.md`) y, si falla, la corrección con el escenario en verde, sin empeorar ninguna de
   las 9 celdas de T-009 (casos con error y detecciones perdidas, semillas 0–19) ni los tests de T-002. El punto (9)
   se mide a 15 y 25 fps.
+  **Precisión (PO, cierre del sprint 20, 2026-12-10).** Quitar `#hold` es decisión del usuario, no del PO. Donde arriba
+  dice «el PO lo quita», hay que leer que el PO cita la salida de la regla (b2) de T-244 y propone quitarlo, y que lo
+  quita el usuario.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
@@ -477,6 +508,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (sin PT100).
   - **Cierre de T-132.** El PR de T-240 marca también T-132 `[x]`, con una línea que cite el (c) medido. Así las dos
     casillas cuentan en el mismo merge.
+  **Tarea nueva T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de
+  `simdet`** (PO, cierre del sprint 20, 2026-12-10; alta pendiente de su clave de Jira, sin casilla; deps: T-240). Sale
+  del «siguiente paso» de `docs/progress/T-240.md`. A nivel cero no hay FP simulados, y aun así salen 210 F / 273 M
+  (nuestro tracker) y 308 / 446 (ByteTrack) sin la causa desglosada. Además, el IC95 sólo recoge la variación por
+  bloques, no la de la semilla de `simdet`. Todo en CPU, sin vídeo, con `labels.zip` y el venv aislado de T-240, y sin
+  tocar `src/padel/tracking/`. Si el carril no tiene los datos: `[~]` con `#data`. Criterio:
+  (a) **Desglose de los FP a nivel cero.** Cada FP `[tramos]` de los 4 casos (2 trackers × 2 clips, `b_y` = 20) cae en
+     una sola causa, de una lista que se declara en el diario (p. ej. «fotograma con < 4 jugadores en la GT», «junto a
+     un salto de la GT a ±15 f», «pareja a > 0,5 m por sesgo de `b_y`», «otro»). La suma por causa da exactamente el FP
+     del JSON. Un test sintético con un FP de cada causa da la causa correcta.
+  (b) **Variación por semilla.** `simdet` con las semillas 0–4 en `medio` y `fuerte` para los 2 trackers y los 2
+     clips. Por cada fila, el diario da la media, el mínimo y el máximo de IDF1 `[tramos]` sobre las 5 semillas, junto al
+     IC95 por bloques de la semilla 0. También dice si el orden de los dos trackers por IDF1 `[tramos]` cambia con
+     alguna semilla, y en qué celdas.
+  (c) **Sin cambios en lo medido.** Los 14 JSON de T-240 no cambian (la semilla 0 es la de T-240). Dos ejecuciones
+     dan la misma salida, desde un árbol limpio (`git.dirty: false`), y `git diff origin/main -- src/padel/tracking`
+     sale vacío.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)

@@ -1,7 +1,7 @@
 {
-  "id": 20,
-  "goal": "Cerrar el B-02 de tracking con datos reales y los datos buenos que aún anula la limpieza de pelota. T-240: IDF1/HOTA/IDsw con biyección por tramo continuo de la GT de PadelTracker100, para nuestro tracker y trackers-ByteTrack en 3 niveles y 2 clips, con IC95. El control es IDF1 por tramos [excl15] ≥ 0,95 por clip a nivel cero, y al cerrarse T-132 pasa a [x]. Todo en CPU, sin vídeo y sin tocar el tracker. T-233: devolver los datos buenos que se anulan en tramos cortos entre outliers (burst_short con 3 y con 2 outliers por debajo de main) sin empeorar power, burst_eval, trim ni la CPU frente a main al partir. Todo en padel.sim.",
+  "id": 21,
+  "goal": "Decidir con un descriptor simulado realista si la asociación por apariencia de T-009 merece la pena. T-244: modo «contaminado» de add_descriptors (mezcla con el vecino a < 0,7 m en rachas y componente común por pareja), comprobado con un control de identidad (peso 0 = ruidosos) y con el acierto del descriptor suelto al menos 10 puntos más bajo cerca de un vecino. Barrido de las 12 celdas, semillas 0–19, con 8 realizaciones, y regla de decisión (b2) fijada antes de medir: el resultado «merece la pena» o «no merece la pena» cierra la tarea. QA repite la regla en la reserva 20–59. La apariencia sigue apagada por defecto. Todo en CPU con padel.sim.",
   "start": "2026-12-10",
   "end": "2026-12-17",
-  "tasks": ["T-240", "T-233"]
+  "tasks": ["T-244"]
 }
