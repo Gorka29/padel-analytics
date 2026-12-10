@@ -350,7 +350,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de `track_players` con el modo contaminado ≤ 2× sin descriptores en el rally de 60 s (mediana de 5).
   Al cerrarse, el PO cita la salida de (b2) en el cierre de sprint y propone al usuario qué hacer con el `#hold` de
   T-243 (quitar `#hold` es decisión del usuario).
-- [ ] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002) #hold
+- [ ] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
   Alta (PO, 2026-12-10, SCRUM-138). `#hold` hasta que T-244 diga si la apariencia merece la pena (el PO lo quita al
   cerrar T-244 si la cifra con descriptor realista mejora a la geometría pura). Los puntos (1)–(12), con su escenario
   de `padel.sim` y su arreglo candidato, están en las notas de T-009. `deps: T-002` por el mismo motivo que T-244.
@@ -361,6 +361,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Precisión (PO, cierre del sprint 20, 2026-12-10).** Quitar `#hold` es decisión del usuario, no del PO. Donde arriba
   dice «el PO lo quita», hay que leer que el PO cita la salida de la regla (b2) de T-244 y propone quitarlo, y que lo
   quita el usuario.
+  **Precisión (PO, 2026-12-10, decisión del usuario).** Se quita el `#hold`: T-244 está cerrada y su regla (b2) en la
+  reserva (semillas 20–59, la que vale por (d1)) dice que la apariencia **merece la pena** (en 0–19 salió «no merece la
+  pena», dato secundario). Entra en el alcance de esta tarea el aviso de T-244, como punto a cubrir antes de encender la
+  apariencia (sigue apagada por defecto): en el escenario `coinciden`, con apariencia casi todos los casos tienen error
+  de identidad (39,75–40/40 en la reserva; 19,1/20 frente a 3/20 de la geometría a 0 px en 0–19). El criterio de
+  arriba no cambia.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
