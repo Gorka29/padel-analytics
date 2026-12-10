@@ -148,8 +148,16 @@ DESC_DIM = 16  # dimensión del descriptor de apariencia simulado
 DESC_LATENT_SEED = 9  # semilla de los latentes: el latente i es fijo por índice de persona
 DESC_SIGMA = 2.0  # ruido ("ruidoso"): ‖ruido‖ ≈ σ frente a latente de norma 1 → vecino más cercano ≈ 82 % entre 4
 DESC_MISLEAD_P = 0.1  # fracción de detecciones "engañosas" con el latente de otra persona
-DESC_MODES = ("ninguno", "ruidosos", "no_informativos", "no_informativos_ruido", "enganosos")
+DESC_MODES = ("ninguno", "ruidosos", "no_informativos", "no_informativos_ruido", "enganosos", "contaminado")
 _DESC_NEUTRAL = 999  # índice del latente compartido por los controles no informativos
+
+# Modo `contaminado` (T-244): descriptor más realista que `ruidosos`.
+DESC_CONTAM_R_M = 0.7  # radio de vecino (m) = PERSON_WIDTH: a menos, las cajas se solapan
+DESC_CONTAM_W = 0.35  # peso de mezcla con el latente del vecino durante una racha
+DESC_CONTAM_ON_S = 0.3  # duración media (s) de una racha de contaminación
+DESC_CONTAM_OFF_S = 0.1  # duración media (s) del hueco entre rachas mientras siguen cerca (~75 % contaminado)
+DESC_TEAM_RHO = 0.6  # fracción del latente común a la pareja (correlación declarada entre compañeros)
+DESC_TEAM_LATENT = 2000  # índice base de los latentes comunes: T1 = desc_latent(2000), T2 = desc_latent(2001)
 
 
 def desc_latent(i: int) -> np.ndarray:
@@ -158,10 +166,82 @@ def desc_latent(i: int) -> np.ndarray:
     return v / np.linalg.norm(v)
 
 
-def add_descriptors(frames, mode: str, seed: int, n_people: int):
+def desc_latents(n_people: int, rho: float = DESC_TEAM_RHO) -> np.ndarray:
+    """Latentes `(n_people, D)` con componente común por pareja (T-244).
+
+    Para `i < 4`: `sqrt(1-rho)·desc_latent(i) + sqrt(rho)·desc_latent(DESC_TEAM_LATENT + i // 2)`
+    (0,1 = T1; 2,3 = T2). Sin renormalizar: con `rho == 0` es exactamente `desc_latent(i)`.
+    Para `i >= 4` (público), `desc_latent(i)` sin componente."""
+    out = np.empty((n_people, DESC_DIM))
+    for i in range(n_people):
+        if i < 4:
+            out[i] = np.sqrt(1 - rho) * desc_latent(i) + np.sqrt(rho) * desc_latent(DESC_TEAM_LATENT + i // 2)
+        else:
+            out[i] = desc_latent(i)
+    return out
+
+
+def _neighbor(people_xy, k: int, i: int):
+    """Vecino más cercano `(n, d)` de la persona `i` en el fotograma `k` (posición real, finita), o None."""
+    if np.isnan(people_xy[i][k]).any():
+        return None
+    best = None
+    for n, xy in enumerate(people_xy):
+        if n == i or np.isnan(xy[k]).any():
+            continue
+        d = float(np.linalg.norm(xy[k] - people_xy[i][k]))
+        if best is None or d < best[1]:
+            best = (n, d)
+    return best
+
+
+def contamination_states(frames, people_xy, seed: int) -> list[set[tuple[int, int]]]:
+    """Cadena de Markov de dos estados por par no ordenado `(i, j)`, `i < j` (T-244).
+
+    Por fotograma, para cada par a < DESC_CONTAM_R_M (orden de pares, un `random()` por par y fotograma): apagado se
+    enciende con `1-exp(-dt/OFF_S)`, encendido se apaga con `1-exp(-dt/ON_S)` (`dt` = diferencia de `fd.t`, en s).
+    Un par que deja de estar cerca se apaga. Devuelve por fotograma el conjunto de pares encendidos.
+    `default_rng((seed, 0xC0))`, independiente del generador de ruido."""
+    rng = np.random.default_rng((seed, 0xC0))
+    n = len(people_xy)
+    ts = [fd.t for fd in frames]
+    on: set[tuple[int, int]] = set()
+    out = []
+    for k in range(len(frames)):
+        if k > 0:
+            dt = ts[k] - ts[k - 1]
+        elif len(ts) > 1:
+            dt = ts[1] - ts[0]
+        else:
+            dt = 1.0 / FPS
+        p_on = 1 - np.exp(-dt / DESC_CONTAM_OFF_S)
+        p_off = 1 - np.exp(-dt / DESC_CONTAM_ON_S)
+        new: set[tuple[int, int]] = set()
+        for i in range(n):
+            for j in range(i + 1, n):
+                a, b = people_xy[i][k], people_xy[j][k]
+                if np.isnan(a).any() or np.isnan(b).any() or float(np.linalg.norm(a - b)) >= DESC_CONTAM_R_M:
+                    continue
+                u = rng.random()
+                if (i, j) in on:
+                    if u >= p_off:
+                        new.add((i, j))
+                elif u < p_on:
+                    new.add((i, j))
+        on = new
+        out.append(set(on))
+    return out
+
+
+def add_descriptors(frames, mode: str, seed: int, n_people: int, *, people_xy=None,
+                    mix_w: float = DESC_CONTAM_W, rho: float = DESC_TEAM_RHO):
     """Pone `embedding` a cada detección según el origen real (`track_id`, ver `detections(tag_origin=True)`).
 
     - `ninguno`: no hace nada.
+    - `contaminado` (T-244): exige `people_xy` (una matriz `(T, 2)` con la posición REAL por índice de origen).
+      `e = (1-a)·l_i + a·l_n + DESC_SIGMA·N(0, I/D)`, con `l = desc_latents(n_people, rho)` y `a = mix_w` mientras
+      la cadena del par `{i, n}` (vecino a < DESC_CONTAM_R_M) está encendida (`contamination_states`), 0 si no.
+      Con `mix_w=0` y `rho=0` es bit a bit `ruidosos`. Ruido: `default_rng((seed, 0xA9))`, como `ruidosos`.
     - `ruidosos`: latente[origen] + DESC_SIGMA·N(0, I/D), `default_rng((seed, 0xA9))`.
     - `enganosos`: como `ruidosos`, pero con p = DESC_MISLEAD_P usa el latente de otra persona
       (uniforme entre las demás), `default_rng((seed, 0xBAD))`.
@@ -172,13 +252,26 @@ def add_descriptors(frames, mode: str, seed: int, n_people: int):
         raise ValueError(f"modo de descriptor desconocido: {mode}")
     if mode == "ninguno":
         return frames
+    latents = states = None
+    if mode == "contaminado":
+        if people_xy is None or len(people_xy) != n_people or any(len(p) != len(frames) for p in people_xy):
+            raise ValueError("contaminado exige people_xy con n_people entradas y la longitud de frames")
+        latents = desc_latents(n_people, rho)
+        states = contamination_states(frames, people_xy, seed)
     rng = np.random.default_rng((seed, 0xBAD if mode == "enganosos" else 0xA9))
-    for fd in frames:
+    for k, fd in enumerate(frames):
         for det in fd.players:
             if det.track_id is None:
                 raise ValueError("add_descriptors necesita detections(..., tag_origin=True)")
             noise = DESC_SIGMA * rng.normal(size=DESC_DIM) / np.sqrt(DESC_DIM)
             who = det.track_id
+            if mode == "contaminado":
+                nb = _neighbor(people_xy, k, who)
+                emb = latents[who]
+                if nb is not None and nb[1] < DESC_CONTAM_R_M and (min(who, nb[0]), max(who, nb[0])) in states[k]:
+                    emb = (1 - mix_w) * latents[who] + mix_w * latents[nb[0]]
+                det.embedding = (emb + noise).tolist()
+                continue
             if mode == "enganosos":
                 swap, alt = rng.random() < DESC_MISLEAD_P, int(rng.integers(max(n_people - 1, 1)))
                 if swap:
@@ -191,6 +284,24 @@ def add_descriptors(frames, mode: str, seed: int, n_people: int):
                 emb = desc_latent(who) + noise
             det.embedding = emb.tolist()
     return frames
+
+
+def descriptor_accuracy(frames, people_xy, n_people: int, rho: float = DESC_TEAM_RHO) -> dict:
+    """Acierto del descriptor suelto (T-244, a2): cada detección con `embedding` se asigna al latente más
+    cercano (euclídea) de `desc_latents(n_people, rho)` y se compara con su origen. «Cerca» = tiene vecino a
+    < DESC_CONTAM_R_M (haya o no racha encendida); «resto» = las demás."""
+    lat = desc_latents(n_people, rho)
+    out = {"near_ok": 0, "near_n": 0, "rest_ok": 0, "rest_n": 0}
+    for k, fd in enumerate(frames):
+        for det in fd.players:
+            if det.embedding is None:
+                continue
+            nb = _neighbor(people_xy, k, det.track_id)
+            key = "near" if nb is not None and nb[1] < DESC_CONTAM_R_M else "rest"
+            ok = int(np.argmin(np.linalg.norm(lat - np.asarray(det.embedding), axis=1))) == det.track_id
+            out[key + "_n"] += 1
+            out[key + "_ok"] += ok
+    return out
 
 
 def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.5) -> dict:
