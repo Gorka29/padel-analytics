@@ -324,8 +324,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cámara real < 0,05 m de mediana en puntos medidos sobre la pista.
   En T-027 el mismo desplazamiento baja los botes al 80 % y las paredes al 50 %.
   Numerada T-008 en `auto/dev`; renumerada al integrar (T-008 ya era la validación de la calibración).
-- [~] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
-  **Bloqueada (desarrollador, 2026-12-09); falta para `[x]`:** (1) «trackers-ByteTrack»: **medido** con `trackers==2.7.1`
+- [x] T-132 — B-02: benchmark de tracking sobre las posiciones GT de PadelTracker100 (deps: T-130, T-131, T-002, T-234)
+  **Cerrada con T-240 (desarrollador, 2026-12-10):** el control que faltaba es el (c) de T-240 y se cumple con las
+  cifras de `benchmarks/results/2026-12-10_B-02-PT100-*`: IDF1 por tramos `[tramos,excl15]`, nivel cero, `b_y` = 20,
+  **0,9887 (F) y 0,9866 (M)** frente a ≥ 0,95 (`extra.control_c`, `met: true`). Detalle en `docs/progress/T-240.md`.
+  Historia de la rama (2026-12-09), ya resuelta con T-240: **Bloqueada; faltaba para `[x]`:** (1) «trackers-ByteTrack»: **medido** con `trackers==2.7.1`
   real en el venv aislado `datasets/venvs/trackers-2.7.1` y JSON con árbol limpio (`git.dirty: false`); resuelto;
   (2) el control (f) no se cumple:
   IDF1 `[excl15]` nivel cero 0,341 (F) / 0,344 (M) < 0,95 porque la GT tiene discontinuidades (77 / 98 saltos
@@ -406,7 +409,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   determinismo (dos `score` dan los mismos JSON) se verifica si el carril tiene `datasets/pt100`; si falta, QA lo
   apunta como «no verificado por falta de datos locales», no como fallo, porque ya se reprodujo en aecd568 y en las
   ejecuciones del desarrollador. T-132 pasa a `[x]` cuando se cierre T-240.
-- [ ] T-240 — B-02 con identidad por tramos continuos de la GT (deps: T-234)
+- [x] T-240 — B-02 con identidad por tramos continuos de la GT (deps: T-234)
+  **Hecha (desarrollador, 2026-12-10); cifras en `docs/progress/T-240.md` y `docs/benchmarks/BASELINE_RESULTS.md`:**
+  (a) saltos de la GT F 77 + 0 a través de huecos, M 98 + 0 (78 y 99 tramos); (b) 14 JSON (2 trackers × 3 niveles × 2
+  clips + 2 de `b_y` estimado) con IDF1, HOTA, IDsw, FP y MOTA con IC95; (c) IDF1 `[tramos,excl15]` 0,9887 F / 0,9866 M
+  ≥ 0,95; (d) FP simulados dentro de pista (½ del total), FP y MOTA en la tabla; (e) dos `score` idénticos 14/14,
+  `git.dirty: false`. `src/padel/tracking/` sin cambios. T-132 pasa a `[x]` en el mismo PR.
   Alta (PO, 2026-12-09, SCRUM-135). Contexto en las notas de T-132 («Decisiones (PO, groom del sprint 19)»).
   **No se diseña ni entra en sprint hasta que el PR #89 de T-132 esté mergeado**, porque usa su código. T-132 no va
   en `deps`: se cierra `[~]` y sólo pasa a `[x]` al cerrarse esta tarea, así que como dependencia la bloquearía para
