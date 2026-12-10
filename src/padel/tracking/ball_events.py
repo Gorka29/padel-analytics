@@ -144,6 +144,17 @@ class EventParams:
     # T-236: hueco máximo (fotogramas, por lado; como `burst_max_frames` depende de los fps) de la coherencia.
     burst_coherence_gap_max: int = 3
     burst_side_gap: int = 1
+    # T-233: continuidad de la caja (False reproduce `main` bit a bit, sin entrar en la rama nueva; sólo actúa con
+    # `burst_coherence_guard`). Una «caja» de datos buenos entre outliers en un tramo corto sigue la trayectoria que
+    # une sus dos lados: con un hueco (g1, g2) junto a los bordes (de `burst_coherence_gap` a `burst_continuity_gap_max`
+    # fotogramas, y distinto de (g, g) sólo si lo que quita de más son outliers) se ajustan, sólo con los dos lados,
+    # P = polinomio de grado `burst_poly_deg` y K = P + un pico libre con el nudo dentro de un lado (nunca en la caja);
+    # se rechaza la caja si, con los DOS modelos, más de la mitad de sus válidas están a < Δ/2 de la trayectoria
+    # interpolada (la ráfaga real queda a Δ). Los dos modelos a la vez, el hueco sólo sobre outliers y el máximo 2 se
+    # eligieron viendo (c), la reserva 104-107 y `burst_count` (con 3 la reserva L10 baja a 33); el ½·Δ y la mayoría
+    # son los de T-229. El hueco va en fotogramas (depende de los fps, como `burst_max_frames`).
+    burst_continuity_guard: bool = True
+    burst_continuity_gap_max: int = 2
     # Factor tangencial κ del rebote (rozamiento) que se prueba en la búsqueda. Con (1.0,)
     # (sin rozamiento, como el simulador) se cumple T-003; con rozamiento real el recall de
     # botes cae (κ=0,85 → ~45 %, κ=0,7 → ~35 %) y ni dejar libres las tangenciales ni una
@@ -628,6 +639,57 @@ def _box_coherent(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, sigma
     return False
 
 
+def _box_on_trajectory(t, uv, idx, a: int, b: int, dt: float, prm: EventParams, delta: float) -> bool:
+    """¿Rechazar la caja (a, b] porque sus válidas siguen la trayectoria interpolada entre sus dos lados? (T-233).
+    True = rechazar. Para cada hueco (g1, g2), `g <= g1, g2 <= burst_continuity_gap_max` (los distintos de (g, g) sólo
+    si lo que quitan de más son outliers, `_gap_frames_are_outliers`), ajusta con las `k` válidas de cada lado P
+    (polinomio de grado `burst_poly_deg`) y K (P + pico libre con el nudo entre dos válidas del mismo lado, el de menor
+    RSS) y rechaza si, con los dos, más de la mitad de las válidas de la caja están a < Δ/2. Un lado con
+    < `min_side` válidas no se juzga (se salta la combinación)."""
+    g = prm.burst_coherence_gap
+    gmax = prm.burst_continuity_gap_max
+    inbox = idx[(idx > a) & (idx <= b)]
+    if len(inbox) == 0:
+        return False
+    for g1 in range(g, gmax + 1):
+        for g2 in range(g, gmax + 1):
+            if (g1, g2) != (g, g) and not _gap_frames_are_outliers(t, uv, idx, a, b, dt, prm, delta, g, g1, g2):
+                continue
+            nl_all = int((idx <= a - g1).sum())
+            nr_all = int((idx > b + g2).sum())
+            if nl_all < prm.min_side or nr_all < prm.min_side:
+                continue
+            left = idx[idx <= a - g1][-prm.k :]
+            right = idx[idx > b + g2][: prm.k]
+            s = np.r_[left, right]
+            tbar = t[s].mean()
+            ts = (t[s] - tbar) / dt
+            tq = (t[inbox] - tbar) / dt
+            B = _burst_base(ts, prm.burst_poly_deg)
+            Bq = _burst_base(tq, prm.burst_poly_deg)
+            Y = uv[s]
+            half = 0.5 * len(inbox)
+            pred_p = Bq @ np.linalg.lstsq(B, Y, rcond=None)[0]
+            if int((np.linalg.norm(uv[inbox] - pred_p, axis=1) < 0.5 * delta).sum()) <= half:
+                continue
+            nl = len(left)
+            knots = np.r_[(ts[: nl - 1] + ts[1:nl]) / 2, (ts[nl:-1] + ts[nl + 1 :]) / 2]
+            best_rss, best_pred = np.inf, None
+            for kn in knots:
+                h = np.maximum(ts - kn, 0.0)
+                hq = np.maximum(tq - kn, 0.0)
+                A = np.column_stack([B, h, h**2])
+                c = np.linalg.lstsq(A, Y, rcond=None)[0]
+                rss = float(((A @ c - Y) ** 2).sum())
+                if rss < best_rss:
+                    best_rss, best_pred = rss, np.column_stack([Bq, hq, hq**2]) @ c
+            if best_pred is None:
+                continue
+            if int((np.linalg.norm(uv[inbox] - best_pred, axis=1) < 0.5 * delta).sum()) > half:
+                return True
+    return False
+
+
 def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarray | None = None,
                  sigma: float | None = None, local: np.ndarray | None = None) -> list[tuple[int, int]]:
     """Intervalos `(a, b]` (índices de fotograma del tramo) de ráfagas de outliers correlados a anular.
@@ -653,7 +715,9 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
     ni añade cajas), pero al rechazar una puede dejar entrar otra que antes solapaba en `_select_bursts` (p. ej.
     `shots(20, seed=13, outliers=3)[6]`: con guarda `[(49, 50)]`, apagada `[(49, 53)]`). Además sólo juzga la
     mejor caja entre los desplazamientos ±1 de la pareja: si la rechaza no prueba la siguiente. T-236: la coherencia
-    amplía el hueco sólo sobre outliers (`_box_coherent`)."""
+    amplía el hueco sólo sobre outliers (`_box_coherent`). T-233: tras la coherencia, `_box_on_trajectory` rechaza la
+    caja cuyas válidas siguen la trayectoria interpolada entre sus lados (con `burst_continuity_guard`; con
+    `burst_coherence_guard=False` tampoco se aplica)."""
     if prm.burst_k <= 0:
         return []
     idx = np.flatnonzero(~np.isnan(uv[:, 0]))
@@ -707,6 +771,8 @@ def _find_bursts(t: np.ndarray, uv: np.ndarray, prm: EventParams, glr: np.ndarra
                                               or int((idx > b + sg).sum()) < prm.min_side):
                     continue
                 if not _box_coherent(t, uv, idx, a, b, dt, prm, sigma, delta):
+                    continue
+                if prm.burst_continuity_guard and _box_on_trajectory(t, uv, idx, a, b, dt, prm, delta):  # T-233
                     continue
             # control de dos contactos: la ráfaga también debe ganar a dos picos libres
             nk, m = H.shape
