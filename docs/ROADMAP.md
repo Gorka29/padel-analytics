@@ -1273,7 +1273,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   partir o al hacer merge de `origin/main`, en (b) (c) 28/42/50, reserva 19/29/33 y (g) 7/139/64 se sustituyen por
   los umbrales con margen de la precisión de T-237: (c) ≥ 28/40/48, reserva ≥ 17/27/31, suma 100–111 ≥ 293 y (g)
   ≤ 7/139/64. El resto de (b) no cambia. Si T-236 entra antes, su criterio queda como está.
-- [ ] T-237 — Eventos de pelota: `_peaks` desempata con `np.argsort` no estable (deps: T-228)
+- [x] T-237 — Eventos de pelota: `_peaks` desempata con `np.argsort` no estable (deps: T-228)
   Alta (PO, 2026-12-09, SCRUM-131). Contexto en las notas de T-229 («Tarea nueva T-237»). `deps: T-228` por el mismo
   motivo que T-236; va después de T-236. `_peaks` (`ball_events.py`) ordena con `np.argsort(-score)`: con empates
   exactos de GLR el pico que sobrevive al NMS depende de la plataforma; las cifras de (c), reserva de (c) y (g) de

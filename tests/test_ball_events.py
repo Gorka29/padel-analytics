@@ -1219,12 +1219,13 @@ def test_t229_sc7_false_boxes_between_isolated_outliers_are_gone():
     """SC7: en `shots(20, seed=12, outliers=3)[14]` y `shots(20, seed=13, outliers=3)[11]` la guarda del cúbico deja
     una caja falsa de 3 f de datos buenos entre dos outliers aislados ((55, 58] y (32, 35], con los outliers en el
     borde, fuera de la caja). Con la guarda activa la caja falsa no está y sí la de 1 f del propio outlier; con
-    `burst_coherence_guard=False` están las dos (no es vacuo). Las listas completas no se comparan: dependen de la
-    plataforma por el desempate de `_peaks`."""
+    `burst_coherence_guard=False` están las dos (no es vacuo). Las listas completas no se comparan: el test sólo
+    fija las cajas de interés (desde T-237 el desempate de `_peaks` es determinista, índice menor, y ya no depende de
+    la plataforma, pero este test sigue sin depender del pico elegido)."""
     for seed, i, false_box, kept in [(12, 14, (55, 58), (58, 59)), (13, 11, (32, 35), (35, 36))]:
         s = shots(20, seed=seed, outliers=3)[i]
-        # sin comparar la lista entera: los GLR de dos fotogramas contiguos de un outlier aislado son iguales y el
-        # `argsort` de `_peaks` los desempata según la plataforma (en Linux sale además una caja (31, 32))
+        # sin comparar la lista entera: los GLR de dos fotogramas contiguos de un outlier aislado son iguales; antes de
+        # T-237 el `argsort` de `_peaks` los desempataba según la plataforma (en Linux salía además una caja (31, 32))
         assert false_box not in _bursts_of(s, _T229_ON), (seed, i)
         assert kept in _bursts_of(s, _T229_ON), (seed, i)
         assert false_box in _bursts_of(s, _T229_OFF) and kept in _bursts_of(s, _T229_OFF), (seed, i)
@@ -1340,6 +1341,129 @@ def test_t229_short_side_rule_applies_from_min_side_frames_and_counts_valid_samp
         assert int((np.flatnonzero(~np.isnan(u[:, 0])) > 18 + 1).sum()) == right
         assert _find_bursts(t[:n], u, _T229_OFF) == [(11, 18)], n
         assert _find_bursts(t[:n], u, _T229_ON) == ([(11, 18)] if kept else []), n
+
+
+# ------------------------------------------------------------------ T-237: desempate determinista de `_peaks`
+def test_t237_sc1_peaks_tie_breaks_to_the_lower_index():
+    """SC1 (i)/(ii): con GLR exactamente iguales `_peaks` conserva el índice menor, también con un vector largo (≥ 64,
+    donde el `argsort` por defecto no es estable) y con varios empates; el resultado no depende de los valores de los
+    elementos no empatados (se permutan)."""
+    assert be._peaks(np.array([0.0, 20.0, 20.0, 0.0, 0.0]), 1.0, 1) == [1]
+    tied = {10: 5.0, 30: 7.0, 50: 9.0}  # pares (i, i + 1) con el mismo valor
+    lone = [5, 20, 40, 60, 70, 75]  # picos aislados con valores distintos entre 2 y 4
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        score = np.zeros(80)
+        for i, v in tied.items():
+            score[i] = score[i + 1] = v
+        score[lone] = rng.permutation(np.linspace(2.0, 4.0, len(lone)))
+        assert be._peaks(score, 1.0, 1) == sorted([*tied, *lone])
+    # tres iguales seguidos con nms=1: el menor y el que queda fuera de su ventana
+    assert be._peaks(np.array([0.0, 9.0, 9.0, 9.0, 0.0]), 1.0, 1) == [1, 3]
+
+
+def test_t237_sc1_real_tie_of_an_isolated_outlier_picks_frame_30():
+    """SC1 (iii): `shots(20, seed=13, outliers=3)[11]` (el caso 30/31 de T-229): el GLR de ráfagas del tramo (mismo
+    camino que `_find_bursts`) vale exactamente lo mismo en los fotogramas 30 y 31 (no es vacuo), y `_peaks` se queda
+    con el 30 en todas las plataformas."""
+    prm = EventParams()
+    s = shots(20, seed=13, outliers=3)[11]
+    uv = remove_outliers(s.uv)
+    runs = split_runs(uv, prm.split_gap_frames)
+    assert len(runs) == 1
+    glr, _, _ = be._candidate_scores_full(s.t[runs[0]], uv[runs[0]], prm)
+    assert glr[30] == glr[31] and glr[30] > prm.glr_threshold
+    pk = be._peaks(glr, prm.glr_threshold, prm.burst_nms_frames)
+    assert 30 in pk and 31 not in pk
+
+
+def _t237_cell(drop, mag, L, seeds):
+    """Una celda de `ball_events_burst_power.py power` (T-228): aciertos de `_find_bursts` sobre 80 tiros por 4 semillas.
+    Mismo camino y misma regla que el script (reimplementado: los tests no importan `scripts/`)."""
+    prm = EventParams()
+    hit = 0
+    for sd in seeds:
+        rng = np.random.default_rng(sd + 7)
+        for s in shots(20, seed=sd, drop=drop):
+            T = len(s.t)
+            if T < L + 20:
+                continue
+            st = int(rng.integers(8, T - L - 8))
+            an = rng.uniform(0, 2 * np.pi)
+            uv = s.uv.copy()
+            uv[st : st + L] += mag * np.array([np.cos(an), np.sin(an)])
+            uv = remove_outliers(uv)
+            v = ~np.isnan(uv[:, 0])
+            tr = np.zeros(T, bool)
+            tr[st : st + L] = True
+            cut = np.zeros(T, bool)
+            for r in split_runs(uv, prm.split_gap_frames):
+                for a, b in _find_bursts(s.t[r], uv[r], prm):
+                    cut[r.start + a + 1 : r.start + b + 1] = True
+            hit += (cut & tr & v).sum() >= 0.8 * max(1, (tr & v).sum())
+    return int(hit)
+
+
+# aciertos/80 de `power --drops 0.25 --mags 15 --lengths 5,7,10` con el desempate `lo` de T-237, medidos en macOS
+# arm64 (numpy 2.5.5) con el script versionado sobre a805565; el CI de Linux (3.11/3.13) los comprueba (T-237 (a))
+_T237_C_MACOS = {(100, 103): (28, 40, 50), (104, 107): (18, 29, 34)}
+_T237_C_FLOOR = {(100, 103): (28, 40, 48), (104, 107): (17, 27, 31)}  # umbrales con margen decididos por el PO
+
+
+def test_t237_sc2_power_cells_equal_the_macos_figures_on_every_platform():
+    """SC2: las seis celdas de (c) (drop 0.25, mag 15, L 5/7/10; semillas 100–103 y reserva 104–107) dan exactamente
+    las cifras medidas en macOS (desempate determinista) y no bajan de los umbrales con margen del PO. En Linux es la
+    medición de (a) de T-237: si falla sólo allí, el mensaje trae las seis cifras obtenidas."""
+    got = {k: tuple(_t237_cell(0.25, 15.0, L, range(k[0], k[1] + 1)) for L in (5, 7, 10)) for k in _T237_C_MACOS}
+    msg = f"aciertos/80 L5/L7/L10 por semillas: {got} (macOS: {_T237_C_MACOS})"
+    assert got == _T237_C_MACOS, msg
+    for k, floor in _T237_C_FLOOR.items():
+        assert all(g >= f for g, f in zip(got[k], floor, strict=True)), msg
+
+
+def _t237_peaks_fingerprint(cam, n_runs):
+    """Picos de `_peaks` (ráfagas con el GLR de `_find_bursts` y eventos con el de `_segment_obs`) en cada uno de los
+    primeros `n_runs` tramos de `ball_events_burst_short.py` (3 outliers)."""
+    prm = EventParams()
+    rows, i = [], 0
+    while len(rows) < n_runs:
+        run = short_run_case(i, cam, outliers=3)
+        i += 1
+        if run is None:
+            continue
+        clean = remove_outliers(run.uv)
+        (r,) = split_runs(clean, prm.split_gap_frames)
+        glr_b, _, _ = be._candidate_scores_full(run.t[r], clean[r], prm)
+        glr_e, _ = be.candidate_scores(run.t[r], clean[r], prm)
+        rows.append((run.i, be._peaks(glr_b, prm.glr_threshold, prm.burst_nms_frames),
+                     be._peaks(glr_e, prm.glr_threshold, prm.nms_frames)))
+    return rows
+
+
+_T237_PEAKS_RUNS = 200
+_T237_PEAKS_BLOCK = 10
+# huella por bloques de 10 tramos (sha256[:12]) medida en macOS arm64, numpy 2.5.5, sobre a805565
+_T237_PEAKS_SHA = [
+    "e32ee7242caf", "3683bc6fe9a3", "8a96858d00a3", "e2cb2ddef310", "54afafa90104",
+    "f7a132b97f5e", "7621eff387d8", "74bc0dab17ac", "42db5aa71fad", "35531d3ed2b6",
+    "52020164e441", "b03e84e02851", "8657dfa72adb", "34b98d436908", "d599e4948539",
+    "e187d81355a7", "58416feeedbe", "55570e473ca3", "76f31258a0a5", "500061ba9883",
+]  # fmt: skip
+
+
+def test_t237_sc3_peaks_fingerprint_of_the_short_runs_is_platform_independent(cam):
+    """SC3: los picos de `_peaks` (ráfagas y eventos) de los 200 tramos de (g) (`ball_events_burst_short.py`, 3
+    outliers) tienen la huella medida en macOS: un `sha256` por bloque de 10 tramos. Si falla (Linux), el mensaje
+    imprime el primer bloque distinto y sus picos, para localizar el tramo."""
+    import hashlib
+
+    rows = _t237_peaks_fingerprint(cam, _T237_PEAKS_RUNS)
+    n = _T237_PEAKS_BLOCK
+    got = [hashlib.sha256(repr(rows[k : k + n]).encode()).hexdigest()[:12] for k in range(0, len(rows), n)]
+    bad = next((k for k, (g, w) in enumerate(zip(got, _T237_PEAKS_SHA, strict=False)) if g != w), None)
+    assert got == _T237_PEAKS_SHA, (
+        f"primer bloque distinto: {bad} (tramos {None if bad is None else bad * n}..); "
+        f"picos del bloque: {None if bad is None else rows[bad * n : bad * n + n]}; huella obtenida: {got}")
 
 
 # ------------------------------------------------------------------ T-236: la coherencia amplía el hueco sólo sobre outliers

@@ -419,11 +419,13 @@ def _candidate_scores_impl(t: np.ndarray, uv: np.ndarray, prm: EventParams, want
 
 
 def _peaks(score: np.ndarray, threshold: float, nms: int) -> list[int]:
-    # Sin `kind=`: el desempate de GLR exactamente iguales (p. ej. un outlier aislado da el mismo valor en los
-    # fotogramas contiguos) lo decide el `argsort` por defecto y cambia con la plataforma. T-229 probó un desempate
-    # determinista (índice mayor o menor, `kind="stable"`): mueve los picos respecto a los medidos y hace perder
-    # (c) y (g); no hay regla simple que reproduzca el orden del `argsort`. Los tests no dependen de él.
-    order = np.argsort(-np.nan_to_num(score, nan=-np.inf))
+    # Desempate determinista (T-237): a igualdad exacta de GLR gana el índice menor (`kind="stable"`). El empate es
+    # estructural: un fotograma NaN entre dos válidos hace que `glr[i]` y `glr[i + 1]` separen los mismos dos
+    # fotogramas válidos y valgan lo mismo; la regla elige la frontera pegada al último fotograma válido. El
+    # `argsort` por defecto lo resolvía según la plataforma (macOS y Linux daban picos distintos). Con esta regla
+    # las cifras de (c) y (g) son las fijadas en los tests de T-237 y cumplen los umbrales con el margen que fijó
+    # el PO (las de T-228/T-229 se midieron con el `argsort` por defecto y difieren algo). Los casi-empates (`np.isclose`) no se tratan: moverían picos sin motivo medido.
+    order = np.argsort(-np.nan_to_num(score, nan=-np.inf), kind="stable")
     taken = np.zeros(len(score), bool)
     out = []
     for i in order:
