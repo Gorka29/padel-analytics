@@ -4,6 +4,7 @@ externo, venv ausente y determinismo. Sin red ni datos reales."""
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import sys
 import types
@@ -110,19 +111,165 @@ def test_discontinuidades_de_la_gt_y_idf1_por_tramos():
     assert gi.discontinuities(_fake_clip([rows[0], rows[1]])[0]) == []
 
 
+BASE4 = [(2.0, 3.0), (7.0, 4.0), (3.0, 16.0), (8.0, 15.0)]
+
+
+def _rows4(n, moves=None, empty=()):
+    """Clip falso de `n` fotogramas con 4 jugadores en `BASE4`; `moves[f]` = {jugador: (x, y)} desde f en adelante."""
+    rows, pos = [], list(BASE4)
+    for f in range(n):
+        for j, p in (moves or {}).get(f, {}).items():
+            pos[j] = p
+        rows.append([] if f in empty else [(*pos[j], j) for j in range(4)])
+    return rows
+
+
+def test_sc1_saltos_a_traves_de_huecos_y_cortes_salto():
+    """T-240 (a): el salto se juzga contra el último fotograma CON jugadores; un hueco sin salto no parte."""
+    moves = {50: {0: (2.0, 12.0)}, 73: {1: (7.0, 10.0)}}  # el 0 salta 9 m en 49→50; el 1 salta 6 m tras el hueco
+    clip, _ = _fake_clip(_rows4(120, moves, empty={70, 71, 72, 90, 91}))
+    assert gi.discontinuities(clip) == [50, 73]
+    ident = gi.link(clip, "image", (20.0,))
+    assert ident.breaks == [50, 73]
+    salto = [c for c in ident.cuts if c.cause == "salto"]
+    assert [c.frame for c in salto] == [50, 73] and all(len(c.labels) == 4 for c in salto)
+    assert gi.CAUSES[-1] == "salto"
+    rep = gi.report(clip, ident)
+    assert (rep["gt_discontinuities"], rep["gt_discontinuities_consecutive"],
+            rep["gt_discontinuities_across_gaps"]) == (2, 1, 1)
+    assert rep["cuts_by_cause"]["salto"] == 2
+    assert gi.segment_of(np.array([0, 49, 50, 72, 73, 119]), ident.breaks).tolist() == [0, 0, 1, 1, 2, 2]
+    seg = rep["gt_segments"]
+    assert (seg["n"], seg["min_len"], seg["lt_30f"]) == (3, 23, 1) and seg["median_len"] == 47
+
+
+def _clip_by_tramos(n, jumps, perm=None):
+    """Clip falso de `n` f con el jugador 0 saltando 9 m en cada `jumps`; `perm[(tramo)]` permuta las etiquetas GT."""
+    moves = {f: {0: (2.0, 12.0 if k % 2 == 0 else 3.0)} for k, f in enumerate(jumps)}
+    rows = _rows4(n, moves)
+    cuts = [0, *jumps, n]
+    for t, (a, b) in enumerate(itertools.pairwise(cuts)):
+        if perm and t in perm:
+            for f in range(a, b):
+                rows[f] = [(x, y, perm[t][lab]) for x, y, lab in rows[f]]
+    clip, ident = _fake_clip(rows)
+    ident.breaks = gi.discontinuities(clip)
+    assert ident.breaks == list(jumps)
+    return clip, ident
+
+
+def _pred(clip, pid):
+    """Predicción perfecta en posición; `pid(f, j)` = id del j-ésimo jugador del fotograma f."""
+    ids, xy = {}, {}
+    for f in range(clip.lo, clip.hi + 1):
+        pl = clip.frames[f]
+        ids[f] = np.array([pid(f, j) for j in range(len(pl))])
+        xy[f] = pt100.to_ours(np.array([p.loc for p in pl]), 20.0)
+    return b02.Pred(ids, xy, {})
+
+
+def _eval(clip, ident, pred, excl=None, n_boot=20):
+    seq = b02.build_sequence(clip, ident, pred, 20.0)
+    excl = np.zeros(len(seq.frames), bool) if excl is None else excl
+    return seq, b02.evaluate(seq, clip.lo, clip.hi, excl, n_boot, ident.breaks)
+
+
+def test_sc3_idf1_por_tramos_igual_a_segmented_idf1():
+    clip, ident = _clip_by_tramos(600, (150, 300, 450))
+    rng = np.random.default_rng(3)
+    level = np.cumsum(rng.random((600, 4)) < 0.03, axis=0)  # los ids cambian solos, dentro y entre tramos
+    drop = rng.random((600, 4)) < 0.05
+    pred = _pred(clip, lambda f, j: 1000 * j + int(level[f, j]))
+    for f in range(600):  # fallos de detección: quita la predicción
+        keep = ~drop[f]
+        pred.ids[f], pred.xy[f] = pred.ids[f][keep], pred.xy[f][keep]
+    excl = np.zeros(600, bool)
+    excl[100:140] = excl[290:320] = excl[440:445] = True
+    seq, m = _eval(clip, ident, pred, excl)
+    seg = b02.segmented_idf1(seq, ident.breaks, excl)
+    assert 0.3 < seg["idf1"] < 0.99 and seg["segments"] == 4
+    assert m["track_IDF1[tramos]"]["value"] == pytest.approx(seg["idf1"], abs=1e-12)
+    assert m["track_IDF1[tramos,excl15]"]["value"] == pytest.approx(seg["idf1_excl15"], abs=1e-12)
+    assert m["track_IDF1[tramos]"]["value"] != m["track_IDF1[tramos,excl15]"]["value"]
+    assert m["track_IDF1[tramos]"]["value"] > m["track_IDF1"]["value"]  # por tramos no es peor que la global
+    assert m["frames[tramos,excl15]"] == 600 - 40 - 30 - 5
+
+
+def test_sc4_control_negativo_1_permutar_etiquetas_gt_por_tramo_no_cambia_la_metrica_por_tramos():
+    jumps = (200, 400, 600)
+    pid = lambda f, j: j  # tracker perfecto: mismos ids en todo el clip
+    clip0, ident0 = _clip_by_tramos(800, jumps)
+    perm = {1: {0: 1, 1: 0, 2: 3, 3: 2}, 3: {0: 3, 1: 2, 2: 1, 3: 0}}  # dos de los cuatro tramos, etiquetas permutadas
+    clip1, ident1 = _clip_by_tramos(800, jumps, perm)
+    _, a = _eval(clip0, ident0, _pred(clip0, pid))
+    _, b = _eval(clip1, ident1, _pred(clip1, pid))
+    for k in ("IDF1", "HOTA", "IDSW", "MOTA", "FP"):
+        assert a[f"track_{k}[tramos]"]["value"] == b[f"track_{k}[tramos]"]["value"], k
+    assert b["track_IDF1[tramos]"]["value"] == 1.0 and b["track_IDSW[tramos]"]["value"] == 0.0
+    assert a["track_IDF1"]["value"] == 1.0 and b["track_IDF1"]["value"] < 0.9  # la global sí depende de la etiqueta
+    assert b["track_IDSW"]["value"] > 0  # y el IDsw global cuenta el cambio de etiqueta en cada corte
+
+
+def test_sc5_control_negativo_2_intercambio_dentro_de_un_tramo_si_baja_idf1_por_tramos():
+    clip, ident = _clip_by_tramos(800, (200, 400, 600))
+    swap = {0: 1, 1: 0}
+    pred = _pred(clip, lambda f, j: swap.get(j, j) if 300 <= f < 400 else j)  # P1 y P2 se cruzan a mitad del tramo 2
+    seq, m = _eval(clip, ident, pred)
+    n = 4 * 800
+    assert m["track_IDF1[tramos]"]["value"] == pytest.approx(1 - 200 / n, abs=1e-12) and 200 / n > 0.05
+    assert m["track_IDSW[tramos]"]["value"] == 2.0  # dos GT cambian de id en el intercambio
+    ref = b02.segmented_idf1(seq, ident.breaks)
+    assert ref["idf1"] == pytest.approx(m["track_IDF1[tramos]"]["value"], abs=1e-12)
+
+
+def test_sc6_corte_de_la_gt_no_cuenta_como_idsw_por_tramos():
+    """El tracker pone un id nuevo tras el salto (T-132): por tramos no hay IDsw y el IDF1 es 1; en global sí."""
+    clip, ident = _clip_by_tramos(100, (50,))
+    _, m = _eval(clip, ident, _pred(clip, lambda f, j: 100 + j if (j or f < 50) else 200))
+    assert (m["track_IDSW[tramos]"]["value"], m["track_IDF1[tramos]"]["value"]) == (0.0, 1.0)
+    assert m["track_IDSW"]["value"] == 1.0 and m["track_IDF1"]["value"] < 1.0
+
+
+def test_sc12_falsos_positivos_dentro_de_pista_cuentan_como_fp_y_bajan_la_mota():
+    """T-240 (d): nivel sin ruido ni fallos y λ = 1; tracker externo de paso (cada detección con su propio id). Los FP de
+    fuera y de reflejo caen fuera de `extent` (zona ignorada); los «dentro» son exactamente los FP de la métrica."""
+    from pt100_synth import memory_clip
+
+    clip, ident = memory_clip([(3.0, 5.0), (7.0, 7.0), (3.0, 12.0), (7.0, 14.0)], 300)
+    level = simdet.Level("sc12", 0.0, 0.0, 0.0, 1.0, 1.0)
+    header, frames = simdet.simulate(clip, ident, level)
+    counts = header.meta["fp_counts"]
+    assert counts["dentro"] > 50 and counts["fuera"] > 10 and counts["reflejo"] > 10
+    k, ext = 0, []
+    for fd in frames:
+        pl = []
+        for d in fd.players:
+            k += 1
+            pl.append(PlayerDetection(d.bbox, d.conf, d.keypoints, None, k))
+        ext.append(FrameDetections(fd.frame, fd.t, pl, None))
+    pred = b02.track_external(clip, ext, 20.0)
+    seq = b02.build_sequence(clip, ident, pred, 20.0)
+    m = b02.evaluate(seq, clip.lo, clip.hi, np.zeros(len(seq.frames), bool), 10, [])
+    assert m["track_FP[tramos]"]["value"] == counts["dentro"] == m["track_FP"]["value"]
+    n_gt, idsw = 4 * 300, 4 * 299  # cada fotograma trae ids nuevos: un IDsw por GT y fotograma salvo el primero
+    assert m["track_IDSW[tramos]"]["value"] == idsw
+    assert m["track_MOTA[tramos]"]["value"] == pytest.approx((n_gt - counts["dentro"] - idsw) / n_gt, abs=1e-12)
+
+
 # --------------------------------------------------------------------------------------------------- entorno sintético
 
 
-@pytest.fixture(scope="module")
-def pt_env(tmp_path_factory):
-    """datasets/pt100 sintético (dos clips de 60 s con `extent` recortado), specs y manifiestos sólo de etiquetas."""
-    tmp = tmp_path_factory.mktemp("b02")
+def _build_env(tmp, jump_at: int | None = None):
+    """datasets/pt100 sintético (dos clips de 60 s con `extent` recortado), specs y manifiestos sólo de etiquetas.
+    Con `jump_at`, P1 salta 2,5 m en y a partir de ese fotograma (un corte de la GT, T-240)."""
     data = tmp / "pt100"
     (data / "labels").mkdir(parents=True)
     synth = {}
     for c, seed in (("FinalF_1", 1), ("FinalM_1", 2)):
-        synth[c] = write_clip(data / "labels", wander(times(60.0), seed=seed), name=c, extent=(0.0, 10.0, 0.0, 12.0),
-                              seed=seed)
+        xy = wander(times(60.0), seed=seed)
+        if jump_at is not None:
+            xy["P1"][jump_at:, 1] += 2.5
+        synth[c] = write_clip(data / "labels", xy, name=c, extent=(0.0, 10.0, 0.0, 12.0), seed=seed)
     dj = tmp / "datasets.json"
     dj.write_text(json.dumps({"datasets": [{"id": "padeltracker100", "files": [{"name": "labels.zip", "sha256": "x"}],
                                              "audit_t234": {"clips": {"FinalF_1": {"b": [0.0, 19.0]},
@@ -134,6 +281,16 @@ def pt_env(tmp_path_factory):
         manm.write_manifest(man, tmp / "manifests")
     assert script.main(["--data", str(data), "--datasets-json", str(dj), "detections", "--levels", "cero"]) == 0
     return types.SimpleNamespace(tmp=tmp, data=data, dj=dj, synth=synth)
+
+
+@pytest.fixture(scope="module")
+def pt_env(tmp_path_factory):
+    return _build_env(tmp_path_factory.mktemp("b02"))
+
+
+@pytest.fixture(scope="module")
+def pt_env_jump(tmp_path_factory):
+    return _build_env(tmp_path_factory.mktemp("b02j"), jump_at=900)
 
 
 def truth_identity(synth):
@@ -216,6 +373,35 @@ def test_sc19_fila_con_el_b_y_estimado(pt_env):
     _, row = _row(pt_env, clip, ident, b02.track_ours(clip, frames, 19.0), 19.0, excl, b_y_label="-by19",
                   extra_more={"origin_control": oc})
     assert row["suite"] == "B-02-PT100-FinalM_1-cero-by19" and row["origin_control"]["b_y_estimated"] == 19.0
+
+
+def test_sc13_extremo_a_extremo_con_un_salto_inyectado_control_c(pt_env_jump):
+    env = pt_env_jump
+    clip = script.load(env.data, "FinalM_1")
+    ident = gi.link(clip, "image", (20.0, 19.5))
+    assert ident.breaks == [900] == gi.discontinuities(clip)
+    excl = gi.exclusion_mask(clip.lo, clip.hi, set(gi.count_not4(clip)) | set(gi.ambiguous_frames(clip)))
+    frames = read_detections(script.det_path(env.data, "FinalM_1", "cero"))[1]
+    sc, row = _row(env, clip, ident, b02.track_ours(clip, frames, 20.0), 20.0, excl)
+    keys = {f"track_{m}{s}" for m in ("IDF1", "HOTA", "IDSW", "MOTA", "FP")
+            for s in ("", "[excl15]", "[tramos]", "[tramos,excl15]")}
+    assert len(keys) == 20 and keys == set(row["metrics"]), set(row["metrics"]) ^ keys
+    assert all(row["metrics"][k]["ci95"] is not None for k in keys)  # 60 s = 2 bloques de 900 f
+    cc = row["control_c"]
+    assert cc["metric"] == "track_IDF1[tramos,excl15]" and cc["threshold"] == 0.95
+    assert cc["applies"] is True and cc["met"] is True and cc["value"] >= 0.99
+    assert cc["value"] == row["metrics"]["track_IDF1[tramos,excl15]"]["value"]
+    assert row["control_f"] == b02.control_f(sc["metrics"], "cero", 20.0, "padel-tracker")
+    assert row["gt_identity"]["cuts_by_cause"]["salto"] == 1 and row["gt_identity"]["gt_discontinuities"] == 1
+    assert row["tracker_diag"]["segmented_idf1"]["breaks"] == 1
+    assert "idsw_causes_tramos" in row["tracker_diag"]
+    assert row["schema"] == "padel-bench-result/v1" and row["status"] == "incomplete"
+    json.dumps(row, allow_nan=False)
+    # otra fila (ni cero, ni b_y = 20, ni nuestro tracker): el control no aplica y no da veredicto
+    other = b02.control_c({"track_IDF1[tramos,excl15]": {"value": 0.5}}, "medio", 20.0, "padel-tracker")
+    assert other["applies"] is False and other["met"] is None
+    assert b02.control_c({"track_IDF1[tramos,excl15]": {"value": 0.5}}, "cero", 20.0, "padel-tracker")["met"] is False
+    assert b02.control_c({}, "cero", 19.0, "padel-tracker")["applies"] is False
 
 
 # --------------------------------------------------------------------------------------------------- SC20
@@ -347,6 +533,40 @@ def test_sc22_dos_score_mismos_bytes(pt_env, monkeypatch):
     assert "Cambios de lado tracker" in md and "IDsw (nivel cero) por causa" in md
     cf = ours["control_f"]
     assert cf["threshold"] == 0.95 and cf["applies"] is True and cf["value"] == ours["metrics"]["track_IDF1[excl15]"]["value"]
+
+
+def test_sc14_t240_dos_score_mismos_bytes_y_tabla_por_tramos(pt_env_jump, monkeypatch, capsys):
+    env = pt_env_jump
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: GIT)
+    assert script.main(["--data", str(env.data), "--datasets-json", str(env.dj), "detections", "--clips", "FinalF_1",
+                        "--levels", "medio,fuerte"]) == 0
+    outs = []
+    for name in ("a", "b"):
+        out = env.tmp / f"res-t240-{name}"
+        assert script.main(["--data", str(env.data), "--datasets-json", str(env.dj), "score", "--out", str(out),
+                            "--manifests", str(env.tmp / "manifests"), "--specs", str(env.tmp / "specs"),
+                            "--clips", "FinalF_1", "--levels", "cero,medio,fuerte", "--n-boot", "20",
+                            "--day", "2026-12-10"]) == 0
+        outs.append(out)
+    fa = sorted(p.name for p in outs[0].iterdir())
+    assert fa == sorted(p.name for p in outs[1].iterdir()) and len(fa) == 7  # 3 niveles × 2 trackers + b_y estimado
+    for n in fa:
+        assert (outs[0] / n).read_bytes() == (outs[1] / n).read_bytes()
+    rows = [json.loads((outs[0] / n).read_text()) for n in fa]
+    for r in rows:
+        if r["model"]["name"] == "padel-tracker":
+            assert r["simdet"]["fp_counts"].keys() == {"fuera", "reflejo", "dentro"}
+            assert r["simdet"]["fp_counts"]["dentro"] > 0 or r["level"] == "cero"
+    md = script.markdown(rows)
+    for variant in ("[tramos]", "[tramos,excl15]"):
+        sec = md.split(f"**FinalF_1 — por tramos continuos `{variant}`")[1].split("\n\n**")[0]
+        lines = [ln for ln in sec.splitlines() if ln.startswith("| ") and "Nivel" not in ln]
+        assert len(lines) == 7, variant
+        assert "| IDF1 | HOTA | IDsw | FP | MOTA |" in sec
+        ours = next(ln for ln in lines if ln.startswith("| cero | padel-tracker | 20 "))
+        ci = next(r for r in rows if r["suite"].endswith("FinalF_1-cero") and r["model"]["name"] == "padel-tracker")
+        assert script._cell(ci["metrics"][f"track_IDF1{variant}"]) in ours
+    assert "Control (c)" in md and "salto" in md and "track_IDF1[tramos,excl15]" not in md
 
 
 def test_control_f_queda_en_el_json_con_valor_umbral_y_aviso():

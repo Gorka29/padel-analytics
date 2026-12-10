@@ -36,6 +36,8 @@ HOTA_NOTE = ("los IC de IDF1 y HOTA son condicionales: IDF1 con la biyección ó
              "Exacta es la descomposición aditiva del IDF1, no el IC")
 CONTROL_F_THRESHOLD = 0.95
 CONTROL_F_KEY = "track_IDF1[excl15]"
+CONTROL_C_THRESHOLD = 0.95
+CONTROL_C_KEY = "track_IDF1[tramos,excl15]"
 SUITE_PREFIX = "B-02-PT100"
 MODEL_OURS = {"name": "padel-tracker", "kind": "model", "trained_on": [], "license": "LicenseRef-padel-own",
               "weights_sha256": None}
@@ -173,20 +175,53 @@ def build_sequence(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_y:
 # ------------------------------------------------------------------------------------------------ métricas
 
 
+def by_segment(seq: Sequence, breaks) -> list[tuple]:
+    """Los mismos fotogramas de `seq.frames` con cada id convertido en el par `(tramo, id)` (ids densos, en orden
+    lexicográfico: determinista), en la GT y en la predicción. Con eso las métricas de siempre miden la identidad SÓLO
+    dentro de cada tramo continuo de la GT: la matriz de coocurrencias queda diagonal por bloques de tramo, así que la
+    biyección óptima es una por tramo; HOTA asocia sólo dentro del tramo; y en cada corte la GT estrena ids (el cambio de
+    id del tracker en el salto no es un IDsw). T-240 / ADR-022."""
+    seg = gi.segment_of(seq.frame_idx, breaks)
+    out_ids: list[list[np.ndarray]] = []
+    for col in (0, 2):
+        lens = [len(f[col]) for f in seq.frames]
+        flat = np.concatenate([np.asarray(f[col], dtype=np.int64).reshape(-1) for f in seq.frames]
+                              or [np.zeros(0, np.int64)])
+        pairs = np.stack([np.repeat(seg, lens), flat], axis=1)
+        if len(pairs):
+            _, dense = np.unique(pairs, axis=0, return_inverse=True)
+            dense = dense.reshape(-1)
+        else:
+            dense = np.zeros(0, np.int64)
+        out_ids.append(np.split(dense, np.cumsum(lens)[:-1]) if lens else [])
+    return [(g, f[1], p, f[3]) for f, g, p in zip(seq.frames, out_ids[0], out_ids[1], strict=True)]
+
+
+VARIANTS = ("", "[excl15]", "[tramos]", "[tramos,excl15]")
+EVAL_METRICS = (*tracking.BLOCK_METRICS, "FP")
+
+
 def evaluate(seq: Sequence, lo: int, hi: int, excluded: np.ndarray, n_boot: int = stats.N_BOOTSTRAP,
-             ) -> dict[str, Any]:
-    """Métricas puntuales (`tracking_metrics`) con IC95 por bloques, en todos los fotogramas y con `[excl15]`."""
+             breaks: list[int] | None = None) -> dict[str, Any]:
+    """Métricas puntuales (`tracking_metrics`) con IC95 por bloques en 4 variantes: `""` (todos los fotogramas) y
+    `[excl15]` (como T-132: biyección global, no miden calidad con una GT discontinua) y `[tramos]` y
+    `[tramos,excl15]` (T-240: ids `(tramo, id)`, ver `by_segment`; `breaks` = cortes de la GT). `[excl15]` quita los
+    fotogramas de `excluded` DESPUÉS de reetiquetar (no se excluyen los saltos). Cada una con IDF1, HOTA, IDSW, MOTA, FP."""
     block = tracking.block_ids(np.arange(lo, hi + 1))
+    seg_frames = by_segment(seq, breaks or [])
     out: dict[str, Any] = {}
-    for suffix, keep in (("", np.ones(len(seq.frames), bool)), ("[excl15]", ~excluded)):
+    for suffix in VARIANTS:
+        frames = seg_frames if "tramos" in suffix else seq.frames
+        keep = ~excluded if "excl15" in suffix else np.ones(len(seq.frames), bool)
         sel = np.flatnonzero(keep)
-        tf = tracking.from_points([seq.frames[k] for k in sel], MATCH_M)
+        tf = tracking.from_points([frames[k] for k in sel], MATCH_M)
         point = tracking.tracking_metrics(tf)
+        point["FP"] = point["CLR_FP"]
         _, b = np.unique(block[sel], return_inverse=True)
         parts = tracking.block_parts(tf, b)
         dg: dict[str, dict] = {}
-        ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg)
-        for m in tracking.BLOCK_METRICS:
+        ci = tracking.block_bootstrap(parts, n_boot=n_boot, diagnostics=dg, metrics=EVAL_METRICS)
+        for m in EVAL_METRICS:
             out[f"track_{m}{suffix}"] = resm.metric(point[m], ci[m])
             if m in dg:
                 out[f"track_{m}{suffix}"]["ci_diag"] = dg[m]
@@ -196,15 +231,17 @@ def evaluate(seq: Sequence, lo: int, hi: int, excluded: np.ndarray, n_boot: int 
 
 
 def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_y: float,
-                  breaks: list[int] | None = None) -> dict[str, int]:
+                  breaks: list[int] | None = None, tramos: bool = False) -> dict[str, int]:
     """Cada IDSW de la pasada CLEAR sobre todos los fotogramas, en este orden: cambio de lado GT a ≤ 2 s, hueco o
     ≠ 4 a ≤ 1 s, par de jugadores a < 1,5 m, discontinuidad de la GT a ≤ 1 s (corte: los jugadores se teletransportan)
-    y otro."""
-    tf = tracking.from_points(seq.frames, MATCH_M)
+    y otro. Con `tramos` la pasada es sobre la secuencia reetiquetada `(tramo, id)` (T-240): la clase de la
+    discontinuidad debería quedar en 0 o casi."""
+    brk = gi.discontinuities(clip) if breaks is None else breaks
+    frames = by_segment(seq, brk) if tramos else seq.frames
+    tf = tracking.from_points(frames, MATCH_M)
     sw = [int(seq.frame_idx[k]) for k in tracking.idsw_frames(tf)]
     side = [c["frame"] for c in gi.side_changes(clip, ident, b_y)]
     near_gap = gi.exclusion_mask(clip.lo, clip.hi, gi.count_not4(clip), radius=round(IDSW_GAP_S * pt100.FPS))
-    brk = gi.discontinuities(clip) if breaks is None else breaks
     near_brk = gi.exclusion_mask(clip.lo, clip.hi, brk, radius=round(IDSW_GAP_S * pt100.FPS))
     hist = dict.fromkeys(IDSW_CAUSES, 0)
     for f in sw:
@@ -227,7 +264,7 @@ def segmented_idf1(seq: Sequence, breaks: list[int], excluded: np.ndarray | None
     Diagnóstico de la causa cuando el control (f) no llega: no sustituye a las métricas del informe."""
     lo = int(seq.frame_idx[0]) if len(seq.frame_idx) else 0
     cut = sorted(set(breaks))
-    seg_of = np.searchsorted(np.array(cut, int), seq.frame_idx, side="right") if cut else np.zeros(len(seq.frames), int)
+    seg_of = gi.segment_of(seq.frame_idx, cut)
     out: dict[str, Any] = {"breaks": len(cut), "segments": len(set(seg_of.tolist()))}
     for tag, keep in (("idf1", np.ones(len(seq.frames), bool)),
                       ("idf1_excl15", np.ones(len(seq.frames), bool) if excluded is None else ~excluded)):
@@ -256,12 +293,13 @@ def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_
                      n_boot: int = stats.N_BOOTSTRAP, classify: bool = False) -> dict[str, Any]:
     """Todo lo que se puntúa de una predicción: métricas, diagnóstico del tracker y fracción fuera de `extent`."""
     seq = build_sequence(clip, ident, pred, b_y)
-    metrics = evaluate(seq, clip.lo, clip.hi, excluded, n_boot)
+    breaks = list(ident.breaks)
+    metrics = evaluate(seq, clip.lo, clip.hi, excluded, n_boot, breaks)
     diag = tracker_diag(pred, seq)
-    breaks = gi.discontinuities(clip)
     diag["segmented_idf1"] = segmented_idf1(seq, breaks, excluded)
     if classify:
         diag["idsw_causes"] = classify_idsw(clip, ident, seq, b_y, breaks)
+        diag["idsw_causes_tramos"] = classify_idsw(clip, ident, seq, b_y, breaks, tramos=True)
     diag["gt_side_changes"] = gi.side_changes(clip, ident, b_y)
     return {"metrics": {k: v for k, v in metrics.items() if k.startswith("track_")},
             "frames": {k: v for k, v in metrics.items() if not k.startswith("track_")},
@@ -272,7 +310,7 @@ def origin_control(main: dict[str, Any], est: dict[str, Any], b_y_main: float, b
     """(e): la fila principal (`b_y = 20`) frente a la del `b_y` estimado (T-234): ΔIDF1 y cambios de lado detectados
     por el tracker y por la GT derivada en cada caso."""
     out: dict[str, Any] = {"b_y_main": b_y_main, "b_y_estimated": b_y_est}
-    for key in ("track_IDF1", "track_IDF1[excl15]"):
+    for key in ("track_IDF1", "track_IDF1[excl15]", "track_IDF1[tramos]", "track_IDF1[tramos,excl15]"):
         a, b = main["metrics"][key]["value"], est["metrics"][key]["value"]
         out[key] = {"main": a, "estimated": b, "delta": b - a}
     for tag, row in (("main", main), ("estimated", est)):
@@ -331,6 +369,19 @@ def control_f(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> 
             "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"}
 
 
+def control_c(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> dict[str, Any]:
+    """Control (c) de T-240: IDF1 `[tramos,excl15]` con perturbación cero y `b_y` = 20 debe ser >= 0,95 (sólo nuestro
+    tracker; en las demás filas se registra el valor sin veredicto). Mide si el tracker mantiene la identidad DENTRO de
+    cada tramo continuo de la GT; no ve la identidad entre tramos ni un intercambio que coincida con un salto."""
+    m = metrics.get(CONTROL_C_KEY)
+    value = m.get("value") if isinstance(m, dict) else None
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
+    met = (value >= CONTROL_C_THRESHOLD) if (applies and value is not None) else None
+    return {"metric": CONTROL_C_KEY, "threshold": CONTROL_C_THRESHOLD, "value": value, "applies": applies, "met": met,
+            "warning": None if met else "control (c) no cumplido o no aplicable: la identidad por tramos no está "
+            "validada con esta fila"}
+
+
 def build_row(*, clip: pt100.Pt100Clip, clip_name: str, level: str, tracker_name: str, model: dict[str, Any],
               metrics: dict[str, Any], gt_report: dict[str, Any], outside: dict[str, Any], diag: dict[str, Any],
               b_y: float, dataset: str, manifest: dict[str, Any], checks: dict[str, list[str]],
@@ -340,6 +391,7 @@ def build_row(*, clip: pt100.Pt100Clip, clip_name: str, level: str, tracker_name
     extra = {
         "checks": {"baseline_eligible": False, "deterministic": True},
         "control_f": control_f(metrics, level, b_y, tracker_name),
+        "control_c": control_c(metrics, level, b_y, tracker_name),
         "manifest": manifest, "env": env,
         "gt_identity": gt_report, "outside_extent": outside, "tracker_diag": diag,
         "levels": simdet.levels_declared(), "seed": simdet.SEED,
