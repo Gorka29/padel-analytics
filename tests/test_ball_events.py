@@ -1568,4 +1568,125 @@ def test_t236_sc10_box_with_a_clean_window_is_not_widened_over_good_frames(monke
     gmax = prm.burst_coherence_gap_max
     assert int((idx <= a - gmax).sum()) >= prm.min_side and int((idx > b + gmax).sum()) >= prm.min_side
     monkeypatch.setattr(be, "_gap_frames_are_outliers", lambda *a_, **k_: True)
-    assert false_box in _find_bursts(t, u, EventParams())
+    # T-233: la regla de continuidad es una defensa independiente que también quita estas cajas; el control sólo
+    # comprueba que, sin la condición de `_gap_frames_are_outliers`, `_box_coherent` las deja pasar
+    assert false_box in _find_bursts(t, u, EventParams(burst_continuity_guard=False))
+
+
+# ------------------------------------------------------------------ T-233: la caja que sigue la trayectoria interpolada
+# SC-T5 (no se duplica): `_burst_case(cam, 6, 12, 7)` conserva su caja (11, 18) con `EventParams()` en
+# `test_t229_sc9_off_reproduces_main_and_a_real_burst_keeps_its_box` (3), y la serie `neigh` A L=3 conserva (11, 12) en
+# `test_t236_sc8_neighbour_ball_burst_keeps_its_box_with_the_widened_gap`; los dos corren con la regla de T-233 puesta.
+_T233_OFF = EventParams(burst_continuity_guard=False)
+
+
+def _t233_raise(*a, **k):
+    raise AssertionError("rama de la regla de continuidad ejecutada con la regla apagada")
+
+
+def _t233_run_bursts(run, prm):
+    clean = remove_outliers(run.uv)
+    runs = split_runs(clean, EventParams().split_gap_frames)
+    assert len(runs) == 1
+    r = runs[0]
+    return sorted(_find_bursts(run.t[r], clean[r], prm))
+
+
+@pytest.mark.parametrize("i, outliers, box", [
+    (45, 3, (6, 14)),
+    (300, 3, (10, 13)),
+    (469, 2, (3, 10)),
+    (273, 2, (25, 28)),
+])
+def test_t233_sc_t1_boxes_of_good_data_between_outliers_are_not_nulled(cam, i, outliers, box):
+    """SC-T1: los cuatro tramos de (g) de T-229 (i=45, i=300 con 3 outliers; i=469, i=273 con 2): la caja de datos buenos
+    no aparece con `EventParams()` y sí con `burst_continuity_guard=False` (la de `main`, en índices del tramo). La regla
+    interpola entre los dos lados y ve las válidas de la caja sobre la trayectoria."""
+    run = short_run_case(i, cam, outliers=outliers)
+    assert run is not None
+    assert box in _t233_run_bursts(run, _T233_OFF), i
+    assert box not in _t233_run_bursts(run, EventParams()), i
+
+
+def test_t233_sc_t2_wider_gap_over_outliers_rejects_the_box_next_to_an_outlier():
+    """SC-T2: `shots(20, seed=17, outliers=3)[9]` (tramo único): rechazar (56, 61] deja entrar (57, 60], con el outlier 56
+    en `a - 1`. Con el hueco ampliado sólo sobre outliers (máximo 2) la regla la rechaza también; con
+    `burst_continuity_gap_max=1` (sin hueco ampliado) se queda (57, 60]; con la regla apagada, la de `main` (56, 61]."""
+    s = shots(20, seed=17, outliers=3)[9]
+    uv = remove_outliers(s.uv)
+    runs = split_runs(uv, EventParams().split_gap_frames)
+    assert len(runs) == 1 and runs[0].start == 1
+    r = runs[0]
+
+    def boxes(prm):
+        return sorted(_find_bursts(s.t[r], uv[r], prm))
+
+    on = boxes(EventParams())
+    assert (56, 61) not in on and (57, 60) not in on
+    assert (57, 60) in boxes(EventParams(burst_continuity_gap_max=1))
+    assert (56, 61) in boxes(_T233_OFF)
+
+
+def _t233_power_shot(sd, k, L, prm, mag=15.0, drop=0.25):
+    """Tiro `k` (índice en `shots(20, seed=sd, drop=drop)`) de `ball_events_burst_power.py power`: misma RNG
+    (`default_rng(sd + 7)`, un consumo por tiro con >= L+20 f, en orden). Devuelve (anuladas de la ráfaga, válidas de la
+    ráfaga, anuladas fuera de ella)."""
+    rng = np.random.default_rng(sd + 7)
+    for j, s in enumerate(shots(20, seed=sd, drop=drop)):
+        T = len(s.t)
+        if T < L + 20:
+            continue
+        st = int(rng.integers(8, T - L - 8))
+        an = rng.uniform(0, 2 * np.pi)
+        if j != k:
+            continue
+        uv = s.uv.copy()
+        uv[st : st + L] += mag * np.array([np.cos(an), np.sin(an)])
+        uv = remove_outliers(uv)
+        v = ~np.isnan(uv[:, 0])
+        tr = np.zeros(T, bool)
+        tr[st : st + L] = True
+        cut = np.zeros(T, bool)
+        for r in split_runs(uv, prm.split_gap_frames):
+            for a, b in _find_bursts(s.t[r], uv[r], prm):
+                cut[r.start + a + 1 : r.start + b + 1] = True
+        return int((cut & tr & v).sum()), int((tr & v).sum()), int((cut & ~tr & v).sum())
+    raise AssertionError("no se encontró el tiro")
+
+
+@pytest.mark.parametrize("sd, k, L", [(101, 18, 5), (100, 6, 10), (107, 0, 10)])
+def test_t233_sc_t3_real_bursts_next_to_a_contact_keep_their_box(sd, k, L):
+    """SC-T3: tres tiros de (c) (ráfaga de 15 px con 25 % de pérdidas) junto a un contacto que rompen variantes más
+    simples de la regla: L5 semilla 101 tiro 18 y L10 semilla 100 tiro 6 (sólo el polinomio P los pierde) y L10 semilla
+    107 tiro 0 (el hueco máximo 3 pierde la ráfaga). Con `EventParams()` la unión de cajas anula >= 80 % de la ráfaga."""
+    hit, n, _ = _t233_power_shot(sd, k, L, EventParams())
+    assert n > 0 and hit >= 0.8 * n, (hit, n)
+
+
+def test_t233_sc_t3_a_gap_of_three_loses_the_burst_of_seed_107():
+    """SC-T3 (no vacuo): con `burst_continuity_gap_max=3` el polinomio sin pico de `_gap_frames_are_outliers` ve como
+    outliers los fotogramas buenos 24-26 junto a un bote y la caja (12, 23] de la ráfaga real se rechaza."""
+    hit, n, _ = _t233_power_shot(107, 0, 10, EventParams(burst_continuity_gap_max=3))
+    assert hit < 0.8 * n, (hit, n)
+
+
+def test_t233_sc_t4_off_reproduces_main(calib, monkeypatch):
+    """SC-T4: con `burst_continuity_guard=False` `_box_on_trajectory` no se llama nunca (`track_ball` sobre
+    `shots(20, seed=4)` y `shots(20, seed=4, outliers=3)` no lanza); en >= 10 tiros de `seed=4, outliers=3` donde ninguna
+    caja cambia los eventos con y sin la regla coinciden campo a campo; con la regla puesta sí se llama (no vacuo)."""
+    shs = shots(20, seed=4, outliers=3)
+    same = [s for s in shs if _bursts_of(s, EventParams()) == _bursts_of(s, _T233_OFF)]
+    assert len(same) >= 10
+    for s in same:
+        assert _sig(track_ball(s.t, s.uv, calib).events) == _sig(track_ball(s.t, s.uv, calib, params=_T233_OFF).events)
+    calls = []
+    orig = be._box_on_trajectory
+    monkeypatch.setattr(be, "_box_on_trajectory", lambda *a, **k: calls.append(1) or orig(*a, **k))
+    for s in shs:
+        track_ball(s.t, s.uv, calib)
+    assert calls
+    monkeypatch.setattr(be, "_box_on_trajectory", _t233_raise)
+    for s in shs + shots(20, seed=4):
+        track_ball(s.t, s.uv, calib, params=_T233_OFF)
+        track_ball(s.t, s.uv, calib, params=EventParams(burst_coherence_guard=False))
+    assert EventParams().burst_continuity_guard is True and EventParams().burst_continuity_gap_max == 2

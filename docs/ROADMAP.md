@@ -1395,7 +1395,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **SC8**: `ball_events_cpu.py 20 0 2 5 7 --repeat 5`, al menos 3 pares «antes»/«después» intercalados en la misma
   máquina; cociente de la mediana de las medianas ≤ **1,08×**. El diario da las cifras por salida de SC7 y las 6
   medianas de SC8. (a) sigue igual: SC2/SC3 en verde en el CI de Linux (3.11 y 3.13) del PR o `[~]` sin relajarlos.
-- [ ] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
+- [x] T-233 — Eventos de pelota: datos buenos anulados en tramos cortos entre outliers que la guarda de T-229 no devuelve (deps: T-236)
   Alta (PO, 2026-12-09, SCRUM-132). Contexto en las notas de T-229 («Tarea nueva T-233»). Va después de T-236 y
   T-237. Tramos (diario de T-229, «Tramos de (g)»): i=45 (6, 15] con 5 buenas e i=300 (10, 13] con 2 (3 outliers);
   i=469 (3, 10] con 5 e i=273 (25, 28] con 2 (`--outliers 2 --n-runs 300`). Todo en `padel.sim`, «antes» = `main` al
