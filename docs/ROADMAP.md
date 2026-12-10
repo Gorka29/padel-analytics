@@ -221,7 +221,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Si (c) y (e) no se cumplen a la vez: `[~]` con la tabla de variantes probadas y la apariencia apagada por defecto.
   **Tarea nueva T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja** (alta
   pendiente de su clave de Jira, sin casilla; deps: T-009; relacionada con T-241). (Antes T-242, renumerada porque
-  T-242 ya existe en main.)
+  T-242 ya existe en main.) **Dada de alta el 2026-12-10 (PO, SCRUM-139)** como línea propia T-244 debajo de T-241,
+  con `deps: T-002` (ver la precisión del cierre del sprint 19, abajo); el texto de aquí se conserva como historia.
   Hallado en la revisión previa a la entrega de T-009 (cv-engineer): el descriptor simulado de T-009 es demasiado
   favorable (ruido independiente por fotograma, latentes de compañeros no correlados); un descriptor real (histograma
   de color, OSNet) se contamina con el vecino durante varios fotogramas seguidos en los solapes y los compañeros
@@ -239,6 +240,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   enciende por defecto mientras T-243(9) (segundos frente a fotogramas en el cierre del episodio) siga abierto.
   **Tarea nueva T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir** (alta pendiente de su
   clave de Jira, sin casilla; deps: T-009; `#hold` hasta que T-244 diga si la apariencia merece la pena).
+  **Dada de alta el 2026-12-10 (PO, SCRUM-138)** como línea propia T-243 debajo de T-244, con `deps: T-002` y `#hold`
+  (ver la precisión del cierre del sprint 19, abajo); el texto de aquí se conserva como historia.
   Hallados en la revisión previa a la entrega de T-009 (cv-engineer); cada uno se mide con un escenario de `padel.sim`
   antes de decidir arreglo: (1) episodio que no se cierra si un compañero se pierde o sale de pista; (2) punto de
   cambio (CUSUM) que sólo cuenta fotogramas con evidencia y deja sin corregir los que no la tienen; (3) sin corrección
@@ -281,6 +284,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   porque lo que necesitan (el código de apariencia, `add_descriptors` y el barrido) ya está en `main`. T-243 conserva
   `#hold` hasta que T-244 diga si la apariencia merece la pena. Orden: T-244 primero. Sin clave de Jira no pueden tener
   casilla (`test_real_map_matches_roadmap`): la clave la crea el usuario (`/sync-jira` o a mano).
+  **Alta (PO, 2026-12-10).** El usuario creó las claves (T-243 → SCRUM-138, T-244 → SCRUM-139); las dos tienen ya su
+  línea con casilla debajo de T-241, con `deps: T-002` según esta precisión.
 - [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-002, T-134)
   Alta (PO, 2026-12-09, SCRUM-136). Sale de la división de T-009 (groom del sprint 19): el descriptor real
   (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes.
@@ -292,6 +297,33 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   propio)**. `backlog.py` sólo entiende dependencias en conjunción, así que la línea lleva T-134; si T-120 se cierra
   antes, el PO cambia `T-134` por `T-120` en la línea. OSNet sólo con su licencia verificada (`LICENSE_AUDIT.md`,
   ADR-006, decisión del usuario). Criterio (el de T-009 antes de dividirse): mejora de IDF1 en ese B-02 con IC95.
+- [ ] T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja (deps: T-002)
+  Alta (PO, 2026-12-10, SCRUM-139). Sale de la revisión previa a la entrega de T-009 (cv-engineer); texto completo e
+  historia en las notas de T-009. `deps: T-002` y no T-009 porque T-009 está mergeada `[~]` y lo que hace falta
+  (código de apariencia, `add_descriptors`, `sweep_player_tracker.py`) ya está en `main`. Relacionada con T-241. Va
+  antes que T-243. Todo en CPU. Criterio:
+  (a) `add_descriptors` con un modo «contaminado»: durante los fotogramas en que un vecino está a < 0,7 m, el latente de
+  la detección se mezcla con el del vecino (peso y duración de la racha declarados en código y diario, rachas de varios
+  fotogramas seguidos, no independientes) y, por pareja, un componente común (latentes de compañeros con correlación
+  declarada); `padel.sim` no se toca.
+  (b) El barrido de `sweep_player_tracker.py` con ese modo, semillas 0–19 y varias realizaciones, da en
+  `cruce_ocluido` y `coinciden` (0/1/2 px) los casos con error de identidad con apariencia frente a geometría pura; si
+  no mejora o empeora, el diario lo dice y la apariencia sigue apagada.
+  (c) Sin tocar umbrales de T-009 para ajustar el resultado: si hay que cambiarlos, es decisión del TL con el
+  «antes/después» y semillas de reserva 20–59 que mide QA.
+  (d) Recalibrar `appearance_sep_lo` (0,3) y `swap_min_mean` (0,1) con el descriptor de (a); valores elegidos y
+  tabla en `docs/progress/T-244.md`.
+  (e) Antes de cambiar el valor por defecto de `appearance`, `tests/test_tracking_players.py` pasa con
+  `appearance=True` y descriptores ruidosos sin tocar sus aserciones; y la apariencia no se enciende por defecto
+  mientras T-243(9) siga abierto.
+- [ ] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002) #hold
+  Alta (PO, 2026-12-10, SCRUM-138). `#hold` hasta que T-244 diga si la apariencia merece la pena (el PO lo quita al
+  cerrar T-244 si la cifra con descriptor realista mejora a la geometría pura). Los puntos (1)–(12), con su escenario
+  de `padel.sim` y su arreglo candidato, están en las notas de T-009. `deps: T-002` por el mismo motivo que T-244.
+  Criterio: por cada punto (1)–(12), un escenario de `padel.sim` versionado que falla (o la medida que lo descarta,
+  citada en `docs/progress/T-243.md`) y, si falla, la corrección con el escenario en verde, sin empeorar ninguna de
+  las 9 celdas de T-009 (casos con error y detecciones perdidas, semillas 0–19) ni los tests de T-002. El punto (9)
+  se mide a 15 y 25 fps.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
