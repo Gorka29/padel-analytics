@@ -432,15 +432,19 @@ def markdown(results: list[dict]) -> str:
                 ("| Clip | Control (c): IDF1 `[tramos,excl15]` | Umbral | Cumplido | IDF1 `[tramos,excl15]` `b_y` estimado | "
                  "ΔIDF1 `[tramos]` | ΔIDF1 `[tramos,excl15]` | IDsw nivel cero por causa (por tramos) |"),
                 "|---|---|---|---|---|---|---|---|"]
-        for r in rows:
-            cc, oc = r.get("control_c"), r.get("origin_control")
-            if not (cc and cc["applies"] and oc):
+        for r in rows:  # la fila principal lleva el control (c); la de `b_y` estimado, `origin_control`
+            cc = r.get("control_c")
+            if not (cc and cc["applies"]):
                 continue
-            ex, ts = oc["track_IDF1[tramos,excl15]"], oc["track_IDF1[tramos]"]
+            clip = r["suite"].split("-")[3]
+            est = next((x for x in rows if x["suite"].split("-")[3] == clip and x.get("origin_control")), None)
+            oc = est["origin_control"] if est else None
+            ex, ts = (oc["track_IDF1[tramos,excl15]"], oc["track_IDF1[tramos]"]) if oc else ({}, {})
             causes = ", ".join(f"{k}: {v}" for k, v in r["tracker_diag"].get("idsw_causes_tramos", {}).items())
-            out.append(f"| {r['suite'].split('-')[3]} | {_num(cc['value'], 4)} | {_num(cc['threshold'], 2)} | "
-                       f"{'sí' if cc['met'] else 'no'} | {_num(ex['estimated'], 4)} (`b_y` = {oc['b_y_estimated']:g}) | "
-                       f"{_num(ts['delta'], 4)} | {_num(ex['delta'], 4)} | {causes} |")
+            by = f" (`b_y` = {oc['b_y_estimated']:g})" if oc else ""
+            out.append(f"| {clip} | {_num(cc['value'], 4)} | {_num(cc['threshold'], 2)} | "
+                       f"{'sí' if cc['met'] else 'no'} | {_num(ex.get('estimated'), 4)}{by} | "
+                       f"{_num(ts.get('delta'), 4)} | {_num(ex.get('delta'), 4)} | {causes} |")
         out += ["", "**Falsos positivos simulados por tipo** (`extra.simdet.fp_counts`: fuera de pista / reflejo / dentro "
                 "de pista)", "", "| Clip | Nivel | Fuera | Reflejo | Dentro |", "|---|---|---|---|---|"]
         for r in rows:

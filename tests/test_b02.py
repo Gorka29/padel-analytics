@@ -566,6 +566,10 @@ def test_sc14_t240_dos_score_mismos_bytes_y_tabla_por_tramos(pt_env_jump, monkey
         ours = next(ln for ln in lines if ln.startswith("| cero | padel-tracker | 20 "))
         ci = next(r for r in rows if r["suite"].endswith("FinalF_1-cero") and r["model"]["name"] == "padel-tracker")
         assert script._cell(ci["metrics"][f"track_IDF1{variant}"]) in ours
+    cc = next(r for r in rows if r["suite"].endswith("FinalF_1-cero") and r["model"]["name"] == "padel-tracker")["control_c"]
+    ctl = md.split("**Control (c) y origen (e)**")[1].split("\n\n**")[0]
+    fila = next(ln for ln in ctl.splitlines() if ln.startswith("| FinalF_1 |"))
+    assert f"{cc['value']:.4f}".replace(".", ",") in fila and "`b_y` = 19" in fila and "sí" in fila
     assert "Control (c)" in md and "salto" in md and "track_IDF1[tramos,excl15]" not in md
 
 
