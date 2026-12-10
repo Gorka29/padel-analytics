@@ -422,9 +422,9 @@ def _peaks(score: np.ndarray, threshold: float, nms: int) -> list[int]:
     # Desempate determinista (T-237): a igualdad exacta de GLR gana el índice menor (`kind="stable"`). El empate es
     # estructural: un fotograma NaN entre dos válidos hace que `glr[i]` y `glr[i + 1]` separen los mismos dos
     # fotogramas válidos y valgan lo mismo; la regla elige la frontera pegada al último fotograma válido. El
-    # `argsort` por defecto lo resolvía según la plataforma (macOS y Linux daban picos distintos). Las cifras de
-    # (c) y (g) de T-228/T-229 se midieron con esta regla (el PO eligió `lo` con umbrales con margen). Los
-    # casi-empates (`np.isclose`) no se tratan: moverían picos sin motivo medido.
+    # `argsort` por defecto lo resolvía según la plataforma (macOS y Linux daban picos distintos). Con esta regla
+    # las cifras de (c) y (g) son las fijadas en los tests de T-237 y cumplen los umbrales con el margen que fijó
+    # el PO (las de T-228/T-229 se midieron con el `argsort` por defecto y difieren algo). Los casi-empates (`np.isclose`) no se tratan: moverían picos sin motivo medido.
     order = np.argsort(-np.nan_to_num(score, nan=-np.inf), kind="stable")
     taken = np.zeros(len(score), bool)
     out = []
