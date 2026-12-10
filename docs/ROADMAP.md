@@ -1539,6 +1539,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   menos 4 procesos ocupando CPU al 100 % (órdenes y salida en el diario);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` pasan sin cambios en sus aserciones.
+- [ ] T-246 — Harness: el paso de desarrollo con experimentos largos no cabe en ITER_TIMEOUT (deps: T-242)
+  Alta (PO, 2026-12-10, SCRUM-140, pedida por el usuario). Origen: el repartidor (`scripts/harness/lanes_run.py`) corta
+  cada paso a `ITER_TIMEOUT` s (3600 por defecto, configurable por entorno). T-233 (4 rondas) y T-244 (3 rondas)
+  agotaron el tope en el paso de desarrollo (fila 21) esperando mediciones largas (antes/después; recalibración de 20
+  semillas × 8 realizaciones), quedaron apartadas tras 2 fallos con la misma huella y hubo que terminarlas y
+  entregarlas a mano fuera del repartidor (PR #105 y #108); el trabajo hecho quedaba comprometido en la rama, sin push.
+  El mecanismo lo decide el TL en `docs/designs/T-246.md` (tope por fila o por tarea, entrega en dos fases
+  código→medición, o reanudar sin rehacer lo ya comprometido). Sin GPU ni red. Criterio:
+  (a) una tarea cuyo paso de desarrollo necesita más de una hora de medición llega a PR por el repartidor sin
+  intervención humana: test del gate en `tests/test_harness_*.py` con el paso simulado (reloj o tope inyectados, sin
+  esperas reales de una hora) que fija el mecanismo elegido y falla contra `main` en d1a073d (control negativo anotado
+  en `docs/progress/T-246.md`);
+  (b) escenario de regresión con los dos casos reales: uno que reproduce T-233 (4 pasos de desarrollo seguidos que
+  vencen el tope con commits en la rama) y otro T-244 (3 pasos, medición de recalibración larga); con el arreglo
+  ninguno queda apartado por «2 fallos con la misma huella» mientras haya progreso comprometido, ninguno rehace
+  trabajo ya comprometido en la rama, y los dos llegan a la entrega (`ship_pr.py`, simulado en el test);
+  (c) un paso colgado (sin commits ni salida nueva) sigue sin poder bloquear el carril indefinidamente: test que
+  demuestra que se corta y se aparta con un tope finito y anotado, como hoy;
+  (d) el trabajo comprometido en la rama no se pierde al cortar un paso (queda en la rama remota o se reanuda desde
+  ella), comprobado en el test de (b);
+  (e) sin relajar aserciones de `tests/test_harness_lanes.py` ni de los demás `tests/test_harness_*.py`, sin `xfail`,
+  `skip` ni reintentos como único arreglo; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
