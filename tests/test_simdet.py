@@ -70,6 +70,14 @@ def _split(clip, frames):
     return present, dets, fps
 
 
+def _foot_types(clip, fps):
+    """Tipo de cada falso positivo por el pie proyectado con `H_pt` (convención PT100: pista x∈[0,10], y∈[0,20])."""
+    foot = np.array([[(d.bbox[0] + d.bbox[2]) / 2, d.bbox[3], 1.0] for d in fps])
+    g = foot @ clip.H_pt.T
+    x, y = g[:, 0] / g[:, 2], g[:, 1] / g[:, 2]
+    return np.where(y < 0, "reflejo", np.where((x < 0) | (x > 10), "fuera", "dentro")), x, y
+
+
 def _runs(absent):
     out, n = [], 0
     for a in absent:
@@ -96,7 +104,8 @@ def test_sc11_tasas_medidas_coinciden_con_las_declaradas(big, name, rate, burst,
     foot = np.array([[(d.bbox[0] + d.bbox[2]) / 2, d.bbox[3], 1.0] for d in fps])
     g = foot @ clip.H_pt.T
     refl = float(np.mean(g[:, 1] / g[:, 2] < 0))
-    assert abs(refl - 0.5) <= 0.05
+    assert abs(refl - 0.25) <= 0.05  # T-240: ¼ fuera + ¼ reflejo + ½ dentro (antes ½ fuera + ½ reflejo)
+    assert abs(float(np.mean(_foot_types(clip, fps)[0] == "dentro")) - 0.5) <= 0.05
     assert all(simdet.FP_CONF[0] <= d.conf <= simdet.FP_CONF[1] for d in fps)
     # σ de la caja y de los keypoints, relativa al alto de la caja GT
     gt = clip.frames[0]
@@ -138,6 +147,38 @@ def test_sc12_falso_positivo_de_reflejo_cae_en_40_menos_y(tmp_path):
             dist = min(float(np.hypot(xy[0] - rx, xy[1] - ry)) for rx, ry in far)
             near += dist <= 0.3
     assert n > 500 and near == n  # todos los reflejos caen a ≤ 0,3 m del reflejado
+
+
+def test_sc10_t240_falsos_positivos_dentro_de_pista_reparto_y_conteos(big):
+    """T-240 (d): ½ dentro (con 0,5 m de margen a las líneas), ¼ reflejo y ¼ fuera; `meta.fp_counts` = lo medido."""
+    clip, _, sims = big
+    header, frames = sims["fuerte"]
+    _, _, fps = _split(clip, frames)
+    assert len(frames) * 4 >= 20_000 and len(fps) > 20_000
+    kind, x, y = _foot_types(clip, fps)
+    for name, want in (("dentro", 0.50), ("reflejo", 0.25), ("fuera", 0.25)):
+        assert abs(float(np.mean(kind == name)) - want) <= 0.05, name
+    inside = kind == "dentro"
+    assert x[inside].min() >= 0.5 - 0.05 and x[inside].max() <= 9.5 + 0.05
+    assert y[inside].min() >= 0.5 - 0.05 and y[inside].max() <= 19.5 + 0.05
+    assert pt100.inside_extent(clip, np.c_[x[inside], y[inside]]).all()
+    counts = header.meta["fp_counts"]
+    assert counts == {"fuera": int((kind == "fuera").sum()), "reflejo": int((kind == "reflejo").sum()),
+                      "dentro": int(inside.sum())}
+
+
+def test_sc11_t240_nivel_cero_da_los_mismos_bytes_que_t132(tmp_path):
+    """El nivel `cero` no tiene FP: las detecciones (salvo `meta`) son byte a byte las de T-132 (sha256 medido con el
+    código de T-132 sobre este mismo clip en memoria)."""
+    import hashlib
+    clip, ident = memory_clip(POSITIONS, 400)
+    h, fr = simdet.simulate(clip, ident, "cero")
+    p = tmp_path / "c.jsonl.gz"
+    write_detections(p, h, fr)
+    with gzip.open(p, "rb") as fh:
+        body = b"\n".join(fh.read().split(b"\n")[1:])
+    assert hashlib.sha256(body).hexdigest() == "df154a8b77d90e91894b7a293377a3c0903cb3d93e90871141d377ec8fbdf758"
+    assert h.meta["fp_counts"] == {"fuera": 0, "reflejo": 0, "dentro": 0}
 
 
 def test_sc13_misma_semilla_mismos_bytes_y_otra_semilla_distintos(tmp_path):

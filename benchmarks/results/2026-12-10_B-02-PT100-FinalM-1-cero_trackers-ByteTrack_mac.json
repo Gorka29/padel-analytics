@@ -4,11 +4,13 @@
  "dataset": "PT100-z17020011-FM@v1",
  "split": "test",
  "model": {
-  "name": "padel-tracker",
+  "name": "trackers-ByteTrack",
   "kind": "model",
   "trained_on": [],
-  "license": "LicenseRef-padel-own",
-  "weights_sha256": null
+  "weights_sha256": null,
+  "version": "2.7.1",
+  "license": "Apache License 2.0",
+  "pip_freeze_sha256": "e9073fd50a8256bc7eadd041b82b7f2ff2b67e7fe257762bd56e6268c84b9736"
  },
  "host": {
   "name": "mac",
@@ -19,87 +21,99 @@
   "trt": null
  },
  "git": {
-  "sha": "253456915ccbbae1d4455485fcab153b7860cb6d",
+  "sha": "329271e09e484d9fed81f5f6907ca6e1d7341c0a",
   "dirty": false
  },
  "metrics": {
   "track_IDF1": {
-   "value": 0.3435260460126356,
+   "value": 0.08046410005273864,
    "ci95": [
-    0.28462574562264786,
-    0.4070318208004261
+    0.026662520837534724,
+    0.15358917816159548
    ],
    "ci_diag": {
-    "z0": 0.04638925570538985,
+    "z0": 0.05391862204527385,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_HOTA": {
-   "value": 0.28647400946260754,
+   "value": 0.11160443730154224,
    "ci95": [
-    0.2751113404239385,
-    0.2931627819087788
+    0.10792418127757944,
+    0.10906702971320652
    ],
    "ci_diag": {
-    "z0": -0.8852904488296417,
+    "z0": -2.5121443279304616,
     "z0_saturated": false,
-    "point_outside": false
+    "point_outside": true
    }
   },
   "track_IDSW": {
-   "value": 169.0,
+   "value": 345.0,
    "ci95": [
-    135.0,
-    204.33593559632868
+    289.0,
+    406.0
    ],
    "ci_diag": {
-    "z0": 0.02381521960940934,
+    "z0": 0.03008407662018911,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_MOTA": {
-   "value": 0.9700819112949136,
+   "value": 0.992495777404527,
    "ci95": [
-    0.9652074429637922,
-    0.9745458959050511
+    0.9914003689650499,
+    0.9934274669955142
    ],
    "ci_diag": {
-    "z0": -0.016293804724859254,
+    "z0": -0.053918622045273985,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP": {
+   "value": 446.0,
+   "ci95": [
+    370.0,
+    529.0
+   ],
+   "ci_diag": {
+    "z0": 0.03196495307632347,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_IDF1[excl15]": {
-   "value": 0.344412942127804,
+   "value": 0.07970912537673744,
    "ci95": [
-    0.2852995291894449,
-    0.4058528225433659
+    0.025634136812928286,
+    0.15281884227725812
    ],
    "ci_diag": {
-    "z0": 0.0401168101849681,
+    "z0": 0.0614510463899026,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_HOTA[excl15]": {
-   "value": 0.2869071372649474,
+   "value": 0.11172729931835171,
    "ci95": [
-    0.2756166861252944,
-    0.2934962412730753
+    0.10850954721453662,
+    0.10946784482338048
    ],
    "ci_diag": {
-    "z0": -0.9039913275644015,
+    "z0": -2.542698819399048,
     "z0_saturated": false,
-    "point_outside": false
+    "point_outside": true
    }
   },
   "track_IDSW[excl15]": {
-   "value": 169.0,
+   "value": 345.0,
    "ci95": [
-    135.0,
-    204.33593559632868
+    288.0,
+    406.0
    ],
    "ci_diag": {
     "z0": 0.02381521960940934,
@@ -108,20 +122,152 @@
    }
   },
   "track_MOTA[excl15]": {
-   "value": 0.97344272647439,
+   "value": 0.9929844988011485,
    "ci95": [
-    0.9686815082948796,
-    0.9773147831242593
+    0.9919000531213816,
+    0.9938769669358721
+   ],
+   "ci_diag": {
+    "z0": -0.06521853970954372,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[excl15]": {
+   "value": 406.0,
+   "ci95": [
+    337.0,
+    492.5490314068022
+   ],
+   "ci_diag": {
+    "z0": 0.06584654382796631,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos]": {
+   "value": 0.9893157161154222,
+   "ci95": [
+    0.9725515767488374,
+    0.9964103044938569
+   ],
+   "ci_diag": {
+    "z0": -0.19677962021846676,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos]": {
+   "value": 0.7322033396173093,
+   "ci95": [
+    0.7240244012856396,
+    0.7359168742172789
+   ],
+   "ci_diag": {
+    "z0": -0.3920787880451495,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos]": {
+   "value": 8.0,
+   "ci95": [
+    2.0,
+    19.0
+   ],
+   "ci_diag": {
+    "z0": 0.10043372051146988,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos]": {
+   "value": 0.9940813090751692,
+   "ci95": [
+    0.9931256776024432,
+    0.994839848755132
+   ],
+   "ci_diag": {
+    "z0": -0.06898695897232805,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos]": {
+   "value": 446.0,
+   "ci95": [
+    370.0,
+    529.0
+   ],
+   "ci_diag": {
+    "z0": 0.03196495307632347,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos,excl15]": {
+   "value": 0.9906818423046828,
+   "ci95": [
+    0.9761265589406187,
+    0.9970370526048712
+   ],
+   "ci_diag": {
+    "z0": -0.20061452456847143,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos,excl15]": {
+   "value": 0.732998550669755,
+   "ci95": [
+    0.7255678648957363,
+    0.736515552906402
+   ],
+   "ci_diag": {
+    "z0": -0.38532046640756773,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDSW[tramos,excl15]": {
+   "value": 8.0,
+   "ci95": [
+    2.0,
+    19.0
+   ],
+   "ci_diag": {
+    "z0": 0.1124078895752925,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos,excl15]": {
+   "value": 0.9946471035156442,
+   "ci95": [
+    0.9937020098362814,
+    0.9954084524905855
    ],
    "ci_diag": {
     "z0": -0.060195411728956635,
     "z0_saturated": false,
     "point_outside": false
    }
+  },
+  "track_FP[tramos,excl15]": {
+   "value": 406.0,
+   "ci95": [
+    337.0,
+    492.5490314068022
+   ],
+   "ci_diag": {
+    "z0": 0.06584654382796631,
+    "z0_saturated": false,
+    "point_outside": false
+   }
   }
  },
  "status": "incomplete",
- "notes": "B-02 PT100 FinalM_1 nivel cero padel-tracker: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
+ "notes": "B-02 PT100 FinalM_1 nivel cero trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_HOTA fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
@@ -129,10 +275,18 @@
  "control_f": {
   "metric": "track_IDF1[excl15]",
   "threshold": 0.95,
-  "value": 0.344412942127804,
-  "applies": true,
-  "met": false,
+  "value": 0.07970912537673744,
+  "applies": false,
+  "met": null,
   "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
+ },
+ "control_c": {
+  "metric": "track_IDF1[tramos,excl15]",
+  "threshold": 0.95,
+  "value": 0.9906818423046828,
+  "applies": false,
+  "met": null,
+  "warning": "control (c) no cumplido o no aplicable: la identidad por tramos no está validada con esta fila"
  },
  "manifest": {
   "path": "benchmarks/manifests/PT100-z17020011-FM@v1.json",
@@ -143,8 +297,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
-   "count": 15
+   "sha256": "df22f662f0b2a2e83892c5a53cc29c237646a3bf9460a39ba837d58766ec90ca",
+   "count": 36
   },
   "seeds": {
    "simdet": 132,
@@ -169,6 +323,14 @@
   "frames_excluded_by_windows": 2721,
   "gt_discontinuities": 98,
   "discontinuity_threshold_m": 1.5,
+  "gt_discontinuities_consecutive": 98,
+  "gt_discontinuities_across_gaps": 0,
+  "gt_segments": {
+   "n": 99,
+   "min_len": 1,
+   "median_len": 402.0,
+   "lt_30f": 3
+  },
   "discontinuities_first": [
    848,
    1361,
@@ -185,15 +347,17 @@
   "cuts_by_cause": {
    "iou": 123,
    "margen": 94,
-   "hueco": 380
+   "hueco": 380,
+   "salto": 98
   },
-  "cuts_total": 597,
+  "cuts_total": 695,
   "cuts_outside_windows_by_cause": {
    "iou": 90,
    "margen": 69,
-   "hueco": 0
+   "hueco": 0,
+   "salto": 73
   },
-  "cuts_outside_windows": 159,
+  "cuts_outside_windows": 232,
   "unlabeled_players": 4,
   "agreement_idf1_vs_metric_link": 0.3782678409592638
  },
@@ -204,51 +368,21 @@
  },
  "tracker_diag": {
   "camera_recovered": true,
-  "warnings": [],
-  "detections": 215169,
+  "detections_with_track_id": 214812,
   "ground_position_none": 0,
-  "side_changes": [
-   {
-    "frame": 32123,
-    "team": "T1",
-    "new_side": "far"
-   },
-   {
-    "frame": 32162,
-    "team": "T2",
-    "new_side": "near"
-   },
-   {
-    "frame": 41998,
-    "team": "T1",
-    "new_side": "near"
-   },
-   {
-    "frame": 42022,
-    "team": "T2",
-    "new_side": "far"
-   }
-  ],
   "position_error_m": {
-   "n": 206630,
-   "median": 0.2703714865729101,
-   "p95": 0.35816469345363583
+   "n": 211743,
+   "median": 0.2697737202070484,
+   "p95": 0.35857799352361147
   },
   "ignored_gt": 2622,
-  "ignored_pred": 2152,
+  "ignored_pred": 2623,
   "segmented_idf1": {
    "breaks": 98,
    "segments": 99,
-   "idf1": 0.9847371557992609,
-   "idf1_excl15": 0.9865627090217532,
+   "idf1": 0.9893157161154222,
+   "idf1_excl15": 0.9906818423046828,
    "first_frame": 0
-  },
-  "idsw_causes": {
-   "cambio_de_lado_gt_2s": 9,
-   "hueco_o_no4_1s": 18,
-   "par_lt_1.5m": 0,
-   "discontinuidad_gt_1s": 123,
-   "otro": 19
   },
   "gt_side_changes": [
    {
@@ -321,7 +455,7 @@
  },
  "seed": 132,
  "level": "cero",
- "tracker": "padel-tracker",
+ "tracker": "trackers-ByteTrack",
  "b_y": 20.0,
  "convention": {
   "source": "T-234 (audit_t234 de research/inventory/datasets.json)",
@@ -385,6 +519,18 @@
   "frames[all]": 53953,
   "blocks[all]": 60,
   "frames[excl15]": 51232,
-  "blocks[excl15]": 60
- }
+  "blocks[excl15]": 60,
+  "frames[tramos]": 53953,
+  "blocks[tramos]": 60,
+  "frames[tramos,excl15]": 51232,
+  "blocks[tramos,excl15]": 60
+ },
+ "simdet": {
+  "fp_counts": {
+   "fuera": 0,
+   "reflejo": 0,
+   "dentro": 0
+  }
+ },
+ "reid_relabel": "no medido: fuera del alcance de T-132"
 }

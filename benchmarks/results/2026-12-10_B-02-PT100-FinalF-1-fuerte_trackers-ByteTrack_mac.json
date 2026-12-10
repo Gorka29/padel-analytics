@@ -1,14 +1,16 @@
 {
  "schema": "padel-bench-result/v1",
- "suite": "B-02-PT100-FinalF_1-medio",
+ "suite": "B-02-PT100-FinalF_1-fuerte",
  "dataset": "PT100-z17020011-MF@v1",
  "split": "test",
  "model": {
-  "name": "padel-tracker",
+  "name": "trackers-ByteTrack",
   "kind": "model",
   "trained_on": [],
-  "license": "LicenseRef-padel-own",
-  "weights_sha256": null
+  "weights_sha256": null,
+  "version": "2.7.1",
+  "license": "Apache License 2.0",
+  "pip_freeze_sha256": "e9073fd50a8256bc7eadd041b82b7f2ff2b67e7fe257762bd56e6268c84b9736"
  },
  "host": {
   "name": "mac",
@@ -19,63 +21,195 @@
   "trt": null
  },
  "git": {
-  "sha": "253456915ccbbae1d4455485fcab153b7860cb6d",
+  "sha": "329271e09e484d9fed81f5f6907ca6e1d7341c0a",
   "dirty": false
  },
  "metrics": {
   "track_IDF1": {
-   "value": 0.31539322817013193,
+   "value": 0.019478816489044655,
    "ci95": [
-    0.2526391269827081,
-    0.382577455276754
+    0.007931133021640797,
+    0.03485858350566156
    ],
    "ci_diag": {
-    "z0": -0.017547298372150792,
+    "z0": 0.11051620356204181,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_HOTA": {
-   "value": 0.2759649923856914,
+   "value": 0.050870218361310574,
    "ci95": [
-    0.263643352010789,
-    0.28435541205255954
+    0.05850819626020637,
+    0.05850911287744625
    ],
    "ci_diag": {
-    "z0": -0.8908679801390024,
-    "z0_saturated": false,
-    "point_outside": false
+    "z0": -3.480756404346212,
+    "z0_saturated": true,
+    "point_outside": true
    }
   },
   "track_IDSW": {
-   "value": 94.0,
+   "value": 1108.0,
    "ci95": [
-    70.0,
-    122.0
+    1052.0,
+    1162.0
    ],
    "ci_diag": {
-    "z0": 0.05266352689406844,
+    "z0": 0.02193475620053218,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_MOTA": {
-   "value": 0.9280264886164623,
+   "value": 0.7847088441330998,
    "ci95": [
-    0.9237733672775009,
-    0.9319229817065766
+    0.776263914321005,
+    0.7929962739248138
    ],
    "ci_diag": {
-    "z0": -0.0551738021383168,
+    "z0": -0.008773311508328191,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP": {
+   "value": 4167.0,
+   "ci95": [
+    3941.234921193408,
+    4387.0
+   ],
+   "ci_diag": {
+    "z0": -0.012533469508069276,
     "z0_saturated": false,
     "point_outside": false
    }
   },
   "track_IDF1[excl15]": {
-   "value": 0.31428250455843,
+   "value": 0.019405597582173983,
    "ci95": [
-    0.2517791775502778,
-    0.3813067988656657
+    0.007978365617379768,
+    0.0348866470240681
+   ],
+   "ci_diag": {
+    "z0": 0.11429997792338965,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[excl15]": {
+   "value": 0.050908788006815066,
+   "ci95": [
+    0.05870798072656471,
+    0.058708732069584116
+   ],
+   "ci_diag": {
+    "z0": -3.480756404346212,
+    "z0_saturated": true,
+    "point_outside": true
+   }
+  },
+  "track_IDSW[excl15]": {
+   "value": 1101.0,
+   "ci95": [
+    1043.0,
+    1155.0
+   ],
+   "ci_diag": {
+    "z0": 0.0025066308995717666,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[excl15]": {
+   "value": 0.7848379346399412,
+   "ci95": [
+    0.7763803944775501,
+    0.7934162476372936
+   ],
+   "ci_diag": {
+    "z0": 0.0025066308995717666,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[excl15]": {
+   "value": 4096.0,
+   "ci95": [
+    3873.975,
+    4313.049999999999
+   ],
+   "ci_diag": {
+    "z0": 0.0,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos]": {
+   "value": 0.48602269747037646,
+   "ci95": [
+    0.44548603566389466,
+    0.5220691780030815
+   ],
+   "ci_diag": {
+    "z0": -0.018800819591187675,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_HOTA[tramos]": {
+   "value": 0.40540455761071265,
+   "ci95": [
+    0.3944147976190492,
+    0.4045742802061755
+   ],
+   "ci_diag": {
+    "z0": -2.0969274291643423,
+    "z0_saturated": false,
+    "point_outside": true
+   }
+  },
+  "track_IDSW[tramos]": {
+   "value": 839.0,
+   "ci95": [
+    791.0,
+    884.0
+   ],
+   "ci_diag": {
+    "z0": 0.0012533144654324165,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_MOTA[tramos]": {
+   "value": 0.7861810420315236,
+   "ci95": [
+    0.7777921498067356,
+    0.7945783015245537
+   ],
+   "ci_diag": {
+    "z0": 0.003759951271145795,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_FP[tramos]": {
+   "value": 4167.0,
+   "ci95": [
+    3941.234921193408,
+    4387.0
+   ],
+   "ci_diag": {
+    "z0": -0.012533469508069276,
+    "z0_saturated": false,
+    "point_outside": false
+   }
+  },
+  "track_IDF1[tramos,excl15]": {
+   "value": 0.4856910972884251,
+   "ci95": [
+    0.4465752942910483,
+    0.5236967530812768
    ],
    "ci_diag": {
     "z0": -0.016293804724859254,
@@ -83,45 +217,57 @@
     "point_outside": false
    }
   },
-  "track_HOTA[excl15]": {
-   "value": 0.2758225379273906,
+  "track_HOTA[tramos,excl15]": {
+   "value": 0.4052577900417593,
    "ci95": [
-    0.26345357784161766,
-    0.2841457539405273
+    0.39414734638069426,
+    0.40371660983924923
    ],
    "ci_diag": {
-    "z0": -0.8964733640019162,
+    "z0": -2.1570727044790092,
+    "z0_saturated": false,
+    "point_outside": true
+   }
+  },
+  "track_IDSW[tramos,excl15]": {
+   "value": 832.0,
+   "ci95": [
+    785.0,
+    876.0
+   ],
+   "ci_diag": {
+    "z0": 0.010026681100274765,
     "z0_saturated": false,
     "point_outside": false
    }
   },
-  "track_IDSW[excl15]": {
-   "value": 94.0,
+  "track_MOTA[tramos,excl15]": {
+   "value": 0.7863340081421993,
    "ci95": [
-    70.0,
-    122.0
+    0.7779790004475379,
+    0.794863148177192
    ],
    "ci_diag": {
-    "z0": 0.05266352689406844,
+    "z0": 0.008773311508328052,
     "z0_saturated": false,
     "point_outside": false
    }
   },
-  "track_MOTA[excl15]": {
-   "value": 0.9280605548263665,
+  "track_FP[tramos,excl15]": {
+   "value": 4096.0,
    "ci95": [
-    0.923721389058104,
-    0.9320539600569061
+    3873.975,
+    4313.049999999999
    ],
    "ci_diag": {
-    "z0": -0.06521853970954372,
+    "z0": 0.0,
     "z0_saturated": false,
     "point_outside": false
    }
   }
  },
  "status": "incomplete",
- "notes": "B-02 PT100 FinalF_1 nivel medio padel-tracker: detecciones simuladas con niveles declarados (no calibrados); manifiesto sin control pHash",
+ "notes": "B-02 PT100 FinalF_1 nivel fuerte trackers-ByteTrack: detecciones simuladas con niveles declarados (no calibrados); aviso: track_HOTA fuera de su IC95; aviso: track_HOTA[excl15] fuera de su IC95; aviso: track_HOTA[tramos] fuera de su IC95; aviso: track_HOTA[tramos,excl15] fuera de su IC95; manifiesto sin control pHash",
  "checks": {
   "baseline_eligible": false,
   "deterministic": true
@@ -129,10 +275,18 @@
  "control_f": {
   "metric": "track_IDF1[excl15]",
   "threshold": 0.95,
-  "value": 0.31428250455843,
+  "value": 0.019405597582173983,
   "applies": false,
   "met": null,
   "warning": "control (f) no cumplido o no aplicable: estas cifras no miden calidad de tracking ni son un ranking"
+ },
+ "control_c": {
+  "metric": "track_IDF1[tramos,excl15]",
+  "threshold": 0.95,
+  "value": 0.4856910972884251,
+  "applies": false,
+  "met": null,
+  "warning": "control (c) no cumplido o no aplicable: la identidad por tramos no está validada con esta fila"
  },
  "manifest": {
   "path": "benchmarks/manifests/PT100-z17020011-MF@v1.json",
@@ -143,8 +297,8 @@
   "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
   "deps": {
    "source": "pip-freeze",
-   "sha256": "4f188f54c3ba0cd7d4b8c88c3f20277932d891d3f546ea1dddb2e4d69c341086",
-   "count": 15
+   "sha256": "df22f662f0b2a2e83892c5a53cc29c237646a3bf9460a39ba837d58766ec90ca",
+   "count": 36
   },
   "seeds": {
    "simdet": 132,
@@ -168,6 +322,14 @@
   "frames_excluded_by_windows": 743,
   "gt_discontinuities": 77,
   "discontinuity_threshold_m": 1.5,
+  "gt_discontinuities_consecutive": 77,
+  "gt_discontinuities_across_gaps": 0,
+  "gt_segments": {
+   "n": 78,
+   "min_len": 107,
+   "median_len": 474.5,
+   "lt_30f": 0
+  },
   "discontinuities_first": [
    363,
    494,
@@ -184,15 +346,17 @@
   "cuts_by_cause": {
    "iou": 83,
    "margen": 78,
-   "hueco": 26
+   "hueco": 26,
+   "salto": 77
   },
-  "cuts_total": 187,
+  "cuts_total": 264,
   "cuts_outside_windows_by_cause": {
    "iou": 82,
    "margen": 75,
-   "hueco": 0
+   "hueco": 0,
+   "salto": 76
   },
-  "cuts_outside_windows": 157,
+  "cuts_outside_windows": 233,
   "unlabeled_players": 17,
   "agreement_idf1_vs_metric_link": 0.36018898014946416
  },
@@ -203,22 +367,20 @@
  },
  "tracker_diag": {
   "camera_recovered": true,
-  "warnings": [],
-  "detections": 183623,
+  "detections_with_track_id": 154014,
   "ground_position_none": 0,
-  "side_changes": [],
   "position_error_m": {
-   "n": 169864,
-   "median": 0.27137356070275076,
-   "p95": 0.3887241591596118
+   "n": 148657,
+   "median": 0.26557910277389607,
+   "p95": 0.4375759589782007
   },
   "ignored_gt": 1020,
-  "ignored_pred": 846,
+  "ignored_pred": 1190,
   "segmented_idf1": {
    "breaks": 77,
    "segments": 78,
-   "idf1": 0.9629887892058903,
-   "idf1_excl15": 0.9630111850765788,
+   "idf1": 0.48602269747037646,
+   "idf1_excl15": 0.4856910972884251,
    "first_frame": 0
   },
   "gt_side_changes": [
@@ -291,8 +453,8 @@
   }
  },
  "seed": 132,
- "level": "medio",
- "tracker": "padel-tracker",
+ "level": "fuerte",
+ "tracker": "trackers-ByteTrack",
  "b_y": 20.0,
  "convention": {
   "source": "T-234 (audit_t234 de research/inventory/datasets.json)",
@@ -356,6 +518,18 @@
   "frames[all]": 45934,
   "blocks[all]": 51,
   "frames[excl15]": 45191,
-  "blocks[excl15]": 51
- }
+  "blocks[excl15]": 51,
+  "frames[tramos]": 45934,
+  "blocks[tramos]": 51,
+  "frames[tramos,excl15]": 45191,
+  "blocks[tramos,excl15]": 51
+ },
+ "simdet": {
+  "fp_counts": {
+   "fuera": 11395,
+   "reflejo": 11452,
+   "dentro": 22945
+  }
+ },
+ "reid_relabel": "no medido: fuera del alcance de T-132"
 }
