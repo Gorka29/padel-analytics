@@ -300,8 +300,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [x] T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja (deps: T-002)
   **Resultado (desarrollador, 2026-12-10; cifras en `docs/progress/T-244.md`):** (a2) acierto del descriptor suelto 62,5 %
   cerca frente a 76,3 % resto (13,8 puntos); recalibración elegida `appearance_sep_lo=0,2`, `swap_min_mean=0,2`; regla (b2)
-  en 0–19 con la elegida: `no merece la pena (coinciden 0.0 px: media 0.375 por encima de geometría 0)`, optimista por
-  sobreajuste; **reserva 20–59 (medida por QA sobre aff2807): `regla (b2): merece la pena`, y por (d1) vale la reserva:
+  en 0–19 con la elegida: `no merece la pena (coinciden 0.0 px: media 0.375 por encima de geometría 0)`; **reserva 20–59 (medida por QA sobre aff2807): `regla (b2): merece la pena`, y por (d1) vale la reserva:
   merece la pena.** Aviso de QA: en la columna de hoy la apariencia da error de identidad en `coinciden` en casi todos los
   casos (39,75–40 de 40 en la reserva; en 0–19 a 0 px 19,1/20 frente a 3/20), y T-243 tiene que mirarlo antes de encender
   nada. CPU 1,31×; suite de T-002 con apariencia: 58 verdes. Apariencia sigue apagada.
