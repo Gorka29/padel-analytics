@@ -275,6 +275,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   descriptor antipodal.
   Criterio: por cada punto, un escenario que falla (o la medida que lo descarta) y, si falla, la
   corrección sin empeorar las 9 celdas de T-009.
+  **Precisión (PO, cierre del sprint 19, 2026-12-10), dependencias de T-244 y T-243.** T-009 se mergeó `[~]` (PR #100,
+  91fdd1e) y seguirá así hasta que se decida encender la apariencia. Una dependencia «T-009» dejaría a las dos sin
+  elegir para siempre, como pasó con T-229. Cuando tengan su clave de Jira y su casilla, sus líneas llevan `deps: T-002`,
+  porque lo que necesitan (el código de apariencia, `add_descriptors` y el barrido) ya está en `main`. T-243 conserva
+  `#hold` hasta que T-244 diga si la apariencia merece la pena. Orden: T-244 primero. Sin clave de Jira no pueden tener
+  casilla (`test_real_map_matches_roadmap`): la clave la crea el usuario (`/sync-jira` o a mano).
 - [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-009, T-134)
   Alta (PO, 2026-12-09, SCRUM-136). Sale de la división de T-009 (groom del sprint 19): el descriptor real
   (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes.
@@ -409,6 +415,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   positivos simulados caen también dentro de pista (el HIGH declarado en la revisión interna de T-132) y la tabla da
   FP/MOTA con ellos; (e) dos ejecuciones de `score` dan los mismos JSON, generados desde un árbol limpio
   (`git.dirty: false`). Al cerrarse T-240, T-132 pasa a `[x]`.
+  **Precisión (PO, plan del sprint 20, 2026-12-10).** La condición de entrada se cumple, aunque no por el PR #89: ese PR
+  se cerró y el código de T-132 llegó a `main` por el PR #99 (merge c52858d), con T-132 `[~]`. Por eso T-240 entra en
+  el sprint 20. Además:
+  - **Datos.** `scripts/research/pt100_fetch.py` descarga y verifica `labels.zip` (17020011). `trackers==2.7.1` va en
+    el venv aislado `datasets/venvs/trackers-2.7.1` (sin extras y sin el paquete del proyecto, como dice T-105), nunca
+    en el `.venv` del proyecto. Hoy `BASELINE_RESULTS.md` sólo da las órdenes para usar ese venv, no para crearlo: las
+    de creación se añaden en «Procedencia y reproducción». Si el carril no tiene red para alguna de las dos cosas, la
+    tarea queda `[~]` con `#data` y la causa.
+  - **Qué mira QA, además de (a)–(e).** Que `src/padel/tracking/` no cambia (`git diff origin/main -- src/padel/tracking`
+    vacío). Que (b) da cada métrica con su IC95 para los 2 trackers × 3 niveles × 2 clips (12 filas como mínimo, más la
+    fila de `b_y` estimado de nuestro tracker por clip). Que el método de los tramos (cuándo empieza y acaba un tramo y
+    cómo se hace la biyección) está escrito en `BASELINE_RESULTS.md`, junto con lo que se excluye.
+  - **Control negativo de (c).** Con la GT de un clip y una identidad permutada a propósito en la mitad de los tramos,
+    el IDF1 por tramos no cambia, porque la métrica no depende de la etiqueta global. Con un intercambio de identidad
+    inyectado dentro de un tramo, IDF1 por tramos baja. Los dos casos van como tests del gate, con datos sintéticos
+    (sin PT100).
+  - **Cierre de T-132.** El PR de T-240 marca también T-132 `[x]`, con una línea que cite el (c) medido. Así las dos
+    casillas cuentan en el mismo merge.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
@@ -1135,7 +1159,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a 78bee9d no se da por buena: la devuelve T-229 (su (g)).
   Regla de parada ampliada: si (g1) o (g2) no se cumplen, `[~]` con la tabla y `burst_cubic_guard=False` por defecto,
   como con (c) de reserva y (d) en 36–47.
-- [~] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
+- [x] T-229 — Eventos de pelota: cajas falsas de 3 f entre outliers aislados (`outliers=3`) (deps: T-228)
+  **Cerrada (PO, cierre del sprint 19, 2026-12-10).** La condición de su `[~]` («hasta que T-236 cumpla (a) y (g2) con
+  la guarda encendida por defecto») se cumple con T-236 en `main` (PR #97): `burst_coherence_guard=True` por defecto,
+  (a) `--false 20 8-23 outliers=3` 5 falsas / 60 buenas anuladas (≤ 10/114) y (g2) `--outliers 2 --n-runs 300`
+  7/159/92 (≤ 12/163/97), cifras de `docs/progress/T-236.md`. Con T-237 (PR #102) quedan en 4/59 y 7/158/92
+  (`docs/progress/T-237.md`). i=45, i=300, i=469 e i=273 siguen en T-233.
   **QA (2026-12-08): con los valores por defecto (guarda APAGADA) (a) y (g2) NO se cumplen.** `ball_events_burst_count.py
   --false 20 8-23 outliers=3`: 72 cajas, 19 falsas (umbral ≤ 10), 132 buenas anuladas (umbral ≤ 114); `ball_events_burst_short.py
   --outliers 2 --n-runs 300`: 17/163/97 (umbral ≤ 12/163/97, anuladas 17 > 12), i=278 sin resolver. (c), (b) y (g) con 3
@@ -1331,6 +1360,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `main` y CPU de (e) ≤ 1,05×; (d) el diario da, tramo a tramo, «resuelto: sí/no» y la causa. Si (a) o (b) no se
   alcanzan sin romper (c) (la precriba de T-229 vio que volver a puntuar la caja hunde (c) a 4/3), `[~]` con la
   tabla de variantes probadas.
+  **Precisión (PO, plan del sprint 20, 2026-12-10): umbrales con la base actual.** Desde el alta han entrado T-236
+  (guarda encendida por defecto, PR #97) y T-237 (desempate estable de `_peaks`, PR #102), y con ellas las cifras de
+  `main` ya no son las de arriba (por ejemplo, (c) es 28/40/50, por debajo del 28/42/50 escrito). Este criterio
+  sustituye a (a)–(c) de arriba; (d) y la regla de parada no cambian. «Antes» = `main` al partir (221fc67 o posterior),
+  medido en la misma máquina con «después». El diario da la plataforma, `np.__version__` y el SHA de la base. Si la base
+  no es 221fc67, se toman sus cifras medidas en lugar de las que van entre paréntesis.
+  (a) `ball_events_burst_short.py` (3 outliers): buenas anuladas < las de «antes» (6 en 221fc67), y perdidos y eventos
+  de más ≤ «antes» (138/62).
+  (b) `ball_events_burst_short.py --outliers 2 --n-runs 300`: buenas anuladas < «antes» (7), y perdidos y eventos de más
+  ≤ «antes» (158/92).
+  (c) Sin regresión, todo frente a «antes»:
+  - `ball_events_burst_power.py power --drops 0.25 --mags 15 --lengths 5,7,10`, semillas 100–103: cada celda ≥ «antes»
+    (28/40/50). Reserva 104–107: cada celda ≥ «antes» (18/29/34).
+  - `ball_events_burst_count.py`: `--false 20 8-23 outliers=3` con falsas y buenas anuladas ≤ «antes» (4/59). (b) de
+    T-228: `--false 20 0-15` 0 cajas, `16-99` ≤ 1, y `8-39` con `noise_px=0.3` y con `friction=(0.7,0.9)` 0.
+  - (f2) de T-228: las 4 ejecuciones de `trim` (`--frames 32`/`34` × `--drop 0.1`/`0`, `--mag 60 --lengths 6,7`) ≥ 79/80
+    en L6 y L7.
+  - Las 15 salidas de `ball_events_burst_eval.py` (lista en `docs/designs/T-236.md`), con la regla del groom 2 de T-237.
+    En el total de las 15, aciertos ≥ 0,99× «antes» y eventos de más ≤ 1,01× «antes». En cada salida, aciertos ≥
+    «antes» − 12 y eventos de más ≤ «antes» + 12.
+  - CPU: `ball_events_cpu.py 20 0 2 5 7 --repeat 5` y `20 7 outliers=3 --repeat 5`, al menos 3 pares «antes»/«después»
+    intercalados. El cociente de la mediana de las medianas es ≤ 1,05×.
+  - El gate (`pytest -m "not gpu and not e2e"` y `ruff check`) en verde sin tocar las aserciones de T-228, T-229, T-236
+    ni T-237. Si hay que cambiar una cifra fijada en un test, decide el TL en el diseño, con el «antes/después».
+  (d) Por cada tramo (i=45, i=300, i=469, i=273; sus índices pueden cambiar con la base nueva, y en ese caso el diario
+  da la correspondencia), el diario dice «resuelto: sí/no» y la causa.
 - [x] T-230 — Eventos de pelota: control negativo del suelo `burst_cap_min_valid` en tramos cortos (deps: T-219)
   Origen: nota MEDIUM de las rondas 1 y 2 de la revisión del PR #66 y de `cv-engineer`. Con el suelo de 48, un
   tramo de menos de 48 válidas puede anular hasta 12 (p. ej. 12 de 20), y ningún escenario de T-219 mete cajas
