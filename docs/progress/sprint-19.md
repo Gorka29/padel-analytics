@@ -106,7 +106,8 @@
 - **Por qué sólo dos** (el mínimo habitual es tres): son las únicas elegibles. `backlog.py summary`, con este PR (T-229 ya `[x]`),
   da hechas=70, pendientes=50, bloqueadas=6 y sólo estas dos elegibles. Todo lo demás:
   - **T-244 y T-243:** sin casilla porque les falta la clave de Jira. Además, T-243 lleva `#hold`.
-  - **T-241:** depende de T-134 (`#gpu`).
+  - **T-241:** depende de T-134 (`#gpu`). Llevaba también T-009, que se queda `[~]`; con este PR su línea pasa a
+    `deps: T-002, T-134` (ver su precisión en el ROADMAP), así que sólo la frena T-134.
   - **T-039:** `#data`, espera al mocap de PadelVic.
   - **T-047:** depende de T-100 (`[~]`, `#human`).
   - **T-216 y T-224:** esperan vídeo real.
@@ -121,7 +122,7 @@
   T-244 entra en el sprint 20 una tercera tarea sin humano. Es la que dirá si vale la pena encender la apariencia de
   T-009. Sus líneas llevarán `deps: T-002` (ver la precisión en el ROADMAP).
 - **PadelVic:** descargar el mocap Xsens (BVH) o autorizar que lo descargue el equipo. Desbloquea T-039, y con T-134
-  (GPU) también T-241.
+  (GPU) también T-241 (su línea ya no lleva T-009 en `deps`: se cambió por T-002 en este PR).
 - Siguen abiertas las acciones de los sprints 16 a 18:
   - descongelar `#hold` o permitirlo con `--allow hold` (la mayor parte de la fase de estadísticas está congelada);
   - T-227 y las evidencias de T-162 (GPU);

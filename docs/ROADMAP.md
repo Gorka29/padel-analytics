@@ -281,10 +281,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   porque lo que necesitan (el código de apariencia, `add_descriptors` y el barrido) ya está en `main`. T-243 conserva
   `#hold` hasta que T-244 diga si la apariencia merece la pena. Orden: T-244 primero. Sin clave de Jira no pueden tener
   casilla (`test_real_map_matches_roadmap`): la clave la crea el usuario (`/sync-jira` o a mano).
-- [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-009, T-134)
+- [ ] T-241 — Re-ID con descriptor real: mejora de IDF1 en un B-02 con imágenes (deps: T-002, T-134)
   Alta (PO, 2026-12-09, SCRUM-136). Sale de la división de T-009 (groom del sprint 19): el descriptor real
   (histograma de color del torso u OSNet, previa licencia) y la mejora de IDF1 en un B-02 con imágenes.
-  **Dependencia «o»:** necesita T-009 **y** un B-02 con fotogramas, que da **T-134 (PadelVic) o T-120 (vídeo
+  **Precisión (PO, cierre del sprint 19, 2026-12-10), dependencias.** Pasa de `deps: T-009, T-134` a `deps: T-002,
+  T-134` por el mismo motivo que T-244 y T-243: T-009 se mergeó `[~]` (PR #100, 91fdd1e) y seguirá así hasta que se
+  decida encender la apariencia, así que llevarla en `deps` dejaría a T-241 sin elegir para siempre. Lo que necesita
+  de T-009 (código de apariencia, `add_descriptors` y el barrido) ya está en `main`; lo que le falta es el B-02 con
+  fotogramas. **Dependencia «o»:** necesita el código de T-009 **y** un B-02 con fotogramas, que da **T-134 (PadelVic) o T-120 (vídeo
   propio)**. `backlog.py` sólo entiende dependencias en conjunción, así que la línea lleva T-134; si T-120 se cierra
   antes, el PO cambia `T-134` por `T-120` en la línea. OSNet sólo con su licencia verificada (`LICENSE_AUDIT.md`,
   ADR-006, decisión del usuario). Criterio (el de T-009 antes de dividirse): mejora de IDF1 en ese B-02 con IC95.
@@ -1164,7 +1168,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   la guarda encendida por defecto») se cumple con T-236 en `main` (PR #97): `burst_coherence_guard=True` por defecto,
   (a) `--false 20 8-23 outliers=3` 5 falsas / 60 buenas anuladas (≤ 10/114) y (g2) `--outliers 2 --n-runs 300`
   7/159/92 (≤ 12/163/97), cifras de `docs/progress/T-236.md`. Con T-237 (PR #102) quedan en 4/59 y 7/158/92
-  (`docs/progress/T-237.md`). i=45, i=300, i=469 e i=273 siguen en T-233.
+  (`docs/progress/T-237.md`). i=45, i=300, i=469 e i=273 siguen en T-233. Su (c) **ya no se cumple en `main`**:
+  queda en 28/40/50 y reserva 18/29/34 desde T-237 (PR #102), con los umbrales que aceptó el groom 2 (PR #94/#101);
+  la referencia vigente de (c) es la de T-233, no los ≥ 28/42/50 / ≥ 19/29/33 escritos más abajo.
   **QA (2026-12-08): con los valores por defecto (guarda APAGADA) (a) y (g2) NO se cumplen.** `ball_events_burst_count.py
   --false 20 8-23 outliers=3`: 72 cajas, 19 falsas (umbral ≤ 10), 132 buenas anuladas (umbral ≤ 114); `ball_events_burst_short.py
   --outliers 2 --n-runs 300`: 17/163/97 (umbral ≤ 12/163/97, anuladas 17 > 12), i=278 sin resolver. (c), (b) y (g) con 3
