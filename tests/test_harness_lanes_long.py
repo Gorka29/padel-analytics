@@ -66,7 +66,7 @@ def _long_rig(tmp_path: Path, steps: list[dict], **knobs: str):
 
 def _begin(tmp_path: Path, expected: list[str], creates: str | None) -> list[str]:
     """Órdenes con las que empieza un paso: cambia a la rama y anota `lost`/`redo` si falta o sobra un commit."""
-    cmds = [f'git branch --show-current >> "{tmp_path}/start-branch.log"', f"git switch -q {BRANCH}"]
+    cmds = [f'echo "[$(git branch --show-current)]" >> "{tmp_path}/start-branch.log"', f"git switch -q {BRANCH}"]
     for subject in ["T-1: diseño", *expected]:
         cmds.append(f'git log --format=%s | grep -qxF "{subject}" || echo "{subject}" >> "{tmp_path}/lost.log"')
     if creates:
@@ -179,3 +179,86 @@ def test_sc6_endless_chatter_is_cut_by_step_max(tmp_path):
     assert _verdicts(repo) == ["failed", "failed"]
     assert len(_parked_notes(tmp_path)) == 1
     assert _lanes_log(repo).count("tope STEP_MAX") == 2
+
+
+# ---------------------------------------------------------------- SC2, SC3, SC4: los dos casos reales
+
+
+def _assert_resumed_without_loss(tmp_path: Path, repo: Path, env: dict, expected_ship: list[str], cuts: int) -> None:
+    """Comunes a SC2/SC3 y SC4 (d): nada perdido ni rehecho, carril separado tras cada corte, rama intacta."""
+    assert _read(tmp_path / "lost.log") == []
+    assert _read(tmp_path / "redo.log") == []
+    assert _read(tmp_path / "ship.log") == expected_ship
+    assert _parked_notes(tmp_path) == []
+    assert _lanes_log(repo).count("cortado con progreso comprometido") == cuts
+    # SC4: cada paso arrancó en un carril separado (sin rama), y la rama de la tarea conserva todo
+    assert _read(tmp_path / "start-branch.log") == ["[]"] * (cuts + 1)
+    lane = Path(_calls(tmp_path)[0]["cwd"])
+    assert git(lane, "branch", "--show-current", env=env).stdout.strip() == ""
+    assert git(repo, "log", "--format=%s", f"origin/main..{BRANCH}", env=env).stdout.splitlines() == expected_ship
+
+
+def test_sc2_t233_four_cut_steps_with_commits_reach_delivery(tmp_path):
+    """T-233: 4 pasos que vencen el plazo con commits en la rama; el 5.º entrega (T-246 b, d)."""
+    steps = [
+        _ok("21", "T-1", run=[*_begin(tmp_path, [], "T-1: codigo"), _commit("T-1: codigo")], **_hang()),
+        _ok("21", "T-1", run=_begin(tmp_path, ["T-1: codigo"], "T-1: medicion-antes"), ticks=_ticks(2 * W),
+            run_after=[_commit("T-1: medicion-antes")], **_hang()),
+        _ok("21", "T-1", run=_begin(tmp_path, ["T-1: codigo", "T-1: medicion-antes"], "T-1: medicion-despues"),
+            ticks=_ticks(2 * W), run_after=[_commit("T-1: medicion-despues")], **_hang()),
+        _ok("21", "T-1", run=[*_begin(tmp_path, ["T-1: codigo", "T-1: medicion-antes", "T-1: medicion-despues"],
+                                      "T-1: diario"), _commit("T-1: diario")], **_hang()),
+        _ok("21", "T-1", run=[*_begin(tmp_path, ["T-1: codigo", "T-1: medicion-antes", "T-1: medicion-despues",
+                                                 "T-1: diario"], None), _ship(tmp_path)]),
+    ]
+    repo, env = _long_rig(tmp_path, steps)
+    p = _run(repo, env, count=1, timeout=120)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "5"
+    assert _verdicts(repo) == ["failed"] * 4 + ["ok"]
+    expected = ["T-1: diario", "T-1: medicion-despues", "T-1: medicion-antes", "T-1: codigo", "T-1: diseño"]
+    _assert_resumed_without_loss(tmp_path, repo, env, expected, cuts=4)
+
+
+def test_sc3_t244_recalibration_cut_by_step_max_reaches_delivery(tmp_path):
+    """T-244: 3 pasos cortados (el 2.º por STEP_MAX tras comprometer la recalibración); el 4.º entrega."""
+    steps = [
+        _ok("21", "T-1", run=[*_begin(tmp_path, [], "T-1: contaminado"), _commit("T-1: contaminado"),
+                              _commit("T-1: barrido")], **_hang()),
+        _ok("21", "T-1", run=_begin(tmp_path, ["T-1: contaminado", "T-1: barrido"], "T-1: recalibracion"),
+            ticks=_ticks(-1)),
+    ]
+    # el 2.º paso sigue hablando sin fin tras comprometir: lo para STEP_MAX
+    # (la recalibración compromete a los 3·W, en segundo plano, mientras la sesión no deja de emitir)
+    steps[1]["run"].append(f"( sleep {3 * W}; {_commit('T-1: recalibracion')} ) >/dev/null 2>&1 &")
+    steps += [
+        _ok("21", "T-1", run=[*_begin(tmp_path, ["T-1: contaminado", "T-1: barrido", "T-1: recalibracion"],
+                                      "T-1: suite-e"), _commit("T-1: suite-e")], **_hang()),
+        _ok("21", "T-1", run=[*_begin(tmp_path, ["T-1: contaminado", "T-1: barrido", "T-1: recalibracion",
+                                                 "T-1: suite-e"], None), _ship(tmp_path)]),
+    ]
+    repo, env = _long_rig(tmp_path, steps, STEP_MAX="3")
+    p = _run(repo, env, count=1, timeout=120)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "4"
+    assert _verdicts(repo) == ["failed"] * 3 + ["ok"]
+    expected = ["T-1: suite-e", "T-1: recalibracion", "T-1: barrido", "T-1: contaminado", "T-1: diseño"]
+    _assert_resumed_without_loss(tmp_path, repo, env, expected, cuts=3)
+    assert "tope STEP_MAX" in _lanes_log(repo)
+
+
+# ---------------------------------------------------------------- SC7: la defensa contra commits sin fin
+
+
+def test_sc7_endless_committed_progress_is_parked_after_max_cuts(tmp_path):
+    """Pasos que comprometen basura nueva y se cuelgan: tras MAX_CUTS cortes con progreso se aparta."""
+    steps = [_ok("21", "T-1", run=[f"git switch -q {BRANCH}", _commit(f"T-1: basura-{i}")], **_hang())
+             for i in range(6)]
+    repo, env = _long_rig(tmp_path, steps, MAX_CUTS="3")
+    p = _run(repo, env, count=1, timeout=120)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "3"
+    parked = _parked_notes(tmp_path)
+    assert len(parked) == 1 and "T-1" in parked[0] and "3 cortes seguidos" in parked[0]
+    assert _verdicts(repo) == ["failed"] * 3
+

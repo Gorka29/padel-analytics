@@ -174,6 +174,8 @@ class Dispatcher:
         self.stall_fp: str | None = None
         self.fails: dict[str, tuple[int, str | None]] = {}
         self.stales: dict[str, tuple[int, str | None]] = {}
+        self.cuts: dict[str, int] = {}  # cortes seguidos con progreso comprometido por tarea
+        self.park_why: dict[str, str] = {}
         self.pending_park: set[str] = set()
         self.last_result: dict[str, str] = {}
         self.human_notified: set[tuple[int, str]] = set()  # (PR, cabeza) ya avisados por `needs-human`
@@ -377,6 +379,7 @@ class Dispatcher:
                 del self.st.parked[key]
                 self.fails.pop(key, None)
                 self.stales.pop(key, None)
+                self.cuts.pop(key, None)
                 self.log(f"{key} vuelve al reparto: su huella ha cambiado")
         if c.row == "15":
             self.merge_pending = True
@@ -522,7 +525,23 @@ class Dispatcher:
             # carpeta principal y la del carril no se ponen de acuerdo y se relanzaría sin fin. Cada clase lleva
             # su propia racha: un fallo corta la de `stale` y al revés.
             counts, other = (self.stales, self.fails) if verdict == "stale" else (self.fails, self.stales)
+            now_shas = self.branch_shas() if p.timed_out else {}
             for key in keys:
+                sha0, sha1 = p.branch0.get(key), now_shas.get(key)
+                if p.timed_out and sha1 and sha1 != sha0:
+                    # Corte con progreso comprometido: no es un fallo (la rama avanzó), pero tiene su propia
+                    # racha para no relanzar sin fin un paso que sólo comprometa basura.
+                    self.fails.pop(key, None)
+                    self.stales.pop(key, None)
+                    n = self.cuts.get(key, 0) + 1
+                    self.cuts[key] = n
+                    self.log(f"  {key}: cortado con progreso comprometido ({(sha0 or '-')[:7]}→{sha1[:7]}): "
+                             f"no cuenta como fallo ({n}/{self.k.max_cuts})")
+                    if n >= self.k.max_cuts:
+                        self.park_why[key] = f"{n} cortes seguidos con progreso comprometido"
+                        self.pending_park.add(key)
+                    continue
+                self.cuts.pop(key, None)
                 other.pop(key, None)
                 count, fp0 = counts.get(key, (0, None))
                 fp = p.fps.get(key)
@@ -535,6 +554,7 @@ class Dispatcher:
             for key in keys:
                 self.fails.pop(key, None)
                 self.stales.pop(key, None)
+                self.cuts.pop(key, None)
                 # Una fila sin elementos que dice que espera no tiene nada que hacer hasta que cambie el
                 # estado: se aparta con la huella global del lanzamiento (sin aviso; no es un fallo). Si no,
                 # se relanzaría cada pocos segundos para volver a decir que espera.
@@ -546,8 +566,9 @@ class Dispatcher:
         self.pending_park.discard(key)
         self.st.parked[key] = fp or ""
         result = self.last_result.get(key, "(sin RESULT)")
-        self.log(f"{key} apartada tras {self.k.max_fails} fallos (o stale) seguidos con la misma huella: {result}")
-        self.notify("Harness: tarea apartada", f"{key}: {result}")
+        why = self.park_why.pop(key, None) or f"{self.k.max_fails} fallos (o stale) seguidos con la misma huella"
+        self.log(f"{key} apartada tras {why}: {result}")
+        self.notify("Harness: tarea apartada", f"{key}: {why}: {result}")
 
     # ------------------------------------------------------------ reparto
 
