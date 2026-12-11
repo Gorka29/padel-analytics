@@ -48,10 +48,16 @@ def calib(cam):
     return CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
 
 
-def _hash(*arrs) -> str:
+def _hash(*arrs, decimals: int | None = None) -> str:
+    """Huella de arrays. `decimals` redondea antes (+0.0 normaliza −0.0): `sin`/`cos` de libm difieren en 1 ulp
+    (~1e-16) entre plataformas; a 8 decimales (1e-8 m, muy por debajo de cualquier efecto en el tracker) la huella
+    es igual en macOS y Linux y sigue detectando cualquier cambio real de los valores por defecto."""
     m = hashlib.sha256()
     for a in arrs:
-        m.update(np.ascontiguousarray(np.asarray(a, float)).tobytes())
+        a = np.asarray(a, float)
+        if decimals is not None:
+            a = np.round(a, decimals) + 0.0
+        m.update(np.ascontiguousarray(a).tobytes())
     return m.hexdigest()[:16]
 
 
@@ -65,13 +71,15 @@ def _run(calib, frames, **kw) -> PlayerTracker:
 
 # ---------------------------------------------------------------------- T-0: la infraestructura no cambia la salida
 # Huellas de `meet_and_stop` (t + verdad) y de los descriptores `ruidosos` calculadas con la versión de `main`
-# (constantes 15/30/30 y `desc_latent(i)`), semillas 0–4.
+# (constantes 15/30/30 y `desc_latent(i)`), semillas 0–4, redondeadas a 8 decimales (independiente de la
+# plataforma: la huella exacta de bits difería en CI Linux por 1 ulp de `sin`/`cos`). Se recalcularon con el mismo
+# código que antes daba las huellas exactas de `main` en local.
 GOLDEN = {
-    0: ("6a63a8d0ec9ef9a3", "2031ba745e60ee6b"),
-    1: ("1cd9f62f304d053f", "9b3c644863265951"),
-    2: ("f1d961c46829588c", "da672e96cd4f6769"),
-    3: ("2b0c579600861c9f", "7aa9ec1471edde50"),
-    4: ("1f9fb473728042b6", "55f89622d0e620b5"),
+    0: ("c72337138aa6898a", "5b192f46a758ef0d"),
+    1: ("8d3cd2e0816c5858", "64b34027302c9ab7"),
+    2: ("1a94181058c9e63f", "15d4be74731e94c8"),
+    3: ("9e3f86c11d037c9a", "a668efae5af27f1b"),
+    4: ("4742f842693d2917", "1e233e5286d306bb"),
 }
 
 
@@ -82,7 +90,7 @@ def test_t0_scenario_defaults_are_unchanged(cam, seed):
     frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
     add_descriptors(frames, "ruidosos", seed, 4, latents=None)
     emb = [d.embedding for fd in frames for d in fd.players]
-    assert (_hash(t, *[truth[p] for p in sorted(truth)]), _hash(emb)) == GOLDEN[seed]
+    assert (_hash(t, *[truth[p] for p in sorted(truth)], decimals=8), _hash(emb, decimals=8)) == GOLDEN[seed]
     assert len(t) == 15 + 30 + 30 + 30 + 15
     t15, truth15 = meet_and_stop(seed, fps=15.0)
     assert len(t15) == round(0.5 * 15) * 2 + 15 + 15 + 15 and t15[1] == pytest.approx(1 / 15)
