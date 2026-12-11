@@ -351,7 +351,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Al cerrarse, el PO cita la salida de (b2) en el cierre de sprint y propone al usuario qué hacer con el `#hold` de
   T-243 (quitar `#hold` es decisión del usuario).
 - [~] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
-  **Estado (desarrollador, 2026-12-11): parcial.** Corregidos y con su escenario en verde: (12), (1)/(10), (9), (7);
+  **Estado (desarrollador, 2026-12-11): parcial.** Corregidos y con su escenario en verde: (12), (1) (sólo el
+  aislamiento de `_learn`: el cierre del episodio por ausencia de (1)/(10) se revirtió en la revisión previa a la
+  entrega, H1: subía `origen` de 362 a 2698 fotogramas; un compañero que no vuelve mantiene el episodio abierto y su
+  pareja no aprende: limitación conocida, candidata a tarea nueva con tope de tiempo), (9), (7);
   descartados por medida: (3) (0 fotogramas entre rivales en F3a y F3b), (5) por contrato y (8); sin corrección
   (arreglo declarado revertido por no cumplir A1–A5): (4), (6), (11); sin escenario que lo ejerza: (2); (13) sin
   corrección (X = 0,5 y X = 1,0 suben `origen` en alguna celda; variante en el commit `ed38323`, test F13 de limitación
