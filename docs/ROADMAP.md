@@ -473,7 +473,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Reserva de QA, semillas 3–9: (a) se cumple, y `origen` entre compañeros no sube frente a `main` en ninguna semilla.
   (e) (SE); `test_both_teams_change_sides` y `SIDE_CHANGE_LANES` no cambian; la parte de limitación conocida del test
   F3b se invierte (retraso ≤ 1 s).
-- [ ] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
+- [x] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
+  Resultado: `swap_lost_learn_s = 4.5` + copia de prototipos en el episodio. (a) la pareja aprende a 4,53–4,63 s de la
+  última detección del compañero en las 20 semillas (antes: nunca); (b) `origin` de 6 y 10 s idéntico a `main` en las 80
+  ejecuciones; (c) (SE): `diff` vacío en los barridos de 0–19 y 20–59. Ver `docs/progress/T-249.md`.
   Alta (PO, 2026-12-11, SCRUM-143). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
   comunes de «sin empeorar»). Todo en CPU.
