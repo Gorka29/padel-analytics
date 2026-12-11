@@ -196,7 +196,7 @@ MUTATIONS = {
     "lint_sin_harness": ("R1", _mut(LINT, "        run: ruff check src tests\n")),
     "lint_ruta_extra": ("R1", _mut(LINT, "        run: ruff check src tests scripts/harness docs\n")),
     "lint_reordenado": ("R1", _mut(LINT, "        run: ruff check tests src scripts/harness\n")),
-    "job_continue_on_error": ("L3", _mut("    timeout-minutes: 20\n", "    timeout-minutes: 20\n    continue-on-error: true\n")),
+    "job_continue_on_error": ("L3", _mut("    timeout-minutes: 30\n", "    timeout-minutes: 30\n    continue-on-error: true\n")),
     "sin_py313": ("N1", _mut('["3.11", "3.13"]', '["3.11"]')),
     "job_con_name": ("N1", _mut("  test:\n", "  test:\n    name: pruebas\n")),
     "lint_bloque": ("R1", _mut(LINT, "        run: |\n          ruff check src tests scripts/harness\n")),
