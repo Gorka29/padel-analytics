@@ -34,7 +34,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
   `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
   medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
-  mantiene abierto el episodio con su compañero hasta que reaparece (cerrarlo sin evidencia dejaba sin corregir el
+  mantiene abierto el episodio con su compañero hasta que reaparece. Pasados `swap_lost_learn_s` desde la última
+  asignación del compañero ausente, su pareja vuelve a aprender, pero el episodio decide con los prototipos copiados
+  al abrirse y, si intercambia, los restaura: lo aprendido en la ausencia nunca entra en la evidencia del episodio ni
+  sobrevive a un intercambio (T-249). (Cerrar el episodio por la ausencia, sin evidencia, dejaba sin corregir el
   intercambio geométrico: `origin` 362 → 2698, revisión de T-243). En un fotograma con descriptores, una detección sin descriptor recibe en cada fila el coste neutro (la
   mediana de la fila sobre las que sí lo traen), ni premio ni castigo; un aprendizaje que dejaría el prototipo con norma
   ≈ 0 no se hace (T-243). — `tracking/players.py`, T-009, T-243. — Violación: actualizar el prototipo con una asignación
