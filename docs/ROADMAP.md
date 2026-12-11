@@ -1572,8 +1572,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test (3.13)`; los demás tests de `test_harness_lanes.py` pasan sin cambios en sus aserciones.
 - [~] T-246 — Harness: el paso de desarrollo con experimentos largos no cabe en ITER_TIMEOUT (deps: T-242)
   Estado 2026-12-11: mecanismo y tests SC1–SC9 hechos (ver `docs/progress/T-246.md`). Bloqueado sólo por permisos del
-  entorno de la sesión: faltan los prompts `.claude/agents/developer.md` y `.claude/commands/dev.md`, el control
-  negativo contra d1a073d (`git worktree add`/`git checkout` sin aprobar) y la comprobación del stream en un log real.
+  entorno de la sesión: faltan los prompts `.claude/agents/developer.md` y `.claude/commands/dev.md` (`Edit` denegado
+  de nuevo en la ronda 3) y la comprobación del stream en un log real. El control negativo contra d1a073d ya está
+  hecho (ronda 3, cifras en el diario).
   Alta (PO, 2026-12-10, SCRUM-140, pedida por el usuario). Origen: el repartidor (`scripts/harness/lanes_run.py`) corta
   cada paso a `ITER_TIMEOUT` s (3600 por defecto, configurable por entorno). T-233 (4 rondas) y T-244 (3 rondas)
   agotaron el tope en el paso de desarrollo (fila 21) esperando mediciones largas (antes/después; recalibración de 20
