@@ -336,3 +336,20 @@ def test_stray_auth_without_result_is_auth(tmp_path):
 def test_ok_result_mentioning_rate_limit_is_ok(tmp_path):
     o = lc.classify_log(_log(tmp_path, _res("arreglado rate limit handling\nRESULT: dev T-1 — ok")))
     assert o.verdict == "ok"
+
+
+# ---------------------------------------------------------------- step_cut (T-246, SC8)
+
+
+def test_step_cut_idle_max_and_renewal():
+    W, M = 10.0, 40.0
+    assert lc.step_cut(9.99, 0.0, 0.0, W, M) is None  # justo antes de W sin progreso
+    assert lc.step_cut(10.0, 0.0, 0.0, W, M) == "idle"  # en W
+    # progreso a t=W-eps: el plazo se renueva y a 2W-2eps aún no vence
+    eps = 1.0  # exacto en coma flotante
+    assert lc.step_cut(2 * W - 2 * eps, 0.0, W - eps, W, M) is None
+    assert lc.step_cut(2 * W - eps, 0.0, W - eps, W, M) == "idle"
+    # tope absoluto aunque el progreso sea reciente
+    assert lc.step_cut(M, 0.0, M - 0.1, W, M) == "max"
+    # si coinciden, gana "max"
+    assert lc.step_cut(M, 0.0, 0.0, W, M) == "max"

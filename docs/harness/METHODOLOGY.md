@@ -166,13 +166,23 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
   aparta una tarea: sólo aparca al repartidor entero (ver abajo). Un lote del TL (fila 20) llega con `--item` y sus
   elementos unidos por comas; si una de sus tareas está apartada, el lote queda bloqueado entero: comportamiento
   conservador conocido. La fila 2 (base en rojo) convive con las filas de elemento.
+- Plazo de un paso (T-246, ADR-023): en el repartidor `ITER_TIMEOUT` es el plazo **sin progreso**, no un tope
+  absoluto (en `dev_loop.sh` sigue siendo absoluto). Hay progreso si el log del paso crece o cambia el estado
+  git del carril (HEAD o `git status --porcelain`, muestreado con `--no-optional-locks`); cada progreso renueva
+  el plazo. `STEP_MAX` (por defecto 4 × `ITER_TIMEOUT`, siempre >= `ITER_TIMEOUT`) es el tope absoluto, haya
+  progreso o no. Un corte cuya rama `task/T-XXX-*` ha avanzado durante el paso («progreso comprometido») no
+  cuenta como fallo ni entra en «2 fallos con la misma huella»: lleva su racha propia y con `MAX_CUTS` (6)
+  cortes seguidos la tarea se aparta con aviso. El siguiente paso retoma la rama y sigue por la primera tarea
+  del diseño sin hacer; el repartidor nunca toca `refs/heads/task/*` ni sube nada (el push es de `ship_pr.py`).
+  Un paso colgado (sin commits ni salida) se corta igual que antes, a `ITER_TIMEOUT` de su última salida.
 - Si pasan `stallRounds` vueltas sin nada que lanzar y sin cambios en el estado, el repartidor se aparca como
   `dev_loop.sh`: avisa, escribe `.harness/BLOCKED.md` y vuelve a mirar cada `PARK_SLEEP` (900 s). Si existe
   `.harness/STOP`, no lanza nada más, espera a los carriles en curso y sale con 0. Una foto que falla o trae basura
   (acciones sin `row`/`items`, PR sin `number`…) cuenta como foto fallida, nunca rompe el bucle, y su último error va
   en el motivo del aviso.
 - Variables de entorno (las compartidas con `dev_loop.sh` significan lo mismo): `LANES`, `POLL`, `STALL_ROUNDS`,
-  `PARK_SLEEP`, `PARK_MAX_CHECKS` (0 = sin límite), `LIMIT_SLEEP` (1800), `ITER_TIMEOUT` (3600), `MAX_FAILS` (2),
+  `PARK_SLEEP`, `PARK_MAX_CHECKS` (0 = sin límite), `LIMIT_SLEEP` (1800), `ITER_TIMEOUT` (3600; plazo sin progreso), `STEP_MAX` (4 × `ITER_TIMEOUT`),
+  `MAX_CUTS` (6), `MAX_FAILS` (2),
   `WEEKLY_TURN_BUDGET`, `PERMISSION_MODE` (acceptEdits), `MODEL`, `NOTIFY_CMD`, `NTFY_TOPIC`, `ALLOW_TAGS`,
   `AUTH_PROBE_CMD` (`claude auth status`), `SNAPSHOT_CMD` (orden que imprime la foto JSON), `CLAUDE_BIN` y
   `KILL_GRACE` (10 s entre el INT y el KILL de un paso que vence `ITER_TIMEOUT` o se corta al salir) y `HOLD_MAX`

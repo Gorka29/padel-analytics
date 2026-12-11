@@ -19,6 +19,10 @@ Campos de un paso (todos opcionales):
              principal: simulan una sesión que se reanuda al terminar subagentes en segundo plano.
   ignore_int  ignora SIGINT (simula una sesión que sólo muere con KILL).
   run     lista de órdenes de shell que se ejecutan en el directorio actual (p. ej. `git switch -c …`).
+  ticks   {"every_s", "for_s"}: emite un evento `assistant` cada `every_s` durante `for_s` s (-1 = sin fin);
+             simula una medición larga que sigue hablando (T-246).
+  run_after  órdenes de shell tras `ticks` y antes de `sleep_s`/`result` (p. ej. comprometer el resultado).
+  Orden: touch → run → ticks → run_after → sleep_s → result.
   sleep_s  segundos de espera antes de emitir el `result` (simula una sesión larga para ver el solape).
   exit    código de salida.
 Si se invoca más veces que pasos hay: no emite nada y sale 99.
@@ -89,6 +93,15 @@ def run_step(steps: list, n: int) -> int:
         with p.open("a") as fh:
             fh.write("cambio del simulado\n")
     for cmd in step.get("run", []):
+        subprocess.run(cmd, shell=True, check=False)
+    ticks = step.get("ticks")
+    if ticks:
+        every, total = float(ticks["every_s"]), float(ticks["for_s"])
+        end = None if total < 0 else time.time() + total
+        while end is None or time.time() < end:
+            emit({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "."}]}})
+            time.sleep(every)
+    for cmd in step.get("run_after", []):
         subprocess.run(cmd, shell=True, check=False)
     if step.get("sleep_s"):
         time.sleep(float(step["sleep_s"]))

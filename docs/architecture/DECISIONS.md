@@ -441,3 +441,22 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** con una GT que traiga identidad continua (o un vídeo con el que auditar los cortes), se vuelve a
   la biyección global.
 - **Evidencia:** escenarios SC1–SC6 de `docs/designs/T-240.md` (incluido el control negativo del PO).
+
+## ADR-023 — Plazo de un paso del repartidor: renovable por progreso, con tope absoluto (T-246)
+
+- **Estado:** aceptada (diseño T-246, 2026-12-11).
+- **Contexto:** el repartidor cortaba cada paso a `ITER_TIMEOUT` (3600 s) desde el arranque. Las mediciones continuas
+  de más de una hora (T-233, T-244) morían antes de terminar, el paso siguiente las repetía desde cero y la tarea
+  quedaba apartada por «2 fallos con la misma huella»; hubo que entregarlas a mano.
+- **Decisión:** `ITER_TIMEOUT` es el plazo **sin progreso** (el log del paso crece o cambia el estado git del carril);
+  `STEP_MAX` (4 × `ITER_TIMEOUT` por defecto) es el tope absoluto. Un corte con commits nuevos en la rama de la tarea
+  no cuenta como fallo; `MAX_CUTS` (6) cortes así seguidos apartan la tarea. Lo comprometido se retoma desde la rama
+  de la tarea (común a todos los worktrees); no hay push fuera de `ship_pr.py`.
+- **Alternativas descartadas:** tope mayor por fila (un paso colgado bloquearía el carril horas); entrega en dos
+  fases con un ejecutor de trabajos de CPU desacoplado (estado y ciclo de vida nuevos); push de la rama en cada corte
+  (segundo camino de push).
+- **Consecuencias:** un paso colgado sin salida se corta como antes; uno que habla sin avanzar ocupa el carril hasta
+  `STEP_MAX`. `dev_loop.sh` conserva su `ITER_TIMEOUT` absoluto. Las mediciones largas deben dar señales de vida
+  (esperas de ≤ 10 min, salida sin búfer) y comprometer su resultado al terminar.
+- **Cómo revertirla:** `STEP_MAX = ITER_TIMEOUT` devuelve el corte absoluto de antes.
+- **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-246.md` (control negativo contra d1a073d en SC1–SC3).

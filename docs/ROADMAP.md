@@ -1583,7 +1583,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   menos 4 procesos ocupando CPU al 100 % (órdenes y salida en el diario);
   (d) gate verde (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y
   `test (3.13)`; los demás tests de `test_harness_lanes.py` pasan sin cambios en sus aserciones.
-- [ ] T-246 — Harness: el paso de desarrollo con experimentos largos no cabe en ITER_TIMEOUT (deps: T-242)
+- [x] T-246 — Harness: el paso de desarrollo con experimentos largos no cabe en ITER_TIMEOUT (deps: T-242)
+  Estado 2026-12-11: mecanismo y tests SC1–SC9 hechos, control negativo contra d1a073d (ronda 3), prompts
+  `.claude/agents/developer.md` y `.claude/commands/dev.md` aplicados por una persona (ronda 4) y supuesto del stream
+  comprobado en logs reales (intervalo máximo 601 s). Ver `docs/progress/T-246.md`.
   Alta (PO, 2026-12-10, SCRUM-140, pedida por el usuario). Origen: el repartidor (`scripts/harness/lanes_run.py`) corta
   cada paso a `ITER_TIMEOUT` s (3600 por defecto, configurable por entorno). T-233 (4 rondas) y T-244 (3 rondas)
   agotaron el tope en el paso de desarrollo (fila 21) esperando mediciones largas (antes/después; recalibración de 20
