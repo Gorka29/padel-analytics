@@ -350,7 +350,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de `track_players` con el modo contaminado ≤ 2× sin descriptores en el rally de 60 s (mediana de 5).
   Al cerrarse, el PO cita la salida de (b2) en el cierre de sprint y propone al usuario qué hacer con el `#hold` de
   T-243 (quitar `#hold` es decisión del usuario).
-- [ ] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
+- [~] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
+  **Estado (desarrollador, 2026-12-11): parcial.** Corregidos y con su escenario en verde: (12), (9), (7);
+  descartados por medida: (3) (0 fotogramas entre rivales en F3a y F3b), (5) por contrato y (8); sin corrección
+  (arreglo declarado revertido por no cumplir A1–A5): (1)/(10), (4), (6), (11). (1)/(10): limitación conocida, un
+  compañero que no vuelve deja el episodio abierto y su pareja no aprende (el cierre por ausencia se revirtió, H1:
+  subía `origen` de 362 a 2698 fotogramas; `appearance_iso_m` y `swap_amb_m` valen 1,0 y un compañero ausente a menos
+  de 1 m mantiene el episodio). Mejora parcial que sí queda: la guarda de aislamiento de `_learn` ignora a los rivales
+  ausentes (rancios), no actúa entre compañeros; candidata a tarea nueva con tope de tiempo. Sin escenario que lo
+  ejerza: (2); (13) sin
+  corrección (X = 0,5 y X = 1,0 suben `origen` en alguna celda; variante en el commit `ed38323`, test F13 de limitación
+  conocida: 8 casos con error frente a 2 de la geometría). Quedan para tareas nuevas que dará de alta el PO
+  («Neutralidad de la apariencia entre compañeros juntos» para (13) y los P1 ↔ P2 de F3b; «Cambio de lado y compañeros
+  por el mismo carril con el de detrás ocluido» para F3b; y, a su criterio, (4), (6), (11) y (2)). Tabla por punto con
+  cifras reales en `docs/progress/T-243.md`.
   Alta (PO, 2026-12-10, SCRUM-138). `#hold` hasta que T-244 diga si la apariencia merece la pena (el PO lo quita al
   cerrar T-244 si la cifra con descriptor realista mejora a la geometría pura). Los puntos (1)–(12), con su escenario
   de `padel.sim` y su arreglo candidato, están en las notas de T-009. `deps: T-002` por el mismo motivo que T-244.

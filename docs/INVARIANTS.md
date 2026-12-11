@@ -32,8 +32,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
   intercambios entre compañeros; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
-  `update()`. — `tracking/players.py`, T-009. — Violación: actualizar el prototipo con una asignación ambigua, que la
-  apariencia saque una detección de la puerta o de la prueba de clutter, o una salida distinta sin descriptores.
+  `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
+  medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
+  mantiene abierto el episodio con su compañero hasta que reaparece (cerrarlo sin evidencia dejaba sin corregir el
+  intercambio geométrico: `origin` 362 → 2698, revisión de T-243). En un fotograma con descriptores, una detección sin descriptor recibe en cada fila el coste neutro (la
+  mediana de la fila sobre las que sí lo traen), ni premio ni castigo; un aprendizaje que dejaría el prototipo con norma
+  ≈ 0 no se hace (T-243). — `tracking/players.py`, T-009, T-243. — Violación: actualizar el prototipo con una asignación
+  ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
+  descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
+  posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor o un prototipo con NaN.
 
 ## Datos y etapas
 

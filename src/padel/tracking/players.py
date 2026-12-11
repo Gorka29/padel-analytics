@@ -32,6 +32,15 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
        - dos compañeros a menos de `swap_amb_m` abren un episodio; al separarse `swap_post_s`
          segundos, si la evidencia posterior de apariencia apunta a un cruce, se intercambian sus
          identidades desde el punto de cambio más verosímil (CUSUM) y se reetiqueta la historia.
+         La evidencia mínima se da en segundos (`swap_min_obs_s`) y se convierte con el periodo medido en
+         `fd.t` (T-243 (9)); un track perdido más de `max_missing_s` no bloquea el aprendizaje de los demás
+         (aislamiento de `_learn`, T-243 (1)) pero SÍ mantiene abierto el episodio con su compañero (revisión de
+         T-243, H1); una detección sin descriptor recibe el coste mediano de la fila, ni premio ni castigo
+         (T-243 (7)).
+
+CONTRATO (T-243 (5)): un `PlayerTracker` es de FLUJO CONTINUO: prototipos, episodios, historia y la dimensión de los
+descriptores viven en el objeto. Si el llamador trocea el vídeo, debe alimentar el MISMO objeto (con `result()` entre
+trozos si quiere); un tracker nuevo por trozo pierde el estado. `track_players` hace una sola pasada.
 
 SEMÁNTICA de `update`: con apariencia, lo que devuelve es PROVISIONAL, porque un intercambio
 reetiqueta fotogramas pasados. La salida definitiva es `result()` (`track_players` la usa).
@@ -224,7 +233,7 @@ class PlayerTracker:
         appearance_sep_lo: float = 0.3,  # separación (1 − cos) entre prototipos bajo la que no se usa
         swap_amb_m: float = 1.0,  # compañeros a menos de esto: episodio de ambigüedad
         swap_post_s: float = 0.5,  # s separados para cerrar el episodio
-        swap_min_obs: int = 10,  # fotogramas de evidencia posterior mínimos para intercambiar
+        swap_min_obs_s: float = 1 / 3,  # s de evidencia posterior mínimos para intercambiar (T-243 (9): antes 10 fotogramas)
         swap_min_mean: float = 0.1,  # evidencia media posterior mínima
     ):
         self.calib = calib
@@ -257,7 +266,7 @@ class PlayerTracker:
         self.appearance_sep_lo = appearance_sep_lo
         self.swap_amb_m = swap_amb_m
         self.swap_post_s = swap_post_s
-        self.swap_min_obs = swap_min_obs
+        self.swap_min_obs_s = swap_min_obs_s
         self.swap_min_mean = swap_min_mean
         self._episodes: dict[str, _Episode] = {}  # por pareja (clave de TEAMS)
         self.swaps: list[tuple[str, int, int]] = []  # intercambios decididos: (pareja, fotograma de cambio, de cierre)
@@ -396,6 +405,7 @@ class PlayerTracker:
                 finite = cost < INF_COST
                 cost[finite] += self._appearance_cost(pids, dets)[finite]
             pre_pos = {p: self.tracks[p].pos.copy() for p in pids} if any_emb else {}
+            absent = {p for p in pids if self._absent(self.tracks[p], fd.t)} if any_emb else set()
             rows, cols = linear_sum_assignment(cost)
             for i, j in zip(rows, cols):
                 if cost[i, j] >= INF_COST:
@@ -411,7 +421,7 @@ class PlayerTracker:
                 tr.last_t = fd.t
                 if emb is not None:
                     assigned[tr.pid] = emb
-                    self._learn(tr, emb, j, dets, pre_pos)
+                    self._learn(tr, emb, j, dets, pre_pos, absent)
                 result[tr.pid] = (float(xy[0]), float(xy[1]))
 
         if has_proto or assigned:
@@ -432,7 +442,12 @@ class PlayerTracker:
 
     def _appearance_cost(self, pids: list[str], dets) -> np.ndarray:
         """Coste de apariencia (filas = identidades, columnas = detecciones):
-        `w_eff · warm · (1 − cos)` con el prototipo de la identidad; 0 donde falta un descriptor."""
+        `w_eff · warm · (1 − cos)` con el prototipo de la identidad. Una detección sin descriptor recibe el coste
+        MEDIANO de la fila (T-243 (7): ni premio ni castigo frente a las que sí traen descriptor), con TODAS las
+        columnas con descriptor, también las que la puerta geométrica excluye. Restringirla a las admisibles se
+        midió y empeora `test_c3` (semilla 0, 50 % de descriptores: `origin` 136 frente a 68 de la geometría), así
+        que no se adopta (revisión de T-243, M1). Con una sola detección con descriptor la fila queda plana (la
+        mediana es ese coste): la apariencia no desempata esa fila."""
         out = np.zeros((len(pids), len(dets)))
         w = self._weight_eff()
         for i, pid in enumerate(pids):
@@ -440,32 +455,48 @@ class PlayerTracker:
             if tr.embedding is None:
                 continue
             warm = min(1.0, tr.n_emb / self.appearance_warm)
-            for j, d in enumerate(dets):
-                if d[2] is not None:
-                    out[i, j] = w * warm * (1.0 - float(d[2] @ tr.embedding))
+            has = [j for j, d in enumerate(dets) if d[2] is not None]
+            for j in has:
+                out[i, j] = w * warm * (1.0 - float(dets[j][2] @ tr.embedding))
+            if has and len(has) < len(dets):
+                neutral = float(np.median(out[i, has]))
+                for j in range(len(dets)):
+                    if dets[j][2] is None:
+                        out[i, j] = neutral
         return out
+
+    def _absent(self, tr: _Track, t: float) -> bool:
+        """Track perdido: sin asignar desde hace más de `max_missing_s` (el mismo umbral con que `update` lo da
+        por perdido). Su posición es la última vista, no la actual."""
+        return t - tr.last_t > self.max_missing_s
 
     def _in_episode(self, pid: str) -> bool:
         return any(pid in TEAMS[team] for team in self._episodes)
 
-    def _learn(self, tr: _Track, emb: np.ndarray, j: int, dets, pre_pos) -> None:
+    def _learn(self, tr: _Track, emb: np.ndarray, j: int, dets, pre_pos, absent=frozenset()) -> None:
         """Actualiza el prototipo sólo con asociaciones fiables: nadie más cerca (detecciones ni
         tracks, `appearance_iso_m`) y fuera de un episodio de ambigüedad. Media incremental
-        (peso 1/n, n ≤ `appearance_n_max`)."""
+        (peso 1/n, n ≤ `appearance_n_max`). Un track ausente (`absent`: perdido más de `max_missing_s`) no
+        cuenta en el aislamiento: su posición rancia no dice dónde está (T-243 (1)). Si la media sale nula
+        (descriptor antipodal con n = 2) no se aprende nada (T-243 (12))."""
         if self._in_episode(tr.pid):
             return
         xy = dets[j][0]
         if any(m != j and float(np.linalg.norm(d[0] - xy)) < self.appearance_iso_m for m, d in enumerate(dets)):
             return
         me = pre_pos[tr.pid]
-        if any(q != tr.pid and float(np.linalg.norm(p - me)) < self.appearance_iso_m for q, p in pre_pos.items()):
+        if any(q != tr.pid and q not in absent and float(np.linalg.norm(p - me)) < self.appearance_iso_m
+               for q, p in pre_pos.items()):
             return
         if tr.embedding is None:
             tr.embedding, tr.n_emb = emb, 1
             return
         n = min(tr.n_emb + 1, self.appearance_n_max)
         p = tr.embedding + (emb - tr.embedding) / n
-        tr.embedding, tr.n_emb = p / np.linalg.norm(p), n
+        norm = float(np.linalg.norm(p))
+        if norm <= 1e-12:
+            return
+        tr.embedding, tr.n_emb = p / norm, n
 
     def _update_swap_episodes(self, fd: FrameDetections, result, bbs, assigned) -> None:
         """Contabilidad de episodios entre compañeros (sólo pares de `TEAMS`).
@@ -474,10 +505,16 @@ class PlayerTracker:
         fotograma, la evidencia de que las etiquetas están cruzadas
         `ev = (ea·pb + eb·pa) − (ea·pa + eb·pb)` (e = descriptor asignado, p = prototipo). Se cierra
         tras `swap_post_s` s seguidos separados; si lo posterior apunta a un cruce, se intercambian
-        las identidades desde el punto de cambio más verosímil (`_close_episode`)."""
+        las identidades desde el punto de cambio más verosímil (`_close_episode`). Un compañero ausente
+        (> `max_missing_s`) NO cierra el episodio: se queda abierto hasta que reaparece y se separan, porque la
+        evidencia posterior es la que corrige el intercambio geométrico de la parada (revisión de T-243, H1:
+        cerrarlo sin evidencia subía `origin` de 362 a 2698 fotogramas). Limitación conocida: un compañero que
+        no vuelve nunca mantiene el episodio abierto y su pareja no aprende (ver `docs/progress/T-243.md`)."""
         idx = len(self._times)  # índice del fotograma que se va a grabar
         for team, (a, b) in TEAMS.items():
             ta, tb = self.tracks[a], self.tracks[b]
+            # Un compañero ausente NO cierra el episodio: su posición rancia sigue siendo el sitio del cruce y al
+            # reaparecer la evidencia posterior puede corregir el intercambio geométrico (revisión de T-243, H1).
             dist = float(np.linalg.norm(ta.pos - tb.pos))
             ep = self._episodes.get(team)
             if ep is None:
@@ -496,6 +533,18 @@ class PlayerTracker:
             if ep.sep_t is not None and fd.t - ep.sep_t >= self.swap_post_s:
                 self._close_episode(team, ep, result, bbs)
 
+    def _swap_min_obs(self, start: int) -> int:
+        """Observaciones de evidencia posterior que equivalen a `swap_min_obs_s` segundos con el periodo REAL
+        del flujo (mediana de `np.diff` de los tiempos grabados desde `start`): a 30 fps son 10, a 25 fps 8 y a
+        15 fps 5. Suelo de 2. Sólo cuentan los intervalos finitos y > 0 (duplicados, tiempos no crecientes o NaN no
+        falsean el periodo); si no queda ninguno, 10 (los 30 fps de siempre). (`appearance_warm` y
+        `appearance_n_max` siguen en observaciones: son el número de muestras de una media, no un tiempo.)"""
+        dts = np.diff(np.asarray(self._times[start:], float))
+        dts = dts[np.isfinite(dts) & (dts > 0)]
+        if dts.size == 0:
+            return 10
+        return max(2, round(self.swap_min_obs_s / float(np.median(dts))))
+
     def _close_episode(self, team: str, ep: _Episode, result, bbs) -> None:
         del self._episodes[team]
         a, b = TEAMS[team]
@@ -506,7 +555,7 @@ class PlayerTracker:
             return
         if min(ta.n_emb, tb.n_emb) < self.appearance_warm:
             return  # prototipos inmaduros (p. ej. compañeros juntos desde el inicio): no se decide
-        if len(post) < self.swap_min_obs or float(np.mean(post)) <= self.swap_min_mean:
+        if len(post) < self._swap_min_obs(ep.start) or float(np.mean(post)) <= self.swap_min_mean:
             return
         # punto de cambio (CUSUM): el fotograma desde el que la suma de evidencia hasta el final es máxima
         evs = np.array([e for _, e in ep.ev])

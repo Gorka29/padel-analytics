@@ -1,0 +1,666 @@
+"""T-243: modos de fallo del tracker con apariencia declarados en T-009 (puntos (1)–(13) del ROADMAP).
+
+Un test por punto, con `padel.sim` como verdad. Los escenarios que descartan un punto (la medida ya cumple) quedan
+como regresión; los que fallaron sin el arreglo se anotan en `docs/progress/T-243.md` con la cifra de «rojo antes».
+"""
+
+from __future__ import annotations
+
+import hashlib
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from player_scenarios import (
+    FPS,
+    MEET_STOP_END,
+    add_ankle_noise,
+    add_descriptors,
+    crossing,
+    desc_latent,
+    detections,
+    identity_report,
+    meet_and_stop,
+    meet_twice,
+    origin_report,
+    partner_lost_near,
+    rally,
+    rivals_at_net,
+    times,
+    wander,
+)
+from test_tracking_appearance import CROSS9, _together_then_apart
+from test_tracking_players import SIDE_CHANGE_LANES, _crossing, _side_change_scenario
+
+from padel.court import CourtCalibration
+from padel.sim import Camera, player_bbox
+from padel.tracking.players import PlayerTracker
+from padel.types import PLAYER_IDS, TEAMS
+
+
+@pytest.fixture(scope="module")
+def cam():
+    return Camera.default()
+
+
+@pytest.fixture(scope="module")
+def calib(cam):
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+
+
+def _hash(*arrs, decimals: int | None = None) -> str:
+    """Huella de arrays. `decimals` redondea antes (+0.0 normaliza −0.0): `sin`/`cos` de libm difieren en 1 ulp
+    (~1e-16) entre plataformas; a 8 decimales (1e-8 m, muy por debajo de cualquier efecto en el tracker) la huella
+    es igual en macOS y Linux y sigue detectando cualquier cambio real de los valores por defecto."""
+    m = hashlib.sha256()
+    for a in arrs:
+        a = np.asarray(a, float)
+        if decimals is not None:
+            a = np.round(a, decimals) + 0.0
+        m.update(np.ascontiguousarray(a).tobytes())
+    return m.hexdigest()[:16]
+
+
+def _run(calib, frames, **kw) -> PlayerTracker:
+    kw.setdefault("appearance", True)
+    tr = PlayerTracker(calib, **kw)
+    for fd in frames:
+        tr.update(fd)
+    return tr
+
+
+# ---------------------------------------------------------------------- T-0: la infraestructura no cambia la salida
+# Huellas de `meet_and_stop` (t + verdad) y de los descriptores `ruidosos` calculadas con la versión de `main`
+# (constantes 15/30/30 y `desc_latent(i)`), semillas 0–4, redondeadas a 8 decimales (independiente de la
+# plataforma: la huella exacta de bits difería en CI Linux por 1 ulp de `sin`/`cos`). Se recalcularon con el mismo
+# código que antes daba las huellas exactas de `main` en local.
+GOLDEN = {
+    0: ("c72337138aa6898a", "5b192f46a758ef0d"),
+    1: ("8d3cd2e0816c5858", "64b34027302c9ab7"),
+    2: ("1a94181058c9e63f", "15d4be74731e94c8"),
+    3: ("9e3f86c11d037c9a", "a668efae5af27f1b"),
+    4: ("4742f842693d2917", "1e233e5286d306bb"),
+}
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_t0_scenario_defaults_are_unchanged(cam, seed):
+    """T-0: `meet_and_stop` y `add_descriptors(latents=None)` dan, a 30 fps, la salida de `main`."""
+    t, truth = meet_and_stop(seed)
+    frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4, latents=None)
+    emb = [d.embedding for fd in frames for d in fd.players]
+    assert (_hash(t, *[truth[p] for p in sorted(truth)], decimals=8), _hash(emb, decimals=8)) == GOLDEN[seed]
+    assert len(t) == 15 + 30 + 30 + 30 + 15
+    t15, truth15 = meet_and_stop(seed, fps=15.0)
+    assert len(t15) == round(0.5 * 15) * 2 + 15 + 15 + 15 and t15[1] == pytest.approx(1 / 15)
+    assert len(next(iter(truth15.values()))) == len(t15)
+
+
+# ---------------------------------------------------------------------- (12) F12: descriptor antipodal
+def test_f12_antipodal_descriptor_does_not_poison_prototype(cam, calib):
+    """F12: un track con `n_emb = 1` y prototipo `p` que recibe una detección aislada con `e = −p` no se
+    llena de NaN: `p + (e − p)/2 = 0` y la normalización dividía por 0. No se aprende nada."""
+    t, truth = meet_and_stop(0)
+    frames = detections(cam, t, truth, shuffle_seed=0, tag_origin=True)
+    tr = PlayerTracker(calib, appearance=True)
+    tr.update(frames[0])
+    assert tr.initialized
+    track = tr.tracks["P1"]
+    p = np.arange(1.0, 17.0)
+    p /= np.linalg.norm(p)
+    track.embedding, track.n_emb = p.copy(), 1
+    far = {q: np.array([2.0 + 2.0 * i, 3.0 + 4.0 * i]) for i, q in enumerate(tr.tracks)}  # nadie cerca
+    dets = [(np.array([5.0, 5.0]), 0.9, -p, (0, 0, 1, 1), True)]
+    tr._learn(track, -p, 0, dets, far)
+    assert np.isfinite(track.embedding).all()
+    assert np.array_equal(track.embedding, p) and track.n_emb == 1
+    assert abs(np.linalg.norm(track.embedding) - 1.0) < 1e-12
+
+
+# ---------------------------------------------------------------------- (13) F13: aviso de `coinciden`
+CONTAMINATED = {"appearance_sep_lo": 0.2, "swap_min_mean": 0.2}  # los valores de T-244
+
+
+def _meet_contaminated(cam, seed, r=0):
+    t, truth = meet_and_stop(seed)
+    frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "contaminado", seed + 1000 * r, 4, people_xy=[truth[p] for p in truth])
+    return t, truth, frames
+
+
+def test_f13_known_limitation_mates_stopped_together_flip_labels(cam, calib):
+    """F13, LIMITACIÓN CONOCIDA (T-243 (13), sin corrección: ver `docs/progress/T-243.md`). `coinciden` 0 px con
+    descriptores `contaminado` (0,2/0,2). Con los compañeros a 5–10 cm el coste de apariencia de descriptores
+    ruidosos decide la asignación entre ellos en cada fotograma y las etiquetas alternan durante la parada (cada
+    alternancia = un caso en la columna de hoy y nada en `origen`). Casos con `wrong > 0` o `switches > 0`,
+    semillas 0–7, r = 0: 8 con apariencia frente a 2 con la geometría. Se fija la cifra exacta para que cualquier
+    cambio en esa celda se vea.
+
+    La variante `appearance_mate_neutral_m` = 0,5 (commit `ed38323`) deja la apariencia ≤ geometría, pero sube
+    `origen` en `coinciden` 2 px y se revirtió (criterio «ninguna celda sube»). INVERTIR cuando haya arreglo:
+    `app <= geo`."""
+    app = geo = 0
+    for seed in range(8):
+        _, truth, frames = _meet_contaminated(cam, seed)
+        rep = identity_report(_run(calib, frames, **CONTAMINATED).result(), truth, far_m=1.0)
+        app += rep["wrong"] > 0 or rep["switches"] > 0
+        for fd in frames:
+            for d in fd.players:
+                d.embedding = None
+        rep = identity_report(_run(calib, frames).result(), truth, far_m=1.0)
+        geo += rep["wrong"] > 0 or rep["switches"] > 0
+    assert (app, geo) == (8, 2), (app, geo)
+
+
+# ---------------------------------------------------------------------- (2) F2: punto de cambio y huecos de evidencia
+def test_f2_no_scenario_exercises_gap_before_change_point(cam, calib):
+    """F2 (T-243 (2)): `crossing(d, 1,8)`, d ∈ {0,6; 0,7; 0,8}, el de detrás ocluido 15 fotogramas, 2 px,
+    `appearance_weight=0`, semillas 0–19, r = 0–3. El criterio pide ≥ 3 ejecuciones con un intercambio decidido y
+    un hueco ≥ 3 fotogramas sin evidencia justo antes de `s*`. Medido: la corrección no llega a decidir ningún
+    intercambio en las 240 ejecuciones (la geometría ya mantiene las etiquetas: `origin` 0 también sin apariencia),
+    así que NO hay escenario que ejerza el punto: se anota «sin escenario que lo ejerza» y no se toca el código."""
+    swaps = geo_origin = 0
+    for d in (0.6, 0.7, 0.8):
+        t, truth, k = crossing(d, 1.8)
+        obs = {p: v.copy() for p, v in truth.items()}
+        for back in ("P2", "P4"):
+            obs[back][k - 7 : k + 8] = np.nan
+        for seed in range(20):
+            frames = add_ankle_noise(detections(cam, t, obs, shuffle_seed=seed, tag_origin=True), 2.0, seed)
+            geo_origin += origin_report(_run(calib, frames, appearance=False).result(), frames, truth)["origin"]
+            for r in range(4):
+                fr = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+                add_descriptors(fr, "ruidosos", seed + 1000 * r, 4)
+                add_ankle_noise(fr, 2.0, seed)
+                swaps += len(_run(calib, fr, appearance_weight=0.0).swaps)
+    assert geo_origin == 0, geo_origin
+    assert swaps == 0, swaps  # < 3 ejecuciones con intercambio y hueco: el punto no tiene escenario que lo ejerza
+
+
+# ---------------------------------------------------------------------- (11) F11: solape en imagen sin cercanía en pista
+def _box_iou(a, b) -> float:
+    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def test_f11_known_limitation_boxes_overlap_without_being_close_on_court(cam, calib):
+    """F11, LIMITACIÓN CONOCIDA (T-243 (11), sin corrección: ver `docs/progress/T-243.md`). T2 al fondo (y = 17), con
+    1,5 m de separación en `y` al cruzarse (> `swap_amb_m`: no hay episodio por distancia) pero con las cajas
+    solapadas en la imagen (IoU máx. ≈ 0,45) y el de detrás ocluido 8 fotogramas: con apariencia, `origin` > 0 en
+    alguna semilla (geometría sola: 0; medido: 73 fotogramas con `ruidosos` y 146 con `contaminado` sumados en 0–19).
+
+    La variante declarada (abrir y mantener el episodio también con las cajas solapadas) NO lo arregla: el episodio
+    se abre (fotograma 56) pero no recoge evidencia (0 fotogramas con los dos compañeros asignados con descriptor: el
+    de detrás queda sin detección asignada mientras su etiqueta va en la del de delante), así que no decide. Se
+    revirtió. Cuando haya un arreglo, este test debe invertirse (`origin` 0)."""
+    t, truth, k = crossing(1.5, 1.8, ys=(6.0, 17.0))
+    iou = max(_box_iou(player_bbox(cam, truth["P3"][i]), player_bbox(cam, truth["P4"][i])) for i in range(len(t)))
+    assert iou > 0.3, iou
+    obs = {p: v.copy() for p, v in truth.items()}
+    for back in ("P2", "P4"):
+        obs[back][k - 4 : k + 4] = np.nan
+    total = geo_total = 0
+    for seed in range(20):
+        total += sum(origin for origin, _tr, _ in _app_runs(cam, calib, t, truth, obs, seed))
+        frames = add_ankle_noise(detections(cam, t, obs, shuffle_seed=seed, tag_origin=True), 2.0, seed)
+        geo_total += origin_report(_run(calib, frames, appearance=False).result(), frames, truth)["origin"]
+    assert geo_total == 0 and total > 0, (geo_total, total)
+
+
+# ---------------------------------------------------------------------- (3) F3: corrección sólo entre compañeros
+def _app_runs(cam, calib, t, truth, obs, seed, noise=2.0):
+    """`origin` con `ruidosos` y con `contaminado` (r = 0–7, 0,2/0,2) del escenario dado; una lista de enteros."""
+    out = []
+    for mode, reals, kw in (("ruidosos", 1, {}), ("contaminado", 8, CONTAMINATED)):
+        for r in range(reals):
+            frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+            add_descriptors(frames, mode, seed + 1000 * r, 4, people_xy=[truth[p] for p in truth])
+            add_ankle_noise(frames, noise, seed)
+            tr = _run(calib, frames, **kw)
+            out.append((origin_report(tr.result(), frames, truth)["origin"], tr, frames))
+    return out
+
+
+def test_f3a_rivals_crossing_at_the_net_are_not_swapped(cam, calib):
+    """F3a: P2 (y = 9,6) y P3 (y = 10,4) se cruzan en `x` con P3 ocluido 10 fotogramas. El intercambio sólo se
+    corrige entre compañeros (invariante): entre rivales lo evitan `net_cross_penalty`, la separación en `y` y el coste
+    por fotograma. `origin` 0 en las 20 semillas con apariencia (2 px), con las dos clases de descriptores."""
+    t, truth, obs, _ = rivals_at_net()
+    for seed in range(20):
+        for origin, tr, _ in _app_runs(cam, calib, t, truth, obs, seed):
+            assert origin == 0, (seed, origin)
+            assert not any(team not in TEAMS for team, _, _ in tr.swaps)  # sólo se intercambian parejas
+
+
+def _f3b_scenario():
+    """`same_side_outside` de `test_tracking_players` con, en cada cruce entre rivales, el de detrás (mayor `y`)
+    ocluido 6 fotogramas."""
+    t, truth, cross_t = _side_change_scenario(SIDE_CHANGE_LANES["same_side_outside"])
+    obs = {p: v.copy() for p, v in truth.items()}
+    n_occ = 0
+    for a in ("P1", "P2"):
+        for b in ("P3", "P4"):
+            d = np.linalg.norm(truth[a] - truth[b], axis=1)
+            k = int(np.argmin(d))
+            if d[k] < 2.0:
+                behind = a if truth[a][k][1] > truth[b][k][1] else b
+                obs[behind][k - 3 : k + 3] = np.nan
+                n_occ += 1
+    return t, truth, obs, cross_t, n_occ
+
+
+def _rival_origin(tr, frames) -> int:
+    """Fotogramas en que una identidad lleva la detección de un RIVAL (otra pareja) o de alguien que no es jugador."""
+    res = tr.result()
+    team = {p: i // 2 for i, p in enumerate(PLAYER_IDS)}
+    n = 0
+    for k, fd in enumerate(frames):
+        for i, pid in enumerate(PLAYER_IDS):
+            bb = res.bboxes[pid][k]
+            if np.isnan(bb).any():
+                continue
+            hit = next(d for d in fd.players if np.allclose(d.bbox, bb, rtol=0, atol=1e-9))
+            n += hit.track_id >= 4 or team[PLAYER_IDS[hit.track_id]] != team[pid]
+    return n
+
+
+def test_f3b_rivals_crossing_during_side_change(cam, calib):
+    """F3b: el cambio de lado por el mismo carril exterior (las dos parejas se cruzan entre sí) con el de detrás de
+    cada cruce entre rivales ocluido 6 fotogramas, semillas 0–2 con las 9 realizaciones de descriptores.
+
+    ACEPTACIÓN (T-243 (3), descartado): 0 fotogramas con la detección de un rival en todas las ejecuciones.
+
+    LIMITACIÓN CONOCIDA (fuera de T-243, tarea nueva; ver `docs/progress/T-243.md`): con estas oclusiones la
+    geometría sola ya retrasa el cambio de lado de T1 (~1,33 s) y mete P1 ↔ P2 por el mismo carril; la apariencia no
+    lo empeora (retraso ≤ geometría + 0,1 s). INVERTIR cuando haya arreglo: retraso ≤ 1 s y `origen` 0. El `origen`
+    entre compañeros no se asegura aquí (sólo al diario)."""
+    t, truth, obs, cross_t, n_occ = _f3b_scenario()
+    assert n_occ >= 2
+    for seed in range(3):
+        for _origin, tr, frames in _app_runs(cam, calib, t, truth, obs, seed):
+            assert _rival_origin(tr, frames) == 0, seed
+            geo = _run(calib, frames, appearance=False)
+            delay = {c.team: c.t - cross_t[c.team] for c in tr.side_changes}
+            geo_delay = {c.team: c.t - cross_t[c.team] for c in geo.side_changes}
+            assert "T1" in delay and "T1" in geo_delay, (seed, delay, geo_delay)
+            assert delay["T1"] <= geo_delay["T1"] + 0.1, (seed, delay, geo_delay)
+
+
+# ---------------------------------------------------------------------- (4) F4: una pareja con la misma ropa
+def _cross9_same_clothes(cam, mode="ruidosos"):
+    """CROSS9 (`test_tracking_appearance.py`) con P1 = P2 (la misma ropa) y P3, P4 distintos."""
+    t, truth, k = _crossing(CROSS9["depth_gap"], CROSS9["cross_s"])
+    obs = {p: v.copy() for p, v in truth.items()}
+    for back in ("P2", "P4"):
+        obs[back][k - CROSS9["occ"] // 2 : k + CROSS9["occ"] // 2] = np.nan
+    s = CROSS9["seed"]
+    frames = detections(cam, t, obs, shuffle_seed=s, tag_origin=True)
+    latents = np.array([desc_latent(0), desc_latent(0), desc_latent(2), desc_latent(3)])
+    add_descriptors(frames, mode, s, 4, latents=latents)
+    return truth, add_ankle_noise(frames, 2.0, s)
+
+
+def test_f4_known_limitation_global_gate_with_one_team_in_same_clothes(cam, calib):
+    """F4, LIMITACIÓN CONOCIDA (T-243 (4), sin corrección: ver `docs/progress/T-243.md`). T1 con la misma ropa
+    (separación de prototipos ≈ 0,37, justo sobre `appearance_sep_lo` 0,3) y T2 distinta. La puerta GLOBAL por la
+    separación mínima atenúa la apariencia también para T2 y el cruce ocluido de P3/P4 (CROSS9) se intercambia como
+    con la geometría sola (`origin` 78 con apariencia y con geometría; 0 con T1 distinta).
+
+    El arreglo declarado (peso por fila) deja `origin` 0 y pasa T-B2, pero enciende la apariencia con ruido puro: el
+    control (d) de T-244 (`no_informativos_ruido`) da `coinciden` 0 px media 0,125 > geometría 0, y empeora una celda
+    de A4 (`coinciden` 0 px, casos con error 19,125 → 19,875): se revirtió. Cuando haya un arreglo que cumpla los
+    controles, este test debe invertirse (`origin` 0)."""
+    truth, frames = _cross9_same_clothes(cam)
+    geo = origin_report(_run(calib, frames, appearance=False).result(), frames, truth)["origin"]
+    assert geo > 0  # la geometría falla en CROSS9
+    rep = origin_report(_run(calib, frames).result(), frames, truth)
+    assert rep["origin"] == geo and rep["ambiguous"] == 0, rep
+
+
+# ---------------------------------------------------------------------- (6) F6: prototipo contaminado
+F6_SEEDS = (0, 5, 7, 8, 11, 12)  # el primer encuentro intercambia con la geometría sola (medido en 0–19)
+
+
+def _f6_run(cam, calib, seed):
+    t, truth, obs, k2 = meet_twice(seed)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, 2.0, seed)
+    geo = _run(calib, frames, appearance_weight=0.0, swap_amb_m=0.0)
+    first = SimpleNamespace(bboxes={p: v[:k2] for p, v in geo.result().bboxes.items()})
+    geo_first = origin_report(first, frames[:k2], {p: v[:k2] for p, v in truth.items()})["origin"]
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    proto = None
+    for k, fd in enumerate(frames):
+        if k == k2:
+            proto = tr.tracks["P1"].embedding.copy()
+        tr.update(fd)
+    last = slice(len(t) - round(FPS), len(t))
+    res = SimpleNamespace(bboxes={p: v[last] for p, v in tr.result().bboxes.items()})
+    origin_last = origin_report(res, frames[last], {p: v[last] for p, v in truth.items()})["origin"]
+    margin = float(proto @ desc_latent(0) - proto @ desc_latent(1))  # > 0: P1 sigue pareciéndose a su persona
+    return geo_first, margin, origin_last
+
+
+@pytest.mark.parametrize("seed", F6_SEEDS)
+def test_f6_known_limitation_poisoned_prototype_after_undecided_swap(cam, calib, seed):
+    """F6, LIMITACIÓN CONOCIDA (T-243 (6), sin corrección: ver `docs/progress/T-243.md`). El primer encuentro
+    intercambia a P1/P2 (la geometría sola) y P2 queda oculto 0,6 s al separarse: la evidencia posterior
+    (< `swap_min_obs_s`) no decide. P1 aprende 3 s de la persona equivocada y su prototipo acaba más cerca de ella
+    (margen < 0 al empezar el 2.º encuentro) y el tracker arrastra el error (`origin` > 0 en el último 1 s en
+    las 6 semillas).
+
+    El arreglo declarado (aprender sólo si `e·p_propio ≥ e·p_compañero` con los dos prototipos maduros) deja
+    (a) > 0 y (b) = 0 en las 6 semillas, pero rompe T-B2 (`no_informativos_ruido`: con ruido puro los prototipos
+    divergen y la apariencia se enciende) y empeora `coinciden` (A4): se revirtió. Este test fija lo medido; cuando
+    haya un arreglo que cumpla A1–A5 debe invertirse (margen > 0 y `origin` 0)."""
+    geo_first, margin, origin_last = _f6_run(cam, calib, seed)
+    assert geo_first > 0  # el escenario ejerce el fallo
+    assert margin < 0, margin
+    assert origin_last > 0, origin_last
+
+
+def _f8_origin(cam, calib, gap, seed, mode, **kw):
+    """`origin` en los 2 primeros s de `_together_then_apart(gap)` con descriptores `mode`."""
+    t, truth = _together_then_apart(gap)
+    frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, mode, seed, 4, people_xy=[truth[p] for p in truth])
+    add_ankle_noise(frames, 2.0, seed)
+    tr = _run(calib, frames, **kw)
+    k = round(2.0 * FPS)
+    sl = SimpleNamespace(bboxes={p: v[:k] for p, v in tr.result().bboxes.items()})
+    return origin_report(sl, frames[:k], {p: v[:k] for p, v in truth.items()})["origin"]
+
+
+@pytest.mark.parametrize("mode", ["ruidosos", "contaminado", "no_informativos_ruido"])
+@pytest.mark.parametrize("gap", [0.3, 0.6])
+def test_f8_immature_prototypes_do_not_hurt_the_first_seconds(cam, calib, gap, mode):
+    """F8: compañeros juntos desde el fotograma 0 (prototipos de 1 observación, apenas distintos entre sí):
+    la apariencia no empeora la geometría en los 2 primeros s, en ninguna semilla 0–19."""
+    kw = CONTAMINATED if mode == "contaminado" else {}
+    for seed in range(20):
+        geo = _f8_origin(cam, calib, gap, seed, "ninguno")
+        app = _f8_origin(cam, calib, gap, seed, mode, **kw)
+        assert app <= geo, (mode, gap, seed, app, geo)
+
+
+# ---------------------------------------------------------------------- (5) F5: procesamiento por trozos
+def _rally_frames(cam, seconds=60.0):
+    truth = dict(zip(PLAYER_IDS, rally(seconds).values(), strict=True))
+    t = times(seconds)
+    frames = detections(cam, t, truth, shuffle_seed=3, tag_origin=True)
+    add_descriptors(frames, "ruidosos", 3, 4)
+    return truth, add_ankle_noise(frames, 1.0, 3)
+
+
+def test_f5_chunked_feed_of_one_tracker_equals_one_pass(cam, calib):
+    """F5: `PlayerTracker` es un objeto de FLUJO CONTINUO (prototipos, episodios y `_emb_dim` viven en él). Si el
+    llamador trocea el vídeo, alimenta el mismo objeto: dos mitades con `result()` entre medias dan exactamente la
+    salida de una pasada. (Un tracker nuevo por trozo pierde el estado: ver el diario.)"""
+    truth, frames = _rally_frames(cam)
+    one = _run(calib, frames)
+    half = len(frames) // 2
+    two = PlayerTracker(calib, appearance=True)
+    for fd in frames[:half]:
+        two.update(fd)
+    two.result()
+    for fd in frames[half:]:
+        two.update(fd)
+    a, b = one.result(), two.result()
+    assert np.array_equal(a.times, b.times) and a.side_changes == b.side_changes and one.swaps == two.swaps
+    for p in PLAYER_IDS:
+        assert np.array_equal(a.positions[p], b.positions[p], equal_nan=True), p
+        assert np.array_equal(a.bboxes[p], b.bboxes[p], equal_nan=True), p
+    assert origin_report(a, frames, truth)["origin"] == 0
+
+
+# ---------------------------------------------------------------------- (7) F7: detección sin descriptor
+def _f7_origin(cam, calib, seed, noise, mode):
+    """10 s de `wander`; un jugador falta 1 s y una persona EXTRA dentro de las líneas, a 0,6 m de donde
+    reaparece, sin descriptor. Devuelve los fotogramas en que una identidad lleva la detección del extra
+    (en este escenario es la única fuente de `origin`)."""
+    t = times(10.0)
+    truth = wander(t, seed)
+    pid = PLAYER_IDS[seed % 4]
+    obs = {p: v.copy() for p, v in truth.items()}
+    obs[pid][120:150] = np.nan
+    x, y = truth[pid][150]
+    extra = (x + 0.6 if x < 5.0 else x - 0.6, y)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True, extra_people=[extra])
+    add_descriptors(frames, mode, seed, 5)
+    for fd in frames:
+        for d in fd.players:
+            if d.track_id >= 4:
+                d.embedding = None
+    add_ankle_noise(frames, noise, seed)
+    return origin_report(_run(calib, frames).result(), frames, truth)["origin"]
+
+
+def test_f7_detection_without_descriptor_is_not_a_free_pass(cam, calib):
+    """F7: una detección sin descriptor recibía coste de apariencia 0 en cada fila (premio frente a la real, que
+    paga `w·(1 − cos)` > 0): el extra del público dentro de las líneas ganaba al jugador que reaparecía. Con
+    el coste neutro (mediana de la fila) la apariencia no empeora la geometría en ninguna semilla."""
+    app_total = geo_total = 0
+    for noise in (0.0, 1.0, 2.0):
+        for seed in range(20):
+            geo = _f7_origin(cam, calib, seed, noise, "ninguno")
+            app = _f7_origin(cam, calib, seed, noise, "ruidosos")
+            assert app <= geo, (noise, seed, app, geo)
+            app_total += app
+            geo_total += geo
+    assert app_total <= geo_total
+
+
+# Semillas de `meet_and_stop` en las que la geometría sola (`swap_amb_m=0`) da `origin > 0` con 2 px (medido en 0–19).
+F9_SEEDS = {15.0: (0, 2, 5, 6), 25.0: (0, 2, 3, 6)}
+
+
+def _meet_fps(cam, seed, fps, noise=2.0):
+    t, truth = meet_and_stop(seed, fps)
+    frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    return t, truth, add_ankle_noise(frames, noise, seed)
+
+
+@pytest.mark.parametrize("fps", [15.0, 25.0])
+def test_f9_correction_works_at_other_frame_rates(cam, calib, fps):
+    """F9: T-A3 (sólo corrección de intercambios, `appearance_weight=0`) a 15 y 25 fps. Con el umbral en
+    fotogramas (10) a 15 fps caben ≤ 9 de evidencia posterior en 0,5 s y no se decide nunca."""
+    for seed in F9_SEEDS[fps]:
+        _, truth, frames = _meet_fps(cam, seed, fps)
+        geo = _run(calib, frames, appearance_weight=0.0, swap_amb_m=0.0)
+        assert origin_report(geo.result(), frames, truth)["origin"] > 0, (fps, seed)  # el escenario ejerce el fallo
+        tr = _run(calib, frames, appearance_weight=0.0)
+        assert tr.swaps, (fps, seed)
+        assert origin_report(tr.result(), frames, truth)["origin"] == 0, (fps, seed)
+
+
+def test_f9_min_obs_follows_the_measured_period(cam, calib):
+    """F9: `swap_min_obs_s` = 1/3 s se convierte con el periodo medido: 5 / 8 / 10 observaciones a 15 / 25 / 30 fps."""
+    got = {}
+    for fps in (15.0, 25.0, 30.0):
+        _, _, frames = _meet_fps(cam, 0, fps)
+        tr = _run(calib, frames[:20])
+        got[fps] = tr._swap_min_obs(0)
+    assert got == {15.0: 5, 25.0: 8, 30.0: 10}
+    _, _, frames = _meet_fps(cam, 0, 4.0)  # 4 fps: por debajo del suelo de 2 observaciones
+    assert _run(calib, frames[:20])._swap_min_obs(0) == 2
+
+
+# ---------------------------------------------------------------------- (1)/(10) F1: compañero perdido cerca
+def _f1_origin(cam, calib, seed, lost_s, weight, noise=2.0):
+    t, truth, obs = partner_lost_near(seed, lost_s=lost_s)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, noise, seed)
+    tr = _run(calib, frames, appearance_weight=weight)
+    return origin_report(tr.result(), frames, truth)["origin"], tr, frames
+
+
+# `origin` de `main` (antes de T-243) en F1, semillas 0–19, 2 px, `ruidosos`: (ausencia s, peso) -> por semilla. Las
+# semillas con valor > 0 ya fallaban en `main` (el compañero que se queda lleva la identidad equivocada): el tope es
+# «no peor que `main`» en CADA semilla.
+F1_MAIN_ORIGIN = {
+    (3.5, 0.0): (0, 91, 0, 91, 89, 0, 0, 0, 0, 0, 0, 0, 0, 91, 0, 0, 0, 0, 0, 0),
+    (3.5, 2.0): (0, 0, 0, 0, 0, 0, 89, 0, 0, 92, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    (4.0, 0.0): (0, 105, 0, 106, 104, 0, 0, 0, 0, 0, 0, 0, 0, 106, 0, 0, 0, 0, 0, 0),
+    (4.0, 2.0): (0, 0, 0, 0, 0, 0, 104, 0, 0, 106, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+}
+
+
+@pytest.mark.parametrize("lost_s,weight", sorted(F1_MAIN_ORIGIN))
+def test_f1_lost_partner_does_not_lose_the_swap_correction(cam, calib, lost_s, weight):
+    """F1 (revisión de T-243, H1): un compañero ausente más de `max_missing_s` NO cierra el episodio. Cerrarlo sin
+    evidencia posterior dejaba sin corregir el intercambio geométrico de la parada (al reaparecer ya separados no
+    se abría otro): `origin` pasaba de 362 a 2698 fotogramas (suma 0–19, ausencia 3,5 s, T-A3). Con el episodio
+    abierto, `origin` es ≤ `main` en cada semilla; y en la semilla 0 la geometría sola sí falla (el escenario
+    ejerce el fallo) y el episodio lo corrige."""
+    got = tuple(_f1_origin(cam, calib, s, lost_s, weight)[0] for s in range(20))
+    assert all(g <= m for g, m in zip(got, F1_MAIN_ORIGIN[(lost_s, weight)], strict=True)), (got, lost_s, weight)
+    if weight == 0.0:
+        t, truth, obs = partner_lost_near(0, lost_s=lost_s)
+        frames = detections(cam, t, obs, shuffle_seed=0, tag_origin=True)
+        add_descriptors(frames, "ruidosos", 0, 4)
+        add_ankle_noise(frames, 2.0, 0)
+        geo = _run(calib, frames, appearance_weight=0.0, swap_amb_m=0.0)
+        assert origin_report(geo.result(), frames, truth)["origin"] > 0
+        assert got[0] == 0
+
+
+def test_f1_episode_is_open_while_partner_is_lost(cam, calib):
+    """F1 (L1): P2 lleva > `max_missing_s` ausente tras la parada y el episodio T1 sigue abierto; se cierra y
+    decide el intercambio al reaparecer y separarse."""
+    _, ref, frames = _f1_origin(cam, calib, 0, 4.0, 0.0)
+    tracker = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    k_lost = MEET_STOP_END + round(3.6 * FPS)
+    k_back = MEET_STOP_END + round(4.0 * FPS)
+    for k, fd in enumerate(frames):
+        tracker.update(fd)
+        if k == k_lost:
+            assert "T1" in tracker._episodes
+        if k == k_back + round(1.0 * FPS):
+            assert "T1" not in tracker._episodes
+    assert tracker.swaps and tracker.swaps == ref.swaps
+
+
+# ---------------------------------------------------------------------- (1) aislamiento de `_learn` con un track ausente
+def _static_tracker(cam, calib, seconds=2.0):
+    """Tracker con apariencia ya inicializado (4 jugadores quietos y descriptores distintos) y su último fotograma."""
+    t = times(seconds)
+    spots = [(3.0, 3.0), (7.0, 3.0), (3.0, 16.0), (7.0, 16.0)]
+    truth = {p: np.tile(xy, (len(t), 1)) for p, xy in zip(PLAYER_IDS, spots, strict=True)}
+    frames = detections(cam, t, truth, shuffle_seed=0, tag_origin=True)
+    add_descriptors(frames, "ruidosos", 0, 4)
+    return _run(calib, frames), frames[-1]
+
+
+def _learn_with_rival_at(cam, calib, last_t_gap):
+    """P3 (rival) a 0,5 m de P1 con su `last_t` `last_t_gap` s antes que `t`; P1 recibe una observación aislada.
+    Devuelve el `n_emb` de P1 antes y después."""
+    tr, fd = _static_tracker(cam, calib)
+    p1, p3 = tr.tracks["P1"], tr.tracks["P3"]
+    tr.appearance_n_max = 100  # fuera del tope, para que `n_emb` cuente
+    p1.n_emb = 20
+    p3.pos = p1.pos + np.array([0.5, 0.0])
+    p3.last_t = fd.t - last_t_gap
+    dets = tr._project(fd)
+    j = int(np.argmin([np.linalg.norm(d[0] - p1.pos) for d in dets]))
+    dets = [dets[j]]  # sólo la detección de P1: ninguna otra detección cercana
+    pre_pos = {p: tr.tracks[p].pos.copy() for p in tr.tracks}
+    absent = {p for p in tr.tracks if tr._absent(tr.tracks[p], fd.t)}
+    before = p1.n_emb
+    tr._learn(p1, dets[0][2], 0, dets, pre_pos, absent)
+    return before, p1.n_emb
+
+
+def test_learn_isolation_counts_a_track_missing_less_than_max_missing_s(cam, calib):
+    """(1), contraste: un rival ausente MENOS de `max_missing_s` sigue contando en el aislamiento (su posición
+    rancia es la mejor estimación): P1 no aprende con él a 0,5 m."""
+    before, after = _learn_with_rival_at(cam, calib, 2.0)
+    assert after == before
+
+
+def test_learn_isolation_ignores_a_track_missing_more_than_max_missing_s(cam, calib):
+    """(1): un rival ausente más de `max_missing_s` no bloquea el aprendizaje de P1 (su posición rancia no dice
+    dónde está)."""
+    before, after = _learn_with_rival_at(cam, calib, 3.5)
+    assert after == before + 1
+
+
+# ---------------------------------------------------------------------- (7) coste neutro sólo con columnas admisibles
+def _cost_tracker(calib):
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=2.0)
+    eye = np.eye(4)
+    for i, pid in enumerate(PLAYER_IDS):
+        tr.tracks[pid] = SimpleNamespace(pid=pid, embedding=eye[i], n_emb=30)
+    return tr
+
+
+def _det(emb):
+    return (np.zeros(2), 1.0, None if emb is None else np.asarray(emb, float), None, True)
+
+
+def test_neutral_cost_is_the_row_median_of_described_detections(calib):
+    """(7): una detección sin descriptor recibe la MEDIANA de la fila (ni premio ni castigo). Fila de P1 con
+    descriptores [igual que P1 (coste 0), de P2 (coste 2), ninguno] -> [0, 2, 1]; la de P2 -> [2, 0, 1]. (La
+    mediana cuenta todas las columnas con descriptor, también las que la puerta geométrica excluye: restringirla
+    a las admisibles se midió y empeora `test_c3`, ver el diario.)"""
+    tr = _cost_tracker(calib)
+    out = tr._appearance_cost(list(PLAYER_IDS), [_det([1, 0, 0, 0]), _det([0, 1, 0, 0]), _det(None)])
+    assert out[0].tolist() == [0.0, 2.0, 1.0]
+    assert out[1].tolist() == [2.0, 0.0, 1.0]
+
+
+def test_neutral_cost_with_one_described_detection_is_a_flat_row(calib):
+    """(7), limitación conocida: con UNA sola detección con descriptor, la mediana de la fila es ese coste y la
+    fila queda plana (la apariencia no desempata esa fila). P1 sin descriptor en su detección y P2 con el suyo:
+    filas [2, 2] y [0, 0]. Es el precio de que «sin descriptor» no sea un premio (F7)."""
+    tr = _cost_tracker(calib)
+    out = tr._appearance_cost(list(PLAYER_IDS), [_det(None), _det([0, 1, 0, 0])])
+    assert out[0].tolist() == [2.0, 2.0] and out[1].tolist() == [0.0, 0.0]
+
+
+@pytest.mark.parametrize("drop", [0, 1])
+def test_player_losing_descriptor_next_to_mate_beats_geometry_overall(cam, calib, drop):
+    """(7), M1: un jugador REAL (P1 o P2) pierde el descriptor en todos los fotogramas de `meet_and_stop` con su
+    compañero cerca. Con el coste neutro la suma de `origin` en 0–19 queda muy por debajo de la geometría
+    (medido: 600 / 532 frente a 1502; con el 0 de antes: 1280 / 1510). Por semilla puede perder un intercambio
+    (≤ 80 fotogramas: p. ej. semillas 1, 17 con P1; 1, 2, 18 con P2): sólo se fija la suma y esa cota."""
+    geo_total = app_total = 0
+    for seed in range(20):
+        t, truth = meet_and_stop(seed)
+        frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+        add_descriptors(frames, "ruidosos", seed, 4)
+        for fd in frames:
+            for d in fd.players:
+                if d.track_id == drop:
+                    d.embedding = None
+        add_ankle_noise(frames, 2.0, seed)
+        app = origin_report(_run(calib, frames).result(), frames, truth)["origin"]
+        geo = origin_report(_run(calib, frames, appearance=False).result(), frames, truth)["origin"]
+        assert app <= 80, (seed, app)  # a lo sumo un intercambio (76–78 fotogramas medidos)
+        app_total += app
+        geo_total += geo
+    assert app_total < geo_total, (app_total, geo_total)
+
+
+# ---------------------------------------------------------------------- (9) periodo con tiempos irregulares
+@pytest.mark.parametrize(
+    "ts,start,expected",
+    [
+        (np.arange(40) / 15.0, 0, 5),  # 15 fps
+        (np.r_[np.arange(10) / 5.0, 2.0 + np.arange(40) / 30.0], 10, 10),  # `start` > 0: sólo cuenta lo posterior
+        (np.arange(40) / 30.0 + np.where(np.arange(40) % 7 == 0, 0.1, 0.0), 0, 10),  # fotogramas perdidos / jitter
+        (np.repeat(np.arange(20) / 30.0, 2), 0, 10),  # cada tiempo duplicado: la mitad de los dt es 0
+        (np.r_[np.arange(10) / 30.0, np.nan, np.arange(11, 30) / 30.0], 0, 10),  # un NaN
+        (np.r_[np.arange(10) / 30.0, np.arange(10)[::-1] / 30.0, np.arange(10, 30) / 30.0], 0, 10),  # no crecientes
+        (np.zeros(10), 0, 10),  # todo duplicado: sin periodo medible, 10 como siempre
+        (np.arange(5) / 4.0, 0, 2),  # 4 fps: suelo de 2
+    ],
+)
+def test_swap_min_obs_ignores_duplicated_nan_and_non_increasing_times(calib, ts, start, expected):
+    tr = PlayerTracker(calib, appearance=True)
+    tr._times = list(map(float, ts))
+    assert tr._swap_min_obs(start) == expected
