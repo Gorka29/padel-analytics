@@ -129,28 +129,135 @@ def _meet_contaminated(cam, seed, r=0):
     return t, truth, frames
 
 
-def test_f13_known_limitation_mates_stopped_together_flip_labels(cam, calib):
-    """F13, LIMITACIÓN CONOCIDA (T-243 (13), sin corrección: ver `docs/progress/T-243.md`). `coinciden` 0 px con
-    descriptores `contaminado` (0,2/0,2). Con los compañeros a 5–10 cm el coste de apariencia de descriptores
-    ruidosos decide la asignación entre ellos en cada fotograma y las etiquetas alternan durante la parada (cada
-    alternancia = un caso en la columna de hoy y nada en `origen`). Casos con `wrong > 0` o `switches > 0`,
-    semillas 0–7, r = 0: 8 con apariencia frente a 2 con la geometría. Se fija la cifra exacta para que cualquier
-    cambio en esa celda se vea.
+def test_f13_mates_stopped_together_keep_labels(cam, calib):
+    """F13 (T-247, punto (13) de T-243), antes limitación conocida. `coinciden` 0 px con descriptores `contaminado`
+    (0,2/0,2). Con los compañeros a 5–10 cm el coste de apariencia de descriptores ruidosos decidía la asignación
+    entre ellos en cada fotograma y las etiquetas alternaban durante la parada (cada alternancia = un caso en la
+    columna de hoy y nada en `origen`). Casos con `wrong > 0` o `switches > 0`, semillas 0–7, r = 0. Con
+    `appearance_mate_neutral_m` por defecto (0,5): la apariencia no decide entre compañeros parados juntos y
+    `app <= geo` (= 2). El rojo de antes queda fijado con `appearance_mate_neutral_m=0`: (8, 2)."""
+    def cases(**kw):
+        app = geo = 0
+        for seed in range(8):
+            _, truth, frames = _meet_contaminated(cam, seed)
+            rep = identity_report(_run(calib, frames, **CONTAMINATED, **kw).result(), truth, far_m=1.0)
+            app += rep["wrong"] > 0 or rep["switches"] > 0
+            for fd in frames:
+                for d in fd.players:
+                    d.embedding = None
+            rep = identity_report(_run(calib, frames).result(), truth, far_m=1.0)
+            geo += rep["wrong"] > 0 or rep["switches"] > 0
+        return app, geo
 
-    La variante `appearance_mate_neutral_m` = 0,5 (commit `ed38323`) deja la apariencia ≤ geometría, pero sube
-    `origen` en `coinciden` 2 px y se revirtió (criterio «ninguna celda sube»). INVERTIR cuando haya arreglo:
-    `app <= geo`."""
-    app = geo = 0
-    for seed in range(8):
-        _, truth, frames = _meet_contaminated(cam, seed)
-        rep = identity_report(_run(calib, frames, **CONTAMINATED).result(), truth, far_m=1.0)
-        app += rep["wrong"] > 0 or rep["switches"] > 0
-        for fd in frames:
-            for d in fd.players:
-                d.embedding = None
-        rep = identity_report(_run(calib, frames).result(), truth, far_m=1.0)
-        geo += rep["wrong"] > 0 or rep["switches"] > 0
-    assert (app, geo) == (8, 2), (app, geo)
+    app, geo = cases()
+    assert geo == 2 and app <= geo, (app, geo)
+    assert cases(appearance_mate_neutral_m=0.0) == (8, 2)
+
+
+def _meet_noisy(cam, seed, mode="ruidosos"):
+    t, truth = meet_and_stop(seed)
+    frames = detections(cam, t, truth, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, mode, seed, 4)
+    return add_ankle_noise(frames, 2.0, seed), truth
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_mate_neutral_has_no_effect_without_descriptors_or_appearance(cam, calib, seed):
+    """E1: sin descriptores, o con descriptores y `appearance=False`, el parámetro no cambia la salida (no se
+    llama a `_appearance_cost`): posiciones, cajas, `side_changes` y `swaps` idénticos con X = 0 y X = 0,5."""
+    frames, _ = _meet_noisy(cam, seed)
+    _same_result(_run(calib, frames, appearance=False, appearance_mate_neutral_m=0.0),
+                 _run(calib, frames, appearance=False, appearance_mate_neutral_m=0.5))
+    for fd in frames:
+        for d in fd.players:
+            d.embedding = None
+    _same_result(_run(calib, frames, appearance_mate_neutral_m=0.0), _run(calib, frames, appearance_mate_neutral_m=0.5))
+
+
+def _same_result(a, b):
+    ra, rb = a.result(), b.result()
+    for p in PLAYER_IDS:
+        assert np.array_equal(ra.positions[p], rb.positions[p], equal_nan=True), p
+        assert np.array_equal(ra.bboxes[p], rb.bboxes[p], equal_nan=True), p
+    assert ra.side_changes == rb.side_changes and a.swaps == b.swaps
+
+
+def _mate_tracker(calib, mate_gap=0.3, p2_proto=True, **kw):
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=2.0, **kw)
+    eye = np.eye(4)
+    for i, pid in enumerate(PLAYER_IDS):
+        emb = None if (pid == "P2" and not p2_proto) else eye[i]
+        tr.tracks[pid] = SimpleNamespace(pid=pid, embedding=emb, n_emb=30)
+    pre = {"P1": np.array([5.0, 5.0]), "P2": np.array([5.0 + mate_gap, 5.0]),
+           "P3": np.array([2.0, 15.0]), "P4": np.array([8.0, 15.0])}
+    return tr, pre
+
+
+_ALL = object()  # `admissible` por defecto: todo admisible
+
+
+def _rows(tr, pre=None, absent=frozenset(), admissible=_ALL, dets=None):
+    if dets is None:
+        dets = [_det([1, 0.2, 0, 0]), _det([0.1, 1, 0, 0]), _det(None)]
+    if admissible is _ALL:
+        admissible = np.ones((len(PLAYER_IDS), len(dets)), bool)
+    return tr._appearance_cost(list(PLAYER_IDS), dets, pre, absent, admissible)
+
+
+def test_mate_neutral_equalizes_close_mates_and_keeps_rivals(calib):
+    """U1: P1–P2 a 0,3 m (< 0,5): filas iguales = media de las filas sin neutralizar; P3, P4 intactas."""
+    tr, pre = _mate_tracker(calib)
+    raw = _rows(tr)  # pre_pos=None: sin neutralizar
+    out = _rows(tr, pre)
+    assert np.isfinite(out).all()
+    assert not np.array_equal(raw[0], raw[1])  # el escenario distingue de verdad las dos filas
+    assert np.array_equal(out[0], out[1])
+    assert np.allclose(out[0], 0.5 * (raw[0] + raw[1]))
+    assert np.array_equal(out[2:], raw[2:])
+
+
+def test_mate_neutral_does_not_apply_far_absent_unset_or_disabled(calib):
+    """U2: a 0,6 m, con P2 ausente, con `pre_pos=None` o con X = 0 la salida es la de X = 0."""
+    tr, pre = _mate_tracker(calib)
+    raw = _rows(tr)
+    tr6, pre6 = _mate_tracker(calib, mate_gap=0.6)
+    assert np.array_equal(_rows(tr6, pre6), raw)
+    assert np.array_equal(_rows(tr, pre, absent={"P2"}), raw)
+    assert np.array_equal(_rows(tr, None), raw)
+    tr0, pre0 = _mate_tracker(calib, appearance_mate_neutral_m=0.0)
+    assert np.array_equal(_rows(tr0, pre0), raw)
+    assert np.array_equal(_rows(tr, pre, admissible=None), raw)  # sin máscara admisible: no se neutraliza
+
+
+def _det_at(emb, xy):
+    return (np.asarray(xy, float), 1.0, np.asarray(emb, float), None, True)
+
+
+def test_mate_neutral_needs_two_overlapping_admissible_detections(calib):
+    """U4: P1–P2 a 0,3 m. (a) una sola detección admisible para los dos (F1): decide la apariencia como con X = 0;
+    (b) dos admisibles pero ya separadas 0,6 m (semilla 12): igual que X = 0; (c) dos admisibles a 0,3 m: filas iguales."""
+    tr, pre = _mate_tracker(calib)
+    pos = [(0, 0), (0, 0), (0, 0)]
+    dets = [_det_at([1, 0.2, 0, 0], pos[0]), _det_at([0.1, 1, 0, 0], pos[1]), _det_at([0, 0, 1, 0.3], pos[2])]
+    raw = _rows(tr, dets=dets)
+    one = np.ones((4, 3), bool)
+    only0 = one.copy()
+    only0[0, 1:] = False  # la fila de P1 sólo admite la columna 0; la de P2, las tres
+    assert np.array_equal(_rows(tr, pre, admissible=only0, dets=dets), raw)
+    far = [_det_at(d[2], xy) for d, xy in zip(dets, [(0, 0), (0.6, 0), (3, 0)])]
+    assert np.array_equal(_rows(tr, pre, dets=far), _rows(tr, dets=far))
+    near = [_det_at(d[2], xy) for d, xy in zip(dets, [(0, 0), (0.3, 0), (3, 0)])]
+    out = _rows(tr, pre, dets=near)
+    assert np.array_equal(out[0], out[1]) and not np.array_equal(out[0], _rows(tr, dets=near)[0])
+
+
+def test_mate_neutral_with_a_mate_without_prototype_still_equalizes(calib):
+    """U3: P2 sin prototipo (fila 0): las filas de P1 y P2 son iguales entre sí (= ½ fila de P1)."""
+    tr, pre = _mate_tracker(calib, p2_proto=False)
+    raw = _rows(tr)
+    out = _rows(tr, pre)
+    assert np.array_equal(out[0], out[1])
+    assert np.allclose(out[0], 0.5 * raw[0])
 
 
 # ---------------------------------------------------------------------- (2) F2: punto de cambio y huecos de evidencia
