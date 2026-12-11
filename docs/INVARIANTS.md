@@ -159,6 +159,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   ejecución en un test usa la misma exclusión. Única excepción: `clear_lane_lock` del repartidor borra el de los
   carriles sin mirar dueño. — `scripts/harness/sprint_lock.py`, T-231. — Violación: leer-comprobar-escribir sin la
   exclusión, `write_text` directo sobre el bloqueo o `fcntl.lockf` en lugar de `flock`.
+- **Plazo de un paso del repartidor** — un paso se corta (INT y KILL tras `KILL_GRACE`) cuando lleva `ITER_TIMEOUT`
+  s sin progreso (el log del paso crece o cambia el estado git del carril, leído con `--no-optional-locks`) y
+  siempre al llegar a `STEP_MAX`; la decisión es `lanes_core.step_cut` (pura). Un corte con progreso comprometido
+  (el SHA de la rama de la tarea cambió durante el paso) no cuenta para `MAX_FAILS`, sino para `MAX_CUTS`; uno sin él,
+  como cualquier fallo. El repartidor nunca borra ni mueve `refs/heads/task/*` y no sube nada (sólo `ship_pr.py`). —
+  `scripts/harness/lanes_run.py` (`reap`, `wait`, `finish`), `lanes_core.py`; T-246, ADR-023. — Violación: un plazo
+  contado desde el arranque sin mirar el progreso, un paso sin tope absoluto, un `git status` del carril que toma
+  `index.lock`, o apartar por «2 fallos con la misma huella» una tarea cuyos cortes comprometieron trabajo.
 
 ## Cambios radicales (los decide el usuario, nunca un agente)
 
