@@ -16,7 +16,8 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 30: con 20 los runs push + pull_request simultáneos agotaban el tope (PR #113, 2026-12-11)
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
