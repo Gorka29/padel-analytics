@@ -453,7 +453,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (a) En `coinciden` 0, 1 y 2 px, la media de casos con error con apariencia (8 realizaciones) es ≤ la de la geometría
   en cada celda. Se mide en 0–19 (geometría hoy: 3 / 20 / 20) y, como reserva de QA que el desarrollador no mide, en
   20–59 y en 60–99.
-  (b) (SE), con una tolerancia decidida por el PO: la media de `origen` de una celda puede subir frente a `main`
+  (b) (SE), con una tolerancia propuesta por el PO y aceptada por el usuario (2026-12-11): la media de `origen` de una celda puede subir frente a `main`
   **como mucho 0,25 casos** (2 de 160, lo que subía X = 0,5 en `coinciden` 2 px), siempre que la regla (b2) siga en
   «merece la pena» en 20–59 **y** en 60–99. La media de casos con error no sube en ninguna celda.
   (c) `test_f13_known_limitation_mates_stopped_together_flip_labels` se invierte: con apariencia, casos con error ≤
