@@ -352,9 +352,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   T-243 (quitar `#hold` es decisión del usuario).
 - [~] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
   **Estado (desarrollador, 2026-12-11): parcial.** Corregidos y con su escenario en verde: (12), (1)/(10), (9), (7);
-  descartados por medida: (3) entre rivales (F3a), (5) por contrato y (8); sin corrección (arreglo declarado revertido
-  por no cumplir A1–A5): (4), (6), (11); sin escenario que lo ejerza: (2); (13) con mecanismo (`appearance_mate_neutral_m`,
-  apagado por defecto) pero ninguna de las dos variantes pasa A4 a rajatabla: pregunta al TL. Tabla por punto con
+  descartados por medida: (3) (0 fotogramas entre rivales en F3a y F3b), (5) por contrato y (8); sin corrección
+  (arreglo declarado revertido por no cumplir A1–A5): (4), (6), (11); sin escenario que lo ejerza: (2); (13) sin
+  corrección (X = 0,5 y X = 1,0 suben `origen` en alguna celda; variante en el commit `ed38323`, test F13 de limitación
+  conocida: 8 casos con error frente a 2 de la geometría). Quedan para tareas nuevas que dará de alta el PO
+  («Neutralidad de la apariencia entre compañeros juntos» para (13) y los P1 ↔ P2 de F3b; «Cambio de lado y compañeros
+  por el mismo carril con el de detrás ocluido» para F3b; y, a su criterio, (4), (6), (11) y (2)). Tabla por punto con
   cifras reales en `docs/progress/T-243.md`.
   Alta (PO, 2026-12-10, SCRUM-138). `#hold` hasta que T-244 diga si la apariencia merece la pena (el PO lo quita al
   cerrar T-244 si la cifra con descriptor realista mejora a la geometría pura). Los puntos (1)–(12), con su escenario
