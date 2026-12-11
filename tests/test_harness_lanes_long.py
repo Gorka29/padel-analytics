@@ -10,11 +10,12 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from harness_fakes import FAKE_CLAUDE, ROOT, git
-from test_harness_lanes import IDLE, _ledger, _notes, _rig, _snap
+from test_harness_lanes import IDLE, _calls, _lanes_log, _ledger, _notes, _ok, _rig, _run, _snap
 
 sys.path.insert(0, str(ROOT / "scripts" / "harness"))
 import harnesslib as hl
@@ -122,3 +123,59 @@ def test_fake_claude_ticks_and_run_after_order(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         subprocess.run([sys.executable, str(FAKE_CLAUDE), "-p", "x"], env=env, cwd=tmp_path,
                        capture_output=True, text=True, check=False, timeout=1.0)
+
+
+# ---------------------------------------------------------------- SC1: medición larga con salida llega a la entrega
+
+
+def test_sc1_long_measurement_with_output_reaches_delivery(tmp_path):
+    """Un paso que mide 3·W con salida continua entre dos commits no se corta y entrega (T-246 a)."""
+    step = _ok("21", "T-1",
+               run=[*_begin(tmp_path, [], "T-1: codigo"), _commit("T-1: codigo")],
+               ticks=_ticks(3 * W),
+               run_after=[_commit("T-1: medicion"), _ship(tmp_path)])
+    repo, env = _long_rig(tmp_path, [step])
+    p = _run(repo, env, count=1)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert _read(tmp_path / "ship.log") == ["T-1: medicion", "T-1: codigo", "T-1: diseño"]
+    assert (tmp_path / "state" / "counter-T-1").read_text() == "1"
+    assert _verdicts(repo) == ["ok"]
+    assert _parked_notes(tmp_path) == []
+    assert "timeout" not in _lanes_log(repo)
+
+
+# ---------------------------------------------------------------- SC5 y SC6: lo colgado sigue cortándose
+
+
+def test_sc5_hung_step_is_still_cut_and_parked(tmp_path):
+    """Sin commits ni salida nueva: se corta a W de la última salida y se aparta tras MAX_FAILS (T-246 c)."""
+    steps = [{"sleep_s": 30}, {"sleep_s": 30}]
+    repo, env = _long_rig(tmp_path, steps)
+    t0 = time.time()
+    p = _run(repo, env, count=1)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert time.time() - t0 < 10
+    assert _verdicts(repo) == ["failed", "failed"]
+    parked = _parked_notes(tmp_path)
+    assert len(parked) == 1 and "T-1" in parked[0]
+    blocked = (repo / ".harness" / "BLOCKED.md").read_text()
+    assert "T-1 (apartada)" in blocked
+    assert "timeout (sin progreso" in _lanes_log(repo)
+
+
+def test_sc6_endless_chatter_is_cut_by_step_max(tmp_path):
+    """Un paso que habla sin fin y sin avanzar sólo lo para STEP_MAX; se aparta tras MAX_FAILS (T-246 c)."""
+    steps = [{"ticks": _ticks(-1)}, {"ticks": _ticks(-1)}]
+    repo, env = _long_rig(tmp_path, steps, STEP_MAX="1.5")
+    t0 = time.time()
+    p = _run(repo, env, count=1)
+    assert p.returncode == 4, p.stdout + p.stderr
+    elapsed = time.time() - t0
+    assert elapsed < 12
+    calls = _calls(tmp_path)
+    assert len(calls) == 2
+    for c in calls:  # cortado al tope (más la gracia), nunca a W
+        assert 2 * W <= c["end"] - c["start"] < 1.5 + 3.0
+    assert _verdicts(repo) == ["failed", "failed"]
+    assert len(_parked_notes(tmp_path)) == 1
+    assert _lanes_log(repo).count("tope STEP_MAX") == 2

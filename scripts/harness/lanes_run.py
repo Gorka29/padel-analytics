@@ -21,6 +21,7 @@ Salidas: 0 STOP; 1 error de arranque; 3 presupuesto semanal; 4 aparcado sin camb
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -130,6 +131,13 @@ class LaneProc:
     fps: dict[str, str | None] = field(default_factory=dict)
     int_sent: float | None = None
     timed_out: bool = False
+    last_progress: float = 0.0  # última vez que el log creció o cambió el estado git del carril
+    log_size: int = 0
+    lane_state: str | None = None  # huella (HEAD + `status --porcelain`) del carril en la última muestra
+    lane_checked: float = 0.0
+    state_err_logged: bool = False
+    branch0: dict[str, str] = field(default_factory=dict)  # SHA de las ramas `task/*` al lanzar
+    cut_reason: str | None = None  # "idle" | "max"
 
 
 def _safe(text: str) -> str:
@@ -358,7 +366,10 @@ class Dispatcher:
         except OSError as e:
             self.log(f"L{k}: no pude lanzar {argv[0]}: {e}")
             return False
-        self.procs[k] = LaneProc(k, c, popen, time.time(), log_path, lane, step, fps)
+        started = time.time()
+        self.procs[k] = LaneProc(k, c, popen, started, log_path, lane, step, fps, last_progress=started,
+                                 lane_checked=started, branch0=self.branch_shas())
+        self.procs[k].lane_state = self.lane_fingerprint(self.procs[k])
         for key in self.keys_of(c):
             old, new = self.st.parked.get(key), fps.get(key)
             # Sólo si la huella cambió de verdad (una desconocida cuenta como la misma, igual que en `assign`).
@@ -374,16 +385,68 @@ class Dispatcher:
         self.log(f"L{k} lanza {step}: fila {c.row} {c.action} {c.item or '-'} → {log_path.name}")
         return True
 
+    def lane_fingerprint(self, p: LaneProc) -> str | None:
+        """Huella del estado git del carril (HEAD y `status --porcelain`); None si git falla.
+
+        `--no-optional-locks`: sin él `git status` puede tomar `index.lock` y hacer fallar un `git commit`
+        concurrente de la sesión.
+        """
+        try:
+            head = subprocess.run(["git", "-C", str(p.lane), "rev-parse", "HEAD"], check=False,
+                                  capture_output=True, text=True, timeout=30)
+            status = subprocess.run(["git", "-C", str(p.lane), "--no-optional-locks", "status", "--porcelain"],
+                                    check=False, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            err = str(e)
+        else:
+            if head.returncode == 0 and status.returncode == 0:
+                return hashlib.sha256((head.stdout + "\n" + status.stdout).encode()).hexdigest()
+            err = (status.stderr or head.stderr).strip()
+        if not p.state_err_logged:
+            p.state_err_logged = True
+            self.log(f"  L{p.k}: no pude mirar el estado git del carril ({err[:200]}): sin esa señal de progreso")
+        return None
+
+    def sample_progress(self, p: LaneProc, now: float, force_git: bool = False) -> None:
+        """Renueva `last_progress` si el log ha crecido o ha cambiado el estado del carril."""
+        try:
+            size = p.log.stat().st_size
+        except OSError:
+            size = p.log_size
+        if size > p.log_size:
+            p.log_size = size
+            p.last_progress = now
+        interval = min(self.k.iter_timeout / 4, 60.0)
+        if force_git or now - p.lane_checked >= interval:
+            p.lane_checked = now
+            fp = self.lane_fingerprint(p)
+            if fp is not None and fp != p.lane_state:
+                p.lane_state = fp
+                p.last_progress = now
+
     def reap(self) -> None:
-        """Recoge los pasos terminados y vigila los plazos (INT al pasar ITER_TIMEOUT, KILL 10 s después)."""
+        """Recoge los pasos terminados y vigila los plazos.
+
+        Un paso se corta (INT; KILL tras KILL_GRACE) a ITER_TIMEOUT s sin progreso o a STEP_MAX s en total.
+        """
         now = time.time()
         for k, p in list(self.procs.items()):
             if p.popen.poll() is None:
-                if p.int_sent is None and now - p.started > self.k.iter_timeout:
-                    p.timed_out = True
-                    p.int_sent = now
-                    self.log(f"L{k} timeout ({self.k.iter_timeout:g} s): envío INT a {p.step}")
-                    _signal(p, signal.SIGINT)
+                if p.int_sent is None:
+                    self.sample_progress(p, now)
+                    reason = core.step_cut(now, p.started, p.last_progress, self.k.iter_timeout, self.k.step_max)
+                    if reason == "idle":  # antes de cortar, mira el estado del carril aunque no toque
+                        self.sample_progress(p, now, force_git=True)
+                        reason = core.step_cut(now, p.started, p.last_progress, self.k.iter_timeout,
+                                               self.k.step_max)
+                    if reason:
+                        p.timed_out = True
+                        p.int_sent = now
+                        p.cut_reason = reason
+                        why = (f"tope STEP_MAX {self.k.step_max:g} s" if reason == "max"
+                               else f"sin progreso en {self.k.iter_timeout:g} s")
+                        self.log(f"L{k} timeout ({why}): envío INT a {p.step}")
+                        _signal(p, signal.SIGINT)
                 elif p.int_sent is not None and now - p.int_sent > self.k.kill_grace:
                     self.log(f"L{k}: {p.step} sigue vivo tras INT: KILL")
                     _signal(p, signal.SIGKILL)
@@ -682,7 +745,10 @@ class Dispatcher:
         now = time.time()
         deadline = min(now + self.k.poll, until if until is not None else float("inf"))
         for p in self.procs.values():
-            due = p.started + self.k.iter_timeout if p.int_sent is None else p.int_sent + self.k.kill_grace
+            if p.int_sent is None:
+                due = min(p.last_progress + self.k.iter_timeout, p.started + self.k.step_max)
+            else:
+                due = p.int_sent + self.k.kill_grace
             deadline = min(deadline, due + 0.01)
         while True:
             if self.interrupted or any(p.popen.poll() is not None for p in self.procs.values()):
