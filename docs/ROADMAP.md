@@ -350,7 +350,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de `track_players` con el modo contaminado ≤ 2× sin descriptores en el rally de 60 s (mediana de 5).
   Al cerrarse, el PO cita la salida de (b2) en el cierre de sprint y propone al usuario qué hacer con el `#hold` de
   T-243 (quitar `#hold` es decisión del usuario).
-- [ ] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
+- [~] T-243 — Tracker con apariencia: modos de fallo declarados en T-009 sin cubrir (deps: T-002)
+  **Estado (desarrollador, 2026-12-11): parcial.** Corregidos y con su escenario en verde: (12), (1)/(10), (9), (7);
+  descartados por medida: (3) entre rivales (F3a), (5) por contrato y (8); sin corrección (arreglo declarado revertido
+  por no cumplir A1–A5): (4), (6), (11); sin escenario que lo ejerza: (2); (13) con mecanismo (`appearance_mate_neutral_m`,
+  apagado por defecto) pero ninguna de las dos variantes pasa A4 a rajatabla: pregunta al TL. Tabla por punto con
+  cifras reales en `docs/progress/T-243.md`.
   Alta (PO, 2026-12-10, SCRUM-138). `#hold` hasta que T-244 diga si la apariencia merece la pena (el PO lo quita al
   cerrar T-244 si la cifra con descriptor realista mejora a la geometría pura). Los puntos (1)–(12), con su escenario
   de `padel.sim` y su arreglo candidato, están en las notas de T-009. `deps: T-002` por el mismo motivo que T-244.

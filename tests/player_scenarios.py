@@ -255,7 +255,7 @@ def add_descriptors(frames, mode: str, seed: int, n_people: int, *, people_xy=No
         raise ValueError(f"modo de descriptor desconocido: {mode}")
     if mode == "ninguno":
         return frames
-    latents = states = None
+    custom, latents, states = latents, None, None  # `latents` (parámetro) pasa a `custom`
     if mode == "contaminado":
         if people_xy is None or len(people_xy) != n_people or any(len(p) != len(frames) for p in people_xy):
             raise ValueError("contaminado exige people_xy con n_people entradas y la longitud de frames")
@@ -283,8 +283,8 @@ def add_descriptors(frames, mode: str, seed: int, n_people: int, *, people_xy=No
                 emb = desc_latent(_DESC_NEUTRAL)
             elif mode == "no_informativos_ruido":
                 emb = desc_latent(_DESC_NEUTRAL) + noise
-            elif latents is not None and mode == "ruidosos":
-                emb = np.asarray(latents[who], float) + noise
+            elif custom is not None and mode == "ruidosos":
+                emb = np.asarray(custom[who], float) + noise
             else:
                 emb = desc_latent(who) + noise
             det.embedding = emb.tolist()
@@ -391,6 +391,7 @@ def meet_and_stop(seed: int, fps: float = FPS) -> tuple[np.ndarray, dict[str, np
     return t, truth
 
 
+MEET_SEP_M = 1.0  # distancia a partir de la cual los compañeros cuentan como separados (`swap_amb_m` por defecto)
 MEET_STOP_END = 75  # índice (a 30 fps) del último fotograma de la parada de `meet_and_stop`: 15 + 30 + 30
 
 
@@ -427,6 +428,70 @@ def partner_lost_near(seed: int, lost_s: float = 4.0, tail_s: float = 1.5):
     observed = {p: v.copy() for p, v in truth.items()}
     observed["P2"][k0 : k0 + n_lost] = np.nan
     return t, truth, observed
+
+
+def meet_twice(seed: int, hidden_s: float = 0.6, apart_s: float = 3.0):
+    """(6) de T-243: `meet_and_stop(seed)` (primer encuentro de T1) y un SEGUNDO encuentro de P1 y P2. Justo cuando
+    se separan del primero (distancia ≥ `MEET_SEP_M` = `swap_amb_m` por defecto) P2 queda oculto `hidden_s` s: la evidencia
+    posterior (< `swap_min_obs_s`) no basta para decidir el intercambio que la geometría haya hecho en el
+    primero. Siguen `apart_s` s separados y visibles, y el segundo encuentro: llegan a un punto (5–10 cm entre
+    ellos, `default_rng((seed, 0xF6))`), se paran 1 s y salen a puntos separados ≥ `MEET_EXIT_SEP_M` con los dos
+    visibles. P3 y P4 hacen su `meet_and_stop` y se quedan en su punto final. Devuelve `(t, truth, observed, k2)`;
+    `k2` = fotograma en que empieza el acercamiento del segundo encuentro."""
+    t0, base = meet_and_stop(seed)
+    rng = np.random.default_rng((seed, 0xF6))
+    d = np.linalg.norm(base["P1"] - base["P2"], axis=1)
+    k_sep = next(k for k in range(MEET_STOP_END, len(t0)) if d[k] >= MEET_SEP_M)
+    n_hidden = round(hidden_s * FPS)
+    k2 = max(k_sep + round(apart_s * FPS), len(t0))
+    n_in, n_stop, n_out, n_end = 30, 30, 30, 15
+    m = np.array([rng.uniform(3.0, 7.0), rng.uniform(3.0, 7.0)])
+    th0 = rng.uniform(0, 2 * np.pi)
+    meet = {"P1": m, "P2": m + rng.uniform(0.05, 0.1) * np.array([np.cos(th0), np.sin(th0)])}
+    while True:
+        pts = [np.clip(meet[p] + rng.uniform(2.0, 3.0) * np.array([np.cos(a), np.sin(a)]), [1.0, 2.0], [9.0, 8.0])
+               for p, a in (("P1", rng.uniform(0, 2 * np.pi)), ("P2", rng.uniform(0, 2 * np.pi)))]
+        if float(np.linalg.norm(pts[0] - pts[1])) >= MEET_EXIT_SEP_M:
+            break
+    dst = {"P1": pts[0], "P2": pts[1]}
+    n = k2 + n_in + n_stop + n_out + n_end
+    t = np.arange(n) / FPS
+    truth: dict[str, np.ndarray] = {}
+    for pid in ("P1", "P2"):
+        last = base[pid][-1]
+        truth[pid] = np.vstack([
+            base[pid],
+            np.tile(last, (k2 - len(t0), 1)),
+            segment(last, meet[pid], n_in),
+            np.tile(meet[pid], (n_stop, 1)),
+            segment(meet[pid], dst[pid], n_out),
+            np.tile(dst[pid], (n_end, 1)),
+        ])
+    for pid in ("P3", "P4"):
+        truth[pid] = np.vstack([base[pid], np.tile(base[pid][-1], (n - len(t0), 1))])
+    truth = {p: truth[p] for p in ("P1", "P2", "P3", "P4")}
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P2"][k_sep : k_sep + n_hidden] = np.nan
+    return t, truth, observed, k2
+
+
+def rivals_at_net(cross_s: float = 1.8, occ: int = 10, n_hold_s: float = 1.0):
+    """(3) de T-243: dos RIVALES se cruzan pegados a la red. P2 (cercano, y = 9,6) y P3 (lejano, y = 10,4) cruzan en `x`
+    (2,5 ↔ 7,5) en `cross_s` s; P1 (1,0; 6,5) y P4 (9,0; 14,0) quietos a los lados (P1 a la izquierda de P2 y P4 a la
+    derecha de P3, como espera la inicialización). P3 queda ocluido `occ` fotogramas en el cruce.
+    Devuelve `(t, truth, observed, k_mid)`."""
+    n_hold, n_cross = round(n_hold_s * FPS), round(cross_s * FPS)
+    t = np.arange(2 * n_hold + n_cross) / FPS
+    n = len(t)
+    p2 = np.vstack([segment((2.5, 9.6), (2.5, 9.6), n_hold), segment((2.5, 9.6), (7.5, 9.6), n_cross),
+                    segment((7.5, 9.6), (7.5, 9.6), n_hold)])
+    p3 = np.vstack([segment((7.5, 10.4), (7.5, 10.4), n_hold), segment((7.5, 10.4), (2.5, 10.4), n_cross),
+                    segment((2.5, 10.4), (2.5, 10.4), n_hold)])
+    truth = {"P1": np.tile((1.0, 6.5), (n, 1)), "P2": p2, "P3": p3, "P4": np.tile((9.0, 14.0), (n, 1))}
+    k = n_hold + n_cross // 2
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P3"][k - occ // 2 : k + occ // 2] = np.nan
+    return t, truth, observed, k
 
 
 def crossing(depth_gap: float, cross_s: float, ys=(6.0, 14.0), n_hold_s: float = 1.0, fps: float = FPS):
