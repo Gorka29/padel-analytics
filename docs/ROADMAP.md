@@ -1696,6 +1696,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ella), comprobado en el test de (b);
   (e) sin relajar aserciones de `tests/test_harness_lanes.py` ni de los demás `tests/test_harness_*.py`, sin `xfail`,
   `skip` ni reintentos como único arreglo; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+- [ ] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
+  Alta (PO, 2026-12-11, SCRUM-144, pedida por el usuario). Fuera del sprint 23; entra en un sprint por el PO.
+  Origen (hechos observados): (1) cuando el revisor de PR pide sólo cambiar título o descripción (PR #108 de T-244 el
+  2026-12-10; PR #117 el 2026-12-11), ni el desarrollador ni el PO del bucle pueden ejecutar `gh pr edit` (no está
+  permitido en `claude -p`): el paso acaba `blocked`, la tarea se aparta tras 2 fallos con la misma huella y una
+  persona tuvo que hacer el `gh pr edit`; (2) si se arregla sólo título/cuerpo y se quita `pr-changes` sin cambiar la
+  cabeza, el veredicto CHANGES-REQUESTED sigue ligado al mismo SHA: la fila 14 sólo dispara con
+  `verdictAtHead is None` y la 12 necesita `pr-changes`, así que ninguna fila vuelve a lanzar la revisión (punto
+  muerto en #108; una persona lanzó el revisor a mano). El mecanismo lo decide el TL en `docs/designs/T-252.md`. Sin
+  GPU ni red. Criterio:
+  (a) script `scripts/harness/pr_meta.py N --title … --body-file …` (análogo a `pr_labels.py`) que cambia título y/o
+  cuerpo de un PR; test en `tests/test_harness_*.py` con `gh` simulado que comprueba la orden exacta enviada a `gh`,
+  que rechaza un PR inexistente o sin argumentos con salida distinta de 0 y que no toca otros campos del PR;
+  (b) la tabla de decisión (`snapshot.py`) vuelve a lanzar la revisión de PR (fila existente o una nueva equivalente)
+  cuando el título/cuerpo cambió después del último veredicto con la cabeza igual; test que reproduce el punto muerto
+  de #108 (veredicto CHANGES-REQUESTED en el SHA de cabeza, sin `pr-changes`, cuerpo editado después) y falla contra
+  `main` en 24bdf8d (control negativo anotado en `docs/progress/T-252.md`); otro test demuestra que sin edición
+  posterior al veredicto no se relanza la revisión y que se respeta el máximo de rondas de revisión de
+  `.claude/harness.json` (sin bucle infinito);
+  (c) prompts/comandos del desarrollador y del PO (`.claude/agents/`, `.claude/commands/`) indican usar `pr_meta.py`
+  para cambios de título/cuerpo; como `.claude/settings.json` es una guarda humana, la regla `allow` necesaria va
+  propuesta en `scripts/harness/proposed/` (`settings.patch.json`, y `guard_bash.py` si hace falta) para que la
+  aplique una persona con `apply_guard_update.sh`; la tarea no se da por hecha sin esa propuesta en el PR (si los
+  prompts también son guarda, van propuestos igual y se anota en el diario);
+  (d) sin relajar aserciones de los `tests/test_harness_*.py` existentes, sin `xfail` ni `skip`; gate verde
+  (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
