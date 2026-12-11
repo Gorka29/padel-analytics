@@ -367,6 +367,25 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   apariencia (sigue apagada por defecto): en el escenario `coinciden`, con apariencia casi todos los casos tienen error
   de identidad (39,75–40/40 en la reserva; 19,1/20 frente a 3/20 de la geometría a 0 px en 0–19). El criterio de
   arriba no cambia.
+  **Precisión (PO, cierre del sprint 21, 2026-12-11).** Para que QA lo compruebe sin preguntar. «Con apariencia»
+  quiere decir: `scripts/experiments/sweep_player_tracker.py --descriptors contaminado --realizations 8 --set
+  appearance_sep_lo=0.2 --set swap_min_mean=0.2`. «Geometría» quiere decir: `--descriptors ninguno`. Los valores
+  elegidos vienen de T-244.
+  (13) **Aviso de `coinciden`.** En `coinciden` 0, 1 y 2 px, la media sobre 8 realizaciones de casos con error de
+  identidad (la columna de hoy del barrido) con apariencia es ≤ la de la geometría en cada celda. Se mide en las semillas
+  0–19 y en la reserva 20–59. Como alternativa, vale una medida que lo descarte: un test de `padel.sim` que demuestre
+  que esos casos son un artefacto de la columna, con una pista correcta frente a la GT que la columna cuenta como error.
+  En ese caso, el diario da la cifra corregida con el mismo umbral (≤ geometría).
+  «Sin empeorar» se comprueba así:
+  - con la apariencia apagada (por defecto), la salida de `sweep_player_tracker.py --seeds 0-19` es idéntica a la de
+    `main` al partir (`diff` vacío), o mejor en alguna celda y peor en ninguna;
+  - con la apariencia encendida, ninguna de las 12 celdas de T-244 (4 escenarios × 0/1/2 px) sube la media de
+    `origen` ni de casos con error frente a la misma orden en `main` al partir, en 0–19 y en 20–59 (las dos tablas,
+    antes y después, van al diario);
+  - la regla (b2) de T-244 sigue diciendo «merece la pena» en la reserva 20–59;
+  - los tests de T-002 y `tests/test_tracking_players_appearance.py` siguen en verde.
+  `appearance` sigue en `False` por defecto. Encenderla es otra tarea. Si algún punto (1)–(13) queda sin escenario o
+  sin corrección: `[~]` con una tabla por punto (escenario, cifra antes/después, estado) en `docs/progress/T-243.md`.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de

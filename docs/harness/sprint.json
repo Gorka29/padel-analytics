@@ -1,7 +1,7 @@
 {
-  "id": 21,
-  "goal": "Decidir con un descriptor simulado realista si la asociación por apariencia de T-009 merece la pena. T-244: modo «contaminado» de add_descriptors (mezcla con el vecino a < 0,7 m en rachas y componente común por pareja), comprobado con un control de identidad (peso 0 = ruidosos) y con el acierto del descriptor suelto al menos 10 puntos más bajo cerca de un vecino. Barrido de las 12 celdas, semillas 0–19, con 8 realizaciones, y regla de decisión (b2) fijada antes de medir: el resultado «merece la pena» o «no merece la pena» cierra la tarea. QA repite la regla en la reserva 20–59. La apariencia sigue apagada por defecto. Todo en CPU con padel.sim.",
-  "start": "2026-12-10",
-  "end": "2026-12-17",
-  "tasks": ["T-244"]
+  "id": 22,
+  "goal": "Que las tareas con mediciones largas lleguen a PR solas, y cubrir los modos de fallo del tracker con apariencia antes de encenderla. T-246: mecanismo del TL para que un paso de desarrollo de más de una hora llegue a PR por el repartidor sin intervención, con regresión de los casos de T-233 y T-244, sin perder trabajo comprometido y con un paso colgado todavía cortado. T-243: escenario de padel.sim por cada modo de fallo (1)–(12) de T-009 más el aviso de coinciden de T-244 (13), con corrección o medida que lo descarta, sin empeorar las 9 celdas de T-009 ni las 12 de T-244, y con la regla (b2) en «merece la pena» en la reserva 20–59. La apariencia sigue apagada por defecto. Todo en CPU.",
+  "start": "2026-12-11",
+  "end": "2026-12-18",
+  "tasks": ["T-246", "T-243"]
 }
