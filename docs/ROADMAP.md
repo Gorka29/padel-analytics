@@ -408,8 +408,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     sin descriptor van a T-251.
   - Orden: T-247 primero, porque es lo que impide encender la apariencia (los casos con error en `coinciden`). Después
     T-249 y T-248. T-250 y T-251 no bloquean el encendido y esperan.
-  **Tareas nuevas (PO, cierre del sprint 22, 2026-12-11; altas pendientes de su clave de Jira, sin casilla).** Salen
-  de `docs/progress/T-243.md`. Cuando tengan clave, cada una va en su propia línea con casilla debajo de T-243 y con
+  **Tareas nuevas (PO, cierre del sprint 22, 2026-12-11).** T-247 (SCRUM-141), T-248 (SCRUM-142) y T-249 (SCRUM-143)
+  ya tienen clave de Jira y están dadas de alta (PO, 2026-12-11) en su propia línea con casilla debajo de T-243; T-250
+  y T-251 siguen pendientes de su clave, sin casilla. Salen de `docs/progress/T-243.md`. Cuando tengan clave, cada una va en su propia línea con casilla debajo de T-243 y con
   `deps: T-002`, por el mismo motivo que T-243 y T-244. En todas, «con apariencia» y «geometría» son las órdenes de la
   precisión del sprint 21 de arriba, «`main`» es `main` al partir, y todo es CPU.
   Comprobaciones comunes de «sin empeorar», a las que el criterio de cada tarea se remite como **(SE)**:
@@ -422,40 +423,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     y `tests/test_tracking_appearance_failures.py` siguen en verde. Un test de limitación conocida sólo se toca para
     invertirlo cuando la tarea lo arregla.
   - `appearance` sigue en `False` por defecto (test).
-  - **T-247 — Tracker con apariencia: neutralidad entre compañeros parados juntos (punto (13) de T-243).** En
-    `coinciden`, con apariencia, las etiquetas de los dos compañeros alternan durante la parada: 4662 cambios de
-    etiqueta a < 0,5 m. Por eso salen 19,1 de 20 casos con error frente a 3 de la geometría a 0 px. Se parte de la
-    variante del commit `ed38323` (`appearance_mate_neutral_m`) u otra que decida el TL. Criterio:
-    (a) En `coinciden` 0, 1 y 2 px, la media de casos con error con apariencia (8 realizaciones) es ≤ la de la geometría
-    en cada celda. Se mide en 0–19 (geometría hoy: 3 / 20 / 20) y, como reserva de QA que el desarrollador no mide, en
-    20–59 y en 60–99.
-    (b) (SE), con una tolerancia decidida por el PO: la media de `origen` de una celda puede subir frente a `main`
-    **como mucho 0,25 casos** (2 de 160, lo que subía X = 0,5 en `coinciden` 2 px), siempre que la regla (b2) siga en
-    «merece la pena» en 20–59 **y** en 60–99. La media de casos con error no sube en ninguna celda.
-    (c) `test_f13_known_limitation_mates_stopped_together_flip_labels` se invierte: con apariencia, casos con error ≤
-    geometría en las semillas 0–7 (hoy 8 frente a 2).
-  - **T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243).**
-    En el escenario de `test_f3b_rivals_crossing_during_side_change` (`same_side_outside`, el de detrás de cada cruce
-    entre rivales ocluido 6 fotogramas), la geometría sola detecta el cambio de lado de T1 1,33 s tarde y mete
-    intercambios P1 ↔ P2. `origen` entre compañeros con geometría: 17 / 783 / 0 fotogramas en las semillas 0 / 1 / 2.
-    Criterio:
-    (a) Con la geometría sola, el cambio de lado de T1 y el de T2 se detectan a ±1 s en las semillas 0–2.
-    (b) `origen` entre compañeros con geometría, sumado en las semillas 0–2: de 800 a **≤ 80**, sin que suba en ninguna
-    semilla. Con apariencia (9 realizaciones), ninguna ejecución por encima de la geometría de su semilla.
-    (c) 0 fotogramas con la detección de un rival en todas las ejecuciones (lo que ya fija el test).
-    (d) Reserva de QA, semillas 3–9: (a) se cumple, y `origen` entre compañeros no sube frente a `main` en ninguna semilla.
-    (e) (SE); `test_both_teams_change_sides` y `SIDE_CHANGE_LANES` no cambian; la parte de limitación conocida del test
-    F3b se invierte (retraso ≤ 1 s).
-  - **T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243).** Hoy, si un
-    compañero se pierde a < 1 m de su pareja y no vuelve, el episodio queda abierto y la pareja deja de aprender. Cerrar
-    el episodio por ausencia se probó y se revirtió (H1: `origen` de 362 a 2698 fotogramas). Criterio, con
-    `partner_lost_near` (semillas 0–19, 2 px, `ruidosos`):
-    (a) Con un compañero que no vuelve (ausente al menos 10 s, hasta el final), su pareja vuelve a aprender (cambia el
-    vector del prototipo) como mucho 5 s después de la última detección del compañero, en las 20 semillas.
-    (b) H1 no vuelve: con ausencia de 3,5 y 4 s y peso 0 y 2, `origen` por semilla ≤ `F1_MAIN_ORIGIN` (80 ejecuciones).
-    Con ausencia de 6 y 10 s y el compañero que vuelve, `origen` por semilla ≤ `main` medido al partir (tabla en el
-    diario).
-    (c) (SE).
+  - T-247, T-248 y T-249 ya tienen clave y su propia línea con casilla debajo de T-243 (ver más abajo).
   - **T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de
     T-243).** Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
     jugador aprenda de una caja que tiene a dos personas. Criterio:
@@ -475,6 +443,49 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (7) Con P1 o P2 sin descriptor en `meet_and_stop` (0–19, 2 px): `origen` ≤ geometría en cada semilla (hoy la
     semilla 1 con P1 da 76 frente a 66), sin que la suma suba de 600 / 532.
     En todos, (SE), y el test de limitación conocida de cada punto que se arregle se invierte.
+- [ ] T-247 — Tracker con apariencia: neutralidad entre compañeros parados juntos (punto (13) de T-243) (deps: T-002)
+  Alta (PO, 2026-12-11, SCRUM-141). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
+  «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
+  comunes de «sin empeorar»). Todo en CPU.
+  En `coinciden`, con apariencia, las etiquetas de los dos compañeros alternan durante la parada: 4662 cambios de
+  etiqueta a < 0,5 m. Por eso salen 19,1 de 20 casos con error frente a 3 de la geometría a 0 px. Se parte de la
+  variante del commit `ed38323` (`appearance_mate_neutral_m`) u otra que decida el TL. Criterio:
+  (a) En `coinciden` 0, 1 y 2 px, la media de casos con error con apariencia (8 realizaciones) es ≤ la de la geometría
+  en cada celda. Se mide en 0–19 (geometría hoy: 3 / 20 / 20) y, como reserva de QA que el desarrollador no mide, en
+  20–59 y en 60–99.
+  (b) (SE), con una tolerancia decidida por el PO: la media de `origen` de una celda puede subir frente a `main`
+  **como mucho 0,25 casos** (2 de 160, lo que subía X = 0,5 en `coinciden` 2 px), siempre que la regla (b2) siga en
+  «merece la pena» en 20–59 **y** en 60–99. La media de casos con error no sube en ninguna celda.
+  (c) `test_f13_known_limitation_mates_stopped_together_flip_labels` se invierte: con apariencia, casos con error ≤
+  geometría en las semillas 0–7 (hoy 8 frente a 2).
+- [ ] T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243) (deps: T-002)
+  Alta (PO, 2026-12-11, SCRUM-142). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
+  «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
+  comunes de «sin empeorar»). Todo en CPU.
+  En el escenario de `test_f3b_rivals_crossing_during_side_change` (`same_side_outside`, el de detrás de cada cruce
+  entre rivales ocluido 6 fotogramas), la geometría sola detecta el cambio de lado de T1 1,33 s tarde y mete
+  intercambios P1 ↔ P2. `origen` entre compañeros con geometría: 17 / 783 / 0 fotogramas en las semillas 0 / 1 / 2.
+  Criterio:
+  (a) Con la geometría sola, el cambio de lado de T1 y el de T2 se detectan a ±1 s en las semillas 0–2.
+  (b) `origen` entre compañeros con geometría, sumado en las semillas 0–2: de 800 a **≤ 80**, sin que suba en ninguna
+  semilla. Con apariencia (9 realizaciones), ninguna ejecución por encima de la geometría de su semilla.
+  (c) 0 fotogramas con la detección de un rival en todas las ejecuciones (lo que ya fija el test).
+  (d) Reserva de QA, semillas 3–9: (a) se cumple, y `origen` entre compañeros no sube frente a `main` en ninguna semilla.
+  (e) (SE); `test_both_teams_change_sides` y `SIDE_CHANGE_LANES` no cambian; la parte de limitación conocida del test
+  F3b se invierte (retraso ≤ 1 s).
+- [ ] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
+  Alta (PO, 2026-12-11, SCRUM-143). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
+  «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
+  comunes de «sin empeorar»). Todo en CPU.
+  Hoy, si un compañero se pierde a < 1 m de su pareja y no vuelve, el episodio queda abierto y la pareja deja de
+  aprender. Cerrar el episodio por ausencia se probó y se revirtió (H1: `origen` de 362 a 2698 fotogramas). Criterio,
+  con `partner_lost_near` (semillas 0–19, 2 px, `ruidosos`):
+  (a) Con un compañero que no vuelve (ausente al menos 10 s, hasta el final), su pareja vuelve a aprender (cambia el
+  vector del prototipo) como mucho 5 s después de la última detección del compañero, en las 20 semillas.
+  (b) H1 no vuelve: con ausencia de 3,5 y 4 s y peso 0 y 2, `origen` por semilla ≤ `F1_MAIN_ORIGIN` (80 ejecuciones).
+  Con ausencia de 6 y 10 s y el compañero que vuelve, `origen` por semilla ≤ `main` medido al partir (tabla en el
+  diario).
+  (c) (SE).
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
