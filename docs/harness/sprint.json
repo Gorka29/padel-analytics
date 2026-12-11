@@ -1,7 +1,7 @@
 {
-  "id": 22,
-  "goal": "Que las tareas con mediciones largas lleguen a PR solas, y cubrir los modos de fallo del tracker con apariencia antes de encenderla. T-246: mecanismo del TL para que un paso de desarrollo de más de una hora llegue a PR por el repartidor sin intervención, con regresión de los casos de T-233 y T-244, sin perder trabajo comprometido y con un paso colgado todavía cortado. T-243: escenario de padel.sim por cada modo de fallo (1)–(12) de T-009 más el aviso de coinciden de T-244 (13), con corrección o medida que lo descarta, sin empeorar las 9 celdas de T-009 ni las 12 de T-244, y con la regla (b2) en «merece la pena» en la reserva 20–59. La apariencia sigue apagada por defecto. Todo en CPU.",
+  "id": 23,
+  "goal": "Acercar el encendido de la apariencia. T-247: neutralidad entre compañeros parados juntos, punto (13) de T-243: en coinciden 0/1/2 px, casos con error con apariencia ≤ geometría en 0–19 y en las reservas 20–59 y 60–99, con la regla (b2) de T-244 en «merece la pena» en las dos reservas. T-249: tope del episodio cuando el compañero no vuelve: la pareja vuelve a aprender en ≤ 5 s sin que vuelva H1. T-248: cambio de lado con compañeros por el mismo carril y el de detrás ocluido, a ±1 s y con origen entre compañeros ≤ 80. La apariencia sigue apagada por defecto. Todo en CPU. Las tres esperan su clave de Jira para tener casilla en el ROADMAP.",
   "start": "2026-12-11",
   "end": "2026-12-18",
-  "tasks": ["T-246", "T-243"]
+  "tasks": ["T-247", "T-249", "T-248"]
 }
