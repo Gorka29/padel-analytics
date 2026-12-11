@@ -5,10 +5,15 @@ principal, la foto, los procesos `claude -p` de cada carril, los logs, el ledger
 
 Variables de entorno (las compartidas con `dev_loop.sh` significan lo mismo):
   LANES, POLL (`lanes.count`, `lanes.poll`), STALL_ROUNDS (`lanes.stallRounds`), PARK_SLEEP (900),
-  PARK_MAX_CHECKS (0 = sin límite), LIMIT_SLEEP (1800), ITER_TIMEOUT (3600), MAX_FAILS (2),
+  PARK_MAX_CHECKS (0 = sin límite), LIMIT_SLEEP (1800), MAX_FAILS (2),
   WEEKLY_TURN_BUDGET, PERMISSION_MODE (acceptEdits), MODEL, NOTIFY_CMD, NTFY_TOPIC, ALLOW_TAGS,
   AUTH_PROBE_CMD (`claude auth status`), SNAPSHOT_CMD (orden de shell que imprime la foto JSON) y CLAUDE_BIN.
 
+  ITER_TIMEOUT (3600): en el repartidor es el plazo SIN PROGRESO de un paso (no un tope absoluto como en
+  `dev_loop.sh`): hay progreso si el log crece o cambia el estado git del carril; cada uno renueva el plazo.
+  STEP_MAX (4 × ITER_TIMEOUT, >= ITER_TIMEOUT): tope absoluto de un paso, haya progreso o no.
+  MAX_CUTS (6): cortes seguidos con progreso comprometido (la rama de la tarea avanzó) tras los que se aparta
+  la tarea; esos cortes no cuentan para MAX_FAILS.
   KILL_GRACE (10): segundos entre el INT y el KILL de un paso que vence ITER_TIMEOUT o que se corta al salir.
   HOLD_MAX (2 × ITER_TIMEOUT): segundos que puede durar el freno tras un merge (esperando el CI de la base) antes
   de aparcar con aviso; el motivo lleva el último error de fetch o el estado de la base. También es el tope de la
