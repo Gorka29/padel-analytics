@@ -15,8 +15,8 @@ FPS = 30.0
 HOME = {"P1": (3.0, 6.5), "P2": (7.0, 6.0), "P3": (3.0, 13.5), "P4": (7.0, 14.0)}
 
 
-def times(duration: float) -> np.ndarray:
-    return np.arange(round(duration * FPS)) / FPS
+def times(duration: float, fps: float = FPS) -> np.ndarray:
+    return np.arange(round(duration * fps)) / fps
 
 
 def wander(t: np.ndarray, seed: int, amp=(1.2, 1.8)) -> dict[str, np.ndarray]:
@@ -234,7 +234,7 @@ def contamination_states(frames, people_xy, seed: int) -> list[set[tuple[int, in
 
 
 def add_descriptors(frames, mode: str, seed: int, n_people: int, *, people_xy=None,
-                    mix_w: float = DESC_CONTAM_W, rho: float = DESC_TEAM_RHO):
+                    mix_w: float = DESC_CONTAM_W, rho: float = DESC_TEAM_RHO, latents=None):
     """Pone `embedding` a cada detección según el origen real (`track_id`, ver `detections(tag_origin=True)`).
 
     - `ninguno`: no hace nada.
@@ -247,6 +247,9 @@ def add_descriptors(frames, mode: str, seed: int, n_people: int, *, people_xy=No
       (uniforme entre las demás), `default_rng((seed, 0xBAD))`.
     - `no_informativos`: el mismo vector (latente 999) para todos, sin ruido.
     - `no_informativos_ruido`: latente 999 + ruido para todos.
+
+    T-243: `latents` (matriz `(n_people, D)`), sólo en `ruidosos`, sustituye a `desc_latent(i)` (p. ej. dos
+    compañeros con la misma ropa). Con `None` nada cambia.
     """
     if mode not in DESC_MODES:
         raise ValueError(f"modo de descriptor desconocido: {mode}")
@@ -280,6 +283,8 @@ def add_descriptors(frames, mode: str, seed: int, n_people: int, *, people_xy=No
                 emb = desc_latent(_DESC_NEUTRAL)
             elif mode == "no_informativos_ruido":
                 emb = desc_latent(_DESC_NEUTRAL) + noise
+            elif latents is not None and mode == "ruidosos":
+                emb = np.asarray(latents[who], float) + noise
             else:
                 emb = desc_latent(who) + noise
             det.embedding = emb.tolist()
@@ -346,13 +351,15 @@ def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.
 MEET_EXIT_SEP_M = 1.5  # separación mínima entre compañeros al empezar y al acabar `meet_and_stop`
 
 
-def meet_and_stop(seed: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+def meet_and_stop(seed: int, fps: float = FPS) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """(d) de T-009: en cada pareja, los dos compañeros llegan al mismo punto (separados 5–10 cm),
     se quedan quietos 1 s y salen en direcciones de semilla (`default_rng((seed, 0xD))`; no consume
-    ningún otro generador). Devuelve (t, truth). Los dos están siempre en su mitad de pista."""
+    ningún otro generador). Devuelve (t, truth). Los dos están siempre en su mitad de pista.
+    T-243: `fps` cambia sólo el muestreo (0,5 s quietos, 1 s de movimiento, 1 s de parada); a 30 fps son
+    15/30/30 fotogramas, como siempre, y los sorteos no dependen de `fps`."""
     rng = np.random.default_rng((seed, 0xD))
-    n_hold, n_move, n_stop = 15, 30, 30
-    t = times((2 * n_hold + 2 * n_move + n_stop) / FPS)
+    n_hold, n_move, n_stop = round(0.5 * fps), round(1.0 * fps), round(1.0 * fps)
+    t = np.arange(2 * n_hold + 2 * n_move + n_stop) / fps
     truth: dict[str, np.ndarray] = {}
     for a, b, (y_lo, y_hi) in (("P1", "P2", (2.0, 8.0)), ("P3", "P4", (12.0, 18.0))):
         m = np.array([rng.uniform(3.0, 7.0), rng.uniform(y_lo + 1, y_hi - 1)])
@@ -382,3 +389,55 @@ def meet_and_stop(seed: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
                 np.tile(dst, (n_hold, 1)),
             ])
     return t, truth
+
+
+MEET_STOP_END = 75  # índice (a 30 fps) del último fotograma de la parada de `meet_and_stop`: 15 + 30 + 30
+
+
+def partner_lost_near(seed: int, lost_s: float = 4.0, tail_s: float = 1.5):
+    """(1) de T-243: `meet_and_stop(seed)` hasta el final de la parada; después P2 desaparece (sin detección)
+    `lost_s` s y se aleja 2,5 m del punto de encuentro mientras P1 se queda a < 0,8 m de él (se mueve ≤ 0,5 m,
+    sin velocidad media); P2 reaparece ya separado, y el escenario sigue `tail_s` s con los dos visibles. P3 y P4
+    siguen el final de `meet_and_stop` y se quedan quietos. Devuelve `(t, truth, observed)`; `observed` = `truth`
+    con P2 a NaN durante la ausencia. P1 es siempre el de la izquierda al inicio, como en `meet_and_stop`."""
+    t0, base = meet_and_stop(seed)
+    rng = np.random.default_rng((seed, 0xF1))
+    n_lost, n_tail = round(lost_s * FPS), round(tail_s * FPS)
+    k0 = MEET_STOP_END
+    n = k0 + n_lost + n_tail
+    t = np.arange(n) / FPS
+    truth: dict[str, np.ndarray] = {}
+    for pid in ("P3", "P4"):
+        truth[pid] = np.vstack([base[pid][:len(t0)], np.tile(base[pid][-1], (n - len(t0), 1))])[:n]
+    m1, m2 = base["P1"][k0 - 1], base["P2"][k0 - 1]
+    th = rng.uniform(0, 2 * np.pi)
+    wob = 0.5 * np.sin(np.linspace(0, 2 * np.pi, n - k0, endpoint=False) * 1.0)  # ida y vuelta de ≤ 0,5 m
+    p1_dir = np.array([np.cos(th), np.sin(th)])
+    away = np.array([np.cos(th + np.pi), np.sin(th + np.pi)])  # P2 se va al lado opuesto
+    p2_end = np.clip(m2 + 2.5 * away, [0.5, 2.0], [9.5, 8.0])
+    for _ in range(20):  # sin salirse de la mitad cercana: se invierte si no hay 2,5 m
+        if float(np.linalg.norm(p2_end - m2)) >= 2.0:
+            break
+        away = -away
+        p2_end = np.clip(m2 + 2.5 * away, [0.5, 2.0], [9.5, 8.0])
+    truth["P1"] = np.vstack([base["P1"][:k0], m1 + 0.5 * np.abs(wob)[:, None] * p1_dir])
+    p2_move = segment(m2, p2_end, round(2.0 * FPS))
+    truth["P2"] = np.vstack([base["P2"][:k0], p2_move, np.tile(p2_end, (n - k0 - len(p2_move), 1))])
+    truth = {p: truth[p] for p in ("P1", "P2", "P3", "P4")}
+    observed = {p: v.copy() for p, v in truth.items()}
+    observed["P2"][k0 : k0 + n_lost] = np.nan
+    return t, truth, observed
+
+
+def crossing(depth_gap: float, cross_s: float, ys=(6.0, 14.0), n_hold_s: float = 1.0, fps: float = FPS):
+    """Cruce de compañeros (T-243): la geometría de `_crossing` de `test_tracking_players.py`, con el centro en `y`
+    de cada pareja (`ys`), el tiempo quieto (`n_hold_s`) y los fps como parámetros. Devuelve `(t, truth, k_mid)`."""
+    n_hold, n_cross = round(n_hold_s * fps), round(cross_s * fps)
+    t = np.arange(2 * n_hold + n_cross) / fps
+    truth = {}
+    for (a, b), y in zip((("P1", "P2"), ("P3", "P4")), ys):
+        pa0, pb0 = (2.5, y - depth_gap / 2), (7.5, y + depth_gap / 2)
+        pa1, pb1 = (7.5, y - depth_gap / 2), (2.5, y + depth_gap / 2)
+        truth[a] = np.vstack([segment(pa0, pa0, n_hold), segment(pa0, pa1, n_cross), segment(pa1, pa1, n_hold)])
+        truth[b] = np.vstack([segment(pb0, pb0, n_hold), segment(pb0, pb1, n_cross), segment(pb1, pb1, n_hold)])
+    return t, truth, n_hold + n_cross // 2
