@@ -6,6 +6,7 @@ como regresión; los que fallaron sin el arreglo se anotan en `docs/progress/T-2
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from types import SimpleNamespace
 
@@ -771,3 +772,42 @@ def test_swap_min_obs_ignores_duplicated_nan_and_non_increasing_times(calib, ts,
     tr = PlayerTracker(calib, appearance=True)
     tr._times = list(map(float, ts))
     assert tr._swap_min_obs(start) == expected
+
+
+# ---------------------------------------------------------------------- (13) T-247: guardas de la neutralidad
+def test_mate_neutral_default_is_below_the_episode_threshold(calib):
+    """La neutralidad sólo es segura porque el episodio ya está abierto cuando se neutraliza (T-247): X < `swap_amb_m`."""
+    tr = PlayerTracker(calib)
+    assert 0 < tr.appearance_mate_neutral_m < tr.swap_amb_m
+
+
+def _f1_with_duplicate_of_p1(cam, calib, seed, lost_s, mate_neutral_m, shift_px=(6, 6)):
+    """`partner_lost_near` con, tras la parada, un duplicado del detector de P1 desplazado `shift_px` px (~0,2 m en
+    el suelo, misma etiqueta de origen y mismo descriptor) mientras P2 está ocluido."""
+    t, truth, obs = partner_lost_near(seed, lost_s=lost_s)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, 2.0, seed)
+    du, dv = shift_px
+    for k, fd in enumerate(frames):
+        src = next((d for d in fd.players if d.track_id == 0), None)
+        if k < MEET_STOP_END or src is None:
+            continue
+        dup = copy.deepcopy(src)
+        dup.keypoints = [(u + du, v + dv, c) for u, v, c in src.keypoints]
+        x1, y1, x2, y2 = src.bbox
+        dup.bbox = (x1 + du, y1 + dv, x2 + du, y2 + dv)
+        fd.players.append(dup)
+    tr = _run(calib, frames, appearance_weight=2.0, appearance_mate_neutral_m=mate_neutral_m)
+    return origin_report(tr.result(), frames, truth)["origin"]
+
+
+def test_f1_duplicate_detection_of_p1_does_not_reopen_the_lost_partner_failure(cam, calib):
+    """T-247 (revisión, M1): un duplicado espurio de P1 a ~0,2 m mientras P2 está ocluido da dos detecciones
+    admisibles solapadas y cumple la condición (iii) de la neutralidad. `origin` con la neutralidad (X = 0,5) no
+    supera al de X = 0 en ninguna de las semillas 0–19 (medido: idéntico, 129–137 fotogramas por semilla, que es el
+    duplicado que hereda la etiqueta de P2 con o sin neutralidad)."""
+    for seed in range(20):
+        base = _f1_with_duplicate_of_p1(cam, calib, seed, 3.5, 0.0)
+        got = _f1_with_duplicate_of_p1(cam, calib, seed, 3.5, 0.5)
+        assert got <= base, (seed, got, base)
