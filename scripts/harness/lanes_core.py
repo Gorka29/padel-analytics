@@ -49,6 +49,18 @@ class DispatchState:
     paused_until: float = 0.0
 
 
+def step_cut(now: float, started: float, last_progress: float, iter_timeout: float, step_max: float) -> str | None:
+    """Motivo por el que hay que cortar un paso: `"max"` (tope absoluto), `"idle"` (sin progreso) o None.
+
+    `"max"` gana si coinciden. Pura: el reloj lo inyecta quien llama (T-246, ADR-023).
+    """
+    if now - started >= step_max:
+        return "max"
+    if now - last_progress >= iter_timeout:
+        return "idle"
+    return None
+
+
 def validate_snapshot(snap: object) -> None:
     """Comprueba la forma de la foto que usan `expand`, `item_fingerprints` y el repartidor.
 

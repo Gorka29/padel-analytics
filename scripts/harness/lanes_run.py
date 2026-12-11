@@ -82,6 +82,8 @@ class Knobs:
     snapshot_cmd: str
     claude_bin: str
     kill_grace: float
+    step_max: float = 14400.0
+    max_cuts: int = 6
 
     @classmethod
     def from_env(cls, env, cfg: dict) -> Knobs:
@@ -90,6 +92,9 @@ class Knobs:
             raise hl.Refusal("usage", f"lanes.poll debe ser >= {POLL_MIN} (recibido «{lc['poll']:g}»)")
         budget = _number(env, "WEEKLY_TURN_BUDGET", None, int, 1)
         iter_timeout = _number(env, "ITER_TIMEOUT", 3600.0, float, 0.01)
+        step_max = _number(env, "STEP_MAX", 4 * iter_timeout, float, 0.01)
+        if step_max < iter_timeout:
+            raise hl.Refusal("usage", f"STEP_MAX ({step_max:g}) debe ser >= ITER_TIMEOUT ({iter_timeout:g})")
         return cls(
             poll=_number(env, "POLL", lc["poll"], float, POLL_MIN),
             park_sleep=_number(env, "PARK_SLEEP", 900.0),
@@ -106,6 +111,8 @@ class Knobs:
             snapshot_cmd=env.get("SNAPSHOT_CMD", ""),
             claude_bin=env.get("CLAUDE_BIN") or "claude",
             kill_grace=_number(env, "KILL_GRACE", 10.0),
+            step_max=step_max,
+            max_cuts=_number(env, "MAX_CUTS", 6, int, 1),
         )
 
 
