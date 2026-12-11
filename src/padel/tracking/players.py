@@ -35,9 +35,7 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
          La evidencia mínima se da en segundos (`swap_min_obs_s`) y se convierte con el periodo medido en
          `fd.t` (T-243 (9)); un track perdido más de `max_missing_s` no abre ni mantiene episodios ni bloquea
          el aprendizaje del compañero (T-243 (1)); una detección sin descriptor recibe el coste mediano de la
-         fila, ni premio ni castigo (T-243 (7));
-       - `appearance_mate_neutral_m` (opcional, 0 = apagado): con los dos compañeros más cerca de eso, la
-         apariencia no decide entre ellos (T-243 (13)).
+         fila, ni premio ni castigo (T-243 (7)).
 
 CONTRATO (T-243 (5)): un `PlayerTracker` es de FLUJO CONTINUO: prototipos, episodios, historia y la dimensión de los
 descriptores viven en el objeto. Si el llamador trocea el vídeo, debe alimentar el MISMO objeto (con `result()` entre
@@ -238,7 +236,6 @@ class PlayerTracker:
         swap_post_s: float = 0.5,  # s separados para cerrar el episodio
         swap_min_obs_s: float = 1 / 3,  # s de evidencia posterior mínimos para intercambiar (T-243 (9): antes 10 fotogramas)
         swap_min_mean: float = 0.1,  # evidencia media posterior mínima
-        appearance_mate_neutral_m: float = 0.0,  # compañeros a menos de esto: la apariencia no decide entre ellos (T-243 (13))
     ):
         self.calib = calib
         # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
@@ -272,7 +269,6 @@ class PlayerTracker:
         self.swap_post_s = swap_post_s
         self.swap_min_obs_s = swap_min_obs_s
         self.swap_min_mean = swap_min_mean
-        self.appearance_mate_neutral_m = appearance_mate_neutral_m
         self._episodes: dict[str, _Episode] = {}  # por pareja (clave de TEAMS)
         self.swaps: list[tuple[str, int, int]] = []  # intercambios decididos: (pareja, fotograma de cambio, de cierre)
         # Prueba de verosimilitud frente a detecciones espurias (público, recogepelotas...): se
@@ -408,8 +404,7 @@ class PlayerTracker:
             any_emb = any(d[2] is not None for d in dets)
             if has_proto and any_emb:
                 finite = cost < INF_COST
-                absent_now = {p for p in pids if self._absent(self.tracks[p], fd.t)}
-                cost[finite] += self._appearance_cost(pids, dets, absent_now)[finite]
+                cost[finite] += self._appearance_cost(pids, dets)[finite]
             pre_pos = {p: self.tracks[p].pos.copy() for p in pids} if any_emb else {}
             absent = {p for p in pids if self._absent(self.tracks[p], fd.t)} if any_emb else set()
             rows, cols = linear_sum_assignment(cost)
@@ -446,13 +441,9 @@ class PlayerTracker:
         sep = 1.0 - max(float(protos[i] @ protos[k]) for i in range(len(protos)) for k in range(i))
         return self.appearance_weight * float(np.clip((sep - self.appearance_sep_lo) / _SEP_SPAN, 0.0, 1.0))
 
-    def _appearance_cost(self, pids: list[str], dets, absent=frozenset()) -> np.ndarray:
+    def _appearance_cost(self, pids: list[str], dets) -> np.ndarray:
         """Coste de apariencia (filas = identidades, columnas = detecciones):
-        `w_eff · warm · (1 − cos)` con el prototipo de la identidad; 0 donde falta un descriptor.
-
-        T-243 (13): si dos compañeros (ninguno ausente) están a menos de `appearance_mate_neutral_m`, sus dos
-        filas se sustituyen por su media: la apariencia deja de decidir ENTRE ellos (cualquier permutación cuesta
-        lo mismo) y sigue penalizando frente a terceros. Entre compañeros cercanos corrige el episodio (CUSUM)."""
+        `w_eff · warm · (1 − cos)` con el prototipo de la identidad; 0 donde falta un descriptor."""
         out = np.zeros((len(pids), len(dets)))
         w = self._weight_eff()
         for i, pid in enumerate(pids):
@@ -470,13 +461,6 @@ class PlayerTracker:
                 for j in range(len(dets)):
                     if dets[j][2] is None:
                         out[i, j] = neutral
-        if self.appearance_mate_neutral_m > 0:
-            for a, b in TEAMS.values():
-                if a not in pids or b not in pids or a in absent or b in absent:
-                    continue
-                if float(np.linalg.norm(self.tracks[a].pos - self.tracks[b].pos)) < self.appearance_mate_neutral_m:
-                    ia, ib = pids.index(a), pids.index(b)
-                    out[ia] = out[ib] = 0.5 * (out[ia] + out[ib])
         return out
 
     def _absent(self, tr: _Track, t: float) -> bool:
