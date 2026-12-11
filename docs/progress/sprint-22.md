@@ -10,7 +10,8 @@
 - **Objetivo:**
   - Que las tareas con mediciones largas lleguen a PR solas: **cumplido**, con T-246.
   - Cubrir los modos de fallo del tracker con apariencia antes de encenderla: **cumplido en parte**. Todos los puntos
-    tienen escenario o medida. Cuatro quedan corregidos y el resto sin corrección, y eso pasa a tareas nuevas. La
+    tienen escenario o medida. Tres quedan corregidos ((12), (9) y (7)); (2), (3), (5) y (8) se descartan, y el resto
+    queda sin corrección y pasa a tareas nuevas. (1)/(10) se corrigió en la primera ronda y se revirtió por H1. La
     apariencia sigue apagada.
 - **Hecho** (cifras de `docs/progress/T-246.md`):
   - **T-246** `[x]` (PR #112). En el repartidor, `ITER_TIMEOUT` pasa a ser el plazo **sin progreso**. Hay progreso
