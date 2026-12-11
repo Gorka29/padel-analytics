@@ -9,6 +9,8 @@ Orquestas; el agente `developer` implementa. Corres en la sesión principal. Tar
 `git fetch origin main`. Si hay PR abierto de la tarea, su rama (`gh pr list --search T-XXX --json headRefName`);
 si no, la rama local `task/T-XXX-*` que creó el TL con el diseño. Nunca cortes una segunda rama ni trabajes en
 main. Sin diseño `Estado: listo` en la rama: ejecuta antes `/tl design T-XXX` y no arranques al desarrollador.
+Si la rama tiene commits por delante de `origin/main` y no hay PR, es una reanudación: dilo al desarrollador
+(ronda `reanudar`).
 Precondiciones: árbol limpio y gate en verde en la rama; si no, para e informa.
 
 ## 2. Implementación o ronda
