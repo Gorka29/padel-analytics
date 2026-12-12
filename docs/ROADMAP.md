@@ -463,7 +463,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   casos con error en `coinciden` 0/1/2 px 19,125 / 20 / 20 → 3,0 / 20 / 20 (geometría 3 / 20 / 20); `origen` en
   `coinciden` 2 px 1,750 → 1,500 y ninguna celda sube; F13 invertido (app ≤ geo = 2); SE1 y control (d) idénticos a
   `main`. Reserva 20–59 y 60–99: pendiente de QA. Detalle en `docs/progress/T-247.md`.
-- [ ] T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243) (deps: T-002)
+- [x] T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243) (deps: T-002)
   Alta (PO, 2026-12-11, SCRUM-142). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
   comunes de «sin empeorar»). Todo en CPU.
