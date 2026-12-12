@@ -366,7 +366,7 @@ def test_player_lost_outside_lines_recovers_inside(cam, calib):
 # ---------------------------------------------------------------- oclusion por un companero (T-248)
 def _hidden_behind_mate(cam, calib, x1, xp, seed, **kw):
     """P1 quieto en (x1; 5,0) con P2 delante en (x1 + 0,5; 4,6) (cajas solapadas), P1 sin deteccion 12 fotogramas
-    (0,4 s) y una persona quieta fuera de las lineas en (xp; 5,0). Devuelve (limpio, hueco todo NaN)."""
+    (0,4 s) y una persona quieta fuera de las lineas en (xp; 5,0). Devuelve (limpio, hueco todo NaN, P1 marcado ocluido en algun fotograma del hueco)."""
     t = times(6.0)
     truth = wander(t, 4)
     truth["P1"] = np.tile((x1, 5.0), (len(t), 1))
@@ -378,12 +378,15 @@ def _hidden_behind_mate(cam, calib, x1, xp, seed, **kw):
     if seed:
         add_ankle_noise(frames, 2.0, seed)
     tracker = PlayerTracker(calib, **kw)
-    for fd in frames:
+    marked = False
+    for k, fd in enumerate(frames):
         tracker.update(fd)
+        if 90 <= k < 102 and tracker.tracks["P1"].occluded:
+            marked = True
     track = tracker.result()
     rep = identity_report(track, truth, far_m=1.0 if seed else 0.5)
     clean = rep["wrong"] == 0 and rep["switches"] == 0 and rep["far"] == 0
-    return clean, bool(np.isnan(track.positions["P1"][gap]).all())
+    return clean, bool(np.isnan(track.positions["P1"][gap]).all()), marked
 
 
 _HIDDEN_RUNS = [(x1, xp, seed) for x1, xp in ((0.5, -0.8), (0.8, -0.5)) for seed in range(4)]
@@ -393,7 +396,8 @@ _HIDDEN_RUNS = [(x1, xp, seed) for x1, xp in ((0.5, -0.8), (0.8, -0.5)) for seed
 def test_person_outside_lines_next_to_occluded_player_is_not_inherited(cam, calib, x1, xp, seed):
     """SC-n1: una persona quieta fuera de las lineas a 1,3 m de un jugador ocluido 0,4 s detras de su companero no
     hereda su identidad: el hueco queda NaN y la identidad limpia (la excepcion del ocluido excluye a los libres)."""
-    clean, gap_nan = _hidden_behind_mate(cam, calib, x1, xp, seed)
+    clean, gap_nan, marked = _hidden_behind_mate(cam, calib, x1, xp, seed)
+    assert marked  # la marca de ocluido salta: sin ella el test no ejercita la excepcion
     assert clean and gap_nan
 
 
@@ -401,7 +405,7 @@ def test_longer_outside_window_without_exclusion_fails_the_control(cam, calib):
     """SC-n1': la ventana larga sin la exclusion de los libres (`outside_max_gap_s` = 0,5) falla el control en al
     menos una ejecucion: el control muerde."""
     results = [_hidden_behind_mate(cam, calib, x1, xp, s, outside_max_gap_s=0.5) for x1, xp, s in _HIDDEN_RUNS]
-    assert not all(clean and nan for clean, nan in results)
+    assert not all(clean and nan for clean, nan, _ in results)
 
 
 def test_occluded_max_gap_must_not_be_below_outside_max_gap(calib):
