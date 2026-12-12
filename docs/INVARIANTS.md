@@ -40,10 +40,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sobrevive a un intercambio (T-249). (Cerrar el episodio por la ausencia, sin evidencia, dejaba sin corregir el
   intercambio geométrico: `origin` 362 → 2698, revisión de T-243). En un fotograma con descriptores, una detección sin descriptor recibe en cada fila el coste neutro (la
   mediana de la fila sobre las que sí lo traen), ni premio ni castigo; un aprendizaje que dejaría el prototipo con norma
-  ≈ 0 no se hace (T-243). — `tracking/players.py`, T-009, T-243. — Violación: actualizar el prototipo con una asignación
+  ≈ 0 no se hace (T-243). Con dos compañeros (ninguno ausente) a menos de `appearance_mate_neutral_m` que se disputan dos detecciones
+  admisibles a menos de esa distancia entre sí, la apariencia no decide entre ellos: sus dos filas de coste son iguales
+  y entre ellos sólo corrige el episodio. Con una sola detección para los dos, la apariencia sí decide quién se la queda
+  (el episodio no tiene evidencia para corregirlo) (T-247). —
+  `tracking/players.py`, T-009, T-243, T-247. — Violación: actualizar el prototipo con una asignación
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
-  posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor o un prototipo con NaN.
+  posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
 
 ## Datos y etapas
 

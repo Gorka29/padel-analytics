@@ -38,7 +38,11 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
          T-243, H1). Pasados `swap_lost_learn_s` desde la última asignación de ese compañero, su pareja vuelve a
          aprender, pero el episodio decide con los prototipos copiados al abrirse y, si intercambia, los restaura
          (T-249); una detección sin descriptor recibe el coste mediano de la fila, ni premio ni castigo
-         (T-243 (7)).
+         (T-243 (7));
+       - dos compañeros presentes a menos de `appearance_mate_neutral_m` (0,5 m) en el fotograma anterior que se
+         disputan dos detecciones admisibles a menos de esa distancia entre sí tienen la misma fila de coste de
+         apariencia (la media de las dos): la apariencia no decide entre ellos y lo corrige el episodio al
+         separarse (T-247, punto (13) de T-243). Con una sola detección para los dos decide como siempre.
 
 CONTRATO (T-243 (5)): un `PlayerTracker` es de FLUJO CONTINUO: prototipos, episodios, historia y la dimensión de los
 descriptores viven en el objeto. Si el llamador trocea el vídeo, debe alimentar el MISMO objeto (con `result()` entre
@@ -245,6 +249,7 @@ class PlayerTracker:
         swap_min_mean: float = 0.1,  # evidencia media posterior mínima
         # s sin asignar al compañero, con episodio abierto, tras los que su pareja vuelve a aprender (T-249); inf = nunca
         swap_lost_learn_s: float = 4.5,
+        appearance_mate_neutral_m: float = 0.5,  # compañeros a menos de esto: la apariencia no decide entre ellos (T-247)
     ):
         if not swap_lost_learn_s > 0:
             raise ValueError(f"swap_lost_learn_s debe ser > 0 (inf vale), no {swap_lost_learn_s!r}")
@@ -281,6 +286,7 @@ class PlayerTracker:
         self.swap_min_obs_s = swap_min_obs_s
         self.swap_min_mean = swap_min_mean
         self.swap_lost_learn_s = swap_lost_learn_s
+        self.appearance_mate_neutral_m = appearance_mate_neutral_m
         self._episodes: dict[str, _Episode] = {}  # por pareja (clave de TEAMS)
         self.swaps: list[tuple[str, int, int]] = []  # intercambios decididos: (pareja, fotograma de cambio, de cierre)
         # Prueba de verosimilitud frente a detecciones espurias (público, recogepelotas...): se
@@ -414,11 +420,11 @@ class PlayerTracker:
             # La apariencia se suma DESPUÉS de la puerta y de la prueba contra clutter: sólo
             # desempata entre entradas que la geometría ya admite.
             any_emb = any(d[2] is not None for d in dets)
-            if has_proto and any_emb:
-                finite = cost < INF_COST
-                cost[finite] += self._appearance_cost(pids, dets)[finite]
             pre_pos = {p: self.tracks[p].pos.copy() for p in pids} if any_emb else {}
             absent = {p for p in pids if self._absent(self.tracks[p], fd.t)} if any_emb else set()
+            if has_proto and any_emb:
+                finite = cost < INF_COST
+                cost[finite] += self._appearance_cost(pids, dets, pre_pos, absent, finite)[finite]
             rows, cols = linear_sum_assignment(cost)
             # T-249: identidades cuyo compañero no se ha asignado en este fotograma y lleva más de `swap_lost_learn_s`
             # sin asignarse: su pareja vuelve a aprender aunque el episodio siga abierto. Se calcula ANTES del bucle (no
@@ -464,14 +470,23 @@ class PlayerTracker:
         sep = 1.0 - max(float(protos[i] @ protos[k]) for i in range(len(protos)) for k in range(i))
         return self.appearance_weight * float(np.clip((sep - self.appearance_sep_lo) / _SEP_SPAN, 0.0, 1.0))
 
-    def _appearance_cost(self, pids: list[str], dets) -> np.ndarray:
+    def _appearance_cost(self, pids: list[str], dets, pre_pos=None, absent=frozenset(), admissible=None) -> np.ndarray:
         """Coste de apariencia (filas = identidades, columnas = detecciones):
         `w_eff · warm · (1 − cos)` con el prototipo de la identidad. Una detección sin descriptor recibe el coste
         MEDIANO de la fila (T-243 (7): ni premio ni castigo frente a las que sí traen descriptor), con TODAS las
         columnas con descriptor, también las que la puerta geométrica excluye. Restringirla a las admisibles se
         midió y empeora `test_c3` (semilla 0, 50 % de descriptores: `origin` 136 frente a 68 de la geometría), así
         que no se adopta (revisión de T-243, M1). Con una sola detección con descriptor la fila queda plana (la
-        mediana es ese coste): la apariencia no desempata esa fila."""
+        mediana es ese coste): la apariencia no desempata esa fila.
+
+        Neutralidad entre compañeros (T-247, punto (13) de T-243): con `pre_pos` (posiciones del fotograma anterior)
+        y dos compañeros de `TEAMS` presentes (ninguno en `absent`) a menos de `appearance_mate_neutral_m` que se
+        disputan dos detecciones admisibles (`admissible`: coste geométrico finito, para los dos) a menos de esa
+        distancia entre sí, sus dos filas se sustituyen por su media. Cualquier permutación entre ellos cuesta lo
+        mismo: la apariencia no decide entre ellos (lo corrige el episodio) y sigue pesando frente a los rivales. Con
+        una sola detección para los dos, o con dos ya separadas, la apariencia decide como siempre (el episodio no
+        tiene evidencia para corregir quién se queda la única detección). Sin `pre_pos` o sin `admissible`, no se
+        neutraliza."""
         out = np.zeros((len(pids), len(dets)))
         w = self._weight_eff()
         for i, pid in enumerate(pids):
@@ -487,6 +502,18 @@ class PlayerTracker:
                 for j in range(len(dets)):
                     if dets[j][2] is None:
                         out[i, j] = neutral
+        x = self.appearance_mate_neutral_m
+        if x > 0 and pre_pos is not None and admissible is not None:
+            for a, b in TEAMS.values():
+                if a not in pids or b not in pids or a in absent or b in absent:
+                    continue
+                if float(np.linalg.norm(pre_pos[a] - pre_pos[b])) >= x:
+                    continue
+                ia, ib = pids.index(a), pids.index(b)
+                shared = [j for j in range(len(dets)) if admissible[ia, j] and admissible[ib, j]]
+                if any(float(np.linalg.norm(np.asarray(dets[j][0]) - np.asarray(dets[k][0]))) < x
+                       for n, j in enumerate(shared) for k in shared[:n]):
+                    out[ia] = out[ib] = 0.5 * (out[ia] + out[ib])
         return out
 
     def _absent(self, tr: _Track, t: float) -> bool:
