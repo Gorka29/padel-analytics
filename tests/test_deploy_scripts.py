@@ -427,14 +427,15 @@ def test_t226_sc8_runbook_network_volume_con_todos_los_puntos_y_pasos_en_orden()
     text = _runbook()
     head = "## Pod sobre Network Volume (T-227)"
     sec = text[text.index(head):]
-    assert "no se aplican fuera de T-227 hasta enmendar ADR-016" in sec
     for needle in ("`padel-data`", "US-IL-1", "**sin** «Volume disk»", "RTX 4090", "RTX A5000", "ADR-015",
                    "Si no hay ninguna libre", "Un solo pod por cola", "pararlo no basta", "no** autoriza dos pods",
                    "grep ' /workspace ' /proc/self/mounts", "/opt/conda/bin/gpuq fscheck --root /workspace/padel/queue",
                    "ssh-keygen -R padel-gpu", "ssh-keygen -lf", "una sola vez", "0666", "borra ese directorio",
-                   "Nada de lo que sigue está medido"):
+                   "Medido en T-227", "Si un Start ofrece migrar"):
         assert needle in sec, needle
     pasos = [sec.index(f"\n  {n}. ") for n in range(1, 6)]
     assert pasos == sorted(pasos)
-    assert "no uses un *network volume*" in text[:text.index(head)]  # la prohibición sigue en pie
-    assert "no un network volume" in EXAMPLE.read_text()
+    # ADR-016 enmendada por T-227: el volumen se admite, pero nunca dos pods sobre la misma cola
+    assert "`padel-data`" in text and "nunca dos pods" in text
+    example = EXAMPLE.read_text()
+    assert "padel-data" in example and "nunca dos pods" in example

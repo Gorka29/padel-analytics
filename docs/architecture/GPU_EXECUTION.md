@@ -139,11 +139,13 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
    `ghcr.io/<owner>/padel-gpu:<sha>` y `:latest` (`docker/Dockerfile.gpu`, que instala `gpuq`). Sin secretos en la
    imagen.
 2. **Plantilla del pod.** Imagen anterior (privada: en «Container Registry Auth» de RunPod, un token de GitHub de
-   **sólo `read:packages`**); GPU RTX 4090; **disco de contenedor 30 GB** y **«Volume disk» de 50 GB en `/workspace`**,
-   sin puertos expuestos (SSH sólo por Tailscale; MLflow 5000 sólo dentro de la tailnet). El «Volume disk» **no es
-   un disco local**: en T-162 resultó ser MooseFS (`fuse`) y ADR-016 (enmienda de T-220) lo acepta en la fase 0
-   **sólo con un pod y un worker**; no uses un *network volume* ni dos pods sobre la misma cola. `gpuq` seguirá
-   avisando por el sistema de ficheros de red. El disco de contenedor se vacía al parar el pod; `/workspace` no.
+   **sólo `read:packages`**); GPU RTX 4090 (reserva: RTX A5000); **disco de contenedor 30 GB**, el **Network Volume
+   `padel-data` (50 GB, US-IL-1) en `/workspace`** y **sin «Volume disk»**; sin puertos expuestos (SSH sólo por
+   Tailscale; MLflow 5000 sólo dentro de la tailnet). `/workspace` es MooseFS (`fuse`) y ADR-016 (enmiendas de T-220
+   y T-227) lo acepta en la fase 0 **sólo con un pod y un worker**: nunca dos pods sobre la misma cola (antes de
+   arrancar otro pod sobre `padel-data`, termina el que lo usaba; pararlo no basta). Detalle en «Pod sobre Network
+   Volume (T-227)». `gpuq` seguirá avisando por el sistema de ficheros de red. El disco de contenedor se vacía al
+   parar el pod; `/workspace` no.
    **No bloquees (`locked`) el pod en la consola:** la parada por la API fallaría y se reintentaría para siempre.
    Variables:
 
@@ -264,10 +266,28 @@ que una grabación puede pasar de 7 días en el volumen si el pod no arranca (el
 
 ## Pod sobre Network Volume (T-227)
 
-**Estos pasos no se aplican fuera de T-227 hasta enmendar ADR-016.** Mientras tanto sigue en pie la prohibición del
-runbook de despliegue («no uses un *network volume*») y la de `configs/remote.env.example`; quitarlas es parte de
-T-227, no de T-226. Origen: enmienda de ADR-015 del 2026-12-03. Nada de lo que sigue está medido todavía: los
-resultados de T-227 (montaje, `fscheck`, huella) se anotan en `docs/progress/T-227.md` cuando existan.
+Es la forma de desplegar desde el 2026-12-12: T-227 movió el pod a `padel-data` y ADR-016 (enmienda de T-227) lo
+acepta con un pod y un worker. Origen: enmienda de ADR-015 del 2026-12-03. Evidencia completa en
+`docs/progress/T-227.md`.
+
+**Medido en T-227 (2026-12-12),** con la imagen `padel-gpu:68b43dbaedf7151b2b3b7bade60daf05c21c0d6d` en una RTX 4090:
+- **Montaje:** `/workspace` es `mfs#us-il-1.runpod.net:9421` (`fuse`), el log de RunPod dice `Network volume …
+  mounted at /workspace (read-write)`.
+- **`fscheck`:** tres ejecuciones seguidas, con el worker y `autostop` en marcha y la cola vacía: `flock`, `rename` y
+  `replace` en OK y código 0. Imprime el aviso de `fuse`; es esperado.
+- **Prueba de humo de T-162 (b)–(f):** en verde. En (f) el pod quedó en pausa solo y `autostop.json` trae
+  `stop_requested_at`; el `GET` con `EXITED` no se observa (el `POST` mata el contenedor). **Parado, la consola marca
+  el pod a 0,00 $/h**: el Network Volume se factura aparte, como almacenamiento (~3,5 $/mes), no como GPU.
+- **Stop/Start:** al dar Start, la GPU de esa máquina ya no estaba libre y RunPod ofreció **migrar**. No se acepta
+  la migración automática (dejaría el pod parado enganchado a `padel-data`): **termina el pod y despliega otro desde
+  la plantilla sobre `padel-data`**. Con eso se conservaron `/workspace` (repo, cola, `ledger.csv`, `autostop.json`,
+  clave de despliegue, `known_hosts`, `ssh_host_keys/`), el nodo de Tailscale `padel-gpu` con la misma IP y la
+  huella SSH: `ssh root@padel-gpu` entró sin aviso.
+- **Observación:** con trabajos de segundos, la parada por inactividad puede llegar `GPUQ_IDLE_STOP_MINUTES` después
+  de arrancar el pod y no de acabar el trabajo (un trabajo que cae entre dos ticks de `autostop` no reinicia la
+  cuenta). Con trabajos de minutos no ocurre.
+
+Cómo se opera:
 
 - **Plantilla.** `padel-gpu` con el Network Volume `padel-data` (US-IL-1) montado en `/workspace` y
   **sin** «Volume disk». El centro de datos del volumen fija dónde puede arrancar el pod.
@@ -276,7 +296,11 @@ resultados de T-227 (montaje, `fscheck`, huella) se anotan en `docs/progress/T-2
 - **Un solo pod por cola.** Termina el pod que use `padel-data` antes de arrancar otro sobre él (por ejemplo, al
   pasar de la 4090 a la A5000); pararlo no basta. Un `fscheck` OK **no** autoriza dos pods: ADR-016 sólo acepta un
   pod y un worker, y la prueba es entre dos procesos del mismo pod.
-- **Pasos para mover el pod actual, en este orden** (detalle y criterios en T-227 del `ROADMAP.md`):
+- **Si un Start ofrece migrar.** No aceptes la migración automática: termina el pod y despliega otro desde la
+  plantilla sobre `padel-data` (sin trabajos en `running/` ni subidas en curso al terminarlo). `/workspace`, el nodo
+  de Tailscale y la huella SSH se conservan porque viven en el volumen (medido en T-227).
+- **Pasos para mover el pod, en este orden** (los que siguió T-227 desde el «Volume disk»; sirven para volver a
+  mover la cola a otro almacenamiento; detalle y criterios en T-227 del `ROADMAP.md`):
   1. Salvar el pod anterior antes de pararlo: cola sin trabajos ni subidas, `queue/ledger.csv`, resultados y
      `/workspace/mlruns` copiados fuera. Después se para, se quita su nodo de Tailscale y no se vuelve a arrancar.
   2. Crear el pod nuevo desde la plantilla con `padel-data`, único sobre el volumen y sin enviar trabajos; copiar
@@ -294,11 +318,15 @@ resultados de T-227 (montaje, `fscheck`, huella) se anotan en `docs/progress/T-2
   (`setup_host_keys`) las guarda en `$REMOTE_DIR/ssh_host_keys/` la primera vez y las reinstala en `/etc/ssh`
   (modo 600) en los siguientes arranques. Para el pod nuevo, quita la huella antigua en el Mac
   (`ssh-keygen -R padel-gpu`) y acepta la nueva a mano **una sola vez**, comparándola con `ssh-keygen -lf` en la
-  consola del pod. Que el Mac no se queje tras un Stop/Start es una comprobación de T-227 (paso 4), no está medida.
+  consola del pod. Medido en T-227: tras terminar el pod y desplegar otro sobre `padel-data`, el Mac no se quejó
+  (misma huella, guardada en el volumen).
 - **Riesgo asumido.** Las claves privadas de host están en `$REMOTE_DIR/ssh_host_keys/` con modo 0666 (MooseFS ignora
   `chmod`): las lee cualquier proceso del pod (los trabajos ya son root) y quien monte el volumen. Para rotarlas,
-  borra ese directorio y haz Stop/Start.
-- **Qué basta para enmendar ADR-016 (lo hace el Tech Lead en la rama de T-227).** Todo esto, con la salida literal en
+  borra ese directorio y haz Stop/Start. Hallazgo de T-227: la clave ed25519 guardada lleva el comentario
+  `root@buildkitsandbox`, es decir, se generó al construir la imagen y todo pod creado con esa imagen comparte la
+  misma clave privada de host (imagen privada: riesgo bajo; generarla en el primer arranque queda como propuesta de
+  tarea en `docs/progress/T-227.md`).
+- **Qué bastaba para enmendar ADR-016 (cumplido en T-227, enmienda del 2026-12-12).** Todo esto, con la salida literal en
   `docs/progress/T-227.md`: `fscheck` en el pod de GPU nuevo, único sobre `padel-data`, con su worker en marcha y sin
   trabajos; `/workspace` sobre el volumen de red en `/proc/self/mounts` y el SHA de la imagen; tres ejecuciones
   seguidas con las tres pruebas en OK. Un solo FALLO o una salida parcial no basta. Alcance: el volumen `padel-data`

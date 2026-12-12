@@ -2014,7 +2014,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       de T-227 hasta enmendar ADR-016 (quitarla es de T-227).
   - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
     lo hace.
-- [ ] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+- [x] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  **Hecho 2026-12-12:** pod sobre `padel-data`, `fscheck` OK tres veces, prueba de humo (b)–(f) y Stop/Start (migró:
+  se terminó y se desplegó otro sobre el volumen, que conservó todo); ADR-016 enmendada. Evidencia en
+  `docs/progress/T-227.md`.
   Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
   - **(1) Salvar el pod anterior** (terminarlo borra su «Volume disk»), antes de pararlo: cola sin trabajos en
     `pending/` ni `running/` y sin subidas en curso; `queue/ledger.csv`, resultados no bajados y `/workspace/mlruns`
@@ -2033,6 +2036,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
+- [ ] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
+  Hallado en T-227 (2026-12-12): la clave ed25519 de host del pod lleva el comentario `root@buildkitsandbox`; se
+  generó al construir la imagen (`docker/Dockerfile.gpu`) y `setup_host_keys` la guardó tal cual en el volumen, así
+  que todos los pods de esa imagen comparten la misma clave privada de host. Criterio, sin GPU, sin red y sin pods:
+  - la imagen sale sin claves de host (se borran en el build o no se generan), con un test sobre el Dockerfile o el
+    paso de build;
+  - `runpod_start.sh`: si el volumen ya tiene claves en `$REMOTE_DIR/ssh_host_keys/`, las reutiliza como hoy (modo 600
+    en `/etc/ssh`); si no, genera unas nuevas (`ssh-keygen -A` o equivalente) antes de guardarlas e instalarlas. Las
+    privadas nunca se imprimen;
+  - test con directorios temporales: volumen vacío → claves nuevas guardadas; volumen con claves → las mismas; dos
+    volúmenes vacíos → claves distintas; ninguna clave lleva el comentario del build;
+  - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
+    Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
