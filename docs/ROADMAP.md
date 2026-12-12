@@ -29,8 +29,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   modelo de móvil, lente (1×, no gran angular), resolución y fps reales (`ffprobe` del fichero), estabilización
   desactivada, HDR, audio, altura y posición del soporte en coordenadas de pista (`x`, `y` negativa detrás del
   fondo cercano, `z`), qué esquinas o líneas quedan fuera de imagen y un fotograma con la pista vacía.
-- [ ] T-101 — Acceso a CVZone: ficheros del proyecto de pádel y condiciones de uso de la membresía (deps: —) #human
+- [x] T-101 — Acceso a CVZone: ficheros del proyecto de pádel y condiciones de uso de la membresía (deps: —) #human
   Cuando estén: auditarlos con el mismo método (sin ejecutar) y reevaluar ADR-011 opción A.
+  Hecho 2026-12-12: código auditado el 2026-11-29 (`docs/ANALISIS_CVZONE.md`) y condiciones de uso de CV Academy
+  leídas: licencia de visualización personal, no comercial y temporal; prohíben modificar, copiar, uso comercial,
+  exhibición pública y redistribución. ADR-011 opción A descartada (diario: `docs/progress/T-101.md`).
 - [ ] T-102 — (Opcional) Pedir licencia al autor de jpliem/padel_analyzer (deps: —) #human
 - [x] T-103 — Verificar el dataset de Decorte et al. 2024: contenido, licencia y tamaño (deps: —)
   Enlace: `cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3`. Si el host está bloqueado, proponer añadirlo
@@ -2072,6 +2075,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - T-040, T-041 (extracción para CVAT y conversión) → absorbidas por T-121 y T-131.
 - T-042, T-044 (entrenamientos y benchmark) → T-140, T-141, T-132/T-134. T-043 se mantiene (F3).
 - T-045 (preentrenar la pelota con los datasets públicos de Roboflow `padel-ball` y `detection-balls`,
-  comparando con CVZone: mAP50 0,685) → candidato de datos para T-140; licencias como en T-103.
+  con el mAP50 0,685 que anuncia CVZone sólo como referencia cualitativa no verificada) → candidato de datos para T-140; licencias como en T-103.
 - T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); desde ADR-015 (2026-11-30) RunPod es el host principal
   de la cola en la fase 0 y el PC con la 3080 queda aplazado.
