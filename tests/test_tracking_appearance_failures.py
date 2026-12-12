@@ -7,6 +7,7 @@ como regresión; los que fallaron sin el arreglo se anotan en `docs/progress/T-2
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ from player_scenarios import (
     meet_twice,
     origin_report,
     partner_lost_near,
+    partner_lost_near_t2_cross,
     rally,
     rivals_at_net,
     times,
@@ -1026,6 +1028,59 @@ def test_f1_duplicate_detection_of_p1_does_not_reopen_the_lost_partner_failure(c
 
 
 # ---------------------------------------------------------------------- T-254: cruce de T2 con T1 sin compañero
+T254_INF = float("inf")
+T254_CAP = 4.5  # `swap_lost_learn_s` por defecto
+T254_VARIANTS = {"R": (6.0, True), "NV": (12.0, False)}  # (cross_at_s, mate_returns)
+
+
+@functools.cache
+def _t254_run(seed: int, variant: str, cap: float, weight: float):
+    """T-254: `partner_lost_near_t2_cross` (lost_s 10, tail_s 10) con 2 px y `ruidosos`, igual que `_lost_run`.
+    Devuelve `(tracker, frames, truth, w, kc)`; `w[k]` = `_weight_eff()` leído tras `update` del fotograma `k`.
+    En caché por `(seed, variante, tope, peso)`: los tests comparten las ejecuciones (no se modifican)."""
+    cam = Camera.default()
+    calib = CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+    cross_at, returns = T254_VARIANTS[variant]
+    t, truth, obs, kc = partner_lost_near_t2_cross(seed, 10.0, 10.0, cross_at_s=cross_at, mate_returns=returns)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, 2.0, seed)
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=weight, swap_lost_learn_s=cap)
+    w = []
+    for fd in frames:
+        tr.update(fd)
+        w.append(tr._weight_eff())
+    return tr, frames, truth, w, kc
+
+
+def _t254_window(variant: str) -> range:
+    """Ventana de la regla: NV, todo `k > k_last`; R, mientras P2 está ausente (`k_last < k < k_back`)."""
+    k_last = MEET_STOP_END - 1
+    return range(k_last + 1, (MEET_STOP_END + 300) if variant == "R" else (MEET_STOP_END + 600))
+
+
+def _t254_origin(seed, variant, cap, weight, ids):
+    tr, frames, truth, _, _ = _t254_run(seed, variant, cap, weight)
+    return origin_report(tr.result(), frames, truth, ids=ids)["origin"]
+
+
+@pytest.mark.parametrize("variant", ["R", "NV"])
+def test_t254_t2_cross_origin_not_worse_with_cap(variant):
+    """T-254 (SC-b1): con el cruce de T2 durante la ausencia de P2, `origin` de T2 (filas P3, P4) con el tope no
+    supera al de `swap_lost_learn_s=inf` (= `main` de T-248/T-249), peso 2, en las 20 semillas."""
+    for seed in range(20):
+        capped = _t254_origin(seed, variant, T254_CAP, 2.0, ("P3", "P4"))
+        assert capped <= _t254_origin(seed, variant, T254_INF, 2.0, ("P3", "P4")), (seed, variant)
+
+
+def test_t254_learning_pair_not_worse_with_cap():
+    """T-254 (SC-b4): NV, peso 2: `origin` de T1 (filas P1, P2) con el tope ≤ el de `inf` por semilla (arreglar la
+    puerta de separación no empeora a la pareja que aprende)."""
+    for seed in range(20):
+        capped = _t254_origin(seed, "NV", T254_CAP, 2.0, ("P1", "P2"))
+        assert capped <= _t254_origin(seed, "NV", T254_INF, 2.0, ("P1", "P2")), seed
+
+
 def test_t254_scenario_t2_cross_helper():
     """T-254 (SC-s1, SC-s2): `partner_lost_near_t2_cross` conserva la verdad de P1/P2 y de P3/P4 hasta `kc`; el cruce
     de T2 para < `swap_amb_m` (1 m), acaba separado y en la mitad lejana; NV deja P2 sin observar hasta el final y R
