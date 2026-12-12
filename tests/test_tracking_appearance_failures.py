@@ -37,7 +37,7 @@ from test_tracking_players import SIDE_CHANGE_LANES, _crossing, _side_change_sce
 
 from padel.court import CourtCalibration
 from padel.sim import Camera, player_bbox
-from padel.tracking.players import PlayerTracker
+from padel.tracking.players import _SEP_SPAN, PlayerTracker, _Episode
 from padel.types import PLAYER_IDS, TEAMS
 
 
@@ -1071,6 +1071,40 @@ def test_t254_t2_cross_origin_not_worse_with_cap(variant):
     for seed in range(20):
         capped = _t254_origin(seed, variant, T254_CAP, 2.0, ("P3", "P4"))
         assert capped <= _t254_origin(seed, variant, T254_INF, 2.0, ("P3", "P4")), (seed, variant)
+
+
+@pytest.mark.parametrize("variant", ["R", "NV"])
+def test_t254_weight_eff_not_off_when_inf_is_on(variant):
+    """T-254 (SC-b2): lo que aprende la pareja de T1 tras el tope no apaga la apariencia de la otra pareja. En la
+    ventana en que P2 está ausente, `_weight_eff() == 0` con el tope implica `== 0` con `inf` (M1 de T-249: sin
+    arreglo, con el compañero que no vuelve, las semillas 6 y 7 acaban en 0 con el tope y en 1,565 y 2,0 con `inf`).
+    Con el arreglo, además, `w` con el tope es igual a `w` con `inf` en toda la ventana (S2 del diseño)."""
+    for seed in range(20):
+        w_cap = _t254_run(seed, variant, T254_CAP, 2.0)[3]
+        w_inf = _t254_run(seed, variant, T254_INF, 2.0)[3]
+        bad = [k for k in _t254_window(variant) if w_cap[k] == 0.0 and w_inf[k] > 0.0]
+        assert not bad, (seed, variant, len(bad), bad[:3])
+
+
+def test_t254_weight_eff_uses_open_episode_copy(cam, calib):
+    """T-254 (SC-b3): con el episodio T1 abierto, la puerta de separación usa la copia de apertura de P1 y P2 y los
+    prototipos vivos de P3 y P4, aunque los vivos de P1 y P2 sean iguales (lo que dejaría la separación en 0). Sin
+    episodio, usa los vivos (0)."""
+    tr, _ = _static_tracker(cam, calib)
+    e = np.zeros_like(tr.tracks["P1"].embedding)
+    e[0] = 1.0
+    tr.tracks["P1"].embedding, tr.tracks["P2"].embedding = e.copy(), e.copy()
+    assert tr._weight_eff() == 0.0
+    copies = [desc_latent(i) for i in range(2)]
+    copies = [c / np.linalg.norm(c) for c in copies]
+    tr._episodes["T1"] = _Episode(start=0, pa0=copies[0], pb0=copies[1])
+    protos = [*copies, tr.tracks["P3"].embedding, tr.tracks["P4"].embedding]
+    sep = 1.0 - max(float(protos[i] @ protos[k]) for i in range(4) for k in range(i))
+    expected = tr.appearance_weight * float(np.clip((sep - tr.appearance_sep_lo) / _SEP_SPAN, 0.0, 1.0))
+    assert expected > 0.0
+    assert tr._weight_eff() == pytest.approx(expected, rel=0, abs=1e-12)
+    del tr._episodes["T1"]
+    assert tr._weight_eff() == 0.0
 
 
 def test_t254_learning_pair_not_worse_with_cap():
