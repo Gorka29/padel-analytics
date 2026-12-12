@@ -1084,6 +1084,8 @@ def test_t254_weight_eff_not_off_when_inf_is_on(variant):
         w_inf = _t254_run(seed, variant, T254_INF, 2.0)[3]
         bad = [k for k in _t254_window(variant) if w_cap[k] == 0.0 and w_inf[k] > 0.0]
         assert not bad, (seed, variant, len(bad), bad[:3])
+        for k in _t254_window(variant):
+            assert w_cap[k] == pytest.approx(w_inf[k], abs=1e-12), (seed, variant, k)
 
 
 def test_t254_weight_eff_uses_open_episode_copy(cam, calib):
