@@ -1,7 +1,7 @@
 {
-  "id": 23,
-  "goal": "Acercar el encendido de la apariencia. T-247: neutralidad entre compañeros parados juntos, punto (13) de T-243: en coinciden 0/1/2 px, casos con error con apariencia ≤ geometría en 0–19 y en las reservas 20–59 y 60–99, con la regla (b2) de T-244 en «merece la pena» en las dos reservas. T-249: tope del episodio cuando el compañero no vuelve: la pareja vuelve a aprender en ≤ 5 s sin que vuelva H1. T-248 (partida en el groom del 2026-12-12): cambio de lado con compañeros por el mismo carril y el de detrás ocluido, a ±1 s en 0–2 y en la reserva 3–9, con el retroceso de origen en F3b acotado (suma 0–2 ≤ 830, 3–9 ≤ main); el origen entre compañeros ≤ 80 pasa a T-253, fuera del sprint. La apariencia sigue apagada por defecto. Todo en CPU. Las tres tienen clave de Jira (SCRUM-141, SCRUM-142, SCRUM-143) y casilla en el ROADMAP.",
-  "start": "2026-12-11",
-  "end": "2026-12-18",
-  "tasks": ["T-247", "T-249", "T-248"]
+  "id": 24,
+  "goal": "Que el bucle no se atasque en la revisión de PR y cerrar los huecos que dejaron T-248 y T-249 en el tracker. T-252: pr_meta.py para cambiar título/cuerpo y la tabla de decisión relanza la revisión si el cuerpo cambió tras el veredicto con la misma cabeza (control negativo contra 24bdf8d). T-254: calidad tras el tope de T-249 cuando el compañero no vuelve (origen de T2 y _weight_eff por semilla, tope frente a inf; arreglo si la apariencia se apaga para la otra pareja). T-255: persona fuera de las líneas a 0,6–1,3 m de un jugador ocluido, identity_report limpio a 1,1 m. T-253: cruces entre compañeros sin oclusión en F3b, origen 0–2 ≤ 80 con geometría. Las tres del tracker van en serie en ese orden (tocan players.py) y sólo pueden empezar cuando tengan clave de Jira y casilla; T-252 (SCRUM-144) es la única elegible hoy. Todo en CPU y la apariencia sigue apagada por defecto.",
+  "start": "2026-12-12",
+  "end": "2026-12-19",
+  "tasks": ["T-252", "T-254", "T-255", "T-253"]
 }
