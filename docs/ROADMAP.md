@@ -829,10 +829,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `scripts/harness/proposed/settings.patch.json`, ejecutarlo fuera de Claude Code y comprobar que
   `doctor.py --offline` deja de avisar en `guard-up-to-date` y `settings-deny-merge`. Cierra el agujero de
   `git -C . push` / `git -c … push --force`, que el guard actual deja pasar.
-- [ ] T-198 — Primer sprint atendido: `/sprint next` paso a paso con `gh` autenticado (deps: T-197) #human
+- [x] T-198 — Primer sprint atendido: `/sprint next` paso a paso con `gh` autenticado (deps: T-197) #human
   Mirar cada traspaso (PO → TL → dev → QA → revisión → merge) antes de lanzar `dev_loop.sh`; `doctor.py` sin FAIL
   con GitHub (checks requeridos vistos en `main`). Con `merge.auto: true`, el primer merge se hace sin mirar:
   valorar ponerlo a `false` durante este sprint.
+  Hecho 2026-12-12 (decisión del usuario): cumplida en la práctica. El usuario siguió los traspasos de los
+  sprints 1–23 con `gh` autenticado y el merge automático por `merge_pr.py` con sus gates; ya no aporta un
+  sprint atendido aparte (diario: `docs/progress/T-198.md`).
 - [x] T-199 — Tests de `stop_gate.sh` y `dev_loop.sh` con un `claude` simulado (deps: T-196)
   Casos: gate rojo tras 3 reintentos, `RESULT: … — idle|locked|waiting|failed`, límite de uso, stash de restos.
   Nada de red. Junta el `claude` simulado con T-170.
