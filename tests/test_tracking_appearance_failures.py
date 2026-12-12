@@ -651,6 +651,170 @@ def test_f1_episode_is_open_while_partner_is_lost(cam, calib):
         if k == k_back + round(1.0 * FPS):
             assert "T1" not in tracker._episodes
     assert tracker.swaps and tracker.swaps == ref.swaps
+    # T-249: pasado el tope `swap_lost_learn_s` el episodio sigue abierto (decide al reaparecer) pero la pareja aprende
+    long_t, _, long_obs = partner_lost_near(0, lost_s=6.0)
+    long_frames = detections(cam, long_t, long_obs, shuffle_seed=0, tag_origin=True)
+    add_descriptors(long_frames, "ruidosos", 0, 4)
+    add_ankle_noise(long_frames, 2.0, 0)
+    tracker = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    k_check = MEET_STOP_END - 1 + round(4.6 * FPS)
+    start = None
+    for k, fd in enumerate(long_frames[: k_check + 1]):
+        tracker.update(fd)
+        if k == MEET_STOP_END - 1:
+            start = {p: tracker.tracks[p].embedding.copy() for p in ("P1", "P2")}
+    assert "T1" in tracker._episodes
+    assert any(not np.array_equal(tracker.tracks[p].embedding, start[p]) for p in ("P1", "P2"))
+
+
+# ---------------------------------------------------------------------- (1)/(10) T-249: tope del episodio sin compañero
+def _lost_run(cam, calib, seed, lost_s, weight, tail_s=1.5, stop_at_close=False, **kw):
+    """`partner_lost_near` con 2 px y `ruidosos`. Devuelve `(t, learn_ks, tracker, snap)`: `learn_ks` = fotogramas
+    k > `k_last` (última detección de P2) en que cambia el prototipo de P1 o de P2; `snap` = copia de apertura
+    (`pa0`, `pb0`, `na0`, `nb0`) leída del episodio T1 abierto y prototipos+`n_emb` justo tras el cierre."""
+    t, _, obs = partner_lost_near(seed, lost_s=lost_s, tail_s=tail_s)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, 2.0, seed)
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=weight, **kw)
+    k_last = MEET_STOP_END - 1
+    prev, learn_ks, snap = None, [], {}
+    for k, fd in enumerate(frames):
+        tr.update(fd)
+        cur = {p: tr.tracks[p].embedding for p in ("P1", "P2")}
+        if prev is not None and k > k_last and any(
+            (cur[p] is None) != (prev[p] is None)
+            or (cur[p] is not None and not np.array_equal(cur[p], prev[p])) for p in cur
+        ):
+            learn_ks.append(k)
+        prev = {p: None if v is None else v.copy() for p, v in cur.items()}
+        ep = tr._episodes.get("T1")
+        if ep is not None and k > k_last:
+            snap["open"] = (ep.pa0, ep.pb0, ep.na0, ep.nb0)
+        if "closed" not in snap and "open" in snap and ep is None:
+            snap["closed"] = (
+                tr.tracks["P1"].embedding.copy(), tr.tracks["P2"].embedding.copy(),
+                tr.tracks["P1"].n_emb, tr.tracks["P2"].n_emb, k,
+            )
+            if stop_at_close:
+                break
+    return t, learn_ks, tr, snap
+
+
+@pytest.mark.parametrize("weight", [2.0, 0.0])
+def test_t249_pair_learns_again_after_the_cap_when_the_mate_never_returns(cam, calib, weight):
+    """T-249 (a): P2 ausente hasta el final (≥ 10 s): P1 vuelve a aprender como mucho 5 s después de la última
+    detección de P2, en las 20 semillas (esperado: tope 4,5 s + 1 fotograma). Con `swap_lost_learn_s=inf`
+    (contraste: el comportamiento de `main`, S1) el episodio T1 sigue abierto y nadie aprende."""
+    k_last = MEET_STOP_END - 1
+    for seed in range(20):
+        t, ks, _, _ = _lost_run(cam, calib, seed, 10.0, weight, tail_s=0.0)
+        assert ks, seed
+        assert t[ks[0]] - t[k_last] <= 5.0, (seed, t[ks[0]] - t[k_last])
+        assert t[ks[0]] - t[k_last] > 4.5, seed  # no antes del tope
+        _, ks_inf, tr_inf, _ = _lost_run(cam, calib, seed, 10.0, weight, tail_s=0.0, swap_lost_learn_s=float("inf"))
+        assert ks_inf == [] and "T1" in tr_inf._episodes, seed
+
+
+# `origin` de `main` con T-247 (08aeade, el `main` contra el que se entrega T-249), ausencias largas con el compañero
+# que vuelve: misma medida que `F1_MAIN_ORIGIN` (semillas 0–19, 2 px, `ruidosos`, `tail_s` 1,5). Tope por semilla.
+# Medido con `swap_lost_learn_s=inf` (equivale a `main` por construcción). Con peso 2, T-247 corrigió las semillas 6 y 9
+# (antes de T-247, en 24bdf8d: 163/166 con 6 s y 283/285 con 10 s); con peso 0 no cambia.
+F1_LONG_MAIN_ORIGIN = {
+    (6.0, 0.0): (0, 165, 0, 166, 163, 0, 0, 0, 0, 0, 0, 0, 0, 166, 0, 0, 0, 0, 0, 0),
+    (6.0, 2.0): (0,) * 20,
+    (10.0, 0.0): (0, 284, 0, 285, 283, 0, 0, 0, 0, 0, 0, 0, 0, 285, 0, 0, 0, 0, 0, 0),
+    (10.0, 2.0): (0,) * 20,
+}
+
+
+@pytest.mark.parametrize("lost_s,weight", sorted(F1_LONG_MAIN_ORIGIN))
+def test_t249_long_absence_with_return_is_not_worse_than_main(cam, calib, lost_s, weight):
+    """T-249 (b): ausencias de 6 y 10 s con el compañero que vuelve: `origin` por semilla ≤ `main`. Lo aprendido
+    durante la ausencia no entra en la evidencia del episodio (copia de apertura) ni sobrevive a un intercambio."""
+    got = tuple(_f1_origin(cam, calib, s, lost_s, weight)[0] for s in range(20))
+    assert all(g <= m for g, m in zip(got, F1_LONG_MAIN_ORIGIN[(lost_s, weight)], strict=True)), (got, lost_s, weight)
+
+
+def test_t249_swap_restores_the_copied_prototypes(cam, calib):
+    """T-249 (c1): semilla 0, peso 0, 6 s: la geometría intercambia en la parada. La pareja aprende durante la
+    ausencia; con el tope 4,5 s los intercambios son los mismos que con `inf`; y al intercambiar, los prototipos y
+    `n_emb` de P1 y P2 vuelven a la copia de apertura (lo aprendido venía de la etiqueta equivocada)."""
+    _, ks, tr, snap = _lost_run(cam, calib, 0, 6.0, 0.0, stop_at_close=True)
+    _, _, tr_inf, _ = _lost_run(cam, calib, 0, 6.0, 0.0, swap_lost_learn_s=float("inf"))
+    assert ks and tr.swaps and tr.swaps == tr_inf.swaps
+    pa0, pb0, na0, nb0 = snap["open"]
+    p1, p2, n1, n2, _ = snap["closed"]
+    assert np.array_equal(p1, pa0) and np.array_equal(p2, pb0) and (n1, n2) == (na0, nb0)
+
+
+T249_KEEP_SEED = 0  # primera semilla de 0–19 (peso 2, 6 s) en que la pareja aprende y el cierre no intercambia
+
+
+def test_t249_without_swap_what_was_learned_is_kept(cam, calib):
+    """T-249 (c2): si el episodio cierra sin intercambiar, se conserva lo aprendido durante la ausencia."""
+    _, ks, tr, snap = _lost_run(cam, calib, T249_KEEP_SEED, 6.0, 2.0, stop_at_close=True)
+    assert ks and not tr.swaps and "closed" in snap
+    pa0 = snap["open"][0]
+    assert not np.array_equal(snap["closed"][0], pa0)
+
+
+@pytest.mark.parametrize("order", [("P1", "P2", "P3", "P4"), ("P2", "P1", "P4", "P3")])
+@pytest.mark.parametrize("seed", [0, 1, 6])
+def test_t249_the_mate_that_returns_blocks_the_pair_in_the_reappearance_frame(cam, calib, seed, order):
+    """T-249 (revisión, LOW): 6 s de ausencia (> tope) y P2 vuelve. En el fotograma en que se le asigna, P1 NO aprende
+    (el episodio los vuelve a bloquear), con P1 procesado antes o después que P2 (orden de `pids`)."""
+    t, _, obs = partner_lost_near(seed, lost_s=6.0)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, 2.0, seed)
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    tr.update(frames[0])  # los tracks se crean con el primer fotograma
+    tr.tracks = {p: tr.tracks[p] for p in order}
+    k_back = MEET_STOP_END + round(6.0 * FPS)  # primer fotograma con P2 observado
+    learned_before, checked = False, False
+    for k, fd in enumerate(frames):
+        if k == 0:
+            continue
+        before = {p: tr.tracks[p].embedding.copy() for p in ("P1", "P2") if tr.tracks[p].embedding is not None}
+        tr.update(fd)
+        if MEET_STOP_END - 1 < k < k_back:
+            learned_before |= any(not np.array_equal(tr.tracks[p].embedding, before[p]) for p in before)
+        if k == k_back:
+            assert tr.tracks["P2"].last_t == fd.t  # se le ha asignado en este fotograma
+            assert all(np.array_equal(tr.tracks[p].embedding, before[p]) for p in before), (seed, order)
+            checked = True
+    assert learned_before and checked  # el contraste: antes de volver sí aprendía
+
+
+def test_t249_episode_copy_does_not_share_memory_with_the_live_prototypes(cam, calib):
+    """T-249 (revisión, LOW): `pa0`/`pb0` son copias (si no, un cambio en sitio del prototipo vivo corrompería la
+    evidencia y la restauración). Se comprueba en el fotograma de apertura del episodio T1 y que, tras aprender la
+    pareja durante la ausencia, `pa0` sigue valiendo el prototipo de entonces."""
+    t, _, obs = partner_lost_near(0, lost_s=6.0)
+    frames = detections(cam, t, obs, shuffle_seed=0, tag_origin=True)
+    add_descriptors(frames, "ruidosos", 0, 4)
+    add_ankle_noise(frames, 2.0, 0)
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    at_open = None
+    for fd in frames[: MEET_STOP_END + round(5.5 * FPS)]:
+        tr.update(fd)
+        ep = tr._episodes.get("T1")
+        if ep is not None and at_open is None and ep.pa0 is not None:
+            for live, copy_ in ((tr.tracks["P1"].embedding, ep.pa0), (tr.tracks["P2"].embedding, ep.pb0)):
+                assert copy_ is not live and not np.shares_memory(copy_, live)
+            at_open = (ep.pa0.copy(), ep.pb0.copy())
+    ep = tr._episodes["T1"]
+    assert np.array_equal(ep.pa0, at_open[0]) and np.array_equal(ep.pb0, at_open[1])
+    # la pareja aprendió durante la ausencia (alguno de los dos vivos cambió) y las copias no
+    assert not (np.array_equal(tr.tracks["P1"].embedding, ep.pa0) and np.array_equal(tr.tracks["P2"].embedding, ep.pb0))
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0])
+def test_t249_swap_lost_learn_s_must_be_positive(calib, bad):
+    with pytest.raises(ValueError):
+        PlayerTracker(calib, swap_lost_learn_s=bad)
+    PlayerTracker(calib, swap_lost_learn_s=float("inf"))
 
 
 # ---------------------------------------------------------------------- (1) aislamiento de `_learn` con un track ausente

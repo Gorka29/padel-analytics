@@ -35,7 +35,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
          La evidencia mínima se da en segundos (`swap_min_obs_s`) y se convierte con el periodo medido en
          `fd.t` (T-243 (9)); un track perdido más de `max_missing_s` no bloquea el aprendizaje de los demás
          (aislamiento de `_learn`, T-243 (1)) pero SÍ mantiene abierto el episodio con su compañero (revisión de
-         T-243, H1); una detección sin descriptor recibe el coste mediano de la fila, ni premio ni castigo
+         T-243, H1). Pasados `swap_lost_learn_s` desde la última asignación de ese compañero, su pareja vuelve a
+         aprender, pero el episodio decide con los prototipos copiados al abrirse y, si intercambia, los restaura
+         (T-249); una detección sin descriptor recibe el coste mediano de la fila, ni premio ni castigo
          (T-243 (7));
        - dos compañeros presentes a menos de `appearance_mate_neutral_m` (0,5 m) en el fotograma anterior que se
          disputan dos detecciones admisibles a menos de esa distancia entre sí tienen la misma fila de coste de
@@ -68,7 +70,7 @@ from padel.court import (
     in_court,
     side_of,
 )
-from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection
+from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection, partner_of
 
 INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 m)
 
@@ -188,6 +190,12 @@ class _Episode:
     ev: list[tuple[int, float]] = field(default_factory=list)  # (fotograma, evidencia de intercambio)
     sep_t: float | None = None  # desde cuándo están separados (None = cerca)
     post_from: int = 0  # índice en `ev` donde empieza la evidencia "posterior" (ya separados)
+    # Copia de los prototipos (y su `n_emb`) al abrir el episodio (T-249): la evidencia y las guardas del cierre usan
+    # la copia, y un intercambio la restaura. Sin tope, con el episodio abierto el prototipo vivo no cambia.
+    pa0: np.ndarray | None = None
+    pb0: np.ndarray | None = None
+    na0: int = 0
+    nb0: int = 0
 
 
 @dataclass
@@ -239,8 +247,12 @@ class PlayerTracker:
         swap_post_s: float = 0.5,  # s separados para cerrar el episodio
         swap_min_obs_s: float = 1 / 3,  # s de evidencia posterior mínimos para intercambiar (T-243 (9): antes 10 fotogramas)
         swap_min_mean: float = 0.1,  # evidencia media posterior mínima
+        # s sin asignar al compañero, con episodio abierto, tras los que su pareja vuelve a aprender (T-249); inf = nunca
+        swap_lost_learn_s: float = 4.5,
         appearance_mate_neutral_m: float = 0.5,  # compañeros a menos de esto: la apariencia no decide entre ellos (T-247)
     ):
+        if not swap_lost_learn_s > 0:
+            raise ValueError(f"swap_lost_learn_s debe ser > 0 (inf vale), no {swap_lost_learn_s!r}")
         self.calib = calib
         # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
         self.cam = None
@@ -273,6 +285,7 @@ class PlayerTracker:
         self.swap_post_s = swap_post_s
         self.swap_min_obs_s = swap_min_obs_s
         self.swap_min_mean = swap_min_mean
+        self.swap_lost_learn_s = swap_lost_learn_s
         self.appearance_mate_neutral_m = appearance_mate_neutral_m
         self._episodes: dict[str, _Episode] = {}  # por pareja (clave de TEAMS)
         self.swaps: list[tuple[str, int, int]] = []  # intercambios decididos: (pareja, fotograma de cambio, de cierre)
@@ -413,6 +426,17 @@ class PlayerTracker:
                 finite = cost < INF_COST
                 cost[finite] += self._appearance_cost(pids, dets, pre_pos, absent, finite)[finite]
             rows, cols = linear_sum_assignment(cost)
+            # T-249: identidades cuyo compañero no se ha asignado en este fotograma y lleva más de `swap_lost_learn_s`
+            # sin asignarse: su pareja vuelve a aprender aunque el episodio siga abierto. Se calcula ANTES del bucle (no
+            # depende del orden de `pids`): en el fotograma en que el compañero reaparece ya está en `matched`.
+            mate_lost: frozenset[str] = frozenset()
+            if any_emb:
+                matched = {pids[i] for i, j in zip(rows, cols) if cost[i, j] < INF_COST}
+                mate_lost = frozenset(
+                    p for p in pids
+                    if partner_of(p) not in matched
+                    and fd.t - self.tracks[partner_of(p)].last_t > self.swap_lost_learn_s
+                )
             for i, j in zip(rows, cols):
                 if cost[i, j] >= INF_COST:
                     continue
@@ -427,7 +451,7 @@ class PlayerTracker:
                 tr.last_t = fd.t
                 if emb is not None:
                     assigned[tr.pid] = emb
-                    self._learn(tr, emb, j, dets, pre_pos, absent)
+                    self._learn(tr, emb, j, dets, pre_pos, absent, mate_lost)
                 result[tr.pid] = (float(xy[0]), float(xy[1]))
 
         if has_proto or assigned:
@@ -500,13 +524,16 @@ class PlayerTracker:
     def _in_episode(self, pid: str) -> bool:
         return any(pid in TEAMS[team] for team in self._episodes)
 
-    def _learn(self, tr: _Track, emb: np.ndarray, j: int, dets, pre_pos, absent=frozenset()) -> None:
+    def _learn(self, tr: _Track, emb: np.ndarray, j: int, dets, pre_pos, absent=frozenset(),
+               mate_lost=frozenset()) -> None:
         """Actualiza el prototipo sólo con asociaciones fiables: nadie más cerca (detecciones ni
         tracks, `appearance_iso_m`) y fuera de un episodio de ambigüedad. Media incremental
         (peso 1/n, n ≤ `appearance_n_max`). Un track ausente (`absent`: perdido más de `max_missing_s`) no
         cuenta en el aislamiento: su posición rancia no dice dónde está (T-243 (1)). Si la media sale nula
-        (descriptor antipodal con n = 2) no se aprende nada (T-243 (12))."""
-        if self._in_episode(tr.pid):
+        (descriptor antipodal con n = 2) no se aprende nada (T-243 (12)). Con el episodio de su pareja abierto no
+        aprende, salvo que esté en `mate_lost` (su compañero lleva más de `swap_lost_learn_s` sin asignarse, T-249);
+        el resto de guardas (aislamiento, norma) se mantienen."""
+        if self._in_episode(tr.pid) and tr.pid not in mate_lost:
             return
         xy = dets[j][0]
         if any(m != j and float(np.linalg.norm(d[0] - xy)) < self.appearance_iso_m for m, d in enumerate(dets)):
@@ -535,8 +562,12 @@ class PlayerTracker:
         las identidades desde el punto de cambio más verosímil (`_close_episode`). Un compañero ausente
         (> `max_missing_s`) NO cierra el episodio: se queda abierto hasta que reaparece y se separan, porque la
         evidencia posterior es la que corrige el intercambio geométrico de la parada (revisión de T-243, H1:
-        cerrarlo sin evidencia subía `origin` de 362 a 2698 fotogramas). Limitación conocida: un compañero que
-        no vuelve nunca mantiene el episodio abierto y su pareja no aprende (ver `docs/progress/T-243.md`)."""
+        cerrarlo sin evidencia subía `origin` de 362 a 2698 fotogramas). Un compañero que no vuelve ya no deja a su
+        pareja sin aprender (T-249): pasados `swap_lost_learn_s` desde su última asignación, la pareja aprende
+        (`mate_lost` en `update`) con el episodio todavía abierto. Para que eso no contamine la decisión, el episodio
+        copia al abrirse los prototipos y su `n_emb` (`pa0`, `pb0`, `na0`, `nb0`): la evidencia y las guardas del
+        cierre usan la copia, y si se decide un intercambio `_close_episode` la restaura (lo aprendido en la
+        ausencia venía de la etiqueta equivocada). El coste de asignación sí usa el prototipo vivo."""
         idx = len(self._times)  # índice del fotograma que se va a grabar
         for team, (a, b) in TEAMS.items():
             ta, tb = self.tracks[a], self.tracks[b]
@@ -547,13 +578,15 @@ class PlayerTracker:
             if ep is None:
                 if dist >= self.swap_amb_m:
                     continue
-                ep = self._episodes[team] = _Episode(start=idx)
+                ep = self._episodes[team] = _Episode(
+                    start=idx, pa0=None if ta.embedding is None else ta.embedding.copy(),
+                    pb0=None if tb.embedding is None else tb.embedding.copy(), na0=ta.n_emb, nb0=tb.n_emb)
             if dist >= self.swap_amb_m:
                 if ep.sep_t is None:
                     ep.sep_t, ep.post_from = fd.t, len(ep.ev)
             else:
                 ep.sep_t = None  # vuelven a acercarse: lo posterior se pone a cero
-            pa, pb = ta.embedding, tb.embedding
+            pa, pb = ep.pa0, ep.pb0
             if pa is not None and pb is not None and a in assigned and b in assigned:
                 ea, eb = assigned[a], assigned[b]
                 ep.ev.append((idx, float(ea @ pb + eb @ pa - ea @ pa - eb @ pb)))
@@ -573,14 +606,16 @@ class PlayerTracker:
         return max(2, round(self.swap_min_obs_s / float(np.median(dts))))
 
     def _close_episode(self, team: str, ep: _Episode, result, bbs) -> None:
+        """Decide con la copia de apertura de los prototipos; si intercambia, además de pos/vel/last_t y la historia
+        restaura prototipos y `n_emb` a la copia (T-249). Sin intercambio se conserva lo aprendido."""
         del self._episodes[team]
         a, b = TEAMS[team]
         ta, tb = self.tracks[a], self.tracks[b]
-        pa, pb = ta.embedding, tb.embedding
+        pa, pb = ep.pa0, ep.pb0  # copia de apertura: lo aprendido durante una ausencia no decide (T-249)
         post = [e for _, e in ep.ev[ep.post_from:]]
         if pa is None or pb is None or 1.0 - float(pa @ pb) < self.appearance_sep_lo:
             return
-        if min(ta.n_emb, tb.n_emb) < self.appearance_warm:
+        if min(ep.na0, ep.nb0) < self.appearance_warm:
             return  # prototipos inmaduros (p. ej. compañeros juntos desde el inicio): no se decide
         if len(post) < self._swap_min_obs(ep.start) or float(np.mean(post)) <= self.swap_min_mean:
             return
@@ -599,6 +634,10 @@ class PlayerTracker:
             bbs[a] = bb_
         if ba is not None:
             bbs[b] = ba
+        # lo aprendido durante la ausencia venía de la detección que seguía a ese track, que el intercambio dice que era
+        # la del compañero: etiqueta equivocada; se restaura la copia de apertura (T-249)
+        ta.embedding, ta.n_emb = ep.pa0, ep.na0
+        tb.embedding, tb.n_emb = ep.pb0, ep.nb0
         self.swaps.append((team, s, len(self._times)))
 
     def _record(self, fd: FrameDetections, result, bbs) -> None:
