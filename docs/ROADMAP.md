@@ -453,9 +453,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (a) En `coinciden` 0, 1 y 2 px, la media de casos con error con apariencia (8 realizaciones) es ≤ la de la geometría
   en cada celda. Se mide en 0–19 (geometría hoy: 3 / 20 / 20) y, como reserva de QA que el desarrollador no mide, en
   20–59 y en 60–99.
-  (b) (SE), con una tolerancia decidida por el PO: la media de `origen` de una celda puede subir frente a `main`
-  **como mucho 0,25 casos** (2 de 160, lo que subía X = 0,5 en `coinciden` 2 px), siempre que la regla (b2) siga en
-  «merece la pena» en 20–59 **y** en 60–99. La media de casos con error no sube en ninguna celda.
+  (b) (SE), con una tolerancia propuesta por el PO y aceptada por el usuario (2026-12-11): la media de `origen` de
+  una celda puede subir frente a `main` **como mucho 0,25 casos** (2 de 160, lo que subía X = 0,5 en `coinciden`
+  2 px), siempre que la regla (b2) siga en «merece la pena» en 20–59 **y** en 60–99. La media de casos con error
+  no sube en ninguna celda.
   (c) `test_f13_known_limitation_mates_stopped_together_flip_labels` se invierte: con apariencia, casos con error ≤
   geometría en las semillas 0–7 (hoy 8 frente a 2).
 - [ ] T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243) (deps: T-002)
@@ -473,6 +474,50 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Reserva de QA, semillas 3–9: (a) se cumple, y `origen` entre compañeros no sube frente a `main` en ninguna semilla.
   (e) (SE); `test_both_teams_change_sides` y `SIDE_CHANGE_LANES` no cambian; la parte de limitación conocida del test
   F3b se invierte (retraso ≤ 1 s).
+  **Groom (PO, 2026-12-12): se parte (opción O1 del diseño).** El TL marcó `docs/designs/T-248.md` como bloqueado
+  (rama `task/T-248-companero-oculto-fuera`, b6e8510) con una medida que contradice el supuesto de la tarea: el
+  retraso de (a) sí sale de la oclusión (P2 fuera de las líneas, NaN en 328–334, hueco de 0,267 s > `outside_max_gap_s`
+  = 0,2 s), pero los 800 fotogramas de (b) no: salen de dos cruces entre compañeros **sin** oclusión (A, fotograma 287,
+  0,15 m; C, fotogramas 366–374, 0,27 m) que la geometría fotograma a fotograma no resuelve con 2 px. Arreglar el hueco
+  cumple (a) (retraso de T1 0,133 s en 0–2, ≤ 0,2 s en 3–9) y deja `origen` 0–2 en 17 → 686 / 783 → 127 / 0 → 0 (Σ 800
+  → 813). (a) y (b) no caben en un cambio acotado. Decisión del PO:
+  - T-248 se queda con (a), (c), (e) y la parte de cambio de lado de (d). (b) y la parte de `origen` de (d) pasan a la
+    tarea nueva T-253 (abajo).
+  - **Retroceso aceptado de forma expresa por el PO**, sólo en el escenario F3b y hasta T-253: `origen` entre
+    compañeros con geometría puede subir por semilla (medido: 0, 3, 5 y 9), porque la cifra de hoy en la semilla 0 es
+    suerte (P2 sigue perdido durante el cruce C), no un acierto, y en conjunto 0–9 baja (6412 → 4767 medidos por el
+    TL). F3b no forma parte de (SE), que se exige entero. Tope del retroceso: el de (b') y (d') de abajo.
+  - Se descarta O2 dentro de T-248 (mecanismo geométrico nuevo, toca el invariante «Apariencia opcional en el tracker»
+    y pide ADR: va a T-253) y O3 (cambiar el escenario escondería un modo de fallo real).
+  **Criterio vigente (sustituye a (a)–(e) de arriba).** Escenario `_f3b_scenario()` de
+  `tests/test_tracking_appearance_failures.py`, 2 px, geometría = `PlayerTracker(calib)` sin apariencia:
+  (a') Con la geometría, el cambio de lado de T1 y el de T2 se detectan a ±1 s de `cross_t` en las semillas 0–2; con
+  apariencia, en las 27 ejecuciones (9 realizaciones × semillas 0–2).
+  (b') `origen` entre compañeros con geometría, al diario por semilla (0–2) con `main` al partir al lado. Tope del
+  retroceso aceptado: suma 0–2 ≤ 830 (`main` 800; medido 813).
+  (c') 0 fotogramas con la detección de un rival (`_rival_origin`) en todas las ejecuciones de (a').
+  (d') Reserva de QA, semillas 3–9, geometría: cambio de lado de T1 y T2 a ±1 s en las 7; suma de `origen` entre
+  compañeros en 3–9 ≤ la de `main` al partir (hoy 5612; medido 3954); `_rival_origin` por semilla ≤ `main` (hoy 734
+  fotogramas en las semillas 4 y 5, sin cambio de lado detectado).
+  (e') (SE); `test_both_teams_change_sides`, `SIDE_CHANGE_LANES`, `test_player_lost_outside_lines_recovers_inside` y
+  `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
+  se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
+  de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
+  **Tarea nueva T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b)**
+  (PO, groom del sprint 23, 2026-12-12; alta pendiente de su clave de Jira, sin casilla; deps: T-248; cuando tenga
+  clave va en su propia línea con casilla debajo de T-248, con `deps: T-248`). Sale de la partición de T-248. Hoy sólo la
+  apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
+  del movimiento y sin apariencia, lo que toca el invariante «Apariencia opcional en el tracker» y pide ADR (lo
+  decide el TL en su diseño). Varias rondas y resultado incierto: si el TL lo ve inviable, lo dice con medida y el PO
+  replantea. Todo en CPU. «`main`» es `main` al partir (con T-248 mergeada). Criterio, en `_f3b_scenario()`, 2 px:
+  (a) `origen` entre compañeros con geometría, sumado en las semillas 0–2, ≤ 80 (hoy 800 en `main` antes de T-248; 813
+  medido con su ventana), sin que suba frente a `main` en ninguna semilla. Con apariencia (9 realizaciones), ninguna
+  ejecución por encima de la geometría de su semilla.
+  (b) Reserva de QA, semillas 3–9: `origen` entre compañeros no sube frente a `main` en ninguna semilla, y la suma
+  3–9 ≤ la mitad de la de `main`.
+  (c) (a') y (c') de T-248 siguen cumpliéndose; (SE).
+  (d) `test_two_partners_missing_while_crossing` y los cuatro ficheros de tests del tracker en verde sin tocar sus
+  aserciones (subir `vel_smoothing` a 0,8 rompía 12 de ellos y no vale como arreglo).
 - [x] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
   Resultado: `swap_lost_learn_s = 4.5` + copia de prototipos en el episodio. (a) la pareja aprende a 4,53–4,63 s de la
   última detección del compañero en las 20 semillas (antes: nunca); (b) `origin` de 6 y 10 s idéntico a `main` en las 80
@@ -1698,6 +1743,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ella), comprobado en el test de (b);
   (e) sin relajar aserciones de `tests/test_harness_lanes.py` ni de los demás `tests/test_harness_*.py`, sin `xfail`,
   `skip` ni reintentos como único arreglo; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+- [ ] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
+  Alta (PO, 2026-12-11, SCRUM-144, pedida por el usuario). Fuera del sprint 23; entra en un sprint por el PO.
+  Origen (hechos observados): (1) cuando el revisor de PR pide sólo cambiar título o descripción (PR #108 de T-244 el
+  2026-12-10; PR #117 el 2026-12-11), ni el desarrollador ni el PO del bucle pueden ejecutar `gh pr edit` (no está
+  permitido en `claude -p`): el paso acaba `blocked`, la tarea se aparta tras 2 fallos con la misma huella y una
+  persona tuvo que hacer el `gh pr edit`; (2) si se arregla sólo título/cuerpo y se quita `pr-changes` sin cambiar la
+  cabeza, el veredicto CHANGES-REQUESTED sigue ligado al mismo SHA: la fila 14 sólo dispara con
+  `verdictAtHead is None` y la 12 necesita `pr-changes`, así que ninguna fila vuelve a lanzar la revisión (punto
+  muerto en #108; una persona lanzó el revisor a mano). El mecanismo lo decide el TL en `docs/designs/T-252.md`. Sin
+  GPU ni red. Criterio:
+  (a) script `scripts/harness/pr_meta.py N --title … --body-file …` (análogo a `pr_labels.py`) que cambia título y/o
+  cuerpo de un PR; test en `tests/test_harness_*.py` con `gh` simulado que comprueba la orden exacta enviada a `gh`,
+  que rechaza un PR inexistente o sin argumentos con salida distinta de 0 y que no toca otros campos del PR;
+  (b) la tabla de decisión (`snapshot.py`) vuelve a lanzar la revisión de PR (fila existente o una nueva equivalente)
+  cuando el título/cuerpo cambió después del último veredicto con la cabeza igual; test que reproduce el punto muerto
+  de #108 (veredicto CHANGES-REQUESTED en el SHA de cabeza, sin `pr-changes`, cuerpo editado después) y falla contra
+  `main` en 24bdf8d (control negativo anotado en `docs/progress/T-252.md`); otro test demuestra que sin edición
+  posterior al veredicto no se relanza la revisión y que se respeta el máximo de rondas de revisión de
+  `.claude/harness.json` (sin bucle infinito);
+  (c) prompts/comandos del desarrollador y del PO (`.claude/agents/`, `.claude/commands/`) indican usar `pr_meta.py`
+  para cambios de título/cuerpo; como `.claude/settings.json` es una guarda humana, la regla `allow` necesaria va
+  propuesta en `scripts/harness/proposed/` (`settings.patch.json`, y `guard_bash.py` si hace falta) para que la
+  aplique una persona con `apply_guard_update.sh`; la tarea no se da por hecha sin esa propuesta en el PR (si los
+  prompts también son guarda, van propuestos igual y se anota en el diario);
+  (d) sin relajar aserciones de los `tests/test_harness_*.py` existentes, sin `xfail` ni `skip`; gate verde
+  (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
