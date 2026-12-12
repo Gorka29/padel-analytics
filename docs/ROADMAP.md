@@ -2040,6 +2040,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - T-040, T-041 (extracción para CVAT y conversión) → absorbidas por T-121 y T-131.
 - T-042, T-044 (entrenamientos y benchmark) → T-140, T-141, T-132/T-134. T-043 se mantiene (F3).
 - T-045 (preentrenar la pelota con los datasets públicos de Roboflow `padel-ball` y `detection-balls`,
-  comparando con CVZone: mAP50 0,685) → candidato de datos para T-140; licencias como en T-103.
+  con el mAP50 0,685 que anuncia CVZone sólo como referencia cualitativa no verificada) → candidato de datos para T-140; licencias como en T-103.
 - T-050, T-051 (jobs y RunPod) → `gpuq` (T-161, T-162); desde ADR-015 (2026-11-30) RunPod es el host principal
   de la cola en la fase 0 y el PC con la 3080 queda aplazado.

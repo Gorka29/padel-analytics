@@ -25,7 +25,7 @@ Pasos aplicados a cada repositorio:
 - No se ha ejecutado código externo ni cargado ningún peso. Los pesos `.pt`/`.pth` son pickles y ejecutan
   código al cargarse.
 - No hay GPU en el entorno de auditoría.
-- No se ha accedido a CVZone, que es de pago.
+- No se ha accedido a CVZone, que es de pago (resuelto en T-101, 2026-12-12: ver su sección en P0).
 
 Por tanto, ninguna métrica de terceros de este documento está reproducida por nosotros.
 
@@ -33,9 +33,13 @@ Por tanto, ninguna métrica de terceros de este documento está reproducida por 
 
 Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/research/run_audit.sh`.
 
+> **Nota (T-101, 2026-12-12):** la tabla generada y `research/inventory/{candidates,repos}.json` son anteriores
+> a T-101 y siguen marcando cvzone-padel como `not_accessible` / `access: paid`. El estado vigente es el de
+> la sección de CVZone en P0: auditado sin ejecutar, condiciones propietarias que impiden reutilizarlo.
+
 | Repo | Prior. | SHA analizado | Último commit | Licencia (fichero) | .py / LOC | Ficheros test | CI | Pesos en repo |
 |---|---|---|---|---|---|---|---|---|
-| cvzone-padel | P0 | — | — | sin acceso (de pago) | — | — | — | — |
+| cvzone-padel | P0 | — | — | propietaria (CV Academy; auditado en T-101, no reutilizable) | — | — | — | — |
 | padex | P0 | `d1b95137ea` | 2026-03-10 | GPL-3.0 | 60 / 12 488 | 18 | no | — (GitHub Releases) |
 | padeltracker | P0 | `176f47ca22` | 2026-04-06 | **ninguna** | 12 / 2 669 | 3 | no | `padel_ball_best.pt` 6,3 MB |
 | padel-cv-pipeline | P0 | `f6ba8ee71b` | 2026-01-06 | **ninguna** (sólo badge "MIT") | 29 / 7 133 | 1 (vacío) | no | — |
@@ -61,7 +65,7 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
 
 ### CVZone — Real Time Padel Analysis
 
-- **Estado:** sin acceso. El código y los modelos están tras la membresía de CV Academy, y `www.computervision.zone`
+- **Estado:** auditado en T-101 (ver «Resuelto» abajo). En esta auditoría inicial (2026-11-29) no había acceso: el código y los modelos están tras la membresía de CV Academy, y `www.computervision.zone`
   tampoco era accesible desde el entorno de auditoría.
 - **Anunciado [A]** (vídeo de YouTube y web): YOLO11, BoT-SORT, OpenCV, detección de pelota, impactos por
   audio, estadísticas y segmentación de puntos, en tiempo real.

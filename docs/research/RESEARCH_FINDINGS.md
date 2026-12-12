@@ -9,7 +9,8 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
    - Padex: broadcast, offline, GPL-3.0.
    - PadelTracker: sin licencia, métricas con fuga.
    - padel-cv-pipeline: sin licencia y con pesos NC-SA.
-   - CVZone: no auditable todavía.
+   - CVZone: auditado en T-101 (2026-12-12); las condiciones de CV Academy impiden reutilizarlo (sólo uso
+     personal no comercial, sin modificar ni redistribuir).
 2. **10 de los 15 repos públicos no tienen licencia alguna** (11 contando PadelVic, sólo investigación). Legalmente no podemos reutilizar ni su código ni sus pesos.
 3. **No existe ningún peso público de pelota de pádel con licencia utilizable.** Entrenar el nuestro es inevitable.
 4. **Las métricas de pelota publicadas no son fiables ni comparables:**
@@ -67,4 +68,5 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
   T-141). De Reddit: ninguna cifra utilizable (91 % sin protocolo; F1 0,95 in-sample); confirman la calibración
   manual, el audio como vía de golpes y que el fin de punto necesita revisión humana (hallazgo 9). Pendiente: T-234
   (convención de `location_m` y conteos) y T-235 (auditoría manual de la GT de pelota).
-- **CVZone:** de pago.
+- **CVZone:** de pago. Resuelto en T-101 (2026-12-12): el usuario aportó el zip y las condiciones; código
+  auditado sin ejecutar (`docs/ANALISIS_CVZONE.md`), no reutilizable (ver Q2).
