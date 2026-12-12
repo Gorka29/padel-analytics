@@ -8,7 +8,11 @@ Formato (lo leen el harness y los humanos):
   - `#gpu`: necesita la RTX 3080 o la cloud.
   - `#data`: necesita vídeo o etiquetas reales.
   - `#human`: necesita una decisión o acción humana.
-  - `#hold`: congelada hasta tener la baseline técnica (Fase 0).
+  - `#hold`: congelada a propósito; el bucle no la toca hasta que el usuario la descongele.
+    **Descongelado (PO, 2026-12-12, decisión del usuario recogida en el PR #129):** respondiendo a la acción
+    «Descongelar `#hold`» del cierre del sprint 23 (`docs/progress/sprint-23.md`), el usuario quitó `#hold` de
+    todas las tareas salvo T-107, que lo conserva porque es el permiso por escrito del dataset de Decorte y sólo
+    aplica al pasar a producto. Las tareas descongeladas conservan `#gpu`, `#data`, `#human` y sus dependencias.
 
 El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--allow`. El orden importa:
 `backlog.py next` devuelve la primera tarea elegible de arriba abajo.
@@ -72,7 +76,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   4 esquinas exteriores; poco viable con nuestra cámara (esquinas cercanas fuera de imagen, Hough engañado por
   cristales y red, validación débil). Lo aprovechable, como idea propia: refinado por modelo de líneas y detección
   de movimiento de la cámara → T-111.
-- [ ] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034) #hold
+- [ ] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034)
   Origen: T-110. Desde la calibración manual, proyectar las líneas conocidas (fondos, saque, central, laterales),
   buscar los bordes blancos a lo largo de su normal y reajustar la homografía con pérdida robusta; comparar
   periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
@@ -521,10 +525,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
   se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
   de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
-  **Tarea nueva T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b)**
-  (PO, groom del sprint 23, 2026-12-12; alta pendiente de su clave de Jira, sin casilla; deps: T-248; cuando tenga
-  clave va en su propia línea con casilla debajo de T-248, con `deps: T-248`). Sale de la partición de T-248. Hoy sólo la
-  apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
+- [ ] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+  Alta (PO, groom del sprint 23, 2026-12-12; clave de Jira SCRUM-146 creada el 2026-12-12 con el visto bueno del
+  usuario). Sale de la partición de T-248. Hoy sólo la apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
   del movimiento y sin apariencia, lo que toca el invariante «Apariencia opcional en el tracker» y pide ADR (lo
   decide el TL en su diseño). Varias rondas y resultado incierto: si el TL lo ve inviable, lo dice con medida y el PO
   replantea. Todo en CPU. «`main`» es `main` al partir (con T-248 mergeada). Criterio, en `_f3b_scenario()`, 2 px:
@@ -541,9 +544,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
   (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
   (`docs/progress/T-247.md`).
-  **Tarea nueva T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su
-  identidad con un hueco de 0,2 s** (alta del desarrollador en la revisión de T-248, 2026-12-12; sin casilla de sprint
-  ni clave de Jira; deps: T-248). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
+- [ ] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
+  Alta del desarrollador en la revisión de T-248, 2026-12-12 (clave de Jira SCRUM-148 creada el 2026-12-12 con el
+  visto bueno del usuario). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
   ≤ ~1,1 m del jugador ocluido (P1 en x = 0,5 y la persona en x = −0,5, o P1 en 0,3 y la persona en −0,8) y un hueco
   de sólo 6 fotogramas (0,2 s), la persona se queda con la identidad de P1 (~85 fotogramas lejos, hueco sin NaN). Es la
   ventana de `outside_max_gap_s` = 0,2 s de hoy, no la de T-248: O1 no lo cambia. T-248 pone su control a 1,3 m, donde
@@ -577,9 +580,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Con ausencia de 6 y 10 s y el compañero que vuelve, `origen` por semilla ≤ `main` medido al partir (tabla en el
   diario).
   (c) (SE).
-  **Tarea nueva T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve** (alta del
-  desarrollador en la revisión de T-249, 2026-12-12; sin casilla de sprint ni clave de Jira; deps: T-249). Sale de la
-  revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
+- [ ] T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve (deps: T-249)
+  Alta del desarrollador en la revisión de T-249, 2026-12-12 (clave de Jira SCRUM-147 creada el 2026-12-12 con el
+  visto bueno del usuario). Sale de la revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
   aprende la apariencia del otro; `_weight_eff` (separación mínima entre los cuatro prototipos) baja a 0 en 2 de 20
   semillas (6 y 7; con `swap_lost_learn_s=inf` valen 1,565 y 2,000) y la apariencia queda apagada para TODO el
   tracker (también para T2) mientras el compañero no vuelva, porque no hay cierre del episodio que restaure la copia.
@@ -1234,30 +1237,30 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F1 — Analítica de jugadores (en espera de la baseline)
 
-- [ ] T-010 — Suavizado de trayectorias e interpolación de huecos cortos de jugadores (deps: T-002) #hold
-- [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010) #hold
+- [ ] T-010 — Suavizado de trayectorias e interpolación de huecos cortos de jugadores (deps: T-002)
+- [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
   Ignorar jitter (< 0,1 m/fotograma tras suavizado). Test con trayectoria conocida ±2 %.
-- [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010) #hold
-- [ ] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010) #hold
-- [ ] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012) #hold
-- [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014) #hold
+- [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
+- [ ] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010)
+- [ ] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012)
+- [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014)
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
-- [ ] T-020 — Simulador de rallies completos: 4 jugadores + pelota con golpes alternos, botes, paredes y fin de punto (deps: T-003) #hold
-- [ ] T-021 — Golpes por jugador, velocidad estimada y zonas de impacto (rejilla por mitad) (deps: T-020) #hold
-- [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020) #hold
+- [ ] T-020 — Simulador de rallies completos: 4 jugadores + pelota con golpes alternos, botes, paredes y fin de punto (deps: T-003)
+- [ ] T-021 — Golpes por jugador, velocidad estimada y zonas de impacto (rejilla por mitad) (deps: T-020)
+- [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
-- [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002) #hold
+- [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
   golpes realistas pasa de 45 % (2D actual) a 99 % de botes y de 48 % a 99 % de paredes.
-- [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014) #hold
+- [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.
-- [ ] T-026 — Inicio y fin de rally por reglas de tiempo (fin tras 2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe) como base de T-022 (deps: T-020) #hold
+- [ ] T-026 — Inicio y fin de rally por reglas de tiempo (fin tras 2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe) como base de T-022 (deps: T-020)
   Criterio en rallies simulados con huecos de detección: ≥ 95 % de rallies segmentados con ±0,5 s.
-- [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003) #hold
+- [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
   Criterio: criterio de T-003 con arrastre realista (Cd≈0,55, pelota de 57 g y 6,5 cm) y con 2 cámaras distintas.
@@ -2033,14 +2036,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
-- [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu #hold
-- [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-140) #gpu #hold
-- [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032) #hold
-- [ ] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032) #hold
-- [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu #hold
-- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data #hold
+- [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu
+- [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-140) #gpu
+- [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032)
+- [ ] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032)
+- [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
+- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
-- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005) #hold
+- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
   resultado que el lector actual en un test de ida y vuelta.
@@ -2049,10 +2052,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
   pistas se cuelan. Tests con audio sintético que incluya golpes de una pista vecina (más débiles y
   sin pelota cerca de un jugador): el audio nunca decide solo un golpe.
-- [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036) #hold
+- [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036)
   El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
   que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
-- [ ] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007) #hold
+- [ ] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
   la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm
   (máx. 11); cámara en esquina → 19 cm (máx. 27); tobillo a 5 u 11 cm en vez de 8 → ~7 cm (máx. 12);
@@ -2062,8 +2065,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F5 — Orquestación y tiempo real (en espera)
 
-- [ ] T-052 — Modo near-real-time: RTSP → segmentos de N s → estadísticas incrementales (deps: T-033, T-162) #hold
-- [ ] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015) #hold
+- [ ] T-052 — Modo near-real-time: RTSP → segmentos de N s → estadísticas incrementales (deps: T-033, T-162)
+- [ ] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
 
 ## F6 — Camino a SaaS (no empezar sin decisión humana)
 
