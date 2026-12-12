@@ -39,8 +39,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
          (aislamiento de `_learn`, T-243 (1)) pero SÍ mantiene abierto el episodio con su compañero (revisión de
          T-243, H1). Pasados `swap_lost_learn_s` desde la última asignación de ese compañero, su pareja vuelve a
          aprender, pero el episodio decide con los prototipos copiados al abrirse y, si intercambia, los restaura
-         (T-249); una detección sin descriptor recibe el coste mediano de la fila, ni premio ni castigo
-         (T-243 (7));
+         (T-249); la puerta de separación (`_weight_eff`) también usa la copia mientras el episodio está abierto,
+         para que lo aprendido en la ausencia no apague la apariencia de la otra pareja (T-254); una detección sin
+         descriptor recibe el coste mediano de la fila, ni premio ni castigo (T-243 (7));
        - dos compañeros presentes a menos de `appearance_mate_neutral_m` (0,5 m) en el fotograma anterior que se
          disputan dos detecciones admisibles a menos de esa distancia entre sí tienen la misma fila de coste de
          apariencia (la media de las dos): la apariencia no decide entre ellos y lo corrige el episodio al
@@ -501,8 +502,20 @@ class PlayerTracker:
     # ------------------------------------------------------------------ apariencia (T-009)
     def _weight_eff(self) -> float:
         """Peso de la apariencia, apagado si los prototipos de las identidades no se distinguen
-        (descriptores no informativos o ropa igual): con ellos sólo metería ruido."""
-        protos = [tr.embedding for tr in self.tracks.values() if tr.embedding is not None]
+        (descriptores no informativos o ropa igual): con ellos sólo metería ruido.
+
+        T-254: mientras el episodio de una pareja está abierto, sus dos prototipos para esta puerta son la copia de
+        apertura (`pa0`, `pb0`), no los vivos: lo que la pareja aprende tras el tope de T-249 (compañero ausente) puede
+        ser la apariencia del otro y haría caer la separación a 0, apagando la apariencia también de la otra pareja.
+        Antes del tope la copia es idéntica al vivo (nadie aprende con el episodio abierto), así que la salida no
+        cambia. Los `None` se filtran. El coste de asignación (`_appearance_cost`) sigue con el prototipo vivo."""
+        protos = []
+        for team, pids in TEAMS.items():
+            ep = self._episodes.get(team)
+            embs = (ep.pa0, ep.pb0) if ep is not None else tuple(
+                self.tracks[p].embedding for p in pids if p in self.tracks
+            )
+            protos.extend(e for e in embs if e is not None)
         if len(protos) < 2:
             return self.appearance_weight
         sep = 1.0 - max(float(protos[i] @ protos[k]) for i in range(len(protos)) for k in range(i))
@@ -605,7 +618,8 @@ class PlayerTracker:
         (`mate_lost` en `update`) con el episodio todavía abierto. Para que eso no contamine la decisión, el episodio
         copia al abrirse los prototipos y su `n_emb` (`pa0`, `pb0`, `na0`, `nb0`): la evidencia y las guardas del
         cierre usan la copia, y si se decide un intercambio `_close_episode` la restaura (lo aprendido en la
-        ausencia venía de la etiqueta equivocada). El coste de asignación sí usa el prototipo vivo."""
+        ausencia venía de la etiqueta equivocada). El coste de asignación sí usa el prototipo vivo; la puerta de
+        separación (`_weight_eff`) usa la copia mientras el episodio está abierto (T-254)."""
         idx = len(self._times)  # índice del fotograma que se va a grabar
         for team, (a, b) in TEAMS.items():
             ta, tb = self.tracks[a], self.tracks[b]

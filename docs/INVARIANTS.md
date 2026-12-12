@@ -37,7 +37,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   mantiene abierto el episodio con su compañero hasta que reaparece. Pasados `swap_lost_learn_s` desde la última
   asignación del compañero ausente, su pareja vuelve a aprender, pero el episodio decide con los prototipos copiados
   al abrirse y, si intercambia, los restaura: lo aprendido en la ausencia nunca entra en la evidencia del episodio ni
-  sobrevive a un intercambio (T-249). (Cerrar el episodio por la ausencia, sin evidencia, dejaba sin corregir el
+  sobrevive a un intercambio (T-249). Mientras el episodio está abierto, la puerta de separación de prototipos
+  (`_weight_eff`) usa para esa pareja la copia de apertura: lo aprendido en la ausencia no apaga la apariencia del
+  resto del tracker (T-254). (Cerrar el episodio por la ausencia, sin evidencia, dejaba sin corregir el
   intercambio geométrico: `origin` 362 → 2698, revisión de T-243). En un fotograma con descriptores, una detección sin descriptor recibe en cada fila el coste neutro (la
   mediana de la fila sobre las que sí lo traen), ni premio ni castigo; un aprendizaje que dejaría el prototipo con norma
   ≈ 0 no se hace (T-243). Con dos compañeros (ninguno ausente) a menos de `appearance_mate_neutral_m` que se disputan dos detecciones
