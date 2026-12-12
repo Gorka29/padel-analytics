@@ -2033,6 +2033,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
+- [ ] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
+  Hallado en T-227 (2026-12-12): la clave ed25519 de host del pod lleva el comentario `root@buildkitsandbox`; se
+  generó al construir la imagen (`docker/Dockerfile.gpu`) y `setup_host_keys` la guardó tal cual en el volumen, así
+  que todos los pods de esa imagen comparten la misma clave privada de host. Criterio, sin GPU, sin red y sin pods:
+  - la imagen sale sin claves de host (se borran en el build o no se generan), con un test sobre el Dockerfile o el
+    paso de build;
+  - `runpod_start.sh`: si el volumen ya tiene claves en `$REMOTE_DIR/ssh_host_keys/`, las reutiliza como hoy (modo 600
+    en `/etc/ssh`); si no, genera unas nuevas (`ssh-keygen -A` o equivalente) antes de guardarlas e instalarlas. Las
+    privadas nunca se imprimen;
+  - test con directorios temporales: volumen vacío → claves nuevas guardadas; volumen con claves → las mismas; dos
+    volúmenes vacíos → claves distintas; ninguna clave lleva el comentario del build;
+  - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
+    Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
