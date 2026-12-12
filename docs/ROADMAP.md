@@ -474,6 +474,50 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Reserva de QA, semillas 3–9: (a) se cumple, y `origen` entre compañeros no sube frente a `main` en ninguna semilla.
   (e) (SE); `test_both_teams_change_sides` y `SIDE_CHANGE_LANES` no cambian; la parte de limitación conocida del test
   F3b se invierte (retraso ≤ 1 s).
+  **Groom (PO, 2026-12-12): se parte (opción O1 del diseño).** El TL marcó `docs/designs/T-248.md` como bloqueado
+  (rama `task/T-248-companero-oculto-fuera`, b6e8510) con una medida que contradice el supuesto de la tarea: el
+  retraso de (a) sí sale de la oclusión (P2 fuera de las líneas, NaN en 328–334, hueco de 0,267 s > `outside_max_gap_s`
+  = 0,2 s), pero los 800 fotogramas de (b) no: salen de dos cruces entre compañeros **sin** oclusión (A, fotograma 287,
+  0,15 m; C, fotogramas 366–374, 0,27 m) que la geometría fotograma a fotograma no resuelve con 2 px. Arreglar el hueco
+  cumple (a) (retraso de T1 0,133 s en 0–2, ≤ 0,2 s en 3–9) y deja `origen` 0–2 en 17 → 686 / 783 → 127 / 0 → 0 (Σ 800
+  → 813). (a) y (b) no caben en un cambio acotado. Decisión del PO:
+  - T-248 se queda con (a), (c), (e) y la parte de cambio de lado de (d). (b) y la parte de `origen` de (d) pasan a la
+    tarea nueva T-253 (abajo).
+  - **Retroceso aceptado de forma expresa por el PO**, sólo en el escenario F3b y hasta T-253: `origen` entre
+    compañeros con geometría puede subir por semilla (medido: 0, 3, 5 y 9), porque la cifra de hoy en la semilla 0 es
+    suerte (P2 sigue perdido durante el cruce C), no un acierto, y en conjunto 0–9 baja (6412 → 4767 medidos por el
+    TL). F3b no forma parte de (SE), que se exige entero. Tope del retroceso: el de (b') y (d') de abajo.
+  - Se descarta O2 dentro de T-248 (mecanismo geométrico nuevo, toca el invariante «Apariencia opcional en el tracker»
+    y pide ADR: va a T-253) y O3 (cambiar el escenario escondería un modo de fallo real).
+  **Criterio vigente (sustituye a (a)–(e) de arriba).** Escenario `_f3b_scenario()` de
+  `tests/test_tracking_appearance_failures.py`, 2 px, geometría = `PlayerTracker(calib)` sin apariencia:
+  (a') Con la geometría, el cambio de lado de T1 y el de T2 se detectan a ±1 s de `cross_t` en las semillas 0–2; con
+  apariencia, en las 27 ejecuciones (9 realizaciones × semillas 0–2).
+  (b') `origen` entre compañeros con geometría, al diario por semilla (0–2) con `main` al partir al lado. Tope del
+  retroceso aceptado: suma 0–2 ≤ 830 (`main` 800; medido 813).
+  (c') 0 fotogramas con la detección de un rival (`_rival_origin`) en todas las ejecuciones de (a').
+  (d') Reserva de QA, semillas 3–9, geometría: cambio de lado de T1 y T2 a ±1 s en las 7; suma de `origen` entre
+  compañeros en 3–9 ≤ la de `main` al partir (hoy 5612; medido 3954); `_rival_origin` por semilla ≤ `main` (hoy 734
+  fotogramas en las semillas 4 y 5, sin cambio de lado detectado).
+  (e') (SE); `test_both_teams_change_sides`, `SIDE_CHANGE_LANES`, `test_player_lost_outside_lines_recovers_inside` y
+  `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
+  se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
+  de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
+  **Tarea nueva T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b)**
+  (PO, groom del sprint 23, 2026-12-12; alta pendiente de su clave de Jira, sin casilla; deps: T-248; cuando tenga
+  clave va en su propia línea con casilla debajo de T-248, con `deps: T-248`). Sale de la partición de T-248. Hoy sólo la
+  apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
+  del movimiento y sin apariencia, lo que toca el invariante «Apariencia opcional en el tracker» y pide ADR (lo
+  decide el TL en su diseño). Varias rondas y resultado incierto: si el TL lo ve inviable, lo dice con medida y el PO
+  replantea. Todo en CPU. «`main`» es `main` al partir (con T-248 mergeada). Criterio, en `_f3b_scenario()`, 2 px:
+  (a) `origen` entre compañeros con geometría, sumado en las semillas 0–2, ≤ 80 (hoy 800 en `main` antes de T-248; 813
+  medido con su ventana), sin que suba frente a `main` en ninguna semilla. Con apariencia (9 realizaciones), ninguna
+  ejecución por encima de la geometría de su semilla.
+  (b) Reserva de QA, semillas 3–9: `origen` entre compañeros no sube frente a `main` en ninguna semilla, y la suma
+  3–9 ≤ la mitad de la de `main`.
+  (c) (a') y (c') de T-248 siguen cumpliéndose; (SE).
+  (d) `test_two_partners_missing_while_crossing` y los cuatro ficheros de tests del tracker en verde sin tocar sus
+  aserciones (subir `vel_smoothing` a 0,8 rompía 12 de ellos y no vale como arreglo).
 - [ ] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
   Alta (PO, 2026-12-11, SCRUM-143). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
