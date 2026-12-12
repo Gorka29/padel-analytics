@@ -538,6 +538,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Con ausencia de 6 y 10 s y el compañero que vuelve, `origen` por semilla ≤ `main` medido al partir (tabla en el
   diario).
   (c) (SE).
+  **Tarea nueva T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve** (alta del
+  desarrollador en la revisión de T-249, 2026-12-12; sin casilla de sprint ni clave de Jira; deps: T-249). Sale de la
+  revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
+  aprende la apariencia del otro; `_weight_eff` (separación mínima entre los cuatro prototipos) baja a 0 en 2 de 20
+  semillas (6 y 7; con `swap_lost_learn_s=inf` valen 1,565 y 2,000) y la apariencia queda apagada para TODO el
+  tracker (también para T2) mientras el compañero no vuelva, porque no hay cierre del episodio que restaure la copia.
+  Medida de la revisión de T-249, 2026-12-12 (`docs/progress/T-249.md`). SC-b2 no lo ve: allí el compañero vuelve. Puede
+  incluir el M2 del cv-engineer en la revisión de T-249 (no consta en el diario ni en el PR: pedírselo al
+  cv-engineer). Todo en CPU. «`main`» es `main` al partir. Criterio, con `partner_lost_near(s, lost_s=10, tail_s)`,
+  semillas 0–19, 2 px, `ruidosos`, peso 2, tope 4,5 frente a `swap_lost_learn_s=inf`:
+  (a) Medir con `tail_s ≥ 10` (el escenario sigue ≥ 10 s tras la última detección del compañero, hoy `tail_s` 0) y con
+  un cruce de T2 (P3 y P4) durante la ausencia: `origen` de T2, `_weight_eff()` por semilla y fotogramas con la
+  apariencia apagada (`_weight_eff() == 0`), con el tope y con `inf`, tabla por semilla al diario.
+  (b) Si con el tope `origen` de T2 sube frente a `inf` en alguna semilla, o `_weight_eff` es 0 en alguna semilla en que
+  con `inf` no lo es: arreglo que no apague la apariencia de la otra pareja (p. ej. medir la separación sólo entre
+  prototipos de identidades distintas con la copia de apertura del episodio abierto, o por pareja) con las mismas
+  tablas, y (SE). Si no sube y no se apaga, la medida lo cierra como no-problema y el diario la cita.
+  (c) Los cuatro ficheros de tests del tracker en verde sin tocar aserciones; `appearance` sigue en `False`.
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de

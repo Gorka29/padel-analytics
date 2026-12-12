@@ -716,13 +716,15 @@ def test_t249_pair_learns_again_after_the_cap_when_the_mate_never_returns(cam, c
         assert ks_inf == [] and "T1" in tr_inf._episodes, seed
 
 
-# `origin` de `main` (24bdf8d, antes de T-249), ausencias largas con el compañero que vuelve: misma medida que
-# `F1_MAIN_ORIGIN` (semillas 0–19, 2 px, `ruidosos`, `tail_s` 1,5). Tope por semilla.
+# `origin` de `main` con T-247 (08aeade, el `main` contra el que se entrega T-249), ausencias largas con el compañero
+# que vuelve: misma medida que `F1_MAIN_ORIGIN` (semillas 0–19, 2 px, `ruidosos`, `tail_s` 1,5). Tope por semilla.
+# Medido con `swap_lost_learn_s=inf` (equivale a `main` por construcción). Con peso 2, T-247 corrigió las semillas 6 y 9
+# (antes de T-247, en 24bdf8d: 163/166 con 6 s y 283/285 con 10 s); con peso 0 no cambia.
 F1_LONG_MAIN_ORIGIN = {
     (6.0, 0.0): (0, 165, 0, 166, 163, 0, 0, 0, 0, 0, 0, 0, 0, 166, 0, 0, 0, 0, 0, 0),
-    (6.0, 2.0): (0, 0, 0, 0, 0, 0, 163, 0, 0, 166, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    (6.0, 2.0): (0,) * 20,
     (10.0, 0.0): (0, 284, 0, 285, 283, 0, 0, 0, 0, 0, 0, 0, 0, 285, 0, 0, 0, 0, 0, 0),
-    (10.0, 2.0): (0, 0, 0, 0, 0, 0, 283, 0, 0, 285, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    (10.0, 2.0): (0,) * 20,
 }
 
 
@@ -755,6 +757,57 @@ def test_t249_without_swap_what_was_learned_is_kept(cam, calib):
     assert ks and not tr.swaps and "closed" in snap
     pa0 = snap["open"][0]
     assert not np.array_equal(snap["closed"][0], pa0)
+
+
+@pytest.mark.parametrize("order", [("P1", "P2", "P3", "P4"), ("P2", "P1", "P4", "P3")])
+@pytest.mark.parametrize("seed", [0, 1, 6])
+def test_t249_the_mate_that_returns_blocks_the_pair_in_the_reappearance_frame(cam, calib, seed, order):
+    """T-249 (revisión, LOW): 6 s de ausencia (> tope) y P2 vuelve. En el fotograma en que se le asigna, P1 NO aprende
+    (el episodio los vuelve a bloquear), con P1 procesado antes o después que P2 (orden de `pids`)."""
+    t, _, obs = partner_lost_near(seed, lost_s=6.0)
+    frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    add_ankle_noise(frames, 2.0, seed)
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    tr.update(frames[0])  # los tracks se crean con el primer fotograma
+    tr.tracks = {p: tr.tracks[p] for p in order}
+    k_back = MEET_STOP_END + round(6.0 * FPS)  # primer fotograma con P2 observado
+    learned_before, checked = False, False
+    for k, fd in enumerate(frames):
+        if k == 0:
+            continue
+        before = {p: tr.tracks[p].embedding.copy() for p in ("P1", "P2") if tr.tracks[p].embedding is not None}
+        tr.update(fd)
+        if MEET_STOP_END - 1 < k < k_back:
+            learned_before |= any(not np.array_equal(tr.tracks[p].embedding, before[p]) for p in before)
+        if k == k_back:
+            assert tr.tracks["P2"].last_t == fd.t  # se le ha asignado en este fotograma
+            assert all(np.array_equal(tr.tracks[p].embedding, before[p]) for p in before), (seed, order)
+            checked = True
+    assert learned_before and checked  # el contraste: antes de volver sí aprendía
+
+
+def test_t249_episode_copy_does_not_share_memory_with_the_live_prototypes(cam, calib):
+    """T-249 (revisión, LOW): `pa0`/`pb0` son copias (si no, un cambio en sitio del prototipo vivo corrompería la
+    evidencia y la restauración). Se comprueba en el fotograma de apertura del episodio T1 y que, tras aprender la
+    pareja durante la ausencia, `pa0` sigue valiendo el prototipo de entonces."""
+    t, _, obs = partner_lost_near(0, lost_s=6.0)
+    frames = detections(cam, t, obs, shuffle_seed=0, tag_origin=True)
+    add_descriptors(frames, "ruidosos", 0, 4)
+    add_ankle_noise(frames, 2.0, 0)
+    tr = PlayerTracker(calib, appearance=True, appearance_weight=0.0)
+    at_open = None
+    for fd in frames[: MEET_STOP_END + round(5.5 * FPS)]:
+        tr.update(fd)
+        ep = tr._episodes.get("T1")
+        if ep is not None and at_open is None and ep.pa0 is not None:
+            for live, copy_ in ((tr.tracks["P1"].embedding, ep.pa0), (tr.tracks["P2"].embedding, ep.pb0)):
+                assert copy_ is not live and not np.shares_memory(copy_, live)
+            at_open = (ep.pa0.copy(), ep.pb0.copy())
+    ep = tr._episodes["T1"]
+    assert np.array_equal(ep.pa0, at_open[0]) and np.array_equal(ep.pb0, at_open[1])
+    # la pareja aprendió durante la ausencia (alguno de los dos vivos cambió) y las copias no
+    assert not (np.array_equal(tr.tracks["P1"].embedding, ep.pa0) and np.array_equal(tr.tracks["P2"].embedding, ep.pb0))
 
 
 @pytest.mark.parametrize("bad", [0.0, -1.0])
