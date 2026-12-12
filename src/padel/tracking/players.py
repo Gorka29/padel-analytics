@@ -19,7 +19,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
      pasillos, puertas; dentro de `court_margin`) sólo
      continúan un track que se vio hace muy poco y está físicamente al alcance: así un
      jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
-     un jugador que ha dejado de verse.
+     un jugador que ha dejado de verse. Excepción (T-248): un track perdido con su caja solapada con la de otro
+     jugador asignado («ocluido») sigue `occluded_max_gap_s` (0,5 s), pero en esa prórroga no hereda a nadie que ya
+     estuviera libre fuera de las líneas cuando se perdió.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
   6. Apariencia opcional (T-009; hay que pedirla con `appearance=True` y las detecciones deben
      traer descriptor; está APAGADA por defecto. Sin descriptores no se ejecuta nada de esto, y
@@ -180,6 +182,10 @@ class _Track:
     last_t: float = 0.0
     embedding: np.ndarray | None = None  # prototipo de apariencia (unitario)
     n_emb: int = 0  # observaciones fiables que lleva el prototipo (tope `appearance_n_max`)
+    # T-248: perdido con su caja solapada con la de otro jugador asignado; y las personas libres fuera de las líneas
+    # que se veían en ese fotograma (no pueden ser él al volver).
+    occluded: bool = False
+    free_outside: list[np.ndarray] = field(default_factory=list)
 
 
 @dataclass
@@ -232,6 +238,7 @@ class PlayerTracker:
         max_extrapolate_s: float = 1.0,
         outside_max_gap_s: float = 0.2,
         outside_gate_m: float = 0.2,
+        occluded_max_gap_s: float = 0.5,  # T-248: hueco máximo fuera de las líneas de un track ocluido por un jugador
         meas_noise_px: float = 4.0,  # conservador: ~2× el ruido real esperado del detector
         motion_sigma: float = 2.5,
         clutter_inside: float = 1e-4,
@@ -272,6 +279,9 @@ class PlayerTracker:
         self.max_extrapolate_s = max_extrapolate_s
         self.outside_max_gap_s = outside_max_gap_s
         self.outside_gate_m = outside_gate_m
+        if occluded_max_gap_s < outside_max_gap_s:
+            raise ValueError("occluded_max_gap_s no puede ser menor que outside_max_gap_s")
+        self.occluded_max_gap_s = occluded_max_gap_s
         self.meas_noise_px = meas_noise_px
         self.motion_sigma = motion_sigma
         self.appearance = appearance
@@ -388,6 +398,7 @@ class PlayerTracker:
         bbs: dict[str, tuple] = {}
         assigned: dict[str, np.ndarray] = {}  # descriptor de la detección que tomó cada identidad
         has_proto = any(tr.embedding is not None for tr in self.tracks.values())
+        prev_t = self._times[-1] if self._times else None
         if dets:
             cost = np.full((len(pids), len(dets)), INF_COST)
             for i, pid in enumerate(pids):
@@ -405,11 +416,16 @@ class PlayerTracker:
                     d = float(np.linalg.norm(xy - pred))
                     if d > gate:
                         continue
-                    if not inside and (
-                        dt > self.outside_max_gap_s
-                        or float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt
-                    ):
-                        continue
+                    if not inside:
+                        if dt > (self.occluded_max_gap_s if tr.occluded else self.outside_max_gap_s):
+                            continue
+                        if float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt:
+                            continue
+                        if dt > self.outside_max_gap_s and any(
+                            float(np.linalg.norm(xy - f)) <= self.outside_gate_m + self.max_speed * dt
+                            for f in tr.free_outside
+                        ):
+                            continue  # en la prórroga no hereda a quien ya estaba libre fuera al perderse (T-248)
                     r = xy - pred
                     c = 0.5 * float(r @ cov_inv @ r) + 0.5 * log_det  # -log verosimilitud
                     if c > (self._max_cost_in if in_court(xy) else self._max_cost_out):
@@ -452,13 +468,35 @@ class PlayerTracker:
                 if emb is not None:
                     assigned[tr.pid] = emb
                     self._learn(tr, emb, j, dets, pre_pos, absent, mate_lost)
+                tr.occluded, tr.free_outside = False, []
                 result[tr.pid] = (float(xy[0]), float(xy[1]))
+            if self.cam is not None and prev_t is not None:
+                self._mark_occluded(fd, dets, bbs, prev_t)
 
         if has_proto or assigned:
             self._update_swap_episodes(fd, result, bbs, assigned)
         self._check_side_change(fd)
         self._record(fd, result, bbs)
         return result
+
+    def _mark_occluded(self, fd: FrameDetections, dets, bbs: dict[str, tuple], prev_t: float) -> None:
+        """T-248: un track asignado en el fotograma anterior y no en éste cuya caja predicha se solapa con la de una
+        detección asignada queda «ocluido» (sin condición de profundidad: con ruido no es fiable). Guarda las
+        personas libres fuera de las líneas de este fotograma: en la prórroga no pueden ser él."""
+        taken = [np.asarray(bb, float) for bb in bbs.values()]
+        assigned_bb = {tuple(bb) for bb in bbs.values()}
+        free = [np.asarray(d[0], float) for d in dets if not d[4] and tuple(d[3]) not in assigned_bb]
+        for pid, tr in self.tracks.items():
+            if pid in bbs or tr.last_t != prev_t:
+                continue
+            dt = max(fd.t - tr.last_t, 1e-6)
+            box = _person_box_uv(self.cam, tr.pos + tr.vel * min(dt, self.max_extrapolate_s))
+            x0, y0 = box.min(axis=0)
+            x1, y1 = box.max(axis=0)
+            for bb in taken:
+                if min(x1, bb[2]) > max(x0, bb[0]) and min(y1, bb[3]) > max(y0, bb[1]):
+                    tr.occluded, tr.free_outside = True, free
+                    break
 
     # ------------------------------------------------------------------ apariencia (T-009)
     def _weight_eff(self) -> float:

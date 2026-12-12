@@ -374,26 +374,74 @@ def _rival_origin(tr, frames) -> int:
     return n
 
 
+def _f3b_delays(tr, cross_t) -> dict[str, float]:
+    return {c.team: c.t - cross_t[c.team] for c in tr.side_changes}
+
+
+def _f3b_geo(cam, calib, seed, t, truth, obs):
+    frames = add_ankle_noise(detections(cam, t, obs, shuffle_seed=seed, tag_origin=True), 2.0, seed)
+    return _run(calib, frames, appearance=False), frames
+
+
 def test_f3b_rivals_crossing_during_side_change(cam, calib):
     """F3b: el cambio de lado por el mismo carril exterior (las dos parejas se cruzan entre sí) con el de detrás de
-    cada cruce entre rivales ocluido 6 fotogramas, semillas 0–2 con las 9 realizaciones de descriptores.
+    cada cruce entre rivales ocluido 6 fotogramas, semillas 0-2.
 
-    ACEPTACIÓN (T-243 (3), descartado): 0 fotogramas con la detección de un rival en todas las ejecuciones.
-
-    LIMITACIÓN CONOCIDA (fuera de T-243, tarea nueva; ver `docs/progress/T-243.md`): con estas oclusiones la
-    geometría sola ya retrasa el cambio de lado de T1 (~1,33 s) y mete P1 ↔ P2 por el mismo carril; la apariencia no
-    lo empeora (retraso ≤ geometría + 0,1 s). INVERTIR cuando haya arreglo: retraso ≤ 1 s y `origen` 0. El `origen`
-    entre compañeros no se asegura aquí (sólo al diario)."""
+    ACEPTACION (T-248 (a'), (b'), (c')): con geometria y con las 9 realizaciones de apariencia, el cambio de lado de
+    T1 y de T2 a +-1 s de `cross_t` y 0 fotogramas con la deteccion de un rival; con geometria, la suma de `origen`
+    entre companeros de las semillas 0-2 <= 830 (`main` 800; medido 813: retroceso aceptado, cruces A y C: T-253)."""
     t, truth, obs, cross_t, n_occ = _f3b_scenario()
     assert n_occ >= 2
+    geo_origin = 0
     for seed in range(3):
+        tr, frames = _f3b_geo(cam, calib, seed, t, truth, obs)
+        geo_origin += origin_report(tr.result(), frames, truth)["origin"]
+        delay = _f3b_delays(tr, cross_t)
+        assert set(delay) == {"T1", "T2"}, (seed, delay)
+        assert all(abs(d) <= 1.0 for d in delay.values()), (seed, delay)
+        assert _rival_origin(tr, frames) == 0, seed
         for _origin, tr, frames in _app_runs(cam, calib, t, truth, obs, seed):
+            delay = _f3b_delays(tr, cross_t)
+            assert set(delay) == {"T1", "T2"}, (seed, delay)
+            assert all(abs(d) <= 1.0 for d in delay.values()), (seed, delay)
             assert _rival_origin(tr, frames) == 0, seed
-            geo = _run(calib, frames, appearance=False)
-            delay = {c.team: c.t - cross_t[c.team] for c in tr.side_changes}
-            geo_delay = {c.team: c.t - cross_t[c.team] for c in geo.side_changes}
-            assert "T1" in delay and "T1" in geo_delay, (seed, delay, geo_delay)
-            assert delay["T1"] <= geo_delay["T1"] + 0.1, (seed, delay, geo_delay)
+    assert geo_origin <= 830, geo_origin
+
+
+# `origen` y `_rival_origin` de `main` (5705fa4), geometria, 2 px, semillas 3-9 (T-248, M1).
+MAIN_F3B_ORIGIN_3_9 = 5612
+MAIN_F3B_RIVAL_3_9 = {3: 0, 4: 734, 5: 734, 6: 0, 7: 0, 8: 0, 9: 0}
+
+
+def test_f3b_reserve_seeds_3_to_9(cam, calib):
+    """Reserva de QA (T-248 (d')): semillas 3-9 con geometria. Cambio de lado de T1 y T2 a +-1 s, suma de `origen`
+    <= la de `main` (5612) y `_rival_origin` por semilla <= `main`."""
+    t, truth, obs, cross_t, _ = _f3b_scenario()
+    total = 0
+    for seed in range(3, 10):
+        tr, frames = _f3b_geo(cam, calib, seed, t, truth, obs)
+        total += origin_report(tr.result(), frames, truth)["origin"]
+        delay = _f3b_delays(tr, cross_t)
+        assert set(delay) == {"T1", "T2"} and all(abs(d) <= 1.0 for d in delay.values()), (seed, delay)
+        assert _rival_origin(tr, frames) <= MAIN_F3B_RIVAL_3_9[seed], seed
+    assert total <= MAIN_F3B_ORIGIN_3_9, total
+
+
+def test_f3b_mechanism_occluded_track_gets_the_longer_window(cam, calib):
+    """SC-a3, semilla 0: en el fotograma 328 el track de T1 perdido con la caja solapada con la de otro jugador
+    queda marcado `occluded`; con `occluded_max_gap_s` = `outside_max_gap_s` (el tracker de `main`) el cambio de
+    lado de T1 se retrasa mas de 1 s."""
+    t, _truth, obs, cross_t, _ = _f3b_scenario()
+    frames = add_ankle_noise(detections(cam, t, obs, shuffle_seed=0, tag_origin=True), 2.0, 0)
+    tr = PlayerTracker(calib, appearance=False)
+    marked = False
+    for k, fd in enumerate(frames):
+        tr.update(fd)
+        if k == 328:
+            marked = any(tr.tracks[p].occluded and tr.tracks[p].last_t < fd.t for p in ("P1", "P2"))
+    assert marked
+    before = _run(calib, frames, appearance=False, occluded_max_gap_s=0.2)
+    assert _f3b_delays(before, cross_t)["T1"] > 1.0
 
 
 # ---------------------------------------------------------------------- (4) F4: una pareja con la misma ropa
