@@ -1023,3 +1023,35 @@ def test_f1_duplicate_detection_of_p1_does_not_reopen_the_lost_partner_failure(c
         base = _f1_with_duplicate_of_p1(cam, calib, seed, 3.5, 0.0)
         got = _f1_with_duplicate_of_p1(cam, calib, seed, 3.5, 0.5)
         assert got <= base, (seed, got, base)
+
+
+# ---------------------------------------------------------------------- T-254: cruce de T2 con T1 sin compañero
+def test_t254_scenario_t2_cross_helper():
+    """T-254 (SC-s1, SC-s2): `partner_lost_near_t2_cross` conserva la verdad de P1/P2 y de P3/P4 hasta `kc`; el cruce
+    de T2 para < `swap_amb_m` (1 m), acaba separado y en la mitad lejana; NV deja P2 sin observar hasta el final y R
+    lo devuelve a los 10 s; si el cruce no cabe, `ValueError`."""
+    from player_scenarios import MEET_EXIT_SEP_M, max_speed, partner_lost_near_t2_cross
+
+    for seed in range(20):
+        _, ref, _ = partner_lost_near(seed, 10.0, 10.0)
+        for returns, cross in ((True, 6.0), (False, 12.0)):
+            _, truth, obs, kc = partner_lost_near_t2_cross(seed, 10.0, 10.0, cross_at_s=cross, mate_returns=returns)
+            assert kc == MEET_STOP_END - 1 + round(cross * FPS)
+            for p in ("P1", "P2"):
+                assert np.array_equal(truth[p], ref[p]), (seed, p)
+            for p in ("P3", "P4"):
+                assert np.array_equal(truth[p][:kc], ref[p][:kc]), (seed, p)
+                assert truth[p][:, 1].min() >= 12.0 and truth[p][:, 1].max() <= 18.0, (seed, p)
+            d = np.linalg.norm(truth["P3"] - truth["P4"], axis=1)
+            assert d[kc + 30 : kc + 60].max() < 1.0, seed
+            assert d[-1] >= MEET_EXIT_SEP_M, seed
+            assert max_speed(truth) <= 8.0, seed
+            k0 = MEET_STOP_END
+            if returns:
+                assert np.isnan(obs["P2"][k0 : k0 + 300]).all() and not np.isnan(obs["P2"][k0 + 300 :]).any(), seed
+            else:
+                assert np.isnan(obs["P2"][k0:]).all(), seed
+    with pytest.raises(ValueError):
+        partner_lost_near_t2_cross(0, 10.0, 0.0, cross_at_s=9.0)
+    with pytest.raises(ValueError):
+        partner_lost_near_t2_cross(0, 10.0, 10.0, cross_at_s=1.0)  # P3/P4 aún en su `meet_and_stop`

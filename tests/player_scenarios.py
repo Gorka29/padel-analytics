@@ -309,7 +309,7 @@ def descriptor_accuracy(frames, people_xy, n_people: int, rho: float = DESC_TEAM
     return out
 
 
-def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.5) -> dict:
+def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.5, ids=None) -> dict:
     """Identidad por ORIGEN de la detección (D1 de T-009), no por cercanía al jugador real.
 
     Casa el bbox que guarda el tracker en cada fotograma con la detección de `frames` y lee su
@@ -320,6 +320,7 @@ def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.
       cambio de etiqueta ni se distingue ni cambia ninguna estadística.
     - `unassigned`: detecciones de jugador (índice < 4) que no ha tomado ningún track.
     - `ambiguous`: bboxes del tracker que casan con 0 o con ≥ 2 detecciones (debe ser 0).
+    T-254: `ids` (subconjunto de `PLAYER_IDS`) limita `strict`/`origin`/`ambiguous` a esas filas; `None` = todas.
     """
     keys = list(truth)
     strict = origin = unassigned = ambiguous = 0
@@ -329,13 +330,14 @@ def origin_report(track, frames, truth: dict[str, np.ndarray], amb_m: float = 0.
             bb = track.bboxes[pid][k]
             if np.isnan(bb).any():
                 continue
+            counted = ids is None or pid in ids
             hits = [d for d in fd.players if np.allclose(d.bbox, bb, rtol=0, atol=1e-9)]
             if len(hits) != 1:
-                ambiguous += 1
+                ambiguous += counted
                 continue
             used.add(id(hits[0]))
             j = hits[0].track_id
-            if j is None or j == i:
+            if j is None or j == i or not counted:
                 continue
             strict += 1
             if j >= 4:
@@ -428,6 +430,43 @@ def partner_lost_near(seed: int, lost_s: float = 4.0, tail_s: float = 1.5):
     observed = {p: v.copy() for p, v in truth.items()}
     observed["P2"][k0 : k0 + n_lost] = np.nan
     return t, truth, observed
+
+
+def partner_lost_near_t2_cross(seed: int, lost_s: float = 10.0, tail_s: float = 10.0, cross_at_s: float = 6.0,
+                               mate_returns: bool = True):
+    """T-254: `partner_lost_near(seed, lost_s, tail_s)` más un CRUCE de T2 (P3 y P4) mientras T1 tiene al compañero
+    ausente. Desde `kc = k_last + round(cross_at_s · FPS)` (`k_last` = última detección de P2): acercamiento 1 s a su
+    punto medio (P4 desfasado 5–10 cm, `default_rng((seed, 0xF254))`), parada 1 s juntos (< `swap_amb_m`: abre el
+    episodio T2), salida 1 s cada uno al punto de reposo del otro y quietos hasta el final. Todo en `y ∈ [12, 18]`.
+    `mate_returns=False`: P2 queda sin observar desde `k0` hasta el final (la verdad de P2 no cambia).
+    Devuelve `(t, truth, observed, kc)`. `ValueError` si el cruce no cabe (≥ 0,5 s quieto al final) o `kc` cae
+    dentro del `meet_and_stop` de P3/P4."""
+    t, truth, observed = partner_lost_near(seed, lost_s, tail_s)
+    n = len(t)
+    k_last = MEET_STOP_END - 1
+    kc = k_last + round(cross_at_s * FPS)
+    n_seg = round(1.0 * FPS)
+    if kc < len(meet_and_stop(seed)[0]) or kc + 3 * n_seg + round(0.5 * FPS) > n:
+        raise ValueError("el cruce de T2 no cabe en el escenario")
+    rng = np.random.default_rng((seed, 0xF254))
+    a, b = truth["P3"][kc].copy(), truth["P4"][kc].copy()
+    m = (a + b) / 2
+    th = rng.uniform(0, 2 * np.pi)
+    off = rng.uniform(0.05, 0.1) * np.array([np.cos(th), np.sin(th)])
+    for pid, src, meet, dst in (("P3", a, m, b), ("P4", b, m + off, a)):
+        truth[pid] = np.vstack([
+            truth[pid][:kc],
+            segment(src, meet, n_seg),
+            np.tile(meet, (n_seg, 1)),
+            segment(meet, dst, n_seg),
+            np.tile(dst, (n - kc - 3 * n_seg, 1)),
+        ])
+    observed = {p: v.copy() for p, v in truth.items()}
+    k0 = MEET_STOP_END
+    observed["P2"][k0 : k0 + round(lost_s * FPS)] = np.nan
+    if not mate_returns:
+        observed["P2"][k0:] = np.nan
+    return t, truth, observed, kc
 
 
 def meet_twice(seed: int, hidden_s: float = 0.6, apart_s: float = 3.0):
