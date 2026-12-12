@@ -1816,8 +1816,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ella), comprobado en el test de (b);
   (e) sin relajar aserciones de `tests/test_harness_lanes.py` ni de los demás `tests/test_harness_*.py`, sin `xfail`,
   `skip` ni reintentos como único arreglo; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [ ] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
+- [~] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
   Alta (PO, 2026-12-11, SCRUM-144, pedida por el usuario). Fuera del sprint 23; entra en un sprint por el PO.
+  Bloqueo (desarrollador, 2026-12-12): código y tests de (a), (b), (d) hechos (gate verde); faltan (c) los prompts de
+  `.claude/` (la sesión no tenía permiso de escritura) y la línea de `settings.patch.json` (guarda, la escribe una
+  persona), y el control negativo literal con `git worktree` (no permitido): ver `docs/progress/T-252.md`.
   **Sprint 24 (PO, 2026-12-12):** entra la primera. Sólo toca el harness, así que puede ir en paralelo con las tareas
   del tracker del sprint. El criterio no cambia.
   Origen (hechos observados): (1) cuando el revisor de PR pide sólo cambiar título o descripción (PR #108 de T-244 el
