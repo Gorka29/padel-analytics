@@ -463,6 +463,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   casos con error en `coinciden` 0/1/2 px 19,125 / 20 / 20 → 3,0 / 20 / 20 (geometría 3 / 20 / 20); `origen` en
   `coinciden` 2 px 1,750 → 1,500 y ninguna celda sube; F13 invertido (app ≤ geo = 2); SE1 y control (d) idénticos a
   `main`. Reserva 20–59 y 60–99: pendiente de QA. Detalle en `docs/progress/T-247.md`.
+  Reserva de QA (PR #120, QA-PASS 480312d; citada por el PO en el cierre del sprint 23, 2026-12-12): casos con error en
+  `coinciden` 0 px 6,75 frente a 8 de la geometría en 20–59 y 8,625 frente a 9 en 60–99 (1 y 2 px: 40 = geometría);
+  ninguna de las 12 celdas sube `origen` ni casos con error en ningún rango (la tolerancia de 0,25 no se usa); regla
+  (b2) «merece la pena» en 20–59 y en 60–99.
 - [x] T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243) (deps: T-002)
   Revisión (2026-12-12): (SE) re-medido contra `players.py` de `7c54798` (con T-247/T-249): diff vacío en 0–19 y
   20–59 con apariencia (8 realizaciones) y en 0–19 con geometría; regla (b2) «merece la pena» en ambos rangos.
@@ -525,6 +529,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) (a') y (c') de T-248 siguen cumpliéndose; (SE).
   (d) `test_two_partners_missing_while_crossing` y los cuatro ficheros de tests del tracker en verde sin tocar sus
   aserciones (subir `vel_smoothing` a 0,8 rompía 12 de ellos y no vale como arreglo).
+  **Sprint 24 (PO, 2026-12-12):** entra en el sprint 24 en cuanto tenga clave de Jira y casilla, la última de las tres
+  del tracker (orden T-254, T-255, T-253: tocan `players.py`). Precisión: el «`main`» de (a) es `main` con T-248, T-247
+  y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
+  (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
+  (`docs/progress/T-247.md`).
   **Tarea nueva T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su
   identidad con un hueco de 0,2 s** (alta del desarrollador en la revisión de T-248, 2026-12-12; sin casilla de sprint
   ni clave de Jira; deps: T-248). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
@@ -540,6 +549,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) (SE); `test_player_lost_outside_lines_recovers_inside`, `test_people_outside_lines_while_player_missing` y los
   cuatro ficheros de tests del tracker en verde sin tocar aserciones. Si el TL ve que sólo se arregla a costa de (c),
   lo dice con medida y el PO replantea.
+  **Sprint 24 (PO, 2026-12-12):** entra en el sprint 24 en cuanto tenga clave de Jira y casilla, la segunda de las tres
+  del tracker (después de T-254, antes de T-253). Las notas no bloqueantes del revisor de T-248 sobre el mismo
+  mecanismo (radio de exclusión grande, marca de ocluido amplia, detección sin asignar; `docs/progress/T-248.md`) van
+  al diseño de T-255 como casos a medir en la tabla de (a), no como criterio nuevo; si alguno sube `origen` o rompe
+  `identity_report`, el TL lo dice con medida y el PO decide.
 - [x] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
   Resultado: `swap_lost_learn_s = 4.5` + copia de prototipos en el episodio. (a) la pareja aprende a 4,53–4,63 s de la
   última detección del compañero en las 20 semillas (antes: nunca); (b) `origin` de 6 y 10 s idéntico a `main` en las 80
@@ -574,6 +588,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prototipos de identidades distintas con la copia de apertura del episodio abierto, o por pareja) con las mismas
   tablas, y (SE). Si no sube y no se apaga, la medida lo cierra como no-problema y el diario la cita.
   (c) Los cuatro ficheros de tests del tracker en verde sin tocar aserciones; `appearance` sigue en `False`.
+  **Sprint 24 (PO, 2026-12-12):** entra en el sprint 24 en cuanto tenga clave de Jira y casilla, la primera de las tres
+  del tracker (orden T-254, T-255, T-253: tocan `players.py`), porque es la única que apaga la apariencia entera.
+  Precisión de (b): el arreglo, si hace falta, cumple además (SE) y `test_t249_*` sigue en verde sin tocar aserciones;
+  «`main`» es `main` con T-249 y T-248 mergeadas (68b43db o posterior).
 - [x] T-006 — Punto de apoyo sin sesgo de perspectiva (deps: T-001)
   Cerrada por T-007 (línea de `main`: `tracking.players.ground_position`, ADR-005), que resuelve lo mismo.
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
@@ -1785,6 +1803,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `skip` ni reintentos como único arreglo; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
 - [ ] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
   Alta (PO, 2026-12-11, SCRUM-144, pedida por el usuario). Fuera del sprint 23; entra en un sprint por el PO.
+  **Sprint 24 (PO, 2026-12-12):** entra la primera. Sólo toca el harness, así que puede ir en paralelo con las tareas
+  del tracker del sprint. El criterio no cambia.
   Origen (hechos observados): (1) cuando el revisor de PR pide sólo cambiar título o descripción (PR #108 de T-244 el
   2026-12-10; PR #117 el 2026-12-11), ni el desarrollador ni el PO del bucle pueden ejecutar `gh pr edit` (no está
   permitido en `claude -p`): el paso acaba `blocked`, la tarea se aparta tras 2 fallos con la misma huella y una
