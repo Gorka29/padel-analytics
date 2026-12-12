@@ -21,9 +21,13 @@ reimplementan las ideas útiles con nuestros tests sobre el simulador, sin copia
 ## 2. Licencia y condiciones
 
 - El zip **no incluye fichero de licencia**. Por defecto, eso significa «todos los derechos
-  reservados»: no se puede redistribuir el código ni meterlo en nuestro repositorio. Hay que
-  leer los términos de CV Academy antes de reutilizar nada literal. Las ideas y algoritmos
-  sí pueden reimplementarse.
+  reservados»: no se puede redistribuir el código ni meterlo en nuestro repositorio. Las ideas
+  y algoritmos sí pueden reimplementarse.
+- **Condiciones de CV Academy (leídas 2026-12-12, T-101):** conceden una licencia para
+  descargar y ver los materiales sólo para uso personal, no comercial y temporal. Prohíben
+  modificarlos o copiarlos, usarlos con fines comerciales o en exhibición pública,
+  descompilarlos, quitar avisos de copyright y transferirlos o replicarlos en otro servidor.
+  Conclusión: nada del zip (código, pesos ni vídeo) entra en el repositorio ni en el pipeline.
 - **Ultralytics (YOLO) tiene licencia AGPL-3.0.** Afecta tanto a sus modelos como a los
   nuestros, porque nuestra arquitectura también usa YOLO. Para uso personal no hay
   problema. Para el **SaaS** habrá que comprar la licencia Enterprise de Ultralytics,

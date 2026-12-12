@@ -52,7 +52,7 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | cvzone 2.0 | MIT | PyPI | Sí (la librería; **no** el curso de pago) |
 | CVAT | MIT | LICENSE | Sí (herramienta interna) |
 | FFmpeg | LGPL-2.1+ (GPL con ciertos codecs) | conocido; **verificar el build concreto** | Sí, enlazando o como proceso aparte |
-| CVZone, proyecto de pádel | Desconocida (membresía de pago) | — | Pendiente de leer las condiciones (T-101) |
+| CVZone, proyecto de pádel | Propietaria (Terms of Use de CV Academy): sólo visualización personal, no comercial y temporal; prohíbe modificar, copiar, uso comercial, exhibición pública y redistribución | Terms of Use del sitio, leídos 2026-12-12 (T-101) | **No** (ni código, ni pesos, ni vídeo; sólo ideas reimplementadas por nosotros) |
 
 ## Implicaciones para la arquitectura
 

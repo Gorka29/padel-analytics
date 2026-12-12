@@ -118,15 +118,13 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 | Opción | Veredicto provisional | Motivo principal |
 |---|---|---|
-| A. Partir de CVZone | **No evaluable** | Sin acceso. Condiciones de uso desconocidas. Se reevalúa con T-101. |
+| A. Partir de CVZone | **Descartada** (T-101, 2026-12-12) | Las condiciones de CV Academy sólo permiten ver los materiales para uso personal y no comercial; prohíben modificarlos, copiarlos y redistribuirlos. Además resuelve broadcast con cortes de cámara, no cámara fija (`docs/ANALISIS_CVZONE.md`). |
 | B. Partir de Padex | No como base | GPL-3.0; diseñado para broadcast y offline (~5 fps [A]); pesos sin procedencia. **Sí** como referencia de interfaces y esquemas. |
 | C. Partir de otro repo | No | padel_analyzer es el más completo, pero no tiene licencia; los demás, sin licencia o NC-SA. |
 | **D. Pipeline modular** | **Recomendada** | Los componentes clave con licencia limpia existen (RF-DETR, trackers, WASB, código MIT de trayectorias) y nuestra semilla ya separa las etapas. |
 | E. Componentes propios | Complementaria | Necesario en tracking con restricciones de pádel, eventos, reglas, tiempo real y RTSP, donde nadie ofrece nada reutilizable. |
 
 - **Criterios que podrían cambiarla:**
-  - Si CVZone resulta tener licencia de uso aceptable y su pipeline, ejecutado en nuestra cámara, supera a la
-    opción D en B-01 a B-03 con margen → reevaluar A como acelerador de la fase personal.
   - Si el autor de padel_analyzer concede licencia → adoptar su motor de reglas y su UI de revisión.
 - **Evidencia que falta:** B-01, B-02, B-03 y B-04 (ver `docs/benchmarks/BENCHMARK_PROTOCOL.md`).
 - **Numeración:** se escribió como ADR-005 en la rama paralela `auto/dev`; al integrarla en `main`

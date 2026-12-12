@@ -71,6 +71,9 @@ Fuente: `docs/research/_generated_repo_table.md`. Regenerar con `scripts/researc
   - Técnico: YOLO11 es de Ultralytics, con licencia AGPL-3.0.
 - **Acción:** tarea `#human` T-101. Que el usuario obtenga los ficheros y las condiciones de uso. Después se
   auditan con el mismo procedimiento, sin ejecutar nada hasta revisarlo.
+- **Resuelto (T-101, 2026-12-12):** código auditado sin ejecutar (`docs/ANALISIS_CVZONE.md`). Las condiciones
+  de CV Academy confirman el riesgo legal: licencia de visualización personal y no comercial, sin permiso para
+  modificar, copiar ni redistribuir. No se reutiliza nada literal; sólo ideas reimplementadas con nuestros tests.
 
 ### Padex (`rondo-labs/Padex`)
 
