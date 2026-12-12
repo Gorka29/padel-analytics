@@ -713,9 +713,9 @@ def rows(f, row):
 
 def test_sc4_dead_end_of_108_relaunches_the_review_when_body_changed_after_verdict():
     p = meta_pr()
-    assert p["metaChangedAfterVerdict"] is True
     s = first(facts(prs=[p]))
     assert (s["row"], s["action"], s["items"]) == ("14", "pr-review", [7])
+    assert p.get("metaChangedAfterVerdict") is True
 
 
 def test_sc5_no_edit_after_verdict_does_not_relaunch():

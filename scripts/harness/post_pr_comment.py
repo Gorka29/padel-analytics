@@ -10,6 +10,10 @@ El marcador debe nombrar la cabeza ACTUAL del PR (se relee justo antes de public
 puede parecer un marcador. El rol se declara a sí mismo: esto evita que un rol confundido (o con texto
 inyectado) publique un marcador por accidente; no es un control de identidad entre roles.
 
+A un `PR-REVIEW` el script le añade al final la línea `pr-meta-sha256: <huella>` del título y cuerpo del PR en
+ese momento (la foto relanza la revisión si cambian con la misma cabeza); el cuerpo se publica por stdin y
+`validate_comment` rechaza esa línea escrita a mano.
+
 El cuerpo debe ser un fichero regular bajo `.harness/tmp/` o el directorio temporal del sistema, y sólo se
 publica en `repo.github`. Salida: 0 publicado; 1 negativa (`FAIL <code>: …`).
 """
@@ -17,19 +21,9 @@ publica en `repo.github`. Salida: 0 publicado; 1 negativa (`FAIL <code>: …`).
 from __future__ import annotations
 
 import argparse
-import tempfile
 from pathlib import Path
 
 import harnesslib as hl
-
-
-def allowed_body_path(path: Path) -> bool:
-    try:
-        real = path.resolve(strict=True)
-    except OSError:
-        return False
-    roots = [(hl.ROOT / ".harness" / "tmp").resolve(), Path(tempfile.gettempdir()).resolve()]
-    return real.is_file() and not path.is_symlink() and any(real.is_relative_to(r) for r in roots)
 
 
 @hl.main_guard
@@ -41,14 +35,18 @@ def main():
     a = ap.parse_args()
     cfg = hl.load_config()
     path = Path(a.body_file)
-    if not allowed_body_path(path):
+    if not hl.allowed_body_path(path):
         raise hl.Refusal("body-file", "el cuerpo debe ser un fichero regular en .harness/tmp/ o en el tmp del sistema")
     body = path.read_text()
     run = hl.Runner()
     repo = cfg["repo"]["github"]
-    head = (run.gh_json("pr", "view", str(a.number), "--repo", repo, "--json", "headRefOid") or {}).get("headRefOid")
+    pr = run.gh_json("pr", "view", str(a.number), "--repo", repo, "--json", "headRefOid,title,body") or {}
+    head = pr.get("headRefOid")
     hl.validate_comment(a.role, body, head or "")
-    run.run(["gh", "pr", "comment", str(a.number), "--repo", repo, "--body-file", str(path)])
+    if a.role == "pr-review" and hl.parse_marker(body) is not None:
+        # Huella del título y cuerpo que el revisor vio (T-252): la añade el script, nunca el revisor.
+        body = body.rstrip() + f"\n\npr-meta-sha256: {hl.meta_digest(pr.get('title'), pr.get('body'))}\n"
+    run.run(["gh", "pr", "comment", str(a.number), "--repo", repo, "--body-file", "-"], input=body)
     print(f"post_pr_comment: publicado en #{a.number} como {a.role} (cabeza {head[:12]})")
     return 0
 
