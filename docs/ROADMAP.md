@@ -464,6 +464,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `coinciden` 2 px 1,750 → 1,500 y ninguna celda sube; F13 invertido (app ≤ geo = 2); SE1 y control (d) idénticos a
   `main`. Reserva 20–59 y 60–99: pendiente de QA. Detalle en `docs/progress/T-247.md`.
 - [x] T-248 — Tracker: cambio de lado con los compañeros por el mismo carril y el de detrás ocluido (F3b de T-243) (deps: T-002)
+  Revisión (2026-12-12): (SE) re-medido contra `players.py` de `7c54798` (con T-247/T-249): diff vacío en 0–19 y
+  20–59 con apariencia (8 realizaciones) y en 0–19 con geometría; regla (b2) «merece la pena» en ambos rangos.
+  Ver `docs/progress/T-248.md`.
   Alta (PO, 2026-12-11, SCRUM-142). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
   comunes de «sin empeorar»). Todo en CPU.
@@ -522,6 +525,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) (a') y (c') de T-248 siguen cumpliéndose; (SE).
   (d) `test_two_partners_missing_while_crossing` y los cuatro ficheros de tests del tracker en verde sin tocar sus
   aserciones (subir `vel_smoothing` a 0,8 rompía 12 de ellos y no vale como arreglo).
+  **Tarea nueva T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su
+  identidad con un hueco de 0,2 s** (alta del desarrollador en la revisión de T-248, 2026-12-12; sin casilla de sprint
+  ni clave de Jira; deps: T-248). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
+  ≤ ~1,1 m del jugador ocluido (P1 en x = 0,5 y la persona en x = −0,5, o P1 en 0,3 y la persona en −0,8) y un hueco
+  de sólo 6 fotogramas (0,2 s), la persona se queda con la identidad de P1 (~85 fotogramas lejos, hueco sin NaN). Es la
+  ventana de `outside_max_gap_s` = 0,2 s de hoy, no la de T-248: O1 no lo cambia. T-248 pone su control a 1,3 m, donde
+  `main` está limpio. Todo en CPU. Criterio, con el control SC-n1 de `tests/test_tracking_players.py` (persona quieta
+  fuera de las líneas, jugador ocluido, hueco de 6 fotogramas) en las ejecuciones «sin ruido» y 2 px (semillas 1–3):
+  (a) Medir la separación persona–jugador de 0,6 a 1,3 m en pasos de 0,1 m: fotogramas con la persona como P1 y
+  fotogramas con el hueco sin NaN, frente a `main` al partir, tabla al diario.
+  (b) Con la persona a 1,1 m (y a toda separación ≥ 0,6 m medida en (a)), `identity_report` limpio (0 fotogramas mal y
+  0 cambios) y el hueco en NaN; sin subir `origen` frente a `main` en `_f3b_scenario()` ni en ninguna celda de (SE).
+  (c) (SE); `test_player_lost_outside_lines_recovers_inside`, `test_people_outside_lines_while_player_missing` y los
+  cuatro ficheros de tests del tracker en verde sin tocar aserciones. Si el TL ve que sólo se arregla a costa de (c),
+  lo dice con medida y el PO replantea.
 - [x] T-249 — Tracker con apariencia: tope del episodio cuando el compañero no vuelve ((1)/(10) de T-243) (deps: T-002)
   Resultado: `swap_lost_learn_s = 4.5` + copia de prototipos en el episodio. (a) la pareja aprende a 4,53–4,63 s de la
   última detección del compañero en las 20 semillas (antes: nunca); (b) `origin` de 6 y 10 s idéntico a `main` en las 80
