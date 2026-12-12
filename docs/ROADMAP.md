@@ -580,7 +580,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Con ausencia de 6 y 10 s y el compañero que vuelve, `origen` por semilla ≤ `main` medido al partir (tabla en el
   diario).
   (c) (SE).
-- [ ] T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve (deps: T-249)
+- [x] T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve (deps: T-249)
+  **Hecho (2026-12-12):** la medida (a) confirmó el problema (`_weight_eff` = 0 con el tope y > 0 con `inf` en las
+  semillas 6 y 7, en R y en NV; `origin_T2` no sube); arreglo: la puerta de separación usa la copia de apertura del
+  episodio abierto; con él `w` con el tope == `w` con `inf` en toda la ventana (20 semillas, R y NV), (SE) diff vacío.
+  Detalle en `docs/progress/T-254.md`.
   Alta del desarrollador en la revisión de T-249, 2026-12-12 (clave de Jira SCRUM-147 creada el 2026-12-12 con el
   visto bueno del usuario). Sale de la revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
   aprende la apariencia del otro; `_weight_eff` (separación mínima entre los cuatro prototipos) baja a 0 en 2 de 20
