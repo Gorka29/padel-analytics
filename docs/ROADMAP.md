@@ -113,9 +113,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho el 2026-11-29: `padel.bench` + `padel bench score`. HOTA/IDF1/CLEAR reimplementados (ADR-010),
   comparación con TrackEval en T-136; `bench run` con suites en T-137.
   Al integrar `auto/dev` en `main`: portado a `padel.detections_io` (rallies en `meta.rallies`).
-- [ ] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130) #human
+- [ ] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
   Instalar TrackEval (MIT) como extra opcional `[bench]` exige decisión humana y `license-auditor`: el
   paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
+  **Decisión del usuario (2026-12-12):** opción A. Se instala desde el repositorio oficial
+  (`JonathonLuiten/TrackEval`, MIT) fijado a un commit concreto, sólo en el extra opcional `[bench]`; nunca el
+  fork de PyPI ni en `[project.dependencies]`. Cómo lo ejecutan los tests y el CI lo decide el TL en el diseño.
+  `license-auditor` revisa TrackEval y lo que arrastra antes del commit.
   Criterio: en ≥ 3 secuencias sintéticas (perfecta, intercambio de ids, huecos + ruido) HOTA, DetA, AssA,
   LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval a 1e-6, o se documenta cada diferencia deliberada.
 - [x] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
