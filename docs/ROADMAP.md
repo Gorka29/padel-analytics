@@ -8,7 +8,11 @@ Formato (lo leen el harness y los humanos):
   - `#gpu`: necesita la RTX 3080 o la cloud.
   - `#data`: necesita vídeo o etiquetas reales.
   - `#human`: necesita una decisión o acción humana.
-  - `#hold`: congelada hasta tener la baseline técnica (Fase 0).
+  - `#hold`: congelada a propósito; el bucle no la toca hasta que el usuario la descongele.
+    **Descongelado (PO, 2026-12-12, decisión del usuario recogida en el PR #129):** respondiendo a la acción
+    «Descongelar `#hold`» del cierre del sprint 23 (`docs/progress/sprint-23.md`), el usuario quitó `#hold` de
+    todas las tareas salvo T-107, que lo conserva porque es el permiso por escrito del dataset de Decorte y sólo
+    aplica al pasar a producto. Las tareas descongeladas conservan `#gpu`, `#data`, `#human` y sus dependencias.
 
 El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--allow`. El orden importa:
 `backlog.py next` devuelve la primera tarea elegible de arriba abajo.
@@ -521,10 +525,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
   se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
   de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
-- [ ] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248)
+- [ ] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
   Alta (PO, groom del sprint 23, 2026-12-12; clave de Jira SCRUM-146 creada el 2026-12-12 con el visto bueno del
-  usuario). Sale de la partición de T-248. Hoy sólo la
-  apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
+  usuario). Sale de la partición de T-248. Hoy sólo la apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
   del movimiento y sin apariencia, lo que toca el invariante «Apariencia opcional en el tracker» y pide ADR (lo
   decide el TL en su diseño). Varias rondas y resultado incierto: si el TL lo ve inviable, lo dice con medida y el PO
   replantea. Todo en CPU. «`main`» es `main` al partir (con T-248 mergeada). Criterio, en `_f3b_scenario()`, 2 px:
@@ -541,7 +544,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
   (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
   (`docs/progress/T-247.md`).
-- [ ] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248)
+- [ ] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Alta del desarrollador en la revisión de T-248, 2026-12-12 (clave de Jira SCRUM-148 creada el 2026-12-12 con el
   visto bueno del usuario). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
   ≤ ~1,1 m del jugador ocluido (P1 en x = 0,5 y la persona en x = −0,5, o P1 en 0,3 y la persona en −0,8) y un hueco
@@ -579,8 +582,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) (SE).
 - [ ] T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve (deps: T-249)
   Alta del desarrollador en la revisión de T-249, 2026-12-12 (clave de Jira SCRUM-147 creada el 2026-12-12 con el
-  visto bueno del usuario). Sale de la
-  revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
+  visto bueno del usuario). Sale de la revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
   aprende la apariencia del otro; `_weight_eff` (separación mínima entre los cuatro prototipos) baja a 0 en 2 de 20
   semillas (6 y 7; con `swap_lost_learn_s=inf` valen 1,565 y 2,000) y la apariencia queda apagada para TODO el
   tracker (también para T2) mientras el compañero no vuelva, porque no hay cierre del episodio que restaure la copia.
