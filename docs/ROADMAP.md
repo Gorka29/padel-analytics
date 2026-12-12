@@ -2011,7 +2011,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       de T-227 hasta enmendar ADR-016 (quitarla es de T-227).
   - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
     lo hace.
-- [ ] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+- [x] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  **Hecho 2026-12-12:** pod sobre `padel-data`, `fscheck` OK tres veces, prueba de humo (b)–(f) y Stop/Start (migró:
+  se terminó y se desplegó otro sobre el volumen, que conservó todo); ADR-016 enmendada. Evidencia en
+  `docs/progress/T-227.md`.
   Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
   - **(1) Salvar el pod anterior** (terminarlo borra su «Volume disk»), antes de pararlo: cola sin trabajos en
     `pending/` ni `running/` y sin subidas en curso; `queue/ledger.csv`, resultados no bajados y `/workspace/mlruns`
