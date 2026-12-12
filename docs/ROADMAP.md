@@ -771,7 +771,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y `test (3.13)` salen verdes y el log del CI muestra el gate de licencias con código 0 y la lista de dependencias
   de producción; (e) los nombres de `ci.requiredChecks` no cambian y no entra ninguna dependencia nueva
   (`pip-licenses` ya está en `dev`).
-- [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —) #human
+- [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —)
+  **Decisión del usuario (2026-12-12):** se pone en marcha. Los hooks son guardas de una persona: el agente no toca
+  `.claude/settings.json` ni `scripts/harness/hooks/`; deja el hook y el parche de ajustes en
+  `scripts/harness/proposed/` y el usuario los aplica con `scripts/harness/apply_guard_update.sh` (avisarle al
+  mergear). Criterio: con tests sobre órdenes de ejemplo, el hook deniega (1) ejecutar código dentro de un clon de
+  investigación (los clones viven fuera del repo, en el scratchpad o `$TMPDIR`, ver `researcher.md`): intérpretes,
+  `pip install`, `make`, `npm`, scripts `.sh` y similares con ruta o directorio en el clon, y (2) cargar pickles o
+  pesos de terceros (`pickle`/`joblib`/`torch.load` sin `weights_only=True`) desde esas rutas; y deja pasar leer
+  esos ficheros (`cat`, `grep`, `git log`) y el gate normal del repo. Cada denegación explica el motivo.
 - [x] T-153 — Decidir ADR-006 y las licencias de datasets externos (Ultralytics AGPL-3.0: uso personal frente a SaaS con licencia Enterprise, publicar código o detector alternativo) (deps: T-104) #human
   Era T-006 en `main` (origen: `docs/ANALISIS_CVZONE.md` §2); renumerada al integrar `auto/dev`, donde T-006
   era otra tarea. Base: `docs/research/LICENSE_AUDIT.md`. Entregable: ADR-006 aceptada en
