@@ -544,7 +544,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
   (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
   (`docs/progress/T-247.md`).
-- [ ] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
+- [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
+  Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
+  (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
+  fotogramas, geometrías L y R: antes 2–4 de 4 ejecuciones mal hasta 1,1–1,2 m (~86–256 fotogramas `far`), después 0 de 4
+  en las 8 separaciones (identidad limpia, hueco NaN); F3b `origen` igual por semilla salvo la 9 (1493 → 794),
+  `_rival_origin` y retrasos iguales; (c) (SE): `diff` vacío en los cuatro barridos, 284 tests de los ficheros del
+  tracker en verde. LN (pérdida sin solape) y lado lejano no cambian. Ver `docs/progress/T-255.md`.
   Alta del desarrollador en la revisión de T-248, 2026-12-12 (clave de Jira SCRUM-148 creada el 2026-12-12 con el
   visto bueno del usuario). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
   ≤ ~1,1 m del jugador ocluido (P1 en x = 0,5 y la persona en x = −0,5, o P1 en 0,3 y la persona en −0,8) y un hueco
