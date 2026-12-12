@@ -23,11 +23,14 @@ reimplementan las ideas útiles con nuestros tests sobre el simulador, sin copia
 - El zip **no incluye fichero de licencia**. Por defecto, eso significa «todos los derechos
   reservados»: no se puede redistribuir el código ni meterlo en nuestro repositorio. Las ideas
   y algoritmos sí pueden reimplementarse.
-- **Condiciones de CV Academy (leídas 2026-12-12, T-101):** conceden una licencia para
-  descargar y ver los materiales sólo para uso personal, no comercial y temporal. Prohíben
-  modificarlos o copiarlos, usarlos con fines comerciales o en exhibición pública,
+- **Condiciones de CV Academy (leídas 2026-12-12, T-101):** conceden sólo una licencia de
+  visualización personal, no comercial y temporal (descargar y ver los materiales). Prohíben
+  modificarlos, copiarlos, usarlos con fines comerciales o en exhibición pública,
   descompilarlos, quitar avisos de copyright y transferirlos o replicarlos en otro servidor.
-  Conclusión: nada del zip (código, pesos ni vídeo) entra en el repositorio ni en el pipeline.
+  La licencia termina si se incumple y obliga a destruir las copias.
+  Conclusión: nada del zip (código, pesos ni vídeo) entra en el repositorio ni en el pipeline;
+  el zip sólo se usa para consulta personal en la máquina del usuario y no se ejecuta ni se
+  sube a RunPod ni a ningún otro servidor.
 - **Ultralytics (YOLO) tiene licencia AGPL-3.0.** Afecta tanto a sus modelos como a los
   nuestros, porque nuestra arquitectura también usa YOLO. Para uso personal no hay
   problema. Para el **SaaS** habrá que comprar la licencia Enterprise de Ultralytics,
@@ -97,8 +100,8 @@ directo.
    incluya el audio o los eventos de audio.
 2. **Datasets públicos de pelota** (Roboflow `padel-ball` + `detection-balls`) para
    preentrenar el detector antes de etiquetar nuestros partidos. Reduce el coste de T-040 a
-   T-042. Su resultado (mAP50 0,685; pelota en el 62 % de fotogramas) es una **línea base a
-   superar**, no la meta.
+   T-042. Su resultado publicado (mAP50 0,685; pelota en el 62 % de fotogramas) es sólo una
+   **referencia cualitativa no verificada**, no una línea base medida ni la meta.
 3. **Ajuste de cambios de dirección a ambos lados del contacto, excluyendo el fotograma del
    contacto**, con comprobación de suavidad y ángulo mínimo. Es candidata directa para
    arreglar T-003; se puede validar en nuestro simulador.
@@ -133,7 +136,8 @@ directo.
 - **T-037** — Golpes por fusión de audio, trayectoria y turnos, comparado con solo
   trayectoria (deps: T-021, T-036)
 - **T-045** — Preentrenar el detector de pelota con los datasets de Roboflow (comprobar
-  licencias) y medirlo contra la línea base de CVZone (deps: T-041) #gpu
+  licencias) y medirlo con nuestros datos; la cifra de CVZone (mAP50 0,685) es sólo una
+  referencia cualitativa no verificada, no una línea base medida (deps: T-041) #gpu
 
 ## 8. Prueba en el simulador: detector de cambios de dirección (idea 3)
 
@@ -166,5 +170,6 @@ Conclusiones:
 
 ## 9. Pendiente
 
-- Sus pesos `ball_yolo11n.pt` (5,3 MB) se podrían subir para probarlos en GPU sobre vídeo
-  de nuestra cámara. Antes hay que revisar los términos de uso.
+- Resuelto en T-101 (2026-12-12): los términos de CV Academy no permiten usar sus pesos
+  (`ball_yolo11n.pt`) fuera de la visualización personal ni replicarlos en otro servidor
+  (RunPod lo es), así que no se prueban en GPU ni sobre vídeo de nuestra cámara.
