@@ -12,6 +12,8 @@ from player_scenarios import (
     detections,
     identity_report,
     max_speed,
+    meet_and_stop,
+    origin_report,
     segment,
     times,
     wander,
@@ -450,3 +452,75 @@ def test_occluded_max_gap_must_not_be_below_outside_max_gap(calib):
     """SC-v: `occluded_max_gap_s` < `outside_max_gap_s` es un error."""
     with pytest.raises(ValueError):
         PlayerTracker(calib, occluded_max_gap_s=0.1)
+
+
+# ---------------------------------------------------------------------- T-253: corrección geométrica entre compañeros
+def _overtake(gap=0.15, near=True):
+    """SC-5: P1 y P2 en el mismo carril (separados `gap` m en `x`); el segundo adelanta al primero (-3,7 frente a
+    -1,4 m/s en `y`; en el lado lejano, +y) tras 0,5 s quietos. La otra pareja, quieta. Devuelve `(t, truth)`."""
+    t = np.arange(81) / FPS
+    tm = np.maximum(t - 0.5, 0.0)
+    sgn, yp = (1.0, 6.9) if near else (-1.0, 13.1)
+    a = np.c_[np.full_like(t, 5.0), yp + sgn * -1.4 * (tm - 0.7)]
+    b = np.c_[np.full_like(t, 5.0 + gap), yp + sgn * -3.7 * (tm - 0.7)]
+    c = np.tile((3.0, 13.5 if near else 6.5), (len(t), 1))
+    d = np.tile((7.0, 14.0 if near else 6.0), (len(t), 1))
+    parts = (a, b, c, d) if near else (c, d, a, b)
+    return t, dict(zip(PLAYER_IDS, parts, strict=True))
+
+
+def _origin_of(cam, calib, t, truth, seed, noise, **kw):
+    frames = add_ankle_noise(detections(cam, t, truth, shuffle_seed=seed, tag_origin=True), noise, seed)
+    tr = PlayerTracker(calib, appearance=False, **kw)
+    for fd in frames:
+        tr.update(fd)
+    res = tr.result()
+    return origin_report(res, frames, truth)["origin"], identity_report(res, truth)["wrong"]
+
+
+def test_same_direction_overtake_close_partners(cam, calib):
+    """SC-5 (T-253): adelantamiento a 0,15 m en el mismo carril (cruce A de F3b), lado cercano, semillas 0-19: con 2 px
+    Sigma `origen` <= la mitad de la del tracker sin la correccion (`swap_geo=False`), ninguna semilla por encima, y
+    con 0 px 0 fotogramas."""
+    t, truth = _overtake(0.15)
+    off = [_origin_of(cam, calib, t, truth, s, 2.0, swap_geo=False)[0] for s in range(20)]
+    on = [_origin_of(cam, calib, t, truth, s, 2.0)[0] for s in range(20)]
+    assert sum(off) > 0, off  # el rojo de `main` dentro del test
+    assert all(a <= b for a, b in zip(on, off, strict=True)), (on, off)
+    assert sum(on) <= sum(off) // 2, (sum(on), sum(off))
+    assert all(_origin_of(cam, calib, t, truth, s, 0.0)[0] == 0 for s in range(20))
+
+
+@pytest.mark.parametrize("noise", [0.0, 1.0, 2.0])
+def test_geometric_correction_abstains_when_partners_stop_together(cam, calib, noise):
+    """SC-6 (T-253): `meet_and_stop` («coinciden»): los compañeros se paran juntos y la geometria no los distingue; la
+    correccion se abstiene: por semilla, `origen` y fotogramas mal <= los de `swap_geo=False`."""
+    for seed in range(20):
+        t, truth = meet_and_stop(seed)
+        off = _origin_of(cam, calib, t, truth, seed, noise, swap_geo=False)
+        on = _origin_of(cam, calib, t, truth, seed, noise)
+        assert on[0] <= off[0] and on[1] <= off[1], (seed, on, off)
+
+
+def test_geometric_window_from_measured_period(calib):
+    """SC-7 (T-253): la ventana `w` (y `need`) sale del periodo medido en `fd.t`, no de fotogramas fijos: 15 a 30 fps,
+    12 a 25 y 8 a 15; un flujo sin periodo valido usa 30 fps."""
+    tr = PlayerTracker(calib)
+    for fps, w in ((30.0, 15), (25.0, 12), (15.0, 8)):
+        tr._times = list(np.arange(60) / fps)
+        got_w, need = tr._geo_window(0)
+        assert got_w == w, (fps, got_w)
+        assert need == max(4, int(np.ceil(0.6 * w)))
+    tr._times = [1.0, 1.0, np.nan]
+    assert tr._geo_window(0)[0] == 15
+
+
+@pytest.mark.parametrize("kw", [
+    {"swap_geo_win_s": 0.0}, {"swap_geo_min_frac": 0.0}, {"swap_geo_min_frac": 1.5}, {"swap_geo_margin": 0.0},
+    {"swap_geo_q_pos_m": 0.0}, {"swap_geo_q_vel_ms": -1.0}, {"swap_geo_sep_m": -0.1}, {"swap_geo_sep_sigma": -1.0},
+    {"swap_geo_max": 0}, {"swap_geo_max": 1.5}, {"swap_geo_win_s": float("nan")},
+])
+def test_invalid_swap_geo_params_raise(calib, kw):
+    """T-253: los parametros de la correccion geometrica se validan como los demas."""
+    with pytest.raises(ValueError):
+        PlayerTracker(calib, **kw)
