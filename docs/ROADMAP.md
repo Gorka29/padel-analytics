@@ -2014,13 +2014,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       de T-227 hasta enmendar ADR-016 (quitarla es de T-227).
   - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
     lo hace.
-- [~] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
-  **Hecho 2026-12-12, salvo (4)(f):** pod sobre `padel-data`, `fscheck` OK tres veces, prueba de humo (b)–(e) y
-  Stop/Start (migró: se terminó y se desplegó otro sobre el volumen, que conservó todo); ADR-016 enmendada. Evidencia
-  en `docs/progress/T-227.md`.
-  **Bloqueo (QA 2026-12-13):** (4)(f) no se cumple literalmente: sólo consta pod parado en la consola y
-  `stop_requested_at` en `autostop.json`; no se observaron el `POST` 2xx (inferido) ni el `GET` con `EXITED`.
-  Pregunta al PO: ¿se repite la medida en una ejecución real o se enmienda (f) a «pod parado + `stop_requested_at`»?
+- [x] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  **Hecho 2026-12-12:** pod sobre `padel-data`, `fscheck` OK tres veces, prueba de humo (b)–(f) con (f) según la
+  enmienda de abajo, y Stop/Start (migró: se terminó y se desplegó otro sobre el volumen, que conservó todo); ADR-016
+  enmendada. Evidencia en `docs/progress/T-227.md`.
+  **Enmienda de (4)(f) (decisión del usuario, 2026-12-13):** tras el QA-FAIL de ef1fa04, (f) se cumple con el pod
+  parado en la consola (0,00 $/h) y `stop_requested_at` en `queue/autostop.json`. El `POST` 2xx y el `GET` con
+  `EXITED` no se exigen aquí: el `POST` mata el contenedor, así que el `GET` no se puede ver desde dentro, y su
+  medida es de T-162 (`GPU_EXECUTION.md`).
   Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
   - **(1) Salvar el pod anterior** (terminarlo borra su «Volume disk»), antes de pararlo: cola sin trabajos en
     `pending/` ni `running/` y sin subidas en curso; `queue/ledger.csv`, resultados no bajados y `/workspace/mlruns`
@@ -2035,7 +2036,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ella, quitada la prohibición del *network volume* de `docs/architecture/GPU_EXECUTION.md` y de
     `configs/remote.env.example:6`; la de dos pods sobre una cola se mantiene;
   - **(4)** clave de despliegue y clon del repo en el volumen; prueba de humo de T-162 (a)–(f) en el pod nuevo (en (f),
-    `autostop` real: `POST` 2xx, `GET` con `EXITED` y pod parado en la consola) y un Stop/Start en el que se anota si
+    `autostop` real: pod parado en la consola y `stop_requested_at` en `queue/autostop.json`; enmendado el
+    2026-12-13, antes pedía también `POST` 2xx y `GET` con `EXITED`) y un Stop/Start en el que se anota si
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
