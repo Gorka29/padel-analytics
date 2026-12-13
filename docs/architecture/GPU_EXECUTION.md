@@ -275,8 +275,9 @@ acepta con un pod y un worker. Origen: enmienda de ADR-015 del 2026-12-03. Evide
   mounted at /workspace (read-write)`.
 - **`fscheck`:** tres ejecuciones seguidas, con el worker y `autostop` en marcha y la cola vacía: `flock`, `rename` y
   `replace` en OK y código 0. Imprime el aviso de `fuse`; es esperado.
-- **Prueba de humo de T-162 (b)–(f):** en verde. En (f) el pod quedó en pausa solo y `autostop.json` trae
-  `stop_requested_at`; el `GET` con `EXITED` no se observa (el `POST` mata el contenedor). **Parado, la consola marca
+- **Prueba de humo de T-162 (b)–(e):** en verde. En (f) el pod quedó en pausa solo y `autostop.json` trae
+  `stop_requested_at`; **no se observó** el `POST` 2xx (se infiere) ni el `GET` con `EXITED` (el `POST` mata el
+  contenedor), así que (f) no cumple literalmente el criterio (4) de T-227 (pendiente de nueva medida o de decisión del PO). **Parado, la consola marca
   el pod a 0,00 $/h**: el Network Volume se factura aparte, como almacenamiento (~3,5 $/mes), no como GPU.
 - **Stop/Start:** al dar Start, la GPU de esa máquina ya no estaba libre y RunPod ofreció **migrar**. No se acepta
   la migración automática (dejaría el pod parado enganchado a `padel-data`): **termina el pod y despliega otro desde
