@@ -1864,6 +1864,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prompts también son guarda, van propuestos igual y se anota en el diario);
   (d) sin relajar aserciones de los `tests/test_harness_*.py` existentes, sin `xfail` ni `skip`; gate verde
   (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+- [ ] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
+  Alta (usuario, 2026-12-13, SCRUM-149). Entra en un sprint por el PO.
+  Origen (hechos observados): (1) el paso `Tests (sin gpu ni e2e)` de `.github/workflows/ci.yml` tarda 15–24 min
+  por job con `timeout-minutes: 30` (T-252, run 49140738295: 14,6 min en 3.11 y 19,5 min en 3.13); `test (3.13)` se
+  canceló a los 30 min en `main` (run 49016634782, 2026-12-12) y en los PR de T-255 y T-252, y cada vez el merge o
+  QA se paró hasta relanzar el job a mano o desde la fila 7/11; (2) el gate local dentro de `ship_pr.py` pasa de los
+  10 min de una llamada Bash en `claude -p`: la ronda de dev de T-227 (2026-12-13) terminó `blocked` con el commit
+  sin subir. El enfoque (paralelizar con `pytest-xdist`, abaratar los tests más lentos, repartir el job, subir el
+  tope) lo decide el TL en `docs/designs/T-257.md`. Sin GPU. Criterio:
+  (a) medición antes/después con `pytest -m "not gpu and not e2e" --durations=30` en local y los tiempos del paso
+  de tests de 3 runs de CI, anotados en `docs/progress/T-257.md`;
+  (b) el paso de tests de CI baja a ≤ 10 min por job en 3 runs seguidos del PR (`test (3.11)` y `test (3.13)`), y
+  `timeout-minutes` del job deja al menos 2× de margen sobre el peor de esos runs;
+  (c) el gate local que ejecuta `ship_pr.py` (y el hook `Stop`) termina en ≤ 6 min en la máquina de desarrollo,
+  medido 3 veces;
+  (d) el mismo conjunto de tests: ni uno menos en la recogida (`pytest --collect-only -q -m "not gpu and not e2e"`
+  antes/después, mismo recuento), sin `skip`, `xfail`, marcas nuevas que los saquen del gate ni aserciones
+  relajadas; si un test se abarata (menos frames o semillas), el diario explica por qué sigue probando lo mismo;
+  (e) si se añade una dependencia (p. ej. `pytest-xdist`), va al extra `[dev]` con su licencia revisada en
+  `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde; los tests que comparten ficheros o puertos
+  siguen pasando en paralelo (3 ejecuciones seguidas sin fallos intermitentes).
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
