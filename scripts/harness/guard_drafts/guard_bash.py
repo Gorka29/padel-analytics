@@ -7,10 +7,6 @@ scripts/harness/guard_drafts/guard_bash.py`), lo mueve a `scripts/harness/propos
 `scripts/harness/apply_guard_update.sh`. `doctor.py` avisa (`guard-draft-pending`) mientras exista y difiera.
 Es `proposed/guard_bash.py` más `check_research`, `default_roots` y `REPO`; `check()` no cambia.
 
-Esta copia vive en `scripts/harness/proposed/` porque los hooks están protegidos contra el agente: la aplica
-un humano con `scripts/harness/apply_guard_update.sh` (tarea #human). `doctor.py` avisa mientras difiera de
-`scripts/harness/hooks/guard_bash.py`.
-
 Exit 2 => la orden no se ejecuta y el motivo vuelve a Claude.
 
 Qué añade a la versión anterior (que sólo reconocía `git push` literal):
@@ -392,9 +388,11 @@ def _is_pickle(path: str) -> bool:
     return path.lower().endswith(PICKLE_EXTS)
 
 
-def _clone_arg(args: Sequence[str], eff: str, ctx: _Ctx, pickle_only: bool = False) -> str | None:
+def _clone_arg(args: Sequence[str], eff: str, ctx: _Ctx, pickle_only: bool = False,
+               tainted: bool = False) -> str | None:
     """Primer argumento que apunta a un clon (o a un pickle de un clon). Los valores de las opciones de salida
-    (`--out`, `--junitxml`, `--basetemp`...) no cuentan: sólo dicen dónde escribir."""
+    (`--out`, `--junitxml`, `--basetemp`...) no cuentan: sólo dicen dónde escribir. Si la orden ya toca un clon
+    (`tainted`), un argumento con variable sin resolver cuenta como clon (falla cerrado)."""
     skip = False
     for a in args:
         if skip:
@@ -403,6 +401,8 @@ def _clone_arg(args: Sequence[str], eff: str, ctx: _Ctx, pickle_only: bool = Fal
         if a.split("=", 1)[0] in OUTPUT_OPTS:
             skip = "=" not in a
             continue
+        if tainted and "$" in ctx.expand(a, eff) and not ctx.arg_clone(a, eff):
+            return f"{a} (variable sin resolver)"
         found = ctx.arg_clone(a, eff)
         if found and (not pickle_only or _is_pickle(found)):
             return found
@@ -577,20 +577,21 @@ def _interp_rules(hb: str, args: list[str], ins: list[str], eff: str, ctx: _Ctx,
     # regla 5 (los args de `-c` ya los vio la regla 4)
     safe = module == "pickletools" or (module == "zipfile" and "-l" in rest)
     if not safe:
-        found = _clone_arg(([script] if script not in (None, "-") else []) + rest, eff, ctx, pickle_only=True)
+        found = _clone_arg(([script] if script not in (None, "-") else []) + rest, eff, ctx, pickle_only=True,
+                           tainted=tainted)
         if found:
             return _pickle(found)
     # regla 6 con `python -m <herramienta>`
     if module and module in BUILD_TOOLS:
-        return _build_rules(module, rest, eff, ctx)
+        return _build_rules(module, rest, eff, ctx, tainted)
     return None
 
 
-def _build_rules(tool: str, args: list[str], eff: str, ctx: _Ctx) -> str | None:
+def _build_rules(tool: str, args: list[str], eff: str, ctx: _Ctx, tainted: bool = False) -> str | None:
     """Regla 6: instalar o construir desde un clon."""
     if ctx.untrusted(eff):
         return _install(f"{tool} con directorio actual en el clon {eff}")
-    found = _clone_arg(args, eff, ctx)
+    found = _clone_arg(args, eff, ctx, tainted=tainted)
     return _install(f"{tool} sobre {found}") if found else None
 
 
@@ -681,7 +682,7 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
         segs = segments(cmd)
     except ValueError:
         return _unparsable("comillas sin cerrar", where0) if tainted0 else None
-    eff = cwd
+    eff = prev = cwd
     for raw in segs:
         toks, ins = _clean(raw)
         try:
@@ -698,10 +699,16 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
         head, args = toks[0], toks[1:]
         hb = base(head)
         if hb in ("cd", "pushd"):
-            target = next((a for a in args if not a.startswith("-")), "~")
-            reals = ctx.reals(target, eff)[0]
+            positional = [a for a in args if a != "--" and not (a.startswith("-") and a != "-")]
+            target = positional[0] if positional else "~"
+            if target == "-":  # `cd -` vuelve al directorio anterior (puede ser el clon)
+                reals = [prev]
+            else:
+                reals = ctx.reals(target, eff)[0]
             if reals:
-                eff = next((r for r in reals if ctx.is_clone(r)), reals[0])
+                prev, eff = eff, next((r for r in reals if ctx.is_clone(r)), reals[0])
+            elif bool(mention) or ctx.untrusted(eff):  # destino con variable sin resolver: falla cerrado
+                return _unparsable("una variable sin resolver", f"{hb} {target}")
             continue
         tainted = bool(mention) or ctx.untrusted(eff)
         if "$" in ctx.expand(head, eff):
@@ -715,10 +722,10 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
         if _is_interp(hb):
             reason = _interp_rules(hb, args, ins, eff, ctx, tainted, cmd)
         elif hb in CLI_LOADERS:
-            found = _clone_arg(args, eff, ctx, pickle_only=True)
+            found = _clone_arg(args, eff, ctx, pickle_only=True, tainted=tainted)
             reason = _pickle(found) if found else None
         elif hb in BUILD_TOOLS:
-            reason = _build_rules(hb, args, eff, ctx)
+            reason = _build_rules(hb, args, eff, ctx, tainted)
         elif hb == "git":
             reason = _git_rules(toks, eff, ctx)
         else:

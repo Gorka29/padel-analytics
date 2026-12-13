@@ -517,6 +517,45 @@ def test_medium_output_options_and_safe_env_pass(cmd):
     assert research(cmd) is None, cmd
 
 
+@pytest.mark.parametrize("cmd", [
+    f"cd {C} && cd {R} && cd - && ./run.sh",
+    f"cd {C} && cd .. && cd - && python3 a.py",
+    "cd /tmp/padel-research-clones && cd repoX && cd - && ./run.sh",
+    f"cd {C} && cd $OLDPWD && python3 a.py",
+])
+def test_h6_cd_dash_returns_to_the_previous_directory(cmd):
+    assert research(cmd), cmd
+
+
+def test_h6_cd_dash_back_to_the_repo_passes():
+    assert research(f"cd {C} && cd {R} && cd - && cd - && .venv/bin/pytest -q") is None
+    assert research("cd - && .venv/bin/pytest -q") is None
+    assert research(f"cd {C} && cd - && python3 a.py") is None  # `cd -` vuelve al repo (cwd inicial), no al clon
+    assert research("cd - && python3 a.py", cwd=C)
+
+
+@pytest.mark.parametrize("cmd", [
+    f"D={C}; cd $D; python3 a.py",
+    f"D={C} python3 scripts/x.py --weights $D/w.pt",
+    f"export W={C}/w.pt; python3 scripts/x.py --weights $W",
+    f"W={C}/w.pt; python3 scripts/x.py --weights=$W",
+    f"D={C}; pip install -e $D",
+    f"D={C}; pytest $D/tests",
+    f"D={C}; ./$D/run.sh",
+])
+def test_h6_variables_assigned_in_the_same_command_fail_closed(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "D=out; cd $D; python3 a.py",
+    "W=w.pt; .venv/bin/python scripts/x.py --weights $W",
+    "export O=/tmp/o.json; .venv/bin/python scripts/x.py --out $O",
+])
+def test_h6_unresolved_variables_without_a_clone_pass(cmd):
+    assert research(cmd) is None, cmd
+
+
 @pytest.mark.parametrize("payload", [
     '{"tool_input": {"command": null}}', '{"tool_input": {"command": 5}}', '{"tool_input": null}', "[]",
 ])
