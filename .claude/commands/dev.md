@@ -45,6 +45,11 @@ cambia `merge.auto`, `ci.requiredChecks` o guardas, una sección `## Cambios de 
 Después: implementación → `pr_labels.py <PR> --add dev-done --remove qa-failed`; ronda de revisión →
 `--remove pr-changes pr-approved`; ronda de QA → `--add dev-done --remove qa-failed`. Una cabeza nueva
 invalida QA-PASS y veredicto: vuelve a QA y revisión.
+Si un hallazgo pide sólo cambiar el título o la descripción del PR:
+`.venv/bin/python scripts/harness/pr_meta.py <PR> --title "T-XXX: …" --body-file .harness/tmp/T-XXX-pr.md`
+(nunca `gh pr edit`), sin commit ni test y sin tocar el diario en esa ronda (un commit cambiaría la cabeza y
+obligaría a repetir QA); deja constancia con `post_pr_comment.py dev <PR> <fichero>` y después
+`pr_labels.py <PR> --remove pr-changes pr-approved` como siempre.
 
 ## 6. Informe
 
