@@ -20,8 +20,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
      continúan un track que se vio hace muy poco y está físicamente al alcance: así un
      jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
      un jugador que ha dejado de verse. Excepción (T-248): un track perdido con su caja solapada con la de otro
-     jugador asignado («ocluido») sigue `occluded_max_gap_s` (0,5 s), pero en esa prórroga no hereda a nadie que ya
-     estuviera libre fuera de las líneas cuando se perdió.
+     jugador asignado («ocluido») sigue `occluded_max_gap_s` (0,5 s), pero no hereda, en ningún momento del hueco
+     (T-255: tampoco en los primeros 0,2 s), a nadie que ya estuviera libre fuera de las líneas, sin asignar, en el
+     fotograma en que se perdió y en el anterior.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
   6. Apariencia opcional (T-009; hay que pedirla con `appearance=True` y las detecciones deben
      traer descriptor; está APAGADA por defecto. Sin descriptores no se ejecuta nada de esto, y
@@ -184,7 +185,7 @@ class _Track:
     embedding: np.ndarray | None = None  # prototipo de apariencia (unitario)
     n_emb: int = 0  # observaciones fiables que lleva el prototipo (tope `appearance_n_max`)
     # T-248: perdido con su caja solapada con la de otro jugador asignado; y las personas libres fuera de las líneas
-    # que se veían en ese fotograma (no pueden ser él al volver).
+    # que se veían en ese fotograma y en el anterior (T-255: no pueden ser él en ningún fotograma del hueco).
     occluded: bool = False
     free_outside: list[np.ndarray] = field(default_factory=list)
 
@@ -316,6 +317,8 @@ class PlayerTracker:
         self._team_side: dict[str, str] = {}
         self._pending_side: dict[str, tuple[str, float, int]] = {}
         self.side_changes: list[SideChange] = []
+        # T-255: personas fuera de las líneas sin asignar en el fotograma anterior (para filtrar las «persistentes»)
+        self._free_outside_prev: list[np.ndarray] = []
 
     # ------------------------------------------------------------------ utilidades
     def _meas_cov(self, xy) -> np.ndarray:
@@ -422,11 +425,11 @@ class PlayerTracker:
                             continue
                         if float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt:
                             continue
-                        if dt > self.outside_max_gap_s and any(
+                        if any(
                             float(np.linalg.norm(xy - f)) <= self.outside_gate_m + self.max_speed * dt
                             for f in tr.free_outside
                         ):
-                            continue  # en la prórroga no hereda a quien ya estaba libre fuera al perderse (T-248)
+                            continue  # un ocluido no hereda, en todo el hueco, a quien ya estaba libre fuera (T-248, T-255)
                     r = xy - pred
                     c = 0.5 * float(r @ cov_inv @ r) + 0.5 * log_det  # -log verosimilitud
                     if c > (self._max_cost_in if in_court(xy) else self._max_cost_out):
@@ -473,6 +476,9 @@ class PlayerTracker:
                 result[tr.pid] = (float(xy[0]), float(xy[1]))
             if self.cam is not None and prev_t is not None:
                 self._mark_occluded(fd, dets, bbs, prev_t)
+            self._free_outside_prev = self._free_outside(dets, bbs) if self.cam is not None else []
+        else:
+            self._free_outside_prev = []
 
         if has_proto or assigned:
             self._update_swap_episodes(fd, result, bbs, assigned)
@@ -480,13 +486,25 @@ class PlayerTracker:
         self._record(fd, result, bbs)
         return result
 
+    @staticmethod
+    def _free_outside(dets, bbs: dict[str, tuple]) -> list[np.ndarray]:
+        """Posiciones de las detecciones fuera de las líneas que quedaron sin asignar en este fotograma."""
+        assigned_bb = {tuple(bb) for bb in bbs.values()}
+        return [np.asarray(d[0], float) for d in dets if not d[4] and tuple(d[3]) not in assigned_bb]
+
     def _mark_occluded(self, fd: FrameDetections, dets, bbs: dict[str, tuple], prev_t: float) -> None:
         """T-248: un track asignado en el fotograma anterior y no en éste cuya caja predicha se solapa con la de una
         detección asignada queda «ocluido» (sin condición de profundidad: con ruido no es fiable). Guarda las
-        personas libres fuera de las líneas de este fotograma: en la prórroga no pueden ser él."""
+        personas libres fuera de las líneas de este fotograma que ya estaban libres en el anterior («persistentes»,
+        T-255: a ≤ `outside_gate_m` + `max_speed`·dt de alguna de `_free_outside_prev`): en todo el hueco no pueden
+        ser él. Una detección sin asignar sólo en este fotograma (p. ej. el propio jugador o su compañero fuera de las
+        líneas) no entra en la lista."""
         taken = [np.asarray(bb, float) for bb in bbs.values()]
-        assigned_bb = {tuple(bb) for bb in bbs.values()}
-        free = [np.asarray(d[0], float) for d in dets if not d[4] and tuple(d[3]) not in assigned_bb]
+        reach = self.outside_gate_m + self.max_speed * max(fd.t - prev_t, 1e-6)
+        free = [
+            f for f in self._free_outside(dets, bbs)
+            if any(float(np.linalg.norm(f - p)) <= reach for p in self._free_outside_prev)
+        ]
         for pid, tr in self.tracks.items():
             if pid in bbs or tr.last_t != prev_t:
                 continue

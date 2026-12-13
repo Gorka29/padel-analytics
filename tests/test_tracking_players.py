@@ -364,16 +364,19 @@ def test_player_lost_outside_lines_recovers_inside(cam, calib):
 
 
 # ---------------------------------------------------------------- oclusion por un companero (T-248)
-def _hidden_behind_mate(cam, calib, x1, xp, seed, **kw):
-    """P1 quieto en (x1; 5,0) con P2 delante en (x1 + 0,5; 4,6) (cajas solapadas), P1 sin deteccion 12 fotogramas
-    (0,4 s) y una persona quieta fuera de las lineas en (xp; 5,0). Devuelve (limpio, hueco todo NaN, P1 marcado ocluido en algun fotograma del hueco)."""
+def _hidden_behind_mate(cam, calib, x1, xp, seed, gap_frames=12, geom="L", **kw):
+    """Geometria «L» (la de siempre): P1 quieto en (x1; 5,0) con P2 delante en (x1 + 0,5; 4,6) (cajas solapadas), P1 sin
+    deteccion `gap_frames` fotogramas (12 = 0,4 s) y una persona quieta fuera de las lineas en (xp; 5,0). Geometria «R»
+    (espejo, T-255): el oculto es P2 en (x1; 5,0), P1 delante en (x1 - 0,5; 4,6). Devuelve (limpio, hueco todo NaN, oculto
+    marcado ocluido en algun fotograma del hueco)."""
+    hid, mate, dx = ("P1", "P2", 0.5) if geom == "L" else ("P2", "P1", -0.5)
     t = times(6.0)
     truth = wander(t, 4)
-    truth["P1"] = np.tile((x1, 5.0), (len(t), 1))
-    truth["P2"] = np.tile((x1 + 0.5, 4.6), (len(t), 1))
+    truth[hid] = np.tile((x1, 5.0), (len(t), 1))
+    truth[mate] = np.tile((x1 + dx, 4.6), (len(t), 1))
     observed = {p: v.copy() for p, v in truth.items()}
-    gap = slice(90, 102)
-    observed["P1"][gap] = np.nan
+    gap = slice(90, 90 + gap_frames)
+    observed[hid][gap] = np.nan
     frames = detections(cam, t, observed, extra_people=[(xp, 5.0)])
     if seed:
         add_ankle_noise(frames, 2.0, seed)
@@ -381,12 +384,12 @@ def _hidden_behind_mate(cam, calib, x1, xp, seed, **kw):
     marked = False
     for k, fd in enumerate(frames):
         tracker.update(fd)
-        if 90 <= k < 102 and tracker.tracks["P1"].occluded:
+        if gap.start <= k < gap.stop and tracker.tracks[hid].occluded:
             marked = True
     track = tracker.result()
     rep = identity_report(track, truth, far_m=1.0 if seed else 0.5)
     clean = rep["wrong"] == 0 and rep["switches"] == 0 and rep["far"] == 0
-    return clean, bool(np.isnan(track.positions["P1"][gap]).all()), marked
+    return clean, bool(np.isnan(track.positions[hid][gap]).all()), marked
 
 
 _HIDDEN_RUNS = [(x1, xp, seed) for x1, xp in ((0.5, -0.8), (0.8, -0.5)) for seed in range(4)]
@@ -401,11 +404,46 @@ def test_person_outside_lines_next_to_occluded_player_is_not_inherited(cam, cali
     assert clean and gap_nan
 
 
-def test_longer_outside_window_without_exclusion_fails_the_control(cam, calib):
-    """SC-n1': la ventana larga sin la exclusion de los libres (`outside_max_gap_s` = 0,5) falla el control en al
-    menos una ejecucion: el control muerde."""
+def test_longer_outside_window_without_exclusion_fails_the_control(cam, calib, monkeypatch):
+    """SC-n1': sin la exclusion de los libres el control falla en al menos una ejecucion: el control muerde. Desde
+    T-255 la exclusion actua en todo el hueco, asi que `outside_max_gap_s` = 0,5 ya no la quita: se quita anulando
+    la marca de ocluido (nadie queda ocluido, ningun `free_outside`) ademas de la ventana larga."""
+    monkeypatch.setattr(PlayerTracker, "_mark_occluded", lambda *a, **k: None)
     results = [_hidden_behind_mate(cam, calib, x1, xp, s, outside_max_gap_s=0.5) for x1, xp, s in _HIDDEN_RUNS]
     assert not all(clean and nan for clean, nan, _ in results)
+
+
+_SHORT_DS = (0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
+
+
+def _short_gap_run(cam, calib, geom, d, seed, **kw):
+    xp = -0.5 if geom == "L" else 10.5
+    x1 = xp + d if geom == "L" else xp - d
+    return _hidden_behind_mate(cam, calib, x1, xp, seed, gap_frames=6, geom=geom, **kw)
+
+
+@pytest.mark.parametrize("geom", ["L", "R"])
+@pytest.mark.parametrize("d", _SHORT_DS)
+def test_person_outside_lines_close_to_occluded_player_short_gap(cam, calib, geom, d):
+    """SC-n2 / SC-n2R (T-255): una persona quieta fuera de las lineas a 0,6-1,3 m de un jugador ocluido 6 fotogramas
+    detras de su companero no hereda su identidad (los primeros 0,2 s tambien): identidad limpia y hueco NaN, en las
+    4 ejecuciones (sin ruido y 2 px, semillas 1-3), con la marca de ocluido saltando."""
+    for seed in range(4):
+        clean, gap_nan, marked = _short_gap_run(cam, calib, geom, d, seed)
+        assert marked, (geom, d, seed)
+        assert clean and gap_nan, (geom, d, seed)
+
+
+def test_short_gap_without_occlusion_mark_fails_the_control(cam, calib, monkeypatch):
+    """SC-n2-mec (T-255): sin la marca de ocluido (anulada) el control de hueco corto con d = 0,6-1,1 muerde: al menos
+    una ejecucion no limpia o con el hueco sin NaN (el rojo de `main` dentro del test)."""
+    monkeypatch.setattr(PlayerTracker, "_mark_occluded", lambda *a, **k: None)
+    bad = 0
+    for d in _SHORT_DS[:6]:
+        for seed in range(4):
+            clean, gap_nan, _ = _short_gap_run(cam, calib, "L", d, seed)
+            bad += not (clean and gap_nan)
+    assert bad >= 1
 
 
 def test_occluded_max_gap_must_not_be_below_outside_max_gap(calib):

@@ -429,6 +429,23 @@ def test_f3b_reserve_seeds_3_to_9(cam, calib):
     assert total <= MAIN_F3B_ORIGIN_3_9, total
 
 
+def test_occlusion_mark_ignores_detections_assigned_in_previous_frame(cam, calib):
+    """SC-p (T-255), F3b semilla 2: en el fotograma 324 P2 queda ocluido sin asignar y la unica deteccion libre fuera
+    de las lineas es el propio P2 (asignado en el fotograma anterior, sin asignar justo en el de la perdida): no es
+    una persona «persistente» y `free_outside` sale vacia. Sin el filtro saldria [P2] y el cambio de lado de T1 se
+    quedaria sin hacer (M2 del diseno)."""
+    t, _truth, obs, cross_t, _ = _f3b_scenario()
+    frames = add_ankle_noise(detections(cam, t, obs, shuffle_seed=2, tag_origin=True), 2.0, 2)
+    tr = PlayerTracker(calib, appearance=False)
+    for k, fd in enumerate(frames[:325]):
+        tr.update(fd)
+    p2 = tr.tracks["P2"]
+    assert p2.occluded and p2.last_t < frames[324].t
+    assert p2.free_outside == []
+    full = _run(calib, frames, appearance=False)
+    assert set(_f3b_delays(full, cross_t)) == {"T1", "T2"}
+
+
 def test_f3b_mechanism_occluded_track_gets_the_longer_window(cam, calib):
     """SC-a3, semilla 0: en el fotograma 328 el track de T1 perdido con la caja solapada con la de otro jugador
     queda marcado `occluded`; con `occluded_max_gap_s` = `outside_max_gap_s` (el tracker de `main`) el cambio de
