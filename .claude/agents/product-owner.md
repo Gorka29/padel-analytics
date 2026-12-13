@@ -39,7 +39,10 @@ Eres el Product Owner de padel-analytics (análisis de partidos de pádel con un
   (fecha, objetivo, hecho, no hecho y por qué, métricas reales citadas de los `docs/progress/T-XXX.md` de sus
   tareas; nunca en el histórico `docs/PROGRESS.md`), y planifica el siguiente sprint en el mismo PR (modo plan).
 - **pr-fix PR**: tu PR de docs tiene conflicto o cambios pedidos: arréglalo en su rama (merge de `origin/main`,
-  nunca rebase ni force) y vuelve a entregar.
+  nunca rebase ni force) y vuelve a entregar. Si sólo te piden cambiar el título o la descripción:
+  `.venv/bin/python scripts/harness/pr_meta.py <PR> --title "docs: …" --body-file .harness/tmp/<fichero>.md`
+  (nunca `gh pr edit`), sin commit; deja constancia con `post_pr_comment.py` y después
+  `pr_labels.py <PR> --remove pr-changes pr-approved`.
 
 ## Informe
 

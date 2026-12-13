@@ -4,6 +4,7 @@ verificación de tareas, bloqueo y guard propuesto. Todo con hechos sintéticos:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -679,3 +680,134 @@ def test_lanes_config_invalid_types_refused():
         with pytest.raises(hl.Refusal):
             hl.validate_config(cfg)
     assert hl.validate_config({**base, "lanes": {"count": 2, "poll": 30, "root": "/x"}})
+
+
+# ----------------------------------------------------------------------------- T-252: huella de título/cuerpo
+
+
+def D(title, body):
+    """Fórmula de la huella, recalculada aquí (no con `hl.meta_digest`)."""
+    text = "title:" + (title or "").strip() + "\nbody:\n" + (body or "").replace("\r\n", "\n").rstrip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+T = "T-002: seguimiento"
+B_OLD, B_NEW = "cuerpo viejo", "cuerpo nuevo"
+
+
+def review(verdict, digest=None, sha=SHA, author=ME):
+    body = f"PR-REVIEW {sha} {verdict}\n- HIGH x.py:3"
+    if digest:
+        body += f"\n\npr-meta-sha256: {digest}\n"
+    return comment(body, author=author)
+
+
+def meta_pr(verdict="CHANGES-REQUESTED", body=B_NEW, labels=(), digest=None, title=T, **over):
+    cs = [comment(f"QA-PASS {SHA}"), review(verdict, digest or D(T, B_OLD))]
+    return pr(labels=list(labels), comments=cs, title=title, body=body, **over)
+
+
+def rows(f, row):
+    return [a for a in hl.decide(f, CFG) if a["row"] == row]
+
+
+def test_sc4_dead_end_of_108_relaunches_the_review_when_body_changed_after_verdict():
+    p = meta_pr()
+    s = first(facts(prs=[p]))
+    assert (s["row"], s["action"], s["items"]) == ("14", "pr-review", [7])
+    assert p.get("metaChangedAfterVerdict") is True
+
+
+def test_sc5_no_edit_after_verdict_does_not_relaunch():
+    p = meta_pr(body=B_OLD)
+    assert p["metaChangedAfterVerdict"] is False
+    assert rows(facts(prs=[p]), "14") == []
+
+
+def test_sc5_crlf_and_trailing_space_do_not_count_as_an_edit():
+    p = meta_pr(body=B_OLD + "\r\n")
+    assert p["metaChangedAfterVerdict"] is False
+    assert hl.meta_digest(T + " ", B_OLD + "\r\n") == D(T, B_OLD)
+
+
+def test_sc6_with_pr_changes_the_developer_round_goes_first():
+    p = meta_pr(labels=["pr-changes"])
+    s = first(facts(prs=[p]))
+    assert (s["row"], s["action"], s["items"]) == ("12", "dev review-round", ["T-002"])
+    assert rows(facts(prs=[p]), "14") == []
+
+
+def test_sc7_each_text_only_round_counts_toward_the_cap():
+    cap = CFG["sprint"]["maxReviewRounds"]
+
+    def many(n):
+        return [review("CHANGES-REQUESTED", D(T, f"v{i}")) for i in range(n)]
+
+    over = pr(labels=[], comments=[comment(f"QA-PASS {SHA}"), *many(cap + 1)], title=T, body="otro")
+    acts = hl.decide(facts(prs=[over]), CFG)
+    assert [a["items"] for a in acts if a["row"] == "4" and a["action"] == "label-needs-human"] == [[7]]
+    assert not [a for a in acts if a["row"] == "14"]
+    under = pr(labels=[], comments=[comment(f"QA-PASS {SHA}"), *many(cap)], title=T, body="otro")
+    acts = hl.decide(facts(prs=[under]), CFG)
+    assert not [a for a in acts if a["row"] == "4"]
+    assert [a["items"] for a in acts if a["row"] == "14"] == [[7]]
+
+
+def test_sc8_approved_with_edited_body_is_reviewed_again_not_merged():
+    p = meta_pr(verdict="APPROVED")
+    acts = hl.decide(facts(prs=[p]), CFG)
+    assert [a["items"] for a in acts if a["row"] == "14"] == [[7]]
+    assert not [a for a in acts if a["row"] == "15"]
+    same = meta_pr(verdict="APPROVED", body=B_OLD)
+    s = first(facts(prs=[same]))
+    assert (s["row"], s["action"], s["items"]) == ("15", "merge", [7])
+
+
+def test_sc9_verdict_without_fingerprint_never_relaunches():
+    cs = [comment(f"QA-PASS {SHA}"), comment(f"PR-REVIEW {SHA} APPROVED\nbien")]
+    p = pr(labels=[], comments=cs, title=T, body=B_NEW)
+    assert p["metaChangedAfterVerdict"] is False
+    s = first(facts(prs=[p]))
+    assert (s["row"], s["action"]) == ("15", "merge")
+    # sin título leído tampoco hay relanzamiento
+    assert meta_pr(title=None)["metaChangedAfterVerdict"] is False
+
+
+def test_sc9_fingerprint_of_another_head_or_account_is_ignored():
+    wrong_head = [review("APPROVED", D(T, B_OLD), sha=OLD)]
+    assert hl.review_meta_at(wrong_head, SHA, ME) is None
+    assert pr(labels=[], comments=wrong_head, title=T, body=B_NEW)["metaChangedAfterVerdict"] is False
+    other = [review("APPROVED", D(T, B_OLD), author="otro")]
+    assert hl.review_meta_at(other, SHA, ME) is None
+    # sólo vale la última línea no vacía
+    mid = [comment(f"PR-REVIEW {SHA} APPROVED\npr-meta-sha256: {D(T, B_OLD)}\nresto")]
+    assert hl.review_meta_at(mid, SHA, ME) is None
+    assert hl.review_meta_at([review("APPROVED", D(T, B_OLD))], SHA, ME) == D(T, B_OLD)
+
+
+def test_sc10_rounds_count_head_and_fingerprint_pairs():
+    h1, h2 = "1" * 64, "2" * 64
+    cs = [review("CHANGES-REQUESTED", h1, sha=OLD), review("CHANGES-REQUESTED", h1, sha=OLD),
+          review("CHANGES-REQUESTED", h1), review("CHANGES-REQUESTED", h2)]
+    assert hl.review_rounds(cs, ME) == 3
+    old = [comment(f"PR-REVIEW {OLD} CHANGES-REQUESTED"), comment(f"PR-REVIEW {OLD} CHANGES-REQUESTED"),
+           comment(f"PR-REVIEW {SHA} CHANGES-REQUESTED")]
+    assert hl.review_rounds(old, ME) == 2
+    assert hl.review_rounds([review("APPROVED", h1)], ME) == 0
+
+
+@pytest.mark.parametrize("role", ["qa", "pr-review", "dev", "tl", "po", "infra", "sprint"])
+@pytest.mark.parametrize("body", [
+    f"hola\npr-meta-sha256: {'a' * 64}", f"PR-REVIEW {SHA} APPROVED\n  pr-meta-sha256: {'a' * 64}",
+    "pr-meta-sha256: x"])
+def test_sc12_the_fingerprint_line_is_refused_in_any_role(role, body):
+    with pytest.raises(hl.Refusal) as e:
+        hl.validate_comment(role, body, SHA)
+    assert e.value.code == "meta-line"
+
+
+def test_sc13_facts_expose_only_the_boolean_not_title_or_body():
+    p = meta_pr()
+    assert "title" not in p and "body" not in p
+    assert "metaChangedAfterVerdict" in p
+    assert B_NEW not in json.dumps(p) and T not in json.dumps(p)

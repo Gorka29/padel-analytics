@@ -113,7 +113,7 @@ la nube), y aun así nunca forzado ni a main.
 
 ## Límites y escalado
 
-- `sprint.maxReviewRounds` (3) cabezas distintas con CHANGES-REQUESTED, o `sprint.maxQaFailures` (3) QA-FAIL:
+- `sprint.maxReviewRounds` (3) pares cabeza + título/cuerpo distintos con CHANGES-REQUESTED, o `sprint.maxQaFailures` (3) QA-FAIL:
   `needs-human`.
 - HIGH tras una ronda de arreglo adversarial: el PR se entrega con `needs-human`.
 - `merge.maxPerRun` (3) merges por ejecución, esperando el CI de la base entre uno y otro.
@@ -201,7 +201,8 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
 | `verify_task.py dev\|qa\|review` | Rama, commits `T-XXX:`, diseño listo, ROADMAP, diario `docs/progress/T-XXX.md` (y el histórico sin tocar), ningún test borrado ni skip nuevo, guardas intactas, marcadores y etiquetas | Si los tests prueban de verdad el criterio |
 | `ship_pr.py` | Precondiciones de entrega y el gate | El contenido del PR |
 | `merge_pr.py` | Los 12 gates y el merge del SHA exacto | Nada: una negativa se enruta, no se discute |
-| `post_pr_comment.py`, `pr_labels.py` | Forma y rol de los marcadores; etiquetas canónicas | El veredicto |
+| `post_pr_comment.py`, `pr_labels.py` | Forma y rol de los marcadores; etiquetas canónicas; la huella `pr-meta-sha256` del título y cuerpo que se añade al veredicto | El veredicto |
+| `pr_meta.py` | Título y cuerpo de un PR (una sola orden `gh pr edit`, sin tocar etiquetas); la foto relanza la revisión si cambian con la misma cabeza | El texto |
 | `sprint_lock.py` | Una ejecución a la vez; recuperar las cortadas | — |
 | `doctor.py` | Salud del harness (PASS/WARN/FAIL) | El arreglo, que hace una persona si toca guardas |
 

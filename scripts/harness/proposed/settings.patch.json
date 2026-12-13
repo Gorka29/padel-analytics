@@ -9,6 +9,7 @@
       "Bash(.venv/bin/python scripts/harness/ship_pr.py:*)",
       "Bash(.venv/bin/python scripts/harness/post_pr_comment.py:*)",
       "Bash(.venv/bin/python scripts/harness/pr_labels.py:*)",
+      "Bash(.venv/bin/python scripts/harness/pr_meta.py:*)",
       "Bash(.venv/bin/python scripts/harness/merge_pr.py:*)",
       "Bash(git fetch:*)",
       "Bash(git switch:*)",
