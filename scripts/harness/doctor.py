@@ -109,6 +109,12 @@ def run_checks(root: Path, offline: bool, run: hl.Runner | None = None) -> list[
         r("PASS" if same else "WARN", "guard-up-to-date", "" if same else
           "hay un guard propuesto sin aplicar: scripts/harness/apply_guard_update.sh (humano)")
 
+    draft = root / "scripts/harness/guard_drafts/guard_bash.py"
+    if draft.exists():
+        promoted = prop.exists() and prop.read_bytes() == draft.read_bytes()
+        r("PASS" if promoted else "WARN", "guard-draft-pending", "" if promoted else
+          "borrador de guarda sin promover: revísalo y muévelo a proposed/ (persona)")
+
     gi = root / ".gitignore"
     ignored = gi.exists() and re.search(r"^\.harness/?$", gi.read_text(), re.MULTILINE)
     r("PASS" if ignored else "FAIL", "gitignore-harness", "" if ignored else ".harness/ debe estar en .gitignore")

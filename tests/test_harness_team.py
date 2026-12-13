@@ -576,6 +576,26 @@ def test_doctor_on_this_repo_has_no_structural_fail():
         assert res[f"agent-{name}"]["status"] == "PASS"
 
 
+def _draft_status(root):
+    res = [r for r in doctor.run_checks(root, offline=True) if r["id"] == "guard-draft-pending"]
+    return res[0]["status"] if res else None
+
+
+def test_doctor_warns_about_a_guard_draft_not_promoted(tmp_path):
+    proposed = tmp_path / "scripts/harness/proposed"
+    drafts = tmp_path / "scripts/harness/guard_drafts"
+    proposed.mkdir(parents=True)
+    drafts.mkdir(parents=True)
+    (proposed / "guard_bash.py").write_text("# a\n")
+    assert _draft_status(tmp_path) is None  # sin borrador
+    (drafts / "guard_bash.py").write_text("# a\n")
+    assert _draft_status(tmp_path) in (None, "PASS")  # idéntico a proposed/
+    (drafts / "guard_bash.py").write_text("# b\n")
+    assert _draft_status(tmp_path) == "WARN"
+    detail = next(r["detail"] for r in doctor.run_checks(tmp_path, offline=True) if r["id"] == "guard-draft-pending")
+    assert "borrador de guarda sin promover" in detail and "proposed/" in detail
+
+
 def test_doctor_finds_stale_paths_in_claude_md(tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/A.md").write_text("x")
