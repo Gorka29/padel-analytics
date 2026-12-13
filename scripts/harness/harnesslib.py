@@ -14,11 +14,13 @@ Convenciones:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -42,6 +44,8 @@ QA_PASS_RE = re.compile(r"^QA-PASS ([0-9a-f]{40})$")
 QA_FAIL_RE = re.compile(r"^QA-FAIL ([0-9a-f]{40})$")
 REVIEW_RE = re.compile(r"^PR-REVIEW ([0-9a-f]{40}) (APPROVED|CHANGES-REQUESTED)$")
 ANY_MARKER = re.compile(r"^\s*(QA-PASS|QA-FAIL|PR-REVIEW)\b")
+META_LINE_RE = re.compile(r"^\s*pr-meta-sha256:")  # la línea de huella: sólo la escribe post_pr_comment.py
+META_VALUE_RE = re.compile(r"^pr-meta-sha256: ([0-9a-f]{64})$")
 
 # Qué rol puede publicar qué marcador (primera línea del comentario).
 MARKER_ROLES = {"QA-PASS": "qa", "QA-FAIL": "qa", "PR-REVIEW": "pr-review"}
@@ -261,11 +265,42 @@ def review_verdict_at(comments, sha: str, account: str) -> str | None:
     return None
 
 
+def meta_digest(title: str | None, body: str | None) -> str:
+    """Huella del título y el cuerpo de un PR (T-252): sha256 de una fórmula fija, normalizando CRLF y
+    espacios finales. `None` cuenta como vacío."""
+    text = "title:" + (title or "").strip() + "\nbody:\n" + (body or "").replace("\r\n", "\n").rstrip()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _meta_of(c: dict) -> str | None:
+    lines = [ln for ln in (c.get("body") or "").splitlines() if ln.strip()]
+    m = META_VALUE_RE.match(lines[-1]) if lines else None
+    return m[1] if m else None
+
+
+def review_meta_at(comments, sha: str, account: str) -> str | None:
+    """Huella del último PR-REVIEW si es válido para `sha` y `account` (misma regla que `review_verdict_at`):
+    la de su última línea no vacía si casa `pr-meta-sha256: <hex64>`; si no, None."""
+    if review_verdict_at(comments, sha, account) is None:
+        return None
+    return _meta_of(_markers(comments, "PR-REVIEW")[-1][1])
+
+
 def review_rounds(comments, account: str) -> int:
-    """Rondas de revisión: cabezas distintas con `PR-REVIEW <sha> CHANGES-REQUESTED`."""
-    return len(
-        {mk[1] for mk, _ in _markers(comments, "PR-REVIEW", account) if mk[2] == "CHANGES-REQUESTED"}
-    )
+    """Rondas de revisión: pares distintos (cabeza, huella) con `PR-REVIEW <sha> CHANGES-REQUESTED`.
+    Sin huella (formato antiguo) cuenta como una por cabeza."""
+    return len({(mk[1], _meta_of(c)) for mk, c in _markers(comments, "PR-REVIEW", account)
+                if mk[2] == "CHANGES-REQUESTED"})
+
+
+def allowed_body_path(path: Path) -> bool:
+    """Fichero regular, no enlace, bajo `.harness/tmp/` o el temporal del sistema."""
+    try:
+        real = path.resolve(strict=True)
+    except OSError:
+        return False
+    roots = [(ROOT / ".harness" / "tmp").resolve(), Path(tempfile.gettempdir()).resolve()]
+    return real.is_file() and not path.is_symlink() and any(real.is_relative_to(r) for r in roots)
 
 
 def validate_comment(role: str, body: str, head_sha: str) -> None:
@@ -278,6 +313,9 @@ def validate_comment(role: str, body: str, head_sha: str) -> None:
     if not SHA_RE.match(head_sha or ""):
         raise Refusal("head-sha", "no se pudo leer la cabeza del PR")
     lines = body.splitlines()
+    for n, line in enumerate(lines, start=1):
+        if META_LINE_RE.match(line):
+            raise Refusal("meta-line", f"línea {n}: la huella pr-meta-sha256 sólo la escribe post_pr_comment.py")
     for n, line in enumerate(lines[1:], start=2):
         if ANY_MARKER.match(line):
             raise Refusal("marker-position", f"línea {n}: un marcador sólo puede ir en la primera línea")
@@ -426,6 +464,10 @@ def pr_facts(pr: dict, account: str, cfg: dict) -> dict:
     sha = pr.get("headSha") or ""
     comments = pr.get("comments") or []
     files = pr.get("files") or []
+    verdict = review_verdict_at(comments, sha, account)
+    digest = review_meta_at(comments, sha, account)
+    meta_changed = (verdict is not None and digest is not None and pr.get("title") is not None
+                    and meta_digest(pr.get("title"), pr.get("body")) != digest)
     state, names = checks_state(pr.get("checks") or {}, cfg["ci"]["requiredChecks"])
     return {
         "number": pr.get("number"),
@@ -440,7 +482,8 @@ def pr_facts(pr: dict, account: str, cfg: dict) -> dict:
         "qaPassAtHead": qa_pass_at(comments, sha, account),
         "qaFailAtHead": qa_fail_at(comments, sha, account),
         "qaFailures": qa_failures(comments, account),
-        "verdictAtHead": review_verdict_at(comments, sha, account),
+        "verdictAtHead": verdict,
+        "metaChangedAfterVerdict": meta_changed,
         "reviewRounds": review_rounds(comments, account),
         "specialists": matching_specialists(files, cfg),
     }
@@ -524,10 +567,18 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
             act("13b", "mark-ready", [p["number"]], "PR exento de QA: listo para revisión", fall=True)
     for p in green:
         qa_ok = p["qaPassAtHead"] or not p["qaRequired"]
-        if p["verdictAtHead"] is None and qa_ok and (not p["draft"] or not p["qaRequired"]):
-            act("14", "pr-review", [p["number"]], "sin veredicto para la cabeza actual")
+        # Título/cuerpo editados tras el veredicto con la misma cabeza (T-252): con `pr-changes` puesto sigue
+        # mandando la fila 12 (el autor aún no ha dado la ronda por hecha).
+        stale = p["metaChangedAfterVerdict"] and (
+            p["verdictAtHead"] == "APPROVED"
+            or (p["verdictAtHead"] == "CHANGES-REQUESTED" and "pr-changes" not in p["labels"]))
+        if (p["verdictAtHead"] is None or stale) and qa_ok and (not p["draft"] or not p["qaRequired"]):
+            act("14", "pr-review", [p["number"]], "título/cuerpo editados después del veredicto en la misma "
+                "cabeza" if stale else "sin veredicto para la cabeza actual")
     for p in green:
         if not p["draft"] and p["verdictAtHead"] == "APPROVED":
+            if p["metaChangedAfterVerdict"]:
+                continue  # el revisor ve primero el título/cuerpo nuevos (fila 14)
             # Con la base en rojo sólo entra el PR que la arregla (`fix/`; su CI ya corre sobre base + arreglo).
             if base.get("inProgress") or (base_red and p["kind"] != "fix"):
                 continue
@@ -653,7 +704,7 @@ def aggregate_check_states(states: list[str]) -> str:
 
 def read_pr(run: Runner, repo: str, number: int) -> dict:
     fields = ("number,url,state,baseRefName,isDraft,isCrossRepository,mergeable,headRefName,"
-              "headRefOid,changedFiles,files,comments,labels")
+              "headRefOid,changedFiles,files,comments,labels,title,body")
     raw = run.gh_json("pr", "view", str(number), "--repo", repo, "--json", fields)
     if not raw:
         raise Refusal("github-unavailable", f"no se pudo leer el PR #{number}")
@@ -668,6 +719,8 @@ def read_pr(run: Runner, repo: str, number: int) -> dict:
         "mergeable": raw.get("mergeable"),
         "headRef": raw.get("headRefName"),
         "headSha": raw.get("headRefOid"),
+        "title": raw.get("title"),
+        "body": raw.get("body"),
         "files": files,
         "filesComplete": len(files) == raw.get("changedFiles"),
         "labels": [lb["name"] for lb in raw.get("labels") or []],
