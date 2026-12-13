@@ -121,9 +121,30 @@ def test_several_shots_separated_by_gaps(cam, calib):
 
 
 def _n_workers() -> int:
-    """Núcleos disponibles para este proceso (respeta la afinidad/cgroups en Linux)."""
+    """Núcleos que le tocan a este proceso: los disponibles (respeta la afinidad/cgroups en Linux)
+    entre los trabajadores de pytest-xdist (`PYTEST_XDIST_WORKER_COUNT`, T-257), para no abrir
+    N trabajadores × 4 procesos sobre N núcleos. Sin xdist (o con `-n 0`) reparte entre 1."""
     n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-    return max(1, min(4, n))
+    try:
+        xdist = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1"))
+    except ValueError:
+        xdist = 1
+    return max(1, min(4, n // max(1, xdist)))
+
+
+@pytest.mark.parametrize(
+    ("cpus", "xdist", "expected"),
+    [(8, "4", 2), (8, None, 4), (1, None, 1), (1, "4", 1), (4, "8", 1), (16, "1", 4), (8, "basura", 4)],
+)
+def test_t257_sc9_n_workers_divides_cores_among_xdist_workers(monkeypatch, cpus, xdist, expected):
+    """SC9 (T-257): con N trabajadores de xdist cada pool interno recibe `núcleos // N` (tope 4, mín. 1)."""
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: set(range(cpus)), raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+    if xdist is None:
+        monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+    else:
+        monkeypatch.setenv("PYTEST_XDIST_WORKER_COUNT", xdist)
+    assert _n_workers() == expected
 
 
 def _events_of(args):
