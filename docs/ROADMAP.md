@@ -810,6 +810,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de producción; (e) los nombres de `ci.requiredChecks` no cambian y no entra ninguna dependencia nueva
   (`pip-licenses` ya está en `dev`).
 - [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —)
+  **Sprint 24 (PO, 2026-12-13):** entra por ampliación pedida por el usuario, después de T-257. Sólo toca el harness,
+  así que puede ir en paralelo con T-253. El criterio no cambia.
   **Decisión del usuario (2026-12-12):** se pone en marcha. Los hooks son guardas de una persona: el agente no toca
   `.claude/settings.json` ni `scripts/harness/hooks/`; deja el hook y el parche de ajustes en
   `scripts/harness/proposed/` y el usuario los aplica con `scripts/harness/apply_guard_update.sh` (avisarle al
@@ -1866,6 +1868,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
 - [ ] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
   Alta (usuario, 2026-12-13, SCRUM-149). Entra en un sprint por el PO.
+  **Sprint 24 (PO, 2026-12-13):** entra por ampliación pedida por el usuario, tras T-253 en el orden. No toca
+  `players.py`, así que puede ir en paralelo con T-253. Los timeouts de CI paran el bucle, de ahí la urgencia. El
+  criterio no cambia.
   Origen (hechos observados): (1) el paso `Tests (sin gpu ni e2e)` de `.github/workflows/ci.yml` tarda 15–24 min
   por job con `timeout-minutes: 30` (T-252, run 49140738295: 14,6 min en 3.11 y 19,5 min en 3.13); `test (3.13)` se
   canceló a los 30 min en `main` (run 49016634782, 2026-12-12) y en los PR de T-255 y T-252, y cada vez el merge o
