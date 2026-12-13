@@ -544,6 +544,58 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
   (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
   (`docs/progress/T-247.md`).
+  **Decisión del PO (groom, 2026-12-13): opción B del diseño, la corrección geométrica entra apagada por defecto.**
+  Motivo: el TL midió que `_geo_close` mejora mucho F3b (Σ 0–2 813 → 0; Σ 3–9 3255 → 720) pero empeora semillas
+  sueltas fuera de F3b (adelantamiento a 0,15 m en el lado lejano 536 → 762; vueltas con frenada de 5 m/s² y 2 px:
+  semillas peor en 5 de 18 celdas, también en el lado cercano), y lo achaca a un límite de observabilidad, no de
+  umbrales. «Ninguna semilla peor que `main`» sigue siendo la vara de la configuración por defecto, y el único árbitro
+  para cambiarla es movimiento real (B-02), no el banco sintético. Se descartan A (acepta regresiones sin dato real) y
+  C (tira una mejora medida y el refactor). Encender por defecto pasa a T-259. **Criterio vigente (sustituye a
+  (a)–(d) de arriba)**, todo en CPU, `_f3b_scenario()` a 2 px salvo que se diga otra cosa; «geo» =
+  `PlayerTracker(calib, swap_geo=True)` sin apariencia; «`main`» = `main` al partir (con T-254 y T-255), SHA en el diario:
+  (a) Por defecto nada cambia: `PlayerTracker(calib).swap_geo` es `False` y `.appearance` es `False`; los cuatro
+  barridos de (SE) con la configuración por defecto dan `diff` vacío frente a `main`; los cuatro ficheros de tests del
+  tracker y `test_two_partners_missing_while_crossing` en verde sin tocar ninguna aserción ni constante existente.
+  (b) F3b con «geo»: `origen` entre compañeros Σ 0–2 ≤ 80 y ninguna semilla 0–2 por encima de `main`; con apariencia y
+  `swap_geo=True` (9 realizaciones × 0–2), ninguna ejecución por encima de «geo» en su semilla. Reserva de QA,
+  semillas 3–9: ninguna por encima de `main` y Σ 3–9 ≤ ⌊Σ de `main`/2⌋. (a') y (c') de T-248 se cumplen con «geo».
+  (c) Batería «límites conocidos» (test nuevo, semillas 0–19, «geo» frente a `swap_geo=False`): adelantamiento a 0,15
+  y 0,27 m (cercano y lejano), cruce en X a 0,15 y 0,27 m, «se acercan y se dan la vuelta» con frenada de 5 m/s² (0,15 /
+  0,25 / 0,35 m × 1 / 2 / 3 m/s × cercano / lejano), `wander` lejano y `meet_and_stop` («coinciden») a 0, 1 y 2 px.
+  Por celda se anotan en el diario Σ `origen` y número de semillas peor; el test fija esas dos cifras como techo
+  (limitación conocida: no se exige 0, sí que no empeoren sin que se vea). Además: Σ de todas las celdas con «geo» ≤
+  con `swap_geo=False`; `meet_and_stop` a 0, 1 y 2 px sin ninguna semilla peor; con 0 px, 0 fotogramas de `origen` en
+  las 18 celdas de vueltas con frenada.
+  (d) La documentación dice «si `swap_geo`»: `docs/INVARIANTS.md` y ADR-024 (la apariencia sigue siendo el único
+  corrector con la configuración por defecto) y el docstring de `PlayerTracker`.
+  **Tareas nuevas que salen de esta decisión (PO, 2026-12-13), con ID reservado y alta pendiente de su clave de Jira**
+  (la crea `/sync-jira` con el visto bueno del usuario; con la clave, cada bloque pasa a línea de tarea propia):
+  · T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()`
+  (deps: T-253). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
+  que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
+  T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
+  (`scripts/research/pt100_fetch.py`). Criterio:
+  (a) Con la configuración por defecto, los resultados de B-02 en F y M (IDF1 por tramos `[tramos,excl15]`, HOTA,
+  IDsw, nivel cero y los otros dos niveles) son idénticos a los de `benchmarks/results/2026-12-10_B-02-PT100-*`
+  (`diff` de métricas vacío, anotado en `docs/progress/T-258.md`); si no lo son, el diario explica la diferencia
+  fotograma a fotograma antes de seguir.
+  (b) Test con ground truth de `padel.sim` (F3b semilla 1, 2 px, `PlayerTracker(calib, swap_geo=True)`) que falla en
+  `main` y pasa con el cambio: la predicción de `track_ours` coincide con `result()` del tracker y no con la salida de
+  `update()` en los fotogramas que corrige la geometría.
+  · T-259 — Tracker: decidir con B-02 (movimiento real de PT100) si `swap_geo` se enciende por defecto (deps: T-253,
+  T-258). Sale de la decisión B de T-253: la corrección geométrica entra apagada
+  porque el banco sintético empeora semillas sueltas; esta tarea mide si con trayectorias reales de jugadores ayuda o
+  estorba. B-02 usa posiciones reales de PT100 con detecciones simuladas (CPU, sin vídeo ni GPU). Criterio:
+  (a) B-02 en F y M, los tres niveles, con `swap_geo=False` y `swap_geo=True` (mismo manifiesto, mismas semillas):
+  tabla IDF1 por tramos `[tramos,excl15]` con IC95, HOTA e IDsw (total y entre compañeros, `classify_idsw`) en
+  `docs/progress/T-259.md` y JSON en `benchmarks/results/`.
+  (b) Regla de decisión, fijada antes de medir: se enciende por defecto sólo si, en F y en M y en los tres niveles,
+  las IDsw entre compañeros con `True` ≤ con `False`, en al menos un clip bajan, y el IDF1 por tramos no baja más de
+  0,005. Si no se cumple, se queda apagada y el diario lo dice con la tabla; la tarea se cierra igual (`[x]` con el
+  resultado «se queda apagada»).
+  (c) Si se enciende: el (a) de T-253 se reescribe en el diseño, los barridos de (SE) antes/después y la batería
+  «límites conocidos» de T-253 se re-anotan con la nueva configuración por defecto, y `docs/INVARIANTS.md`/ADR-024
+  pasan a «encendida por defecto». Confirmarlo con partidos propios (T-120) queda para cuando existan.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
