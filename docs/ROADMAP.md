@@ -525,7 +525,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
   se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
   de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
-- [x] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+- [~] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+  BLOQUEADA (2026-12-13): decisión de producto pendiente del PO entre A (encendida con criterio agregado y tope de
+  semillas peor por celda), B (recomendada por el TL: entregar con `swap_geo=False` por defecto, criterios medidos con
+  `swap_geo=True`, encender por defecto en tarea nueva con vídeo real) y C (cerrar y dejar los cruces a la apariencia). La
+  regla geométrica no cumple «ninguna semilla peor» (adelantamiento 0,15 m lejano 536 → 762; rebote/giro con 0 px ya
+  intercambia; con frenada de 5 m/s² y 2 px, 5 de 18 celdas con semillas peor también en el lado cercano). `src/` se
+  conserva (sirve para A y B). Ver `docs/progress/T-253.md` y `docs/designs/T-253.md`. Cifras medidas sin la decisión:
   Resultado: corrección geométrica retroactiva al cerrar el episodio entre compañeros (`_geo_close`, ADR-024): F3b
   geometría 2 px, `origen` semillas 0–2: 813 → 0 (ninguna semilla sube); semillas 3–9: 3255 → 720 (ninguna sube); con
   apariencia, 27 ejecuciones a 0 (antes 1149 en total, 130 > 127 en dos); retrasos del cambio de lado y `_rival_origin`
