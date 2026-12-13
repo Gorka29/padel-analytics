@@ -1,0 +1,386 @@
+"""T-152: el hook `guard_bash` deniega ejecutar código de clones de investigación y cargar pickles o pesos de
+terceros, y deja pasar leer esos ficheros y el trabajo normal del repo.
+
+Carga el hook por ruta con `importlib` y un nombre de módulo único, sin tocar `sys.path` (el gate corre en
+paralelo). Usa `proposed/guard_bash.py` si ya define `check_research` (tras la promoción por una persona) y, si no,
+el borrador de `guard_drafts/`.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import inspect
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PROPOSED = ROOT / "scripts/harness/proposed/guard_bash.py"
+DRAFT = ROOT / "scripts/harness/guard_drafts/guard_bash.py"
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOOK = PROPOSED if "def check_research" in PROPOSED.read_text() else DRAFT
+guard = _load(HOOK, "research_guard_under_test")
+baseline = _load(PROPOSED, "research_guard_baseline")
+
+C = "/tmp/padel-research-clones/repoX"
+CV = "/var/folders/ab/T/padel-research-clones/repoX"
+R = str(ROOT)
+ROOTS = ["/tmp", "/var/folders"]
+
+
+def research(cmd: str, cwd: str = R, roots=ROOTS, repo: str = R, **kw):
+    return guard.check_research(cmd, cwd, roots, repo, **kw)
+
+
+# ----------------------------------------------------------------------------- SC1: ejecutar código
+
+SC1 = [
+    (f"python3 {C}/train.py", R),
+    (f".venv/bin/python {C}/setup.py install", R),
+    (f"cd {C} && python -m pkg", R),
+    ("python -c 'print(1)'", C),
+    (f"bash {C}/install.sh", R),
+    ("sh ./build.sh", C),
+    (f"{C}/scripts/run.sh", R),
+    ("./configure", C),
+    (f"source {C}/env.sh", R),
+    (f"node {C}/index.js", R),
+    (f"pip install -r {C}/requirements.txt", R),
+    (f"pip install -e {C}", R),
+    (".venv/bin/pip install .", C),
+    (f"python -m pip install {C}", R),
+    (f"make -C {C}", R),
+    (f"cd {C} && make", R),
+    (f"npm install --prefix {C}", R),
+    (f"cd {C} && npm run build", R),
+    (f"npx --prefix {C} x", R),
+    (f"pytest {C}/tests", R),
+    (f"cd {C} && .venv/bin/pytest", R),
+    (f"find {C} -name '*.sh' -exec sh {{}} \\;", R),
+    (f"ls {C}/*.py | xargs python", R),
+    (f'bash -c "python {C}/a.py"', R),
+    (f"python $(echo {C}/a.py)", R),
+    (f"git -C {C} submodule foreach make", R),
+    (f"cd {C} && git bisect run ./t.sh", R),
+    (f"python3 {CV}/train.py", R),
+]
+
+# ----------------------------------------------------------------------------- SC2: pickles y pesos
+
+SC2 = [
+    (f"python -c \"import pickle; pickle.load(open('{C}/m.pkl','rb'))\"", R),
+    (f"python -c \"import joblib; joblib.load('{C}/m.joblib')\"", R),
+    (f"python -c \"import torch; torch.load('{C}/w.pt')\"", R),
+    (f"python -c \"import torch; torch.load('{C}/w.pt', weights_only=True)\"", R),
+    (f"python -c \"import numpy as np; np.load('{C}/a.npy', allow_pickle=True)\"", R),
+    (f"python -c \"import pandas as pd; pd.read_pickle('{C}/d.pkl')\"", R),
+    (f"python -c \"from ultralytics import YOLO; YOLO('{C}/best.pt')\"", R),
+    ("python -c \"import os,pickle; pickle.load(open(os.environ['TMPDIR']+'/x.pkl','rb'))\"", R),
+    (f".venv/bin/python scripts/x.py --weights {C}/best.pt", R),
+    (f".venv/bin/python scripts/x.py --weights={C}/model.ckpt", R),
+    (f".venv/bin/padel detect v.mp4 --weights {C}/w.pth", R),
+    (f"yolo predict model={C}/best.pt", R),
+]
+
+# ----------------------------------------------------------------------------- SC3: leer pasa
+
+SC3 = [
+    (f"cat {C}/README.md", R),
+    (f"head -50 {C}/train.py", R),
+    (f"grep -rn torch.load {C}", R),
+    (f"rg YOLO {C}", R),
+    (f"ls -la {C}", R),
+    (f"find {C} -name '*.pt'", R),
+    (f"wc -l {C}/a.py", R),
+    (f"file {C}/w.pt", R),
+    (f"sha256sum {C}/w.pt", R),
+    (f"unzip -l {C}/w.pt", R),
+    (f"git -C {C} log --oneline -20", R),
+    (f"cd {C} && git log -5", R),
+    (f"cd {C} && git show HEAD:train.py", R),
+    (f"git clone --filter=blob:limit=2m https://github.com/a/b {C}", R),
+    (f".venv/bin/python -m pickletools {C}/m.pkl", R),
+    ("python3 -I scripts/research/audit_repos.py /tmp/padel-research-clones", R),
+    ("scripts/research/run_audit.sh", R),
+    (f"ffprobe {C}/clip.mp4", R),
+]
+
+# ----------------------------------------------------------------------------- SC4: trabajo normal
+
+PUSH, FORCE = "pu" + "sh", "--for" + "ce"
+NORMAL_FROM_TEAM = [
+    "git status",
+    "git log --oneline -5",
+    f"git commit -m 'T-002: ship_pr hace {PUSH} sin forzar'",
+    ".venv/bin/python scripts/harness/ship_pr.py T-002 'T-002: tracking'",
+    ".venv/bin/python scripts/harness/merge_pr.py 7",
+    "cat .claude/settings.json 2>/dev/null",
+    "gh pr view 7 --json comments",
+    ".venv/bin/pytest -m 'not gpu and not e2e' -q",
+]
+SC4 = [(c, R) for c in [
+    '.venv/bin/pytest -m "not gpu and not e2e"',
+    ".venv/bin/ruff check src tests scripts/harness",
+    ".venv/bin/python scripts/harness/doctor.py --offline",
+    ".venv/bin/python scripts/harness/snapshot.py --json",
+    '.venv/bin/python scripts/harness/ship_pr.py T-152 "T-152: x" --body-file .harness/tmp/T-152-pr.md',
+    '.venv/bin/pip install -e ".[dev]"',
+    ".venv/bin/pip install trackers==2.7.1",
+    'python -c "import json; print(1)"',
+    ".venv/bin/python scripts/x.py --out /tmp/o.json",
+    "git status",
+    "git log --oneline -5",
+    *NORMAL_FROM_TEAM,
+]]
+
+
+@pytest.mark.parametrize("cmd,cwd", SC1)
+def test_sc1_denies_running_clone_code(cmd, cwd):
+    assert research(cmd, cwd), cmd
+
+
+def test_sc1_count():
+    assert len(SC1) == 28 and len(SC2) == 12 and len(SC3) == 18 and len(SC4) == 19
+
+
+@pytest.mark.parametrize("cmd,cwd", SC2)
+def test_sc2_denies_loading_third_party_pickles(cmd, cwd):
+    reason = research(cmd, cwd)
+    assert reason and reason.startswith("cargar pickles o pesos de terceros"), (cmd, reason)
+
+
+@pytest.mark.parametrize("cmd,cwd", SC3)
+def test_sc3_reading_the_clone_passes(cmd, cwd):
+    assert research(cmd, cwd) is None, cmd
+
+
+@pytest.mark.parametrize("cmd,cwd", SC4)
+def test_sc4_normal_work_passes(cmd, cwd):
+    assert research(cmd, cwd) is None, cmd
+
+
+CATEGORIES = ("ejecutar código de un clon de investigación", "instalar o construir desde un clon",
+              "cargar pickles o pesos de terceros", "orden que mezcla un clon con")
+TOOLS = ("python", "bash", "sh ", "pip", "make", "npm", "npx", "pytest", "node", "git", "find", "xargs", "source",
+         "yolo", "padel", "./")
+
+
+@pytest.mark.parametrize("cmd,cwd", SC1 + SC2)
+def test_sc5_every_denial_explains_itself(cmd, cwd):
+    reason = research(cmd, cwd)
+    assert reason, cmd
+    assert reason.startswith(CATEGORIES), reason
+    assert "padel-research-clones" in reason or any(t in reason for t in TOOLS), reason
+    assert "sandbox" in reason, reason
+    assert any(w in reason for w in ("cat", "grep", "git log", "pickletools", "unzip -l")), reason
+
+
+# ----------------------------------------------------------------------------- SC6: sin regresión
+
+BLOCKED = [
+    f"git {PUSH} origin task/T-002-x", f"git -C . {PUSH} origin task/T-002-x",
+    f"git -c core.x=1 {PUSH} origin task/T-002-x", f"cd /tmp && git {PUSH}", f"bash -c 'git {PUSH} origin x'",
+    f"echo $(git {PUSH} origin x)", "gh pr merge 7 --merge", "gh -R a/b pr merge 7",
+    "gh pr comment 7 --body hola", "gh pr review 7 --approve", "gh api -X PUT repos/a/b/pulls/7/merge",
+    "git commit --no-verify -m x", "rm tests/test_a.py", "echo {} > .claude/settings.json",
+    "cp /tmp/g.py scripts/harness/hooks/guard_bash.py", "sed -i s/a/b/ scripts/harness/hooks/stop_gate.sh",
+    "scripts/harness/apply_guard_update.sh", "git config alias.p '!git p'", "GIT_DIR=/x git status",
+]
+DANGEROUS = [
+    f"git {PUSH} {FORCE} origin x", f"git -C . {PUSH} -f origin x", f"git {PUSH} -uf origin x",
+    f"git {PUSH} origin +x", f"git {PUSH} origin :x", f"git {PUSH} origin main",
+    f"git {PUSH} origin HEAD:refs/heads/master", f"git -c a.b=1 {PUSH} {FORCE} origin x", f"git {PUSH} --mirror",
+    f"git {PUSH} 'origin",
+]
+
+
+def test_sc6_check_is_unchanged():
+    assert inspect.getsource(guard.check) == inspect.getsource(baseline.check)
+    for cmd in BLOCKED:
+        assert (guard.check(cmd, False) is not None) == (baseline.check(cmd, False) is not None), cmd
+    for cmd in DANGEROUS:
+        assert (guard.check(cmd, True) is not None) == (baseline.check(cmd, True) is not None), cmd
+    for cmd in NORMAL_FROM_TEAM:
+        assert guard.check(cmd, False) is None, cmd
+    plain = f"git {PUSH} -u origin claude/focused-x"
+    assert guard.check(plain, False) is not None and guard.check(plain, True) is None
+
+
+# ----------------------------------------------------------------------------- SC7: de punta a punta
+
+
+def _run_hook(payload: str, tmpdir: Path, cwd: Path | None = None):
+    env = {**os.environ, "TMPDIR": str(tmpdir)}
+    env.pop("HARNESS_RESEARCH_DIRS", None)
+    return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True, env=env,
+                          cwd=cwd, check=False)
+
+
+def _payload(cmd: str, cwd: str | None = R) -> str:
+    data = {"tool_input": {"command": cmd}}
+    if cwd is not None:
+        data["cwd"] = cwd
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("cmd", [f"python3 {C}/train.py", f"pip install -e {C}"])
+def test_sc7_hook_denies_clone_code(cmd, tmp_path):
+    p = _run_hook(_payload(cmd), tmp_path)
+    assert p.returncode == 2 and p.stderr.startswith("Bloqueado por guard_bash: "), p.stderr
+
+
+def test_sc7_hook_denies_pickle_load(tmp_path):
+    cmd = f"python -c \"import torch; torch.load('{C}/w.pt')\""
+    p = _run_hook(_payload(cmd), tmp_path)
+    assert p.returncode == 2 and "cargar pickles o pesos de terceros" in p.stderr
+
+
+@pytest.mark.parametrize("cmd", [f"cat {C}/README.md", '.venv/bin/pytest -m "not gpu and not e2e" -q'])
+def test_sc7_hook_allows_reading_and_normal_work(cmd, tmp_path):
+    p = _run_hook(_payload(cmd), tmp_path)
+    assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
+
+
+def test_sc7_unreadable_input_blocks(tmp_path):
+    p = _run_hook("{no es json", tmp_path)
+    assert p.returncode == 2 and "ilegible" in p.stderr
+
+
+def test_sc7_without_cwd_uses_the_process_cwd(tmp_path):
+    clone = tmp_path / "padel-research-clones" / "repoX"
+    clone.mkdir(parents=True)
+    p = _run_hook(_payload("python -c 'print(1)'", cwd=None), tmp_path, cwd=clone)
+    assert p.returncode == 2 and "ejecutar código de un clon" in p.stderr
+
+
+def test_hook_repo_root_is_this_repo():
+    assert os.path.realpath(guard.REPO) == os.path.realpath(ROOT)
+
+
+# ----------------------------------------------------------------------------- casos límite
+
+
+def test_repo_under_tmp_is_trusted_but_other_tmp_paths_are_not():
+    repo = "/tmp/ci/padel"
+    assert research(".venv/bin/pytest -m 'not gpu'", cwd=repo, repo=repo) is None
+    assert research("python scripts/x.py", cwd=repo, repo=repo) is None
+    assert research("python /tmp/other/a.py", cwd=repo, repo=repo)
+
+
+def test_symlinked_roots_are_resolved_on_both_sides(tmp_path):
+    real = tmp_path / "real"
+    (real / "c").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert research(f"python {real}/c/a.py", roots=[str(link)])
+    assert research(f"python {link}/c/a.py", roots=[str(real)])
+
+
+def test_lookalike_prefixes_are_not_roots():
+    assert research("python /tmpfoo/a.py") is None
+    assert research("python /var/folders2/a.py") is None
+    assert research("python /tmp/a.py")
+
+
+def test_cd_inside_the_command_changes_the_effective_cwd():
+    assert research(f"cd {C} && cd {R} && .venv/bin/pytest -m 'not gpu'") is None
+    assert research(f"cd {R} && cd {C} && make")
+    assert research(f"cd {R} && cd ../../../../../../../tmp && python a.py")
+
+
+def test_variables_are_expanded_or_fail_closed_only_when_tainted():
+    assert research("python $TMPDIR/padel-research-clones/x/a.py")
+    assert research("python ${TMPDIR}/padel-research-clones/x/a.py")
+    assert research("python $X/a.py") is None
+    assert research("python $X/a.py", cwd=C)
+    assert research(f"cat {C}/a.py; python $X/a.py")
+
+
+def test_env_file_roots_come_from_default_roots():
+    roots = guard.default_roots({"TMPDIR": "/scratch/t", "HARNESS_RESEARCH_DIRS": f"/a{os.pathsep}/b"})
+    assert {"/tmp", "/var/folders", "/scratch/t", "/a", "/b"} <= set(roots)
+    assert research("python /a/x.py", roots=roots)
+    assert "/tmp" in guard.default_roots({})
+
+
+def test_heredoc_with_a_clone_is_denied():
+    cmd = f"python - <<'EOF'\nimport pickle\npickle.load(open('{C}/w.pt','rb'))\nEOF"
+    assert research(cmd).startswith("cargar pickles o pesos de terceros")
+    assert research(f"cat {C}/a.py | python -")
+
+
+def test_wrappers_and_assignments_do_not_hide_the_program():
+    assert research(f"env X=1 python {C}/a.py")
+    assert research(f"FOO=1 nohup timeout 5 python {C}/a.py")
+    assert research(f"time nice -n 5 python3.12 {C}/a.py")
+    assert research(f"python < {C}/a.py")
+
+
+def test_git_in_a_clone_denies_config_and_hooks_but_allows_reading():
+    assert research(f"git -C {C} -c core.fsmonitor=x status")
+    assert research(f"git -C {C} rebase -x make main")
+    assert research(f"git -C {C} filter-branch --tree-filter x")
+    assert research(f"git -C {C} difftool")
+    for ok in ("log -3", "show HEAD", "diff", "grep -n x", "blame a.py", "ls-files", "rev-parse HEAD", "status",
+               "checkout main", "switch main", "fetch", "cat-file -p HEAD"):
+        assert research(f"git -C {C} {ok}") is None, ok
+    assert research("git status") is None
+
+
+def test_copying_weights_into_the_repo_is_a_documented_gap():
+    assert research(f"cp {C}/w.pt models/") is None
+
+
+def test_known_false_positives_are_denied_with_an_alternative():
+    assert "cat" in research("python3 scripts/x.py", cwd=C)
+    assert research(f"python -c \"print(open('{C}/a.py').read())\"")
+
+
+def test_pickletools_only_with_a_trusted_cwd():
+    assert research(f"python -m pickletools {C}/m.pkl") is None
+    assert research(f"python -m zipfile -l {C}/w.pt") is None
+    assert research(f"python -m pickletools {C}/m.pkl", cwd=C)
+    assert research(f"python -m zipfile -e {C}/w.pt out")
+
+
+def test_non_pickle_formats_pass():
+    for f in ("w.onnx", "w.safetensors", "a.npy", "a.json"):
+        assert research(f".venv/bin/python scripts/x.py --weights {C}/{f}") is None, f
+
+
+def test_unanalyzable_commands_only_fail_closed_when_tainted():
+    assert research("echo $(date)") is None
+    assert research("python -c 'x' 'unterminated") is None
+    assert research(f"cat {C}/a 'unterminated")
+    assert research("echo $(date)", cwd=C)
+
+
+def test_internal_error_in_the_hook_main_blocks(monkeypatch, capsys):
+    monkeypatch.setattr(guard, "check_research", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(_payload("ls")))
+    assert guard.main() == 2
+    assert "Bloqueado por guard_bash" in capsys.readouterr().err
+
+
+def test_performance_1000_calls_under_one_second():
+    cmds = [c for c, _ in SC3 + SC4] + [c for c, _ in SC1[:6]]
+    roots = guard.default_roots({})
+    t0 = time.perf_counter()
+    for i in range(1000):
+        guard.check_research(cmds[i % len(cmds)], R, roots, R)
+    elapsed = time.perf_counter() - t0
+    print(f"PERF 1000 llamadas: {elapsed:.3f} s")
+    assert elapsed < 1.0
