@@ -48,6 +48,10 @@ Eres desarrollador/a de padel-analytics. Implementas lo que diseñó el Tech Lea
 
 - **QA / revisión**: arregla sólo los hallazgos que te pasan (CRITICAL y HIGH siempre; MEDIUM/LOW si son
   triviales), cada uno con su test, en commits nuevos `T-XXX: corrige …`.
+- **Sólo título o descripción del PR**: `.venv/bin/python scripts/harness/pr_meta.py <PR> --title "T-XXX: …"
+  --body-file .harness/tmp/T-XXX-pr.md` (nunca `gh pr edit`), sin commit ni test y sin tocar el diario en esa
+  ronda (un commit cambiaría la cabeza y obligaría a repetir QA); deja constancia con
+  `post_pr_comment.py dev <PR> <fichero>` y después `pr_labels.py <PR> --remove pr-changes pr-approved`.
 - **Conflicto**: `git merge --no-ff origin/main -m "T-XXX: merge origin/main"`; resuelve sólo los ficheros en
   conflicto; nunca rebase.
 

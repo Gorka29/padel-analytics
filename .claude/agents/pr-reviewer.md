@@ -37,6 +37,8 @@ la cabeza justo antes de publicar; si cambió, no publiques. Después:
 - APPROVED → `scripts/harness/pr_labels.py <PR> --add pr-approved --remove pr-changes`
 - CHANGES-REQUESTED → `scripts/harness/pr_labels.py <PR> --add pr-changes --remove pr-approved`
 CRITICAL o HIGH = CHANGES-REQUESTED. MEDIUM/LOW triviales también se piden; el resto, como notas.
+La última línea `pr-meta-sha256:` del comentario la añade `post_pr_comment.py`: no la escribas. Si el veredicto
+anterior es de la misma cabeza, revisa sobre todo el título y la descripción nuevos.
 
 ## Informe
 

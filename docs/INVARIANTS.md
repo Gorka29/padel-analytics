@@ -37,7 +37,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   mantiene abierto el episodio con su compañero hasta que reaparece. Pasados `swap_lost_learn_s` desde la última
   asignación del compañero ausente, su pareja vuelve a aprender, pero el episodio decide con los prototipos copiados
   al abrirse y, si intercambia, los restaura: lo aprendido en la ausencia nunca entra en la evidencia del episodio ni
-  sobrevive a un intercambio (T-249). (Cerrar el episodio por la ausencia, sin evidencia, dejaba sin corregir el
+  sobrevive a un intercambio (T-249). Mientras el episodio está abierto, la puerta de separación de prototipos
+  (`_weight_eff`) usa para esa pareja la copia de apertura: lo aprendido en la ausencia no apaga la apariencia del
+  resto del tracker (T-254). (Cerrar el episodio por la ausencia, sin evidencia, dejaba sin corregir el
   intercambio geométrico: `origin` 362 → 2698, revisión de T-243). En un fotograma con descriptores, una detección sin descriptor recibe en cada fila el coste neutro (la
   mediana de la fila sobre las que sí lo traen), ni premio ni castigo; un aprendizaje que dejaría el prototipo con norma
   ≈ 0 no se hace (T-243). Con dos compañeros (ninguno ausente) a menos de `appearance_mate_neutral_m` que se disputan dos detecciones
@@ -168,6 +170,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - Commits `T-XXX: …` en la rama de la tarea; el diario de cada tarea va en `docs/progress/T-XXX.md` y sólo crece (el histórico `docs/PROGRESS.md` ya no se escribe); ROADMAP en su formato.
 - Ningún secreto en el repo: el fichero de configuración remota y los `.env*` nunca se leen ni se versionan.
 - Las guardas (`.claude/settings.json`, `scripts/harness/hooks/`) sólo las cambia una persona.
+- **Veredicto de revisión ligado a cabeza y huella** — un `PR-REVIEW` vale para la cabeza que nombra y, si lleva
+  la línea final `pr-meta-sha256:` (la escribe sólo `post_pr_comment.py`; `validate_comment` la rechaza en el
+  cuerpo de cualquier rol), para ese título y cuerpo: si cambian con la misma cabeza, la foto vuelve a pedir la
+  revisión (fila 14) y no sugiere merge; cada par `(cabeza, huella)` con CHANGES-REQUESTED cuenta como una ronda
+  para `sprint.maxReviewRounds`. Un veredicto sin huella se trata como hoy. Título y cuerpo nunca salen en la
+  foto, sólo su huella comparada. — `scripts/harness/harnesslib.py`, `post_pr_comment.py`, `pr_meta.py`; T-252. —
+  Violación: relanzar por `updatedAt` u horas, contar rondas sólo por cabeza (bucle sin tope revisor ↔ autor),
+  o aceptar la línea de huella escrita por el revisor o por texto del PR.
 - **Bloqueo del sprint** — `.harness/sprint.lock` se lee para decidir y se escribe o borra sólo bajo `flock` de
   `.harness/sprint.lock.flock` (que nunca se borra), y sólo cambia por temporal + `os.replace`; quien simula otra
   ejecución en un test usa la misma exclusión. Única excepción: `clear_lane_lock` del repartidor borra el de los

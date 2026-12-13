@@ -544,7 +544,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
   (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
   (`docs/progress/T-247.md`).
-- [ ] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
+- [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
+  Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
+  (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
+  fotogramas, geometrías L y R: antes 2–4 de 4 ejecuciones mal hasta 1,1–1,2 m (~86–256 fotogramas `far`), después 0 de 4
+  en las 8 separaciones (identidad limpia, hueco NaN); F3b `origen` igual por semilla salvo la 9 (1493 → 794),
+  `_rival_origin` y retrasos iguales; (c) (SE): `diff` vacío en los cuatro barridos, 284 tests de los ficheros del
+  tracker en verde. LN (pérdida sin solape) y lado lejano no cambian. Ver `docs/progress/T-255.md`.
   Alta del desarrollador en la revisión de T-248, 2026-12-12 (clave de Jira SCRUM-148 creada el 2026-12-12 con el
   visto bueno del usuario). Dato del diseño de T-248 («Dato nuevo, fuera de T-248»): en `main`, con la persona a
   ≤ ~1,1 m del jugador ocluido (P1 en x = 0,5 y la persona en x = −0,5, o P1 en 0,3 y la persona en −0,8) y un hueco
@@ -580,7 +586,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Con ausencia de 6 y 10 s y el compañero que vuelve, `origen` por semilla ≤ `main` medido al partir (tabla en el
   diario).
   (c) (SE).
-- [ ] T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve (deps: T-249)
+- [x] T-254 — Tracker con apariencia: calidad tras el tope de T-249 cuando el compañero no vuelve (deps: T-249)
+  **Hecho (2026-12-12):** la medida (a) confirmó el problema (`_weight_eff` = 0 con el tope y > 0 con `inf` en las
+  semillas 6 y 7, en R y en NV; `origin_T2` no sube); arreglo: la puerta de separación usa la copia de apertura del
+  episodio abierto; con él `w` con el tope == `w` con `inf` en toda la ventana (20 semillas, R y NV), (SE) diff vacío.
+  Detalle en `docs/progress/T-254.md`.
   Alta del desarrollador en la revisión de T-249, 2026-12-12 (clave de Jira SCRUM-147 creada el 2026-12-12 con el
   visto bueno del usuario). Sale de la revisión del PR #119: con el tope, la pareja aprende en ausencia con la geometría ya intercambiada en la parada y
   aprende la apariencia del otro; `_weight_eff` (separación mínima entre los cuatro prototipos) baja a 0 en 2 de 20
@@ -1822,8 +1832,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ella), comprobado en el test de (b);
   (e) sin relajar aserciones de `tests/test_harness_lanes.py` ni de los demás `tests/test_harness_*.py`, sin `xfail`,
   `skip` ni reintentos como único arreglo; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [ ] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
+- [x] T-252 — Harness: el bucle no puede cambiar título/cuerpo de un PR y la revisión se atasca con la cabeza sin cambios (deps: T-246)
   Alta (PO, 2026-12-11, SCRUM-144, pedida por el usuario). Fuera del sprint 23; entra en un sprint por el PO.
+  Bloqueo (desarrollador, 2026-12-12): código y tests de (a), (b), (d) hechos (gate verde); faltaban (c) los prompts
+  de `.claude/`, la línea de `settings.patch.json` y el control negativo literal. Resuelto el 2026-12-13 en una
+  sesión interactiva con el usuario (prompts aplicados, línea añadida por el usuario, control negativo falla en
+  24bdf8d): ver `docs/progress/T-252.md`. Tras el merge, el usuario ejecuta `apply_guard_update.sh`.
   **Sprint 24 (PO, 2026-12-12):** entra la primera. Sólo toca el harness, así que puede ir en paralelo con las tareas
   del tracker del sprint. El criterio no cambia.
   Origen (hechos observados): (1) cuando el revisor de PR pide sólo cambiar título o descripción (PR #108 de T-244 el
@@ -1850,6 +1864,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prompts también son guarda, van propuestos igual y se anota en el diario);
   (d) sin relajar aserciones de los `tests/test_harness_*.py` existentes, sin `xfail` ni `skip`; gate verde
   (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+- [ ] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
+  Alta (usuario, 2026-12-13, SCRUM-149). Entra en un sprint por el PO.
+  Origen (hechos observados): (1) el paso `Tests (sin gpu ni e2e)` de `.github/workflows/ci.yml` tarda 15–24 min
+  por job con `timeout-minutes: 30` (T-252, run 49140738295: 14,6 min en 3.11 y 19,5 min en 3.13); `test (3.13)` se
+  canceló a los 30 min en `main` (run 49016634782, 2026-12-12) y en los PR de T-255 y T-252, y cada vez el merge o
+  QA se paró hasta relanzar el job a mano o desde la fila 7/11; (2) el gate local dentro de `ship_pr.py` pasa de los
+  10 min de una llamada Bash en `claude -p`: la ronda de dev de T-227 (2026-12-13) terminó `blocked` con el commit
+  sin subir. El enfoque (paralelizar con `pytest-xdist`, abaratar los tests más lentos, repartir el job, subir el
+  tope) lo decide el TL en `docs/designs/T-257.md`. Sin GPU. Criterio:
+  (a) medición antes/después con `pytest -m "not gpu and not e2e" --durations=30` en local y los tiempos del paso
+  de tests de 3 runs de CI, anotados en `docs/progress/T-257.md`;
+  (b) el paso de tests de CI baja a ≤ 10 min por job en 3 runs seguidos del PR (`test (3.11)` y `test (3.13)`), y
+  `timeout-minutes` del job deja al menos 2× de margen sobre el peor de esos runs;
+  (c) el gate local que ejecuta `ship_pr.py` (y el hook `Stop`) termina en ≤ 6 min en la máquina de desarrollo,
+  medido 3 veces;
+  (d) el mismo conjunto de tests: ni uno menos en la recogida (`pytest --collect-only -q -m "not gpu and not e2e"`
+  antes/después, mismo recuento), sin `skip`, `xfail`, marcas nuevas que los saquen del gate ni aserciones
+  relajadas; si un test se abarata (menos frames o semillas), el diario explica por qué sigue probando lo mismo;
+  (e) si se añade una dependencia (p. ej. `pytest-xdist`), va al extra `[dev]` con su licencia revisada en
+  `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde; los tests que comparten ficheros o puertos
+  siguen pasando en paralelo (3 ejecuciones seguidas sin fallos intermitentes).
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga

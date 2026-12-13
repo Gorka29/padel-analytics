@@ -20,8 +20,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
      continúan un track que se vio hace muy poco y está físicamente al alcance: así un
      jugador que sale a por la pelota se sigue, pero el público no hereda la identidad de
      un jugador que ha dejado de verse. Excepción (T-248): un track perdido con su caja solapada con la de otro
-     jugador asignado («ocluido») sigue `occluded_max_gap_s` (0,5 s), pero en esa prórroga no hereda a nadie que ya
-     estuviera libre fuera de las líneas cuando se perdió.
+     jugador asignado («ocluido») sigue `occluded_max_gap_s` (0,5 s), pero no hereda, en ningún momento del hueco
+     (T-255: tampoco en los primeros 0,2 s), a nadie que ya estuviera libre fuera de las líneas, sin asignar, en el
+     fotograma en que se perdió y en el anterior.
   5. Cambios de lado: una pareja cambia de mitad y se mantiene allí un tiempo mínimo.
   6. Apariencia opcional (T-009; hay que pedirla con `appearance=True` y las detecciones deben
      traer descriptor; está APAGADA por defecto. Sin descriptores no se ejecuta nada de esto, y
@@ -39,8 +40,9 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
          (aislamiento de `_learn`, T-243 (1)) pero SÍ mantiene abierto el episodio con su compañero (revisión de
          T-243, H1). Pasados `swap_lost_learn_s` desde la última asignación de ese compañero, su pareja vuelve a
          aprender, pero el episodio decide con los prototipos copiados al abrirse y, si intercambia, los restaura
-         (T-249); una detección sin descriptor recibe el coste mediano de la fila, ni premio ni castigo
-         (T-243 (7));
+         (T-249); la puerta de separación (`_weight_eff`) también usa la copia mientras el episodio está abierto,
+         para que lo aprendido en la ausencia no apague la apariencia de la otra pareja (T-254); una detección sin
+         descriptor recibe el coste mediano de la fila, ni premio ni castigo (T-243 (7));
        - dos compañeros presentes a menos de `appearance_mate_neutral_m` (0,5 m) en el fotograma anterior que se
          disputan dos detecciones admisibles a menos de esa distancia entre sí tienen la misma fila de coste de
          apariencia (la media de las dos): la apariencia no decide entre ellos y lo corrige el episodio al
@@ -183,7 +185,7 @@ class _Track:
     embedding: np.ndarray | None = None  # prototipo de apariencia (unitario)
     n_emb: int = 0  # observaciones fiables que lleva el prototipo (tope `appearance_n_max`)
     # T-248: perdido con su caja solapada con la de otro jugador asignado; y las personas libres fuera de las líneas
-    # que se veían en ese fotograma (no pueden ser él al volver).
+    # que se veían en ese fotograma y en el anterior (T-255: no pueden ser él en ningún fotograma del hueco).
     occluded: bool = False
     free_outside: list[np.ndarray] = field(default_factory=list)
 
@@ -315,6 +317,8 @@ class PlayerTracker:
         self._team_side: dict[str, str] = {}
         self._pending_side: dict[str, tuple[str, float, int]] = {}
         self.side_changes: list[SideChange] = []
+        # T-255: personas fuera de las líneas sin asignar en el fotograma anterior (para filtrar las «persistentes»)
+        self._free_outside_prev: list[np.ndarray] = []
 
     # ------------------------------------------------------------------ utilidades
     def _meas_cov(self, xy) -> np.ndarray:
@@ -421,11 +425,11 @@ class PlayerTracker:
                             continue
                         if float(np.linalg.norm(xy - tr.pos)) > self.outside_gate_m + self.max_speed * dt:
                             continue
-                        if dt > self.outside_max_gap_s and any(
+                        if any(
                             float(np.linalg.norm(xy - f)) <= self.outside_gate_m + self.max_speed * dt
                             for f in tr.free_outside
                         ):
-                            continue  # en la prórroga no hereda a quien ya estaba libre fuera al perderse (T-248)
+                            continue  # un ocluido no hereda, en todo el hueco, a quien ya estaba libre fuera (T-248, T-255)
                     r = xy - pred
                     c = 0.5 * float(r @ cov_inv @ r) + 0.5 * log_det  # -log verosimilitud
                     if c > (self._max_cost_in if in_court(xy) else self._max_cost_out):
@@ -472,6 +476,9 @@ class PlayerTracker:
                 result[tr.pid] = (float(xy[0]), float(xy[1]))
             if self.cam is not None and prev_t is not None:
                 self._mark_occluded(fd, dets, bbs, prev_t)
+            self._free_outside_prev = self._free_outside(dets, bbs) if self.cam is not None else []
+        else:
+            self._free_outside_prev = []
 
         if has_proto or assigned:
             self._update_swap_episodes(fd, result, bbs, assigned)
@@ -479,13 +486,25 @@ class PlayerTracker:
         self._record(fd, result, bbs)
         return result
 
+    @staticmethod
+    def _free_outside(dets, bbs: dict[str, tuple]) -> list[np.ndarray]:
+        """Posiciones de las detecciones fuera de las líneas que quedaron sin asignar en este fotograma."""
+        assigned_bb = {tuple(bb) for bb in bbs.values()}
+        return [np.asarray(d[0], float) for d in dets if not d[4] and tuple(d[3]) not in assigned_bb]
+
     def _mark_occluded(self, fd: FrameDetections, dets, bbs: dict[str, tuple], prev_t: float) -> None:
         """T-248: un track asignado en el fotograma anterior y no en éste cuya caja predicha se solapa con la de una
         detección asignada queda «ocluido» (sin condición de profundidad: con ruido no es fiable). Guarda las
-        personas libres fuera de las líneas de este fotograma: en la prórroga no pueden ser él."""
+        personas libres fuera de las líneas de este fotograma que ya estaban libres en el anterior («persistentes»,
+        T-255: a ≤ `outside_gate_m` + `max_speed`·dt de alguna de `_free_outside_prev`): en todo el hueco no pueden
+        ser él. Una detección sin asignar sólo en este fotograma (p. ej. el propio jugador o su compañero fuera de las
+        líneas) no entra en la lista."""
         taken = [np.asarray(bb, float) for bb in bbs.values()]
-        assigned_bb = {tuple(bb) for bb in bbs.values()}
-        free = [np.asarray(d[0], float) for d in dets if not d[4] and tuple(d[3]) not in assigned_bb]
+        reach = self.outside_gate_m + self.max_speed * max(fd.t - prev_t, 1e-6)
+        free = [
+            f for f in self._free_outside(dets, bbs)
+            if any(float(np.linalg.norm(f - p)) <= reach for p in self._free_outside_prev)
+        ]
         for pid, tr in self.tracks.items():
             if pid in bbs or tr.last_t != prev_t:
                 continue
@@ -501,8 +520,20 @@ class PlayerTracker:
     # ------------------------------------------------------------------ apariencia (T-009)
     def _weight_eff(self) -> float:
         """Peso de la apariencia, apagado si los prototipos de las identidades no se distinguen
-        (descriptores no informativos o ropa igual): con ellos sólo metería ruido."""
-        protos = [tr.embedding for tr in self.tracks.values() if tr.embedding is not None]
+        (descriptores no informativos o ropa igual): con ellos sólo metería ruido.
+
+        T-254: mientras el episodio de una pareja está abierto, sus dos prototipos para esta puerta son la copia de
+        apertura (`pa0`, `pb0`), no los vivos: lo que la pareja aprende tras el tope de T-249 (compañero ausente) puede
+        ser la apariencia del otro y haría caer la separación a 0, apagando la apariencia también de la otra pareja.
+        Antes del tope la copia es idéntica al vivo (nadie aprende con el episodio abierto), así que la salida no
+        cambia. Los `None` se filtran. El coste de asignación (`_appearance_cost`) sigue con el prototipo vivo."""
+        protos = []
+        for team, pids in TEAMS.items():
+            ep = self._episodes.get(team)
+            embs = (ep.pa0, ep.pb0) if ep is not None else tuple(
+                self.tracks[p].embedding for p in pids if p in self.tracks
+            )
+            protos.extend(e for e in embs if e is not None)
         if len(protos) < 2:
             return self.appearance_weight
         sep = 1.0 - max(float(protos[i] @ protos[k]) for i in range(len(protos)) for k in range(i))
@@ -605,7 +636,8 @@ class PlayerTracker:
         (`mate_lost` en `update`) con el episodio todavía abierto. Para que eso no contamine la decisión, el episodio
         copia al abrirse los prototipos y su `n_emb` (`pa0`, `pb0`, `na0`, `nb0`): la evidencia y las guardas del
         cierre usan la copia, y si se decide un intercambio `_close_episode` la restaura (lo aprendido en la
-        ausencia venía de la etiqueta equivocada). El coste de asignación sí usa el prototipo vivo."""
+        ausencia venía de la etiqueta equivocada). El coste de asignación sí usa el prototipo vivo; la puerta de
+        separación (`_weight_eff`) usa la copia mientras el episodio está abierto (T-254)."""
         idx = len(self._times)  # índice del fotograma que se va a grabar
         for team, (a, b) in TEAMS.items():
             ta, tb = self.tracks[a], self.tracks[b]
