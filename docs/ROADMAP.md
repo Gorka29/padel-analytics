@@ -560,7 +560,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `swap_geo=True` (9 realizaciones × 0–2), ninguna ejecución por encima de «geo» en su semilla. Reserva de QA,
   semillas 3–9: ninguna por encima de `main` y Σ 3–9 ≤ ⌊Σ de `main`/2⌋. (a') y (c') de T-248 se cumplen con «geo».
   (c) Batería «límites conocidos» (test nuevo, semillas 0–19, «geo» frente a `swap_geo=False`): adelantamiento a 0,15
-  y 0,27 m (cercano y lejano), cruce en X a 0,15 y 0,27 m, «se acercan y se dan la vuelta» con frenada de 5 m/s² (0,15 /
+  y 0,27 m (cercano y lejano), cruce en X a 0,15 y 0,27 m (cercano y lejano), «se acercan y se dan la vuelta» con frenada de 5 m/s² (0,15 /
   0,25 / 0,35 m × 1 / 2 / 3 m/s × cercano / lejano), `wander` lejano y `meet_and_stop` («coinciden») a 0, 1 y 2 px.
   Por celda se anotan en el diario Σ `origen` y número de semillas peor; el test fija esas dos cifras como techo
   (limitación conocida: no se exige 0, sí que no empeoren sin que se vea). Además: Σ de todas las celdas con «geo» ≤
@@ -576,9 +576,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
   (`scripts/research/pt100_fetch.py`). Criterio:
   (a) Con la configuración por defecto, los resultados de B-02 en F y M (IDF1 por tramos `[tramos,excl15]`, HOTA,
-  IDsw, nivel cero y los otros dos niveles) son idénticos a los de `benchmarks/results/2026-12-10_B-02-PT100-*`
-  (`diff` de métricas vacío, anotado en `docs/progress/T-258.md`); si no lo son, el diario explica la diferencia
-  fotograma a fotograma antes de seguir.
+  IDsw, nivel cero y los otros dos niveles) son idénticos a los de B-02 re-medido sobre `main` al partir, antes del
+  cambio (SHA y JSON de esa medida en `docs/progress/T-258.md`; no se compara con
+  `benchmarks/results/2026-12-10_B-02-PT100-*`, anteriores a T-248, T-249, T-254 y T-255): `diff` de métricas vacío.
+  Única excepción aceptada: si con la configuración por defecto `result()` difiere de `update()`, cada fotograma
+  distinto se lista en el diario y se atribuye a una corrección retroactiva conocida del tracker (relleno de huecos u
+  otra con nombre y línea de código); cualquier diferencia sin atribuir deja la tarea `[~]` con el motivo, no `[x]`.
   (b) Test con ground truth de `padel.sim` (F3b semilla 1, 2 px, `PlayerTracker(calib, swap_geo=True)`) que falla en
   `main` y pasa con el cambio: la predicción de `track_ours` coincide con `result()` del tracker y no con la salida de
   `update()` en los fotogramas que corrige la geometría.
