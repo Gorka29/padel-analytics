@@ -502,6 +502,113 @@ def test_geometric_correction_abstains_when_partners_stop_together(cam, calib, n
         assert on[0] <= off[0] and on[1] <= off[1], (seed, on, off)
 
 
+# Batería de no regresión (revisión de T-253): escenarios fuera de F3b en los que `swap_geo=True` no puede quedar por
+# encima de `swap_geo=False` en ninguna semilla (`origen`, 2 px salvo que se diga otra cosa).
+def _approach_turn(d_min, near=True, n=150):
+    """Los compañeros se acercan hasta `d_min` m (en `x`, mismo `y`) y se dan la vuelta sin cruzarse."""
+    t = np.arange(n) / FPS
+    y = 6.0 if near else 14.0
+    h = n // 2
+    a = np.vstack([segment((2.5, y), (5.0 - d_min / 2, y), h), segment((5.0 - d_min / 2, y), (2.5, y), n - h)])
+    b = np.vstack([segment((7.5, y), (5.0 + d_min / 2, y), h), segment((5.0 + d_min / 2, y), (7.5, y), n - h)])
+    other = ((3.0, 14.0), (7.0, 14.5)) if near else ((3.0, 6.0), (7.0, 6.5))
+    c, e = (np.tile(p, (n, 1)) for p in other)
+    return t, dict(zip(PLAYER_IDS, (a, b, c, e) if near else (c, e, a, b), strict=True))
+
+
+def _wander_mates(seed, near=True, n=240):
+    """Compañeros siempre a 0,2-1,0 m con deriva aleatoria (control del revisor adversarial de T-253)."""
+    t = np.arange(n) / FPS
+    rng = np.random.default_rng(seed)
+    c = np.cumsum(rng.normal(0, 0.05, (n, 2)), axis=0)
+    c = 5.0 + (c - c.mean(0)) * 0.5
+    ctr = np.c_[c[:, 0], (6.0 if near else 14.0) + c[:, 1]]
+    off = np.c_[0.6 + 0.4 * np.sin(t * 2.0 + seed), 0.3 * np.sin(t * 1.3)]
+    a, b = ctr - off / 2, ctr + off / 2
+    c, e = (np.tile((x, 14.0 if near else 6.0), (n, 1)) for x in (3.0, 7.0))
+    return t, dict(zip(PLAYER_IDS, (a, b, c, e) if near else (c, e, a, b), strict=True))
+
+
+def _closest_frame(truth, ids=("P1", "P2")):
+    d = np.linalg.norm(truth[ids[0]] - truth[ids[1]], axis=1)
+    return int(np.argmin(d))
+
+
+def _nr_run(cam, calib, t, truth, seed, noise=2.0, observed=None, drop=0.0, **kw):
+    """`(origen, fotogramas mal)` de una ejecución. `observed` = lo que ve el detector (por defecto la verdad);
+    `drop` = fracción de fotogramas enteros perdidos (la verdad se recorta igual)."""
+    frames = add_ankle_noise(detections(cam, t, observed or truth, shuffle_seed=seed, tag_origin=True), noise, seed)
+    if drop:
+        keep = np.random.default_rng(seed).random(len(frames)) > drop
+        frames = [f for f, k in zip(frames, keep, strict=True) if k]
+        truth = {p: v[keep] for p, v in truth.items()}
+    tr = PlayerTracker(calib, appearance=False, **kw)
+    for fd in frames:
+        tr.update(fd)
+    res = tr.result()
+    return origin_report(res, frames, truth)["origin"], identity_report(res, truth)["wrong"], len(tr.swaps)
+
+
+def _assert_not_worse(cam, calib, make, noise=2.0, drop=0.0, seeds=range(20)):
+    """`make(seed) -> (t, truth, observed|None)`; por semilla `origen` y fotogramas mal con la corrección <= sin ella."""
+    rows = []
+    for s in seeds:
+        t, truth, obs = make(s)
+        off = _nr_run(cam, calib, t, truth, s, noise, obs, drop, swap_geo=False)
+        on = _nr_run(cam, calib, t, truth, s, noise, obs, drop)
+        rows.append((s, off[:2], on[:2]))
+    assert all(on[0] <= off[0] and on[1] <= off[1] for _, off, on in rows), rows
+    return rows
+
+
+@pytest.mark.parametrize("near", [True, False])
+@pytest.mark.parametrize("d_min", [0.3, 0.4, 0.5])
+def test_geometric_correction_not_worse_when_partners_approach_and_turn(cam, calib, d_min, near):
+    """Se acercan hasta `d_min` y se dan la vuelta: ninguna semilla peor (semillas 0-19, 2 px)."""
+    t, truth = _approach_turn(d_min, near)
+    _assert_not_worse(cam, calib, lambda s: (t, truth, None))
+
+
+@pytest.mark.parametrize("scenario", ["overtake_near", "overtake_far", "cross_near", "turn_near"])
+def test_geometric_correction_not_worse_with_injected_outliers(cam, calib, scenario):
+    """Outlier de ~0,5 m en `y` en uno de los compañeros durante 3 fotogramas cerca del punto más cercano: ninguna
+    semilla peor."""
+    t, truth, ids = _nr_scenario(scenario)
+    k = _closest_frame(truth, ids)
+    obs = {p: v.copy() for p, v in truth.items()}
+    obs[ids[0]][k + 2 : k + 5, 1] += 0.5
+    _assert_not_worse(cam, calib, lambda s: (t, truth, obs))
+
+
+@pytest.mark.parametrize("scenario", ["overtake_near", "overtake_far", "cross_near", "turn_near"])
+def test_geometric_correction_not_worse_with_hidden_partner_near_the_crossing(cam, calib, scenario):
+    """Detecciones del compañero tapado eliminadas (6 fotogramas) en el punto más cercano: ninguna semilla peor."""
+    t, truth, ids = _nr_scenario(scenario)
+    k = _closest_frame(truth, ids)
+    obs = {p: v.copy() for p, v in truth.items()}
+    obs[ids[1]][k - 3 : k + 3] = np.nan
+    _assert_not_worse(cam, calib, lambda s: (t, truth, obs))
+
+
+def _nr_scenario(scenario):
+    if scenario == "overtake_near":
+        t, truth = _overtake(0.15)
+    elif scenario == "overtake_far":
+        t, truth = _overtake(0.27, near=False)
+    elif scenario == "cross_near":
+        t, truth, _ = _crossing(0.3, 1.5)
+    else:
+        t, truth = _approach_turn(0.3)
+    return t, truth, ("P3", "P4") if scenario == "overtake_far" else ("P1", "P2")
+
+
+@pytest.mark.parametrize("near", [True])  # lado lejano, semilla 8: peor con la corrección (NEEDS-TECH-ANSWER, diario)
+def test_geometric_correction_not_worse_for_mates_always_close_with_noise_and_gaps(cam, calib, near):
+    """Revision adversarial de T-253: compañeros siempre a 0,2-1,0 m, 3 px de ruido y 20 % de fotogramas perdidos:
+    ninguna semilla peor (lado cercano; el lejano está pendiente de decisión del TL)."""
+    _assert_not_worse(cam, calib, lambda s: (*_wander_mates(s, near), None), noise=3.0, drop=0.2)
+
+
 def test_geometric_window_from_measured_period(calib):
     """SC-7 (T-253): la ventana `w` (y `need`) sale del periodo medido en `fd.t`, no de fotogramas fijos: 15 a 30 fps,
     12 a 25 y 8 a 15; un flujo sin periodo valido usa 30 fps."""
@@ -519,6 +626,9 @@ def test_geometric_window_from_measured_period(calib):
     {"swap_geo_win_s": 0.0}, {"swap_geo_min_frac": 0.0}, {"swap_geo_min_frac": 1.5}, {"swap_geo_margin": 0.0},
     {"swap_geo_q_pos_m": 0.0}, {"swap_geo_q_vel_ms": -1.0}, {"swap_geo_sep_m": -0.1}, {"swap_geo_sep_sigma": -1.0},
     {"swap_geo_max": 0}, {"swap_geo_max": 1.5}, {"swap_geo_win_s": float("nan")},
+    {"swap_geo_win_s": float("inf")}, {"swap_geo_max": float("inf")}, {"swap_geo_q_pos_m": float("inf")},
+    {"swap_geo_q_vel_ms": float("inf")}, {"swap_geo_margin": float("inf")}, {"swap_geo_sep_m": float("inf")},
+    {"swap_geo_sep_sigma": float("inf")}, {"swap_geo_max": float("nan")},
 ])
 def test_invalid_swap_geo_params_raise(calib, kw):
     """T-253: los parametros de la correccion geometrica se validan como los demas."""

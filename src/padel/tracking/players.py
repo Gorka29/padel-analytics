@@ -89,8 +89,8 @@ INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 
 PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
 PERSON_HEIGHT = 1.8  # m
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
+EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
 _GEO_DEG = 2  # T-253: grado del polinomio de los ajustes de la corrección geométrica
-EDGE_PX = 1.0 # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
 
 
 def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
@@ -280,18 +280,19 @@ class PlayerTracker:
     ):
         if not swap_lost_learn_s > 0:
             raise ValueError(f"swap_lost_learn_s debe ser > 0 (inf vale), no {swap_lost_learn_s!r}")
-        if not swap_geo_win_s > 0:
-            raise ValueError(f"swap_geo_win_s debe ser > 0, no {swap_geo_win_s!r}")
+        if not np.isfinite(swap_geo_win_s) or not swap_geo_win_s > 0:
+            raise ValueError(f"swap_geo_win_s debe ser finito y > 0, no {swap_geo_win_s!r}")
         if not 0 < swap_geo_min_frac <= 1:
             raise ValueError(f"swap_geo_min_frac debe estar en (0, 1], no {swap_geo_min_frac!r}")
         for name, val in (("swap_geo_margin", swap_geo_margin), ("swap_geo_q_pos_m", swap_geo_q_pos_m),
                           ("swap_geo_q_vel_ms", swap_geo_q_vel_ms)):
-            if not val > 0:
-                raise ValueError(f"{name} debe ser > 0, no {val!r}")
+            if not np.isfinite(val) or not val > 0:
+                raise ValueError(f"{name} debe ser finito y > 0, no {val!r}")
         for name, val in (("swap_geo_sep_m", swap_geo_sep_m), ("swap_geo_sep_sigma", swap_geo_sep_sigma)):
-            if not val >= 0:
-                raise ValueError(f"{name} debe ser >= 0, no {val!r}")
-        if isinstance(swap_geo_max, bool) or int(swap_geo_max) != swap_geo_max or swap_geo_max < 1:
+            if not np.isfinite(val) or not val >= 0:
+                raise ValueError(f"{name} debe ser finito y >= 0, no {val!r}")
+        if (isinstance(swap_geo_max, bool) or not np.isfinite(swap_geo_max) or int(swap_geo_max) != swap_geo_max
+                or swap_geo_max < 1):
             raise ValueError(f"swap_geo_max debe ser un entero >= 1, no {swap_geo_max!r}")
         self.swap_geo = swap_geo
         self.swap_geo_win_s = swap_geo_win_s
@@ -762,7 +763,8 @@ class PlayerTracker:
     def _geo_fit(self, T: np.ndarray, P: np.ndarray, idx: np.ndarray, t_e: float, white: np.ndarray):
         """Ajuste de mínimos cuadrados ponderados de un polinomio de grado `_GEO_DEG` por eje en `t − t_e` a las
         posiciones `P[idx]` (covarianza de medida de cada punto, blanqueada en `white`). Devuelve `(theta, cov)` con
-        `theta = (x, y, vx, vy, ax, ay)` en `t_e` y su covarianza (6×6), o `None` si el ajuste no está determinado."""
+        `theta = (x, y, vx, vy, ax/2, ay/2)` (coeficientes del polinomio en `t_e`) y su covarianza (6×6), o `None` si el
+        ajuste no está determinado."""
         tau = T[idx] - t_e
         m = len(idx)
         H = np.zeros((m, 2, 2 * (_GEO_DEG + 1)))
@@ -796,7 +798,11 @@ class PlayerTracker:
         separados (`swap_geo_sep_m`, menos `swap_geo_sep_sigma` σ) al principio y al final de la ventana, se
         intercambian desde el `k` de mayor `Δ`. Se repite sobre la historia ya intercambiada hasta `swap_geo_max`
         veces. Si no estaban separados en los extremos, la geometría no distingue quién es quién y se abstiene
-        (paradas juntas). Todo es retroactivo: lo que devolvió `update` es provisional (`result()` es lo definitivo)."""
+        (paradas juntas). Todo es retroactivo: lo que devolvió `update` es provisional (`result()` es lo definitivo).
+
+        Límites conocidos: un episodio todavía abierto al terminar el flujo no se corrige (sólo se cierra con
+        `swap_post_s` de separación); y con ruido grande (lado lejano) la geometría no distingue un adelantamiento de
+        dos compañeros que se acercan y se separan (ver el diario de T-253)."""
         a, b = TEAMS[team]
         for _ in range(self.swap_geo_max):
             n = len(self._times)
@@ -804,22 +810,25 @@ class PlayerTracker:
             lo, hi = max(ep.start, w), n - w
             if hi < lo:
                 return
-            T = np.asarray(self._times, float)
-            A = np.asarray(self._pos[a], float).reshape(-1, 2)
-            B = np.asarray(self._pos[b], float).reshape(-1, 2)
+            # sólo se convierte la historia que usan los candidatos, [lo − w, n): el coste no crece con la duración
+            # del flujo; los índices de abajo son locales a ese tramo (`s0` los pasa a absolutos)
+            s0 = lo - w
+            T = np.asarray(self._times[s0:], float)
+            A = np.asarray(self._pos[a][s0:], float).reshape(-1, 2)
+            B = np.asarray(self._pos[b][s0:], float).reshape(-1, 2)
             oa, ob = np.isfinite(A).all(axis=1), np.isfinite(B).all(axis=1)
             ca, cb = np.concatenate([[0], np.cumsum(oa)]), np.concatenate([[0], np.cumsum(ob)])
             cache: dict[tuple[float, float], np.ndarray] = {}
-            white = [np.zeros((n, 2, 2)), np.zeros((n, 2, 2))]
+            white = [np.zeros((n - s0, 2, 2)), np.zeros((n - s0, 2, 2))]
             for P, o, wh in ((A, oa, white[0]), (B, ob, white[1])):
-                for f in np.flatnonzero(o[max(lo - w, 0):]) + max(lo - w, 0):
+                for f in np.flatnonzero(o):
                     key = (float(P[f, 0]), float(P[f, 1]))
                     if key not in cache:
                         cache[key] = np.linalg.cholesky(np.linalg.inv(self._meas_cov(P[f]))).T
                     wh[f] = cache[key]
             q = np.diag([self.swap_geo_q_pos_m**2] * 2 + [self.swap_geo_q_vel_ms**2] * 2)
             best_k, best = -1, -np.inf
-            for k in range(lo, hi + 1):
+            for k in range(w, hi - s0 + 1):
                 if not (oa[k] or ob[k]):
                     continue
                 if min(ca[k] - ca[k - w], cb[k] - cb[k - w], ca[k + w] - ca[k], cb[k + w] - cb[k]) < need:
@@ -859,6 +868,7 @@ class PlayerTracker:
                     best_k, best = k, delta
             if best_k < 0 or best < self.swap_geo_margin:
                 return
+            best_k += s0
             self._apply_swap(team, best_k, result, bbs, ep)
             ep.ev = [(i, -e if i >= best_k else e) for i, e in ep.ev]
 
