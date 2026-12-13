@@ -238,6 +238,15 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     worker. Antes de arrancar otro pod sobre `padel-data` (p. ej. con la A5000) se **termina** el que lo usaba;
     pararlo no basta. Un `fscheck` OK no autoriza dos pods. El pod actual está en su «Volume disk», no en
     `padel-data`: se termina al final de T-227, con sus datos ya salvados.
+  - **Resultado de T-227 (2026-12-12, `docs/progress/T-227.md`):** ADR-016 enmendada (acepta `padel-data` con un pod
+    y un worker) y el pod de trabajo ya está sobre `padel-data`; los pods del «Volume disk» están terminados.
+    - (f) `autostop` paró el pod de GPU solo (pausa en la consola y `stop_requested_at` en `autostop.json`). Parado,
+      la consola lo marca a 0,00 $/h: el volumen se factura aparte, como almacenamiento.
+    - **Stop/Start sí migró:** al dar Start, la GPU de esa máquina ya no estaba libre y RunPod ofreció migrar. El
+      procedimiento es **no aceptar la migración automática** (dejaría el pod parado enganchado a `padel-data`):
+      terminar ese pod y desplegar otro desde la plantilla sobre `padel-data`. Así se conservaron `/workspace`
+      (repo, cola, `ledger.csv`, clave de despliegue, `known_hosts`, `ssh_host_keys/`), el nodo de Tailscale
+      `padel-gpu` con la misma IP y la huella SSH: el Mac entró sin aviso.
   - **Consecuencias:**
     - Un Start puede fallar si US-IL-1 no tiene GPU libre (el 2026-12-03 todas estaban «Out of capacity»), pero los
       datos ya no se mudan.
@@ -283,6 +292,28 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene.
   - Descartado: la cola en el disco del contenedor, que RunPod vacía al parar el pod (se perderían trabajos,
     resultados y el gasto del día).
+- **Enmienda (T-227, 2026-12-12): Network Volume `padel-data`.** Retira, sólo para este volumen, la exclusión del
+  *network volume* de la enmienda de T-220.
+  - **Medido (T-227, `docs/progress/T-227.md`):** pod de GPU nuevo (RTX 4090) con la imagen
+    `ghcr.io/gorka29/padel-gpu:68b43dbaedf7151b2b3b7bade60daf05c21c0d6d`, único sobre `padel-data`, con el worker y
+    `autostop` en marcha y la cola sin trabajos. `/proc/self/mounts` da `/workspace` sobre
+    `mfs#us-il-1.runpod.net:9421` (`fuse`), el mismo MooseFS de US-IL-1 que el «Volume disk» de T-220.
+    `gpuq fscheck --root /workspace/padel/queue`, tres ejecuciones seguidas: `flock`, `rename` y `replace` en OK y
+    código 0 en las tres. Es lo que pedía `GPU_EXECUTION.md` («Qué basta para enmendar ADR-016»). Además, prueba de
+    humo de T-162 (b)–(f) en ese pod: un trabajo `nvidia-smi` en `done`, `fetch`, fila nueva en `ledger.csv` con el
+    histórico conservado y parada por inactividad (pod en pausa en la consola y `stop_requested_at` en
+    `autostop.json`; el `GET` con `EXITED` no se observó, como prevé T-225).
+  - **Se acepta** en la fase 0 el Network Volume `padel-data` (US-IL-1) **con un pod y un worker**, en las mismas
+    condiciones que el «Volume disk» de T-220. El riesgo que queda (una transición o una fila de `ledger.csv` perdida
+    en un corte) se asume igual.
+  - **Lo que `fscheck` no prueba:** `flock` entre procesos de **pods distintos**, un corte a mitad de escritura ni la
+    concurrencia (dos workers reclamando a la vez). Las tres pruebas corren entre procesos del mismo pod.
+  - **Sigue sin aceptarse:** dos pods o dos workers sobre la misma cola, otro *network volume* u otro centro de datos
+    sin repetir la medida, otro NFS/FUSE y el modo SaaS. Un Network Volume se puede montar en varios pods: antes de
+    arrancar otro sobre `padel-data` se **termina** el que lo usaba (pararlo no basta).
+  - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene (`fscheck` lo imprime y es esperado).
+  - **Cómo revertirla:** volver a la plantilla con «Volume disk» (enmienda de T-220) y copiar `queue/ledger.csv`
+    al pod nuevo antes del primer trabajo.
 - **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.
