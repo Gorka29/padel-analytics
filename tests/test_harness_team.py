@@ -589,7 +589,7 @@ def test_doctor_warns_about_a_guard_draft_not_promoted(tmp_path):
     (proposed / "guard_bash.py").write_text("# a\n")
     assert _draft_status(tmp_path) is None  # sin borrador
     (drafts / "guard_bash.py").write_text("# a\n")
-    assert _draft_status(tmp_path) in (None, "PASS")  # idéntico a proposed/
+    assert _draft_status(tmp_path) == "PASS"  # idéntico a proposed/: el chequeo sale y es PASS
     (drafts / "guard_bash.py").write_text("# b\n")
     assert _draft_status(tmp_path) == "WARN"
     detail = next(r["detail"] for r in doctor.run_checks(tmp_path, offline=True) if r["id"] == "guard-draft-pending")

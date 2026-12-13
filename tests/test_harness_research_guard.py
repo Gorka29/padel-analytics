@@ -384,3 +384,142 @@ def test_performance_1000_calls_under_one_second():
     elapsed = time.perf_counter() - t0
     print(f"PERF 1000 llamadas: {elapsed:.3f} s")
     assert elapsed < 1.0
+
+
+# ----------------------------------------------------------------------------- ronda de revisión (T-152)
+
+
+@pytest.mark.parametrize("cmd", [
+    f"if true; then python3 {C}/a.py; fi",
+    f"for i in 1; do python3 {C}/a.py; done",
+    f"while true; do python3 {C}/a.py; done",
+    f"! python3 {C}/a.py",
+    f"true && ! python3 {C}/a.py",
+    f"if python3 {C}/a.py; then echo; fi",
+    f"{{ python3 {C}/a.py; }}",
+    f"if true; then pip install -e {C}; else echo; fi",
+])
+def test_h1_shell_keywords_do_not_hide_the_program(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.fixture
+def real_clone(tmp_path):
+    clone = tmp_path / "padel-research-clones" / "repoX"
+    clone.mkdir(parents=True)
+    (clone / "a.py").write_text("print(1)\n")
+    return tmp_path, clone
+
+
+def test_h2_globs_are_resolved_against_the_filesystem(real_clone):
+    root, clone = real_clone
+    roots = [str(root)]
+    base_ = str(root)
+    assert research(f"python3 {base_[:-1]}?/padel-research-clones/repoX/a.py", roots=roots)
+    assert research(f"python3 {base_[:-2]}[{base_[-2]}]{base_[-1]}/padel-research-clones/repoX/a.py", roots=roots)
+    assert research(f"python3 {clone.parent}/rep*/a.py", roots=roots)
+    parts = base_.strip("/").split("/")
+    rel = parts[0][:2] + "*/" + "/".join(parts[1:]) + "/padel-research-clones/repoX/a.py"
+    assert research(f"cd / && python3 {rel}", roots=roots)
+    assert research("python3 /t?p/padel-research-clones/none/a.py")  # glob absoluta sin resolver: falla cerrado
+    assert research(f"python3 {clone}/{{a,b}}.py", roots=roots)  # llaves
+
+
+def test_h2_variables_with_defaults_and_pwd():
+    assert research("python3 ${TMPDIR:-/tmp}/a.py")
+    assert research("python3 ${NOPE:-/tmp}/a.py")
+    assert research("python3 $PWD/../../../../../../../../tmp/a.py")
+    assert research("python3 ${PWD}/../../../../../../../../tmp/a.py")
+    assert research("python3 ${NOPE:-scripts}/a.py") is None
+
+
+@pytest.mark.parametrize("cmd", [
+    f"pip install file://{C}",
+    f"pip install 'pkg @ file://{C}'",
+    f"pip install git+file://{C}",
+    f"pipx run {C}/a.py",
+    f"uvx --from {C} tool",
+    f"pdm install -p {C}",
+])
+def test_h3_file_urls_and_other_launchers(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f"env -S 'python3 {C}/a.py'",
+    f"env -S'python3 {C}/a.py'",
+    f"sudo -u x python3 {C}/a.py",
+    f"sudo python3 {C}/a.py",
+    f"arch -arm64 python3 {C}/a.py",
+    f"setsid python3 {C}/a.py",
+    f"xcrun python3 {C}/a.py",
+    f"flock /tmp/l python3 {C}/a.py",
+    f"stdbuf -o L python3 {C}/a.py",
+    f"stdbuf -oL python3 {C}/a.py",
+    f"make -C{C}",
+    f"git --exec-path={C} status",
+    f"git --git-dir={C}/.git -c core.x=1 status",
+])
+def test_h4_wrappers_and_attached_options(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f"pypy3 {C}/a.py",
+    f"tcsh {C}/a.csh",
+    f"busybox sh {C}/a.sh",
+    f"awk -f {C}/a.awk",
+    f"osascript {C}/a.scpt",
+    f"shellcheck {C}/a.sh",
+    f"sometool --flag {C}/run.py",
+])
+def test_h5_other_interpreters_and_scripts(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f"cat {C}/a.py", f"head -3 {C}/a.sh", f"wc -l {C}/a.py", f"cp {C}/run.sh models/", f"ls {C}/a.py",
+    f"grep x {C}/a.py", f"sha256sum {C}/a.py", f"file {C}/a.sh", f"unzip -l {C}/w.pt",
+])
+def test_h5_readers_still_pass(cmd):
+    assert research(cmd) is None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f"PYTHONPATH={C} python scripts/x.py",
+    f"LD_PRELOAD={C}/x.so ls",
+    f"PATH={C}/bin:$PATH ls",
+    f"export PYTHONPATH={C}",
+    f"env PYTHONPATH={C} ls",
+    f"python -m runpy {C}/a.py",
+    f"python -m cProfile {C}/a.py",
+    f".venv/bin/python scripts/x.py --weights {C}/x.pth.tar",
+    f".venv/bin/python scripts/x.py --weights {C}/x.pkl.gz",
+    f".venv/bin/python scripts/x.py --weights {C}/x.npz",
+    f".venv/bin/python scripts/x.py --weights {C}/x.dill",
+    f".venv/bin/python scripts/x.py --weights {C}/x.mar",
+    f".venv/bin/python scripts/x.py --out /tmp/o.json --weights {C}/w.pt",
+])
+def test_medium_env_runners_and_extensions(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    ".venv/bin/python scripts/x.py --out /tmp/o.bin",
+    ".venv/bin/python scripts/x.py --out=/tmp/o.pt",
+    ".venv/bin/python scripts/x.py --output /tmp/o.pth",
+    ".venv/bin/pytest --junitxml=/tmp/r.xml",
+    ".venv/bin/pytest --basetemp /tmp/bt -q",
+    "PYTHONPATH=src .venv/bin/python scripts/x.py",
+    "export FOO=1",
+])
+def test_medium_output_options_and_safe_env_pass(cmd):
+    assert research(cmd) is None, cmd
+
+
+@pytest.mark.parametrize("payload", [
+    '{"tool_input": {"command": null}}', '{"tool_input": {"command": 5}}', '{"tool_input": null}', "[]",
+])
+def test_low_non_string_command_blocks(payload, tmp_path):
+    p = _run_hook(payload, tmp_path)
+    assert p.returncode == 2 and p.stderr.startswith("Bloqueado por guard_bash: "), p.stderr

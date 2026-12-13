@@ -37,6 +37,7 @@ si importara código editable por el agente, la guarda dejaría de ser de una pe
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -170,18 +171,56 @@ REPO = str(Path(__file__).resolve().parents[3])  # scripts/harness/<dir>/guard_b
 UNTRUSTED_ROOTS = ("/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders")
 
 INTERP_NAMES = {"node", "deno", "bun", "ruby", "perl", "php", "Rscript", "julia", "lua", "java", "bash", "sh",
-                "zsh", "dash", "ksh", "fish", "pwsh", "source", "."}
+                "zsh", "dash", "ksh", "fish", "pwsh", "source", ".", "pypy", "pypy3", "tcsh", "csh", "awk", "gawk",
+                "mawk", "nawk", "osascript", "expect", "tclsh", "wish", "groovy", "kotlin", "scala", "swift",
+                "elixir", "escript", "runghc", "racket", "guile", "xonsh", "nu", "sbcl", "clojure", "clj"}
 CLI_LOADERS = {"padel", "yolo"}
-PICKLE_EXTS = {".pt", ".pth", ".pkl", ".pickle", ".joblib", ".ckpt", ".bin", ".h5", ".keras"}
-BUILD_TOOLS = {"pip", "pip3", "uv", "poetry", "pipenv", "conda", "mamba", "make", "gmake", "cmake", "ninja",
-               "meson", "npm", "npx", "yarn", "pnpm", "cargo", "go", "mvn", "gradle", "bazel", "tox", "nox",
-               "pre-commit", "pytest", "mypy", "pylint", "jupyter", "docker"}
+PICKLE_EXTS = (".pt", ".pth", ".pkl", ".pickle", ".joblib", ".ckpt", ".bin", ".h5", ".keras", ".pth.tar",
+               ".pt.tar", ".pkl.gz", ".pickle.gz", ".pkl.bz2", ".pkl.xz", ".npz", ".dill", ".mar")
+BUILD_TOOLS = {"pip", "pip3", "uv", "uvx", "pipx", "pdm", "hatch", "rye", "poetry", "pipenv", "conda", "mamba",
+               "make", "gmake", "cmake", "ninja", "meson", "npm", "npx", "pnpx", "bunx", "yarn", "pnpm", "cargo",
+               "go", "mvn", "gradle", "bazel", "tox", "nox", "pre-commit", "pytest", "unittest", "mypy", "pylint",
+               "jupyter", "docker", "gem", "bundle", "composer", "easy_install"}
+# módulos de `python -m` que ejecutan el script que reciben como primer argumento
+RUNNER_MODULES = {"runpy", "cProfile", "profile", "trace", "pdb", "code", "idlelib", "timeit"}
+# opciones que sólo dicen dónde escribir: su valor no es un fichero que se cargue
+OUTPUT_OPTS = {"--out", "--output", "--log", "--logfile", "--log-file", "--junitxml", "--basetemp", "--out-dir",
+               "--output-dir", "--outdir", "--save", "--save-dir", "--dump", "--report", "-o"}
+DANGEROUS_ENV = {"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "NODE_PATH",
+                 "NODE_OPTIONS", "BASH_ENV", "ENV", "GIT_EXEC_PATH", "PERL5LIB", "PERL5OPT", "RUBYLIB", "RUBYOPT",
+                 "CLASSPATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+                 "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS"}
+SHELL_KEYWORDS = {"then", "do", "else", "elif", "!", "{", "if", "while", "until"}
+SCRIPT_EXTS = (".py", ".pyw", ".sh", ".bash", ".zsh", ".ksh", ".fish", ".csh", ".js", ".mjs", ".cjs", ".ts", ".rb",
+               ".pl", ".pm", ".php", ".awk", ".lua", ".r", ".jl", ".tcl", ".exp", ".scpt", ".command", ".ps1",
+               ".bat", ".cmd", ".jar", ".so", ".dylib", ".groovy", ".kts", ".swift")
+# órdenes que leen, listan, copian o comprimen ficheros sin ejecutarlos: pueden recibir scripts del clon
+READERS = {"cat", "head", "tail", "less", "more", "bat", "nl", "tac", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+           "wc", "file", "strings", "hexdump", "xxd", "od", "sha256sum", "sha1sum", "shasum", "md5sum", "md5",
+           "cksum", "b2sum", "ls", "ll", "tree", "find", "fd", "stat", "du", "df", "diff", "cmp", "comm", "sort",
+           "uniq", "cut", "tr", "cp", "mv", "rm", "ln", "mkdir", "rmdir", "touch", "chmod", "chown", "rsync", "unzip",
+           "zip", "tar", "gzip", "gunzip", "zcat", "bzip2", "xz", "7z", "ffprobe", "ffmpeg", "echo", "printf",
+           "test", "[", "basename", "dirname", "realpath", "readlink", "pwd", "open", "jq", "yq", "curl", "wget",
+           "ssh", "scp", "true", "false", "which", "type", "whereis", "mktemp", "sed", "tee", "xdg-open", "pbcopy"}
+WRAPPERS = {  # nombre -> (opciones que llevan valor, argumentos posicionales a saltar)
+    "nohup": (set(), 0), "time": (set(), 0), "command": (set(), 0), "exec": (set(), 0), "builtin": (set(), 0),
+    "caffeinate": ({"-t", "-w"}, 0), "stdbuf": ({"-i", "-o", "-e"}, 0), "setsid": (set(), 0),
+    "sudo": ({"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T"}, 0), "doas": ({"-u", "-C"}, 0),
+    "arch": ({"-arch"}, 0), "xcrun": ({"-sdk", "--sdk", "-toolchain", "--toolchain"}, 0),
+    "ionice": ({"-c", "-n", "-p", "-t"}, 0), "flock": ({"-w", "-E"}, 1), "taskset": (set(), 1),
+    "unbuffer": (set(), 0), "busybox": (set(), 0), "nice": ({"-n"}, 0), "timeout": ({"-s", "-k"}, 1),
+}
 LOADERS = re.compile(r"\b(c?[Pp]ickle|dill|cloudpickle|joblib|torch|pd|pandas)\s*\.\s*"
                      r"(load|loads|read_pickle|Unpickler)\b|allow_pickle\s*=\s*True|\bYOLO\s*\(|load_model\s*\(")
 TMP_HINT = re.compile(r"TMPDIR|gettempdir|/tmp|scratchpad")
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
-PATH_IN_TEXT = re.compile(r"(?<![\w:.\-/])((?:~|\$\{?(?:TMPDIR|HOME)\}?|/)[^\s'\"`;|&<>()]*)")
-VAR_REF = re.compile(r"\$(?:\{(TMPDIR|HOME)\}|(TMPDIR|HOME)(?![A-Za-z0-9_]))")
+PATH_IN_TEXT = re.compile(r"(?<![\w:.\-/])((?:~|\$\{[A-Za-z_]\w*:?-[^}]*\}|\$\{?(?:TMPDIR|HOME|PWD)\}?|/)"
+                          r"[^\s'\"`;|&<>()]*)")
+FILE_URL = re.compile(r"file://(/[^\s'\"`;|&<>()]*)")
+VAR_DEFAULT = re.compile(r"\$\{([A-Za-z_]\w*):?-([^}]*)\}")
+VAR_REF = re.compile(r"\$(?:\{(TMPDIR|HOME|PWD)\}|(TMPDIR|HOME|PWD)(?![A-Za-z0-9_]))")
+GLOB_CHARS = re.compile(r"[*?\[]")
+BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 CODE_FLAGS = {"-c", "-e", "-E", "-p", "--eval", "--print", "--command"}
 MARKERS = [
     ("$(", re.compile(r"\$\(")), ("comillas invertidas", re.compile("`")), ("<(", re.compile(r"<\(")),
@@ -238,20 +277,50 @@ class _Ctx:
         self.roots = [r for r in (os.path.realpath(x) for x in roots if x) if r != "/"]
         self._cache: dict[str, str | None] = {}
 
-    def expand(self, tok: str) -> str:
+    def expand(self, tok: str, cwd: str = "/") -> str:
+        """Expande `~`, `$TMPDIR`, `$HOME`, `$PWD` y `${VAR:-valor}` (variable desconocida: su valor por defecto)."""
         if tok == "~" or tok.startswith("~/"):
             tok = self.vars["HOME"] + tok[1:]
-        return VAR_REF.sub(lambda m: self.vars[m.group(1) or m.group(2)], tok)
+
+        def known(m):
+            name = m.group(1) or m.group(2)
+            return cwd if name == "PWD" else self.vars[name]
+
+        def default(m):
+            name = m.group(1)
+            if name == "PWD":
+                return cwd
+            return self.vars.get(name) or m.group(2)
+
+        return VAR_REF.sub(known, VAR_DEFAULT.sub(default, tok))
+
+    def reals(self, tok: str, cwd: str) -> tuple[list[str], bool]:
+        """Rutas reales a las que puede apuntar `tok` (globs y llaves incluidos) y si hay un glob sin
+        coincidencias. Lista vacía si quedan variables sin resolver."""
+        t = self.expand(tok, cwd)
+        if "$" in t or "\x00" in t:
+            return [], False
+        out: list[str] = []
+        unmatched = False
+        for cand in _braces(t):
+            if cand.startswith("/"):
+                p = cand
+            else:
+                p = os.path.join(glob.escape(cwd) if GLOB_CHARS.search(cand) else cwd, cand)
+            if GLOB_CHARS.search(cand):
+                found = sorted(glob.glob(p))[:64]
+                unmatched = unmatched or not found
+                out += [os.path.realpath(m) for m in found] or [os.path.realpath(p)]
+                continue
+            if p not in self._cache:
+                self._cache[p] = os.path.realpath(p)
+            out.append(self._cache[p])
+        return out, unmatched
 
     def path(self, tok: str, cwd: str) -> str | None:
-        """Ruta real de `tok` (relativa a `cwd`), o None si tiene variables sin resolver."""
-        t = self.expand(tok)
-        if "$" in t or "\x00" in t:
-            return None
-        p = t if t.startswith("/") else os.path.join(cwd, t)
-        if p not in self._cache:
-            self._cache[p] = os.path.realpath(p)
-        return self._cache[p]
+        """Primera ruta real de `tok` (relativa a `cwd`), o None si tiene variables sin resolver."""
+        reals, _ = self.reals(tok, cwd)
+        return reals[0] if reals else None
 
     def is_clone(self, real: str) -> bool:
         if _under(real, self.repo):
@@ -259,25 +328,38 @@ class _Ctx:
         return any(_under(real, r) for r in self.roots)
 
     def clone_of(self, tok: str, cwd: str) -> str | None:
-        real = self.path(tok, cwd)
-        return real if real is not None and self.is_clone(real) else None
+        for real in self.reals(tok, cwd)[0]:
+            if self.is_clone(real):
+                return real
+        return None
 
     def untrusted(self, cwd: str) -> bool:
         return self.is_clone(os.path.realpath(cwd))
 
-    def mention(self, text: str) -> str | None:
-        """Primera ruta absoluta (o con ~ / $TMPDIR) del texto que cae en un clon."""
+    def mention(self, text: str, cwd: str = "/") -> str | None:
+        """Primera ruta absoluta (o con ~ / $TMPDIR / file://) del texto que cae en un clon."""
         for m in PATH_IN_TEXT.finditer(text):
-            found = self.clone_of(m.group(1), "/")
+            found = self.clone_of(m.group(1), cwd)
+            if found:
+                return found
+        for m in FILE_URL.finditer(text):
+            found = self.clone_of(m.group(1), cwd)
             if found:
                 return found
         return None
 
     def arg_clone(self, arg: str, cwd: str) -> str | None:
-        """Clon al que apunta un argumento (también la parte de valor de `--opt=valor` y `clave=valor`)."""
-        if arg.startswith("-") and "=" not in arg:
-            return None
-        cands = [arg] if not arg.startswith("-") else []
+        """Clon al que apunta un argumento: la ruta, la parte de valor de `--opt=valor` y `clave=valor`, el valor
+        pegado a una opción corta (`-C/ruta`) y las URL `file://`."""
+        for m in FILE_URL.finditer(arg):
+            found = self.clone_of(m.group(1), cwd)
+            if found:
+                return found
+        cands = []
+        if not arg.startswith("-"):
+            cands.append(arg)
+        elif not arg.startswith("--") and len(arg) > 2 and "=" not in arg:
+            cands.append(arg[2:])
         if "=" in arg:
             cands.append(arg.split("=", 1)[1])
         for c in cands:
@@ -286,6 +368,59 @@ class _Ctx:
                 if found:
                     return found
         return None
+
+
+def _braces(t: str) -> list[str]:
+    """Expansión de llaves `{a,b}` de la shell (acotada)."""
+    out = [t]
+    for _ in range(3):
+        nxt, changed = [], False
+        for s in out:
+            m = BRACES.search(s)
+            if m:
+                changed = True
+                nxt += [s[:m.start()] + alt + s[m.end():] for alt in m.group(1).split(",")]
+            else:
+                nxt.append(s)
+        out = nxt[:32]
+        if not changed:
+            break
+    return out
+
+
+def _is_pickle(path: str) -> bool:
+    return path.lower().endswith(PICKLE_EXTS)
+
+
+def _clone_arg(args: Sequence[str], eff: str, ctx: _Ctx, pickle_only: bool = False) -> str | None:
+    """Primer argumento que apunta a un clon (o a un pickle de un clon). Los valores de las opciones de salida
+    (`--out`, `--junitxml`, `--basetemp`...) no cuentan: sólo dicen dónde escribir."""
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a.split("=", 1)[0] in OUTPUT_OPTS:
+            skip = "=" not in a
+            continue
+        found = ctx.arg_clone(a, eff)
+        if found and (not pickle_only or _is_pickle(found)):
+            return found
+    return None
+
+
+def _target(tok: str, eff: str, ctx: _Ctx, tainted: bool, what: str) -> str | None:
+    """Programa o script que se va a ejecutar: denegado si está en un clon, o si no se puede resolver con seguridad
+    (variable desconocida o glob absoluto sin coincidencias) y la orden ya toca un clon."""
+    if "$" in ctx.expand(tok, eff):
+        return _unparsable("una variable sin resolver", f"{what} {tok}") if tainted else None
+    reals, unmatched = ctx.reals(tok, eff)
+    for r in reals:
+        if ctx.is_clone(r):
+            return _exec(f"{what} {r}")
+    if unmatched and (tainted or ctx.expand(tok, eff).startswith("/")):
+        return _unparsable("un patrón glob sin resolver", f"{what} {tok}")
+    return None
 
 
 def _is_interp(b: str) -> bool:
@@ -307,35 +442,74 @@ def _clean(toks: list[str]) -> tuple[list[str], list[str]]:
     return out, ins
 
 
-def _unwrap(toks: list[str]) -> list[str]:
-    """Quita asignaciones `VAR=` y envoltorios (env, nohup, time, timeout, nice, command, exec, stdbuf...)."""
-    i, n = 0, len(toks)
+def _unwrap(toks: list[str]) -> tuple[list[str], list[str]]:
+    """Quita palabras clave de la shell (`then`, `do`, `!`, `{`...), asignaciones `VAR=` y envoltorios (env, sudo,
+    time, timeout, nice, stdbuf, flock...). Devuelve (orden real, asignaciones). `env -S` se reparte con shlex
+    (ValueError si no se puede)."""
+    i, n, assigns = 0, len(toks), []
     while i < n:
         t, b = toks[i], base(toks[i])
         if ASSIGN.fullmatch(t):
+            assigns.append(t)
             i += 1
+        elif t in SHELL_KEYWORDS:
+            i += 1
+        elif b in ("export", "declare", "typeset", "readonly", "local"):
+            return [], assigns + [a for a in toks[i + 1:] if ASSIGN.fullmatch(a)]
         elif b == "env":
             i += 1
-            while i < n and (toks[i].startswith("-") or ASSIGN.fullmatch(toks[i])):
-                i += 2 if toks[i] in ("-u", "-C", "-S") else 1
-        elif b in ("nohup", "time", "command", "exec", "builtin", "caffeinate", "stdbuf"):
+            while i < n:
+                a = toks[i]
+                if ASSIGN.fullmatch(a):
+                    assigns.append(a)
+                    i += 1
+                elif a in ("-S", "--split-string") and i + 1 < n:
+                    toks = toks[:i] + shlex.split(toks[i + 1]) + toks[i + 2:]
+                    n = len(toks)
+                    break
+                elif a.startswith("--split-string=") or (a.startswith("-S") and len(a) > 2):
+                    toks = toks[:i] + shlex.split(a.split("=", 1)[1] if a.startswith("--") else a[2:]) + toks[i + 1:]
+                    n = len(toks)
+                    break
+                elif a.startswith("-"):
+                    i += 2 if a in ("-u", "-C", "--unset", "--chdir") else 1
+                else:
+                    break
+        elif b in WRAPPERS:
+            optvals, positional = WRAPPERS[b]
             i += 1
             while i < n and toks[i].startswith("-"):
-                i += 1
-        elif b == "timeout":
-            i += 1
-            while i < n and toks[i].startswith("-"):
-                i += 2 if toks[i] in ("-s", "-k", "--signal", "--kill-after") else 1
-            i += 1
-        elif b == "nice":
-            i += 1
-            if i < n and toks[i] == "-n":
-                i += 2
-            elif i < n and toks[i].startswith("-"):
-                i += 1
+                i += 2 if toks[i] in optvals else 1
+            i += positional
         else:
             break
-    return toks[i:]
+    return toks[i:], assigns
+
+
+def _env_rules(assigns: list[str], eff: str, ctx: _Ctx) -> str | None:
+    """Asignaciones de variables que cargan código (PYTHONPATH, LD_PRELOAD, PATH...) apuntando a un clon."""
+    for a in assigns:
+        name, _, val = a.partition("=")
+        if name in DANGEROUS_ENV:
+            for piece in val.split(":"):
+                found = piece and ctx.clone_of(piece, eff)
+                if found:
+                    return _exec(f"{name}={found}")
+    return None
+
+
+def _generic_rules(hb: str, args: list[str], eff: str, ctx: _Ctx) -> str | None:
+    """Regla 8: cualquier otra orden (que no sea un lector conocido) con un script del clon como argumento."""
+    if hb in READERS:
+        return None
+    for a in args:
+        if a.startswith("-") and "=" not in a:
+            continue
+        cand = a.split("=", 1)[1] if a.startswith("-") else a
+        found = cand and ctx.clone_of(cand, eff)
+        if found and (found.lower().endswith(SCRIPT_EXTS) or (os.path.isfile(found) and os.access(found, os.X_OK))):
+            return _exec(f"{hb} {found}")
+    return None
 
 
 def _parse_interp(hb: str, args: list[str]) -> tuple[str | None, str | None, str | None, list[str]]:
@@ -362,9 +536,9 @@ def _parse_interp(hb: str, args: list[str]) -> tuple[str | None, str | None, str
     return None, None, None, []
 
 
-def _inline_code(code: str, ctx: _Ctx) -> str | None:
+def _inline_code(code: str, ctx: _Ctx, cwd: str = "/") -> str | None:
     """Regla 4: código en línea (o de stdin) que toca un clon o carga pickles desde una ruta tmp."""
-    found = ctx.mention(code)
+    found = ctx.mention(code, cwd)
     if found:
         return _pickle(found) if LOADERS.search(code) else _exec(f"código en línea que usa {found}")
     if LOADERS.search(code) and TMP_HINT.search(code):
@@ -383,27 +557,29 @@ def _interp_rules(hb: str, args: list[str], ins: list[str], eff: str, ctx: _Ctx,
     if ctx.untrusted(eff):
         return _exec(f"{hb} con directorio actual en el clon {eff}; sys.path y -m se resuelven desde ahí")
     if script not in (None, "-"):
-        found = ctx.clone_of(script, eff)
-        if found:
-            return _exec(f"{hb} {found}")
-        if "$" in ctx.expand(script) and tainted:
-            return _unparsable("una variable sin resolver", f"{hb} {script}")
+        reason = _target(script, eff, ctx, tainted, hb)
+        if reason:
+            return reason
+    if module in RUNNER_MODULES:  # `python -m runpy x.py` ejecuta el script que recibe
+        runs = next((a for a in rest if not a.startswith("-")), None)
+        reason = _target(runs, eff, ctx, tainted, f"{hb} -m {module}") if runs else None
+        if reason:
+            return reason
     # regla 4
     if code is not None:
-        reason = _inline_code(code, ctx)
+        reason = _inline_code(code, ctx, eff)
         if reason:
             return reason
     elif script == "-" or (script is None and module is None):
-        reason = _inline_code(cmd, ctx)
+        reason = _inline_code(cmd, ctx, eff)
         if reason:
             return reason
     # regla 5 (los args de `-c` ya los vio la regla 4)
     safe = module == "pickletools" or (module == "zipfile" and "-l" in rest)
     if not safe:
-        for a in [script, *rest] if script not in (None, "-") else rest:
-            found = ctx.arg_clone(a, eff)
-            if found and os.path.splitext(found)[1].lower() in PICKLE_EXTS:
-                return _pickle(found)
+        found = _clone_arg(([script] if script not in (None, "-") else []) + rest, eff, ctx, pickle_only=True)
+        if found:
+            return _pickle(found)
     # regla 6 con `python -m <herramienta>`
     if module and module in BUILD_TOOLS:
         return _build_rules(module, rest, eff, ctx)
@@ -414,11 +590,8 @@ def _build_rules(tool: str, args: list[str], eff: str, ctx: _Ctx) -> str | None:
     """Regla 6: instalar o construir desde un clon."""
     if ctx.untrusted(eff):
         return _install(f"{tool} con directorio actual en el clon {eff}")
-    for a in args:
-        found = ctx.arg_clone(a, eff)
-        if found:
-            return _install(f"{tool} sobre {found}")
-    return None
+    found = _clone_arg(args, eff, ctx)
+    return _install(f"{tool} sobre {found}") if found else None
 
 
 GIT_WITH_VALUE = {"--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
@@ -426,7 +599,7 @@ GIT_WITH_VALUE = {"--git-dir", "--work-tree", "--namespace", "--exec-path", "--s
 
 def _git_rules(toks: list[str], eff: str, ctx: _Ctx) -> str | None:
     """Regla 7: git en un clon no puede ejecutar ganchos ni órdenes externas."""
-    i, cdirs, cfg = 1, [], False
+    i, cdirs, cfg, execp = 1, [], False, []
     while i < len(toks) and toks[i].startswith("-"):
         t = toks[i]
         nxt = toks[i + 1] if i + 1 < len(toks) else ""
@@ -441,7 +614,14 @@ def _git_rules(toks: list[str], eff: str, ctx: _Ctx) -> str | None:
             i += 1
         elif t.split("=", 1)[0] in GIT_WITH_VALUE and "=" not in t:
             cdirs.append(nxt)
+            if t == "--exec-path":
+                execp.append(nxt)
             i += 2
+        elif t.split("=", 1)[0] in GIT_WITH_VALUE and not t.startswith("--config-env="):
+            cdirs.append(t.split("=", 1)[1])
+            if t.startswith("--exec-path="):
+                execp.append(t.split("=", 1)[1])
+            i += 1
         else:
             cfg = cfg or t.startswith("--config-env=")
             i += 1
@@ -457,7 +637,9 @@ def _git_rules(toks: list[str], eff: str, ctx: _Ctx) -> str | None:
     if not where:
         return None
     bad = None
-    if cfg:
+    if any(ctx.clone_of(e, eff) for e in execp):
+        bad = "git --exec-path"
+    elif cfg:
         bad = "git -c"
     elif any(a == "--config" or a.startswith("--config=") or (sub == "clone" and a == "-c") for a in rest):
         bad = f"git {sub} --config"
@@ -479,9 +661,11 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
                    env: Mapping[str, str] | None = None) -> str | None:
     """Motivo del bloqueo si la orden ejecuta código de un clon de investigación o carga pickles o pesos de
     terceros desde él; None si puede ejecutarse. Pura: no lee el entorno (`env` sólo expande `$TMPDIR`/`$HOME`)."""
+    if not isinstance(cmd, str):
+        return "orden no textual: no se puede analizar."
     ctx = _Ctx(roots, repo, env)
     cwd = cwd or os.getcwd()
-    mention = ctx.mention(cmd)
+    mention = ctx.mention(cmd, cwd)
     cwd_bad = ctx.untrusted(cwd)
     tainted0 = bool(mention) or cwd_bad
     where0 = mention or cwd
@@ -490,7 +674,7 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
             if rx.search(cmd):
                 return _unparsable(name, where0)
     if "<<" in cmd and HEREDOC.search(cmd):
-        reason = _inline_code(cmd, ctx)
+        reason = _inline_code(cmd, ctx, cwd)
         if reason:
             return reason
     try:
@@ -500,41 +684,45 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
     eff = cwd
     for raw in segs:
         toks, ins = _clean(raw)
-        toks = _unwrap(toks)
+        try:
+            toks, assigns = _unwrap(toks)
+        except ValueError:
+            if tainted0:
+                return _unparsable("comillas sin cerrar", where0)
+            continue
+        reason = _env_rules(assigns, eff, ctx)
+        if reason:
+            return reason
         if not toks:
             continue
         head, args = toks[0], toks[1:]
         hb = base(head)
         if hb in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-")), "~")
-            real = ctx.path(target, eff)
-            if real is not None:
-                eff = real
+            reals = ctx.reals(target, eff)[0]
+            if reals:
+                eff = next((r for r in reals if ctx.is_clone(r)), reals[0])
             continue
         tainted = bool(mention) or ctx.untrusted(eff)
-        if "$" in ctx.expand(head):
+        if "$" in ctx.expand(head, eff):
             if tainted:
                 return _unparsable("una variable sin resolver", head)
             continue
-        if "/" in head:
-            found = ctx.clone_of(head, eff)
-            if found:
-                return _exec(found)
+        if "/" in head or GLOB_CHARS.search(head):
+            reason = _target(head, eff, ctx, tainted, "programa")
+            if reason:
+                return reason
         if _is_interp(hb):
             reason = _interp_rules(hb, args, ins, eff, ctx, tainted, cmd)
         elif hb in CLI_LOADERS:
-            reason = None
-            for a in args:
-                found = ctx.arg_clone(a, eff)
-                if found and os.path.splitext(found)[1].lower() in PICKLE_EXTS:
-                    reason = _pickle(found)
-                    break
+            found = _clone_arg(args, eff, ctx, pickle_only=True)
+            reason = _pickle(found) if found else None
         elif hb in BUILD_TOOLS:
             reason = _build_rules(hb, args, eff, ctx)
         elif hb == "git":
             reason = _git_rules(toks, eff, ctx)
         else:
-            reason = None
+            reason = _generic_rules(hb, args, eff, ctx)
         if reason:
             return reason
     return None
@@ -547,6 +735,9 @@ def main() -> int:
         cwd = data.get("cwd")
     except (ValueError, AttributeError):
         print("Bloqueado por guard_bash: entrada del hook ilegible.", file=sys.stderr)
+        return 2
+    if not isinstance(cmd, str):
+        print("Bloqueado por guard_bash: la orden del hook no es texto.", file=sys.stderr)
         return 2
     reason = check(cmd, os.environ.get("HARNESS_ALLOW_PUSH") == "1")
     if not reason:
