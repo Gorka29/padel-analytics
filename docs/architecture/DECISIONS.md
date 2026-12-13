@@ -458,3 +458,21 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   (esperas de ≤ 10 min, salida sin búfer) y comprometer su resultado al terminar.
 - **Cómo revertirla:** `STEP_MAX = ITER_TIMEOUT` devuelve el corte absoluto de antes.
 - **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-246.md` (control negativo contra d1a073d en SC1–SC3).
+
+## ADR-024 — El gate de tests corre en paralelo con `pytest-xdist` (T-257)
+
+- **Estado:** aceptada (diseño T-257, 2026-12-13).
+- **Contexto:** `pytest -m "not gpu and not e2e"` corría en un proceso: 15–20 min por job de CI (tope de 30, con
+  cancelaciones en `main` y en PR) y más de 10 min en local, por encima del plazo de una llamada Bash de `claude -p`
+  dentro de `ship_pr.py`. Las dos esperas paraban el bucle.
+- **Decisión:** `pytest-xdist` en el extra `[dev]` (MIT, sólo desarrollo) y `-n auto --dist worksteal` en `addopts`
+  de `pyproject.toml`, para que CI, `ship_pr.py` y el hook `Stop` (que no se toca) corran igual. Los tests quedan
+  obligados a ser independientes del proceso y del orden (invariante «Tests aislados entre procesos»).
+- **Alternativas descartadas:** partir el job en una matriz de trozos (cambia los nombres de los checks requeridos y
+  la protección de rama); subir el tope (no acorta nada); runners de pago (coste); abaratar tests cambiando semillas o
+  fotogramas (cambia los oráculos medidos).
+- **Consecuencias:** iterar sobre un fichero en local añade el arranque de los trabajadores (`-n 0` lo evita); un venv
+  sin `xdist` falla cerrado (`doctor.py`, `lanes.py` lo detectan); los tests con reloj real corren con la máquina
+  cargada y deben cumplir el invariante de topes. Con runners de 2 vCPU (repo privado) la ganancia baja a ~2×.
+- **Cómo revertirla:** quitar `-n auto --dist worksteal` de `addopts` (la dependencia puede quedarse).
+- **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-257.md`.
