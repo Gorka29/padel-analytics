@@ -25,6 +25,23 @@ RUN_FIRST = (
 )
 
 
+def pytest_terminal_summary(terminalreporter, config):
+    """Diagnóstico de T-257 (sólo informa, no afecta al resultado): cuántos trabajadores abre `-n auto` y qué CPUs
+    ve el proceso. Con `-q` la cabecera de pytest no sale y en CI no había forma de saberlo."""
+    import importlib.util
+    import os
+
+    try:
+        affinity = len(os.sched_getaffinity(0))
+    except AttributeError:  # macOS no tiene sched_getaffinity
+        affinity = None
+    terminalreporter.write_line(
+        f"[T-257] xdist numprocesses={getattr(config.option, 'numprocesses', None)} "
+        f"cpu_count={os.cpu_count()} affinity={affinity} "
+        f"psutil={'sí' if importlib.util.find_spec('psutil') else 'no'}"
+    )
+
+
 def pytest_collection_modifyitems(items):
     rank = {name: i for i, name in enumerate(RUN_FIRST)}
 

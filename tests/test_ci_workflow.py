@@ -268,7 +268,7 @@ def _cfg_unit(extra: list[str]):
 
 
 PARALLEL_MUTATIONS = {
-    "sin_n_auto": ("P1", 0, _mut("-q -n auto --dist worksteal", "-q")),
+    "sin_n_auto": ("P1", 0, _mut("-q -n auto --dist worksteal --durations=30", "-q")),
     "n_cero_en_addopts": ("P1", 0, _mut("-n auto", "-n 0")),
     "xdist_fuera_de_dev": ("P2", 0, _mut('"pytest-xdist>=3.6,<4", ', "")),
     "probe_sin_xdist": ("P3", 1, _mut("import padel, pytest, xdist;", "import padel, pytest;")),

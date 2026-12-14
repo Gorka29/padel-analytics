@@ -34,7 +34,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q -n auto --dist worksteal"
+addopts = "-q -n auto --dist worksteal --durations=30"
 markers = [
     "gpu: necesita GPU NVIDIA y los extras [gpu]",
     "e2e: tests end-to-end con Playwright (dashboard)",
