@@ -676,6 +676,102 @@ def _measure_cell(cam, calib, key, noise=None, seeds=range(20), **kw):
     return off, on
 
 
+# Techos de la batería: `clave -> (off, on, worse)` = Σ `origen` de las semillas 0-19 con `swap_geo=False` (= `main`),
+# Σ con `swap_geo=True` y nº de semillas con `origen` «geo» > apagada. Medidos UNA vez con `players.py` de `362eed2`
+# (T-253, opción B del PO); exactamente lo medido, sin holgura. Subir un techo es cambio de criterio (PO, INVARIANTS).
+# Las celdas con `on > off` o `worse > 0` son LIMITACIONES CONOCIDAS de la corrección (diario de T-253).
+GEO_KNOWN_LIMITS = {
+    ("overtake", 0.15, "near"): (380, 0, 0),
+    ("overtake", 0.15, "far"): (536, 762, 7),
+    ("overtake", 0.27, "near"): (0, 0, 0),
+    ("overtake", 0.27, "far"): (158, 80, 0),
+    ("xcross", 0.15, "near"): (0, 0, 0),
+    ("xcross", 0.15, "far"): (0, 0, 0),
+    ("xcross", 0.27, "near"): (0, 0, 0),
+    ("xcross", 0.27, "far"): (336, 0, 0),
+    ("brake", 0.15, 1.0, "near"): (224, 336, 2),
+    ("brake", 0.15, 2.0, "near"): (350, 140, 0),
+    ("brake", 0.15, 3.0, "near"): (328, 0, 0),
+    ("brake", 0.25, 1.0, "near"): (0, 0, 0),
+    ("brake", 0.25, 2.0, "near"): (0, 0, 0),
+    ("brake", 0.25, 3.0, "near"): (0, 0, 0),
+    ("brake", 0.35, 1.0, "near"): (0, 0, 0),
+    ("brake", 0.35, 2.0, "near"): (0, 0, 0),
+    ("brake", 0.35, 3.0, "near"): (0, 0, 0),
+    ("brake", 0.15, 1.0, "far"): (616, 728, 3),
+    ("brake", 0.15, 2.0, "far"): (840, 420, 1),
+    ("brake", 0.15, 3.0, "far"): (820, 984, 3),
+    ("brake", 0.25, 1.0, "far"): (300, 120, 0),
+    ("brake", 0.25, 2.0, "far"): (216, 0, 0),
+    ("brake", 0.25, 3.0, "far"): (168, 84, 0),
+    ("brake", 0.35, 1.0, "far"): (0, 0, 0),
+    ("brake", 0.35, 2.0, "far"): (74, 0, 0),
+    ("brake", 0.35, 3.0, "far"): (0, 0, 0),
+    ("wander", "far"): (1999, 2135, 1),
+    ("meet", 0.0): (0, 0, 0),
+    ("meet", 1.0): (1586, 1586, 0),
+    ("meet", 2.0): (1502, 1424, 0),
+}
+
+
+def _check_known_limit(key, off, on):
+    """SC-c1 / SC-c3 de una celda: `off` es lo de `main`; `on` y `worse` no superan el techo; `meet_and_stop` sin ninguna
+    semilla peor ni en `origen` ni en fotogramas mal (criterio, no medida)."""
+    c_off, c_on, c_worse = GEO_KNOWN_LIMITS[key]
+    s_off, s_on = sum(r[0] for r in off), sum(r[0] for r in on)
+    worse = sum(b[0] > a[0] for a, b in zip(off, on, strict=True))
+    assert s_off == c_off, (key, "off", s_off, c_off)
+    assert s_on <= c_on, (key, "on", s_on, c_on)
+    assert worse <= c_worse, (key, "worse", worse, c_worse)
+    if key[0] == "meet":
+        assert all(b[0] <= a[0] and b[1] <= a[1] for a, b in zip(off, on, strict=True)), (key, off, on)
+
+
+def _key_id(key):
+    return "-".join(str(k) for k in key)
+
+
+def test_geo_known_limits_cover_the_thirty_cells():
+    """La constante cubre exactamente las 30 celdas del criterio (c): 4 adelantamientos, 4 cruces en X, 18 vueltas con
+    frenada, `wander` lejano y 3 `meet_and_stop`."""
+    assert set(GEO_KNOWN_LIMITS) == set(_known_cells())
+    assert len(GEO_KNOWN_LIMITS) == 30
+
+
+@pytest.mark.parametrize("key", list(GEO_KNOWN_LIMITS), ids=_key_id)
+def test_geo_known_limits(cam, calib, key):
+    """SC-c1, SC-c3 (T-253 (c)): por celda, semillas 0-19, `swap_geo=True` frente a `swap_geo=False`: `off` fijado (es
+    `main`), `on` y nº de semillas peor por debajo del techo medido; `meet_and_stop` a 0, 1 y 2 px sin semilla peor."""
+    off, on = _measure_cell(cam, calib, key)
+    _check_known_limit(key, off, on)
+
+
+def test_geo_known_limits_total_not_worse():
+    """SC-c2: Σ de los techos `on` <= Σ de los `off` de las 30 celdas. Con los tests por celda (`off` == constante,
+    `on` <= techo) implica Σ real «geo» <= Σ real apagada, sin repetir la medida ni compartir estado entre procesos."""
+    on = sum(v[1] for v in GEO_KNOWN_LIMITS.values())
+    off = sum(v[0] for v in GEO_KNOWN_LIMITS.values())
+    assert on <= off, (on, off)
+
+
+@pytest.mark.parametrize("key", [k for k in GEO_KNOWN_LIMITS if k[0] == "brake"], ids=_key_id)
+def test_geo_known_limits_turns_without_noise_have_no_origin_frames(cam, calib, key):
+    """SC-c4: con 0 px, las 18 celdas de vueltas con frenada tienen 0 fotogramas de `origen` con `swap_geo=True` en
+    cada semilla."""
+    _, on = _measure_cell(cam, calib, key, noise=0.0)
+    assert all(r[0] == 0 for r in on), (key, [r[0] for r in on])
+
+
+def test_geo_known_limits_control_a_looser_margin_breaks_a_ceiling(cam, calib):
+    """SC-c5 (control del oráculo): con `swap_geo_margin=1.0` la celda de vueltas 0,25 m / 1 m/s cercano pasa de 0 a 60
+    fotogramas de `origen` (medido) y la comprobación del techo falla: la batería discrimina. (Con 1.0 y 0.5 superan su
+    techo 5 de las 30 celdas, ver el diario.)"""
+    key = ("brake", 0.25, 1.0, "near")
+    off, on = _measure_cell(cam, calib, key, swap_geo_margin=1.0)
+    with pytest.raises(AssertionError):
+        _check_known_limit(key, off, on)
+
+
 def test_x_cross_and_approach_brake_generators():
     """Los generadores de la batería: el cruce en X intercambia izquierda/derecha de la pareja corrida y deja quieta la
     otra; las vueltas con frenada giran a la separación pedida con velocidad 0 y vuelven al punto de partida."""
