@@ -116,3 +116,11 @@ líneas 196 y 237), así que no audita dependencias que sólo se instalan en otr
 
 Excepciones: `research/inventory/license_exceptions.json`. Cada una exige `package`, `license` (debe coincidir con
 la del paquete instalado), `reason` y `decided_by`; añadirla es **decisión humana**. Hoy no hay ninguna.
+
+## Dependencias de desarrollo (T-257)
+
+`pytest-xdist` (3.9.0 instalada; rango `>=3.6,<4`) entra en el extra `dev` para correr el gate de tests en paralelo
+(ADR-024). Licencia MIT. Trae `execnet` (2.1.2, MIT) como única dependencia nueva (el resto, `pytest` y `pluggy`,
+ya estaba). No es dependencia de ejecución: no entra en `[project.dependencies]` ni en la imagen de producción.
+Revisión del 2026-12-13 con `.venv/bin/python scripts/harness/license_gate.py`: salida 0; `pytest-xdist` y
+`execnet` salen `OK` (`extra:dev`, MIT) y el único aviso sigue siendo el de Ultralytics (ADR-006).
