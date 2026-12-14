@@ -713,7 +713,9 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
     Limitaciones: los compañeros de una pareja se sortean la formación (x ∈ {2,5; 7,5}) en cada golpe, así
     que se cruzan y se solapan (incluso a 0 m) y cambian de 0 a 7,5 m/s en un fotograma; NO sirve para
     evaluar la identidad P1-P4 del tracking de jugadores. Tampoco hay globos/remates dirigidos, efecto,
-    rozamiento ni oclusión de la red.
+    rozamiento ni oclusión de la red. La pelota tampoco queda tapada por el jugador al golpear. Los golpes
+    caen siempre en un fotograma exacto (t = k/fps) mientras botes y paredes caen entre fotogramas: eso
+    favorece el recall y el error temporal de golpes frente a botes/paredes al evaluar un detector.
     """
     if not (math.isfinite(fps) and fps > 0):
         raise ValueError(f"fps debe ser > 0, no {fps!r}")

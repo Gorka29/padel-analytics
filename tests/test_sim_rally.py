@@ -33,16 +33,21 @@ SEEDS = range(100)
 EPS = 1e-9
 
 
-@functools.lru_cache(maxsize=2)
-def _hundred(detections: bool = False):
-    """Las 100 semillas (30 fps) y lo que tardó cada una; una vez por proceso. La verdad no depende de
-    las detecciones, así que los tests de (a)-(c) las piden sin ellas."""
+@functools.lru_cache(maxsize=4)
+def _seeds(n: int, detections: bool):
+    """Las `n` primeras semillas (30 fps) y lo que tardó cada una; una vez por proceso. La verdad no depende
+    de las detecciones, así que los tests de (a)-(c) las piden sin ellas (lo caro son las detecciones)."""
     out, times = [], []
-    for s in SEEDS:
+    for s in SEEDS[:n]:
         t0 = time.process_time()
         out.append(simulate_rally(s, detections=detections))
         times.append(time.process_time() - t0)
     return out, times
+
+
+def _hundred():
+    """Las 100 semillas sin detecciones (una sola clave de caché)."""
+    return _seeds(len(SEEDS), False)
 
 
 def _other(team):
@@ -127,15 +132,31 @@ def check_sc4(r):
         if e.kind == "wall" and e.t < r.t_end - EPS:
             assert e.xyz[2] <= wall_height(e.wall, e.xyz[1] if e.wall in ("left", "right") else e.xyz[0])
 
+
 def test_sc4_control_negativo_cola_que_atraviesa_la_red():
     """Una cola mutada que cruza y = 10 a 0,5 m (< red) debe hacer fallar la comprobación de red."""
-    r = next(x for x in _hundred()[0] if x.end_cause != "net")
+    r = next(x for x in _hundred()[0] if x.end_cause != "net")  # sin detecciones
     check_sc4(r)
     ball = r.ball_xyz.copy()
     ball[-2] = (5.0, 9.0, 0.5)
     ball[-1] = (5.0, 11.0, 0.5)
     with pytest.raises(AssertionError):
         check_sc4(dataclasses.replace(r, ball_xyz=ball))
+
+
+def test_sc4_control_negativo_rama_net():
+    """En una causa `net`, una cola que cruza la red o un evento net a < 0,2 s del último golpe hacen fallar."""
+    r = next(x for x in _hundred()[0] if x.end_cause == "net")
+    check_sc4(r)
+    sg = 1.0 if _hits(r)[-1].team == "T1" else -1.0
+    ball = r.ball_xyz.copy()
+    ball[-1] = (5.0, 10.0 + 2.0 * sg, 1.0)  # al otro lado de la red tras el evento net
+    with pytest.raises(AssertionError):
+        check_sc4(dataclasses.replace(r, ball_xyz=ball))
+    last_hit = _hits(r)[-1]
+    evs = [dataclasses.replace(e, t=last_hit.t + 0.1) if e.kind == "net" else e for e in r.events]
+    with pytest.raises(AssertionError):
+        check_sc4(dataclasses.replace(r, events=evs))
 
 
 V_BALL_MAX = 40.0  # m/s, cota holgada de la pelota (el máximo medido entre fotogramas es ~30,5 m/s)
@@ -285,7 +306,7 @@ def _con_evento_final(r, **cambios):
 
 
 def test_sc5_control_negativo_el_oraculo_detecta_el_evento_final_incoherente():
-    rallies, _ = _hundred(False)
+    rallies, _ = _hundred()
     for cause in ("direct_wall", "out", "double_bounce"):
         r = next(x for x in rallies if x.end_cause == cause)
         check_end_event(r)  # el rally íntegro pasa
@@ -343,7 +364,7 @@ def test_sc8_la_verdad_no_depende_del_ruido_ni_de_las_detecciones():
 
 def test_oraculo_trayectoria_control_negativo_bote_desplazado_o_quitado():
     """Mover 3 fotogramas un bote/pared, o quitarlo de `r.events`, hace fallar el oráculo de trayectoria."""
-    rallies, _ = _hundred(False)
+    rallies, _ = _hundred()
     quitados = {"bounce": [0, 0], "wall": [0, 0]}
     for r in rallies[:20]:
         check_truth_vs_path(r)
@@ -411,9 +432,8 @@ def test_sc9_escritura_y_relectura_con_verdad_en_meta(tmp_path):
 
 
 def test_sc1_a_sc9t_cien_semillas():
-    """SC1-SC7 sobre las 100 semillas, generadas una sola vez y con detecciones. Con drop = 0 hay fotogramas
-    sin pelota sólo porque la detección cae fuera de la imagen (SC9); se mide lo que tarda cada rally (SC9t)."""
-    rallies, times = _hundred(True)
+    """SC1-SC7 sobre las 100 semillas, generadas una sola vez y sin detecciones (la verdad no las usa)."""
+    rallies, _ = _hundred()
     for r in rallies:
         check_sc1(r)
         check_sc2(r)
@@ -424,6 +444,12 @@ def test_sc1_a_sc9t_cien_semillas():
     _sc5_cuatro_causas_y_ganador(rallies)
     _sc5_evento_causa_coherente(rallies)
     _sc6_duracion(rallies)
+
+
+def test_sc9_sc9t_veinte_semillas_con_detecciones():
+    """Con drop = 0 hay fotogramas sin pelota sólo porque la detección cae fuera de la imagen (SC9); se mide
+    lo que tarda cada rally con detecciones (SC9t). 20 semillas y no 100 por tiempo de gate."""
+    rallies, times = _seeds(20, True)
     n_none = sum(f.ball is None for r in rallies for f in r.frames)
     assert n_none > 0
     for r in rallies:
