@@ -616,6 +616,80 @@ def test_default_tracker_has_geometric_correction_off(calib):
     assert PlayerTracker(calib, swap_geo=True).swap_geo is True
 
 
+# ------------------------------------------------------------- batería «límites conocidos» (T-253 (c), opción B)
+def _x_cross(gap, near=True):
+    """Cruce en X: la pareja corrida es la de `_crossing(gap, 1.8)` (5 m en 1,8 s, separación `gap` en `y`); la otra
+    pareja, quieta en sus posiciones de partida de `_crossing`. Devuelve `(t, truth)`."""
+    t, truth, _ = _crossing(gap, 1.8)
+    moved = ("P1", "P2") if near else ("P3", "P4")
+    return t, {p: (v if p in moved else np.tile(v[0], (len(t), 1))) for p, v in truth.items()}
+
+
+def _approach_brake(sep, v, near=True, a=5.0):
+    """Se acercan y se dan la vuelta con frenada: los compañeros, a la misma `y` (6,0 / 14,0) y simétricos respecto a
+    `x = 5`, avanzan 1,0 s a `v` m/s hacia el centro, frenan con aceleración constante `a` hacia fuera durante `2v/a` s
+    (el punto de giro, velocidad 0, queda a separación `sep`) y se alejan 1,0 s a `v`. La otra pareja, quieta."""
+    brake = 2 * v / a
+    t = np.arange(round((2.0 + brake) * FPS) + 1) / FPS
+    tb = np.clip(t - 1.0, 0.0, brake)  # tiempo dentro de la frenada
+    turn_in = v * v / (2 * a)  # lo que avanza hacia el centro hasta el giro
+    # desplazamiento hacia el centro: 1 s a v, frenada hasta el giro (avanza v·τ − a·τ²/2) y vuelta con v
+    disp = v * np.minimum(t, 1.0) + v * tb - 0.5 * a * tb**2 - v * np.maximum(t - 1.0 - brake, 0.0)
+    x0 = 0.5 * sep + turn_in + v * 1.0  # distancia al eje x = 5 en el instante inicial
+    y = 6.0 if near else 14.0
+    pa = np.c_[5.0 - x0 + disp, np.full_like(t, y)]
+    pb = np.c_[5.0 + x0 - disp, np.full_like(t, y)]
+    other = ((3.0, 14.0), (7.0, 14.5)) if near else ((3.0, 6.0), (7.0, 6.5))
+    c, e = (np.tile(p, (len(t), 1)) for p in other)
+    return t, dict(zip(PLAYER_IDS, (pa, pb, c, e) if near else (c, e, pa, pb), strict=True))
+
+
+def _known_cells():
+    """Las 30 celdas de la batería: `clave -> (make(seed) -> (t, truth), ruido_px, fotogramas_perdidos)`.
+    Claves: `("overtake", gap, lado)`, `("xcross", gap, lado)`, `("brake", sep, v, lado)`, `("wander", lado)`,
+    `("meet", px)`; lado = `"near"`/`"far"`."""
+    cells = {}
+    for side in ("near", "far"):
+        near = side == "near"
+        for gap in (0.15, 0.27):
+            cells[("overtake", gap, side)] = (lambda s, g=gap, n=near: _overtake(g, n), 2.0, 0.0)
+            cells[("xcross", gap, side)] = (lambda s, g=gap, n=near: _x_cross(g, n), 2.0, 0.0)
+        for sep in (0.15, 0.25, 0.35):
+            for v in (1.0, 2.0, 3.0):
+                cells[("brake", sep, v, side)] = (lambda s, p=sep, w=v, n=near: _approach_brake(p, w, n), 2.0, 0.0)
+    cells[("wander", "far")] = (lambda s: _wander_mates(s, near=False), 3.0, 0.2)
+    for px in (0.0, 1.0, 2.0):
+        cells[("meet", px)] = (lambda s: meet_and_stop(s), px, 0.0)
+    return cells
+
+
+def _measure_cell(cam, calib, key, noise=None, seeds=range(20), **kw):
+    """`(off, on)`: por semilla `(origen, fotogramas mal, intercambios)` con `swap_geo=False` y con `swap_geo=True`
+    (+ `kw`, p. ej. un `swap_geo_margin` distinto). `noise` sustituye el ruido de la celda (vueltas a 0 px)."""
+    make, px, drop = _known_cells()[key]
+    px = px if noise is None else noise
+    off, on = [], []
+    for s in seeds:
+        t, truth = make(s)
+        off.append(_nr_run(cam, calib, t, truth, s, px, None, drop, swap_geo=False))
+        on.append(_nr_run(cam, calib, t, truth, s, px, None, drop, swap_geo=True, **kw))
+    return off, on
+
+
+def test_x_cross_and_approach_brake_generators():
+    """Los generadores de la batería: el cruce en X intercambia izquierda/derecha de la pareja corrida y deja quieta la
+    otra; las vueltas con frenada giran a la separación pedida con velocidad 0 y vuelven al punto de partida."""
+    _, truth = _x_cross(0.15, near=False)
+    assert truth["P3"][0, 0] < truth["P4"][0, 0] and truth["P3"][-1, 0] > truth["P4"][-1, 0]
+    assert np.ptp(truth["P1"], axis=0).max() == 0 and np.ptp(truth["P2"], axis=0).max() == 0
+    for sep, v in ((0.15, 1.0), (0.25, 2.0), (0.35, 3.0)):
+        _, truth = _approach_brake(sep, v, near=True)
+        d = truth["P2"][:, 0] - truth["P1"][:, 0]
+        assert abs(d.min() - sep) < 1e-9, (sep, v, d.min())  # el giro cae justo en un fotograma a 30 fps
+        assert np.allclose(truth["P1"][-1, 0] - truth["P1"][0, 0], 0.0, atol=1e-9)
+        assert truth["P1"][:, 0].min() >= 0.9 and truth["P2"][:, 0].max() <= 9.1  # dentro de la pista
+
+
 def test_geometric_window_from_measured_period(calib):
     """SC-7 (T-253): la ventana `w` (y `need`) sale del periodo medido en `fd.t`, no de fotogramas fijos: 15 a 30 fps,
     12 a 25 y 8 a 15; un flujo sin periodo valido usa 30 fps."""
