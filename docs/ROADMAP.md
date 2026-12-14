@@ -1225,9 +1225,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tasa de pelotas omitidas por la GT (reetiquetado sí, GT no) y de cajas de la GT sin pelota (GT sí, reetiquetado
   no), cada una con IC95. La mediana es el suelo de ruido que usa T-140 (b).
   **Permiso (usuario, 2026-12-14):** los autores de PadelTracker100 autorizan por escrito el uso del dataset y de
-  los vídeos para reetiquetado manual y evaluación de detectores en este proyecto personal no comercial, sin
-  redistribuir vídeos ni fotogramas y citando su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que
-  el usuario descargue el vídeo de FinalM_1 y haga el reetiquetado.
+  los vídeos, sujeto a los derechos de terceros que apliquen (son emisiones de TV), para reetiquetado manual y
+  evaluación de detectores en este proyecto personal no comercial, sin redistribuir vídeos ni fotogramas y citando
+  su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que el usuario descargue el vídeo de FinalM_1 y
+  haga el reetiquetado.
+- [ ] T-261 — PT100: atribución obligatoria del paper y del dataset en los resultados derivados (deps: —)
+  Alta (PO, 2026-12-14): sale del permiso escrito de los autores de PadelTracker100 (`LICENSE_AUDIT.md`), que pide
+  citar su paper y su dataset en cualquier resultado derivado. Criterio: (a) `docs/research/DATASET_INVENTORY.md`
+  tiene un bloque «Cómo citar PadelTracker100» con la referencia del paper (PMC12926558) y el DOI de Zenodo
+  `10.5281/zenodo.17020011`; (b) cada fichero de `docs/benchmarks/` y `docs/research/` que publique una métrica
+  calculada sobre PadelTracker100 enlaza ese bloque o cita ambas referencias; (c) un test rápido
+  (`pytest -m "not gpu and not e2e"`) falla si un fichero de `docs/benchmarks/` menciona «PadelTracker100» o «PT100»
+  sin contener el DOI o el enlace al bloque, y pasa sobre el estado final del repo. Enviar los agregados a los
+  autores (lo piden como interés, no como condición) es decisión del usuario y queda fuera de esta tarea.
 
 ## F0 — Base y calidad (semilla)
 

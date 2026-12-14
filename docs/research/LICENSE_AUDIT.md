@@ -1,6 +1,6 @@
 # Auditoría de licencias
 
-Fecha: 2026-11-29. **Esto no es asesoramiento jurídico.** Es un inventario técnico para decidir qué podemos usar
+Fecha: 2026-11-29, actualizado 2026-12-14. **Esto no es asesoramiento jurídico.** Es un inventario técnico para decidir qué podemos usar
 y cuándo consultar a un profesional (antes de cualquier uso comercial).
 
 ## Regla de trabajo
@@ -26,7 +26,14 @@ Los autores de PadelTracker100 respondieron por correo al usuario el 2026-12-14 
 - condición: no redistribuir los vídeos ni los fotogramas originales sin los permisos correspondientes (coincide con la regla de este documento: sólo se versionan agregados);
 - piden citar su paper y su dataset en cualquier publicación o resultado derivado, y les interesa ver los resultados agregados del proyecto.
 
-No cubre: uso comercial ni el SaaS (hace falta otro permiso, y los derechos de emisión de TV son de terceros), ni redistribuir vídeos, fotogramas, recortes o etiquetas por fotograma derivadas de los vídeos.
+No cubre: uso comercial ni el SaaS (hace falta otro permiso, y los derechos de emisión de TV son de terceros), ni redistribuir vídeos, fotogramas, recortes o etiquetas por fotograma derivadas de los vídeos. Los pesos entrenados o afinados con esos vídeos siguen siendo `research_only`: no se redistribuyen ni se usan en el producto (regla de T-140 y del resto de este documento); el permiso de «desarrollar modelos» no cambia eso.
+
+Procedencia (trazable sin versionar el correo):
+
+- Dataset al que se refiere: PadelTracker100, Zenodo `10.5281/zenodo.17020011` (Bada-Nerín, R. et al.), paper PMC12926558 (`DATASET_INVENTORY.md`).
+- Remitente: uno de los autores del paper y del dataset; **nombre pendiente de que lo anote el usuario** (no consta en el repo).
+- Asunto o identificador del hilo y sha256 del `.eml` que guarda el usuario: **pendientes de que los aporte el usuario**. No se versionan direcciones de correo.
+- Obligación de citar: T-261.
 
 ## Inventario
 
@@ -42,7 +49,7 @@ No cubre: uso comercial ni el SaaS (hace falta otro permiso, y los derechos de e
 | yashsakhuja, shaylesh121, simrangupta, andresgilvicente | Ninguna | árbol del repo | No |
 | WASB-SBDT | MIT © 2023 NTT Communications, salvo `models/unet2d*.py` (derivados de milesial/Pytorch-UNet, **GPL-3.0**) | LICENSE + cabeceras (T-105) | **Sí** el código MIT; no copiar `unet2d*`. **Pesos: sin licencia** (Google Drive, entrenados con vídeo de terceros): sólo fase personal |
 | PadelVic | "Research only" | README | Sólo I+D |
-| PadelTracker100 (etiquetas) | CC-BY-4.0 + permiso escrito de los autores (2026-12-14, ver abajo) | API de Zenodo; correo de los autores | Sí, con atribución (las etiquetas; no los vídeos) |
+| PadelTracker100 (etiquetas) | CC-BY-4.0 + permiso escrito de los autores (2026-12-14, ver arriba: «Permiso escrito de los autores de PadelTracker100») | API de Zenodo; correo de los autores | Sí, con atribución (las etiquetas; no los vídeos) |
 | Decorte / Play Sports (T-103) | Ninguna declarada; derechos de Play Sports | README, repo y paper | No. Sólo investigación personal sin redistribuir; modelos `research_only`; producto sólo con permiso escrito (T-107). **Decidido en ADR-006** (T-153) |
 | ultralytics 8.4.220 | AGPL-3.0 | PyPI | Fase personal sí (extra `gpu`, detrás de `Detector`); SaaS no sin Enterprise. **Decidido en ADR-006** (T-153, 2026-11-30); pesos afinados desde ella: `base_weights` AGPL-3.0, producción los rechaza |
 | rfdetr 1.12.1 (N/S/M/L, Seg, Keypoint) | Apache-2.0 (código [C]); pesos Apache-2.0 sólo según el README [A] | LICENSE + README (T-105) | **Sí**, sin instalar `rfdetr_plus` |
