@@ -262,3 +262,127 @@ def test_sc7_parado_con_ruido_se_mueve_menos_de_10_cm_por_fotograma(who, pos, ot
         d = d[np.isfinite(d)]
         assert len(d) > 400
         assert np.percentile(d, 99) < 0.1, (who, pos, seed, np.percentile(d, 99))
+
+
+# ------------------------------------------------------------------------------------ huecos (SC4-SC6, SC10)
+def gap_ranges(length: int, i: int) -> list[tuple[int, int]]:
+    """Tres huecos de `length` fotogramas del jugador `i` (desfasados por jugador)."""
+    return [(a + 30 * i, a + 30 * i + length) for a in (50, 200, 340)]
+
+
+def gapped(raw: PlayerTrack, length: int) -> tuple[PlayerTrack, dict[str, np.ndarray]]:
+    """`raw` con huecos y la máscara de fotogramas de hueco por jugador."""
+    gaps = {pid: gap_ranges(length, i) for i, pid in enumerate(PLAYER_IDS)}
+    masks = {}
+    for pid, ranges in gaps.items():
+        m = np.zeros(len(raw.times), bool)
+        for a, b in ranges:
+            m[a:b] = True
+        masks[pid] = m
+    return with_gaps(raw, gaps), masks
+
+
+@pytest.mark.parametrize("length", [3, 6, 12])
+def test_sc4_hueco_corto_se_interpola_con_error_menor_de_10_cm(length):
+    errs = []
+    for seed in range(10):
+        truth, raw = noisy_wander(seed)
+        holed, masks = gapped(raw, length)
+        sm = smooth_tracks(holed, CALIB)
+        for pid in PLAYER_IDS:
+            m = masks[pid]
+            assert sm.interpolated[pid][m].all(), (seed, pid)
+            errs.append(err(sm.positions[pid][m], truth[pid][m]))
+    mean = float(np.concatenate(errs).mean())
+    assert mean < 0.10, mean
+
+
+@pytest.mark.parametrize("length", [13, 25])
+def test_sc5_hueco_largo_queda_ausente_nunca_inventado(length):
+    _, raw = noisy_wander(0)
+    holed, masks = gapped(raw, length)
+    sm = smooth_tracks(holed, CALIB)
+    for pid in PLAYER_IDS:
+        m = masks[pid]
+        assert np.isnan(sm.positions[pid][m]).all()
+        assert not sm.interpolated[pid][m].any()
+        assert len(sm.segments[pid]) == 4  # tres cortes
+
+
+def test_sc5_hueco_de_12_marca_exactamente_los_rellenados():
+    _, raw = noisy_wander(0)
+    holed, masks = gapped(raw, 12)
+    sm = smooth_tracks(holed, CALIB)
+    for pid in PLAYER_IDS:
+        assert np.array_equal(sm.interpolated[pid], masks[pid])
+        assert len(sm.segments[pid]) == 1
+
+
+def test_sc6_bordes_sin_extrapolar():
+    _, raw = clean_wander(0)
+    holed = with_gaps(raw, {"P1": [(0, 5), (len(raw.times) - 5, len(raw.times))]})
+    sm = smooth_tracks(holed, CALIB)
+    ok = np.isfinite(holed.positions["P1"]).all(axis=1)
+    first, last = np.flatnonzero(ok)[[0, -1]]
+    pos = sm.positions["P1"]
+    assert np.isnan(pos[:first]).all() and np.isnan(pos[last + 1 :]).all()
+    assert first >= 5 and last <= len(ok) - 6
+    assert not sm.interpolated["P1"][:first].any() and not sm.interpolated["P1"][last + 1 :].any()
+    assert np.isfinite(pos[first : last + 1]).all()
+    assert sm.segments["P1"] == [(first, last)]
+
+
+def test_sc9_max_gap_s_configurable():
+    _, raw = noisy_wander(0)
+    holed, masks = gapped(raw, 6)  # 6 fotogramas a 25 fps = 0,24 s
+    sm = smooth_tracks(holed, CALIB, max_gap_s=0.2)
+    for pid in PLAYER_IDS:
+        assert np.isnan(sm.positions[pid][masks[pid]]).all()
+        assert not sm.interpolated[pid].any()
+    assert smooth_tracks(holed, CALIB).interpolated["P1"][masks["P1"]].all()
+
+
+def test_sc10_el_hueco_se_mide_en_tiempo_no_en_fotogramas():
+    _, raw = noisy_wander(0, 30.0)
+    holed = with_gaps(raw, {"P1": [(100, 115), (200, 216)]})  # 15 y 16 fotogramas a 30 fps (0,50 s y 0,533 s)
+    sm = smooth_tracks(holed, CALIB)
+    assert sm.interpolated["P1"][100:115].all() and np.isfinite(sm.positions["P1"][100:115]).all()
+    assert not sm.interpolated["P1"][200:216].any() and np.isnan(sm.positions["P1"][200:216]).all()
+
+
+# ------------------------------------------------------------------------------------ SC11: salto imposible
+def with_jump(raw: PlayerTrack, k: int, dy: float = 3.0) -> PlayerTrack:
+    """`raw` con P1 desplazado `dy` m en `y` desde el fotograma `k` (un cambio de identidad)."""
+    pos = {pid: xy.copy() for pid, xy in raw.positions.items()}
+    pos["P1"][k:, 1] += dy
+    return dataclasses.replace(raw, positions=pos)
+
+
+@pytest.mark.parametrize("noisy", [False, True])
+def test_sc11_un_salto_de_3_m_corta_el_tramo(noisy):
+    _, raw = noisy_wander(0) if noisy else clean_wander(0)
+    jumped = with_jump(raw, 250)
+    sm = smooth_tracks(jumped, CALIB)
+    ends = [b for _, b in sm.segments["P1"]]
+    starts = [a for a, _ in sm.segments["P1"]]
+    assert 249 in ends and 250 in starts and len(sm.segments["P1"]) == 2
+    assert not sm.interpolated["P1"].any()
+    if not noisy:
+        for k in (249, 250):
+            assert err(sm.positions["P1"][k : k + 1], jumped.positions["P1"][k : k + 1])[0] < 0.01
+
+
+def test_sc11_un_salto_no_se_rellena_aunque_haya_hueco_corto():
+    _, raw = clean_wander(0)
+    holed = with_gaps(with_jump(raw, 250), {"P1": [(246, 254)]})
+    sm = smooth_tracks(holed, CALIB)
+    assert np.isnan(sm.positions["P1"][246:254]).all() and not sm.interpolated["P1"][246:254].any()
+    assert len(sm.segments["P1"]) == 2
+
+
+def test_sc11_sin_falsos_cortes_con_ruido_de_2_px():
+    for seed in range(5):
+        _, raw = noisy_wander(seed)
+        sm = smooth_tracks(raw, CALIB)
+        for pid in PLAYER_IDS:
+            assert len(sm.segments[pid]) == 1, (seed, pid, sm.segments[pid])
