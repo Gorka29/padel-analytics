@@ -37,7 +37,7 @@ import json
 import math
 import warnings
 import zlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self, TextIO
@@ -222,11 +222,20 @@ def write_detections(path: str | Path, header: DetectionsHeader, frames: Iterabl
 _TRUNCATION_ERRORS = (EOFError, zlib.error, gzip.BadGzipFile)
 
 
+def _interpret_frame(d: Any) -> tuple[int, FrameDetections]:
+    fd = frame_from_dict(d)
+    return fd.frame, fd
+
+
 class DetectionsStream:
     """Iterador perezoso de fotogramas. Úsese con `with` para cerrar el fichero aunque no se
     consuma entero. Tras recorrerlo, `truncated` indica si se descartó un final cortado."""
 
-    def __init__(self, f: TextIO, allow_truncated: bool):
+    def __init__(self, f: TextIO, allow_truncated: bool,
+                 interpret: Callable[[Any], tuple[int, Any]] | None = None):
+        # `interpret(dict) -> (número de fotograma, elemento a ceder)`: el bucle de líneas es único
+        # y lo comparten el lector de filas y el columnar (los dos fallan en las mismas líneas).
+        self._interpret = interpret or _interpret_frame
         self._f = f
         self.allow_truncated = allow_truncated
         self.truncated = False
@@ -246,7 +255,7 @@ class DetectionsStream:
         warnings.warn(f"detections truncado en la línea {lineno} ({why}): se leyeron {self.count} fotogramas",
                       stacklevel=3)
 
-    def __iter__(self) -> Iterator[FrameDetections]:
+    def __iter__(self) -> Iterator[Any]:
         last = None
         lineno = 1
         try:
@@ -267,23 +276,25 @@ class DetectionsStream:
                 if not line.strip():
                     continue
                 try:
-                    fd = frame_from_dict(json.loads(line))
+                    frame, item = self._interpret(json.loads(line))
                 except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError) as e:
                     # sin salto de línea final = es la última línea y quedó a medias
                     if self.allow_truncated and not line.endswith("\n"):
                         self._truncated(lineno, "última línea incompleta")
                         return
                     raise DetectionsFormatError(f"línea {lineno}: fotograma no válido: {e}") from e
-                if last is not None and fd.frame <= last:
-                    raise DetectionsFormatError(f"línea {lineno}: fotograma {fd.frame} tras {last} (orden)")
-                last = fd.frame
+                if last is not None and frame <= last:
+                    raise DetectionsFormatError(f"línea {lineno}: fotograma {frame} tras {last} (orden)")
+                last = frame
                 self.count += 1
-                yield fd
+                yield item
         finally:
             self.close()
 
 
-def iter_detections(path: str | Path, allow_truncated: bool = False) -> tuple[DetectionsHeader, DetectionsStream]:
+def iter_detections(path: str | Path, allow_truncated: bool = False,
+                    _interpret: Callable[[Any], tuple[int, Any]] | None = None
+                    ) -> tuple[DetectionsHeader, DetectionsStream]:
     """Lee la cabecera y devuelve un iterador perezoso de fotogramas (no carga el partido).
 
         header, stream = iter_detections(path)
@@ -310,7 +321,7 @@ def iter_detections(path: str | Path, allow_truncated: bool = False) -> tuple[De
     except BaseException:
         f.close()
         raise
-    return header, DetectionsStream(f, allow_truncated)
+    return header, DetectionsStream(f, allow_truncated, _interpret)
 
 
 def read_detections(path: str | Path, allow_truncated: bool = False
