@@ -2223,6 +2223,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
+- [ ] T-262 — Harness: `test_sc3_t244_recalibration_cut_by_step_max_reaches_delivery` es intermitente bajo carga (deps: T-246)
+  Origen (hechos observados, PR #146 de T-020, cabeza `774decb5`): el run pull_request 49352993429 falló con ese
+  único test (`tests/test_harness_lanes_long.py:189`, `assert _read(lost.log) == []` con
+  `['T-1: recalibracion', 'T-1: recalibracion']`; 1 failed, 2587 passed, 1033 s) y el run push 49352978588 del
+  MISMO SHA pasó `test (3.11)` y `test (3.13)`. El PR sólo toca `docs/`, `src/padel/sim.py`,
+  `tests/test_sim_rally.py` y un script de experimentos, ningún fichero del harness, y `test_harness_lanes_long.py`,
+  `lanes.py` y `dev_loop.sh` son idénticos a `origin/main`. Local: 6 ejecuciones (una aislada, 4 repetidas y una
+  dentro del gate completo con 10 procesos) pasaron, ~6 s cada una. Causa probable: el test compromete
+  `T-1: recalibracion` desde un subshell en segundo plano tras `sleep 3·W` (1,5 s) mientras `STEP_MAX=3` corta el
+  paso a los 3 s y el carril se reinicia; con el runner cargado el commit en segundo plano cae en otra ventana
+  (tras el corte o dos veces) y el comprobante de «nada perdido» lo ve como perdido/rehecho.
+  Criterio: (a) reproducir el fallo de forma determinista (retraso inyectado en el commit en segundo plano o
+  reloj controlado) con un test que falla antes del arreglo; (b) el escenario no depende de que `sleep 3·W` caiga
+  antes de `STEP_MAX` con holgura fija: se sincroniza por un evento (fichero/commit observado) o se amplían los
+  márgenes proporcionalmente; (c) 20 ejecuciones seguidas con carga artificial (p. ej. `-n 10` más otro proceso
+  saturando la CPU) sin fallos; (d) no se debilita lo que comprueba (nada perdido ni rehecho, 3 cortes, STEP_MAX).
+  No lo toca T-020 (regla 6 y 10 de CLAUDE.md).
+
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu
