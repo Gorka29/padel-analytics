@@ -63,26 +63,36 @@ def _calibration(clip: pt100.Pt100Clip, b_y: float) -> tuple[CourtCalibration, A
 
 
 def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float) -> Pred:
-    """`PlayerTracker(calib)` con parámetros por defecto (no se toca: criterio (f))."""
+    """`PlayerTracker(calib)` con parámetros por defecto (no se toca: criterio (f) de T-132). Mide la salida
+    definitiva `result()`; lo que devuelve `update()` es provisional (T-258, ADR-025). `provisional_frames_changed`
+    (diagnóstico, no métrica) cuenta los fotogramas en que `update()` difiere de `result()`."""
     calib, _ = _calibration(clip, b_y)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         tracker = PlayerTracker(calib)
-    ids: dict[int, np.ndarray] = {}
-    xy: dict[int, np.ndarray] = {}
+    provisional = []
     n_none = n_det = 0
     for fd in frames:
-        res = tracker.update(fd)
-        got = [(k, p) for k, pid in enumerate(PLAYER_IDS) if (p := res[pid]) is not None]
-        ids[fd.frame] = np.array([k for k, _ in got], int)
-        xy[fd.frame] = np.array([p for _, p in got], float).reshape(-1, 2)
+        provisional.append(tracker.update(fd))
         for det in fd.players:
             n_det += 1
             n_none += ground_position(det, calib, tracker.cam) is None
+    final = tracker.result()  # una sola vez, fuera del bucle (O(N²) si no)
+    ids: dict[int, np.ndarray] = {}
+    xy: dict[int, np.ndarray] = {}
+    n_changed = 0
+    for k, frame in enumerate(final.frames):
+        got = [(i, final.positions[pid][k]) for i, pid in enumerate(PLAYER_IDS)
+               if not np.isnan(final.positions[pid][k]).any()]
+        ids[int(frame)] = np.array([i for i, _ in got], int)
+        xy[int(frame)] = np.array([p for _, p in got], float).reshape(-1, 2)
+        prov = [(i, p) for i, pid in enumerate(PLAYER_IDS) if (p := provisional[k][pid]) is not None]
+        n_changed += not (len(prov) == len(got) and all(
+            i == j and np.array_equal(np.asarray(p, float), q) for (i, p), (j, q) in zip(prov, got, strict=True)))
     diag = {"camera_recovered": tracker.cam is not None, "warnings": sorted({str(w.message) for w in caught}),
-            "detections": n_det, "ground_position_none": n_none,
+            "detections": n_det, "ground_position_none": n_none, "provisional_frames_changed": n_changed,
             "side_changes": [{"frame": c.frame, "team": c.team, "new_side": c.new_side}
-                             for c in tracker.side_changes]}
+                             for c in final.side_changes]}
     return Pred(ids, xy, diag)
 
 
