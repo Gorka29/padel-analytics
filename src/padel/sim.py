@@ -259,6 +259,7 @@ _ROWS = {"T1": (0, 1), "T2": (2, 3)}
 _BOX = {"T1": (0.25, 9.75, 0.25, 9.5), "T2": (0.25, 9.75, 10.5, 19.75)}  # x0, x1, y0, y1
 _MAX_TRIES = 200  # intentos de muestreo por golpe
 _MAX_RESTARTS = 20  # reinicios del rally antes de rendirse
+_MIN_NET_GAP = 0.2  # s mínimos entre el golpe final y el evento `net`
 _TAIL = 1.0  # s de cola tras el fin del punto
 
 
@@ -369,6 +370,18 @@ def _net_cross(p_h: np.ndarray, v: np.ndarray, sg: float) -> tuple[float, float]
     if tc <= 0:
         return None
     return tc, float(p_h[2] + v[2] * tc - 0.5 * G * tc * tc)
+
+
+def _tail_crosses_net(pos: np.ndarray) -> bool:
+    """¿Cruza la trayectoria y = 10 con x en [0, 10] por debajo de la red? (`simulate_ball` no modela la red)."""
+    d = pos[:, 1] - 10.0
+    for i in np.nonzero(d[:-1] * d[1:] < 0)[0]:
+        a = d[i] / (d[i] - d[i + 1])
+        x = pos[i, 0] + a * (pos[i + 1, 0] - pos[i, 0])
+        z = pos[i, 2] + a * (pos[i + 1, 2] - pos[i, 2])
+        if 0.0 <= x <= 10.0 and z < NET_HEIGHT:
+            return True
+    return False
 
 
 def _wall_along(wall: str, xyz) -> float:
@@ -502,6 +515,8 @@ def _final_double(rng, fps, p_h, sg):
     if len(side) == 0 or not (s[side[0]:] > 0).all():
         return None
     n_rel = int(np.floor((t2 + _TAIL) * fps + 1e-9)) + 1
+    if _tail_crosses_net(pos[:n_rel]):
+        return None
     t_last = (n_rel - 1) / fps
     pre = [e for e in ev if e.t <= t2]
     tail = [e for e in ev if t2 < e.t <= t_last]
@@ -522,7 +537,7 @@ def _final_net(rng, fps, p_h, sg):
     n_rel = int(np.floor((t_net + _TAIL) * fps + 1e-9)) + 1
     ts = np.arange(n_rel) / fps
     ks = int(np.searchsorted(ts, t_net, side="left"))
-    if ks < 1:
+    if ks < 1 or t_net < _MIN_NET_GAP:
         return None
     pre = p_h[None, :] + v[None, :] * ts[:ks, None]
     pre[:, 2] -= 0.5 * G * ts[:ks] ** 2
@@ -582,6 +597,8 @@ def _final_virtual(rng, fps, p_h, sg, cause):
         return None
     _ts, pos, ev = simulate_ball(p_h, v, 5.0, fps)
     if not ev or ev[0].kind != "wall" or ev[0].wall != wall or abs(ev[0].t - tw) > 1e-6:
+        return None
+    if _tail_crosses_net(pos[:n_rel]):
         return None
     tail = [e for e in ev[1:] if e.t <= t_last]
     return {"ball": pos[:n_rel], "pre": [ev[0]], "tail": tail, "t_end": float(ev[0].t),

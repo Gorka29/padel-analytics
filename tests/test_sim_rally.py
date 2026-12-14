@@ -100,19 +100,43 @@ def check_sc3(r):
             assert nxt.t - evs[-1].t >= 0.2 - EPS, (r.seed, h.t)
 
 
+def _assert_net_clear(seed, p):
+    """Todo cruce de y = 10 (por interpolación lineal entre fotogramas) pasa por encima de la red."""
+    d = p[:, 1] - 10.0
+    for i in np.nonzero(d[:-1] * d[1:] < 0)[0]:
+        a = d[i] / (d[i] - d[i + 1])
+        assert p[i, 2] + a * (p[i + 1, 2] - p[i, 2]) > NET_HEIGHT, (seed, i)
+
+
 def check_sc4(r):
     live = r.t < r.t_end - EPS
     p = r.ball_xyz[live]
     assert (p[:, 0] >= -EPS).all() and (p[:, 0] <= 10 + EPS).all()
     assert (p[:, 1] >= -EPS).all() and (p[:, 1] <= 20 + EPS).all()
     assert (p[:, 2] >= -EPS).all()
-    d = p[:, 1] - 10.0
-    for i in np.nonzero(d[:-1] * d[1:] < 0)[0]:
-        a = d[i] / (d[i] - d[i + 1])
-        assert p[i, 2] + a * (p[i + 1, 2] - p[i, 2]) > NET_HEIGHT, (r.seed, i)
+    _assert_net_clear(r.seed, p)
+    if r.end_cause != "net":
+        _assert_net_clear(r.seed, r.ball_xyz)  # también la cola posterior a t_end
+    else:
+        sg = 1.0 if _hits(r)[-1].team == "T1" else -1.0  # el que golpea: T1 está en y<10 y manda hacia y>10
+        tail = r.ball_xyz[r.t >= r.t_end - EPS]
+        assert ((tail[:, 1] - 10.0) * sg <= EPS).all(), (r.seed, "la pelota cruza la red tras el evento net")
+        net = [e for e in r.events if e.kind == "net"]
+        assert len(net) == 1 and net[0].t - _hits(r)[-1].t >= 0.2 - EPS, (r.seed, net)
     for e in r.events:
         if e.kind == "wall" and e.t < r.t_end - EPS:
             assert e.xyz[2] <= wall_height(e.wall, e.xyz[1] if e.wall in ("left", "right") else e.xyz[0])
+
+def test_sc4_control_negativo_cola_que_atraviesa_la_red():
+    """Una cola mutada que cruza y = 10 a 0,5 m (< red) debe hacer fallar la comprobación de red."""
+    r = next(x for x in _hundred()[0] if x.end_cause != "net")
+    check_sc4(r)
+    ball = r.ball_xyz.copy()
+    ball[-2] = (5.0, 9.0, 0.5)
+    ball[-1] = (5.0, 11.0, 0.5)
+    with pytest.raises(AssertionError):
+        check_sc4(dataclasses.replace(r, ball_xyz=ball))
+
 
 V_BALL_MAX = 40.0  # m/s, cota holgada de la pelota (el máximo medido entre fotogramas es ~30,5 m/s)
 
