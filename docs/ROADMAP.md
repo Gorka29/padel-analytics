@@ -581,6 +581,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Tareas nuevas que salen de esta decisión (PO, 2026-12-13):** T-258 (B-02 mide `result()`) y T-259 (decidir con
   B-02 si `swap_geo` se enciende por defecto), abajo.
 - [ ] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
+  **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383; de ella depende T-259). El criterio no cambia.
   Alta (PO, 2026-12-14; clave de Jira SCRUM-150 creada el 2026-12-14 con el visto bueno del usuario). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
   que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
   T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
@@ -1342,9 +1343,53 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) sin ruido ni huecos, la salida coincide con la entrada a < 1 cm; los parámetros (ventana, hueco máximo) son
   configurables y la salida es determinista.
 - [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
-  Ignorar jitter (< 0,1 m/fotograma tras suavizado). Test con trayectoria conocida ±2 %.
+  **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
+  `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
+  trayectoria pasada por `padel.tracking.smoothing` (T-010).
+  Criterio:
+  (a) Sin ruido, en `rally(fps=25)` (4 jugadores, claves `A`–`D`, 6 s): con la banda muerta de (c) a 0, la
+  distancia por jugador coincide con la longitud de la verdad a ±0,5 % y la velocidad media, máxima y p95 a ±0,5 %;
+  con la banda por defecto (0,1 m), la distancia por jugador queda en [verdad − (0,5 % + 0,1 m), verdad + 0,5 %]
+  (el tramo final sin contar es < 0,1 m).
+  (b) Con ruido (semillas 0–4) y la banda por defecto, distancia y velocidad media por jugador a ±2 % de la verdad;
+  máxima y p95 a ±5 %.
+  (c) Jitter ignorado con una banda muerta sobre el desplazamiento **acumulado**, no por fotograma: la distancia
+  sólo suma cuando la posición suavizada se aleja ≥ 0,1 m (configurable) del último punto contado, y entonces suma
+  el tramo desde ese punto, que pasa a ser el nuevo. Así un jugador lento (1 m/s = 0,04 m/fotograma) suma un tramo
+  cada 2–3 fotogramas y no se pierde. Con ruido (semillas 0–4): jugador parado 10 s → distancia ≤ 0,2 m y
+  velocidad máxima ≤ 0,5 m/s; jugador a 1 m/s constante en línea recta durante 10 s → distancia y velocidad media
+  a ±2 % de la verdad (10 m y 1 m/s).
+  (d) Huecos: los fotogramas ausentes no suman distancia ni velocidad (un hueco largo de T-010 no se cruza en línea
+  recta); los interpolados sí cuentan y la salida dice cuántos hubo. Determinista; velocidades en m/s y
+  documentadas como horizontales en el suelo.
 - [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
+  **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
+  `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
+  trayectoria pasada por `padel.tracking.smoothing` (T-010).
+  Criterio (zonas = `padel.court.zone_of`, por distancia a la red en cada mitad):
+  (a) Rejilla 0,5 m sobre la pista 10×20 (20×40 celdas) por jugador, en segundos: la suma del mapa = tiempo con
+  posición (presentes + interpolados) a ±1 fotograma; los ausentes no suman.
+  (b) Trayectoria construida que pasa tiempos conocidos en red / transición / fondo en la mitad cercana y en la
+  lejana: sin ruido, cada tiempo por zona a ±1 fotograma (40 ms); con ruido (semillas 0–4) a ±3 % del tiempo total.
+  (c) Jugador parado en el centro de una celda (a ≥ 0,15 m de sus bordes) con ruido: ≥ 95 % del tiempo en esa celda.
+  (d) Posiciones fuera de la pista (margen de pared) se recortan a la celda de borde sin perderse ni romper; salida
+  determinista y serializable a JSON (la consume T-015).
 - [ ] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010)
+  **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
+  `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
+  trayectoria pasada por `padel.tracking.smoothing` (T-010).
+  Criterio (pareja T1 = P1+P2, T2 = P3+P4; cobertura = área del casco convexo de las posiciones de los dos
+  compañeros en el periodo):
+  (a) Compañeros a separación fija conocida (1, 3 y 5 m) moviéndose juntos: sin ruido, separación media a ±2 cm;
+  con ruido (semillas 0–4) a ±5 %. Se informan media, mediana, mínima y máxima por pareja.
+  (b) Los dos compañeros recorren los lados de un rectángulo de 4×3 m: área 12 m² a ±1 % sin ruido y ±3 % con ruido.
+  (c) Separación sólo en fotogramas con los dos presentes o interpolados; con menos de 3 puntos no colineales el
+  área es 0 sin excepción.
+  (d) En `rally()` sin ruido, separación media y área de cada pareja coinciden con las calculadas sobre la verdad a
+  ±1 %. Determinista y serializable a JSON (la consume T-015).
 - [ ] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012)
 - [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014)
 
