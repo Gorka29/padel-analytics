@@ -581,8 +581,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Tareas nuevas que salen de esta decisión (PO, 2026-12-13):** T-258 (B-02 mide `result()`) y T-259 (decidir con
   B-02 si `swap_geo` se enciende por defecto), abajo.
 - [ ] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
-  **Sprint 24 (PO, 2026-12-14):** entra por ampliación (tarde): T-253 está mergeada, sólo T-020 estaba en vuelo y
-  T-152 espera a una persona. CPU; el criterio de abajo ya es medible y no cambia. Desbloquea T-259.
   Alta (PO, 2026-12-14; clave de Jira SCRUM-150 creada el 2026-12-14 con el visto bueno del usuario). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
   que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
   T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
@@ -1337,25 +1335,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) sin ruido ni huecos, la salida coincide con la entrada a < 1 cm; los parámetros (ventana, hueco máximo) son
   configurables y la salida es determinista.
 - [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
-  **Sprint 24 (PO, 2026-12-14):** entra por ampliación (tarde): T-010 la desbloqueó, sólo T-020 estaba en vuelo y
-  T-152 espera a una persona. CPU pura, módulo nuevo en `src/padel/analytics/`; no toca `players.py` ni
-  `smoothing.py` (los consume). Escenarios con `padel.sim` y `tests/player_scenarios.py` (se usa, no se modifica)
-  a 25 fps; «con ruido» = 2 px en las detecciones y trayectoria pasada por `padel.tracking.smoothing` (T-010).
+  **Groom (PO, 2026-12-14):** criterio medible; todavía no está en ningún sprint. CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
+  `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
+  trayectoria pasada por `padel.tracking.smoothing` (T-010).
   Criterio:
   (a) Sin ruido, en `rally()` (4 jugadores, 6 s) la distancia por jugador coincide con la longitud de la verdad
   a ±0,5 % y la velocidad media, máxima y p95 a ±0,5 %.
   (b) Con ruido (semillas 0–4), distancia y velocidad media por jugador a ±2 % de la verdad; máxima y p95 a ±5 %.
-  (c) Jitter ignorado (desplazamientos < 0,1 m/fotograma tras suavizar no suman): jugador parado 10 s con ruido →
-  distancia ≤ 0,2 m y velocidad máxima ≤ 0,5 m/s; un jugador a 1 m/s constante sigue a ±2 % (el umbral no se come
-  el movimiento lento real).
+  (c) Jitter ignorado con una banda muerta sobre el desplazamiento **acumulado**, no por fotograma: la distancia
+  sólo suma cuando la posición suavizada se aleja ≥ 0,1 m (configurable) del último punto contado, y entonces suma
+  el tramo desde ese punto, que pasa a ser el nuevo. Así un jugador lento (1 m/s = 0,04 m/fotograma) suma un tramo
+  cada 2–3 fotogramas y no se pierde. Con ruido (semillas 0–4): jugador parado 10 s → distancia ≤ 0,2 m y
+  velocidad máxima ≤ 0,5 m/s; jugador a 1 m/s constante en línea recta durante 10 s → distancia y velocidad media
+  a ±2 % de la verdad (10 m y 1 m/s).
   (d) Huecos: los fotogramas ausentes no suman distancia ni velocidad (un hueco largo de T-010 no se cruza en línea
   recta); los interpolados sí cuentan y la salida dice cuántos hubo. Determinista; velocidades en m/s y
   documentadas como horizontales en el suelo.
 - [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
-  **Sprint 24 (PO, 2026-12-14):** entra por ampliación (tarde): T-010 la desbloqueó, sólo T-020 estaba en vuelo y
-  T-152 espera a una persona. CPU pura, módulo nuevo en `src/padel/analytics/`; no toca `players.py` ni
-  `smoothing.py` (los consume). Escenarios con `padel.sim` y `tests/player_scenarios.py` (se usa, no se modifica)
-  a 25 fps; «con ruido» = 2 px en las detecciones y trayectoria pasada por `padel.tracking.smoothing` (T-010).
+  **Groom (PO, 2026-12-14):** criterio medible; todavía no está en ningún sprint. CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
+  `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
+  trayectoria pasada por `padel.tracking.smoothing` (T-010).
   Criterio (zonas = `padel.court.zone_of`, por distancia a la red en cada mitad):
   (a) Rejilla 0,5 m sobre la pista 10×20 (20×40 celdas) por jugador, en segundos: la suma del mapa = tiempo con
   posición (presentes + interpolados) a ±1 fotograma; los ausentes no suman.
@@ -1365,10 +1366,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Posiciones fuera de la pista (margen de pared) se recortan a la celda de borde sin perderse ni romper; salida
   determinista y serializable a JSON (la consume T-015).
 - [ ] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010)
-  **Sprint 24 (PO, 2026-12-14):** entra por ampliación (tarde): T-010 la desbloqueó, sólo T-020 estaba en vuelo y
-  T-152 espera a una persona. CPU pura, módulo nuevo en `src/padel/analytics/`; no toca `players.py` ni
-  `smoothing.py` (los consume). Escenarios con `padel.sim` y `tests/player_scenarios.py` (se usa, no se modifica)
-  a 25 fps; «con ruido» = 2 px en las detecciones y trayectoria pasada por `padel.tracking.smoothing` (T-010).
+  **Groom (PO, 2026-12-14):** criterio medible; todavía no está en ningún sprint. CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
+  `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
+  trayectoria pasada por `padel.tracking.smoothing` (T-010).
   Criterio (pareja T1 = P1+P2, T2 = P3+P4; cobertura = área del casco convexo de las posiciones de los dos
   compañeros en el periodo):
   (a) Compañeros a separación fija conocida (1, 3 y 5 m) moviéndose juntos: sin ruido, separación media a ±2 cm;
