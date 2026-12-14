@@ -1866,7 +1866,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prompts también son guarda, van propuestos igual y se anota en el diario);
   (d) sin relajar aserciones de los `tests/test_harness_*.py` existentes, sin `xfail` ni `skip`; gate verde
   (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [x] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
+- [~] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
   Alta (usuario, 2026-12-13, SCRUM-149). Entra en un sprint por el PO.
   **Sprint 24 (PO, 2026-12-13):** entra por ampliación pedida por el usuario, tras T-253 en el orden. No toca
   `players.py`, así que puede ir en paralelo con T-253. Los timeouts de CI paran el bucle, de ahí la urgencia. El
@@ -1892,7 +1892,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   siguen pasando en paralelo (3 ejecuciones seguidas sin fallos intermitentes).
   Hecho (desarrollador, 2026-12-14): `pytest-xdist` en `[dev]` y `-n auto --dist worksteal` en `addopts`; local
   12 min 07 s en serie -> 2 min 51 s a 3 min 16 s (`ship_pr.py --dry-run` x3); recogida sin pérdidas (+19 tests
-  nuevos). Pendiente de medir tras la entrega: (b) pasos de CI de 3 runs del PR (`docs/progress/T-257.md`).
+  nuevos). **QA 2026-12-14: (b) NO cumplido en CI** con la cabeza f99e35d (pasos de 15 m 20 s y 16 m 03 s; el
+  test `test_t233_sc_t4_off_reproduces_main` arrancaba tarde y fijaba la cola). Ronda de QA: ese test se abarata
+  sin cambiar oráculos (138 -> 100 llamadas a `track_ball`) y los 7 más largos se colocan primero
+  (`tests/conftest.py`); local 165 s -> 131 s (10 trabajadores) y 193 s con `-n 4`. `[~]` hasta medir (b) y
+  SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
