@@ -3,6 +3,7 @@ externo, venv ausente y determinismo. Sin red ni datos reales."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import itertools
 import json
@@ -13,17 +14,20 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from player_scenarios import times, wander
+from player_scenarios import add_ankle_noise, detections, times, wander
 from pt100_synth import write_clip
+from test_tracking_appearance_failures import _f3b_scenario
 
 from padel.bench import b02, pt100, simdet, tracking
 from padel.bench import env as envm
 from padel.bench import gt_identity as gi
 from padel.bench import manifest as manm
 from padel.bench import result as resm
+from padel.court import CourtCalibration
 from padel.detections_io import DetectionsHeader, read_detections, write_detections
-from padel.tracking.players import ground_position
-from padel.types import FrameDetections, PlayerDetection
+from padel.sim import Camera
+from padel.tracking.players import PlayerTracker, ground_position
+from padel.types import PLAYER_IDS, FrameDetections, PlayerDetection
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -503,6 +507,88 @@ def test_runner_de_bytetrack_sin_trackers_instalado(tmp_path, monkeypatch, capsy
     write_detections(src, DetectionsHeader(30.0, (1920, 1080)), [FrameDetections(0, 0.0, [], None)])
     assert bt.run(src, tmp_path / "o.jsonl") in (5, 6)
     assert "Traceback" not in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------------------------------- T-258
+# `track_ours` mide la salida definitiva `result()`, no la provisional de `update()` (ADR-025).
+
+
+@pytest.fixture(scope="module")
+def f3b_seed1():
+    """F3b semilla 1, 2 px: (calibración de `Camera.default()`, detecciones)."""
+    cam = Camera.default()
+    calib = CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+    t, _truth, obs, _cross_t, _n = _f3b_scenario()
+    frames = add_ankle_noise(detections(cam, t, obs, shuffle_seed=1, tag_origin=True), 2.0, 1)
+    return calib, frames
+
+
+def _reference(calib, frames, **kw):
+    """Tracker de referencia idéntico al de `track_ours`: salida de `update()` por fotograma y `result()` final."""
+    tr = PlayerTracker(calib, **kw)
+    upd = [tr.update(fd) for fd in frames]
+    return upd, tr.result()
+
+
+def _res_row(res, k):
+    """(ids, xy) de la fila `k` de un `TrackResult`, con el formato de `Pred`."""
+    got = [(i, res.positions[pid][k]) for i, pid in enumerate(PLAYER_IDS) if not np.isnan(res.positions[pid][k]).any()]
+    return np.array([i for i, _ in got], int), np.array([p for _, p in got], float).reshape(-1, 2)
+
+
+def _row_update(out):
+    got = [(i, p) for i, pid in enumerate(PLAYER_IDS) if (p := out[pid]) is not None]
+    return np.array([i for i, _ in got], int), np.array([p for _, p in got], float).reshape(-1, 2)
+
+
+def _same(a, b):
+    return np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1])
+
+
+def _patch_track_ours(monkeypatch, calib, **kw):
+    monkeypatch.setattr(b02, "_calibration", lambda clip, b_y: (calib, None))
+    monkeypatch.setattr(b02, "PlayerTracker", functools.partial(PlayerTracker, **kw))
+
+
+def test_sc_b1_track_ours_mide_result_con_swap_geo(f3b_seed1, monkeypatch):
+    calib, frames = f3b_seed1
+    upd, res = _reference(calib, frames, swap_geo=True)
+    assert len(res.frames) == len(frames) == 720
+    differ = [k for k in range(len(frames)) if not _same(_row_update(upd[k]), _res_row(res, k))]
+    assert differ  # la corrección geométrica reescribe fotogramas ya emitidos
+    _patch_track_ours(monkeypatch, calib, swap_geo=True)
+    pred = b02.track_ours(None, frames, 0.0)
+    for k, fd in enumerate(frames):
+        want = _res_row(res, k)
+        assert np.array_equal(pred.ids[fd.frame], want[0]), k
+        assert np.array_equal(pred.xy[fd.frame], want[1]), k
+    for k in differ:
+        got = (pred.ids[frames[k].frame], pred.xy[frames[k].frame])
+        assert not _same(got, _row_update(upd[k])), k
+
+
+def test_sc_b2_sin_swap_geo_result_igual_a_update(f3b_seed1, monkeypatch):
+    calib, frames = f3b_seed1
+    upd, res = _reference(calib, frames)
+    assert len(res.frames) == len(frames) == 720
+    _patch_track_ours(monkeypatch, calib)
+    pred = b02.track_ours(None, frames, 0.0)
+    for k, fd in enumerate(frames):
+        got = (pred.ids[fd.frame], pred.xy[fd.frame])
+        assert _same(got, _res_row(res, k)), k
+        assert _same(got, _row_update(upd[k])), k
+    assert pred.diag["provisional_frames_changed"] == 0
+
+
+def test_sc_b3_contador_de_fotogramas_provisionales(f3b_seed1, monkeypatch):
+    calib, frames = f3b_seed1
+    upd, res = _reference(calib, frames, swap_geo=True)
+    assert len(res.frames) == len(frames) == 720
+    n = sum(not _same(_row_update(upd[k]), _res_row(res, k)) for k in range(len(frames)))
+    assert n > 0
+    _patch_track_ours(monkeypatch, calib, swap_geo=True)
+    pred = b02.track_ours(None, frames, 0.0)
+    assert pred.diag["provisional_frames_changed"] == n
 
 
 # --------------------------------------------------------------------------------------------------- SC22

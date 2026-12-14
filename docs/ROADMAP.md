@@ -580,7 +580,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   corrector con la configuración por defecto) y el docstring de `PlayerTracker`.
   **Tareas nuevas que salen de esta decisión (PO, 2026-12-13):** T-258 (B-02 mide `result()`) y T-259 (decidir con
   B-02 si `swap_geo` se enciende por defecto), abajo.
-- [ ] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
+- [x] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
   **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383; de ella depende T-259). El criterio no cambia.
   Alta (PO, 2026-12-14; clave de Jira SCRUM-150 creada el 2026-12-14 con el visto bueno del usuario). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
   que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
