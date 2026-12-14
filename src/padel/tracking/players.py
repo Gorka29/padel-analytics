@@ -52,7 +52,14 @@ CONTRATO (T-243 (5)): un `PlayerTracker` es de FLUJO CONTINUO: prototipos, episo
 descriptores viven en el objeto. Si el llamador trocea el vídeo, debe alimentar el MISMO objeto (con `result()` entre
 trozos si quiere); un tracker nuevo por trozo pierde el estado. `track_players` hace una sola pasada.
 
-SEMÁNTICA de `update`: con apariencia, lo que devuelve es PROVISIONAL, porque un intercambio
+  7. Corrección geométrica retroactiva entre compañeros (T-253, ADR-025; `swap_geo`, APAGADA por defecto: la
+     enciende `PlayerTracker(calib, swap_geo=True)` y decide T-259; no usa descriptores): al cerrarse un episodio de cercanía, ANTES de la decisión de apariencia, se ajusta por mínimos
+     cuadrados la trayectoria de cada compañero a cada lado de cada punto de cambio candidato y se intercambian las
+     identidades desde el punto en que la continuidad de posición y velocidad es claramente mejor con las etiquetas
+     cruzadas, si estaban claramente separados al principio y al final de la ventana (`_geo_close`). La apariencia
+     decide después, sobre la evidencia ya reetiquetada.
+
+SEMÁNTICA de `update`: lo que devuelve es PROVISIONAL, porque un intercambio (geométrico o de apariencia)
 reetiqueta fotogramas pasados. La salida definitiva es `result()` (`track_players` la usa).
 """
 
@@ -83,6 +90,7 @@ PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para
 PERSON_HEIGHT = 1.8  # m
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
 EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
+_GEO_DEG = 2  # T-253: grado del polinomio de los ajustes de la corrección geométrica
 
 
 def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
@@ -226,6 +234,17 @@ class PlayerTrack:
 
 
 class PlayerTracker:
+    """Tracker persistente P1–P4 de flujo continuo (ver el docstring del módulo).
+
+    Correctores de intercambios entre compañeros: con la configuración por defecto la APARIENCIA (`appearance`, si
+    llegan descriptores) es el único; `swap_geo` (T-253, ADR-025) es una corrección geométrica retroactiva, sin
+    descriptores, APAGADA por defecto: con `swap_geo=False` el tracker es byte a byte el de `main`. Si `swap_geo`, al
+    cerrarse un episodio de cercanía corrige primero la geometría y después decide la apariencia. Sus límites están
+    medidos en la batería «límites conocidos» (`tests/test_tracking_players.py`): puede empeorar semillas sueltas
+    (adelantamiento lejano, compañeros que se acercan y se dan la vuelta). Es retroactiva: lo que devuelve `update`
+    es provisional y la salida definitiva es `result()`. Encenderla por defecto lo decide T-259 con B-02.
+    """
+
     def __init__(
         self,
         calib: CourtCalibration,
@@ -259,9 +278,43 @@ class PlayerTracker:
         # s sin asignar al compañero, con episodio abierto, tras los que su pareja vuelve a aprender (T-249); inf = nunca
         swap_lost_learn_s: float = 4.5,
         appearance_mate_neutral_m: float = 0.5,  # compañeros a menos de esto: la apariencia no decide entre ellos (T-247)
+        # T-253: corrección geométrica retroactiva de intercambios entre compañeros muy juntos (ADR-025)
+        # APAGADA por defecto (opción B del PO): con el valor por defecto el tracker es el de `main`; la enciende T-259
+        swap_geo: bool = False,
+        swap_geo_win_s: float = 0.5,  # s de ajuste a cada lado del punto de cambio
+        swap_geo_min_frac: float = 0.6,  # fracción mínima de la ventana observada, por identidad y lado
+        swap_geo_margin: float = 4.0,  # mejora mínima del coste de empalme (χ²) para aceptar un cambio
+        swap_geo_q_pos_m: float = 0.03,  # m: holgura de posición del empalme
+        swap_geo_q_vel_ms: float = 0.25,  # m/s: holgura de velocidad del empalme
+        swap_geo_sep_m: float = 0.3,  # m: separación mínima entre compañeros, en los extremos de la ventana
+        swap_geo_sep_sigma: float = 1.0,  # σ restadas a esa separación (incertidumbre del ajuste)
+        swap_geo_max: int = 4,  # intercambios geométricos máximos al cerrar un episodio
     ):
         if not swap_lost_learn_s > 0:
             raise ValueError(f"swap_lost_learn_s debe ser > 0 (inf vale), no {swap_lost_learn_s!r}")
+        if not np.isfinite(swap_geo_win_s) or not swap_geo_win_s > 0:
+            raise ValueError(f"swap_geo_win_s debe ser finito y > 0, no {swap_geo_win_s!r}")
+        if not 0 < swap_geo_min_frac <= 1:
+            raise ValueError(f"swap_geo_min_frac debe estar en (0, 1], no {swap_geo_min_frac!r}")
+        for name, val in (("swap_geo_margin", swap_geo_margin), ("swap_geo_q_pos_m", swap_geo_q_pos_m),
+                          ("swap_geo_q_vel_ms", swap_geo_q_vel_ms)):
+            if not np.isfinite(val) or not val > 0:
+                raise ValueError(f"{name} debe ser finito y > 0, no {val!r}")
+        for name, val in (("swap_geo_sep_m", swap_geo_sep_m), ("swap_geo_sep_sigma", swap_geo_sep_sigma)):
+            if not np.isfinite(val) or not val >= 0:
+                raise ValueError(f"{name} debe ser finito y >= 0, no {val!r}")
+        if (isinstance(swap_geo_max, bool) or not np.isfinite(swap_geo_max) or int(swap_geo_max) != swap_geo_max
+                or swap_geo_max < 1):
+            raise ValueError(f"swap_geo_max debe ser un entero >= 1, no {swap_geo_max!r}")
+        self.swap_geo = swap_geo
+        self.swap_geo_win_s = swap_geo_win_s
+        self.swap_geo_min_frac = swap_geo_min_frac
+        self.swap_geo_margin = swap_geo_margin
+        self.swap_geo_q_pos_m = swap_geo_q_pos_m
+        self.swap_geo_q_vel_ms = swap_geo_q_vel_ms
+        self.swap_geo_sep_m = swap_geo_sep_m
+        self.swap_geo_sep_sigma = swap_geo_sep_sigma
+        self.swap_geo_max = int(swap_geo_max)
         self.calib = calib
         # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
         self.cam = None
@@ -482,6 +535,8 @@ class PlayerTracker:
 
         if has_proto or assigned:
             self._update_swap_episodes(fd, result, bbs, assigned)
+        elif self.swap_geo:
+            self._update_geo_episodes(fd, result, bbs)
         self._check_side_change(fd)
         self._record(fd, result, bbs)
         return result
@@ -638,6 +693,16 @@ class PlayerTracker:
         cierre usan la copia, y si se decide un intercambio `_close_episode` la restaura (lo aprendido en la
         ausencia venía de la etiqueta equivocada). El coste de asignación sí usa el prototipo vivo; la puerta de
         separación (`_weight_eff`) usa la copia mientras el episodio está abierto (T-254)."""
+        self._episodes_step(fd, result, bbs, assigned)
+
+    def _update_geo_episodes(self, fd: FrameDetections, result, bbs) -> None:
+        """Contabilidad de episodios sin descriptores (T-253): igual que `_update_swap_episodes` con `assigned` vacío, de
+        modo que no se ejecuta ningún camino de apariencia y el episodio sólo acumula tiempo y separación."""
+        self._episodes_step(fd, result, bbs, {})
+
+    def _episodes_step(self, fd: FrameDetections, result, bbs, assigned) -> None:
+        """Cuerpo común de la contabilidad de episodios (ver `_update_swap_episodes`); `assigned` vacío = sin
+        evidencia de apariencia. Al cerrar un episodio la geometría corrige primero (`_close_episode`)."""
         idx = len(self._times)  # índice del fotograma que se va a grabar
         for team, (a, b) in TEAMS.items():
             ta, tb = self.tracks[a], self.tracks[b]
@@ -676,11 +741,14 @@ class PlayerTracker:
         return max(2, round(self.swap_min_obs_s / float(np.median(dts))))
 
     def _close_episode(self, team: str, ep: _Episode, result, bbs) -> None:
-        """Decide con la copia de apertura de los prototipos; si intercambia, además de pos/vel/last_t y la historia
-        restaura prototipos y `n_emb` a la copia (T-249). Sin intercambio se conserva lo aprendido."""
+        """Cierra el episodio. PRIMERO corrige la geometría (T-253, `_geo_close`: intercambios retroactivos por
+        continuidad de posición y velocidad, sin descriptores); DESPUÉS decide la apariencia, sobre la evidencia ya
+        reetiquetada, con la copia de apertura de los prototipos; si intercambia, además de pos/vel/last_t y la historia
+        restaura prototipos y `n_emb` a la copia (T-249). Sin intercambio se conserva lo aprendido. Lo que devolvió
+        `update` antes del cierre es provisional; la salida definitiva es `result()`."""
         del self._episodes[team]
-        a, b = TEAMS[team]
-        ta, tb = self.tracks[a], self.tracks[b]
+        if self.swap_geo:
+            self._geo_close(team, ep, result, bbs)
         pa, pb = ep.pa0, ep.pb0  # copia de apertura: lo aprendido durante una ausencia no decide (T-249)
         post = [e for _, e in ep.ev[ep.post_from:]]
         if pa is None or pb is None or 1.0 - float(pa @ pb) < self.appearance_sep_lo:
@@ -692,6 +760,136 @@ class PlayerTracker:
         # punto de cambio (CUSUM): el fotograma desde el que la suma de evidencia hasta el final es máxima
         evs = np.array([e for _, e in ep.ev])
         s = ep.ev[int(np.argmax(np.cumsum(evs[::-1])[::-1]))][0]
+        self._apply_swap(team, s, result, bbs, ep)
+
+    def _geo_window(self, start: int) -> tuple[int, int]:
+        """`(w, need)`: fotogramas de cada lado del punto de cambio y observaciones mínimas por identidad y lado.
+        `w` sale del periodo REAL del flujo (mediana de los intervalos finitos y > 0 de los tiempos grabados desde
+        `start`; 1/30 si no hay): 15 a 30 fps, 12 a 25 y 8 a 15."""
+        dts = np.diff(np.asarray(self._times[start:], float))
+        dts = dts[np.isfinite(dts) & (dts > 0)]
+        per = float(np.median(dts)) if dts.size else 1 / 30
+        w = max(3, round(self.swap_geo_win_s / per))
+        return w, max(4, int(np.ceil(self.swap_geo_min_frac * w)))
+
+    def _geo_fit(self, T: np.ndarray, P: np.ndarray, idx: np.ndarray, t_e: float, white: np.ndarray):
+        """Ajuste de mínimos cuadrados ponderados de un polinomio de grado `_GEO_DEG` por eje en `t − t_e` a las
+        posiciones `P[idx]` (covarianza de medida de cada punto, blanqueada en `white`). Devuelve `(theta, cov)` con
+        `theta = (x, y, vx, vy, ax/2, ay/2)` (coeficientes del polinomio en `t_e`) y su covarianza (6×6), o `None` si el
+        ajuste no está determinado."""
+        tau = T[idx] - t_e
+        m = len(idx)
+        H = np.zeros((m, 2, 2 * (_GEO_DEG + 1)))
+        for d in range(_GEO_DEG + 1):
+            H[:, 0, 2 * d] = tau**d
+            H[:, 1, 2 * d + 1] = tau**d
+        A = np.einsum("mij,mjk->mik", white[idx], H).reshape(2 * m, -1)
+        z = np.einsum("mij,mj->mi", white[idx], P[idx]).reshape(-1)
+        try:
+            cov = np.linalg.inv(A.T @ A)
+        except np.linalg.LinAlgError:
+            return None
+        return cov @ (A.T @ z), cov
+
+    @staticmethod
+    def _geo_pos(fit, tau: float) -> tuple[np.ndarray, np.ndarray]:
+        """Posición y covarianza (2×2) de un ajuste evaluado en `tau` s respecto a su `t_e`."""
+        theta, cov = fit
+        g = np.zeros((2, len(theta)))
+        for d in range(_GEO_DEG + 1):
+            g[0, 2 * d] = g[1, 2 * d + 1] = tau**d
+        return g @ theta, g @ cov @ g.T
+
+    def _geo_close(self, team: str, ep: _Episode, result, bbs) -> None:
+        """Corrección geométrica retroactiva (T-253, ADR-025; sólo si `swap_geo`) al cerrar el episodio de una pareja.
+
+        Para cada punto de cambio candidato `k` de la historia grabada se ajusta, por identidad y por lado
+        (`[k − w, k)` y `[k, k + w)`), una parábola por eje a las posiciones observadas, ponderada con la covarianza de
+        medida de cada punto, y se compara el estado (posición y velocidad) de los dos lados en el empalme: si con las
+        etiquetas cruzadas la continuidad mejora al menos `swap_geo_margin` (`Δ`) y los dos estaban claramente
+        separados (`swap_geo_sep_m`, menos `swap_geo_sep_sigma` σ) al principio y al final de la ventana, se
+        intercambian desde el `k` de mayor `Δ`. Se repite sobre la historia ya intercambiada hasta `swap_geo_max`
+        veces. Si no estaban separados en los extremos, la geometría no distingue quién es quién y se abstiene
+        (paradas juntas). Todo es retroactivo: lo que devolvió `update` es provisional (`result()` es lo definitivo).
+
+        Límites conocidos: un episodio todavía abierto al terminar el flujo no se corrige (sólo se cierra con
+        `swap_post_s` de separación); y con ruido grande (lado lejano) la geometría no distingue un adelantamiento de
+        dos compañeros que se acercan y se separan (ver el diario de T-253)."""
+        a, b = TEAMS[team]
+        for _ in range(self.swap_geo_max):
+            n = len(self._times)
+            w, need = self._geo_window(ep.start)
+            lo, hi = max(ep.start, w), n - w
+            if hi < lo:
+                return
+            # sólo se convierte la historia que usan los candidatos, [lo − w, n): el coste no crece con la duración
+            # del flujo; los índices de abajo son locales a ese tramo (`s0` los pasa a absolutos)
+            s0 = lo - w
+            T = np.asarray(self._times[s0:], float)
+            A = np.asarray(self._pos[a][s0:], float).reshape(-1, 2)
+            B = np.asarray(self._pos[b][s0:], float).reshape(-1, 2)
+            oa, ob = np.isfinite(A).all(axis=1), np.isfinite(B).all(axis=1)
+            ca, cb = np.concatenate([[0], np.cumsum(oa)]), np.concatenate([[0], np.cumsum(ob)])
+            cache: dict[tuple[float, float], np.ndarray] = {}
+            white = [np.zeros((n - s0, 2, 2)), np.zeros((n - s0, 2, 2))]
+            for P, o, wh in ((A, oa, white[0]), (B, ob, white[1])):
+                for f in np.flatnonzero(o):
+                    key = (float(P[f, 0]), float(P[f, 1]))
+                    if key not in cache:
+                        cache[key] = np.linalg.cholesky(np.linalg.inv(self._meas_cov(P[f]))).T
+                    wh[f] = cache[key]
+            q = np.diag([self.swap_geo_q_pos_m**2] * 2 + [self.swap_geo_q_vel_ms**2] * 2)
+            best_k, best = -1, -np.inf
+            for k in range(w, hi - s0 + 1):
+                if not (oa[k] or ob[k]):
+                    continue
+                if min(ca[k] - ca[k - w], cb[k] - cb[k - w], ca[k + w] - ca[k], cb[k + w] - cb[k]) < need:
+                    continue
+                t_e = 0.5 * (T[k - 1] + T[k])
+                pre, post = np.arange(k - w, k), np.arange(k, k + w)
+                fits = []
+                for P, o in ((A, oa), (B, ob)):
+                    for side in (pre, post):
+                        fits.append(self._geo_fit(T, P, side[o[side]], t_e, white[0] if P is A else white[1]))
+                if any(f is None for f in fits):
+                    continue
+                fa0, fa1, fb0, fb1 = fits
+                clear = True
+                for fa, fb, tt in ((fa0, fb0, T[k - w]), (fa1, fb1, T[k + w - 1])):
+                    pa, ca_ = self._geo_pos(fa, tt - t_e)
+                    pb, cb_ = self._geo_pos(fb, tt - t_e)
+                    d = pa - pb
+                    s = float(np.linalg.norm(d))
+                    if s <= 0:
+                        clear = False
+                        break
+                    u = d / s
+                    sigma = float(np.sqrt(u @ (ca_ + cb_) @ u))
+                    if s - self.swap_geo_sep_sigma * sigma < self.swap_geo_sep_m:
+                        clear = False
+                        break
+                if not clear:
+                    continue
+
+                def cost(f0, f1, q=q):
+                    d = f0[0][:4] - f1[0][:4]
+                    return float(d @ np.linalg.solve(f0[1][:4, :4] + f1[1][:4, :4] + q, d))
+
+                delta = cost(fa0, fa1) + cost(fb0, fb1) - cost(fa0, fb1) - cost(fb0, fa1)
+                if delta > best:
+                    best_k, best = k, delta
+            if best_k < 0 or best < self.swap_geo_margin:
+                return
+            best_k += s0
+            self._apply_swap(team, best_k, result, bbs, ep)
+            ep.ev = [(i, -e if i >= best_k else e) for i, e in ep.ev]
+
+    def _apply_swap(self, team: str, s: int, result, bbs, ep: _Episode) -> None:
+        """Intercambia las identidades de la pareja desde el fotograma `s` de la historia (estado de los tracks,
+        historia `_pos`/`_bb`, salida del fotograma en curso y `bbs`), restaura la copia de apertura de los prototipos
+        (T-249) y lo anota en `swaps`. Lo usan la corrección geométrica y la de apariencia."""
+        a, b = TEAMS[team]
+        ta, tb = self.tracks[a], self.tracks[b]
         for attr in ("pos", "vel", "last_t"):
             va, vb = getattr(ta, attr), getattr(tb, attr)
             setattr(ta, attr, vb)

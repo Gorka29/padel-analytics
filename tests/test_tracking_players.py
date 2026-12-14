@@ -12,6 +12,8 @@ from player_scenarios import (
     detections,
     identity_report,
     max_speed,
+    meet_and_stop,
+    origin_report,
     segment,
     times,
     wander,
@@ -450,3 +452,362 @@ def test_occluded_max_gap_must_not_be_below_outside_max_gap(calib):
     """SC-v: `occluded_max_gap_s` < `outside_max_gap_s` es un error."""
     with pytest.raises(ValueError):
         PlayerTracker(calib, occluded_max_gap_s=0.1)
+
+
+# ---------------------------------------------------------------------- T-253: corrección geométrica entre compañeros
+def _overtake(gap=0.15, near=True):
+    """SC-5: P1 y P2 en el mismo carril (separados `gap` m en `x`); el segundo adelanta al primero (-3,7 frente a
+    -1,4 m/s en `y`; en el lado lejano, +y) tras 0,5 s quietos. La otra pareja, quieta. Devuelve `(t, truth)`."""
+    t = np.arange(81) / FPS
+    tm = np.maximum(t - 0.5, 0.0)
+    sgn, yp = (1.0, 6.9) if near else (-1.0, 13.1)
+    a = np.c_[np.full_like(t, 5.0), yp + sgn * -1.4 * (tm - 0.7)]
+    b = np.c_[np.full_like(t, 5.0 + gap), yp + sgn * -3.7 * (tm - 0.7)]
+    c = np.tile((3.0, 13.5 if near else 6.5), (len(t), 1))
+    d = np.tile((7.0, 14.0 if near else 6.0), (len(t), 1))
+    parts = (a, b, c, d) if near else (c, d, a, b)
+    return t, dict(zip(PLAYER_IDS, parts, strict=True))
+
+
+def _origin_of(cam, calib, t, truth, seed, noise, **kw):
+    frames = add_ankle_noise(detections(cam, t, truth, shuffle_seed=seed, tag_origin=True), noise, seed)
+    tr = PlayerTracker(calib, appearance=False, **kw)
+    for fd in frames:
+        tr.update(fd)
+    res = tr.result()
+    return origin_report(res, frames, truth)["origin"], identity_report(res, truth)["wrong"]
+
+
+def test_same_direction_overtake_close_partners(cam, calib):
+    """SC-5 (T-253): adelantamiento a 0,15 m en el mismo carril (cruce A de F3b), lado cercano, semillas 0-19: con 2 px
+    Sigma `origen` <= la mitad de la del tracker sin la correccion (`swap_geo=False`), ninguna semilla por encima, y
+    con 0 px 0 fotogramas."""
+    t, truth = _overtake(0.15)
+    off = [_origin_of(cam, calib, t, truth, s, 2.0, swap_geo=False)[0] for s in range(20)]
+    on = [_origin_of(cam, calib, t, truth, s, 2.0, swap_geo=True)[0] for s in range(20)]
+    assert sum(off) > 0, off  # el rojo de `main` dentro del test
+    assert all(a <= b for a, b in zip(on, off, strict=True)), (on, off)
+    assert sum(on) <= sum(off) // 2, (sum(on), sum(off))
+    assert all(_origin_of(cam, calib, t, truth, s, 0.0, swap_geo=True)[0] == 0 for s in range(20))
+
+
+@pytest.mark.parametrize("noise", [0.0, 1.0, 2.0])
+def test_geometric_correction_abstains_when_partners_stop_together(cam, calib, noise):
+    """SC-6 (T-253): `meet_and_stop` («coinciden»): los compañeros se paran juntos y la geometria no los distingue; la
+    correccion se abstiene: por semilla, `origen` y fotogramas mal <= los de `swap_geo=False`."""
+    for seed in range(20):
+        t, truth = meet_and_stop(seed)
+        off = _origin_of(cam, calib, t, truth, seed, noise, swap_geo=False)
+        on = _origin_of(cam, calib, t, truth, seed, noise, swap_geo=True)
+        assert on[0] <= off[0] and on[1] <= off[1], (seed, on, off)
+
+
+# Batería de no regresión (revisión de T-253): escenarios fuera de F3b en los que `swap_geo=True` no puede quedar por
+# encima de `swap_geo=False` en ninguna semilla (`origen`, 2 px salvo que se diga otra cosa).
+def _approach_turn(d_min, near=True, n=150):
+    """Los compañeros se acercan hasta `d_min` m (en `x`, mismo `y`) y se dan la vuelta sin cruzarse."""
+    t = np.arange(n) / FPS
+    y = 6.0 if near else 14.0
+    h = n // 2
+    a = np.vstack([segment((2.5, y), (5.0 - d_min / 2, y), h), segment((5.0 - d_min / 2, y), (2.5, y), n - h)])
+    b = np.vstack([segment((7.5, y), (5.0 + d_min / 2, y), h), segment((5.0 + d_min / 2, y), (7.5, y), n - h)])
+    other = ((3.0, 14.0), (7.0, 14.5)) if near else ((3.0, 6.0), (7.0, 6.5))
+    c, e = (np.tile(p, (n, 1)) for p in other)
+    return t, dict(zip(PLAYER_IDS, (a, b, c, e) if near else (c, e, a, b), strict=True))
+
+
+def _wander_mates(seed, near=True, n=240):
+    """Compañeros siempre a 0,2-1,0 m con deriva aleatoria (control del revisor adversarial de T-253)."""
+    t = np.arange(n) / FPS
+    rng = np.random.default_rng(seed)
+    c = np.cumsum(rng.normal(0, 0.05, (n, 2)), axis=0)
+    c = 5.0 + (c - c.mean(0)) * 0.5
+    ctr = np.c_[c[:, 0], (6.0 if near else 14.0) + c[:, 1]]
+    off = np.c_[0.6 + 0.4 * np.sin(t * 2.0 + seed), 0.3 * np.sin(t * 1.3)]
+    a, b = ctr - off / 2, ctr + off / 2
+    c, e = (np.tile((x, 14.0 if near else 6.0), (n, 1)) for x in (3.0, 7.0))
+    return t, dict(zip(PLAYER_IDS, (a, b, c, e) if near else (c, e, a, b), strict=True))
+
+
+def _closest_frame(truth, ids=("P1", "P2")):
+    d = np.linalg.norm(truth[ids[0]] - truth[ids[1]], axis=1)
+    return int(np.argmin(d))
+
+
+def _nr_run(cam, calib, t, truth, seed, noise=2.0, observed=None, drop=0.0, **kw):
+    """`(origen, fotogramas mal)` de una ejecución. `observed` = lo que ve el detector (por defecto la verdad);
+    `drop` = fracción de fotogramas enteros perdidos (la verdad se recorta igual)."""
+    frames = add_ankle_noise(detections(cam, t, observed or truth, shuffle_seed=seed, tag_origin=True), noise, seed)
+    if drop:
+        keep = np.random.default_rng(seed).random(len(frames)) > drop
+        frames = [f for f, k in zip(frames, keep, strict=True) if k]
+        truth = {p: v[keep] for p, v in truth.items()}
+    tr = PlayerTracker(calib, appearance=False, **kw)
+    for fd in frames:
+        tr.update(fd)
+    res = tr.result()
+    return origin_report(res, frames, truth)["origin"], identity_report(res, truth)["wrong"], len(tr.swaps)
+
+
+def _assert_not_worse(cam, calib, make, noise=2.0, drop=0.0, seeds=range(20)):
+    """`make(seed) -> (t, truth, observed|None)`; por semilla `origen` y fotogramas mal con la corrección <= sin ella."""
+    rows = []
+    for s in seeds:
+        t, truth, obs = make(s)
+        off = _nr_run(cam, calib, t, truth, s, noise, obs, drop, swap_geo=False)
+        on = _nr_run(cam, calib, t, truth, s, noise, obs, drop, swap_geo=True)
+        rows.append((s, off[:2], on[:2]))
+    assert all(on[0] <= off[0] and on[1] <= off[1] for _, off, on in rows), rows
+    return rows
+
+
+@pytest.mark.parametrize("near", [True, False])
+@pytest.mark.parametrize("d_min", [0.3, 0.4, 0.5])
+def test_geometric_correction_not_worse_when_partners_approach_and_turn(cam, calib, d_min, near):
+    """Se acercan hasta `d_min` y se dan la vuelta: ninguna semilla peor (semillas 0-19, 2 px)."""
+    t, truth = _approach_turn(d_min, near)
+    _assert_not_worse(cam, calib, lambda s: (t, truth, None))
+
+
+@pytest.mark.parametrize("scenario", ["overtake_near", "overtake_far", "cross_near", "turn_near"])
+def test_geometric_correction_not_worse_with_injected_outliers(cam, calib, scenario):
+    """Outlier de ~0,5 m en `y` en uno de los compañeros durante 3 fotogramas cerca del punto más cercano: ninguna
+    semilla peor."""
+    t, truth, ids = _nr_scenario(scenario)
+    k = _closest_frame(truth, ids)
+    obs = {p: v.copy() for p, v in truth.items()}
+    obs[ids[0]][k + 2 : k + 5, 1] += 0.5
+    _assert_not_worse(cam, calib, lambda s: (t, truth, obs))
+
+
+@pytest.mark.parametrize("scenario", ["overtake_near", "overtake_far", "cross_near", "turn_near"])
+def test_geometric_correction_not_worse_with_hidden_partner_near_the_crossing(cam, calib, scenario):
+    """Detecciones del compañero tapado eliminadas (6 fotogramas) en el punto más cercano: ninguna semilla peor."""
+    t, truth, ids = _nr_scenario(scenario)
+    k = _closest_frame(truth, ids)
+    obs = {p: v.copy() for p, v in truth.items()}
+    obs[ids[1]][k - 3 : k + 3] = np.nan
+    _assert_not_worse(cam, calib, lambda s: (t, truth, obs))
+
+
+def _nr_scenario(scenario):
+    if scenario == "overtake_near":
+        t, truth = _overtake(0.15)
+    elif scenario == "overtake_far":
+        t, truth = _overtake(0.27, near=False)
+    elif scenario == "cross_near":
+        t, truth, _ = _crossing(0.3, 1.5)
+    else:
+        t, truth = _approach_turn(0.3)
+    return t, truth, ("P3", "P4") if scenario == "overtake_far" else ("P1", "P2")
+
+
+@pytest.mark.parametrize("near", [True])  # lejano: límite conocido, celda `wander` de la batería «límites conocidos»
+def test_geometric_correction_not_worse_for_mates_always_close_with_noise_and_gaps(cam, calib, near):
+    """Revision adversarial de T-253: compañeros siempre a 0,2-1,0 m, 3 px de ruido y 20 % de fotogramas perdidos:
+    ninguna semilla peor (lado cercano; el lejano es un límite conocido, ver la batería)."""
+    _assert_not_worse(cam, calib, lambda s: (*_wander_mates(s, near), None), noise=3.0, drop=0.2)
+
+
+def test_default_tracker_has_geometric_correction_off(calib):
+    """SC-a1 (T-253 (a)): por defecto `swap_geo` y `appearance` están apagados (opción B del PO, ADR-025)."""
+    tr = PlayerTracker(calib)
+    assert tr.swap_geo is False and tr.appearance is False
+    assert PlayerTracker(calib, swap_geo=True).swap_geo is True
+
+
+# ------------------------------------------------------------- batería «límites conocidos» (T-253 (c), opción B)
+def _x_cross(gap, near=True):
+    """Cruce en X: la pareja corrida es la de `_crossing(gap, 1.8)` (5 m en 1,8 s, separación `gap` en `y`); la otra
+    pareja, quieta en sus posiciones de partida de `_crossing`. Devuelve `(t, truth)`."""
+    t, truth, _ = _crossing(gap, 1.8)
+    moved = ("P1", "P2") if near else ("P3", "P4")
+    return t, {p: (v if p in moved else np.tile(v[0], (len(t), 1))) for p, v in truth.items()}
+
+
+def _approach_brake(sep, v, near=True, a=5.0):
+    """Se acercan y se dan la vuelta con frenada: los compañeros, a la misma `y` (6,0 / 14,0) y simétricos respecto a
+    `x = 5`, avanzan 1,0 s a `v` m/s hacia el centro, frenan con aceleración constante `a` hacia fuera durante `2v/a` s
+    (el punto de giro, velocidad 0, queda a separación `sep`) y se alejan 1,0 s a `v`. La otra pareja, quieta."""
+    brake = 2 * v / a
+    t = np.arange(round((2.0 + brake) * FPS) + 1) / FPS
+    tb = np.clip(t - 1.0, 0.0, brake)  # tiempo dentro de la frenada
+    turn_in = v * v / (2 * a)  # lo que avanza hacia el centro hasta el giro
+    # desplazamiento hacia el centro: 1 s a v, frenada hasta el giro (avanza v·τ − a·τ²/2) y vuelta con v
+    disp = v * np.minimum(t, 1.0) + v * tb - 0.5 * a * tb**2 - v * np.maximum(t - 1.0 - brake, 0.0)
+    x0 = 0.5 * sep + turn_in + v * 1.0  # distancia al eje x = 5 en el instante inicial
+    y = 6.0 if near else 14.0
+    pa = np.c_[5.0 - x0 + disp, np.full_like(t, y)]
+    pb = np.c_[5.0 + x0 - disp, np.full_like(t, y)]
+    other = ((3.0, 14.0), (7.0, 14.5)) if near else ((3.0, 6.0), (7.0, 6.5))
+    c, e = (np.tile(p, (len(t), 1)) for p in other)
+    return t, dict(zip(PLAYER_IDS, (pa, pb, c, e) if near else (c, e, pa, pb), strict=True))
+
+
+def _known_cells():
+    """Las 30 celdas de la batería: `clave -> (make(seed) -> (t, truth), ruido_px, fotogramas_perdidos)`.
+    Claves: `("overtake", gap, lado)`, `("xcross", gap, lado)`, `("brake", sep, v, lado)`, `("wander", lado)`,
+    `("meet", px)`; lado = `"near"`/`"far"`."""
+    cells = {}
+    for side in ("near", "far"):
+        near = side == "near"
+        for gap in (0.15, 0.27):
+            cells[("overtake", gap, side)] = (lambda s, g=gap, n=near: _overtake(g, n), 2.0, 0.0)
+            cells[("xcross", gap, side)] = (lambda s, g=gap, n=near: _x_cross(g, n), 2.0, 0.0)
+        for sep in (0.15, 0.25, 0.35):
+            for v in (1.0, 2.0, 3.0):
+                cells[("brake", sep, v, side)] = (lambda s, p=sep, w=v, n=near: _approach_brake(p, w, n), 2.0, 0.0)
+    cells[("wander", "far")] = (lambda s: _wander_mates(s, near=False), 3.0, 0.2)
+    for px in (0.0, 1.0, 2.0):
+        cells[("meet", px)] = (lambda s: meet_and_stop(s), px, 0.0)
+    return cells
+
+
+def _measure_cell(cam, calib, key, noise=None, seeds=range(20), **kw):
+    """`(off, on)`: por semilla `(origen, fotogramas mal, intercambios)` con `swap_geo=False` y con `swap_geo=True`
+    (+ `kw`, p. ej. un `swap_geo_margin` distinto). `noise` sustituye el ruido de la celda (vueltas a 0 px)."""
+    make, px, drop = _known_cells()[key]
+    px = px if noise is None else noise
+    off, on = [], []
+    for s in seeds:
+        t, truth = make(s)
+        off.append(_nr_run(cam, calib, t, truth, s, px, None, drop, swap_geo=False))
+        on.append(_nr_run(cam, calib, t, truth, s, px, None, drop, swap_geo=True, **kw))
+    return off, on
+
+
+# Techos de la batería: `clave -> (off, on, worse)` = Σ `origen` de las semillas 0-19 con `swap_geo=False` (= `main`),
+# Σ con `swap_geo=True` y nº de semillas con `origen` «geo» > apagada. Medidos UNA vez con `players.py` de `362eed2`
+# (T-253, opción B del PO); exactamente lo medido, sin holgura. Subir un techo es cambio de criterio (PO, INVARIANTS).
+# Las celdas con `on > off` o `worse > 0` son LIMITACIONES CONOCIDAS de la corrección (diario de T-253).
+GEO_KNOWN_LIMITS = {
+    ("overtake", 0.15, "near"): (380, 0, 0),
+    ("overtake", 0.15, "far"): (536, 762, 7),
+    ("overtake", 0.27, "near"): (0, 0, 0),
+    ("overtake", 0.27, "far"): (158, 80, 0),
+    ("xcross", 0.15, "near"): (0, 0, 0),
+    ("xcross", 0.15, "far"): (0, 0, 0),
+    ("xcross", 0.27, "near"): (0, 0, 0),
+    ("xcross", 0.27, "far"): (336, 0, 0),
+    ("brake", 0.15, 1.0, "near"): (224, 336, 2),
+    ("brake", 0.15, 2.0, "near"): (350, 140, 0),
+    ("brake", 0.15, 3.0, "near"): (328, 0, 0),
+    ("brake", 0.25, 1.0, "near"): (0, 0, 0),
+    ("brake", 0.25, 2.0, "near"): (0, 0, 0),
+    ("brake", 0.25, 3.0, "near"): (0, 0, 0),
+    ("brake", 0.35, 1.0, "near"): (0, 0, 0),
+    ("brake", 0.35, 2.0, "near"): (0, 0, 0),
+    ("brake", 0.35, 3.0, "near"): (0, 0, 0),
+    ("brake", 0.15, 1.0, "far"): (616, 728, 3),
+    ("brake", 0.15, 2.0, "far"): (840, 420, 1),
+    ("brake", 0.15, 3.0, "far"): (820, 984, 3),
+    ("brake", 0.25, 1.0, "far"): (300, 120, 0),
+    ("brake", 0.25, 2.0, "far"): (216, 0, 0),
+    ("brake", 0.25, 3.0, "far"): (168, 84, 0),
+    ("brake", 0.35, 1.0, "far"): (0, 0, 0),
+    ("brake", 0.35, 2.0, "far"): (74, 0, 0),
+    ("brake", 0.35, 3.0, "far"): (0, 0, 0),
+    ("wander", "far"): (1999, 2135, 1),
+    ("meet", 0.0): (0, 0, 0),
+    ("meet", 1.0): (1586, 1586, 0),
+    ("meet", 2.0): (1502, 1424, 0),
+}
+
+
+def _check_known_limit(key, off, on):
+    """SC-c1 / SC-c3 de una celda: `off` es lo de `main`; `on` y `worse` no superan el techo; `meet_and_stop` sin ninguna
+    semilla peor ni en `origen` ni en fotogramas mal (criterio, no medida)."""
+    c_off, c_on, c_worse = GEO_KNOWN_LIMITS[key]
+    s_off, s_on = sum(r[0] for r in off), sum(r[0] for r in on)
+    worse = sum(b[0] > a[0] for a, b in zip(off, on, strict=True))
+    assert s_off == c_off, (key, "off", s_off, c_off)
+    assert s_on <= c_on, (key, "on", s_on, c_on)
+    assert worse <= c_worse, (key, "worse", worse, c_worse)
+    if key[0] == "meet":
+        assert all(b[0] <= a[0] and b[1] <= a[1] for a, b in zip(off, on, strict=True)), (key, off, on)
+
+
+def _key_id(key):
+    return "-".join(str(k) for k in key)
+
+
+def test_geo_known_limits_cover_the_thirty_cells():
+    """La constante cubre exactamente las 30 celdas del criterio (c): 4 adelantamientos, 4 cruces en X, 18 vueltas con
+    frenada, `wander` lejano y 3 `meet_and_stop`."""
+    assert set(GEO_KNOWN_LIMITS) == set(_known_cells())
+    assert len(GEO_KNOWN_LIMITS) == 30
+
+
+@pytest.mark.parametrize("key", list(GEO_KNOWN_LIMITS), ids=_key_id)
+def test_geo_known_limits(cam, calib, key):
+    """SC-c1, SC-c3 (T-253 (c)): por celda, semillas 0-19, `swap_geo=True` frente a `swap_geo=False`: `off` fijado (es
+    `main`), `on` y nº de semillas peor por debajo del techo medido; `meet_and_stop` a 0, 1 y 2 px sin semilla peor."""
+    off, on = _measure_cell(cam, calib, key)
+    _check_known_limit(key, off, on)
+
+
+def test_geo_known_limits_total_not_worse():
+    """SC-c2: Σ de los techos `on` <= Σ de los `off` de las 30 celdas. Con los tests por celda (`off` == constante,
+    `on` <= techo) implica Σ real «geo» <= Σ real apagada, sin repetir la medida ni compartir estado entre procesos."""
+    on = sum(v[1] for v in GEO_KNOWN_LIMITS.values())
+    off = sum(v[0] for v in GEO_KNOWN_LIMITS.values())
+    assert on <= off, (on, off)
+
+
+@pytest.mark.parametrize("key", [k for k in GEO_KNOWN_LIMITS if k[0] == "brake"], ids=_key_id)
+def test_geo_known_limits_turns_without_noise_have_no_origin_frames(cam, calib, key):
+    """SC-c4: con 0 px, las 18 celdas de vueltas con frenada tienen 0 fotogramas de `origen` con `swap_geo=True` en
+    cada semilla."""
+    _, on = _measure_cell(cam, calib, key, noise=0.0)
+    assert all(r[0] == 0 for r in on), (key, [r[0] for r in on])
+
+
+def test_geo_known_limits_control_a_looser_margin_breaks_a_ceiling(cam, calib):
+    """SC-c5 (control del oráculo): con `swap_geo_margin=1.0` la celda de vueltas 0,25 m / 1 m/s cercano pasa de 0 a 60
+    fotogramas de `origen` (medido) y la comprobación del techo falla: la batería discrimina. (Con 1.0 y 0.5 superan su
+    techo 5 de las 30 celdas, ver el diario.)"""
+    key = ("brake", 0.25, 1.0, "near")
+    off, on = _measure_cell(cam, calib, key, swap_geo_margin=1.0)
+    with pytest.raises(AssertionError):
+        _check_known_limit(key, off, on)
+
+
+def test_x_cross_and_approach_brake_generators():
+    """Los generadores de la batería: el cruce en X intercambia izquierda/derecha de la pareja corrida y deja quieta la
+    otra; las vueltas con frenada giran a la separación pedida con velocidad 0 y vuelven al punto de partida."""
+    _, truth = _x_cross(0.15, near=False)
+    assert truth["P3"][0, 0] < truth["P4"][0, 0] and truth["P3"][-1, 0] > truth["P4"][-1, 0]
+    assert np.ptp(truth["P1"], axis=0).max() == 0 and np.ptp(truth["P2"], axis=0).max() == 0
+    for sep, v in ((0.15, 1.0), (0.25, 2.0), (0.35, 3.0)):
+        _, truth = _approach_brake(sep, v, near=True)
+        d = truth["P2"][:, 0] - truth["P1"][:, 0]
+        assert abs(d.min() - sep) < 1e-9, (sep, v, d.min())  # el giro cae justo en un fotograma a 30 fps
+        assert np.allclose(truth["P1"][-1, 0] - truth["P1"][0, 0], 0.0, atol=1e-9)
+        assert truth["P1"][:, 0].min() >= 0.9 and truth["P2"][:, 0].max() <= 9.1  # dentro de la pista
+
+
+def test_geometric_window_from_measured_period(calib):
+    """SC-7 (T-253): la ventana `w` (y `need`) sale del periodo medido en `fd.t`, no de fotogramas fijos: 15 a 30 fps,
+    12 a 25 y 8 a 15; un flujo sin periodo valido usa 30 fps."""
+    tr = PlayerTracker(calib, swap_geo=True)
+    for fps, w in ((30.0, 15), (25.0, 12), (15.0, 8)):
+        tr._times = list(np.arange(60) / fps)
+        got_w, need = tr._geo_window(0)
+        assert got_w == w, (fps, got_w)
+        assert need == max(4, int(np.ceil(0.6 * w)))
+    tr._times = [1.0, 1.0, np.nan]
+    assert tr._geo_window(0)[0] == 15
+
+
+@pytest.mark.parametrize("kw", [
+    {"swap_geo_win_s": 0.0}, {"swap_geo_min_frac": 0.0}, {"swap_geo_min_frac": 1.5}, {"swap_geo_margin": 0.0},
+    {"swap_geo_q_pos_m": 0.0}, {"swap_geo_q_vel_ms": -1.0}, {"swap_geo_sep_m": -0.1}, {"swap_geo_sep_sigma": -1.0},
+    {"swap_geo_max": 0}, {"swap_geo_max": 1.5}, {"swap_geo_win_s": float("nan")},
+    {"swap_geo_win_s": float("inf")}, {"swap_geo_max": float("inf")}, {"swap_geo_q_pos_m": float("inf")},
+    {"swap_geo_q_vel_ms": float("inf")}, {"swap_geo_margin": float("inf")}, {"swap_geo_sep_m": float("inf")},
+    {"swap_geo_sep_sigma": float("inf")}, {"swap_geo_max": float("nan")},
+])
+def test_invalid_swap_geo_params_raise(calib, kw):
+    """T-253: los parametros de la correccion geometrica se validan como los demas."""
+    with pytest.raises(ValueError):
+        PlayerTracker(calib, swap_geo=True, **kw)

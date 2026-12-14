@@ -525,7 +525,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
   se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
   de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
-- [ ] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+- [x] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+  Resultado (opción B del PO, 2026-12-14; ADR-025, que en la rama se escribió como ADR-024 y pasó a 025 al ocupar T-257 el
+  024): corrección geométrica retroactiva al cerrar el episodio entre compañeros (`_geo_close`), **apagada por defecto**
+  (`PlayerTracker(calib, swap_geo=True)` la enciende; encenderla por defecto lo decide T-259 con B-02). Por defecto nada
+  cambia: `swap_geo` y `appearance` `False`, los cuatro barridos de (SE) con `diff` vacío frente a `main` (`7378692`).
+  Con `swap_geo=True`, F3b 2 px, `origen` entre compañeros: semillas 0–2 813 → 0 (ninguna semilla sube); 3–9 3255 → 720
+  (ninguna sube); con apariencia, 27 ejecuciones a 0; retrasos del cambio de lado y `_rival_origin` iguales. Batería
+  «límites conocidos» (30 celdas × semillas 0–19): Σ `origen` 10433 apagada → 8799 «geo»; `meet_and_stop` a 0, 1 y 2 px
+  sin ninguna semilla peor; 18 vueltas con frenada a 0 px con 0 fotogramas; limitaciones con semillas peor en 6 celdas (5 con Σ peor)
+  (techos fijados en `GEO_KNOWN_LIMITS`, p. ej. adelantamiento 0,15 m lejano 536 → 762, 7 semillas peor). Ver
+  `docs/progress/T-253.md`.
   Alta (PO, groom del sprint 23, 2026-12-12; clave de Jira SCRUM-146 creada el 2026-12-12 con el visto bueno del
   usuario). Sale de la partición de T-248. Hoy sólo la apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
   del movimiento y sin apariencia, lo que toca el invariante «Apariencia opcional en el tracker» y pide ADR (lo
@@ -2018,6 +2028,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `docs/harness/METHODOLOGY.md`;
   (d) si hace falta tocar `.claude/settings.json` o `scripts/harness/hooks/`, el cambio va a
   `scripts/harness/proposed/` y no se aplica.
+- [ ] T-261 — Guarda: bloquear la escritura de comentarios de PR con `gh api` (único camino residual para fabricar una `HUMAN-DECISION`) (deps: T-260, T-152)
+  Alta (usuario, 2026-12-14, SCRUM-153). Entra en un sprint por el PO.
+  Origen (hechos observados): sale de T-260 (`docs/progress/T-260.md`). Los agentes publican en GitHub con la misma
+  cuenta que la persona (`repo.humanAccounts`). Lo que impide que un agente fabrique una `HUMAN-DECISION` es que
+  `post_pr_comment.py` añade `harness-role:` y rechaza el marcador, y que la guarda de Bash bloquea `gh pr comment`
+  en crudo; pero `gh api` con escritura sobre `repos/*/issues/*/comments` (o `pulls/*/comments`, `pulls/*/reviews`)
+  sigue abierto. Depende de T-152 porque las dos cambian `guard_bash.py`. Criterio:
+  (a) la guarda propuesta deniega `gh api` con método de escritura (`-X/--method POST|PATCH|PUT`, o `-f/-F/--field/
+  --raw-field/--input`, que implican POST) sobre rutas de comentarios o revisiones de issues y PR, en todas las
+  formas probadas: ruta con y sin barra inicial, `{owner}/{repo}`, `$VAR` en la ruta, `--hostname`, orden de
+  opciones cambiado y `gh api graphql` con una mutación `addComment`/`addPullRequestReview`/`updateIssueComment`;
+  un test por forma que falla con la guarda de `main` y pasa con la propuesta;
+  (b) siguen pasando las lecturas que usa el harness (`gh api repos/.../issues/N/comments`, `gh api .../pulls/N`,
+  `gh api graphql` con `query`) y las órdenes del harness (`post_pr_comment.py`, `pr_labels.py`, `pr_meta.py`,
+  `merge_pr.py`), con un test que las recorre;
+  (c) el cambio va a `scripts/harness/proposed/` (o al borrador de `guard_drafts/` si T-152 aún no está aplicada)
+  y no se aplica: lo aplica una persona con `apply_guard_update.sh`; `docs/harness/METHODOLOGY.md` dice que la
+  `HUMAN-DECISION` sólo se escribe desde la web de GitHub o una terminal fuera de Claude.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
@@ -2246,7 +2274,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
 - [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
-- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
+- [~] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
   resultado que el lector actual en un test de ida y vuelta.
@@ -2256,6 +2284,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pico medidos en local con el script usado y anotados en `docs/progress/T-029.md`; el test del gate usa un
   fichero pequeño (incluidos `.gz`, huecos sin pelota y fotogramas sin jugadores) y tarda < 5 s, para no agravar
   T-257.
+  **Estado (dev, 2026-12-14): implementada y con tests; `[~]` porque falta una medida limpia del tiempo del
+  `.gz`** (< 10 s): con la máquina cargada (load 20-60 en 10 núcleos) dio 6,1-25 s de pared y ~7,5 s de CPU; el
+  `.jsonl` (4,2 s) y la memoria (326 MB, pico `tracemalloc` en macOS) sí cumplen. Repetir
+  `scripts/experiments/detections_columns_perf.py` sin carga y pasar a `[x]` si el `.gz` < 10 s.
 - [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
   Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
