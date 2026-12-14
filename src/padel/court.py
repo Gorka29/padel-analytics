@@ -41,6 +41,19 @@ REFERENCE_POINTS: dict[str, tuple[float, float]] = {
     "service_far_right": (COURT_WIDTH, SERVICE_Y_FAR),
 }
 
+# Líneas pintadas de la pista (segmentos en coordenadas de pista, m): perímetro, red, líneas de saque y
+# línea central de saque. Sirven para dibujar la imagen de control de la calibración.
+COURT_LINES: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = (
+    ((0.0, 0.0), (COURT_WIDTH, 0.0)),  # fondo cercano
+    ((COURT_WIDTH, 0.0), (COURT_WIDTH, COURT_LENGTH)),  # lateral derecho
+    ((COURT_WIDTH, COURT_LENGTH), (0.0, COURT_LENGTH)),  # fondo lejano
+    ((0.0, COURT_LENGTH), (0.0, 0.0)),  # lateral izquierdo
+    ((0.0, NET_Y), (COURT_WIDTH, NET_Y)),  # red
+    ((0.0, SERVICE_Y_NEAR), (COURT_WIDTH, SERVICE_Y_NEAR)),  # saque cercana
+    ((0.0, SERVICE_Y_FAR), (COURT_WIDTH, SERVICE_Y_FAR)),  # saque lejana
+    ((COURT_WIDTH / 2, SERVICE_Y_NEAR), (COURT_WIDTH / 2, SERVICE_Y_FAR)),  # línea central de saque
+)
+
 # Zonas por distancia a la red (en cada mitad).
 NET_ZONE_MAX = 4.0  # 0–4 m de la red: zona de volea / ataque
 TRANSITION_MAX = 7.0  # 4–7 m: transición; >7 m: fondo / defensa
