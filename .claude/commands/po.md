@@ -1,6 +1,6 @@
 ---
-description: Ejecuta al Product Owner - plan, groom o review del sprint, o arreglo de su PR de documentación
-argument-hint: "plan | groom [T-XXX …] | review | pr-fix <PR> [--allow gpu,data]"
+description: Ejecuta al Product Owner - plan, groom, review o ampliación (extend) del sprint, o arreglo de su PR de documentación
+argument-hint: "plan | groom [T-XXX …] | review | extend T-XXX,… | pr-fix <PR> [--allow gpu,data]"
 ---
 Orquestas; el agente `product-owner` decide. Petición: `$ARGUMENTS`.
 

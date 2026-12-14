@@ -41,7 +41,7 @@ def test_row_kind_table():
     for row, kind in lc.ROW_KIND.items():
         kinds.setdefault(kind, set()).add(row)
     assert kinds == {
-        "barrier": {"3", "5", "22", "22b"},
+        "barrier": {"3", "5", "22", "22b", "22c"},
         "global": {"2", "15", "20"},
         "item": {"7/11", "9", "12", "12b", "13", "14", "19", "21"},
         "inline": {"1", "4", "13b"},
@@ -228,6 +228,28 @@ def test_item_fp_changes_only_with_its_pr():
     assert a["T-1"] == b["T-1"]
     assert a["T-2"] != b["T-2"]
     assert "PR-12" in a
+
+
+def test_t260_sc8_extendable_tasks_and_human_decision_enter_the_fingerprints():
+    f = _facts()
+    assert lc.ROW_KIND["22c"] == "barrier"
+    f["extendable"] = ["T-8", "T-9"]
+    a = lc.item_fingerprints(f, {})
+    assert {"T-8", "T-9"} <= set(a)
+    f["prs"][0]["humanDecision"] = "c" * 40
+    b = lc.item_fingerprints(f, {})
+    assert a["T-1"] != b["T-1"] and a["T-2"] == b["T-2"]
+
+
+def test_t260_parked_tasks_and_blocked_report():
+    st = DispatchState(running={}, parked={"T-3": "x", "fila-22": "y", "PR-4": "z", "T-1": "w"})
+    assert lc.parked_tasks(st) == ["T-1", "T-3"]
+    f = {"sprint": {"tasks": ["T-1", "T-2"]}, "roadmap": [{"id": "T-1", "status": " ", "title": "Uno"},
+                                                           {"id": "T-2", "status": "x", "title": "Dos"}],
+         "prs": [{"number": 5, "headSha": "h", "labels": ["needs-human"], "url": "https://x/pull/5"}]}
+    text = "\n".join(lc.blocked_report(f, ["T-1", "T-3"]))
+    assert "https://x/pull/5" in text and "T-1: Uno" in text and "T-2" not in text and "T-3" not in text
+    assert lc.blocked_report({}, []) == []
 
 
 def test_item_fp_changes_with_branch_sha():

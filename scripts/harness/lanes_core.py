@@ -21,6 +21,7 @@ from pathlib import Path
 # - none: no lanza nada.
 ROW_KIND: dict[str, str] = {
     "3": "barrier", "5": "barrier", "22": "barrier", "22b": "barrier",
+    "22c": "barrier",
     "2": "global", "15": "global", "20": "global",
     "7/11": "item", "9": "item", "12": "item", "12b": "item", "13": "item", "14": "item",
     "19": "item", "21": "item",
@@ -183,7 +184,8 @@ def assign(cands: list[Candidate], st: DispatchState, free_lanes: list[int], ite
 
 # ---------------------------------------------------------------- huellas
 
-_PR_FP_FIELDS = ("headSha", "labels", "checks", "mergeable", "verdictAtHead", "qaPassAtHead", "qaFailAtHead")
+_PR_FP_FIELDS = ("headSha", "labels", "checks", "mergeable", "verdictAtHead", "qaPassAtHead", "qaFailAtHead",
+                  "humanDecision")
 
 
 def _sha(obj: object) -> str:
@@ -217,6 +219,7 @@ def item_fingerprints(facts: dict, branch_shas: dict[str, str]) -> dict[str, str
     designs = facts.get("designs") or {}
     keys = list((facts.get("sprint") or {}).get("tasks") or [])
     keys += [task_key(p["number"], prs) for p in prs]
+    keys += list(facts.get("extendable") or [])  # candidatas de la fila 22c: una apartada vuelve si cambia
     out: dict[str, str] = {}
     for k in dict.fromkeys(keys):
         pr_facts = [{f: p.get(f) for f in _PR_FP_FIELDS} for p in prs if task_key(p["number"], prs) == k]
@@ -231,6 +234,29 @@ def human_prs(facts: dict) -> list[tuple[int, str, str]]:
     """PR abiertos que esperan a una persona (etiqueta `needs-human`): (número, SHA de cabeza, URL)."""
     return [(p["number"], p.get("headSha") or "", p.get("url") or f"PR #{p['number']}")
             for p in facts.get("prs") or [] if "needs-human" in (p.get("labels") or [])]
+
+
+def parked_tasks(st: DispatchState) -> list[str]:
+    """Claves `T-XXX` apartadas, ordenadas (las `fila-N` y `PR-N` no son tareas del ROADMAP)."""
+    return sorted(k for k in st.parked if re.fullmatch(r"T-\d+", k))
+
+
+def blocked_report(facts: dict, parked: list[str]) -> list[str]:
+    """Líneas de `BLOCKED.md` sobre a quién se espera: tareas abiertas del sprint apartadas y PR `needs-human`."""
+    roadmap = {t.get("id"): t for t in facts.get("roadmap") or []}
+    sprint = (facts.get("sprint") or {}).get("tasks") or []
+    open_parked = [t for t in sprint if t in parked and (roadmap.get(t) or {}).get("status") == " "]
+    lines: list[str] = []
+    humans = human_prs(facts)
+    if humans:
+        lines += ["PR que esperan a una persona (`needs-human`):", ""]
+        lines += [f"- #{n}: {url}" for n, _, url in humans]
+        lines += ["", "Decide, publica un comentario `HUMAN-DECISION <sha>` y quita `needs-human` (METHODOLOGY.md).", ""]
+    if open_parked:
+        lines += ["Tareas del sprint bloqueadas (apartadas por el repartidor):", ""]
+        lines += [f"- {t}: {(roadmap.get(t) or {}).get('title') or ''}".rstrip(": ") for t in open_parked]
+        lines.append("")
+    return lines
 
 
 # ---------------------------------------------------------------- resultado de una sesión

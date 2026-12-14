@@ -551,3 +551,26 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar el parámetro y `_geo_close` (por defecto ya no actúa). Encenderla por defecto la decide
   T-259 con B-02 y cambia este ADR a «encendida por defecto».
 - **Evidencia:** M1–M5, «Decisiones durante la implementación» y SC-a…SC-d de `docs/designs/T-253.md`.
+
+## ADR-026 — Ampliación automática del sprint y reinicio de topes por decisión humana (T-260)
+
+- **Estado:** aceptada (diseño T-260, 2026-12-14; pedida por el usuario en SCRUM-152). (Se redactó como ADR-025;
+  T-253 ocupó ese número en `main` y ésta pasa a 026.)
+- **Contexto:** el 2026-12-14 el repartidor estuvo aparcado de 02:22 a 09:25 con tareas elegibles en el backlog,
+  porque todo lo abierto del sprint 24 esperaba a una persona y ampliar el sprint se trataba como decisión del
+  usuario. Además, la fila 4 volvía a poner `needs-human` tras una decisión del usuario, porque los topes de QA y de
+  revisión contaban toda la historia del PR.
+- **Decisión:** (1) con todo lo abierto bloqueado por personas y elegibles sin `#human`/`#hold`, la foto sugiere la
+  fila 22c y el PO amplía el sprint con hasta 3 de ellas sin pedir permiso (decisión delegada por el usuario);
+  `snapshot.py --parked` le dice a la foto qué tareas tiene apartadas el repartidor. (2) Un comentario
+  `HUMAN-DECISION <sha>` de una cuenta de `repo.humanAccounts` y sin la línea `harness-role:` (que
+  `post_pr_comment.py` añade a todo comentario de rol y prohíbe escribir a mano) reinicia las cuentas de la fila 4.
+  (3) Los avisos usan medios existentes: notificación, `BLOCKED.md` y un comentario del rol `sprint` en el PR.
+- **Alternativas descartadas:** una etiqueta como decisión (cualquier rol la pone con `pr_labels.py`); distinguir por
+  cuenta (equipo y dueño son la misma); que el repartidor edite el sprint (es del PO); un fichero de apartadas en
+  `.harness/` (cada carril tiene el suyo).
+- **Consecuencias:** el sprint puede crecer solo mientras haya backlog elegible; el PO deja constancia en `goal`. Una
+  sesión interactiva con `gh api` aprobado por la persona podría fabricar una decisión: lo cerraría el guard (tarea
+  aparte).
+- **Cómo revertirla:** quitar la fila 22c de `decide` y vaciar `repo.humanAccounts`.
+- **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-260.md` (control negativo contra 399a768 en SC1 y SC5; por razonamiento sobre el código, no medido).

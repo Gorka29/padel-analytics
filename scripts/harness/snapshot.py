@@ -104,12 +104,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true", help="salida JSON (por defecto también)")
     ap.add_argument("--allow", default="", help="etiquetas bloqueantes permitidas, p. ej. gpu,data")
+    ap.add_argument("--parked", default="", help="tareas apartadas por el repartidor, p. ej. T-001,T-002")
     ap.add_argument("--offline", action="store_true", help="no consultar GitHub")
     a = ap.parse_args()
     cfg = hl.load_config()
     facts = collect(hl.Runner(), cfg, a.offline)
     facts["allow"] = [x for x in a.allow.split(",") if x]
+    facts["parked"] = sorted({x for x in a.parked.split(",") if hl.TASK_RE.match(x)})
     roadmap = [{**t, "tags": set(t["tags"])} for t in facts["roadmap"]]
+    facts["extendable"] = hl.extend_candidates({**facts, "roadmap": roadmap})
     acts = hl.decide({**facts, "roadmap": roadmap}, cfg)
     hl.print_json({"facts": facts, "actions": acts, "suggested": hl.suggested(acts),
                    "limits": cfg["sprint"] | {"mergeAuto": cfg["merge"]["auto"],

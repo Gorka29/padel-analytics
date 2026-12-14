@@ -719,6 +719,73 @@ def test_passthrough_rows_run_pr_labels(tmp_path):
     assert _calls(tmp_path) == []
 
 
+def _logging_python(repo: Path, tmp_path: Path, code: int) -> None:
+    py = repo / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/labels.log"\nexit {code}\n')
+    py.chmod(0o755)
+
+
+def _row4_snap(why: str) -> dict:
+    pr = {"number": 7, "task": "T-1", "headSha": "ab" * 20, "labels": [], "checks": "green",
+          "url": "https://github.com/o/r/pull/7"}
+    snap = _snap([("4", [7]), ("23", [])], prs=[pr])
+    snap["actions"][0]["why"] = why
+    return snap
+
+
+def test_t260_sc9_row4_comments_the_reason_and_how_to_continue(tmp_path):
+    repo, env = _rig(tmp_path, {}, [_row4_snap("3 fallos de QA")])
+    _logging_python(repo, tmp_path, 0)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    labels = (tmp_path / "labels.log").read_text()
+    assert "pr_labels.py 7 --add needs-human" in labels
+    body_file = repo / ".harness" / "tmp" / f"needs-human-7-{'ab' * 6}.md"
+    assert f"post_pr_comment.py sprint 7 {body_file}" in labels
+    body = body_file.read_text()
+    assert "3 fallos de QA" in body and "`HUMAN-DECISION <sha>`" in body
+    # el propio post_pr_comment.py no lo rechazaría: el marcador va entre comillas a media línea
+    hl.validate_comment("sprint", body, "c" * 40)
+
+
+def test_t260_sc9_failed_label_means_no_comment_and_the_loop_goes_on(tmp_path):
+    repo, env = _rig(tmp_path, {}, [_row4_snap("3 fallos de QA")])
+    _logging_python(repo, tmp_path, 97)
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    assert "post_pr_comment.py" not in (tmp_path / "labels.log").read_text()
+
+
+def test_t260_sc9_blocked_md_lists_who_is_awaited(tmp_path):
+    pr = {"number": 64, "task": "T-1", "headSha": "h1", "labels": ["needs-human"], "checks": "green",
+          "url": "https://github.com/o/r/pull/64"}
+    repo, env = _rig(tmp_path, {}, [_snap([("23", [])], prs=[pr]), _snap([("23", [])], prs=[pr])])
+    p = _run(repo, env)
+    assert p.returncode == 4, p.stdout + p.stderr
+    blocked = (repo / ".harness" / "BLOCKED.md").read_text()
+    assert "PR que esperan a una persona" in blocked and "https://github.com/o/r/pull/64" in blocked
+
+
+def test_t260_sc9_parked_tasks_travel_in_lane_prompt_and_snapshot_command(tmp_path):
+    scenario = {"T-1": [_verdict("21", "T-1", "blocked"), _verdict("21", "T-1", "blocked")],
+                "T-2": [_ok("21", "T-2", sleep_s=0.2)] * 3}
+    repo, env = _rig(tmp_path, scenario, [_snap([("21", ["T-1", "T-2"])]), {**IDLE, "after_steps": 5}])
+    assert _run(repo, env).returncode == 4
+    prompts = [_prompt(c) for c in _calls(tmp_path)]
+    assert any("--parked T-1" in pr for pr in prompts)
+    assert not any("--parked" in pr for pr in prompts[:2])
+    import lanes_core
+    import lanes_run
+    d = object.__new__(lanes_run.Dispatcher)
+    d.root, d.allow = Path("/r"), "gpu"
+    d.st = lanes_core.DispatchState(running={}, parked={"T-2": "x", "T-1": "y", "fila-22": "z"})
+    argv = d.snapshot_argv()
+    assert argv[-4:] == ["--allow", "gpu", "--parked", "T-1,T-2"]
+    d.st.parked.clear()
+    assert "--parked" not in d.snapshot_argv()
+
+
 def test_inherited_lane_lock_parks_task_after_max_fails(tmp_path):
     """`locked` (y `idle`) cuentan como fallo: con un `sprint.lock` heredado la tarea acaba apartada."""
     snaps = [_snap([("21", ["T-1"])])]

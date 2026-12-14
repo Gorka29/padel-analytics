@@ -46,6 +46,11 @@ REVIEW_RE = re.compile(r"^PR-REVIEW ([0-9a-f]{40}) (APPROVED|CHANGES-REQUESTED)$
 ANY_MARKER = re.compile(r"^\s*(QA-PASS|QA-FAIL|PR-REVIEW)\b")
 META_LINE_RE = re.compile(r"^\s*pr-meta-sha256:")  # la línea de huella: sólo la escribe post_pr_comment.py
 META_VALUE_RE = re.compile(r"^pr-meta-sha256: ([0-9a-f]{64})$")
+# T-260: la decisión humana sólo la escribe una persona (cuenta en `repo.humanAccounts`); ningún rol del harness
+# puede publicarla: `post_pr_comment.py` rechaza el marcador y añade `harness-role:` a todo lo que publica.
+HUMAN_DECISION_RE = re.compile(r"^HUMAN-DECISION ([0-9a-f]{40})$")
+HUMAN_DECISION_LINE = re.compile(r"^\s*HUMAN-DECISION\b")
+ROLE_LINE_RE = re.compile(r"^\s*harness-role:", re.IGNORECASE)
 
 # Qué rol puede publicar qué marcador (primera línea del comentario).
 MARKER_ROLES = {"QA-PASS": "qa", "QA-FAIL": "qa", "PR-REVIEW": "pr-review"}
@@ -123,6 +128,10 @@ def validate_config(cfg: dict) -> dict:
         val = _get(cfg, key)
         if not val or not all(isinstance(a, str) for a in val):
             raise Refusal("config-invalid", f"{key} debe ser una lista de argumentos no vacía")
+    accounts = cfg["repo"].get("humanAccounts", [])
+    if not isinstance(accounts, list) or not all(
+            isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in accounts):
+        raise Refusal("config-invalid", "repo.humanAccounts debe ser una lista de logins de GitHub")
     for spec in cfg.get("specialists", []):
         if not isinstance(spec, dict) or not isinstance(spec.get("agent"), str) or not isinstance(
             spec.get("paths"), list
@@ -293,6 +302,31 @@ def review_rounds(comments, account: str) -> int:
                 if mk[2] == "CHANGES-REQUESTED"})
 
 
+def human_decision_index(comments, cfg: dict) -> int | None:
+    """Índice del último comentario `HUMAN-DECISION <sha40>` válido (T-260), o None.
+
+    Válido: primera línea exacta, autor en `repo.humanAccounts` (ausente o vacío: ninguno vale) y sin línea
+    `harness-role:` (todo comentario publicado por `post_pr_comment.py` la lleva, así que un rol no puede serlo).
+    """
+    accounts = set(cfg.get("repo", {}).get("humanAccounts") or [])
+    found = None
+    for i, cm in enumerate(comments or []):
+        body = cm.get("body") or ""
+        if (HUMAN_DECISION_RE.match(first_line(body)) and cm.get("author") in accounts
+                and not any(ROLE_LINE_RE.match(ln) for ln in body.splitlines())):
+            found = i
+    return found
+
+
+def compose_comment(role: str, body: str, digest: str | None) -> str:
+    """Cuerpo final que publica `post_pr_comment.py`: la línea `harness-role: <rol>` y, en un `PR-REVIEW`, la
+    huella `pr-meta-sha256:` como última línea (así `review_meta_at` no cambia)."""
+    out = body.rstrip() + f"\n\nharness-role: {role}\n"
+    if digest is not None:
+        out += f"\npr-meta-sha256: {digest}\n"
+    return out
+
+
 def allowed_body_path(path: Path) -> bool:
     """Fichero regular, no enlace, bajo `.harness/tmp/` o el temporal del sistema."""
     try:
@@ -314,6 +348,10 @@ def validate_comment(role: str, body: str, head_sha: str) -> None:
         raise Refusal("head-sha", "no se pudo leer la cabeza del PR")
     lines = body.splitlines()
     for n, line in enumerate(lines, start=1):
+        if HUMAN_DECISION_LINE.match(line):
+            raise Refusal("marker-human", f"línea {n}: HUMAN-DECISION sólo lo publica una persona, nunca un rol")
+        if ROLE_LINE_RE.match(line):
+            raise Refusal("role-line", f"línea {n}: la línea harness-role sólo la escribe post_pr_comment.py")
         if META_LINE_RE.match(line):
             raise Refusal("meta-line", f"línea {n}: la huella pr-meta-sha256 sólo la escribe post_pr_comment.py")
     for n, line in enumerate(lines[1:], start=2):
@@ -464,6 +502,9 @@ def pr_facts(pr: dict, account: str, cfg: dict) -> dict:
     sha = pr.get("headSha") or ""
     comments = pr.get("comments") or []
     files = pr.get("files") or []
+    decision = human_decision_index(comments, cfg)
+    # Una decisión humana válida reinicia los topes de QA y de revisión: cuentan los marcadores posteriores.
+    counted = comments if decision is None else comments[decision + 1:]
     verdict = review_verdict_at(comments, sha, account)
     digest = review_meta_at(comments, sha, account)
     meta_changed = (verdict is not None and digest is not None and pr.get("title") is not None
@@ -481,12 +522,95 @@ def pr_facts(pr: dict, account: str, cfg: dict) -> dict:
         "qaRequired": not (pr.get("filesComplete") is True and all_exempt(files, cfg["repo"]["qaExemptPaths"])),
         "qaPassAtHead": qa_pass_at(comments, sha, account),
         "qaFailAtHead": qa_fail_at(comments, sha, account),
-        "qaFailures": qa_failures(comments, account),
+        "qaFailures": qa_failures(counted, account),
+        "humanDecision": (HUMAN_DECISION_RE.match(first_line(comments[decision]["body"]))[1]
+                          if decision is not None else None),
         "verdictAtHead": verdict,
         "metaChangedAfterVerdict": meta_changed,
-        "reviewRounds": review_rounds(comments, account),
+        "reviewRounds": review_rounds(counted, account),
         "specialists": matching_specialists(files, cfg),
     }
+
+
+EXTEND_MAX = 3  # tareas que la fila 22c propone al PO: como los carriles por defecto
+
+
+def _escalated_prs(facts: dict, cfg: dict) -> set[int]:
+    """PR que la fila 4 escala en esta foto (sin `needs-human` todavía)."""
+    limits = cfg["sprint"]
+    return {p["number"] for p in facts.get("prs", []) if "needs-human" not in p["labels"]
+            and (p["qaFailures"] >= limits["maxQaFailures"] or p["reviewRounds"] > limits["maxReviewRounds"])}
+
+
+def blocked_by_people(facts: dict, cfg: dict) -> set[str]:
+    """Tareas abiertas del sprint que esperan a una persona o a algo que nadie va a avanzar (T-260).
+
+    Bloqueada: apartada por el repartidor (`facts["parked"]`); con PR y todos sus PR en `needs-human` (o a punto
+    de escalarse por la fila 4); sin PR y con etiqueta bloqueante no permitida; o sin PR, con diseño `listo` y una
+    dependencia sin hacer de la que ninguna es una tarea abierta del sprint no bloqueada (punto fijo, así una
+    cadena bloqueada al final se bloquea entera). Todo lo demás es lanzable (el PO o el TL lo resuelven).
+    """
+    sprint = facts.get("sprint")
+    if sprint is None:
+        return set()
+    roadmap = {t["id"]: t for t in facts.get("roadmap", [])}
+    open_tasks = [t for t in sprint["tasks"] if roadmap.get(t, {}).get("status") == " "]
+    parked, allow = set(facts.get("parked", [])), set(facts.get("allow", []))
+    designs = facts.get("designs", {})
+    done = {i for i, t in roadmap.items() if t["status"] == "x"}
+    escalated = _escalated_prs(facts, cfg)
+    prs_of: dict[str, list[dict]] = {}
+    for p in facts.get("prs", []):
+        if p.get("task"):
+            prs_of.setdefault(p["task"], []).append(p)
+    blocked: set[str] = set()
+    for t in open_tasks:
+        prs = prs_of.get(t, [])
+        if t in parked:
+            blocked.add(t)
+        elif prs:
+            if all("needs-human" in p["labels"] or p["number"] in escalated for p in prs):
+                blocked.add(t)
+        elif (roadmap[t]["tags"] & backlog.BLOCKING_TAGS) - allow:
+            blocked.add(t)
+    changed = True
+    while changed:
+        changed = False
+        for t in open_tasks:
+            if t in blocked or prs_of.get(t) or designs.get(t) != "listo":
+                continue
+            undone = [d for d in roadmap[t]["deps"] if d not in done]
+            if undone and not any(d in open_tasks and d not in blocked for d in undone):
+                blocked.add(t)
+                changed = True
+    return blocked
+
+
+def extend_candidates(facts: dict) -> list[str]:
+    """Tareas del backlog que la fila 22c propone al PO (T-260), en orden del ROADMAP y como mucho `EXTEND_MAX`.
+
+    `[ ]` fuera del sprint, con todas sus dependencias hechas, sin `#human`/`#hold` (ni con `--allow`),
+    `#gpu`/`#data` sólo con `--allow`, sin PR abierto, sin diseño `bloqueado` y no apartadas.
+    """
+    sprint = facts.get("sprint") or {}
+    in_sprint = set(sprint.get("tasks") or [])
+    allow, parked = set(facts.get("allow", [])), set(facts.get("parked", []))
+    in_pr = {p["task"] for p in facts.get("prs", []) if p.get("task")}
+    designs = facts.get("designs", {})
+    roadmap = facts.get("roadmap", [])
+    done = {t["id"] for t in roadmap if t["status"] == "x"}
+    out = []
+    for t in roadmap:
+        tid = t["id"]
+        if t["status"] != " " or tid in in_sprint or tid in in_pr or tid in parked:
+            continue
+        if designs.get(tid) == "bloqueado" or t["tags"] & {"human", "hold"} or (t["tags"] & backlog.BLOCKING_TAGS) - allow:
+            continue
+        if all(d in done for d in t["deps"]):
+            out.append(tid)
+        if len(out) == EXTEND_MAX:
+            break
+    return out
 
 
 def decide(facts: dict, cfg: dict) -> list[dict]:
@@ -599,10 +723,11 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
         blocked_design = [t for t in open_tasks if designs.get(t) == "bloqueado" and t not in in_pr]
         if blocked_design and not po_busy:
             act("5", "po groom", blocked_design, "el TL marcó el diseño como bloqueado")
+        parked = set(facts.get("parked", []))  # apartadas por el repartidor: la foto no las cuenta como trabajo
         workable = []
         for t in open_tasks:
             task = roadmap[t]
-            if t in in_pr or designs.get(t) == "bloqueado":
+            if t in in_pr or t in parked or designs.get(t) == "bloqueado":
                 continue
             if (task["tags"] & backlog.BLOCKING_TAGS) - allow:
                 continue
@@ -615,9 +740,14 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
                  and all(d in done for d in roadmap[t]["deps"])]
         if ready:
             act("21", "dev", ready[:1], "diseño listo y dependencias hechas", allItems=list(ready))
-        stuck = [t for t in open_tasks if t not in workable]
-        if open_tasks and not workable and not po_busy and not [p for p in prs if p["task"] in open_tasks]:
-            act("22b", "po groom", stuck, "todo lo abierto del sprint espera a un humano o a una etiqueta")
+        if open_tasks and not po_busy and set(open_tasks) <= blocked_by_people(facts, cfg):
+            candidates = extend_candidates(facts)
+            if candidates:
+                act("22c", "po extend", candidates, "todo lo abierto del sprint espera a una persona: "
+                    "el PO amplía el sprint con las siguientes elegibles del backlog")
+            else:
+                act("22b", "po groom", open_tasks, "todo lo abierto del sprint espera a un humano o a una "
+                    "etiqueta y no hay nada elegible que añadir")
 
     pending = [p["number"] for p in prs if p["checks"] == "pending"]
     if pending:
@@ -626,7 +756,7 @@ def decide(facts: dict, cfg: dict) -> list[dict]:
 
     # El sprint vencido (22) va antes de empezar trabajo nuevo (20, 21): lo que quede pasa al siguiente sprint.
     order = ["1", "2", "4", "3", "5", "7/11", "9", "12", "12b", "13", "13b", "14", "15", "19",
-             "22", "20", "21", "22b", "23", "24"]
+             "22", "20", "21", "22c", "22b", "23", "24"]
     acts.sort(key=lambda a: order.index(a["row"]))
     return acts
 

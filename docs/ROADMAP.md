@@ -2002,8 +2002,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
   **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
   `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
-- [ ] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
+- [x] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
   Alta (usuario, 2026-12-14, SCRUM-152).
+  **Estado del desarrollador (2026-12-14):** código, tests y METHODOLOGY hechos; `[~]` porque la sesión del desarrollador
+  no tiene permiso de escritura en `.claude/` y faltan 4 ediciones a mano (`repo.humanAccounts` en
+  `.claude/harness.json` y la fila 22c / modo `extend` / `--parked` en `sprint.md`, `po.md` y `product-owner.md`; el
+  texto exacto está en `docs/progress/T-260.md`). Con ellas aplicadas pasa a `[x]`.
+  **Actualización (2026-12-14):** las ediciones de `.claude/` (incluida `repo.humanAccounts` en `.claude/harness.json`
+  y las de `sprint.md`, `po.md` y `product-owner.md`) ya se aplicaron en este PR por decisión del usuario (commits
+  33b0b1a y 2f5856d); no queda nada pendiente.
   **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario, la primera de las tareas añadidas el
   2026-12-14: es la causa de que el bucle se pare con trabajo disponible. Sólo toca el harness (`snapshot.py`,
   `harnesslib.py`, la tabla de decisión y sus tests), no `players.py` ni CI; si coincide en ficheros con T-152

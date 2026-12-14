@@ -320,7 +320,11 @@ def test_regroomed_uses_when_the_groom_reached_the_base(tmp_path):
 def test_blocking_tags_are_not_worked_unless_allowed():
     sp = {**SPRINT, "tasks": ["T-004"]}
     s = first(facts(sprint=sp))
-    assert s["action"] == "po groom"
+    # T-260: con elegibles en el backlog (T-002) el PO amplía el sprint; sin ellas, groom como antes.
+    assert (s["row"], s["action"], s["items"]) == ("22c", "po extend", ["T-002"])
+    only_gpu = [t for t in hl.backlog.parse(ROADMAP) if t["id"] in ("T-001", "T-004")]
+    s = first(facts(sprint=sp, roadmap=only_gpu))
+    assert (s["row"], s["action"]) == ("22b", "po groom")
     s = first(facts(sprint=sp, allow=["gpu"]))
     assert (s["action"], s["items"]) == ("tl design", ["T-004"])
 
