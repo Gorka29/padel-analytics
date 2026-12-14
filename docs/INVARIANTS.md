@@ -51,6 +51,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
   posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+- **Trayectorias suavizadas** — las estadísticas de jugador (F1, T-011 en adelante) leen `SmoothedTrack`, no
+  `PlayerTrack` crudo. El suavizado sólo rellena huecos de hasta `max_gap_s` (en segundos, con `t` real) con
+  observación a ambos lados y dentro del mismo tramo, y los marca en `interpolated`; nunca extrapola antes del primer ni
+  después del último observado; un hueco largo o un salto imposible corta el tramo (`segments`) y queda NaN. Un tramo
+  de hasta `max_gap_s` con salto imposible a ambos lados (atípico del detector) se descarta como ausente, nunca sale
+  como observado. Nada se suma ni se interpola a través de un corte. — `src/padel/tracking/smoothing.py`; T-010. —
+  Violación: rellenar un hueco de 1 s, una posición antes de que arranque el tracker, un fotograma rellenado sin marca,
+  un atípico de un fotograma entre dos saltos devuelto tal cual, o una distancia que cruza un corte de tramo.
 - **Corrección geométrica de intercambios entre compañeros** — **apagada por defecto** (`swap_geo=False`): con la
   configuración por defecto no se ejecuta ningún camino geométrico nuevo y la salida es la de antes de T-253. Encenderla
   por defecto exige medida sobre movimiento real (B-02, T-259), no el banco sintético. **Si `swap_geo`**: al cerrarse
