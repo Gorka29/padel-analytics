@@ -570,6 +570,7 @@ def test_sc_b1_track_ours_mide_result_con_swap_geo(f3b_seed1, monkeypatch):
 def test_sc_b2_sin_swap_geo_result_igual_a_update(f3b_seed1, monkeypatch):
     calib, frames = f3b_seed1
     upd, res = _reference(calib, frames)
+    assert len(res.frames) == len(frames) == 720
     _patch_track_ours(monkeypatch, calib)
     pred = b02.track_ours(None, frames, 0.0)
     for k, fd in enumerate(frames):
@@ -582,6 +583,7 @@ def test_sc_b2_sin_swap_geo_result_igual_a_update(f3b_seed1, monkeypatch):
 def test_sc_b3_contador_de_fotogramas_provisionales(f3b_seed1, monkeypatch):
     calib, frames = f3b_seed1
     upd, res = _reference(calib, frames, swap_geo=True)
+    assert len(res.frames) == len(frames) == 720
     n = sum(not _same(_row_update(upd[k]), _res_row(res, k)) for k in range(len(frames)))
     assert n > 0
     _patch_track_ours(monkeypatch, calib, swap_geo=True)
