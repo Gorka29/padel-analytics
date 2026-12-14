@@ -7,16 +7,18 @@ import numpy as np
 import pytest
 
 from padel.detections_io import (
+    TRACK_ID_MISSING,
     VERSION,
     DetectionsFormatError,
     DetectionsHeader,
     DetectionsWriter,
     iter_detections,
+    read_detection_columns,
     read_detections,
     write_detections,
 )
 from padel.sim import Camera, make_frames, simulate_ball
-from padel.types import FrameDetections, PlayerDetection
+from padel.types import BallDetection, FrameDetections, PlayerDetection
 
 HEADER = DetectionsHeader(fps=30.0, image_size=(1280, 720), meta={"detector": "sim", "commit": "abc"})
 
@@ -262,3 +264,259 @@ def test_gzip_renamed_as_plain_is_a_format_error(tmp_path):
     (tmp_path / "x.jsonl").write_bytes((tmp_path / "d.jsonl.gz").read_bytes())
     with pytest.raises(DetectionsFormatError, match="línea 1"):
         read_detections(tmp_path / "x.jsonl")
+
+
+# --- lectura columnar (T-029) -------------------------------------------------------------------
+
+def _pl(x=1.0, conf=0.9, kps=None, emb=None, tid=None):
+    return PlayerDetection((x, 2.0, x + 10, 22.0), conf, keypoints=kps, embedding=emb, track_id=tid)
+
+
+def _kps(rng, k=17):
+    return [tuple(float(x) for x in rng.uniform(0, 700, 2)) + (float(rng.uniform()),) for _ in range(k)]
+
+
+def _mixed_file(tmp_path, name):
+    """Sim (pelota con huecos, persona fuera de pista, keypoints/embedding en 1 de cada 3) más
+    fotogramas a mano: sin jugadores (`[]` y clave ausente), sin pelota, jugador sin keypoints junto
+    a otro con ellos, `track_id` presente y ausente."""
+    rng = np.random.default_rng(3)
+    frames = _frames(30)
+    n = frames[-1].frame + 1
+    ball = BallDetection(10.0, 20.0, 0.7)
+    frames += [
+        FrameDetections(n, n / 30, [], None),
+        FrameDetections(n + 1, (n + 1) / 30, [], ball),
+        FrameDetections(n + 2, (n + 2) / 30, [_pl(5, kps=_kps(rng), emb=[0.5] * 8, tid=2), _pl(50, tid=None)], ball),
+        FrameDetections(n + 3, (n + 3) / 30, [_pl(7, tid=9), _pl(8, kps=_kps(rng), tid=0)], None),
+    ]
+    p = tmp_path / name
+    write_detections(p, HEADER, frames)
+    raw = (b"" if name.endswith(".gz") else None)
+    line = json.dumps({"frame": n + 10, "t": 1.5, "ball": None}) + "\n"  # clave `players` ausente
+    if raw is None:
+        p.write_text(p.read_text() + line)
+    else:
+        with gzip.open(p, "rt") as f:
+            text = f.read()
+        with gzip.open(p, "wt") as f:
+            f.write(text + line)
+    return p
+
+
+@pytest.mark.parametrize("name", ["d.jsonl", "d.jsonl.gz"])
+def test_columns_round_trip_equals_row_reader(tmp_path, name):  # SC1
+    p = _mixed_file(tmp_path, name)
+    header, frames = read_detections(p)
+    cols = read_detection_columns(p)
+    assert cols.header == header
+    assert cols.to_frames() == frames
+    assert len(cols) == len(frames)
+    assert cols.player_start[-1] == sum(len(f.players) for f in frames)
+    assert np.all(np.diff(cols.player_start) >= 0)
+    assert not cols.truncated
+    assert any(not f.players for f in frames) and any(f.ball is None for f in frames)
+    assert cols.frame_detections(len(frames) - 2) == frames[-2]
+
+
+def test_columns_arrays_match_row_reader(tmp_path):  # SC2
+    p = _mixed_file(tmp_path, "d.jsonl")
+    _, frames = read_detections(p)
+    c = read_detection_columns(p)
+    n, m = len(frames), sum(len(f.players) for f in frames)
+    shapes = {"frames": ((n,), np.int64), "t": ((n,), np.float64), "ball_uv": ((n, 2), np.float64),
+              "ball_conf": ((n,), np.float64), "has_ball": ((n,), np.bool_),
+              "player_start": ((n + 1,), np.int64), "player_frame": ((m,), np.int64),
+              "bbox": ((m, 4), np.float64), "player_conf": ((m,), np.float64),
+              "keypoints": ((m, 17, 3), np.float64), "has_keypoints": ((m,), np.bool_),
+              "embedding": ((m, 8), np.float64), "has_embedding": ((m,), np.bool_),
+              "track_id": ((m,), np.int64), "has_track_id": ((m,), np.bool_)}
+    for name, (shape, dtype) in shapes.items():
+        a = getattr(c, name)
+        assert a.shape == shape and a.dtype == dtype, name
+        assert not a.flags.writeable, name
+    for i, f in enumerate(frames):
+        assert c.frames[i] == f.frame and c.t[i] == f.t and c.has_ball[i] == (f.ball is not None)
+        if f.ball is None:
+            assert np.isnan(c.ball_uv[i]).all() and np.isnan(c.ball_conf[i])
+        else:
+            assert tuple(c.ball_uv[i]) == (f.ball.u, f.ball.v) and c.ball_conf[i] == f.ball.conf
+        sl = c.players_of(i)
+        assert sl.stop - sl.start == len(f.players)
+        for j, pl in zip(range(sl.start, sl.stop), f.players):
+            assert c.player_frame[j] == i
+            assert tuple(c.bbox[j]) == pl.bbox and c.player_conf[j] == pl.conf
+            assert c.has_keypoints[j] == (pl.keypoints is not None)
+            if pl.keypoints is None:
+                assert np.isnan(c.keypoints[j]).all()
+            else:
+                assert np.array_equal(c.keypoints[j], np.array(pl.keypoints), equal_nan=True)
+            assert c.has_embedding[j] == (pl.embedding is not None)
+            if pl.embedding is None:
+                assert np.isnan(c.embedding[j]).all()
+            else:
+                assert np.array_equal(c.embedding[j], np.array(pl.embedding))
+            assert c.has_track_id[j] == (pl.track_id is not None)
+            assert c.track_id[j] == (TRACK_ID_MISSING if pl.track_id is None else pl.track_id)
+    assert c.has_keypoints.any() and not c.has_keypoints.all() and (c.track_id == 0).any()
+    assert (c.track_id == TRACK_ID_MISSING).any() and (c.track_id == 9).any()
+
+
+def _write_raw(tmp_path, lines, head=None):
+    p = tmp_path / "bad.jsonl"
+    p.write_text("\n".join([head if head is not None else json.dumps(HEADER.to_dict()), *lines]) + "\n")
+    return p
+
+
+def _fr(frame=0, **kw):
+    return json.dumps({"frame": frame, "t": frame / 30, "players": [], "ball": None, **kw})
+
+
+_PLAYER = {"bbox": [1, 2, 3, 4], "conf": 0.5}
+_BAD_FILES = {
+    "empty": ("", []), "no_format": ("{}", []), "list_header": ("[1]", []), "other": ('{"format":"otra","version":1}', []),
+    "not_json": ("no es json", []), "nan_fps": ('{"format":"padel-detections","version":1,"fps":NaN,"image_size":[1,1]}', []),
+    "newer": (json.dumps({**HEADER.to_dict(), "version": VERSION + 1}), []),
+    "corrupt_middle": (None, [_fr(0), "{roto", _fr(2)]),
+    "order": (None, [_fr(5), _fr(4)]),
+    "bbox3": (None, [_fr(0, players=[{"bbox": [1, 2, 3], "conf": 0.5}])]),
+    "tid_str": (None, [_fr(0, players=[{**_PLAYER, "track_id": "3"}])]),
+    "tid_float": (None, [_fr(0, players=[{**_PLAYER, "track_id": 2.5}])]),
+    "tid_bool": (None, [_fr(0, players=[{**_PLAYER, "track_id": True}])]),
+    "null": (None, ["null"]), "list": (None, ["[1]"]), "t_nan": (None, ['{"frame": 0, "t": NaN}']),
+    "kp_short": (None, [_fr(0, players=[{**_PLAYER, "keypoints": [[1, 2]]}])]),
+    "no_conf": (None, [_fr(0, players=[{"bbox": [1, 2, 3, 4]}])]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_BAD_FILES))
+def test_columns_fail_like_row_reader(tmp_path, case):  # SC3
+    head, lines = _BAD_FILES[case]
+    p = _write_raw(tmp_path, lines, head)
+    with pytest.raises(DetectionsFormatError) as row:
+        read_detections(p)
+    with pytest.raises(DetectionsFormatError) as col:
+        read_detection_columns(p)
+    assert str(col.value) == str(row.value)
+    with pytest.raises(DetectionsFormatError) as col2:
+        read_detection_columns(p, allow_truncated=True)  # línea corrupta con salto de línea: error siempre
+    assert str(col2.value) == str(row.value)
+
+
+def test_columns_gzip_renamed_as_plain(tmp_path):  # SC3
+    write_detections(tmp_path / "d.jsonl.gz", HEADER, _frames(3))
+    (tmp_path / "x.jsonl").write_bytes((tmp_path / "d.jsonl.gz").read_bytes())
+    with pytest.raises(DetectionsFormatError) as row:
+        read_detections(tmp_path / "x.jsonl")
+    with pytest.raises(DetectionsFormatError) as col:
+        read_detection_columns(tmp_path / "x.jsonl")
+    assert str(col.value) == str(row.value)
+
+
+def test_columns_truncated_last_line(tmp_path):  # SC4
+    p = tmp_path / "d.jsonl"
+    write_detections(p, HEADER, _frames(10))
+    p.write_text(p.read_text() + '{"frame": 10, "t": 0.33, "players": [{"bbox": [1, 2')
+    with pytest.raises(DetectionsFormatError, match="línea 12"):
+        read_detection_columns(p)
+    with pytest.warns(UserWarning, match="truncado"):
+        cols = read_detection_columns(p, allow_truncated=True)
+    with pytest.warns(UserWarning):
+        _, frames = read_detections(p, allow_truncated=True)
+    assert cols.truncated and len(cols) == 10
+    assert len(cols.t) == len(cols.frames) == len(cols.player_start) - 1
+    assert cols.to_frames() == frames
+
+
+def test_columns_interrupted_gzip(tmp_path):  # SC4
+    p = tmp_path / "d.jsonl.gz"
+    w = DetectionsWriter(p, HEADER, flush_every=20)
+    w.__enter__()
+    for fd in _frames(60)[:50]:
+        w.write(fd)
+    w._gz.fileobj.flush()
+    raw = p.read_bytes()
+    w.__exit__(None, None, None)
+    cut = tmp_path / "cut.jsonl.gz"
+    cut.write_bytes(raw)
+    with pytest.raises(DetectionsFormatError, match="cortado"):
+        read_detection_columns(cut)
+    with pytest.warns(UserWarning, match="truncado"):
+        cols = read_detection_columns(cut, allow_truncated=True)
+    with pytest.warns(UserWarning):
+        _, frames = read_detections(cut, allow_truncated=True)
+    assert cols.truncated and len(cols) == 40
+    assert len(cols.t) == len(cols.frames) == len(cols.player_start) - 1
+    assert cols.to_frames() == frames
+
+
+def test_columns_header_only(tmp_path):  # SC5a
+    p = _write_raw(tmp_path, [])
+    c = read_detection_columns(p)
+    assert len(c) == 0 and c.player_start.tolist() == [0]
+    assert c.keypoints.shape == (0, 0, 3) and c.embedding.shape == (0, 0) and c.bbox.shape == (0, 4)
+    assert c.ball_uv.shape == (0, 2) and c.to_frames() == []
+
+
+def _kp_line(frame, k, emb=None):
+    pl = {**_PLAYER, "keypoints": [[1, 2, 0.5]] * k}
+    if emb is not None:
+        pl["embedding"] = [0.1] * emb
+    return _fr(frame, players=[pl])
+
+
+def test_columns_keypoint_count_must_be_constant(tmp_path):  # SC5b
+    p = _write_raw(tmp_path, [_kp_line(0, 17), _kp_line(1, 5)])
+    with pytest.raises(DetectionsFormatError, match=r"línea 3.*5 keypoints.*17"):
+        read_detection_columns(p)
+
+
+def test_columns_embedding_size_must_be_constant(tmp_path):  # SC5c
+    p = _write_raw(tmp_path, [_kp_line(0, 17, 8), _kp_line(1, 17, 4)])
+    with pytest.raises(DetectionsFormatError, match=r"línea 3.*4.*8"):
+        read_detection_columns(p)
+
+
+def test_columns_without_embeddings(tmp_path):  # SC5d
+    p = _mixed_file(tmp_path, "d.jsonl")
+    _, frames = read_detections(p)
+    c = read_detection_columns(p, embeddings=False)
+    assert c.embedding.shape == (len(c.bbox), 0) and not c.has_embedding.any()
+    for f in frames:
+        for pl in f.players:
+            pl.embedding = None
+    assert c.to_frames() == frames
+
+
+def test_columns_int64_overflow_is_format_error(tmp_path):  # SC5e
+    p = _write_raw(tmp_path, [_fr(0, players=[{**_PLAYER, "track_id": 2**63}])])
+    with pytest.raises(DetectionsFormatError, match="línea 2"):
+        read_detection_columns(p)
+    p = _write_raw(tmp_path, [_fr(2**63)])
+    with pytest.raises(DetectionsFormatError, match="línea 2"):
+        read_detection_columns(p)
+
+
+def test_columns_null_in_bbox_is_not_a_nan(tmp_path):  # SC5f
+    p = _write_raw(tmp_path, [_fr(0, players=[{"bbox": [1, None, 3, 4], "conf": 0.5}])])
+    with pytest.raises(DetectionsFormatError, match="línea 2"):
+        read_detection_columns(p)
+
+
+def test_columns_failed_last_line_keeps_columns_aligned(tmp_path):  # decisión 3
+    p = tmp_path / "d.jsonl"
+    write_detections(p, HEADER, _frames(5))
+    # primer jugador válido (con keypoints) y segundo con bbox roto, última línea sin salto de línea:
+    # no debe quedar nada del fotograma a medias
+    p.write_text(p.read_text() + '{"frame": 5, "t": 0.2, "players": [{"bbox": [1, 2, 3, 4], "conf": 0.5, '
+                 '"keypoints": [[1, 2, 3]]}, {"bbox": [1, 2, 3], "conf": 0.5}]}')
+    with pytest.warns(UserWarning):
+        c = read_detection_columns(p, allow_truncated=True)
+    assert len(c) == 5 and len(c.bbox) == c.player_start[-1] == len(c.keypoints) == len(c.player_conf)
+    # sin jugadores con keypoints antes, el K del fotograma descartado tampoco se queda fijado
+    q = _write_raw(tmp_path, [])
+    q.write_text(q.read_text() + '{"frame": 0, "t": 0.0, "players": [{"bbox": [1, 2, 3, 4], "conf": 0.5, '
+                 '"keypoints": [[1, 2, 3]]}, {"bbox": [1, 2, 3], "conf": 0.5}]}')
+    with pytest.warns(UserWarning):
+        c = read_detection_columns(q, allow_truncated=True)
+    assert len(c) == 0 and c.keypoints.shape == (0, 0, 3)
