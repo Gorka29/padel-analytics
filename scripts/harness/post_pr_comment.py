@@ -12,7 +12,8 @@ inyectado) publique un marcador por accidente; no es un control de identidad ent
 
 A un `PR-REVIEW` el script le añade al final la línea `pr-meta-sha256: <huella>` del título y cuerpo del PR en
 ese momento (la foto relanza la revisión si cambian con la misma cabeza); el cuerpo se publica por stdin y
-`validate_comment` rechaza esa línea escrita a mano.
+`validate_comment` rechaza esa línea escrita a mano. A todo comentario le añade `harness-role: <rol>` (penúltima
+línea en un `PR-REVIEW`) y rechaza `HUMAN-DECISION`: esa decisión sólo la publica una persona (T-260).
 
 El cuerpo debe ser un fichero regular bajo `.harness/tmp/` o el directorio temporal del sistema, y sólo se
 publica en `repo.github`. Salida: 0 publicado; 1 negativa (`FAIL <code>: …`).
@@ -43,9 +44,11 @@ def main():
     pr = run.gh_json("pr", "view", str(a.number), "--repo", repo, "--json", "headRefOid,title,body") or {}
     head = pr.get("headRefOid")
     hl.validate_comment(a.role, body, head or "")
-    if a.role == "pr-review" and hl.parse_marker(body) is not None:
-        # Huella del título y cuerpo que el revisor vio (T-252): la añade el script, nunca el revisor.
-        body = body.rstrip() + f"\n\npr-meta-sha256: {hl.meta_digest(pr.get('title'), pr.get('body'))}\n"
+    # Huella del título y cuerpo que el revisor vio (T-252) y línea `harness-role` (T-260): las añade el
+    # script, nunca el autor del cuerpo.
+    digest = (hl.meta_digest(pr.get("title"), pr.get("body"))
+              if a.role == "pr-review" and hl.parse_marker(body) is not None else None)
+    body = hl.compose_comment(a.role, body, digest)
     run.run(["gh", "pr", "comment", str(a.number), "--repo", repo, "--body-file", "-"], input=body)
     print(f"post_pr_comment: publicado en #{a.number} como {a.role} (cabeza {head[:12]})")
     return 0

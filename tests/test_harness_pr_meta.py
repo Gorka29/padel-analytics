@@ -130,7 +130,9 @@ def test_sc11_pr_review_gets_the_fingerprint_of_title_and_body_via_stdin(gh):
     assert r.returncode == 0, r.stderr
     (c,) = comments(gh)
     assert c["argv"] == ["pr", "comment", "7", "--repo", REPO, "--body-file", "-"]
-    assert c["stdin"] == f.read_text() + f"\npr-meta-sha256: {D('T-002: algo', 'línea 1' + chr(10) + 'línea 2')}\n"
+    # T-260: `harness-role` va antes de la huella, que sigue siendo la última línea.
+    assert c["stdin"] == (f.read_text() + "\nharness-role: pr-review\n"
+                          + f"\npr-meta-sha256: {D('T-002: algo', 'línea 1' + chr(10) + 'línea 2')}\n")
     assert c["stdin"].rstrip("\n").splitlines()[-1] == f"pr-meta-sha256: {D('T-002: algo', 'línea 1' + chr(10) + 'línea 2')}"
     # la huella publicada la entiende la foto
     assert hl.review_meta_at([{"author": "x", "body": c["stdin"]}], HEAD, "x") == D(
@@ -142,7 +144,7 @@ def test_sc11_other_roles_and_plain_review_text_get_no_fingerprint(gh):
     f = gh.file("d.md", "Ronda hecha\n")
     assert gh.run(POST, "dev", 7, f).returncode == 0
     (c,) = comments(gh)
-    assert c["stdin"] == "Ronda hecha\n"
+    assert c["stdin"] == "Ronda hecha\n\nharness-role: dev\n"
     assert "pr-meta-sha256" not in c["stdin"]
     assert c["argv"] == ["pr", "comment", "7", "--repo", REPO, "--body-file", "-"]
 

@@ -185,6 +185,7 @@ class Dispatcher:
         self.last_result: dict[str, str] = {}
         self.human_notified: set[tuple[int, str]] = set()  # (PR, cabeza) ya avisados por `needs-human`
         self.last_snap_error: str | None = None
+        self.last_facts: dict = {}  # `facts` de la última foto buena (para `BLOCKED.md`)
         self.merge_pending = False
         self.hold_since: float | None = None  # desde cuándo espera el CI de la base tras el merge
         self.hold_reason = "el CI de la base aún no ha terminado"
@@ -284,15 +285,20 @@ class Dispatcher:
 
     # ------------------------------------------------------------ foto
 
+    def snapshot_argv(self) -> list[str]:
+        """Orden de la foto: lleva `--allow` y las tareas apartadas (`--parked`, T-260)."""
+        cmd = [str(self.root / ".venv/bin/python"), str(self.root / "scripts/harness/snapshot.py"), "--json"]
+        cmd += ["--allow", self.allow] if self.allow else []
+        parked = core.parked_tasks(self.st)
+        return cmd + (["--parked", ",".join(parked)] if parked else [])
+
     def take_snapshot(self) -> tuple[dict | None, str]:
         """(foto o None, huella global). Una foto fallida tiene su propia huella, estable mientras falle."""
         refs = self.git_out("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes")
         if self.k.snapshot_cmd:
             cmd, shell = self.k.snapshot_cmd, True
         else:
-            cmd = [str(self.root / ".venv/bin/python"), str(self.root / "scripts/harness/snapshot.py"), "--json"]
-            cmd += ["--allow", self.allow] if self.allow else []
-            shell = False
+            cmd, shell = self.snapshot_argv(), False
         try:
             p = subprocess.run(cmd, shell=shell, cwd=self.root, check=False, capture_output=True, text=True, timeout=600)
             if p.returncode != 0:
@@ -305,7 +311,8 @@ class Dispatcher:
             self.log(f"foto fallida: {self.last_snap_error}")
             return None, "snapshot-error\n" + refs
         self.last_snap_error = None
-        self.notify_human_prs(snap.get("facts") or {})
+        self.last_facts = snap.get("facts") or {}
+        self.notify_human_prs(self.last_facts)
         return snap, core.global_fingerprint(snap, refs)
 
     def notify_human_prs(self, facts: dict) -> None:
@@ -327,7 +334,7 @@ class Dispatcher:
                 out.setdefault(m.group(1), sha)
         return out
 
-    def passthrough(self, actions: list[dict]) -> None:
+    def passthrough(self, actions: list[dict], facts: dict | None = None) -> None:
         """Filas de paso (4 y 13b) con `pr_labels.py` en la carpeta principal. La 1 ya la cubre el arranque."""
         py = self.root / ".venv/bin/python"
         script = self.root / "scripts/harness/pr_labels.py"
@@ -344,6 +351,34 @@ class Dispatcher:
                     self.log(f"{desc} → " + ("ok" if p.returncode == 0 else f"falló ({p.returncode}) {tail}"))
                 except (OSError, subprocess.SubprocessError) as e:
                     self.log(f"{desc} → falló ({e})")
+                    continue
+                if a.get("row") == "4" and p.returncode == 0:
+                    self.comment_needs_human(item, a.get("why") or "", facts or {})
+
+    def comment_needs_human(self, number, why: str, facts: dict) -> None:
+        """Deja en el PR el motivo del `needs-human` y cómo seguir (T-260): registro visible en GitHub.
+
+        Un fallo se anota y nunca para el bucle.
+        """
+        head = next((p.get("headSha") or "" for p in facts.get("prs") or [] if str(p.get("number")) == str(number)),
+                    "")
+        body = (f"Este PR pasa a `needs-human`: {why or 'el harness lo escala a una persona'}.\n\n"
+                "Para seguir: una persona publica un comentario cuya primera línea sea `HUMAN-DECISION <sha>` "
+                "(la cabeza que ha revisado; el resto del texto, el motivo) y quita `needs-human`. La decisión "
+                "reinicia la cuenta de fallos de QA y de rondas de revisión (METHODOLOGY.md).\n")
+        tmp = self.state_dir / "tmp"
+        path = tmp / f"needs-human-{number}-{head[:12] or 'sin-cabeza'}.md"
+        desc = f"de paso fila 4: comentario en el PR {number}"
+        try:
+            tmp.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+            p = subprocess.run([str(self.root / ".venv/bin/python"),
+                                str(self.root / "scripts/harness/post_pr_comment.py"), "sprint", str(number),
+                                str(path)], cwd=self.root, check=False, capture_output=True, text=True, timeout=120)
+            tail = ((p.stderr or p.stdout or "").strip().splitlines() or [""])[-1][:200]
+            self.log(f"{desc} → " + ("ok" if p.returncode == 0 else f"falló ({p.returncode}) {tail}"))
+        except (OSError, subprocess.SubprocessError) as e:
+            self.log(f"{desc} → falló ({e})")
 
     # ------------------------------------------------------------ lanzar y recoger
 
@@ -363,6 +398,8 @@ class Dispatcher:
             log_path = self.logs / f"{name}-{self.n}.jsonl"
         prompt = "/sprint next" + (f" --item {c.item}" if c.item else "") + f" --row {c.row}"
         prompt += f" --allow {self.allow}" if self.allow else ""
+        parked = core.parked_tasks(self.st)
+        prompt += f" --parked {','.join(parked)}" if parked else ""
         argv = [self.k.claude_bin, "-p", prompt, "--permission-mode", self.k.permission_mode,
                 "--output-format", "stream-json", "--verbose"]
         argv += ["--model", self.k.model] if self.k.model else []
@@ -584,7 +621,7 @@ class Dispatcher:
         facts = snap.get("facts") or {}
         self.ci_prs = sorted({i for a in snap["actions"] if a.get("row") == "23" for i in a.get("items") or []},
                              key=str)
-        self.passthrough(snap["actions"])
+        self.passthrough(snap["actions"], facts)
         item_fps = core.item_fingerprints(facts, self.branch_shas())
         for key in sorted(self.pending_park):
             self.park_task(key, self.fp_of(key, item_fps, gfp))
@@ -655,8 +692,9 @@ class Dispatcher:
             lines.append(f"- {key}{mark}: {self.last_result.get(key, '(sin RESULT)')}")
         if not keys:
             lines.append("- (ningún paso todavía)")
-        lines += ["", (f"Arréglalo: el repartidor lo detecta solo (cada {self.k.park_sleep:g} s) y sigue. "
-                       "Para pararlo: touch .harness/STOP"), ""]
+        lines += [""] + core.blocked_report(self.last_facts, core.parked_tasks(self.st))
+        lines += [(f"Arréglalo: el repartidor lo detecta solo (cada {self.k.park_sleep:g} s) y sigue. "
+                   "Para pararlo: touch .harness/STOP"), ""]
         try:
             self.blocked.write_text("\n".join(lines))
         except OSError as e:
