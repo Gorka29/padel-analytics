@@ -1309,7 +1309,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F1 — Analítica de jugadores (en espera de la baseline)
 
-- [ ] T-010 — Suavizado de trayectorias e interpolación de huecos cortos de jugadores (deps: T-002)
+- [x] T-010 — Suavizado de trayectorias e interpolación de huecos cortos de jugadores (deps: T-002)
   **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
   esperando decisiones). Desbloquea toda F1 (T-011–T-015, las estadísticas de jugador que ve el usuario), es CPU
   pura y va en un módulo aparte: no toca `src/padel/tracking/players.py` ni sus tests, así que no choca con T-253.
