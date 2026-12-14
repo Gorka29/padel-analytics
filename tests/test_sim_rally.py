@@ -68,6 +68,7 @@ def check_sc1(r):
         k = round(h.t * r.fps)
         d = float(np.hypot(*(r.players_xy[h.player][k] - np.array(h.xyz[:2]))))
         assert d <= 1.0, (r.seed, h, d)
+        assert h.xyz == tuple(float(c) for c in r.ball_xyz[k]), (r.seed, h)  # el golpe está donde la pelota
 
 
 def check_sc2(r):
@@ -157,28 +158,10 @@ def test_to_meta_ida_y_vuelta_por_json_con_rally_a_mano():
 
 # ---------------------------------------------------------------------------- (a)-(c) con 100 semillas
 
-def test_sc1_golpe_cerca_del_jugador():
-    for r in _hundred()[0]:
-        check_sc1(r)
+# Las 100 semillas se recorren UNA sola vez (un único test, `test_sc1_a_sc9t_cien_semillas`): con xdist cada
+# worker regenera lo que usa, y repartir SC1-SC7 en tests sueltos multiplicaba el coste (T-257).
 
-
-def test_sc2_parejas_alternan():
-    for r in _hundred()[0]:
-        check_sc2(r)
-
-
-def test_sc3_un_bote_entre_golpes():
-    for r in _hundred()[0]:
-        check_sc3(r)
-
-
-def test_sc4_red_y_pista():
-    for r in _hundred()[0]:
-        check_sc4(r)
-
-
-def test_sc5_cuatro_causas_y_ganador():
-    rallies = _hundred()[0]
+def _sc5_cuatro_causas_y_ganador(rallies):
     counts = {c: sum(r.end_cause == c for r in rallies) for c in END_CAUSES}
     assert all(n >= 5 for n in counts.values()), counts
     for r in rallies:
@@ -191,8 +174,8 @@ def test_sc5_cuatro_causas_y_ganador():
         assert r.end_cause in END_CAUSES
 
 
-def test_sc5_evento_causa_coherente():
-    for r in _hundred()[0]:
+def _sc5_evento_causa_coherente(rallies):
+    for r in rallies:
         cause_kind = {"net": "net", "out": "out", "direct_wall": "wall"}.get(r.end_cause, "bounce")
         at_end = [e for e in r.events if abs(e.t - r.t_end) <= EPS and e.kind == cause_kind]
         assert at_end, (r.seed, r.end_cause)
@@ -205,15 +188,10 @@ def test_sc5_evento_causa_coherente():
             assert not any(e.kind == "bounce" and e.t < r.t_end - EPS and e.t > _hits(r)[-1].t for e in r.events)
 
 
-def test_sc6_duracion():
-    for r in _hundred()[0]:
+def _sc6_duracion(rallies):
+    for r in rallies:
         d = r.t_end - _hits(r)[0].t
         assert 2.0 <= d <= 30.0, (r.seed, d)
-
-
-def test_sc7_jugadores_velocidad_y_mitad():
-    for r in _hundred()[0]:
-        check_sc7(r)
 
 
 def test_sc8_misma_semilla_mismo_rally():
@@ -274,10 +252,19 @@ def test_sc9_escritura_y_relectura_con_verdad_en_meta(tmp_path):
     assert sum(f.ball is None for f in r.frames) > 0  # pérdidas del 10 %
 
 
-def test_sc9_pelota_none_por_salir_de_la_imagen_y_tiempo_de_generacion():
-    """Con drop = 0 hay fotogramas sin pelota sólo porque la detección cae fuera de la imagen (SC9);
-    y se mide lo que tarda cada rally con detecciones (SC9t)."""
+def test_sc1_a_sc9t_cien_semillas():
+    """SC1-SC7 sobre las 100 semillas, generadas una sola vez y con detecciones. Con drop = 0 hay fotogramas
+    sin pelota sólo porque la detección cae fuera de la imagen (SC9); se mide lo que tarda cada rally (SC9t)."""
     rallies, times = _hundred(True)
+    for r in rallies:
+        check_sc1(r)
+        check_sc2(r)
+        check_sc3(r)
+        check_sc4(r)
+        check_sc7(r)
+    _sc5_cuatro_causas_y_ganador(rallies)
+    _sc5_evento_causa_coherente(rallies)
+    _sc6_duracion(rallies)
     n_none = sum(f.ball is None for r in rallies for f in r.frames)
     assert n_none > 0
     for r in rallies:

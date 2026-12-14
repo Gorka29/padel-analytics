@@ -486,7 +486,7 @@ def _final_double(rng, fps, p_h, sg):
     if cross is None or cross[1] < NET_HEIGHT + 0.10:
         return None
     _ts, pos, ev = simulate_ball(p_h, v, 5.0, fps)
-    bounces =[e for e in ev if e.kind == "bounce"]
+    bounces = [e for e in ev if e.kind == "bounce"]
     if len(bounces) < 2 or ev[0].kind != "bounce":
         return None
     t2 = bounces[1].t
@@ -691,6 +691,11 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
     una vez; el número de golpes y el saque se vuelven a sortear en cada reinicio (hasta 20) si un
     golpe no se puede muestrear o la duración no cae en [2, 30] s; si aun así falla, `RuntimeError`.
     El saque se simplifica: es el primer golpe en t = 0 (sin cuadro de saque ni bote previo).
+
+    Limitaciones: los compañeros de una pareja se sortean la formación (x ∈ {2,5; 7,5}) en cada golpe, así
+    que se cruzan y se solapan (incluso a 0 m) y cambian de 0 a 7,5 m/s en un fotograma; NO sirve para
+    evaluar la identidad P1-P4 del tracking de jugadores. Tampoco hay globos/remates dirigidos, efecto,
+    rozamiento ni oclusión de la red.
     """
     cam = cam or Camera.default()
     rng = np.random.default_rng([int(seed), 0])
