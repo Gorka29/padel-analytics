@@ -30,7 +30,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   homografía, nunca el centro de la caja. — `tracking/players.py`. — Violación: usar el centro de la bbox.
 - **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
-  intercambios entre compañeros; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
+  intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`) es el único corrector de
+  intercambios; si `swap_geo`, corrige después de la corrección geométrica (ver la regla siguiente, T-253); el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
   `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
   medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
@@ -50,6 +51,20 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
   posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+- **Corrección geométrica de intercambios entre compañeros** — **apagada por defecto** (`swap_geo=False`): con la
+  configuración por defecto no se ejecuta ningún camino geométrico nuevo y la salida es la de antes de T-253. Encenderla
+  por defecto exige medida sobre movimiento real (B-02, T-259), no el banco sintético. **Si `swap_geo`**: al cerrarse
+  un episodio entre compañeros (con o sin descriptores) la geometría decide primero, sólo con posiciones registradas:
+  intercambia las etiquetas desde el punto de cambio cuya continuidad de posición y velocidad (estado ajustado a cada
+  lado, ventana en segundos) mejora en al menos `swap_geo_margin`, y sólo si los dos estaban separados al principio y
+  al final de la ventana (cota inferior a `swap_geo_sep_sigma`·σ). Si no distingue, se abstiene. Después la apariencia
+  decide igual que antes sobre su evidencia reetiquetada. Sin descriptores, el camino es `_update_geo_episodes` y no
+  llama a ningún método de apariencia. Un intercambio geométrico restaura los prototipos como T-249. Sus límites
+  conocidos (semillas peor fuera de F3b) están fijados como techos por celda en un test. — `tracking/players.py`,
+  T-253, ADR-025. — Violación: cambiar la salida con la configuración por defecto, encenderla por defecto sin B-02,
+  subir un techo de la batería «límites conocidos» sin decisión del PO, intercambiar con los dos juntos en un extremo
+  de la ventana (paradas, «coinciden»), ventanas o mínimos en fotogramas fijos, saltarse la decisión de apariencia
+  tras una corrección geométrica, o usar posiciones interpoladas o predichas como medidas.
 
 ## Datos y etapas
 
@@ -203,13 +218,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `repo.humanAccounts` y su cuerpo no lleva la línea `harness-role:` que `post_pr_comment.py` añade a todo comentario
   de un rol; `validate_comment` rechaza `HUMAN-DECISION` en cualquier línea y para cualquier rol, y la línea
   `harness-role:` escrita a mano. Sin `repo.humanAccounts` no reinicia nada. La decisión no aprueba nada: los gates de
-  `merge_pr.py` no la leen. — `scripts/harness/harnesslib.py`, `post_pr_comment.py`; T-260, ADR-025. — Violación:
+  `merge_pr.py` no la leen. — `scripts/harness/harnesslib.py`, `post_pr_comment.py`; T-260, ADR-026. — Violación:
   aceptar la decisión por la cuenta sola (equipo y dueño son la misma), dejar que un rol la publique, o que reinicie
   `qaFailAtHead`/`verdictAtHead`.
 - **El sprint no se para con trabajo en el backlog** — si todas las tareas abiertas del sprint esperan a una persona
   (PR `needs-human`, etiqueta bloqueante, apartadas por el repartidor o dependencias que nadie avanza) y hay elegibles
   sin `#human`/`#hold`, la foto sugiere la fila 22c (`po extend`) antes que la 22b o aparcar. — `harnesslib.decide`,
-  `snapshot.py --parked`; T-260, ADR-025. — Violación: que el repartidor se aparque con candidatas elegibles, o que
+  `snapshot.py --parked`; T-260, ADR-026. — Violación: que el repartidor se aparque con candidatas elegibles, o que
   la 22c meta tareas `#human`/`#hold`.
 
 ## Cambios radicales (los decide el usuario, nunca un agente)

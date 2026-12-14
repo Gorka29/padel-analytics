@@ -74,7 +74,7 @@ Comentarios del PR cuya **primera línea** es el marcador. Sólo cuentan los de 
 `QA-PASS`/`QA-FAIL` sólo del rol `qa` y `PR-REVIEW` sólo del rol `pr-review`, exactamente formados y ligados a la
 cabeza actual, y rechaza un marcador en cualquier otra línea. El guard bloquea `gh pr comment` y `gh pr review`.
 
-**`harness-role` y `HUMAN-DECISION` (T-260, ADR-025).** `post_pr_comment.py` añade a todo comentario la línea
+**`harness-role` y `HUMAN-DECISION` (T-260, ADR-026).** `post_pr_comment.py` añade a todo comentario la línea
 `harness-role: <rol>` (penúltima en un `PR-REVIEW`, para que `pr-meta-sha256:` siga siendo la última), y
 `validate_comment` rechaza `HUMAN-DECISION` en cualquier línea (`FAIL marker-human`) y una línea `harness-role:`
 escrita a mano (`FAIL role-line`). Así un comentario de un rol nunca es una decisión humana, aunque equipo y dueño
@@ -165,7 +165,7 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
   `--allow`, o con diseño `listo` y dependencias que ninguna tarea abierta no bloqueada va a avanzar), no hay PR de
   docs abierto y hay candidatas, la foto sugiere `po extend` con hasta 3 tareas del backlog (`[ ]`, dependencias
   `[x]`, nunca `#human`/`#hold`, sin PR, sin diseño bloqueado, no apartadas). El PO las añade a `sprint.tasks` sin
-  pedir permiso al usuario (decisión delegada, ADR-025) y lo anota en `goal`. Sin candidatas, casa la 22b
+  pedir permiso al usuario (decisión delegada, ADR-026) y lo anota en `goal`. Sin candidatas, casa la 22b
   (`po groom`) y, si el PO tampoco puede, el repartidor se aparca con aviso. El repartidor pasa sus tareas apartadas
   a la foto y al carril con `--parked T-XXX,…` (como `--allow`); un `/sprint next` a mano no las conoce.
 - **Avisos que una persona ve sin abrir el log (T-260).** Al aparcarse: notificación y `.harness/BLOCKED.md`, que
