@@ -556,6 +556,135 @@ def test_h6_unresolved_variables_without_a_clone_pass(cmd):
     assert research(cmd) is None, cmd
 
 
+# ----------------------------------------------------------------------------- ronda 3 (pedida por el usuario)
+
+@pytest.mark.parametrize("cmd", [  # H-A: variable de la misma orden dentro de código en línea
+    "D=/tmp/clone; python -c \"import torch;torch.load('$D/m.pt')\"",
+    "D=/tmp/clone; python -c \"exec(open('$D/run.py').read())\"",
+    "D=/tmp/clone; torch_path=$D/m.pt; python -c \"import torch;torch.load('$torch_path')\"",
+])
+def test_h7_inline_code_with_variables_fails_closed(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [  # H-B: env -C / --chdir cambian el cwd
+    "env -C /tmp/clone python run.py",
+    "env -C /tmp/clone ./run.py",
+    "env -C /tmp/clone make",
+    "env --chdir=/tmp/clone pytest",
+    "env --chdir /tmp/clone python run.py",
+    "env -C/tmp/clone python run.py",
+    "sudo -D /tmp/clone make",
+    "env -C $D python run.py; D=/tmp/clone",
+])
+def test_h7_env_chdir_into_a_clone_is_denied(cmd):
+    assert research(cmd), cmd
+
+
+def test_h7_env_chdir_into_the_repo_or_elsewhere_passes():
+    assert research(f"env -C {R} .venv/bin/pytest -q") is None
+    assert research("env -C /tmp python3 --version", cwd=R, roots=["/tmp/padel-research-clones"]) is None
+
+
+@pytest.mark.parametrize("cmd", [  # H-C: mktemp / git clone hacia variable
+    "d=$(mktemp -d) && git clone https://x $d && cd $d && python setup.py",
+    "d=$(mktemp -d); cd $d; python setup.py",
+    "cd $(mktemp -d) && python x.py",
+    "d=`mktemp -d`; cd $d; ./run.sh",
+    "D=somewhere; git clone https://x $D; cd $D; python setup.py",
+])
+def test_h7_mktemp_and_clone_into_a_variable_count_as_a_clone(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [  # M-1: pushd/popd y formas de pila
+    "pushd /tmp/clone; pushd /; popd; python run.py",
+    "pushd /tmp/clone; pushd /Users; cd +1; python run.py",
+    "cd /tmp/clone; cd /; pushd -0; python run.py",
+    "cd /tmp/clone; cd /; cd ~-; python run.py",
+    "pushd /tmp/clone; popd +0; python run.py",
+    "pushd /tmp/clone; pushd; python run.py",
+])
+def test_h7_directory_stack_forms(cmd):
+    assert research(cmd), cmd
+
+
+def test_h7_popd_back_to_the_repo_passes():
+    assert research("pushd /tmp/clone; popd; .venv/bin/pytest -q") is None
+    assert research("pushd scripts; popd; .venv/bin/pytest -q") is None
+
+
+def test_h7_subshell_cd_does_not_leak_out():  # M-2
+    assert research("cd /tmp/clone && (cd /; true) && python run.py")
+    assert research("(cd /tmp/clone && ls) ; .venv/bin/pytest -q") is None
+    assert research("(cd /tmp/clone && python run.py)")
+
+
+@pytest.mark.parametrize("cmd", [  # M-3: variables en valores de entorno peligrosos
+    "D=/tmp/clone; PYTHONPATH=$D python -c 'import x'",
+    "D=/tmp/clone; env PYTHONPATH=$D python -c 'import x'",
+    "D=/tmp/clone; PATH=$D/bin:$PATH ls",
+])
+def test_h7_dangerous_env_values_with_variables(cmd):
+    assert research(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [  # M-4: envoltorios con la orden en una cadena
+    "tmux new-session 'python /tmp/clone/run.py'",
+    "su -c 'python /tmp/clone/run.py'",
+    "flock /tmp/l -c 'python /tmp/clone/run.py'",
+    "watch 'python /tmp/clone/run.py'",
+    "script -c 'python /tmp/clone/run.py' /dev/null",
+])
+def test_h7_string_wrappers(cmd):
+    assert research(cmd, roots=["/tmp/clone"]), cmd
+
+
+def test_h7_string_wrapper_inside_a_clone_cwd():
+    assert research("tmux new-session 'python run.py'", cwd=C)
+    assert research("tmux new-session 'ls'") is None
+
+
+@pytest.mark.parametrize("cmd", [  # M-5: copiar o enlazar y ejecutar en la misma orden
+    "ln -s /tmp/clone x; cd x; python run.py",
+    "cp /tmp/clone/run.py ./run.py && python run.py",
+    "cp /tmp/clone/run.py ./run.sh && ./run.sh",
+    "cp -r /tmp/clone ./c && cd c && make",
+])
+def test_h7_copy_or_link_then_execute(cmd):
+    assert research(cmd, roots=["/tmp/clone"]), cmd
+
+
+def test_h7_copy_then_read_and_weights_copy_pass():
+    assert research("cp /tmp/clone/run.py ./run.py && cat run.py", roots=["/tmp/clone"]) is None
+    assert research("cp /tmp/clone/w.pt models/w.pt && ls models", roots=["/tmp/clone"]) is None
+
+
+@pytest.mark.parametrize("cmd", [  # LOW: opciones de intérprete con ruta pegada
+    "perl -I/tmp/clone -e 1",
+    "perl -M/tmp/clone/X -e 1",
+])
+def test_h7_interpreter_options_with_attached_paths(cmd):
+    assert research(cmd, roots=["/tmp/clone"]), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    ".venv/bin/pytest -q",
+    ".venv/bin/ruff check src tests scripts/harness",
+    "python3 scripts/harness/doctor.py --offline",
+    f"git -C {R} status",
+    "gh pr view 137",
+    "git commit -m \"$(cat <<'EOF'\nT-152: algo\nEOF\n)\"",
+    "cd /tmp && ls",
+    "env -C scripts ls",
+    "(cd scripts && ls)",
+    "pushd scripts; popd",
+    "PYTHONPATH=src python3 -c 'print(1)'",
+])
+def test_h7_legitimate_commands_still_pass(cmd):
+    assert research(cmd) is None, cmd
+
+
 @pytest.mark.parametrize("payload", [
     '{"tool_input": {"command": null}}', '{"tool_input": {"command": 5}}', '{"tool_input": null}', "[]",
 ])

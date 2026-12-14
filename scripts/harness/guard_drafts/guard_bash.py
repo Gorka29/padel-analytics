@@ -25,10 +25,16 @@ Qué añade a la versión anterior (que sólo reconocía `git push` literal):
 Regla de investigación (T-152, ADR-007, `researcher.md`), `check_research`: deniega ejecutar código de un clon de
 investigación (intérpretes, pip/make/npm/pytest, scripts, git con ganchos) y cargar pickles o pesos de terceros desde
 él. Un clon es cualquier ruta que, tras `realpath`, cae bajo una raíz no confiable (`/tmp`, `$TMPDIR`,
-`HARNESS_RESEARCH_DIRS`, ...) y fuera del repo. Leer (`cat`, `grep`, `git log`) pasa. Límites conocidos: copiar pesos
-del clon al repo (`cp`) pasa (luego frena `load_weights`, ADR-007); `ssh` queda fuera; los subshells `( ... )` no se
-modelan (conservador); una variable desconocida sólo se deniega si la orden ya toca un clon. Sólo biblioteca estándar:
-si importara código editable por el agente, la guarda dejaría de ser de una persona.
+`HARNESS_RESEARCH_DIRS`, ...) y fuera del repo. Leer (`cat`, `grep`, `git log`) pasa. Modela `cd`, `pushd`/`popd`,
+`cd -`/`~-`, subshells `( ... )` (su `cd` no sale), `env -C`/`--chdir` y `sudo -D`. Falla cerrado: `mktemp` o
+`git clone` hacia una variable cuentan como "la orden toca un clon", y entonces `$(`, variables sin resolver (también
+dentro de código en línea y de valores de `PYTHONPATH`/`PATH`...), formas de pila no modeladas (`popd +N`, `pushd -N`)
+y envoltorios que reciben la orden en una cadena (`tmux`, `su -c`, `flock -c`, `watch`, `script -c`) se deniegan.
+Copiar o enlazar un script o directorio del clon (`cp`, `ln`, `mv`, `rsync`, `tar`...) y ejecutar algo después en la
+misma orden se deniega. Límites conocidos: copiar pesos del clon al repo (`cp`) pasa (luego frena `load_weights`,
+ADR-007); `ssh` queda fuera; una variable desconocida sólo se deniega si la orden ya toca un clon; sin analizar
+`${TMPDIR%/}`, `~usuario/..`, rutas armadas por trozos (`D=/tm; ${D}p/...`) ni `os.environ[...]` en código en línea;
+una pipeline `cd x | ...` se trata como `cd` real (conservador). si importara código editable por el agente, la guarda dejaría de ser de una persona.
 """
 
 from __future__ import annotations
@@ -218,6 +224,12 @@ VAR_REF = re.compile(r"\$(?:\{(TMPDIR|HOME|PWD)\}|(TMPDIR|HOME|PWD)(?![A-Za-z0-9
 GLOB_CHARS = re.compile(r"[*?\[]")
 BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 CODE_FLAGS = {"-c", "-e", "-E", "-p", "--eval", "--print", "--command"}
+CREATES = re.compile(r"\bmktemp\b|\bgit\b[^;&|\n]*\bclone\b[^;&|\n]*\$")
+LAUNDER = {"cp", "mv", "ln", "rsync", "install", "ditto", "tar", "unzip", "7z"}
+WHOLE_ARGS = {"tar", "unzip", "7z"}  # fuente y destino se mezclan: se miran todos los argumentos
+# envoltorios que reciben la orden a ejecutar como una única cadena
+STRING_WRAPPERS = {"tmux", "su", "flock", "watch", "script", "screen", "runuser", "sg", "parallel", "dtach",
+                   "abduco", "at", "batch", "newgrp"}
 MARKERS = [
     ("$(", re.compile(r"\$\(")), ("comillas invertidas", re.compile("`")), ("<(", re.compile(r"<\(")),
     ("eval", re.compile(r"\beval\b")),
@@ -442,11 +454,11 @@ def _clean(toks: list[str]) -> tuple[list[str], list[str]]:
     return out, ins
 
 
-def _unwrap(toks: list[str]) -> tuple[list[str], list[str]]:
+def _unwrap(toks: list[str]) -> tuple[list[str], list[str], list[str]]:
     """Quita palabras clave de la shell (`then`, `do`, `!`, `{`...), asignaciones `VAR=` y envoltorios (env, sudo,
-    time, timeout, nice, stdbuf, flock...). Devuelve (orden real, asignaciones). `env -S` se reparte con shlex
-    (ValueError si no se puede)."""
-    i, n, assigns = 0, len(toks), []
+    time, timeout, nice, stdbuf, flock...). Devuelve (orden real, asignaciones, directorios de `env -C`/`--chdir`/
+    `sudo -D`). `env -S` se reparte con shlex (ValueError si no se puede)."""
+    i, n, assigns, chdirs = 0, len(toks), [], []
     while i < n:
         t, b = toks[i], base(toks[i])
         if ASSIGN.fullmatch(t):
@@ -455,7 +467,7 @@ def _unwrap(toks: list[str]) -> tuple[list[str], list[str]]:
         elif t in SHELL_KEYWORDS:
             i += 1
         elif b in ("export", "declare", "typeset", "readonly", "local"):
-            return [], assigns + [a for a in toks[i + 1:] if ASSIGN.fullmatch(a)]
+            return [], assigns + [a for a in toks[i + 1:] if ASSIGN.fullmatch(a)], chdirs
         elif b == "env":
             i += 1
             while i < n:
@@ -471,23 +483,37 @@ def _unwrap(toks: list[str]) -> tuple[list[str], list[str]]:
                     toks = toks[:i] + shlex.split(a.split("=", 1)[1] if a.startswith("--") else a[2:]) + toks[i + 1:]
                     n = len(toks)
                     break
+                elif a in ("-C", "--chdir") and i + 1 < n:
+                    chdirs.append(toks[i + 1])
+                    i += 2
+                elif a.startswith("--chdir="):
+                    chdirs.append(a.split("=", 1)[1])
+                    i += 1
+                elif a.startswith("-C") and len(a) > 2 and not a.startswith("--"):
+                    chdirs.append(a[2:])
+                    i += 1
                 elif a.startswith("-"):
-                    i += 2 if a in ("-u", "-C", "--unset", "--chdir") else 1
+                    i += 2 if a in ("-u", "--unset") else 1
                 else:
                     break
         elif b in WRAPPERS:
             optvals, positional = WRAPPERS[b]
             i += 1
             while i < n and toks[i].startswith("-"):
+                if b == "sudo" and toks[i] in ("-D", "--chdir") and i + 1 < n:
+                    chdirs.append(toks[i + 1])
+                elif b == "sudo" and toks[i].startswith(("--chdir=", "-D")) and len(toks[i]) > 2:
+                    chdirs.append(toks[i].split("=", 1)[1] if toks[i].startswith("--") else toks[i][2:])
                 i += 2 if toks[i] in optvals else 1
             i += positional
         else:
             break
-    return toks[i:], assigns
+    return toks[i:], assigns, chdirs
 
 
-def _env_rules(assigns: list[str], eff: str, ctx: _Ctx) -> str | None:
-    """Asignaciones de variables que cargan código (PYTHONPATH, LD_PRELOAD, PATH...) apuntando a un clon."""
+def _env_rules(assigns: list[str], eff: str, ctx: _Ctx, tainted: bool = False) -> str | None:
+    """Asignaciones de variables que cargan código (PYTHONPATH, LD_PRELOAD, PATH...) apuntando a un clon. Si la
+    orden ya toca un clon (`tainted`), un valor con variable sin resolver falla cerrado."""
     for a in assigns:
         name, _, val = a.partition("=")
         if name in DANGEROUS_ENV:
@@ -495,6 +521,8 @@ def _env_rules(assigns: list[str], eff: str, ctx: _Ctx) -> str | None:
                 found = piece and ctx.clone_of(piece, eff)
                 if found:
                     return _exec(f"{name}={found}")
+                if tainted and "$" in ctx.expand(piece, eff):
+                    return _unparsable("una variable sin resolver", f"{name}={val}")
     return None
 
 
@@ -536,19 +564,28 @@ def _parse_interp(hb: str, args: list[str]) -> tuple[str | None, str | None, str
     return None, None, None, []
 
 
-def _inline_code(code: str, ctx: _Ctx, cwd: str = "/") -> str | None:
-    """Regla 4: código en línea (o de stdin) que toca un clon o carga pickles desde una ruta tmp."""
+def _inline_code(code: str, ctx: _Ctx, cwd: str = "/", tainted: bool = False) -> str | None:
+    """Regla 4: código en línea (o de stdin) que toca un clon o carga pickles desde una ruta tmp. Si la orden ya
+    toca un clon (`tainted`), una variable sin resolver dentro del código falla cerrado (`D=<clon>; python -c
+    "...'$D/x'"`)."""
     found = ctx.mention(code, cwd)
     if found:
         return _pickle(found) if LOADERS.search(code) else _exec(f"código en línea que usa {found}")
     if LOADERS.search(code) and TMP_HINT.search(code):
         return _pickle("código en línea que carga pickles o pesos desde una ruta temporal")
+    if tainted and "$" in code:
+        return _unparsable("una variable sin resolver", "código en línea")
     return None
 
 
 def _interp_rules(hb: str, args: list[str], ins: list[str], eff: str, ctx: _Ctx, tainted: bool,
                   cmd: str) -> str | None:
     script, module, code, rest = _parse_interp(hb, args)
+    for a in args:  # opciones del propio intérprete con ruta pegada: `perl -I/clon`, `ruby -I/clon`
+        if not a.startswith("-"):
+            break
+        if re.fullmatch(r"-[A-Za-z][^=\s]+", a) and ctx.arg_clone(a, eff):
+            return _exec(f"{hb} {a}")
     for f in ins:
         found = ctx.clone_of(f, eff)
         if found:
@@ -567,11 +604,11 @@ def _interp_rules(hb: str, args: list[str], ins: list[str], eff: str, ctx: _Ctx,
             return reason
     # regla 4
     if code is not None:
-        reason = _inline_code(code, ctx, eff)
+        reason = _inline_code(code, ctx, eff, tainted)
         if reason:
             return reason
     elif script == "-" or (script is None and module is None):
-        reason = _inline_code(cmd, ctx, eff)
+        reason = _inline_code(cmd, ctx, eff, tainted)
         if reason:
             return reason
     # regla 5 (los args de `-c` ya los vio la regla 4)
@@ -667,72 +704,144 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
     ctx = _Ctx(roots, repo, env)
     cwd = cwd or os.getcwd()
     mention = ctx.mention(cmd, cwd)
+    creates = CREATES.search(cmd) is not None  # `mktemp` o `git clone` hacia una variable: la orden crea un clon
+    forced = bool(mention) or creates
     cwd_bad = ctx.untrusted(cwd)
-    tainted0 = bool(mention) or cwd_bad
-    where0 = mention or cwd
+    tainted0 = forced or cwd_bad
+    where0 = mention or ("un directorio creado en la propia orden" if creates else cwd)
     if tainted0:
         for name, rx in MARKERS:
             if rx.search(cmd):
                 return _unparsable(name, where0)
     if "<<" in cmd and HEREDOC.search(cmd):
-        reason = _inline_code(cmd, ctx, cwd)
+        reason = _inline_code(cmd, ctx, cwd, tainted0)
         if reason:
             return reason
     try:
-        segs = segments(cmd)
+        segs = _scoped(cmd)
     except ValueError:
         return _unparsable("comillas sin cerrar", where0) if tainted0 else None
     eff = prev = cwd
+    stack: list[str] = []  # pila de pushd/popd
+    scopes: list[tuple[str, str, list[str]]] = []  # estado al abrir un subshell `( ... )`
+    seen = cwd_bad  # el directorio efectivo ya fue un clon en algún momento
+    laundered = False  # se copió o enlazó un script o directorio de un clon al árbol de confianza
     for raw in segs:
+        if raw == "(":
+            scopes.append((eff, prev, list(stack)))
+            continue
+        if raw == ")":
+            if scopes:
+                eff, prev, stack = scopes.pop()
+            continue
         toks, ins = _clean(raw)
+        names = {base(t) for t in toks}
         try:
-            toks, assigns = _unwrap(toks)
+            toks, assigns, chdirs = _unwrap(toks)
         except ValueError:
             if tainted0:
                 return _unparsable("comillas sin cerrar", where0)
             continue
-        reason = _env_rules(assigns, eff, ctx)
+        wd = eff
+        for d in chdirs:  # `env -C dir`, `sudo -D dir`: sólo cambian el directorio de esta orden
+            reals = ctx.reals(d, wd)[0]
+            if reals:
+                wd = next((r for r in reals if ctx.is_clone(r)), reals[0])
+            elif forced or seen or ctx.untrusted(wd):
+                return _unparsable("una variable sin resolver", f"env -C {d}")
+        tainted = forced or seen or ctx.untrusted(wd)
+        reason = _env_rules(assigns, wd, ctx, tainted)
         if reason:
             return reason
         if not toks:
             continue
         head, args = toks[0], toks[1:]
         hb = base(head)
-        if hb in ("cd", "pushd"):
+        if hb in ("cd", "pushd", "popd"):
             positional = [a for a in args if a != "--" and not (a.startswith("-") and a != "-")]
+            odd = (any(re.fullmatch(r"[+-]\d+", a) for a in args) or (hb == "popd" and bool(args))
+                   or (hb == "pushd" and not positional))
+            touching = forced or seen or ctx.untrusted(eff) or any(ctx.is_clone(x) for x in stack)
+            if odd:  # `popd +N`, `cd +N`, `pushd -N`, `pushd` sin argumentos: la pila no se modela
+                if touching:
+                    return _unparsable("una forma de pila de directorios no modelada", f"{hb} {' '.join(args)}")
+                continue
+            if hb == "popd":
+                if stack:
+                    prev, eff = eff, stack.pop()
+                    seen = seen or ctx.untrusted(eff)
+                continue
             target = positional[0] if positional else "~"
             if target == "-":  # `cd -` vuelve al directorio anterior (puede ser el clon)
                 reals = [prev]
+            elif target in ("~-", "~+"):
+                reals = [prev if target == "~-" else eff]
             else:
                 reals = ctx.reals(target, eff)[0]
+            if hb == "pushd":
+                stack.append(eff)
             if reals:
                 prev, eff = eff, next((r for r in reals if ctx.is_clone(r)), reals[0])
-            elif bool(mention) or ctx.untrusted(eff):  # destino con variable sin resolver: falla cerrado
+                seen = seen or ctx.untrusted(eff)
+            elif touching:  # destino con variable sin resolver: falla cerrado
                 return _unparsable("una variable sin resolver", f"{hb} {target}")
             continue
-        tainted = bool(mention) or ctx.untrusted(eff)
-        if "$" in ctx.expand(head, eff):
+        if names & STRING_WRAPPERS:  # tmux/su -c/flock -c/watch...: la orden viaja en una única cadena
+            for a in toks:
+                if re.search(r"\s", a) and (ctx.mention(a, wd) or ctx.untrusted(wd) or (tainted and "$" in a)):
+                    return _unparsable("un envoltorio que recibe la orden como cadena", a)
+        if hb in LAUNDER:  # copiar o enlazar un script o un directorio del clon: lo ejecutado ya no está en el clon
+            srcs = args if hb in WHOLE_ARGS else args[:-1]
+            for a in srcs:
+                if a.startswith("-") and "=" not in a:
+                    continue
+                f = ctx.arg_clone(a, wd)
+                if f and (os.path.isdir(f) or f.lower().endswith(SCRIPT_EXTS) or os.path.splitext(f)[1] == ""
+                          or (os.path.isfile(f) and os.access(f, os.X_OK))):
+                    laundered = True
+        elif laundered and (_is_interp(hb) or hb in BUILD_TOOLS or hb in CLI_LOADERS or "/" in head):
+            return _exec(f"{hb} tras copiar o enlazar código desde un clon en la misma orden")
+        if "$" in ctx.expand(head, wd):
             if tainted:
                 return _unparsable("una variable sin resolver", head)
             continue
         if "/" in head or GLOB_CHARS.search(head):
-            reason = _target(head, eff, ctx, tainted, "programa")
+            reason = _target(head, wd, ctx, tainted, "programa")
             if reason:
                 return reason
         if _is_interp(hb):
-            reason = _interp_rules(hb, args, ins, eff, ctx, tainted, cmd)
+            reason = _interp_rules(hb, args, ins, wd, ctx, tainted, cmd)
         elif hb in CLI_LOADERS:
-            found = _clone_arg(args, eff, ctx, pickle_only=True, tainted=tainted)
+            found = _clone_arg(args, wd, ctx, pickle_only=True, tainted=tainted)
             reason = _pickle(found) if found else None
         elif hb in BUILD_TOOLS:
-            reason = _build_rules(hb, args, eff, ctx, tainted)
+            reason = _build_rules(hb, args, wd, ctx, tainted)
         elif hb == "git":
-            reason = _git_rules(toks, eff, ctx)
+            reason = _git_rules(toks, wd, ctx)
         else:
-            reason = _generic_rules(hb, args, eff, ctx)
+            reason = _generic_rules(hb, args, wd, ctx)
         if reason:
             return reason
     return None
+
+
+def _scoped(cmd: str) -> list[list[str] | str]:
+    """Como `segments`, pero conserva `(` y `)` como entradas propias para modelar subshells."""
+    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    out: list[list[str] | str] = []
+    cur: list[str] = []
+    for tok in lex:
+        if tok in OPERATORS or set(tok) <= set(";&|()"):
+            if cur:
+                out.append(cur)
+            cur = []
+            out += [ch for ch in tok if ch in "()"]
+        else:
+            cur.append(tok)
+    if cur:
+        out.append(cur)
+    return out
 
 
 def main() -> int:
