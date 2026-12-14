@@ -1,0 +1,294 @@
+"""T-020: simulador de rallies completos (`padel.sim.simulate_rally`) contra su propia verdad exacta."""
+
+from __future__ import annotations
+
+import functools
+import json
+import time
+
+import numpy as np
+import pytest
+
+from padel.detections_io import (
+    DetectionsHeader,
+    frame_from_dict,
+    frame_to_dict,
+    read_detections,
+    write_detections,
+)
+from padel.sim import (
+    END_CAUSES,
+    NET_HEIGHT,
+    V_RUN,
+    Camera,
+    Rally,
+    RallyEvent,
+    simulate_rally,
+    team_of,
+    wall_height,
+)
+
+SEEDS = range(100)
+EPS = 1e-9
+
+
+@functools.lru_cache(maxsize=2)
+def _hundred(detections: bool = False):
+    """Las 100 semillas (30 fps) y lo que tardó cada una; una vez por proceso. La verdad no depende de
+    las detecciones, así que los tests de (a)-(c) las piden sin ellas."""
+    out, times = [], []
+    for s in SEEDS:
+        t0 = time.process_time()
+        out.append(simulate_rally(s, detections=detections))
+        times.append(time.process_time() - t0)
+    return out, times
+
+
+def _other(team):
+    return "T2" if team == "T1" else "T1"
+
+
+def _hits(r):
+    return [e for e in r.events if e.kind == "hit"]
+
+
+def _segments(r):
+    """(golpe anterior, golpe siguiente o None, eventos estrictamente entre ambos / hasta el fin)."""
+    hits = _hits(r)
+    for i, h in enumerate(hits):
+        nxt = hits[i + 1] if i + 1 < len(hits) else None
+        t_hi = nxt.t if nxt else r.t_end - EPS
+        yield h, nxt, [e for e in r.events if h.t < e.t < t_hi and e.kind in ("bounce", "wall")]
+
+
+# ---------------------------------------------------------------------------- comprobaciones (a)-(c)
+
+def check_sc1(r):
+    for h in _hits(r):
+        k = round(h.t * r.fps)
+        d = float(np.hypot(*(r.players_xy[h.player][k] - np.array(h.xyz[:2]))))
+        assert d <= 1.0, (r.seed, h, d)
+
+
+def check_sc2(r):
+    hits = _hits(r)
+    assert len(hits) >= 2
+    for i, h in enumerate(hits):
+        assert h.team == team_of(h.player)
+        if i:
+            assert h.team == _other(hits[i - 1].team), (r.seed, i)
+
+
+def check_sc3(r):
+    for h, nxt, evs in _segments(r):
+        recv = nxt.team if nxt else _other(h.team)
+        bounces = [e for e in evs if e.kind == "bounce"]
+        walls = [e for e in evs if e.kind == "wall"]
+        assert len(bounces) <= 1, (r.seed, h.t)
+        if bounces:
+            b = bounces[0]
+            assert (b.xyz[1] > 10.0) == (recv == "T2")
+            assert all(w.t > b.t for w in walls)
+        else:
+            assert not walls
+            if nxt:
+                assert abs(nxt.xyz[1] - 10.0) <= 4.0 + EPS
+        if nxt and evs:
+            assert nxt.t - evs[-1].t >= 0.2 - EPS, (r.seed, h.t)
+
+
+def check_sc4(r):
+    live = r.t < r.t_end - EPS
+    p = r.ball_xyz[live]
+    assert (p[:, 0] >= -EPS).all() and (p[:, 0] <= 10 + EPS).all()
+    assert (p[:, 1] >= -EPS).all() and (p[:, 1] <= 20 + EPS).all()
+    assert (p[:, 2] >= -EPS).all()
+    d = p[:, 1] - 10.0
+    for i in np.nonzero(d[:-1] * d[1:] < 0)[0]:
+        a = d[i] / (d[i] - d[i + 1])
+        assert p[i, 2] + a * (p[i + 1, 2] - p[i, 2]) > NET_HEIGHT, (r.seed, i)
+    for e in r.events:
+        if e.kind == "wall" and e.t < r.t_end - EPS:
+            assert e.xyz[2] <= wall_height(e.wall, e.xyz[1] if e.wall in ("left", "right") else e.xyz[0])
+
+
+def check_sc7(r):
+    for name, xy in r.players_xy.items():
+        assert np.isfinite(xy).all()
+        v = np.hypot(*np.diff(xy, axis=0).T) * r.fps
+        assert v.max() <= 8.0, (r.seed, name, v.max())
+        assert v.max() <= V_RUN + 1e-6
+        assert (xy[:, 1] < 10).all() if name in ("P1", "P2") else (xy[:, 1] > 10).all()
+
+
+# ---------------------------------------------------------------------------- tarea 1: tipos
+
+def test_wall_height_tramos():
+    assert wall_height("back_near", 5.0) == 4.0 and wall_height("back_far", 0.0) == 4.0
+    for wall in ("left", "right"):
+        assert wall_height(wall, 0.0) == 4.0 and wall_height(wall, 1.99) == 4.0
+        assert wall_height(wall, 2.0) == 3.0 and wall_height(wall, 10.0) == 3.0 and wall_height(wall, 18.0) == 3.0
+        assert wall_height(wall, 18.01) == 4.0 and wall_height(wall, 20.0) == 4.0
+    with pytest.raises(ValueError):
+        wall_height("techo", 1.0)
+
+
+def test_to_meta_ida_y_vuelta_por_json_con_rally_a_mano():
+    cam = Camera.default()
+    t = np.arange(3) / 30.0
+    ball = np.array([[1.0, 2.0, 0.5], [1.1, 2.2, 0.4 + 1 / 3], [1.2, 2.4, 0.1]])
+    pl = {n: np.array([[x, y]] * 3) + np.arange(3)[:, None] * 0.01 for n, (x, y) in
+          zip(("P1", "P2", "P3", "P4"), [(2, 3), (7, 4), (3, 15), (6, 16)])}
+    evs = [RallyEvent(0.0, "hit", (1.0, 2.0, 0.5), player="P1", team="T1"),
+           RallyEvent(0.05, "wall", (0.0, 3.0, 1.0), wall="left"),
+           RallyEvent(0.0667, "end", (1.2, 2.4, 0.1), team="T1", cause="net")]
+    r = Rally(seed=3, fps=30.0, cam=cam, t=t, ball_xyz=ball, players_xy=pl, events=evs,
+              end_cause="net", winner="T1", t_end=0.0667)
+    meta = json.loads(json.dumps(r.to_meta()))
+    back = Rally.from_meta(meta)
+    assert back.frames is None and back.events == evs
+    assert np.array_equal(back.ball_xyz, ball) and np.array_equal(back.t, t)
+    assert all(np.array_equal(back.players_xy[k], pl[k]) for k in pl)
+    assert np.array_equal(back.cam.K, cam.K) and np.array_equal(back.cam.R, cam.R)
+    assert np.array_equal(back.cam.C, cam.C) and back.cam.width == cam.width
+    assert (back.end_cause, back.winner, back.t_end, back.seed, back.fps) == ("net", "T1", 0.0667, 3, 30.0)
+    assert back.to_meta() == meta
+
+
+# ---------------------------------------------------------------------------- (a)-(c) con 100 semillas
+
+def test_sc1_golpe_cerca_del_jugador():
+    for r in _hundred()[0]:
+        check_sc1(r)
+
+
+def test_sc2_parejas_alternan():
+    for r in _hundred()[0]:
+        check_sc2(r)
+
+
+def test_sc3_un_bote_entre_golpes():
+    for r in _hundred()[0]:
+        check_sc3(r)
+
+
+def test_sc4_red_y_pista():
+    for r in _hundred()[0]:
+        check_sc4(r)
+
+
+def test_sc5_cuatro_causas_y_ganador():
+    rallies = _hundred()[0]
+    counts = {c: sum(r.end_cause == c for r in rallies) for c in END_CAUSES}
+    assert all(n >= 5 for n in counts.values()), counts
+    for r in rallies:
+        ends = [e for e in r.events if e.kind == "end"]
+        assert len(ends) == 1 and abs(ends[0].t - r.t_end) <= EPS and ends[0].cause == r.end_cause
+        last = _hits(r)[-1].team
+        assert r.winner == (last if r.end_cause == "double_bounce" else _other(last)), r.seed
+        assert ends[0].team == r.winner
+        assert [e.t for e in r.events] == sorted(e.t for e in r.events)
+        assert r.end_cause in END_CAUSES
+
+
+def test_sc5_evento_causa_coherente():
+    for r in _hundred()[0]:
+        cause_kind = {"net": "net", "out": "out", "direct_wall": "wall"}.get(r.end_cause, "bounce")
+        at_end = [e for e in r.events if abs(e.t - r.t_end) <= EPS and e.kind == cause_kind]
+        assert at_end, (r.seed, r.end_cause)
+        if r.end_cause == "net":
+            assert at_end[0].xyz[1] == 10.0 and 0.3 <= at_end[0].xyz[2] <= 0.8
+        if r.end_cause == "out":
+            e = at_end[0]
+            assert e.wall and e.xyz[2] > wall_height(e.wall, e.xyz[1] if e.wall in ("left", "right") else e.xyz[0])
+        if r.end_cause == "direct_wall":
+            assert not any(e.kind == "bounce" and e.t < r.t_end - EPS and e.t > _hits(r)[-1].t for e in r.events)
+
+
+def test_sc6_duracion():
+    for r in _hundred()[0]:
+        d = r.t_end - _hits(r)[0].t
+        assert 2.0 <= d <= 30.0, (r.seed, d)
+
+
+def test_sc7_jugadores_velocidad_y_mitad():
+    for r in _hundred()[0]:
+        check_sc7(r)
+
+
+def test_sc8_misma_semilla_mismo_rally():
+    for s in (3, 7):
+        a = simulate_rally(s)
+        simulate_rally(s + 1)
+        b = simulate_rally(s)
+        assert np.array_equal(a.t, b.t) and np.array_equal(a.ball_xyz, b.ball_xyz)
+        assert all(np.array_equal(a.players_xy[k], b.players_xy[k]) for k in a.players_xy)
+        assert a.to_meta() == b.to_meta()
+        assert [frame_to_dict(f) for f in a.frames] == [frame_to_dict(f) for f in b.frames]
+    assert not np.array_equal(simulate_rally(3).ball_xyz, simulate_rally(4).ball_xyz)
+
+
+def test_sc8_la_verdad_no_depende_del_ruido_ni_de_las_detecciones():
+    a = simulate_rally(11, detections=False)
+    b = simulate_rally(11, noise_px=5.0, drop=0.3, keypoints=True)
+    assert a.frames is None and b.frames is not None
+    assert a.to_meta() == b.to_meta()
+
+
+@pytest.mark.parametrize("fps", [25.0, 60.0])
+def test_sc8b_otros_fps(fps):
+    for s in range(10):
+        r = simulate_rally(s, fps=fps, detections=False)
+        assert np.allclose(r.t, np.arange(len(r.t)) / fps)
+        check_sc1(r)
+        check_sc2(r)
+        check_sc3(r)
+        check_sc4(r)
+        check_sc7(r)
+
+
+# ---------------------------------------------------------------------------- (d) e (e)
+
+def test_sc9_escritura_y_relectura_con_verdad_en_meta(tmp_path):
+    r = simulate_rally(5, noise_px=1.0, drop=0.1)
+    cam = r.cam
+    path = tmp_path / "r.jsonl"
+    write_detections(path, DetectionsHeader(r.fps, (cam.width, cam.height), {"sim_truth": r.to_meta()}),
+                     r.frames)
+    header, frames = read_detections(path)
+    assert header.fps == r.fps and header.image_size == (cam.width, cam.height)
+    assert len(frames) == len(r.frames)
+    for f0, f1 in zip(r.frames, frames):
+        assert frame_to_dict(f1) == frame_to_dict(frame_from_dict(frame_to_dict(f0)))
+        if f0.ball is None:
+            assert f1.ball is None
+        else:
+            assert abs(f0.ball.u - f1.ball.u) <= 0.0005 and abs(f0.ball.v - f1.ball.v) <= 0.0005
+        assert len(f0.players) == len(f1.players) == 4
+        for p0, p1 in zip(f0.players, f1.players):
+            assert np.allclose(p0.bbox, p1.bbox, atol=0.0005)
+    back = Rally.from_meta(header.meta["sim_truth"])
+    assert np.array_equal(back.t, r.t) and np.array_equal(back.ball_xyz, r.ball_xyz)
+    assert all(np.array_equal(back.players_xy[k], r.players_xy[k]) for k in r.players_xy)
+    assert back.events == r.events and back.to_meta() == r.to_meta()
+    assert sum(f.ball is None for f in r.frames) > 0  # pérdidas del 10 %
+
+
+def test_sc9_pelota_none_por_salir_de_la_imagen_y_tiempo_de_generacion():
+    """Con drop = 0 hay fotogramas sin pelota sólo porque la detección cae fuera de la imagen (SC9);
+    y se mide lo que tarda cada rally con detecciones (SC9t)."""
+    rallies, times = _hundred(True)
+    n_none = sum(f.ball is None for r in rallies for f in r.frames)
+    assert n_none > 0
+    for r in rallies:
+        for f, xyz in zip(r.frames, r.ball_xyz):
+            if f.ball is None:
+                uv = r.cam.project(xyz)[0]
+                behind = ((xyz - r.cam.C) @ r.cam.R.T)[2] <= 0
+                assert behind or not (-6 <= uv[0] < r.cam.width + 6 and -6 <= uv[1] < r.cam.height + 6)
+            else:
+                assert 0 <= f.ball.u < r.cam.width and 0 <= f.ball.v < r.cam.height
+    worst = max(times)
+    print(f"SC9t: peor rally {worst:.4f} s, media {np.mean(times):.4f} s, None={n_none}")
+    if worst <= 0.1:  # regla de 10x: el tope de 1 s sólo se afirma con margen
+        assert worst < 1.0

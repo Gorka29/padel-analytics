@@ -7,6 +7,7 @@ pueda validar cambios de algoritmo con ground truth exacto.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -235,3 +236,477 @@ def make_frames(
             ball = BallDetection(float(u), float(v), 0.9)
         frames.append(FrameDetections(frame=k, t=float(t), players=players, ball=ball))
     return frames
+
+
+# ---------------------------------------------------------------------------------------------
+# Rallies completos (T-020): 4 jugadores + pelota con golpes alternos, botes, paredes y fin de punto.
+#
+# Planificador por golpe con muestreo por rechazo sobre la física exacta de `simulate_ball`; encima,
+# una capa de rally con la red, la altura de las paredes, los jugadores y las reglas de fin de punto.
+# `simulate_ball`, `make_frames`, `TrueEvent` y `Camera` no cambian. El orden de consumo de la RNG de
+# verdad es parte del escenario: no se reordena sin subir `SIM_VERSION`.
+# ---------------------------------------------------------------------------------------------
+
+SIM_VERSION = 1
+NET_HEIGHT = 0.88  # m, red en el centro (constante del simulador; court.py no cambia)
+END_CAUSES = ("double_bounce", "net", "out", "direct_wall")
+V_RUN = 7.5  # m/s, rapidez máxima de un jugador (por construcción exacta)
+
+_PLAYERS = ("P1", "P2", "P3", "P4")
+_TEAM_OF = {"P1": "T1", "P2": "T1", "P3": "T2", "P4": "T2"}
+_ROWS = {"T1": (0, 1), "T2": (2, 3)}
+_BOX = {"T1": (0.25, 9.75, 0.25, 9.5), "T2": (0.25, 9.75, 10.5, 19.75)}  # x0, x1, y0, y1
+_MAX_TRIES = 200  # intentos de muestreo por golpe
+_MAX_RESTARTS = 20  # reinicios del rally antes de rendirse
+_TAIL = 1.0  # s de cola tras el fin del punto
+
+
+def team_of(player: str) -> str:
+    """Pareja de un jugador: P1, P2 → T1; P3, P4 → T2."""
+    return _TEAM_OF[player]
+
+
+def _other(team: str) -> str:
+    return "T2" if team == "T1" else "T1"
+
+
+def _sgn(team: str) -> float:
+    """+1 si la pareja golpea desde y<10 (el receptor está en y>10); −1 si al revés."""
+    return 1.0 if team == "T1" else -1.0
+
+
+def wall_height(wall: str, along: float) -> float:
+    """Altura (m) de la pared `wall` en la coordenada `along` (y para left/right, x para los fondos):
+    4,0 m en los fondos y en los laterales a < 2 m o > 18 m del fondo; 3,0 m en el resto."""
+    if wall in ("back_near", "back_far"):
+        return 4.0
+    if wall in ("left", "right"):
+        return 4.0 if (along < 2.0 or along > 18.0) else 3.0
+    raise ValueError(f"pared desconocida: {wall!r}")
+
+
+@dataclass
+class RallyEvent:
+    t: float
+    kind: str  # "hit" | "bounce" | "wall" | "net" | "out" | "end"
+    xyz: tuple[float, float, float]
+    player: str | None = None  # hit: P1..P4
+    team: str | None = None  # hit: equipo del que golpea; end: pareja GANADORA
+    wall: str | None = None  # wall / out: back_near | back_far | left | right
+    cause: str | None = None  # end: una de END_CAUSES
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"t": float(self.t), "kind": self.kind, "xyz": [float(c) for c in self.xyz],
+                "player": self.player, "team": self.team, "wall": self.wall, "cause": self.cause}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> RallyEvent:
+        x, y, z = (float(c) for c in d["xyz"])
+        return cls(t=float(d["t"]), kind=d["kind"], xyz=(x, y, z), player=d.get("player"),
+                   team=d.get("team"), wall=d.get("wall"), cause=d.get("cause"))
+
+
+@dataclass
+class Rally:
+    """Un rally simulado con su verdad terreno. `frames` es None si no se pidieron detecciones."""
+
+    seed: int
+    fps: float
+    cam: Camera
+    t: np.ndarray  # (n,) = k / fps
+    ball_xyz: np.ndarray  # (n, 3) verdad
+    players_xy: dict[str, np.ndarray]  # P1..P4 → (n, 2), sin NaN
+    events: list[RallyEvent]  # ordenados por t, incluida la cola tras "end"
+    end_cause: str
+    winner: str
+    t_end: float
+    frames: list[FrameDetections] | None = None
+
+    def to_meta(self) -> dict[str, Any]:
+        """Verdad en JSON puro (floats de Python; JSON los relee bit a bit). Sin `frames`."""
+        c = self.cam
+        return {
+            "sim_version": SIM_VERSION, "seed": int(self.seed), "fps": float(self.fps),
+            "end_cause": self.end_cause, "winner": self.winner, "t_end": float(self.t_end),
+            "camera": {"K": np.asarray(c.K, float).tolist(), "R": np.asarray(c.R, float).tolist(),
+                       "C": np.asarray(c.C, float).tolist(), "width": int(c.width), "height": int(c.height)},
+            "t": self.t.tolist(), "ball_xyz": self.ball_xyz.tolist(),
+            "players_xy": {k: v.tolist() for k, v in self.players_xy.items()},
+            "events": [e.to_dict() for e in self.events],
+        }
+
+    @classmethod
+    def from_meta(cls, meta: dict[str, Any]) -> Rally:
+        c = meta["camera"]
+        cam = Camera(K=np.array(c["K"], float), R=np.array(c["R"], float), C=np.array(c["C"], float),
+                     width=int(c["width"]), height=int(c["height"]))
+        return cls(
+            seed=int(meta["seed"]), fps=float(meta["fps"]), cam=cam,
+            t=np.array(meta["t"], float), ball_xyz=np.array(meta["ball_xyz"], float).reshape(-1, 3),
+            players_xy={k: np.array(v, float).reshape(-1, 2) for k, v in meta["players_xy"].items()},
+            events=[RallyEvent.from_dict(e) for e in meta["events"]],
+            end_cause=meta["end_cause"], winner=meta["winner"], t_end=float(meta["t_end"]), frames=None)
+
+
+def _conv(e: TrueEvent, t0: float) -> RallyEvent:
+    return RallyEvent(t0 + float(e.t), e.kind, tuple(float(c) for c in e.xyz), wall=e.wall)
+
+
+def _shot_velocity(p_h: np.ndarray, xy, T: float) -> np.ndarray | None:
+    """Velocidad que lleva la pelota de `p_h` a caer en `xy` (z=0) a los `T` s; None si pasa de 30 m/s."""
+    v_xy = (np.asarray(xy, float) - p_h[:2]) / T
+    if float(np.hypot(v_xy[0], v_xy[1])) > 30.0:
+        return None
+    return np.array([v_xy[0], v_xy[1], (G * T * T / 2 - p_h[2]) / T])
+
+
+def _net_cross(p_h: np.ndarray, v: np.ndarray, sg: float) -> tuple[float, float] | None:
+    """(instante, altura) del cruce de y=10 en sentido de `sg`; None si no cruza."""
+    if v[1] * sg <= 0:
+        return None
+    tc = (10.0 - p_h[1]) / v[1]
+    if tc <= 0:
+        return None
+    return tc, float(p_h[2] + v[2] * tc - 0.5 * G * tc * tc)
+
+
+def _wall_along(wall: str, xyz) -> float:
+    return xyz[1] if wall in ("left", "right") else xyz[0]
+
+
+def _hit_windows(ts, pos, ev, sg):
+    """Fotogramas (índices relativos) donde el receptor puede golpear: (normales, voleas).
+
+    Normal: tras el 1.er bote y antes del 2.º, ≥ 0,2 s después del último bote/pared, pelota en la
+    mitad del receptor (|y−10| ≥ 0,5; x ∈ [0,3; 9,7]; z ∈ [0,3; 2,0]). Volea: antes del bote con
+    |y−10| ∈ [1; 4] y z ∈ [0,5; 2,2]. En ambas: sin haber vuelto a cruzar y=10 y sin choque con pared
+    por encima de su altura antes. Vacías si lo primero que pasa no es un bote.
+    """
+    empty = np.array([], int)
+    if not ev or ev[0].kind != "bounce":
+        return empty, empty
+    s = (pos[:, 1] - 10.0) * sg
+    pos_side = np.nonzero(s > 0)[0]
+    if len(pos_side) == 0:
+        return empty, empty
+    kc = int(pos_side[0])
+    back = np.nonzero(s[kc:] <= 0)[0]
+    stop = kc + int(back[0]) if len(back) else len(ts)
+    idx = np.arange(kc + 1, stop)
+    if len(idx) == 0:
+        return empty, empty
+    bounces = [e for e in ev if e.kind == "bounce"]
+    tb1 = bounces[0].t
+    tb2 = bounces[1].t if len(bounces) > 1 else np.inf
+    t_bad = np.inf
+    for e in ev:
+        if e.kind == "wall" and e.xyz[2] > wall_height(e.wall, _wall_along(e.wall, e.xyz)):
+            t_bad = min(t_bad, e.t)
+    tk = ts[idx]
+    et = np.array([e.t for e in ev])
+    cnt = np.searchsorted(et, tk, side="right")
+    last = np.where(cnt > 0, et[np.maximum(cnt - 1, 0)], -np.inf)
+    x, z, sk = pos[idx, 0], pos[idx, 2], s[idx]
+    ok_t = tk < min(tb2, t_bad)
+    reg = ok_t & (tk > tb1) & (tk - last >= 0.2) & (sk >= 0.5) & (x >= 0.3) & (x <= 9.7) & (z >= 0.3) & (z <= 2.0)
+    vol = ok_t & (tk < tb1) & (sk >= 1.0) & (sk <= 4.0) & (z >= 0.5) & (z <= 2.2) & (x >= 0.3) & (x <= 9.7)
+    return idx[reg], idx[vol]
+
+
+def _formation(rng: np.random.Generator, team: str) -> np.ndarray:
+    """Formación (2,2) de una pareja: los dos a la red (|y−10|=3) o al fondo (|y−10|=8)."""
+    depth = 3.0 if rng.integers(2) == 0 else 8.0
+    y = 10.0 - _sgn(team) * depth
+    xs = rng.permutation([2.5, 7.5])
+    return np.array([[xs[0], y], [xs[1], y]])
+
+
+def _move(p0: np.ndarray, targets: np.ndarray, n: int, step: float) -> np.ndarray:
+    """(n,4,2): cada jugador avanza en línea recta hacia su objetivo `step` m por fotograma como máximo."""
+    d = targets - p0
+    dist = np.hypot(d[:, 0], d[:, 1])
+    u = d / np.maximum(dist, 1e-12)[:, None]
+    s = np.minimum(np.arange(1, n + 1)[:, None] * step, dist[None, :])
+    out = p0[None] + u[None] * s[:, :, None]
+    return np.where((s >= dist[None, :])[:, :, None], targets[None], out)
+
+
+def _regular_shot(rng, fps, p_h, hteam, pos_now):
+    """Siguiente golpe regular: (j, índice del receptor, objetivo, ts, pos, ev, v) o None si no hay forma."""
+    sg = _sgn(hteam)
+    rteam = _other(hteam)
+    rows = _ROWS[rteam]
+    x0, x1, y0, y1 = _BOX[rteam]
+    for _ in range(_MAX_TRIES):
+        b = (rng.uniform(0.5, 9.5), 10.0 + sg * rng.uniform(1.0, 9.5))
+        T = rng.uniform(0.4, 1.6)
+        v = _shot_velocity(p_h, b, T)
+        if v is None:
+            continue
+        cross = _net_cross(p_h, v, sg)
+        if cross is None or cross[1] < NET_HEIGHT + 0.10:
+            continue
+        ts, pos, ev = simulate_ball(p_h, v, 4.0, fps)
+        reg, vol = _hit_windows(ts, pos, ev, sg)
+        use_vol = rng.random() < 0.25 and len(vol) > 0
+        cand = vol if use_vol else reg
+        if len(cand) == 0:
+            continue
+        bx, by = pos[cand, 0], pos[cand, 1]
+        tx = np.clip(bx + np.where(bx < 5.0, 0.4, -0.4), x0, x1)
+        ty = np.clip(by, y0, y1)
+        pr = pos_now[list(rows)]
+        dist = np.hypot(tx[None, :] - pr[:, 0:1], ty[None, :] - pr[:, 1:2])
+        slack = V_RUN * cand[None, :] / fps - dist
+        best = slack.max(axis=0)
+        ok = np.nonzero(best >= 0)[0]
+        if len(ok) == 0:
+            continue
+        i = int(ok[int(rng.integers(len(ok)))])
+        who = rows[int(np.argmax(slack[:, i]))]
+        return int(cand[i]), who, np.array([tx[i], ty[i]]), ts, pos, ev
+    return None
+
+
+def _virtual_target(rng, sg):
+    x = rng.uniform(-3.0, 13.0)
+    y = 10.0 + sg * rng.uniform(0.5, 14.0)
+    if 0.0 <= x <= 10.0 and 0.0 <= y <= 20.0:
+        return None
+    return x, y
+
+
+def _final_double(rng, fps, p_h, sg):
+    b = (rng.uniform(0.5, 9.5), 10.0 + sg * rng.uniform(1.0, 9.5))
+    T = rng.uniform(0.4, 1.6)
+    v = _shot_velocity(p_h, b, T)
+    if v is None:
+        return None
+    cross = _net_cross(p_h, v, sg)
+    if cross is None or cross[1] < NET_HEIGHT + 0.10:
+        return None
+    _ts, pos, ev = simulate_ball(p_h, v, 5.0, fps)
+    bounces =[e for e in ev if e.kind == "bounce"]
+    if len(bounces) < 2 or ev[0].kind != "bounce":
+        return None
+    t2 = bounces[1].t
+    if t2 > 3.0 or (bounces[1].xyz[1] - 10.0) * sg <= 0:
+        return None
+    for e in ev:
+        if e.kind == "wall" and e.t < t2 and e.xyz[2] > wall_height(e.wall, _wall_along(e.wall, e.xyz)):
+            return None
+    kmax = int(np.floor(t2 * fps))
+    s = (pos[: kmax + 1, 1] - 10.0) * sg
+    side = np.nonzero(s > 0)[0]
+    if len(side) == 0 or not (s[side[0]:] > 0).all():
+        return None
+    n_rel = int(np.floor((t2 + _TAIL) * fps + 1e-9)) + 1
+    t_last = (n_rel - 1) / fps
+    pre = [e for e in ev if e.t <= t2]
+    tail = [e for e in ev if t2 < e.t <= t_last]
+    return {"ball": pos[:n_rel], "pre": pre, "tail": tail, "t_end": t2, "end_xyz": bounces[1].xyz,
+            "winner_is_hitter": True}
+
+
+def _final_net(rng, fps, p_h, sg):
+    b = (rng.uniform(0.5, 9.5), 10.0 + sg * rng.uniform(1.0, 9.5))
+    T = rng.uniform(0.4, 1.6)
+    v = _shot_velocity(p_h, b, T)
+    if v is None:
+        return None
+    cross = _net_cross(p_h, v, sg)
+    if cross is None or not (0.30 <= cross[1] <= 0.80):
+        return None
+    t_net, z_net = cross
+    n_rel = int(np.floor((t_net + _TAIL) * fps + 1e-9)) + 1
+    ts = np.arange(n_rel) / fps
+    ks = int(np.searchsorted(ts, t_net, side="left"))
+    if ks < 1:
+        return None
+    pre = p_h[None, :] + v[None, :] * ts[:ks, None]
+    pre[:, 2] -= 0.5 * G * ts[:ks] ** 2
+    x_n = float(p_h[0] + v[0] * t_net)
+    vz_n = float(v[2] - G * t_net)
+    a = ks / fps - t_net
+    z1 = z_net + vz_n * a - 0.5 * G * a * a
+    if z1 <= 0.01:
+        return None
+    p1 = np.array([x_n, 10.0 - sg * 0.05, z1])
+    _ts2, pos2, ev2 = simulate_ball(p1, np.array([0.0, 0.0, vz_n - G * a]), (n_rel - ks) / fps, fps)
+    t_last = (n_rel - 1) / fps
+    tail = [e for e in (TrueEvent(ks / fps + e.t, e.kind, e.xyz, e.wall) for e in ev2) if e.t <= t_last]
+    end_xyz = (x_n, 10.0, float(z_net))
+    net_ev = TrueEvent(t_net, "net", end_xyz)
+    return {"ball": np.vstack([pre, pos2]), "pre": [net_ev], "tail": tail, "t_end": t_net,
+            "end_xyz": end_xyz, "winner_is_hitter": False}
+
+
+def _final_virtual(rng, fps, p_h, sg, cause):
+    tgt = _virtual_target(rng, sg)
+    if tgt is None:
+        return None
+    T = rng.uniform(0.4, 1.6)
+    v = _shot_velocity(p_h, tgt, T)
+    if v is None:
+        return None
+    cross = _net_cross(p_h, v, sg)
+    if cross is None or cross[1] < NET_HEIGHT + 0.10:
+        return None
+    tw, wall = np.inf, None
+    if v[1] * sg > 0:
+        tw, wall = (((20.0 if sg > 0 else 0.0) - p_h[1]) / v[1]), ("back_far" if sg > 0 else "back_near")
+    if v[0] != 0:
+        tx_ = ((10.0 if v[0] > 0 else 0.0) - p_h[0]) / v[0]
+        if 0 < tx_ < tw:
+            tw, wall = tx_, ("right" if v[0] > 0 else "left")
+    if wall is None or not (0 < tw < T):
+        return None
+    pw = p_h + v * tw
+    zw = float(p_h[2] + v[2] * tw - 0.5 * G * tw * tw)
+    if (pw[1] - 10.0) * sg <= 0:
+        return None
+    wh = wall_height(wall, _wall_along(wall, pw))
+    n_rel = int(np.floor((tw + _TAIL) * fps + 1e-9)) + 1
+    t_last = (n_rel - 1) / fps
+    end_xyz = (float(pw[0]), float(pw[1]), zw)
+    if cause == "out":
+        if zw <= wh + 0.10:
+            return None
+        tt = np.minimum(np.arange(n_rel) / fps, T)
+        ball = p_h[None, :] + v[None, :] * tt[:, None]
+        ball[:, 2] = np.maximum(p_h[2] + v[2] * tt - 0.5 * G * tt * tt, 0.0)
+        return {"ball": ball, "pre": [TrueEvent(tw, "out", end_xyz, wall)], "tail": [], "t_end": tw,
+                "end_xyz": end_xyz, "winner_is_hitter": False}
+    if not (0.10 <= zw <= wh - 0.10):
+        return None
+    _ts, pos, ev = simulate_ball(p_h, v, 5.0, fps)
+    if not ev or ev[0].kind != "wall" or ev[0].wall != wall or abs(ev[0].t - tw) > 1e-6:
+        return None
+    tail = [e for e in ev[1:] if e.t <= t_last]
+    return {"ball": pos[:n_rel], "pre": [ev[0]], "tail": tail, "t_end": float(ev[0].t),
+            "end_xyz": ev[0].xyz, "winner_is_hitter": False}
+
+
+def _final_shot(rng, fps, cause, p_h, hteam):
+    """Golpe final según la causa: muestreo por rechazo; None si no hay forma en `_MAX_TRIES` intentos."""
+    sg = _sgn(hteam)
+    for _ in range(_MAX_TRIES):
+        if cause == "double_bounce":
+            r = _final_double(rng, fps, p_h, sg)
+        elif cause == "net":
+            r = _final_net(rng, fps, p_h, sg)
+        else:
+            r = _final_virtual(rng, fps, p_h, sg, cause)
+        if r is not None:
+            return r
+    return None
+
+
+def _initial_positions(rng, team):
+    side = -_sgn(team)  # hacia el lado de la pareja que saca respecto a la red (T1: y<10)
+    P = np.zeros((4, 2))
+    rows = _ROWS[team]
+    server = rows[int(rng.integers(2))]
+    partner = rows[0] if server == rows[1] else rows[1]
+    P[server] = (rng.uniform(1.0, 9.0), 10.0 + side * rng.uniform(8.0, 9.0))
+    xs = rng.permutation([2.5, 7.5])
+    P[partner] = (xs[0], 10.0 + side * 3.0)
+    xr = rng.permutation([2.5, 7.5])
+    for r, x in zip(_ROWS[_other(team)], xr):
+        P[r] = (x, 10.0 - side * 8.0)
+    return P, server
+
+
+def _build(rng, fps, cause):
+    """Un intento de rally; None si algún golpe no se pudo muestrear o la duración se sale de [2, 30] s."""
+    n_hits = int(rng.integers(2, 13))
+    hteam = "T1" if rng.random() < 0.5 else "T2"
+    P0, hitter = _initial_positions(rng, hteam)
+    step = V_RUN / fps
+    p_h = np.array([P0[hitter, 0], P0[hitter, 1], rng.uniform(0.8, 1.2)])
+    events = [RallyEvent(0.0, "hit", tuple(float(c) for c in p_h), player=_PLAYERS[hitter], team=hteam)]
+    ball_chunks: list[np.ndarray] = []
+    pl_chunks = [P0[None]]
+    pos_now = P0
+    k0 = 0
+    for _ in range(1, n_hits):
+        shot = _regular_shot(rng, fps, p_h, hteam, pos_now)
+        if shot is None:
+            return None
+        j, who, tgt, ts, pos, ev = shot
+        rteam = _other(hteam)
+        ball_chunks.append(pos[:j])
+        events += [_conv(e, k0 / fps) for e in ev if e.t < ts[j]]
+        targets = np.zeros((4, 2))
+        targets[list(_ROWS[hteam])] = _formation(rng, hteam)
+        targets[list(_ROWS[rteam])] = _formation(rng, rteam)
+        targets[who] = tgt
+        chunk = _move(pos_now, targets, j, step)
+        pl_chunks.append(chunk)
+        pos_now = chunk[-1]
+        k0 += j
+        p_h = pos[j].copy()
+        hitter, hteam = who, rteam
+        events.append(RallyEvent(k0 / fps, "hit", tuple(float(c) for c in p_h), player=_PLAYERS[hitter],
+                                 team=hteam))
+    fin = _final_shot(rng, fps, cause, p_h, hteam)
+    if fin is None:
+        return None
+    t0 = k0 / fps
+    t_end = t0 + fin["t_end"]
+    if not (2.0 <= t_end <= 30.0):
+        return None
+    winner = hteam if fin["winner_is_hitter"] else _other(hteam)
+    events += [_conv(e, t0) for e in fin["pre"]]
+    events.append(RallyEvent(t_end, "end", tuple(float(c) for c in fin["end_xyz"]), team=winner, cause=cause))
+    events += [_conv(e, t0) for e in fin["tail"]]
+    n_fin = len(fin["ball"])
+    targets = np.zeros((4, 2))
+    for team in ("T1", "T2"):
+        targets[list(_ROWS[team])] = _formation(rng, team)
+    pl_chunks.append(_move(pos_now, targets, n_fin - 1, step))
+    ball = np.vstack([*ball_chunks, fin["ball"]])
+    pl = np.concatenate(pl_chunks)
+    return ball, pl, events, winner, t_end
+
+
+def _rally_frames(cam, seed, t, players_xy, ball_xyz, noise_px, drop, keypoints):
+    """Detecciones simuladas con el flujo [seed, 1]; `ball = None` si sale de la imagen o queda detrás."""
+    frames = make_frames(cam, t, players_xy, ball_xyz, rng=np.random.default_rng([seed, 1]),
+                         ball_noise_px=noise_px, ball_drop_rate=drop, keypoints=keypoints)
+    behind = ((ball_xyz - cam.C) @ cam.R.T)[:, 2] <= 0
+    for fd, bh in zip(frames, behind):
+        b = fd.ball
+        if b is not None and (bh or not (0 <= b.u < cam.width and 0 <= b.v < cam.height)):
+            fd.ball = None
+    return frames
+
+
+def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, noise_px: float = 1.0,
+                   drop: float = 0.0, detections: bool = True, keypoints: bool = False) -> Rally:
+    """Un rally completo por semilla: 4 jugadores, pelota con golpes alternos, botes, paredes y fin de punto.
+
+    La verdad (plan, física, jugadores) sale de `default_rng([seed, 0])` y no depende de `noise_px`,
+    `drop` ni `detections`; las detecciones, de `default_rng([seed, 1])`. La causa de fin se sortea
+    una vez; el número de golpes y el saque se vuelven a sortear en cada reinicio (hasta 20) si un
+    golpe no se puede muestrear o la duración no cae en [2, 30] s; si aun así falla, `RuntimeError`.
+    El saque se simplifica: es el primer golpe en t = 0 (sin cuadro de saque ni bote previo).
+    """
+    cam = cam or Camera.default()
+    rng = np.random.default_rng([int(seed), 0])
+    cause = END_CAUSES[int(rng.integers(len(END_CAUSES)))]
+    built = None
+    for _ in range(_MAX_RESTARTS):
+        built = _build(rng, fps, cause)
+        if built is not None:
+            break
+    if built is None:
+        raise RuntimeError(f"simulate_rally: no se pudo generar el rally de la semilla {seed} "
+                           f"({cause}) en {_MAX_RESTARTS} reinicios")
+    ball, pl, events, winner, t_end = built
+    t = np.arange(len(ball)) / fps
+    players_xy = {name: np.ascontiguousarray(pl[:, i, :]) for i, name in enumerate(_PLAYERS)}
+    frames = (_rally_frames(cam, int(seed), t, players_xy, ball, noise_px, drop, keypoints)
+              if detections else None)
+    return Rally(seed=int(seed), fps=float(fps), cam=cam, t=t, ball_xyz=ball, players_xy=players_xy,
+                 events=events, end_cause=cause, winner=winner, t_end=float(t_end), frames=frames)
