@@ -1919,6 +1919,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) si se añade una dependencia (p. ej. `pytest-xdist`), va al extra `[dev]` con su licencia revisada en
   `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde; los tests que comparten ficheros o puertos
   siguen pasando en paralelo (3 ejecuciones seguidas sin fallos intermitentes).
+- [ ] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
+  Alta (usuario, 2026-12-14, SCRUM-152).
+  **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario, la primera de las tareas añadidas el
+  2026-12-14: es la causa de que el bucle se pare con trabajo disponible. Sólo toca el harness (`snapshot.py`,
+  `harnesslib.py`, la tabla de decisión y sus tests), no `players.py` ni CI; si coincide en ficheros con T-152
+  (hooks), el TL fija el orden en el diseño. El criterio no cambia.
+  Origen (hechos observados): el 2026-12-14 `lanes.py run` se aparcó de 02:22 a 09:25 («2 vueltas sin nada que
+  lanzar») porque las tareas abiertas del sprint 24 (T-253, T-257 y T-152) esperaban a una persona, aunque había
+  tareas elegibles en el backlog. Además, cuando el usuario enmendó el criterio de T-257, la fila 4 volvió a poner
+  `needs-human` en el PR #136, porque `harnesslib.qa_failures` cuenta todas las cabezas con QA-FAIL de la historia
+  del PR (tope `sprint.maxQaFailures` = 3) y no hay forma de que una decisión humana lo reinicie. Criterio:
+  (a) si todas las tareas abiertas del sprint activo están bloqueadas por personas (`needs-human`, `[~]` con bloqueo
+  humano o apartadas) y hay tareas elegibles en el backlog, la foto (`snapshot.py`) sugiere una fila del PO que
+  amplía el sprint con las siguientes elegibles (sin `#human`/`#hold`), en vez de que el repartidor se aparque. Hay
+  un test con una foto sintética que antes aparcaba y ahora sugiere esa fila, y otro que no la sugiere cuando queda
+  trabajo lanzable;
+  (b) una decisión humana registrada en el PR reinicia la cuenta de QA-FAIL y de rondas de revisión para la fila 4:
+  cuentan sólo las cabezas posteriores a la decisión. El formato del registro (p. ej. un comentario con marcador
+  `HUMAN-DECISION <sha>` que sólo se publica con `post_pr_comment.py` y sólo desde la cuenta del dueño, o una
+  etiqueta) lo decide el TL en el diseño. El agente no puede fabricarlo por su cuenta: hay un test de que un
+  marcador de otra cuenta, o de un rol del harness, no reinicia nada;
+  (c) cuando el repartidor se aparca o un PR pasa a `needs-human`, se registra un aviso que una persona ve sin abrir
+  el log. El medio lo elige el TL entre lo que ya exista (`BLOCKED.md`, una notificación…). Se documenta en
+  `docs/harness/METHODOLOGY.md`;
+  (d) si hace falta tocar `.claude/settings.json` o `scripts/harness/hooks/`, el cambio va a
+  `scripts/harness/proposed/` y no se aplica.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
