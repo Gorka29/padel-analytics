@@ -17,7 +17,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     # 30: con 20 los runs push + pull_request simultáneos agotaban el tope (PR #113, 2026-12-11)
-    timeout-minutes: 30
+    # 40 (T-257, decisión del usuario 2026-12-14): peor paso de tests admitido 16 min, margen ≥ 2×
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

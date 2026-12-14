@@ -596,6 +596,20 @@ def test_doctor_warns_about_a_guard_draft_not_promoted(tmp_path):
     assert "borrador de guarda sin promover" in detail and "proposed/" in detail
 
 
+def test_t257_doctor_fails_when_venv_lacks_xdist(tmp_path):
+    """T-257: el gate corre con `-n auto`; un `.venv` sin xdist es FAIL con el remedio, y con xdist PASS."""
+    py = tmp_path / ".venv/bin/python"
+    py.parent.mkdir(parents=True)
+    py.write_text('#!/bin/sh\ncase "$2" in *xdist*) exit 1;; esac\nexit 0\n')  # `import xdist` falla
+    py.chmod(0o755)
+    res = {r["id"]: r for r in doctor.run_checks(tmp_path, offline=True)}
+    assert res["venv-xdist"]["status"] == "FAIL"
+    assert 'pip install -e ".[dev]"' in res["venv-xdist"]["detail"]
+    py.write_text("#!/bin/sh\nexit 0\n")
+    res = {r["id"]: r for r in doctor.run_checks(tmp_path, offline=True)}
+    assert res["venv-xdist"]["status"] == "PASS"
+
+
 def test_doctor_finds_stale_paths_in_claude_md(tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/A.md").write_text("x")

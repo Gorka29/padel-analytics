@@ -3,7 +3,7 @@
 
   doctor.py [--offline] [--json]
 
-Comprueba: configuración `.claude/harness.json` válida; `.venv` con pytest y ruff; ROADMAP legible y sprint
+Comprueba: configuración `.claude/harness.json` válida; `.venv` con pytest, ruff y xdist; ROADMAP legible y sprint
 válido (si existe); agentes y comandos que nombra la metodología; especialistas configurados; que las rutas
 que cita `CLAUDE.md` existen; hooks PreToolUse/Stop registrados en `.claude/settings.json`; guard propuesto
 pendiente de aplicar; `.harness/` ignorado por git; y, sin --offline, gh autenticado, el repo accesible y
@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import harnesslib as hl
@@ -39,6 +41,17 @@ def check_claude_md_paths(text: str, root: Path) -> list[str]:
     return sorted(set(missing))
 
 
+def _imports(py: Path, module: str) -> bool:
+    """El python del venv importa `module` (sin heredar PYTHONPATH/PYTHONHOME)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
+    try:
+        p = subprocess.run([str(py), "-c", f"import {module}"], env=env, check=False, capture_output=True,
+                           timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return p.returncode == 0
+
+
 def run_checks(root: Path, offline: bool, run: hl.Runner | None = None) -> list[dict]:
     out = []
 
@@ -56,6 +69,13 @@ def run_checks(root: Path, offline: bool, run: hl.Runner | None = None) -> list[
         ok = (root / ".venv/bin" / tool).exists()
         r("PASS" if ok else "FAIL", f"venv-{tool}", "" if ok else "crea el venv: python3 -m venv .venv && "
           ".venv/bin/pip install -e '.[dev]'")
+
+    # T-257: el gate corre con `-n auto`; sin xdist pytest falla con «unrecognized arguments: -n»
+    py = root / ".venv/bin/python"
+    if py.exists():
+        ok = _imports(py, "xdist")
+        r("PASS" if ok else "FAIL", "venv-xdist", "" if ok else "falta pytest-xdist en .venv: "
+          ".venv/bin/pip install -e \".[dev]\"")
 
     roadmap = root / hl.ROADMAP_REL
     try:
