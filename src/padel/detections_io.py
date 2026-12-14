@@ -279,7 +279,8 @@ class DetectionsStream:
                     continue
                 try:
                     frame, item = self._interpret(json.loads(line))
-                except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError) as e:
+                except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError,
+                        OverflowError) as e:  # OverflowError: `"frame": Infinity`
                     # sin salto de línea final = es la última línea y quedó a medias
                     if self.allow_truncated and not line.endswith("\n"):
                         self._truncated(lineno, "última línea incompleta")

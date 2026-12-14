@@ -2246,7 +2246,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
 - [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
-- [x] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
+- [~] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
   resultado que el lector actual en un test de ida y vuelta.
@@ -2256,6 +2256,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pico medidos en local con el script usado y anotados en `docs/progress/T-029.md`; el test del gate usa un
   fichero pequeño (incluidos `.gz`, huecos sin pelota y fotogramas sin jugadores) y tarda < 5 s, para no agravar
   T-257.
+  **Estado (dev, 2026-12-14): implementada y con tests; `[~]` porque falta una medida limpia del tiempo del
+  `.gz`** (< 10 s): con la máquina cargada (load 20-60 en 10 núcleos) dio 6,1-25 s de pared y ~7,5 s de CPU; el
+  `.jsonl` (4,2 s) y la memoria (326 MB, pico `tracemalloc` en macOS) sí cumplen. Repetir
+  `scripts/experiments/detections_columns_perf.py` sin carga y pasar a `[x]` si el `.gz` < 10 s.
 - [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
   Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras

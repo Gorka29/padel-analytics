@@ -292,16 +292,21 @@ def _mixed_file(tmp_path, name):
     ]
     p = tmp_path / name
     write_detections(p, HEADER, frames)
-    raw = (b"" if name.endswith(".gz") else None)
     line = json.dumps({"frame": n + 10, "t": 1.5, "ball": None}) + "\n"  # clave `players` ausente
-    if raw is None:
-        p.write_text(p.read_text() + line)
-    else:
-        with gzip.open(p, "rt") as f:
-            text = f.read()
-        with gzip.open(p, "wt") as f:
-            f.write(text + line)
+    with gzip.open(p, "rt") if name.endswith(".gz") else open(p) as f:
+        text = f.read()
+    with gzip.open(p, "wt") if name.endswith(".gz") else open(p, "w") as f:
+        f.write(text + line)
     return p
+
+
+def test_infinite_frame_is_a_format_error_in_both_readers(tmp_path):
+    p = _write_raw(tmp_path, ['{"frame": Infinity, "t": 0.0}'])
+    with pytest.raises(DetectionsFormatError, match="línea 2") as row:
+        read_detections(p)
+    with pytest.raises(DetectionsFormatError, match="línea 2") as col:
+        read_detection_columns(p)
+    assert str(col.value) == str(row.value)
 
 
 @pytest.mark.parametrize("name", ["d.jsonl", "d.jsonl.gz"])
