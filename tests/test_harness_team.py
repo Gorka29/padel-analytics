@@ -580,6 +580,26 @@ def test_doctor_on_this_repo_has_no_structural_fail():
         assert res[f"agent-{name}"]["status"] == "PASS"
 
 
+def _draft_status(root):
+    res = [r for r in doctor.run_checks(root, offline=True) if r["id"] == "guard-draft-pending"]
+    return res[0]["status"] if res else None
+
+
+def test_doctor_warns_about_a_guard_draft_not_promoted(tmp_path):
+    proposed = tmp_path / "scripts/harness/proposed"
+    drafts = tmp_path / "scripts/harness/guard_drafts"
+    proposed.mkdir(parents=True)
+    drafts.mkdir(parents=True)
+    (proposed / "guard_bash.py").write_text("# a\n")
+    assert _draft_status(tmp_path) is None  # sin borrador
+    (drafts / "guard_bash.py").write_text("# a\n")
+    assert _draft_status(tmp_path) == "PASS"  # idéntico a proposed/: el chequeo sale y es PASS
+    (drafts / "guard_bash.py").write_text("# b\n")
+    assert _draft_status(tmp_path) == "WARN"
+    detail = next(r["detail"] for r in doctor.run_checks(tmp_path, offline=True) if r["id"] == "guard-draft-pending")
+    assert "borrador de guarda sin promover" in detail and "proposed/" in detail
+
+
 def test_t257_doctor_fails_when_venv_lacks_xdist(tmp_path):
     """T-257: el gate corre con `-n auto`; un `.venv` sin xdist es FAIL con el remedio, y con xdist PASS."""
     py = tmp_path / ".venv/bin/python"

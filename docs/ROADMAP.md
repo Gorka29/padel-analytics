@@ -874,7 +874,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y `test (3.13)` salen verdes y el log del CI muestra el gate de licencias con código 0 y la lista de dependencias
   de producción; (e) los nombres de `ci.requiredChecks` no cambian y no entra ninguna dependencia nueva
   (`pip-licenses` ya está en `dev`).
-- [ ] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —)
+- [x] T-152 — Hook: bloquear la ejecución de código de clones de investigación y la carga de pickles de terceros (deps: —)
+  **AVISO PARA LA PERSONA (paso 5, después del merge):** el hook candidato está en
+  `scripts/harness/guard_drafts/guard_bash.py` (el agente no puede escribir en `proposed/`). Revisa
+  `git diff --no-index scripts/harness/proposed/guard_bash.py scripts/harness/guard_drafts/guard_bash.py`, haz
+  `git mv -f scripts/harness/guard_drafts/guard_bash.py scripts/harness/proposed/guard_bash.py`, commit, ejecuta
+  `scripts/harness/apply_guard_update.sh` y comprueba con `doctor.py --offline` que no quedan `guard-up-to-date` ni
+  `guard-draft-pending` en WARN. Hasta entonces la regla NO está activa. Pendiente también, a mano: la línea de
+  `.claude/agents/researcher.md` (edición denegada al agente; texto en `docs/progress/T-152.md`).
   **Sprint 24 (PO, 2026-12-13):** entra por ampliación pedida por el usuario, después de T-257. Sólo toca el harness,
   así que puede ir en paralelo con T-253. El criterio no cambia.
   **Decisión del usuario (2026-12-12):** se pone en marcha. Los hooks son guardas de una persona: el agente no toca

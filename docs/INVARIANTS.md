@@ -156,7 +156,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — `src/padel/gpuq/retention.py`; ADR-015, ADR-020. — Violación: borrar por `mtime`, un `rmtree` que sigue un
   enlace o sale de `own_dir`, o un plazo configurable.
 - **Código de terceros** — nunca se ejecuta código de clones de investigación ni se cargan sus pickles fuera de un
-  sandbox aprobado.
+  sandbox aprobado. Lo aplica `guard_bash.py`, con la regla de investigación de T-152: considera clon cualquier ruta
+  bajo `/tmp`, `/var/folders` o `$TMPDIR` que esté fuera del repo, y en ese clon deniega intérpretes,
+  instalaciones o builds y la carga de pickles o pesos. Leer el clon (`cat`, `grep`, `git log`) sigue permitido. —
+  ADR-007, `researcher.md`. — Violación: un hook que importa código editable por el agente, una excepción que deja
+  pasar `torch.load` de un clon, o un script que aplica `scripts/harness/guard_drafts/` sin una persona.
 - **Carga de pesos** — todo peso de modelo se carga con `padel.model_card.load_weights` y su ficha
   `<pesos>.card.json`; el modo producción es el de defecto y el de investigación se pide explícitamente. —
   `src/padel/model_card.py`, ADR-013. En producción sólo se aceptan los formatos de
