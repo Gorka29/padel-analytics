@@ -1333,7 +1333,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
-- [ ] T-020 — Simulador de rallies completos: 4 jugadores + pelota con golpes alternos, botes, paredes y fin de punto (deps: T-003)
+- [x] T-020 — Simulador de rallies completos: 4 jugadores + pelota con golpes alternos, botes, paredes y fin de punto (deps: T-003)
   **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
   esperando decisiones). Es la base de F2 (golpes T-021, puntos T-022, rallies T-026), CPU pura, y sólo añade a
   `src/padel/sim.py` y a tests nuevos: no toca `tracking/players.py` ni `tests/player_scenarios.py` (T-253).
