@@ -1992,7 +1992,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
   **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
   `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
-- [~] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
+- [x] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
   Alta (usuario, 2026-12-14, SCRUM-152).
   **Estado del desarrollador (2026-12-14):** código, tests y METHODOLOGY hechos; `[~]` porque la sesión del desarrollador
   no tiene permiso de escritura en `.claude/` y faltan 4 ediciones a mano (`repo.humanAccounts` en

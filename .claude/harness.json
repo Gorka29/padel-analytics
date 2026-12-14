@@ -10,6 +10,7 @@
     "taskBranchPrefix": "task/",
     "docsBranchPrefix": "docs/",
     "mergeMethod": "merge",
+    "humanAccounts": ["Gorka29"],
     "qaExemptPaths": [
       "docs/**",
       "research/**",
