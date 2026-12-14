@@ -199,7 +199,7 @@ def _calib_fit(a: argparse.Namespace) -> int:
     print(f"reprojection_error_m={calib.reprojection_error_m!r}")
     if len(points) == 4:
         print("nota: con exactamente 4 puntos el error de reproyección es ~0 por construcción "
-              "(no valida los clics); fíate de ground_error_1px_m y de la imagen de control")
+              "(no valida los clics); fíate de ground_error_1px_m y revisa la imagen de control")
     print(f"ground_error_1px_m={calib.ground_error_1px_m!r}")
     for name, (u, v) in corners.items():
         print(f"corner {name} u={u!r} v={v!r}")

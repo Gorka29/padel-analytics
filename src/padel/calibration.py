@@ -26,7 +26,7 @@ RED = (255, 0, 0)
 MAGENTA = (255, 0, 255)
 LINE_STEP_M = 0.005
 HELP = ("rellena [u, v] en píxeles (u hacia la derecha, v hacia abajo) de los puntos que veas; "
-        "deja null los que no")
+        "deja null los que no; izquierda/derecha vistas desde la cámara; near = fondo más cercano a la cámara")
 
 
 class CalibrationInputError(ValueError):
@@ -127,7 +127,25 @@ def fit_points(points: dict[str, tuple[float, float]], image_size: tuple[int, in
             calib = CourtCalibration.from_points(points, image_size=image_size)
         except ValueError as e:
             raise CalibrationInputError(str(e)) from e
+    check_orientation(calib, points)
     return calib, [str(w.message) for w in caught]
+
+
+def check_orientation(calib: CourtCalibration, points: dict[str, tuple[float, float]]) -> None:
+    """Rechaza homografías reflejadas (izquierda/derecha o cerca/lejos cambiados).
+
+    Una cámara sobre el suelo con v hacia abajo da `det(H)·sign(w) < 0` (jacobiano imagen/pista) y `w` de un
+    solo signo en toda la pista; una reflexión da `> 0` y un cuadrilátero cruzado cambia el signo de `w`.
+    """
+    H = calib.H_court2img
+    corners = np.array([REFERENCE_POINTS[n] for n in ("near_left", "near_right", "far_left", "far_right")])
+    used = np.array([REFERENCE_POINTS[n] for n in points], dtype=float)
+    w = _project(H, np.vstack([corners, used]))[1]
+    mixed = not (np.all(w > 0) or np.all(w < 0))
+    if mixed or np.linalg.det(H) * np.sign(w[0]) >= 0:
+        raise CalibrationInputError(
+            "orientación invertida: ¿izquierda/derecha o cerca/lejos cambiados? "
+            "izquierda/derecha se ven desde la cámara; near = fondo más cercano a la cámara")
 
 
 def _project(H: np.ndarray, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

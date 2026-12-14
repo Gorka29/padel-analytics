@@ -132,7 +132,8 @@ def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: in
     """Sensibilidad de la calibración: error medio en el suelo (m) sobre toda la pista al
     reajustar la homografía con 1 px de ruido gaussiano en los clics (Monte Carlo determinista).
     Con los 12 puntos de referencia ~2,5 cm; con las 4 esquinas ~5 cm; con puntos sólo de la
-    mitad cercana, 12–18 cm (extrapolan mal al fondo)."""
+    mitad cercana: 4,35 cm con los 7 puntos cercanos y ~12 cm con los 4 de las dos líneas
+    más cercanas (extrapolan mal al fondo)."""
     grid = np.array([(x, y) for x in np.linspace(0, COURT_WIDTH, 11) for y in np.linspace(0, COURT_LENGTH, 21)])
     grid_img = apply_homography(np.linalg.inv(H), grid)
     if not np.isfinite(grid_img).all():

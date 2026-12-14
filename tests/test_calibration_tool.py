@@ -289,4 +289,51 @@ def test_cuatro_puntos_matiza_error_de_reproyeccion(tmp_path, capsys):
     code, out, _ = _fit(tmp_path, four, capsys)
     assert code == 0
     assert "exactamente 4 puntos" in out
+    assert "imagen de control" in out
     assert _kv(out, "reprojection_error_m") < 1e-6
+
+
+# ---------- orientación invertida (etiquetas cambiadas) ----------
+
+def _mirror(pts: dict, axis: int, only: set[str] | None = None) -> dict:
+    """Intercambia los clics entre cada nombre y su simétrico (axis 0: izquierda/derecha; 1: cerca/lejos)."""
+    from padel.court import COURT_LENGTH, COURT_WIDTH
+    size = (COURT_WIDTH, COURT_LENGTH)[axis]
+    by_xy = {(round(x, 6), round(y, 6)): n for n, (x, y) in REFERENCE_POINTS.items()}
+    out = {}
+    for n, uv in pts.items():
+        x, y = REFERENCE_POINTS[n]
+        xy = [x, y]
+        if only is None or n in only:
+            xy[axis] = size - xy[axis]
+        out[by_xy[(round(xy[0], 6), round(xy[1], 6))]] = uv
+    return out
+
+
+CORNERS = ("near_left", "near_right", "far_left", "far_right")
+
+
+@pytest.mark.parametrize("case", ["lr12", "nf12", "cruzadas4"])
+def test_orientacion_invertida_rechazada(tmp_path, capsys, case):
+    require_ffmpeg()
+    if case == "lr12":
+        pts = _mirror(CAM.reference_image_points(), 0)
+    elif case == "nf12":
+        pts = _mirror(CAM.reference_image_points(), 1)
+    else:
+        pts = _mirror(_subset(CORNERS), 0)
+    code, _out, err = _fit(tmp_path, pts, capsys)
+    assert code == 2
+    assert "orientación invertida" in err
+    assert not (tmp_path / "calib.json").exists()
+    assert not (tmp_path / "calib_control.png").exists()
+
+
+def test_doce_bien_etiquetados_y_dos_cambiados(tmp_path, capsys):
+    require_ffmpeg()
+    code, _out, err = _fit(tmp_path, CAM.reference_image_points(), capsys)
+    assert code == 0 and "orientación" not in err
+    swapped = _mirror(CAM.reference_image_points(), 0, only={"service_far_left", "service_far_right"})
+    code, _out, err = _fit(tmp_path, swapped, capsys)
+    assert code == 0
+    assert "AVISO:" in err
