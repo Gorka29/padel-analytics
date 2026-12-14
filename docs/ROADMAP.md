@@ -1355,7 +1355,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   parada, y tolerancias con margen sobre lo medido (M1–M6 del diseño). Se descartan la banda de 0,4 m (pierde
   distancia real en cada cambio de dirección: −12 % en el rally), medir sólo la mitad cercana (esconde el fondo) y
   bajar el ruido a 1 px (no hay medida del ruido real del punto de apoyo que lo justifique; el escenario de ruido
-  sigue en 2 px, igual en T-011, T-012 y T-013). Atacar la deriva en su origen es la tarea nueva T-262 (fuera del sprint).
+  sigue en 2 px, igual en T-011, T-012 y T-013). Atacar la deriva en su origen (suavizado consciente de las paradas
+  en T-010) queda propuesto como tarea nueva, fuera del sprint, pendiente de alta con su clave de Jira.
   Criterio:
   (a) Sin ruido, en `rally(fps=25)` (4 jugadores, claves `A`–`D` → P1–P4, 6 s): distancia y velocidad media por
   jugador a ±0,5 % de la verdad (longitud de la polilínea de `truth` en los mismos fotogramas; medido −0,10 %);
@@ -1406,7 +1407,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pista) con una cota asimétrica medida y el sesgo declarado en la salida. Se descartan cambiar la definición de
   cobertura (casco de medias móviles o por cuantiles: no cumplen lejos y encogen la cobertura real del rally un
   4–17 %) y corregir el sesgo con la incertidumbre del suavizado (toca `smoothing.py`, sin medir); reducir la deriva
-  en origen es T-262 (fuera del sprint). Ruido de 2 px, igual en T-011, T-012 y T-013.
+  en origen queda propuesto como tarea nueva (ver T-011). Ruido de 2 px, igual en T-011, T-012 y T-013.
   Criterio (pareja T1 = P1+P2, T2 = P3+P4; cobertura = área del casco convexo de las posiciones de los dos
   compañeros en el periodo):
   (a) Compañeros a separación fija conocida (1, 3 y 5 m) moviéndose juntos: sin ruido, separación media a ±2 cm;
@@ -1424,20 +1425,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ±1 %. Determinista y serializable a JSON (la consume T-015).
 - [ ] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012)
 - [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014)
-- [ ] T-262 — Suavizado de jugadores consciente de las paradas: menos deriva lenta al fondo de la pista (deps: T-010)
-  **Origen (PO, 2026-12-14, groom de T-011, T-012 y T-013):** los diseños bloqueados de las tres tareas midieron la
-  misma causa raíz: con 2 px, la posición suavizada por T-010 (por defecto) de un jugador parado deriva despacio,
-  σ_y 2,7 cm en (7; 6,5), 5,2 cm en (7; 14) y 6,8 cm en (7; 18) (T-011, tabla M3), y bajar `accel_sigma` no basta y
-  estropea las frenadas (T-011, M5). Las tres se cierran con tolerancias medidas que asumen esa deriva; esta tarea la
-  ataca en origen. Fuera del sprint 24. CPU pura, en `src/padel/tracking/smoothing.py` (cómo, lo decide el TL);
-  `tests/player_scenarios.py` se usa, no se modifica. Criterio, a 25 fps con `padel.sim` y ruido de 2 px:
-  (a) jugador parado 10 s en (7; 6,5), (7; 14) y (7; 18) (escenario SC7 de T-010), semillas 0–4: desviación típica de
-  la posición suavizada ≤ 2,5 cm en `x` y en `y` en las tres posiciones;
-  (b) los criterios (a)–(d) de T-010 siguen cumpliéndose con sus escenarios (en especial, el error en paradas y
-  cambios de sentido no sube más de 2 cm respecto a la trayectoria cruda);
-  (c) el nuevo comportamiento queda activado por defecto (desactivable por parámetro, determinista); los tests de
-  T-011, T-012 y T-013 que estén en `main` siguen en verde sin cambiar sus umbrales, y el diario de la tarea informa de cuánto bajan con él la distancia del
-  parado de T-011 y la sobrestimación del casco de T-013 (escenario (b) de T-013, mitad lejana).
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
