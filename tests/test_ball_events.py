@@ -1698,16 +1698,22 @@ def test_t233_sc_t4_off_reproduces_main(calib, monkeypatch):
     shs = shots(20, seed=4, outliers=3)
     same = [s for s in shs if _bursts_of(s, EventParams()) == _bursts_of(s, _T233_OFF)]
     assert len(same) >= 10
-    for s in same:
-        assert _sig(track_ball(s.t, s.uv, calib).events) == _sig(track_ball(s.t, s.uv, calib, params=_T233_OFF).events)
+    # T-257: cada `track_ball` (≈ 1 s) se calcula una sola vez y se reutiliza en la comparación y en las
+    # comprobaciones de rama; mismas llamadas lógicas, mismas aserciones, sin los duplicados exactos de antes.
     calls = []
     orig = be._box_on_trajectory
     monkeypatch.setattr(be, "_box_on_trajectory", lambda *a, **k: calls.append(1) or orig(*a, **k))
-    for s in shs:
-        track_ball(s.t, s.uv, calib)
+    on = [track_ball(s.t, s.uv, calib) for s in shs]
     assert calls
     monkeypatch.setattr(be, "_box_on_trajectory", _t233_raise)
-    for s in shs + shots(20, seed=4):
+    off = [track_ball(s.t, s.uv, calib, params=_T233_OFF) for s in shs]
+    same_ids = {id(s) for s in same}
+    for s, o_on, o_off in zip(shs, on, off):
+        if id(s) in same_ids:
+            assert _sig(o_on.events) == _sig(o_off.events)
+    nominal = shots(20, seed=4)
+    for s in nominal:
         track_ball(s.t, s.uv, calib, params=_T233_OFF)
+    for s in shs + nominal:
         track_ball(s.t, s.uv, calib, params=EventParams(burst_coherence_guard=False))
     assert EventParams().burst_continuity_guard is True and EventParams().burst_continuity_gap_max == 2
