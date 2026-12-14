@@ -568,10 +568,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   las 18 celdas de vueltas con frenada.
   (d) La documentación dice «si `swap_geo`»: `docs/INVARIANTS.md` y ADR-024 (la apariencia sigue siendo el único
   corrector con la configuración por defecto) y el docstring de `PlayerTracker`.
-  **Tareas nuevas que salen de esta decisión (PO, 2026-12-13), con ID reservado y alta pendiente de su clave de Jira**
-  (la crea `/sync-jira` con el visto bueno del usuario; con la clave, cada bloque pasa a línea de tarea propia):
-  · T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()`
-  (deps: T-253). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
+  **Tareas nuevas que salen de esta decisión (PO, 2026-12-13):** T-258 (B-02 mide `result()`) y T-259 (decidir con
+  B-02 si `swap_geo` se enciende por defecto), abajo.
+- [ ] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
+  Alta (PO, 2026-12-14; clave de Jira SCRUM-150 creada el 2026-12-14 con el visto bueno del usuario). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
   que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
   T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
   (`scripts/research/pt100_fetch.py`). Criterio:
@@ -585,8 +585,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (b) Test con ground truth de `padel.sim` (F3b semilla 1, 2 px, `PlayerTracker(calib, swap_geo=True)`) que falla en
   `main` y pasa con el cambio: la predicción de `track_ours` coincide con `result()` del tracker y no con la salida de
   `update()` en los fotogramas que corrige la geometría.
-  · T-259 — Tracker: decidir con B-02 (movimiento real de PT100) si `swap_geo` se enciende por defecto (deps: T-253,
-  T-258). Sale de la decisión B de T-253: la corrección geométrica entra apagada
+- [ ] T-259 — Tracker: decidir con B-02 (movimiento real de PT100) si `swap_geo` se enciende por defecto (deps: T-253, T-258)
+  Alta (PO, 2026-12-14; clave de Jira SCRUM-151 creada el 2026-12-14 con el visto bueno del usuario). Sale de la decisión B de T-253: la corrección geométrica entra apagada
   porque el banco sintético empeora semillas sueltas; esta tarea mide si con trayectorias reales de jugadores ayuda o
   estorba. B-02 usa posiciones reales de PT100 con detecciones simuladas (CPU, sin vídeo ni GPU). Criterio:
   (a) B-02 en F y M, los tres niveles, con `swap_geo=False` y `swap_geo=True` (mismo manifiesto, mismas semillas):
