@@ -198,6 +198,20 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   contado desde el arranque sin mirar el progreso, un paso sin tope absoluto, un `git status` del carril que toma
   `index.lock`, o apartar por «2 fallos con la misma huella» una tarea cuyos cortes comprometieron trabajo.
 
+- **Decisión humana sólo de una persona** — un `HUMAN-DECISION <sha>` reinicia la cuenta de `QA-FAIL` y de rondas
+  de revisión de la fila 4 (cuentan sólo los marcadores posteriores) únicamente si su autor está en
+  `repo.humanAccounts` y su cuerpo no lleva la línea `harness-role:` que `post_pr_comment.py` añade a todo comentario
+  de un rol; `validate_comment` rechaza `HUMAN-DECISION` en cualquier línea y para cualquier rol, y la línea
+  `harness-role:` escrita a mano. Sin `repo.humanAccounts` no reinicia nada. La decisión no aprueba nada: los gates de
+  `merge_pr.py` no la leen. — `scripts/harness/harnesslib.py`, `post_pr_comment.py`; T-260, ADR-025. — Violación:
+  aceptar la decisión por la cuenta sola (equipo y dueño son la misma), dejar que un rol la publique, o que reinicie
+  `qaFailAtHead`/`verdictAtHead`.
+- **El sprint no se para con trabajo en el backlog** — si todas las tareas abiertas del sprint esperan a una persona
+  (PR `needs-human`, etiqueta bloqueante, apartadas por el repartidor o dependencias que nadie avanza) y hay elegibles
+  sin `#human`/`#hold`, la foto sugiere la fila 22c (`po extend`) antes que la 22b o aparcar. — `harnesslib.decide`,
+  `snapshot.py --parked`; T-260, ADR-025. — Violación: que el repartidor se aparque con candidatas elegibles, o que
+  la 22c meta tareas `#human`/`#hold`.
+
 ## Cambios radicales (los decide el usuario, nunca un agente)
 
 - Una dependencia de ejecución nueva o un modelo/peso nuevo en producción.
