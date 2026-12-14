@@ -500,7 +500,7 @@ def test_f3b_geometric_partner_crossings_reserve_3_9(cam, calib):
         total += origin
         delay = _f3b_delays(tr, cross_t)
         assert set(delay) == {"T1", "T2"} and all(abs(d) <= 1.0 for d in delay.values()), (seed, delay)
-        assert _rival_origin(tr, frames) <=T253_BASE_RIVAL[seed], seed
+        assert _rival_origin(tr, frames) <= T253_BASE_RIVAL[seed], seed
     base = sum(T253_BASE_ORIGIN[s] for s in range(3, 10))
     assert total <= base // 2, (total, base)
 
