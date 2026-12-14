@@ -573,4 +573,4 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   sesión interactiva con `gh api` aprobado por la persona podría fabricar una decisión: lo cerraría el guard (tarea
   aparte).
 - **Cómo revertirla:** quitar la fila 22c de `decide` y vaciar `repo.humanAccounts`.
-- **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-260.md` (control negativo contra 399a768 en SC1 y SC5).
+- **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-260.md` (control negativo contra 399a768 en SC1 y SC5; por razonamiento sobre el código, no medido).
