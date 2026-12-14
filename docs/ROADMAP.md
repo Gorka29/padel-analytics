@@ -581,6 +581,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Tareas nuevas que salen de esta decisión (PO, 2026-12-13):** T-258 (B-02 mide `result()`) y T-259 (decidir con
   B-02 si `swap_geo` se enciende por defecto), abajo.
 - [ ] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
+  **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383; de ella depende T-259). El criterio no cambia.
   Alta (PO, 2026-12-14; clave de Jira SCRUM-150 creada el 2026-12-14 con el visto bueno del usuario). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
   que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
   T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
@@ -1335,7 +1336,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) sin ruido ni huecos, la salida coincide con la entrada a < 1 cm; los parámetros (ventana, hueco máximo) son
   configurables y la salida es determinista.
 - [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
-  **Groom (PO, 2026-12-14):** criterio medible; todavía no está en ningún sprint. CPU pura, módulo nuevo en
+  **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
   trayectoria pasada por `padel.tracking.smoothing` (T-010).
@@ -1356,7 +1357,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   recta); los interpolados sí cuentan y la salida dice cuántos hubo. Determinista; velocidades en m/s y
   documentadas como horizontales en el suelo.
 - [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
-  **Groom (PO, 2026-12-14):** criterio medible; todavía no está en ningún sprint. CPU pura, módulo nuevo en
+  **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
   trayectoria pasada por `padel.tracking.smoothing` (T-010).
@@ -1369,7 +1370,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Posiciones fuera de la pista (margen de pared) se recortan a la celda de borde sin perderse ni romper; salida
   determinista y serializable a JSON (la consume T-015).
 - [ ] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010)
-  **Groom (PO, 2026-12-14):** criterio medible; todavía no está en ningún sprint. CPU pura, módulo nuevo en
+  **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
   trayectoria pasada por `padel.tracking.smoothing` (T-010).
