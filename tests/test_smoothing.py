@@ -11,7 +11,15 @@ from functools import cache
 
 import numpy as np
 import pytest
-from player_scenarios import add_ankle_noise, detections, identity_report, times, wander
+from player_scenarios import (
+    HOME,
+    add_ankle_noise,
+    detections,
+    identity_report,
+    segment,
+    times,
+    wander,
+)
 
 from padel.court import CourtCalibration
 from padel.sim import Camera
@@ -144,3 +152,113 @@ def test_sc12_ruido_estimado():
         _, clean = clean_wander(seed)
         for pid, s in smooth_tracks(clean, CALIB).noise_px.items():
             assert s <= 0.5, (seed, pid, s)
+
+
+# ------------------------------------------------------------------------------ stop-go (SC2, SC3)
+def stop_go(seed: int, fps: float = FPS) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Paradas y giros bruscos: 0,5 s quieto y 8 desplazamientos de 1-3 m (pico ~3,9 m/s) con paradas de 0, 0,3 o
+    0,8 s. Con parada 0 el jugador frena a 0 y sale en otra dirección. Las 4 trayectorias se recortan a la más corta."""
+    rng = np.random.default_rng((seed, 0x10))
+    raw = {}
+    for pid in PLAYER_IDS:
+        near = pid in ("P1", "P2")
+        ylo, yhi = (1.5, 9.0) if near else (11.0, 18.5)
+        cur = np.array(HOME[pid], float)
+        pts = [np.tile(cur, (round(0.5 * fps), 1))]
+        for _ in range(8):
+            dist = rng.uniform(1.0, 3.0)
+            ang = rng.uniform(0.0, 2 * np.pi)
+            dest = cur + dist * np.array([np.cos(ang), np.sin(ang)])
+            dest = np.array([np.clip(dest[0], 0.8, 9.2), np.clip(dest[1], ylo, yhi)])
+            dur = max(float(np.linalg.norm(dest - cur)) / 2.5, 0.4)
+            pts.append(segment(cur, dest, max(round(dur * fps), 2)))
+            hold = rng.choice([0.0, 0.3, 0.8])
+            if hold > 0:
+                pts.append(np.tile(dest, (round(hold * fps), 1)))
+            cur = dest
+        raw[pid] = np.vstack(pts)
+    n = min(len(v) for v in raw.values())
+    return np.arange(n) / fps, {pid: v[:n] for pid, v in raw.items()}
+
+
+@cache
+def noisy_stop_go(seed: int):
+    t, truth = stop_go(seed)
+    return truth, scene(truth, t, 2.0, seed)
+
+
+def stop_turn_mask(truth: np.ndarray, fps: float = FPS) -> np.ndarray:
+    """±2 fotogramas de uno con velocidad real < 0,3 m/s o con cambio de signo de vx o vy."""
+    v = np.gradient(truth, axis=0) * fps
+    flag = np.linalg.norm(v, axis=1) < 0.3
+    flag[:-1] |= (np.sign(v[:-1]) * np.sign(v[1:]) < 0).any(axis=1)
+    out = flag.copy()
+    for s in (1, 2):
+        out[s:] |= flag[:-s]
+        out[:-s] |= flag[s:]
+    return out
+
+
+# --------------------------------------------------------------------------------------- SC1: (a) ruido
+def test_sc1_el_ruido_baja_al_menos_un_40_por_ciento():
+    e_raw, e_sm = [], []
+    for seed in range(5):
+        truth, raw = noisy_wander(seed)
+        sm = smooth_tracks(raw, CALIB)
+        for pid in PLAYER_IDS:
+            ok = np.isfinite(raw.positions[pid]).all(axis=1) & np.isfinite(sm.positions[pid]).all(axis=1)
+            e_raw.append(err(raw.positions[pid][ok], truth[pid][ok]))
+            e_sm.append(err(sm.positions[pid][ok], truth[pid][ok]))
+    reduction = 1 - np.concatenate(e_sm).mean() / np.concatenate(e_raw).mean()
+    assert reduction >= 0.40, reduction
+
+
+# ------------------------------------------------------------------- SC2: (a) paradas y giros sin sesgo
+@pytest.mark.parametrize("scenario", ["wander", "stop_go"])
+def test_sc2_parada_y_giro_no_empeoran_mas_de_2_cm(scenario):
+    for seed in range(5):
+        truth, raw = noisy_wander(seed) if scenario == "wander" else noisy_stop_go(seed)
+        sm = smooth_tracks(raw, CALIB)
+        for pid in PLAYER_IDS:
+            ok = np.isfinite(raw.positions[pid]).all(axis=1) & np.isfinite(sm.positions[pid]).all(axis=1)
+            m = stop_turn_mask(truth[pid]) & ok
+            assert m.sum() > 10, (scenario, seed, pid)
+            delta = err(sm.positions[pid][m], truth[pid][m]).mean() - err(raw.positions[pid][m], truth[pid][m]).mean()
+            assert delta <= 0.02, (scenario, seed, pid, delta)
+
+
+# ------------------------------------------------------------------------------------ SC3: sin retraso
+@pytest.mark.parametrize("scenario", ["wander", "stop_go"])
+def test_sc3_sin_retraso(scenario):
+    for seed in range(5):
+        truth, raw = noisy_wander(seed) if scenario == "wander" else noisy_stop_go(seed)
+        sm = smooth_tracks(raw, CALIB)
+        for pid in PLAYER_IDS:
+            costs = {}
+            for s in range(-5, 6):
+                n = len(truth[pid])
+                ks = np.arange(max(0, -s), min(n, n - s))
+                a, b = sm.positions[pid][ks], truth[pid][ks + s]
+                ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+                costs[s] = err(a[ok], b[ok]).mean()
+            assert min(costs, key=costs.get) == 0, (scenario, seed, pid, costs)
+
+
+# ------------------------------------------------------------------------------ SC7: (c) jugador parado
+@pytest.mark.parametrize(
+    "who,pos,other",
+    [("P2", (7.0, 6.5), (7.0, 14.0)), ("P4", (7.0, 14.0), (7.0, 6.0)), ("P4", (7.0, 18.0), (7.0, 6.0))],
+)
+def test_sc7_parado_con_ruido_se_mueve_menos_de_10_cm_por_fotograma(who, pos, other):
+    t = times(20, FPS)
+    for seed in range(5):
+        fixed = {"P1": (3.0, 6.5), "P3": (3.0, 13.5)}
+        fixed[who] = pos
+        fixed["P4" if who == "P2" else "P2"] = other
+        truth = {pid: np.tile(fixed[pid], (len(t), 1)) for pid in PLAYER_IDS}
+        raw = scene(truth, t, 2.0, seed)
+        sm = smooth_tracks(raw, CALIB)
+        d = np.linalg.norm(np.diff(sm.positions[who], axis=0), axis=1)
+        d = d[np.isfinite(d)]
+        assert len(d) > 400
+        assert np.percentile(d, 99) < 0.1, (who, pos, seed, np.percentile(d, 99))
