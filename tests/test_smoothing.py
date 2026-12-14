@@ -467,3 +467,46 @@ def test_inf_en_xy_cuenta_como_ausente():
     xy[20] = np.inf
     pos, interp, _, _ = smooth_trajectory(t, xy, CALIB, meas_noise_px=1.0)
     assert interp[20] and np.isfinite(pos[20]).all() and abs(pos[20, 0] - 5.20) < 0.02
+
+
+# ------------------------------------------------------------------------------ SC13: islas entre dos saltos
+def island_input(raw: PlayerTrack, k0: int, k1: int, dy: float = 3.0) -> PlayerTrack:
+    """`raw` con P1 desplazado `dy` m en `y` sólo en los fotogramas k0..k1 (un error aislado del detector)."""
+    pos = {pid: xy.copy() for pid, xy in raw.positions.items()}
+    pos["P1"][k0 : k1 + 1, 1] += dy
+    return dataclasses.replace(raw, positions=pos)
+
+
+@pytest.mark.parametrize("k1,tol_clean", [(250, 0.02), (252, 0.02), (261, 0.05)])
+def test_sc13_la_isla_entre_dos_saltos_se_descarta_y_se_rellena(k1, tol_clean):
+    island = slice(250, k1 + 1)
+    # sin ruido
+    _, raw = clean_wander(0)
+    truth0 = _wander(0)[1]
+    jumped = island_input(raw, 250, k1)
+    sm = smooth_tracks(jumped, CALIB)
+    expected = np.zeros(len(raw.times), bool)
+    expected[island] = True
+    assert len(sm.segments["P1"]) == 1, sm.segments["P1"]
+    assert np.array_equal(sm.interpolated["P1"], expected)
+    assert np.isfinite(sm.positions["P1"][island]).all()
+    assert err(sm.positions["P1"][island], truth0["P1"][island]).mean() < tol_clean
+    for k in (249, k1 + 1):  # vecinos de la isla: siguen a la entrada
+        assert err(sm.positions["P1"][k : k + 1], jumped.positions["P1"][k : k + 1])[0] < 0.01
+    # con 2 px, media de la isla y de las 5 semillas
+    errs = []
+    for seed in range(5):
+        truth, raw = noisy_wander(seed)
+        sm = smooth_tracks(island_input(raw, 250, k1), CALIB)
+        assert len(sm.segments["P1"]) == 1, (seed, sm.segments["P1"])
+        assert np.array_equal(sm.interpolated["P1"], expected), seed
+        errs.append(err(sm.positions["P1"][island], truth["P1"][island]))
+    assert np.concatenate(errs).mean() < 0.10
+
+
+def test_sc13_una_isla_de_13_fotogramas_no_es_isla_y_se_conserva():
+    _, raw = clean_wander(0)
+    sm = smooth_tracks(island_input(raw, 250, 262), CALIB)
+    segs = sm.segments["P1"]
+    assert len(segs) == 3 and segs[1] == (250, 262), segs
+    assert not sm.interpolated["P1"].any()

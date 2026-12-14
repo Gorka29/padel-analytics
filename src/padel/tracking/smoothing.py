@@ -198,28 +198,48 @@ def smooth_trajectory(
 
     zo = z[obs]
     to = t[obs]
-    # 2. cortes por hueco largo (en tiempo real)
-    gap = np.diff(to) - period
     # tolerancia relativa al periodo: `detections_io` redondea `t` a 6 decimales (0,5 s exactos deben rellenarse)
-    cut = gap > max_gap_s + 1e-3 * period
-    # 3. escala del ruido
+    tol = 1e-3 * period
+    # 2. cortes por hueco largo (en tiempo real)
+    cut_gap = (np.diff(to) - period) > max_gap_s + tol
+    # 3. escala del ruido (una sola vez, sobre la entrada)
     uv = calib.to_image(zo)
     if meas_noise_px is None:
-        sigma = _noise_scale(t, uv, obs, cut, period, noise_floor_px, noise_fallback_px, min_noise_samples)
+        sigma = _noise_scale(t, uv, obs, cut_gap, period, noise_floor_px, noise_fallback_px, min_noise_samples)
     else:
         sigma = float(meas_noise_px)
     # 4. covarianza de medida
     J = _ground_jacobian(calib, zo)
     Ro = np.einsum("nij,nkj->nik", J, J) * sigma**2
-    # 5. cortes por salto imposible
-    if len(obs) > 1:
-        d = zo[1:] - zo[:-1]
-        dist = np.linalg.norm(d, axis=1)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            u = np.where(dist[:, None] > 0, d / dist[:, None], 0.0)
-        Rsum = Ro[1:] + Ro[:-1]
-        sd = np.sqrt(np.maximum(np.einsum("ni,nij,nj->n", u, Rsum, u), 0.0))
-        cut = cut | (dist > max_speed * np.diff(to) + jump_sigmas * sd)
+
+    def cuts(keep: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Cortes por hueco (2) y por salto imposible (5, sin los que ya son de hueco) entre los observados `keep`."""
+        tk, zk, Rk = to[keep], zo[keep], Ro[keep]
+        c_gap = (np.diff(tk) - period) > max_gap_s + tol
+        c_jump = np.zeros(len(tk) - 1, bool)
+        if len(tk) > 1:
+            d = zk[1:] - zk[:-1]
+            dist = np.linalg.norm(d, axis=1)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                u = np.where(dist[:, None] > 0, d / dist[:, None], 0.0)
+            sd = np.sqrt(np.maximum(np.einsum("ni,nij,nj->n", u, Rk[1:] + Rk[:-1], u), 0.0))
+            c_jump = (dist > max_speed * np.diff(tk) + jump_sigmas * sd) & ~c_gap
+        return c_gap, c_jump
+
+    # 5b. islas: tramo corto (<= max_gap_s) con salto a ambos lados; sus observaciones se descartan y se repite
+    keep = np.ones(len(obs), bool)
+    while True:
+        c_gap, c_jump = cuts(keep)
+        kt, kk = to[keep], np.flatnonzero(keep)
+        drop = []
+        for a, b in _split(c_gap | c_jump):
+            if a > 0 and c_jump[a - 1] and b < len(kt) - 1 and c_jump[b] and (kt[b] - kt[a]) + period <= max_gap_s + tol:
+                drop.extend(kk[a : b + 1])
+        if not drop:
+            break
+        keep[drop] = False
+    obs, to, zo, Ro = obs[keep], to[keep], zo[keep], Ro[keep]
+    cut = np.logical_or(*cuts(np.ones(len(obs), bool)))
 
     segments: list[tuple[int, int]] = []
     for a, b in _split(cut):
