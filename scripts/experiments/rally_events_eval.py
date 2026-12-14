@@ -8,6 +8,10 @@ jugador que recibe `track_ball` son las de la verdad. Se empareja con `tests/bal
 (sin cambiarlo) a ±4 fotogramas: sólo se le pasan los `bounce`/`wall` de la verdad (convertidos a
 `TrueEvent`) y las predicciones que no son golpes; los golpes se miden aparte con el mismo emparejamiento.
 
+El golpe de saque (t = 0) se excluye del recall de golpes y se cuenta aparte (`serves`): `track_ball` saca los
+golpes de contactos entre tramos de trayectoria y el primero no tiene tramo previo, así que es indetectable
+por construcción. Se miden además el mínimo y la media de hit[i+1].t - hit[i].t.
+
 Se excluyen (y se cuentan aparte) los eventos a < 0,15 s del último fotograma o sin detección de la
 pelota a ±3 fotogramas. Sin oclusión de la red, reflejos, pelotas vecinas ni efecto: NO son cifras de vídeo real.
 """
@@ -40,7 +44,7 @@ def rally_inputs(r):
 
 
 def split_truth(r, uv):
-    """(eventos incluidos, nº excluidos) de bote/pared, y golpes incluidos / excluidos."""
+    """(eventos incluidos, nº excluidos) de bote/pared, y golpes incluidos / excluidos (sin el saque en t = 0)."""
     n = len(r.t)
     seen = ~np.isnan(uv[:, 0])
 
@@ -55,7 +59,7 @@ def split_truth(r, uv):
                 exc += 1
             else:
                 inc.append(TrueEvent(e.t, e.kind, e.xyz, e.wall))
-        elif e.kind == "hit":
+        elif e.kind == "hit" and e.t > 0.0:
             if excluded(e.t):
                 hits_exc += 1
             else:
@@ -83,7 +87,8 @@ def main():
     seeds = range(int(lo), int(hi or lo) + 1)
     noise = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
     drop = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
-    tot = {"hits": 0, "hit_ok": 0, "hit_right": 0, "hit_fp": 0, "hits_exc": 0, "exc": 0, "net": 0}
+    tot = {"hits": 0, "hit_ok": 0, "hit_right": 0, "hit_fp": 0, "hits_exc": 0, "exc": 0, "net": 0, "serves": 0}
+    gaps = []
     shots, preds_all = [], []
     for seed in seeds:
         t0 = time.time()
@@ -98,6 +103,9 @@ def main():
         for k, v in (("hits", len(hits)), ("hit_ok", ok), ("hit_right", right), ("hit_fp", fp),
                      ("hits_exc", hits_exc), ("exc", exc)):
             tot[k] += v
+        tot["serves"] += sum(e.kind == "hit" and e.t == 0.0 for e in r.events)
+        ht = [e.t for e in r.events if e.kind == "hit"]
+        gaps += list(np.diff(ht))
         tot["net"] += sum(e.kind == "net" for e in r.events)
         print(f"semilla={seed} {r.end_cause}: golpes {len(hits)}/{ok} bote+pared {len(inc)} excl {exc}  "
               f"{time.time() - t0:.0f} s", flush=True)
@@ -109,6 +117,9 @@ def main():
         print(f"  {k}: {round(v, 3) if isinstance(v, float) else v}")
     print(f"  golpes: {tot['hits']} incluidos, emparejados {tot['hit_ok']}, jugador correcto {tot['hit_right']}, "
           f"FP de golpe {tot['hit_fp']}, excluidos {tot['hits_exc']}")
+    print(f"  saques (t = 0) excluidos del recall de golpes: {tot['serves']}")
+    if gaps:
+        print(f"  golpe-golpe: min {min(gaps):.3f} s, media {np.mean(gaps):.3f} s, n {len(gaps)}")
     print(f"  bote/pared excluidos: {tot['exc']}; eventos net (no evaluables): {tot['net']}")
 
 

@@ -114,6 +114,51 @@ def check_sc4(r):
         if e.kind == "wall" and e.t < r.t_end - EPS:
             assert e.xyz[2] <= wall_height(e.wall, e.xyz[1] if e.wall in ("left", "right") else e.xyz[0])
 
+V_BALL_MAX = 40.0  # m/s, cota holgada de la pelota (el máximo medido entre fotogramas es ~30,5 m/s)
+
+
+def check_truth_vs_path(r, tail=True):
+    """Los botes y paredes de la verdad (`r.events`) casan con la trayectoria muestreada `ball_xyz`, y al revés.
+
+    (i) cada `bounce` (z == 0) y `wall` cae entre los fotogramas k = floor(t*fps) y k+1, a <= min(v_max/fps,
+    1,5 x el mayor paso entre fotogramas vecinos) de ambos (el bote en el suelo; la pared sobre su plano).
+    (ii) todo mínimo local de z (y toda inversión de Δx/Δy junto a x en {0,10} / y en {0,20}) que no esté a +-1
+    fotograma de un golpe tiene un `bounce` (`wall`) en [t[k-1], t[k+1]]. Con `tail` se aplica también a la
+    cola posterior a `t_end`; ahí un `out` deja la pelota en el suelo FUERA de la pista sin evento de bote
+    (el simulador no modela ese bote), por lo que los mínimos fuera de [0,10]x[0,20] no se exigen."""
+    n, fps, p = len(r.t), r.fps, r.ball_xyz
+    lim = r.t[-1] + 1.0 if tail else r.t_end - EPS
+    step = np.linalg.norm(np.diff(p, axis=0), axis=1)
+    for e in r.events:
+        if e.kind not in ("bounce", "wall") or e.t > lim:
+            continue
+        k = int(np.floor(e.t * fps + 1e-9))
+        assert k + 1 < n, (r.seed, e)
+        local = 1.5 * step[max(0, k - 1):k + 2].max()
+        for j in (k, k + 1):
+            d = float(np.linalg.norm(p[j] - np.array(e.xyz)))
+            assert d <= min(V_BALL_MAX / fps, local) + 1e-6, (r.seed, e, j, d)
+        if e.kind == "bounce":
+            assert abs(e.xyz[2]) <= EPS, (r.seed, e)
+        else:
+            axis, value = {"left": (0, 0.0), "right": (0, 10.0), "back_near": (1, 0.0), "back_far": (1, 20.0)}[e.wall]
+            assert abs(e.xyz[axis] - value) <= 1e-6, (r.seed, e)
+    hit_k = [round(e.t * fps) for e in r.events if e.kind == "hit"]
+    z = p[:, 2]
+    for k in range(1, n - 1):
+        if r.t[k + 1] > lim:
+            break
+        if any(abs(k - h) <= 1 for h in hit_k):
+            continue
+        near = [e for e in r.events if r.t[k - 1] - EPS <= e.t <= r.t[k + 1] + EPS]
+        in_court = 0 <= p[k, 0] <= 10 and 0 <= p[k, 1] <= 20
+        if z[k] < z[k - 1] and z[k] <= z[k + 1] and in_court:
+            assert any(e.kind == "bounce" for e in near), (r.seed, "bote sin evento", k)
+        for ax, planes in ((0, (0.0, 10.0)), (1, (0.0, 20.0))):
+            a = p[:, ax]
+            if (a[k] - a[k - 1]) * (a[k + 1] - a[k]) < 0 and min(abs(a[k] - v) for v in planes) <= V_BALL_MAX / fps:
+                assert any(e.kind == "wall" for e in near), (r.seed, "pared sin evento", ax, k)
+
 
 def check_sc7(r):
     for name, xy in r.players_xy.items():
@@ -272,6 +317,29 @@ def test_sc8_la_verdad_no_depende_del_ruido_ni_de_las_detecciones():
     assert a.to_meta() == b.to_meta()
 
 
+def test_oraculo_trayectoria_control_negativo_bote_desplazado_o_quitado():
+    """Mover 3 fotogramas un bote/pared, o quitarlo de `r.events`, hace fallar el oráculo de trayectoria."""
+    rallies, _ = _hundred(False)
+    quitados = {"bounce": [0, 0], "wall": [0, 0]}
+    for r in rallies[:20]:
+        check_truth_vs_path(r)
+        for i, e in enumerate(r.events):
+            if e.kind not in ("bounce", "wall") or e.t >= r.t_end - EPS:
+                continue
+            if any(abs(h.t - e.t) < 0.5 for h in _hits(r)):  # junto a un golpe, 3 fotogramas caben en la cota
+                continue
+            mover = dataclasses.replace(e, t=e.t + 3 / r.fps)
+            with pytest.raises(AssertionError):
+                check_truth_vs_path(dataclasses.replace(r, events=r.events[:i] + [mover] + r.events[i + 1:]))
+            quitados[e.kind][1] += 1
+            try:
+                check_truth_vs_path(dataclasses.replace(r, events=r.events[:i] + r.events[i + 1:]))
+            except AssertionError:
+                quitados[e.kind][0] += 1
+    assert quitados["bounce"][0] == quitados["bounce"][1] > 20, quitados  # todo bote quitado se detecta
+    assert quitados["wall"][0] >= 0.9 * quitados["wall"][1] > 20, quitados  # la inversión puede caer junto a un golpe
+
+
 @pytest.mark.parametrize("fps", [0.0, -30.0, float("nan"), float("inf")])
 def test_fps_invalido_da_value_error(fps):
     with pytest.raises(ValueError, match="fps"):
@@ -287,6 +355,7 @@ def test_sc8b_otros_fps(fps):
         check_sc2(r)
         check_sc3(r)
         check_sc4(r)
+        check_truth_vs_path(r)
         check_sc7(r)
 
 
@@ -326,6 +395,7 @@ def test_sc1_a_sc9t_cien_semillas():
         check_sc2(r)
         check_sc3(r)
         check_sc4(r)
+        check_truth_vs_path(r)
         check_sc7(r)
     _sc5_cuatro_causas_y_ganador(rallies)
     _sc5_evento_causa_coherente(rallies)
