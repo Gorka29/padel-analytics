@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import time
@@ -174,18 +175,54 @@ def _sc5_cuatro_causas_y_ganador(rallies):
         assert r.end_cause in END_CAUSES
 
 
+def check_end_event(r):
+    """El evento que cierra el punto coincide con su causa (altura de pared, mitad del receptor)."""
+    cause_kind = {"net": "net", "out": "out", "direct_wall": "wall"}.get(r.end_cause, "bounce")
+    at_end = [e for e in r.events if abs(e.t - r.t_end) <= EPS and e.kind == cause_kind]
+    assert at_end, (r.seed, r.end_cause)
+    e = at_end[0]
+    sg = 1 if _hits(r)[-1].team == "T1" else -1  # T1 golpea hacia y > 10; el receptor está en esa mitad
+    along = e.xyz[1] if e.wall in ("left", "right") else e.xyz[0]
+    if r.end_cause == "net":
+        assert e.xyz[1] == 10.0 and 0.3 <= e.xyz[2] <= 0.8
+    if r.end_cause == "out":
+        assert e.wall and e.xyz[2] > wall_height(e.wall, along)
+        assert (e.xyz[1] - 10.0) * sg > 0, (r.seed, e)
+    if r.end_cause == "direct_wall":
+        assert not any(b.kind == "bounce" and _hits(r)[-1].t < b.t < r.t_end - EPS for b in r.events)
+        assert 0 < e.xyz[2] <= wall_height(e.wall, along), (r.seed, e)
+        assert (e.xyz[1] - 10.0) * sg > 0, (r.seed, e)
+    if r.end_cause == "double_bounce":
+        assert (e.xyz[1] - 10.0) * sg > 0, (r.seed, e)
+
+
 def _sc5_evento_causa_coherente(rallies):
     for r in rallies:
-        cause_kind = {"net": "net", "out": "out", "direct_wall": "wall"}.get(r.end_cause, "bounce")
-        at_end = [e for e in r.events if abs(e.t - r.t_end) <= EPS and e.kind == cause_kind]
-        assert at_end, (r.seed, r.end_cause)
-        if r.end_cause == "net":
-            assert at_end[0].xyz[1] == 10.0 and 0.3 <= at_end[0].xyz[2] <= 0.8
-        if r.end_cause == "out":
-            e = at_end[0]
-            assert e.wall and e.xyz[2] > wall_height(e.wall, e.xyz[1] if e.wall in ("left", "right") else e.xyz[0])
-        if r.end_cause == "direct_wall":
-            assert not any(e.kind == "bounce" and e.t < r.t_end - EPS and e.t > _hits(r)[-1].t for e in r.events)
+        check_end_event(r)
+
+
+def _con_evento_final(r, **cambios):
+    """Copia de `r` con el evento de cierre (el de la causa en `t_end`) modificado."""
+    cause_kind = {"net": "net", "out": "out", "direct_wall": "wall"}.get(r.end_cause, "bounce")
+    evs = [dataclasses.replace(e, **cambios) if abs(e.t - r.t_end) <= EPS and e.kind == cause_kind else e
+           for e in r.events]
+    return dataclasses.replace(r, events=evs)
+
+
+def test_sc5_control_negativo_el_oraculo_detecta_el_evento_final_incoherente():
+    rallies, _ = _hundred(False)
+    for cause in ("direct_wall", "out", "double_bounce"):
+        r = next(x for x in rallies if x.end_cause == cause)
+        check_end_event(r)  # el rally íntegro pasa
+        e = next(e for e in r.events if abs(e.t - r.t_end) <= EPS)
+        x, y, z = e.xyz
+        wrong_y = 10.0 - (y - 10.0)  # la mitad contraria
+        with pytest.raises(AssertionError):
+            check_end_event(_con_evento_final(r, xyz=(x, wrong_y, z)))
+        if cause == "direct_wall":
+            along = y if e.wall in ("left", "right") else x
+            with pytest.raises(AssertionError):
+                check_end_event(_con_evento_final(r, xyz=(x, y, wall_height(e.wall, along) + 0.5)))
 
 
 def _sc6_duracion(rallies):
@@ -211,6 +248,12 @@ def test_sc8_la_verdad_no_depende_del_ruido_ni_de_las_detecciones():
     b = simulate_rally(11, noise_px=5.0, drop=0.3, keypoints=True)
     assert a.frames is None and b.frames is not None
     assert a.to_meta() == b.to_meta()
+
+
+@pytest.mark.parametrize("fps", [0.0, -30.0, float("nan")])
+def test_fps_invalido_da_value_error(fps):
+    with pytest.raises(ValueError, match="fps"):
+        simulate_rally(1, fps=fps, detections=False)
 
 
 @pytest.mark.parametrize("fps", [25.0, 60.0])
