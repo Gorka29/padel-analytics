@@ -12,6 +12,7 @@ del último observado; un hueco largo o un salto imposible corta el tramo y deja
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -63,12 +64,22 @@ def _noise_scale(
     tt = t[obs]
     d1 = tt[1:-1] - tt[:-2]
     d2 = tt[2:] - tt[1:-1]
-    ok = (np.abs(d1 - d2) <= 1e-3 * period) & ~time_cut[:-1][: n - 2] & ~time_cut[1:][: n - 2]
+    # espaciado casi igual (tolera el jitter de los timestamps reales: 10 % del periodo)
+    ok = (np.abs(d1 - d2) <= 0.1 * period) & ~time_cut[:-1][: n - 2] & ~time_cut[1:][: n - 2]
     if int(ok.sum()) < min_noise_samples:
+        warnings.warn(
+            f"ruido de medida: menos de {min_noise_samples} triples utilizables; se usa el respaldo "
+            f"de {noise_fallback_px} px en vez de estimarlo",
+            stacklevel=3,
+        )
         return noise_fallback_px
-    r = (uv[2:] - 2.0 * uv[1:-1] + uv[:-2])[ok].ravel()
+    # residuo frente a la interpolación lineal de los vecinos (con espaciado igual: segunda diferencia / 2)
+    w = (d1 / (d1 + d2))[:, None]
+    r = (uv[1:-1] - (uv[:-2] + (uv[2:] - uv[:-2]) * w))
+    scale = np.sqrt(1.0 + w**2 + (1.0 - w) ** 2)  # desviación del residuo = sigma * scale
+    r = (r / scale)[ok].ravel()
     mad = np.median(np.abs(r - np.median(r)))
-    return float(max(1.4826 * mad / np.sqrt(6.0), noise_floor_px))
+    return float(max(1.4826 * mad, noise_floor_px))
 
 
 def _split(cut_after: np.ndarray) -> list[tuple[int, int]]:
@@ -153,7 +164,11 @@ def smooth_trajectory(
     """Suaviza la trayectoria `xy` (N, 2) en metros (NaN = ausente) muestreada en `t` (N,) segundos.
 
     Devuelve `(positions, interpolated, segments, noise_px)`; ver `SmoothedTrack`. `accel_sigma` (m/s^2·√s) fija la
-    fuerza del suavizado (más alto = sigue más a la entrada); `meas_noise_px=None` estima el ruido de los datos."""
+    fuerza del suavizado (más alto = sigue más a la entrada); `meas_noise_px=None` estima el ruido de los datos
+    (si no hay triples suficientes usa `noise_fallback_px` y avisa con un `UserWarning`).
+
+    Un valor no finito (NaN o inf) en `xy` cuenta como ausente: si cae dentro de un tramo sale rellenado y marcado
+    en `interpolated`. Un tramo de un solo observado se devuelve tal cual."""
     if max_gap_s < 0:
         raise ValueError("max_gap_s debe ser >= 0")
     if accel_sigma <= 0:
@@ -185,7 +200,8 @@ def smooth_trajectory(
     to = t[obs]
     # 2. cortes por hueco largo (en tiempo real)
     gap = np.diff(to) - period
-    cut = gap > max_gap_s + 1e-9
+    # tolerancia relativa al periodo: `detections_io` redondea `t` a 6 decimales (0,5 s exactos deben rellenarse)
+    cut = gap > max_gap_s + 1e-3 * period
     # 3. escala del ruido
     uv = calib.to_image(zo)
     if meas_noise_px is None:

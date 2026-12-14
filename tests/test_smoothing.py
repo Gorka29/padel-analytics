@@ -386,3 +386,84 @@ def test_sc11_sin_falsos_cortes_con_ruido_de_2_px():
         sm = smooth_tracks(raw, CALIB)
         for pid in PLAYER_IDS:
             assert len(sm.segments[pid]) == 1, (seed, pid, sm.segments[pid])
+
+
+# ------------------------------------------------------------- ronda de revisión: frenadas, jitter, redondeo
+def high_accel_mask(truth: np.ndarray, fps: float = FPS, frac: float = 0.05) -> np.ndarray:
+    """El `frac` de fotogramas de mayor aceleración real (frenadas y arranques, sin quietud)."""
+    a = np.linalg.norm(np.gradient(np.gradient(truth, axis=0), axis=0) * fps**2, axis=1)
+    return a >= np.quantile(a, 1 - frac)
+
+
+def high_accel_delta(accel_sigma: float) -> float:
+    """Peor (suave - crudo) del error medio en los fotogramas de alta aceleración real, stop-go, 5 semillas."""
+    worst = -np.inf
+    for seed in range(5):
+        truth, raw = noisy_stop_go(seed)
+        sm = smooth_tracks(raw, CALIB, accel_sigma=accel_sigma)
+        for pid in PLAYER_IDS:
+            ok = np.isfinite(raw.positions[pid]).all(axis=1) & np.isfinite(sm.positions[pid]).all(axis=1)
+            m = high_accel_mask(truth[pid]) & ok
+            d = err(sm.positions[pid][m], truth[pid][m]).mean() - err(raw.positions[pid][m], truth[pid][m]).mean()
+            worst = max(worst, float(d))
+    return worst
+
+
+def test_sc2b_frenadas_y_arranques_no_empeoran_mas_de_2_cm():
+    assert high_accel_delta(4.0) <= 0.02
+
+
+def test_sc2b_la_mascara_detecta_el_sobresuavizado():
+    """Control de sensibilidad: con `accel_sigma` muy bajo la máscara de alta aceleración sí lo nota."""
+    assert high_accel_delta(1.0) > 0.02
+
+
+def jittered_wander(seed: int, jitter_s: float = 0.0005):
+    t = times(20, FPS)
+    rng = np.random.default_rng((seed, 0x77))
+    t = t + rng.uniform(-jitter_s, jitter_s, len(t))
+    truth = wander(t, seed)
+    return t, truth
+
+
+def test_sc12b_el_ruido_se_estima_con_jitter_de_timestamps():
+    t, truth = jittered_wander(0)
+    raw = scene(truth, t, 2.0, 0)
+    for pid, s in smooth_tracks(raw, CALIB).noise_px.items():
+        assert 1.6 <= s <= 2.4, (pid, s)
+
+
+def test_sc12b_el_respaldo_del_ruido_avisa():
+    t = np.arange(10) / FPS
+    xy = np.tile([5.0, 6.0], (10, 1))
+    with pytest.warns(UserWarning, match="respaldo"):
+        smooth_trajectory(t, xy, CALIB)
+
+
+def test_sc10b_huecos_de_0_5_s_con_t_redondeado_a_6_decimales_se_rellenan():
+    """`detections_io` redondea `t` a 6 decimales: 15 fotogramas a 30 fps (0,5 s) deben rellenarse siempre."""
+    n = 1200
+    t = np.round(np.arange(n) / 30.0, 6)
+    xy = np.column_stack([5.0 + np.sin(t), 8.0 + 0.3 * np.cos(t)])
+    starts = list(range(20, n - 40, 25))
+    for a in starts:
+        xy[a : a + 15] = np.nan
+    pos, interp, _, _ = smooth_trajectory(t, xy, CALIB, meas_noise_px=1.0)
+    for a in starts:
+        assert interp[a : a + 15].all(), a
+        assert np.isfinite(pos[a : a + 15]).all(), a
+
+
+def test_entrada_vacia_y_de_un_fotograma():
+    pos, interp, segs, _ = smooth_trajectory(np.zeros(0), np.zeros((0, 2)), CALIB)
+    assert pos.shape == (0, 2) and interp.shape == (0,) and segs == []
+    pos, interp, segs, _ = smooth_trajectory(np.array([0.0]), np.array([[5.0, 6.0]]), CALIB)
+    assert np.array_equal(pos, [[5.0, 6.0]]) and not interp.any() and segs == [(0, 0)]
+
+
+def test_inf_en_xy_cuenta_como_ausente():
+    t = np.arange(40) / FPS
+    xy = np.column_stack([5.0 + 0.01 * np.arange(40), np.full(40, 8.0)])
+    xy[20] = np.inf
+    pos, interp, _, _ = smooth_trajectory(t, xy, CALIB, meas_noise_px=1.0)
+    assert interp[20] and np.isfinite(pos[20]).all() and abs(pos[20, 0] - 5.20) < 0.02
