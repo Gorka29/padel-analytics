@@ -69,6 +69,7 @@ def check_sc1(r):
         k = round(h.t * r.fps)
         d = float(np.hypot(*(r.players_xy[h.player][k] - np.array(h.xyz[:2]))))
         assert d <= 1.0, (r.seed, h, d)
+        assert (h.xyz[1] > 10.0) == (h.team == "T2"), (r.seed, h)  # golpea desde su mitad
         assert h.xyz == tuple(float(c) for c in r.ball_xyz[k]), (r.seed, h)  # el golpe está donde la pelota
 
 
@@ -341,5 +342,4 @@ def test_sc1_a_sc9t_cien_semillas():
                 assert 0 <= f.ball.u < r.cam.width and 0 <= f.ball.v < r.cam.height
     worst = max(times)
     print(f"SC9t: peor rally {worst:.4f} s, media {np.mean(times):.4f} s, None={n_none}")
-    if worst <= 0.1:  # regla de 10x: el tope de 1 s sólo se afirma con margen
-        assert worst < 1.0
+    assert worst < 1.0, worst  # peor caso medido ~0,08 s (process_time): >10x de margen
