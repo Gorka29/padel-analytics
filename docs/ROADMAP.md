@@ -525,7 +525,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `test_people_outside_lines_while_player_missing` sin cambios y en verde; la parte de limitación conocida del test F3b
   se invierte (retraso ≤ 1 s en T1 y T2); un control negativo con una persona quieta fuera de las líneas a la altura
   de un jugador ocluido ≤ 0,4 s deja ese hueco en NaN y la identidad limpia (`identity_report`).
-- [ ] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+- [x] T-253 — Tracker geométrico: cruces entre compañeros muy juntos sin oclusión (cruces A y C de F3b) (deps: T-248, T-255)
+  Resultado (opción B del PO, 2026-12-14; ADR-025, que en la rama se escribió como ADR-024 y pasó a 025 al ocupar T-257 el
+  024): corrección geométrica retroactiva al cerrar el episodio entre compañeros (`_geo_close`), **apagada por defecto**
+  (`PlayerTracker(calib, swap_geo=True)` la enciende; encenderla por defecto lo decide T-259 con B-02). Por defecto nada
+  cambia: `swap_geo` y `appearance` `False`, los cuatro barridos de (SE) con `diff` vacío frente a `main` (`7378692`).
+  Con `swap_geo=True`, F3b 2 px, `origen` entre compañeros: semillas 0–2 813 → 0 (ninguna semilla sube); 3–9 3255 → 720
+  (ninguna sube); con apariencia, 27 ejecuciones a 0; retrasos del cambio de lado y `_rival_origin` iguales. Batería
+  «límites conocidos» (30 celdas × semillas 0–19): Σ `origen` 10433 apagada → 8799 «geo»; `meet_and_stop` a 0, 1 y 2 px
+  sin ninguna semilla peor; 18 vueltas con frenada a 0 px con 0 fotogramas; limitaciones con semillas peor en 6 celdas (5 con Σ peor)
+  (techos fijados en `GEO_KNOWN_LIMITS`, p. ej. adelantamiento 0,15 m lejano 536 → 762, 7 semillas peor). Ver
+  `docs/progress/T-253.md`.
   Alta (PO, groom del sprint 23, 2026-12-12; clave de Jira SCRUM-146 creada el 2026-12-12 con el visto bueno del
   usuario). Sale de la partición de T-248. Hoy sólo la apariencia corrige intercambios; esta tarea pide decidir hacia atrás un cruce entre compañeros con la continuidad
   del movimiento y sin apariencia, lo que toca el invariante «Apariencia opcional en el tracker» y pide ADR (lo
