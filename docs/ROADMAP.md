@@ -2018,6 +2018,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `docs/harness/METHODOLOGY.md`;
   (d) si hace falta tocar `.claude/settings.json` o `scripts/harness/hooks/`, el cambio va a
   `scripts/harness/proposed/` y no se aplica.
+- [ ] T-261 — Guarda: bloquear la escritura de comentarios de PR con `gh api` (único camino residual para fabricar una `HUMAN-DECISION`) (deps: T-260, T-152)
+  Alta (usuario, 2026-12-14, SCRUM-153). Entra en un sprint por el PO.
+  Origen (hechos observados): sale de T-260 (`docs/progress/T-260.md`). Los agentes publican en GitHub con la misma
+  cuenta que la persona (`repo.humanAccounts`). Lo que impide que un agente fabrique una `HUMAN-DECISION` es que
+  `post_pr_comment.py` añade `harness-role:` y rechaza el marcador, y que la guarda de Bash bloquea `gh pr comment`
+  en crudo; pero `gh api` con escritura sobre `repos/*/issues/*/comments` (o `pulls/*/comments`, `pulls/*/reviews`)
+  sigue abierto. Depende de T-152 porque las dos cambian `guard_bash.py`. Criterio:
+  (a) la guarda propuesta deniega `gh api` con método de escritura (`-X/--method POST|PATCH|PUT`, o `-f/-F/--field/
+  --raw-field/--input`, que implican POST) sobre rutas de comentarios o revisiones de issues y PR, en todas las
+  formas probadas: ruta con y sin barra inicial, `{owner}/{repo}`, `$VAR` en la ruta, `--hostname`, orden de
+  opciones cambiado y `gh api graphql` con una mutación `addComment`/`addPullRequestReview`/`updateIssueComment`;
+  un test por forma que falla con la guarda de `main` y pasa con la propuesta;
+  (b) siguen pasando las lecturas que usa el harness (`gh api repos/.../issues/N/comments`, `gh api .../pulls/N`,
+  `gh api graphql` con `query`) y las órdenes del harness (`post_pr_comment.py`, `pr_labels.py`, `pr_meta.py`,
+  `merge_pr.py`), con un test que las recorre;
+  (c) el cambio va a `scripts/harness/proposed/` (o al borrador de `guard_drafts/` si T-152 aún no está aplicada)
+  y no se aplica: lo aplica una persona con `apply_guard_update.sh`; `docs/harness/METHODOLOGY.md` dice que la
+  `HUMAN-DECISION` sólo se escribe desde la web de GitHub o una terminal fuera de Claude.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
