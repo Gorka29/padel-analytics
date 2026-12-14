@@ -81,6 +81,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   vídeo o importa el detector.
 - **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **Verdad de simulación aparte** — la verdad terreno de un rally simulado viaja en `meta["sim_truth"]` de
+  `detections.jsonl` (`Rally.to_meta()`) y sólo la leen tests y scripts de evaluación; el análisis nunca la lee ni
+  se ramifica por su presencia. — `src/padel/sim.py`, T-020. — Violación: un módulo de `src/padel/` (fuera de
+  `sim.py`) que consulta `sim_truth`, o una métrica que mejora porque el análisis vio la verdad.
 - **NaN y huecos** — una detección perdida es un hueco explícito (None/NaN) que se interpola o se marca; nunca un
   cero ni un valor inventado. — Violación: `np.nan_to_num` silencioso, rellenar con (0, 0).
 - **Benchmarks con manifiesto congelado** — un resultado `valid` exige un manifiesto `benchmarks/manifests/<set>@<version>.json` que `verify` acepta (SHA-256 de vídeo y etiquetas, clips y rangos),
