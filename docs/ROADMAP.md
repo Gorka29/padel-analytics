@@ -1340,9 +1340,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
   trayectoria pasada por `padel.tracking.smoothing` (T-010).
   Criterio:
-  (a) Sin ruido, en `rally()` (4 jugadores, 6 s) la distancia por jugador coincide con la longitud de la verdad
-  a ±0,5 % y la velocidad media, máxima y p95 a ±0,5 %.
-  (b) Con ruido (semillas 0–4), distancia y velocidad media por jugador a ±2 % de la verdad; máxima y p95 a ±5 %.
+  (a) Sin ruido, en `rally(fps=25)` (4 jugadores, claves `A`–`D`, 6 s): con la banda muerta de (c) a 0, la
+  distancia por jugador coincide con la longitud de la verdad a ±0,5 % y la velocidad media, máxima y p95 a ±0,5 %;
+  con la banda por defecto (0,1 m), la distancia por jugador queda en [verdad − (0,5 % + 0,1 m), verdad + 0,5 %]
+  (el tramo final sin contar es < 0,1 m).
+  (b) Con ruido (semillas 0–4) y la banda por defecto, distancia y velocidad media por jugador a ±2 % de la verdad;
+  máxima y p95 a ±5 %.
   (c) Jitter ignorado con una banda muerta sobre el desplazamiento **acumulado**, no por fotograma: la distancia
   sólo suma cuando la posición suavizada se aleja ≥ 0,1 m (configurable) del último punto contado, y entonces suma
   el tramo desde ese punto, que pasa a ser el nuevo. Así un jugador lento (1 m/s = 0,04 m/fotograma) suma un tramo
