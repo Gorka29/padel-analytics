@@ -75,9 +75,9 @@ def zone_labels(sm: SmoothedTrack, pid: str) -> list[tuple[str, str] | None]:
     inside = _in_segments(n, segs)
     out: list[tuple[str, str] | None] = [None] * n
     for k in np.flatnonzero(inside):
-        y = float(pos[k, 1])
-        if not np.isfinite(y):
+        if not np.isfinite(pos[k]).all():
             raise ValueError(f"{pid}: posición no finita en el fotograma {int(k)} dentro de un tramo")
+        y = float(pos[k, 1])
         yc = min(max(y, 0.0), COURT_LENGTH)
         out[int(k)] = (side_of(yc), zone_of(yc))
     return out

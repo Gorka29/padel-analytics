@@ -315,9 +315,10 @@ def test_sc5_un_solo_fotograma_todo_cero():
     assert occ.occupied_s == 0 and not occ.grid_s.any()
 
 
-def test_sc5_nan_dentro_de_un_tramo_es_error():
+@pytest.mark.parametrize("bad", [[np.nan, np.nan], [np.nan, 5.0], [5.0, np.nan], [np.inf, 5.0], [5.0, -np.inf]])
+def test_sc5_nan_dentro_de_un_tramo_es_error(bad):
     pos = np.full((10, 2), 5.0)
-    pos[4] = np.nan
+    pos[4] = bad
     with pytest.raises(ValueError):
         player_occupancy(hand(pos, [(0, 9)]))
 
