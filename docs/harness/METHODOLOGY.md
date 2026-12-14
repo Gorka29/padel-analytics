@@ -73,6 +73,18 @@ Comentarios del PR cuya **primera línea** es el marcador. Sólo cuentan los de 
 `merge_pr.py` (la del equipo). Se publican siempre con `post_pr_comment.py <rol> <PR> <fichero>`, que acepta
 `QA-PASS`/`QA-FAIL` sólo del rol `qa` y `PR-REVIEW` sólo del rol `pr-review`, exactamente formados y ligados a la
 cabeza actual, y rechaza un marcador en cualquier otra línea. El guard bloquea `gh pr comment` y `gh pr review`.
+
+**`harness-role` y `HUMAN-DECISION` (T-260, ADR-025).** `post_pr_comment.py` añade a todo comentario la línea
+`harness-role: <rol>` (penúltima en un `PR-REVIEW`, para que `pr-meta-sha256:` siga siendo la última), y
+`validate_comment` rechaza `HUMAN-DECISION` en cualquier línea (`FAIL marker-human`) y una línea `harness-role:`
+escrita a mano (`FAIL role-line`). Así un comentario de un rol nunca es una decisión humana, aunque equipo y dueño
+sean la misma cuenta. La decisión es un comentario del PR cuya primera línea es exactamente
+`HUMAN-DECISION <sha de 40>` (la cabeza que la persona ha mirado; el resto, el motivo), de una cuenta de
+`repo.humanAccounts` (`.claude/harness.json`; ausente o vacía: ninguna vale) y sin línea `harness-role:`. La escribe la
+persona en la web de GitHub o con `gh pr comment` en su terminal, y después quita `needs-human` ella misma (la
+decisión sólo evita que la fila 4 vuelva a ponerla). Reinicia la cuenta de `QA-FAIL` y de rondas de revisión: cuentan
+sólo los marcadores publicados después de la última decisión válida. No aprueba nada: `qaFailAtHead`,
+`verdictAtHead` y los gates de `merge_pr.py` no cambian.
 El rol se declara a sí mismo: esto evita que un rol confundido o con texto inyectado publique un marcador por
 accidente; no es un control de identidad entre roles.
 
@@ -114,7 +126,8 @@ la nube), y aun así nunca forzado ni a main.
 ## Límites y escalado
 
 - `sprint.maxReviewRounds` (3) pares cabeza + título/cuerpo distintos con CHANGES-REQUESTED, o `sprint.maxQaFailures` (3) QA-FAIL:
-  `needs-human`.
+  `needs-human` (con un `HUMAN-DECISION` válido sólo cuentan los marcadores posteriores a él). Al ponerlo, la
+  fila 4 deja un comentario del rol `sprint` en el PR con el motivo y cómo seguir (registro visible en GitHub).
 - HIGH tras una ronda de arreglo adversarial: el PR se entrega con `needs-human`.
 - `merge.maxPerRun` (3) merges por ejecución, esperando el CI de la base entre uno y otro.
 - `sprint.stepBudget` (12) pasos por `/sprint run`; `dev_loop.sh` hace un paso por sesión (`/sprint next`).
@@ -146,7 +159,19 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
     rama; si no, se niega), para que la foto use el mismo código que los carriles.
 - Cómo decide: toma la foto de la carpeta principal y asigna a cada carril libre una fila de `actions` con su
   elemento; cada carril ejecuta `claude -p` con `/sprint next --item X --row R`. Las filas barrera (PO: 3, 5, 22,
-  22b) sin elementos se lanzan con `--row R` y sin `--item`; si traen varios (y el lote del TL, fila 20), llegan con `--item` y los elementos unidos por comas.
+  22b, 22c) sin elementos se lanzan con `--row R` y sin `--item`; si traen varios (y el lote del TL, fila 20), llegan con `--item` y los elementos unidos por comas.
+- **Fila 22c, «po extend» (T-260).** Si todas las tareas abiertas del sprint esperan a personas (apartadas por el
+  repartidor, con PR en `needs-human` o que la fila 4 escala en esa foto, `#human`/`#hold`/`#gpu`/`#data` sin
+  `--allow`, o con diseño `listo` y dependencias que ninguna tarea abierta no bloqueada va a avanzar), no hay PR de
+  docs abierto y hay candidatas, la foto sugiere `po extend` con hasta 3 tareas del backlog (`[ ]`, dependencias
+  `[x]`, nunca `#human`/`#hold`, sin PR, sin diseño bloqueado, no apartadas). El PO las añade a `sprint.tasks` sin
+  pedir permiso al usuario (decisión delegada, ADR-025) y lo anota en `goal`. Sin candidatas, casa la 22b
+  (`po groom`) y, si el PO tampoco puede, el repartidor se aparca con aviso. El repartidor pasa sus tareas apartadas
+  a la foto y al carril con `--parked T-XXX,…` (como `--allow`); un `/sprint next` a mano no las conoce.
+- **Avisos que una persona ve sin abrir el log (T-260).** Al aparcarse: notificación y `.harness/BLOCKED.md`, que
+  ahora lista «PR que esperan a una persona» (con URL) y «Tareas del sprint bloqueadas». Un PR en `needs-human`:
+  notificación por PR y cabeza, y un comentario del rol `sprint` en el PR con el motivo y el formato de la
+  `HUMAN-DECISION` (un fallo se anota en `lanes.log` y no para el bucle).
 - Bloqueo: el repartidor toma `.harness/sprint.lock` de la carpeta principal y cada carril el suyo. No deben correr a
   la vez `dev_loop.sh` y `lanes.py run` sobre la misma carpeta. `dev_loop.sh` no toma el bloqueo él mismo (lo toma la
   sesión `/sprint` en el paso 0): si va segundo, su paso termina con `RESULT: locked` y el bucle se corta; si va
