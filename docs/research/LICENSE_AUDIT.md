@@ -33,7 +33,7 @@ Procedencia (trazable sin versionar el correo):
 - Dataset al que se refiere: PadelTracker100, Zenodo `10.5281/zenodo.17020011` (Bada-Nerín, R. et al.), paper PMC12926558 (`DATASET_INVENTORY.md`).
 - Remitente: uno de los autores del paper y del dataset; **nombre pendiente de que lo anote el usuario** (no consta en el repo).
 - Asunto o identificador del hilo y sha256 del `.eml` que guarda el usuario: **pendientes de que los aporte el usuario**. No se versionan direcciones de correo.
-- Obligación de citar: T-261.
+- Obligación de citar: pendiente de alta como tarea en el backlog (necesita su clave de Jira).
 
 ## Inventario
 
