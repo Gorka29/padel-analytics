@@ -1310,6 +1310,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 ## F1 — Analítica de jugadores (en espera de la baseline)
 
 - [ ] T-010 — Suavizado de trayectorias e interpolación de huecos cortos de jugadores (deps: T-002)
+  **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
+  esperando decisiones). Desbloquea toda F1 (T-011–T-015, las estadísticas de jugador que ve el usuario), es CPU
+  pura y va en un módulo aparte: no toca `src/padel/tracking/players.py` ni sus tests, así que no choca con T-253.
+  Criterio, sobre trayectorias en pista (m) por jugador con huecos marcados como ausentes, con `padel.sim`
+  (`tests/player_scenarios.py` se usa, no se modifica) a 25 fps:
+  (a) con ruido de 2 px en las detecciones, el error medio frente a la verdad baja ≥ 40 % respecto a la trayectoria
+  cruda en el escenario de 4 jugadores moviéndose, y el error en los fotogramas de parada o cambio de sentido no
+  sube más de 2 cm respecto a la cruda (sin retraso visible);
+  (b) huecos ≤ 0,5 s (12 fotogramas) se interpolan con error medio < 10 cm frente a la verdad; huecos más largos
+  quedan ausentes, nunca inventados; los fotogramas interpolados van marcados como tales en la salida;
+  (c) tras suavizar, el desplazamiento por fotograma de un jugador parado con ruido de 2 px es < 0,1 m en el 99 %
+  de los fotogramas (el umbral de jitter de T-011);
+  (d) sin ruido ni huecos, la salida coincide con la entrada a < 1 cm; los parámetros (ventana, hueco máximo) son
+  configurables y la salida es determinista.
 - [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
   Ignorar jitter (< 0,1 m/fotograma tras suavizado). Test con trayectoria conocida ±2 %.
 - [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
@@ -1320,6 +1334,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
 - [ ] T-020 — Simulador de rallies completos: 4 jugadores + pelota con golpes alternos, botes, paredes y fin de punto (deps: T-003)
+  **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
+  esperando decisiones). Es la base de F2 (golpes T-021, puntos T-022, rallies T-026), CPU pura, y sólo añade a
+  `src/padel/sim.py` y a tests nuevos: no toca `tracking/players.py` ni `tests/player_scenarios.py` (T-253).
+  Criterio, con una función de `padel.sim` que genera un rally por semilla (4 jugadores, pelota, cámara y verdad
+  terreno de eventos: golpe con jugador, bote, pared, fin de punto con su causa y pareja ganadora):
+  (a) en 100 semillas: cada golpe ocurre a ≤ 1,0 m (horizontal) del jugador que golpea, las parejas alternan, y
+  entre dos golpes la pelota bota exactamente una vez en la mitad contraria antes de cualquier pared (o cero veces
+  si es volea); la pelota nunca atraviesa la red ni sale de la pista sin que el rally termine;
+  (b) aparecen las cuatro causas de fin de punto (doble bote, red, fuera, pared directa sin bote) y cada una en
+  ≥ 5 de las 100 semillas; la duración del rally va de 2 a 30 s;
+  (c) los jugadores se mueven a ≤ 8 m/s y se quedan en su mitad; misma semilla → mismo rally exacto;
+  (d) el rally se escribe y se relee con `padel.detections_io` (ida y vuelta sin pérdidas, verdad en `meta`);
+  (e) se mide y anota en `docs/progress/T-020.md` el recall de botes y paredes del detector de T-003 sobre 20
+  rallies a 1 px de ruido (dato para T-021/T-027, sin umbral); generar un rally tarda < 1 s en CPU y los tests
+  nuevos suman < 20 s en el gate (no agravar T-257).
 - [ ] T-021 — Golpes por jugador, velocidad estimada y zonas de impacto (rejilla por mitad) (deps: T-020)
 - [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
@@ -1963,6 +1992,32 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
   **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
   `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
+- [ ] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
+  Alta (usuario, 2026-12-14, SCRUM-152).
+  **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario, la primera de las tareas añadidas el
+  2026-12-14: es la causa de que el bucle se pare con trabajo disponible. Sólo toca el harness (`snapshot.py`,
+  `harnesslib.py`, la tabla de decisión y sus tests), no `players.py` ni CI; si coincide en ficheros con T-152
+  (hooks), el TL fija el orden en el diseño. El criterio no cambia.
+  Origen (hechos observados): el 2026-12-14 `lanes.py run` se aparcó de 02:22 a 09:25 («2 vueltas sin nada que
+  lanzar») porque las tareas abiertas del sprint 24 (T-253, T-257 y T-152) esperaban a una persona, aunque había
+  tareas elegibles en el backlog. Además, cuando el usuario enmendó el criterio de T-257, la fila 4 volvió a poner
+  `needs-human` en el PR #136, porque `harnesslib.qa_failures` cuenta todas las cabezas con QA-FAIL de la historia
+  del PR (tope `sprint.maxQaFailures` = 3) y no hay forma de que una decisión humana lo reinicie. Criterio:
+  (a) si todas las tareas abiertas del sprint activo están bloqueadas por personas (`needs-human`, `[~]` con bloqueo
+  humano o apartadas) y hay tareas elegibles en el backlog, la foto (`snapshot.py`) sugiere una fila del PO que
+  amplía el sprint con las siguientes elegibles (sin `#human`/`#hold`), en vez de que el repartidor se aparque. Hay
+  un test con una foto sintética que antes aparcaba y ahora sugiere esa fila, y otro que no la sugiere cuando queda
+  trabajo lanzable;
+  (b) una decisión humana registrada en el PR reinicia la cuenta de QA-FAIL y de rondas de revisión para la fila 4:
+  cuentan sólo las cabezas posteriores a la decisión. El formato del registro (p. ej. un comentario con marcador
+  `HUMAN-DECISION <sha>` que sólo se publica con `post_pr_comment.py` y sólo desde la cuenta del dueño, o una
+  etiqueta) lo decide el TL en el diseño. El agente no puede fabricarlo por su cuenta: hay un test de que un
+  marcador de otra cuenta, o de un rol del harness, no reinicia nada;
+  (c) cuando el repartidor se aparca o un PR pasa a `needs-human`, se registra un aviso que una persona ve sin abrir
+  el log. El medio lo elige el TL entre lo que ya exista (`BLOCKED.md`, una notificación…). Se documenta en
+  `docs/harness/METHODOLOGY.md`;
+  (d) si hace falta tocar `.claude/settings.json` o `scripts/harness/hooks/`, el cambio va a
+  `scripts/harness/proposed/` y no se aplica.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
@@ -2174,6 +2229,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-140) #gpu
 - [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032)
 - [ ] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032)
+  **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
+  esperando decisiones). Es el primer paso para analizar un vídeo propio (sin `calib.json` no hay coordenadas de
+  pista), CPU pura, sin GUI ni OpenCV en el núcleo; toca `cli.py`/`court.py`, no `players.py`, CI ni hooks.
+  Criterio, con un subcomando `padel calib` que no necesita pantalla:
+  (a) `padel calib frame <vídeo> --t <s>` saca un fotograma a PNG con `padel.video` (probado con vídeo generado por
+  `ffmpeg` como en T-032) y una plantilla JSON con los nombres de `REFERENCE_POINTS` para rellenar con píxeles;
+  (b) `padel calib fit <puntos.json> --frame <png>` escribe `calib.json` (`CourtCalibration.save`, con
+  `image_size`) y una imagen de control con las líneas de la pista reproyectadas sobre el fotograma;
+  (c) con puntos de una cámara de `padel.sim` con 1 px de ruido, el error de reproyección y `ground_error_1px_m`
+  impresos coinciden con los de `CourtCalibration.from_points`, y el error medio en el suelo frente a la verdad
+  es < 5 cm; con las 4 esquinas de la imagen de control a ≤ 1 px de su proyección verdadera sin ruido;
+  (d) puntos desconocidos, degenerados (alineados) o menos de 4 → error con causa y sin escribir `calib.json`;
+  los avisos de calibración poco fiable se muestran; `calib.json` escrito se relee con `CourtCalibration.load`
+  dando la misma homografía (1e-9).
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
 - [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
@@ -2181,6 +2250,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
   resultado que el lector actual en un test de ida y vuelta.
+  **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
+  esperando decisiones). Sin ella no se puede analizar un partido entero (~58 s y ~1,9 GB hoy), es CPU pura y sólo
+  toca `detections_io.py` y sus tests: no choca con T-253, T-257 ni T-152. Precisión del criterio: tiempo y memoria
+  pico medidos en local con el script usado y anotados en `docs/progress/T-029.md`; el test del gate usa un
+  fichero pequeño (incluidos `.gz`, huecos sin pelota y fotogramas sin jugadores) y tarda < 5 s, para no agravar
+  T-257.
 - [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
   Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
