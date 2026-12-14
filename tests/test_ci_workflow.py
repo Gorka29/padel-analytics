@@ -10,6 +10,7 @@ import copy
 import json
 import re
 import shlex
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -196,7 +197,7 @@ MUTATIONS = {
     "lint_sin_harness": ("R1", _mut(LINT, "        run: ruff check src tests\n")),
     "lint_ruta_extra": ("R1", _mut(LINT, "        run: ruff check src tests scripts/harness docs\n")),
     "lint_reordenado": ("R1", _mut(LINT, "        run: ruff check tests src scripts/harness\n")),
-    "job_continue_on_error": ("L3", _mut("    timeout-minutes: 30\n", "    timeout-minutes: 30\n    continue-on-error: true\n")),
+    "job_continue_on_error": ("L3", _mut("    timeout-minutes: 40\n", "    timeout-minutes: 40\n    continue-on-error: true\n")),
     "sin_py313": ("N1", _mut('["3.11", "3.13"]', '["3.11"]')),
     "job_con_name": ("N1", _mut("  test:\n", "  test:\n    name: pruebas\n")),
     "lint_bloque": ("R1", _mut(LINT, "        run: |\n          ruff check src tests scripts/harness\n")),
@@ -217,6 +218,75 @@ def test_mutacion_de_harness_json_se_detecta():
     cfg2 = copy.deepcopy(cfg)
     cfg2["commands"]["lint"].append("docs")
     assert any("R1" in v for v in ci_violations(ci, cfg2))
+
+
+# ---------------------------------------------------------------- T-257: el gate corre en paralelo (SC6)
+
+PYPROJECT = ROOT / "pyproject.toml"
+LANES_PY = ROOT / "scripts" / "harness" / "lanes.py"
+
+
+def parallel_violations(pyproject: str, lanes: str, ci: str, cfg: dict) -> list[str]:
+    """P1-P4: el reparto con xdist vive en `addopts`, la dependencia en `dev`, el venv de los carriles la
+    exige y ninguna orden del gate lo desactiva (`-n 0`, `-n0`, `-p no:xdist`)."""
+    out: list[str] = []
+    data = tomllib.loads(pyproject)
+    opts = shlex.split(data["tool"]["pytest"]["ini_options"].get("addopts", ""))
+    if not any(a == "-n" and i + 1 < len(opts) and opts[i + 1] == "auto" for i, a in enumerate(opts)):
+        out.append("P1: addopts de pytest debe llevar `-n auto`")
+    if not any(re.match(r"pytest-xdist\b", d) for d in data["project"]["optional-dependencies"].get("dev", [])):
+        out.append("P2: `pytest-xdist` debe estar en el extra `dev`")
+    probe = re.search(r'^_VENV_PROBE\s*=\s*("[^"\n]*")', lanes, re.MULTILINE)  # sólo el literal, no el comentario
+    if not probe or "xdist" not in probe[1]:
+        out.append("P3: `_VENV_PROBE` de lanes.py debe importar `xdist`")
+    unit = " ".join(cfg.get("commands", {}).get("unitTest", []))
+    ci_run = " ".join(ln for ln in ci.splitlines() if "pytest" in ln)
+    for where, text in (("ci.yml", ci_run), ("commands.unitTest", unit)):
+        if re.search(r"(^|\s)-n\s*0(\s|$)|no:xdist", text):
+            out.append(f"P4: la orden del gate en {where} desactiva xdist")
+    if not unit or not ci_run:
+        out.append("P4: no se encontró la orden del gate")
+    return out
+
+
+def _parallel_real() -> tuple[str, str, str, dict]:
+    ci, cfg = _real()
+    return PYPROJECT.read_text(encoding="utf-8"), LANES_PY.read_text(encoding="utf-8"), ci, cfg
+
+
+def test_t257_sc6_gate_corre_en_paralelo():
+    assert parallel_violations(*_parallel_real()) == []
+
+
+def _cfg_unit(extra: list[str]):
+    def f(cfg: dict) -> dict:
+        cfg = copy.deepcopy(cfg)
+        cfg["commands"]["unitTest"] = [*cfg["commands"]["unitTest"], *extra]
+        return cfg
+
+    return f
+
+
+PARALLEL_MUTATIONS = {
+    "sin_n_auto": ("P1", 0, _mut("-q -n auto --dist worksteal --durations=30", "-q")),
+    "n_cero_en_addopts": ("P1", 0, _mut("-n auto", "-n 0")),
+    "xdist_fuera_de_dev": ("P2", 0, _mut('"pytest-xdist>=3.6,<4", ', "")),
+    "probe_sin_xdist": ("P3", 1, _mut("import padel, pytest, xdist;", "import padel, pytest;")),
+    "ci_n_cero": ("P4", 2, _mut('pytest -m "not gpu', 'pytest -n 0 -m "not gpu')),
+    "ci_n0": ("P4", 2, _mut('pytest -m "not gpu', 'pytest -n0 -m "not gpu')),
+    "ci_sin_xdist": ("P4", 2, _mut('pytest -m "not gpu', 'pytest -p no:xdist -m "not gpu')),
+    "unit_test_n_cero": ("P4", 3, _cfg_unit(["-n", "0"])),
+    "unit_test_sin_xdist": ("P4", 3, _cfg_unit(["-p", "no:xdist"])),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PARALLEL_MUTATIONS))
+def test_t257_sc6_mutaciones_se_detectan(name):
+    rule, idx, mutate = PARALLEL_MUTATIONS[name]
+    srcs = list(_parallel_real())
+    srcs[idx] = mutate(srcs[idx])
+    violations = parallel_violations(*srcs)
+    assert any(v.startswith(rule) for v in violations), (name, violations)
 
 
 def test_borrar_el_paso_en_copia_temporal_falla(tmp_path):

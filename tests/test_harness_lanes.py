@@ -178,6 +178,21 @@ def test_venv_ok_requires_padel_from_lane_src(tmp_path):
     assert not lanes.venv_ok(lane)
 
 
+def test_t257_sc7_venv_without_xdist_is_not_ok(tmp_path):
+    """SC7 (T-257): el gate corre con `-n auto`; un venv anterior sin `xdist` no vale (se reinstala)."""
+    lane = tmp_path / "lane-1"
+    py = lane / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    ok_out = f'echo "{lane / "src"}/padel/__init__.py"'
+    # venv viejo: `-c <código>` falla si el código importa xdist (ModuleNotFoundError)
+    py.write_text(f'#!/bin/sh\ncase "$2" in *xdist*) exit 1;; esac\n{ok_out}\n')
+    py.chmod(0o755)
+    assert not lanes.venv_ok(lane)
+    py.write_text(f"#!/bin/sh\n{ok_out}\n")  # venv nuevo: todo se importa
+    py.chmod(0o755)
+    assert lanes.venv_ok(lane)
+
+
 def test_invalid_venv_is_reinstalled(tmp_path, monkeypatch):
     """Un venv con `pip` pero que no importa `padel` desde el carril se reinstala; uno válido no se toca."""
     repo, env = _clone_with_origin(tmp_path)

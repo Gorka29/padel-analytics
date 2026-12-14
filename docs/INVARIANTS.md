@@ -166,6 +166,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tests/test_gpuq_*.py`, `tests/gpuq_helpers.py` (`minute_s=0.1`). — Un gate que falla al azar enseña a
   reintentar (T-209). — Violación: `job("--sleep", "0.05", minutes=1)` con `minute_s=0.1` esperando `done/`, o
   `job("--sleep", "0.1", minutes=2)` (tope 0,2 s) en un test de presupuesto que espera `done/` (T-232).
+- **Tests aislados entre procesos** — el gate corre en paralelo (`pytest-xdist`, ADR-024): un test escribe sólo en
+  `tmp_path` o en nombres únicos, no abre puertos fijos, no depende del orden ni de que otro test haya corrido en el
+  mismo proceso, y un pool propio se dimensiona con los núcleos que le tocan (`PYTEST_XDIST_WORKER_COUNT`). —
+  `tests/`, `pyproject.toml` (`addopts`); T-257. — Violación: escribir en `ROOT` o en `/tmp/<nombre fijo>`, un
+  `ProcessPoolExecutor(os.cpu_count())` en un test, o `-n 0`/`-p no:xdist` en una orden del gate para esquivar un
+  fallo en paralelo.
 - **Fotos simuladas coherentes con los pasos recogidos** — en los tests del repartidor (`fake_snapshot.py`), mientras
   un carril sigue en curso la foto simulada refleja los pasos ya recogidos: con varios carriles en paralelo, la foto
   siguiente llega con el primer paso recogido (`after_steps` del primero), y un elemento cuyo paso ya se recogió sólo

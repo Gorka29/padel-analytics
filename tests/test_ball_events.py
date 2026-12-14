@@ -121,9 +121,30 @@ def test_several_shots_separated_by_gaps(cam, calib):
 
 
 def _n_workers() -> int:
-    """Núcleos disponibles para este proceso (respeta la afinidad/cgroups en Linux)."""
+    """Núcleos que le tocan a este proceso: los disponibles (respeta la afinidad/cgroups en Linux)
+    entre los trabajadores de pytest-xdist (`PYTEST_XDIST_WORKER_COUNT`, T-257), para no abrir
+    N trabajadores × 4 procesos sobre N núcleos. Sin xdist (o con `-n 0`) reparte entre 1."""
     n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-    return max(1, min(4, n))
+    try:
+        xdist = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1"))
+    except ValueError:
+        xdist = 1
+    return max(1, min(4, n // max(1, xdist)))
+
+
+@pytest.mark.parametrize(
+    ("cpus", "xdist", "expected"),
+    [(8, "4", 2), (8, None, 4), (1, None, 1), (1, "4", 1), (4, "8", 1), (16, "1", 4), (8, "basura", 4)],
+)
+def test_t257_sc9_n_workers_divides_cores_among_xdist_workers(monkeypatch, cpus, xdist, expected):
+    """SC9 (T-257): con N trabajadores de xdist cada pool interno recibe `núcleos // N` (tope 4, mín. 1)."""
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: set(range(cpus)), raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+    if xdist is None:
+        monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+    else:
+        monkeypatch.setenv("PYTEST_XDIST_WORKER_COUNT", xdist)
+    assert _n_workers() == expected
 
 
 def _events_of(args):
@@ -1677,16 +1698,22 @@ def test_t233_sc_t4_off_reproduces_main(calib, monkeypatch):
     shs = shots(20, seed=4, outliers=3)
     same = [s for s in shs if _bursts_of(s, EventParams()) == _bursts_of(s, _T233_OFF)]
     assert len(same) >= 10
-    for s in same:
-        assert _sig(track_ball(s.t, s.uv, calib).events) == _sig(track_ball(s.t, s.uv, calib, params=_T233_OFF).events)
+    # T-257: cada `track_ball` (≈ 1 s) se calcula una sola vez y se reutiliza en la comparación y en las
+    # comprobaciones de rama; mismas llamadas lógicas, mismas aserciones, sin los duplicados exactos de antes.
     calls = []
     orig = be._box_on_trajectory
     monkeypatch.setattr(be, "_box_on_trajectory", lambda *a, **k: calls.append(1) or orig(*a, **k))
-    for s in shs:
-        track_ball(s.t, s.uv, calib)
+    on = [track_ball(s.t, s.uv, calib) for s in shs]
     assert calls
     monkeypatch.setattr(be, "_box_on_trajectory", _t233_raise)
-    for s in shs + shots(20, seed=4):
+    off = [track_ball(s.t, s.uv, calib, params=_T233_OFF) for s in shs]
+    same_ids = {id(s) for s in same}
+    for s, o_on, o_off in zip(shs, on, off):
+        if id(s) in same_ids:
+            assert _sig(o_on.events) == _sig(o_off.events)
+    nominal = shots(20, seed=4)
+    for s in nominal:
         track_ball(s.t, s.uv, calib, params=_T233_OFF)
+    for s in shs + nominal:
         track_ball(s.t, s.uv, calib, params=EventParams(burst_coherence_guard=False))
     assert EventParams().burst_continuity_guard is True and EventParams().burst_continuity_gap_max == 2

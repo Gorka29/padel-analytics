@@ -883,7 +883,7 @@ def run(root: Path, cfg: dict, count: int, allow: str, env=None) -> int:
     # Cada carril prueba su propio código: sin un venv que importe `padel` desde su `src/` no se arranca.
     bad = [f"lane-{k}" for k in range(1, count + 1) if not lanes.venv_ok(lanes.lane_path(root, cfg, k))]
     if bad:
-        raise hl.Refusal("venv", f"{', '.join(bad)} sin un venv válido (padel y pytest desde su src/): ejecuta "
+        raise hl.Refusal("venv", f"{', '.join(bad)} sin un venv válido (padel desde su src/, pytest y xdist): ejecuta "
                                  f"scripts/harness/lanes.py setup --count {count}")
     lock = root / ".harness" / "sprint.lock"
     got = sprint_lock.acquire(lock, cfg["sprint"]["lockStaleMinutes"])

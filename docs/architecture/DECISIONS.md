@@ -238,6 +238,15 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     worker. Antes de arrancar otro pod sobre `padel-data` (p. ej. con la A5000) se **termina** el que lo usaba;
     pararlo no basta. Un `fscheck` OK no autoriza dos pods. El pod actual está en su «Volume disk», no en
     `padel-data`: se termina al final de T-227, con sus datos ya salvados.
+  - **Resultado de T-227 (2026-12-12, `docs/progress/T-227.md`):** ADR-016 enmendada (acepta `padel-data` con un pod
+    y un worker) y el pod de trabajo ya está sobre `padel-data`; los pods del «Volume disk» están terminados.
+    - (f) `autostop` paró el pod de GPU solo (pausa en la consola y `stop_requested_at` en `autostop.json`). Parado,
+      la consola lo marca a 0,00 $/h: el volumen se factura aparte, como almacenamiento.
+    - **Stop/Start sí migró:** al dar Start, la GPU de esa máquina ya no estaba libre y RunPod ofreció migrar. El
+      procedimiento es **no aceptar la migración automática** (dejaría el pod parado enganchado a `padel-data`):
+      terminar ese pod y desplegar otro desde la plantilla sobre `padel-data`. Así se conservaron `/workspace`
+      (repo, cola, `ledger.csv`, clave de despliegue, `known_hosts`, `ssh_host_keys/`), el nodo de Tailscale
+      `padel-gpu` con la misma IP y la huella SSH: el Mac entró sin aviso.
   - **Consecuencias:**
     - Un Start puede fallar si US-IL-1 no tiene GPU libre (el 2026-12-03 todas estaban «Out of capacity»), pero los
       datos ya no se mudan.
@@ -283,6 +292,28 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene.
   - Descartado: la cola en el disco del contenedor, que RunPod vacía al parar el pod (se perderían trabajos,
     resultados y el gasto del día).
+- **Enmienda (T-227, 2026-12-12): Network Volume `padel-data`.** Retira, sólo para este volumen, la exclusión del
+  *network volume* de la enmienda de T-220.
+  - **Medido (T-227, `docs/progress/T-227.md`):** pod de GPU nuevo (RTX 4090) con la imagen
+    `ghcr.io/gorka29/padel-gpu:68b43dbaedf7151b2b3b7bade60daf05c21c0d6d`, único sobre `padel-data`, con el worker y
+    `autostop` en marcha y la cola sin trabajos. `/proc/self/mounts` da `/workspace` sobre
+    `mfs#us-il-1.runpod.net:9421` (`fuse`), el mismo MooseFS de US-IL-1 que el «Volume disk» de T-220.
+    `gpuq fscheck --root /workspace/padel/queue`, tres ejecuciones seguidas: `flock`, `rename` y `replace` en OK y
+    código 0 en las tres. Es lo que pedía `GPU_EXECUTION.md` («Qué basta para enmendar ADR-016»). Además, prueba de
+    humo de T-162 (b)–(f) en ese pod: un trabajo `nvidia-smi` en `done`, `fetch`, fila nueva en `ledger.csv` con el
+    histórico conservado y parada por inactividad (pod en pausa en la consola y `stop_requested_at` en
+    `autostop.json`; el `GET` con `EXITED` no se observó, como prevé T-225).
+  - **Se acepta** en la fase 0 el Network Volume `padel-data` (US-IL-1) **con un pod y un worker**, en las mismas
+    condiciones que el «Volume disk» de T-220. El riesgo que queda (una transición o una fila de `ledger.csv` perdida
+    en un corte) se asume igual.
+  - **Lo que `fscheck` no prueba:** `flock` entre procesos de **pods distintos**, un corte a mitad de escritura ni la
+    concurrencia (dos workers reclamando a la vez). Las tres pruebas corren entre procesos del mismo pod.
+  - **Sigue sin aceptarse:** dos pods o dos workers sobre la misma cola, otro *network volume* u otro centro de datos
+    sin repetir la medida, otro NFS/FUSE y el modo SaaS. Un Network Volume se puede montar en varios pods: antes de
+    arrancar otro sobre `padel-data` se **termina** el que lo usaba (pararlo no basta).
+  - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene (`fscheck` lo imprime y es esperado).
+  - **Cómo revertirla:** volver a la plantilla con «Volume disk» (enmienda de T-220) y copiar `queue/ledger.csv`
+    al pod nuevo antes del primer trabajo.
 - **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.
@@ -459,7 +490,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** `STEP_MAX = ITER_TIMEOUT` devuelve el corte absoluto de antes.
 - **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-246.md` (control negativo contra d1a073d en SC1–SC3).
 
-## ADR-024 — Corrección geométrica retroactiva de intercambios entre compañeros (T-253)
+## ADR-025 — Corrección geométrica retroactiva de intercambios entre compañeros (T-253)
 
 - **Estado:** aceptada (diseño T-253, 2026-12-12). Amplía el invariante «Apariencia opcional en el tracker».
 - **Contexto:** hasta T-253 sólo la apariencia corregía un intercambio entre compañeros. Sin descriptores, dos
@@ -488,3 +519,21 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** `swap_geo=False` devuelve el comportamiento anterior byte a byte (test SC-mec).
 - **Evidencia:** M1–M5 y SC-1…SC-7 de `docs/designs/T-253.md`: F3b Σ 0–2 813 → 0, Σ 3–9 3255 → 720, (SE) sin
   empeorar.
+
+## ADR-024 — El gate de tests corre en paralelo con `pytest-xdist` (T-257)
+
+- **Estado:** aceptada (diseño T-257, 2026-12-13).
+- **Contexto:** `pytest -m "not gpu and not e2e"` corría en un proceso: 15–20 min por job de CI (tope de 30, con
+  cancelaciones en `main` y en PR) y más de 10 min en local, por encima del plazo de una llamada Bash de `claude -p`
+  dentro de `ship_pr.py`. Las dos esperas paraban el bucle.
+- **Decisión:** `pytest-xdist` en el extra `[dev]` (MIT, sólo desarrollo) y `-n auto --dist worksteal` en `addopts`
+  de `pyproject.toml`, para que CI, `ship_pr.py` y el hook `Stop` (que no se toca) corran igual. Los tests quedan
+  obligados a ser independientes del proceso y del orden (invariante «Tests aislados entre procesos»).
+- **Alternativas descartadas:** partir el job en una matriz de trozos (cambia los nombres de los checks requeridos y
+  la protección de rama); subir el tope (no acorta nada); runners de pago (coste); abaratar tests cambiando semillas o
+  fotogramas (cambia los oráculos medidos).
+- **Consecuencias:** iterar sobre un fichero en local añade el arranque de los trabajadores (`-n 0` lo evita); un venv
+  sin `xdist` falla cerrado (`doctor.py`, `lanes.py` lo detectan); los tests con reloj real corren con la máquina
+  cargada y deben cumplir el invariante de topes. Con runners de 2 vCPU (repo privado) la ganancia baja a ~2×.
+- **Cómo revertirla:** quitar `-n auto --dist worksteal` de `addopts` (la dependencia puede quedarse).
+- **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-257.md`.

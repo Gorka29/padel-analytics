@@ -555,6 +555,61 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y T-249 mergeadas (68b43db o posterior). Con T-247 el `origen` con apariencia en F3b es Σ 1017 en las semillas 0–2
   (semilla 1: 879; geometría 783 por realización), así que la parte «con apariencia» de (a) se mide sobre esa base
   (`docs/progress/T-247.md`).
+  **Decisión del PO (groom, 2026-12-13): opción B del diseño, la corrección geométrica entra apagada por defecto.**
+  Motivo: el TL midió que `_geo_close` mejora mucho F3b (Σ 0–2 813 → 0; Σ 3–9 3255 → 720) pero empeora semillas
+  sueltas fuera de F3b (adelantamiento a 0,15 m en el lado lejano 536 → 762; vueltas con frenada de 5 m/s² y 2 px:
+  semillas peor en 5 de 18 celdas, también en el lado cercano), y lo achaca a un límite de observabilidad, no de
+  umbrales. «Ninguna semilla peor que `main`» sigue siendo la vara de la configuración por defecto, y el único árbitro
+  para cambiarla es movimiento real (B-02), no el banco sintético. Se descartan A (acepta regresiones sin dato real) y
+  C (tira una mejora medida y el refactor). Encender por defecto pasa a T-259. **Criterio vigente (sustituye a
+  (a)–(d) de arriba)**, todo en CPU, `_f3b_scenario()` a 2 px salvo que se diga otra cosa; «geo» =
+  `PlayerTracker(calib, swap_geo=True)` sin apariencia; «`main`» = `main` al partir (con T-254 y T-255), SHA en el diario:
+  (a) Por defecto nada cambia: `PlayerTracker(calib).swap_geo` es `False` y `.appearance` es `False`; los cuatro
+  barridos de (SE) con la configuración por defecto dan `diff` vacío frente a `main`; los cuatro ficheros de tests del
+  tracker y `test_two_partners_missing_while_crossing` en verde sin tocar ninguna aserción ni constante existente.
+  (b) F3b con «geo»: `origen` entre compañeros Σ 0–2 ≤ 80 y ninguna semilla 0–2 por encima de `main`; con apariencia y
+  `swap_geo=True` (9 realizaciones × 0–2), ninguna ejecución por encima de «geo» en su semilla. Reserva de QA,
+  semillas 3–9: ninguna por encima de `main` y Σ 3–9 ≤ ⌊Σ de `main`/2⌋. (a') y (c') de T-248 se cumplen con «geo».
+  (c) Batería «límites conocidos» (test nuevo, semillas 0–19, «geo» frente a `swap_geo=False`): adelantamiento a 0,15
+  y 0,27 m (cercano y lejano), cruce en X a 0,15 y 0,27 m (cercano y lejano), «se acercan y se dan la vuelta» con frenada de 5 m/s² (0,15 /
+  0,25 / 0,35 m × 1 / 2 / 3 m/s × cercano / lejano), `wander` lejano y `meet_and_stop` («coinciden») a 0, 1 y 2 px.
+  Por celda se anotan en el diario Σ `origen` y número de semillas peor; el test fija esas dos cifras como techo
+  (limitación conocida: no se exige 0, sí que no empeoren sin que se vea). Además: Σ de todas las celdas con «geo» ≤
+  con `swap_geo=False`; `meet_and_stop` a 0, 1 y 2 px sin ninguna semilla peor; con 0 px, 0 fotogramas de `origen` en
+  las 18 celdas de vueltas con frenada.
+  (d) La documentación dice «si `swap_geo`»: `docs/INVARIANTS.md` y ADR-024 (la apariencia sigue siendo el único
+  corrector con la configuración por defecto) y el docstring de `PlayerTracker`.
+  **Tareas nuevas que salen de esta decisión (PO, 2026-12-13):** T-258 (B-02 mide `result()`) y T-259 (decidir con
+  B-02 si `swap_geo` se enciende por defecto), abajo.
+- [ ] T-258 — B-02: `track_ours` mide la salida definitiva del tracker (`result()`), no la provisional de `update()` (deps: T-253)
+  Alta (PO, 2026-12-14; clave de Jira SCRUM-150 creada el 2026-12-14 con el visto bueno del usuario). Sale del diseño de T-253: `src/padel/bench/b02.py::track_ours` usa lo
+  que devuelve `update()` fotograma a fotograma, que es provisional; las correcciones retroactivas (apariencia y, con
+  T-253, `swap_geo`) sólo están en `result()`, así que B-02 no las ve. CPU; sólo hacen falta las etiquetas de PT100
+  (`scripts/research/pt100_fetch.py`). Criterio:
+  (a) Con la configuración por defecto, los resultados de B-02 en F y M (IDF1 por tramos `[tramos,excl15]`, HOTA,
+  IDsw, nivel cero y los otros dos niveles) son idénticos a los de B-02 re-medido sobre `main` al partir, antes del
+  cambio (SHA y JSON de esa medida en `docs/progress/T-258.md`; no se compara con
+  `benchmarks/results/2026-12-10_B-02-PT100-*`, anteriores a T-248, T-249, T-254 y T-255): `diff` de métricas vacío.
+  Única excepción aceptada: si con la configuración por defecto `result()` difiere de `update()`, cada fotograma
+  distinto se lista en el diario y se atribuye a una corrección retroactiva conocida del tracker (relleno de huecos u
+  otra con nombre y línea de código); cualquier diferencia sin atribuir deja la tarea `[~]` con el motivo, no `[x]`.
+  (b) Test con ground truth de `padel.sim` (F3b semilla 1, 2 px, `PlayerTracker(calib, swap_geo=True)`) que falla en
+  `main` y pasa con el cambio: la predicción de `track_ours` coincide con `result()` del tracker y no con la salida de
+  `update()` en los fotogramas que corrige la geometría.
+- [ ] T-259 — Tracker: decidir con B-02 (movimiento real de PT100) si `swap_geo` se enciende por defecto (deps: T-253, T-258)
+  Alta (PO, 2026-12-14; clave de Jira SCRUM-151 creada el 2026-12-14 con el visto bueno del usuario). Sale de la decisión B de T-253: la corrección geométrica entra apagada
+  porque el banco sintético empeora semillas sueltas; esta tarea mide si con trayectorias reales de jugadores ayuda o
+  estorba. B-02 usa posiciones reales de PT100 con detecciones simuladas (CPU, sin vídeo ni GPU). Criterio:
+  (a) B-02 en F y M, los tres niveles, con `swap_geo=False` y `swap_geo=True` (mismo manifiesto, mismas semillas):
+  tabla IDF1 por tramos `[tramos,excl15]` con IC95, HOTA e IDsw (total y entre compañeros, `classify_idsw`) en
+  `docs/progress/T-259.md` y JSON en `benchmarks/results/`.
+  (b) Regla de decisión, fijada antes de medir: se enciende por defecto sólo si, en F y en M y en los tres niveles,
+  las IDsw entre compañeros con `True` ≤ con `False`, en al menos un clip bajan, y el IDF1 por tramos no baja más de
+  0,005. Si no se cumple, se queda apagada y el diario lo dice con la tabla; la tarea se cierra igual (`[x]` con el
+  resultado «se queda apagada»).
+  (c) Si se enciende: el (a) de T-253 se reescribe en el diseño, los barridos de (SE) antes/después y la batería
+  «límites conocidos» de T-253 se re-anotan con la nueva configuración por defecto, y `docs/INVARIANTS.md`/ADR-024
+  pasan a «encendida por defecto». Confirmarlo con partidos propios (T-120) queda para cuando existan.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
@@ -1877,7 +1932,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prompts también son guarda, van propuestos igual y se anota en el diario);
   (d) sin relajar aserciones de los `tests/test_harness_*.py` existentes, sin `xfail` ni `skip`; gate verde
   (`pytest -m "not gpu and not e2e"` y `ruff check`) y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [ ] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
+- [x] T-257 — Infra: el job `test` de CI roza el timeout de 30 min y el gate local pasa de 10 min (deps: —)
   Alta (usuario, 2026-12-13, SCRUM-149). Entra en un sprint por el PO.
   **Sprint 24 (PO, 2026-12-13):** entra por ampliación pedida por el usuario, tras T-253 en el orden. No toca
   `players.py`, así que puede ir en paralelo con T-253. Los timeouts de CI paran el bucle, de ahí la urgencia. El
@@ -1891,8 +1946,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tope) lo decide el TL en `docs/designs/T-257.md`. Sin GPU. Criterio:
   (a) medición antes/después con `pytest -m "not gpu and not e2e" --durations=30` en local y los tiempos del paso
   de tests de 3 runs de CI, anotados en `docs/progress/T-257.md`;
-  (b) el paso de tests de CI baja a ≤ 10 min por job en 3 runs seguidos del PR (`test (3.11)` y `test (3.13)`), y
-  `timeout-minutes` del job deja al menos 2× de margen sobre el peor de esos runs;
+  (b) **(enmendado por el usuario, 2026-12-14)** en 3 runs seguidos del PR, por job (`test (3.11)` y
+  `test (3.13)`): la mediana del paso de tests ≤ 10 min y el peor ≤ 16 min; `timeout-minutes: 40` en el job, que deja
+  ≥ 2× de margen sobre ese peor caso. Texto anterior: «el paso de tests de CI baja a ≤ 10 min por job en 3 runs
+  seguidos del PR, y `timeout-minutes` deja al menos 2× de margen sobre el peor de esos runs». Motivo: la varianza
+  entre runners de GitHub (el mismo SHA da 6 m 29 s y 14 m 27 s en `test (3.11)`) no depende del código; partir
+  `test_t233_sc_t4_off_reproduces_main` o el job queda para otra tarea si hace falta;
   (c) el gate local que ejecuta `ship_pr.py` (y el hook `Stop`) termina en ≤ 6 min en la máquina de desarrollo,
   medido 3 veces;
   (d) el mismo conjunto de tests: ni uno menos en la recogida (`pytest --collect-only -q -m "not gpu and not e2e"`
@@ -1901,6 +1960,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) si se añade una dependencia (p. ej. `pytest-xdist`), va al extra `[dev]` con su licencia revisada en
   `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde; los tests que comparten ficheros o puertos
   siguen pasando en paralelo (3 ejecuciones seguidas sin fallos intermitentes).
+  Hecho (desarrollador, 2026-12-14): `pytest-xdist` en `[dev]` y `-n auto --dist worksteal` en `addopts`; local
+  12 min 07 s en serie -> 2 min 51 s a 3 min 16 s (`ship_pr.py --dry-run` x3); recogida sin pérdidas (+19 tests
+  nuevos). **QA 2026-12-14: (b) NO cumplido en CI** con la cabeza f99e35d (pasos de 15 m 20 s y 16 m 03 s; el
+  test `test_t233_sc_t4_off_reproduces_main` arrancaba tarde y fijaba la cola). Ronda de QA: ese test se abarata
+  sin cambiar oráculos (138 -> 100 llamadas a `track_ball`) y los 7 más largos se colocan primero
+  (`tests/conftest.py`); local 165 s -> 131 s (10 trabajadores) y 193 s con `-n 4`. `[~]` hasta medir (b) y
+  SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
+  **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
+  `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
@@ -2065,7 +2133,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       de T-227 hasta enmendar ADR-016 (quitarla es de T-227).
   - **El TL deja escrito** en el diseño qué resultado de `fscheck` (T-227) basta para enmendar ADR-016, y quién
     lo hace.
-- [ ] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+- [x] T-227 — Mover el pod de `gpuq` al Network Volume `padel-data` (deps: T-226, T-162) #human #gpu
+  **Hecho 2026-12-12:** pod sobre `padel-data`, `fscheck` OK tres veces, prueba de humo (b)–(f) con (f) según la
+  enmienda de abajo, y Stop/Start (migró: se terminó y se desplegó otro sobre el volumen, que conservó todo); ADR-016
+  enmendada. Evidencia en `docs/progress/T-227.md`.
+  **Enmienda de (4)(f) (decisión del usuario, 2026-12-13):** tras el QA-FAIL de ef1fa04, (f) se cumple con el pod
+  parado en la consola (0,00 $/h) y `stop_requested_at` en `queue/autostop.json`. El `POST` 2xx y el `GET` con
+  `EXITED` no se exigen aquí: el `POST` mata el contenedor, así que el `GET` no se puede ver desde dentro, y su
+  medida es de T-162 (`GPU_EXECUTION.md`).
   Lo hace el usuario con el runbook de T-226, cuando US-IL-1 tenga una RTX 4090 o una A5000 libre. Criterio:
   - **(1) Salvar el pod anterior** (terminarlo borra su «Volume disk»), antes de pararlo: cola sin trabajos en
     `pending/` ni `running/` y sin subidas en curso; `queue/ledger.csv`, resultados no bajados y `/workspace/mlruns`
@@ -2080,10 +2155,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ella, quitada la prohibición del *network volume* de `docs/architecture/GPU_EXECUTION.md` y de
     `configs/remote.env.example:6`; la de dos pods sobre una cola se mantiene;
   - **(4)** clave de despliegue y clon del repo en el volumen; prueba de humo de T-162 (a)–(f) en el pod nuevo (en (f),
-    `autostop` real: `POST` 2xx, `GET` con `EXITED` y pod parado en la consola) y un Stop/Start en el que se anota si
+    `autostop` real: pod parado en la consola y `stop_requested_at` en `queue/autostop.json`; enmendado el
+    2026-12-13, antes pedía también `POST` 2xx y `GET` con `EXITED`) y un Stop/Start en el que se anota si
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
+- [ ] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
+  Hallado en T-227 (2026-12-12): la clave ed25519 de host del pod lleva el comentario `root@buildkitsandbox`; se
+  generó al construir la imagen (`docker/Dockerfile.gpu`) y `setup_host_keys` la guardó tal cual en el volumen, así
+  que todos los pods de esa imagen comparten la misma clave privada de host. Criterio, sin GPU, sin red y sin pods:
+  - la imagen sale sin claves de host (se borran en el build o no se generan), con un test sobre el Dockerfile o el
+    paso de build;
+  - `runpod_start.sh`: si el volumen ya tiene claves en `$REMOTE_DIR/ssh_host_keys/`, las reutiliza como hoy (modo 600
+    en `/etc/ssh`); si no, genera unas nuevas (`ssh-keygen -A` o equivalente) antes de guardarlas e instalarlas. Las
+    privadas nunca se imprimen;
+  - test con directorios temporales: volumen vacío → claves nuevas guardadas; volumen con claves → las mismas; dos
+    volúmenes vacíos → claves distintas; ninguna clave lleva el comentario del build;
+  - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
+    Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
