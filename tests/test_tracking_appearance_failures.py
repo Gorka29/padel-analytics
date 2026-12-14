@@ -320,15 +320,16 @@ def test_f11_known_limitation_boxes_overlap_without_being_close_on_court(cam, ca
 
 
 # ---------------------------------------------------------------------- (3) F3: corrección sólo entre compañeros
-def _app_runs(cam, calib, t, truth, obs, seed, noise=2.0):
-    """`origin` con `ruidosos` y con `contaminado` (r = 0–7, 0,2/0,2) del escenario dado; una lista de enteros."""
+def _app_runs(cam, calib, t, truth, obs, seed, noise=2.0, **extra):
+    """`origin` con `ruidosos` y con `contaminado` (r = 0–7, 0,2/0,2) del escenario dado; una lista de enteros.
+    `extra` se fusiona con los parámetros de cada modo (T-253: `swap_geo=True`)."""
     out = []
     for mode, reals, kw in (("ruidosos", 1, {}), ("contaminado", 8, CONTAMINATED)):
         for r in range(reals):
             frames = detections(cam, t, obs, shuffle_seed=seed, tag_origin=True)
             add_descriptors(frames, mode, seed + 1000 * r, 4, people_xy=[truth[p] for p in truth])
             add_ankle_noise(frames, noise, seed)
-            tr = _run(calib, frames, **kw)
+            tr = _run(calib, frames, **{**kw, **extra})
             out.append((origin_report(tr.result(), frames, truth)["origin"], tr, frames))
     return out
 
@@ -464,7 +465,7 @@ def test_f3b_geometric_partner_crossings_seeds_0_2(cam, calib):
     ninguna semilla por encima de la base. El cambio de lado de T1 y T2 a +-1 s y 0 fotogramas con un rival."""
     total = 0
     for seed in range(3):
-        tr, frames, truth, cross_t = _f3b_geo_kw(cam, calib, seed)
+        tr, frames, truth, cross_t = _f3b_geo_kw(cam, calib, seed, swap_geo=True)
         origin = origin_report(tr.result(), frames, truth)["origin"]
         assert origin <= T253_BASE_ORIGIN[seed], (seed, origin)
         total += origin
@@ -479,9 +480,9 @@ def test_f3b_geometric_partner_crossings_with_appearance(cam, calib):
     geometria de su semilla (medido 0 en las 27; base: 130 > 127 en dos de la semilla 1)."""
     t, truth, obs, cross_t, _ = _f3b_scenario()
     for seed in range(3):
-        tr, frames = _f3b_geo(cam, calib, seed, t, truth, obs)
+        tr, frames, _, _ = _f3b_geo_kw(cam, calib, seed, swap_geo=True)
         geo = origin_report(tr.result(), frames, truth)["origin"]
-        for origin, tr, frames in _app_runs(cam, calib, t, truth, obs, seed):
+        for origin, tr, frames in _app_runs(cam, calib, t, truth, obs, seed, swap_geo=True):
             assert origin <= geo, (seed, origin, geo)
             delay = _f3b_delays(tr, cross_t)
             assert set(delay) == {"T1", "T2"} and all(abs(d) <= 1.0 for d in delay.values()), (seed, delay)
@@ -493,13 +494,13 @@ def test_f3b_geometric_partner_crossings_reserve_3_9(cam, calib):
     720), `_rival_origin` por semilla <= la base y el cambio de lado a +-1 s."""
     total = 0
     for seed in range(3, 10):
-        tr, frames, truth, cross_t = _f3b_geo_kw(cam, calib, seed)
+        tr, frames, truth, cross_t = _f3b_geo_kw(cam, calib, seed, swap_geo=True)
         origin = origin_report(tr.result(), frames, truth)["origin"]
         assert origin <= T253_BASE_ORIGIN[seed], (seed, origin)
         total += origin
         delay = _f3b_delays(tr, cross_t)
         assert set(delay) == {"T1", "T2"} and all(abs(d) <= 1.0 for d in delay.values()), (seed, delay)
-        assert _rival_origin(tr, frames) <= T253_BASE_RIVAL[seed], seed
+        assert _rival_origin(tr, frames) <=T253_BASE_RIVAL[seed], seed
     base = sum(T253_BASE_ORIGIN[s] for s in range(3, 10))
     assert total <= base // 2, (total, base)
 
@@ -512,6 +513,35 @@ def test_f3b_without_geometric_correction_keeps_main_errors(cam, calib):
         tr, frames, truth, _ = _f3b_geo_kw(cam, calib, seed, swap_geo=False)
         total += origin_report(tr.result(), frames, truth)["origin"]
     assert total >= 800, total
+
+
+def test_f3b_default_tracker_keeps_main_errors(cam, calib):
+    """SC-a2 (T-253 (a)): `PlayerTracker(calib)` por defecto (sin `swap_geo`) da, por semilla 0-9, el `origen` de `main`
+    (`T253_BASE_ORIGIN`): la corrección geométrica no cambia nada si no se pide."""
+    for seed in range(10):
+        tr, frames, truth, _ = _f3b_geo_kw(cam, calib, seed)
+        assert origin_report(tr.result(), frames, truth)["origin"] == T253_BASE_ORIGIN[seed], seed
+
+
+def test_default_path_never_runs_geometric_code(cam, calib, monkeypatch):
+    """SC-a3 (T-253 (a)): con la configuración por defecto, sin y con apariencia (`ruidosos`), no se ejecuta ni
+    `_update_geo_episodes` ni `_geo_close` (F3b, semilla 0)."""
+
+    def boom(*a, **k):
+        raise AssertionError("camino geométrico ejecutado con swap_geo apagada")
+
+    monkeypatch.setattr(PlayerTracker, "_geo_close", boom)
+    monkeypatch.setattr(PlayerTracker, "_update_geo_episodes", boom)
+    t, truth, obs, _, _ = _f3b_scenario()
+    tr, _, _, _ = _f3b_geo_kw(cam, calib, 0)
+    assert tr.swap_geo is False
+    frames = detections(cam, t, obs, shuffle_seed=0, tag_origin=True)
+    add_descriptors(frames, "ruidosos", 1000, 4, people_xy=[truth[p] for p in truth])
+    add_ankle_noise(frames, 2.0, 0)
+    tr = PlayerTracker(calib, appearance=True)
+    for fd in frames:
+        tr.update(fd)
+    tr.result()
 
 
 def test_f3b_mechanism_occluded_track_gets_the_longer_window(cam, calib):

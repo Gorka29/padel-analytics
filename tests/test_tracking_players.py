@@ -484,11 +484,11 @@ def test_same_direction_overtake_close_partners(cam, calib):
     con 0 px 0 fotogramas."""
     t, truth = _overtake(0.15)
     off = [_origin_of(cam, calib, t, truth, s, 2.0, swap_geo=False)[0] for s in range(20)]
-    on = [_origin_of(cam, calib, t, truth, s, 2.0)[0] for s in range(20)]
+    on = [_origin_of(cam, calib, t, truth, s, 2.0, swap_geo=True)[0] for s in range(20)]
     assert sum(off) > 0, off  # el rojo de `main` dentro del test
     assert all(a <= b for a, b in zip(on, off, strict=True)), (on, off)
     assert sum(on) <= sum(off) // 2, (sum(on), sum(off))
-    assert all(_origin_of(cam, calib, t, truth, s, 0.0)[0] == 0 for s in range(20))
+    assert all(_origin_of(cam, calib, t, truth, s, 0.0, swap_geo=True)[0] == 0 for s in range(20))
 
 
 @pytest.mark.parametrize("noise", [0.0, 1.0, 2.0])
@@ -498,7 +498,7 @@ def test_geometric_correction_abstains_when_partners_stop_together(cam, calib, n
     for seed in range(20):
         t, truth = meet_and_stop(seed)
         off = _origin_of(cam, calib, t, truth, seed, noise, swap_geo=False)
-        on = _origin_of(cam, calib, t, truth, seed, noise)
+        on = _origin_of(cam, calib, t, truth, seed, noise, swap_geo=True)
         assert on[0] <= off[0] and on[1] <= off[1], (seed, on, off)
 
 
@@ -555,7 +555,7 @@ def _assert_not_worse(cam, calib, make, noise=2.0, drop=0.0, seeds=range(20)):
     for s in seeds:
         t, truth, obs = make(s)
         off = _nr_run(cam, calib, t, truth, s, noise, obs, drop, swap_geo=False)
-        on = _nr_run(cam, calib, t, truth, s, noise, obs, drop)
+        on = _nr_run(cam, calib, t, truth, s, noise, obs, drop, swap_geo=True)
         rows.append((s, off[:2], on[:2]))
     assert all(on[0] <= off[0] and on[1] <= off[1] for _, off, on in rows), rows
     return rows
@@ -602,17 +602,24 @@ def _nr_scenario(scenario):
     return t, truth, ("P3", "P4") if scenario == "overtake_far" else ("P1", "P2")
 
 
-@pytest.mark.parametrize("near", [True])  # lado lejano, semilla 8: peor con la corrección (NEEDS-TECH-ANSWER, diario)
+@pytest.mark.parametrize("near", [True])  # lejano: límite conocido, celda `wander` de la batería «límites conocidos»
 def test_geometric_correction_not_worse_for_mates_always_close_with_noise_and_gaps(cam, calib, near):
     """Revision adversarial de T-253: compañeros siempre a 0,2-1,0 m, 3 px de ruido y 20 % de fotogramas perdidos:
-    ninguna semilla peor (lado cercano; el lejano está pendiente de decisión del TL)."""
+    ninguna semilla peor (lado cercano; el lejano es un límite conocido, ver la batería)."""
     _assert_not_worse(cam, calib, lambda s: (*_wander_mates(s, near), None), noise=3.0, drop=0.2)
+
+
+def test_default_tracker_has_geometric_correction_off(calib):
+    """SC-a1 (T-253 (a)): por defecto `swap_geo` y `appearance` están apagados (opción B del PO, ADR-025)."""
+    tr = PlayerTracker(calib)
+    assert tr.swap_geo is False and tr.appearance is False
+    assert PlayerTracker(calib, swap_geo=True).swap_geo is True
 
 
 def test_geometric_window_from_measured_period(calib):
     """SC-7 (T-253): la ventana `w` (y `need`) sale del periodo medido en `fd.t`, no de fotogramas fijos: 15 a 30 fps,
     12 a 25 y 8 a 15; un flujo sin periodo valido usa 30 fps."""
-    tr = PlayerTracker(calib)
+    tr = PlayerTracker(calib, swap_geo=True)
     for fps, w in ((30.0, 15), (25.0, 12), (15.0, 8)):
         tr._times = list(np.arange(60) / fps)
         got_w, need = tr._geo_window(0)
@@ -633,4 +640,4 @@ def test_geometric_window_from_measured_period(calib):
 def test_invalid_swap_geo_params_raise(calib, kw):
     """T-253: los parametros de la correccion geometrica se validan como los demas."""
     with pytest.raises(ValueError):
-        PlayerTracker(calib, **kw)
+        PlayerTracker(calib, swap_geo=True, **kw)

@@ -52,8 +52,8 @@ CONTRATO (T-243 (5)): un `PlayerTracker` es de FLUJO CONTINUO: prototipos, episo
 descriptores viven en el objeto. Si el llamador trocea el vídeo, debe alimentar el MISMO objeto (con `result()` entre
 trozos si quiere); un tracker nuevo por trozo pierde el estado. `track_players` hace una sola pasada.
 
-  7. Corrección geométrica retroactiva entre compañeros (T-253, ADR-024; `swap_geo`, encendida por defecto, no usa
-     descriptores): al cerrarse un episodio de cercanía, ANTES de la decisión de apariencia, se ajusta por mínimos
+  7. Corrección geométrica retroactiva entre compañeros (T-253, ADR-025; `swap_geo`, APAGADA por defecto: la
+     enciende `PlayerTracker(calib, swap_geo=True)` y decide T-259; no usa descriptores): al cerrarse un episodio de cercanía, ANTES de la decisión de apariencia, se ajusta por mínimos
      cuadrados la trayectoria de cada compañero a cada lado de cada punto de cambio candidato y se intercambian las
      identidades desde el punto en que la continuidad de posición y velocidad es claramente mejor con las etiquetas
      cruzadas, si estaban claramente separados al principio y al final de la ventana (`_geo_close`). La apariencia
@@ -234,6 +234,17 @@ class PlayerTrack:
 
 
 class PlayerTracker:
+    """Tracker persistente P1–P4 de flujo continuo (ver el docstring del módulo).
+
+    Correctores de intercambios entre compañeros: con la configuración por defecto la APARIENCIA (`appearance`, si
+    llegan descriptores) es el único; `swap_geo` (T-253, ADR-025) es una corrección geométrica retroactiva, sin
+    descriptores, APAGADA por defecto: con `swap_geo=False` el tracker es byte a byte el de `main`. Si `swap_geo`, al
+    cerrarse un episodio de cercanía corrige primero la geometría y después decide la apariencia. Sus límites están
+    medidos en la batería «límites conocidos» (`tests/test_tracking_players.py`): puede empeorar semillas sueltas
+    (adelantamiento lejano, compañeros que se acercan y se dan la vuelta). Es retroactiva: lo que devuelve `update`
+    es provisional y la salida definitiva es `result()`. Encenderla por defecto lo decide T-259 con B-02.
+    """
+
     def __init__(
         self,
         calib: CourtCalibration,
@@ -267,8 +278,9 @@ class PlayerTracker:
         # s sin asignar al compañero, con episodio abierto, tras los que su pareja vuelve a aprender (T-249); inf = nunca
         swap_lost_learn_s: float = 4.5,
         appearance_mate_neutral_m: float = 0.5,  # compañeros a menos de esto: la apariencia no decide entre ellos (T-247)
-        # T-253: corrección geométrica retroactiva de intercambios entre compañeros muy juntos (ADR-024)
-        swap_geo: bool = True,
+        # T-253: corrección geométrica retroactiva de intercambios entre compañeros muy juntos (ADR-025)
+        # APAGADA por defecto (opción B del PO): con el valor por defecto el tracker es el de `main`; la enciende T-259
+        swap_geo: bool = False,
         swap_geo_win_s: float = 0.5,  # s de ajuste a cada lado del punto de cambio
         swap_geo_min_frac: float = 0.6,  # fracción mínima de la ventana observada, por identidad y lado
         swap_geo_margin: float = 4.0,  # mejora mínima del coste de empalme (χ²) para aceptar un cambio
@@ -789,7 +801,7 @@ class PlayerTracker:
         return g @ theta, g @ cov @ g.T
 
     def _geo_close(self, team: str, ep: _Episode, result, bbs) -> None:
-        """Corrección geométrica retroactiva (T-253, ADR-024) al cerrar el episodio de una pareja.
+        """Corrección geométrica retroactiva (T-253, ADR-025; sólo si `swap_geo`) al cerrar el episodio de una pareja.
 
         Para cada punto de cambio candidato `k` de la historia grabada se ajusta, por identidad y por lado
         (`[k − w, k)` y `[k, k + w)`), una parábola por eje a las posiciones observadas, ponderada con la covarianza de
