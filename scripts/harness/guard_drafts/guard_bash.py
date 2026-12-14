@@ -224,7 +224,9 @@ VAR_REF = re.compile(r"\$(?:\{(TMPDIR|HOME|PWD)\}|(TMPDIR|HOME|PWD)(?![A-Za-z0-9
 GLOB_CHARS = re.compile(r"[*?\[]")
 BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
 CODE_FLAGS = {"-c", "-e", "-E", "-p", "--eval", "--print", "--command"}
-CREATES = re.compile(r"\bmktemp\b|\bgit\b[^;&|\n]*\bclone\b[^;&|\n]*\$")
+CREATES = re.compile(r"\bgit\b[^;&|\n]*\bclone\b[^;&|\n]*\$")  # `git clone ... $var`
+MKTEMP = re.compile(r"\$\(\s*mktemp\b([^)]*)\)|`\s*mktemp\b([^`]*)`")
+MKTEMP_ANY = re.compile(r"\bmktemp\b")
 LAUNDER = {"cp", "mv", "ln", "rsync", "install", "ditto", "tar", "unzip", "7z"}
 WHOLE_ARGS = {"tar", "unzip", "7z"}  # fuente y destino se mezclan: se miran todos los argumentos
 # envoltorios que reciben la orden a ejecutar como una única cadena
@@ -704,7 +706,9 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
     ctx = _Ctx(roots, repo, env)
     cwd = cwd or os.getcwd()
     mention = ctx.mention(cmd, cwd)
-    creates = CREATES.search(cmd) is not None  # `mktemp` o `git clone` hacia una variable: la orden crea un clon
+    # `git clone` hacia una variable, o un `mktemp` cuyo resultado acaba clonado, en un `cd` seguido de ejecución,
+    # ejecutado o en código en línea: la orden crea un clon
+    creates = CREATES.search(cmd) is not None or _mktemp_creates(cmd, ctx, cwd)
     forced = bool(mention) or creates
     cwd_bad = ctx.untrusted(cwd)
     tainted0 = forced or cwd_bad
@@ -823,6 +827,93 @@ def check_research(cmd: str, cwd: str, roots: Sequence[str], repo: str,
         if reason:
             return reason
     return None
+
+
+def _mktemp_creates(cmd: str, ctx: _Ctx, cwd: str) -> bool:
+    """`mktemp` (fuera del repo) cuyo resultado, directo o por variable, acaba en `git clone`, en un `cd` seguido de
+    ejecución, en una ejecución `$var/...` (programa, script, herramienta de construcción) o en código en línea.
+    Leer, listar o escribir en él pasa. Un `mktemp` con plantilla bajo el repo nunca cuenta. Falla cerrado si no se
+    puede analizar."""
+    if not MKTEMP_ANY.search(cmd):
+        return False
+    count = 0
+
+    def sub(m: re.Match) -> str:
+        nonlocal count
+        text = m.group(1) if m.group(1) is not None else m.group(2)
+        try:
+            targs = shlex.split(text)
+        except ValueError:
+            targs = None
+        if targs is not None:
+            cands, i = [], 0
+            while i < len(targs):
+                a = targs[i]
+                if a in ("-p", "--tmpdir") and i + 1 < len(targs):
+                    cands.append(targs[i + 1])
+                    i += 2
+                    continue
+                if a.startswith("--tmpdir="):
+                    cands.append(a.split("=", 1)[1])
+                elif not a.startswith("-"):
+                    cands.append(a)
+                i += 1
+            reals = [ctx.path(c, cwd) for c in cands]
+            if cands and all(r and _under(r, ctx.repo) for r in reals):
+                return "__SAFE__"
+        count += 1
+        return f"__MK{count - 1}__"
+
+    cmd2 = MKTEMP.sub(sub, cmd)
+    if MKTEMP_ANY.search(cmd2):  # mktemp fuera de una sustitución: sólo imprime una ruta
+        cmd2 = MKTEMP_ANY.sub("true", cmd2)
+    if not count:
+        return False
+    try:
+        segs = _scoped(cmd2)
+    except ValueError:
+        return True
+    names: dict[int, set[str]] = {n: set() for n in range(count)}
+
+    def has(n: int, text: str) -> bool:
+        if f"__MK{n}__" in text:
+            return True
+        return any(re.search(r"\$\{?" + re.escape(v) + r"(?![A-Za-z0-9_])", text) for v in names[n])
+
+    cdd: set[int] = set()
+    for raw in segs:
+        if isinstance(raw, str):
+            continue
+        toks, _ = _clean(raw)
+        try:
+            toks, assigns, _ = _unwrap(toks)
+        except ValueError:
+            return True
+        for a in assigns:
+            name, _, val = a.partition("=")
+            for n, vars_ in names.items():
+                if has(n, val):
+                    vars_.add(name)
+        if not toks:
+            continue
+        hb, args = base(toks[0]), toks[1:]
+        if hb in ("cd", "pushd"):
+            cdd |= {n for n in names if any(has(n, a) for a in args)}
+            continue
+        if cdd and hb not in READERS and hb not in ("popd", "set", "unset"):
+            return True
+        for n in names:
+            if hb == "git" and "clone" in args and any(has(n, a) for a in toks):
+                return True
+            if has(n, toks[0]):
+                return True
+            if _is_interp(hb):
+                script, _module, code, _rest = _parse_interp(hb, args)
+                if (script and has(n, script)) or (code and has(n, code)):
+                    return True
+            elif hb in BUILD_TOOLS and any(has(n, a) for a in args):
+                return True
+    return False
 
 
 def _scoped(cmd: str) -> list[list[str] | str]:
