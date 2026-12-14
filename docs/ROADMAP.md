@@ -1279,6 +1279,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   error mediano y p90 en px (1080p) entre centros de GT y reetiquetado en los fotogramas donde ambos tienen pelota;
   tasa de pelotas omitidas por la GT (reetiquetado sí, GT no) y de cajas de la GT sin pelota (GT sí, reetiquetado
   no), cada una con IC95. La mediana es el suelo de ruido que usa T-140 (b).
+  **Permiso (usuario, 2026-12-14):** los autores de PadelTracker100 autorizan por escrito el uso del dataset y de
+  los vídeos, sujeto a los derechos de terceros que apliquen (son emisiones de TV), para reetiquetado manual y
+  evaluación de detectores en este proyecto personal no comercial, sin redistribuir vídeos ni fotogramas y citando
+  su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que el usuario descargue el vídeo de FinalM_1 y
+  haga el reetiquetado.
 
 ## F0 — Base y calidad (semilla)
 
