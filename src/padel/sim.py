@@ -6,6 +6,7 @@ pueda validar cambios de algoritmo con ground truth exacto.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -697,7 +698,7 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
     evaluar la identidad P1-P4 del tracking de jugadores. Tampoco hay globos/remates dirigidos, efecto,
     rozamiento ni oclusión de la red.
     """
-    if not fps > 0:
+    if not (math.isfinite(fps) and fps > 0):
         raise ValueError(f"fps debe ser > 0, no {fps!r}")
     cam = cam or Camera.default()
     rng = np.random.default_rng([int(seed), 0])

@@ -183,6 +183,9 @@ def check_end_event(r):
     e = at_end[0]
     sg = 1 if _hits(r)[-1].team == "T1" else -1  # T1 golpea hacia y > 10; el receptor está en esa mitad
     along = e.xyz[1] if e.wall in ("left", "right") else e.xyz[0]
+    if e.wall is not None:  # la etiqueta de pared casa con la coordenada
+        axis, value = {"left": (0, 0.0), "right": (0, 10.0), "back_near": (1, 0.0), "back_far": (1, 20.0)}[e.wall]
+        assert abs(e.xyz[axis] - value) <= 1e-6, (r.seed, e)
     if r.end_cause == "net":
         assert e.xyz[1] == 10.0 and 0.3 <= e.xyz[2] <= 0.8
     if r.end_cause == "out":
@@ -193,6 +196,8 @@ def check_end_event(r):
         assert 0 < e.xyz[2] <= wall_height(e.wall, along), (r.seed, e)
         assert (e.xyz[1] - 10.0) * sg > 0, (r.seed, e)
     if r.end_cause == "double_bounce":
+        entre = [b for b in r.events if b.kind == "bounce" and _hits(r)[-1].t < b.t < r.t_end - EPS]
+        assert len(entre) == 1, (r.seed, len(entre))  # el de cierre es el segundo bote
         assert (e.xyz[1] - 10.0) * sg > 0, (r.seed, e)
 
 
@@ -214,7 +219,8 @@ def test_sc5_control_negativo_el_oraculo_detecta_el_evento_final_incoherente():
     for cause in ("direct_wall", "out", "double_bounce"):
         r = next(x for x in rallies if x.end_cause == cause)
         check_end_event(r)  # el rally íntegro pasa
-        e = next(e for e in r.events if abs(e.t - r.t_end) <= EPS)
+        cause_kind = {"out": "out", "direct_wall": "wall"}.get(cause, "bounce")
+        e = next(e for e in r.events if abs(e.t - r.t_end) <= EPS and e.kind == cause_kind)
         x, y, z = e.xyz
         wrong_y = 10.0 - (y - 10.0)  # la mitad contraria
         with pytest.raises(AssertionError):
@@ -223,6 +229,21 @@ def test_sc5_control_negativo_el_oraculo_detecta_el_evento_final_incoherente():
             along = y if e.wall in ("left", "right") else x
             with pytest.raises(AssertionError):
                 check_end_event(_con_evento_final(r, xyz=(x, y, wall_height(e.wall, along) + 0.5)))
+            with pytest.raises(AssertionError):  # cota inferior 0 < z
+                check_end_event(_con_evento_final(r, xyz=(x, y, 0.0)))
+        if cause == "out":
+            along = y if e.wall in ("left", "right") else x
+            with pytest.raises(AssertionError):  # `out` debe quedar por encima de la pared
+                check_end_event(_con_evento_final(r, xyz=(x, y, wall_height(e.wall, along) - 0.5)))
+        if cause == "double_bounce":  # el cierre sería el primer y único bote
+            sin_primero = [b for b in r.events
+                           if not (b.kind == "bounce" and _hits(r)[-1].t < b.t < r.t_end - EPS)]
+            with pytest.raises(AssertionError):
+                check_end_event(dataclasses.replace(r, events=sin_primero))
+        if e.wall is not None:  # etiqueta de pared que no casa con la coordenada
+            otra = {"left": "right", "right": "left", "back_near": "back_far", "back_far": "back_near"}[e.wall]
+            with pytest.raises(AssertionError):
+                check_end_event(_con_evento_final(r, wall=otra))
 
 
 def _sc6_duracion(rallies):
@@ -250,7 +271,7 @@ def test_sc8_la_verdad_no_depende_del_ruido_ni_de_las_detecciones():
     assert a.to_meta() == b.to_meta()
 
 
-@pytest.mark.parametrize("fps", [0.0, -30.0, float("nan")])
+@pytest.mark.parametrize("fps", [0.0, -30.0, float("nan"), float("inf")])
 def test_fps_invalido_da_value_error(fps):
     with pytest.raises(ValueError, match="fps"):
         simulate_rally(1, fps=fps, detections=False)
