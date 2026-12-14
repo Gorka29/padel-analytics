@@ -490,36 +490,6 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** `STEP_MAX = ITER_TIMEOUT` devuelve el corte absoluto de antes.
 - **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-246.md` (control negativo contra d1a073d en SC1–SC3).
 
-## ADR-025 — Corrección geométrica retroactiva de intercambios entre compañeros (T-253)
-
-- **Estado:** aceptada (diseño T-253, 2026-12-12). Amplía el invariante «Apariencia opcional en el tracker».
-- **Contexto:** hasta T-253 sólo la apariencia corregía un intercambio entre compañeros. Sin descriptores, dos
-  compañeros que se cruzan a 0,15–0,3 m (un adelantamiento en el mismo carril, un cruce, la reaparición tras un hueco
-  de los dos) heredan el error para el resto del partido. En F3b son 813 fotogramas de `origen` en las semillas 0–2.
-  Causa: coste contra una predicción de velocidad constante con velocidad en EMA. Subir el suavizado rompe 12 tests.
-- **Decisión:** al cerrar el episodio entre compañeros (también sin descriptores), y antes de la apariencia, se busca
-  el punto de cambio `k`. Para cada identidad se ajusta a cada lado un polinomio de grado 2 por eje, con mínimos
-  cuadrados ponderados por la covarianza de medida, en una ventana de 0,5 s. Se compara el coste de empalme del
-  estado (posición, velocidad) en `k` con las etiquetas actuales y cruzadas. Se intercambia si la mejora es
-  ≥ `swap_geo_margin` (4) y los dos estaban separados ≥ 0,3 m (cota de 1σ) en los extremos de la ventana. La
-  evidencia de apariencia se reetiqueta y la apariencia decide después como siempre. Encendido por defecto
-  (`swap_geo`).
-- **Alternativas descartadas (medidas):**
-  - RSS de un ajuste conjunto: rompe «coinciden» y 24 tests.
-  - Viterbi con dos Kalman: margen solapado con el ruido de las paradas.
-  - Geometría con precedencia sobre la apariencia: 24 tests rojos.
-  - Puertas por velocidad o por separación media: ver `docs/designs/T-253.md`.
-  - `vel_smoothing` 0,8: rompe 12 tests.
-- **Consecuencias:**
-  - La salida sin descriptores deja de ser la del tracker «sólo asignación»: ahora es la de asignación más corrección
-    geométrica. `update()` es aún más provisional: la definitiva es `result()`. `bench/b02.py` usa `update()`, queda
-    propuesto como tarea aparte.
-  - Coste de CPU sólo al cerrar episodios: F3b 0,24 → 0,58 s.
-  - Los umbrales salen del simulador. Sin vídeo real etiquetado, los valores por defecto son provisionales.
-- **Cómo revertirla:** `swap_geo=False` devuelve el comportamiento anterior byte a byte (test SC-mec).
-- **Evidencia:** M1–M5 y SC-1…SC-7 de `docs/designs/T-253.md`: F3b Σ 0–2 813 → 0, Σ 3–9 3255 → 720, (SE) sin
-  empeorar.
-
 ## ADR-024 — El gate de tests corre en paralelo con `pytest-xdist` (T-257)
 
 - **Estado:** aceptada (diseño T-257, 2026-12-13).
@@ -537,3 +507,47 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cargada y deben cumplir el invariante de topes. Con runners de 2 vCPU (repo privado) la ganancia baja a ~2×.
 - **Cómo revertirla:** quitar `-n auto --dist worksteal` de `addopts` (la dependencia puede quedarse).
 - **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-257.md`.
+
+## ADR-025 — Corrección geométrica retroactiva de intercambios entre compañeros, apagada por defecto (T-253)
+
+- **Estado:** aceptada (diseño T-253, 2026-12-12; opción B del PO en el groom del 2026-12-13, diseño rehecho el
+  2026-12-14). Amplía el invariante «Apariencia opcional en el tracker» **sólo si `swap_geo`**. (Se redactó como
+  ADR-024; T-257 ocupó ese número en `main` antes y ésta pasa a 025.)
+- **Contexto:** sólo la apariencia corrige un intercambio entre compañeros. Sin descriptores, dos compañeros que se
+  cruzan a 0,15–0,3 m (un adelantamiento en el mismo carril, un cruce, la reaparición tras un hueco de los dos)
+  heredan el error para el resto del partido. En F3b son 813 fotogramas de `origen` en las semillas 0–2. Causa: coste
+  contra una predicción de velocidad constante con velocidad en EMA. Subir el suavizado rompe 12 tests.
+- **Decisión:**
+  - Mecanismo (`_geo_close`, sólo con `swap_geo=True`): al cerrar el episodio entre compañeros (también sin
+    descriptores), y antes de la apariencia, se busca el punto de cambio `k`. Para cada identidad se ajusta a cada
+    lado un polinomio de grado 2 por eje, con mínimos cuadrados ponderados por la covarianza de medida, en una ventana
+    de 0,5 s. Se compara el coste de empalme del estado (posición, velocidad) en `k` con las etiquetas actuales y
+    cruzadas. Se intercambia si la mejora es ≥ `swap_geo_margin` (4) y los dos estaban separados ≥ 0,3 m (cota de
+    1σ) en los extremos de la ventana. La evidencia de apariencia se reetiqueta y la apariencia decide después como
+    siempre.
+  - **Apagada por defecto** (`swap_geo: bool = False`). Con la configuración por defecto la apariencia sigue siendo el
+    único corrector de intercambios y la salida es la de antes de T-253 byte a byte.
+- **Por qué apagada:** con una cámara y 2 px, a ≤ 0,15 m «se cruzan» y «se acercan y se dan la vuelta» sólo se
+  distinguen por la aceleración, que la ventana no resuelve (límite de observabilidad, no de umbrales; medido en
+  `docs/designs/T-253.md`). Encendida mejora mucho el agregado (F3b Σ 0–2 813 → 0, Σ 3–9 3255 → 720) pero empeora
+  semillas sueltas fuera de F3b (adelantamiento a 0,15 m lejano 536 → 762; vueltas con frenada de 5 m/s²: semillas
+  peor en 5 de 18 celdas). «Ninguna semilla peor» sigue siendo la vara de la configuración por defecto y el árbitro
+  para cambiarla es movimiento real (B-02, T-258 y T-259), no el banco sintético.
+- **Alternativas descartadas (medidas):**
+  - Encendida por defecto con criterio agregado (opción A del PO): acepta regresiones sin dato real.
+  - Cerrar la tarea y dejar los cruces a la apariencia (C): tira una mejora medida.
+  - RSS de un ajuste conjunto: rompe «coinciden» y 24 tests.
+  - Viterbi con dos Kalman: margen solapado con el ruido de las paradas.
+  - Geometría con precedencia sobre la apariencia: 24 tests rojos.
+  - Puertas por velocidad, por separación media, por margen mayor o por velocidad relativa: no separan (diseño).
+  - `vel_smoothing` 0,8: rompe 12 tests.
+- **Consecuencias:**
+  - Por defecto nada cambia. Con `swap_geo=True` la salida sin descriptores es la de asignación más corrección
+    geométrica, y `update()` es aún más provisional: la definitiva es `result()` (B-02 la medirá con T-258).
+  - Con `swap_geo=True` hay límites conocidos fijados como techos por celda en un test (batería «límites
+    conocidos»): una regresión ahí se ve, no se exige 0.
+  - Coste de CPU sólo con `swap_geo=True` y al cerrar episodios: F3b 0,24 → 0,58 s.
+  - Los umbrales salen del simulador; son provisionales hasta T-259.
+- **Cómo revertirla:** quitar el parámetro y `_geo_close` (por defecto ya no actúa). Encenderla por defecto la decide
+  T-259 con B-02 y cambia este ADR a «encendida por defecto».
+- **Evidencia:** M1–M5, «Decisiones durante la implementación» y SC-a…SC-d de `docs/designs/T-253.md`.
