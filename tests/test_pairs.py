@@ -193,6 +193,35 @@ def test_sc3_separacion_solo_con_los_dos_presentes_y_pareja_incompleta():
     assert t2.n_points == 1
 
 
+def test_sc3_n_interpolated_con_los_dos_interpolados_y_solapados():
+    n = 150
+    k = np.arange(n)
+    p1 = np.tile([3.0, 5.0], (n, 1))
+    p2 = np.c_[3 + 0.01 * k, np.full(n, 5.0)]
+    i1 = np.zeros(n, dtype=bool)
+    i2 = np.zeros(n, dtype=bool)
+    i1[55:65] = True  # 55..64
+    i2[60:70] = True  # 60..69: solapa 60..64 con P1
+    i1[20:30] = True  # interpolado de P1 fuera de los fotogramas comunes (50..99): no cuenta
+    i2[120:130] = True  # ídem para P2
+    sm = hand({"P1": p1, "P2": p2}, {"P1": [(0, 99)], "P2": [(50, 149)]}, {"P1": i1, "P2": i2})
+    s = partner_stats(sm).teams["T1"].separation
+    assert s.n_frames == 50
+    assert s.n_interpolated == 15  # unión 55..69, contada a mano
+
+
+def test_sc3_n_interpolated_solo_p1():
+    n = 30
+    i1 = np.zeros(n, dtype=bool)
+    i1[5:9] = True
+    sm = hand(
+        {"P1": np.tile([3.0, 5.0], (n, 1)), "P2": np.tile([4.0, 5.0], (n, 1))},
+        {"P1": [(0, n - 1)], "P2": [(0, n - 1)]},
+        {"P1": i1},
+    )
+    assert partner_stats(sm).teams["T1"].separation.n_interpolated == 4
+
+
 def test_sc3_pid_ausente_cuenta_como_sin_tramos():
     sm = hand({"P1": np.tile([3.0, 5.0], (10, 1))}, {"P1": [(0, 9)]})
     del sm.positions["P3"], sm.segments["P3"], sm.interpolated["P3"]
@@ -301,6 +330,19 @@ def test_sc6_rally_sin_ruido_coincide_con_la_verdad():
 
 
 # --------------------------------------------------------------------------------------------- SC7
+def test_sc7_borde_de_la_red_y_10_cae_en_far_y_justo_debajo_en_near():
+    eps = 1e-9
+    p1 = np.array([[2.0, 8.0], [2.0, 10.0 - eps], [2.0, 10.0], [2.0, 12.0]])
+    p2 = p1 + np.array([4.0, 0.0])
+    seg = [(0, 3)]
+    rep = partner_stats(hand({"P1": p1, "P2": p2}, {"P1": seg, "P2": seg}))
+    t1 = rep.teams["T1"]
+    # near: y en {8, 10-eps} -> 4 x (2 - eps); far: y en {10, 12} -> 4 x 2 (si y=10 fuese near, near sería 4 x 4)
+    assert t1.area_by_side_m2["near"] == pytest.approx(4 * (2 - eps), abs=1e-6)
+    assert t1.area_by_side_m2["far"] == pytest.approx(8.0, abs=1e-6)
+    assert t1.area_m2 == pytest.approx(16.0, abs=1e-9)
+
+
 def test_sc7_cobertura_por_mitad_con_cambio_de_lado():
     lap = sc2_truth(2.0, 1)
     p1, p2 = lap["P1"], lap["P2"]
