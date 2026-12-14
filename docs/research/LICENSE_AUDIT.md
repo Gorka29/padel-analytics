@@ -15,7 +15,18 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | **Sin licencia** (10 de 15 repos; 11 con PadelVic) | 👁️ Leer para aprender; no copiar código ni usar pesos | ❌ |
 | PML 1.0 (RF-DETR `[plus]`) | Evitar | ❌ Evitar |
 | TensorRT (propietaria NVIDIA) | ✅ Uso | ✅ Uso; ⚠️ redistribuir librerías tiene condiciones |
-| Emisiones de TV (vídeos de PadelTracker100) | ⚠️ Descarga propia para investigación | ❌ No redistribuir fotogramas; revisar modelos entrenados con ellos |
+| Emisiones de TV (vídeos de PadelTracker100) | ✅ Investigación personal no comercial con permiso escrito de los autores (2026-12-14), sujeto a derechos de terceros | ❌ No redistribuir vídeos ni fotogramas; revisar modelos entrenados con ellos |
+
+### Permiso escrito de los autores de PadelTracker100 (2026-12-14)
+
+Los autores de PadelTracker100 respondieron por correo al usuario el 2026-12-14 (el correo lo conserva el usuario; no se versiona). Resumen de lo que permiten, para este proyecto personal y no comercial de análisis automático de partidos de pádel:
+
+- usar el dataset, incluidas las anotaciones de pelota;
+- usar los vídeos correspondientes, **sujeto a los derechos de terceros que apliquen**, para evaluar detectores, reetiquetar a mano, desarrollar modelos y analizar rendimiento;
+- condición: no redistribuir los vídeos ni los fotogramas originales sin los permisos correspondientes (coincide con la regla de este documento: sólo se versionan agregados);
+- piden citar su paper y su dataset en cualquier publicación o resultado derivado, y les interesa ver los resultados agregados del proyecto.
+
+No cubre: uso comercial ni el SaaS (hace falta otro permiso, y los derechos de emisión de TV son de terceros), ni redistribuir vídeos, fotogramas, recortes o etiquetas por fotograma derivadas de los vídeos.
 
 ## Inventario
 
@@ -31,7 +42,7 @@ y cuándo consultar a un profesional (antes de cualquier uso comercial).
 | yashsakhuja, shaylesh121, simrangupta, andresgilvicente | Ninguna | árbol del repo | No |
 | WASB-SBDT | MIT © 2023 NTT Communications, salvo `models/unet2d*.py` (derivados de milesial/Pytorch-UNet, **GPL-3.0**) | LICENSE + cabeceras (T-105) | **Sí** el código MIT; no copiar `unet2d*`. **Pesos: sin licencia** (Google Drive, entrenados con vídeo de terceros): sólo fase personal |
 | PadelVic | "Research only" | README | Sólo I+D |
-| PadelTracker100 (etiquetas) | CC-BY-4.0 | API de Zenodo | Sí, con atribución (las etiquetas; no los vídeos) |
+| PadelTracker100 (etiquetas) | CC-BY-4.0 + permiso escrito de los autores (2026-12-14, ver abajo) | API de Zenodo; correo de los autores | Sí, con atribución (las etiquetas; no los vídeos) |
 | Decorte / Play Sports (T-103) | Ninguna declarada; derechos de Play Sports | README, repo y paper | No. Sólo investigación personal sin redistribuir; modelos `research_only`; producto sólo con permiso escrito (T-107). **Decidido en ADR-006** (T-153) |
 | ultralytics 8.4.220 | AGPL-3.0 | PyPI | Fase personal sí (extra `gpu`, detrás de `Detector`); SaaS no sin Enterprise. **Decidido en ADR-006** (T-153, 2026-11-30); pesos afinados desde ella: `base_weights` AGPL-3.0, producción los rechaza |
 | rfdetr 1.12.1 (N/S/M/L, Seg, Keypoint) | Apache-2.0 (código [C]); pesos Apache-2.0 sólo según el README [A] | LICENSE + README (T-105) | **Sí**, sin instalar `rfdetr_plus` |
