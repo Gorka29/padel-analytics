@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -179,8 +180,16 @@ def _calib_fit(a: argparse.Namespace) -> int:
         calib, notes = calibm.fit_points(points, (w, h))
         rendered = calibm.render_control(image, calib, points)
         corners = calibm.control_corners(calib)
-        calib.save(out)
-        calibm.write_png(control, rendered)
+        tmp_control = control.with_name(control.name + ".tmp")
+        tmp_out = out.with_name(out.name + ".tmp")
+        try:  # ambas salidas a temporales: si una falla, no queda ninguna
+            calibm.write_png(tmp_control, rendered)
+            calib.save(tmp_out)
+            os.replace(tmp_control, control)
+            os.replace(tmp_out, out)
+        finally:
+            tmp_control.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
     except (calibm.CalibrationInputError, VideoError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -188,6 +197,9 @@ def _calib_fit(a: argparse.Namespace) -> int:
         print(f"AVISO: {note}", file=sys.stderr)
     print(f"points_used={len(points)} image_size={w}x{h}")
     print(f"reprojection_error_m={calib.reprojection_error_m!r}")
+    if len(points) == 4:
+        print("nota: con exactamente 4 puntos el error de reproyección es ~0 por construcción "
+              "(no valida los clics); fíate de ground_error_1px_m y de la imagen de control")
     print(f"ground_error_1px_m={calib.ground_error_1px_m!r}")
     for name, (u, v) in corners.items():
         print(f"corner {name} u={u!r} v={v!r}")

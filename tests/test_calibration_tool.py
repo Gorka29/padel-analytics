@@ -242,3 +242,51 @@ def test_sc10_sin_pantalla_ni_dependencias(tmp_path):
     env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
     res = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
     assert res.stdout.strip().endswith("0 []"), res.stdout + res.stderr
+
+
+# ---------- revisión (MEDIUM) ----------
+
+def test_reproyeccion_fuera_de_imagen_no_pinta_bandas(tmp_path):
+    """Una reproyección con v negativo no debe pintar una banda roja (slice con índice negativo)."""
+    from padel.calibration import fit_points, render_control
+
+    ref = CAM.reference_image_points()
+    shifted = {n: (u, v - 650.0) for n, (u, v) in ref.items()}  # los puntos lejanos caen en v < 0
+    calib, _ = fit_points(shifted, SIZE)
+    img = render_control(np.zeros((720, 1280, 3), np.uint8), calib, ref)
+    red = int(((img == (255, 0, 0)).all(axis=2)).sum())
+    assert red <= 12 * 9, red
+
+
+def test_control_inalcanzable_no_deja_calib(tmp_path, capsys):
+    require_ffmpeg()
+    frame = _frame_png(tmp_path)
+    pj = _write_points(tmp_path, CAM.reference_image_points())
+    out = tmp_path / "calib.json"
+    code = main(["calib", "fit", str(pj), "--frame", str(frame), "--out", str(out),
+                 "--control", str(tmp_path / "no" / "dir" / "c.png")])
+    assert code == 2
+    assert "error:" in capsys.readouterr().err
+    assert not out.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["f.png", "p.json"]
+
+
+def test_ffmpeg_ausente_codigo_2(tmp_path, monkeypatch, capsys):
+    frame = _frame_png(tmp_path)
+    pj = _write_points(tmp_path, CAM.reference_image_points())
+    vacio = tmp_path / "vacio"
+    vacio.mkdir()
+    monkeypatch.setenv("PATH", str(vacio))
+    code = main(["calib", "fit", str(pj), "--frame", str(frame), "--out", str(tmp_path / "calib.json")])
+    assert code == 2
+    assert "ffprobe" in capsys.readouterr().err
+    assert not (tmp_path / "calib.json").exists()
+
+
+def test_cuatro_puntos_matiza_error_de_reproyeccion(tmp_path, capsys):
+    require_ffmpeg()
+    four = _subset(["near_left", "near_right", "far_left", "far_right"])
+    code, out, _ = _fit(tmp_path, four, capsys)
+    assert code == 0
+    assert "exactamente 4 puntos" in out
+    assert _kv(out, "reprojection_error_m") < 1e-6

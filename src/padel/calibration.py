@@ -147,7 +147,10 @@ def control_corners(calib: CourtCalibration) -> dict[str, tuple[float, float]]:
 
 def _stamp(img: np.ndarray, uv: np.ndarray, half: int, color: tuple[int, int, int]) -> None:
     h, w, _ = img.shape
-    for u, v in np.round(uv).astype(int):
+    uv = np.asarray(uv, dtype=float).reshape(-1, 2)
+    uv = uv[np.isfinite(uv).all(axis=1)]
+    uv = np.round(uv).astype(int)
+    for u, v in uv[(uv[:, 0] >= 0) & (uv[:, 0] < w) & (uv[:, 1] >= 0) & (uv[:, 1] < h)]:
         img[max(v - half, 0):min(v + half + 1, h), max(u - half, 0):min(u + half + 1, w)] = color
 
 
