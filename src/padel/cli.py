@@ -1,4 +1,10 @@
-"""CLI `padel`. De momento: `padel bench score` (T-130) y `padel bench cvat-gt` (T-121).
+"""CLI `padel`. De momento: `padel bench score` (T-130), `padel bench cvat-gt` (T-121) y `padel calib` (T-034).
+
+    padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
+    padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png]
+    Calibración sin pantalla: `frame` saca un fotograma y una plantilla con los puntos de referencia;
+    se anotan sus píxeles (u, v) y `fit` escribe `calib.json` y una imagen de control. Código: 0 bien
+    (con o sin avisos); 2 error de entrada (nada escrito).
 
     padel bench score --gt gt.jsonl --pred pred.jsonl --suite ball@v1 --dataset S0-synthetic@v1 \\
         --model mi-modelo --host pc3080 [--events-gt e.json --events-pred e.json] \\
@@ -21,10 +27,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from padel import calibration as calibm
 from padel.bench import adapters as adaptersm
 from padel.bench import cvat as cvatm
 from padel.bench import manifest as manm
@@ -32,6 +40,7 @@ from padel.bench import result as resm
 from padel.bench import run as runm
 from padel.bench import score as scorem
 from padel.bench import suite as suitem
+from padel.video import VideoError
 
 
 def _manifest_checks(a: argparse.Namespace) -> dict[str, list[str]]:
@@ -141,6 +150,64 @@ def _bench_cvat_gt(a: argparse.Namespace) -> int:
     return 0
 
 
+def _calib_frame(a: argparse.Namespace) -> int:
+    out, points = Path(a.out), Path(a.points)
+    if points.exists() and not a.force:
+        print(f"error: {points} ya existe (¿plantilla rellenada?); usa --force para sobrescribirla",
+              file=sys.stderr)
+        return 2
+    try:
+        k, ts, image = calibm.extract_frame(a.video, a.t)
+        h, w, _ = image.shape
+        calibm.write_png(out, image)
+        points.write_text(json.dumps(calibm.points_template(out.name, (w, h)), indent=2, ensure_ascii=False),
+                          encoding="utf-8")
+    except (calibm.CalibrationInputError, VideoError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"frame={out} points={points}")
+    print(f"k={k} timestamp={ts!r} size={w}x{h}")
+    return 0
+
+
+def _calib_fit(a: argparse.Namespace) -> int:
+    out = Path(a.out)
+    control = Path(a.control) if a.control else out.with_name(out.stem + "_control.png")
+    try:
+        image = calibm.read_frame_png(a.frame)
+        h, w, _ = image.shape
+        points = calibm.load_points(a.points, (w, h))
+        calib, notes = calibm.fit_points(points, (w, h))
+        rendered = calibm.render_control(image, calib, points)
+        corners = calibm.control_corners(calib)
+        tmp_control = control.with_name(control.name + ".tmp")
+        tmp_out = out.with_name(out.name + ".tmp")
+        try:  # ambas salidas a temporales: si una falla, no queda ninguna
+            calibm.write_png(tmp_control, rendered)
+            calib.save(tmp_out)
+            os.replace(tmp_control, control)
+            os.replace(tmp_out, out)
+        finally:
+            tmp_control.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
+    except (calibm.CalibrationInputError, VideoError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for note in notes:
+        print(f"AVISO: {note}", file=sys.stderr)
+    print(f"points_used={len(points)} image_size={w}x{h}")
+    print(f"reprojection_error_m={calib.reprojection_error_m!r}")
+    if len(points) == 4:
+        print("nota: con exactamente 4 puntos el error de reproyección es ~0 por construcción "
+              "(no valida los clics); fíate de ground_error_1px_m y revisa la imagen de control")
+    print(f"ground_error_1px_m={calib.ground_error_1px_m!r}")
+    for name, (u, v) in corners.items():
+        print(f"corner {name} u={u!r} v={v!r}")
+    print(f"≈ {calib.ground_error_1px_m * 100:.1f} cm con 1 px de error en los clics")
+    print(f"calib={out} control={control}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="padel")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -195,6 +262,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     v.add_argument("--spec", required=True)
     v.add_argument("--root", required=True)
     v.set_defaults(func=_manifest_verify)
+    cal = sub.add_parser("calib", help="calibración de la cámara sin pantalla (T-034)")
+    csub = cal.add_subparsers(dest="calib_cmd", required=True)
+    cf = csub.add_parser("frame", help="saca un fotograma y una plantilla de puntos")
+    cf.add_argument("video")
+    cf.add_argument("--t", required=True, type=float, help="instante en s")
+    cf.add_argument("--out", default="frame.png")
+    cf.add_argument("--points", default="points.json")
+    cf.add_argument("--force", action="store_true", help="sobrescribe la plantilla si ya existe")
+    cf.set_defaults(func=_calib_frame)
+    ct = csub.add_parser("fit", help="ajusta la calibración con los puntos anotados")
+    ct.add_argument("points", help="JSON con los puntos (plantilla rellenada)")
+    ct.add_argument("--frame", required=True, help="PNG del fotograma")
+    ct.add_argument("--out", default="calib.json")
+    ct.add_argument("--control", help="imagen de control (por defecto <out>_control.png)")
+    ct.set_defaults(func=_calib_fit)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
         s.error("--manifest requiere --spec y --data-root")

@@ -41,6 +41,19 @@ REFERENCE_POINTS: dict[str, tuple[float, float]] = {
     "service_far_right": (COURT_WIDTH, SERVICE_Y_FAR),
 }
 
+# Líneas pintadas de la pista (segmentos en coordenadas de pista, m): perímetro, red, líneas de saque y
+# línea central de saque. Sirven para dibujar la imagen de control de la calibración.
+COURT_LINES: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = (
+    ((0.0, 0.0), (COURT_WIDTH, 0.0)),  # fondo cercano
+    ((COURT_WIDTH, 0.0), (COURT_WIDTH, COURT_LENGTH)),  # lateral derecho
+    ((COURT_WIDTH, COURT_LENGTH), (0.0, COURT_LENGTH)),  # fondo lejano
+    ((0.0, COURT_LENGTH), (0.0, 0.0)),  # lateral izquierdo
+    ((0.0, NET_Y), (COURT_WIDTH, NET_Y)),  # red
+    ((0.0, SERVICE_Y_NEAR), (COURT_WIDTH, SERVICE_Y_NEAR)),  # saque cercana
+    ((0.0, SERVICE_Y_FAR), (COURT_WIDTH, SERVICE_Y_FAR)),  # saque lejana
+    ((COURT_WIDTH / 2, SERVICE_Y_NEAR), (COURT_WIDTH / 2, SERVICE_Y_FAR)),  # línea central de saque
+)
+
 # Zonas por distancia a la red (en cada mitad).
 NET_ZONE_MAX = 4.0  # 0–4 m de la red: zona de volea / ataque
 TRANSITION_MAX = 7.0  # 4–7 m: transición; >7 m: fondo / defensa
@@ -119,7 +132,8 @@ def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: in
     """Sensibilidad de la calibración: error medio en el suelo (m) sobre toda la pista al
     reajustar la homografía con 1 px de ruido gaussiano en los clics (Monte Carlo determinista).
     Con los 12 puntos de referencia ~2,5 cm; con las 4 esquinas ~5 cm; con puntos sólo de la
-    mitad cercana, 12–18 cm (extrapolan mal al fondo)."""
+    mitad cercana: 4,35 cm con los 7 puntos cercanos y ~12 cm con los 4 de las dos líneas
+    más cercanas (extrapolan mal al fondo)."""
     grid = np.array([(x, y) for x in np.linspace(0, COURT_WIDTH, 11) for y in np.linspace(0, COURT_LENGTH, 21)])
     grid_img = apply_homography(np.linalg.inv(H), grid)
     if not np.isfinite(grid_img).all():

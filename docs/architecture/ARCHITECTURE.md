@@ -42,7 +42,7 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 
 | Contrato | Formato | Versionado |
 |---|---|---|
-| Calibración | `calib.json` (homografía + puntos de referencia + error) | por cámara y fecha |
+| Calibración | `calib.json` (homografía + puntos de referencia + error); lo escribe `padel calib fit` (T-034) | por cámara y fecha |
 | Detecciones | `detections.jsonl[.gz]` (`padel.detections_io`) → Parquet cuando sea grande | Cabecera `padel-detections` v1 (`version`, `fps`, `image_size`, `meta`); lector/escritor validan, `.gz`, truncado tolerante (T-005) |
 | Tracks y eventos | Parquet + JSON de eventos | ídem |
 | Modelos | ONNX / safetensors + ficha `<pesos>.card.json` (datasets con licencia, pesos base `base_weights` con licencia (misma lista permitida), SHA-256, commit, uso `production`/`research_only`); se cargan sólo con `padel.model_card.load_weights` (ADR-013) | MLflow Model Registry |
@@ -65,5 +65,6 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 | `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01; los adaptadores cargan pesos por `padel.model_card.load_weights` (ADR-013) |
 | `padel.detections_io` | Formato de detecciones hecho (T-005, ver su docstring) |
 | `padel.video` | Lector FFmpeg por subprocess, fichero y RTSP, fps exacto vía ffprobe (T-032, ADR-014); sólo stdlib + numpy; lo usan `detect` y calibración, nunca `analytics`/`tracking` |
+| `padel.calibration` | Herramienta `padel calib frame` y `fit` sin pantalla (T-034): fotograma PNG vía `padel.video`, plantilla de puntos, ajuste con `CourtCalibration.from_points`, `calib.json` e imagen de control con las líneas reproyectadas; sólo stdlib + numpy |
 | `padel.bench` | Métricas del protocolo + `padel bench score` (T-130); manifiestos congelados y control pHash (`manifest`, `phash`, T-131; `freeze` decodifica con `padel.video`); `bench run`: suites JSON, adaptadores registrados, entorno y MLflow (`suite`, `adapters`, `env`, `run`, T-137; ADR-017); validez frente a adaptadores reales: fuga por `trained_on`, pesos vs ficha, host con GPU, split, NaN (T-207; ADR-018) |
 | `padel.gpuq` | Hecho (T-161, T-214), sólo stdlib: cola de GPU con un trabajo a la vez, presupuesto en € y monitorización (ADR-016); `gpuq remote` (SSH/rsync sin shell local), worktree por SHA, parada del pod por inactividad (`autostop`, `runpod`) y retención de 7 días de las grabaciones propias (`retention`) (ADR-020; ver `GPU_EXECUTION.md`). El despliegue real es de T-162 |
