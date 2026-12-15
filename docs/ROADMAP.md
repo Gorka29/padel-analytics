@@ -600,7 +600,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Resultado: **se queda apagada** (`decide` sobre los 16 JSON de B-02 del commit `3e6f0af`, F y M × cero/medio/fuerte):
   falla R2 (ninguna de las 6 celdas baja las IDsw entre compañeros `[tramos]` con `swap_geo=True`: 0/0, 0/0, 100/100 en F
   y 1/1, 2/2, 119/119 en M); R1 y R3 se cumplen (IDF1 `[tramos,excl15]` idéntico, p. ej. F cero 0,989, M fuerte 0,597).
-  La corrección casi no actúa sobre PT100 (`swaps` = 0 en 15 de 16 filas). Resultados `incomplete` por pHash, comparación
+  `swap_geo` casi no se activa con este movimiento y estas detecciones simuladas (`swaps` = 0 en 15 de 16 filas): PT100
+  no valida ni refuta la corrección; la confirmación sigue siendo T-120. Resultados `incomplete` por pHash, comparación
   pareada (ADR-027), no es línea base. `players.py` no cambia. Ver `docs/progress/T-259.md`.
   Alta (PO, 2026-12-14; clave de Jira SCRUM-151 creada el 2026-12-14 con el visto bueno del usuario). Sale de la decisión B de T-253: la corrección geométrica entra apagada
   porque el banco sintético empeora semillas sueltas; esta tarea mide si con trayectorias reales de jugadores ayuda o
