@@ -1,6 +1,6 @@
 {
   "id": 25,
-  "goal": "Primeras estadísticas de partido sobre simulación con la lógica separada del detector de pelota, y cerrar tres cabos del sprint 24. T-029: cerrar la lectura columnar con el tiempo medido como CPU (criterio aclarado: la pared no es estable con los carriles compartiendo la máquina). T-014: posicionamiento de pareja (ataque / mixto / defensa) y transiciones, la última pieza de F1 antes del informe T-015. T-026: inicio y fin de rally por reglas de tiempo sobre partidos sintéticos de T-020, base de T-022. T-021: golpes por jugador, velocidad horizontal media estimada y zonas de impacto; T-021 y T-026 se miden con eventos de la verdad y eventos degradados, y el extremo a extremo con el detector de T-003 (~35 % de golpes en rallies) sólo se anota. T-259: decidir con B-02 si swap_geo se enciende por defecto (regla fijada antes de medir). T-261: borrador de guarda que cierra gh api como camino para fabricar una HUMAN-DECISION (lo aplica una persona). Todo CPU, sin GPU ni datos propios, y cada tarea en ficheros distintos: pueden ir en paralelo; sólo T-259 puede tocar players.py.",
+  "goal": "Primeras estadísticas de partido sobre simulación con la lógica separada del detector de pelota, y cerrar tres cabos del sprint 24. T-029: cerrar la lectura columnar con el tiempo medido como CPU (criterio aclarado: la pared no es estable con los carriles compartiendo la máquina). T-014: posicionamiento de pareja (ataque / mixto / defensa) y transiciones, la última pieza de F1 antes del informe T-015. T-026: inicio y fin de rally por reglas de tiempo sobre partidos sintéticos de T-020, base de T-022. T-021: golpes por jugador, velocidad horizontal media estimada y zonas de impacto; T-021 y T-026 se miden con eventos de la verdad y eventos degradados, y el extremo a extremo con el detector de T-003 (~35 % de golpes en rallies) sólo se anota. T-259: decidir con B-02 si swap_geo se enciende por defecto (regla fijada antes de medir). T-261: borrador de guarda que cierra gh api como camino para fabricar una HUMAN-DECISION (lo aplica una persona). Todo CPU, sin GPU ni datos propios, y cada tarea en ficheros distintos: pueden ir en paralelo; sólo T-259 puede tocar players.py. Ampliación automática del 2026-12-15 (fila 22c): T-261 espera a una persona; entran T-015 (informe JSON + Markdown del partido con lo de T-011–T-014, T-021 y T-026), T-111 (refinado de calibración por líneas y aviso de cámara movida) y T-136 (comparación con TrackEval, licencia ya decidida por el usuario), todo CPU y en ficheros distintos.",
   "start": "2026-12-15",
   "end": "2026-12-22",
   "tasks": [
@@ -9,6 +9,9 @@
     "T-026",
     "T-021",
     "T-259",
-    "T-261"
+    "T-261",
+    "T-111",
+    "T-136",
+    "T-015"
   ]
 }

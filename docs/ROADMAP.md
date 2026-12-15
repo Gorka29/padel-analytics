@@ -82,6 +82,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
   renderizadas, ruido y oclusiones: desde clics con 3 px de error, error en el suelo < 2 cm tras refinar; un giro
   de 0,5° de la cámara se detecta en < 5 s de vídeo y sin falsas alarmas en 10 min con la cámara quieta.
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** mismo criterio, con la medida fijada. CPU pura;
+  OpenCV sólo en `detection/` (el refinado y el aviso van en numpy/scipy). Escenario: la cámara de `padel.sim` que
+  usan los tests de calibración (T-008/T-034), imagen sintética con las líneas de la pista (5 cm de ancho, blancas)
+  sobre fondo con ruido de imagen y oclusiones (jugadores sobre las líneas y la red), semillas 0–4. Clics = los
+  puntos de referencia de T-034 con error gaussiano de σ = 3 px por coordenada. Error en el suelo = máximo, sobre una
+  rejilla de 0,5 m de la pista 10×20, de la distancia entre el punto proyectado con la homografía refinada y el
+  verdadero: < 2 cm en las 5 semillas (el diario da también el de los clics sin refinar). Aviso de cámara movida: giro
+  de 0,5° (panorámica e inclinación, por separado) a mitad de un vídeo a 25 fps → aviso en < 5 s de vídeo desde el
+  giro; cámara quieta 10 min de vídeo (con ruido y oclusiones, semillas 0–4) → 0 avisos. Tests nuevos < 20 s en el
+  gate; la prueba de 10 min puede ir marcada `e2e` si no cabe, con su medida en el diario. Si el TL mide que un umbral
+  no es alcanzable, lo dice con la medida y el PO decide.
 - [x] T-121 — Especificación de etiquetado en CVAT (pelota, jugadores P1–P4, eventos) (deps: —)
   Esquema de etiquetas, guía con ejemplos difíciles (oclusión por la red, desenfoque, pelota en el cristal),
   formato de exportación y conversión a `detections.jsonl`. Sin datos todavía.
@@ -129,6 +140,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `license-auditor` revisa TrackEval y lo que arrastra antes del commit.
   Criterio: en ≥ 3 secuencias sintéticas (perfecta, intercambio de ids, huecos + ruido) HOTA, DetA, AssA,
   LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval a 1e-6, o se documenta cada diferencia deliberada.
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** entra sin cambiar el criterio; la decisión de
+  licencia ya está tomada (opción A). Las secuencias salen de `padel.sim` con semilla fija y el diario da, por
+  secuencia y métrica, nuestro valor, el de TrackEval y la diferencia. Cómo corre en tests y CI sigue siendo del TL
+  (arriba). Si TrackEval no corre en el commit fijado con nuestras versiones de numpy/scipy, el TL lo dice con el
+  error y el PO decide.
 - [x] T-137 — `padel bench run`: suites versionadas + captura del entorno (deps: T-130, T-131)
   `benchmarks/suites/*.yaml` (conjunto@versión, componentes, tolerancias), ejecución de un adaptador de
   modelo sobre los clips del manifiesto, registro de entorno (commit, lockfile, CUDA/cuDNN/TensorRT, GPU,
@@ -1461,7 +1477,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   destino), determinista y serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate.
   Si el TL mide que algún umbral con ruido no es alcanzable (como pasó en T-011–T-013 por la deriva de T-010), lo dice
   con la medida y el PO decide.
-- [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014)
+- [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014, T-021, T-026)
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible. Junta en un informe lo que ya
+  calculan T-011–T-014 y, si se le pasan eventos de pelota, T-021 (golpes) y T-026 (rallies): por eso se añaden
+  como dependencias (ya hechas; las dos dicen «la consume T-015»). CPU pura, módulo nuevo en `src/padel/analytics/`;
+  agrega, no recalcula, y no modifica los módulos que consume. La CLI `padel analyze` es T-033 (fuera). Mismas
+  convenciones: 25 fps, «con ruido» = 2 px y trayectoria pasada por `padel.tracking.smoothing` (T-010). Criterio:
+  (a) En `rally(fps=25)`, sin ruido y con ruido (semillas 0–4), cada cifra de jugadores y parejas del JSON es igual
+  (tras serializar) a la que devuelven por separado `player_movement`, `player_occupancy`, `partner_stats` y
+  `pair_positioning` con los mismos parámetros. En los partidos sintéticos de T-020 (semillas 0–4, eventos de la
+  verdad), las secciones de golpes y rallies son iguales a las de `shot_stats` y `segment_rallies`.
+  (b) JSON con versión de esquema (`schema_version`), metadatos (fps, fotogramas, duración, parámetros usados) y
+  secciones por jugador (P1–P4) y por pareja (T1, T2); el esquema queda documentado y un test valida el informe contra
+  él. `json.dumps(..., allow_nan=False)` no falla; ida y vuelta por `json` da lo mismo; dos ejecuciones con la misma
+  entrada dan bytes idénticos (sin hora de reloj en el informe).
+  (c) Markdown del mismo informe: tabla por jugador (distancia, velocidad media y máxima, % red / transición / fondo),
+  tabla por pareja (separación media, cobertura con la nota de sobrestimación de T-013, % ataque / mixto / defensa,
+  nº de transiciones) y, si hay eventos, golpes por jugador y nº de rallies. Un test lee las tablas y cada número
+  coincide con el del JSON redondeado a los decimales que declara. Las velocidades de jugador se rotulan como
+  horizontales en el suelo y la de la pelota como «horizontal media estimada».
+  (d) Datos que faltan: un jugador ausente todo el partido y un partido sin eventos de pelota generan el informe sin
+  excepción; lo ausente sale como `null` con motivo en el JSON y «—» en el Markdown. Tests nuevos < 20 s en el gate.
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
