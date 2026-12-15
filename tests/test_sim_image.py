@@ -44,7 +44,7 @@ def test_sc11_cobertura_sin_sesgo_subpixel(cam, cov):
 
 
 def test_sc11_convencion_centro_de_pixel(cam):
-    """Una línea en v = 300,5 reparte la cobertura a medias entre las filas 300 y 301 (centros en i)."""
+    """El centroide de la cobertura nítida del fondo cercano cae en su `v` proyectada (centros en i)."""
     sharp = floor_line_coverage(cam, psf_px=0.0)
     # el fondo cercano es la línea más ancha en imagen: su centro está en la fila v(0) ≈ 680
     v_near = cam.project(np.array([5.0, 0.0, 0.0]))[0][1]
@@ -85,7 +85,7 @@ def test_sc11_rotated(cam):
         assert np.allclose(rot.R @ rot.R.T, np.eye(3), atol=1e-12)
         assert np.allclose(rot.C, cam.C) and np.array_equal(rot.K, cam.K)
         shift = np.linalg.norm(rot.project(pts) - base, axis=1)
-        assert 2.0 < np.median(shift) < 8.0
+        assert 4.0 < np.median(shift) < 8.0
     # el original no se muta
     assert np.array_equal(cam.R, Camera.default().R)
 

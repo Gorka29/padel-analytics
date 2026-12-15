@@ -77,6 +77,61 @@ def test_sc4_guarda_sin_lineas():
     assert np.array_equal(calib.H_img2court, before)
 
 
+def _never_wrong_ok(out, rep):
+    assert (not rep.ok) or ground_error(out) < 0.02, (rep.reason, ground_error(out))
+
+
+def test_sc4_configuracion_degenerada_4_mas_1():
+    """4 paralelas a x + la central (rango 7): nunca ok=True con error ≥ 2 cm; falla cerrada."""
+    for s in range(5):
+        calib = clicks_calibration(s, 3.0)
+        before = calib.H_img2court.copy()
+        out, rep = refine_calibration(frame(s, 0, kind="h4c"), calib)
+        _never_wrong_ok(out, rep)
+        assert rep.ok is False and "familia" in rep.reason, (s, rep.reason)
+        assert np.array_equal(out.H_img2court, before)
+
+
+def test_sc4_configuracion_degenerada_3_mas_1():
+    """3 paralelas a x + 1 perpendicular (parámetro `lines`), con la pista entera pintada."""
+    sub = {n: FLOOR_LINES[n] for n in ("back_near", "service_near", "service_far", "center")}
+    for s in range(5):
+        calib = clicks_calibration(s, 3.0)
+        out, rep = refine_calibration(frame(s, 0), calib, lines=sub)
+        _never_wrong_ok(out, rep)
+        assert rep.ok is False and "familia" in rep.reason, (s, rep.reason)
+
+
+def test_sc4_falta_una_familia():
+    only_h = {n: FLOOR_LINES[n] for n in ("back_near", "back_far", "service_near", "service_far")}
+    calib = clicks_calibration(0, 3.0)
+    out, rep = refine_calibration(frame(0, 0), calib, lines=only_h)
+    assert rep.ok is False and "familia" in rep.reason and out is calib
+
+
+def test_sc4_dos_mas_dos_si_es_valido():
+    """2 + 2 en posición general (fondos + laterales) determina la homografía."""
+    sub = {n: FLOOR_LINES[n] for n in ("back_near", "back_far", "side_left", "side_right")}
+    for s in range(3):
+        calib = clicks_calibration(s, 3.0)
+        out, rep = refine_calibration(frame(s, 0), calib, lines=sub)
+        _never_wrong_ok(out, rep)
+
+
+def test_g2_pocas_muestras_aceptadas():
+    calib = clicks_calibration(0, 3.0)
+    out, rep = refine_calibration(frame(0, 0), calib, min_accept_fraction=0.99)
+    assert rep.ok is False and "aceptadas" in rep.reason
+    assert out is calib
+
+
+def test_g3_cambio_maximo_en_el_suelo():
+    calib = clicks_calibration(0, 3.0)
+    out, rep = refine_calibration(frame(0, 0), calib, max_shift_m=0.01)
+    assert rep.ok is False and "cambio en el suelo" in rep.reason
+    assert out is calib and rep.max_shift_m > 0.01
+
+
 def test_sc4_validacion_de_entrada():
     calib = clicks_calibration(0, 3.0)
     with pytest.raises(ValueError, match="2D"):

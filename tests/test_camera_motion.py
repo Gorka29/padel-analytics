@@ -107,6 +107,27 @@ def test_validacion_de_tamano():
         mon.update(0.0, np.zeros((480, 640), np.float32))
 
 
+def test_imagen_con_nan_es_error():
+    mon = CameraMotionMonitor(refined(0))
+    bad = frame(0, 0)
+    bad[5, 5] = np.nan
+    with pytest.raises(ValueError, match="finit"):
+        mon.update(0.0, bad)
+    assert mon.history == [] and mon.due(0.0)  # la comprobación fallida no consume el turno
+
+
+def test_t_no_finito_y_t_que_retrocede():
+    mon = CameraMotionMonitor(refined(0))
+    for bad_t in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finit"):
+            mon.due(bad_t)
+    assert mon.update(10.0, frame(0, 0)) is None
+    assert not mon.due(10.2)
+    assert mon.due(3.0)  # el reloj retrocede (otro vídeo, salto): se vuelve a medir
+    assert mon.update(3.0, frame(0, 1)) is None
+    assert not mon.due(3.2)
+
+
 @pytest.mark.e2e
 def test_sc5_completo_giros_en_los_dos_sentidos():
     rows = []

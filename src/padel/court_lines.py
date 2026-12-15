@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import dataclasses
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 import numpy as np
 from scipy.ndimage import map_coordinates
@@ -36,8 +38,11 @@ Segment = tuple[tuple[float, float], tuple[float, float]]
 _NAMES = ("back_near", "side_right", "back_far", "side_left", "net", "service_near", "service_far",
           "center")
 # La red no está pintada en el suelo: no es una línea del refinado.
-FLOOR_LINES: dict[str, Segment] = {
-    n: seg for n, seg in zip(_NAMES, COURT_LINES, strict=True) if n != "net"}
+FLOOR_LINES: Mapping[str, Segment] = MappingProxyType({
+    n: seg for n, seg in zip(_NAMES, COURT_LINES, strict=True) if n != "net"})
+# σ_min/σ_max mínimo del jacobiano normalizado: los degenerados de rango 7 miden ~5e-8, los bien
+# condicionados ~6e-2 (medido); 1e-4 deja margen a ambos lados.
+MIN_SV_RATIO = 1e-4
 
 LINE_HALF_WIDTH_M = 0.025  # las líneas miden 5 cm
 PROFILE_STEP_PX = 0.25
@@ -85,7 +90,7 @@ def _dist_to_segment(g: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.linalg.norm(g - (a + t[:, None] * d), axis=1)
 
 
-def _make_samples(Hc2i: np.ndarray, lines: dict[str, Segment], step_px: float,
+def _make_samples(Hc2i: np.ndarray, lines: Mapping[str, Segment], step_px: float,
                   shape: tuple[int, int], R: float) -> _Samples:
     """Muestras de las líneas con la `H` pista→imagen dada (ver el diseño T-111, §2.2).
 
@@ -250,14 +255,15 @@ def _check_gray(gray, calib: CourtCalibration) -> np.ndarray:
     return g
 
 
-def _families(names: tuple[str, ...], lines: dict[str, Segment], ids) -> tuple[bool, bool]:
-    horiz = vert = False
+def _families(names: tuple[str, ...], lines: Mapping[str, Segment], ids) -> tuple[int, int]:
+    """Nº de líneas de `ids` paralelas a x y paralelas a y en la pista."""
+    horiz = vert = 0
     for i in ids:
         (x0, y0), (x1, y1) = lines[names[i]]
         if abs(y1 - y0) < 1e-9:
-            horiz = True
+            horiz += 1
         if abs(x1 - x0) < 1e-9:
-            vert = True
+            vert += 1
     return horiz, vert
 
 
@@ -265,7 +271,7 @@ def refine_calibration(
     gray: np.ndarray,
     calib: CourtCalibration,
     *,
-    lines: dict[str, Segment] = FLOOR_LINES,
+    lines: Mapping[str, Segment] = FLOOR_LINES,
     step_px: float = 4.0,
     min_contrast: float = MIN_CONTRAST,
     min_samples_per_line: int = 20,
@@ -276,10 +282,12 @@ def refine_calibration(
 
     Cuatro pasadas `(R, f_scale)` = (12, 1,0), (6, 0,5), (5, 0,3), (5, 0,3) px, remuestreando con la `H`
     nueva y parando antes si el cambio en la rejilla de 0,5 m entre pasadas es < 1 mm. Guardas (fallan
-    cerradas): (G1) ≥ 4 líneas con ≥ `min_samples_per_line` muestras aceptadas, una de cada familia
-    (paralela a `x` y a `y`) y jacobiano de rango 8; (G2) aceptadas / muestras dentro de la imagen
+    cerradas): (G1) ≥ 4 líneas con ≥ `min_samples_per_line` muestras aceptadas, al menos dos de cada
+    familia (paralelas a `x` y a `y`; 3+1 deja rango 7) y jacobiano bien condicionado (σ_min/σ_max >
+    `MIN_SV_RATIO`); (G2) aceptadas / muestras dentro de la imagen
     ≥ `min_accept_fraction` en la última pasada; (G3) cambio máximo en la rejilla entre la entrada y el
-    resultado ≤ `max_shift_m`. Si falla una devuelve `calib` (el mismo objeto, sin tocar) y `ok=False`.
+    resultado ≤ `max_shift_m` (cota de producto: clics a más de ~1 m de error se rechazan aunque el ajuste
+    converja). Si falla una devuelve `calib` (el mismo objeto, sin tocar) y `ok=False`.
 
     Raises:
         ValueError: `gray` no es 2D, no casa con `calib.image_size` o tiene valores no finitos.
@@ -309,9 +317,11 @@ def refine_calibration(
             return fail(f"líneas insuficientes: {len(good)} con ≥ {min_samples_per_line} muestras "
                         f"aceptadas (mínimo 4); por línea {per_line}")
         horiz, vert = _families(names, lines, good)
-        if not (horiz and vert):
-            return fail("líneas insuficientes: falta una familia (paralelas a x o a y) entre las "
-                        f"líneas detectadas {[names[i] for i in good]}")
+        if horiz < 2 or vert < 2:
+            # 3+ paralelas y 1 perpendicular dejan la homografía con rango 7 (tres rectas concurrentes
+            # en el infinito): hacen falta ≥ 2 líneas de cada familia.
+            return fail(f"líneas insuficientes: hacen falta ≥ 2 líneas de cada familia (paralelas a x: "
+                        f"{horiz}, paralelas a y: {vert}) entre las detectadas {[names[i] for i in good]}")
         q = S.pts[acc] + c[acc, None] * S.normal[acc]
         lhom = S.lhom[acc]
         try:
@@ -326,7 +336,7 @@ def refine_calibration(
         if (norms <= 0).any():
             return fail("sistema mal condicionado: jacobiano con columnas nulas")
         sv = np.linalg.svd(J / norms, compute_uv=False)
-        if len(sv) < 8 or sv[-1] / sv[0] <= 1e-8:
+        if len(sv) < 8 or sv[-1] / sv[0] <= MIN_SV_RATIO:
             return fail("sistema mal condicionado: jacobiano de rango < 8")
         Hnew = _h_of(Hcur, res.x)
         if not np.isfinite(Hnew).all() or abs(Hnew[2, 2]) < 1e-12:
@@ -392,7 +402,7 @@ class CameraMotionMonitor:
     def __init__(self, calib: CourtCalibration, *, period_s: float = 0.5, threshold_px: float = 1.5,
                  persist: tuple[int, int] = (3, 4), ref_checks: int = 4,
                  min_valid_fraction: float = 0.4, search_px: float = 12.0, step_px: float = 8.0,
-                 lines: dict[str, Segment] = FLOOR_LINES, min_contrast: float = MIN_CONTRAST):
+                 lines: Mapping[str, Segment] = FLOOR_LINES, min_contrast: float = MIN_CONTRAST):
         if period_s <= 0 or threshold_px <= 0 or ref_checks < 1:
             raise ValueError("period_s, threshold_px y ref_checks deben ser positivos")
         if not 1 <= persist[0] <= persist[1]:
@@ -427,7 +437,9 @@ class CameraMotionMonitor:
 
     def due(self, t: float) -> bool:
         """¿Toca comprobar en el instante `t` (s del vídeo)? Verdadero la primera vez y cada `period_s`."""
-        return self._last_t is None or t - self._last_t >= self.period_s - 1e-9
+        if not np.isfinite(t):
+            raise ValueError(f"t debe ser finito (s del vídeo); recibido {t}")
+        return self._last_t is None or t < self._last_t or t - self._last_t >= self.period_s - 1e-9
 
     def _stat(self, dd: np.ndarray) -> tuple[float, float]:
         """(shift_px, valid_fraction) de las diferencias `dd` (NaN donde no hay medida o referencia)."""
@@ -457,6 +469,8 @@ class CameraMotionMonitor:
         if g.shape != self._shape:
             raise ValueError(f"la imagen tiene tamaño (alto, ancho) = {g.shape}, la calibración "
                              f"{self._shape}")
+        if not np.isfinite(g).all():
+            raise ValueError("la imagen contiene valores no finitos (NaN o inf)")
         self._last_t = t
         d = _measure(g, self._S, self.search_px, self._min_contrast)
         if self._d0 is None:

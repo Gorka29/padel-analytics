@@ -30,6 +30,7 @@ GRID = np.array([(x, y) for x in np.arange(0, 10.01, 0.5) for y in np.arange(0, 
 FPS = 25.0
 
 _INNER = ("service_near", "service_far", "center")
+_H4 = ("back_near", "back_far", "service_near", "service_far")
 
 
 def clicks_calibration(seed: int, sigma: float = 3.0) -> CourtCalibration:
@@ -55,6 +56,9 @@ def coverage(pan: float = 0.0, tilt: float = 0.0, kind: str = "all") -> np.ndarr
     if kind == "inner":
         lines = floor_lines()
         return floor_line_coverage(cam, {n: lines[n] for n in _INNER})
+    if kind == "h4c":  # 4 horizontales (paralelas a x) + la central: configuración degenerada
+        lines = floor_lines()
+        return floor_line_coverage(cam, {n: lines[n] for n in (*_H4, "center")})
     if kind == "none":
         return np.zeros((cam.height, cam.width), np.float32)
     if kind == "mirror":
