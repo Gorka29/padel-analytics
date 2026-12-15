@@ -1530,13 +1530,35 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   rallies con inicio y fin a ±0,5 s; ningún rally partido en dos ni dos rallies fundidos.
   (b) Eventos degradados como los de un detector real: 10 % de los golpes (salvo el saque) y 20 % de los botes y
   paredes quitados al azar, el resto desplazado ±2 fotogramas, y un golpe falso por cada 10 rallies dentro de las
-  pausas: ≥ 90 % de los rallies con inicio y fin a ±0,5 s, y número de rallies detectados = 100 ± 3.
+  pausas, con las degradaciones fijas `rep` 0–4 (media de las 5): en los rallies que conservan el último golpe y el
+  evento que fecha el fin (2.º bote, pared o bote tras la red; en «fuera», sólo el golpe), ≥ 90 % con inicio y fin a
+  ±0,5 s; en todos los rallies, ≥ 80 % con inicio y fin a ±0,5 s y ≥ 95 % con inicio a ±0,5 s; y número de rallies
+  detectados = 100 ± 3 en cada degradación.
+  **Decisión del PO (groom, 2026-12-15), opción B1 del diseño:** sustituye al «≥ 90 % de los rallies» anterior de (b).
+  Motivo: el TL midió (prototipo, `docs/designs/T-026.md`, «Para el PO») 84,2 % global en 10 degradaciones (79–89 %)
+  y 96,4 % en los rallies que conservan su evidencia de fin; la degradación quita el propio evento que fecha el fin
+  en el 22,7 % de los rallies y recuperarlo pide modelar el vuelo y la causa del fin, no reglas de tiempo (sigue en
+  T-262). B1 mantiene el 90 % donde hay evidencia y pone suelos globales con margen (medido 96,6 % / 84,8 % / 98,6 %
+  / 100–102). Se descarta ±1,0 s (B3): T-022 pide ±0,5 s y quedaría sin margen. Golpe inferido: se acepta
+  `infer_hits=True` por defecto (cuenta para la regla de 5 s, nunca en `n_hits`; deja 100–102 rallies frente a
+  100–103 con la regla literal).
   (c) Extremo a extremo con el detector de T-003 (`track_ball`) sobre las 20 semillas de SC10 de T-020 (1 px, `drop` 0),
   encadenadas como arriba: se mide y anota en `docs/progress/T-026.md` el % de rallies a ±0,5 s, sin umbral (dato para
   T-027).
   (d) Salida por rally (inicio, fin, regla que lo cerró, nº de golpes), determinista y serializable a JSON (la consumen
   T-022 y T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable (p. ej. el fin a ±0,5 s
   con botes perdidos), lo dice con la medida y el PO decide.
+- [ ] T-262 — Fin de rally cuando el detector pierde el evento que lo fecha (2.º bote, pared, bote tras la red o último golpe) (deps: T-026)
+  Nace del groom de T-026 (PO, 2026-12-15): con las reglas de tiempo de T-026, el 22,7 % de los rallies de su
+  escenario (b) pierde el evento que fecha el fin y sólo se recupera ~43 % de ellos (84,2 % global, medido por el TL
+  en `docs/designs/T-026.md`). CPU pura, sin leer la verdad del simulador en el código de producto; puede usar más
+  entrada que T-026 (p. ej. la trayectoria de la pelota en imagen o en pista y las posiciones de P1–P4), lo decide el
+  TL. Criterio, en el mismo partido sintético y las mismas degradaciones de T-026 (partidos 0–9, `rep` 0–4, media):
+  (a) ≥ 90 % de todos los rallies con inicio y fin a ±0,5 s (T-026 medirá su cifra en `docs/progress/T-026.md`);
+  (b) en los rallies que pierden la evidencia de fin, ≥ 70 % con el fin a ±0,5 s (hoy ~43 %), desglosado por causa (doble bote,
+  red, fuera, pared directa) en `docs/progress/T-262.md`; (c) sin empeorar T-026: su (a) sigue en ≥ 95 % sin rallies
+  partidos ni fundidos, el subgrupo con evidencia ≥ 90 % y el nº de rallies 100 ± 3 en cada degradación. Tests nuevos
+  < 20 s en el gate. Si el TL mide que (a) no es alcanzable, lo dice con la medida y el PO decide.
 - [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
