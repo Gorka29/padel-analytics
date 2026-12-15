@@ -20,6 +20,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   dan coordenadas reales; la velocidad es "horizontal media estimada" entre eventos. —
   `src/padel/tracking/ball.py`, `ball_events.py`. — Violación: una "velocidad 3D" o una altura presentadas como
   medidas.
+- **Golpes y velocidad de golpe** — un golpe es del jugador más cercano a la posición del evento en su instante, en su
+  misma mitad y dentro de un radio configurable; si no hay ninguno queda «sin asignar» y se cuenta, nunca se reparte a
+  la fuerza, y la asignación nunca lee el `player` que traiga el evento. Su velocidad es la «velocidad horizontal media
+  estimada» (declarada así en la salida): distancia en el suelo entre la posición del jugador que golpea y el evento
+  inmediato siguiente (bote o pared con posición, o golpe asignado: su jugador), dividida por el tiempo entre ambos;
+  cualquier otro siguiente (sin posición, sin asignar, otro tipo, `dt` menor que el mínimo o ninguno) da `None`, nunca
+  0. La posición de un jugador en un instante sale de `SmoothedTrack` sin cruzar cortes ni extrapolar. —
+  `src/padel/analytics/shots.py`; T-021. — Violación: «velocidad de salida» o 3D, un golpe asignado por alternancia o
+  al más cercano fuera del radio, saltar un evento sin posición para medir hasta el siguiente, o una velocidad 0 donde
+  no hay dato.
 
 ## Jugadores
 
