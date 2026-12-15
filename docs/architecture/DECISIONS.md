@@ -599,3 +599,25 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar la excepción del invariante; las decisiones tomadas con ella se revisan con datos
   `valid`.
 - **Evidencia:** escenarios SC-v5 y SC-m2 de `docs/designs/T-259.md`.
+
+## ADR-028 — Arrastre del aire conocido y linealizado por tramo en la cadena de arcos, apagado por defecto (T-027)
+
+- **Estado:** propuesta (diseño T-027, 2026-12-15; pendiente de que el PO elija la opción A de
+  `docs/designs/T-027.md`, porque el criterio de T-027 prescribe otro arreglo). Amplía ADR-005 («arcos con sólo
+  gravedad») y se apoya en ADR-012. (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** con arrastre cuadrático realista en el simulador (Cd 0,55, 57 g, 6,5 cm, ρ 1,2 → k = 0,0192 m⁻¹) el
+  detector de T-003 cae a ~55 % de botes y ~95 falsos positivos en 80 golpes. Una aceleración horizontal libre por
+  tramo recupera los botes pero no es identificable frente a la pared del fondo lejano: paredes 79–82 % y 16–17 FP
+  (medido con prototipo, tabla en el diseño).
+- **Decisión:** el ajuste admite un arrastre conocido `EventParams.drag_k` (0 por defecto). En cada tramo la rapidez
+  se aproxima por su media ŝ (Simpson, con el ajuste anterior) y v̇ = −k·ŝ·v − g·ẑ, que es lineal y tiene solución
+  cerrada: sin incógnitas nuevas (BIC y grados de libertad iguales). Se itera ŝ dos veces dentro de un núcleo numba
+  nuevo con su referencia numpy; el núcleo de main no se toca y con `drag_k = 0` el detector es el de main bit a bit.
+  k vive en `padel.court` (`BALL_DRAG_K`), no en `padel.sim`. Se publica lo mismo que en ADR-005: ŝ y c son internas.
+- **Alternativas descartadas:** aceleración libre horizontal o 3D por tramo (absorbe `back_far`), arrastre conocido
+  más aceleración libre (ídem), arrastre exacto no lineal (ajuste iterativo no lineal, más CPU y sin solución cerrada).
+- **Consecuencias:** supone k conocido. Medido con k del modelo a ±25 % del real: botes ≥ 95 % y paredes ≥ 85 %, pero
+  12–15 FP. Encenderlo por defecto exige medida con vídeo real (tarea nueva al cerrar T-027). CPU medida 0,33–0,37 s
+  por golpe con arrastre (≤ 0,5 de T-028).
+- **Cómo revertirla:** `drag_k = 0` (ya es el defecto); quitar `fit_chain_drag_kernel` y su despacho.
+- **Evidencia:** tabla «Por qué está bloqueado» y escenarios SC5–SC10 de `docs/designs/T-027.md`.
