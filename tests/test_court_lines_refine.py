@@ -116,6 +116,7 @@ def test_sc4_dos_mas_dos_si_es_valido():
         calib = clicks_calibration(s, 3.0)
         out, rep = refine_calibration(frame(s, 0), calib, lines=sub)
         _never_wrong_ok(out, rep)
+        assert rep.ok, (s, rep.reason)
 
 
 def test_g2_pocas_muestras_aceptadas():
@@ -151,8 +152,9 @@ def test_sc12_nucleo_ligero_y_separacion():
         " or m in ('padel.sim','padel.video') or m.startswith('padel.detection')];"
         "print(bad); sys.exit(1 if bad else 0)"
     )
+    # `-I` ignora PYTHONPATH: el subproceso depende de que `padel` esté instalado (pip install -e).
     r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True,
-                       cwd=ROOT, env={"PYTHONPATH": str(ROOT / "src")}, check=False)
+                       cwd=ROOT, check=False)
     assert r.returncode == 0, r.stdout + r.stderr
     for pkg in ("analytics", "tracking"):
         for path in (ROOT / "src/padel" / pkg).rglob("*.py"):
