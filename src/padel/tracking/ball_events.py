@@ -201,6 +201,18 @@ class EventParams:
     drag_k: float = 0.0
     drag_iters: int = 2
 
+    def __post_init__(self):
+        _check_drag(self.drag_k, self.drag_iters)
+
+
+def _check_drag(drag_k, drag_iters) -> None:
+    """`drag_k` finito y ≥ 0 (m⁻¹) y `drag_iters` entero ≥ 0 (0 = sin reajustes: gravedad sola); si no, ValueError."""
+    if isinstance(drag_k, bool) or not isinstance(drag_k, (int, float, np.integer, np.floating)) \
+            or not (math.isfinite(drag_k) and drag_k >= 0):
+        raise ValueError(f"drag_k debe ser un número finito >= 0, no {drag_k!r}")
+    if isinstance(drag_iters, bool) or not isinstance(drag_iters, (int, np.integer)) or drag_iters < 0:
+        raise ValueError(f"drag_iters debe ser un entero >= 0, no {drag_iters!r}")
+
 
 @dataclass
 class Contact:
@@ -252,6 +264,7 @@ def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[
     `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces.
     `drag_k` > 0 (T-027): arrastre conocido linealizado por tramo (`fit_chain_drag_kernel`; referencia
     `_fit_chain_drag_numpy`); con 0 se llama al núcleo de siempre, sin cambios."""
+    _check_drag(drag_k, drag_iters)
     ct, caxis, cval, ckap = _encode_contacts(contacts)
     P = cam.P if P is None else P
     tt, uu = np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float)
@@ -278,6 +291,7 @@ def _fit_cost(P: np.ndarray, t: np.ndarray, uv: np.ndarray, contacts: list[Conta
             P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
             ct, caxis, cval, ckap, prm.reweight_iters, G)
     else:
+        _check_drag(prm.drag_k, prm.drag_iters)  # `prm` es mutable: se revalida aquí (rama con arrastre)
         ok, rss, _n_rows, pts, vin, vout, _cseg = fit_chain_drag_kernel(
             P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
             ct, caxis, cval, ckap, prm.reweight_iters, G, float(prm.drag_k), int(prm.drag_iters))

@@ -213,3 +213,28 @@ def test_fit_is_continuous_as_drag_k_goes_to_zero(cam, k):
             for a, b in zip(fit.contacts, ref.contacts, strict=True):
                 np.testing.assert_allclose(a.point, b.point, rtol=1e-4, atol=1e-4)
                 np.testing.assert_allclose(a.v_out, b.v_out, rtol=1e-4, atol=1e-4)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), -0.01])
+def test_drag_k_is_validated(cam, bad):
+    """Revisión: `drag_k` debe ser finito y ≥ 0 (como en `simulate_ball`): ValueError en `EventParams` y `fit_chain`."""
+    pc = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720)).camera()
+    s = shots(1, seed=3)[0]
+    ok = ~np.isnan(s.uv[:, 0])
+    with pytest.raises(ValueError, match="drag_k"):
+        EventParams(drag_k=bad)
+    with pytest.raises(ValueError, match="drag_k"):
+        fit_chain(pc, s.t[ok], s.uv[ok], [Contact(s.events[0].t, "floor")], drag_k=bad)
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, float("nan"), None, True])
+def test_drag_iters_is_validated(cam, bad):
+    """Revisión: `drag_iters` debe ser un entero ≥ 0 (0 = sólo el ajuste de gravedad, sin reajustes)."""
+    pc = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720)).camera()
+    s = shots(1, seed=3)[0]
+    ok = ~np.isnan(s.uv[:, 0])
+    with pytest.raises(ValueError, match="drag_iters"):
+        EventParams(drag_k=BALL_DRAG_K, drag_iters=bad)
+    with pytest.raises(ValueError, match="drag_iters"):
+        fit_chain(pc, s.t[ok], s.uv[ok], [Contact(s.events[0].t, "floor")], drag_k=BALL_DRAG_K, drag_iters=bad)
+    assert EventParams(drag_k=BALL_DRAG_K, drag_iters=0).drag_iters == 0
