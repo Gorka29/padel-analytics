@@ -58,7 +58,8 @@
       "Write(.harness/tmp/**)",
       "Edit(.claude/agents/**)",
       "Edit(.claude/commands/**)",
-      "Edit(scripts/harness/*.py)"
+      "Edit(scripts/harness/*.py)",
+      "Bash(.venv/bin/python scripts/harness/pr_meta.py:*)"
     ],
     "ask": [
       "Bash(scripts/pipeline/remote_detect.sh:*)",
