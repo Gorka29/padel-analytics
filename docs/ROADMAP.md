@@ -1507,6 +1507,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   alcanzable, lo dice con la medida y el PO decide.
 - [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
+  **Pendiente heredado de T-026 (PO, groom 2026-12-15):** con eventos degradados (escenario (b) de T-026: partidos
+  0–9, degradaciones `rep` 0–4), el 22,7 % de los rallies pierde el evento que fecha el fin (2.º bote, pared, bote tras
+  la red o, en «fuera», el último golpe) y las reglas de tiempo sólo recuperan ~43 % de ellos (84,2 % global, medido
+  por el TL en `docs/designs/T-026.md`). Recuperarlos con la causa del fin es alcance de esta tarea; al afinar su
+  criterio, el PO incluirá en ese escenario ≥ 90 % de todos los rallies con inicio y fin a ±0,5 s y ≥ 70 % de fin a
+  ±0,5 s en los que pierden la evidencia, sin bajar T-026 de su (a) y (b).
 - [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
@@ -1538,7 +1544,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Motivo: el TL midió (prototipo, `docs/designs/T-026.md`, «Para el PO») 84,2 % global en 10 degradaciones (79–89 %)
   y 96,4 % en los rallies que conservan su evidencia de fin; la degradación quita el propio evento que fecha el fin
   en el 22,7 % de los rallies y recuperarlo pide modelar el vuelo y la causa del fin, no reglas de tiempo (sigue en
-  T-262). B1 mantiene el 90 % donde hay evidencia y pone suelos globales con margen (medido 96,6 % / 84,8 % / 98,6 %
+  T-022, ver allí). B1 mantiene el 90 % donde hay evidencia y pone suelos globales con margen (medido 96,6 % / 84,8 % / 98,6 %
   / 100–102). Se descarta ±1,0 s (B3): T-022 pide ±0,5 s y quedaría sin margen. Golpe inferido: se acepta
   `infer_hits=True` por defecto (cuenta para la regla de 5 s, nunca en `n_hits`; deja 100–102 rallies frente a
   100–103 con la regla literal).
@@ -1548,17 +1554,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Salida por rally (inicio, fin, regla que lo cerró, nº de golpes), determinista y serializable a JSON (la consumen
   T-022 y T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable (p. ej. el fin a ±0,5 s
   con botes perdidos), lo dice con la medida y el PO decide.
-- [ ] T-262 — Fin de rally cuando el detector pierde el evento que lo fecha (2.º bote, pared, bote tras la red o último golpe) (deps: T-026)
-  Nace del groom de T-026 (PO, 2026-12-15): con las reglas de tiempo de T-026, el 22,7 % de los rallies de su
-  escenario (b) pierde el evento que fecha el fin y sólo se recupera ~43 % de ellos (84,2 % global, medido por el TL
-  en `docs/designs/T-026.md`). CPU pura, sin leer la verdad del simulador en el código de producto; puede usar más
-  entrada que T-026 (p. ej. la trayectoria de la pelota en imagen o en pista y las posiciones de P1–P4), lo decide el
-  TL. Criterio, en el mismo partido sintético y las mismas degradaciones de T-026 (partidos 0–9, `rep` 0–4, media):
-  (a) ≥ 90 % de todos los rallies con inicio y fin a ±0,5 s (T-026 medirá su cifra en `docs/progress/T-026.md`);
-  (b) en los rallies que pierden la evidencia de fin, ≥ 70 % con el fin a ±0,5 s (hoy ~43 %), desglosado por causa (doble bote,
-  red, fuera, pared directa) en `docs/progress/T-262.md`; (c) sin empeorar T-026: su (a) sigue en ≥ 95 % sin rallies
-  partidos ni fundidos, el subgrupo con evidencia ≥ 90 % y el nº de rallies 100 ± 3 en cada degradación. Tests nuevos
-  < 20 s en el gate. Si el TL mide que (a) no es alcanzable, lo dice con la medida y el PO decide.
 - [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
