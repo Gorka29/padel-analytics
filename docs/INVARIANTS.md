@@ -299,3 +299,19 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   detect/analyze.
 - Un servicio externo, coste de GPU cloud o infraestructura de pago.
 - Cualquier paso hacia multi-tenant/SaaS (Fase 6).
+
+## Informe de partido
+
+- **Informe de partido** — el informe llama a los módulos de estadística y copia su `to_dict()` (o `asdict`) tal cual
+  en su sitio, sin recalcular ni redondear; los parámetros declarados son los que devuelve cada módulo, y la única
+  cifra derivada es la declarada en el esquema (`zone_pct`). Lleva `schema_version` («MAYOR.MENOR»: añadir un campo o
+  un motivo sube la menor; quitar, renombrar o cambiar significado o unidad, la mayor) y nada de hora de reloj, rutas
+  ni host: misma entrada, mismos bytes. Se serializa con `allow_nan=False`; un NaN de un módulo es un error, nunca un
+  `null`. Una sección sin datos (jugador ausente todo el partido, sin eventos de pelota) es `null`, nunca ceros, y todo
+  `null` fuera de los registros de golpe (que siguen la regla de T-021) tiene una entrada en `missing` con un motivo de
+  la lista cerrada `REASONS`. El Markdown se genera sólo desde el JSON: «—» ⇔ `null`, velocidades de jugador «en el
+  suelo», de pelota «horizontal media estimada», cobertura «aproximada» con su nota de sobrestimación. —
+  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015. — Violación: una cifra
+  recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
+  donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, o un Markdown que
+  lee los módulos en vez del JSON.
