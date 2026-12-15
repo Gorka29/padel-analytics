@@ -59,10 +59,10 @@ RTSP / MP4 ─▶  jugadores (B-01) ─┐               tracking P1–P4 (B-02)
 
 | Módulo | Estado |
 |---|---|
-| `padel.court`, `padel.sim` | Hecho y testeado (T-001); cámara completa desde la homografía y validación de la calibración (ADR-005, T-008) |
+| `padel.court`, `padel.sim` | Hecho y testeado (T-001); cámara completa desde la homografía y validación de la calibración (ADR-005, T-008); arrastre opcional del aire en `simulate_ball` y `Camera.corner()` (T-027) |
 | `padel.court_lines` | Hecho y testeado (T-111), numpy/scipy: refinado de la homografía por las líneas pintadas (Huber, guardas que fallan cerradas) y `CameraMotionMonitor` (aviso de cámara movida). Lado detect/calibración: consume imágenes; `analytics`/`tracking` no lo importan. El render sintético de líneas (`padel.sim_image`, con `Camera.rotated`) es del simulador y sólo lo usan tests |
 | `padel.tracking.players` | Tracker P1–P4 testeado en sintético (T-002) con punto de apoyo sin sesgo (T-007). Validar contra PadelTracker100 (B-02) |
-| `padel.tracking.ball`, `padel.tracking.ball_events` | Eventos de pelota con modelo balístico por tramos (T-003, ADR-005), sólo sintético; robustez en T-027, velocidad en T-028 |
+| `padel.tracking.ball`, `padel.tracking.ball_events` | Eventos de pelota con modelo balístico por tramos (T-003, ADR-005), sólo sintético; velocidad en T-028; arrastre conocido opcional, apagado por defecto (T-027, ADR-028) |
 | `padel.detection` | Vacío. Interfaz `Detector` + adaptadores RF-DETR y YOLO tras B-01; los adaptadores cargan pesos por `padel.model_card.load_weights` (ADR-013) |
 | `padel.detections_io` | Formato de detecciones hecho (T-005, ver su docstring) |
 | `padel.video` | Lector FFmpeg por subprocess, fichero y RTSP, fps exacto vía ffprobe (T-032, ADR-014); sólo stdlib + numpy; lo usan `detect` y calibración, nunca `analytics`/`tracking` |
