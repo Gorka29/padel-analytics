@@ -283,9 +283,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `repo.humanAccounts` y su cuerpo no lleva la línea `harness-role:` que `post_pr_comment.py` añade a todo comentario
   de un rol; `validate_comment` rechaza `HUMAN-DECISION` en cualquier línea y para cualquier rol, y la línea
   `harness-role:` escrita a mano. Sin `repo.humanAccounts` no reinicia nada. La decisión no aprueba nada: los gates de
-  `merge_pr.py` no la leen. — `scripts/harness/harnesslib.py`, `post_pr_comment.py`; T-260, ADR-026. — Violación:
-  aceptar la decisión por la cuenta sola (equipo y dueño son la misma), dejar que un rol la publique, o que reinicie
-  `qaFailAtHead`/`verdictAtHead`.
+  `merge_pr.py` no la leen. Defensa en la guarda de Bash (T-261; borrador en `guard_drafts/`, activa sólo cuando una
+  persona la aplica): `check_gh_write` deniega toda escritura REST con `gh api`, toda mutación GraphQL,
+  `gh issue comment`, `gh alias set|import` y cualquier `gh api` con expansión de la shell o no analizable; las
+  escrituras en GitHub van sólo por los scripts del harness. Límite conocido: no cierra los caminos por código (un
+  script que llama a la API), que piden una credencial o firma que el agente no tenga. — `scripts/harness/harnesslib.py`,
+  `post_pr_comment.py`, `guard_bash.py` (`check_gh_write`); T-260, T-261, ADR-026. — Violación:
+  aceptar la decisión por la cuenta sola (equipo y dueño son la misma), dejar que un rol la publique, que reinicie
+  `qaFailAtHead`/`verdictAtHead`, o que una orden Bash escriba en GitHub con `gh api` o `gh issue comment`.
 - **El sprint no se para con trabajo en el backlog** — si todas las tareas abiertas del sprint esperan a una persona
   (PR `needs-human`, etiqueta bloqueante, apartadas por el repartidor o dependencias que nadie avanza) y hay elegibles
   sin `#human`/`#hold`, la foto sugiere la fila 22c (`po extend`) antes que la 22b o aparcar. — `harnesslib.decide`,
