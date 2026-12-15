@@ -11,6 +11,8 @@ y con la pelota ausente salvo detecciones falsas en el 1 % de los fotogramas de 
   fotogramas, un golpe falso en una pausa) y la máscara de los eventos de la verdad que se conservaron.
 - `evaluate(match, segments, kept)`: aciertos a ±0,5 s global, de inicio, de fin y del subgrupo que conserva su
   evidencia de fin (opción B1 del PO), por causa, y rallies partidos o fundidos.
+- `evaluate_points(match, points, kept)`: `evaluate` sobre el fin de los `Point` de T-022 más fin del subgrupo sin
+  evidencia, causa y ganador correctos, matriz causa × causa y reparto por regla.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from padel.sim import Camera, Rally, simulate_rally
 from padel.tracking.ball import BallEvent
 
 N_RALLIES = 10
+SIDES_SIM = [(0.0, "T1")]  # en `padel.sim` T1 ocupa siempre la mitad cercana (y < 10)
 TOL_S = 0.5
 P_FALSE_PAUSE = 0.01
 P_DROP_HIT = 0.1
@@ -40,6 +43,7 @@ class RallyTruth:
     end_ev: int | None  # índice del evento que fecha el fin (None en «fuera»)
     first_ev: int  # índice del saque
     last_ev: int  # último índice de eventos del rally (cola incluida)
+    winner: str = ""  # pareja ganadora de la verdad ("T1" | "T2"), T-022
 
 
 @dataclass
@@ -124,7 +128,7 @@ def build_match(m: int, fps: float = 25.0, drop: float = 0.1, noise_px: float = 
         last_hit = max(i for i, e in local if e.kind == "hit" and e.t <= r.t_end)
         truth.append(RallyTruth(t0=base + local[0][1].t, t_end=base + r.t_end, cause=r.end_cause,
                                 last_hit=last_hit, end_ev=_end_event(r, local), first_ev=i0,
-                                last_ev=len(events) - 1))
+                                last_ev=len(events) - 1, winner=r.winner))
         f0 += n
         pause()
     t = np.arange(f0) / fps
@@ -191,4 +195,41 @@ def evaluate(match: Match, segments, kept: np.ndarray | None = None) -> dict:
         c = res["by_cause"].setdefault(r.cause, [0, 0])
         c[0] += 1
         c[1] += good
+    return res
+
+
+def evaluate_points(match: Match, points, kept: np.ndarray | None = None) -> dict:
+    """`evaluate` sobre los `Point` de T-022 (mismo acierto, subgrupo y partido/fundido) y, además:
+    `out_ok_end` (fin a ±0,5 s del subgrupo sin evidencia), ganador correcto / equivocado / desconocido
+    (sólo con un único punto que solapa el rally), causa correcta, matriz causa verdadera → emitida y reparto por
+    regla `[n, fin ok, ganador ok]`. Sin punto único que lo case, un rally no cuenta en ninguna de esas columnas."""
+    res = evaluate(match, points, kept)
+    res.update({"out_ok_end": 0, "winner_ok": 0, "winner_wrong": 0, "winner_unknown": 0, "cause_ok": 0,
+                "matrix": {}, "by_rule": {}})
+    tr = match.truth
+
+    def overlaps(s, r) -> bool:
+        return s.start <= r.t_end and s.closed_at >= r.t0
+
+    for r in tr:
+        ps = [p for p in points if overlaps(p, r)]
+        if len(ps) != 1:
+            continue
+        p = ps[0]
+        alone = sum(overlaps(p, q) for q in tr) == 1
+        end_ok = alone and abs(p.end - r.t_end) <= TOL_S
+        in_sub = kept is None or (bool(kept[r.last_hit]) and (r.end_ev is None or bool(kept[r.end_ev])))
+        if not in_sub:
+            res["out_ok_end"] += end_ok
+        w_ok = p.winner == r.winner
+        res["winner_ok"] += w_ok
+        res["winner_wrong"] += p.winner not in ("unknown", r.winner)
+        res["winner_unknown"] += p.winner == "unknown"
+        res["cause_ok"] += p.cause == r.cause
+        key = f"{r.cause}->{p.cause}"
+        res["matrix"][key] = res["matrix"].get(key, 0) + 1
+        row = res["by_rule"].setdefault(p.rule, [0, 0, 0])
+        row[0] += 1
+        row[1] += end_ok
+        row[2] += w_ok
     return res
