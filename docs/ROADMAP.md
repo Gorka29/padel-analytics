@@ -1555,6 +1555,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   por el TL en `docs/designs/T-026.md`). Recuperarlos con la causa del fin es alcance de esta tarea; al afinar su
   criterio, el PO incluirá en ese escenario ≥ 90 % de todos los rallies con inicio y fin a ±0,5 s y ≥ 70 % de fin a
   ±0,5 s en los que pierden la evidencia, sin bajar T-026 de su (a) y (b).
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible (sustituye a las dos líneas de
+  arriba). CPU pura, módulo nuevo en `src/padel/analytics/`; parte de `segment_rallies` (T-026) y, si lo cambia, los
+  tests de T-026 siguen en verde con sus umbrales (a) y (b). No toca `sim.py`, `ball.py` ni `ball_events.py`. **La lógica
+  se mide separada del detector de pelota**, como T-021 y T-026. Entrada: eventos de pelota (golpe, bote, pared, con
+  instante y posición en pista), presencia de pelota por fotograma y qué pareja ocupa cada mitad en el punto. Escenario:
+  los «partidos sintéticos» 0–9 de T-026 (10 rallies de `simulate_rally` por partido, 25 fps, 100 rallies). Verdad de
+  cada punto: inicio = primer golpe, fin = `t_end`, causa y pareja ganadora del evento `end` de `simulate_rally`. Regla
+  de ganador: doble bote en una mitad pierde la pareja de esa mitad; red, fuera o pared directa sin bote pierde la pareja
+  del último golpe; fin por pérdida prolongada sin causa visible → ganador «desconocido» (nunca se adivina). Criterio:
+  (a) Eventos de la verdad y pelota con `drop` = 0,1: ≥ 95 % de los puntos con inicio y fin a ±0,5 s, ningún punto
+  partido en dos ni dos fundidos; causa del fin correcta en ≥ 90 % y pareja ganadora correcta en ≥ 90 % de los 100.
+  (b) Eventos degradados de T-026 (b) (mismas degradaciones fijas `rep` 0–4, media de las 5): ≥ 90 % de todos los
+  puntos con inicio y fin a ±0,5 s; en los que pierden el evento que fecha el fin (el 21,8 % medido en
+  `docs/progress/T-026.md`), ≥ 70 % con fin a ±0,5 s; pareja ganadora correcta en ≥ 80 % de todos los puntos
+  («desconocido» cuenta como fallo) y ganador emitido pero equivocado en ≤ 5 % (mejor «desconocido» que un punto mal
+  dado: lo revisa una persona en T-023); número de puntos = 100 ± 3 en cada degradación.
+  (c) Extremo a extremo con el detector de T-003 (`track_ball`) sobre las 20 semillas de SC10 de T-020, encadenadas
+  como en T-026 (c): se miden y anotan en `docs/progress/T-022.md` el % de puntos a ±0,5 s y el % de ganador correcto,
+  sin umbral (dato para T-027).
+  (d) Salida por punto (inicio, fin, causa, pareja ganadora o «desconocido», regla que lo decidió), determinista y
+  serializable a JSON (la consume T-023). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable,
+  lo dice con la medida y el PO decide.
 - [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
@@ -1562,6 +1584,30 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible (sustituye a la línea de arriba).
+  CPU pura, módulo nuevo en `src/padel/analytics/`; no toca `players.py`, `smoothing.py`, `tests/player_scenarios.py`
+  (se usa, no se modifica) ni el informe de T-015 (meter estas cifras en el informe sería tarea nueva). Mismas
+  convenciones que T-011–T-014: 25 fps, «con ruido» = 2 px en las detecciones y trayectoria pasada por
+  `padel.tracking.smoothing` (T-010), semillas 0–4. Definiciones: región de cada jugador según su distancia a la red
+  `d = |y − 10|`: «demasiado cerca» si d < 2,25 m, «ideal» si 2,25 ≤ d ≤ 5,5 m, «fondo» si d > 5,5 m. Cuerda de una
+  pareja = separación lateral `|x₁ − x₂|`; «en cuerda» si está en [2,75; 5,5] m. Desplazamiento conjunto = fotograma
+  en que los dos compañeros se mueven en x en el mismo sentido, cada uno a ≥ 0,5 m/s (umbral configurable). Modo de
+  pareja = el de `pair_positioning` (T-014), que se reutiliza y no se recalcula. Criterio:
+  (a) Regiones: trayectorias construidas para P1–P4 en las dos mitades que pasan tiempos conocidos en las tres regiones
+  (cada tramo ≥ 2 s, jugadores a 1–4 m/s): sin ruido, tiempo por región a ±1 fotograma por jugador; con ruido, ±3 % del
+  tiempo total.
+  (b) Cuerda: pareja a separación lateral fija conocida (2, 4 y 6 m) moviéndose junta: separación media a ±2 cm sin
+  ruido y ±5 % con ruido, y % en cuerda exacto (0, 100 y 0 %) sin ruido. Tramos de tiempos conocidos «los dos a la
+  derecha», «los dos a la izquierda», «en sentidos opuestos» y «uno parado» (cada uno ≥ 2 s, a 1–3 m/s): sin ruido, %
+  de desplazamientos conjuntos a ±1 fotograma por tramo; con ruido, ±3 % del tiempo total.
+  (c) Pareja parada 10 s con ruido, cada jugador a ≥ 0,5 m de cualquier umbral de región y de cuerda: ≥ 98 % del tiempo
+  en la región y estado de cuerda correctos y ≤ 2 % de desplazamientos conjuntos.
+  (d) Modo de pareja igual (tras serializar) al de `pair_positioning` con los mismos parámetros. Huecos: los fotogramas
+  sin posición de algún jugador no suman a ninguna región ni a la cuerda y la salida dice cuántos hay.
+  (e) En `rally(fps=25)` sin ruido, tiempo por región, % en cuerda y % de desplazamientos conjuntos iguales a los
+  calculados sobre la verdad (±1 fotograma). Salida por jugador y por pareja, con los umbrales usados, determinista y
+  serializable a JSON. Tests nuevos < 20 s en el gate. Si el TL mide que un umbral con ruido no es alcanzable, lo dice
+  con la medida y el PO decide.
 - [x] T-026 — Inicio y fin de rally por reglas de tiempo (fin tras 2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe) como base de T-022 (deps: T-020)
   Criterio en rallies simulados con huecos de detección: ≥ 95 % de rallies segmentados con ±0,5 s.
   **Sprint 25 (PO, 2026-12-15):** criterio medible (sustituye a la línea de arriba). Va antes que T-022, que la usa.
@@ -1607,6 +1653,26 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     paredes 50 %. Hace falta calibrar o guardar los intrínsecos (puntos con altura conocida: red, cristal).
   - 1 detección falsa de 25 px por golpe: botes 75 %, paredes 62 % (sin pérdida robusta en `fit_chain`).
   - Más ruido o pérdidas: 2–3 px y 10–25 %: botes 90–95 %, paredes 73–80 %, casi sin falsos positivos.
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible de esta ronda (sustituye a la línea
+  «Criterio: …» de arriba). Alcance: arrastre del aire y una segunda cámara. Magnus, distorsión de lente, punto
+  principal desplazado, rozamiento en el bote, oclusión de la red y pelotas de pistas vecinas quedan fuera del umbral
+  de esta ronda: al cerrar, el desarrollador los deja en una tarea nueva del backlog con lo ya medido arriba (regla 6),
+  y la tarea se cierra sólo con lo que sigue. CPU pura; toca `sim.py` (y `ball.py`/`ball_events.py` sólo si hace falta
+  el arreglo del modelo). Escenario: `tests/ball_scenarios.shots(20, seed=s)` con semillas 0–3 (80 golpes), ruido 1 px
+  y 10 % de detecciones perdidas, como la medida de cierre de T-003. Criterio:
+  (a) `simulate_ball` admite arrastre cuadrático opcional (Cd = 0,55, masa 57 g, diámetro 6,5 cm, aire 1,2 kg/m³),
+  apagado por defecto: con él apagado la verdad de `simulate_ball` y de `simulate_rally` no cambia (tests de T-003 y
+  T-020 en verde, `SIM_VERSION` igual). Un test comprueba con el arrastre encendido, en un tiro a 20 m/s, que la
+  aceleración horizontal al salir (diferencias finitas sobre la verdad) vale `−k·|v|·vₓ` con k = ρ·Cd·A / (2m) a ±2 %.
+  (b) Una segunda cámara con nombre en `padel.sim` (más alta y/o en esquina; la elige el TL), con el centro óptico a
+  ≥ 2 m del de `Camera.default()`, que proyecta dentro de la imagen las 4 esquinas de la pista en el suelo.
+  (c) Con arrastre, en cada una de las 2 cámaras (la por defecto y la de (b)): recall de botes ≥ 95 %, error de posición
+  del bote < 0,25 m, error temporal ≤ 2 fotogramas y paredes del fondo y laterales detectadas ≥ 85 % (criterio de
+  T-003), con ≤ 4 falsos positivos en los 80 golpes. Si el detector tal cual no llega, se añade al modelo la aceleración
+  horizontal libre por tramo y se mide de nuevo; los tests de `tests/test_ball_events.py` sin arrastre siguen en verde.
+  (d) La medida completa (80 golpes × 2 cámaras, con y sin arrastre) va en un script de `scripts/experiments/` y sus
+  cifras en `docs/progress/T-027.md`; el gate sólo lleva una versión reducida, con tests nuevos < 20 s. Si el TL mide
+  que un umbral no es alcanzable, lo dice con la medida y el PO decide.
 - [x] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
   Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s
