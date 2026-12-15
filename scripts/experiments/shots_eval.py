@@ -64,6 +64,32 @@ def truth_mode():
     print(f"SC1 (a) sin ruido, instante exacto: {pct(ok, tot)}, sin asignar {unassigned}")
     print(f"SC3 (b) sin ruido: {len(errs0)} golpes evaluados; {stats(errs0)}")
     print(f"SC4c (b) control, origen = compañero: {stats(errs_c)}")
+    ok_s = tot_s = 0
+    for seed in SEEDS:  # SC1c: control con P1 y P2 intercambiados en la pista
+        r = rally(seed)
+        tt = truth_track(r)
+        pos = dict(tt.positions)
+        pos["P1"], pos["P2"] = pos["P2"], pos["P1"]
+        tt = type(tt)(tt.times, tt.frames, pos, tt.interpolated, tt.segments, tt.noise_px)
+        a, n = assign_accuracy(shot_stats(truth_events(r), tt), r)
+        ok_s, tot_s = ok_s + a, tot_s + n
+    print(f"SC1c control P1↔P2 intercambiados: {pct(ok_s, tot_s)}")
+    ok_c = tot_c = 0
+    for seed in SEEDS:  # SC6c: control, celda comparada con la del compañero (flujo de ruido por defecto)
+        r = rally(seed)
+        rep = shot_stats(truth_events(r), noisy_track(seed))
+        o, _, n = cell_accuracy(rep, r, who=lambda h: partner_of(h.player))
+        ok_c, tot_c = ok_c + o, tot_c + n
+    print(f"SC6c control celda del compañero: {pct(ok_c, tot_c)}")
+    ok10 = tot10 = 0
+    errs10 = []
+    for seed in range(20):  # SC10b: 30 fps, semillas 0-19
+        r = rally(seed, 30.0)
+        rep = shot_stats(truth_events(r), truth_track(r))
+        a, n = assign_accuracy(rep, r)
+        ok10, tot10 = ok10 + a, tot10 + n
+        errs10 += speed_errors(rep, r)
+    print(f"SC10b 30 fps, semillas 0-19: acierto {pct(ok10, tot10)}; velocidad {stats(errs10)}")
     for stream in (21, 31, 41, 51):
         ok = tot = un = c_ok = c_both = c_tot = 0
         ok_u = 0
