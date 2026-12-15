@@ -1477,7 +1477,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   destino), determinista y serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate.
   Si el TL mide que algún umbral con ruido no es alcanzable (como pasó en T-011–T-013 por la deriva de T-010), lo dice
   con la medida y el PO decide.
-- [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014, T-021, T-026)
+- [x] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014, T-021, T-026)
   **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible. Junta en un informe lo que ya
   calculan T-011–T-014 y, si se le pasan eventos de pelota, T-021 (golpes) y T-026 (rallies): por eso se añaden
   como dependencias (ya hechas; las dos dicen «la consume T-015»). CPU pura, módulo nuevo en `src/padel/analytics/`;

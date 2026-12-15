@@ -1,0 +1,694 @@
+"""Informe JSON por partido (T-015): agrega lo que calculan T-011-T-014 y, si hay eventos de pelota, T-021 y T-026.
+
+**Agrega, no recalcula.** `match_report` llama una vez a cada módulo (`player_movement`, `player_occupancy`,
+`partner_stats`, `pair_positioning`, `shot_stats`, `segment_rallies`) con los parámetros dados y copia sus
+`to_dict()` (o `asdict` de `MovementStats`) tal cual en su sitio: mismas claves, mismos floats, mismo orden de
+listas, sin redondear. Los parámetros que cada módulo declara en su salida van a `meta.params`. La **única cifra
+derivada** es `players.P.zone_pct` (% de tiempo en red / transición / fondo, presentación de `zones_s` de T-012).
+
+`occupied_s` (T-012), `time_s` (T-011) y `total_s` (T-014) son magnitudes distintas que el informe no mezcla.
+
+**Datos que faltan** (docs/INVARIANTS.md, «Informe de partido»):
+
+- *Jugador ausente todo el partido* = sin ningún fotograma dentro de `sm.segments[pid]`, o `pid` fuera de
+  `sm.positions`. Sus secciones de jugador son `null` (no ceros) y también las de su pareja (la cobertura del
+  casco de un solo compañero no es cobertura de pareja). Quien se ve sólo una parte no es ausente.
+- *Sin eventos de pelota* = `events=None`: las secciones de golpes y rallies son `null`. `events=[]` es «se pasaron y
+  no hay ninguno»: las secciones existen con 0 golpes y 0 rallies.
+- Todo `null` del informe, salvo dentro de los registros de golpe (`/ball/shots/shots/*`, que conservan la semántica
+  de T-021: `player = null` = sin asignar, `speed_ms = null` con su `next_kind`/`dt_s`), tiene una entrada
+  `{"path", "reason"}` en `missing` (`path` = JSON Pointer RFC 6901; `reason` ∈ `REASONS`, lista cerrada).
+
+**Fallo cerrado.** Un NaN o infinito de un módulo, o un `None` en un sitio que no tiene motivo, es `ValueError`;
+nunca se convierte en `null` ni en un número. Sin hora de reloj, rutas ni host: misma entrada, mismos bytes.
+
+El esquema (`SCHEMA`) es un subconjunto de JSON Schema escrito como `dict` y validado por `validate_report`.
+Documentación humana: `docs/architecture/match_report.md`. Sólo `numpy`, `json`, `math` y los módulos de padel.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+from padel.analytics.heatmap import SIDES, player_occupancy
+from padel.analytics.movement import MovementStats, player_movement
+from padel.analytics.pairs import AREA_BIAS, partner_stats
+from padel.analytics.positioning import MIN_DWELL_S, STATES, pair_positioning
+from padel.analytics.rallies import RallyRules, rallies_to_dict, segment_rallies
+from padel.analytics.shots import LATERALS, SPEED_KIND, shot_stats
+from padel.court import ZONES
+from padel.tracking.ball import BallEvent
+from padel.tracking.smoothing import SmoothedTrack
+from padel.types import PLAYER_IDS, TEAMS, team_of
+
+SCHEMA_VERSION = "1.0"
+REPORT_KIND = "padel.match_report"
+
+REASONS: dict[str, str] = {
+    "player_absent": "el jugador (o un compañero de la pareja) no tiene ningún fotograma con posición en el partido",
+    "no_ball_events": "no se pasaron eventos de pelota",
+    "no_ball_presence": "se pasaron eventos de pelota pero no la presencia de pelota por fotograma",
+    "no_time": "sin tiempo con posición: la cifra se calcula sobre un tiempo igual a 0",
+    "no_moving_samples": "ningún fotograma en movimiento con ventana completa (jugador parado o tramos cortos)",
+    "no_common_frames": "ningún fotograma con posición de los dos compañeros",
+    "no_pair_data": "ningún instante con posición de los dos compañeros (sin tiempo con dato)",
+    "no_shot_speed": "ningún golpe del jugador con velocidad estimable",
+}
+
+_ALLOWED_KEYWORDS = frozenset({"type", "description", "properties", "additionalProperties", "items", "enum", "const"})
+_TYPES = ("object", "array", "string", "number", "integer", "boolean", "null")
+_FREE_PREFIX = "/ball/shots/shots/"  # registros de golpe: la semántica de sus null es la de T-021
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Esquema
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _t(kind: str, null: bool):
+    return [kind, "null"] if null else kind
+
+
+def _num(desc: str, null: bool = False) -> dict:
+    return {"type": _t("number", null), "description": desc}
+
+
+def _int(desc: str) -> dict:
+    return {"type": "integer", "description": desc}
+
+
+def _str(desc: str, enum: Sequence[str] | None = None, null: bool = False, const: str | None = None) -> dict:
+    d: dict[str, Any] = {"type": _t("string", null), "description": desc}
+    if enum is not None:
+        d["enum"] = list(enum)
+    if const is not None:
+        d["const"] = const
+    return d
+
+
+def _bool(desc: str) -> dict:
+    return {"type": "boolean", "description": desc}
+
+
+def _arr(desc: str, items: dict, null: bool = False) -> dict:
+    return {"type": _t("array", null), "description": desc, "items": items}
+
+
+def _obj(desc: str, props: dict, null: bool = False) -> dict:
+    return {
+        "type": _t("object", null),
+        "description": desc,
+        "properties": props,
+        "additionalProperties": False,
+    }
+
+
+def _by(keys: Sequence[str], make, desc: str, null: bool = False) -> dict:
+    return _obj(desc, {k: make(k) for k in keys}, null)
+
+
+def _schema() -> dict:
+    movement = _obj(
+        "Movimiento del jugador (T-011, `asdict(MovementStats)`). Velocidades horizontales en el suelo, en m/s.",
+        {
+            "distance_m": _num("Distancia recorrida en m (con puerta de parada)."),
+            "time_s": _num("Suma de t_fin - t_ini por tramo, en s (denominador de la velocidad media)."),
+            "mean_speed": _num("Velocidad media en m/s = distance_m / time_s.", True),
+            "max_speed": _num("Velocidad máxima en m/s (fotogramas en movimiento con ventana completa).", True),
+            "p95_speed": _num("Percentil 95 de la velocidad en m/s (mismas muestras que la máxima).", True),
+            "n_speed_samples": _int("Fotogramas que cuentan para máx. y p95."),
+            "n_segments": _int("Tramos de trayectoria del jugador."),
+            "n_interpolated": _int("Fotogramas rellenados por interpolación."),
+        },
+        True,
+    )
+    occupancy = _obj(
+        "Ocupación del jugador (T-012, `Occupancy.to_dict()`): tiempo en s por celda de la rejilla y por zona.",
+        {
+            "grid_s": _arr(
+                "Filas = y (fila 0 junto a la cámara), columnas = x; segundos por celda.",
+                _arr("Fila de la rejilla.", _num("Segundos en la celda.")),
+            ),
+            "zones_s": _by(
+                SIDES,
+                lambda s: _by(ZONES, lambda z: _num(f"Segundos en la zona {z}, mitad {s}."), f"Zonas de la mitad {s}."),
+                "Segundos por mitad (near/far) y zona (net/transition/defense).",
+            ),
+            "occupied_s": _num("Tiempo con posición en s (regla del punto medio): suma de la rejilla."),
+            "interpolated_s": _num("Segundos de fotogramas interpolados."),
+            "clipped_s": _num("Segundos con la posición fuera de la pista (recortada a la celda de borde)."),
+        },
+        True,
+    )
+    zone_pct = _by(
+        ZONES,
+        lambda z: _num(f"% del tiempo con posición en la zona {z} (ambas mitades).", True),
+        "Única cifra derivada: 100 * (zones_s.near[z] + zones_s.far[z]) / occupied_s.",
+        True,
+    )
+    cells = _by(
+        SIDES,
+        lambda s: _by(
+            ZONES,
+            lambda z: _by(LATERALS, lambda la: _int(f"Golpes en ({s}, {z}, {la})."), f"Lateral de {z}, {s}."),
+            f"Zonas de la mitad {s}.",
+        ),
+        "Golpes por celda (mitad, zona, lateral); las 12 claves.",
+    )
+    pshots = _obj(
+        "Golpes asignados al jugador (T-021, `PlayerShotStats.to_dict()`).",
+        {
+            "n_shots": _int("Golpes asignados."),
+            "n_with_speed": _int("Golpes con velocidad horizontal media estimada."),
+            "mean_speed_ms": _num("Media de la velocidad horizontal media estimada, m/s.", True),
+            "max_speed_ms": _num("Máxima velocidad horizontal media estimada, m/s.", True),
+            "mean_speed_kmh": _num("Media de la velocidad horizontal media estimada, km/h.", True),
+            "max_speed_kmh": _num("Máxima velocidad horizontal media estimada, km/h.", True),
+            "cells": cells,
+        },
+        True,
+    )
+    player = lambda pid: _obj(
+        f"Sección del jugador {pid}.",
+        {
+            "team": _str("Pareja del jugador.", enum=tuple(TEAMS)),
+            "presence": _obj(
+                "Presencia del jugador.", {"n_frames": _int("Fotogramas dentro de sus tramos (observados o interpolados).")}
+            ),
+            "movement": movement,
+            "occupancy": occupancy,
+            "zone_pct": zone_pct,
+            "shots": pshots,
+        },
+    )
+    sep = _obj(
+        "Distancia entre compañeros en los fotogramas con los dos (T-013).",
+        {
+            "mean_m": _num("Media en m.", True),
+            "median_m": _num("Mediana en m.", True),
+            "min_m": _num("Mínima en m.", True),
+            "max_m": _num("Máxima en m.", True),
+            "n_frames": _int("Fotogramas con posición de los dos."),
+            "n_interpolated": _int("De ellos, con al menos uno interpolado."),
+        },
+    )
+    partners = _obj(
+        "Separación y cobertura aproximada de la pareja (T-013, `PairStats.to_dict()`).",
+        {
+            "players": _arr("Los dos compañeros.", _str("Jugador.", enum=PLAYER_IDS)),
+            "separation": sep,
+            "area_m2": _num("Cobertura aproximada en m² (casco convexo; con ruido se sobrestima)."),
+            "area_by_side_m2": _by(SIDES, lambda s: _num(f"Área del casco en la mitad {s}, m²."), "Área por mitad."),
+            "n_points": _int("Puntos que entran en el casco."),
+        },
+        True,
+    )
+    transition = _obj(
+        "Cambio de estado de la pareja que dura al menos min_dwell_s.",
+        {
+            "t_s": _num("Instante del primer fotograma del estado nuevo, s."),
+            "frame": _int("Fotograma de ese instante."),
+            "from_state": _str("Estado anterior.", enum=STATES),
+            "to_state": _str("Estado nuevo.", enum=STATES),
+        },
+    )
+    positioning = _obj(
+        "Posicionamiento de la pareja (T-014, `PairPositioning.to_dict()`).",
+        {
+            "players": _arr("Los dos compañeros.", _str("Jugador.", enum=PLAYER_IDS)),
+            "time_s": _by(STATES, lambda s: _num(f"Segundos en el estado {s}."), "Segundos por estado."),
+            "pct": _by(
+                STATES, lambda s: _num(f"% del tiempo con dato en el estado {s}.", True), "% sobre data_s."
+            ),
+            "data_s": _num("Tiempo con dato de los dos, s."),
+            "no_data_s": _num("Tiempo sin dato de algún compañero, s."),
+            "no_data_frames": _int("Fotogramas sin dato."),
+            "total_s": _num("Periodo completo, s (= data_s + no_data_s)."),
+            "transitions": _arr("Transiciones en orden de tiempo.", transition),
+        },
+        True,
+    )
+    team = lambda tid: _obj(
+        f"Sección de la pareja {tid}.",
+        {
+            "players": _arr("Jugadores de la pareja.", _str("Jugador.", enum=PLAYER_IDS)),
+            "partners": partners,
+            "positioning": positioning,
+        },
+    )
+    xy = lambda d: _arr(d, _num("Coordenada en m."), True)
+    shot = _obj(
+        "Un golpe (T-021, `ShotRecord.to_dict()`); los null conservan la semántica de T-021.",
+        {
+            "t": _num("Instante del golpe, s."),
+            "player": _str("Jugador asignado; null = sin asignar.", enum=PLAYER_IDS, null=True),
+            "event_xy": xy("Posición del evento en la pista, m."),
+            "player_xy": xy("Posición del jugador al golpear, m."),
+            "distance_m": _num("Distancia jugador-evento, m.", True),
+            "cell": _arr(
+                "Celda (mitad, zona, lateral) de la posición del jugador.",
+                _str("Componente de la celda.", enum=(*SIDES, *ZONES, *LATERALS)),
+                True,
+            ),
+            "next_kind": _str("Tipo del evento siguiente.", enum=("hit", "bounce", "wall", "other"), null=True),
+            "dt_s": _num("Tiempo hasta el evento siguiente, s.", True),
+            "speed_ms": _num("Velocidad horizontal media estimada, m/s.", True),
+            "speed_kmh": _num("Velocidad horizontal media estimada, km/h.", True),
+        },
+    )
+    bshots = _obj(
+        "Golpes de la pelota (T-021 `shot_stats`): conteos y registros.",
+        {
+            "n_hits": _int("Golpes en los eventos."),
+            "n_unassigned": _int("Golpes sin jugador asignado."),
+            "shots": _arr("Registros de golpe en orden de t.", shot),
+        },
+        True,
+    )
+    rally = _obj(
+        "Un rally segmentado (T-026, `RallySegment.to_dict()`).",
+        {
+            "start": _num("Instante del golpe que abre, s."),
+            "end": _num("Fin estimado, s."),
+            "closed_at": _num("Instante en que saltó la regla, s."),
+            "rule": _str("Regla que cerró.", enum=("no_hit_no_ball", "no_hit_long", "end_of_data")),
+            "end_evidence": _str(
+                "Evidencia del fin.",
+                enum=("second_bounce", "wall_before_bounce", "bounce_hitter_side", "after_last_hit"),
+            ),
+            "n_hits": _int("Golpes válidos (saque incluido)."),
+            "n_inferred_hits": _int("Golpes inferidos (no cuentan en n_hits)."),
+        },
+    )
+    rules = _obj(
+        "Umbrales de la segmentación usados (`RallyRules`).",
+        {
+            f.name: (_bool("Regla booleana.") if isinstance(f.default, bool) else _num("Umbral (s o fracción)."))
+            for f in dataclasses.fields(RallyRules)
+        },
+    )
+    params = _obj(
+        "Parámetros usados, tal como los declara cada módulo.",
+        {
+            "movement": _obj(
+                "player_movement (T-011).",
+                {
+                    "window_s": _num("Ventana de ajuste, s."),
+                    "speed_order": _int("Orden del polinomio de velocidad."),
+                    "gate_speed": _num("Puerta de parada, m/s."),
+                },
+            ),
+            "occupancy": _obj(
+                "player_occupancy (T-012).",
+                {"cell_m": _num("Lado de celda, m."), "nx": _int("Columnas."), "ny": _int("Filas.")},
+            ),
+            "partners": _obj("partner_stats (T-013).", {"area_bias": _str("Sesgo de la cobertura.", enum=(AREA_BIAS,))}),
+            "positioning": _obj("pair_positioning (T-014).", {"min_dwell_s": _num("Permanencia mínima, s.")}),
+            "shots": _obj(
+                "shot_stats (T-021).",
+                {
+                    "speed_kind": _str("Naturaleza de la velocidad.", enum=(SPEED_KIND,)),
+                    "radius_m": _num("Radio máximo de asignación, m."),
+                    "min_dt_s": _num("Tiempo mínimo para estimar velocidad, s."),
+                    "lateral_split_x": _num("x que separa izquierda y derecha, m."),
+                },
+                True,
+            ),
+            "rallies": _obj("segment_rallies (T-026).", {"rules": rules}, True),
+        },
+    )
+    meta = _obj(
+        "Metadatos del partido y parámetros.",
+        {
+            "n_frames": _int("Fotogramas de sm.times."),
+            "frame_first": _int("Primer número de fotograma."),
+            "frame_last": _int("Último número de fotograma."),
+            "t_start_s": _num("Primer instante, s."),
+            "t_end_s": _num("Último instante, s."),
+            "period_s": _num("Mediana de diff(t), s."),
+            "fps": _num("1 / period_s (derivado de t)."),
+            "duration_s": _num("t_end_s - t_start_s + period_s."),
+            "params": params,
+        },
+    )
+    missing = _arr(
+        "Todo null del informe (salvo registros de golpe) con su motivo, ordenada por path.",
+        _obj(
+            "Entrada de datos que faltan.",
+            {
+                "path": _str("JSON Pointer (RFC 6901) del valor null."),
+                "reason": _str("Código de REASONS.", enum=tuple(REASONS)),
+            },
+        ),
+    )
+    return _obj(
+        "Informe de partido (padel.match_report) v" + SCHEMA_VERSION + ".",
+        {
+            "schema_version": _str("Versión MAYOR.MENOR del esquema.", const=SCHEMA_VERSION),
+            "kind": _str("Tipo de documento.", const=REPORT_KIND),
+            "meta": meta,
+            "players": _by(PLAYER_IDS, player, "Secciones por jugador, siempre P1-P4."),
+            "teams": _by(tuple(TEAMS), team, "Secciones por pareja, siempre T1-T2."),
+            "ball": _obj(
+                "Secciones de pelota.",
+                {
+                    "shots": bshots,
+                    "rallies": _obj(
+                        "Rallies segmentados.", {"rallies": _arr("Rallies en orden de inicio.", rally)}, True
+                    ),
+                },
+            ),
+            "missing": missing,
+        },
+    )
+
+
+SCHEMA: dict = _schema()
+
+
+def check_schema(schema: Mapping[str, Any] = SCHEMA, ptr: str = "") -> None:
+    """Comprueba que `schema` sólo usa las palabras clave soportadas y documenta cada nodo (`description`)."""
+    for k in schema:
+        if k not in _ALLOWED_KEYWORDS:
+            raise ValueError(f"{ptr or '/'}: palabra clave de esquema no soportada {k!r}")
+    desc = schema.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        raise ValueError(f"{ptr or '/'}: falta description")
+    types = _types(schema, ptr)
+    if "object" in types:
+        if schema.get("additionalProperties") is not False or not isinstance(schema.get("properties"), dict):
+            raise ValueError(f"{ptr or '/'}: un objeto necesita properties y additionalProperties=false")
+        for k, sub in schema["properties"].items():
+            check_schema(sub, f"{ptr}/{_esc(k)}")
+    if "array" in types:
+        if not isinstance(schema.get("items"), dict):
+            raise ValueError(f"{ptr or '/'}: un array necesita items")
+        check_schema(schema["items"], f"{ptr}/*")
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Validador
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _esc(key: str) -> str:
+    return key.replace("~", "~0").replace("/", "~1")
+
+
+def _fail(ptr: str, msg: str) -> ValueError:
+    return ValueError(f"{ptr or '/'}: {msg}")
+
+
+def _types(schema: Mapping[str, Any], ptr: str) -> list[str]:
+    t = schema.get("type")
+    types = [t] if isinstance(t, str) else list(t or [])
+    if not types or any(x not in _TYPES for x in types):
+        raise _fail(ptr, f"tipo de esquema no soportado {t!r}")
+    return types
+
+
+def _is(v: Any, t: str) -> bool:
+    """Semántica propia: `number` = float de Python finito (no int, no bool); `integer` = int que no es bool."""
+    if t == "object":
+        return isinstance(v, dict)
+    if t == "array":
+        return isinstance(v, list)
+    if t == "string":
+        return isinstance(v, str)
+    if t == "boolean":
+        return type(v) is bool
+    if t == "integer":
+        return type(v) is int
+    if t == "number":
+        return type(v) is float and math.isfinite(v)
+    return v is None
+
+
+def _walk(v: Any, schema: Mapping[str, Any], ptr: str, nulls: list[str]) -> None:
+    for k in schema:
+        if k not in _ALLOWED_KEYWORDS:
+            raise _fail(ptr, f"palabra clave de esquema no soportada {k!r}")
+    types = _types(schema, ptr)
+    if v is None:
+        if "null" not in types:
+            raise _fail(ptr, "null no permitido")
+        if not ptr.startswith(_FREE_PREFIX):
+            nulls.append(ptr)
+        return
+    if not any(_is(v, t) for t in types):
+        if type(v) is float and "number" in types:
+            raise _fail(ptr, f"número no finito ({v!r})")
+        raise _fail(ptr, f"tipo {type(v).__name__} no válido, se esperaba {'|'.join(types)}")
+    if "enum" in schema and v not in schema["enum"]:
+        raise _fail(ptr, f"valor {v!r} fuera de {schema['enum']!r}")
+    if "const" in schema and v != schema["const"]:
+        raise _fail(ptr, f"valor {v!r} distinto de {schema['const']!r}")
+    if isinstance(v, dict) and "object" in types:
+        props = schema.get("properties", {})
+        for k in props:
+            if k not in v:
+                raise _fail(f"{ptr}/{_esc(k)}", "clave que falta")
+        for k in v:
+            if k not in props:
+                raise _fail(f"{ptr}/{_esc(str(k))}", "clave no permitida")
+        for k, sub in props.items():
+            _walk(v[k], sub, f"{ptr}/{_esc(k)}", nulls)
+    elif isinstance(v, list) and "array" in types:
+        for i, x in enumerate(v):
+            _walk(x, schema["items"], f"{ptr}/{i}", nulls)
+
+
+def validate_report(report: dict) -> None:
+    """Valida `report` contra `SCHEMA` y las reglas de `missing`; `ValueError("<puntero>: <qué falla>")`.
+
+    Reglas que el esquema no expresa: `missing` ordenada por `path` y sin repetidos, y el conjunto de punteros a
+    `null` del informe (fuera de `/ball/shots/shots/`) es exactamente el conjunto de `path` de `missing`."""
+    nulls: list[str] = []
+    _walk(report, SCHEMA, "", nulls)
+    paths = [e["path"] for e in report["missing"]]
+    for i in range(1, len(paths)):
+        if paths[i] <= paths[i - 1]:
+            kind = "repetida" if paths[i] == paths[i - 1] else "fuera de orden"
+            raise _fail(f"/missing/{i}", f"entrada {kind} (debe estar ordenada por path y sin repetidos)")
+    have = set(paths)
+    for p in sorted(nulls):
+        if p not in have:
+            raise _fail(p, "null sin entrada en missing")
+    nullset = set(nulls)
+    for i, p in enumerate(paths):
+        if p not in nullset:
+            raise _fail(f"/missing/{i}/path", f"{p!r} no apunta a un null del informe")
+
+
+def report_json(report: dict) -> str:
+    """JSON canónico del informe (validado): claves ordenadas, sin NaN, UTF-8 sin escapar, `\\n` final."""
+    validate_report(report)
+    return json.dumps(report, allow_nan=False, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Construcción
+# --------------------------------------------------------------------------------------------------------------
+
+# patrón (con `*` en el id de jugador/pareja) -> motivo, para los `None` de campo dentro de secciones presentes
+_FIELD_REASONS: dict[str, str] = {
+    "/players/*/movement/mean_speed": "no_time",
+    "/players/*/movement/max_speed": "no_moving_samples",
+    "/players/*/movement/p95_speed": "no_moving_samples",
+    **{f"/players/*/zone_pct/{z}": "no_time" for z in ZONES},
+    **{f"/teams/*/partners/separation/{k}": "no_common_frames" for k in ("mean_m", "median_m", "min_m", "max_m")},
+    **{f"/teams/*/positioning/pct/{s}": "no_pair_data" for s in STATES},
+    **{f"/players/*/shots/{k}": "no_shot_speed" for k in
+       ("mean_speed_ms", "max_speed_ms", "mean_speed_kmh", "max_speed_kmh")},
+}
+
+_MOVEMENT_FIELDS = (
+    ("distance_m", float), ("time_s", float), ("mean_speed", float), ("max_speed", float), ("p95_speed", float),
+    ("n_speed_samples", int), ("n_segments", int), ("n_interpolated", int),
+)  # fmt: skip
+
+
+def _movement_dict(m: MovementStats) -> dict:
+    out: dict[str, Any] = {}
+    for name, cast in _MOVEMENT_FIELDS:
+        v = getattr(m, name)
+        out[name] = None if v is None else cast(v)
+    return out
+
+
+def _pattern(ptr: str) -> str:
+    parts = ptr.split("/")  # ['', 'players', 'P1', ...]
+    if len(parts) > 2 and parts[1] in ("players", "teams"):
+        parts[2] = "*"
+    return "/".join(parts)
+
+
+def _scan_nulls(node: Any, ptr: str, missing: dict[str, str]) -> None:
+    if ptr.startswith(_FREE_PREFIX):
+        return
+    if node is None:
+        if ptr not in missing:
+            reason = _FIELD_REASONS.get(_pattern(ptr))
+            if reason is None:
+                raise _fail(ptr, "null sin motivo (el informe no lo conoce): error de programación o dato inválido")
+            missing[ptr] = reason
+    elif isinstance(node, dict):
+        for k, x in node.items():
+            _scan_nulls(x, f"{ptr}/{_esc(k)}", missing)
+    elif isinstance(node, list):
+        for i, x in enumerate(node):
+            _scan_nulls(x, f"{ptr}/{i}", missing)
+
+
+def match_report(
+    sm: SmoothedTrack,
+    *,
+    events: Sequence[BallEvent] | None = None,
+    ball_seen: np.ndarray | None = None,
+    movement_kw: Mapping[str, Any] | None = None,
+    min_dwell_s: float = MIN_DWELL_S,
+    shot_kw: Mapping[str, Any] | None = None,
+    rally_rules: RallyRules | None = None,
+) -> dict:
+    """Informe del partido (dict de tipos JSON puros, ya validado). Ver el docstring del módulo.
+
+    `events`: eventos de pelota ordenados por `t` (`None` = no se pasaron). `ball_seen`: `(N,)` bool, presencia de
+    pelota en `sm.times[k]` (requiere `events`). `ValueError` si `sm` tiene menos de 2 fotogramas, una clave de
+    `sm.positions` fuera de `PLAYER_IDS`, `ball_seen` sin `events` o que no es bool de forma `(N,)`; los errores de
+    los módulos (eventos desordenados, NaN dentro de un tramo) se propagan."""
+    times = np.asarray(sm.times, dtype=float)
+    n = len(times)
+    if n < 2:
+        raise ValueError("se necesitan al menos 2 fotogramas (sin periodo no hay fps ni duración)")
+    if not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
+        raise ValueError("sm.times debe ser finito y estrictamente creciente")
+    for pid in sm.positions:
+        if pid not in PLAYER_IDS:
+            raise ValueError(f"sm.positions tiene el jugador desconocido {pid!r} (válidos: {PLAYER_IDS})")
+    seen = None
+    if ball_seen is not None:
+        if events is None:
+            raise ValueError("ball_seen requiere events")
+        seen = np.asarray(ball_seen)
+        if seen.dtype != np.bool_ or seen.shape != (n,):
+            raise ValueError(f"ball_seen debe ser bool de forma ({n},), no {seen.dtype} {seen.shape}")
+
+    mv = player_movement(sm, **dict(movement_kw or {}))
+    oc = player_occupancy(sm)
+    pa = partner_stats(sm)
+    po = pair_positioning(sm, min_dwell_s)
+    sh = shot_stats(events, sm, **dict(shot_kw or {})) if events is not None else None
+    rules = rally_rules or RallyRules()
+    rl = segment_rallies(events, times, seen, rules) if events is not None and seen is not None else None
+
+    n_frames = {
+        pid: sum(k1 - k0 + 1 for k0, k1 in sm.segments.get(pid, [])) if pid in sm.positions else 0
+        for pid in PLAYER_IDS
+    }
+    absent = {pid for pid in PLAYER_IDS if n_frames[pid] == 0}
+    missing: dict[str, str] = {}
+
+    def section(path: str, value: Any, reason: str | None) -> Any:
+        if reason is None:
+            return value
+        missing[path] = reason
+        return None
+
+    oc_d = oc.to_dict()["players"]
+    sh_d = sh.to_dict() if sh is not None else None
+    players: dict[str, Any] = {}
+    for pid in PLAYER_IDS:
+        base = f"/players/{pid}"
+        gone = "player_absent" if pid in absent else None
+        if gone:
+            zp = None
+            missing[f"{base}/zone_pct"] = gone
+        else:
+            o = oc_d[pid]
+            occ = o["occupied_s"]
+            zp = {
+                z: (100.0 * (o["zones_s"]["near"][z] + o["zones_s"]["far"][z]) / occ if occ > 0 else None)
+                for z in ZONES
+            }
+        shots_reason = gone or (None if sh is not None else "no_ball_events")
+        players[pid] = {
+            "team": team_of(pid),
+            "presence": {"n_frames": int(n_frames[pid])},
+            "movement": section(f"{base}/movement", None if gone else _movement_dict(mv.players[pid]), gone),
+            "occupancy": section(f"{base}/occupancy", None if gone else oc_d[pid], gone),
+            "zone_pct": zp,
+            "shots": section(f"{base}/shots", None if shots_reason else sh_d["players"][pid], shots_reason),
+        }
+    pa_d = pa.to_dict()["teams"]
+    po_d = po.to_dict()["teams"]
+    teams: dict[str, Any] = {}
+    for tid, members in TEAMS.items():
+        gone = "player_absent" if any(p in absent for p in members) else None
+        base = f"/teams/{tid}"
+        teams[tid] = {
+            "players": list(members),
+            "partners": section(f"{base}/partners", None if gone else pa_d[tid], gone),
+            "positioning": section(f"{base}/positioning", None if gone else po_d[tid], gone),
+        }
+
+    no_ev = None if events is not None else "no_ball_events"
+    no_seen = no_ev or (None if seen is not None else "no_ball_presence")
+    rl_d = rallies_to_dict(rl, rules) if rl is not None else None
+    ball = {
+        "shots": section(
+            "/ball/shots",
+            None if sh_d is None else {k: sh_d[k] for k in ("n_hits", "n_unassigned", "shots")},
+            no_ev,
+        ),
+        "rallies": section("/ball/rallies", None if rl_d is None else {"rallies": rl_d["rallies"]}, no_seen),
+    }
+
+    period = float(np.median(np.diff(times)))
+    meta = {
+        "n_frames": int(n),
+        "frame_first": int(sm.frames[0]),
+        "frame_last": int(sm.frames[-1]),
+        "t_start_s": float(times[0]),
+        "t_end_s": float(times[-1]),
+        "period_s": period,
+        "fps": 1.0 / period,
+        "duration_s": float(times[-1] - times[0] + period),
+        "params": {
+            "movement": {
+                "window_s": float(mv.window_s),
+                "speed_order": int(mv.speed_order),
+                "gate_speed": float(mv.gate_speed),
+            },
+            "occupancy": {"cell_m": float(oc.cell_m), "nx": int(oc.nx), "ny": int(oc.ny)},
+            "partners": {"area_bias": str(pa.area_bias)},
+            "positioning": {"min_dwell_s": float(po.min_dwell_s)},
+            "shots": section(
+                "/meta/params/shots",
+                None
+                if sh_d is None
+                else {k: sh_d[k] for k in ("speed_kind", "radius_m", "min_dt_s", "lateral_split_x")},
+                no_ev,
+            ),
+            "rallies": section(
+                "/meta/params/rallies", None if rl_d is None else {"rules": rl_d["rules"]}, no_seen
+            ),
+        },
+    }
+    report: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": REPORT_KIND,
+        "meta": meta,
+        "players": players,
+        "teams": teams,
+        "ball": ball,
+    }
+    _scan_nulls(report, "", missing)
+    report["missing"] = [{"path": p, "reason": missing[p]} for p in sorted(missing)]
+    validate_report(report)
+    return report
