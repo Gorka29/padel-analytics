@@ -31,6 +31,7 @@ SPLITS = ("train", "val", "test")
 SPLIT_UNITS = ("match", "session")
 MAX_HAMMING = 6
 DEFAULT_STEP = 10
+REASON_NO_PHASH = "manifiesto sin control pHash"  # motivo `incomplete` de un manifiesto sin pHash (ADR-021, ADR-027)
 _NAME = re.compile(r"[A-Za-z0-9._-]+")
 _VERSION = re.compile(r"v\d+")
 
@@ -493,7 +494,7 @@ def status_checks(man: dict[str, Any], spec_path: str | Path, root: str | Path,
     checks: dict[str, list[str]] = {"invalid_leak": leaks, "invalid_manifest": probs}
     reasons = []
     if man.get("phash") is None:
-        reasons.append("manifiesto sin control pHash")
+        reasons.append(REASON_NO_PHASH)
     nulls = [str(c.get("id")) for c in man.get("clips", []) if c.get("video") is None]
     if nulls and man.get("phash") is not None:  # sin phash, el primer motivo ya lo cubre
         reasons.append("clips sin vídeo (sin pHash): " + ", ".join(nulls))
