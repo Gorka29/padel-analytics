@@ -56,13 +56,17 @@ class MovementReport:
 
 
 def _window_size(sm: SmoothedTrack, window_s: float, speed_order: int, gate_speed: float) -> int:
-    if not window_s > 0:
-        raise ValueError(f"window_s debe ser > 0, no {window_s}")
+    if not (np.isfinite(window_s) and window_s > 0):
+        raise ValueError(f"window_s debe ser finito y > 0, no {window_s}")
     if speed_order < 1:
         raise ValueError(f"speed_order debe ser >= 1, no {speed_order}")
-    if gate_speed < 0:
+    if not gate_speed >= 0:
         raise ValueError(f"gate_speed debe ser >= 0, no {gate_speed}")
-    if len(sm.times) < 2:
+    times = np.asarray(sm.times, dtype=float)
+    if not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
+        raise ValueError("sm.times debe ser finito y estrictamente creciente")
+    if len(times) < 2:
+        # Sin periodo medible no hay ventana en fotogramas; el resultado no se usa (no hay tramos con muestras).
         return 2 * round(window_s / 2) + 1
     period = float(np.median(np.diff(sm.times)))
     w = 2 * round(window_s / (2 * period)) + 1

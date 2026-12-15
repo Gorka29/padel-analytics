@@ -274,13 +274,38 @@ def test_sc10_determinista():
 
 
 @pytest.mark.parametrize(
-    "kw", [{"window_s": 0.0}, {"speed_order": 0}, {"gate_speed": -0.1}, {"window_s": 0.1}]
+    "kw",
+    [
+        {"window_s": 0.0},
+        {"speed_order": 0},
+        {"gate_speed": -0.1},
+        {"window_s": 0.1},
+        {"gate_speed": float("nan")},
+        {"window_s": float("inf")},
+        {"window_s": float("nan")},
+    ],
 )
 def test_sc10_dominio(kw):
     t = np.arange(100) / FPS
     sm = manual(t, np.c_[t, np.full(100, 5.0)])
     with pytest.raises(ValueError):
         player_movement(sm, **kw)
+
+
+@pytest.mark.parametrize("caso", ["repetidos", "decrecientes", "nan", "inf"])
+def test_sc10_tiempos_invalidos(caso):
+    t = np.arange(100) / FPS
+    if caso == "repetidos":
+        t[50] = t[49]
+    elif caso == "decrecientes":
+        t[50], t[51] = t[51], t[50]
+    elif caso == "nan":
+        t[50] = np.nan
+    else:
+        t[50] = np.inf
+    sm = manual(t, np.c_[np.arange(100) / FPS, np.full(100, 5.0)])
+    with pytest.raises(ValueError):
+        player_movement(sm)
 
 
 def test_sc10_posiciones_no_finitas_en_un_tramo_es_error():

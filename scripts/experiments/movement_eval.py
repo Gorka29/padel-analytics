@@ -48,8 +48,8 @@ def rally_row(noise: float, seeds) -> tuple[float, float, float]:
 def main() -> None:
     for label, seeds in (("N1 semillas 0-4", range(5)), ("N2 semillas 5-19", range(5, 20))):
         print(f"== {label}")
-        d, m, p = rally_row(0.0, [0]) if label.startswith("N1") else (float("nan"),) * 3
         if label.startswith("N1"):
+            d, m, p = rally_row(0.0, [0])
             print(f"rally sin ruido   dist/v.media {d:+.2%}  vmax {m:+.2%}  p95 {p:+.2%}")
         d, m, p = rally_row(2.0, seeds)
         print(f"rally 2 px        dist/v.media {d:+.2%}  vmax {m:+.2%}  p95 {p:+.2%}")
