@@ -2454,7 +2454,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
 - [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
-- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
+- [x] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
   resultado que el lector actual en un test de ida y vuelta.
@@ -2484,6 +2484,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   la CPU mediana del `.gz` da ≥ 10 s, la tarea vuelve a `[~]` con las cifras. Medido ya en la ronda de revisión
   (máquina cargada): CPU del `.gz` 7,62 y 7,53 s de mediana; hay que repetirlo sobre `main` para cerrar. El
   desarrollador y el revisor adversarial no esperan a que el TL actualice el SC6: el oráculo es este criterio.
+  **Estado (dev, 2026-12-15): cumplida.** Sobre `744af9e`, `--repeats 3`, 162.000 fotogramas: CPU mediana 4,18 s
+  (`.jsonl`) y 4,82 s (`.jsonl.gz`) < 10 s; pico `tracemalloc` 326 MB < 500 MB; pared 4,18/4,82 s (load 12,3 antes,
+  3,4 después). Detalle en `docs/progress/T-029.md`.
 - [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
   Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
