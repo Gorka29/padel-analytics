@@ -382,6 +382,104 @@ def outside_extent_counts(clip: pt100.Pt100Clip) -> dict[str, Any]:
     return {"gt_positions": n, "outside_extent": out, "fraction_outside": out / n if n else None}
 
 
+SWAP_CLIPS = ("FinalF_1", "FinalM_1")
+SWAP_LEVELS = ("cero", "medio", "fuerte")
+SWAP_IDF1_KEY = "track_IDF1[tramos,excl15]"
+SWAP_IDF1_TOL = 0.005  # R3 del criterio (b) de T-259
+SWAP_FLOAT_TOL = 1e-12
+
+
+def _swap_cell(r: dict[str, Any]) -> tuple[str, str]:
+    return r["suite"].split("-")[3], r["level"]
+
+
+def _swap_arm(rows: list[dict[str, Any]], want: bool, who: str, reasons: list[str]) -> dict[tuple[str, str], dict]:
+    """Filas principales (`b_y` = 20) del brazo `swap_geo == want`, por celda `(clip, nivel)`. Una fila cuya
+    configuración efectiva no es la del brazo, o repetida, deja el brazo sin esa celda (y se dice)."""
+    name = f"{MODEL_OURS['name']}[swap_geo={'on' if want else 'off'}]"
+    out: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        if r.get("model", {}).get("name") != name or not math.isclose(r.get("b_y", float("nan")), 20.0, abs_tol=1e-6):
+            continue
+        cfg = (r.get("tracker_diag") or {}).get("tracker_config") or {}
+        cell = _swap_cell(r)
+        if cfg.get("swap_geo") is not want:
+            reasons.append(f"{who} {cell}: tracker_config.swap_geo = {cfg.get('swap_geo')!r}, no {want}")
+        elif cell in out:
+            reasons.append(f"{who} {cell}: fila repetida")
+        else:
+            out[cell] = r
+    return out
+
+
+def _swap_status_reasons(r: dict[str, Any], tag: str) -> list[str]:
+    st = r.get("status")
+    sc = r.get("status_checks")
+    if st == "valid":
+        return []
+    if st != "incomplete":
+        return [f"{tag}: status {st!r} (sólo valid o incomplete por pHash)"]
+    if not isinstance(sc, dict):
+        return [f"{tag}: incomplete sin status_checks"]
+    full = {k: v for k, v in sc.items() if v}
+    if set(full) != {"incomplete"} or list(full["incomplete"]) != [manm.REASON_NO_PHASH]:
+        return [f"{tag}: incomplete por algo distinto de {manm.REASON_NO_PHASH!r}: {full}"]
+    return []
+
+
+def swap_geo_verdict(off: list[dict[str, Any]], on: list[dict[str, Any]]) -> dict[str, Any]:
+    """La regla (b) de T-259, sobre los JSON de resultado de B-02 (escrita ANTES de medir; ADR-027).
+
+    Celdas: `(clip, nivel)` con clip F/M, tres niveles y `b_y` = 20 (las filas de `b_y` estimado no deciden). Brazo
+    `off`: filas `padel-tracker[swap_geo=off]` con `tracker_diag.tracker_config.swap_geo is False`; `on`, igual con
+    True. Precondiciones del pareado (si falla una, `no_decidible` con los motivos): las 6 celdas en los dos brazos,
+    mismo manifiesto, mismas detecciones (SHA-256), semilla y bootstrap por celda, mismo `git.sha` en las 12 filas con
+    `git.dirty` falso, y `valid` o `incomplete` sólo por falta de pHash. Regla, con los valores puntuales y
+    P = IDsw entre compañeros `[tramos]`, I = IDF1 `[tramos,excl15]`: R1 en las 6 celdas P(on) ≤ P(off); R2 en al menos
+    una P(on) < P(off); R3 en las 6 celdas I(off) − I(on) ≤ 0,005. `encender` si R1, R2 y R3; si no, `apagada` con las
+    celdas que fallan. El IC95 no entra (es condicionado, no es un IC de la diferencia pareada)."""
+    reasons: list[str] = []
+    arms = {"off": _swap_arm(off, False, "off", reasons), "on": _swap_arm(on, True, "on", reasons)}
+    cells = [(c, lv) for c in SWAP_CLIPS for lv in SWAP_LEVELS]
+    for arm, rows in arms.items():
+        for cell in cells:
+            if cell not in rows:
+                reasons.append(f"falta la celda {cell} del brazo {arm}")
+    if reasons:
+        return {"verdict": "no_decidible", "reasons": reasons}
+    allrows = [arms[a][c] for a in ("off", "on") for c in cells]
+    shas = {r["git"].get("sha") for r in allrows}
+    if len(shas) != 1 or None in shas or "" in shas:
+        reasons.append(f"git.sha distinto o ausente entre las 12 filas: {sorted(map(str, shas))}")
+    if any(r["git"].get("dirty") is not False for r in allrows):
+        reasons.append("git.dirty no es falso en alguna fila")
+    for cell in cells:
+        a, b = arms["off"][cell], arms["on"][cell]
+        for label, get in (("manifest.sha256", lambda r: (r.get("manifest") or {}).get("sha256")),
+                           ("detections_sha256", lambda r: r.get("detections_sha256")),
+                           ("seed", lambda r: r.get("seed")), ("bootstrap", lambda r: r.get("bootstrap"))):
+            if get(a) is None or get(a) != get(b):
+                reasons.append(f"{cell}: {label} distinto o ausente entre brazos")
+        for arm, r in (("off", a), ("on", b)):
+            reasons += _swap_status_reasons(r, f"{cell} {arm}")
+    if reasons:
+        return {"verdict": "no_decidible", "reasons": reasons}
+    table, fails = [], []
+    any_lower = False
+    for cell in cells:
+        p = {arm: int(arms[arm][cell]["tracker_diag"]["idsw_pairs_tramos"]["companeros"]) for arm in arms}
+        i = {arm: float(arms[arm][cell]["metrics"][SWAP_IDF1_KEY]["value"]) for arm in arms}
+        table.append({"cell": cell, "P_off": p["off"], "P_on": p["on"], "I_off": i["off"], "I_on": i["on"]})
+        if p["on"] > p["off"]:
+            fails.append({"rule": "R1", "cell": cell, "P_off": p["off"], "P_on": p["on"]})
+        any_lower |= p["on"] < p["off"]
+        if i["off"] - i["on"] > SWAP_IDF1_TOL + SWAP_FLOAT_TOL:
+            fails.append({"rule": "R3", "cell": cell, "I_off": i["off"], "I_on": i["on"], "drop": i["off"] - i["on"]})
+    if not any_lower:
+        fails.append({"rule": "R2", "cell": None, "detail": "ninguna celda baja las IDsw entre compañeros"})
+    return {"verdict": "encender" if not fails else "apagada", "fails": fails, "cells": table}
+
+
 def tracker_diag(pred: Pred, seq: Sequence) -> dict[str, Any]:
     e = seq.errors
     d = dict(pred.diag)

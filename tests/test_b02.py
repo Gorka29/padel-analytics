@@ -815,3 +815,117 @@ def test_sc_c1_c2_score_swap_geo_dos_brazos_conviven(pt_env, monkeypatch):
     assert len(rows) == 2 and {r["model"]["name"] for r in rows} == {"padel-tracker"}
     default = inspect.signature(PlayerTracker).parameters["swap_geo"].default
     assert all(r["tracker_diag"]["tracker_config"]["swap_geo"] is default for r in rows)
+
+
+# La regla de decisión de T-259 (criterio (b)), con resultados sintéticos: escrita antes de medir.
+
+CELLS = [(c, lv) for c in b02.SWAP_CLIPS for lv in b02.SWAP_LEVELS]
+
+
+def _vrow(clip, level, arm, p=2, idf1=0.9, b_y=20.0, **kw):
+    on = arm == "on"
+    suf = "" if b_y == 20.0 else f"-by{b_y:g}"
+    r = {"suite": f"B-02-PT100-{clip}-{level}{suf}", "level": level, "b_y": b_y,
+         "model": {"name": f"padel-tracker[swap_geo={arm}]"},
+         "tracker_diag": {"tracker_config": {"swap_geo": on, "appearance": False},
+                          "idsw_pairs_tramos": {"companeros": p, "rivales": 0}},
+         "metrics": {"track_IDF1[tramos,excl15]": {"value": idf1}}, "git": {"sha": "a" * 40, "dirty": False},
+         "manifest": {"sha256": f"m-{clip}"}, "detections_sha256": f"d-{clip}-{level}", "seed": 1,
+         "bootstrap": {"n_boot": 1000}, "status": "incomplete",
+         "status_checks": {"invalid_leak": [], "invalid_manifest": [], "incomplete": [manm.REASON_NO_PHASH]}}
+    r.update(kw)
+    return r
+
+
+def _arms(p_off=2, p_on=2, i_off=0.9, i_on=0.9, override=None, drop=None):
+    """6 celdas × 2 brazos; `override[(cell, arm)]` = kwargs de `_vrow` de esa celda y brazo."""
+    override = override or {}
+    off, on = [], []
+    for cell in CELLS:
+        for arm, rows, p, i in (("off", off, p_off, i_off), ("on", on, p_on, i_on)):
+            kw = {"p": p, "idf1": i, **override.get((cell, arm), {})}
+            rows.append(_vrow(*cell, arm, **kw))
+    if drop:
+        off = [r for r in off if _swap_cell_of(r) != drop]
+    return off, on
+
+
+def _swap_cell_of(r):
+    return r["suite"].split("-")[3], r["level"]
+
+
+def test_sc_v1_todo_igual_se_queda_apagada_por_r2():
+    v = b02.swap_geo_verdict(*_arms())
+    assert v["verdict"] == "apagada" and [f["rule"] for f in v["fails"]] == ["R2"]
+
+
+def test_sc_v2_baja_una_celda_y_i_cae_exactamente_0_005_enciende():
+    c1, c2 = CELLS[0], CELLS[4]
+    off, on = _arms(override={(c1, "on"): {"p": 1}, (c2, "on"): {"idf1": 0.9 - 0.005}})
+    assert b02.swap_geo_verdict(off, on)["verdict"] == "encender"
+
+
+def test_sc_v3_una_celda_que_sube_falla_r1_con_la_celda():
+    c1, c2 = CELLS[0], CELLS[4]
+    off, on = _arms(override={(c1, "on"): {"p": 1}, (c2, "on"): {"p": 3}})
+    v = b02.swap_geo_verdict(off, on)
+    assert v["verdict"] == "apagada"
+    assert [(f["rule"], f["cell"]) for f in v["fails"]] == [("R1", c2)]
+
+
+def test_sc_v4_idf1_cae_0_0051_falla_r3_con_la_celda():
+    c1, c2 = CELLS[0], CELLS[4]
+    off, on = _arms(override={(c1, "on"): {"p": 1}, (c2, "on"): {"idf1": 0.9 - 0.0051}})
+    v = b02.swap_geo_verdict(off, on)
+    assert v["verdict"] == "apagada" and [(f["rule"], f["cell"]) for f in v["fails"]] == [("R3", c2)]
+
+
+def test_sc_v5_precondiciones_dan_no_decidible_con_el_motivo():
+    c1 = CELLS[0]
+    base = {(c1, "on"): {"p": 1}}
+    off, on = _arms(override=base)
+    assert b02.swap_geo_verdict(off, on)["verdict"] == "encender"
+    cases = {
+        "falta la celda": _arms(override=base, drop=CELLS[3]),
+        "git.sha": _arms(override={**base, (CELLS[2], "on"): {"git": {"sha": "b" * 40, "dirty": False}}}),
+        "detections_sha256": _arms(override={**base, (CELLS[2], "on"): {"detections_sha256": "otro"}}),
+        "manifest.sha256": _arms(override={**base, (CELLS[2], "on"): {"manifest": {"sha256": "otro"}}}),
+        "seed": _arms(override={**base, (CELLS[2], "on"): {"seed": 2}}),
+        "distinto de": _arms(override={**base, (CELLS[2], "on"): {"status_checks": {
+            "incomplete": [manm.REASON_NO_PHASH, "falta gpu (campo de entorno obligatorio)"]}}}),
+        "git.dirty": _arms(override={**base, (CELLS[2], "on"): {"git": {"sha": "a" * 40, "dirty": True}}}),
+        "status": _arms(override={**base, (CELLS[2], "on"): {"status": "invalid_environment"}}),
+        "swap_geo": _arms(override={**base, (CELLS[2], "on"): {"tracker_diag": {
+            "tracker_config": {"swap_geo": False}, "idsw_pairs_tramos": {"companeros": 0, "rivales": 0}}}}),
+    }
+    for motivo, (a, b) in cases.items():
+        v = b02.swap_geo_verdict(a, b)
+        assert v["verdict"] == "no_decidible", motivo
+        assert any(motivo in r for r in v["reasons"]), (motivo, v["reasons"])
+
+
+def test_sc_v6_las_filas_de_b_y_estimado_no_deciden():
+    c1 = CELLS[0]
+    off, on = _arms(override={(c1, "on"): {"p": 1}})
+    for clip in b02.SWAP_CLIPS:  # filas de `b_y` estimado, peores con `on`: no deciden
+        off.append(_vrow(clip, "cero", "off", p=0, idf1=0.9, b_y=19.0))
+        on.append(_vrow(clip, "cero", "on", p=5, idf1=0.5, b_y=19.0))
+    assert b02.swap_geo_verdict(off, on)["verdict"] == "encender"
+
+
+def test_decide_cli_imprime_tabla_y_veredicto_y_sale_con_el_codigo(tmp_path, capsys):
+    off, on = _arms(override={(CELLS[0], "on"): {"p": 1}})
+    for r in (*off, *on):
+        r["metrics"].update({"track_HOTA[tramos,excl15]": {"value": 0.5, "ci95": [0.4, 0.6]},
+                             "track_IDSW[tramos]": {"value": 3.0},
+                             "track_IDF1[tramos,excl15]": {"value": r["metrics"]["track_IDF1[tramos,excl15]"]["value"],
+                                                           "ci95": [0.8, 1.0]}})
+        r["tracker_diag"].update({"idsw_pairs": {"companeros": 4, "rivales": 0}, "swaps": 7,
+                                  "provisional_frames_changed": 11})
+        name = f"2026-12-15_{r['suite']}_padel-tracker-swap-geo-{r['tracker_diag']['tracker_config']['swap_geo']}_mac.json"
+        (tmp_path / name).write_text(json.dumps(r))
+    assert script.main(["decide", "--results", str(tmp_path), "--day", "2026-12-15"]) == 0
+    out = capsys.readouterr().out
+    assert "**Veredicto: encender**" in out and "no es línea base" in out.replace("NO es", "no es") and "| FinalF_1 | cero | 20 | on |" in out
+    assert script.main(["decide", "--results", str(tmp_path), "--day", "2026-12-16"]) == 2  # sin resultados ese día
+    assert "no_decidible" in capsys.readouterr().out

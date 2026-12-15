@@ -470,6 +470,63 @@ def cmd_table(results: Path) -> int:
     return EXIT_OK
 
 
+# ------------------------------------------------------------------------------------------------ decide (T-259)
+
+DECIDE_NOTE = ("> **Aviso:** resultados `incomplete` por falta de pHash (manifiesto sin vídeo, ADR-021): comparación "
+               "pareada de `swap_geo` (mismo commit, manifiesto y `detections` por SHA-256; ADR-027), NO es línea "
+               "base. IC95 condicionados (no son IC de la diferencia pareada) y no entran en la regla. `*` = el IC95 "
+               "no contiene el punto. IDsw y IDF1 por tramos de la GT derivada.")
+
+
+def _arm(r: dict) -> str:
+    return "on" if r["model"]["name"].endswith("[swap_geo=on]") else "off"
+
+
+def decide_table(rows: list[dict]) -> str:
+    """Tabla de (a) de T-259: una fila por celda y brazo (más las de `b_y` estimado, informativas)."""
+    out = [DECIDE_NOTE, "",
+           ("| Clip | Nivel | `b_y` | `swap_geo` | IDF1 `[tramos,excl15]` | HOTA `[tramos,excl15]` | IDsw `[tramos]` | "
+            "compañeros `[tramos]` | rivales `[tramos]` | compañeros (global) | swaps | provisionales cambiados |"),
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    def key(r: dict) -> tuple:
+        return (r["suite"].split("-")[3], simdet.LEVEL_ORDER.index(r["level"]), r["b_y"] != 20.0, _arm(r))
+
+    for r in sorted(rows, key=key):
+        m, d = r["metrics"], r["tracker_diag"]
+        pt, pg = d["idsw_pairs_tramos"], d["idsw_pairs"]
+        out.append(f"| {r['suite'].split('-')[3]} | {r['level']} | {r['b_y']:g} | {_arm(r)} | "
+                   f"{_cell(m['track_IDF1[tramos,excl15]'])} | {_cell(m['track_HOTA[tramos,excl15]'])} | "
+                   f"{_cell(m['track_IDSW[tramos]'], 0)} | {pt['companeros']} | {pt['rivales']} | {pg['companeros']} | "
+                   f"{d['swaps']} | {d['provisional_frames_changed']} |")
+    cero = [r for r in sorted(rows, key=key)
+            if r["level"] == "cero" and r["b_y"] == 20.0 and "idsw_causes_tramos" in r["tracker_diag"]]
+    if cero:
+        out += ["", "**IDsw por causa `[tramos]` (`classify_idsw`, nivel cero)**", "",
+                "| Clip | `swap_geo` | " + " | ".join(b02.IDSW_CAUSES) + " |", "|---|---|" + "---|" * len(b02.IDSW_CAUSES)]
+        for r in cero:
+            c = r["tracker_diag"]["idsw_causes_tramos"]
+            out.append(f"| {r['suite'].split('-')[3]} | {_arm(r)} | " + " | ".join(str(c[k]) for k in b02.IDSW_CAUSES) + " |")
+    return "\n".join(out) + "\n"
+
+
+def cmd_decide(results: Path, day: str) -> int:
+    """Imprime la tabla de (a) y el veredicto de (b); 0 con veredicto, 2 si los datos no permiten decidir."""
+    rows = [json.loads(p.read_text()) for p in sorted(results.glob(f"{day}_B-02-PT100-*padel-tracker-swap-geo-*.json"))]
+    off = [r for r in rows if r["model"]["name"].endswith("[swap_geo=off]")]
+    on = [r for r in rows if r["model"]["name"].endswith("[swap_geo=on]")]
+    if rows:
+        sys.stdout.write(decide_table(rows) + "\n")
+    v = b02.swap_geo_verdict(off, on)
+    print(f"**Veredicto: {v['verdict']}**")
+    if v["verdict"] == "no_decidible":
+        for m in v["reasons"]:
+            print(f"- {m}")
+        return EXIT_BAD
+    for f in v["fails"]:
+        print(f"- falla {f['rule']}: " + ", ".join(f"{k}={x}" for k, x in f.items() if k != "rule"))
+    return EXIT_OK
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 
 
@@ -483,6 +540,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--out", type=Path, default=ROOT / "benchmarks" / "specs")
     tb = sub.add_parser("table")
     tb.add_argument("--results", type=Path, default=ROOT / "benchmarks" / "results")
+    dc = sub.add_parser("decide")
+    dc.add_argument("--results", type=Path, default=ROOT / "benchmarks" / "results")
+    dc.add_argument("--day", required=True)
     for name in ("detections", "bytetrack", "score"):
         s = sub.add_parser(name)
         s.add_argument("--clips", default=",".join(CLIPS))
@@ -505,6 +565,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_specs(a.data, a.out)
     if a.cmd == "table":
         return cmd_table(a.results)
+    if a.cmd == "decide":
+        return cmd_decide(a.results, a.day)
     clips = tuple(x for x in a.clips.split(",") if x)
     levels = tuple(x for x in a.levels.split(",") if x)
     if not set(clips) <= set(CLIPS) or not set(levels) <= set(simdet.LEVEL_ORDER):
