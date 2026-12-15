@@ -22,6 +22,7 @@ imagen en gris con las líneas más claras que el suelo. Unidades: píxeles, met
 from __future__ import annotations
 
 import dataclasses
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -349,4 +350,136 @@ def refine_calibration(
     Hi2c = np.linalg.inv(Hcur)
     refined = dataclasses.replace(calib, H_img2court=Hi2c / Hi2c[2, 2])
     return refined, RefineReport(True, "", per_line, accept_fraction, rms, shift, n_pass)
+
+
+# ---------------------------------------------------------------------------------------------
+# Aviso de cámara movida
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MotionAlert:
+    """Aviso de cámara movida: instante `t` (s del vídeo), causa, desplazamiento (px) y fracción válida."""
+
+    t: float
+    reason: str  # "shift" | "lines_lost"
+    shift_px: float
+    valid_fraction: float
+
+
+_HUBER_PX = 0.5
+_MIN_VALID = 10
+
+
+class CameraMotionMonitor:
+    """Detecta que la cámara se ha movido midiendo las líneas de la calibración contra su propia referencia.
+
+    Las muestras (líneas del suelo proyectadas con la `H` de `calib`, cada `step_px`) se fijan al construir.
+    Cada comprobación mide el desplazamiento con signo del centro del perfil a lo largo de la normal
+    (ventana `±search_px`; NaN si la muestra no se acepta). La referencia es la mediana de las `ref_checks`
+    primeras comprobaciones (sin avisos mientras se forma): el monitor no depende del error residual de la
+    calibración ni de la distorsión de la lente. SE ARRANCA CON LA CÁMARA QUIETA: un movimiento durante la
+    referencia la mezcla.
+
+    Estadístico: ajuste lineal robusto (IRLS-Huber, 0,5 px) de `d_i - d0_i ≈ n_i · (t + θ·J(p_i - c))`
+    (traslación y giro en el plano); `shift_px` = RMS de `‖t + θ·J(p_i - c)‖` en las muestras válidas.
+    Una comprobación es anómala si `shift_px > threshold_px` o `valid_fraction < min_valid_fraction` (o hay
+    < 10 muestras válidas). Aviso cuando `persist = (n, m)`: ≥ n de las m últimas son anómalas; un solo aviso
+    por evento (`moved = True`) hasta `reset(calib)`. El periodo `period_s` va en segundos sobre el `t` real.
+    Misma convención de píxel que el módulo. `history` = lista de `(t, shift_px, valid_fraction)`.
+    """
+
+    def __init__(self, calib: CourtCalibration, *, period_s: float = 0.5, threshold_px: float = 1.5,
+                 persist: tuple[int, int] = (3, 4), ref_checks: int = 4,
+                 min_valid_fraction: float = 0.4, search_px: float = 12.0, step_px: float = 8.0,
+                 lines: dict[str, Segment] = FLOOR_LINES, min_contrast: float = MIN_CONTRAST):
+        if period_s <= 0 or threshold_px <= 0 or ref_checks < 1:
+            raise ValueError("period_s, threshold_px y ref_checks deben ser positivos")
+        if not 1 <= persist[0] <= persist[1]:
+            raise ValueError(f"persist = (n, m) con 1 ≤ n ≤ m; recibido {persist}")
+        self.period_s = period_s
+        self.threshold_px = threshold_px
+        self.persist = persist
+        self.ref_checks = ref_checks
+        self.min_valid_fraction = min_valid_fraction
+        self.search_px = search_px
+        self.step_px = step_px
+        self._lines = lines
+        self._min_contrast = min_contrast
+        self.reset(calib)
+
+    def reset(self, calib: CourtCalibration) -> None:
+        """Rearma el monitor con una calibración (nueva referencia, sin historial ni aviso previo)."""
+        if calib.image_size is None:
+            raise ValueError("el monitor necesita calib.image_size para saber el tamaño de la imagen")
+        w, h = calib.image_size
+        self._shape = (int(h), int(w))
+        Hc2i = _orient(np.linalg.inv(calib.H_img2court))
+        self._S = _make_samples(Hc2i / Hc2i[2, 2], self._lines, self.step_px, self._shape, self.search_px)
+        if len(self._S) < _MIN_VALID:
+            raise ValueError(f"la calibración deja sólo {len(self._S)} muestras de línea en la imagen")
+        self._ref_rows: list[np.ndarray] = []
+        self._d0: np.ndarray | None = None
+        self._last_t: float | None = None
+        self._flags: list[str | None] = []  # None = normal; si no, la causa de la anomalía
+        self.history: list[tuple[float, float, float]] = []
+        self.moved = False
+
+    def due(self, t: float) -> bool:
+        """¿Toca comprobar en el instante `t` (s del vídeo)? Verdadero la primera vez y cada `period_s`."""
+        return self._last_t is None or t - self._last_t >= self.period_s - 1e-9
+
+    def _stat(self, dd: np.ndarray) -> tuple[float, float]:
+        """(shift_px, valid_fraction) de las diferencias `dd` (NaN donde no hay medida o referencia)."""
+        has_ref = np.isfinite(self._d0)
+        ok = np.isfinite(dd) & has_ref
+        frac = float(ok.sum() / max(int(has_ref.sum()), 1))
+        if ok.sum() < _MIN_VALID:
+            return float("nan"), frac
+        n, p, y = self._S.normal[ok], self._S.pts[ok], dd[ok]
+        q = p - p.mean(axis=0)
+        A = np.c_[n[:, 0], n[:, 1], -n[:, 0] * q[:, 1] + n[:, 1] * q[:, 0]]
+        wt = np.ones(len(y))
+        x = np.zeros(3)
+        for _ in range(5):
+            sw = np.sqrt(wt)
+            x = np.linalg.lstsq(A * sw[:, None], y * sw, rcond=None)[0]
+            r = np.abs(y - A @ x)
+            wt = np.minimum(1.0, _HUBER_PX / np.maximum(r, 1e-12))
+        disp = np.c_[x[0] - x[2] * q[:, 1], x[1] + x[2] * q[:, 0]]
+        return float(np.sqrt(np.mean((disp ** 2).sum(axis=1)))), frac
+
+    def update(self, t: float, gray: np.ndarray) -> MotionAlert | None:
+        """Mide en `t` si toca (si no, devuelve `None` sin leer la imagen). Devuelve un aviso o `None`."""
+        if not self.due(t):
+            return None
+        g = np.asarray(gray)
+        if g.shape != self._shape:
+            raise ValueError(f"la imagen tiene tamaño (alto, ancho) = {g.shape}, la calibración "
+                             f"{self._shape}")
+        self._last_t = t
+        d = _measure(g, self._S, self.search_px, self._min_contrast)
+        if self._d0 is None:
+            self._ref_rows.append(d)
+            self.history.append((t, float("nan"), float(np.isfinite(d).mean())))
+            if len(self._ref_rows) >= self.ref_checks:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)  # muestras NaN en toda la referencia
+                    self._d0 = np.nanmedian(np.vstack(self._ref_rows), axis=0)
+            return None
+        shift, frac = self._stat(d - self._d0)
+        self.history.append((t, shift, frac))
+        if not np.isfinite(shift) or frac < self.min_valid_fraction:
+            cause: str | None = "lines_lost"
+        elif shift > self.threshold_px:
+            cause = "shift"
+        else:
+            cause = None
+        self._flags = (self._flags + [cause])[-self.persist[1]:]
+        bad = [c for c in self._flags if c is not None]
+        if self.moved or len(bad) < self.persist[0]:
+            return None
+        self.moved = True
+        reason = max(("shift", "lines_lost"), key=lambda r: (bad.count(r), r == "shift"))
+        return MotionAlert(t, reason, shift, frac)
 

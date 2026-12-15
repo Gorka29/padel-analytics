@@ -51,6 +51,7 @@ def test_sc2_informe_y_entrada_intacta(sc1):
 def test_sc3_senuelos_reflejo_y_pista_vecina():
     for s in SEEDS:
         calib = clicks_calibration(s, 3.0)
+        assert not np.array_equal(frame(s, 0, decoys=True), frame(s, 0)), "los señuelos deben pintarse"
         refined, rep = refine_calibration(frame(s, 0, decoys=True), calib)
         assert rep.ok, (s, rep.reason)
         assert ground_error(refined) < 0.02, f"semilla {s}: {ground_error(refined) * 100:.2f} cm"
