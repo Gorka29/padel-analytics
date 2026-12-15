@@ -1507,6 +1507,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   alcanzable, lo dice con la medida y el PO decide.
 - [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
+  **Pendiente heredado de T-026 (PO, groom 2026-12-15):** con eventos degradados (escenario (b) de T-026: partidos
+  0–9, degradaciones `rep` 0–4), el 22,7 % de los rallies pierde el evento que fecha el fin (2.º bote, pared, bote tras
+  la red o, en «fuera», el último golpe) y las reglas de tiempo sólo recuperan ~43 % de ellos (84,2 % global, medido
+  por el TL en `docs/designs/T-026.md`). Recuperarlos con la causa del fin es alcance de esta tarea; al afinar su
+  criterio, el PO incluirá en ese escenario ≥ 90 % de todos los rallies con inicio y fin a ±0,5 s y ≥ 70 % de fin a
+  ±0,5 s en los que pierden la evidencia, sin bajar T-026 de su (a) y (b).
 - [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
@@ -1530,7 +1536,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   rallies con inicio y fin a ±0,5 s; ningún rally partido en dos ni dos rallies fundidos.
   (b) Eventos degradados como los de un detector real: 10 % de los golpes (salvo el saque) y 20 % de los botes y
   paredes quitados al azar, el resto desplazado ±2 fotogramas, y un golpe falso por cada 10 rallies dentro de las
-  pausas: ≥ 90 % de los rallies con inicio y fin a ±0,5 s, y número de rallies detectados = 100 ± 3.
+  pausas, con las degradaciones fijas `rep` 0–4 (media de las 5): en los rallies que conservan el último golpe y el
+  evento que fecha el fin (2.º bote, pared o bote tras la red; en «fuera», sólo el golpe), ≥ 90 % con inicio y fin a
+  ±0,5 s; en todos los rallies, ≥ 80 % con inicio y fin a ±0,5 s y ≥ 95 % con inicio a ±0,5 s; y número de rallies
+  detectados = 100 ± 3 en cada degradación.
+  **Decisión del PO (groom, 2026-12-15), opción B1 del diseño:** sustituye al «≥ 90 % de los rallies» anterior de (b).
+  Motivo: el TL midió (prototipo, `docs/designs/T-026.md`, «Para el PO») 84,2 % global en 10 degradaciones (79–89 %)
+  y 96,4 % en los rallies que conservan su evidencia de fin; la degradación quita el propio evento que fecha el fin
+  en el 22,7 % de los rallies y recuperarlo pide modelar el vuelo y la causa del fin, no reglas de tiempo (sigue en
+  T-022, ver allí). B1 mantiene el 90 % donde hay evidencia y pone suelos globales con margen (medido 96,6 % / 84,8 % / 98,6 %
+  / 100–102). Se descarta ±1,0 s (B3): T-022 pide ±0,5 s y quedaría sin margen. Golpe inferido: se acepta
+  `infer_hits=True` por defecto (cuenta para la regla de 5 s, nunca en `n_hits`; deja 100–102 rallies frente a
+  100–103 con la regla literal).
   (c) Extremo a extremo con el detector de T-003 (`track_ball`) sobre las 20 semillas de SC10 de T-020 (1 px, `drop` 0),
   encadenadas como arriba: se mide y anota en `docs/progress/T-026.md` el % de rallies a ±0,5 s, sin umbral (dato para
   T-027).
