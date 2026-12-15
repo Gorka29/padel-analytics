@@ -310,3 +310,100 @@ def test_known_false_positive_commit_message_with_substitution():
     """Límite aceptado (MEDIUM-1): `gh` junto a `$(` se deniega aunque esté en un mensaje de commit."""
     assert cand.check_gh_write('git commit -m "$(cat <<EOF\nusa gh\nEOF\n)"')
     assert cand.check_gh_write("git commit -F .harness/tmp/msg.txt") is None
+
+
+# ----------------------------------------------------------------------------- ronda QA (HUMAN-DECISION: A, B y C)
+
+BODY = "gh api repos/o/r/issues/7/comments -f body=x"
+# F1 (A): las llaves de la shell esconden el subcomando
+QA_A = [
+    "gh {api,repos/o/r/issues/1/comments} -f body=x",
+    "gh {issue,comment} 1 -b x",
+    "gh {pr,comment} 1 -b x",
+    "gh api {repos/o/r/issues/1/comments,x} -X POST",
+    "g{h,} api repos/o/r/issues/1/comments -f body=x",
+    "{gh,x} api repos/o/r/issues/1/comments -f body=x",
+]
+# F2 (B): un argumento que vale `api` desvía el análisis
+QA_B = [
+    "gh issue comment 1 -b api",
+    "gh pr close api -c hi",
+    "gh issue comment api -b x",
+    "gh -R o/r issue comment 1 --body api",
+    "gh issue close api --comment x",
+]
+# F3 (C): tuberías o redirecciones hacia un intérprete o shell que ejecuta su stdin
+QA_C = [f"echo '{BODY}' | {tail}" for tail in (
+    "python -", "python3 -", "python3", "python", "perl", "node", "ruby", "php", "lua -", "source /dev/stdin",
+    ". /dev/stdin", "fish", "csh", "tcsh", "ksh93", "xonsh", "pwsh", "tclsh", "nu", "deno run -", "bun run -",
+    "Rscript -", "env python -", "/usr/bin/python3 -", ".venv/bin/python -", "nice python -",
+    "tee /dev/null | python -", "bash -s", "zsh", "busybox sh", "stdbuf -o0 sh", "sh", "bash", "dash", "bash -e",
+    "bash /dev/stdin", "sed 'e'", "sed 's/x/y/e'", "awk '{system($0)}'", "awk '{ \"cat\" | getline x; print x }'")]
+QA_C += [
+    f"echo '{BODY}' |& python -",
+    "cat f.sh | sh",
+    "cat f.sh | bash",
+    "python3 < f.py",
+    "sh < f.sh",
+    "echo x | sed 'e gh api repos/o/r/issues/7/comments -f body=x'",
+    "echo x | awk '{system($0)}'",
+]
+# controles: siguen pasando
+QA_PASS = [
+    "gh pr view 7 --json comments",
+    "gh api repos/o/r/pulls/7",
+    "gh api repos/o/r/issues/7/comments",
+    "gh pr list",
+    "gh run list",
+    "gh pr checks 7 | grep fail",
+    "git log | head",
+    "gh api repos/{owner}/{repo}/pulls/7 --jq '{a: .number, b: .title}'",
+    "gh pr view 7 --json title --jq .title | head -1",
+    "gh pr view 7 --json number | python scripts/harness/x.py",
+    "gh pr view 7 | sh scripts/x.sh",
+    "git log --oneline | python -m json.tool",
+    "gh pr list | sed -n '1,5p'",
+    "gh pr list | sed 's/open/closed/g'",
+    "gh pr list | sed 's/a/e/'",
+    "gh run list | awk '{print $1}'",
+    "git log | python3 -c 'import sys; print(sys.stdin.read())'",
+    "python3 scripts/harness/doctor.py",
+    "gh issue view 7 --comments api",
+    "gh pr view api",
+    "python - <<'EOF'\nprint(1)\nEOF",
+    "gh api --paginate repos/o/r/pulls/7/comments",
+]
+
+
+@pytest.mark.parametrize("cmd", QA_A + QA_B + QA_C)
+def test_qa_round_forms_are_denied(cmd, monkeypatch, capsys):
+    """Cada forma hallada por QA: la guarda de `main` la deja pasar y la propuesta sin `check_gh_write` también."""
+    _assert_denied(cmd, monkeypatch, capsys)
+
+
+@pytest.mark.parametrize("cmd", QA_A + QA_B + QA_C)
+def test_qa_round_denial_explains_itself(cmd):
+    reason = cand.check_gh_write(cmd)
+    assert reason and "post_pr_comment.py" in reason and "web de GitHub o una terminal fuera de Claude" in reason
+
+
+@pytest.mark.parametrize("cmd", QA_PASS)
+def test_qa_round_controls_pass(cmd, monkeypatch, capsys):
+    assert cand.check_gh_write(cmd) is None, cmd
+    assert decide(cand, cmd, monkeypatch, capsys) == (0, ""), cmd
+
+
+def test_qa_round_counts():
+    assert (len(QA_A), len(QA_B), len(QA_C), len(QA_PASS)) == (6, 5, 47, 22)
+
+
+def test_qa_round_residual_d_documented_and_still_passes():
+    """D se acepta como residual por decisión humana: estas formas pasan y así queda anotado."""
+    for cmd in ("uv run gh api repos/o/r/issues/7/comments -f body=x",
+                "pipx run gh api repos/o/r/issues/7/comments -f body=x",
+                "chroot / gh api repos/o/r/issues/7/comments -f body=x",
+                "osascript -e 'do shell script \"gh api repos/o/r/issues/7/comments -f body=x\"'"):
+        assert cand.check_gh_write(cmd) is None, cmd
+    text = (ROOT / "docs/designs/T-261.md").read_text()
+    for needle in ("uv run gh api", "pipx run gh api", "chroot / gh api", "osascript"):
+        assert needle in text, needle

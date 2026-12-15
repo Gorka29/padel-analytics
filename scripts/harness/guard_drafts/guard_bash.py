@@ -1067,12 +1067,94 @@ def _gh_api_rules(args: list[str], cmd: str) -> str | None:
     return None
 
 
+GH_COMMANDS = {"pr", "issue", "run", "repo", "release", "workflow", "label", "gist", "auth", "browse", "cache",
+               "codespace", "completion", "config", "extension", "gpg-key", "project", "search", "secret", "ssh-key",
+               "status", "variable", "ruleset", "alias", "attestation", "org", "help", "version", "preview"}
+# intérpretes y shells que no están en INTERP_NAMES y pueden leer el programa de la entrada estándar
+GH_STDIN_EXTRA = {"ksh93", "mksh", "ash", "nodejs", "luajit", "ed", "ex", "elvish", "powershell", "R", "rc", "es"}
+GH_STDIN_SHELLS = {"fish", "csh", "tcsh", "ksh93", "mksh", "ash", "xonsh", "pwsh", "powershell", "nu", "elvish",
+                   "rc", "es", "source", "."}
+GH_STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+GH_SED_EXEC = re.compile(r"(?:^|[;{}\s])e(?:\s|;|$|\})|/[0-9gpiImM]*e[0-9gpiImM]*(?:\s|;|$|\})")
+GH_AWK_EXEC = re.compile(r"system\s*\(|\|\s*getline")
+GH_STDIN_CAT = "ejecutar código leído de la entrada estándar"
+GH_STDIN_HOW = "recibe su programa por tubería o redirección (puede ser un gh api de escritura)"
+
+
+def _piped_segments(cmd: str) -> list[tuple[list[str], bool]]:
+    """Como `segments`, pero indica si el segmento recibe la salida de otro por una tubería (`|`, `|&`)."""
+    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    out: list[tuple[list[str], bool]] = []
+    cur: list[str] = []
+    piped = False
+    for tok in lex:
+        if tok in OPERATORS or set(tok) <= set(";&|()"):
+            if cur:
+                out.append((cur, piped))
+                cur = []
+            if tok in ("|", "|&"):
+                piped = True
+            elif not (tok == "(" and piped):
+                piped = False
+        else:
+            cur.append(tok)
+    if cur:
+        out.append((cur, piped))
+    return out
+
+
+def _gh_shell_script(args: list[str]) -> str | None:
+    """Primer argumento posicional de una shell (salta opciones y el valor de `-o`/`-O`)."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return args[i + 1] if i + 1 < len(args) else None
+        if a in ("-o", "+o", "-O", "+O"):
+            i += 2
+        elif a != "-" and a.startswith(("-", "+")):
+            i += 1
+        else:
+            return a
+    return None
+
+
+def _gh_reads_stdin(hb: str, args: list[str]) -> bool:
+    """True si el intérprete o la shell `hb` ejecutaría el programa que le llega por stdin (sin fichero, sin `-c`/`-e`
+    ni módulo). `awk` y `sed` se tratan aparte."""
+    if hb in GH_AWKS or hb == "sed":
+        return False
+    shell = hb in GH_SHELLS or hb in GH_STDIN_SHELLS
+    if not (shell or _is_interp(hb) or hb in GH_STDIN_EXTRA):
+        return False
+    a = list(args)
+    if hb in ("deno", "bun") and a[:1] == ["run"]:
+        a = a[1:]
+    if shell:
+        lead = []
+        for x in a:
+            if not x.startswith(("-", "+")):
+                break
+            lead.append(x)
+        if any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", x) for x in lead):
+            return False
+        if "-s" in lead:
+            return True
+        script = _gh_shell_script(a)
+        return script in (None, "-") or script in GH_STDIN_FILES
+    script, module, code, _rest = _parse_interp(hb, a)
+    if code is not None or module is not None:
+        return False
+    return script in (None, "-") or script in GH_STDIN_FILES
+
+
 def check_gh_write(cmd: str) -> str | None:
     """Motivo del bloqueo si la orden escribe en GitHub con `gh api` (REST no GET/HEAD, mutación GraphQL), publica con
     `gh issue comment`, crea alias de `gh` o mezcla `gh` con algo que no se puede analizar; None si puede ejecutarse.
     Pura. Más estricta que el criterio de T-261: ninguna escritura con `gh api` es legítima desde Bash."""
     mentions_gh = GH_WORD.search(cmd) is not None
-    if not mentions_gh and API_WORD.search(cmd) is None:
+    if not mentions_gh and API_WORD.search(cmd) is None and not re.search(r"[|<]", cmd):
         return None
     cat = "orden con gh que no se puede analizar"
     if mentions_gh:
@@ -1080,13 +1162,14 @@ def check_gh_write(cmd: str) -> str | None:
             if rx.search(cmd):
                 return _gh_deny(cat, f"mezcla gh con {name}; divídela en órdenes simples y literales")
     try:
-        segs = _scoped(cmd)
+        segs = _piped_segments(cmd)
     except ValueError:
         return _gh_deny(cat, "comillas sin cerrar") if mentions_gh else None
-    for raw in segs:
-        if isinstance(raw, str):
-            continue
-        cleaned = _clean(raw)[0]
+    for raw, piped in segs:
+        cleaned, ins = _clean(raw)
+        if mentions_gh and cleaned and len(_braces(cleaned[0])) > 1:
+            return _gh_deny(cat, "la orden empieza por una expansión de llaves que puede esconder gh")
+        cleaned = [alt for t in cleaned for alt in _braces(t)]  # `gh {api,repos/x} -f b=x`: la shell las separa
         try:
             toks, _assigns, _chdirs = _unwrap(cleaned)
         except ValueError:
@@ -1101,6 +1184,14 @@ def check_gh_write(cmd: str) -> str | None:
         if head not in ("[", "[[") and GLOB_CHARS.search(head):
             return _gh_deny(cat, "la orden empieza por un patrón glob (p. ej. g[h]) que puede esconder gh")
         hb = base(head)
+        if (piped or ins) and _gh_reads_stdin(hb, args):
+            return _gh_deny(GH_STDIN_CAT, f"{hb} {GH_STDIN_HOW}")
+        if hb == "sed" and (piped or ins) and any(GH_SED_EXEC.search(a) for a in args if not a.startswith("-")):
+            return _gh_deny(GH_STDIN_CAT, "sed con el comando o la opción e ejecuta líneas")
+        if hb in GH_AWKS and any(GH_AWK_EXEC.search(a) for a in args):
+            return _gh_deny(GH_STDIN_CAT, f"{hb} ejecuta órdenes (system o | getline)")
+        if hb in GH_AWKS and mentions_gh and any("|" in a for a in args if not a.startswith("-")):
+            return _gh_deny(cat, f"{hb} puede ejecutar órdenes con | en su programa")
         if hb in STRING_WRAPPERS and mentions_gh:
             return _gh_deny(cat, f"{hb} recibe la orden como cadena")
         if hb in GH_SHELLS and mentions_gh and not any(not a.startswith("-") for a in args):
@@ -1114,7 +1205,7 @@ def check_gh_write(cmd: str) -> str | None:
                     and any(base(t) == "gh" for t in args)):
                 return _gh_deny(cat, "envoltorio con opciones que no se pueden analizar antes de gh")
             continue
-        words, i = [], 0
+        words, widx, i = [], [], 0
         while i < len(args):
             a = args[i]
             if a in ("-R", "--repo"):
@@ -1122,9 +1213,15 @@ def check_gh_write(cmd: str) -> str | None:
                 continue
             if not a.startswith("-"):
                 words.append(a)
+                widx.append(i)
             i += 1
-        if "api" in args:
-            reason = _gh_api_rules(args[args.index("api") + 1:], cmd)
+        api_i = None  # `api` sólo cuenta como subcomando (primera palabra), no como valor de otra opción
+        if words[:1] == ["api"]:
+            api_i = widx[0]
+        elif "api" in args and words[:1] and words[0] not in GH_COMMANDS:
+            api_i = args.index("api")  # subcomando desconocido antes de `api`: falla cerrado
+        if api_i is not None:
+            reason = _gh_api_rules(args[api_i + 1:], cmd)
             if reason:
                 return reason
         elif words[:2] == ["issue", "comment"]:
