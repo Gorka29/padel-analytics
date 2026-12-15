@@ -116,6 +116,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   T-014. — Violación: una permanencia en fotogramas fijos, fronteras de zona copiadas, un hueco que parte un estado en
   dos transiciones, fotogramas sin dato sumados a un estado o a la permanencia, o un tiempo por estado contado con el
   estado crudo mientras las transiciones usan el confirmado.
+- **Métricas tácticas de pareja** — la región de un jugador sale de su distancia a la red `d = |y − NET_Y|` con
+  umbrales `near_m`/`far_m` (no de `zone_of`: son otra partición y se nombran distinto, `too_close`/`ideal`/`back`); la
+  cuerda es `|xₐ − x_b|` sólo en fotogramas con posición de los dos; un desplazamiento conjunto exige que los dos
+  tengan velocidad lateral `≥ joint_speed` en el mismo sentido, con la velocidad de T-011 (recta en ventana en
+  segundos sobre `t` real, por tramo, sin cruzar cortes; un tramo de un fotograma no tiene velocidad y se cuenta
+  aparte). Los fotogramas sin posición (o sin velocidad) no suman a ninguna región, estado de cuerda ni conjunto y se
+  cuentan; un porcentaje sin denominador es `None`. Todos los umbrales salen en la salida. El modo de pareja se copia
+  de `pair_positioning` sin recalcular. — `src/padel/analytics/tactics.py`; T-025. — Violación: regiones con
+  `zone_of` o umbrales a fuego, una separación o un conjunto con un compañero ausente, una velocidad por diferencia
+  entre tramos, ventana en fotogramas fijos, un 0 % donde no hay dato o un modo recalculado.
 
 ## Pelota y rallies
 
