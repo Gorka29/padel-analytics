@@ -1,6 +1,8 @@
 """Eventos de pelota (bote / pared / golpe) con un modelo balístico por tramos (ADR-005).
 
-Entre dos contactos la pelota sigue un arco con sólo gravedad. Con la cámara completa
+Entre dos contactos la pelota sigue un arco con sólo gravedad (por defecto; con `EventParams.drag_k` > 0, T-027
+y ADR-028, un arrastre cuadrático CONOCIDO linealizado por tramo: v̇ = −c·v − g·ẑ con c = k·ŝ y ŝ la rapidez media
+del tramo, sin incógnitas nuevas). Con la cámara completa
 derivada de la calibración del suelo:
 
 * un arco 3D *libre* está mal condicionado (la gravedad apenas fija la profundidad), pero
@@ -1208,7 +1210,8 @@ class _Segmenter:
             hit = self._fits_memo.get(key)
             if hit is not None:
                 return hit
-        fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters)
+        fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters,
+                        drag_k=self.prm.drag_k, drag_iters=self.prm.drag_iters)
         dof = 2 * len(self.tv) - _n_unknowns(contacts) - len(contacts)
         res = bool(fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof)
         if cap > 0:
@@ -1560,11 +1563,14 @@ def _segment_run_job(job):
     return _segment_run(*job)
 
 
-def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact]) -> np.ndarray:
+def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+                    drag_c: np.ndarray | None = None) -> np.ndarray:
     """Norma (px) del residuo 2D de cada observación respecto a la cadena ajustada (`fit_chain`).
 
     Reconstruye la trayectoria balística por tramos desde `point`/`v_in` (antes del primer contacto) y
-    `point`/`v_out` de cada contacto. Σ r² coincide con `ChainFit.rss`. Exige ≥ 1 contacto ajustado."""
+    `point`/`v_out` de cada contacto. Σ r² coincide con `ChainFit.rss`. Exige ≥ 1 contacto ajustado.
+    Con `drag_c` (`ChainFit.drag_c`, T-027) cada tramo sigue v̇ = −c·v − g·ẑ (c del tramo; antes del primer
+    contacto se retrocede con τ < 0, la solución es la misma): p = p_c + v·E1 − g·ẑ·E2."""
     ct = np.array([c.t for c in contacts])
     k = np.searchsorted(ct, t, side="right") - 1  # contacto anterior (−1: antes del primero)
     pos = np.empty((len(t), 3))
@@ -1574,7 +1580,11 @@ def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts:
         else:
             c, v = contacts[ki], contacts[ki].v_out
         d = ti - c.t
-        pos[i] = c.point + v * d + np.array([0.0, 0.0, -0.5 * G * d * d])
+        if drag_c is None:
+            pos[i] = c.point + v * d + np.array([0.0, 0.0, -0.5 * G * d * d])
+        else:
+            e1, e2, _ex = (float(x) for x in _e12v(drag_c[ki + 1], d))
+            pos[i] = c.point + v * e1 + np.array([0.0, 0.0, -G * e2])
     h = pos @ cam.P[:, :3].T + cam.P[:, 3]
     return np.linalg.norm(h[:, :2] / h[:, 2:3] - uv, axis=1)
 
@@ -1591,14 +1601,15 @@ def _reject_outliers(cam, tv, uvv, final: ChainFit, prm: EventParams):
         # tramos de ≥ min_side puntos por lado de contacto). Desviación anotada en docs/progress/T-205.md
         if keep.sum() < 4 * prm.min_side:
             break
-        r = chain_residuals(cam, tv[keep], uvv[keep], fit.contacts)
+        r = chain_residuals(cam, tv[keep], uvv[keep], fit.contacts, drag_c=fit.drag_c)
         sigma = max(prm.min_sigma_px, float(np.median(r)) / 1.1774)
         worst = int(np.argmax(r))
         if r[worst] <= prm.outlier_k * sigma:
             break
         trial = keep.copy()
         trial[np.flatnonzero(keep)[worst]] = False
-        refit = fit_chain(cam, tv[trial], uvv[trial], fit.contacts, prm.reweight_iters)
+        refit = fit_chain(cam, tv[trial], uvv[trial], fit.contacts, prm.reweight_iters,
+                          drag_k=prm.drag_k, drag_iters=prm.drag_iters)
         if not refit.ok:
             break
         keep, fit = trial, refit
@@ -1644,7 +1655,7 @@ def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
     contacts, sigma, _seg, tv, uvv = res
     if not contacts:
         return [], sigma
-    final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters)
+    final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters, drag_k=prm.drag_k, drag_iters=prm.drag_iters)
     if not final.ok:
         return contacts, sigma
     if prm.outlier_k > 0:
@@ -1659,9 +1670,11 @@ def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
                 contacts2, sigma2, seg2, tv2, uvv2 = res2
                 # misma comparación sobre los datos limpios y con el segmentador nuevo (empate → nueva)
                 if seg2.global_cost(contacts2) <= seg2.global_cost(contacts):
-                    final2 = fit_chain(cam, tv2, uvv2, contacts2, prm.reweight_iters) if contacts2 else None
+                    final2 = (fit_chain(cam, tv2, uvv2, contacts2, prm.reweight_iters, drag_k=prm.drag_k,
+                                        drag_iters=prm.drag_iters) if contacts2 else None)
                     if final2 is None:
                         return [], sigma2
                     return (final2.contacts if final2.ok else contacts2), sigma2
-                final = fit_chain(cam, tv2, uvv2, contacts, prm.reweight_iters)
+                final = fit_chain(cam, tv2, uvv2, contacts, prm.reweight_iters, drag_k=prm.drag_k,
+                                  drag_iters=prm.drag_iters)
     return (final.contacts if final.ok else contacts), sigma

@@ -5,11 +5,13 @@ Gate reducido de la medida completa (`scripts/experiments/ball_events_drag_eval.
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
+
 import numpy as np
 import pytest
 from ball_hashes import ball_events_hash
-from ball_scenarios import shots
-from test_ball_events import _random_chains
+from ball_scenarios import evaluate, shots
+from test_ball_events import _n_workers, _random_chains
 
 from padel.court import BALL_DRAG_K, CourtCalibration, G
 from padel.sim import Camera
@@ -17,9 +19,11 @@ from padel.tracking._chain_kernel import fit_chain_drag_kernel, fit_chain_kernel
 from padel.tracking.ball import track_ball
 from padel.tracking.ball_events import (
     FREE,
+    Contact,
     EventParams,
     _encode_contacts,
     _fit_chain_drag_numpy,
+    chain_residuals,
     fit_chain,
 )
 
@@ -101,3 +105,67 @@ def test_sc8_drag_kernel_with_k_zero_is_the_main_kernel(cam):
                 np.testing.assert_allclose(y, x, rtol=1e-11, atol=1e-11)
             assert fit_chain(pc, tv, uv, contacts, 1).drag_c is None
     assert n_ok > 50
+
+
+def _cam_calib(name):
+    cam = Camera.default() if name == "default" else Camera.corner()
+    return cam, CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+
+
+@pytest.mark.parametrize("name", ["default", "corner"])
+def test_sc9_exact_model_fits_the_true_contacts_at_noise_level(name):
+    """T-027 SC9: con el arrastre del simulador y los contactos REALES, el modelo con k conocido explica los datos
+    al nivel del ruido (rss ≤ 1,15 × el RSS del ruido; sólo gravedad: mediana 5,6×) y `chain_residuals` con
+    `drag_c` reproduce el rss del ajuste (Σr² = rss a rel 1e-9)."""
+    cam, calib = _cam_calib(name)
+    pc = calib.camera()
+    worst = 0.0
+    for s in shots(10, seed=3, cam=cam, drag_k=BALL_DRAG_K):
+        ok = ~np.isnan(s.uv[:, 0])
+        tv, uv = s.t[ok], s.uv[ok]
+        contacts = [Contact(e.t, e.wall or "floor") for e in s.events]
+        fit = fit_chain(pc, tv, uv, contacts, drag_k=BALL_DRAG_K)
+        noise_rss = float(np.sum((uv - cam.project(s.xyz[ok])) ** 2))
+        assert fit.ok
+        worst = max(worst, fit.rss / noise_rss)
+        r = chain_residuals(pc, tv, uv, fit.contacts, drag_c=fit.drag_c)
+        assert float(np.sum(r**2)) == pytest.approx(fit.rss, rel=1e-9)
+    assert worst <= 1.15, worst
+
+
+def _events_drag(args):
+    t, uv, calib, prm = args
+    return track_ball(t, uv, calib, params=prm).events
+
+
+def _eval_cam(name, prm, shot_list=None):
+    cam, calib = _cam_calib(name)
+    S = shot_list or (shots(5, seed=0, cam=cam, drag_k=BALL_DRAG_K) + shots(5, seed=2, cam=cam, drag_k=BALL_DRAG_K))
+    with ProcessPoolExecutor(max_workers=_n_workers()) as pool:
+        events = list(pool.map(_events_drag, [(s.t, s.uv, calib, prm) for s in S]))
+    return evaluate(S, events)
+
+
+def test_sc6_detector_with_known_drag_meets_t003_criterion_in_both_cameras():
+    """T-027 SC6: con arrastre en el simulador y `EventParams(drag_k=BALL_DRAG_K)`, en cada cámara (por defecto y
+    esquina) 10 golpes cumplen el criterio de T-003 (recall de botes ≥ 95 %, error < 0,25 m, ≤ 2 f, paredes
+    ≥ 85 % y bien nombradas) con ≤ 2 falsos positivos entre las dos. Medida completa: 80 golpes en
+    `scripts/experiments/ball_events_drag_eval.py`."""
+    prm = EventParams(drag_k=BALL_DRAG_K)
+    fp = 0
+    for name in ("default", "corner"):
+        r = _eval_cam(name, prm)
+        assert r["bounce_recall"] >= 0.95, (name, r)
+        assert r["bounce_pos_err_mean"] < 0.25, (name, r)
+        assert r["bounce_time_err_max"] <= 2, (name, r)
+        assert r["wall_recall"] >= 0.85 and r["wall_name_acc"] >= 0.95, (name, r)
+        fp += r["false_pos"]
+    assert fp <= 2, fp
+
+
+def test_sc6_control_without_the_fix_does_not_meet_the_criterion():
+    """T-027 SC6 (control): con el mismo escenario y `EventParams()` (modelo de sólo gravedad) el criterio NO se
+    cumple (medida en 80 golpes: recall de botes 56 %, 97 falsos positivos): el arreglo es lo que lo logra."""
+    cam, _ = _cam_calib("default")
+    r = _eval_cam("default", EventParams(), shots(5, seed=0, cam=cam, drag_k=BALL_DRAG_K))
+    assert r["false_pos"] > 2 or r["bounce_recall"] < 0.95, r
