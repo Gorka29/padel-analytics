@@ -81,12 +81,17 @@ escrita a mano (`FAIL role-line`). Así un comentario de un rol nunca es una dec
 sean la misma cuenta. La decisión es un comentario del PR cuya primera línea es exactamente
 `HUMAN-DECISION <sha de 40>` (la cabeza que la persona ha mirado; el resto, el motivo), de una cuenta de
 `repo.humanAccounts` (`.claude/harness.json`; ausente o vacía: ninguna vale) y sin línea `harness-role:`. La escribe la
-persona en la web de GitHub o con `gh pr comment` en su terminal, y después quita `needs-human` ella misma (la
+persona sólo desde la web de GitHub o una terminal fuera de Claude Code (T-261), y después quita `needs-human` ella misma (la
 decisión sólo evita que la fila 4 vuelva a ponerla). Reinicia la cuenta de `QA-FAIL` y de rondas de revisión: cuentan
 sólo los marcadores publicados después de la última decisión válida. No aprueba nada: `qaFailAtHead`,
 `verdictAtHead` y los gates de `merge_pr.py` no cambian.
 El rol se declara a sí mismo: esto evita que un rol confundido o con texto inyectado publique un marcador por
 accidente; no es un control de identidad entre roles.
+La guarda de Bash (borrador de T-261, `check_gh_write`) cierra el camino directo: deniega toda escritura con `gh api`
+(REST con método distinto de GET/HEAD o con `-f/-F/--input`, y toda mutación GraphQL), `gh issue comment` y los alias
+de `gh`, y las órdenes con `gh` que no puede analizar. Su límite: no cierra los caminos por código (un script propio
+que llame a `gh` o a la API, `curl` con el token). La garantía fuerte pide una firma o una credencial que el agente no
+tenga (propuesta al PO en `docs/progress/T-261.md`).
 
 - `QA-PASS <sha de 40>` / `QA-FAIL <sha de 40>`: QA tras probar exactamente ese SHA.
 - `PR-REVIEW <sha de 40> APPROVED|CHANGES-REQUESTED`: el **último** PR-REVIEW del PR debe aprobar la cabeza.
@@ -251,3 +256,7 @@ tal cual; nunca se rodea, ni se edita un fichero de estado para "arreglarlo".
 metodología (guard de git analizado con shlex, bloqueo de `gh pr merge|comment|review`, reglas de permisos de
 los scripts) están preparadas en `scripts/harness/proposed/` y las aplica una persona con
 `scripts/harness/apply_guard_update.sh` (tarea T-197, `#human`). Hasta entonces `doctor.py` lo avisa con WARN.
+
+El borrador `scripts/harness/guard_drafts/guard_bash.py` reúne T-152 (regla de investigación) y T-261 (escritura en
+GitHub con `gh api`): es el mismo fichero y lo promueve una persona en un solo paso. Hasta entonces ninguna de las
+dos reglas está activa.
