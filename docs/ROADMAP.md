@@ -76,7 +76,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   4 esquinas exteriores; poco viable con nuestra cámara (esquinas cercanas fuera de imagen, Hough engañado por
   cristales y red, validación débil). Lo aprovechable, como idea propia: refinado por modelo de líneas y detección
   de movimiento de la cámara → T-111.
-- [ ] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034)
+- [x] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034)
   Origen: T-110. Desde la calibración manual, proyectar las líneas conocidas (fondos, saque, central, laterales),
   buscar los bordes blancos a lo largo de su normal y reajustar la homografía con pérdida robusta; comparar
   periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
