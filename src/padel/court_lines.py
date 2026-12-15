@@ -1,0 +1,352 @@
+"""Refinado de la calibración por las líneas pintadas de la pista y aviso de cámara movida (T-111).
+
+Dos piezas de numpy/scipy sobre imágenes en gris (lado detect/calibración; `analytics` y `tracking`
+no las importan, y este módulo no importa el simulador ni nada de `detection/`):
+
+- `refine_calibration`: desde una calibración manual (clics), proyecta las líneas conocidas del suelo
+  (fondos, saque, central, laterales; nunca la red), busca el borde blanco a lo largo de la normal de cada
+  muestra y reajusta la homografía con pérdida robusta (Huber). Si una guarda falla devuelve la
+  calibración de entrada intacta con `ok=False` y el motivo; nunca una a medias. No muta la entrada.
+- `CameraMotionMonitor`: mide el desplazamiento de las mismas líneas contra su PROPIA referencia (sus
+  primeras comprobaciones) con un periodo en segundos sobre el `t` real, y avisa una vez por evento.
+
+Convención de píxel: el píxel de la fila `i`, columna `j` tiene su centro en `(u, v) = (j, i)` y cubre
+`[j-½, j+½] × [i-½, i+½]`; el muestreo es `map_coordinates(gray, [v, u], order=1)` sin desplazar medio
+píxel. La homografía guardada sigue siendo imagen→pista (`CourtCalibration.H_img2court`); el ajuste
+trabaja internamente con su inversa (pista→imagen).
+
+Supuestos: suelo plano, sin distorsión de lente, líneas de 5 cm centradas en la geometría de `court.py`,
+imagen en gris con las líneas más claras que el suelo. Unidades: píxeles, metros y segundos (`t`).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.ndimage import map_coordinates
+from scipy.optimize import least_squares
+
+from padel.court import COURT_LINES, CourtCalibration
+
+Segment = tuple[tuple[float, float], tuple[float, float]]
+
+_NAMES = ("back_near", "side_right", "back_far", "side_left", "net", "service_near", "service_far",
+          "center")
+# La red no está pintada en el suelo: no es una línea del refinado.
+FLOOR_LINES: dict[str, Segment] = {
+    n: seg for n, seg in zip(_NAMES, COURT_LINES, strict=True) if n != "net"}
+
+LINE_HALF_WIDTH_M = 0.025  # las líneas miden 5 cm
+PROFILE_STEP_PX = 0.25
+EXCLUDE_NEAR_M = 0.30  # sin muestras a menos de esto de un cruce, una T o un extremo
+BG_BAND_PX = 1.5  # banda de cada extremo del perfil para el fondo y el ruido local
+MIN_CONTRAST = 5.0  # niveles de gris
+PASSES = ((12.0, 1.0), (6.0, 0.5), (5.0, 0.3), (5.0, 0.3))  # (R px, f_scale px)
+_GRID = np.array([(x, y) for x in np.arange(0.0, 10.01, 0.5) for y in np.arange(0.0, 20.01, 0.5)])
+
+
+# ---------------------------------------------------------------------------------------------
+# Muestras y perfiles
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Samples:
+    pts: np.ndarray  # (N, 2) puntos de la recta proyectada (px)
+    normal: np.ndarray  # (N, 2) normal unitaria a la recta proyectada
+    hw: np.ndarray  # (N,) semiventana del perfil (px)
+    wesp: np.ndarray  # (N,) ancho proyectado esperado de la línea (px)
+    line: np.ndarray  # (N,) índice de línea
+    lhom: np.ndarray  # (N, 3) la línea en coordenadas de pista (homogéneas)
+    names: tuple[str, ...] = field(default_factory=tuple)
+
+    def __len__(self) -> int:
+        return len(self.pts)
+
+
+def _orient(Hc2i: np.ndarray) -> np.ndarray:
+    """Homografía pista→imagen con el signo en que los puntos delante de la cámara tienen w > 0."""
+    return -Hc2i if (Hc2i @ np.array([5.0, 10.0, 1.0]))[2] < 0 else Hc2i
+
+
+def _project(Hc2i: np.ndarray, g: np.ndarray):
+    ph = np.c_[g, np.ones(len(g))] @ Hc2i.T
+    w = ph[:, 2]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return ph[:, :2] / w[:, None], w
+
+
+def _dist_to_segment(g: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    d = b - a
+    t = np.clip(((g - a) @ d) / (d @ d), 0.0, 1.0)
+    return np.linalg.norm(g - (a + t[:, None] * d), axis=1)
+
+
+def _make_samples(Hc2i: np.ndarray, lines: dict[str, Segment], step_px: float,
+                  shape: tuple[int, int], R: float) -> _Samples:
+    """Muestras de las líneas con la `H` pista→imagen dada (ver el diseño T-111, §2.2).
+
+    Se excluyen los puntos a < 0,30 m de otra línea o de su extremo, los detrás de la cámara y aquellos
+    cuyo perfil completo (`±(R + hw)` a lo largo de la normal) no cabe en la imagen.
+    """
+    Hh, Ww = shape
+    Hc2i = _orient(Hc2i)
+    Mt = np.linalg.inv(Hc2i).T
+    names = tuple(lines)
+    segs = [(np.array(a, float), np.array(b, float)) for a, b in lines.values()]
+    cols: dict[str, list] = {k: [] for k in ("pts", "normal", "hw", "wesp", "line", "lhom")}
+    t_dense = np.linspace(0.0, 1.0, 801)
+    for li, (a, b) in enumerate(segs):
+        gd = a + t_dense[:, None] * (b - a)
+        uv, w = _project(Hc2i, gd)
+        good = (w > 1e-9) & np.isfinite(uv).all(axis=1)
+        if good.sum() < 2:
+            continue
+        uv, td = uv[good], t_dense[good]
+        arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(uv, axis=0), axis=1))]
+        total = arc[-1]
+        n = int(total // step_px)
+        if n < 1:
+            continue
+        t_s = np.interp((np.arange(n) + 0.5) * total / n, arc, td)
+        g = a + t_s[:, None] * (b - a)
+        keep = np.minimum(np.linalg.norm(g - a, axis=1), np.linalg.norm(g - b, axis=1)) >= EXCLUDE_NEAR_M
+        for lj, (c, d) in enumerate(segs):
+            if lj != li:
+                keep &= _dist_to_segment(g, c, d) >= EXCLUDE_NEAR_M
+        lhom = np.cross(np.r_[a, 1.0], np.r_[b, 1.0])
+        m = Mt @ lhom
+        nrm = m[:2] / np.hypot(m[0], m[1])
+        d_u = (b - a) / np.linalg.norm(b - a)
+        perp = np.array([-d_u[1], d_u[0]]) * LINE_HALF_WIDTH_M
+        pp, wp = _project(Hc2i, g + perp)
+        pm, wm = _project(Hc2i, g - perp)
+        wesp = np.abs((pp - pm) @ nrm)
+        pts, w_s = _project(Hc2i, g)
+        hw = wesp / 2.0 + 2.0
+        ext = (R + hw)[:, None] * nrm[None]
+        lo, hi = pts - ext, pts + ext
+        inside = ((lo >= 0) & (hi >= 0) & (lo <= [Ww - 1, Hh - 1]) & (hi <= [Ww - 1, Hh - 1])).all(axis=1)
+        keep &= (w_s > 1e-9) & (wp > 1e-9) & (wm > 1e-9) & inside & np.isfinite(wesp)
+        if not keep.any():
+            continue
+        k = int(keep.sum())
+        cols["pts"].append(pts[keep])
+        cols["normal"].append(np.tile(nrm, (k, 1)))
+        cols["hw"].append(hw[keep])
+        cols["wesp"].append(wesp[keep])
+        cols["line"].append(np.full(k, li))
+        cols["lhom"].append(np.tile(lhom, (k, 1)))
+    if not cols["pts"]:
+        z = np.zeros((0, 2))
+        return _Samples(z, z, np.zeros(0), np.zeros(0), np.zeros(0, int), np.zeros((0, 3)), names)
+    return _Samples(**{k: np.concatenate(v) for k, v in cols.items()}, names=names)
+
+
+def _measure(gray: np.ndarray, S: _Samples, R: float, min_contrast: float = MIN_CONTRAST) -> np.ndarray:
+    """Centro del perfil (px, con signo, a lo largo de la normal) de cada muestra; NaN si no se acepta.
+
+    El perfil va de `-(R + hw)` a `R + hw` (paso 0,25 px, bilineal). Fondo = mediana de los 1,5 px de cada
+    extremo; ruido local = 1,4826·MAD de esos valores. Se acepta si el pico (en `|s| ≤ R`) alcanza
+    `max(4·ruido, min_contrast)`; el centro es el centroide en la ventana `hw` (3 iteraciones) y se
+    rechaza si cae fuera de `|s| ≤ R`, si fuera de `hw + 1` algo supera la mitad del pico (un solo pico:
+    cinta de la red, ropa blanca, cruces) o si el ancho a media altura supera `2,5·(wesp + 2)`.
+    """
+    N = len(S)
+    out = np.full(N, np.nan)
+    if N == 0:
+        return out
+    K = int(np.ceil((R + S.hw.max()) / PROFILE_STEP_PX))
+    s = np.arange(-K, K + 1) * PROFILE_STEP_PX
+    u = S.pts[:, 0, None] + s[None] * S.normal[:, 0, None]
+    v = S.pts[:, 1, None] + s[None] * S.normal[:, 1, None]
+    g32 = np.asarray(gray, dtype=np.float32)
+    prof = map_coordinates(g32, [v.ravel(), u.ravel()], order=1, mode="nearest").reshape(N, -1)
+    prof = prof.astype(np.float64)
+    ext = (R + S.hw)[:, None]
+    a = np.abs(s)[None]
+    valid = a <= ext
+    ends = valid & (a >= ext - BG_BAND_PX)
+    ends_vals = np.where(ends, prof, np.nan)
+    bg = np.nanmedian(ends_vals, axis=1)
+    noise = 1.4826 * np.nanmedian(np.abs(ends_vals - bg[:, None]), axis=1)
+    f = np.where(valid, prof - bg[:, None], 0.0)
+    search = a <= R
+    fs = np.where(search, f, -np.inf)
+    i0 = fs.argmax(axis=1)
+    peak = fs[np.arange(N), i0]
+    c = s[i0].copy()
+    ok = peak >= np.maximum(4.0 * noise, min_contrast)
+    hw = S.hw[:, None]
+    for _ in range(3):
+        win = valid & (np.abs(s[None] - c[:, None]) <= hw)
+        den = (f * win).sum(axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            c = np.where(den > 0, (s[None] * f * win).sum(axis=1) / den, np.nan)
+    ok &= np.isfinite(c) & (np.abs(c) <= R)
+    half = 0.5 * peak[:, None]
+    with np.errstate(invalid="ignore"):
+        outside = valid & (np.abs(s[None] - c[:, None]) > hw + 1.0) & (f > half)
+        win = valid & (np.abs(s[None] - c[:, None]) <= hw)
+        fwhm = ((f >= half) & win).sum(axis=1) * PROFILE_STEP_PX
+    ok &= ~outside.any(axis=1) & (fwhm <= 2.5 * (S.wesp + 2.0))
+    out[ok] = c[ok]
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Refinado
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RefineReport:
+    """Resultado del refinado. `ok=False` ⇒ la calibración devuelta es la de entrada, intacta."""
+
+    ok: bool
+    reason: str
+    samples_per_line: dict[str, int]
+    accept_fraction: float
+    rms_px: float
+    max_shift_m: float
+    passes: int
+
+
+def _grid_shift(Hold: np.ndarray, Hnew: np.ndarray) -> float:
+    """Máx. (m) sobre la rejilla de 0,5 m entre un punto proyectado con `Hold` y devuelto a la pista con `Hnew`."""
+    img, _ = _project(_orient(Hold), _GRID)
+    ph = np.c_[img, np.ones(len(img))] @ np.linalg.inv(Hnew).T
+    back = ph[:, :2] / ph[:, 2:3]
+    return float(np.linalg.norm(back - _GRID, axis=1).max())
+
+
+def _h_of(Hbase: np.ndarray, p: np.ndarray) -> np.ndarray:
+    P = np.zeros(9)
+    P[:8] = p
+    return Hbase @ (np.eye(3) + P.reshape(3, 3))
+
+
+def _residuals(p: np.ndarray, Hbase: np.ndarray, lhom: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Distancia con signo (px) de cada punto detectado a la recta imagen de su línea con `H(p)`."""
+    Mt = np.linalg.inv(_h_of(Hbase, p)).T
+    m = lhom @ Mt.T
+    num = m[:, 0] * q[:, 0] + m[:, 1] * q[:, 1] + m[:, 2]
+    return num / np.hypot(m[:, 0], m[:, 1])
+
+
+def _check_gray(gray, calib: CourtCalibration) -> np.ndarray:
+    g = np.asarray(gray)
+    if g.ndim != 2:
+        raise ValueError(f"la imagen debe ser 2D en gris; recibida con forma {g.shape}")
+    if calib.image_size is not None and g.shape != (calib.image_size[1], calib.image_size[0]):
+        raise ValueError(
+            f"la imagen tiene tamaño (alto, ancho) = {g.shape}, la calibración (ancho, alto) = "
+            f"{tuple(calib.image_size)}")
+    if not np.isfinite(g).all():
+        raise ValueError("la imagen contiene valores no finitos (NaN o inf)")
+    return g
+
+
+def _families(names: tuple[str, ...], lines: dict[str, Segment], ids) -> tuple[bool, bool]:
+    horiz = vert = False
+    for i in ids:
+        (x0, y0), (x1, y1) = lines[names[i]]
+        if abs(y1 - y0) < 1e-9:
+            horiz = True
+        if abs(x1 - x0) < 1e-9:
+            vert = True
+    return horiz, vert
+
+
+def refine_calibration(
+    gray: np.ndarray,
+    calib: CourtCalibration,
+    *,
+    lines: dict[str, Segment] = FLOOR_LINES,
+    step_px: float = 4.0,
+    min_contrast: float = MIN_CONTRAST,
+    min_samples_per_line: int = 20,
+    min_accept_fraction: float = 0.6,
+    max_shift_m: float = 1.0,
+) -> tuple[CourtCalibration, RefineReport]:
+    """Reajusta la homografía de `calib` con las líneas pintadas visibles en `gray` (ver el módulo).
+
+    Cuatro pasadas `(R, f_scale)` = (12, 1,0), (6, 0,5), (5, 0,3), (5, 0,3) px, remuestreando con la `H`
+    nueva y parando antes si el cambio en la rejilla de 0,5 m entre pasadas es < 1 mm. Guardas (fallan
+    cerradas): (G1) ≥ 4 líneas con ≥ `min_samples_per_line` muestras aceptadas, una de cada familia
+    (paralela a `x` y a `y`) y jacobiano de rango 8; (G2) aceptadas / muestras dentro de la imagen
+    ≥ `min_accept_fraction` en la última pasada; (G3) cambio máximo en la rejilla entre la entrada y el
+    resultado ≤ `max_shift_m`. Si falla una devuelve `calib` (el mismo objeto, sin tocar) y `ok=False`.
+
+    Raises:
+        ValueError: `gray` no es 2D, no casa con `calib.image_size` o tiene valores no finitos.
+    """
+    gray = _check_gray(gray, calib)
+    Hin = _orient(np.linalg.inv(calib.H_img2court))
+    Hcur = Hin / Hin[2, 2]
+    names = tuple(lines)
+    per_line = dict.fromkeys(names, 0)
+    accept_fraction = 0.0
+    rms = float("nan")
+    shift = float("nan")
+    n_pass = 0
+
+    def fail(reason: str) -> tuple[CourtCalibration, RefineReport]:
+        return calib, RefineReport(False, reason, per_line, accept_fraction, rms, shift, n_pass)
+
+    for R, fscale in PASSES:
+        S = _make_samples(Hcur, lines, step_px, gray.shape, R)
+        c = _measure(gray, S, R, min_contrast)
+        acc = np.isfinite(c)
+        per_line = {n: int((acc & (S.line == i)).sum()) for i, n in enumerate(names)}
+        accept_fraction = float(acc.sum() / max(len(S), 1))
+        n_pass += 1
+        good = [i for i, n in enumerate(names) if per_line[n] >= min_samples_per_line]
+        if len(good) < 4:
+            return fail(f"líneas insuficientes: {len(good)} con ≥ {min_samples_per_line} muestras "
+                        f"aceptadas (mínimo 4); por línea {per_line}")
+        horiz, vert = _families(names, lines, good)
+        if not (horiz and vert):
+            return fail("líneas insuficientes: falta una familia (paralelas a x o a y) entre las "
+                        f"líneas detectadas {[names[i] for i in good]}")
+        q = S.pts[acc] + c[acc, None] * S.normal[acc]
+        lhom = S.lhom[acc]
+        try:
+            res = least_squares(_residuals, np.zeros(8), args=(Hcur, lhom, q), loss="huber",
+                                f_scale=fscale, x_scale="jac")
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            return fail(f"el ajuste no converge: {exc}")
+        if not np.isfinite(res.x).all():
+            return fail("el ajuste no converge: parámetros no finitos")
+        J = res.jac
+        norms = np.linalg.norm(J, axis=0)
+        if (norms <= 0).any():
+            return fail("sistema mal condicionado: jacobiano con columnas nulas")
+        sv = np.linalg.svd(J / norms, compute_uv=False)
+        if len(sv) < 8 or sv[-1] / sv[0] <= 1e-8:
+            return fail("sistema mal condicionado: jacobiano de rango < 8")
+        Hnew = _h_of(Hcur, res.x)
+        if not np.isfinite(Hnew).all() or abs(Hnew[2, 2]) < 1e-12:
+            return fail("el ajuste no converge: homografía degenerada")
+        Hnew = Hnew / Hnew[2, 2]
+        r_fin = _residuals(np.zeros(8), Hnew, lhom, q)
+        inl = np.abs(r_fin) < 1.0
+        rms = float(np.sqrt(np.mean(r_fin[inl] ** 2))) if inl.any() else float("nan")
+        step_change = _grid_shift(Hcur, Hnew)
+        Hcur = Hnew
+        if n_pass >= 2 and step_change < 1e-3:
+            break
+    # La última pasada decide G2 con sus propios contadores (aceptadas / muestras dentro de la imagen).
+    if accept_fraction < min_accept_fraction:
+        shift = _grid_shift(Hin, Hcur)
+        return fail(f"fracción de muestras aceptadas baja: {accept_fraction:.2f} < {min_accept_fraction:.2f}"
+                    " (clics muy lejos de las líneas o líneas ocluidas)")
+    shift = _grid_shift(Hin, Hcur)
+    if shift > max_shift_m:
+        return fail(f"cambio en el suelo excesivo: {shift:.2f} m > {max_shift_m:.2f} m")
+    Hi2c = np.linalg.inv(Hcur)
+    refined = dataclasses.replace(calib, H_img2court=Hi2c / Hi2c[2, 2])
+    return refined, RefineReport(True, "", per_line, accept_fraction, rms, shift, n_pass)
+
