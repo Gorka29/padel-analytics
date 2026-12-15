@@ -103,7 +103,9 @@
   cerrar tres cabos del sprint 24. Todo CPU, sin GPU ni datos propios.
 - **Tareas, en orden** (todas elegibles: dependencias en `[x]`, con clave de Jira, sin `#human`/`#hold`/`#gpu`/`#data`):
   1. **T-029**: cerrar la lectura columnar con el criterio de tiempo aclarado (CPU). Es una medida sobre `main` y no
-     cambia código. Va primera porque es la más corta y ya tiene diseño `listo`.
+     cambia código. Va primera porque es la más corta y ya tiene diseño `listo`, salvo en el tiempo: el criterio de
+     CPU del ROADMAP sustituye al SC6 de `docs/designs/T-029.md` (pared con `time.perf_counter`), que queda como
+     medida informativa sin umbral. Manda el ROADMAP; no hace falta esperar a que el TL toque el diseño.
   2. **T-014**: posicionamiento de pareja y transiciones (criterio nuevo). Es la última pieza de F1: con ella T-015
      (el informe por partido, lo primero que verá el usuario) pasa a ser elegible. Reutiliza `zone_labels` de T-012.
   3. **T-026**: inicio y fin de rally por reglas de tiempo (criterio reescrito). Es la base de T-022 (puntos), que se

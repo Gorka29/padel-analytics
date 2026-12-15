@@ -2473,13 +2473,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   código dio de 6,1 a 25 s de pared en el `.gz`; esperar a una máquina libre deja la tarea esperando a una persona
   sin que el código cambie. El lector es de un solo hilo, así que en una máquina libre la pared ≈ CPU + E/S, y la
   carga ajena no rebaja la CPU (si acaso la sube por caché y frecuencia): es la vara más estable y no más blanda.
-  Criterio de tiempo vigente (sustituye a «< 10 s» y a la precisión de arriba en lo que toca al tiempo): con
-  `scripts/experiments/detections_columns_perf.py --repeats 3` sobre el código de `main` (SHA en el diario), fichero
-  de 162.000 fotogramas, cada lector en un proceso aparte: **mediana del tiempo de CPU de la lectura (user + sys,
-  `time.process_time`, la «CPU mediana» que imprime el script) < 10 s** para `.jsonl` y para `.jsonl.gz`. La pared y el load average de cada tirada se anotan en `docs/progress/T-029.md`
-  como información, sin umbral. Memoria (< 500 MB, pico `tracemalloc`) y equivalencia con el lector de filas no
-  cambian. Si la CPU mediana del `.gz` da ≥ 10 s, la tarea vuelve a `[~]` con las cifras. Medido ya en la ronda de
-  revisión (máquina cargada): CPU del `.gz` 7,62 y 7,53 s de mediana; hay que repetirlo sobre `main` para cerrar.
+  Criterio de tiempo vigente (sustituye a «< 10 s», a la precisión de arriba en lo que toca al tiempo y al **SC6 de
+  `docs/designs/T-029.md`**, que mide pared con `time.perf_counter`; si chocan, manda este texto del ROADMAP y el
+  SC6 queda como medida informativa): con `scripts/experiments/detections_columns_perf.py --repeats 3` sobre el
+  código de `main` (SHA en el diario), fichero de 162.000 fotogramas, cada lector en un proceso aparte: **mediana del
+  tiempo de CPU de la lectura (user + sys, `time.process_time`, la «CPU mediana» que imprime el script) < 10 s**
+  para `.jsonl` y para `.jsonl.gz`. La pared (`time.perf_counter`, la del SC6) y el load average (`uptime`) de cada
+  tirada se anotan en `docs/progress/T-029.md` como información, sin umbral; el diario pega la salida literal del
+  script junto al SHA. Memoria (< 500 MB, pico `tracemalloc`) y equivalencia con el lector de filas no cambian. Si
+  la CPU mediana del `.gz` da ≥ 10 s, la tarea vuelve a `[~]` con las cifras. Medido ya en la ronda de revisión
+  (máquina cargada): CPU del `.gz` 7,62 y 7,53 s de mediana; hay que repetirlo sobre `main` para cerrar. El
+  desarrollador y el revisor adversarial no esperan a que el TL actualice el SC6: el oráculo es este criterio.
 - [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
   Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
