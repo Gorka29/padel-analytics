@@ -1475,7 +1475,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) se mide y anota en `docs/progress/T-020.md` el recall de botes y paredes del detector de T-003 sobre 20
   rallies a 1 px de ruido (dato para T-021/T-027, sin umbral); generar un rally tarda < 1 s en CPU y los tests
   nuevos suman < 20 s en el gate (no agravar T-257).
-- [ ] T-021 — Golpes por jugador, velocidad estimada y zonas de impacto (rejilla por mitad) (deps: T-020)
+- [x] T-021 — Golpes por jugador, velocidad estimada y zonas de impacto (rejilla por mitad) (deps: T-020)
   **Sprint 25 (PO, 2026-12-15):** criterio medible. CPU pura, módulo nuevo en `src/padel/analytics/`; consume una
   lista de eventos de pelota (golpe, bote, pared, con instante y posición) y las posiciones en pista de P1–P4, venga
   de donde venga; no toca `sim.py`, `ball.py` ni `ball_events.py`. **La lógica se mide separada del detector de
