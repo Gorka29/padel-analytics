@@ -2260,7 +2260,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `docs/harness/METHODOLOGY.md`;
   (d) si hace falta tocar `.claude/settings.json` o `scripts/harness/hooks/`, el cambio va a
   `scripts/harness/proposed/` y no se aplica.
-- [ ] T-261 — Guarda: bloquear la escritura de comentarios de PR con `gh api` (único camino residual para fabricar una `HUMAN-DECISION`) (deps: T-260, T-152)
+- [x] T-261 — Guarda: bloquear la escritura de comentarios de PR con `gh api` (único camino residual para fabricar una `HUMAN-DECISION`) (deps: T-260, T-152)
+  **AVISO PARA LA PERSONA (después del merge, un solo paso con T-152):** la regla está en el borrador
+  `scripts/harness/guard_drafts/guard_bash.py` (`check_gh_write`; el agente no puede escribir en `proposed/`). Revisa
+  `git diff --no-index scripts/harness/proposed/guard_bash.py scripts/harness/guard_drafts/guard_bash.py`, haz
+  `git mv -f scripts/harness/guard_drafts/guard_bash.py scripts/harness/proposed/guard_bash.py`, commit, ejecuta
+  `scripts/harness/apply_guard_update.sh` y comprueba con `doctor.py --offline` que no quedan `guard-up-to-date` ni
+  `guard-draft-pending` en WARN. Hasta entonces la regla NO está activa. Límite: no cierra los caminos por código
+  (propuesta al PO en `docs/progress/T-261.md`).
   Alta (usuario, 2026-12-14, SCRUM-153). Entra en un sprint por el PO.
   Origen (hechos observados): sale de T-260 (`docs/progress/T-260.md`). Los agentes publican en GitHub con la misma
   cuenta que la persona (`repo.humanAccounts`). Lo que impide que un agente fabrique una `HUMAN-DECISION` es que

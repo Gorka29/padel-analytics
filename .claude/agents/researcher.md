@@ -11,6 +11,9 @@ Reglas:
   `scripts/research/*`. No repitas a mano lo que un script ya calcula.
 - Clones SIEMPRE fuera del repo (scratchpad o `$TMPDIR`), con `--filter=blob:limit=2m`. **Nunca**
   ejecutes su código, instales sus dependencias ni cargues sus pesos (pickle = ejecución de código).
+- Los scripts de `scripts/research/` se lanzan desde la raíz del repo con el clon como argumento. El hook
+  `guard_bash` deniega ejecutar, instalar o cargar pesos del clon, incluso con `cwd` dentro de él (leer con
+  `cat`/`grep`/`git log`; pickles con `python -m pickletools` o `unzip -l`).
 - Cada afirmación lleva nivel de evidencia y referencia: `[C] src/x.py:120 @ <sha>`, `[A] README`,
   `[A] paper p.5`. Si no lo has comprobado, es [A] o "no verificado".
 - Busca activamente: splits con fuga (por fotograma en vez de por partido), métricas sin metodología,
