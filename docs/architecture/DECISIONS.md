@@ -574,3 +574,28 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   aparte).
 - **Cómo revertirla:** quitar la fila 22c de `decide` y vaciar `repo.humanAccounts`.
 - **Evidencia:** escenarios SC1–SC10 de `docs/designs/T-260.md` (control negativo contra 399a768 en SC1 y SC5; por razonamiento sobre el código, no medido).
+
+## ADR-027 — Comparación pareada de configuraciones sobre resultados `incomplete` sólo por falta de pHash (T-259)
+
+- **Estado:** aceptada (diseño T-259, 2026-12-15; uso aceptado por el PO en el plan del sprint 25). Acota el invariante
+  «Estados de `bench run` y `bench score`» («un resultado no `valid` no se usa para decidir») y ADR-021. (Si al
+  integrar `main` el número está ocupado, se renumera, como pasó con ADR-025.)
+- **Contexto:** B-02 sólo tiene etiquetas de PT100: sin vídeo no hay pHash y todo resultado es `incomplete` (ADR-021).
+  T-259 debe decidir con B-02 si `swap_geo` se enciende por defecto. El pHash protege de la fuga entre splits (el
+  mismo vídeo en dos); no dice nada de la diferencia entre dos configuraciones de un tracker que no se entrena con
+  esos datos, medidas sobre las mismas entradas.
+- **Decisión:** un resultado `incomplete` puede decidir **sólo** una comparación pareada entre configuraciones, y
+  sólo si se cumplen todas: (1) el único motivo de `incomplete` es «manifiesto sin control pHash»; (2) los dos brazos
+  salen del mismo commit (`git.sha` igual, `git.dirty` falso), del mismo manifiesto (`manifest.sha256`) y de las mismas
+  entradas por celda (SHA-256 de las detecciones), con las mismas semillas; (3) sólo cambia la configuración
+  declarada en el resultado; (4) la regla de decisión está escrita y probada antes de medir; (5) las cifras no se
+  publican como línea base ni como calidad absoluta, y el diario lo declara. La comprobación es código
+  (`padel.bench.b02.swap_geo_verdict`), no una lectura.
+- **Alternativas descartadas:** esperar a un conjunto con vídeo (T-120/T-140: bloquea la decisión sin que el pHash
+  aporte nada a una diferencia pareada); marcar los resultados `valid` (rompe ADR-021 y la taxonomía).
+- **Consecuencias:** elegir un valor por defecto con F y M de PT100 es una selección sobre esos clips: una B-02
+  posterior en F y M ya no mide de forma independiente esa decisión; la confirmación es con partidos propios (T-120).
+  Nada cambia para `valid`, `baseline_eligible` ni para comparar trackers distintos.
+- **Cómo revertirla:** quitar la excepción del invariante; las decisiones tomadas con ella se revisan con datos
+  `valid`.
+- **Evidencia:** escenarios SC-v5 y SC-m2 de `docs/designs/T-259.md`.
