@@ -9,6 +9,7 @@ proyectar directamente: ver tracking/ball.py.
 from __future__ import annotations
 
 import json
+import math
 import warnings
 from dataclasses import dataclass
 from itertools import combinations
@@ -17,6 +18,18 @@ from pathlib import Path
 import numpy as np
 
 G = 9.81  # m/s², gravedad
+
+
+def ball_drag_k(cd: float = 0.55, mass: float = 0.057, diameter: float = 0.065, rho: float = 1.2) -> float:
+    """Coeficiente k (m⁻¹) del arrastre cuadrático del aire: a = −k·|v|·v, con k = ρ·Cd·A / (2m).
+
+    Valores por defecto de una pelota de pádel (Cd 0,55, 57 g, 6,5 cm) en aire a 1,2 kg/m³: k ≈ 0,0192 m⁻¹
+    (decelera 1,9 / 7,7 / 17,3 m/s² a 10 / 20 / 30 m/s). Constante conocida compartida por el simulador y por el
+    modelo de arcos opcional de `ball_events` (T-027, ADR-028), como la gravedad."""
+    return rho * cd * math.pi * (diameter / 2.0) ** 2 / (2.0 * mass)
+
+
+BALL_DRAG_K = ball_drag_k()  # m⁻¹
 ANKLE_HEIGHT = 0.08  # m: altura típica del tobillo (keypoints COCO 15/16) sobre el suelo
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0
