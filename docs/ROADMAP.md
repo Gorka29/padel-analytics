@@ -1429,7 +1429,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   área es 0 sin excepción.
   (d) En `rally()` sin ruido, separación media y área de cada pareja coinciden con las calculadas sobre la verdad a
   ±1 %. Determinista y serializable a JSON (la consume T-015).
-- [ ] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012)
+- [x] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012)
   **Sprint 25 (PO, 2026-12-15):** criterio medible. Es la última pieza de F1 antes del informe (T-015 depende de
   T-011–T-014) y la base de T-025. CPU pura, módulo nuevo en `src/padel/analytics/`; reutiliza `zone_labels` de
   `heatmap.py` (T-012) y no toca `players.py`, `smoothing.py` ni `tests/player_scenarios.py` (se usa, no se modifica).
