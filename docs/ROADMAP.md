@@ -1568,7 +1568,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   partido en dos ni dos fundidos; causa del fin correcta en ≥ 90 % y pareja ganadora correcta en ≥ 90 % de los 100.
   (b) Eventos degradados de T-026 (b) (mismas degradaciones fijas `rep` 0–4, media de las 5): ≥ 90 % de todos los
   puntos con inicio y fin a ±0,5 s; en los que pierden el evento que fecha el fin (el 21,8 % medido en
-  `docs/progress/T-026.md`), ≥ 70 % con fin a ±0,5 s; pareja ganadora correcta en ≥ 80 % de todos los puntos
+  `docs/progress/T-026.md`), ≥ 60 % con fin a ±0,5 s (antes ≥ 70 %: ver la decisión del PO abajo); pareja ganadora
+  correcta en ≥ 80 % de todos los puntos
   («desconocido» cuenta como fallo) y ganador emitido pero equivocado en ≤ 5 % (mejor «desconocido» que un punto mal
   dado: lo revisa una persona en T-023); número de puntos = 100 ± 3 en cada degradación.
   (c) Extremo a extremo con el detector de T-003 (`track_ball`) sobre las 20 semillas de SC10 de T-020, encadenadas
@@ -1577,6 +1578,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Salida por punto (inicio, fin, causa, pareja ganadora o «desconocido», regla que lo decidió), determinista y
   serializable a JSON (la consume T-023). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable,
   lo dice con la medida y el PO decide.
+  **Decisión del PO sobre T-022 (groom, 2026-12-15), opción A del diseño:** en (b), el subgrupo que pierde el evento
+  que fecha el fin pasa de ≥ 70 % a ≥ 60 % con fin a ±0,5 s (media de las 5 `rep`); el resto de (a)–(d) no cambia.
+  Motivo: el TL midió (prototipo, `docs/designs/T-022.md`, «Decisión pendiente del PO») 66,4 % (73/109) con reglas
+  que sólo usan supuestos físicos declarados, y un techo de 78,0 % aun con un oráculo que eligiera la hipótesis
+  correcta. El 70 % sólo se alcanza (70,1 %, margen de 0,1 puntos) fechando el bote único como pared directa y con un
+  adelanto de red de 0,5 s sin justificación física: eso codifica la mezcla de causas del simulador (25 % cada una),
+  que en partidos reales es la contraria (el doble bote domina), así que se descarta (opción B). Tampoco se deja sin
+  umbral (opción C): el 60 % mantiene un suelo con margen (+6,4 puntos) que impide volver al 46,8 % de T-026, y el
+  global ≥ 90 % (medido 91,2 %) sigue exigiendo recuperar la mayoría de esos puntos. Si al reimplementar el global
+  queda < 90 % o el subgrupo < 60 %, el desarrollador vuelve al PO con la cifra; no se ajustan parámetros al
+  escenario. Los ganadores de esos puntos ambiguos salen «desconocido» (los revisa una persona en T-023).
 - [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
@@ -1668,11 +1680,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ≥ 2 m del de `Camera.default()`, que proyecta dentro de la imagen las 4 esquinas de la pista en el suelo.
   (c) Con arrastre, en cada una de las 2 cámaras (la por defecto y la de (b)): recall de botes ≥ 95 %, error de posición
   del bote < 0,25 m, error temporal ≤ 2 fotogramas y paredes del fondo y laterales detectadas ≥ 85 % (criterio de
-  T-003), con ≤ 4 falsos positivos en los 80 golpes. Si el detector tal cual no llega, se añade al modelo la aceleración
-  horizontal libre por tramo y se mide de nuevo; los tests de `tests/test_ball_events.py` sin arrastre siguen en verde.
+  T-003), con ≤ 4 falsos positivos en los 80 golpes. Si el detector tal cual no llega, se añade al modelo el arrastre
+  cuadrático conocido (mismo k que (a)), linealizado por tramo y apagado por defecto en `EventParams` (con
+  `EventParams()` el detector es el de main), y se mide de nuevo; los tests de `tests/test_ball_events.py` sin arrastre
+  siguen en verde.
   (d) La medida completa (80 golpes × 2 cámaras, con y sin arrastre) va en un script de `scripts/experiments/` y sus
-  cifras en `docs/progress/T-027.md`; el gate sólo lleva una versión reducida, con tests nuevos < 20 s. Si el TL mide
-  que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  cifras en `docs/progress/T-027.md`; incluye también, sin umbral, la cámara por defecto con el k del modelo a ×0,75 y
+  ×1,25 del k del simulador (dato para la tarea nueva de cierre). El gate sólo lleva una versión reducida, con tests
+  nuevos < 20 s. Si el TL mide que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  **Decisión del PO sobre T-027 (groom, 2026-12-15), opción A del diseño:** en (c), el arreglo prescrito «aceleración
+  horizontal libre por tramo» se sustituye por el arrastre cuadrático conocido linealizado (texto de arriba); umbrales
+  sin cambio. Motivo: el TL midió (prototipo, `docs/designs/T-027.md`, «Opciones para el PO») que la aceleración libre
+  no alcanza (c) (paredes 78,7 % / 82,0 %, falsos positivos 17 / 16 en 80 golpes, cámara por defecto / esquina) porque
+  no es identificable frente a los contactos en profundidad, y que el arrastre conocido sí, en las dos cámaras (botes
+  100 %, paredes 94,4 % / 96,6 %, FP 1 / 0), sin incógnitas nuevas y con la mitad de CPU. El arreglo era un medio y los
+  umbrales son el fin: se mantienen. Se descarta relajar umbrales (B: peor en todo) y cerrar sin (c) (C: deja el
+  detector sin defensa sabiendo cómo arreglarlo). Riesgo aceptado: el modelo supone k conocido (lo comparte con el
+  simulador, como la gravedad); con k a ±25 % el TL midió FP 12–15 (> 4). Por eso va apagado por defecto, y la tarea
+  nueva de cierre (regla 6) incluye la robustez a k desconocido con esa cifra y la decisión de encenderlo con vídeo real.
 - [x] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
   Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s
