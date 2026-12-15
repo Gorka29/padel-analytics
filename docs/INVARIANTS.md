@@ -87,6 +87,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   posiciones filtradas, cuantiles) o corregir el sesgo exige decisión del PO y medida. — `src/padel/analytics/pairs.py`;
   T-013. — Violación: presentar el área como medida exacta, un casco calculado en silencio sobre posiciones filtradas
   o recortadas, o una separación con un compañero ausente.
+- **Posicionamiento de pareja** — el estado de una pareja en un fotograma sale de `zone_of` de los dos (vía
+  `zone_labels`): `attack` (los dos en `net`), `defense` (los dos en `defense`), `mixed` en otro caso, y sin dato si a
+  alguno le falta posición. Una transición exige que el estado nuevo dure ≥ `min_dwell_s` (segundos con `t` real,
+  declarado en la salida) y su instante es el primer fotograma de ese estado; lo más corto suma al estado vigente,
+  así que el tiempo por estado casa con la lista de transiciones. Los fotogramas sin dato se cuentan aparte, no suman
+  a ningún estado ni a la permanencia y son transparentes: un hueco no crea ni borra una transición. Cambiar la regla
+  (banda espacial en los límites, filtro de mayoría) es decisión del PO. — `src/padel/analytics/positioning.py`;
+  T-014. — Violación: una permanencia en fotogramas fijos, fronteras de zona copiadas, un hueco que parte un estado en
+  dos transiciones, fotogramas sin dato sumados a un estado o a la permanencia, o un tiempo por estado contado con el
+  estado crudo mientras las transiciones usan el confirmado.
 
 ## Datos y etapas
 
