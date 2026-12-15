@@ -271,6 +271,22 @@ def test_t027_sc3_integrator_branch_with_k_zero_matches_exact_truth():
     assert n_events > 100 and n_rolling >= 1, (n_events, n_rolling)
 
 
+def test_t027_sc4_corner_camera_sees_the_four_corners_and_is_calibrable():
+    """SC4: `Camera.corner()` proyecta las 4 esquinas del suelo dentro de 1280×720 con ≥ 20 px de margen y
+    delante de la cámara, su centro está a ≥ 2 m del de `default()` y la calibración desde sus puntos de
+    referencia recupera C (≤ 1 cm) y la focal (≤ 0,1 %)."""
+    cam = Camera.corner()
+    corners = np.array([[0, 0, 0], [COURT_WIDTH, 0, 0], [0, COURT_LENGTH, 0], [COURT_WIDTH, COURT_LENGTH, 0]], float)
+    uv = cam.project(corners)
+    depth = ((corners - cam.C) @ cam.R.T)[:, 2]
+    margin = min(uv[:, 0].min(), uv[:, 1].min(), cam.width - uv[:, 0].max(), cam.height - uv[:, 1].max())
+    assert margin >= 20.0 and np.all(depth > 0), (margin, depth)
+    assert np.linalg.norm(cam.C - Camera.default().C) >= 2.0
+    pc = CourtCalibration.from_points(cam.reference_image_points(), (1280, 720)).camera()
+    assert np.linalg.norm(pc.C - cam.C) <= 0.01
+    assert abs(pc.K[0, 0] - cam.K[0, 0]) / cam.K[0, 0] <= 1e-3
+
+
 def test_t027_drag_decelerates_and_keeps_court_bounds():
     """Con arrastre la pelota llega menos lejos que sin él y sigue dentro de la pista (esquinas incluidas)."""
     _, free, _ = simulate_ball([5, 2, 1.0], [0, 20, 3], 0.6)

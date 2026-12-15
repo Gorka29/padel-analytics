@@ -50,6 +50,25 @@ class Camera:
         K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
         return cls(K=K, R=R, C=C)
 
+    @classmethod
+    def corner(cls) -> Camera:
+        """Segunda cámara (T-027): en el poste de la esquina cercana izquierda, 1,5 m fuera del lateral, 4 m
+        detrás del fondo y 6,5 m de alto, mirando a (4; 6; 0) (inclinación 29,7°). Misma K que `default()`.
+
+        Rompe la simetría de `default()` (centrada en x = 5) y deja la pared izquierda casi de canto. Proyecta
+        las 4 esquinas del suelo dentro de la imagen con ≥ 29 px de margen; su centro óptico está a 6,6 m del
+        de `default()`."""
+        C = np.array([-1.5, -4.0, 6.5])
+        target = np.array([4.0, 6.0, 0.0])
+        f = np.array(target - C)
+        f /= np.linalg.norm(f)
+        right = np.cross(f, [0, 0, 1.0])
+        right /= np.linalg.norm(right)
+        down = np.cross(f, right)
+        R = np.vstack([right, down, f])
+        K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
+        return cls(K=K, R=R, C=C)
+
     def rotated(self, pan_deg: float = 0.0, tilt_deg: float = 0.0) -> Camera:
         """Copia de la cámara girada por su centro óptico (misma `K` y `C`), para simular que se mueve.
 
