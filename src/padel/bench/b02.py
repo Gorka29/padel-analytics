@@ -462,6 +462,21 @@ def swap_geo_verdict(off: list[dict[str, Any]], on: list[dict[str, Any]]) -> dic
                 reasons.append(f"{cell}: {label} distinto o ausente entre brazos")
         for arm, r in (("off", a), ("on", b)):
             reasons += _swap_status_reasons(r, f"{cell} {arm}")
+    for cell in cells:  # los valores que usa la regla deben existir y ser finitos (un NaN haría pasar R3 en silencio)
+        for arm in arms:
+            r = arms[arm][cell]
+            try:
+                p = r["tracker_diag"]["idsw_pairs_tramos"]["companeros"]
+                if isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p):
+                    raise ValueError(p)
+            except (KeyError, TypeError, ValueError):
+                reasons.append(f"{cell} {arm}: idsw_pairs_tramos.companeros ausente o no finito")
+            try:
+                v = r["metrics"][SWAP_IDF1_KEY]["value"]
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise ValueError(v)
+            except (KeyError, TypeError, ValueError):
+                reasons.append(f"{cell} {arm}: {SWAP_IDF1_KEY} ausente o no finito")
     if reasons:
         return {"verdict": "no_decidible", "reasons": reasons}
     table, fails = [], []

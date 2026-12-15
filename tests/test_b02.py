@@ -809,8 +809,13 @@ def test_sc_c1_c2_score_swap_geo_dos_brazos_conviven(pt_env, monkeypatch):
             assert r["status_checks"]["incomplete"] == [manm.REASON_NO_PHASH]
             assert set(r["tracker_diag"]["idsw_pairs_tramos"]) == {"companeros", "rivales"}
             assert r["control_f"]["applies"] is (r["b_y"] == 20.0) and r["control_c"]["applies"] is (r["b_y"] == 20.0)
-    dflt = pt_env.tmp / "res-t259-default"
+    dflt, dflt2 = pt_env.tmp / "res-t259-default", pt_env.tmp / "res-t259-default2"
     assert script.main(_score_args(pt_env, dflt)) == 0
+    assert script.main(_score_args(pt_env, dflt2)) == 0  # SC-c2: dos `score` sin --swap-geo, mismos bytes
+    fa = sorted(p.name for p in dflt.iterdir())
+    assert fa == sorted(p.name for p in dflt2.iterdir()) and len(fa) == 2
+    for n in fa:
+        assert (dflt / n).read_bytes() == (dflt2 / n).read_bytes()
     rows = [json.loads(p.read_text()) for p in dflt.iterdir()]
     assert len(rows) == 2 and {r["model"]["name"] for r in rows} == {"padel-tracker"}
     default = inspect.signature(PlayerTracker).parameters["swap_geo"].default
@@ -911,6 +916,28 @@ def test_sc_v6_las_filas_de_b_y_estimado_no_deciden():
         off.append(_vrow(clip, "cero", "off", p=0, idf1=0.9, b_y=19.0))
         on.append(_vrow(clip, "cero", "on", p=5, idf1=0.5, b_y=19.0))
     assert b02.swap_geo_verdict(off, on)["verdict"] == "encender"
+
+
+def test_sc_v7_idf1_nan_o_pares_ausentes_son_no_decidibles():
+    c1, c2 = CELLS[0], CELLS[4]
+    base = {(c1, "on"): {"p": 1}}
+    off, on = _arms(override=base)
+    assert b02.swap_geo_verdict(off, on)["verdict"] == "encender"
+    nan = float("nan")
+    cases = {
+        "track_IDF1[tramos,excl15] ausente o no finito": [
+            {(c2, "on"): {"idf1": nan}}, {(c2, "on"): {"idf1": None}},
+            {(c2, "off"): {"idf1": float("inf")}}, {(c2, "on"): {"metrics": {}}}],
+        "idsw_pairs_tramos.companeros ausente o no finito": [
+            {(c2, "on"): {"tracker_diag": {"tracker_config": {"swap_geo": True}}}},
+            {(c2, "off"): {"tracker_diag": {"tracker_config": {"swap_geo": False},
+                                            "idsw_pairs_tramos": {"companeros": None}}}}],
+    }
+    for motivo, variants in cases.items():
+        for ov in variants:
+            v = b02.swap_geo_verdict(*_arms(override={**base, **ov}))
+            assert v["verdict"] == "no_decidible", ov
+            assert any(motivo in r for r in v["reasons"]), (motivo, v["reasons"])
 
 
 def test_decide_cli_imprime_tabla_y_veredicto_y_sale_con_el_codigo(tmp_path, capsys):
