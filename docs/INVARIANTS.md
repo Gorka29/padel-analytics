@@ -116,6 +116,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   T-014. — Violación: una permanencia en fotogramas fijos, fronteras de zona copiadas, un hueco que parte un estado en
   dos transiciones, fotogramas sin dato sumados a un estado o a la permanencia, o un tiempo por estado contado con el
   estado crudo mientras las transiciones usan el confirmado.
+- **Métricas tácticas de pareja** — la región de un jugador sale de su distancia a la red `d = |y − NET_Y|` con
+  umbrales `near_m`/`far_m` (no de `zone_of`: son otra partición y se nombran distinto, `too_close`/`ideal`/`back`); la
+  cuerda es `|xₐ − x_b|` sólo en fotogramas con posición de los dos; un desplazamiento conjunto exige que los dos
+  tengan velocidad lateral `≥ joint_speed` en el mismo sentido, con la velocidad de T-011 (recta en ventana en
+  segundos sobre `t` real, por tramo, sin cruzar cortes; un tramo de un fotograma no tiene velocidad y se cuenta
+  aparte). Los fotogramas sin posición (o sin velocidad) no suman a ninguna región, estado de cuerda ni conjunto y se
+  cuentan; un porcentaje sin denominador es `None`. Todos los umbrales salen en la salida. El modo de pareja se copia
+  de `pair_positioning` sin recalcular. — `src/padel/analytics/tactics.py`; T-025. — Violación: regiones con
+  `zone_of` o umbrales a fuego, una separación o un conjunto con un compañero ausente, una velocidad por diferencia
+  entre tramos, ventana en fotogramas fijos, un 0 % donde no hay dato o un modo recalculado.
 
 ## Pelota y rallies
 
@@ -136,6 +146,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (decisión del PO). — `src/padel/tracking/ball_events.py`, `_chain_kernel.py`; T-027, ADR-028. — Violación: cambiar
   la salida con `EventParams()`, leer k de `padel.sim` o de `sim_truth`, publicar ŝ o c, encenderlo por defecto sin
   esa medida, o tocar `fit_chain_kernel` para el arrastre.
+- **Detección de puntos** — un punto es un segmento de `segment_rallies` (mismo inicio, cierre y recuento; los puntos no
+  cambian la segmentación); su fin, causa y mitad que pierde salen sólo de los eventos de `[start, closed_at]` con la
+  regla de la lista cerrada que lo decide y su evidencia (`observed` / `extrapolated` / `inferred` / `none`). Pierde la
+  mitad de los dos botes (doble bote), la mitad donde cae la pelota junto a la red (red), la contraria a la pared
+  (pared directa) o la del último golpe (fuera); la pareja sale de la entrada «qué pareja ocupa cada mitad», nunca de
+  `player`. Con una ambigüedad declarada (un solo bote del receptor, fin sin eventos ni pelota, `no_hit_long` sin
+  candidato, eventos incoherentes) o mitad o pareja desconocida, el ganador es `unknown`, nunca se adivina. Los
+  supuestos físicos (restitución, cota de altura del golpe, caída desde la red) sólo eligen entre hipótesis de fecha y
+  nunca salen como medidas; la presencia de pelota sólo desempata «fuera» frente a «pérdida», nunca fecha un fin. —
+  `src/padel/analytics/points.py`; T-022. — Violación: un ganador emitido en una ambigüedad declarada, una altura o
+  velocidad 3D en la salida, un fin fechado con la última pelota vista, umbrales en fotogramas, cambiar los segmentos
+  de T-026 o leer `sim_truth`.
 
 ## Datos y etapas
 

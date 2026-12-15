@@ -1547,7 +1547,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) Salida por jugador (golpes, velocidad media/máx. estimadas, golpes por celda) y lista de golpes, determinista y
   serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es
   alcanzable, lo dice con la medida y el PO decide.
-- [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
+- [x] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
   **Pendiente heredado de T-026 (PO, groom 2026-12-15):** con eventos degradados (escenario (b) de T-026: partidos
   0–9, degradaciones `rep` 0–4), el 22,7 % de los rallies pierde el evento que fecha el fin (2.º bote, pared, bote tras
@@ -1593,7 +1593,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
   golpes realistas pasa de 45 % (2D actual) a 99 % de botes y de 48 % a 99 % de paredes.
-- [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
+- [x] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.
   **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible (sustituye a la línea de arriba).
