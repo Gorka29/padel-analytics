@@ -602,9 +602,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-028 — Arrastre del aire conocido y linealizado por tramo en la cadena de arcos, apagado por defecto (T-027)
 
-- **Estado:** propuesta (diseño T-027, 2026-12-15; pendiente de que el PO elija la opción A de
-  `docs/designs/T-027.md`, porque el criterio de T-027 prescribe otro arreglo). Amplía ADR-005 («arcos con sólo
-  gravedad») y se apoya en ADR-012. (Si al integrar `main` el número está ocupado, se renumera.)
+- **Estado:** aceptada (diseño T-027, 2026-12-15; el PO eligió la opción A en el groom del 2026-12-15 y el criterio
+  (c) de T-027 en el ROADMAP prescribe ya este arreglo). Amplía ADR-005 («arcos con sólo gravedad») y se apoya en
+  ADR-012. (Si al integrar `main` el número está ocupado, se renumera.)
 - **Contexto:** con arrastre cuadrático realista en el simulador (Cd 0,55, 57 g, 6,5 cm, ρ 1,2 → k = 0,0192 m⁻¹) el
   detector de T-003 cae a ~55 % de botes y ~95 falsos positivos en 80 golpes. Una aceleración horizontal libre por
   tramo recupera los botes pero no es identificable frente a la pared del fondo lejano: paredes 79–82 % y 16–17 FP
@@ -620,4 +620,5 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   12–15 FP. Encenderlo por defecto exige medida con vídeo real (tarea nueva al cerrar T-027). CPU medida 0,33–0,37 s
   por golpe con arrastre (≤ 0,5 de T-028).
 - **Cómo revertirla:** `drag_k = 0` (ya es el defecto); quitar `fit_chain_drag_kernel` y su despacho.
-- **Evidencia:** tabla «Por qué está bloqueado» y escenarios SC5–SC10 de `docs/designs/T-027.md`.
+- **Evidencia:** tabla «Base medida: prototipo del TL» y escenarios SC5–SC10 de `docs/designs/T-027.md`; cifras
+  definitivas en `docs/progress/T-027.md`.

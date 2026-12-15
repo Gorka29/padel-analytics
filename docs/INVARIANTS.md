@@ -128,6 +128,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   desconocida no se reparte a una mitad. — `src/padel/analytics/rallies.py`; T-026. — Violación: fechar el fin con el
   instante de cierre o con la última pelota vista, umbrales en fotogramas, sumar golpes inferidos a `n_hits` o leer
   `sim_truth`.
+- **Arrastre del aire en el modelo de arcos** — **apagado por defecto** (`EventParams().drag_k == 0`): con la
+  configuración por defecto el ajuste de la cadena de arcos es el de sólo gravedad, por el núcleo de antes de T-027, y
+  la salida de `track_ball` no cambia. Encendido, k es una constante conocida que vive en `padel.court`
+  (`BALL_DRAG_K`), la rapidez por tramo y su c son hipótesis internas del ajuste (nunca se publican como velocidad 3D)
+  y no se añaden incógnitas al BIC. Encenderlo por defecto exige medida con vídeo real y la robustez a k desconocido
+  (decisión del PO). — `src/padel/tracking/ball_events.py`, `_chain_kernel.py`; T-027, ADR-028. — Violación: cambiar
+  la salida con `EventParams()`, leer k de `padel.sim` o de `sim_truth`, publicar ŝ o c, encenderlo por defecto sin
+  esa medida, o tocar `fit_chain_kernel` para el arrastre.
 
 ## Datos y etapas
 
