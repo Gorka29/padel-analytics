@@ -1547,7 +1547,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) Salida por jugador (golpes, velocidad media/máx. estimadas, golpes por celda) y lista de golpes, determinista y
   serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es
   alcanzable, lo dice con la medida y el PO decide.
-- [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
+- [x] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
   **Pendiente heredado de T-026 (PO, groom 2026-12-15):** con eventos degradados (escenario (b) de T-026: partidos
   0–9, degradaciones `rep` 0–4), el 22,7 % de los rallies pierde el evento que fecha el fin (2.º bote, pared, bote tras
