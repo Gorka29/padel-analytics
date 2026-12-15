@@ -610,6 +610,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) Si se enciende: el (a) de T-253 se reescribe en el diseño, los barridos de (SE) antes/después y la batería
   «límites conocidos» de T-253 se re-anotan con la nueva configuración por defecto, y `docs/INVARIANTS.md`/ADR-024
   pasan a «encendida por defecto». Confirmarlo con partidos propios (T-120) queda para cuando existan.
+  **Sprint 25 (PO, 2026-12-15):** entra. Su dependencia T-258 se mergeó en el sprint 24 (PR #149). Precisión de (a),
+  por la nota final de `docs/progress/T-258.md`: si el manifiesto sigue sin control pHash, los JSON de B-02 salen con
+  `"status": "incomplete"`; vale para esta decisión porque es una comparación pareada (mismo manifiesto, mismas
+  detecciones con su SHA-256, sólo cambia `swap_geo`), siempre que el diario lo declare y no se publique como línea
+  base. La regla de (b) no cambia. Si se enciende por defecto, toca `players.py`: ninguna otra tarea del sprint 25 lo
+  toca.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
@@ -1424,6 +1430,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) En `rally()` sin ruido, separación media y área de cada pareja coinciden con las calculadas sobre la verdad a
   ±1 %. Determinista y serializable a JSON (la consume T-015).
 - [ ] T-014 — Posicionamiento ofensivo/defensivo por pareja (ambos en red / mixto / ambos al fondo) y transiciones (deps: T-012)
+  **Sprint 25 (PO, 2026-12-15):** criterio medible. Es la última pieza de F1 antes del informe (T-015 depende de
+  T-011–T-014) y la base de T-025. CPU pura, módulo nuevo en `src/padel/analytics/`; reutiliza `zone_labels` de
+  `heatmap.py` (T-012) y no toca `players.py`, `smoothing.py` ni `tests/player_scenarios.py` (se usa, no se modifica).
+  Mismas convenciones que T-011–T-013: 25 fps, «con ruido» = 2 px en las detecciones y trayectoria pasada por
+  `padel.tracking.smoothing` (T-010), semillas 0–4. Definición: zona de cada jugador = `padel.court.zone_of`
+  (`net` / `transition` / `defense`); estado de la pareja en un fotograma = `ataque` si los dos están en `net`,
+  `defensa` si los dos están en `defense`, `mixto` en otro caso; `sin dato` si a alguno le falta posición (ni
+  presente ni interpolado). Una transición es un cambio de estado que dura al menos `min_dwell_s` (configurable, por
+  defecto 0,5 s; lo más corto no cuenta como estado nuevo); el instante de la transición es el primer fotograma del
+  estado nuevo. Criterio:
+  (a) Trayectorias construidas para T1 (mitad cercana) y T2 (lejana) que pasan tiempos conocidos en `ataque`,
+  `mixto` y `defensa` (al menos 4 transiciones por pareja, cada estado ≥ 2 s, jugadores a 1–4 m/s): sin ruido,
+  tiempo por estado a ±1 fotograma (40 ms), transiciones exactas (mismo orden y origen → destino) con su instante a
+  ±1 fotograma. Con ruido: tiempo por estado a ±3 % del tiempo total, el mismo número y orden de transiciones, y cada
+  instante a ±0,2 s.
+  (b) Pareja parada 10 s con ruido, con cada jugador a ≥ 0,5 m de cualquier límite de zona, en cada uno de los tres
+  estados y en las dos mitades: 0 transiciones y ≥ 98 % del tiempo en el estado correcto.
+  (c) Huecos: los fotogramas `sin dato` no suman a ningún estado y la salida dice cuántos hay; tiempo por estado +
+  `sin dato` = tiempo total a ±1 fotograma. Un hueco no crea ni borra una transición por sí solo (prueba con un hueco
+  de 1 s en mitad de un estado estable).
+  (d) En `rally(fps=25)` sin ruido, tiempo por estado y transiciones de cada pareja iguales a los calculados sobre la
+  verdad (±1 fotograma). Salida por pareja (segundos y % por estado, lista de transiciones con instante, origen y
+  destino), determinista y serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate.
+  Si el TL mide que algún umbral con ruido no es alcanzable (como pasó en T-011–T-013 por la deriva de T-010), lo dice
+  con la medida y el PO decide.
 - [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014)
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
@@ -1445,6 +1476,35 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   rallies a 1 px de ruido (dato para T-021/T-027, sin umbral); generar un rally tarda < 1 s en CPU y los tests
   nuevos suman < 20 s en el gate (no agravar T-257).
 - [ ] T-021 — Golpes por jugador, velocidad estimada y zonas de impacto (rejilla por mitad) (deps: T-020)
+  **Sprint 25 (PO, 2026-12-15):** criterio medible. CPU pura, módulo nuevo en `src/padel/analytics/`; consume una
+  lista de eventos de pelota (golpe, bote, pared, con instante y posición) y las posiciones en pista de P1–P4, venga
+  de donde venga; no toca `sim.py`, `ball.py` ni `ball_events.py`. **La lógica se mide separada del detector de
+  pelota**: el detector de T-003 sólo acierta ~35 % de los golpes en rallies completos (`docs/progress/T-020.md`,
+  SC10), así que exigirle aquí un umbral extremo a extremo mediría el detector, no esta tarea. Escenario:
+  `simulate_rally` (T-020), semillas 0–99, 25 fps. «Eventos de la verdad» = los `hit`/`bounce`/`wall` de
+  `Rally.events`; «jugadores con ruido» = posiciones de la verdad de cada jugador proyectadas con 2 px de ruido y
+  pasadas por `padel.tracking.smoothing` (identidad dada: no se usa el tracker, cuyos cruces el simulador de rallies
+  no modela). Criterio:
+  (a) Asignación del golpe a un jugador sólo con el instante del golpe y las posiciones (sin leer `player` de la
+  verdad): con jugadores sin ruido, el jugador correcto en ≥ 99 % de los golpes de las 100 semillas; con jugadores con
+  ruido y el instante del golpe desplazado ±2 fotogramas, ≥ 95 %. Los golpes sin jugador posible (ninguno a menos de
+  un radio configurable, por defecto 2 m) quedan «sin asignar» y se cuentan, nunca se reparten a la fuerza.
+  (b) Velocidad horizontal media estimada de cada golpe = distancia en el suelo entre el punto del golpe (posición del
+  jugador que golpea) y el siguiente evento con posición en el suelo o en la pared (bote, pared o golpe siguiente),
+  dividida por el tiempo entre ambos; se compara con la misma magnitud calculada con la pelota de la verdad (`xyz` de
+  los dos eventos). Con eventos de la verdad y jugadores sin ruido, mediana del error relativo ≤ 10 %; añadiendo
+  ruido gaussiano de σ = 0,2 m a las posiciones de botes y paredes y jugadores con ruido, mediana ≤ 15 % y p90 ≤ 35 %.
+  La salida y el docstring la llaman «velocidad horizontal media estimada» (m/s y km/h), nunca velocidad de salida
+  ni 3D (CLAUDE.md).
+  (c) Zonas de impacto: rejilla por mitad de 3 franjas de `padel.court.zone_of` (`net` / `transition` / `defense`) ×
+  2 lados (x < 5 / x ≥ 5) = 6 celdas por mitad, con la posición del jugador al golpear. Con jugadores con ruido, celda
+  correcta en ≥ 95 % de los golpes; por jugador, la suma de golpes por celda = sus golpes asignados.
+  (d) Extremo a extremo con el detector de T-003 sobre las 20 semillas de SC10 de T-020 (1 px, `drop` 0, mismo
+  protocolo que `scripts/experiments/rally_events_eval.py`): se miden y anotan en `docs/progress/T-021.md` precisión
+  y recall de golpes con el jugador correcto, sin umbral (dato para T-027).
+  (e) Salida por jugador (golpes, velocidad media/máx. estimadas, golpes por celda) y lista de golpes, determinista y
+  serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es
+  alcanzable, lo dice con la medida y el PO decide.
 - [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
 - [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
@@ -1456,6 +1516,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.
 - [ ] T-026 — Inicio y fin de rally por reglas de tiempo (fin tras 2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe) como base de T-022 (deps: T-020)
   Criterio en rallies simulados con huecos de detección: ≥ 95 % de rallies segmentados con ±0,5 s.
+  **Sprint 25 (PO, 2026-12-15):** criterio medible (sustituye a la línea de arriba). Va antes que T-022, que la usa.
+  CPU pura, módulo nuevo (`src/padel/analytics/` o `tracking/`, lo decide el TL). Entrada: eventos de pelota (golpe,
+  bote, pared, con instante) y presencia de pelota por fotograma, vengan de donde vengan; reglas del título con los
+  umbrales configurables (2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe). Como en T-021, **la lógica se mide
+  separada del detector de pelota** (el de T-003 sólo acierta ~35 % de los golpes en rallies, `docs/progress/T-020.md`).
+  «Partido sintético» = 10 rallies de `simulate_rally` (T-020) de semillas consecutivas a 25 fps, separados por pausas
+  de 8–25 s sorteadas con semilla, sin golpes y con la pelota ausente salvo detecciones falsas sueltas en el 1 % de los
+  fotogramas de pausa; se construye en los tests o en un generador nuevo, sin cambiar la verdad de `simulate_rally` para
+  una semilla (tests de T-020 en verde, `SIM_VERSION` igual). Verdad de cada rally: inicio = primer golpe (saque), fin
+  = `t_end` (evento `end`). Partidos sintéticos 0–9 (100 rallies). Criterio:
+  (a) Con los eventos de la verdad y la pelota de las detecciones de `simulate_rally` con `drop` = 0,1: ≥ 95 % de los
+  rallies con inicio y fin a ±0,5 s; ningún rally partido en dos ni dos rallies fundidos.
+  (b) Eventos degradados como los de un detector real: 10 % de los golpes (salvo el saque) y 20 % de los botes y
+  paredes quitados al azar, el resto desplazado ±2 fotogramas, y un golpe falso por cada 10 rallies dentro de las
+  pausas: ≥ 90 % de los rallies con inicio y fin a ±0,5 s, y número de rallies detectados = 100 ± 3.
+  (c) Extremo a extremo con el detector de T-003 (`track_ball`) sobre las 20 semillas de SC10 de T-020 (1 px, `drop` 0),
+  encadenadas como arriba: se mide y anota en `docs/progress/T-026.md` el % de rallies a ±0,5 s, sin umbral (dato para
+  T-027).
+  (d) Salida por rally (inicio, fin, regla que lo cerró, nº de golpes), determinista y serializable a JSON (la consumen
+  T-022 y T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable (p. ej. el fin a ±0,5 s
+  con botes perdidos), lo dice con la medida y el PO decide.
 - [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
@@ -2138,6 +2219,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) el cambio va a `scripts/harness/proposed/` (o al borrador de `guard_drafts/` si T-152 aún no está aplicada)
   y no se aplica: lo aplica una persona con `apply_guard_update.sh`; `docs/harness/METHODOLOGY.md` dice que la
   `HUMAN-DECISION` sólo se escribe desde la web de GitHub o una terminal fuera de Claude.
+  **Sprint 25 (PO, 2026-12-15):** entra. Sus dependencias (T-260, T-152) están `[x]`. El equipo la puede hacer porque
+  nada se aplica: como en T-152, el agente no puede escribir en `proposed/`, así que el cambio va sobre el borrador
+  `scripts/harness/guard_drafts/guard_bash.py` (hoy el de T-152, pendiente de que una persona lo promueva:
+  `doctor.py` da `WARN guard-draft-pending`) y los tests del (a) comparan con la guarda activa de `main`
+  (`scripts/harness/hooks/`). Si la persona promueve el borrador de T-152 mientras tanto, el desarrollador fusiona
+  `main` y parte de `proposed/` para el borrador nuevo. Toca sólo el harness (borrador, tests y METHODOLOGY): no
+  choca con el resto del sprint.
 - [x] T-232 — gpuq: estabilizar `test_sc7b_filas_de_ayer_no_cuentan` (fallo intermitente) (deps: —)
   Alta (PO, 2026-12-08, SCRUM-127): fuera del sprint 15; entra en un sprint por el PO.
   Hecho (desarrollador, 2026-12-08): causa en la fijación (tope de 0,2 s con lanzamiento contado dentro; con carga
@@ -2366,7 +2454,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
 - [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
-- [~] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
+- [ ] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
   resultado que el lector actual en un test de ida y vuelta.
@@ -2380,6 +2468,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `.gz`** (< 10 s): con la máquina cargada (load 20-60 en 10 núcleos) dio 6,1-25 s de pared y ~7,5 s de CPU; el
   `.jsonl` (4,2 s) y la memoria (326 MB, pico `tracemalloc` en macOS) sí cumplen. Repetir
   `scripts/experiments/detections_columns_perf.py` sin carga y pasar a `[x]` si el `.gz` < 10 s.
+  **Aclaración del criterio (PO, cierre del sprint 24, 2026-12-15): el tiempo es tiempo de CPU, no de pared.** Vuelve
+  a `[ ]` y entra en el sprint 25. Motivo: los carriles comparten la máquina (load 20–60 en 10 núcleos) y el mismo
+  código dio de 6,1 a 25 s de pared en el `.gz`; esperar a una máquina libre deja la tarea esperando a una persona
+  sin que el código cambie. El lector es de un solo hilo, así que en una máquina libre la pared ≈ CPU + E/S, y la
+  carga ajena no rebaja la CPU (si acaso la sube por caché y frecuencia): es la vara más estable y no más blanda.
+  Criterio de tiempo vigente (sustituye a «< 10 s» y a la precisión de arriba en lo que toca al tiempo): con
+  `scripts/experiments/detections_columns_perf.py --repeats 3` sobre el código de `main` (SHA en el diario), fichero
+  de 162.000 fotogramas, cada lector en un proceso aparte: **mediana del tiempo de CPU de la lectura (user + sys,
+  `time.process_time`, la «CPU mediana» que imprime el script) < 10 s** para `.jsonl` y para `.jsonl.gz`. La pared y el load average de cada tirada se anotan en `docs/progress/T-029.md`
+  como información, sin umbral. Memoria (< 500 MB, pico `tracemalloc`) y equivalencia con el lector de filas no
+  cambian. Si la CPU mediana del `.gz` da ≥ 10 s, la tarea vuelve a `[~]` con las cifras. Medido ya en la ronda de
+  revisión (máquina cargada): CPU del `.gz` 7,62 y 7,53 s de mediana; hay que repetirlo sobre `main` para cerrar.
 - [ ] T-036 — Audio: extraer chasquidos de pala (subida brusca por encima de 6 kHz) del vídeo o del stream a `detections.jsonl` (deps: T-005, T-032) #human
   Bloqueado por decisión de hardware (micrófono). Riesgo: pistas contiguas. Antes de implementar,
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
