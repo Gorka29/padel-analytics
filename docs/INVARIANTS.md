@@ -73,6 +73,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   subir un techo de la batería «límites conocidos» sin decisión del PO, intercambiar con los dos juntos en un extremo
   de la ventana (paradas, «coinciden»), ventanas o mínimos en fotogramas fijos, saltarse la decisión de apariencia
   tras una corrección geométrica, o usar posiciones interpoladas o predichas como medidas.
+- **Cobertura de pareja** — la cobertura de una pareja es el área (m²) del casco convexo literal de las posiciones
+  suavizadas (punto de apoyo) de los dos compañeros en el periodo; la separación sólo se mide en fotogramas con
+  posición de los dos. Con ruido de detección el casco se sobrestima (toma el punto más exterior en cada dirección):
+  la salida lo declara (`area_bias`) y se presenta como cobertura aproximada. Cambiar la definición (casco de
+  posiciones filtradas, cuantiles) o corregir el sesgo exige decisión del PO y medida. — `src/padel/analytics/pairs.py`;
+  T-013. — Violación: presentar el área como medida exacta, un casco calculado en silencio sobre posiciones filtradas
+  o recortadas, o una separación con un compañero ausente.
 
 ## Datos y etapas
 

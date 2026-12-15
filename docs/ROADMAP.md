@@ -1395,7 +1395,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   lejano incluido): ≥ 95 % del tiempo en esa celda (medido peor 99,2 %).
   (d) Posiciones fuera de la pista (margen de pared) se recortan a la celda de borde sin perderse ni romper; salida
   determinista y serializable a JSON (la consume T-015).
-- [ ] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010)
+- [x] T-013 — Separación entre compañeros y cobertura de pista (área del casco convexo por pareja) (deps: T-010)
   **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
