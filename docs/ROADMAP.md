@@ -1654,7 +1654,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Salida por rally (inicio, fin, regla que lo cerró, nº de golpes), determinista y serializable a JSON (la consumen
   T-022 y T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable (p. ej. el fin a ±0,5 s
   con botes perdidos), lo dice con la medida y el PO decide.
-- [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
+- [x] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
   Criterio: criterio de T-003 con arrastre realista (Cd≈0,55, pelota de 57 g y 6,5 cm) y con 2 cámaras distintas.
@@ -1698,6 +1698,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   detector sin defensa sabiendo cómo arreglarlo). Riesgo aceptado: el modelo supone k conocido (lo comparte con el
   simulador, como la gravedad); con k a ±25 % el TL midió FP 12–15 (> 4). Por eso va apagado por defecto, y la tarea
   nueva de cierre (regla 6) incluye la robustez a k desconocido con esa cifra y la decisión de encenderlo con vídeo real.
+  **Cerrada (2026-12-15, `docs/progress/T-027.md`, ADR-028).** Medido con el script `ball_events_drag_eval.py` (80
+  golpes, semillas 0–3): con arrastre en el simulador y `EventParams(drag_k=BALL_DRAG_K)`, cámara por defecto / esquina:
+  botes 100 % / 100 %, error 0,025 / 0,025 m, error temporal máx 0,45 / 0,66 f, paredes 94,4 % / 96,6 %, FP 1 / 0,
+  CPU/golpe 0,31 / 0,26 s. El detector tal cual (gravedad sola) da botes 56,2 % / 55,0 % y FP 97 / 93. Sin arrastre en el
+  simulador no cambia nada con `EventParams()` (huellas SHA-256 de `origin/main`). Lo que queda fuera (tarea nueva
+  propuesta, sin alta en Jira todavía): `docs/progress/T-027.md`, «Propuesta de tarea nueva».
 - [x] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
   Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s

@@ -1,6 +1,8 @@
 """Eventos de pelota (bote / pared / golpe) con un modelo balístico por tramos (ADR-005).
 
-Entre dos contactos la pelota sigue un arco con sólo gravedad. Con la cámara completa
+Entre dos contactos la pelota sigue un arco con sólo gravedad (por defecto; con `EventParams.drag_k` > 0, T-027
+y ADR-028, un arrastre cuadrático CONOCIDO linealizado por tramo: v̇ = −c·v − g·ẑ con c = k·ŝ y ŝ la rapidez media
+del tramo, sin incógnitas nuevas). Con la cámara completa
 derivada de la calibración del suelo:
 
 * un arco 3D *libre* está mal condicionado (la gravedad apenas fija la profundidad), pero
@@ -35,7 +37,7 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 
 from padel.court import COURT_LENGTH, COURT_WIDTH, G, PinholeCamera
-from padel.tracking._chain_kernel import fit_chain_kernel
+from padel.tracking._chain_kernel import fit_chain_drag_kernel, fit_chain_kernel
 
 # plano: (eje normal, valor, signo de la normal hacia dentro de la pista)
 PLANES: dict[str, tuple[int, float, int]] = {
@@ -189,6 +191,27 @@ class EventParams:
     # se recalcula). Medido hasta 85 871 entradas por tramo (outliers=3; SC7 de T-212) a ~0,45 KB/entrada
     # (tracemalloc): ~39 MB por tramo y ~90 MB en el tope de 200 k. 0 = sin memoria (referencia).
     cost_memo_max: int = 200_000
+    # T-027 (ADR-028): arrastre cuadrático del aire CONOCIDO, k (m⁻¹; `padel.court.BALL_DRAG_K`), linealizado por
+    # tramo: en cada tramo |v| se aproxima por una constante ŝ (media de Simpson del estado ajustado) y c = k·ŝ.
+    # APAGADO por defecto (0 = el modelo de sólo gravedad de main, por el núcleo de main, bit a bit): con datos
+    # sin arrastre encenderlo es un k erróneo, y en vídeo real k no se conoce (con k a ±25 % el escenario de la
+    # medida da 12-15 falsos positivos en 80 golpes). No añade incógnitas (BIC y g.d.l. no cambian). `drag_iters` =
+    # reajustes con la c actualizada (medido: 1 también cumple, sin ahorrar CPU). Encenderlo por defecto exige
+    # vídeo real y robustez a k desconocido (decisión del PO).
+    drag_k: float = 0.0
+    drag_iters: int = 2
+
+    def __post_init__(self):
+        _check_drag(self.drag_k, self.drag_iters)
+
+
+def _check_drag(drag_k, drag_iters) -> None:
+    """`drag_k` finito y ≥ 0 (m⁻¹) y `drag_iters` entero ≥ 0 (0 = sin reajustes: gravedad sola); si no, ValueError."""
+    if isinstance(drag_k, bool) or not isinstance(drag_k, (int, float, np.integer, np.floating)) \
+            or not (math.isfinite(drag_k) and drag_k >= 0):
+        raise ValueError(f"drag_k debe ser un número finito >= 0, no {drag_k!r}")
+    if isinstance(drag_iters, bool) or not isinstance(drag_iters, (int, np.integer)) or drag_iters < 0:
+        raise ValueError(f"drag_iters debe ser un entero >= 0, no {drag_iters!r}")
 
 
 @dataclass
@@ -207,6 +230,7 @@ class ChainFit:
     rss: float
     n_rows: int
     ok: bool = True
+    drag_c: np.ndarray | None = None  # T-027: c (s⁻¹) usada en cada tramo (len(contacts) + 1); None sin arrastre
 
 
 # ---------------------------------------------------------------- modelo lineal por tramos
@@ -232,19 +256,28 @@ def _encode_contacts(contacts: list[Contact]):
 
 
 def fit_chain(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
-              iters: int = 2, *, P: np.ndarray | None = None) -> ChainFit:
+              iters: int = 2, *, P: np.ndarray | None = None, drag_k: float = 0.0,
+              drag_iters: int = 2) -> ChainFit:
     """Ajusta la cadena de arcos a las observaciones (t, uv) sin NaN; `contacts` ordenados.
 
     Usa el núcleo compilado (`_chain_kernel`, T-028); `_fit_chain_numpy` es la referencia.
-    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces."""
+    `P` (= `cam.P`, contigua) se puede pasar ya calculada: en la búsqueda se llama miles de veces.
+    `drag_k` > 0 (T-027): arrastre conocido linealizado por tramo (`fit_chain_drag_kernel`; referencia
+    `_fit_chain_drag_numpy`); con 0 se llama al núcleo de siempre, sin cambios."""
+    _check_drag(drag_k, drag_iters)
     ct, caxis, cval, ckap = _encode_contacts(contacts)
-    ok, rss, n_rows, pts, vin, vout = fit_chain_kernel(
-        cam.P if P is None else P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
-        ct, caxis, cval, ckap, iters, G)
+    P = cam.P if P is None else P
+    tt, uu = np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float)
+    if drag_k == 0.0:
+        ok, rss, n_rows, pts, vin, vout = fit_chain_kernel(P, tt, uu, ct, caxis, cval, ckap, iters, G)
+        cseg = None
+    else:
+        ok, rss, n_rows, pts, vin, vout, cseg = fit_chain_drag_kernel(
+            P, tt, uu, ct, caxis, cval, ckap, iters, G, float(drag_k), int(drag_iters))
     if not ok:
-        return ChainFit(contacts, np.inf, n_rows, ok=False)
+        return ChainFit(contacts, np.inf, n_rows, ok=False, drag_c=cseg)
     out = [Contact(c.t, c.plane, c.kappa, pts[k], vin[k], vout[k]) for k, c in enumerate(contacts)]
-    return ChainFit(out, rss, n_rows)
+    return ChainFit(out, rss, n_rows, drag_c=cseg)
 
 
 def _fit_cost(P: np.ndarray, t: np.ndarray, uv: np.ndarray, contacts: list[Contact], prm: EventParams):
@@ -253,9 +286,15 @@ def _fit_cost(P: np.ndarray, t: np.ndarray, uv: np.ndarray, contacts: list[Conta
     orden de comprobación sobre los arrays `pts/vin/vout`). `ok` es False si el ajuste falla o algún
     contacto con plano no es válido; entonces `rss` es `inf`. `P` = `cam.P` contigua."""
     ct, caxis, cval, ckap = _encode_contacts(contacts)
-    ok, rss, _n_rows, pts, vin, vout = fit_chain_kernel(
-        P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
-        ct, caxis, cval, ckap, prm.reweight_iters, G)
+    if prm.drag_k == 0.0:
+        ok, rss, _n_rows, pts, vin, vout = fit_chain_kernel(
+            P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
+            ct, caxis, cval, ckap, prm.reweight_iters, G)
+    else:
+        _check_drag(prm.drag_k, prm.drag_iters)  # `prm` es mutable: se revalida aquí (rama con arrastre)
+        ok, rss, _n_rows, pts, vin, vout, _cseg = fit_chain_drag_kernel(
+            P, np.ascontiguousarray(t, dtype=float), np.ascontiguousarray(uv, dtype=float),
+            ct, caxis, cval, ckap, prm.reweight_iters, G, float(prm.drag_k), int(prm.drag_iters))
     if not ok:
         return False, np.inf
     pts, vin, vout = pts.tolist(), vin.tolist(), vout.tolist()
@@ -363,6 +402,139 @@ def _fit_chain_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts
     out = [Contact(c.t, c.plane, c.kappa, Pc @ z + pc, Vc @ z + vc, Vo @ z + vo)
            for c, (Pc, pc, Vc, vc, Vo, vo) in zip(contacts, contact_state)]
     return ChainFit(out, rss, len(rhs))
+
+
+def _e12v(c, tau):
+    """(E1, E2, e^{−cτ}) del arrastre lineal v̇ = −c·v (vectorizado), igual que `_chain_kernel._e12`: serie en
+    x = c·τ si |x| < 1e-3 (con c = 0: E1 = τ, E2 = τ²/2, decaimiento 1) y `expm1` fuera (sin cancelación)."""
+    c, tau = np.broadcast_arrays(np.asarray(c, float), np.asarray(tau, float))
+    x = c * tau
+    ex = np.exp(-x)
+    small = np.abs(x) < 1e-3
+    cs = np.where(small, 1.0, c)
+    e1_big = -np.expm1(-x) / cs
+    e1 = np.where(small, tau * (1.0 - x * (0.5 - x * (1.0 / 6.0 - x / 24.0))), e1_big)
+    e2 = np.where(small, tau * tau * (0.5 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x / 120.0))),
+                  (tau - e1_big) / cs)
+    return e1, e2, ex
+
+
+def _fit_chain_drag_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+                          iters: int = 2, drag_k: float = 0.0, drag_iters: int = 2) -> ChainFit:
+    """Versión de referencia en numpy de `fit_chain(..., drag_k=...)` (T-027, ADR-012): arrastre conocido
+    linealizado por tramo. Mismo esquema que `_fit_chain_numpy` con E1/E2/decaimiento por tramo; c⁰ = 0 y
+    `drag_iters` reajustes con c = k·ŝ (ŝ = media de Simpson de |v| del tramo). Devuelve la c usada."""
+    P = cam.P
+    n_z = _n_unknowns(contacts)
+    m = len(contacts)
+    t_end = float(t[-1])
+
+    def fit_once(cseg: np.ndarray):
+        Pm = np.zeros((3, n_z))
+        Pm[:, 0:3] = np.eye(3)
+        Vm = np.zeros((3, n_z))
+        Vm[:, 3:6] = np.eye(3)
+        seg_start = [float(t[0])]
+        seg_state = [(Pm, np.zeros(3), Vm, np.zeros(3))]
+        cons_rows, cons_rhs, contact_state = [], [], []
+        col = 6
+        for k, c in enumerate(contacts):
+            Pm_s, pb_s, Vm_s, vb_s = seg_state[-1]
+            d = c.t - seg_start[-1]
+            e1, e2, ex = (float(x) for x in _e12v(cseg[k], d))
+            Pc = Pm_s + Vm_s * e1
+            pc = pb_s + vb_s * e1 + np.array([0, 0, -G * e2])
+            Vc = Vm_s * ex
+            vc = vb_s * ex + np.array([0, 0, -G * e1])
+            Vo = np.zeros_like(Vc)
+            vo = np.zeros(3)
+            if c.plane == FREE:
+                Vo[:, col : col + 3] = np.eye(3)
+                col += 3
+            else:
+                axis, value, _ = PLANES[c.plane]
+                cons_rows.append(Pc[axis])
+                cons_rhs.append(value - pc[axis])
+                Vo[axis, col] = 1.0
+                col += 1
+                for i in range(3):
+                    if i != axis:
+                        Vo[i] = Vc[i] * c.kappa
+                        vo[i] = vc[i] * c.kappa
+            contact_state.append((Pc, pc, Vc, vc, Vo, vo))
+            seg_start.append(c.t)
+            seg_state.append((Pc, pc, Vo, vo))
+
+        seg_idx = np.searchsorted(np.array(seg_start[1:]), t, side="right")
+        a = t - np.array(seg_start)[seg_idx]
+        SP, Sp, SV, Sv = (np.array(x) for x in zip(*seg_state))
+        e1, e2, _ex = _e12v(cseg[seg_idx], a)
+        Mx = SP[seg_idx] + SV[seg_idx] * e1[:, None, None]
+        bx = Sp[seg_idx] + Sv[seg_idx] * e1[:, None]
+        bx[:, 2] -= G * e2
+        av_u = uv[:, :1] * P[2] - P[0]
+        av_v = uv[:, 1:2] * P[2] - P[1]
+        rows = np.empty((2 * len(t), n_z))
+        rhs = np.empty(2 * len(t))
+        rows[0::2] = np.einsum("ni,nij->nj", av_u[:, :3], Mx)
+        rows[1::2] = np.einsum("ni,nij->nj", av_v[:, :3], Mx)
+        rhs[0::2] = -(np.einsum("ni,ni->n", av_u[:, :3], bx) + av_u[:, 3])
+        rhs[1::2] = -(np.einsum("ni,ni->n", av_v[:, :3], bx) + av_v[:, 3])
+        if cons_rows:
+            C = np.array(cons_rows)
+            mc = len(C)
+            Q, R = np.linalg.qr(C.T, mode="complete")
+            if np.abs(np.diag(R[:mc])).min() < 1e-12:
+                return None
+            z0 = Q[:, :mc] @ np.linalg.solve(R[:mc].T, np.array(cons_rhs))
+            N = Q[:, mc:]
+        else:
+            z0 = np.zeros(n_z)
+            N = np.eye(n_z)
+        w = np.ones(len(rhs))
+        RN = rows @ N
+        r0 = rhs - rows @ z0
+        for _ in range(iters + 1):
+            y = np.linalg.lstsq(RN * w[:, None], r0 * w, rcond=None)[0]
+            z = z0 + N @ y
+            X = Mx @ z + bx
+            depth = X @ P[2, :3] + P[2, 3]
+            if np.any(depth <= 0.1):
+                if not cons_rows:
+                    depth = np.maximum(depth, 1.0)
+                else:
+                    return None
+            w = np.repeat(1.0 / depth, 2)
+        uvw = X @ P[:, :3].T + P[:, 3]
+        rss = float(np.sum((uvw[:, :2] / uvw[:, 2:3] - uv) ** 2))
+        out = [Contact(c.t, c.plane, c.kappa, Pc @ z + pc, Vc @ z + vc, Vo @ z + vo)
+               for c, (Pc, pc, Vc, vc, Vo, vo) in zip(contacts, contact_state)]
+        vstart = np.array([sv_m @ z + sv_b for (_, _, sv_m, sv_b) in seg_state])
+        return rss, out, vstart, 2 * len(t)
+
+    cseg = np.zeros(m + 1)
+    res = fit_once(cseg)
+    for _ in range(drag_iters):
+        if res is None:
+            break
+        vstart = res[2]
+        edges = [float(t[0]), *(c.t for c in contacts), t_end]
+        cnew = np.empty(m + 1)
+        for s in range(m + 1):
+            d = max(edges[s + 1] - edges[s], 0.0)
+            tot = 0.0
+            for wgt, tau in ((1.0, 0.0), (4.0, 0.5 * d), (1.0, d)):
+                e1, _e2, ex = (float(x) for x in _e12v(cseg[s], tau))
+                v = vstart[s] * ex
+                v[2] -= G * e1
+                tot += wgt * float(np.linalg.norm(v))
+            cnew[s] = drag_k * tot / 6.0
+        cseg = cnew
+        res = fit_once(cseg)
+    if res is None:
+        return ChainFit(contacts, np.inf, 2 * len(t), ok=False, drag_c=cseg)
+    rss, out, _vs, n_rows = res
+    return ChainFit(out, rss, n_rows, drag_c=cseg)
 
 
 def contact_valid(c: Contact, prm: EventParams) -> bool:
@@ -1055,7 +1227,8 @@ class _Segmenter:
             hit = self._fits_memo.get(key)
             if hit is not None:
                 return hit
-        fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters)
+        fit = fit_chain(self.cam, self.tv, self.uvv, contacts, self.prm.reweight_iters,
+                        drag_k=self.prm.drag_k, drag_iters=self.prm.drag_iters)
         dof = 2 * len(self.tv) - _n_unknowns(contacts) - len(contacts)
         res = bool(fit.ok and fit.rss / self.sigma**2 <= self.prm.noise_fit_ratio * dof)
         if cap > 0:
@@ -1407,11 +1580,14 @@ def _segment_run_job(job):
     return _segment_run(*job)
 
 
-def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact]) -> np.ndarray:
+def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],
+                    drag_c: np.ndarray | None = None) -> np.ndarray:
     """Norma (px) del residuo 2D de cada observación respecto a la cadena ajustada (`fit_chain`).
 
     Reconstruye la trayectoria balística por tramos desde `point`/`v_in` (antes del primer contacto) y
-    `point`/`v_out` de cada contacto. Σ r² coincide con `ChainFit.rss`. Exige ≥ 1 contacto ajustado."""
+    `point`/`v_out` de cada contacto. Σ r² coincide con `ChainFit.rss`. Exige ≥ 1 contacto ajustado.
+    Con `drag_c` (`ChainFit.drag_c`, T-027) cada tramo sigue v̇ = −c·v − g·ẑ (c del tramo; antes del primer
+    contacto se retrocede con τ < 0, la solución es la misma): p = p_c + v·E1 − g·ẑ·E2."""
     ct = np.array([c.t for c in contacts])
     k = np.searchsorted(ct, t, side="right") - 1  # contacto anterior (−1: antes del primero)
     pos = np.empty((len(t), 3))
@@ -1421,7 +1597,11 @@ def chain_residuals(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts:
         else:
             c, v = contacts[ki], contacts[ki].v_out
         d = ti - c.t
-        pos[i] = c.point + v * d + np.array([0.0, 0.0, -0.5 * G * d * d])
+        if drag_c is None:
+            pos[i] = c.point + v * d + np.array([0.0, 0.0, -0.5 * G * d * d])
+        else:
+            e1, e2, _ex = (float(x) for x in _e12v(drag_c[ki + 1], d))
+            pos[i] = c.point + v * e1 + np.array([0.0, 0.0, -G * e2])
     h = pos @ cam.P[:, :3].T + cam.P[:, 3]
     return np.linalg.norm(h[:, :2] / h[:, 2:3] - uv, axis=1)
 
@@ -1438,14 +1618,15 @@ def _reject_outliers(cam, tv, uvv, final: ChainFit, prm: EventParams):
         # tramos de ≥ min_side puntos por lado de contacto). Desviación anotada en docs/progress/T-205.md
         if keep.sum() < 4 * prm.min_side:
             break
-        r = chain_residuals(cam, tv[keep], uvv[keep], fit.contacts)
+        r = chain_residuals(cam, tv[keep], uvv[keep], fit.contacts, drag_c=fit.drag_c)
         sigma = max(prm.min_sigma_px, float(np.median(r)) / 1.1774)
         worst = int(np.argmax(r))
         if r[worst] <= prm.outlier_k * sigma:
             break
         trial = keep.copy()
         trial[np.flatnonzero(keep)[worst]] = False
-        refit = fit_chain(cam, tv[trial], uvv[trial], fit.contacts, prm.reweight_iters)
+        refit = fit_chain(cam, tv[trial], uvv[trial], fit.contacts, prm.reweight_iters,
+                          drag_k=prm.drag_k, drag_iters=prm.drag_iters)
         if not refit.ok:
             break
         keep, fit = trial, refit
@@ -1491,7 +1672,7 @@ def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
     contacts, sigma, _seg, tv, uvv = res
     if not contacts:
         return [], sigma
-    final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters)
+    final = fit_chain(cam, tv, uvv, contacts, prm.reweight_iters, drag_k=prm.drag_k, drag_iters=prm.drag_iters)
     if not final.ok:
         return contacts, sigma
     if prm.outlier_k > 0:
@@ -1506,9 +1687,11 @@ def _segment_run(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, fps: float,
                 contacts2, sigma2, seg2, tv2, uvv2 = res2
                 # misma comparación sobre los datos limpios y con el segmentador nuevo (empate → nueva)
                 if seg2.global_cost(contacts2) <= seg2.global_cost(contacts):
-                    final2 = fit_chain(cam, tv2, uvv2, contacts2, prm.reweight_iters) if contacts2 else None
+                    final2 = (fit_chain(cam, tv2, uvv2, contacts2, prm.reweight_iters, drag_k=prm.drag_k,
+                                        drag_iters=prm.drag_iters) if contacts2 else None)
                     if final2 is None:
                         return [], sigma2
                     return (final2.contacts if final2.ok else contacts2), sigma2
-                final = fit_chain(cam, tv2, uvv2, contacts, prm.reweight_iters)
+                final = fit_chain(cam, tv2, uvv2, contacts, prm.reweight_iters, drag_k=prm.drag_k,
+                                  drag_iters=prm.drag_iters)
     return (final.contacts if final.ok else contacts), sigma

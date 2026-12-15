@@ -9,6 +9,8 @@ import time
 
 import numpy as np
 import pytest
+from ball_hashes import combined, rally_hashes, shot_hashes
+from ball_scenarios import shots
 
 from padel.detections_io import (
     DetectionsHeader,
@@ -20,6 +22,7 @@ from padel.detections_io import (
 from padel.sim import (
     END_CAUSES,
     NET_HEIGHT,
+    SIM_VERSION,
     V_RUN,
     Camera,
     Rally,
@@ -463,3 +466,45 @@ def test_sc9_sc9t_veinte_semillas_con_detecciones():
     worst = max(times)
     print(f"SC9t: peor rally {worst:.4f} s, media {np.mean(times):.4f} s, None={n_none}")
     assert worst < 1.0, worst  # peor caso medido ~0,08 s (process_time): >10x de margen
+
+
+# T-027 SC1: huellas calculadas en `origin/main` ANTES de añadir el arrastre a `simulate_ball`. Una por caso:
+# SHA-256 de (SHA-256 de `xyz` redondeado a 1e-6 + SHA-256 de los eventos en JSON, también redondeados): el último
+# bit de las funciones transcendentes cambia entre macOS y Linux, así que una huella bit a bit fallaba en la CI.
+# Ver `tests/ball_hashes.py`.
+_SC1_SHOTS = (
+    "19339972b6d0566bbbe6b232609c675fd3fe39edbb18bcae521cc34ea828130c",
+    "02e9cdbd69c15b9f5fefd8f23fc9b48c6b45ab9da820ddd99438a530508293c9",
+    "ebefa4c19dc334246b7a90a075f6d0c29aeb6371e5cbc162159514dc62ff03c1",
+    "e45092f19aeb242f424d9ccc7b8e6d488a4f2ad264d86af1f69511b1fc9d7c04",
+    "b3bde3e79b59cb6fc03ef14bbe8ec5afe6db421d938abc5a637e6bf3f0391d1c",
+    "5421846df1072860a106f0123437217845de76e67b544e6e99be60f2304668cf",
+    "d5d468b78871147b80a03febb8b745007549a4104e0f187fe80e8c673d15cc71",
+    "29fa3663346b6d2043cfefffad23702a894f927eb8ff51594278fdc6a97d8c44",
+    "4575f2f0feb277448545b66e44a3ba47e9e52880c577dee740b605bd20786b42",
+    "30dfb5d9eb5c33d569b1ed5ed7e0b6a24cfa3f02bfd0e4dd48a7af69537a07cc",
+    "ce28d217c0ea9225cd7f570ea5b57c7f3f40753a147e26f01022acab4ae37e68",
+    "a181fa34575f4b2ccc86006074ab11c214fbff6aa491684019fa798b67c339d9",
+    "73504d6b8bea798037a55e3d727fae1870b0a82925944980e59d5caf7ef65381",
+    "613d5d32bc35222662d6b357487060e269d4a45e62ceaf09b38b79ce3fcdf532",
+    "9bba5f4c39199c4572b6d277fd367372c65a0019b8108e1ddd045e409effc29a",
+    "68b330e9c4394695bfbb663e77fe415b635ebecd23ed4a16bfea172875d8d9e0",
+    "519d9e0cd03b3e65d48ebfbb78c8cc479fa1dc70aec5dfac3df1f206b3afd2f4",
+    "02c1b1aadbad591ea4afd8c0680cbd417dda5c4dc815363fcf97c2b11349085c",
+    "f7641073fddf2439ab2bc2da0344e78ecb46cd8268ba283e2fb74e5e619e3b9d",
+    "410ceea81cd66889299297fc87012f5a9fb176616db89e27d378311445104774",
+)
+_SC1_RALLIES = (
+    "b1e17005570afa4b47973ae375cfc2ad51088b94d6e0ae2785005c7da0512100",
+    "59c582ca6c2a5262dcadc3b47fefea5f8186a2b00f76ff40f8c5ddad28629ad2",
+    "a6ea899a574579ec1bd015b2fe72d49c3b3a4a2d28705a634805c67aab972c10",
+)
+
+
+def test_t027_sc1_truth_without_drag_is_bit_identical_to_main():
+    """T-027 SC1: con el arrastre apagado (por defecto) la verdad de `simulate_ball` (los 20 tiros de
+    `shots(20, seed=0)`) y de `simulate_rally` (semillas 0-2) es bit a bit la de `origin/main`."""
+    assert SIM_VERSION == 1
+    assert tuple(combined(shot_hashes(shots(20, seed=0)))) == _SC1_SHOTS
+    rallies = [simulate_rally(s, detections=False) for s in range(3)]
+    assert tuple(combined(rally_hashes(rallies))) == _SC1_RALLIES

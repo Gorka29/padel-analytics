@@ -12,7 +12,15 @@ from typing import Any
 
 import numpy as np
 
-from padel.court import ANKLE_HEIGHT, COURT_LENGTH, COURT_WIDTH, REFERENCE_POINTS, G
+from padel.court import (  # noqa: F401  (BALL_DRAG_K y ball_drag_k se reexportan)
+    ANKLE_HEIGHT,
+    BALL_DRAG_K,
+    COURT_LENGTH,
+    COURT_WIDTH,
+    REFERENCE_POINTS,
+    G,
+    ball_drag_k,
+)
 from padel.types import BallDetection, FrameDetections, PlayerDetection
 
 
@@ -39,6 +47,25 @@ class Camera:
         right /= np.linalg.norm(right)
         down = np.cross(f, right)
         R = np.vstack([right, down, f])  # filas: ejes de cámara en mundo
+        K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
+        return cls(K=K, R=R, C=C)
+
+    @classmethod
+    def corner(cls) -> Camera:
+        """Segunda cámara (T-027): en el poste de la esquina cercana izquierda, 1,5 m fuera del lateral, 4 m
+        detrás del fondo y 6,5 m de alto, mirando a (4; 6; 0) (inclinación 29,7°). Misma K que `default()`.
+
+        Rompe la simetría de `default()` (centrada en x = 5) y deja la pared izquierda casi de canto. Proyecta
+        las 4 esquinas del suelo dentro de la imagen con ≥ 29 px de margen; su centro óptico está a 6,6 m del
+        de `default()`."""
+        C = np.array([-1.5, -4.0, 6.5])
+        target = np.array([4.0, 6.0, 0.0])
+        f = np.array(target - C)
+        f /= np.linalg.norm(f)
+        right = np.cross(f, [0, 0, 1.0])
+        right /= np.linalg.norm(right)
+        down = np.cross(f, right)
+        R = np.vstack([right, down, f])
         K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
         return cls(K=K, R=R, C=C)
 
@@ -123,15 +150,26 @@ def simulate_ball(
     min_bounce_speed: float = 0.2,
     floor_friction: float = 1.0,
     wall_friction: float = 1.0,
+    drag_k: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[TrueEvent]]:
-    """Pelota con gravedad, botes en el suelo y rebotes en las paredes, integrada de forma
-    EXACTA: entre choques la trayectoria es la parábola analítica y cada choque se calcula en
-    forma cerrada (sin error de integración, para que sirva de ground truth sub-píxel).
+    """Pelota con gravedad, botes en el suelo y rebotes en las paredes. SIN arrastre (`drag_k=None`, por
+    defecto) está integrada de forma EXACTA: entre choques la trayectoria es la parábola analítica y cada
+    choque se calcula en forma cerrada (sin error de integración, para que sirva de ground truth sub-píxel).
 
     Cuando la velocidad vertical tras un bote baja de `min_bounce_speed`, la pelota rueda.
     `floor_friction` / `wall_friction`: factor que multiplica las componentes tangenciales en
     cada choque (1 = sin rozamiento; una pelota real pierde parte de la velocidad horizontal).
+
+    `drag_k` (m⁻¹, ≥ 0; `padel.court.BALL_DRAG_K` para una pelota de pádel): arrastre cuadrático del aire
+    p̈ = −k·|ṗ|·ṗ − g·ẑ (T-027). Entonces la verdad es NUMÉRICA (DOP853, rtol 1e-10, atol 1e-12) entre
+    choques; los choques se detectan por eventos de la propia integración y se tratan igual. Con `None` el
+    código es el de siempre, bit a bit (`SIM_VERSION` no cambia).
     """
+    if drag_k is not None:
+        if not (math.isfinite(drag_k) and drag_k >= 0):
+            raise ValueError(f"drag_k debe ser un número >= 0, no {drag_k!r}")
+        return _simulate_ball_drag(p0, v0, duration, fps, restitution, wall_restitution, min_bounce_speed,
+                                   floor_friction, wall_friction, float(drag_k))
     p = np.array(p0, float)
     v = np.array(v0, float)
     n = round(duration * fps)
@@ -182,6 +220,110 @@ def simulate_ball(
             p[axis] = COURT_LENGTH if name == "back_far" else COURT_WIDTH if name == "right" else 0.0
             v[axis] = -v[axis] * wall_restitution
             v[[i for i in range(3) if i != axis]] *= wall_friction
+            events.append(TrueEvent(t, "wall", tuple(p), name))
+    return ts, pos, events
+
+
+_WALLS = ((1, 0.0, "back_near", -1.0), (1, COURT_LENGTH, "back_far", 1.0),
+          (0, 0.0, "left", -1.0), (0, COURT_WIDTH, "right", 1.0))  # (eje, valor, nombre, dirección hacia fuera)
+
+
+_DRAG_MAX_STEPS = 100_000  # tope de vuelos+choques de `_simulate_ball_drag` (un tiro de 3 s tiene decenas)
+
+
+def _simulate_ball_drag(p0, v0, duration, fps, restitution, wall_restitution, min_bounce_speed,
+                        floor_friction, wall_friction, kd):
+    """`simulate_ball` con arrastre cuadrático `kd`: cada vuelo entre choques se integra con DOP853 y eventos
+    terminales (suelo y las 4 paredes); los fotogramas salen de la solución densa. Misma respuesta al choque."""
+    from scipy.integrate import solve_ivp
+
+    p = np.array(p0, float)
+    v = np.array(v0, float)
+    n = round(duration * fps)
+    ts = np.arange(n) / fps
+    pos = np.empty((n, 3))
+    events: list[TrueEvent] = []
+    t = 0.0
+    rolling = False
+    k = 0
+    t_end = (ts[-1] + 1.0 / fps) if n else 0.0
+
+    def rhs3(_t, y):
+        sp = math.sqrt(y[3] * y[3] + y[4] * y[4] + y[5] * y[5])
+        return [y[3], y[4], y[5], -kd * sp * y[3], -kd * sp * y[4], -kd * sp * y[5] - G]
+
+    def rhs2(_t, y):
+        sp = math.hypot(y[2], y[3])
+        return [y[2], y[3], -kd * sp * y[2], -kd * sp * y[3]]
+
+    def make_event(idx, value, sign):
+        def f(_t, y):
+            return y[idx] - value
+
+        f.terminal = True
+        f.direction = sign
+        return f
+
+    def floor_ev(_t, y):
+        return y[2]
+
+    floor_ev.terminal = True
+    floor_ev.direction = -1.0
+    wall_evs = [make_event(ax, val, sg) for ax, val, _name, sg in _WALLS]
+
+    guard = 0
+    while k < n:
+        if guard >= _DRAG_MAX_STEPS:
+            raise RuntimeError(f"simulate_ball(drag_k=...): más de {_DRAG_MAX_STEPS} choques/vuelos sin cubrir "
+                               f"los {n} fotogramas (¿pelota atascada entre choques simultáneos?)")
+        guard += 1
+        # choque inmediato: sobre un plano de pared y moviéndose hacia fuera (esquinas, tras el primer choque)
+        hit = None
+        for i, (ax, val, name, sg) in enumerate(_WALLS):
+            if abs(p[ax] - val) < 1e-9 and sg * v[ax] > 0:
+                hit = (ax, name)
+                break
+        if hit is None:
+            if rolling:
+                sol = solve_ivp(rhs2, (t, t_end), [p[0], p[1], v[0], v[1]], method="DOP853", rtol=1e-10,
+                                atol=1e-12, dense_output=True, events=wall_evs)
+            else:
+                sol = solve_ivp(rhs3, (t, t_end), [*p, *v], method="DOP853", rtol=1e-10, atol=1e-12,
+                                dense_output=True, events=[floor_ev, *wall_evs])
+            ev_t = [(float(te[0]), i) for i, te in enumerate(sol.t_events) if len(te)]
+            t_c, which = min(ev_t) if ev_t else (np.inf, None)
+            while k < n and ts[k] < t_c:
+                y = sol.sol(ts[k])
+                pos[k] = (y[0], y[1], 0.0) if rolling else y[:3]
+                k += 1
+            if k >= n or which is None:
+                break
+            y = sol.y[:, -1]
+            t = t_c
+            if rolling:
+                p = np.array([y[0], y[1], 0.0])
+                v = np.array([y[2], y[3], 0.0])
+                ax, _val, name, _sg = _WALLS[which]
+            else:
+                p, v = y[:3].copy(), y[3:].copy()
+                if which == 0:
+                    ax, name = 2, "floor"
+                else:
+                    ax, _val, name, _sg = _WALLS[which - 1]
+        else:
+            ax, name = hit
+        if ax == 2:
+            p[2] = 0.0
+            v[2] = -v[2] * restitution
+            v[:2] *= floor_friction
+            events.append(TrueEvent(t, "bounce", (p[0], p[1], 0.0)))
+            if v[2] < min_bounce_speed:
+                v[2] = 0.0
+                rolling = True
+        else:
+            p[ax] = COURT_LENGTH if name == "back_far" else COURT_WIDTH if name == "right" else 0.0
+            v[ax] = -v[ax] * wall_restitution
+            v[[i for i in range(3) if i != ax]] *= wall_friction
             events.append(TrueEvent(t, "wall", tuple(p), name))
     return ts, pos, events
 
