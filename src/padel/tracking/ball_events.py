@@ -391,15 +391,18 @@ def _fit_chain_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts
 
 
 def _e12v(c, tau):
-    """(E1, E2, e^{−cτ}) del arrastre lineal v̇ = −c·v (vectorizado; c < 1e-9 → E1 = τ, E2 = τ²/2, decaimiento 1)."""
-    c = np.asarray(c, float)
-    tau = np.asarray(tau, float)
-    small = c < 1e-9
+    """(E1, E2, e^{−cτ}) del arrastre lineal v̇ = −c·v (vectorizado), igual que `_chain_kernel._e12`: serie en
+    x = c·τ si |x| < 1e-3 (con c = 0: E1 = τ, E2 = τ²/2, decaimiento 1) y `expm1` fuera (sin cancelación)."""
+    c, tau = np.broadcast_arrays(np.asarray(c, float), np.asarray(tau, float))
+    x = c * tau
+    ex = np.exp(-x)
+    small = np.abs(x) < 1e-3
     cs = np.where(small, 1.0, c)
-    ex = np.exp(-c * tau)
-    e1 = np.where(small, tau, (1.0 - ex) / cs)
-    e2 = np.where(small, 0.5 * tau * tau, (tau - e1) / cs)
-    return e1, e2, np.where(small, 1.0, ex)
+    e1_big = -np.expm1(-x) / cs
+    e1 = np.where(small, tau * (1.0 - x * (0.5 - x * (1.0 / 6.0 - x / 24.0))), e1_big)
+    e2 = np.where(small, tau * tau * (0.5 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x / 120.0))),
+                  (tau - e1_big) / cs)
+    return e1, e2, ex
 
 
 def _fit_chain_drag_numpy(cam: PinholeCamera, t: np.ndarray, uv: np.ndarray, contacts: list[Contact],

@@ -217,12 +217,18 @@ def fit_chain_kernel(P, t, uv, ct, caxis, cval, ckap, iters, g):
 # ---------------------------------------------------------------- arrastre conocido linealizado (T-027, ADR-028)
 @njit(cache=True)
 def _e12(c, tau):
-    """(E1, E2, e^{−cτ}) del arrastre lineal v̇ = −c·v: E1 = (1 − e^{−cτ})/c, E2 = (τ − E1)/c. Con c < 1e-9
-    (sin arrastre): E1 = τ, E2 = τ²/2 y decaimiento 1 (las expresiones de `fit_chain_kernel`)."""
-    if c < 1e-9:
-        return tau, 0.5 * tau * tau, 1.0
-    ex = np.exp(-c * tau)
-    e1 = (1.0 - ex) / c
+    """(E1, E2, e^{−cτ}) del arrastre lineal v̇ = −c·v: E1 = (1 − e^{−cτ})/c, E2 = (τ − E1)/c.
+
+    Con x = c·τ pequeño (|x| < 1e-3, umbral sobre el producto y no sobre c) se usa la serie E1 = τ(1 − x/2 + x²/6 −
+    x³/24), E2 = τ²(½ − x/6 + x²/24 − x³/120): (τ − E1)/c cancelaba todos los dígitos con c ≲ 1e-5. Fuera, E1 por
+    `expm1`. Con c = 0 da E1 = τ, E2 = τ²/2 y decaimiento 1 (las expresiones de `fit_chain_kernel`)."""
+    x = c * tau
+    ex = np.exp(-x)
+    if abs(x) < 1e-3:
+        e1 = tau * (1.0 - x * (0.5 - x * (1.0 / 6.0 - x / 24.0)))
+        e2 = tau * tau * (0.5 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x / 120.0)))
+        return e1, e2, ex
+    e1 = -np.expm1(-x) / c
     return e1, (tau - e1) / c, ex
 
 

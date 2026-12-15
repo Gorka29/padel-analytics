@@ -169,3 +169,47 @@ def test_sc6_control_without_the_fix_does_not_meet_the_criterion():
     cam, _ = _cam_calib("default")
     r = _eval_cam("default", EventParams(), shots(5, seed=0, cam=cam, drag_k=BALL_DRAG_K))
     assert r["false_pos"] > 2 or r["bounce_recall"] < 0.95, r
+
+
+# ------------------------------------------------------------------ ronda de revisión: E1/E2, validación, tope
+
+
+def _e12_exact(c, tau):
+    """(E1, E2) en precisión alta (decimal, 60 dígitos): E1 = (1 − e^{−cτ})/c, E2 = (τ − E1)/c."""
+    from decimal import Decimal, getcontext
+
+    getcontext().prec = 60
+    c, tau = Decimal(repr(c)), Decimal(repr(tau))
+    e1 = (1 - (-c * tau).exp()) / c
+    return float(e1), float((tau - e1) / c)
+
+
+@pytest.mark.parametrize("c", [1e-12, 1e-9, 1e-8, 1e-6, 1e-5, 1e-3, 0.1, 2.0])
+@pytest.mark.parametrize("tau", [0.033, -0.033, 1.0, 1e-4])
+def test_e12_matches_high_precision_for_small_c(c, tau):
+    """Revisión: E2 = (τ − E1)/c perdía toda la precisión con c pequeña (c = 1e-8, τ = 0,033: error relativo ~500).
+    Núcleo numba y referencia numpy dan E1, E2 y e^{−cτ} a rel 1e-9 frente a la fórmula en alta precisión."""
+    from padel.tracking._chain_kernel import _e12
+    from padel.tracking.ball_events import _e12v
+
+    e1, e2 = _e12_exact(c, tau)
+    for got in (_e12(c, tau), tuple(float(x) for x in _e12v(c, tau))):
+        assert got[0] == pytest.approx(e1, rel=1e-9)
+        assert got[1] == pytest.approx(e2, rel=1e-9)
+        assert got[2] == pytest.approx(np.exp(-c * tau), rel=1e-12)
+
+
+@pytest.mark.parametrize("k", [1e-12, 1e-9, 1e-7])
+def test_fit_is_continuous_as_drag_k_goes_to_zero(cam, k):
+    """Revisión: con drag_k → 0⁺ el ajuste (contactos reales) converge al de drag_k = 0 (antes: ok=False o rss 1000×)."""
+    pc = CourtCalibration.from_points(cam.reference_image_points(), image_size=(1280, 720)).camera()
+    for s in shots(4, seed=3):
+        ok = ~np.isnan(s.uv[:, 0])
+        contacts = [Contact(e.t, e.wall or "floor") for e in s.events]
+        ref = fit_chain(pc, s.t[ok], s.uv[ok], contacts)
+        for fit in (fit_chain(pc, s.t[ok], s.uv[ok], contacts, drag_k=k),
+                    _fit_chain_drag_numpy(pc, s.t[ok], s.uv[ok], contacts, 2, k)):
+            assert fit.ok and fit.rss == pytest.approx(ref.rss, rel=1e-3)
+            for a, b in zip(fit.contacts, ref.contacts, strict=True):
+                np.testing.assert_allclose(a.point, b.point, rtol=1e-4, atol=1e-4)
+                np.testing.assert_allclose(a.v_out, b.v_out, rtol=1e-4, atol=1e-4)
