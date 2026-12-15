@@ -22,7 +22,7 @@ No importa `padel.sim`, no lee `sim_truth` ni abre vídeo. Determinista (sin RNG
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -176,6 +176,22 @@ class _HalfState:
         return self.T + end_after_hit_s, "after_last_hit"
 
 
+def _hit_validator(t: np.ndarray, clean: np.ndarray, rules: RallyRules) -> Callable[[float], bool]:
+    """`valid(te)`: un golpe en `te` es válido si se ve pelota limpia en `open_min_seen` de `[te, te + open_window_s]`.
+
+    Lo comparten `segment_rallies` y `points.py` (la reproducción de T-022 valida golpes igual por construcción)."""
+    cum = np.concatenate([[0], np.cumsum(clean)])
+
+    def valid(te: float) -> bool:
+        lo = int(np.searchsorted(t, te, side="left"))
+        hi = int(np.searchsorted(t, te + rules.open_window_s, side="right"))
+        if hi <= lo:
+            return False
+        return (cum[hi] - cum[lo]) / (hi - lo) >= rules.open_min_seen
+
+    return valid
+
+
 def segment_rallies(events: Sequence[BallEvent], t: np.ndarray, ball_seen: np.ndarray,
                     rules: RallyRules | None = None) -> list[RallySegment]:
     """Segmenta los rallies de un flujo de eventos y presencia de pelota (ver el docstring del módulo).
@@ -198,16 +214,9 @@ def segment_rallies(events: Sequence[BallEvent], t: np.ndarray, ball_seen: np.nd
         return []
 
     clean = _clean_presence(t, seen, rules.min_seen_run_s)
-    cum = np.concatenate([[0], np.cumsum(clean)])
     last_seen = np.where(clean, t, -np.inf)
     last_seen = np.maximum.accumulate(last_seen)
-
-    def valid(te: float) -> bool:
-        lo = int(np.searchsorted(t, te, side="left"))
-        hi = int(np.searchsorted(t, te + rules.open_window_s, side="right"))
-        if hi <= lo:
-            return False
-        return (cum[hi] - cum[lo]) / (hi - lo) >= rules.open_min_seen
+    valid = _hit_validator(t, clean, rules)
 
     out: list[RallySegment] = []
     state: _HalfState | None = None

@@ -138,6 +138,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   desconocida no se reparte a una mitad. — `src/padel/analytics/rallies.py`; T-026. — Violación: fechar el fin con el
   instante de cierre o con la última pelota vista, umbrales en fotogramas, sumar golpes inferidos a `n_hits` o leer
   `sim_truth`.
+- **Detección de puntos** — un punto es un segmento de `segment_rallies` (mismo inicio, cierre y recuento; los puntos no
+  cambian la segmentación); su fin, causa y mitad que pierde salen sólo de los eventos de `[start, closed_at]` con la
+  regla de la lista cerrada que lo decide y su evidencia (`observed` / `extrapolated` / `inferred` / `none`). Pierde la
+  mitad de los dos botes (doble bote), la mitad donde cae la pelota junto a la red (red), la contraria a la pared
+  (pared directa) o la del último golpe (fuera); la pareja sale de la entrada «qué pareja ocupa cada mitad», nunca de
+  `player`. Con una ambigüedad declarada (un solo bote del receptor, fin sin eventos ni pelota, `no_hit_long` sin
+  candidato, eventos incoherentes) o mitad o pareja desconocida, el ganador es `unknown`, nunca se adivina. Los
+  supuestos físicos (restitución, cota de altura del golpe, caída desde la red) sólo eligen entre hipótesis de fecha y
+  nunca salen como medidas; la presencia de pelota sólo desempata «fuera» frente a «pérdida», nunca fecha un fin. —
+  `src/padel/analytics/points.py`; T-022. — Violación: un ganador emitido en una ambigüedad declarada, una altura o
+  velocidad 3D en la salida, un fin fechado con la última pelota vista, umbrales en fotogramas, cambiar los segmentos
+  de T-026 o leer `sim_truth`.
 
 ## Datos y etapas
 
