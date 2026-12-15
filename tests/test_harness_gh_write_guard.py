@@ -227,3 +227,86 @@ def test_sc7_check_is_unchanged():
 
 def test_watch_is_not_mistaken_for_a_string_wrapper():
     assert cand.check_gh_write("gh run watch 123") is None
+
+
+# ----------------------------------------------------------------------------- ronda de revisión adversarial
+
+# HIGH-1: opción o comillas entre `pr` y el subcomando; y subcomandos que publican comentario (MEDIUM-2)
+R1_PR = [
+    "gh pr --repo o/r comment 7 -b x",
+    "gh pr -R o/r comment 7 -b x",
+    "gh pr -R o/r review 7 -b x",
+    "gh 'pr' comment 7 -b x",
+    'gh "pr" comment 7 -b x',
+    "gh pr close 7 -c x",
+    "gh pr close 7 --comment x",
+    "gh issue close 7 --comment x",
+    "gh -R o/r issue close 7 -c x",
+    "gh pr reopen 7 --comment=x",
+]
+# HIGH-2: `gh` escondido
+R1_HIDDEN = [
+    "/opt/homebrew/bin/g[h] api repos/o/r/issues/7/comments -f body=x",
+    "/opt/homebrew/bin/g? api repos/o/r/issues/7/comments -f body=x",
+    "echo 'gh api repos/o/r/issues/7/comments -f body=x' | sh",
+    "echo 'gh api repos/o/r/issues/7/comments -f body=x' | bash",
+    "printf 'gh api repos/o/r/issues/7/comments -f body=x' | zsh -s",
+    """awk 'BEGIN{system("gh api repos/o/r/issues/7/comments -f body=x")}'""",
+]
+# HIGH-3: envoltorios con opciones largas que `_unwrap` no conoce
+R1_WRAP = [
+    "timeout --signal KILL 30 gh api repos/o/r/issues/7/comments -f body=x",
+    "timeout --kill-after 5 30 gh api repos/o/r/issues/7/comments -f body=x",
+    "nice --adjustment 5 gh api repos/o/r/issues/7/comments -f body=x",
+    "exec -a foo gh api repos/o/r/issues/7/comments -f body=x",
+]
+R1_DENIED = R1_PR + R1_HIDDEN + R1_WRAP
+
+R1_PASS = [
+    "gh pr list",
+    "gh pr checks 7",
+    "gh pr view 7 --json comments",
+    "gh run view 123 --log-failed | tail -50",
+    "gh run rerun 123 --failed",
+    "gh run watch 123",
+    "gh api repos/o/r/pulls/7/comments --paginate --jq '.[].body'",
+    "gh api -X GET repos/o/r/issues/7/comments --jq length",
+    "timeout 30 gh pr checks 7",
+    "timeout --signal KILL 30 git status",
+    "nice -n 5 gh pr list",
+    "gh run list | awk '{print $1}'",
+    "git log --oneline | sh scripts/x.sh",
+    "gh pr list | grep 'g[h]'",
+    "ls /opt/homebrew/bin/g*",
+]
+
+
+@pytest.mark.parametrize("cmd", R1_DENIED)
+def test_review_round_denied(cmd, monkeypatch, capsys):
+    assert cand.check_gh_write(cmd), cmd
+    code, err = decide(cand, cmd, monkeypatch, capsys)
+    assert code == 2 and err.startswith("Bloqueado por guard_bash: "), (cmd, err)
+    reason = err[len("Bloqueado por guard_bash: "):]
+    assert "post_pr_comment.py" in reason and "web de GitHub o una terminal fuera de Claude" in reason
+
+
+@pytest.mark.parametrize("cmd", R1_PASS)
+def test_review_round_reads_still_pass(cmd, monkeypatch, capsys):
+    assert cand.check_gh_write(cmd) is None, cmd
+    assert decide(cand, cmd, monkeypatch, capsys) == (0, ""), cmd
+
+
+@pytest.mark.parametrize("cmd", R1_PR + R1_HIDDEN + R1_WRAP)
+def test_review_round_forms_bypass_active_guard(cmd):
+    """Control: la guarda de `main` no las ve (si alguna la denegara ya, no probaría nada nuevo)."""
+    assert act.check(cmd, False) is None, cmd
+
+
+def test_review_round_counts():
+    assert (len(R1_PR), len(R1_HIDDEN), len(R1_WRAP), len(R1_PASS)) == (10, 6, 4, 15)
+
+
+def test_known_false_positive_commit_message_with_substitution():
+    """Límite aceptado (MEDIUM-1): `gh` junto a `$(` se deniega aunque esté en un mensaje de commit."""
+    assert cand.check_gh_write('git commit -m "$(cat <<EOF\nusa gh\nEOF\n)"')
+    assert cand.check_gh_write("git commit -F .harness/tmp/msg.txt") is None

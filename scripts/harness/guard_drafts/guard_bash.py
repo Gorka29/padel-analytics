@@ -947,6 +947,9 @@ def _scoped(cmd: str) -> list[list[str] | str]:
 
 GH_WORD = re.compile(r"\bgh\b")
 API_WORD = re.compile(r"\bapi\b")
+GH_SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+GH_AWKS = {"awk", "gawk", "mawk", "nawk"}
+GH_COMMENT_FLAG = re.compile(r"-c.*|--comment(?:=.*)?")
 GH_UNPARSABLE = [
     ("$(", re.compile(r"\$\(")), ("comillas invertidas", re.compile("`")), ("<(", re.compile(r"<\(")),
     ("eval", re.compile(r"\beval\b")),
@@ -1083,8 +1086,9 @@ def check_gh_write(cmd: str) -> str | None:
     for raw in segs:
         if isinstance(raw, str):
             continue
+        cleaned = _clean(raw)[0]
         try:
-            toks, _assigns, _chdirs = _unwrap(_clean(raw)[0])
+            toks, _assigns, _chdirs = _unwrap(cleaned)
         except ValueError:
             return _gh_deny(cat, "env -S no analizable")
         if not toks:
@@ -1094,10 +1098,21 @@ def check_gh_write(cmd: str) -> str | None:
             if mentions_gh or "api" in args:
                 return _gh_deny(cat, "la orden se arma con una variable (p. ej. $G api)")
             continue
+        if head not in ("[", "[[") and GLOB_CHARS.search(head):
+            return _gh_deny(cat, "la orden empieza por un patrón glob (p. ej. g[h]) que puede esconder gh")
         hb = base(head)
         if hb in STRING_WRAPPERS and mentions_gh:
             return _gh_deny(cat, f"{hb} recibe la orden como cadena")
+        if hb in GH_SHELLS and mentions_gh and not any(not a.startswith("-") for a in args):
+            return _gh_deny(cat, f"{hb} lee la orden de una tubería o de la entrada estándar")
+        if hb in GH_AWKS and GH_WORD.search(" ".join(args)):
+            return _gh_deny(cat, f"{hb} puede ejecutar gh con system()")
         if hb != "gh":
+            # envoltorio con opciones que `_unwrap` no conoce (--signal KILL, --adjustment 5, -a nombre): la orden real
+            # queda desplazada, así que si `gh` aparece como palabra de orden no se puede garantizar qué se ejecuta
+            if (any(base(t) in WRAPPERS or base(t) == "env" for t in cleaned[:4])
+                    and any(base(t) == "gh" for t in args)):
+                return _gh_deny(cat, "envoltorio con opciones que no se pueden analizar antes de gh")
             continue
         words, i = [], 0
         while i < len(args):
@@ -1114,6 +1129,12 @@ def check_gh_write(cmd: str) -> str | None:
                 return reason
         elif words[:2] == ["issue", "comment"]:
             return _gh_deny("publicar comentarios con gh issue comment", "publica en un PR igual que gh pr comment")
+        elif words[:2] in (["pr", "comment"], ["pr", "review"]):
+            return _gh_deny("publicar comentarios con gh issue comment", f"gh pr {words[1]} publica en el PR")
+        elif words[:2] in (["pr", "close"], ["pr", "reopen"], ["issue", "close"], ["issue", "reopen"]) and any(
+                GH_COMMENT_FLAG.fullmatch(a) for a in args):
+            return _gh_deny("publicar comentarios con gh issue comment",
+                            f"gh {words[0]} {words[1]} con --comment publica un comentario")
         elif words[:1] == ["alias"] and words[1:2] in (["set"], ["import"]):
             return _gh_deny("crear alias de gh", "un alias puede esconder un gh api de escritura")
     return None
