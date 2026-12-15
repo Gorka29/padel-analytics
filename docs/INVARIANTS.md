@@ -88,6 +88,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   T-013. — Violación: presentar el área como medida exacta, un casco calculado en silencio sobre posiciones filtradas
   o recortadas, o una separación con un compañero ausente.
 
+## Pelota y rallies
+
+- **Segmentación de rallies** — un rally lo abre un golpe válido (pelota vista en la fracción configurada de la
+  ventana posterior) y lo cierran sólo las reglas de tiempo configurables («`no_hit_s` sin golpe y `no_ball_s` sin
+  pelota» o «`max_no_hit_s` sin golpe»), en segundos sobre `t` real; el fin se fecha con el primer evento que cierra
+  tras el último golpe o, sin él, con un desfase declarado en `RallyRules`, y se recorta a `[inicio, cierre]`. La
+  salida declara la regla que cerró y la evidencia del fin (nunca una causa de punto ni un ganador, que son de T-022).
+  Un golpe inferido (cambio de mitad) se cuenta aparte y nunca sale como golpe detectado; un evento de mitad
+  desconocida no se reparte a una mitad. — `src/padel/analytics/rallies.py`; T-026. — Violación: fechar el fin con el
+  instante de cierre o con la última pelota vista, umbrales en fotogramas, sumar golpes inferidos a `n_hits` o leer
+  `sim_truth`.
+
 ## Datos y etapas
 
 - **detect / analyze separados** — `detect` (GPU) produce `detections.jsonl`; `analyze` (CPU) sólo lo consume. El
