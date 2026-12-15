@@ -1374,7 +1374,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Huecos: los fotogramas ausentes no suman distancia ni velocidad (un hueco largo de T-010 no se cruza en línea
   recta); los interpolados sí cuentan y la salida dice cuántos hubo. Determinista; velocidades en m/s y
   documentadas como horizontales en el suelo.
-- [ ] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
+- [x] T-012 — Mapas de calor individuales (rejilla 0,5 m) y tiempo por zona red/transición/fondo (deps: T-010)
   **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y
