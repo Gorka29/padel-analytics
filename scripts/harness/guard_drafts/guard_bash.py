@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Hook PreToolUse(Bash): bloquea atajos que romperían el harness. BORRADOR (T-152).
+"""Hook PreToolUse(Bash): bloquea atajos que romperían el harness. BORRADOR (T-152 + T-261).
 
 Esto es un BORRADOR en `scripts/harness/guard_drafts/`: el agente no puede escribir en `proposed/` ni en `hooks/`.
 Ningún script lo aplica. Una persona lo revisa (`git diff --no-index scripts/harness/proposed/guard_bash.py
 scripts/harness/guard_drafts/guard_bash.py`), lo mueve a `scripts/harness/proposed/guard_bash.py` y ejecuta
 `scripts/harness/apply_guard_update.sh`. `doctor.py` avisa (`guard-draft-pending`) mientras exista y difiera.
-Es `proposed/guard_bash.py` más `check_research`, `default_roots` y `REPO`; `check()` no cambia.
+Es `proposed/guard_bash.py` más `check_research`, `default_roots`, `REPO` y `check_gh_write` (T-261); `check()` no
+cambia.
+
+Regla de escritura en GitHub (T-261), `check_gh_write`: deniega toda escritura REST con `gh api` (método distinto de
+GET/HEAD, o `-f/-F/--field/--raw-field/--input`, que implican POST), toda mutación GraphQL (o consulta no en línea),
+`gh issue comment` y `gh alias set|import`, y cualquier orden con `gh` que no se pueda analizar (`$` fuera de comillas
+simples, `$(`, `bash -c`, `xargs`...). Los comentarios sólo con `post_pr_comment.py`; la `HUMAN-DECISION` la escribe una
+persona desde la web de GitHub o una terminal fuera de Claude. Límite: no cierra los caminos por código (un script
+propio, `curl` con el token): sólo la orden directa de la shell.
 
 Exit 2 => la orden no se ejecuta y el motivo vuelve a Claude.
 
@@ -935,6 +943,182 @@ def _scoped(cmd: str) -> list[list[str] | str]:
     return out
 
 
+# ----------------------------------------------------------------------------- escritura con gh (T-261)
+
+GH_WORD = re.compile(r"\bgh\b")
+API_WORD = re.compile(r"\bapi\b")
+GH_UNPARSABLE = [
+    ("$(", re.compile(r"\$\(")), ("comillas invertidas", re.compile("`")), ("<(", re.compile(r"<\(")),
+    ("eval", re.compile(r"\beval\b")),
+    ("sh -c", re.compile(r"\b(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\b")),
+    ("código en línea de un intérprete",
+     re.compile(r"\b(?:i?python[\d.]*w?|node|deno|bun|ruby|perl|php)\b[^\n]*(?:\s-[A-Za-z]*[ce]\b|--eval)")),
+    ("xargs", re.compile(r"\bxargs\b")),
+    ("find -exec", re.compile(r"\bfind\b.*\s-(?:exec|execdir|ok|okdir)\b")),
+    ("heredoc", re.compile(r"<<")),
+]
+# opciones de `gh api` que llevan valor; el resto son booleanas (--paginate, -i, --silent, --slurp, --verbose...)
+GH_API_VALUE_LONG = {"--method", "--header", "--raw-field", "--field", "--input", "--preview", "--hostname",
+                     "--jq", "--template", "--cache"}
+GH_API_VALUE_SHORT = {"-X", "-H", "-f", "-F", "-p", "-q", "-t"}
+GH_FIELD_OPTS = {"-f", "-F", "--field", "--raw-field", "--input"}
+GH_READ_METHODS = {"GET", "HEAD"}
+GH_HOW = ("Los comentarios sólo con scripts/harness/post_pr_comment.py (etiquetas, título y merge con sus scripts); "
+          "una HUMAN-DECISION la escribe sólo una persona desde la web de GitHub o una terminal fuera de Claude (T-261).")
+GH_URL_PREFIX = re.compile(r"^[a-z][a-z0-9+.-]*://[^/]*/?")
+
+
+def _gh_deny(category: str, detail: str) -> str:
+    return f"{category}: {detail}. {GH_HOW}"
+
+
+def _shell_expands(text: str) -> bool:
+    """True si la shell expandiría algo: `$` o comilla invertida fuera de comillas simples (`\\` escapa)."""
+    state, i, n = "", 0, len(text)
+    while i < n:
+        c = text[i]
+        if state == "'":
+            if c == "'":
+                state = ""
+        elif c == "\\":
+            i += 1
+        elif c == "$" or c == "`":
+            return True
+        elif c == "'" and state == "":
+            state = "'"
+        elif c == '"':
+            state = "" if state == '"' else '"'
+        i += 1
+    return False
+
+
+def _gh_endpoint(tok: str) -> str:
+    """Endpoint en minúsculas, sin `scheme://host/`, barra inicial, `?...` ni barra final."""
+    t = GH_URL_PREFIX.sub("", tok.lower().split("?", 1)[0])
+    return t.strip("/")
+
+
+def _gh_api_opts(args: list[str]) -> tuple[str | None, list[str], list[tuple[str, str]], list[str]]:
+    """(endpoint, métodos, (opción, valor) de campos, cabeceras) de los argumentos de `gh api`."""
+    endpoint, methods, fields, headers = None, [], [], []
+
+    def record(opt: str, val: str) -> None:
+        if opt in ("-X", "--method"):
+            methods.append(val.upper())
+        elif opt in GH_FIELD_OPTS:
+            fields.append((opt, val))
+        elif opt in ("-H", "--header"):
+            headers.append(val)
+
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--") and len(a) > 2:
+            name, eq, val = a.partition("=")
+            if name in GH_API_VALUE_LONG:
+                if not eq:
+                    val = args[i + 1] if i + 1 < len(args) else ""
+                    i += 1
+                record(name, val)
+        elif a.startswith("-") and len(a) > 1:
+            for k in range(1, len(a)):  # grupo de cortas: `-XPOST`, `-fbody=x`, `-iX POST`
+                opt = "-" + a[k]
+                if opt in GH_API_VALUE_SHORT:
+                    val = a[k + 1:]
+                    if not val:
+                        val = args[i + 1] if i + 1 < len(args) else ""
+                        i += 1
+                    record(opt, val)
+                    break
+        elif endpoint is None:
+            endpoint = a
+        i += 1
+    return endpoint, methods, fields, headers
+
+
+def _gh_api_rules(args: list[str], cmd: str) -> str | None:
+    """Reglas de `gh api` (los argumentos van tras el token `api`)."""
+    if _shell_expands(cmd):
+        return _gh_deny("escribir en GitHub con gh api",
+                        "la orden usa $ o comillas invertidas fuera de comillas simples y no se puede analizar; "
+                        "escribe la orden literal")
+    endpoint, methods, fields, headers = _gh_api_opts(args)
+    if endpoint is not None and _gh_endpoint(endpoint).rsplit("/", 1)[-1] == "graphql":
+        if any(opt == "--input" or (val.startswith("query=@")) for opt, val in fields):
+            return _gh_deny("escribir en GitHub con gh api", "la consulta GraphQL no está en línea (@fichero o --input)")
+        if not any(val.startswith("query=") for _, val in fields):
+            return _gh_deny("escribir en GitHub con gh api", "GraphQL sin consulta en línea (query=...)")
+        if any(re.search(r"\bmutation\b", t, re.IGNORECASE) for t in args):
+            return _gh_deny("escribir en GitHub con gh api", "mutación GraphQL")
+        return None
+    if any("method-override" in h.lower() for h in headers):
+        return _gh_deny("escribir en GitHub con gh api", "cabecera method-override")
+    if methods:
+        bad = next((m for m in methods if m not in GH_READ_METHODS), None)
+        method = bad or methods[-1]
+    else:
+        bad = "POST" if fields else None
+        method = bad or "GET"
+    if bad:
+        return _gh_deny("escribir en GitHub con gh api", f"método {method}" + ("" if methods else " (implícito por -f/-F/--input)"))
+    return None
+
+
+def check_gh_write(cmd: str) -> str | None:
+    """Motivo del bloqueo si la orden escribe en GitHub con `gh api` (REST no GET/HEAD, mutación GraphQL), publica con
+    `gh issue comment`, crea alias de `gh` o mezcla `gh` con algo que no se puede analizar; None si puede ejecutarse.
+    Pura. Más estricta que el criterio de T-261: ninguna escritura con `gh api` es legítima desde Bash."""
+    mentions_gh = GH_WORD.search(cmd) is not None
+    if not mentions_gh and API_WORD.search(cmd) is None:
+        return None
+    cat = "orden con gh que no se puede analizar"
+    if mentions_gh:
+        for name, rx in GH_UNPARSABLE:
+            if rx.search(cmd):
+                return _gh_deny(cat, f"mezcla gh con {name}; divídela en órdenes simples y literales")
+    try:
+        segs = _scoped(cmd)
+    except ValueError:
+        return _gh_deny(cat, "comillas sin cerrar") if mentions_gh else None
+    for raw in segs:
+        if isinstance(raw, str):
+            continue
+        try:
+            toks, _assigns, _chdirs = _unwrap(_clean(raw)[0])
+        except ValueError:
+            return _gh_deny(cat, "env -S no analizable")
+        if not toks:
+            continue
+        head, args = toks[0], toks[1:]
+        if "$" in head or "`" in head:
+            if mentions_gh or "api" in args:
+                return _gh_deny(cat, "la orden se arma con una variable (p. ej. $G api)")
+            continue
+        hb = base(head)
+        if hb in STRING_WRAPPERS and mentions_gh:
+            return _gh_deny(cat, f"{hb} recibe la orden como cadena")
+        if hb != "gh":
+            continue
+        words, i = [], 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-R", "--repo"):
+                i += 2
+                continue
+            if not a.startswith("-"):
+                words.append(a)
+            i += 1
+        if "api" in args:
+            reason = _gh_api_rules(args[args.index("api") + 1:], cmd)
+            if reason:
+                return reason
+        elif words[:2] == ["issue", "comment"]:
+            return _gh_deny("publicar comentarios con gh issue comment", "publica en un PR igual que gh pr comment")
+        elif words[:1] == ["alias"] and words[1:2] in (["set"], ["import"]):
+            return _gh_deny("crear alias de gh", "un alias puede esconder un gh api de escritura")
+    return None
+
+
 def main() -> int:
     try:
         data = json.load(sys.stdin)
@@ -949,8 +1133,10 @@ def main() -> int:
     reason = check(cmd, os.environ.get("HARNESS_ALLOW_PUSH") == "1")
     if not reason:
         try:
-            reason = check_research(cmd, cwd if isinstance(cwd, str) and cwd else os.getcwd(),
-                                    default_roots(os.environ), REPO, os.environ)
+            reason = check_gh_write(cmd)
+            if not reason:
+                reason = check_research(cmd, cwd if isinstance(cwd, str) and cwd else os.getcwd(),
+                                        default_roots(os.environ), REPO, os.environ)
         except Exception as exc:  # noqa: BLE001 - falla cerrado: un fallo del hook no debe dejar pasar la orden
             reason = f"error interno al analizar la orden ({type(exc).__name__}: {exc})."
     if reason:
