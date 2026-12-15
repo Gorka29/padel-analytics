@@ -228,6 +228,9 @@ _WALLS = ((1, 0.0, "back_near", -1.0), (1, COURT_LENGTH, "back_far", 1.0),
           (0, 0.0, "left", -1.0), (0, COURT_WIDTH, "right", 1.0))  # (eje, valor, nombre, dirección hacia fuera)
 
 
+_DRAG_MAX_STEPS = 100_000  # tope de vuelos+choques de `_simulate_ball_drag` (un tiro de 3 s tiene decenas)
+
+
 def _simulate_ball_drag(p0, v0, duration, fps, restitution, wall_restitution, min_bounce_speed,
                         floor_friction, wall_friction, kd):
     """`simulate_ball` con arrastre cuadrático `kd`: cada vuelo entre choques se integra con DOP853 y eventos
@@ -269,7 +272,10 @@ def _simulate_ball_drag(p0, v0, duration, fps, restitution, wall_restitution, mi
     wall_evs = [make_event(ax, val, sg) for ax, val, _name, sg in _WALLS]
 
     guard = 0
-    while k < n and guard < 100_000:
+    while k < n:
+        if guard >= _DRAG_MAX_STEPS:
+            raise RuntimeError(f"simulate_ball(drag_k=...): más de {_DRAG_MAX_STEPS} choques/vuelos sin cubrir "
+                               f"los {n} fotogramas (¿pelota atascada entre choques simultáneos?)")
         guard += 1
         # choque inmediato: sobre un plano de pared y moviéndose hacia fuera (esquinas, tras el primer choque)
         hit = None

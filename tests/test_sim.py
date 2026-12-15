@@ -297,3 +297,16 @@ def test_t027_drag_decelerates_and_keeps_court_bounds():
         assert xyz[:, 0].min() >= -1e-9 and xyz[:, 0].max() <= COURT_WIDTH + 1e-9
         assert xyz[:, 1].min() >= -1e-9 and xyz[:, 1].max() <= COURT_LENGTH + 1e-9
         assert len({e.wall for e in ev if e.kind == "wall"}) >= 2
+
+
+def test_t027_drag_step_cap_raises_instead_of_returning_uninitialised_frames(monkeypatch):
+    """Revisión: si se agota el tope de vuelos+choques, `simulate_ball(drag_k=...)` lanza RuntimeError (antes devolvía
+    `pos` sin inicializar); con el tope normal todos los fotogramas son finitos."""
+    from padel import sim
+
+    p0, v0 = [5, 5, 1], [3, 10, 2]  # varios choques en 3 s
+    _, xyz, ev = simulate_ball(p0, v0, 3.0, drag_k=BALL_DRAG_K)
+    assert np.all(np.isfinite(xyz)) and len(ev) > 2
+    monkeypatch.setattr(sim, "_DRAG_MAX_STEPS", 2)
+    with pytest.raises(RuntimeError, match="simulate_ball"):
+        simulate_ball(p0, v0, 3.0, drag_k=BALL_DRAG_K)
