@@ -1342,7 +1342,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de los fotogramas (el umbral de jitter de T-011);
   (d) sin ruido ni huecos, la salida coincide con la entrada a < 1 cm; los parámetros (ventana, hueco máximo) son
   configurables y la salida es determinista.
-- [ ] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
+- [x] T-011 — Distancia recorrida y velocidad (media, máx., percentil 95) por jugador (deps: T-010)
   **Groom (PO, 2026-12-14):** criterio medible. **Sprint 24 (usuario, 2026-12-14):** entra por ampliación pedida por el usuario (HUMAN-DECISION en el PR #147, comentario 7710007383). CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `players.py` ni `smoothing.py` (los consume). Escenarios con `padel.sim` y
   `tests/player_scenarios.py` (se usa, no se modifica) a 25 fps; «con ruido» = 2 px en las detecciones y

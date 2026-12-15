@@ -59,6 +59,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   como observado. Nada se suma ni se interpola a través de un corte. — `src/padel/tracking/smoothing.py`; T-010. —
   Violación: rellenar un hueco de 1 s, una posición antes de que arranque el tracker, un fotograma rellenado sin marca,
   un atípico de un fotograma entre dos saltos devuelto tal cual, o una distancia que cruza un corte de tramo.
+- **Estadísticas de movimiento** — distancia y velocidades de jugador son horizontales en el suelo (m, m/s),
+  estimadas del punto de apoyo suavizado, por tramo y con ventana en segundos sobre `t` real. La distancia sólo suma
+  con la puerta de parada abierta y la salida declara el umbral (`gate_speed`) y la ventana; máx. y p95 sólo cuentan
+  fotogramas en movimiento con ventana completa; el tiempo es la suma de `t_fin − t_ini` por tramo; una estadística
+  sin datos es `None`. — `src/padel/analytics/movement.py`; T-011. — Violación: una distancia o una velocidad máx.
+  sin puerta declarada, un jugador parado con velocidad máx. de su ruido, una ventana en fotogramas fijos, una media
+  con `N·dt` o una «velocidad 3D».
 - **Corrección geométrica de intercambios entre compañeros** — **apagada por defecto** (`swap_geo=False`): con la
   configuración por defecto no se ejecuta ningún camino geométrico nuevo y la salida es la de antes de T-253. Encenderla
   por defecto exige medida sobre movimiento real (B-02, T-259), no el banco sintético. **Si `swap_geo`**: al cerrarse
