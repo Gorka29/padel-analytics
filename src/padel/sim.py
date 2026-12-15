@@ -42,6 +42,27 @@ class Camera:
         K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
         return cls(K=K, R=R, C=C)
 
+    def rotated(self, pan_deg: float = 0.0, tilt_deg: float = 0.0) -> Camera:
+        """Copia de la cámara girada por su centro óptico (misma `K` y `C`), para simular que se mueve.
+
+        Panorámica: giro de `pan_deg` alrededor del eje vertical del mundo (0, 0, 1). Inclinación: giro
+        de `tilt_deg` alrededor del eje derecho de la cámara (`R[0]`, tras la panorámica si la hay).
+        Con la matriz de giro `Q` (Rodrigues) los ejes de la cámara pasan de `R` a `R @ Q.T`.
+        """
+
+        def rodrigues(axis: np.ndarray, deg: float) -> np.ndarray:
+            a = np.asarray(axis, float)
+            a = a / np.linalg.norm(a)
+            th = math.radians(deg)
+            Kx = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+            return np.eye(3) + math.sin(th) * Kx + (1 - math.cos(th)) * (Kx @ Kx)
+
+        Q_pan = rodrigues(np.array([0.0, 0.0, 1.0]), pan_deg)
+        Q_tilt = rodrigues(Q_pan @ self.R[0], tilt_deg)
+        Q = Q_tilt @ Q_pan
+        return Camera(K=self.K.copy(), R=self.R @ Q.T, C=self.C.copy(), width=self.width,
+                      height=self.height)
+
     def project(self, X: np.ndarray) -> np.ndarray:
         X = np.atleast_2d(np.asarray(X, float))
         if X.shape[1] == 2:

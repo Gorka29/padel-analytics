@@ -20,6 +20,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   dan coordenadas reales; la velocidad es "horizontal media estimada" entre eventos. —
   `src/padel/tracking/ball.py`, `ball_events.py`. — Violación: una "velocidad 3D" o una altura presentadas como
   medidas.
+- **Refinado de la calibración y cámara movida** — el refinado por líneas sólo usa las líneas pintadas del suelo
+  (nunca la red) y, si una guarda falla (líneas insuficientes o mal condicionadas, fracción de muestras aceptadas
+  baja o cambio en el suelo por encima del tope), devuelve la calibración de entrada intacta con `ok=False` y el
+  motivo, nunca una a medias; no muta la de entrada. El aviso de cámara movida mide contra su propia referencia (sus
+  primeras comprobaciones), con periodo en segundos sobre `t` real, y avisa una vez por evento. En estos módulos el
+  centro del píxel (fila `i`, columna `j`) está en `(u, v) = (j, i)`. Consumen imágenes: lado detect/calibración; no
+  los importan `analytics` ni `tracking`, y no importan `padel.sim`. — `src/padel/court_lines.py`; T-111. —
+  Violación: devolver una homografía refinada con una guarda fallida, un periodo en fotogramas, un aviso por
+  comprobación en vez de por evento, muestrear con medio píxel de desplazamiento o leer la verdad del simulador.
 - **Golpes y velocidad de golpe** — un golpe es del jugador más cercano a la posición del evento en su instante, en su
   misma mitad y dentro de un radio configurable; si no hay ninguno queda «sin asignar» y se cuenta, nunca se reparte a
   la fuerza, y la asignación nunca lee el `player` que traiga el evento. Su velocidad es la «velocidad horizontal media
