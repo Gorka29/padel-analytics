@@ -21,7 +21,7 @@ from padel.bench import pt100, simdet, stats, tracking
 from padel.bench import result as resm
 from padel.court import CourtCalibration
 from padel.tracking.players import PlayerTracker, ground_position
-from padel.types import PLAYER_IDS, FrameDetections
+from padel.types import PLAYER_IDS, FrameDetections, team_of
 
 MATCH_M = tracking.MATCH_THRESHOLD  # metros: el umbral del protocolo (0,5 m)
 VIDEO_FRAMES = {"FinalF_1": 45934, "FinalM_1": 53953}  # a 30 fps (paper y duración del notebook, T-234)
@@ -43,6 +43,18 @@ MODEL_OURS = {"name": "padel-tracker", "kind": "model", "trained_on": [], "licen
               "weights_sha256": None}
 
 
+def is_ours(name: str) -> bool:
+    """¿Es una fila de nuestro tracker (`padel-tracker` o `padel-tracker[...]`, T-259)?"""
+    return name == MODEL_OURS["name"] or name.startswith(MODEL_OURS["name"] + "[")
+
+
+def model_ours(swap_geo: bool | None = None) -> dict[str, Any]:
+    """`MODEL_OURS`; con `swap_geo` (T-259) el nombre lleva el brazo: `padel-tracker[swap_geo=on|off]`."""
+    if swap_geo is None:
+        return MODEL_OURS
+    return {**MODEL_OURS, "name": f"{MODEL_OURS['name']}[swap_geo={'on' if swap_geo else 'off'}]"}
+
+
 @dataclass
 class Pred:
     ids: dict[int, np.ndarray]  # fotograma → ids (n,)
@@ -62,14 +74,17 @@ def _calibration(clip: pt100.Pt100Clip, b_y: float) -> tuple[CourtCalibration, A
     return calib, cam
 
 
-def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float) -> Pred:
-    """`PlayerTracker(calib)` con parámetros por defecto (no se toca: criterio (f) de T-132). Mide la salida
-    definitiva `result()`; lo que devuelve `update()` es provisional (T-258, ADR-025). `provisional_frames_changed`
-    (diagnóstico, no métrica) cuenta los fotogramas en que `update()` difiere de `result()`."""
+def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
+               tracker_kw: dict[str, Any] | None = None) -> Pred:
+    """`PlayerTracker(calib, **tracker_kw)`; sin `tracker_kw`, el de parámetros por defecto (no se toca: criterio (f)
+    de T-132). Mide la salida definitiva `result()`; lo que devuelve `update()` es provisional (T-258, ADR-025).
+    `provisional_frames_changed` (diagnóstico, no métrica) cuenta los fotogramas en que `update()` difiere de
+    `result()`; `tracker_config` es la configuración EFECTIVA leída de la instancia y `swaps` los intercambios
+    retroactivos aplicados (T-259)."""
     calib, _ = _calibration(clip, b_y)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        tracker = PlayerTracker(calib)
+        tracker = PlayerTracker(calib, **(tracker_kw or {}))
     provisional = []
     n_none = n_det = 0
     for fd in frames:
@@ -91,6 +106,8 @@ def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float)
             i == j and np.array_equal(np.asarray(p, float), q) for (i, p), (j, q) in zip(prov, got, strict=True)))
     diag = {"camera_recovered": tracker.cam is not None, "warnings": sorted({str(w.message) for w in caught}),
             "detections": n_det, "ground_position_none": n_none, "provisional_frames_changed": n_changed,
+            "tracker_config": {"swap_geo": tracker.swap_geo, "appearance": tracker.appearance},
+            "swaps": len(tracker.swaps),
             "side_changes": [{"frame": c.frame, "team": c.team, "new_side": c.new_side}
                              for c in final.side_changes]}
     return Pred(ids, xy, diag)
@@ -268,6 +285,27 @@ def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_
     return hist
 
 
+def idsw_pairs(seq: Sequence, breaks: list[int], tramos: bool = False) -> dict[str, int]:
+    """IDsw de la pasada CLEAR (la de `classify_idsw`) clasificados por quién se intercambia: `companeros` si la
+    predicción anterior y la nueva son de la misma pareja del tracker (`team_of(PLAYER_IDS[p])`) y `rivales` si no.
+    Los ids de predicción de nuestro tracker son índices 0–3 de `PLAYER_IDS`, así que la suma es el IDsw exacto. Con
+    `tramos` la pasada es la de `[tramos]`: los ids densos de `by_segment` se traducen al id crudo del tracker
+    (T-259)."""
+    if tramos:
+        seg = by_segment(seq, breaks)
+        raw: dict[int, int] = {}
+        for f, s in zip(seq.frames, seg, strict=True):
+            raw.update(zip(s[2].tolist(), f[2].tolist(), strict=True))
+        frames = seg
+    else:
+        raw, frames = {}, seq.frames
+    out = {"companeros": 0, "rivales": 0}
+    for _, _, old, new in tracking.idsw_events(tracking.from_points(frames, MATCH_M)):
+        a, b = (raw[old], raw[new]) if tramos else (old, new)
+        out["companeros" if team_of(PLAYER_IDS[a]) == team_of(PLAYER_IDS[b]) else "rivales"] += 1
+    return out
+
+
 def segmented_idf1(seq: Sequence, breaks: list[int], excluded: np.ndarray | None = None) -> dict[str, Any]:
     """IDF1 con una biyección de identidades POR TRAMO continuo (se parte en cada discontinuidad de la GT): mide si el
     tracker mantiene la identidad dentro de cada tramo aunque la identidad GT derivada sea arbitraria tras un corte.
@@ -300,8 +338,9 @@ def _pair_close(clip: pt100.Pt100Clip, f: int) -> bool:
 
 
 def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_y: float, excluded: np.ndarray,
-                     n_boot: int = stats.N_BOOTSTRAP, classify: bool = False) -> dict[str, Any]:
-    """Todo lo que se puntúa de una predicción: métricas, diagnóstico del tracker y fracción fuera de `extent`."""
+                     n_boot: int = stats.N_BOOTSTRAP, classify: bool = False, pairs: bool = False) -> dict[str, Any]:
+    """Todo lo que se puntúa de una predicción: métricas, diagnóstico del tracker y fracción fuera de `extent`.
+    Con `pairs` (sólo nuestro tracker: ids 0–3), IDsw entre compañeros y rivales, global y `[tramos]` (T-259)."""
     seq = build_sequence(clip, ident, pred, b_y)
     breaks = list(ident.breaks)
     metrics = evaluate(seq, clip.lo, clip.hi, excluded, n_boot, breaks)
@@ -310,6 +349,9 @@ def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_
     if classify:
         diag["idsw_causes"] = classify_idsw(clip, ident, seq, b_y, breaks)
         diag["idsw_causes_tramos"] = classify_idsw(clip, ident, seq, b_y, breaks, tramos=True)
+    if pairs:
+        diag["idsw_pairs"] = idsw_pairs(seq, breaks)
+        diag["idsw_pairs_tramos"] = idsw_pairs(seq, breaks, tramos=True)
     diag["gt_side_changes"] = gi.side_changes(clip, ident, b_y)
     return {"metrics": {k: v for k, v in metrics.items() if k.startswith("track_")},
             "frames": {k: v for k, v in metrics.items() if not k.startswith("track_")},
@@ -372,7 +414,7 @@ def control_f(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> 
     tracking ni son un ranking (la identidad GT derivada es arbitraria tras cada discontinuidad)."""
     m = metrics.get(CONTROL_F_KEY)
     value = m.get("value") if isinstance(m, dict) else None
-    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and is_ours(tracker)
     return {"metric": CONTROL_F_KEY, "threshold": CONTROL_F_THRESHOLD, "value": value, "applies": applies,
             "met": (value >= CONTROL_F_THRESHOLD) if (applies and value is not None) else None,
             "warning": None if (applies and value is not None and value >= CONTROL_F_THRESHOLD) else
@@ -385,7 +427,7 @@ def control_c(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> 
     cada tramo continuo de la GT; no ve la identidad entre tramos ni un intercambio que coincida con un salto."""
     m = metrics.get(CONTROL_C_KEY)
     value = m.get("value") if isinstance(m, dict) else None
-    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and is_ours(tracker)
     met = (value >= CONTROL_C_THRESHOLD) if (applies and value is not None) else None
     return {"metric": CONTROL_C_KEY, "threshold": CONTROL_C_THRESHOLD, "value": value, "applies": applies, "met": met,
             "warning": None if met else "control (c) no cumplido o no aplicable: la identidad por tramos no está "

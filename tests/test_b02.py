@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import inspect
 import itertools
 import json
 import sys
@@ -697,3 +698,120 @@ def test_tabla_marca_con_asterisco_el_ic_fuera_del_punto_y_avisa_de_gt_discontin
     assert "0,108 [0,110; 0,114]*" in md and "0,108 [0,100; 0,300]*" not in md and "0,108 [0,100; 0,300]" in md
     assert md.count("GT discontinua") == 2  # una por tabla (todos los fotogramas y [excl15])
     assert "no miden calidad" in md
+
+
+# --------------------------------------------------------------------------------------------------- T-259
+# IDsw entre compañeros y rivales (idsw_pairs / idsw_events), brazos `swap_geo` de `track_ours` y de `score`.
+
+
+def _swap_seq(ids=(0, 1), at=20, n=40):
+    """2 GT quietas (ids 0 y 1) y dos predicciones `ids` que se intercambian en el fotograma `at`."""
+    gt_xy = np.array([[2.0, 3.0], [4.0, 3.0]])
+    frames = []
+    for f in range(n):
+        pxy = gt_xy if f < at else gt_xy[::-1]
+        frames.append((np.array([0, 1]), gt_xy, np.array(ids), pxy))
+    return b02.Sequence(frames, np.arange(n), np.zeros(0), 0, 0)
+
+
+def test_sc_i1_i2_i3_idsw_pairs_cuenta_equipo_y_pasada():
+    assert b02.idsw_pairs(_swap_seq((0, 1)), []) == {"companeros": 2, "rivales": 0}
+    assert b02.idsw_pairs(_swap_seq((2, 3)), []) == {"companeros": 2, "rivales": 0}
+    assert b02.idsw_pairs(_swap_seq((0, 2)), []) == {"companeros": 0, "rivales": 2}
+    assert b02.idsw_pairs(_swap_seq((1, 3)), [], tramos=True) == {"companeros": 0, "rivales": 2}
+    seq = _swap_seq((0, 1))
+    assert b02.idsw_pairs(seq, [20]) == {"companeros": 2, "rivales": 0}  # global: el corte no se ve
+    assert b02.idsw_pairs(seq, [20], tramos=True) == {"companeros": 0, "rivales": 0}  # en el corte la GT estrena ids
+
+
+def test_sc_i4_i5_coherencia_con_idsw_y_con_idsw_frames(pt_env):
+    for ids, brk in (((0, 1), []), ((0, 2), []), ((0, 1), [20])):
+        seq = _swap_seq(ids)
+        for tramos in (False, True):
+            frames = b02.by_segment(seq, brk) if tramos else seq.frames
+            tf = tracking.from_points(frames, 0.5)
+            ev = tracking.idsw_events(tf)
+            assert tracking.idsw_frames(tf) == [k for k, *_ in ev]
+            pr = b02.idsw_pairs(seq, brk, tramos=tramos)
+            assert pr["companeros"] + pr["rivales"] == int(tracking.clear(tf)["IDSW"]) == len(ev)
+    clip = script.load(pt_env.data, "FinalM_1")
+    ident = gi.link(clip, "image", (20.0, 19.5))
+    excl = gi.exclusion_mask(clip.lo, clip.hi, set(gi.count_not4(clip)) | set(gi.ambiguous_frames(clip)))
+    frames = read_detections(script.det_path(pt_env.data, "FinalM_1", "cero"))[1]
+    pred = b02.track_ours(clip, frames, 20.0)
+    sc = b02.score_prediction(clip, ident, pred, 20.0, excl, 20, classify=True, pairs=True)
+    m, d = sc["metrics"], sc["diag"]
+    assert sum(d["idsw_pairs"].values()) == m["track_IDSW"]["value"]
+    assert sum(d["idsw_pairs_tramos"].values()) == m["track_IDSW[tramos]"]["value"]
+    tf = tracking.from_points(b02.build_sequence(clip, ident, pred, 20.0).frames, 0.5)
+    assert tracking.idsw_frames(tf) == [k for k, *_ in tracking.idsw_events(tf)]
+    assert "idsw_pairs" not in b02.score_prediction(clip, ident, pred, 20.0, excl, 20)["diag"]
+
+
+def _f3b_pairs(f3b_seed1, monkeypatch, swap_geo):
+    calib, frames = f3b_seed1
+    monkeypatch.setattr(b02, "_calibration", lambda clip, b_y: (calib, None))
+    pred = b02.track_ours(None, frames, 0.0, tracker_kw={"swap_geo": swap_geo})
+    _t, truth, _obs, _cross_t, _n = _f3b_scenario()
+    seq_frames = []
+    for k, fd in enumerate(frames):
+        pid, pxy = pred.ids[fd.frame], pred.xy[fd.frame]
+        seq_frames.append((np.arange(4), np.array([truth[p][k] for p in PLAYER_IDS], float), pid, pxy))
+    seq = b02.Sequence(seq_frames, np.arange(len(frames)), np.zeros(0), 0, 0)
+    return b02.idsw_pairs(seq, [], tramos=False)
+
+
+def test_sc_i6_f3b_cruces_de_companeros_sin_y_con_correccion(f3b_seed1, monkeypatch):
+    assert _f3b_pairs(f3b_seed1, monkeypatch, False) == {"companeros": 4, "rivales": 0}  # cruces A y C sin corregir
+    assert _f3b_pairs(f3b_seed1, monkeypatch, True) == {"companeros": 0, "rivales": 0}  # corregidos
+
+
+def test_sc_i7_track_ours_con_tracker_kw_igual_a_result_y_diag(f3b_seed1, monkeypatch):
+    calib, frames = f3b_seed1
+    monkeypatch.setattr(b02, "_calibration", lambda clip, b_y: (calib, None))
+    tr = PlayerTracker(calib, swap_geo=True)
+    for fd in frames:
+        tr.update(fd)
+    res = tr.result()
+    pred = b02.track_ours(None, frames, 0.0, tracker_kw={"swap_geo": True})
+    assert len(res.frames) == 720
+    for k, fd in enumerate(frames):
+        want = _res_row(res, k)
+        assert np.array_equal(pred.ids[fd.frame], want[0]) and np.array_equal(pred.xy[fd.frame], want[1]), k
+    assert pred.diag["tracker_config"] == {"swap_geo": True, "appearance": False}
+    assert pred.diag["swaps"] == len(tr.swaps) > 0
+    dflt = b02.track_ours(None, frames, 0.0)  # sin tracker_kw: el tracker por defecto; la config sale de la instancia
+    assert dflt.diag["tracker_config"] == {"swap_geo": PlayerTracker(calib).swap_geo, "appearance": False}
+
+
+def _score_args(env, out, *extra):
+    return ["--data", str(env.data), "--datasets-json", str(env.dj), "score", "--out", str(out),
+            "--manifests", str(env.tmp / "manifests"), "--specs", str(env.tmp / "specs"), "--clips", "FinalF_1",
+            "--levels", "cero", "--n-boot", "30", "--no-bytetrack", "--day", "2026-12-15", *extra]
+
+
+def test_sc_c1_c2_score_swap_geo_dos_brazos_conviven(pt_env, monkeypatch):
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: GIT)
+    out = pt_env.tmp / "res-t259"
+    for arm in ("off", "on"):
+        assert script.main(_score_args(pt_env, out, "--swap-geo", arm)) == 0
+    names = sorted(p.name for p in out.iterdir())
+    assert len(names) == 4 and not any(n.endswith("-2.json") for n in names)
+    sha = script.sha256_file(script.det_path(pt_env.data, "FinalF_1", "cero"))
+    for arm in ("off", "on"):
+        mine = [n for n in names if f"padel-tracker-swap-geo-{arm}" in n]
+        assert len(mine) == 2, names  # fila principal y la de `b_y` estimado
+        for n in mine:
+            r = json.loads((out / n).read_text())
+            assert r["model"]["name"] == f"padel-tracker[swap_geo={arm}]"
+            assert r["tracker_diag"]["tracker_config"] == {"swap_geo": arm == "on", "appearance": False}
+            assert r["detections_sha256"] == sha
+            assert r["status_checks"]["incomplete"] == [manm.REASON_NO_PHASH]
+            assert set(r["tracker_diag"]["idsw_pairs_tramos"]) == {"companeros", "rivales"}
+            assert r["control_f"]["applies"] is (r["b_y"] == 20.0) and r["control_c"]["applies"] is (r["b_y"] == 20.0)
+    dflt = pt_env.tmp / "res-t259-default"
+    assert script.main(_score_args(pt_env, dflt)) == 0
+    rows = [json.loads(p.read_text()) for p in dflt.iterdir()]
+    assert len(rows) == 2 and {r["model"]["name"] for r in rows} == {"padel-tracker"}
+    default = inspect.signature(PlayerTracker).parameters["swap_geo"].default
+    assert all(r["tracker_diag"]["tracker_config"]["swap_geo"] is default for r in rows)

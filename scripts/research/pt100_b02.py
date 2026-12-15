@@ -226,10 +226,14 @@ def _rel(p: Path) -> str:
 
 def run_score(data: Path, out: Path, manifests: Path, specs: Path, datasets_json: Path, *, levels: tuple[str, ...],
               clips: tuple[str, ...] = CLIPS, n_boot: int = stats.N_BOOTSTRAP, day: date | None = None,
-              repo: Path | None = None, bytetrack: bool = True) -> list[Path]:
+              repo: Path | None = None, bytetrack: bool = True, swap_geo: bool | None = None) -> list[Path]:
+    """`swap_geo` (T-259): None = tracker por defecto (fila `padel-tracker`); True/False = brazo explícito, con
+    `tracker_kw = {"swap_geo": ...}` y el modelo `padel-tracker[swap_geo=on|off]`."""
     est = estimated_b_y(datasets_json)
     paths: list[Path] = []
     seeds = {"simdet": simdet.SEED, "bootstrap": tracking.BOOTSTRAP_SEED}
+    kw = None if swap_geo is None else {"swap_geo": swap_geo}
+    model = b02.model_ours(swap_geo)
     env, host, git, missing = envm.capture("mac", repo or ROOT, envm.DEFAULT_PROBES, seeds)
     for c in clips:
         clip = load(data, c)
@@ -243,21 +247,23 @@ def run_score(data: Path, out: Path, manifests: Path, specs: Path, datasets_json
         common = {"clip": clip, "clip_name": c, "gt_report": gt_report, "dataset": dataset,
                   "manifest": manifest_info, "checks": checks, "env": env, "host": host, "git": git}
         for lv in levels:
-            det_header, frames = read_detections(det_path(data, c, lv))
+            dpath = det_path(data, c, lv)
+            det_header, frames = read_detections(dpath)
             sim_meta = {"simdet": {"fp_counts": det_header.meta.get("fp_counts")}}  # conteo de FP por tipo (T-240)
-            main = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, b_main), b_main, excluded,
-                                        n_boot, classify=(lv == "cero"))
-            row = b02.build_row(level=lv, tracker_name="padel-tracker", model=b02.MODEL_OURS, b_y=b_main,
+            ours_meta = {**sim_meta, "detections_sha256": sha256_file(dpath), "status_checks": checks}  # T-259
+            main = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, b_main, kw), b_main, excluded,
+                                        n_boot, classify=(lv == "cero"), pairs=True)
+            row = b02.build_row(level=lv, tracker_name=model["name"], model=model, b_y=b_main,
                                 metrics=main["metrics"], outside=main["outside"], diag=main["diag"],
-                                extra_more={"frames_evaluated": main["frames"], **sim_meta}, **common)
+                                extra_more={"frames_evaluated": main["frames"], **ours_meta}, **common)
             paths.append(resm.write_result(out, row, day))
             if lv == "cero":  # (e): la misma fila con el `b_y` estimado de T-234
-                alt = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, b_est), b_est, excluded,
-                                           n_boot)
-                row = b02.build_row(level=lv, tracker_name="padel-tracker", model=b02.MODEL_OURS, b_y=b_est,
+                alt = b02.score_prediction(clip, ident, b02.track_ours(clip, frames, b_est, kw), b_est, excluded,
+                                           n_boot, pairs=True)
+                row = b02.build_row(level=lv, tracker_name=model["name"], model=model, b_y=b_est,
                                     metrics=alt["metrics"], outside=alt["outside"], diag=alt["diag"],
                                     b_y_label=f"-by{b_est:g}",
-                                    extra_more={"frames_evaluated": alt["frames"], **sim_meta,
+                                    extra_more={"frames_evaluated": alt["frames"], **ours_meta,
                                                 "origin_control": b02.origin_control(main, alt, b_main, b_est)},
                                     **common)
                 paths.append(resm.write_result(out, row, day))
@@ -305,7 +311,7 @@ def _cell(m: dict | None, nd: int = 3) -> str:
 
 def _key(r: dict) -> tuple:
     lv = simdet.LEVEL_ORDER.index(r["level"]) if r["level"] in simdet.LEVEL_ORDER else 9
-    return (r["suite"].split("-")[3], lv, r["model"]["name"] != "padel-tracker", r["b_y"])
+    return (r["suite"].split("-")[3], lv, not b02.is_ours(r["model"]["name"]), r["b_y"])
 
 
 AVISO_GT = ("> **Aviso:** con la GT discontinua de PT100 (identidades derivadas, saltos > 1,5 m/f) IDF1, HOTA e IDsw "
@@ -404,7 +410,7 @@ def markdown(results: list[dict]) -> str:
             ("| Clip | Nivel | `b_y` | Cámara | `None` / detecciones | Error mediana / p95 (m) | Cambios de lado tracker | "
             "Cambios de lado GT |"), "|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        if r["model"]["name"] != "padel-tracker":
+        if not b02.is_ours(r["model"]["name"]):
             continue
         d = r["tracker_diag"]
         e = d["position_error_m"]
@@ -490,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--n-boot", type=int, default=stats.N_BOOTSTRAP)
             s.add_argument("--day", default=None)
             s.add_argument("--no-bytetrack", action="store_true")
+            s.add_argument("--swap-geo", choices=("on", "off"), default=None,
+                           help="brazo explícito de la corrección geométrica (T-259); sin él, el tracker por defecto")
     a = ap.parse_args(argv)
     if a.cmd == "prepare":
         return cmd_prepare(a.data, a.datasets_json)
@@ -509,7 +517,8 @@ def main(argv: list[str] | None = None) -> int:
     day = date.fromisoformat(a.day) if a.day else None
     try:
         for p in run_score(a.data, a.out, a.manifests, a.specs, a.datasets_json, levels=levels, clips=clips,
-                           n_boot=a.n_boot, day=day, bytetrack=not a.no_bytetrack):
+                           n_boot=a.n_boot, day=day, bytetrack=not a.no_bytetrack,
+                           swap_geo=None if a.swap_geo is None else a.swap_geo == "on"):
             print(p)
     except (manm.SpecError, OSError, ValueError, gi.NoSeedError) as e:
         print(f"error: {e}", file=sys.stderr)
