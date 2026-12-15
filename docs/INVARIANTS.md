@@ -87,6 +87,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   posiciones filtradas, cuantiles) o corregir el sesgo exige decisión del PO y medida. — `src/padel/analytics/pairs.py`;
   T-013. — Violación: presentar el área como medida exacta, un casco calculado en silencio sobre posiciones filtradas
   o recortadas, o una separación con un compañero ausente.
+- **Posicionamiento de pareja** — el estado de una pareja en un fotograma sale de `zone_of` de los dos (vía
+  `zone_labels`): `attack` (los dos en `net`), `defense` (los dos en `defense`), `mixed` en otro caso, y sin dato si a
+  alguno le falta posición. Una transición exige que el estado nuevo dure ≥ `min_dwell_s` (segundos con `t` real,
+  declarado en la salida) y su instante es el primer fotograma de ese estado; lo más corto suma al estado vigente,
+  así que el tiempo por estado casa con la lista de transiciones. Los fotogramas sin dato se cuentan aparte, no suman
+  a ningún estado ni a la permanencia y son transparentes: un hueco no crea ni borra una transición. Cambiar la regla
+  (banda espacial en los límites, filtro de mayoría) es decisión del PO. — `src/padel/analytics/positioning.py`;
+  T-014. — Violación: una permanencia en fotogramas fijos, fronteras de zona copiadas, un hueco que parte un estado en
+  dos transiciones, fotogramas sin dato sumados a un estado o a la permanencia, o un tiempo por estado contado con el
+  estado crudo mientras las transiciones usan el confirmado.
 
 ## Datos y etapas
 
@@ -113,7 +123,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   verifica o un GT ajeno al split es `invalid_manifest`, con árbol sucio es `invalid_environment`). Prioridad `invalid_leak` > `invalid_manifest` > `invalid_environment` (árbol con
   cambios sin commit) > `incomplete` (falta un campo obligatorio de entorno o el pHash) > `valid`; todos los
   motivos van a `notes` y el resultado de `bench run` guarda el `sha256` del manifiesto usado. Un resultado no `valid` se
-  escribe igual y no se usa para decidir. Motivos (ADR-018): `invalid_leak` también si `model.trained_on` nombra
+  escribe igual y no se usa para decidir, salvo una comparación pareada de configuraciones con resultados `incomplete`
+  sólo por falta de pHash, mismo commit, manifiesto y entradas por SHA-256, regla escrita antes de medir y nunca como
+  línea base (ADR-027, T-259). Motivos (ADR-018): `invalid_leak` también si `model.trained_on` nombra
   un clip, unidad, vídeo o el conjunto/split evaluado; `invalid_environment` también si el SHA-256 de los pesos no
   casa con el declarado o con su `model_card`; `incomplete` también con `--host pc3080|runpod` sin GPU detectada,
   `--host` fuera de `KNOWN_HOSTS`, `kind = model` con `trained_on` vacío (entradas en blanco incluidas),
@@ -123,7 +135,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `validate_result`, `git_checks`), `run.py`, `cli.py`; ADR-017, ADR-018, ADR-019. — Violación: estados
   distintos en `bench run` y `bench score` para el mismo motivo, `valid` con `git.dirty` verdadero, sin
   `manifest.sha256`, con un obligatorio ausente, con fuga por `trained_on`, sobre `train`/`val`, con pesos que no
-  casan con su ficha o con una referencia elegible como baseline.
+  casan con su ficha o con una referencia elegible como baseline, o decidir con un resultado no `valid` fuera de las
+  condiciones de ADR-027.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
   cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —

@@ -224,12 +224,15 @@ def tracking_metrics(frames: list[TrackFrame]) -> dict[str, float]:
     return {**hota(frames), **identity(frames), **clear(frames)}
 
 
-def idsw_frames(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> list[int]:
-    """Posición (en `frames`) de cada ID switch de `clear`, con su misma pasada (T-132: diagnóstico del control)."""
+def idsw_events(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> list[tuple[int, int, int, int]]:
+    """Cada ID switch de `clear`, con su misma pasada: `(k, g, p_old, p_new)`, con `k` la posición en `frames` y los
+    ids ORIGINALES de `frames` (no los densos): la identidad GT `g` que estaba emparejada con la predicción `p_old`
+    pasa a emparejarse con `p_new` (T-259)."""
     ng, _, idx = _index(frames)
     last = np.full(ng, -1)
+    last_id = [0] * ng  # id original de la última predicción emparejada con cada GT
     prev = np.full(ng, -1)
-    out: list[int] = []
+    out: list[tuple[int, int, int, int]] = []
     for k, (f, (gi, pi)) in enumerate(zip(frames, idx, strict=True)):
         if len(gi) == 0 or len(pi) == 0:
             continue
@@ -237,12 +240,21 @@ def idsw_frames(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) ->
         score[f.sim < threshold - _EPS] = 0
         r, c = linear_sum_assignment(-score)
         ok = f.sim[r, c] >= threshold - _EPS
-        g_m, p_m = gi[r[ok]], pi[c[ok]]
-        out += [k] * int(((last[g_m] >= 0) & (last[g_m] != p_m)).sum())
+        r, c = r[ok], c[ok]
+        g_m, p_m = gi[r], pi[c]
+        for j in np.flatnonzero((last[g_m] >= 0) & (last[g_m] != p_m)):
+            out.append((k, int(f.gt_ids[r[j]]), last_id[int(g_m[j])], int(f.pred_ids[c[j]])))
+        for j, g in enumerate(g_m.tolist()):
+            last_id[g] = int(f.pred_ids[c[j]])
         last[g_m] = p_m
         prev = np.full(ng, -1)
         prev[g_m] = p_m
     return out
+
+
+def idsw_frames(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> list[int]:
+    """Posición (en `frames`) de cada ID switch de `clear`, con su misma pasada (T-132: diagnóstico del control)."""
+    return [k for k, *_ in idsw_events(frames, threshold)]
 
 
 # ---------------------------------------------------------------------------------------------------------------

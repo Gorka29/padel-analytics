@@ -21,7 +21,7 @@ from padel.bench import pt100, simdet, stats, tracking
 from padel.bench import result as resm
 from padel.court import CourtCalibration
 from padel.tracking.players import PlayerTracker, ground_position
-from padel.types import PLAYER_IDS, FrameDetections
+from padel.types import PLAYER_IDS, FrameDetections, team_of
 
 MATCH_M = tracking.MATCH_THRESHOLD  # metros: el umbral del protocolo (0,5 m)
 VIDEO_FRAMES = {"FinalF_1": 45934, "FinalM_1": 53953}  # a 30 fps (paper y duración del notebook, T-234)
@@ -43,6 +43,18 @@ MODEL_OURS = {"name": "padel-tracker", "kind": "model", "trained_on": [], "licen
               "weights_sha256": None}
 
 
+def is_ours(name: str) -> bool:
+    """¿Es una fila de nuestro tracker (`padel-tracker` o `padel-tracker[...]`, T-259)?"""
+    return name == MODEL_OURS["name"] or name.startswith(MODEL_OURS["name"] + "[")
+
+
+def model_ours(swap_geo: bool | None = None) -> dict[str, Any]:
+    """`MODEL_OURS`; con `swap_geo` (T-259) el nombre lleva el brazo: `padel-tracker[swap_geo=on|off]`."""
+    if swap_geo is None:
+        return MODEL_OURS
+    return {**MODEL_OURS, "name": f"{MODEL_OURS['name']}[swap_geo={'on' if swap_geo else 'off'}]"}
+
+
 @dataclass
 class Pred:
     ids: dict[int, np.ndarray]  # fotograma → ids (n,)
@@ -62,14 +74,17 @@ def _calibration(clip: pt100.Pt100Clip, b_y: float) -> tuple[CourtCalibration, A
     return calib, cam
 
 
-def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float) -> Pred:
-    """`PlayerTracker(calib)` con parámetros por defecto (no se toca: criterio (f) de T-132). Mide la salida
-    definitiva `result()`; lo que devuelve `update()` es provisional (T-258, ADR-025). `provisional_frames_changed`
-    (diagnóstico, no métrica) cuenta los fotogramas en que `update()` difiere de `result()`."""
+def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
+               tracker_kw: dict[str, Any] | None = None) -> Pred:
+    """`PlayerTracker(calib, **tracker_kw)`; sin `tracker_kw`, el de parámetros por defecto (no se toca: criterio (f)
+    de T-132). Mide la salida definitiva `result()`; lo que devuelve `update()` es provisional (T-258, ADR-025).
+    `provisional_frames_changed` (diagnóstico, no métrica) cuenta los fotogramas en que `update()` difiere de
+    `result()`; `tracker_config` es la configuración EFECTIVA leída de la instancia y `swaps` los intercambios
+    retroactivos aplicados (T-259)."""
     calib, _ = _calibration(clip, b_y)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        tracker = PlayerTracker(calib)
+        tracker = PlayerTracker(calib, **(tracker_kw or {}))
     provisional = []
     n_none = n_det = 0
     for fd in frames:
@@ -91,6 +106,8 @@ def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float)
             i == j and np.array_equal(np.asarray(p, float), q) for (i, p), (j, q) in zip(prov, got, strict=True)))
     diag = {"camera_recovered": tracker.cam is not None, "warnings": sorted({str(w.message) for w in caught}),
             "detections": n_det, "ground_position_none": n_none, "provisional_frames_changed": n_changed,
+            "tracker_config": {"swap_geo": tracker.swap_geo, "appearance": tracker.appearance},
+            "swaps": len(tracker.swaps),
             "side_changes": [{"frame": c.frame, "team": c.team, "new_side": c.new_side}
                              for c in final.side_changes]}
     return Pred(ids, xy, diag)
@@ -268,6 +285,27 @@ def classify_idsw(clip: pt100.Pt100Clip, ident: gi.GTIdentity, seq: Sequence, b_
     return hist
 
 
+def idsw_pairs(seq: Sequence, breaks: list[int], tramos: bool = False) -> dict[str, int]:
+    """IDsw de la pasada CLEAR (la de `classify_idsw`) clasificados por quién se intercambia: `companeros` si la
+    predicción anterior y la nueva son de la misma pareja del tracker (`team_of(PLAYER_IDS[p])`) y `rivales` si no.
+    Los ids de predicción de nuestro tracker son índices 0–3 de `PLAYER_IDS`, así que la suma es el IDsw exacto. Con
+    `tramos` la pasada es la de `[tramos]`: los ids densos de `by_segment` se traducen al id crudo del tracker
+    (T-259)."""
+    if tramos:
+        seg = by_segment(seq, breaks)
+        raw: dict[int, int] = {}
+        for f, s in zip(seq.frames, seg, strict=True):
+            raw.update(zip(s[2].tolist(), f[2].tolist(), strict=True))
+        frames = seg
+    else:
+        raw, frames = {}, seq.frames
+    out = {"companeros": 0, "rivales": 0}
+    for _, _, old, new in tracking.idsw_events(tracking.from_points(frames, MATCH_M)):
+        a, b = (raw[old], raw[new]) if tramos else (old, new)
+        out["companeros" if team_of(PLAYER_IDS[a]) == team_of(PLAYER_IDS[b]) else "rivales"] += 1
+    return out
+
+
 def segmented_idf1(seq: Sequence, breaks: list[int], excluded: np.ndarray | None = None) -> dict[str, Any]:
     """IDF1 con una biyección de identidades POR TRAMO continuo (se parte en cada discontinuidad de la GT): mide si el
     tracker mantiene la identidad dentro de cada tramo aunque la identidad GT derivada sea arbitraria tras un corte.
@@ -300,8 +338,9 @@ def _pair_close(clip: pt100.Pt100Clip, f: int) -> bool:
 
 
 def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_y: float, excluded: np.ndarray,
-                     n_boot: int = stats.N_BOOTSTRAP, classify: bool = False) -> dict[str, Any]:
-    """Todo lo que se puntúa de una predicción: métricas, diagnóstico del tracker y fracción fuera de `extent`."""
+                     n_boot: int = stats.N_BOOTSTRAP, classify: bool = False, pairs: bool = False) -> dict[str, Any]:
+    """Todo lo que se puntúa de una predicción: métricas, diagnóstico del tracker y fracción fuera de `extent`.
+    Con `pairs` (sólo nuestro tracker: ids 0–3), IDsw entre compañeros y rivales, global y `[tramos]` (T-259)."""
     seq = build_sequence(clip, ident, pred, b_y)
     breaks = list(ident.breaks)
     metrics = evaluate(seq, clip.lo, clip.hi, excluded, n_boot, breaks)
@@ -310,6 +349,9 @@ def score_prediction(clip: pt100.Pt100Clip, ident: gi.GTIdentity, pred: Pred, b_
     if classify:
         diag["idsw_causes"] = classify_idsw(clip, ident, seq, b_y, breaks)
         diag["idsw_causes_tramos"] = classify_idsw(clip, ident, seq, b_y, breaks, tramos=True)
+    if pairs:
+        diag["idsw_pairs"] = idsw_pairs(seq, breaks)
+        diag["idsw_pairs_tramos"] = idsw_pairs(seq, breaks, tramos=True)
     diag["gt_side_changes"] = gi.side_changes(clip, ident, b_y)
     return {"metrics": {k: v for k, v in metrics.items() if k.startswith("track_")},
             "frames": {k: v for k, v in metrics.items() if not k.startswith("track_")},
@@ -338,6 +380,119 @@ def outside_extent_counts(clip: pt100.Pt100Clip) -> dict[str, Any]:
             n += len(pl)
             out += int((~m).sum())
     return {"gt_positions": n, "outside_extent": out, "fraction_outside": out / n if n else None}
+
+
+SWAP_CLIPS = ("FinalF_1", "FinalM_1")
+SWAP_LEVELS = ("cero", "medio", "fuerte")
+SWAP_IDF1_KEY = "track_IDF1[tramos,excl15]"
+SWAP_IDF1_TOL = 0.005  # R3 del criterio (b) de T-259
+SWAP_FLOAT_TOL = 1e-12
+
+
+def _swap_cell(r: dict[str, Any]) -> tuple[str, str]:
+    return r["suite"].split("-")[3], r["level"]
+
+
+def _swap_arm(rows: list[dict[str, Any]], want: bool, who: str, reasons: list[str]) -> dict[tuple[str, str], dict]:
+    """Filas principales (`b_y` = 20) del brazo `swap_geo == want`, por celda `(clip, nivel)`. Una fila cuya
+    configuración efectiva no es la del brazo, o repetida, deja el brazo sin esa celda (y se dice)."""
+    name = f"{MODEL_OURS['name']}[swap_geo={'on' if want else 'off'}]"
+    out: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        if r.get("model", {}).get("name") != name or not math.isclose(r.get("b_y", float("nan")), 20.0, abs_tol=1e-6):
+            continue
+        cfg = (r.get("tracker_diag") or {}).get("tracker_config") or {}
+        cell = _swap_cell(r)
+        if cfg.get("swap_geo") is not want:
+            reasons.append(f"{who} {cell}: tracker_config.swap_geo = {cfg.get('swap_geo')!r}, no {want}")
+        elif cell in out:
+            reasons.append(f"{who} {cell}: fila repetida")
+        else:
+            out[cell] = r
+    return out
+
+
+def _swap_status_reasons(r: dict[str, Any], tag: str) -> list[str]:
+    st = r.get("status")
+    sc = r.get("status_checks")
+    if st == "valid":
+        return []
+    if st != "incomplete":
+        return [f"{tag}: status {st!r} (sólo valid o incomplete por pHash)"]
+    if not isinstance(sc, dict):
+        return [f"{tag}: incomplete sin status_checks"]
+    full = {k: v for k, v in sc.items() if v}
+    if set(full) != {"incomplete"} or list(full["incomplete"]) != [manm.REASON_NO_PHASH]:
+        return [f"{tag}: incomplete por algo distinto de {manm.REASON_NO_PHASH!r}: {full}"]
+    return []
+
+
+def swap_geo_verdict(off: list[dict[str, Any]], on: list[dict[str, Any]]) -> dict[str, Any]:
+    """La regla (b) de T-259, sobre los JSON de resultado de B-02 (escrita ANTES de medir; ADR-027).
+
+    Celdas: `(clip, nivel)` con clip F/M, tres niveles y `b_y` = 20 (las filas de `b_y` estimado no deciden). Brazo
+    `off`: filas `padel-tracker[swap_geo=off]` con `tracker_diag.tracker_config.swap_geo is False`; `on`, igual con
+    True. Precondiciones del pareado (si falla una, `no_decidible` con los motivos): las 6 celdas en los dos brazos,
+    mismo manifiesto, mismas detecciones (SHA-256), semilla y bootstrap por celda, mismo `git.sha` en las 12 filas con
+    `git.dirty` falso, y `valid` o `incomplete` sólo por falta de pHash. Regla, con los valores puntuales y
+    P = IDsw entre compañeros `[tramos]`, I = IDF1 `[tramos,excl15]`: R1 en las 6 celdas P(on) ≤ P(off); R2 en al menos
+    una P(on) < P(off); R3 en las 6 celdas I(off) − I(on) ≤ 0,005. `encender` si R1, R2 y R3; si no, `apagada` con las
+    celdas que fallan. El IC95 no entra (es condicionado, no es un IC de la diferencia pareada)."""
+    reasons: list[str] = []
+    arms = {"off": _swap_arm(off, False, "off", reasons), "on": _swap_arm(on, True, "on", reasons)}
+    cells = [(c, lv) for c in SWAP_CLIPS for lv in SWAP_LEVELS]
+    for arm, rows in arms.items():
+        for cell in cells:
+            if cell not in rows:
+                reasons.append(f"falta la celda {cell} del brazo {arm}")
+    if reasons:
+        return {"verdict": "no_decidible", "reasons": reasons}
+    allrows = [arms[a][c] for a in ("off", "on") for c in cells]
+    shas = {r["git"].get("sha") for r in allrows}
+    if len(shas) != 1 or None in shas or "" in shas:
+        reasons.append(f"git.sha distinto o ausente entre las 12 filas: {sorted(map(str, shas))}")
+    if any(r["git"].get("dirty") is not False for r in allrows):
+        reasons.append("git.dirty no es falso en alguna fila")
+    for cell in cells:
+        a, b = arms["off"][cell], arms["on"][cell]
+        for label, get in (("manifest.sha256", lambda r: (r.get("manifest") or {}).get("sha256")),
+                           ("detections_sha256", lambda r: r.get("detections_sha256")),
+                           ("seed", lambda r: r.get("seed")), ("bootstrap", lambda r: r.get("bootstrap"))):
+            if get(a) is None or get(a) != get(b):
+                reasons.append(f"{cell}: {label} distinto o ausente entre brazos")
+        for arm, r in (("off", a), ("on", b)):
+            reasons += _swap_status_reasons(r, f"{cell} {arm}")
+    for cell in cells:  # los valores que usa la regla deben existir y ser finitos (un NaN haría pasar R3 en silencio)
+        for arm in arms:
+            r = arms[arm][cell]
+            try:
+                p = r["tracker_diag"]["idsw_pairs_tramos"]["companeros"]
+                if isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p):
+                    raise ValueError(p)
+            except (KeyError, TypeError, ValueError):
+                reasons.append(f"{cell} {arm}: idsw_pairs_tramos.companeros ausente o no finito")
+            try:
+                v = r["metrics"][SWAP_IDF1_KEY]["value"]
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                    raise ValueError(v)
+            except (KeyError, TypeError, ValueError):
+                reasons.append(f"{cell} {arm}: {SWAP_IDF1_KEY} ausente o no finito")
+    if reasons:
+        return {"verdict": "no_decidible", "reasons": reasons}
+    table, fails = [], []
+    any_lower = False
+    for cell in cells:
+        p = {arm: int(arms[arm][cell]["tracker_diag"]["idsw_pairs_tramos"]["companeros"]) for arm in arms}
+        i = {arm: float(arms[arm][cell]["metrics"][SWAP_IDF1_KEY]["value"]) for arm in arms}
+        table.append({"cell": cell, "P_off": p["off"], "P_on": p["on"], "I_off": i["off"], "I_on": i["on"]})
+        if p["on"] > p["off"]:
+            fails.append({"rule": "R1", "cell": cell, "P_off": p["off"], "P_on": p["on"]})
+        any_lower |= p["on"] < p["off"]
+        if i["off"] - i["on"] > SWAP_IDF1_TOL + SWAP_FLOAT_TOL:
+            fails.append({"rule": "R3", "cell": cell, "I_off": i["off"], "I_on": i["on"], "drop": i["off"] - i["on"]})
+    if not any_lower:
+        fails.append({"rule": "R2", "cell": None, "detail": "ninguna celda baja las IDsw entre compañeros"})
+    return {"verdict": "encender" if not fails else "apagada", "fails": fails, "cells": table}
 
 
 def tracker_diag(pred: Pred, seq: Sequence) -> dict[str, Any]:
@@ -372,7 +527,7 @@ def control_f(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> 
     tracking ni son un ranking (la identidad GT derivada es arbitraria tras cada discontinuidad)."""
     m = metrics.get(CONTROL_F_KEY)
     value = m.get("value") if isinstance(m, dict) else None
-    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and is_ours(tracker)
     return {"metric": CONTROL_F_KEY, "threshold": CONTROL_F_THRESHOLD, "value": value, "applies": applies,
             "met": (value >= CONTROL_F_THRESHOLD) if (applies and value is not None) else None,
             "warning": None if (applies and value is not None and value >= CONTROL_F_THRESHOLD) else
@@ -385,7 +540,7 @@ def control_c(metrics: dict[str, Any], level: str, b_y: float, tracker: str) -> 
     cada tramo continuo de la GT; no ve la identidad entre tramos ni un intercambio que coincida con un salto."""
     m = metrics.get(CONTROL_C_KEY)
     value = m.get("value") if isinstance(m, dict) else None
-    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and tracker == MODEL_OURS["name"]
+    applies = level == "cero" and math.isclose(b_y, 20.0, abs_tol=1e-6) and is_ours(tracker)
     met = (value >= CONTROL_C_THRESHOLD) if (applies and value is not None) else None
     return {"metric": CONTROL_C_KEY, "threshold": CONTROL_C_THRESHOLD, "value": value, "applies": applies, "met": met,
             "warning": None if met else "control (c) no cumplido o no aplicable: la identidad por tramos no está "
