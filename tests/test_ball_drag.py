@@ -30,12 +30,14 @@ from padel.tracking.ball_events import (
 # SC8: huellas de los eventos de `track_ball` (EventParams por defecto) sobre `shots(5, seed=1)`, calculadas en
 # `origin/main` ANTES de tocar `ball_events.py`.
 _SC8_TRACK = (
-    "876a581d028edc5c450e4446fc1ec8c1065227fe9ceafd016d04d9d41d37cc40",
-    "87b53660c9ee8636c272abf56bbc041e8eff67100a81ba74f0085ac84d0525ae",
-    "5d2a82f365d3a1bf81d03a0412b362ce65ca9a104cd368eab383dcc4924a3f2f",
-    "ac75b70753224dfbdc81f3559191695f9a63f00c3e010cae016750c0392c146c",
-    "76ccacfc2084bd0e14b7daf9fb125f8c36d9c91d758f56bc7d7a9df473dd2944",
+    "c7c31aa078b19d0911c57ba055b8998922544dc4fcaf446256098df81a56930f",
+    "7362edba668a80a6058b5828850596bc1e2ef1fc9914408c50015fbda637ea2c",
+    "d2a7a683169bf1614f9953ddaa4e7e1c92ea699841982eba1770c44b7af4e859",
+    "295892544bcaeadf3661231cbbf69e24282eeffabfddc702470f4907c40eb79b",
+    "814ae253f9bdaa7c8e6e147d9941ef824c4b8f3f398382502003588efda90fc5",
 )
+# Los flotantes de la huella van redondeados a 1e-6 (ver `tests/ball_hashes.py`): la huella bit a bit de macOS no
+# se reproduce en Linux (CI, Python 3.11 y 3.13) aunque el algoritmo sea el mismo.
 
 
 @pytest.fixture(scope="module")
@@ -53,6 +55,15 @@ def test_sc8_track_ball_default_params_is_bit_identical_to_main(calib):
     got = tuple(ball_events_hash(track_ball(s.t, s.uv, calib).events) for s in shots(5, seed=1))
     assert got == _SC8_TRACK
     assert EventParams().drag_k == 0.0 and EventParams().drag_iters == 2
+
+
+def test_sc8_explicit_drag_k_zero_is_bit_identical_to_default_in_process(calib):
+    """T-027 SC8 (bit a bit, misma plataforma): `EventParams(drag_k=0.0)` explícito da los mismos eventos, bit a
+    bit, que `EventParams()`; la huella congelada de arriba sólo cubre la plataforma por el redondeo."""
+    for s in shots(5, seed=1):
+        a = track_ball(s.t, s.uv, calib).events
+        b = track_ball(s.t, s.uv, calib, params=EventParams(drag_k=0.0)).events
+        assert [e.to_dict() for e in a] == [e.to_dict() for e in b]
 
 
 def test_sc7_drag_kernel_matches_numpy_reference(cam):
