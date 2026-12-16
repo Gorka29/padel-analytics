@@ -278,11 +278,26 @@ HOST_SCRIPT = ('setup_host_keys "$1" "$2" || echo "AVISO-FALLO rc=$?"\n'
                'ensure_host_keys "$2" || echo "AVISO-ENSURE rc=$?"\necho FIN\n')
 
 
+def _assert_no_key_leak(r, *dirs) -> None:
+    """SC5 de T-256: ninguna línea del cuerpo de una privada de `dirs` sale por stdout/stderr, ni randomart."""
+    out = r.stdout + r.stderr
+    assert "+---[" not in out and "BEGIN OPENSSH PRIVATE KEY" not in out
+    for d in dirs:
+        if not Path(d).is_dir():
+            continue
+        for p in Path(d).rglob("ssh_host_*_key"):
+            if p.is_file():
+                for ln in p.read_text(errors="replace").splitlines():
+                    assert len(ln) < 40 or ln.startswith("-----") or ln not in out, "fuga del cuerpo de una privada"
+
+
 def _run_host(saved, etc, fakebin=None):
     script = f"set -euo pipefail\n{_host_function()}\n{HOST_SCRIPT}"
     env = os.environ if fakebin is None else {**os.environ, "PATH": f"{fakebin}{os.pathsep}{os.environ['PATH']}"}
-    return subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
-                          check=False, env=env)
+    r = subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
+                       check=False, env=env)
+    _assert_no_key_leak(r, saved, etc)  # SC5: vale para todos los escenarios que pasan por aquí
+    return r
 
 
 def _gen_keys(d: Path, comment: str | None = None) -> dict[str, bytes]:
@@ -477,8 +492,21 @@ def test_t256_sc6_ensure_no_toca_un_etc_con_claves(tmp_path):
     script = f"set -euo pipefail\n{_host_function()}\nensure_host_keys \"$1\"\necho FIN\n"
     r = subprocess.run(["bash", "-c", script, "x", str(etc)], capture_output=True, text=True, check=False)
     _final(r)
+    _assert_no_key_leak(r, etc)
     assert r.returncode == 0 and "temporales" not in r.stdout and _tree(etc) == before
     assert not saved.exists()
+
+
+def test_t256_sc5_el_detector_de_fugas_ve_el_cuerpo_y_la_randomart(tmp_path):
+    keys = tmp_path / "k"
+    _gen_keys(keys)
+    body = next(ln for ln in (keys / "ssh_host_ed25519_key").read_text().splitlines()
+                if len(ln) >= 40 and not ln.startswith("-----"))
+    clean = subprocess.CompletedProcess([], 0, stdout="todo bien\n", stderr="")
+    _assert_no_key_leak(clean, keys)
+    for leak in (body, "+---[ED25519 256]----+"):
+        with pytest.raises(AssertionError):
+            _assert_no_key_leak(subprocess.CompletedProcess([], 0, stdout=f"x\n{leak}\n", stderr=""), keys)
 
 
 def test_sc3_escritura_en_etc_que_falla_no_mezcla_claves(tmp_path):
@@ -496,6 +524,7 @@ def test_sc3_escritura_en_etc_que_falla_no_mezcla_claves(tmp_path):
     r = subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
                        check=False, env={**os.environ, "PATH": f"{fakebin}{os.pathsep}{os.environ['PATH']}"})
     _final(r)
+    _assert_no_key_leak(r, saved, etc)
     assert "AVISO-FALLO" in r.stdout and _tree(saved) == before
     assert {n: (etc / n).read_bytes() for n in KEY_FILES} == container
     assert _tree(etc) == before_etc and [p.name for p in etc.iterdir() if p.name.startswith(".")] == []
