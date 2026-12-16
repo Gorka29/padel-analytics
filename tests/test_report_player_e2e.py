@@ -554,3 +554,110 @@ def test_sc_b4_without_video_and_video_first(probe, other_probe, report_files, v
     assert abs(t - rallies[0]["start"]) <= TOL, t
     assert other_probe.active_rows() == [0]
     other_probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# (c) Robustez: informe no válido -> mensaje visible y ninguna tabla
+# --------------------------------------------------------------------------------------------------------------
+
+
+def write_text(tmp_path: Path, name: str, text: str) -> Path:
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def delete_pointer(doc, pointer: str):
+    toks = pointer.strip("/").split("/")
+    node = doc
+    for tok in toks[:-1]:
+        node = node[int(tok)] if isinstance(node, list) else node[tok]
+    del node[toks[-1]]
+
+
+def assert_error_state(probe: Probe, *needles: str):
+    assert probe.page.locator("#error").is_visible()
+    msg = probe.text("#error")
+    for needle in needles:
+        assert needle.lower() in msg.lower(), (needle, msg)
+    assert not probe.page.locator("#report").is_visible()
+    assert probe.count("table") == 0
+    assert probe.count("#rallies-table tbody tr") == 0
+    assert probe.page.evaluate("document.body.dataset.reportState") == "error"
+
+
+@pytest.mark.parametrize(
+    ("text", "needle"),
+    [
+        ('{"schema_version": "1.0",', "JSON"),
+        ("", "JSON"),
+        ("[]", "objeto"),
+        ("null", "objeto"),
+        ('"x"', "objeto"),
+    ],
+)
+def test_sc_c1_malformed_json(probe, tmp_path, text, needle):
+    probe.load_report(write_text(tmp_path, "bad.json", text))
+    assert_error_state(probe, needle)
+    probe.assert_clean()
+
+
+def test_sc_c2_schema_version(probe, report_files, tmp_path):
+    base = json.loads(report_text("R1"))
+    cases = [("2.0", "2.0"), ("10.0", "10.0"), ("0.9", "0.9"), ("1", "1"), ("1.0.0", "1.0.0"), (1.0, "1"),
+             (None, "")]
+    for i, (version, shown) in enumerate(cases):
+        probe.load_report(report_files["R1"])
+        doc = dict(base)
+        if version is None:
+            del doc["schema_version"]
+        else:
+            doc["schema_version"] = version
+        probe.load_report(write_text(tmp_path, f"v{i}.json", json.dumps(doc)))
+        assert_error_state(probe, "versión", shown)
+    doc = dict(base, schema_version="1.7")
+    probe.load_report(write_text(tmp_path, "v17.json", json.dumps(doc)))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    assert not probe.page.locator("#error").is_visible()
+    head, rows = md_table(oracle("R1")["Jugadores"])
+    assert probe.table("#players-table") == (head, rows)
+    probe.assert_clean()
+
+
+MISSING_POINTERS = [
+    "/kind", "/meta", "/meta/fps", "/meta/duration_s", "/meta/n_frames", "/meta/params/movement/gate_speed",
+    "/players", "/players/P3", "/players/P1/movement", "/players/P4/shots", "/teams", "/teams/T2",
+    "/teams/T1/positioning", "/ball", "/ball/shots", "/ball/rallies", "/ball/rallies/rallies/0/start", "/missing",
+]
+
+
+def test_sc_c3_missing_sections(probe, report_files, tmp_path):
+    base = report_text("R1")
+    for i, pointer in enumerate(MISSING_POINTERS):
+        probe.load_report(report_files["R1"])
+        doc = json.loads(base)
+        delete_pointer(doc, pointer)
+        probe.load_report(write_text(tmp_path, f"m{i}.json", json.dumps(doc)))
+        assert_error_state(probe, pointer)
+    doc = json.loads(base)
+    doc["players"] = []
+    probe.load_report(report_files["R1"])
+    probe.load_report(write_text(tmp_path, "players_list.json", json.dumps(doc)))
+    assert_error_state(probe, "/players", "Tipo no válido")
+    probe.assert_clean()
+
+
+def test_sc_c4_error_clears_previous_report_and_recovers(probe, report_files, video, tmp_path):
+    probe.load_report(report_files["R1"])
+    probe.load_video(video.path)
+    probe.click_rally(0)
+    assert probe.active_rows() == [0]
+    probe.load_report(write_text(tmp_path, "broken.json", '{"schema_version": "1.0",'))
+    assert_error_state(probe, "JSON")
+    assert probe.active_rows() == []
+    probe.load_report(report_files["R2"])
+    assert not probe.page.locator("#error").is_visible()
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    head, rows = md_table(oracle("R2")["Jugadores"])
+    assert probe.table("#players-table") == (head, rows)
+    probe.assert_clean()
