@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import re
 import struct
 import tomllib
+from html.parser import HTMLParser
 from pathlib import Path
 
+from report_scenarios import report_text
 from webm import write_webm
+
+from padel.analytics import report_md
+from padel.analytics.report_md import report_markdown
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("license_gate", ROOT / "scripts/harness/license_gate.py")
@@ -139,3 +146,84 @@ def test_sc_g4_webm_writer_roundtrip(tmp_path):
         pos = _uint_of(find(tp, "F1")[0])
         assert seg_data0 + pos == cl["offset"]
         assert raw[seg_data0 + pos:seg_data0 + pos + 4].hex().upper() == "1F43B675"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC-G1…SC-G3: los ficheros de la página (sin navegador)
+# --------------------------------------------------------------------------------------------------------------
+
+PAGE = ROOT / "web" / "report_player"
+PAGE_FILES = ("index.html", "player.js", "player.css")
+
+
+def page_files(base: Path) -> list[Path]:
+    return sorted(p for p in base.rglob("*") if p.is_file())
+
+
+def count_urls(base: Path) -> int:
+    n = 0
+    for p in page_files(base):
+        txt = p.read_text(encoding="utf-8", errors="replace").lower()
+        n += txt.count("http://") + txt.count("https://")
+    return n
+
+
+def test_sc_g1_no_http_urls_in_page_files():
+    assert all((PAGE / f).is_file() for f in PAGE_FILES)
+    assert count_urls(PAGE) == 0
+
+
+def test_sc_g1_scanner_detects_urls(tmp_path):
+    (tmp_path / "x.svg").write_text('<svg xmlns="HTTPS://x"/>', encoding="utf-8")
+    assert count_urls(tmp_path) == 1
+
+
+FORBIDDEN = ("fetch(", "xmlhttprequest", "websocket", "eventsource", "sendbeacon", "import(", 'type="module"',
+             "<base")
+PROTOCOL_RELATIVE = re.compile(r"""(?:\bsrc|\bhref)\s*=\s*["']?\s*//|url\(\s*["']?\s*//""")
+
+
+class _Refs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.refs: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        self.refs += [v for k, v in attrs if k in ("src", "href") and v is not None]
+
+
+def test_sc_g2_no_network_apis_and_only_local_references():
+    for p in page_files(PAGE):
+        txt = p.read_text(encoding="utf-8").lower()
+        for bad in FORBIDDEN:
+            assert bad not in txt, (p.name, bad)
+        assert not PROTOCOL_RELATIVE.search(txt), p.name
+    parser = _Refs()
+    parser.feed((PAGE / "index.html").read_text(encoding="utf-8"))
+    assert parser.refs, "index.html debe cargar player.css y player.js"
+    for ref in parser.refs:
+        assert ref == "data:," or (not ref.startswith(("/", "data:", "blob:")) and ":" not in ref
+                                   and (PAGE / ref).is_file()), ref
+    assert "player.css" in parser.refs and "player.js" in parser.refs
+
+
+def _md_constants() -> dict:
+    js = (PAGE / "player.js").read_text(encoding="utf-8")
+    start = js.index("// <md-constants>")
+    end = js.index("// </md-constants>")
+    block = js[start:end]
+    body = block[block.index("const MD =") + len("const MD ="):block.rindex(";")]
+    return json.loads(body)
+
+
+def test_sc_g3_md_constants_equal_report_md():
+    md = _md_constants()
+    assert md["DASH"] == report_md.DASH
+    assert md["DECIMALS"] == report_md.DECIMALS
+    assert md["PLAYER_HEADER"] == list(report_md.PLAYER_HEADER)
+    assert md["TEAM_HEADER"] == list(report_md.TEAM_HEADER)
+    assert md["SHOT_HEADER"] == list(report_md.SHOT_HEADER)
+    r2 = report_markdown(json.loads(report_text("R2"))).splitlines()
+    r5 = report_markdown(json.loads(report_text("R5"))).splitlines()
+    assert md["NO_EVENTS"] in r2
+    assert md["NO_PRESENCE"] in r5

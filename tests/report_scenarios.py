@@ -86,3 +86,31 @@ def with_players(sm: SmoothedTrack, blank=(), drop=()) -> SmoothedTrack:
         segs[p] = []
     return SmoothedTrack(times=sm.times, frames=sm.frames, positions=pos, interpolated=interp, segments=segs,
                          noise_px=noise)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Informes de prueba del reproductor web (T-053): R1…R6 como texto JSON (lo que recibe la página)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _report_text(name: str) -> str:
+    from padel.analytics.report import match_report, report_json
+
+    if name == "R2":
+        return report_json(match_report(rally_sm(2.0, 0)))
+    if name == "R3":
+        return report_json(match_report(with_players(rally_sm(2.0, 0), blank=("P2",))))
+    mt, sm = match_sm(0)
+    if name == "R1":
+        return report_json(match_report(sm, events=mt.events, ball_seen=mt.seen))
+    if name == "R4":
+        return report_json(match_report(with_players(sm, blank=("P2",)), events=mt.events, ball_seen=mt.seen))
+    if name == "R5":
+        return report_json(match_report(sm, events=mt.events))
+    if name == "R6":
+        return report_json(match_report(sm, events=[], ball_seen=mt.seen))
+    raise KeyError(name)
+
+
+report_text = cache(_report_text)
+REPORT_NAMES = ("R1", "R2", "R3", "R4", "R5", "R6")

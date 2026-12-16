@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informe del partido</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="player.css">
+  <script src="player.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Informe del partido</h1>
+    <div class="pickers">
+      <label>Informe (JSON) <input type="file" id="report-file" accept=".json,application/json"></label>
+      <label>Vídeo (opcional) <input type="file" id="video-file" accept="video/*,.webm,.mp4"></label>
+    </div>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <video id="video" controls preload="auto"></video>
+  <p id="video-error" hidden>No se puede reproducir el vídeo</p>
+  <main id="report" hidden></main>
+</body>
+</html>
