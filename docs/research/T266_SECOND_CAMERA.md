@@ -3,7 +3,7 @@
 Todas las cifras son de **simulación**: salen de la salida estándar del script, sin retocar, y no son medidas de un
 partido real. El estudio no cambia el pipeline, `src/` ni `detections.jsonl`.
 
-- Orden: `.venv/bin/python scripts/research/t266_two_cameras.py` (≈ 44 s en CPU; dos ejecuciones dan la misma salida
+- Orden: `.venv/bin/python scripts/research/t266_two_cameras.py` (≈ 44 s en CPU en la máquina del desarrollador; el tiempo depende de la máquina; dos ejecuciones dan la misma salida
   byte a byte).
 - Commit del script que produjo la salida: `35da2a5` (`T-266: tablas (a), (b), (c) y extras E1-E3 del estudio`).
 - `SIM_VERSION` = 1; semillas 0–9 de `simulate_rally` (los rallies de T-020), 30 fps, 3402 fotogramas, 2915 en vuelo libre.
@@ -159,7 +159,8 @@ la mejora es de la misma proporción (≈ 9,6 → 3,8 cm de mediana en `default`
 cercana con la cámara 1 (1,54 / 4,18 cm) es casi igual a la mitad lejana con la cámara 2 (1,52 / 4,32 cm). Con sólo el
 bbox casi no hay ganancia (`default` 30,21 → 27,27 cm de mediana): el error está dominado por la pala y el fondo del
 cuerpo, no por la distancia. No hubo ningún `None` (ni con una ni con dos cámaras) y la estimación coincide con el
-oráculo salvo décimas de cm en `corner`, así que elegir con la posición estimada basta. En valores absolutos, con una
+oráculo salvo décimas de cm en `corner`, así que en esta geometría, sin pérdidas de detección ni oclusión en (a), elegir
+con la posición estimada basta (no se midió con detecciones perdidas ni con el jugador tapado). En valores absolutos, con una
 cámara la mitad lejana ya está por debajo de ~5 cm de mediana si la altura del tobillo es la supuesta: la segunda
 cámara aporta centímetros, no un cambio cualitativo.
 
@@ -206,8 +207,9 @@ cm a 2,94 / 6,98 cm en `default` (de 14,26 / 33,73 a 3,78 / 9,45 cm en `corner`)
    0 % en que el mismo jugador esté tapado en las dos), pero hace falta una regla de fusión que no se ha medido.
 3. **Pelota 3D**: la posición 3D en el aire con error de 3–5 cm de mediana sólo existe con dos cámaras. Sirve si el
    desfase entre cámaras es ≤ 5 ms (útil) o se conoce y se compensa (E3, ≈ 3 cm con 20 ms); con el reloj libre (E1)
-   queda en «limitada» (mediana 9,35 cm, p95 36,01 cm) y con 20 ms sin compensar también (12,58 / 31,73 cm). Hace falta
-   sincronización por hardware o marcas de tiempo conocidas a ~1 ms.
+   queda en «limitada» (mediana 9,35 cm, p95 36,01 cm) y con 20 ms sin compensar también (12,58 / 31,73 cm). Sólo se
+   midieron Δ = 0, 5 y 20 ms: ≤ 5 ms sale «útil»; por encima, habría que compensar con marcas de tiempo conocidas (E3),
+   lo que es un **supuesto no medido** (E3 supone el Δ exacto; la precisión de reloj necesaria no se ha estudiado).
 4. **Decisión**: adoptar una segunda cámara cambia el producto (hoy no se publican alturas 3D de la pelota con una
-   cámara, ADR-005): es una decisión del usuario con su propio ADR. Antes de comprar, validar con un clip real de dos
+   cámara, ADR-002): es una decisión del usuario con su propio ADR. Antes de comprar, validar con un clip real de dos
    cámaras la sincronización, los reflejos en el cristal y las pelotas de otras pistas, que el simulador no cubre.
