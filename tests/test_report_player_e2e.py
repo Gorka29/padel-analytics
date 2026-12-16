@@ -464,3 +464,93 @@ def test_sc_a3_format_number_equals_python(probe):
         assert not bad, bad[:10]
     assert probe.page.evaluate("window.PadelReportPlayer.formatNumber(null, 1)") == "—"
     probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# (b) Rallies y sincronía con el vídeo
+# --------------------------------------------------------------------------------------------------------------
+
+TOL = 0.04  # 1 fotograma a 25 fps
+
+
+def f2(v: float) -> str:
+    return f"{v:.2f}".replace(".", ",")
+
+
+def expected_rows(rallies: list[dict]) -> list[list[str]]:
+    return [[str(i + 1), f2(r["start"]), f2(r["end"]), str(r["n_hits"])] for i, r in enumerate(rallies)]
+
+
+def test_sc_b1_rally_rows_equal_report(probe, report_files):
+    probe.load_report(report_files["R1"])
+    rallies = rallies_of("R1")
+    assert len(rallies) >= 3
+    head, rows = probe.table("#rallies-table")
+    assert head == ["#", "Inicio (s)", "Fin (s)", "Golpes"]
+    assert len(rows) == len(rallies) == 10
+    assert rows == expected_rows(rallies)
+    # Con 0 rallies (R6: events=[]), la tabla sale con su cabecera y sin filas.
+    probe.load_report(report_files["R6"])
+    head, rows = probe.table("#rallies-table")
+    assert head == ["#", "Inicio (s)", "Fin (s)", "Golpes"] and rows == []
+    probe.assert_clean()
+
+
+def test_sc_b2_click_row_seeks_to_start(probe, report_files, video):
+    probe.load_report(report_files["R1"])
+    probe.load_video(video.path)
+    for i, r in enumerate(rallies_of("R1")):
+        t = probe.click_rally(i)
+        assert abs(t - r["start"]) <= TOL, (i, t, r["start"])
+    probe.assert_clean()
+
+
+def test_sc_b3_active_row_is_the_rally_containing_current_time(probe, report_files, video):
+    probe.load_report(report_files["R1"])
+    probe.load_video(video.path)
+    rallies = rallies_of("R1")
+
+    def check(t: float, exactly: int | None):
+        got_t = probe.seek(t)
+        assert abs(got_t - t) <= TOL, (t, got_t)
+        expected = [i for i, r in enumerate(rallies) if r["start"] <= got_t < r["end"]]
+        assert len(expected) <= 1
+        assert probe.active_rows() == expected, (t, got_t, expected)
+        classed = probe.page.evaluate(
+            """[...document.querySelectorAll("#rallies-table tbody tr")]
+                 .flatMap((r, i) => r.classList.contains("active") ? [i] : [])"""
+        )
+        assert classed == expected, (t, got_t)
+        assert expected == ([] if exactly is None else [exactly]), (t, got_t, expected, exactly)
+
+    check(1.0, None)
+    for i, r in enumerate(rallies):
+        check(r["start"], i)
+        check((r["start"] + r["end"]) / 2, i)
+        check(r["end"] - 0.1, i)
+        got_t = probe.seek(r["end"])
+        assert abs(got_t - r["end"]) <= TOL
+        assert probe.active_rows() == [j for j, q in enumerate(rallies) if q["start"] <= got_t < q["end"]]
+        if i + 1 < len(rallies):
+            check((r["end"] + rallies[i + 1]["start"]) / 2, None)
+    probe.assert_clean()
+
+
+def test_sc_b4_without_video_and_video_first(probe, other_probe, report_files, video):
+    probe.load_report(report_files["R1"])
+    rallies = rallies_of("R1")
+    before = probe.table("#rallies-table")
+    for i in range(len(rallies)):
+        probe.page.locator("#rallies-table tbody tr").nth(i).click()
+    assert probe.active_rows() == []
+    assert probe.page.locator("#video").evaluate("v => v.currentTime") == 0
+    probe.load_video(video.path)
+    assert probe.table("#rallies-table") == before
+    probe.assert_clean()
+
+    other_probe.load_video(video.path)
+    other_probe.load_report(report_files["R1"])
+    t = other_probe.click_rally(0)
+    assert abs(t - rallies[0]["start"]) <= TOL, t
+    assert other_probe.active_rows() == [0]
+    other_probe.assert_clean()
