@@ -136,7 +136,9 @@ def test_sc10_corner_camera():
 # --- Un solo tobillo con cámaras oblicuas (alabeo y esquina) ---------------------------------------------------------
 
 def _one_ankle_errors(name, missing, *, fuse=False, dy=0.0):
-    """Errores (m) con el tobillo `missing` (15/16) sin confianza; el otro, desplazado `dy` m en y de pista."""
+    """Errores (m) con el tobillo `missing` (15/16) sin confianza; el visible (el otro) desplazado `dy` m en y de
+    pista. Se saltan los puntos con el tobillo desplazado fuera de la imagen. `sim` no mueve el bbox con la
+    zancada: sólo se desplaza el keypoint."""
     cam, calib, pc = setup(name)
     visible = 31 - missing
     errs, outs = [], []
@@ -147,6 +149,8 @@ def _one_ankle_errors(name, missing, *, fuse=False, dy=0.0):
         sk = player_skeleton(xy)
         sk[visible, 1] += dy
         uv = cam.project(sk[visible:visible + 1])[0]
+        if not (0 <= uv[0] < cam.width and 0 <= uv[1] < cam.height):
+            continue
         kps = [(u, v, c) for u, v, c in det.keypoints]
         kps[missing] = (kps[missing][0], kps[missing][1], 0.0)
         kps[visible] = (float(uv[0]), float(uv[1]), 0.9)
@@ -164,7 +168,7 @@ def test_one_ankle_roll_and_corner(name, missing):
     assert len(e) > 800
     assert np.array_equal(out, _one_ankle_errors(name, missing, fuse=True)[1])  # la fusión no toca este camino
     if name == "corner":
-        # límite medido (no cumple < 5 cm): media 6,51 cm, máx. 8,32 (tobillo 15) y 8,54 (16); techo «no empeora»
+        # límite medido (no cumple < 5 cm): media 6,51 cm, máx. 8,32 (falta el tobillo 15) y 8,54 (falta el 16); techo «no empeora»
         assert e.mean() <= 0.07 and e.max() < 0.09
     else:
         assert e.mean() < 0.05 and e.max() < 0.06  # medido 2,77–2,82 cm de media, máx. 4,34–5,36

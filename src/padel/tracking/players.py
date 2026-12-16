@@ -255,7 +255,10 @@ def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeC
          del bbox (`_ankle_height_from_base`; ganancia `ANKLE_FUSE_GAIN`, tope `ANKLE_FUSE_CAP`): < 5 cm
          también con el tobillo a 5 u 11 cm o con el cuerpo de 0,3 m de fondo, en `padel.sim`;
       2. un solo tobillo fiable → su altura v en la imagen y la u del eje vertical que pasa por el punto de
-         apoyo `_bbox_ground` (un tobillo está ~13 cm a un lado del centro);
+         apoyo `_bbox_ground` (un tobillo está ~13 cm a un lado del centro). Límites medidos en `padel.sim`
+         (T-038): con la cámara en esquina el error medio es 6,51 cm (máx. 8,54; ya era así antes de T-038) y con
+         alabeo ±5° 2,77–2,82 cm (máx. 5,36); con el tobillo desplazado ±0,15 m en y (zancada) el error medio
+         llega a 15,9–20,2 cm (máx. 32,31 con la cámara por defecto, 26,23 en esquina);
       3. sin tobillos → `_bbox_ground`: autosimulación de una plantilla de persona (tamaño de los lados
          visibles si el bbox está recortado a un lado o arriba, `BODY_DEPTH` de fondo) para que el alabeo,
          la cámara oblicua y los recortes no sesguen el eje vertical del bbox.
