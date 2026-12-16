@@ -1527,7 +1527,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Datos que faltan: un jugador ausente todo el partido y un partido sin eventos de pelota generan el informe sin
   excepción; lo ausente sale como `null` con motivo en el JSON y «—» en el Markdown. Tests nuevos < 20 s en el gate.
 
-- [ ] T-265 — Perfil acumulado por jugador a partir de varios informes de partido (deps: T-015)
+- [x] T-265 — Perfil acumulado por jugador a partir de varios informes de partido (deps: T-015)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
   Entrada: varios informes JSON de T-015 y una correspondencia de ids que da el usuario (P1–P4 de cada partido →

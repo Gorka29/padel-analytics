@@ -21,6 +21,10 @@
     Ejecuta el adaptador REF (padel.bench.adapters) sobre los clips del split de la suite, puntúa y
     escribe `benchmarks/results/<fecha>_<suite>_<modelo>_<host>.json`. Código: 0 `valid`; 1 resultado no
     `valid`; 2 error de entrada (suite, ref, manifiesto ilegible, datos incoherentes), sin resultado.
+
+    padel profile MANIFEST --json OUT --md OUT                                         (T-265)
+    Perfil acumulado por jugador a partir de varios informes. Código: 0 bien; 2 error de entrada o
+    rutas `--json` y `--md` iguales (no escribe nada).
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from padel import calibration as calibm
+from padel.analytics import profile as profilem
+from padel.analytics import profile_md as profile_mdm
 from padel.bench import adapters as adaptersm
 from padel.bench import cvat as cvatm
 from padel.bench import manifest as manm
@@ -208,6 +214,39 @@ def _calib_fit(a: argparse.Namespace) -> int:
     return 0
 
 
+def _profile(a: argparse.Namespace) -> int:
+    out_json, out_md = Path(a.json), Path(a.md)
+    if out_json.resolve() == out_md.resolve():
+        print("error: --json y --md deben ser rutas distintas", file=sys.stderr)
+        return 2
+    try:
+        profile = profilem.player_profiles(profilem.load_manifest(a.manifest))
+        text_json = profilem.profile_json(profile)
+        text_md = profile_mdm.profile_markdown(profile)
+        tmp_json = out_json.with_name(out_json.name + ".tmp")
+        tmp_md = out_md.with_name(out_md.name + ".tmp")
+        json_existed = out_json.exists()
+        try:  # ambas salidas a temporales: si una falla, no queda ninguna
+            tmp_json.write_text(text_json, encoding="utf-8")
+            tmp_md.write_text(text_md, encoding="utf-8")
+            os.replace(tmp_json, out_json)
+            try:
+                os.replace(tmp_md, out_md)
+            except OSError:
+                if not json_existed:
+                    out_json.unlink(missing_ok=True)
+                raise
+        finally:
+            tmp_json.unlink(missing_ok=True)
+            tmp_md.unlink(missing_ok=True)
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"matches={len(profile['matches'])} players={len(profile['players'])}")
+    print(f"json={out_json} md={out_md}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="padel")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -277,6 +316,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ct.add_argument("--out", default="calib.json")
     ct.add_argument("--control", help="imagen de control (por defecto <out>_control.png)")
     ct.set_defaults(func=_calib_fit)
+    pf = sub.add_parser("profile", help="perfil acumulado por jugador a partir de varios informes (T-265)")
+    pf.add_argument("manifest", help='JSON {"matches": [{"label", "report", "players"}]} (rutas relativas a él)')
+    pf.add_argument("--json", required=True, help="salida JSON del perfil")
+    pf.add_argument("--md", required=True, help="salida Markdown del perfil")
+    pf.set_defaults(func=_profile)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
         s.error("--manifest requiere --spec y --data-root")
