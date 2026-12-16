@@ -10,9 +10,16 @@ import pytest
 from rally_scenarios import N_RALLIES
 from report_scenarios import match_sm, with_players
 
-from padel.analytics.profile import METRICS, MatchInput, player_profiles, profile_json
+from padel.analytics.profile import (
+    METRICS,
+    MatchInput,
+    load_manifest,
+    player_profiles,
+    profile_json,
+)
 from padel.analytics.profile_md import DECIMALS, profile_markdown
 from padel.analytics.report import match_report, report_json
+from padel.cli import main
 from padel.types import PLAYER_IDS
 
 NAMES = {"P1": "Ana", "P2": "Bea", "P3": "Carla", "P4": "Dani"}
@@ -261,6 +268,60 @@ def test_sc5_markdown_cells_match_json():
                 assert (cell == "—") == (v is None)
     bea = _tables(md, "Bea")[1]
     assert bea[1][4] == "—"  # distancia de Bea ausente en m1
+
+
+def _write_manifest(tmp_path, mapping):
+    (tmp_path / "reports").mkdir()
+    entries = []
+    for i in range(3):
+        (tmp_path / "reports" / f"m{i}.json").write_bytes(report_bytes(i))
+        entries.append({"label": f"m{i}", "report": f"reports/m{i}.json", "players": mapping[i]})
+    man = tmp_path / "manifest.json"
+    man.write_text(json.dumps({"matches": entries}), encoding="utf-8")
+    return man
+
+
+# SC6: CLI
+def test_sc6_cli_writes_json_and_md(tmp_path, capsys):
+    man = _write_manifest(tmp_path, ROTATED)
+    out_j, out_m = tmp_path / "perfil.json", tmp_path / "perfil.md"
+    assert main(["profile", str(man), "--json", str(out_j), "--md", str(out_m)]) == 0
+    prof = player_profiles(inputs(ROTATED))
+    assert out_j.read_text(encoding="utf-8") == profile_json(prof)
+    assert out_m.read_text(encoding="utf-8") == profile_markdown(prof)
+    assert str(tmp_path) not in out_j.read_text(encoding="utf-8")
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_sc6_cli_error_leaves_no_files(tmp_path, capsys):
+    bad = [NAMES, NAMES, {k: v for k, v in NAMES.items() if k != "P4"}]
+    man = _write_manifest(tmp_path, bad)
+    out_j, out_m = tmp_path / "perfil.json", tmp_path / "perfil.md"
+    assert main(["profile", str(man), "--json", str(out_j), "--md", str(out_m)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error:") and "P4" in err and "m2" in err
+    assert not out_j.exists() and not out_m.exists() and not list(tmp_path.glob("*.tmp"))
+
+
+def test_sc6_cli_missing_report_file(tmp_path, capsys):
+    man = _write_manifest(tmp_path, [NAMES] * 3)
+    (tmp_path / "reports" / "m1.json").unlink()
+    out_j = tmp_path / "perfil.json"
+    assert main(["profile", str(man), "--json", str(out_j), "--md", str(tmp_path / "p.md")]) == 2
+    assert "error:" in capsys.readouterr().err and not out_j.exists()
+
+
+@pytest.mark.parametrize("content", [
+    {"matches": [], "extra": 1},
+    {"matches": [{"label": "m0", "report": "x.json"}]},
+    {"matches": [{"label": "m0", "report": "x.json", "players": NAMES, "extra": 1}]},
+    {"other": []},
+])
+def test_manifest_unknown_or_missing_keys(tmp_path, content):
+    man = tmp_path / "m.json"
+    man.write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifiesto"):
+        load_manifest(man)
 
 
 def test_sc5_single_player_and_unknown():
