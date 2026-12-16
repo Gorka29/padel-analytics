@@ -665,3 +665,25 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabecera, un decimal o una frase fija, el gate obliga a cambiar la página en el mismo PR.
 - **Cómo revertirla:** borrar `web/report_player/`, sus tests y el extra `e2e`; nada del análisis depende de ella.
 - **Evidencia:** escenarios SC-G1–SC-G5 y SC-A1–SC-C4 de `docs/designs/T-053.md`.
+
+## ADR-030 — Cortes de vídeo por rally: etapa de exportación con ffmpeg re-codificando (T-264)
+
+- **Estado:** aceptada (diseño T-264, 2026-12-16). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** se quiere un clip por rally con margen, a ±1 fotograma, sin romper la separación detect / analyze
+  (el análisis no abre vídeo) y sin dependencias nuevas.
+- **Decisión:** módulo `padel.clips` fuera de `analytics`/`tracking` (etapa de exportación: lee los rallies ya
+  segmentados y el vídeo; `analytics` nunca lo importa). Fotograma de un instante = `floor(t·fps + ½)` con el fps
+  exacto de `probe`; longitud del vídeo con `ffprobe -count_packets` (sólo demuxa). Cada clip con el binario `ffmpeg`
+  del sistema (ADR-014): búsqueda de entrada a medio fotograma antes del primero, `-frames:v` exacto, re-codificado
+  (`libx264` por defecto, configurable) y audio opcional recortado con `atrim`; argv en lista, sin shell, con `cwd`
+  en el directorio de salida; tras cada clip se comprueba su número de fotogramas. Índice `clips.json` determinista
+  (sin hora, host ni la ruta de salida) con la orden exacta de cada clip; sin ffmpeg se escribe sólo el plan.
+- **Alternativas descartadas:** `-c copy` (empieza en el fotograma clave anterior: no cumple ±1); filtro
+  `select=between(n,…)` (decodifica desde el principio en cada clip: inviable en un partido de 90 min); PyAV u OpenCV
+  (dependencia nueva, ADR-014); `-t` para recortar el audio (perdía el último fotograma de vídeo, medido).
+- **Consecuencias:** cortar re-codifica (CPU, segundos por clip a 1080p) y exige un ffmpeg ≥ 5.1 con el codificador
+  pedido; `libx264` es GPL dentro del binario, que no se enlaza: su licencia se revisa al empaquetar (ADR-014).
+- **Cómo revertirla:** borrar `padel.clips`, `count_frames`, el subcomando `padel clips` y sus tests; nada del
+  análisis depende de ellos.
+- **Evidencia:** sonda del diseño (32/32 cortes exactos a 25 y 30000/1001 fps) y escenarios SC1–SC7 de
+  `docs/designs/T-264.md`.
