@@ -10,7 +10,8 @@ import pytest
 from rally_scenarios import N_RALLIES
 from report_scenarios import match_sm, with_players
 
-from padel.analytics.profile import MatchInput, player_profiles, profile_json
+from padel.analytics.profile import METRICS, MatchInput, player_profiles, profile_json
+from padel.analytics.profile_md import DECIMALS, profile_markdown
 from padel.analytics.report import match_report, report_json
 from padel.types import PLAYER_IDS
 
@@ -217,3 +218,54 @@ def test_profile_json_deterministic_and_no_paths():
     assert profile_json(player_profiles(inputs(perm, ("full", "blank_p2", "no_seen")))) == a
     assert a.endswith("}\n") and "NaN" not in a
     assert set(PLAYER_IDS) <= set(json.loads(a)["matches"][0]["players"])
+
+
+# SC5: Markdown = JSON del perfil formateado con DECIMALS
+def _tables(md: str, name: str) -> tuple[list[list[str]], list[list[str]]]:
+    section = md.split(f"## {name}\n", 1)[1].split("\n## ", 1)[0]
+    summary, evolution = section.split("### Evolución partido a partido")
+    def rows(text):
+        return [[c.strip() for c in ln.strip("|").split("|")] for ln in text.splitlines() if ln.startswith("|")][2:]
+    return rows(summary), rows(evolution)
+
+
+def _cell(v, key):
+    if v is None:
+        return "—"
+    if isinstance(v, int):
+        return str(v)
+    return f"{v:.{DECIMALS[key if key in DECIMALS else 'mean_integer']}f}".replace(".", ",")
+
+
+def test_sc5_markdown_cells_match_json():
+    prof = player_profiles(inputs(variants=("full", "blank_p2", "no_seen")))
+    md = profile_markdown(prof)
+    assert md == profile_markdown(prof)
+    assert "# Perfil de jugadores" in md and "3 partidos: m0, m1, m2" in md
+    assert "en el suelo" in md and "Puntos jugados (rallies segmentados)" in md
+    assert "no ponderadas por tiempo" in md
+    for name, p in prof["players"].items():
+        summary, evolution = _tables(md, name)
+        assert f"Partidos: {p['n_matches']}" in md
+        assert len(summary) == len(METRICS) and len(evolution) == p["n_matches"]
+        for row, (key, spec) in zip(summary, prof["metrics"].items(), strict=True):
+            m = p["metrics"][key]
+            total = "no aplica" if spec["aggregate"] == "mean" else _cell(m["total"], key)
+            assert row[1:] == [total, _cell(m["mean_per_match"], key), f"{m['n_matches_with']} de {p['n_matches']}"]
+        for i, row in enumerate(evolution):
+            ent = p["matches"][i]
+            assert row[:4] == [ent["match"], ent["pid"], ent["team"], ent["partner"]]
+            for cell, key in zip(row[4:], prof["metrics"], strict=True):
+                v = p["metrics"][key]["by_match"][i]["value"]
+                assert cell == _cell(v, key)
+                assert (cell == "—") == (v is None)
+    bea = _tables(md, "Bea")[1]
+    assert bea[1][4] == "—"  # distancia de Bea ausente en m1
+
+
+def test_sc5_single_player_and_unknown():
+    prof = player_profiles(inputs())
+    md = profile_markdown(prof, player="Bea")
+    assert "## Bea" in md and "## Ana" not in md and "## Carla" not in md and "# Perfil de jugadores" in md
+    with pytest.raises(ValueError, match="Zoe"):
+        profile_markdown(prof, player="Zoe")
