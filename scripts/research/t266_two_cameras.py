@@ -13,12 +13,22 @@ cada ejecución; el tiempo total, a stderr). Sólo `numpy` y `padel`.
 
 from __future__ import annotations
 
+import sys
+import time
 import warnings
+from functools import partial
 
 import numpy as np
 
 from padel.court import ANKLE_HEIGHT, NET_Y, CourtCalibration, G
-from padel.sim import NET_HEIGHT, Camera, player_bbox, player_keypoints
+from padel.sim import (
+    NET_HEIGHT,
+    SIM_VERSION,
+    Camera,
+    player_bbox,
+    player_keypoints,
+    simulate_rally,
+)
 from padel.tracking.players import ground_position
 from padel.types import PlayerDetection
 
@@ -237,3 +247,255 @@ def feet_behind_net(cam: Camera, xy, ankle_height: float = ANKLE_HEIGHT) -> bool
         return False
     x, z = cam.C[0] + s * (p[0] - cam.C[0]), cam.C[2] + s * (p[2] - cam.C[2])
     return bool(0.0 <= x <= 10.0 and z < NET_HEIGHT)
+
+
+# ------------------------------------------------------------------ estudio
+
+ROWS = (("tobillos 5 cm", True, 0.05), ("tobillos 8 cm", True, 0.08), ("tobillos 11 cm", True, 0.11),
+        ("sólo bbox", False, ANKLE_HEIGHT))
+TAUS = (0.30, 0.50)
+SIGMAS = (1.0, 2.0)
+DELTAS_MS = (0, 5, 20)
+ZONES = ("[0,5)", "[5,10)", "[10,15)", "[15,20]")
+BETAS = ("[0,120)", "[120,150)", "[150,165)", "[165,180]")
+
+
+def load_truth() -> dict[int, tuple]:
+    """Verdad por semilla: (rally sin detecciones, cuerpos)."""
+    return {s: (simulate_rally(s, FPS, detections=False), bodies(s)) for s in SEEDS}
+
+
+def pstats(e_m) -> tuple[float, float]:
+    """(mediana, p95) en cm de una lista de errores en m; NaN si está vacía."""
+    e = np.asarray(e_m, float)
+    if e.size == 0:
+        return float("nan"), float("nan")
+    return float(np.median(e) * 100), float(np.percentile(e, 95) * 100)
+
+
+def verdict(med_cm: float, p95_cm: float) -> str:
+    """Regla de lectura fijada antes de medir: útil (p95 ≤ 20 cm), inútil (mediana > 20 cm), limitada."""
+    if med_cm > USEFUL_P95_M * 100:
+        return "inútil"
+    return "útil" if p95_cm <= USEFUL_P95_M * 100 else "limitada"
+
+
+def _ms(e_m) -> str:
+    m, p = pstats(e_m)
+    return f"{m:6.2f} {p:7.2f}"
+
+
+def study_a(cfgs, truth) -> None:
+    print("\n== (a) Punto de apoyo de los jugadores de la mitad lejana (y > 10), cm; ruido 1 px ==")
+    print("cada fila: n fotogramas-jugador | 1 cámara (mediana p95) | 2 cámaras por estimación | oráculo (verdad) | "
+          "None c1 / c2 / ambas | recurre a la otra | % elegida cámara 2")
+    for ci, (name, cam1) in enumerate(cfgs.items()):
+        cam2 = opposite(cam1)
+        (cal1, pc1), (cal2, pc2) = setup(cam1), setup(cam2)
+        c1, c2 = pc1.C[:2], pc2.C[:2]
+        for ri, (rname, kp, ah) in enumerate(ROWS):
+            control = name == "default" and ri == 1
+            e1, e2, eo, ctrl_near, ctrl_far2 = [], [], [], [], []
+            n = none1 = none2 = none_b = fallback = used2 = 0
+            for seed, (r, bod) in truth.items():
+                noise = np.random.default_rng([seed, 3, ci, ri]).normal(size=(len(r.t), 4, 2, 38))
+                for k in range(len(r.t)):
+                    for pi, p in enumerate(PLAYERS):
+                        xy = r.players_xy[p][k]
+                        far = xy[1] > NET_Y
+                        if not far and not control:
+                            continue
+                        g1 = locate(detect(cam1, xy, bod[p], ankle_height=ah, keypoints=kp, sigma=1.0,
+                                           noise=noise[k, pi, 0]), cal1, pc1)
+                        if not far:
+                            if g1 is not None:
+                                ctrl_near.append(np.linalg.norm(g1 - xy))
+                            continue
+                        g2 = locate(detect(cam2, xy, bod[p], ankle_height=ah, keypoints=kp, sigma=1.0,
+                                           noise=noise[k, pi, 1]), cal2, pc2)
+                        n += 1
+                        none1 += g1 is None
+                        none2 += g2 is None
+                        none_b += g1 is None and g2 is None
+                        if g1 is not None:
+                            e1.append(np.linalg.norm(g1 - xy))
+                        if control and g2 is not None:
+                            ctrl_far2.append(np.linalg.norm(g2 - xy))
+                        g, idx, fb = choose_camera(g1, g2, c1, c2)
+                        if g is not None:
+                            e2.append(np.linalg.norm(g - xy))
+                            used2 += idx == 1
+                        fallback += fb
+                        go, _, _ = choose_camera(g1, g2, c1, c2, ref=xy)
+                        if go is not None:
+                            eo.append(np.linalg.norm(go - xy))
+            print(f"{name:8s} {rname:14s} n={n:5d} | 1c {_ms(e1)} | 2c {_ms(e2)} | or {_ms(eo)} | "
+                  f"None {none1:4d}/{none2:4d}/{none_b:4d} | recurre {fallback:4d} | cám2 {100 * used2 / max(len(e2), 1):5.1f} %")
+            if control:
+                print(f"  control ({name}, {rname}): mitad cercana con la cámara 1 (n={len(ctrl_near)}) "
+                      f"{_ms(ctrl_near)} | mitad lejana con la cámara 2 sola (n={len(ctrl_far2)}) {_ms(ctrl_far2)}")
+
+
+def study_b(cfgs, truth) -> None:
+    print("\n== (b) Oclusión entre jugadores (bbox sin recortar, cuerpo de T-038, sin ruido) ==")
+    print("fracción de fotogramas con algún jugador ocluido: cámara 1 (= una sola cámara) | cámara 2 | en al menos "
+          "una vista | el MISMO jugador en las dos vistas")
+    for ci, (name, cam1) in enumerate(cfgs.items()):
+        cam2 = opposite(cam1)
+        F1, F2, close, feet = [], [], [], []
+        for r, bod in truth.values():
+            for k in range(len(r.t)):
+                xys = {p: r.players_xy[p][k] for p in PLAYERS}
+                f1, f2 = cover_fractions(cam1, xys, bod), cover_fractions(cam2, xys, bod)
+                F1.append([f1[p] for p in PLAYERS])
+                F2.append([f2[p] for p in PLAYERS])
+                close.append(np.linalg.norm(xys["P1"] - xys["P2"]) < 0.3 or np.linalg.norm(xys["P3"] - xys["P4"]) < 0.3)
+                feet.append([[xys[p][1] > NET_Y, feet_behind_net(cam1, xys[p]), feet_behind_net(cam2, xys[p])]
+                             for p in PLAYERS])
+        F1, F2, close, feet = np.array(F1), np.array(F2), np.array(close), np.array(feet)
+        for tau in TAUS:
+            for excl in (False, True):
+                m = ~close if excl else np.ones(len(close), bool)
+                o1, o2 = F1[m] >= tau, F2[m] >= tau
+                lab = "sin compañeros < 0,3 m" if excl else "todos los fotogramas"
+                print(f"{name:8s} tau={tau:.2f} {lab:23s} N={int(m.sum()):5d} (quitados {int((~m).sum()):4d}) | "
+                      f"c1 {100 * o1.any(1).mean():5.2f} % | c2 {100 * o2.any(1).mean():5.2f} % | "
+                      f"alguna vista {100 * (o1 | o2).any(1).mean():5.2f} % | mismo jugador en ambas "
+                      f"{100 * (o1 & o2).any(1).mean():5.2f} %")
+        far = feet[:, :, 0].astype(bool)
+        for half, mask in (("lejana", far), ("cercana", ~far)):
+            print(f"{name:8s} pies tras la malla de la red, mitad {half:7s} (n={int(mask.sum()):5d}) | "
+                  f"vista 1 {100 * feet[:, :, 1][mask].mean():5.2f} % | vista 2 {100 * feet[:, :, 2][mask].mean():5.2f} %")
+
+
+def ray_angle(Xk: np.ndarray, c1: np.ndarray, c2: np.ndarray) -> np.ndarray:
+    """Ángulo β (grados) entre los rayos X−C1 y X−C2: cerca de 180° (pelota cerca de la recta entre centros)
+    la triangulación es mala en el eje de las cámaras."""
+    a, b = Xk - c1, Xk - c2
+    c = (a * b).sum(1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1))
+    return np.degrees(np.arccos(np.clip(c, -1, 1)))
+
+
+def _flights(truth):
+    out = {}
+    for seed, (r, _) in truth.items():
+        out[seed] = flight_frames(r)
+    return out
+
+
+def _cell_line(label: str, e3: np.ndarray, n_flight: int) -> str:
+    n = np.linalg.norm(e3, axis=1)
+    med, p95 = pstats(n)
+    comp = " | ".join(f"|e{a}| {_ms(np.abs(e3[:, i]))}" for i, a in enumerate("xyz"))
+    return (f"{label:30s} n={len(n):5d}/{n_flight:5d} | |e| {med:6.2f} {p95:7.2f} | {comp} | "
+            f"{verdict(med, p95)}")
+
+
+def study_c(cfgs, truth) -> None:
+    flights = _flights(truth)
+    n_flight = sum(len(f[0]) for f in flights.values())
+    n_frames = sum(len(r.t) for r, _ in truth.values())
+    excl = {k: sum(f[1][k] for f in flights.values()) for k in ("evento", "z<=0", "residuo")}
+    speeds = np.concatenate([np.linalg.norm(velocity_at(r.ball_xyz, flights[s][0], r.fps), axis=1)
+                             for s, (r, _) in truth.items()])
+    print("\n== (c) Pelota en el aire por triangulación (DLT de dos vistas, P de la calibración) ==")
+    print(f"fotogramas {n_frames}, en vuelo {n_flight}; excluidos (fotogramas k ∈ [1, n−2]): "
+          f"evento {excl['evento']}, z<=0 {excl['z<=0']}, residuo {excl['residuo']}")
+    print(f"‖v_k‖ (m/s) de los fotogramas en vuelo: mediana {np.median(speeds):.2f}, p95 {np.percentile(speeds, 95):.2f}"
+          " (el desfase mueve la pelota ≈ ‖v‖·Δ)")
+    cells: dict[tuple, dict] = {}
+    extras: dict[tuple, dict] = {}
+
+    def add(store, key, e, Xk, beta):
+        d = store.setdefault(key, {"e": [], "X": [], "b": []})
+        d["e"].append(e), d["X"].append(Xk), d["b"].append(beta)
+
+    for ci, (name, cam1) in enumerate(cfgs.items()):
+        if name not in ("default", "corner"):
+            continue
+        cam2 = opposite(cam1)
+        (_, pc1), (_, pc2) = setup(cam1), setup(cam2)
+        Ps = (pc1.P, pc2.P)
+        fails = 0
+        for seed, (r, _) in truth.items():
+            ks = flights[seed][0]
+            X, fps = r.ball_xyz, r.fps
+
+            beta_of = partial(ray_angle, c1=cam1.C, c2=cam2.C)
+
+            for isg, sg in enumerate(SIGMAS):
+                for idl, dms in enumerate(DELTAS_MS):
+                    noise = np.random.default_rng([seed, 4, ci, isg, idl]).normal(size=(len(ks), 3, 2))
+                    e, ok = ball_errors(X, ks, fps, (cam1, cam2), Ps, noise, sg, dms / 1000.0)
+                    add(cells, (name, sg, dms), e, X[ks][ok], beta_of(X[ks][ok]))
+                    if sg == 1.0 and dms == 0:  # E2: clics de calibración ruidosos, mismas observaciones
+                        crng = np.random.default_rng([seed, 5, ci])
+                        try:
+                            Pn = (setup(cam1, crng, 1.0)[1].P, setup(cam2, crng, 1.0)[1].P)
+                            en, okn = ball_errors(X, ks, fps, (cam1, cam2), Pn, noise, sg, 0.0)
+                            add(extras, (name, "E2"), en, X[ks][okn], beta_of(X[ks][okn]))
+                        except ValueError:
+                            fails += 1
+            noise = np.random.default_rng([seed, 4, ci, 2, 0]).normal(size=(len(ks), 3, 2))
+            delta = np.random.default_rng([seed, 4, ci, 2, 1]).uniform(0.0, 1.0 / fps, size=len(ks))
+            e, ok = ball_errors(X, ks, fps, (cam1, cam2), Ps, noise, 1.0, delta)
+            add(extras, (name, "E1"), e, X[ks][ok], beta_of(X[ks][ok]))
+            noise = np.random.default_rng([seed, 4, ci, 3, 0]).normal(size=(len(ks), 3, 2))
+            e, ok = ball_errors(X, ks, fps, (cam1, cam2), Ps, noise, 1.0, 0.020)
+            add(extras, (name, "E3a"), e, X[ks][ok], beta_of(X[ks][ok]))
+            e, ok = ball_errors(X, ks, fps, (cam1, cam2), Ps, noise, 1.0, 0.020, interp=True)
+            add(extras, (name, "E3b"), e, X[ks][ok], beta_of(X[ks][ok]))
+        extras[(name, "E2fails")] = {"n": fails}
+
+    def cat(d):
+        return np.concatenate(d["e"]), np.concatenate(d["X"]), np.concatenate(d["b"])
+
+    print("celda | n visibles en las dos vistas / en vuelo | ‖e‖ y componentes |e_x|, |e_y|, |e_z| (cm: mediana p95) "
+          "| veredicto (útil: p95 ≤ 20 cm; inútil: mediana > 20 cm)")
+    for key in sorted(cells):
+        name, sg, dms = key
+        print(_cell_line(f"{name} σ={sg:.0f} px Δ={dms:2d} ms", cat(cells[key])[0], n_flight))
+    print("\nDesglose de ‖e‖ por zona de y verdadera (cm: mediana p95 [n])")
+    for key in sorted(cells):
+        e, Xk, _ = cat(cells[key])
+        z = np.digitize(Xk[:, 1], [5, 10, 15])
+        parts = [f"{ZONES[i]} {_ms(np.linalg.norm(e[z == i], axis=1))} [{int((z == i).sum()):4d}]" for i in range(4)]
+        print(f"{key[0]:8s} σ={key[1]:.0f} Δ={key[2]:2d} | " + " | ".join(parts))
+    print("\nDesglose de ‖e‖ por ángulo entre rayos β = ∠(X−C1, X−C2) en grados (cm: mediana p95 [n])")
+    for key in sorted(cells):
+        e, _, b = cat(cells[key])
+        z = np.digitize(b, [120, 150, 165])
+        parts = [f"{BETAS[i]} {_ms(np.linalg.norm(e[z == i], axis=1))} [{int((z == i).sum()):4d}]" for i in range(4)]
+        print(f"{key[0]:8s} σ={key[1]:.0f} Δ={key[2]:2d} | " + " | ".join(parts))
+    print("\nExtras (no son el criterio), σ = 1 px")
+    for name in ("default", "corner"):
+        for tag, label in (("E1", "E1 Δ ~ U[0, 33,3) ms"), ("E2", "E2 clics de calibración con 1 px, Δ=0"),
+                           ("E3a", "E3 Δ=20 ms sin compensar"), ("E3b", "E3 Δ=20 ms conocido, interpolado")):
+            print(_cell_line(f"{name} {label}", cat(extras[(name, tag)])[0], n_flight))
+        print(f"  {name}: calibraciones E2 fallidas: {extras[(name, 'E2fails')]['n']}")
+    print("\nVeredicto por Δ (σ = 1 px y σ = 2 px; regla: útil si p95 ≤ 20 cm, inútil si mediana > 20 cm)")
+    for dms in DELTAS_MS:
+        parts = []
+        for name in ("default", "corner"):
+            for sg in SIGMAS:
+                med, p95 = pstats(np.linalg.norm(cat(cells[(name, sg, dms)])[0], axis=1))
+                parts.append(f"{name} σ={sg:.0f}: {verdict(med, p95)} (med {med:.1f}, p95 {p95:.1f} cm)")
+        print(f"Δ={dms:2d} ms | " + " | ".join(parts))
+
+
+def main() -> None:
+    t0 = time.time()
+    cfgs = configs()
+    truth = load_truth()
+    n_frames = sum(len(r.t) for r, _ in truth.values())
+    print("T-266: segunda cámara en el fondo opuesto, simulada con padel.sim")
+    print(f"SIM_VERSION {SIM_VERSION}; semillas {SEEDS[0]}-{SEEDS[-1]}; {FPS:.0f} fps; {n_frames} fotogramas; "
+          f"cámaras: {', '.join(cfgs)} (la 2 es siempre opposite(cámara 1))")
+    study_a(cfgs, truth)
+    study_b(cfgs, truth)
+    study_c(cfgs, truth)
+    print(f"[{time.time() - t0:.1f} s]", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
