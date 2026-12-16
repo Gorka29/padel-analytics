@@ -4,7 +4,21 @@ import numpy as np
 
 from padel.court import ANKLE_HEIGHT, CourtCalibration
 from padel.sim import Camera, player_bbox, player_skeleton
-from padel.tracking.players import _at_height, _axis_u_through, _bbox_ground, _one_ankle_ground
+from padel.tracking.players import _at_height, _axis_u_through, _bbox_ground
+
+
+def _one_ankle_ground(calib, cam, uv, Gb):
+    """Corte en y (variante DESCARTADA en la ronda de revisión de T-038, referencia de la tabla): el punto del rayo
+    C→Gb con la misma coordenada y de pista que el tobillo; reserva = camino del eje vertical."""
+    A = _at_height(calib, cam, [uv], ANKLE_HEIGHT)[0]
+    c = np.asarray(cam.C[:2], float)
+    d = np.asarray(Gb, float) - c
+    with np.errstate(all="ignore"):
+        t = (A[1] - c[1]) / d[1]
+        if np.all(np.isfinite(d)) and np.isfinite(t) and t > 0 and abs(d[1]) >= 0.25 * float(np.linalg.norm(d)):
+            return c + t * d
+    return _at_height(calib, cam, [(_axis_u_through(calib, cam, Gb, uv[1]), uv[1])], ANKLE_HEIGHT)[0]
+
 
 R = [(float(x), float(y)) for x in np.linspace(0, 10, 21) for y in np.linspace(0, 20, 41)]
 d = Camera.default()
