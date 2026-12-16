@@ -364,6 +364,10 @@ def test_sc_a1_tables_equal_markdown(probe, report_files, name):
     sec = oracle(name)
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     assert probe.text("#report-meta") == sec[""][2]
+    h2 = probe.page.evaluate('[...document.querySelectorAll("#report h2")].map(h => h.textContent)')
+    # Sin eventos el Markdown corta tras «Golpes» (con su frase); la página enseña también «Rallies» (no disponible).
+    assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies"], (name, h2)
+    assert [t for t in sec if t] == h2[: len([t for t in sec if t])], name
     for title, sel in (("Jugadores", "#players-table"), ("Parejas", "#teams-table"), ("Golpes", "#shots-table")):
         table_lines = [ln for ln in sec[title] if ln.startswith("|")]
         if not table_lines:

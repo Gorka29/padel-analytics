@@ -153,7 +153,7 @@ Extra nuevo `e2e = ["playwright>=1.49,<2"]` para los tests de navegador del repr
 |---|---|---|---|
 | `playwright` (Python) | 1.66.0 | Apache-2.0 | La rueda trae el driver de Playwright y un Node.js empaquetado (el driver y Node.js van con sus propias licencias permisivas en la rueda; sólo se usan en local para pruebas) |
 | `greenlet` | 3.5.6 | MIT AND PSF-2.0 | Dependencia de `playwright` |
-| Chromium (`playwright install chromium`) | 160.0.8195.19 | BSD-3-Clause y licencias de terceros de Chromium | Se descarga fuera del repo, sólo en la máquina de pruebas; no se distribuye ni se versiona |
+| Chromium (`playwright install chromium`) | 160.0.8195.19 | Mezcla de licencias de Chromium (BSD-3-Clause y terceros, incl. códecs) | Se descarga fuera del repo; sólo local, no se redistribuye ni se versiona |
 
 Salida real de `.venv/bin/python scripts/harness/license_gate.py` (código de salida 0), líneas del extra:
 
@@ -164,4 +164,4 @@ AVISO ultralytics - (-) ADR-006 aceptada (T-153): AGPL sólo en la fase personal
 ```
 
 El resto de la salida (producción: `llvmlite`, `numba`, `numpy`, `scipy`, todos `OK`; extras `gpu`/`mlops` «no
-instalado»; extra `dev` `OK`) no cambia. Pendiente: revisión de `license-auditor` sobre esta sección.
+instalado»; extra `dev` `OK`) no cambia. Revisión de `license-auditor` del 2026-12-16: OK. `playwright` 1.66.0 (Apache-2.0) y `greenlet` 3.5.6 (MIT AND PSF-2.0) confirmados en los metadatos; la rueda trae Node.js (MIT) y el driver (Apache-2.0) con sus avisos; la salida de `license_gate.py` reproducida es real.
