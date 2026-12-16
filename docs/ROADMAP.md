@@ -1590,6 +1590,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   queda < 90 % o el subgrupo < 60 %, el desarrollador vuelve al PO con la cifra; no se ajustan parámetros al
   escenario. Los ganadores de esos puntos ambiguos salen «desconocido» (los revisa una persona en T-023).
 - [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
+  **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `points.py`, `players.py` ni `sim.py`. Entrada: los puntos de T-022
+  (`points_to_dict`: inicio, fin, causa, pareja ganadora o «desconocido», regla), los `side_changes` del tracker
+  (T-002) y la configuración del partido (punto de oro sí/no; tie-break a 7 con diferencia de 2 a 6-6; mejor de 3
+  sets; tercer set normal o super tie-break a 10). Cambios de lado según el reglamento FIP: tras los juegos impares de
+  cada set (contando el total de juegos del set) y cada 6 puntos en el tie-break. Criterio:
+  (a) Motor de marcador: casos escritos a mano con el marcador esperado explícito (40-40 con punto de oro; ventaja y
+  vuelta a iguales sin punto de oro; set 7-5; tie-break 7-6 (7-5) y 7-6 (9-7); super tie-break 10-8; partido a 2-0 y
+  a 2-1) correctos al 100 %, y 0 violaciones de invariantes (set cerrado sólo con 6 y diferencia ≥ 2, 7-5 o 7-6;
+  partido cerrado a 2 sets; ningún punto después del final) en ≥ 200 partidos de ganadores aleatorios con semilla
+  fija, en las 4 combinaciones de punto de oro y tercer set.
+  (b) Revisión humana (ADR-009): todo punto con ganador «desconocido» o con una regla que el diseño declare de baja
+  confianza queda marcado «a revisar»; un fichero JSON de correcciones (por punto: pareja ganadora o anular) recalcula
+  el marcador entero de forma determinista, y se genera la lista de puntos a revisar en Markdown (instante, causa,
+  regla). Escenario: los puntos de T-022 (b) (partidos 0–9 encadenados como un solo partido, degradaciones `rep` 0–4,
+  media de las 5), emparejados con la verdad por tiempo como `evaluate_points`; marcador verdadero = el motor de (a)
+  sobre los ganadores verdaderos. Puntos marcados ≤ 20 %; corrigiendo con la verdad sólo los marcados, ganador
+  correcto ≥ 95 % de los puntos y juegos con ganador correcto ≥ 90 %; corrigiendo todos los errores (oráculo),
+  marcador final y juego a juego idéntico al verdadero.
+  (c) Coherencia de cambios de lado, casos a mano: con los `side_changes` en los descansos que tocan, 0 incoherencias;
+  con un cambio de lado que falta, uno de más o un juego mal asignado en el marcador, se señala la incoherencia en el
+  juego afectado (± 1 juego) en el 100 % de los casos, y la propuesta nunca se corrige sola (lo decide la persona).
+  (d) Salida (marcador punto a punto, puntos a revisar, incoherencias) determinista y serializable a JSON; integrarla
+  en el informe de T-015 y una interfaz de revisión quedan fuera (T-053). Tests nuevos < 20 s en el gate. Si el TL mide
+  que un umbral no es alcanzable, lo dice con la medida y el PO decide.
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
   golpes realistas pasa de 45 % (2D actual) a 99 % de botes y de 48 % a 99 % de paredes.
@@ -2664,6 +2689,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (máx. 11); cámara en esquina → 19 cm (máx. 27); tobillo a 5 u 11 cm en vez de 8 → ~7 cm (máx. 12);
   bbox recortado en las esquinas cercanas con un cuerpo distinto de 1,8 × 0,7 m → 19 cm.
   Criterio: criterio de T-007 (< 5 cm con tobillos, < 15 cm sin ellos) con esos cuerpos y cámaras.
+  **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio aclarado. Cada una de las seis variantes
+  de arriba (cuerpo de 0,3 m de fondo, pala extendida 0,6 m, roll de 5°, cámara en esquina, tobillo a 5 y a 11 cm,
+  cuerpo distinto de 1,8 × 0,7 m recortado en las esquinas cercanas) se mide por separado con `padel.sim` sobre una
+  rejilla de posiciones en pista que cubra las dos mitades y las esquinas: error medio de `ground_position` < 5 cm con
+  tobillos y < 15 cm sólo con el bbox, en cada variante; el máximo se anota en `docs/progress/T-038.md` sin umbral.
+  El cuerpo nominal y la cámara de T-007 no empeoran (tobillos < 0,1 cm, bbox máx. < 5 cm; hoy 0,0 y 3,7 cm) y los tests existentes de
+  `sim` y del tracker siguen en verde sin tocarlos. Tests nuevos < 20 s en el gate.
 
 
 ## F5 — Orquestación y tiempo real (en espera)
