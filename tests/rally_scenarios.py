@@ -233,3 +233,38 @@ def evaluate_points(match: Match, points, kept: np.ndarray | None = None) -> dic
         row[1] += end_ok
         row[2] += w_ok
     return res
+
+
+def truth_attribution(match: Match, r: RallyTruth) -> tuple[str, str]:
+    """Verdad de un rally para T-267: (jugador del último golpe, "winner" si `double_bounce`, si no "error")."""
+    return match.events[r.last_hit].player, "winner" if r.cause == "double_bounce" else "error"
+
+
+def evaluate_attribution(match: Match, attributions) -> dict:
+    """Cifras de T-267 sobre las `PointAttribution` de `attribute_points` (mismas entradas que `evaluate_points`).
+
+    Acertado ⇔ un único punto solapa el rally verdadero (regla de `evaluate_points`) y su atribución es exactamente
+    la verdad; «sin atribuir» y «sin punto único» no cuentan. Devuelve `ok`, `wrong` (atribuciones emitidas en un
+    punto único de un rally y distintas de la verdad), `n_attributed`, `n_points`, `unattributed` (motivo → n),
+    `no_unique` (rallies sin punto único) y `emitted_wrong` = atribuciones emitidas y no correctas, incluidas las de
+    puntos sin rally único (`n_attributed − ok`)."""
+    pts = [a.point for a in attributions]
+    res = {"n_rallies": len(match.truth), "ok": 0, "wrong": 0, "no_unique": 0, "n_points": len(attributions),
+           "n_attributed": sum(a.reason is None for a in attributions), "unattributed": {}}
+    for a in attributions:
+        if a.reason is not None:
+            res["unattributed"][a.reason] = res["unattributed"].get(a.reason, 0) + 1
+    for r in match.truth:
+        idx = [i for i, p in enumerate(pts) if p.start <= r.t_end and p.closed_at >= r.t0]
+        if len(idx) != 1:
+            res["no_unique"] += 1
+            continue
+        a = attributions[idx[0]]
+        if a.reason is not None:
+            continue
+        if (a.player, a.kind) == truth_attribution(match, r):
+            res["ok"] += 1
+        else:
+            res["wrong"] += 1
+    res["emitted_wrong"] = res["n_attributed"] - res["ok"]
+    return res

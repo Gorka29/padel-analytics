@@ -10,9 +10,12 @@ from __future__ import annotations
 import json
 
 import pytest
+from rally_scenarios import SIDES_SIM, build_match, degrade, evaluate_attribution
+from report_scenarios import match_sm, smoothed_of
 
-from padel.analytics.points import Point
-from padel.analytics.shots import ShotRecord, ShotReport
+from padel.analytics.points import Point, detect_points
+from padel.analytics.rallies import segment_rallies
+from padel.analytics.shots import ShotRecord, ShotReport, shot_stats
 from padel.analytics.winners import KIND_OF_CAUSE, UNATTRIBUTED_REASONS, attribute_points
 
 # --------------------------------------------------------------------------- a mano
@@ -123,6 +126,66 @@ def test_sc4_totales_por_jugador_y_pareja():
     assert we.unattributed["last_hit_inferred"] == 1 and we.unattributed["last_hit_unassigned"] == 1
     assert set(we.unattributed) == set(UNATTRIBUTED_REASONS)
     assert we.n_points == we.n_attributed + sum(we.unattributed.values())
+
+
+# --------------------------------------------------------------------------- partidos sintéticos
+
+
+def attribution(mt, sm, evs):
+    segs = segment_rallies(evs, mt.t, mt.seen)
+    pts = detect_points(segs, evs, mt.t, mt.seen, SIDES_SIM)
+    return attribute_points(pts, shot_stats(evs, sm))
+
+
+def _sum(rows, key):
+    return sum(r[key] for r in rows)
+
+
+def test_sc1_sc1w_eventos_de_la_verdad():
+    """SC1 (a): acertados >= 95 de 100; SC1w: emitidas y no correctas (también en puntos sin rally único) <= 1."""
+    rows = []
+    for m in range(10):
+        mt, sm = match_sm(m)
+        rows.append(evaluate_attribution(mt, attribution(mt, sm, mt.events).points))
+    assert _sum(rows, "n_rallies") == 100
+    assert _sum(rows, "ok") >= 95
+    assert _sum(rows, "emitted_wrong") <= 1
+
+
+def test_sc2_sc2r_eventos_degradados():
+    """SC2 (b), rep 0-4: precisión media >= 90 %, cobertura media >= 80 %; SC2r: motivos e identidad de recuentos."""
+    data = [match_sm(m) for m in range(10)]
+    prec, cov = [], []
+    for rep in range(5):
+        rows = []
+        for mt, sm in data:
+            evs, _kept = degrade(mt, rep)
+            we = attribution(mt, sm, evs)
+            rows.append(evaluate_attribution(mt, we.points))
+            # SC2r
+            assert set(we.unattributed) == set(UNATTRIBUTED_REASONS)
+            assert we.n_points == we.n_attributed + sum(we.unattributed.values())
+            for a in we.points:
+                assert (a.reason is None) == (a.player is not None) == (a.kind is not None)
+                if a.reason is not None:
+                    assert a.reason in UNATTRIBUTED_REASONS
+                else:
+                    assert a.point.winner != "unknown" and a.kind in ("winner", "error")
+        n_attr, n_pts = _sum(rows, "n_attributed"), _sum(rows, "n_points")
+        prec.append(_sum(rows, "ok") / n_attr)
+        cov.append(n_attr / n_pts)
+    assert sum(prec) / 5 >= 0.90, prec
+    assert sum(cov) / 5 >= 0.80, cov
+
+
+@pytest.mark.parametrize("fps", [30.0, 30000 / 1001])
+def test_sc6_otros_fps(fps):
+    rows = []
+    for m in range(10):
+        mt = build_match(m, fps=fps)
+        rows.append(evaluate_attribution(mt, attribution(mt, smoothed_of(mt), mt.events).points))
+    assert _sum(rows, "n_rallies") == 100
+    assert _sum(rows, "ok") >= 95
 
 
 # --------------------------------------------------------------------------- SC7 (módulo): determinismo y JSON
