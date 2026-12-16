@@ -2727,6 +2727,40 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fuera: con una cámara y el simulador actual no se distingue. Criterio en rallies de `padel.sim` (semillas 0–9):
   (a) sin ruido, atribución (jugador y tipo winner/error) correcta en ≥ 95 % de los puntos; (b) con los eventos degradados de T-026 (b), ≥ 85 %, y
   los no atribuibles salen como «sin atribuir» con motivo; (c) totales por jugador y por pareja en el informe.
+  **Decisión del PO sobre T-267 (groom, 2026-12-16), opción A del diseño** (sustituye a «semillas 0–9» y a (b) de
+  arriba, y concreta (a) y (c) como sigue; las viñetas de debajo son el criterio vinculante). Motivo: el TL
+  midió (prototipo, `docs/designs/T-267.md` en la rama `task/T-267-winners-errores-jugador`, «Para el PO»)
+  81,8 % de acertados sobre todos los puntos en (b), con techo de 85,4 % aun recuperando con un oráculo cada último golpe perdido: la
+  atribución hereda el techo de T-022 en (b) (ganador correcto 87,4 %, «desconocido» 8,6 %) y la pérdida del 10 % de
+  los golpes, así que el 85 % «de todos» sólo se alcanzaría adivinando cuál de los dos compañeros golpeó, contra la
+  regla de T-022/T-023 de no adivinar. Para el producto un winner o un error mal dado a un jugador es peor que un
+  punto «sin atribuir» (lo mismo que se decidió en T-022: ganador emitido y equivocado acotado). Se descartan B
+  (≥ 78 % de todos: margen de sólo 3,8 puntos sobre lo medido, aunque acotaba lo emitido y equivocado a ≤ 6 %) y C
+  (adivinar el compañero).
+  - **Escenario («semillas 0–9», aclarado):** los partidos sintéticos 0–9 de T-026 (`build_match`, 10 rallies por
+    partido de las semillas 0–99, 25 fps, 100 puntos); contienen las semillas 0–9 y es el único escenario con los
+    eventos degradados de T-026 (b). Pista de jugadores = la verdad del simulador y qué pareja ocupa cada mitad
+    = la de `padel.sim`, como en T-022. Un punto es acertado si es el único punto de T-022 que solapa el rally
+    verdadero (regla de `evaluate_points`) y su atribución (jugador, winner/error) es la verdad; «sin atribuir» y
+    «sin punto único» cuentan como no acertados.
+  - (a) Eventos de la verdad (presencia de pelota con `drop` = 0,1): acertados ≥ 95 de 100, y emitidos y
+    equivocados ≤ 1.
+  - (b) Eventos degradados de T-026 (b) (degradaciones fijas `rep` 0–4, media de las 5): de las atribuciones
+    emitidas, **≥ 90 % correctas**; puntos atribuidos **≥ 80 % de todos**; todo punto no atribuido lleva un motivo
+    de una lista cerrada documentada (nunca se elige un compañero ni se atribuye un punto con ganador
+    «desconocido»), y `n_points = n_atribuidos + Σ sin atribuir` por motivo. El % de acertados sobre todos los
+    puntos y el reparto por motivo se anotan por `rep` en `docs/progress/T-267.md`, sin umbral.
+  - (c) Totales winners/errores por jugador (P1–P4) y por pareja (pareja = suma de sus dos jugadores; los «sin
+    atribuir» no suman a nadie) en el informe JSON de T-015; en el partido sintético 0 con eventos de la verdad,
+    iguales a los recuentos de la verdad. Lo que falta sale `null` con motivo, como el resto del informe. El
+    Markdown y el reproductor web quedan fuera: tarea nueva «Winners y errores en el resumen Markdown y en el
+    reproductor web del informe» (deps: T-267, T-053), que propone el TL y el PO acepta; su alta espera clave de
+    Jira (`docs/harness/jira_map.json`) y se hará en el próximo PR de docs con conector, con ID a asignar entonces.
+    Criterio previsto: tabla por jugador y pareja en el Markdown con cada número igual al del JSON, la misma tabla
+    en el reproductor celda a celda igual al Markdown (paridad de T-053), y «—»/«No disponible» con motivo para lo
+    que falte (informes 1.0 incluidos).
+  Determinista y serializable a JSON; tests nuevos < 20 s en el gate. Si al implementar la media de (b) queda por
+  debajo de 90 % u 80 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni parámetros al escenario.
 - [ ] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
