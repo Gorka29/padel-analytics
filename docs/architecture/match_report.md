@@ -86,3 +86,14 @@ suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura 
 (`area_bias == "overestimate"`); una transición exige `min_dwell_s`. Sin eventos: `## Golpes` con «Sin eventos de
 pelota: golpes y rallies no disponibles.»; con golpes pero sin presencia: `## Rallies` con «No disponibles: falta la
 presencia de pelota por fotograma.».
+
+## Ver el informe en el navegador
+
+`web/report_player/index.html` (T-053, ADR-029) es una página estática: se abre con doble clic (`file://`), sin
+servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el vídeo del partido. La página enseña
+las tablas Jugadores, Parejas y Golpes con las mismas cabeceras, notas, decimales, coma decimal y «—» que
+`report_markdown`, y una lista de rallies: pulsar una fila lleva el vídeo al inicio del rally y la fila del rally en
+curso queda marcada. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada: un informe
+no válido (JSON roto, esquema distinto de 1.x o sección ausente) da un mensaje de error y ninguna tabla. Tests:
+`tests/test_report_player_static.py` (gate) y `tests/test_report_player_e2e.py` (`.venv/bin/pytest -m e2e`, extra
+`e2e`).

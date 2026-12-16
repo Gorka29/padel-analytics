@@ -2749,7 +2749,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 ## F5 — Orquestación y tiempo real (en espera)
 
 - [ ] T-052 — Modo near-real-time: RTSP → segmentos de N s → estadísticas incrementales (deps: T-033, T-162)
-- [ ] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
+- [x] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
   **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. Página web estática (HTML, JS y
   CSS propios, sin framework ni CDN) que se abre desde `file://` sin servidor, carga con selectores de fichero el
   informe JSON de T-015 (`schema_version` 1.x) y, si se le da, el vídeo del partido, y los enseña juntos. Lee el
