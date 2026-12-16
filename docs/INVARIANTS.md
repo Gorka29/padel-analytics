@@ -182,7 +182,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   al bote siguiente ni se juzga el bote previo). La posición sale del píxel del bote con la homografía. El cuadro es el
   diagonal al sacador; líneas con llamada, la de saque y la central (ancho 0, la línea es dentro); un bote en la mitad
   del sacador es «red», sin banda; la pared lateral no tiene llamada. «Dudoso» ⇔ el rectángulo de bandas alrededor del
-  bote corta el borde del cuadro. Las bandas (mitad del receptor × línea) son el p95 del error medido en simulación en
+  bote corta el borde del cuadro. Las bandas (mitad del receptor × línea) son el p99 del error medido en simulación en
   semillas distintas de las de evaluación, van declaradas en la salida y un test las recalcula; nunca se eligen para
   pasar un criterio. Sin calibración, sin golpe o sin bote: «sin datos» con motivo de la lista cerrada, nunca una
   excepción. No importa `padel.sim` ni lee `sim_truth`. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
