@@ -103,7 +103,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   anular por punto, validado contra su inicio) y el marcador se recalcula entero. Los cambios de lado del tracker sólo
   generan incoherencias; la propuesta nunca se corrige sola. La interfaz de revisión es T-053.
 - **Límite medido:** los ganadores equivocados con regla normal (3,4 % en T-022 (b)) no se marcan y desalinean juegos
-  (83,8 % de juegos correctos con punto de oro tras revisar los marcados, `docs/designs/T-023.md`).
+  (83,8 % de juegos correctos con punto de oro y 77,1 % con ventaja tras revisar los marcados,
+  `docs/designs/T-023.md`). El PO fijó el umbral de T-023 en ≥ 75 % / ≥ 70 % (groom 2026-12-16, opción A); el 90 %
+  queda para una tarea que baje esos errores en T-022.
 
 ## ADR-010 — Métricas de tracking reimplementadas, no TrackEval como dependencia
 
