@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gate de licencias (T-151): falla si entra AGPL/GPL/NC/PML/sin licencia en dependencias de producción.
 
-Producción = cierre transitivo de `[project.dependencies]` de padel-analytics. Los extras (gpu, mlops, dev) se
+Producción = cierre transitivo de `[project.dependencies]` de padel-analytics. Los extras (gpu, mlops, dev, e2e) se
 listan con AVISO pero no hacen fallar el gate. Sin red. Reglas: docs/research/LICENSE_AUDIT.md.
 
 Códigos de salida: 0 correcto; 1 hay un paquete de producción prohibido sin excepción válida;
