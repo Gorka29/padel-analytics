@@ -53,5 +53,8 @@ Opciones: `--before`/`--after` (s, por defecto 2.0), `--fps`, `--plan-only`, `--
 | 2 | error de entrada (nada escrito); incluye `--fps` ausente sin ffprobe o distinto del del vídeo |
 | 3 | sin ffmpeg/ffprobe en el `PATH`: sólo el plan (`cut: false`) |
 
+Audio: se recorta con `atrim` a `n_frames / fps`, pero el audio y el vídeo pueden desfasarse hasta medio
+fotograma, y la pista de origen puede ser algo más corta que el vídeo (medido hasta 18 ms a 30000/1001).
+
 Con fps variable (`avg_frame_rate != r_frame_rate`) se avisa por stderr (`AVISO:`) y el índice guarda `avg_fps`:
 los fotogramas son nominales (mismo límite que T-032).
