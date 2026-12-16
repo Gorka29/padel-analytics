@@ -416,6 +416,63 @@ def test_sc11_entradas_malas_lanzan_value_error():
             parse_corrections(obj, ok)
 
 
+def test_sc11_points_doc_invalido_en_correcciones_y_marcador():
+    ok = make_doc(["T1", "T2"])
+    corr = {"schema_version": "1.0", "corrections": [{"point": 0, "start": 0.0, "winner": "T1"}]}
+
+    def bad(mut):
+        d = json.loads(json.dumps(ok))
+        mut(d)
+        return d
+
+    def sin_start(d):
+        del d["points"][0]["start"]
+
+    docs = [
+        bad(sin_start),
+        {"points": "no"},
+        {"points": 3},
+        {},
+        [],
+        bad(lambda d: d["points"][0].update(start="x")),
+        bad(lambda d: d["points"][0].update(start=None)),
+    ]
+    for d in docs:
+        with pytest.raises(ValueError):
+            parse_corrections(corr, d)
+        with pytest.raises(ValueError):
+            score_match(d)
+
+
+def test_sc11_regla_no_hashable_y_fin_anterior_al_inicio():
+    ok = make_doc(["T1", "T2"])
+    for mut in (lambda p: p.update(rule=["x"]), lambda p: p.update(rule={"a": 1}),
+                lambda p: p.update(end=p["start"] - 1.0)):
+        d = json.loads(json.dumps(ok))
+        mut(d["points"][1])
+        with pytest.raises(ValueError):
+            score_match(d)
+
+
+def test_sc11_rules_de_points_validadas_y_copia_profunda():
+    ok = make_doc(["T1", "T2"])
+    for rules in ([1, 2], "x", 5, {"a": float("nan")}, {"a": float("inf")}, {"a": {1, 2}}):
+        d = json.loads(json.dumps(ok))
+        d["rules"] = rules
+        with pytest.raises(ValueError):
+            score_match(d)
+    d = json.loads(json.dumps(ok))
+    d["rules"] = {"a": {"n": 1}}
+    out = score_match(d)
+    assert out["points_rules"] == {"a": {"n": 1}}
+    d["rules"]["a"]["n"] = 99
+    assert out["points_rules"] == {"a": {"n": 1}}
+    d2 = json.loads(json.dumps(ok))
+    d2.pop("rules", None)
+    assert score_match(d2)["points_rules"] == {}
+    json.dumps(out, allow_nan=False)
+
+
 def test_correcciones_con_nan_en_fichero_fallan(tmp_path):
     ok = make_doc(["T1"])
     f = tmp_path / "c.json"

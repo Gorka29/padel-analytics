@@ -195,7 +195,7 @@ def parse_corrections(obj: Mapping, points_doc: Mapping) -> dict[int, str]:
     items = obj["corrections"]
     if not isinstance(items, list):
         raise ValueError("`corrections` debe ser una lista")
-    pts = points_doc.get("points", []) if isinstance(points_doc, Mapping) else []
+    pts = _check_points(points_doc)
     out: dict[int, str] = {}
     for c in items:
         if not isinstance(c, Mapping) or set(c) != {"point", "start", "winner"}:
@@ -230,18 +230,27 @@ def _check_points(points_doc: Mapping) -> list[Mapping]:
     if not isinstance(points_doc, Mapping) or not isinstance(points_doc.get("points"), list):
         raise ValueError("points_doc debe tener una lista `points`")
     pts = points_doc["points"]
+    rules = points_doc.get("rules", {})
+    if not isinstance(rules, Mapping):
+        raise ValueError("`rules` debe ser un objeto")
+    try:
+        json.dumps(rules, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"`rules` no es JSON finito: {e}") from e
     prev = -math.inf
     for i, p in enumerate(pts):
         if not isinstance(p, Mapping):
             raise ValueError(f"punto {i} inválido")
         if not _finite(p.get("start")) or not _finite(p.get("end")):
             raise ValueError(f"punto {i}: start/end deben ser finitos")
+        if p["end"] < p["start"]:
+            raise ValueError(f"punto {i}: end anterior a start")
         if p["start"] < prev:
             raise ValueError(f"punto {i}: start decreciente")
         prev = p["start"]
         if p.get("winner") not in ("T1", "T2", "unknown"):
             raise ValueError(f"punto {i}: winner inválido {p.get('winner')!r}")
-        if p.get("rule") not in _POINT_RULES:
+        if not isinstance(p.get("rule"), str) or p["rule"] not in _POINT_RULES:
             raise ValueError(f"punto {i}: regla desconocida {p.get('rule')!r}")
         for key in ("cause", "evidence"):
             if not isinstance(p.get(key), str):
@@ -348,7 +357,7 @@ def score_match(points_doc: Mapping, fmt: MatchFormat | None = None, corrections
                    "tiebreak_to": TIEBREAK_TO, "super_tiebreak_to": SUPER_TIEBREAK_TO,
                    "sets_to_win": SETS_TO_WIN},
         "low_confidence_rules": sorted(LOW_CONFIDENCE_RULES),
-        "points_rules": dict(points_doc.get("rules", {})),
+        "points_rules": json.loads(json.dumps(points_doc.get("rules", {}), allow_nan=False)),
         "points": rows, "games": pl.games, "sets": pl.sets,
         "final": {"finished": pl.finished, "winner": pl.winner, "sets_won": pl.sets_won, "current": pl.current},
         "review": [r["id"] for r in rows if r["review"]],
