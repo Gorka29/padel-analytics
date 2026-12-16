@@ -142,3 +142,26 @@ la del paquete instalado), `reason` y `decided_by`; añadirla es **decisión hum
 ya estaba). No es dependencia de ejecución: no entra en `[project.dependencies]` ni en la imagen de producción.
 Revisión del 2026-12-13 con `.venv/bin/python scripts/harness/license_gate.py`: salida 0; `pytest-xdist` y
 `execnet` salen `OK` (`extra:dev`, MIT) y el único aviso sigue siendo el de Ultralytics (ADR-006).
+
+## Dependencias de pruebas e2e (T-053)
+
+Extra nuevo `e2e = ["playwright>=1.49,<2"]` para los tests de navegador del reproductor web del informe
+(`tests/test_report_player_e2e.py`, `@pytest.mark.e2e`, fuera del gate). No entra en `[project.dependencies]` ni en
+`dev`, y `license_gate.EXTRAS` lo lista.
+
+| Componente | Versión | Licencia | Notas |
+|---|---|---|---|
+| `playwright` (Python) | 1.66.0 | Apache-2.0 | La rueda trae el driver de Playwright y un Node.js empaquetado (el driver y Node.js van con sus propias licencias permisivas en la rueda; sólo se usan en local para pruebas) |
+| `greenlet` | 3.5.6 | MIT AND PSF-2.0 | Dependencia de `playwright` |
+| Chromium (`playwright install chromium`) | 160.0.8195.19 | BSD-3-Clause y licencias de terceros de Chromium | Se descarga fuera del repo, sólo en la máquina de pruebas; no se distribuye ni se versiona |
+
+Salida real de `.venv/bin/python scripts/harness/license_gate.py` (código de salida 0), líneas del extra:
+
+```
+greenlet | 3.5.6 | MIT AND PSF-2.0 | pip-licenses | extra:e2e | OK
+playwright | 1.66.0 | Apache-2.0 | pip-licenses | extra:e2e | OK
+AVISO ultralytics - (-) ADR-006 aceptada (T-153): AGPL sólo en la fase personal; fuera del SaaS salvo licencia Enterprise
+```
+
+El resto de la salida (producción: `llvmlite`, `numba`, `numpy`, `scipy`, todos `OK`; extras `gpu`/`mlops` «no
+instalado»; extra `dev` `OK`) no cambia. Pendiente: revisión de `license-auditor` sobre esta sección.

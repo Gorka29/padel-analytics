@@ -25,6 +25,9 @@ mlops = ["mlflow>=2.14"]
 # ruff acotado: una versión nueva puede romper el CI sin cambiar el código
 dev = ["pytest>=8", "pytest-xdist>=3.6,<4", "ruff>=0.17,<0.18", "pip-licenses>=5,<6"]
 
+# Tests de navegador del reproductor web (T-053); sólo pruebas, nunca en `dependencies`
+e2e = ["playwright>=1.49,<2"]
+
 [project.scripts]
 padel = "padel.cli:main"
 gpuq = "padel.gpuq.cli:main"

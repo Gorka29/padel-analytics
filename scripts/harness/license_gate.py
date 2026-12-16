@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY = ROOT / "research/inventory/license_exceptions.json"
 PROJECT = "padel-analytics"
-EXTRAS = ("gpu", "mlops", "dev")
+EXTRAS = ("gpu", "mlops", "dev", "e2e")
 
 # Menor = más favorable. Prohibidos en producción: todo lo que no sea "permissive".
 RANK = {"permissive": 0, "unrecognized": 1, "gpl": 2, "unknown": 3, "pml": 4, "nc": 5, "agpl": 6}
