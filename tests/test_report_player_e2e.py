@@ -20,6 +20,8 @@ import pytest
 from report_scenarios import REPORT_NAMES, report_text
 from webm import write_webm
 
+from padel.analytics.report_md import report_markdown
+
 pytestmark = pytest.mark.e2e
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -322,4 +324,143 @@ def test_sc_b0_video_fixture_covers_report(probe, report_files, video):
     assert abs(info["d"] - rep["meta"]["duration_s"]) <= 0.04, info
     assert info["s"] >= last_end, info
     assert last_end <= rep["meta"]["duration_s"]
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# (a) Tablas y notas frente a `report_markdown`
+# --------------------------------------------------------------------------------------------------------------
+
+
+def md_sections(md: str) -> dict[str, list[str]]:
+    """Líneas de cada sección `## ` (clave `""` para lo anterior al primer `## `)."""
+    out: dict[str, list[str]] = {"": []}
+    cur = ""
+    for line in md.splitlines():
+        if line.startswith("## "):
+            cur = line[3:].strip()
+            out[cur] = []
+        else:
+            out[cur].append(line)
+    return out
+
+
+def md_table(lines: list[str]) -> tuple[list[str], list[list[str]]]:
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in lines if ln.startswith("|")]
+    return rows[0], rows[2:]
+
+
+def md_paragraphs(lines: list[str]) -> list[str]:
+    return [ln for ln in lines if ln.strip() and not ln.startswith("|")]
+
+
+def oracle(name: str) -> dict[str, list[str]]:
+    return md_sections(report_markdown(json.loads(report_text(name))))
+
+
+@pytest.mark.parametrize("name", REPORT_NAMES)
+def test_sc_a1_tables_equal_markdown(probe, report_files, name):
+    probe.load_report(report_files[name])
+    sec = oracle(name)
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    assert probe.text("#report-meta") == sec[""][2]
+    for title, sel in (("Jugadores", "#players-table"), ("Parejas", "#teams-table"), ("Golpes", "#shots-table")):
+        table_lines = [ln for ln in sec[title] if ln.startswith("|")]
+        if not table_lines:
+            assert probe.count(sel) == 0, (name, sel)
+            continue
+        head, rows = md_table(sec[title])
+        got_head, got_rows = probe.table(sel)
+        assert rows and head, (name, sel)
+        assert got_head == head, (name, sel)
+        assert got_rows == rows, (name, sel)
+    probe.assert_clean()
+
+
+def test_sc_a1_blank_player_rows_show_dashes(probe, report_files):
+    for name in ("R3", "R4"):
+        probe.load_report(report_files[name])
+        _, rows = probe.table("#players-table")
+        p2 = next(r for r in rows if r[0] == "P2")
+        assert p2[2:] == ["—"] * 6, (name, p2)
+    probe.load_report(report_files["R6"])
+    assert any("—" in r[3:] for r in probe.table("#shots-table")[1])
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ("R2", "R3"))
+def test_sc_a1b_no_events_section_unavailable(probe, report_files, name):
+    probe.load_report(report_files[name])
+    sec = oracle(name)
+    phrase = md_paragraphs(sec["Golpes"])[0]
+    assert phrase == "Sin eventos de pelota: golpes y rallies no disponibles."
+    assert probe.text("#shots-unavailable") == phrase
+    assert probe.text("#rallies-unavailable") == phrase
+    assert probe.count("#shots-table") == 0 and probe.count("#shots-note") == 0
+    assert probe.count("#rallies-table") == 0
+    probe.assert_clean()
+
+
+def test_sc_a1b_no_presence_rallies_unavailable(probe, report_files):
+    probe.load_report(report_files["R5"])
+    sec = oracle("R5")
+    phrase = md_paragraphs(sec["Rallies"])[0]
+    assert phrase == "No disponibles: falta la presencia de pelota por fotograma."
+    assert probe.text("#rallies-unavailable") == phrase
+    assert probe.count("#rallies-table") == 0
+    assert probe.count("#shots-table") == 1 and probe.count("#shots-unavailable") == 0
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ("R1", "R2", "R4"))
+def test_sc_a2_notes_equal_markdown(probe, report_files, name):
+    probe.load_report(report_files[name])
+    sec = oracle(name)
+    players_note = md_paragraphs(sec["Jugadores"])
+    teams_note = md_paragraphs(sec["Parejas"])
+    assert len(players_note) == 1 and len(teams_note) == 1
+    assert probe.text("#players-note") == players_note[0]
+    assert probe.text("#teams-note") == teams_note[0]
+    assert "en el suelo" in players_note[0] and "sobrestima" in teams_note[0]
+    assert "aproximada" in teams_note[0]
+    if probe.count("#shots-note"):
+        shots_note = md_paragraphs(sec["Golpes"])
+        assert len(shots_note) == 1
+        assert probe.text("#shots-note") == shots_note[0]
+        assert "horizontal media estimada" in shots_note[0]
+    else:
+        assert name == "R2"
+    probe.assert_clean()
+
+
+def _all_floats(node) -> list[float]:
+    if isinstance(node, float):
+        return [node]
+    if isinstance(node, dict):
+        return [x for v in node.values() for x in _all_floats(v)]
+    if isinstance(node, list):
+        return [x for v in node for x in _all_floats(v)]
+    return []
+
+
+def test_sc_a3_format_number_equals_python(probe):
+    import numpy as np
+
+    fixed = [0.0, -0.0, 0.125, 0.375, 2.5, 0.5, 1.5, 0.05, 0.25, 1.005, 2.675, 0.045, 99.95, 100.0, 1e-7, -1e-9,
+             123456.785, 8.645, -1.25, -0.04]
+    r1 = _all_floats(json.loads(report_text("R1")))
+    rng = np.random.default_rng(53)
+    rand = [float(x) for x in rng.uniform(0.0, 400.0, 2000)]
+    ties = [k / 8 for k in range(250)] + [k / 16 for k in range(250)] + [-k / 8 for k in range(1, 40)]
+    values = fixed + r1 + rand + ties
+    assert len(r1) > 100
+    texts = [repr(v) for v in values]
+    for d in (1, 2):
+        got = probe.page.evaluate(
+            "([vals, d]) => vals.map(s => window.PadelReportPlayer.formatNumber(Number(s), d))", [texts, d]
+        )
+        want = [f"{v:.{d}f}".replace(".", ",") for v in values]
+        bad = [(v, g, w) for v, g, w in zip(values, got, want, strict=True) if g != w]
+        assert not bad, bad[:10]
+    assert probe.page.evaluate("window.PadelReportPlayer.formatNumber(null, 1)") == "—"
     probe.assert_clean()
