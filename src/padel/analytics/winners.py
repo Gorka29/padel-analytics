@@ -35,7 +35,8 @@ UNATTRIBUTED_REASONS = {
                          "mitad pero no el jugador",
     "hitter_half_mismatch": "el último golpe detectado es de la mitad contraria a la del golpeador esperado "
                             "(golpe del receptor perdido)",
-    "last_hit_ambiguous": "dos golpes en el mismo instante asignados a jugadores distintos",
+    # también cuando uno de los dos golpes simultáneos no tiene jugador asignado
+    "last_hit_ambiguous": "dos golpes en el mismo instante con jugadores distintos (o uno sin asignar)",
     "last_hit_unassigned": "el último golpe no tiene jugador asignado (T-021: sin posición o a más de radius_m)",
     "team_mismatch": "la pareja del jugador no es la que esperan la causa y `sides`",
 }

@@ -408,8 +408,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `null` fuera de los registros de golpe (que siguen la regla de T-021) y de los registros de punto (`/points/points/`,
   que siguen la de T-022/T-267) tiene una entrada en `missing` con un motivo de la lista cerrada `REASONS`. El informe
   se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
-  contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON: «—» ⇔ `null`, velocidades de jugador «en el
-  suelo», de pelota «horizontal media estimada», cobertura «aproximada» con su nota de sobrestimación. —
+  contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
+  «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
+  con su nota de sobrestimación. —
   `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015. — Violación: una cifra
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
   donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una

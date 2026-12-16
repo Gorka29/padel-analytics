@@ -6,8 +6,8 @@ La CLI que lo escribe a disco (`padel analyze`) es T-033.
 
 El informe **agrega, no recalcula**: llama una vez a `player_movement` (T-011), `player_occupancy` (T-012),
 `partner_stats` (T-013), `pair_positioning` (T-014) y, si se le pasan eventos de pelota, `shot_stats` (T-021) y
-`segment_rallies` (T-026) y, con además `sides`, `detect_points` (T-022) y `attribute_points` (T-267), y copia su salida tal cual (mismas claves, mismos floats, sin redondear). La única cifra
-derivada es `players.P.zone_pct`. Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes
+`segment_rallies` (T-026) y, con además `sides`, `detect_points` (T-022) y `attribute_points` (T-267), y copia su
+salida tal cual (mismas claves, mismos floats, sin redondear). La única cifra derivada es `players.P.zone_pct`. Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes
 (`report_json`: `sort_keys`, `allow_nan=False`, sangría de 2, `\n` final).
 
 ## Versión del esquema

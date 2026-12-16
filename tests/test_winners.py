@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 from rally_scenarios import SIDES_SIM, build_match, degrade, evaluate_attribution
 from report_scenarios import match_sm, smoothed_of
@@ -17,6 +18,8 @@ from padel.analytics.points import Point, detect_points
 from padel.analytics.rallies import segment_rallies
 from padel.analytics.shots import ShotRecord, ShotReport, shot_stats
 from padel.analytics.winners import KIND_OF_CAUSE, UNATTRIBUTED_REASONS, attribute_points
+from padel.tracking.ball import BallEvent
+from padel.tracking.smoothing import SmoothedTrack
 
 # --------------------------------------------------------------------------- a mano
 
@@ -112,6 +115,28 @@ def test_sc4_golpe_que_no_esta_en_shots_falla_cerrado():
         attribute_points([pt(t=1.0)], report(rec(2.0, "P1")))
 
 
+@pytest.mark.parametrize("p, recs, esperado", [
+    # winner desconocido y sin último golpe: gana point_unknown (primera regla)
+    (pt(winner="unknown", t=None), [], "point_unknown"),
+    # mitad que pierde desconocida, golpe de mitad que no casa y fuera de shots: point_unknown, sin ValueError
+    (pt(loser=None, half="far"), [], "point_unknown"),
+    # sin último golpe y mitad que no casa: last_hit_inferred antes que hitter_half_mismatch
+    (pt(t=None, half="far"), [rec(1.0, "P1")], "last_hit_inferred"),
+    # mitad que no casa y golpe ausente de shots: hitter_half_mismatch, sin ValueError
+    (pt(t=9.0, half="far"), [rec(1.0, "P1")], "hitter_half_mismatch"),
+    # mitad que no casa con golpe simultáneo de P1 y None: hitter_half_mismatch antes que ambiguo
+    (pt(half="far"), [rec(1.0, "P1"), rec(1.0, None)], "hitter_half_mismatch"),
+    # golpes simultáneos de P1 y sin asignar: last_hit_ambiguous (no unassigned)
+    (pt(), [rec(1.0, "P1"), rec(1.0, None)], "last_hit_ambiguous"),
+    # ambiguo y además de la pareja que no toca (P1, P3): last_hit_ambiguous antes que team_mismatch
+    (pt(winner="T2"), [rec(1.0, "P1"), rec(1.0, "P3")], "last_hit_ambiguous"),
+    # sin asignar (no tiene pareja que comparar): last_hit_unassigned
+    (pt(winner="T2"), [rec(1.0, None)], "last_hit_unassigned"),
+])
+def test_sc4_prioridad_entre_motivos(p, recs, esperado):
+    assert one_att(p, *recs) == (None, None, esperado)
+
+
 def test_sc4_totales_por_jugador_y_pareja():
     pts = [pt(t=1.0), pt(t=2.0), pt(cause="net", loser="near", winner="T2", t=3.0),
            pt(cause="out", loser="far", winner="T1", t=4.0, half="far"),
@@ -126,6 +151,53 @@ def test_sc4_totales_por_jugador_y_pareja():
     assert we.unattributed["last_hit_inferred"] == 1 and we.unattributed["last_hit_unassigned"] == 1
     assert set(we.unattributed) == set(UNATTRIBUTED_REASONS)
     assert we.n_points == we.n_attributed + sum(we.unattributed.values())
+
+
+# --------------------------------------------------------------------------- casos límite con eventos
+# (pasan por `detect_points` + `shot_stats` + `attribute_points`, con un `SmoothedTrack` a mano)
+
+FPS = 25.0
+B1 = 1.5
+B2 = B1 + 0.75 * (0.5 + 2 * 1.0 / (9.81 * 0.5))  # 2.º bote del golpe de z = 1 m (como en test_points)
+
+
+def hev(kind, t, xy):
+    return BallEvent(frame_idx=round(t * FPS), t=t, kind=kind, uv=(float("nan"), float("nan")), court_xy=xy)
+
+
+def fixed_track(**xy):
+    """`SmoothedTrack` con cada jugador quieto en `xy[pid]` durante 12 s."""
+    n = int(12 * FPS)
+    times = np.arange(n) / FPS
+    pos = {pid: np.tile(np.asarray(p, dtype=float), (n, 1)) for pid, p in xy.items()}
+    return SmoothedTrack(times=times, frames=np.arange(n), positions=pos,
+                         interpolated={pid: np.zeros(n, bool) for pid in pos},
+                         segments={pid: [(0, n - 1)] for pid in pos}, noise_px={pid: 1.0 for pid in pos})
+
+
+def chain(events, sm):
+    t = np.arange(int(12 * FPS)) / FPS
+    seen = (t >= 0.9) & (t <= 3.5)
+    segs = segment_rallies(events, t, seen)
+    pts = detect_points(segs, events, t, seen, [(0.0, "T1")])
+    assert len(pts) == 1
+    return attribute_points(pts, shot_stats(events, sm)).points[0]
+
+
+def test_sc4_pelota_de_pista_vecina_golpe_sin_jugador_cerca():
+    # golpe a x = -3 m (pista vecina): último golpe, de la mitad cercana, sin jugador a <= 2 m
+    sm = fixed_track(P1=(5.0, 3.0), P2=(8.0, 3.0), P3=(5.0, 15.0), P4=(8.0, 15.0))
+    a = chain([hev("hit", 1.0, (-3.0, 3.0)), hev("bounce", B1, (5.0, 15.0)), hev("bounce", B2, (5.0, 15.0))], sm)
+    assert (a.point.cause, a.point.last_hit_half) == ("double_bounce", "near")
+    assert (a.player, a.kind, a.reason) == (None, None, "last_hit_unassigned")
+
+
+def test_sc4_jugador_fuera_de_la_pista_se_atribuye_normal():
+    # golpe a y = -1 m con P1 a y = -1,2 m (tras el fondo): se atribuye a P1
+    sm = fixed_track(P1=(5.0, -1.2), P2=(8.0, 3.0), P3=(5.0, 15.0), P4=(8.0, 15.0))
+    a = chain([hev("hit", 1.0, (5.0, -1.0)), hev("bounce", B1, (5.0, 15.0)), hev("bounce", B2, (5.0, 15.0))], sm)
+    assert (a.point.cause, a.point.last_hit_half) == ("double_bounce", "near")
+    assert (a.player, a.kind, a.reason) == ("P1", "winner", None)
 
 
 # --------------------------------------------------------------------------- partidos sintéticos

@@ -635,9 +635,10 @@ def match_report(
 
     `events`: eventos de pelota ordenados por `t` (`None` = no se pasaron). `ball_seen`: `(N,)` bool, presencia de
     pelota en `sm.times[k]` (requiere `events`). `sides`: qué pareja ocupa la mitad cercana desde cuándo (el de
-    `detect_points`; `None` = no se pasó: sin puntos ni winners/errores, motivo `no_sides`). `ValueError` si `sm` tiene menos de 2 fotogramas, una clave de
-    `sm.positions` fuera de `PLAYER_IDS`, `ball_seen` sin `events` o que no es bool de forma `(N,)`; los errores de
-    los módulos (eventos desordenados, NaN dentro de un tramo) se propagan."""
+    `detect_points`; `None` = no se pasó: sin puntos ni winners/errores, motivo `no_sides`). `ValueError` si `sm`
+    tiene menos de 2 fotogramas, una clave de `sm.positions` fuera de `PLAYER_IDS`, `ball_seen` sin `events` o que no
+    es bool de forma `(N,)`; los errores de los módulos (eventos desordenados, NaN dentro de un tramo) se
+    propagan."""
     times = np.asarray(sm.times, dtype=float)
     n = len(times)
     if n < 2:
