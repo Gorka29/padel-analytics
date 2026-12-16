@@ -21,6 +21,10 @@
     Ejecuta el adaptador REF (padel.bench.adapters) sobre los clips del split de la suite, puntúa y
     escribe `benchmarks/results/<fecha>_<suite>_<modelo>_<host>.json`. Código: 0 `valid`; 1 resultado no
     `valid`; 2 error de entrada (suite, ref, manifiesto ilegible, datos incoherentes), sin resultado.
+
+    padel profile MANIFEST --json OUT --md OUT                                         (T-265)
+    Perfil acumulado por jugador a partir de varios informes. Código: 0 bien; 2 error de entrada o
+    rutas `--json` y `--md` iguales (no escribe nada).
 """
 
 from __future__ import annotations
