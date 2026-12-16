@@ -17,11 +17,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from rally_scenarios import SIDES_SIM
 from report_scenarios import _match_sm_build, _rally_sm, match_sm, rally_sm, with_players
 
 from padel.analytics.heatmap import player_occupancy
 from padel.analytics.movement import player_movement
 from padel.analytics.pairs import PairStats, partner_stats
+from padel.analytics.points import PointRules, detect_points, points_to_dict
 from padel.analytics.positioning import MIN_DWELL_S, pair_positioning
 from padel.analytics.rallies import RallyRules, rallies_to_dict, segment_rallies
 from padel.analytics.report import (
@@ -35,6 +37,7 @@ from padel.analytics.report import (
 )
 from padel.analytics.report_md import report_markdown
 from padel.analytics.shots import shot_stats
+from padel.analytics.winners import attribute_points
 from padel.tracking.smoothing import SmoothedTrack
 from padel.types import PLAYER_IDS, TEAMS
 
@@ -98,7 +101,7 @@ def check_ball(rep, mt, sm, shot_kw=None, rules=None):
 
 def null_pointers(node, ptr="") -> set[str]:
     """Punteros a `null` fuera de los registros de golpe (oráculo independiente del validador)."""
-    if ptr.startswith("/ball/shots/shots/"):
+    if ptr.startswith(("/ball/shots/shots/", "/points/points/")):
         return set()
     if node is None:
         return {ptr}
@@ -186,6 +189,138 @@ def test_sc2_custom_params():
     assert prm["rallies"]["rules"]["no_hit_s"] == 2.0 and prm["rallies"]["rules"]["max_no_hit_s"] == 4.0
     default = match_report(sm, events=mt.events, ball_seen=mt.seen)
     assert default["meta"]["params"]["rallies"] != prm["rallies"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-267 (c): puntos, winners y errores (SC3 y SC7 del diseño de T-267)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def we_module(mt, sm, rules=None):
+    segs = segment_rallies(mt.events, sm.times, mt.seen)
+    pts = detect_points(segs, mt.events, sm.times, mt.seen, SIDES_SIM, rules)
+    return attribute_points(pts, shot_stats(mt.events, sm))
+
+
+@pytest.mark.parametrize("m", MATCHES)
+def test_t267_sc3_points_and_winners_errors_equal_module(m):
+    mt, sm = match_sm(m)
+    rep = match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM)
+    we = we_module(mt, sm)
+    assert rep["points"] == rt(we.to_dict())
+    assert rep["meta"]["params"]["points"] == {"rules": rt(points_to_dict([], PointRules())["rules"])}
+    assert rep["meta"]["params"]["points"]["rules"] == rt(dataclasses.asdict(PointRules()))
+    for pid in PLAYER_IDS:
+        assert rep["players"][pid]["winners_errors"] == we.players[pid]
+    for tid, members in TEAMS.items():
+        t = rep["teams"][tid]["winners_errors"]
+        assert t == we.teams[tid]
+        assert t == {k: sum(rep["players"][p]["winners_errors"][k] for p in members) for k in ("winners", "errors")}
+    p = rep["points"]
+    assert p["n_points"] == p["n_attributed"] + sum(p["unattributed"].values()) == len(p["points"])
+    assert not any(e["path"].startswith(("/points", "/players/P1/winners", "/meta/params/points"))
+                   for e in rep["missing"])
+    check_missing_consistent(rep)
+    validate_report(rep)
+
+
+def test_t267_sc3_match_0_totals_equal_the_truth_counts():
+    mt, sm = match_sm(0)
+    rep = match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM)
+    truth = {pid: {"winners": 0, "errors": 0} for pid in PLAYER_IDS}
+    for tr in mt.truth:
+        pid = mt.events[tr.last_hit].player
+        truth[pid]["winners" if tr.cause == "double_bounce" else "errors"] += 1
+    assert sum(v["winners"] + v["errors"] for v in truth.values()) == 10
+    for pid in PLAYER_IDS:
+        assert rep["players"][pid]["winners_errors"] == truth[pid], pid
+    for tid, members in TEAMS.items():
+        assert rep["teams"][tid]["winners_errors"] == {
+            k: sum(truth[p][k] for p in members) for k in ("winners", "errors")}
+
+
+def test_t267_point_rules_are_declared_and_used():
+    mt, sm = match_sm(0)
+    pr = PointRules(max_relabels=0)
+    rep = match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM, point_rules=pr)
+    assert rep["meta"]["params"]["points"]["rules"]["max_relabels"] == 0
+    assert rep["points"] == rt(we_module(mt, sm, pr).to_dict())
+
+
+def test_t267_sc5_missing_data():
+    mt, sm = match_sm(0)
+    # sin `sides`
+    rep = match_report(sm, events=mt.events, ball_seen=mt.seen)
+    mm = missing_map(rep)
+    for path in ("/points", "/meta/params/points", *[f"/players/{p}/winners_errors" for p in PLAYER_IDS],
+                 *[f"/teams/{t}/winners_errors" for t in TEAMS]):
+        assert mm[path] == "no_sides", path
+    assert rep["points"] is None and rep["meta"]["params"]["points"] is None
+    check_missing_consistent(rep)
+    # P2 ausente, con `sides`
+    sm2 = with_players(sm, blank=("P2",))
+    rep = match_report(sm2, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM)
+    mm = missing_map(rep)
+    assert mm["/players/P2/winners_errors"] == "player_absent" and mm["/teams/T1/winners_errors"] == "player_absent"
+    assert rep["points"] is not None and "/points" not in mm and "/meta/params/points" not in mm
+    we = attribute_points(
+        detect_points(segment_rallies(mt.events, sm2.times, mt.seen), mt.events, sm2.times, mt.seen, SIDES_SIM),
+        shot_stats(mt.events, sm2))
+    for pid in ("P1", "P3", "P4"):
+        assert rep["players"][pid]["winners_errors"] == we.players[pid]
+    assert rep["teams"]["T2"]["winners_errors"] == we.teams["T2"]
+    check_missing_consistent(rep)
+    # sin presencia de pelota y sin eventos (prioridad sobre no_sides)
+    rep = match_report(sm, events=mt.events, sides=SIDES_SIM)
+    assert missing_map(rep)["/points"] == "no_ball_presence"
+    assert missing_map(rep)["/players/P1/winners_errors"] == "no_ball_presence"
+    check_missing_consistent(rep)
+    rep = match_report(sm, sides=SIDES_SIM)
+    mm = missing_map(rep)
+    assert mm["/points"] == mm["/meta/params/points"] == "no_ball_events"
+    assert mm["/teams/T2/winners_errors"] == "no_ball_events"
+    check_missing_consistent(rep)
+    # `events=[]` con presencia y `sides`: 0 puntos y ceros, no `null`
+    rep = match_report(sm, events=[], ball_seen=mt.seen, sides=SIDES_SIM)
+    assert rep["points"]["n_points"] == 0 and rep["points"]["points"] == []
+    assert all(rep["players"][p]["winners_errors"] == {"winners": 0, "errors": 0} for p in PLAYER_IDS)
+    assert rep["teams"]["T1"]["winners_errors"] == {"winners": 0, "errors": 0}
+    assert not any("winners" in e["path"] or e["path"].startswith("/points") for e in rep["missing"])
+    check_missing_consistent(rep)
+
+
+def test_t267_sc7_report_json_deterministic():
+    mt, sm = match_sm(0)
+    a = report_json(match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM))
+    b = report_json(match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM))
+    assert a == b and not re.search(r"NaN|Infinity", a)
+    json.dumps(json.loads(a), allow_nan=False)
+
+
+def test_t267_invalid_sides_is_domain_error():
+    mt, sm = match_sm(0)
+    with pytest.raises(ValueError, match="pareja inválida"):
+        match_report(sm, events=mt.events, ball_seen=mt.seen, sides=[(0.0, "T9")])
+
+
+def test_t267_validator_per_version():
+    mt, sm = match_sm(0)
+    rep = match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM)
+    bad = copy.deepcopy(rep)
+    del bad["points"]
+    with pytest.raises(ValueError, match=r"^/points:"):
+        validate_report(bad)
+    old = copy.deepcopy(rep)
+    old["schema_version"] = "1.0"
+    with pytest.raises(ValueError, match=r"^/points:"):  # 1.0 no admite `points`
+        validate_report(old)
+    bad = copy.deepcopy(rep)
+    bad["points"]["points"][0]["kind"] = "forzado"
+    with pytest.raises(ValueError, match=r"^/points/points/0/kind:"):
+        validate_report(bad)
+    bad = copy.deepcopy(rep)
+    bad["points"]["points"][0]["player"] = None
+    validate_report(bad)  # los null de /points/points/ son libres: su semántica es la de T-022/T-267
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -302,7 +437,7 @@ def test_sc3_structure(name):
     assert rt(rep) == rep
     validate_report(rt(rep))
     json.dumps(rep, allow_nan=False)
-    assert rep["schema_version"] == "1.0" == SCHEMA_VERSION
+    assert rep["schema_version"] == "1.1" == SCHEMA_VERSION
     assert tuple(rep["players"]) == PLAYER_IDS and tuple(rep["teams"]) == tuple(TEAMS)
     assert_pure(rep)
     text = report_json(rep)
@@ -485,7 +620,7 @@ def check_md(rep):
     assert md == report_markdown(rep) and md.endswith("\n")
     assert md.startswith("# Informe del partido\n")
     sec = sections(md)
-    assert "Esquema 1.0 · " in md
+    assert "Esquema 1.1 · " in md
     m = rep["meta"]
     assert f"{m['n_frames']} fotogramas · {fmt(m['duration_s'], 2)} s · {fmt(m['fps'], 2)} fps" in md
     hdr, rows = table(sec["Jugadores"])
