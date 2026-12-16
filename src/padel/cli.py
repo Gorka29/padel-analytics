@@ -307,7 +307,7 @@ def _clips(a: argparse.Namespace) -> int:
         clipsm.cut_clips(plan, out, ffmpeg=ffmpeg, ffprobe=ffprobe, timeout_s=a.timeout)
     except clipsm.ClipError as e:
         return fail(str(e), 1)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         return fail(str(e), 1)
     print(f"clips={len(plan['clips'])} out={out}")
     return 0

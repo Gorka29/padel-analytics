@@ -444,3 +444,68 @@ def test_sc7_aviso_fps_variable(monkeypatch, tmp_path, capsys):
     assert code == 0 and "AVISO:" in capsys.readouterr().err
     idx = json.loads((out / "clips.json").read_text(encoding="utf-8"))
     assert idx["video"]["avg_fps"] == "2497/100" and idx["video"]["n_frames"] == 500
+
+
+# ---- ronda de revisión: entrada con NaN/enteros enormes y limpieza ante fallo a mitad -----------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"rallies": [{"start": 1, "end": 3, "x": NaN}]}',
+        '{"rallies": [{"start": 1, "end": 3, "x": Infinity}]}',
+        '{"rallies": [{"start": 1, "end": 3, "x": {"y": [-Infinity]}}]}',
+        '{"rallies": [{"start": 1, "end": 1' + "0" * 400 + "}]}",
+        '{"rallies": [{"start": 1' + "0" * 400 + ', "end": 3}]}',
+    ],
+)
+def test_revision_nan_y_enteros_enormes_codigo_2(no_path, tmp_path, capsys, text):
+    code, err, out = _cli_error(tmp_path, capsys, text)
+    assert code == 2 and err.startswith("error:") and "Traceback" not in err
+    assert not out.exists()
+
+
+def _fake_plan(tmp_path):
+    rs = [{"start": 1.0, "end": 2.0}, {"start": 5.0, "end": 6.0}, {"start": 9.0, "end": 10.0}]
+    return clipsm.plan_clips(rs, Fraction(25), 500, 0.5, 0.5, tmp_path / "v.mp4")
+
+
+def _patch_cut(monkeypatch, plan, *, fail_at, mode):
+    """`subprocess.run` y `count_frames` falsos: escriben el clip y fallan en el clip `fail_at`."""
+    n_of = {c["file"]: c["n_frames"] for c in plan["clips"]}
+    calls = []
+
+    def fake_run(argv, cwd, **kw):
+        calls.append(argv[-1])
+        if len(calls) == fail_at and mode == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1.0)
+        if len(calls) == fail_at and mode == "ffmpeg":
+            return subprocess.CompletedProcess(argv, 1, b"", b"l1\nUnknown encoder 'x'\n")
+        (cwd / argv[-1]).write_bytes(b"x")
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    def fake_count(p, **kw):
+        return 7 if mode == "frames" and p.name == f"rally_{fail_at:03d}.mp4" else n_of[p.name]
+
+    monkeypatch.setattr(clipsm.subprocess, "run", fake_run)
+    monkeypatch.setattr(clipsm, "count_frames", fake_count)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("mode", "fail_at", "needle"),
+    [("timeout", 2, "excedió"), ("frames", 3, "7 fotogramas"), ("ffmpeg", 2, "Unknown encoder")],
+)
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_revision_limpieza_ante_fallo_a_mitad(monkeypatch, tmp_path, mode, fail_at, needle, preexisting):
+    plan = _fake_plan(tmp_path)
+    calls = _patch_cut(monkeypatch, plan, fail_at=fail_at, mode=mode)
+    out = tmp_path / "out"
+    if preexisting:
+        out.mkdir()
+    with pytest.raises(clipsm.ClipError, match=f"clip {fail_at}") as ei:
+        clipsm.cut_clips(plan, out)
+    assert needle in str(ei.value)
+    assert len(calls) == fail_at  # los clips anteriores sí se cortaron...
+    assert not out.exists() or list(out.iterdir()) == []  # ...y se han borrado, junto con el índice
+    assert out.exists() == preexisting

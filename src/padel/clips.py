@@ -42,7 +42,23 @@ class ClipError(RuntimeError):
 
 
 def _is_num(v: object) -> bool:
-    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+    if not isinstance(v, int | float) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # entero demasiado grande para float
+        return False
+
+
+def _all_finite(v: object) -> bool:
+    """False si hay algún NaN/Infinity (o entero inconvertible a float) en `v`, a cualquier profundidad."""
+    if isinstance(v, dict):
+        return all(_all_finite(x) for x in v.values())
+    if isinstance(v, list):
+        return all(_all_finite(x) for x in v)
+    if isinstance(v, float | int) and not isinstance(v, bool):
+        return _is_num(v)
+    return True
 
 
 def load_rallies(path: str | Path) -> list[dict]:
@@ -72,6 +88,8 @@ def load_rallies(path: str | Path) -> list[dict]:
         s, e = r.get("start"), r.get("end")
         if not (_is_num(s) and _is_num(e)):
             raise ValueError(f"rally {i}: 'start' y 'end' deben ser números finitos")
+        if not _all_finite(r):
+            raise ValueError(f"rally {i}: contiene NaN, Infinity o un número fuera de rango (el índice no los admite)")
         if not 0 <= s <= e:
             raise ValueError(f"rally {i}: se exige 0 <= start <= end (start={s}, end={e})")
     return rallies
