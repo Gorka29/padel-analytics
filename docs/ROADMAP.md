@@ -1342,6 +1342,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que el usuario descargue el vídeo de FinalM_1 y
   haga el reetiquetado.
 
+- [ ] T-266 — Estudio: mejora medida de una segunda cámara en el fondo opuesto, simulada con `padel.sim` (deps: T-020, T-038)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Antes de comprar hardware: añadir al simulador una segunda cámara (fondo opuesto, misma altura) y medir, con
+  los rallies de T-020 y semillas 0–9, frente a una sola cámara: (a) error del punto de apoyo de los jugadores de
+  la mitad lejana (mediana y p95, en cm) usando la cámara más cercana a cada jugador, con los cuerpos volumétricos y
+  cámaras realistas de T-038; (b) fracción de fotogramas
+  con algún jugador ocluido en al menos una vista frente a en las dos; (c) error de la posición 3D de la pelota en
+  el aire por triangulación con ruido de 1 y 2 px y desfase entre cámaras de 0, 5 y 20 ms. Entregable: informe en
+  `docs/research/` con las cifras y una recomendación; no cambia el pipeline ni `detections.jsonl`. Si el desfase
+  hace inútil la triangulación, el informe lo dice con la cifra.
+
 ## F0 — Base y calidad (semilla)
 
 - [x] T-001 — Tests de `court.py` y `sim.py` (deps: —)
@@ -1509,6 +1521,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   horizontales en el suelo y la de la pelota como «horizontal media estimada».
   (d) Datos que faltan: un jugador ausente todo el partido y un partido sin eventos de pelota generan el informe sin
   excepción; lo ausente sale como `null` con motivo en el JSON y «—» en el Markdown. Tests nuevos < 20 s en el gate.
+
+- [ ] T-265 — Perfil acumulado por jugador a partir de varios informes de partido (deps: T-015)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Entrada: varios informes JSON de T-015 y una correspondencia de ids que da el usuario (P1–P4 de cada partido →
+  nombre del jugador). Salida JSON y Markdown por jugador: partidos jugados, totales (distancia, golpes, puntos
+  si hay), medias por partido y la evolución partido a partido de cada métrica. Criterio: (a) con 3 partidos
+  sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
+  cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
+  cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
@@ -2645,6 +2667,60 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     volúmenes vacíos → claves distintas; ninguna clave lleva el comentario del build;
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
+
+- [ ] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim` (ampliado con saques al cuadro, ver abajo). El PO puede afinar el criterio en el groom.
+  **Reformulada (PO, 2026-12-16, revisión del PR #176):** en pádel el suelo de 20×10 m está cerrado por paredes en
+  fondo y laterales, así que un bote no cae «fuera» de esas líneas (la pelota sale por encima de la pared, causa
+  `out` de `padel.sim`). La única llamada de línea con sentido es el bote del saque respecto al cuadro de saque
+  diagonal: red (y = 10), línea de saque a 6,95 m de la red (`SERVICE_Y_NEAR`/`SERVICE_Y_FAR` de `court.py`) y
+  línea central (x = 5); el lado exterior del cuadro es la pared lateral, sin llamada. `simulate_rally` no genera
+  saques al cuadro («sin cuadro de saque ni bote previo», `sim.py`), así que la tarea incluye dos partes:
+  1. **Simulador de saques** (alcance de esta tarea): función nueva en `padel.sim` (p. ej. `simulate_serve(seed, …)`)
+     que genera un saque por semilla —sacador detrás de su línea de saque, bote previo en su campo, golpe y primer
+     bote en el campo rival— con la posición verdadera del bote, el cuadro diagonal que toca y la verdad
+     «dentro/fuera» respecto a las líneas geométricas de `court.py` (ancho 0; el ancho real de 5 cm, que cuenta como
+     dentro, se documenta como sesgo y queda fuera). La distribución de botes, en las semillas 0–199: ≥ 25 % «fuera»
+     (pasado de la línea de saque o al otro lado de la central), ≥ 30 % a ≤ 20 cm de la línea de saque o de la
+     central, y saques desde las dos mitades y los dos lados. No cambia la salida de `simulate_rally` para ninguna
+     semilla (sus tests siguen igual sin tocarlos).
+  2. **Juez**: desde el píxel del bote (detecciones del simulador con `noise_px` 1 y 2) y la homografía, la posición
+     en pista y la decisión «dentro», «fuera» o «dudoso», con una banda de duda igual al error de posición del bote
+     medido en simulación (valor documentado en el diario).
+  Criterio, semillas 0–199 de saques con `noise_px` 1 y 2: (a) ≥ 98 % de aciertos en los botes fuera de la banda;
+  (b) la banda cubre ≥ 95 % de los errores (botes mal llamados dentro de la banda / todos los mal llamados);
+  (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
+  línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
+  sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
+- [ ] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
+  Lista de rallies (inicio y fin de T-026, en segundos y fotogramas) y, por cada uno, un clip con ffmpeg (o la
+  orden exacta si se pide sólo el plan), con un margen configurable antes y después. Criterio: (a) con un vídeo
+  sintético generado por ffmpeg con fotogramas numerados y rallies de inicio y fin conocidos, cada clip empieza y
+  termina a ±1 fotograma de lo pedido (se comprueba leyendo los números de los fotogramas); (b) márgenes que salen
+  del vídeo se recortan sin error; (c) nombres de fichero deterministas y un índice JSON de los clips; (d) sin
+  ffmpeg disponible, error claro y el plan de órdenes sigue generándose.
+- [ ] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Para cada punto de T-022: quién lo gana y, según la causa del fin y el último golpe (T-021), si es winner o error
+  del último golpeador. **Mapeo exacto (PO, 2026-12-16, revisión del PR #176)**, igual que la verdad de `padel.sim`
+  (`END_CAUSES` y `winner_is_hitter` en `sim.py`): `double_bounce` → winner del último golpeador; `net`, `out` y
+  `direct_wall` (pared del campo rival sin bote previo) → error del último golpeador. La verdad de cada punto es
+  (último golpeador de los eventos `hit`, tipo según `cause` del evento `end`). Error forzado / no forzado queda
+  fuera: con una cámara y el simulador actual no se distingue. Criterio en rallies de `padel.sim` (semillas 0–9):
+  (a) sin ruido, atribución (jugador y tipo winner/error) correcta en ≥ 95 % de los puntos; (b) con los eventos degradados de T-026 (b), ≥ 85 %, y
+  los no atribuibles salen como «sin atribuir» con motivo; (c) totales por jugador y por pareja en el informe.
+- [ ] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Texto en español generado sólo con plantillas (sin LLM; uno con LLM sería otra tarea: red y clave) desde el
+  informe de T-015 y los winners/errores de T-267: resultado, quién más puntos ganó y cómo, rally más largo,
+  distancia recorrida y frases por pareja. Criterio: (a) cada cifra del texto coincide con la del JSON (test que
+  extrae los números del texto y los compara); (b) determinista (mismo informe → mismo texto); (c) métricas
+  ausentes se omiten sin frases rotas; (d) nunca presenta velocidades como medidas 3D.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
