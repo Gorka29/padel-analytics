@@ -1,0 +1,325 @@
+"""T-053: tests de navegador (Playwright, Chromium sin cabeza) del reproductor web del informe.
+
+Fuera del gate (`@pytest.mark.e2e`): `.venv/bin/pytest -m e2e` (necesita el extra `e2e` y
+`.venv/bin/playwright install chromium`). Sin Chromium o sin VP8 por WebCodecs los fixtures fallan; nunca se saltan.
+
+La página se abre desde `file://` sin servidor. El vídeo de prueba se genera aquí: fotogramas sintéticos codificados
+con `VideoEncoder` (VP8, WebCodecs) en el propio Chromium y empaquetados en WebM con `tests/webm.py` (sin binarios
+versionados, sin ffmpeg y sin GPU). El oráculo de las tablas es `report_markdown` del mismo texto JSON que recibe la
+página.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+from pathlib import Path
+
+import pytest
+from report_scenarios import REPORT_NAMES, report_text
+from webm import write_webm
+
+pytestmark = pytest.mark.e2e
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / "web" / "report_player" / "index.html"
+VIDEO_W, VIDEO_H, VIDEO_FPS, GOP = 64, 48, 25, 25
+FRAME_US = 40_000
+
+# Codificación de los fotogramas en el propio Chromium (WebCodecs, VP8 por software).
+ENCODE_JS = """
+async ({n, w, h, fps, gop, frameUs}) => {
+  if (typeof VideoEncoder === "undefined") return {error: "sin VideoEncoder"};
+  const cfg = {codec: "vp8", width: w, height: h, framerate: fps, bitrate: 300000,
+               hardwareAcceleration: "prefer-software"};
+  const sup = await VideoEncoder.isConfigSupported(cfg);
+  if (!sup.supported) return {error: "configuración no soportada"};
+  const chunks = [];
+  let failure = null;
+  const enc = new VideoEncoder({
+    output: (c) => {
+      const b = new Uint8Array(c.byteLength);
+      c.copyTo(b);
+      chunks.push({b: b, ts: c.timestamp, key: c.type === "key"});
+    },
+    error: (e) => { failure = String(e); },
+  });
+  enc.configure(cfg);
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext("2d");
+  for (let i = 0; i < n; i++) {
+    const g = (5 * i) % 256;
+    ctx.fillStyle = "rgb(" + g + "," + g + "," + g + ")";
+    ctx.fillRect(0, 0, w, h);
+    const frame = new VideoFrame(canvas, {timestamp: i * frameUs, duration: frameUs});
+    enc.encode(frame, {keyFrame: i % gop === 0});
+    frame.close();
+    while (enc.encodeQueueSize > 50) {
+      await new Promise((r) => enc.addEventListener("dequeue", r, {once: true}));
+    }
+    if (failure) return {error: failure};
+  }
+  await enc.flush();
+  enc.close();
+  if (failure) return {error: failure};
+  let total = 0;
+  for (const c of chunks) total += c.b.length;
+  const all = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { all.set(c.b, off); off += c.b.length; }
+  let bin = "";
+  for (let i = 0; i < all.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, all.subarray(i, i + 0x8000));
+  }
+  return {b64: btoa(bin), sizes: chunks.map((c) => c.b.length), ts: chunks.map((c) => c.ts),
+          keys: chunks.map((c) => c.key)};
+}
+"""
+
+
+@pytest.fixture(scope="session")
+def browser():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(headless=True)
+        try:
+            yield b
+        finally:
+            b.close()
+
+
+@pytest.fixture(scope="session")
+def report_files(tmp_path_factory) -> dict[str, Path]:
+    """R1…R6 escritos con `report_json` (ver `tests/report_scenarios.py`)."""
+    base = tmp_path_factory.mktemp("reports")
+    out = {}
+    for name in REPORT_NAMES:
+        out[name] = base / f"{name}.json"
+        out[name].write_text(report_text(name), encoding="utf-8")
+    return out
+
+
+class VideoInfo:
+    def __init__(self, path: Path, n_frames: int, encode_seconds: float):
+        self.path = path
+        self.n_frames = n_frames
+        self.encode_seconds = encode_seconds
+
+
+@pytest.fixture(scope="session")
+def video(browser, tmp_path_factory) -> VideoInfo:
+    """WebM de 64x48 a 25 fps con `meta.n_frames` de R1 (7748 -> 309,92 s), clave cada 25 fotogramas."""
+    meta = json.loads(report_text("R1"))["meta"]
+    assert abs(meta["fps"] - VIDEO_FPS) <= 1e-9, meta["fps"]
+    assert meta["t_start_s"] == 0, meta["t_start_s"]
+    n = meta["n_frames"]
+    base = tmp_path_factory.mktemp("video")
+    blank = base / "blank.html"
+    blank.write_text("<!DOCTYPE html><title>encode</title>", encoding="utf-8")
+    t0 = time.perf_counter()
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        page.goto(blank.as_uri())
+        res = page.evaluate(ENCODE_JS, {"n": n, "w": VIDEO_W, "h": VIDEO_H, "fps": VIDEO_FPS, "gop": GOP,
+                                        "frameUs": FRAME_US})
+    finally:
+        context.close()
+    if "error" in res:
+        pytest.fail(f"VP8 por WebCodecs no disponible en este Chromium: {res['error']}")
+    sizes, ts, keys = res["sizes"], res["ts"], res["keys"]
+    assert len(sizes) == n and len(ts) == n and len(keys) == n
+    assert ts == [i * FRAME_US for i in range(n)]
+    assert keys == [i % GOP == 0 for i in range(n)]
+    raw = base64.b64decode(res["b64"])
+    assert sum(sizes) == len(raw)
+    chunks, off = [], 0
+    for size, key in zip(sizes, keys, strict=True):
+        chunks.append((raw[off:off + size], key))
+        off += size
+    path = base / "match.webm"
+    write_webm(path, chunks, VIDEO_W, VIDEO_H, float(VIDEO_FPS), n)
+    return VideoInfo(path, n, time.perf_counter() - t0)
+
+
+class Probe:
+    """Contexto de navegador nuevo con la página abierta y los contadores de §7 del diseño."""
+
+    def __init__(self, browser, files: dict[str, Path]):
+        self.files = files
+        self.requests: list[str] = []
+        self.aborted: list[str] = []
+        self.websockets: list[str] = []
+        self.console_errors: list[str] = []
+        self.page_errors: list[str] = []
+        self.context = browser.new_context()
+        self.context.on("request", self._on_request)
+        self.context.route(lambda url: not url.startswith(("file:", "blob:", "data:")), self._on_route)
+        self.page = self.context.new_page()
+        self.page.on("websocket", lambda ws: self.websockets.append(ws.url))
+        self.page.on("console", self._on_console)
+        self.page.on("pageerror", lambda e: self.page_errors.append(str(e)))
+
+    def _on_request(self, request):
+        if not request.url.startswith(("file:", "blob:", "data:")):
+            self.requests.append(request.url)
+
+    def _on_route(self, route):
+        self.aborted.append(route.request.url)
+        route.abort()
+
+    def _on_console(self, msg):
+        if msg.type == "error":
+            self.console_errors.append(msg.text)
+
+    def open(self, path: Path = PAGE) -> Probe:
+        self.page.goto(path.as_uri())
+        return self
+
+    def close(self):
+        self.context.close()
+
+    def assert_clean(self):
+        assert self.requests == [], self.requests
+        assert self.aborted == [], self.aborted
+        assert self.websockets == [], self.websockets
+        assert self.console_errors == [], self.console_errors
+        assert self.page_errors == [], self.page_errors
+
+    # --- cargas -----------------------------------------------------------------------------------------------
+    def _count(self, key: str) -> int:
+        return int(self.page.evaluate(f"document.body.dataset.{key}"))
+
+    def _load(self, selector: str, key: str, path: Path):
+        n = self._count(key)
+        self.page.set_input_files(selector, str(path))
+        self.page.wait_for_function(f"n => Number(document.body.dataset.{key}) === n", arg=n + 1)
+
+    def load_report(self, path: Path):
+        self._load("#report-file", "reportLoads", Path(path))
+
+    def load_video(self, path: Path):
+        self._load("#video-file", "videoLoads", Path(path))
+
+    # --- vídeo ------------------------------------------------------------------------------------------------
+    def seek(self, t: float) -> float:
+        """Busca `t` y devuelve `currentTime` leído tras `seeked` (el DOM de la página ya está al día)."""
+        return self.page.evaluate(
+            """t => new Promise((resolve, reject) => {
+                 const v = document.getElementById("video");
+                 const timer = setTimeout(() => reject(new Error("sin seeked")), 20000);
+                 v.addEventListener("seeked", () => { clearTimeout(timer); resolve(v.currentTime); }, {once: true});
+                 v.currentTime = t;
+               })""",
+            t,
+        )
+
+    def click_rally(self, i: int) -> float:
+        """Pulsa la fila `i` de rallies y devuelve `currentTime` tras `seeked`."""
+        self.page.evaluate(
+            """() => {
+                 const v = document.getElementById("video");
+                 window.__seeked = new Promise((resolve, reject) => {
+                   const timer = setTimeout(() => reject(new Error("sin seeked")), 20000);
+                   v.addEventListener("seeked", () => { clearTimeout(timer); resolve(v.currentTime); },
+                                      {once: true});
+                 });
+               }"""
+        )
+        self.page.locator("#rallies-table tbody tr").nth(i).click()
+        return self.page.evaluate("window.__seeked")
+
+    # --- lectura del DOM --------------------------------------------------------------------------------------
+    def table(self, selector: str) -> tuple[list[str], list[list[str]]]:
+        return tuple(self.page.evaluate(
+            """sel => {
+                 const t = document.querySelector(sel);
+                 return [[...t.tHead.rows[0].cells].map(c => c.textContent),
+                         [...t.tBodies[0].rows].map(r => [...r.cells].map(c => c.textContent))];
+               }""",
+            selector,
+        ))
+
+    def text(self, selector: str) -> str:
+        return self.page.locator(selector).text_content()
+
+    def count(self, selector: str) -> int:
+        return self.page.locator(selector).count()
+
+    def active_rows(self) -> list[int]:
+        return self.page.evaluate(
+            """[...document.querySelectorAll("#rallies-table tbody tr")]
+                 .flatMap((r, i) => r.getAttribute("aria-current") === "true" ? [i] : [])"""
+        )
+
+
+@pytest.fixture
+def probe(browser, report_files):
+    p = Probe(browser, report_files)
+    try:
+        yield p.open()
+    finally:
+        p.close()
+
+
+@pytest.fixture
+def other_probe(browser, report_files):
+    """Segundo contexto del mismo test (p. ej. vídeo antes que informe)."""
+    p = Probe(browser, report_files)
+    try:
+        yield p.open()
+    finally:
+        p.close()
+
+
+def rallies_of(name: str) -> list[dict]:
+    return json.loads(report_text(name))["ball"]["rallies"]["rallies"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC-E0: autoprueba de los contadores
+# --------------------------------------------------------------------------------------------------------------
+
+
+def test_sc_e0_counters_are_not_vacuous(browser, report_files, tmp_path):
+    blank = tmp_path / "blank.html"
+    blank.write_text("<!DOCTYPE html><title>e0</title>", encoding="utf-8")
+    p = Probe(browser, report_files).open(blank)
+    try:
+        p.page.evaluate(
+            """async () => {
+                 try { await fetch("https://example.invalid/x"); } catch (e) { /* esperado: abortada */ }
+                 console.error("x");
+               }"""
+        )
+        p.page.wait_for_timeout(200)
+        assert len(p.requests) == 1 and "example.invalid" in p.requests[0]
+        assert p.aborted == p.requests
+        assert "x" in p.console_errors
+        with pytest.raises(AssertionError):
+            p.assert_clean()
+    finally:
+        p.close()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC-B0: el vídeo de prueba cubre los rallies del informe
+# --------------------------------------------------------------------------------------------------------------
+
+
+def test_sc_b0_video_fixture_covers_report(probe, report_files, video):
+    probe.load_report(report_files["R1"])
+    probe.load_video(video.path)
+    info = probe.page.evaluate(
+        """() => { const v = document.getElementById("video");
+                   return {w: v.videoWidth, d: v.duration, s: v.seekable.end(0)}; }"""
+    )
+    rep = json.loads(report_text("R1"))
+    last_end = rep["ball"]["rallies"]["rallies"][-1]["end"]
+    assert info["w"] == VIDEO_W
+    assert abs(info["d"] - rep["meta"]["duration_s"]) <= 0.04, info
+    assert info["s"] >= last_end, info
+    assert last_end <= rep["meta"]["duration_s"]
+    probe.assert_clean()
