@@ -2727,6 +2727,46 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fuera: con una cámara y el simulador actual no se distingue. Criterio en rallies de `padel.sim` (semillas 0–9):
   (a) sin ruido, atribución (jugador y tipo winner/error) correcta en ≥ 95 % de los puntos; (b) con los eventos degradados de T-026 (b), ≥ 85 %, y
   los no atribuibles salen como «sin atribuir» con motivo; (c) totales por jugador y por pareja en el informe.
+  **Decisión del PO sobre T-267 (groom, 2026-12-16), opción A del diseño** (sustituye a «semillas 0–9» y a (b) de
+  arriba; (a) y (c) no cambian salvo la aclaración del escenario). Motivo: el TL midió (prototipo,
+  `docs/designs/T-267.md` en la rama `task/T-267-winners-errores-jugador`, «Para el PO») 81,8 % de acertados sobre
+  todos los puntos en (b), con techo de 85,4 % aun recuperando con un oráculo cada último golpe perdido: la
+  atribución hereda el techo de T-022 en (b) (ganador correcto 87,4 %, «desconocido» 8,6 %) y la pérdida del 10 % de
+  los golpes, así que el 85 % «de todos» sólo se alcanzaría adivinando cuál de los dos compañeros golpeó, contra la
+  regla de T-022/T-023 de no adivinar. Para el producto un winner o un error mal dado a un jugador es peor que un
+  punto «sin atribuir» (lo mismo que se decidió en T-022: ganador emitido y equivocado acotado). Se descartan B
+  (≥ 78 % de todos: margen de 3,8 puntos, y no acota bien lo emitido) y C (adivinar el compañero).
+  - **Escenario («semillas 0–9», aclarado):** los partidos sintéticos 0–9 de T-026 (`build_match`, 10 rallies por
+    partido de las semillas 0–99, 25 fps, 100 puntos); contienen las semillas 0–9 y es el único escenario con los
+    eventos degradados de T-026 (b). Pista de jugadores = la verdad del simulador y qué pareja ocupa cada mitad
+    = la de `padel.sim`, como en T-022. Un punto es acertado si es el único punto de T-022 que solapa el rally
+    verdadero (regla de `evaluate_points`) y su atribución (jugador, winner/error) es la verdad; «sin atribuir» y
+    «sin punto único» cuentan como no acertados.
+  - (a) Eventos de la verdad (presencia de pelota con `drop` = 0,1): acertados ≥ 95 de 100, y emitidos y
+    equivocados ≤ 1.
+  - (b) Eventos degradados de T-026 (b) (degradaciones fijas `rep` 0–4, media de las 5): de las atribuciones
+    emitidas, **≥ 90 % correctas**; puntos atribuidos **≥ 80 % de todos**; todo punto no atribuido lleva un motivo
+    de una lista cerrada documentada (nunca se elige un compañero ni se atribuye un punto con ganador
+    «desconocido»), y `n_points = n_atribuidos + Σ sin atribuir` por motivo. El % de acertados sobre todos los
+    puntos y el reparto por motivo se anotan por `rep` en `docs/progress/T-267.md`, sin umbral.
+  - (c) Totales winners/errores por jugador (P1–P4) y por pareja (pareja = suma de sus dos jugadores; los «sin
+    atribuir» no suman a nadie) en el informe JSON de T-015; en el partido sintético 0 con eventos de la verdad,
+    iguales a los recuentos de la verdad. Lo que falta sale `null` con motivo, como el resto del informe. El
+    Markdown y el reproductor web quedan fuera (T-269).
+  Determinista y serializable a JSON; tests nuevos < 20 s en el gate. Si al implementar la media de (b) queda por
+  debajo de 90 % u 80 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni parámetros al escenario.
+- [ ] T-269 — Winners y errores en el resumen Markdown y en el reproductor web del informe (deps: T-267, T-053)
+  **Alta (PO, 2026-12-16, groom de T-267; la propone el TL en su diseño):** T-267 deja los winners/errores sólo en
+  el JSON; sin esto el usuario no los ve. CPU pura; lee el informe, no recalcula cifras ni toca `winners.py`.
+  Criterio: (a) Markdown (`report_markdown`): tabla «Winners y errores» por jugador (P1–P4) y por pareja (T1, T2) y
+  línea con puntos atribuidos / total y «sin atribuir» por motivo; con el informe de `match_report` del partido
+  sintético 0 de T-020 (eventos de la verdad y las parejas de `padel.sim`), un test lee la tabla y cada número es
+  igual al del JSON (`players.P.winners_errors`, `teams.T.winners_errors`, `points`). (b) Reproductor web
+  (`web/report_player/`): la misma tabla, cada celda igual como texto a la del Markdown para ese informe (paridad
+  tabla a tabla de T-053). (c) Datos que faltan: `null` con motivo sale «—» con el mismo motivo en los dos; un
+  informe sin la sección (`schema_version` 1.0, o sin las parejas por mitad) sale «No disponible» con motivo, sin
+  error, en los dos. (d) `pytest -m e2e tests/test_report_player_e2e.py` y los tests de T-015 y T-053 en verde;
+  tests nuevos del gate < 20 s.
 - [ ] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
