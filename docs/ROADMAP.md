@@ -1342,6 +1342,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que el usuario descargue el vídeo de FinalM_1 y
   haga el reetiquetado.
 
+- [ ] T-266 — Estudio: mejora medida de una segunda cámara en el fondo opuesto, simulada con `padel.sim` (deps: T-020)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Antes de comprar hardware: añadir al simulador una segunda cámara (fondo opuesto, misma altura) y medir, con
+  los rallies de T-020 y semillas 0–9, frente a una sola cámara: (a) error del punto de apoyo de los jugadores de
+  la mitad lejana (mediana y p95, en cm) usando la cámara más cercana a cada jugador; (b) fracción de fotogramas
+  con algún jugador ocluido en al menos una vista frente a en las dos; (c) error de la posición 3D de la pelota en
+  el aire por triangulación con ruido de 1 y 2 px y desfase entre cámaras de 0, 5 y 20 ms. Entregable: informe en
+  `docs/research/` con las cifras y una recomendación; no cambia el pipeline ni `detections.jsonl`. Si el desfase
+  hace inútil la triangulación, el informe lo dice con la cifra.
+
 ## F0 — Base y calidad (semilla)
 
 - [x] T-001 — Tests de `court.py` y `sim.py` (deps: —)
@@ -1509,6 +1520,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   horizontales en el suelo y la de la pelota como «horizontal media estimada».
   (d) Datos que faltan: un jugador ausente todo el partido y un partido sin eventos de pelota generan el informe sin
   excepción; lo ausente sale como `null` con motivo en el JSON y «—» en el Markdown. Tests nuevos < 20 s en el gate.
+
+- [ ] T-265 — Perfil acumulado por jugador a partir de varios informes de partido (deps: T-015)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Entrada: varios informes JSON de T-015 y una correspondencia de ids que da el usuario (P1–P4 de cada partido →
+  nombre del jugador). Salida JSON y Markdown por jugador: partidos jugados, totales (distancia, golpes, puntos
+  si hay), medias por partido y la evolución partido a partido de cada métrica. Criterio: (a) con 3 partidos
+  sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
+  cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
+  cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
@@ -2645,6 +2666,41 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     volúmenes vacíos → claves distintas; ninguna clave lleva el comentario del build;
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
+
+- [ ] T-263 — Juez de línea: dentro / fuera / dudoso para cada bote con la homografía de una cámara (deps: T-020, T-111)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  El bote está en el suelo, así que su posición en pista sale de la homografía. Para cada bote: «dentro»,
+  «fuera» o «dudoso» respecto a la línea aplicable (fondo o lateral de la mitad donde bota), con una banda de duda
+  igual al error de posición del bote medido en simulación (documentado). Criterio en rallies de `padel.sim` con
+  ruido (semillas 0–9): (a) ≥ 98 % de aciertos en los botes fuera de la banda; (b) la banda cubre ≥ 95 % de los
+  errores (botes mal llamados dentro de la banda / todos los mal llamados); (c) el informe da, por bote, la
+  distancia firmada a la línea en cm y la decisión; (d) sin bote o sin calibración, «sin datos» en vez de error.
+- [ ] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Lista de rallies (inicio y fin de T-026, en segundos y fotogramas) y, por cada uno, un clip con ffmpeg (o la
+  orden exacta si se pide sólo el plan), con un margen configurable antes y después. Criterio: (a) con un vídeo
+  sintético generado por ffmpeg con fotogramas numerados y rallies de inicio y fin conocidos, cada clip empieza y
+  termina a ±1 fotograma de lo pedido (se comprueba leyendo los números de los fotogramas); (b) márgenes que salen
+  del vídeo se recortan sin error; (c) nombres de fichero deterministas y un índice JSON de los clips; (d) sin
+  ffmpeg disponible, error claro y el plan de órdenes sigue generándose.
+- [ ] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Para cada punto de T-022: quién lo gana y, según la causa del fin y el último golpe (T-021), si es winner del
+  último golpeador (doble bote o pared en campo rival sin respuesta) o error de quien falla (pelota fuera, a la
+  red o sin devolver). Criterio en rallies de `padel.sim` (semillas 0–9): (a) sin ruido, atribución (jugador y
+  tipo winner/error) correcta en ≥ 95 % de los puntos; (b) con los eventos degradados de T-026 (b), ≥ 85 %, y
+  los no atribuibles salen como «sin atribuir» con motivo; (c) totales por jugador y por pareja en el informe.
+- [ ] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Texto en español generado sólo con plantillas (sin LLM; uno con LLM sería otra tarea: red y clave) desde el
+  informe de T-015 y los winners/errores de T-267: resultado, quién más puntos ganó y cómo, rally más largo,
+  distancia recorrida y frases por pareja. Criterio: (a) cada cifra del texto coincide con la del JSON (test que
+  extrae los números del texto y los compara); (b) determinista (mismo informe → mismo texto); (c) métricas
+  ausentes se omiten sin frases rotas; (d) nunca presenta velocidades como medidas 3D.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
