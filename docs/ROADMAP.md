@@ -2711,6 +2711,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   termina a ±1 fotograma de lo pedido (se comprueba leyendo los números de los fotogramas); (b) márgenes que salen
   del vídeo se recortan sin error; (c) nombres de fichero deterministas y un índice JSON de los clips; (d) sin
   ffmpeg disponible, error claro y el plan de órdenes sigue generándose.
+  **Aclaración (PO, 2026-12-16, ampliación del sprint 25):** en (a) el número de fotograma va codificado en los
+  píxeles (p. ej. nivel de gris o barras binarias) y se lee con `padel.video` sin OCR; al menos 3 rallies, a 25 y a
+  30000/1001 fps, y el test exige el primer y el último fotograma de cada clip dentro de ±1 del inicio − margen y del
+  fin + margen. Los tests con ffmpeg real siguen la pauta de `tests/test_video.py` (en el CI nunca se saltan; en
+  local sin ffmpeg, se saltan con motivo); (d) se prueba sin ffmpeg en el `PATH`.
 - [ ] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
