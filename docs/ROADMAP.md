@@ -2605,7 +2605,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
-- [ ] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
+- [x] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
   Hallado en T-227 (2026-12-12): la clave ed25519 de host del pod lleva el comentario `root@buildkitsandbox`; se
   generó al construir la imagen (`docker/Dockerfile.gpu`) y `setup_host_keys` la guardó tal cual en el volumen, así
   que todos los pods de esa imagen comparten la misma clave privada de host. Criterio, sin GPU, sin red y sin pods:
