@@ -133,6 +133,38 @@ def probe(
     return VideoInfo(w, h, fps, src, stream, avg)
 
 
+def count_frames(source: str | Path, *, ffprobe: str = "ffprobe", timeout: float = 60.0) -> int:
+    """Número de fotogramas del primer stream de vídeo (`ffprobe -count_packets`, sin decodificar).
+
+    Supone fps constante y un paquete por fotograma (H.264/H.265 progresivo en MP4/MKV).
+    Lanza `VideoError` con la causa si falla. Sólo ficheros locales."""
+    src = str(source)
+    if _is_stream(src):
+        raise VideoError(f"no se pueden contar los fotogramas de un stream: {src}")
+    if not Path(src).exists():
+        raise VideoError(f"No such file: {src}")
+    cmd = [
+        ffprobe, "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+        "stream=nb_read_packets", "-of", "json", "-i", _source_arg(src, False),
+    ]
+    try:
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as e:
+        raise VideoError(f"no se pudo ejecutar {ffprobe}: {e}") from e
+    except subprocess.TimeoutExpired as e:
+        raise VideoError(f"ffprobe excedió {timeout}s contando fotogramas de {src}") from e
+    if res.returncode != 0:
+        raise VideoError(f"ffprobe falló con {src}: {res.stderr.strip()}")
+    try:
+        streams = json.loads(res.stdout).get("streams") or []
+        n = int(streams[0]["nb_read_packets"])
+    except (json.JSONDecodeError, IndexError, KeyError, TypeError, ValueError) as e:
+        raise VideoError(f"recuento de fotogramas ilegible para {src}: {e}") from e
+    if n < 0:
+        raise VideoError(f"recuento de fotogramas no válido para {src}: {n}")
+    return n
+
+
 class VideoReader:
     """Iterable de `Frame` y gestor de contexto sobre un proceso `ffmpeg`.
 

@@ -25,18 +25,28 @@
     padel profile MANIFEST --json OUT --md OUT                                         (T-265)
     Perfil acumulado por jugador a partir de varios informes. Código: 0 bien; 2 error de entrada o
     rutas `--json` y `--md` iguales (no escribe nada).
+
+    padel clips VIDEO --rallies R.json --out DIR [--before S] [--after S] [--fps F] [--plan-only]   (T-264)
+        [--no-audio] [--vcodec C] [--crf N] [--preset P] [--timeout S]
+    Un clip ffmpeg por rally (con margen) y `DIR/clips.json`. Código: 0 bien; 1 fallo de ffmpeg o de la
+    comprobación posterior (se borra lo escrito); 2 error de entrada (nada escrito); 3 sin ffmpeg/ffprobe
+    en el PATH (sólo el plan, con cut=false).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import shlex
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from padel import calibration as calibm
+from padel import clips as clipsm
 from padel.analytics import profile as profilem
 from padel.analytics import profile_md as profile_mdm
 from padel.bench import adapters as adaptersm
@@ -247,6 +257,62 @@ def _profile(a: argparse.Namespace) -> int:
     return 0
 
 
+def _clips(a: argparse.Namespace) -> int:
+    def fail(msg: str, code: int = 2) -> int:
+        print(f"error: {msg}", file=sys.stderr)
+        return code
+
+    out = Path(a.out)
+    try:
+        fps_arg = clipsm.parse_fps(a.fps) if a.fps is not None else None
+        for name, v in (("--before", a.before), ("--after", a.after)):
+            if not (math.isfinite(v) and v >= 0):
+                raise ValueError(f"{name} debe ser un número finito >= 0 (s): {v!r}")
+        if not 0 <= a.crf <= 51:
+            raise ValueError(f"--crf fuera de rango (0-51): {a.crf}")
+        if not (math.isfinite(a.timeout) and a.timeout > 0):
+            raise ValueError(f"--timeout debe ser > 0: {a.timeout!r}")
+        for name, v in (("--vcodec", a.vcodec), ("--preset", a.preset)):
+            if not v or v.startswith("-"):
+                raise ValueError(f"{name} no válido: {v!r}")
+        rallies = clipsm.load_rallies(a.rallies)
+        if not Path(a.video).is_file():
+            raise ValueError(f"No such file: {a.video}")
+        if out.exists() and not (out.is_dir() and not any(out.iterdir())):
+            raise ValueError(f"--out {out} debe ser un directorio vacío o no existir")
+        ffprobe = shutil.which("ffprobe")
+        ffmpeg = shutil.which("ffmpeg")
+        fps, n, avg, warnings = clipsm.video_facts(a.video, fps_arg, ffprobe=ffprobe)
+        plan = clipsm.plan_clips(
+            rallies, fps, n, a.before, a.after, a.video,
+            {"vcodec": a.vcodec, "crf": a.crf, "preset": a.preset, "audio": not a.no_audio}, avg_fps=avg,
+        )
+    except (ValueError, OSError) as e:
+        return fail(str(e))
+    for w in warnings:
+        print(f"AVISO: {w}", file=sys.stderr)
+    try:
+        if a.plan_only:
+            clipsm.write_index(plan, out)
+            print(f"# desde {out}")
+            for c in plan["clips"]:
+                print(shlex.join(c["command"]))
+            return 0
+        if not (ffmpeg and ffprobe):
+            index = clipsm.write_index(plan, out)
+            return fail(
+                "ffmpeg/ffprobe no están en el PATH: no se ha cortado ningún clip; "
+                f"el plan con las órdenes está en {index}", 3,
+            )
+        clipsm.cut_clips(plan, out, ffmpeg=ffmpeg, ffprobe=ffprobe, timeout_s=a.timeout)
+    except clipsm.ClipError as e:
+        return fail(str(e), 1)
+    except (OSError, ValueError) as e:
+        return fail(str(e), 1)
+    print(f"clips={len(plan['clips'])} out={out}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="padel")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -321,6 +387,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     pf.add_argument("--json", required=True, help="salida JSON del perfil")
     pf.add_argument("--md", required=True, help="salida Markdown del perfil")
     pf.set_defaults(func=_profile)
+    cl = sub.add_parser("clips", help="un clip de vídeo por rally con ffmpeg (T-264)")
+    cl.add_argument("video")
+    cl.add_argument("--rallies", required=True, help="informe de partido o salida de rallies (JSON)")
+    cl.add_argument("--out", required=True, help="directorio de salida (inexistente o vacío)")
+    cl.add_argument("--before", type=float, default=clipsm.DEFAULT_BEFORE_S, help="margen antes (s)")
+    cl.add_argument("--after", type=float, default=clipsm.DEFAULT_AFTER_S, help="margen después (s)")
+    cl.add_argument("--fps", help="fps exacto (25, 30000/1001); obligatorio sin ffprobe")
+    cl.add_argument("--plan-only", action="store_true", help="sólo el plan: clips.json y las órdenes")
+    cl.add_argument("--no-audio", action="store_true")
+    cl.add_argument("--vcodec", default=clipsm.DEFAULT_VCODEC)
+    cl.add_argument("--crf", type=int, default=clipsm.DEFAULT_CRF)
+    cl.add_argument("--preset", default=clipsm.DEFAULT_PRESET)
+    cl.add_argument("--timeout", type=float, default=clipsm.DEFAULT_TIMEOUT_S, help="s por clip")
+    cl.set_defaults(func=_clips)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
         s.error("--manifest requiere --spec y --data-root")

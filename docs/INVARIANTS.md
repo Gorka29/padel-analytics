@@ -197,6 +197,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   vídeo o importa el detector.
 - **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **Cortes de vídeo por rally** — los clips los hace una etapa de exportación (`padel.clips`) fuera de
+  `analytics`/`tracking`, que lee rallies ya segmentados (JSON de `rallies_to_dict` o informe validado) y el vídeo;
+  `analytics` nunca importa `padel.clips` ni `padel.video`. Fotograma de un instante = `floor(t·fps + ½)` con el fps
+  exacto del vídeo (`Fraction`; sin ffprobe, el `--fps` del usuario), nunca uno a fuego ni el derivado de `t`; márgenes
+  en segundos; rango inclusivo recortado a `[0, n − 1]` y declarado (`clipped_start`/`clipped_end`, `null` si no se
+  conoce `n`). Se re-codifica con búsqueda de entrada a medio fotograma y `-frames:v` exacto, argv en lista sin shell;
+  el recuento de cada clip se comprueba contra el índice y ante un fallo no queda ni índice ni clips de esa ejecución.
+  Nombres `rally_NNN.mp4` por orden de inicio; `clips.json` sin hora, host ni ruta de salida (misma entrada, mismos
+  bytes) y con la orden exacta de cada clip; sin ffmpeg se escribe el plan (`cut: false`) y el comando acaba en error.
+  — `src/padel/clips.py`, `video.py` (`count_frames`), `docs/architecture/rally_clips.md`; T-264, ADR-030. —
+  Violación: `-c copy`, un fps a fuego o tomado del informe, un clip cuyo número de fotogramas no casa con su índice,
+  `cut: true` sin todos los clips, la ruta de salida o la hora en el índice, o `analytics` que abre vídeo.
 - **Verdad de simulación aparte** — la verdad terreno de un rally simulado viaja en `meta["sim_truth"]` de
   `detections.jsonl` (`Rally.to_meta()`) y sólo la leen tests y scripts de evaluación; el análisis nunca la lee ni
   se ramifica por su presencia. — `src/padel/sim.py`, T-020. — Violación: un módulo de `src/padel/` (fuera de

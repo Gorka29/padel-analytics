@@ -2702,7 +2702,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
   línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
   sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
-- [ ] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
+- [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
   Lista de rallies (inicio y fin de T-026, en segundos y fotogramas) y, por cada uno, un clip con ffmpeg (o la
