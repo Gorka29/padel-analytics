@@ -439,3 +439,22 @@ def test_t226_sc8_runbook_network_volume_con_todos_los_puntos_y_pasos_en_orden()
     assert "`padel-data`" in text and "nunca dos pods" in text
     example = EXAMPLE.read_text()
     assert "padel-data" in example and "nunca dos pods" in example
+
+
+# -- T-256: claves de host generadas en el primer arranque, no en la imagen ------------------------------
+def _dockerfile_runs() -> list[str]:
+    """Instrucciones `RUN` del Dockerfile, con las continuaciones `\\` unidas."""
+    joined = re.sub(r"\\\n\s*", " ", DOCKERFILE.read_text())
+    return [ln for ln in joined.splitlines() if ln.startswith("RUN ")]
+
+
+def test_t256_sc1_la_imagen_borra_las_claves_de_host_en_la_misma_capa():
+    runs = _dockerfile_runs()
+    idx = [i for i, r in enumerate(runs) if "openssh-server" in r]
+    assert len(idx) == 1, "un único RUN instala openssh-server"
+    run = runs[idx[0]]
+    assert "rm -f /etc/ssh/ssh_host_*" in run
+    assert run.index("apt-get install") < run.index("rm -f /etc/ssh/ssh_host_*")
+    for later in runs[idx[0] + 1:]:
+        assert not any(w in later for w in ("apt-get install", "openssh", "dpkg-reconfigure")), later
+    assert "ssh-keygen" not in DOCKERFILE.read_text()
