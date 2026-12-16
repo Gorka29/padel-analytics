@@ -34,6 +34,14 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Estado:** aceptada (T-003, ampliada en T-007).
 - **Decisión:** De la homografía del suelo se recupera la cámara completa (K con píxeles cuadrados y punto principal en el centro de la imagen, R, t), por lo que `calib.json` guarda también `image_size`. La trayectoria se explica como una cadena de arcos con sólo gravedad unidos por contactos con planos conocidos (suelo, cuatro paredes) o contactos "libres" (golpes junto a un jugador). Para instantes y planos fijos el ajuste es lineal con restricciones lineales; la segmentación es una búsqueda con aceptación por coste global (RSS/σ² + BIC). Motivo: en 2D no se distingue un bote de la pared del fondo cercano (ambos invierten el movimiento vertical en la imagen) y la posición del bote necesita precisión sub-fotograma (a 20 m/s la pelota recorre 0,67 m por fotograma). Alcance: la altura y la velocidad 3D del ajuste son **hipótesis internas** y no se publican (ADR-002 sigue vigente); se publican instante, tipo, pared y posición del contacto. Riesgos no cubiertos por el simulador: resistencia del aire y efecto, distorsión de lente, reflejos en el cristal, pelotas de otras pistas (ver T-027).
 - **Ampliación (T-007):** el punto de apoyo usa los tobillos a su altura (homografía + centro óptico, robusto a un punto principal desplazado) o, sin tobillos, el eje vertical del jugador por el punto de fuga de las verticales. Las calibraciones sin `image_size` siguen funcionando con el método antiguo (sesgado), con un aviso si la cámara no se puede recuperar.
+- **Ampliación (T-038):** sólo con bbox, el punto de apoyo se obtiene con una plantilla autosimulada (caja de
+  `w × BODY_DEPTH × h` alineada con la pista, tamaño reescalado con los lados no recortados, punto fijo sobre el corte
+  de la base), proyectada con una proyección híbrida: suelo con la homografía y sólo la dirección vertical de la cámara
+  recuperada. Sustituye a `_unclip` (cuerpo fijo de 1,8 × 0,7 m) y corrige roll, cámara oblicua y recortes. Un tobillo
+  usa el eje vertical que pasa por ese punto. Con dos tobillos, el camino por defecto no cambia; la fusión de la altura
+  del tobillo con la base del bbox existe como opción (`fuse_bbox_base`, apagada por defecto, como `swap_geo` en
+  ADR-025 y `drag_k` en ADR-028) y se enciende sólo con medida en datos reales (T-039). Límites anotados: pala extendida
+  sólo con bbox (≈ 26 cm, el bbox no dice el lado) y guiñada del cuerpo.
 
 ## ADR-006 — Detector detrás de una interfaz; Ultralytics sólo como opción intercambiable
 

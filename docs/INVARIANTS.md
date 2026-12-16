@@ -46,7 +46,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   cambian con el cambio de lado. — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
   Violación: reasignar IDs por posición tras un cambio de lado.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
-  homografía, nunca el centro de la caja. — `tracking/players.py`. — Violación: usar el centro de la bbox.
+  homografía, nunca el centro de la caja. `ground_position` sólo lee la detección, la calibración y la cámara (nunca
+  `padel.sim`, `sim_truth` ni el estado del tracker). Los supuestos de cuerpo (`BODY_DEPTH`, proporción
+  `PERSON_WIDTH/PERSON_HEIGHT`, `ANKLE_HEIGHT`, ganancia y tope de la fusión) son constantes de `tracking/players.py`.
+  El suelo se proyecta siempre con la homografía, y de la cámara recuperada sólo se usan la dirección vertical y el
+  centro óptico. La fusión de la altura del tobillo con la base del bbox está **apagada por defecto**
+  (`fuse_bbox_base=False`); encenderla exige medida con datos reales (T-039). — `tracking/players.py`; T-007, T-038. —
+  Violación: usar el centro de la bbox; leer la altura del tobillo o el fondo del cuerpo del simulador; proyectar el
+  suelo con `cam.project`; una salida distinta con dos tobillos fiables y la configuración por defecto; elegir el lado
+  de la pala (o del brazo extendido) con una constante.
 - **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
   intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`) es el único corrector de
