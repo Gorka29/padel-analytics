@@ -6,6 +6,19 @@ import json
 
 import numpy as np
 import pytest
+from score_scenarios import (
+    REPS,
+    build_matches,
+    chained_points,
+    games_correct,
+    oracle_corrections,
+    oracle_identical,
+    pair_with_truth,
+    points_doc,
+    table,
+    truth_corrections,
+    winner_correct,
+)
 
 from padel.analytics.points import _EVIDENCE as _POINT_RULES
 from padel.analytics.score import (
@@ -570,3 +583,68 @@ def test_sc7_dos_ejecuciones_dan_los_mismos_bytes_con_lados():
     assert a == b
     m = review_markdown(json.loads(a))
     assert "missing_side_change" in m and "unexpected_side_change" in m
+
+
+# --------------------------------------------------------------------------- escenario (b): partidos de padel.sim
+
+
+@pytest.fixture(scope="module")
+def scenario_b():
+    """Los 10 partidos y las 5 `rep` se generan una vez (~3 s): SC5, SC6, SC8, SC9 y SC10 (b) salen de aquí."""
+    matches = build_matches()
+    out = {}
+    for rep in REPS:
+        pts, truth = chained_points(matches, rep)
+        doc = points_doc(pts)
+        out[rep] = {"pts": pts, "truth": truth, "doc": doc, "pairing": pair_with_truth(pts, truth)}
+    return out
+
+
+def _pct(rows):
+    return 100.0 * float(np.mean([a / b for a, b in rows]))
+
+
+def test_escenario_b_sc5_sc6_sc8_sc9_en_las_4_combinaciones(scenario_b):
+    for fmt in COMBOS:
+        name = f"oro={fmt.golden_point},{fmt.final_set}"
+        flagged, winners, games, oracle = [], [], [], []
+        for rep in REPS:
+            s = scenario_b[rep]
+            doc, pairing, truth = s["doc"], s["pairing"], s["truth"]
+            prop = score_match(doc, fmt)
+            # SC5: marcado exacto por regla y por ganador
+            for p in prop["points"]:
+                want = p["proposed"] == "unknown" or p["rule"] in LOW_CONFIDENCE_RULES
+                assert bool(p["review"]) == want
+            flagged.append((len(prop["review"]), len(prop["points"])))
+            # SC6 y SC9: se corrige con la verdad sólo lo marcado
+            fixed = score_match(doc, fmt, corrections=truth_corrections(prop, pairing, truth))
+            winners.append(winner_correct(fixed, pairing, truth))
+            games.append(games_correct(fixed, truth, fmt))
+            # SC8: oráculo
+            orc = score_match(doc, fmt, corrections=oracle_corrections(prop, pairing, truth))
+            oracle.append(oracle_identical(orc, pairing, truth, fmt))
+        tab = table({"marcados": flagged, "ganador": winners, "juegos": games})
+        assert _pct(flagged) <= 20.0, f"{name}: marcados {_pct(flagged):.1f} % ({tab})"
+        assert _pct(winners) >= 95.0, f"{name}: ganador correcto {_pct(winners):.1f} % ({tab})"
+        umbral = 75.0 if fmt.golden_point else 70.0
+        assert _pct(games) >= umbral, f"{name}: juegos correctos {_pct(games):.1f} % < {umbral} ({tab})"
+        assert all(oracle), f"{name}: oráculo idéntico {oracle}"
+
+
+def test_escenario_b_sc10_determinismo_con_correcciones_y_lados(scenario_b):
+    s = scenario_b[0]
+    doc, pairing, truth = s["doc"], s["pairing"], s["truth"]
+    prop = score_match(doc)
+    corr = truth_corrections(prop, pairing, truth)
+    shuffled = dict(reversed(list(corr.items())))
+    exp = prop["expected_side_changes"]
+    sc = sc_events(doc, exp[:-1])
+    a = score_match(doc, corrections=corr, side_changes=sc)
+    b = score_match(doc, corrections=shuffled, side_changes=list(reversed(sc)))
+    assert dump(a) == dump(b) and json.loads(dump(a)) == a
+    md = review_markdown(a)
+    assert md == review_markdown(b)
+    for pid in a["review"]:
+        p = a["points"][pid]
+        assert f"{p['start']:.2f}–{p['end']:.2f}" in md and p["rule"] in md
