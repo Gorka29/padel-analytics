@@ -1342,7 +1342,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que el usuario descargue el vídeo de FinalM_1 y
   haga el reetiquetado.
 
-- [ ] T-266 — Estudio: mejora medida de una segunda cámara en el fondo opuesto, simulada con `padel.sim` (deps: T-020, T-038)
+- [x] T-266 — Estudio: mejora medida de una segunda cámara en el fondo opuesto, simulada con `padel.sim` (deps: T-020, T-038)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
   Antes de comprar hardware: añadir al simulador una segunda cámara (fondo opuesto, misma altura) y medir, con
@@ -1353,6 +1353,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el aire por triangulación con ruido de 1 y 2 px y desfase entre cámaras de 0, 5 y 20 ms. Entregable: informe en
   `docs/research/` con las cifras y una recomendación; no cambia el pipeline ni `detections.jsonl`. Si el desfase
   hace inútil la triangulación, el informe lo dice con la cifra.
+  **Resultado (simulado, `docs/research/T266_SECOND_CAMERA.md`, commit `35da2a5`):** mitad lejana con tobillos a 8 cm,
+  mediana/p95 4,76 / 13,16 cm con una cámara y 1,52 / 4,32 cm con dos; algún jugador ocluido 12,52 % de los fotogramas
+  con una cámara y el mismo jugador en las dos vistas 0,00 %; pelota 3D con 1 px: 3,39 / 7,94 cm (Δ = 0), 4,68 / 10,85
+  cm (5 ms), 12,58 / 31,73 cm (20 ms, «limitada», no inútil; compensado 2,94 / 6,98 cm). Recomendación: decisión de
+  hardware del usuario con ADR; el valor está en la oclusión y la pelota 3D con sincronización ≤ 5 ms.
 
 ## F0 — Base y calidad (semilla)
 
