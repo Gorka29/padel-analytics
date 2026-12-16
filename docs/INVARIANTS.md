@@ -386,6 +386,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
   donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, o un Markdown que
   lee los módulos en vez del JSON.
+- **Perfil acumulado de jugador** — el perfil sólo lee informes de partido JSON que pasan `validate_report` (nunca
+  los módulos de estadística) y una correspondencia completa P1–P4 → nombre por partido (falta, sobra o se repite
+  un id o un nombre: error, nunca se adivina ni se normaliza un nombre). Copia cada valor del informe tal cual a la
+  evolución; sólo deriva totales (métricas aditivas, `fsum` de los partidos con dato), medias por partido
+  (`total / n_matches_with`) y recuentos. Un `null` del informe sigue siendo `null` con el `reason` del informe, no
+  cuenta en totales ni medias y se declara `n_matches_with`; sin ningún dato, total y media son `null`, nunca 0.
+  Sin rutas, hora ni host (procedencia por SHA-256 de los bytes del informe); misma entrada, mismos bytes;
+  `allow_nan=False`. El Markdown sale sólo del JSON del perfil con las reglas de presentación del informe. —
+  `src/padel/analytics/profile.py`, `profile_md.py`, `docs/architecture/player_profile.md`; T-265. — Violación:
+  recalcular una cifra de partido, un `null` contado como 0 o fuera de `n_matches_with`, una media ponderada sin
+  decirlo, un id sin correspondencia que se salta en silencio, el mismo informe sumado dos veces o una ruta del
+  manifiesto en la salida.
 - **Reproductor web del informe** — la página sólo lee el JSON del informe (nunca recalcula una cifra ni lee los
   módulos) y lo presenta como `report_markdown`: mismas cabeceras, rótulos y frases fijas, decimales de `DECIMALS`,
   coma decimal, «—» ⇔ `null` y el redondeo de `format` de Python (mitad al par en empates exactos, no el de
