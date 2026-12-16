@@ -1,0 +1,119 @@
+"""Escenarios del juez de línea del saque (T-263): generan saques, ejecutan el juez y calculan las métricas.
+
+Los comparten `tests/test_serve_judge.py` y `scripts/experiments/serve_judge_eval.py`. Comunes: `Camera.default()`,
+30 fps, calibración con los puntos de referencia proyectados, `t_hit` y `server_xy` de la verdad, `EventParams()`.
+«No-net» = saques con `kind != "net"`. Denominadores: (a) llamadas firmes («in»/«out»); (b) no-net cuya llamada sin
+banda (signo de la línea decisiva) contradice la verdad; (c) no-net juzgados (sin «no_data» ni «net»).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from padel.analytics.serve_judge import ServeBands, ServeCall, judge_serve
+from padel.court import CourtCalibration
+from padel.sim import Camera, Serve, simulate_serve
+
+
+def make_calib(cam: Camera) -> CourtCalibration:
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+
+
+def series(sv: Serve) -> tuple[np.ndarray, np.ndarray]:
+    """`(t, uv)` de la pelota de un saque con detecciones (NaN donde no hay)."""
+    uv = np.full((len(sv.frames), 2), np.nan)
+    for i, fd in enumerate(sv.frames):
+        if fd.ball is not None:
+            uv[i] = (fd.ball.u, fd.ball.v)
+    return sv.t, uv
+
+
+def judge_truth(sv: Serve, calib: CourtCalibration, bands: ServeBands, *, t_hit_shift: float = 0.0,
+                **kw) -> ServeCall:
+    """Juez con el `t_hit` y el `server_xy` de la verdad (más `t_hit_shift` s para la robustez)."""
+    t, uv = series(sv)
+    return judge_serve(t, uv, calib, sv.t_hit + t_hit_shift, sv.server_xy, bands=bands, **kw)
+
+
+@dataclass
+class Metrics:
+    n: int = 0
+    n_net_truth: int = 0
+    n_net_called: int = 0  # `net` verdad llamados «net»
+    n_net_wrong: int = 0  # `net` verdad llamados in/out/doubtful
+    n_net_nodata: int = 0
+    n_nonnet_net: int = 0  # no-net llamados «net»
+    n_nonnet: int = 0
+    n_nodata: int = 0  # no-net sin datos
+    n_firm: int = 0
+    n_firm_ok: int = 0
+    n_misjudged: int = 0  # (b) denominador
+    n_misjudged_in_band: int = 0  # (b) numerador
+    n_judged: int = 0  # (c) denominador
+    n_doubtful: int = 0
+    t_err: list[float] = field(default_factory=list)  # |t_bounce − verdad| de los juzgados
+    calls: list[ServeCall] = field(default_factory=list)
+
+    @property
+    def acc(self) -> float:
+        return self.n_firm_ok / self.n_firm if self.n_firm else float("nan")
+
+    @property
+    def coverage(self) -> float:
+        return self.n_misjudged_in_band / self.n_misjudged if self.n_misjudged else float("nan")
+
+    @property
+    def doubtful(self) -> float:
+        return self.n_doubtful / self.n_judged if self.n_judged else float("nan")
+
+    @property
+    def nodata(self) -> float:
+        return self.n_nodata / self.n_nonnet if self.n_nonnet else float("nan")
+
+
+def score(sv: Serve, call: ServeCall, m: Metrics) -> None:
+    """Acumula una llamada en las métricas (a)–(c) y las de `net`."""
+    m.n += 1
+    m.calls.append(call)
+    if sv.kind == "net":
+        m.n_net_truth += 1
+        if call.decision == "net":
+            m.n_net_called += 1
+        elif call.decision == "no_data":
+            m.n_net_nodata += 1
+        else:
+            m.n_net_wrong += 1
+        return
+    m.n_nonnet += 1
+    if call.decision == "net":
+        m.n_nonnet_net += 1
+        return
+    if call.decision == "no_data":
+        m.n_nodata += 1
+        return
+    m.n_judged += 1
+    m.t_err.append(abs(call.t_bounce - sv.t_bounce))
+    if call.decision == "doubtful":
+        m.n_doubtful += 1
+    else:
+        m.n_firm += 1
+        m.n_firm_ok += call.decision == sv.call
+    # (b): llamada sin banda (signo de la línea decisiva) frente a la verdad
+    raw = "in" if call.signed_distance_m >= 0 else "out"
+    if raw != sv.call:
+        m.n_misjudged += 1
+        m.n_misjudged_in_band += call.decision == "doubtful"
+
+
+def evaluate(seeds, bands: ServeBands, noise_px: float, *, t_hit_shift: float = 0.0, fps: float = 30.0,
+             **sim_kw) -> Metrics:
+    """Simula y juzga `seeds` con `noise_px`; devuelve las métricas."""
+    cam = Camera.default()
+    calib = make_calib(cam)
+    m = Metrics()
+    for s in seeds:
+        sv = simulate_serve(s, fps=fps, cam=cam, noise_px=noise_px, **sim_kw)
+        score(sv, judge_truth(sv, calib, bands, t_hit_shift=t_hit_shift), m)
+    return m
