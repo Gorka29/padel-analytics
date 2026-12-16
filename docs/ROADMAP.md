@@ -2750,6 +2750,36 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 - [ ] T-052 — Modo near-real-time: RTSP → segmentos de N s → estadísticas incrementales (deps: T-033, T-162)
 - [ ] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
+  **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. Página web estática (HTML, JS y
+  CSS propios, sin framework ni CDN) que se abre desde `file://` sin servidor, carga con selectores de fichero el
+  informe JSON de T-015 (`schema_version` 1.x) y, si se le da, el vídeo del partido, y los enseña juntos. Lee el
+  informe y no recalcula cifras; no toca `report.py`, `report_md.py` ni los módulos que consumen. CPU pura, sin GPU.
+  Tiempo del informe = tiempo del vídeo (un desfase configurable queda fuera). Criterio:
+  (a) Tablas: con el informe de `match_report` del partido sintético 0 de T-020 (eventos de la verdad) y con el de
+  `rally(fps=25)` sin eventos de pelota, cada celda de las tablas Jugadores, Parejas y Golpes de la página es igual,
+  como texto, a la de la misma tabla de `report_markdown` para ese informe (mismos decimales, coma decimal, «—» para
+  `null`), y la cabecera da esquema, fotogramas, duración y fps como el Markdown. Sin eventos de pelota, golpes y
+  rallies salen «No disponibles» con el mismo motivo que el Markdown.
+  (b) Rallies: una fila por elemento de `ball.rallies.rallies`, en orden, con inicio y fin en s a 2 decimales. Con un
+  vídeo de prueba generado por el propio test (sin binarios versionados, sin ffmpeg ni GPU; el TL elige cómo) y un
+  informe con ≥ 3 rallies dentro de ese vídeo: pulsar la fila de un rally deja `video.currentTime` en su `start` a
+  ±0,04 s (1 fotograma a 25 fps), para cada rally; con el vídeo en el instante t, la fila activa (marcada en el DOM)
+  es el único rally con `start ≤ t < end`, comprobado en el inicio, la mitad y `end − 0,1 s` de cada rally, y en un
+  instante entre dos rallies no hay ninguna activa. Sin vídeo la lista se ve igual y pulsar una fila no da error.
+  (c) Robustez: JSON mal formado, `schema_version` distinta de 1.x o informe sin una sección obligatoria → mensaje de
+  error visible y ninguna tabla parcial. En todos los escenarios de (a)–(c), 0 errores en la consola del navegador y 0
+  peticiones de red fuera de `file://` (el test las intercepta y las cuenta).
+  (d) Tests: los de navegador con `@pytest.mark.e2e` (Playwright, Chromium sin cabeza), fuera del gate como ya fija
+  `pyproject.toml`; QA los corre con `.venv/bin/pytest -m e2e` y el diario anota la orden, la salida y cuántos pasan.
+  En el gate, un test sin navegador comprueba que los ficheros de la página no contienen `http://` ni `https://`.
+  `playwright` (Apache-2.0) es sólo dependencia de pruebas, en un extra opcional y nunca en `dependencies`, con
+  revisión de `license-auditor`, entrada en `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde. Ninguna
+  dependencia de ejecución nueva: si el diseño la necesitara, la decide el usuario (diseño `bloqueado`). Si el carril
+  no puede descargar Chromium (`.venv/bin/playwright install chromium`), el paso termina `blocked` con esa orden exacta
+  para el usuario; nunca se rodea marcando o saltando tests.
+  Fuera: la interfaz de revisión del marcador de ADR-009 (cargar la salida de `score_match`, elegir pareja o anular y
+  exportar el JSON que acepta `parse_corrections`), que irá en una tarea nueva sobre este reproductor; servir la
+  página desde la CLI (T-033) y el desfase vídeo-informe.
 
 ## F6 — Camino a SaaS (no empezar sin decisión humana)
 
