@@ -72,8 +72,8 @@ class ServeBands:
 
 # Medidas con `serve_judge_eval.py calibrate` (semillas 1000-1199, `Camera.default()`, 30 fps, `EventParams()`),
 # p95 de |error| por mitad del receptor y eje, redondeadas hacia arriba al milímetro. Ver docs/progress/T-263.md.
-SERVE_BANDS_NOISE1 = ServeBands(near_center_m=0.012, near_service_m=0.035, far_center_m=0.029, far_service_m=0.079)
-SERVE_BANDS_NOISE2 = ServeBands(near_center_m=0.023, near_service_m=0.070, far_center_m=0.047, far_service_m=0.143)
+SERVE_BANDS_NOISE1 = ServeBands(near_center_m=0.013, near_service_m=0.044, far_center_m=0.020, far_service_m=0.065)
+SERVE_BANDS_NOISE2 = ServeBands(near_center_m=0.022, near_service_m=0.087, far_center_m=0.046, far_service_m=0.133)
 
 
 @dataclass

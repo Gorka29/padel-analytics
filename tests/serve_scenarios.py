@@ -2,12 +2,13 @@
 
 Los comparten `tests/test_serve_judge.py` y `scripts/experiments/serve_judge_eval.py`. Comunes: `Camera.default()`,
 30 fps, calibración con los puntos de referencia proyectados, `t_hit` y `server_xy` de la verdad, `EventParams()`.
-«No-net» = saques con `kind != "net"`. Denominadores: (a) llamadas firmes («in»/«out»); (b) no-net cuya llamada sin
+«No-net» = saques con `call != "net"` (= `kind != "net"` sin arrastre). Denominadores: (a) llamadas firmes («in»/«out»); (b) no-net cuya llamada sin
 banda (signo de la línea decisiva) contradice la verdad; (c) no-net juzgados (sin «no_data» ni «net»).
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -77,7 +78,7 @@ def score(sv: Serve, call: ServeCall, m: Metrics) -> None:
     """Acumula una llamada en las métricas (a)–(c) y las de `net`."""
     m.n += 1
     m.calls.append(call)
-    if sv.kind == "net":
+    if sv.call == "net":  # = `kind == "net"` sin arrastre; con `drag_k` la verdad es el bote real
         m.n_net_truth += 1
         if call.decision == "net":
             m.n_net_called += 1
@@ -105,6 +106,41 @@ def score(sv: Serve, call: ServeCall, m: Metrics) -> None:
     if raw != sv.call:
         m.n_misjudged += 1
         m.n_misjudged_in_band += call.decision == "doubtful"
+
+
+BANDS_REF = ServeBands(0.0, 0.0, 0.0, 0.0)  # sólo para medir errores: la posición no depende de las bandas
+
+
+def measure_bands(seeds, noise_px: float, *, fps: float = 30.0) -> tuple[ServeBands, dict[str, int]]:
+    """p95 de |error| del bote juzgado (Δx para la central, Δy para la línea de saque) por mitad del receptor, sin
+    los saques `net` ni los «sin datos». Devuelve las bandas SIN redondear y el recuento por mitad."""
+    cam = Camera.default()
+    calib = make_calib(cam)
+    ex = {"near": [], "far": []}
+    ey = {"near": [], "far": []}
+    for s in seeds:
+        sv = simulate_serve(s, fps=fps, cam=cam, noise_px=noise_px)
+        if sv.call == "net":
+            continue
+        c = judge_truth(sv, calib, BANDS_REF)
+        if c.decision in ("no_data", "net"):
+            continue
+        ex[sv.box.half].append(abs(c.bounce_xy[0] - sv.bounce_xy[0]))
+        ey[sv.box.half].append(abs(c.bounce_xy[1] - sv.bounce_xy[1]))
+    p95 = {k: float(np.percentile(v, 95)) for k, v in {**{f"{h}x": ex[h] for h in ex},
+                                                         **{f"{h}y": ey[h] for h in ey}}.items()}
+    bands = ServeBands(near_center_m=p95["nearx"], near_service_m=p95["neary"], far_center_m=p95["farx"],
+                       far_service_m=p95["fary"])
+    return bands, {h: len(ex[h]) for h in ex}
+
+
+def roundup_mm(bands: ServeBands) -> ServeBands:
+    """Redondea hacia arriba al milímetro (con una tolerancia de 1e-9 m contra el ruido de coma flotante)."""
+    def up(v: float) -> float:
+        return math.ceil(v * 1000.0 - 1e-6) / 1000.0
+
+    return ServeBands(up(bands.near_center_m), up(bands.near_service_m), up(bands.far_center_m),
+                      up(bands.far_service_m))
 
 
 def evaluate(seeds, bands: ServeBands, noise_px: float, *, t_hit_shift: float = 0.0, fps: float = 30.0,
