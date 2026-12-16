@@ -176,6 +176,19 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   super tie-break a ≥ 10 con diferencia 2). — `src/padel/analytics/score.py`; T-023, ADR-009. — Violación: un ganador
   adivinado o deducido del lado esperado, un `unknown` que suma, una corrección aplicada a un punto con otro inicio o
   a medias, un marcador que cambia al pasar `side_changes`, un punto que suma tras el final o leer `sim_truth`.
+- **Juez de línea del saque** — el bote del saque es el primer contacto de la cadena balística (`track_ball` con los
+  `params` recibidos, sin encender nada) en la ventana `[t_golpe + delta_s, t_golpe + delta_s + window_s]` (segundos
+  sobre `t` real), y sólo si ese primer contacto es un bote; si es pared, libre o no hay, «sin datos» (nunca se salta
+  al bote siguiente ni se juzga el bote previo). La posición sale del píxel del bote con la homografía. El cuadro es el
+  diagonal al sacador; líneas con llamada, la de saque y la central (ancho 0, la línea es dentro); un bote en la mitad
+  del sacador es «red», sin banda; la pared lateral no tiene llamada. «Dudoso» ⇔ el rectángulo de bandas alrededor del
+  bote corta el borde del cuadro. Las bandas (mitad del receptor × línea) son el p95 del error medido en simulación en
+  semillas distintas de las de evaluación, van declaradas en la salida y un test las recalcula; nunca se eligen para
+  pasar un criterio. Sin calibración, sin golpe o sin bote: «sin datos» con motivo de la lista cerrada, nunca una
+  excepción. No importa `padel.sim` ni lee `sim_truth`. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
+  `src/padel/court.py`; T-263. — Violación: juzgar con el fotograma más cercano, saltar un primer contacto que no es
+  bote, una ventana en fotogramas, una banda a mano o medida en las semillas de evaluación, una excepción por falta de
+  calibración o encender el arrastre del modelo desde el juez.
 
 ## Datos y etapas
 
