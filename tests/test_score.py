@@ -7,7 +7,18 @@ import json
 import numpy as np
 import pytest
 
-from padel.analytics.score import MatchFormat, play
+from padel.analytics.points import _EVIDENCE as _POINT_RULES
+from padel.analytics.score import (
+    LOW_CONFIDENCE_RULES,
+    REVIEW_REASONS,
+    MatchFormat,
+    load_corrections,
+    parse_corrections,
+    play,
+    review_markdown,
+    score_match,
+)
+from padel.tracking.players import SideChange
 
 OROS = MatchFormat(golden_point=True)
 VENT = MatchFormat(golden_point=False)
@@ -227,3 +238,335 @@ def test_sc4_none_no_cambia_el_marcador():
 def test_json_estable_de_play_sin_tipos_numpy():
     p = play(alt_games(6), OROS)
     json.dumps(p.games, allow_nan=False)
+
+
+# --------------------------------------------------------------------------- score_match: revisión y correcciones
+
+
+def make_doc(winners, rules=None, spacing=10.0):
+    """JSON de T-022 a mano: el punto i empieza en `spacing·i` y dura 3 s."""
+    pts = []
+    for i, w in enumerate(winners):
+        pts.append({"start": spacing * i, "end": spacing * i + 3.0, "closed_at": spacing * i + 4.0,
+                    "cause": "double_bounce", "loser_half": None, "winner": w,
+                    "rule": (rules or {}).get(i, "second_bounce"), "evidence": "observed"})
+    return {"rules": {"restitution": 0.75}, "points": pts}
+
+
+def dump(doc) -> str:
+    return json.dumps(doc, allow_nan=False, sort_keys=True)
+
+
+def test_baja_confianza_son_reglas_de_points():
+    assert LOW_CONFIDENCE_RULES <= set(_POINT_RULES)
+    assert REVIEW_REASONS == ("unknown_winner", "low_confidence_rule")
+
+
+def test_marcado_exacto_por_regla():
+    unknown_rules = {"single_receiver_bounce", "lost_ball", "inconsistent", "inconsistent_tail", "unknown_side"}
+    rules = sorted(_POINT_RULES)
+    winners = ["unknown" if r in unknown_rules else "T1" for r in rules]
+    doc = score_match(make_doc(winners, dict(enumerate(rules))))
+    for r, p in zip(rules, doc["points"], strict=True):
+        want = ["unknown_winner"] if r in unknown_rules else (["low_confidence_rule"] if r in LOW_CONFIDENCE_RULES else [])
+        assert p["review"] == want, r
+    assert doc["review"] == [p["id"] for p in doc["points"] if p["review"]]
+    assert doc["low_confidence_rules"] == sorted(LOW_CONFIDENCE_RULES)
+
+
+def test_unknown_no_suma_y_la_correccion_lo_aplica():
+    w = ["T1", "T1", "unknown", "T1", "T1"]
+    d = score_match(make_doc(w, {2: "lost_ball"}))
+    assert d["points"][2]["status"] == "skipped_unknown" and d["points"][2]["score"] is None
+    assert d["points"][2]["winner"] is None and d["review"] == [2]
+    assert d["games"][0]["last_point"] == 4  # 4 puntos T1 + uno sin sumar
+    c = score_match(make_doc(w, {2: "lost_ball"}), corrections={2: "T2"})
+    assert c["points"][2]["status"] == "applied" and c["points"][2]["winner"] == "T2"
+    assert c["points"][2]["correction"] == "T2" and c["points"][2]["review"] == ["unknown_winner"]
+    assert [g["last_point"] for g in c["games"]] == [4] and c["final"]["current"]["display"] == "0-0"
+    assert c["points"][3]["score"]["display"] == "40-15"
+    v = score_match(make_doc(w, {2: "lost_ball"}), corrections={2: "void"})
+    assert v["points"][2]["status"] == "void" and v["points"][2]["winner"] is None
+
+
+def test_correccion_de_un_punto_ya_decidido_recalcula_todo():
+    w = ["T1"] * 4 + ["T2"] * 4
+    base = score_match(make_doc(w))
+    assert [g["winner"] for g in base["games"]] == ["T1", "T2"]
+    fixed = score_match(make_doc(w), corrections={0: "T2", 1: "T2", 2: "T2", 3: "T2"})
+    assert [g["winner"] for g in fixed["games"]] == ["T2", "T2"]
+    assert fixed["points"][0]["proposed"] == "T1" and fixed["points"][0]["winner"] == "T2"
+
+
+def test_puntos_tras_el_final_no_suman_y_abren_una_incoherencia():
+    w = game("T1", 6) + game("T1", 6) + ["T2", "T2"]
+    d = score_match(make_doc(w))
+    n = len(w)
+    assert d["final"]["finished"] and d["points"][n - 1]["status"] == "after_end"
+    assert d["points"][n - 1]["score"] is None and d["points"][n - 1]["set"] is None
+    assert d["review"] == []  # no cuentan como «a revisar»
+    assert [(i["kind"], i["after_point"]) for i in d["incoherences"]] == [("points_after_end", n - 2)]
+    assert d["side_check"] == "not_evaluated"
+
+
+def test_sin_puntos_y_partido_sin_terminar():
+    d = score_match({"rules": {}, "points": []})
+    assert d["points"] == [] and d["final"] == {"finished": False, "winner": None, "sets_won": [0, 0],
+                                                "current": None}
+    e = score_match(make_doc(["T1", "T2"]))
+    assert e["final"]["current"]["display"] == "15-15" and not e["final"]["finished"]
+
+
+def test_formato_y_marcador_por_punto():
+    w = ["T1", "T2"] * 3 + ["T1", "T2", "T2", "T2"]
+    d = score_match(make_doc(w), fmt=MatchFormat(golden_point=False))
+    assert d["format"]["golden_point"] is False and d["format"]["final_set"] == "normal"
+    assert [p["score"]["display"] for p in d["points"]][5:] == ["40-40", "AD-40", "40-40", "40-AD", "0-0"]
+    assert d["points"][-1]["score"]["games"] == [0, 1] and d["games"][0]["winner"] == "T2"
+
+
+def test_correcciones_json_estable_y_orden_irrelevante(tmp_path):
+    w = ["T1", "unknown", "T2", "T1", "T1", "T1", "T2"]
+    pd = make_doc(w, {1: "lost_ball"})
+    items = [{"point": 1, "start": 10.0, "winner": "T1"}, {"point": 6, "start": 60.0, "winner": "void"},
+             {"point": 2, "start": 20.0, "winner": "T1"}]
+    outs = []
+    for order in (items, items[::-1], [items[1], items[2], items[0]]):
+        f = tmp_path / "c.json"
+        f.write_text(json.dumps({"schema_version": "1.0", "corrections": order}))
+        outs.append(dump(score_match(pd, corrections=load_corrections(f, pd))))
+    assert outs[0] == outs[1] == outs[2] == dump(score_match(pd, corrections=parse_corrections(
+        {"schema_version": "1.3", "corrections": items}, pd)))
+    doc = json.loads(outs[0])
+    assert json.loads(dump(doc)) == doc
+    assert doc["points"][6]["status"] == "void" and doc["games"][0]["winner"] == "T1"
+
+
+def test_markdown_lista_los_marcados_y_es_estable():
+    w = ["T1", "unknown", "T2", "T1"]
+    pd = make_doc(w, {1: "lost_ball", 3: "net_after_wall"})
+    d = score_match(pd, corrections={1: "T1"})
+    md = review_markdown(d)
+    assert md == review_markdown(score_match(pd, corrections={1: "T1"}))
+    rows = [ln for ln in md.splitlines() if ln.startswith(("| 1 ", "| 3 "))]
+    assert len(rows) == 2
+    assert "10.00–13.00" in rows[0] and "double_bounce" in rows[0] and "lost_ball" in rows[0] and "| T1 |" in rows[0]
+    assert "30.00–33.00" in rows[1] and "net_after_wall" in rows[1] and "| — |" in rows[1]
+    assert "Cambios de lado no evaluados" in md
+    none = review_markdown(score_match(make_doc(["T1", "T2"]), side_changes=[]))
+    assert "Sin puntos a revisar" in none and "Sin incoherencias" in none
+
+
+# --------------------------------------------------------------------------- SC11: validación
+
+
+def test_sc11_entradas_malas_lanzan_value_error():
+    ok = make_doc(["T1", "T2", "T1"])
+
+    def bad(mut):
+        d = json.loads(json.dumps(ok))
+        mut(d)
+        return d
+
+    cases = [
+        bad(lambda d: d["points"][1].update(start=-1.0)),  # decreciente
+        bad(lambda d: d["points"][1].update(start=float("nan"))),
+        bad(lambda d: d["points"][1].update(start=float("inf"))),
+        bad(lambda d: d["points"][1].update(winner="T3")),
+        bad(lambda d: d["points"][1].update(rule="inventada")),
+        {"rules": {}},
+    ]
+    for d in cases:
+        with pytest.raises(ValueError):
+            score_match(d)
+    with pytest.raises(ValueError):
+        score_match(ok, fmt=MatchFormat(final_set="best_of_5"))
+    for corr in ({5: "T1"}, {-1: "T1"}, {0: "T3"}, {0: "unknown"}):
+        with pytest.raises(ValueError):
+            score_match(ok, corrections=corr)
+    good = {"schema_version": "1.0", "corrections": [{"point": 0, "start": 0.0, "winner": "T1"}]}
+    assert parse_corrections(good, ok) == {0: "T1"}
+    malas = [
+        {"schema_version": "1.0", "corrections": [{"point": 7, "start": 0.0, "winner": "T1"}]},
+        {"schema_version": "1.0", "corrections": [{"point": 0, "start": 0.5, "winner": "T1"}]},
+        {"schema_version": "1.0", "corrections": [{"point": 0, "start": 0.0, "winner": "unknown"}]},
+        {"schema_version": "1.0", "corrections": [{"point": 0, "winner": "T1"}]},
+        {"schema_version": "1.0", "corrections": [{"point": 0, "start": 0.0, "winner": "T1"},
+                                                   {"point": 0, "start": 0.0, "winner": "T2"}]},
+        {"schema_version": "1.0", "corrections": [{"point": 0, "start": 0.0, "winner": "T1", "x": 1}]},
+        {"schema_version": "2.0", "corrections": []},
+        {"schema_version": "1.0", "corrections": [], "extra": 1},
+        {"corrections": []},
+    ]
+    for obj in malas:
+        with pytest.raises(ValueError):
+            parse_corrections(obj, ok)
+
+
+def test_correcciones_con_nan_en_fichero_fallan(tmp_path):
+    ok = make_doc(["T1"])
+    f = tmp_path / "c.json"
+    f.write_text('{"schema_version": "1.0", "corrections": [{"point": 0, "start": NaN, "winner": "T1"}]}')
+    with pytest.raises(ValueError):
+        load_corrections(f, ok)
+
+
+def test_sc11_cambios_de_lado_invalidos():
+    pd = make_doc(["T1", "T1"])
+    for sc in ([SideChange(t=1.0, frame=0, team="T3", new_side="near")],
+               [SideChange(t=float("nan"), frame=0, team="T1", new_side="near")],
+               [{"t": float("inf"), "team": "T1", "new_side": "near"}]):
+        with pytest.raises(ValueError):
+            score_match(pd, side_changes=sc)
+
+
+# --------------------------------------------------------------------------- SC7: coherencia de lados
+
+
+def flow(spec):
+    """`spec` = [(ganador, puntos del perdedor)]: el perdedor puntúa primero y el ganador cierra con 4 (oro)."""
+    out: list[str] = []
+    for w, lose in spec:
+        other = "T2" if w == "T1" else "T1"
+        out += [other] * lose + [w] * 4
+    return out
+
+
+SET_A = [(("T1", "T2")[i % 2], 0) for i in range(6)] + [("T1", 0)] * 3  # 6-3
+SET_B = [(("T1", "T2")[i % 2], 0) for i in range(8)] + [("T1", 0)] * 2  # 6-4
+
+
+def hand_match():
+    """2-1: 6-4, 3-6, 7-6 (9-7): 32 juegos."""
+    s1 = alt_games(8) + game("T1", 2)
+    s2 = alt_games(6) + game("T2", 3)
+    tb = ["T1", "T2"] * 6 + ["T2", "T1", "T1", "T1"]
+    s3 = alt_games(12) + tb
+    return s1 + s2 + s3
+
+
+def sc_events(doc, ids, teams=("T1", "T2")):
+    """Un `SideChange` por pareja a mitad del descanso tras cada punto de `ids` (-1 = antes del primero)."""
+    out = []
+    for pid in ids:
+        pts = doc["points"]
+        if pid == -1:
+            t = -1.0
+        elif pid + 1 < len(pts):
+            t = (pts[pid]["end"] + pts[pid + 1]["start"]) / 2
+        else:
+            t = pts[pid]["end"] + 1.0
+        for team in teams:
+            out.append(SideChange(t=t, frame=0, team=team, new_side="near"))
+    return out
+
+
+def structure(d):
+    return {k: d[k] for k in ("points", "games", "sets", "final")}
+
+
+@pytest.mark.parametrize("fmt", [OROS, VENT], ids=["oro", "ventaja"])
+def test_sc7_lados_completos_sin_incoherencias_y_con_huecos(fmt):
+    w = hand_match()
+    pd = make_doc(w)
+    base = score_match(pd, fmt=fmt)
+    assert base["final"]["finished"] and len(base["games"]) >= 25
+    exp = base["expected_side_changes"]
+    ok = score_match(pd, fmt=fmt, side_changes=sc_events(pd, exp))
+    assert ok["incoherences"] == [] and ok["side_check"] == "evaluated"
+    assert structure(ok) == structure(base)  # (v): los lados no tocan el marcador
+    game_of = {g["last_point"]: g["index"] for g in base["games"]}
+    for pid in exp:
+        gi = game_of.get(pid)
+        if gi is None:  # punto de tie-break a mitad: pertenece al juego del tie-break
+            gi = base["points"][pid]["game_index"]
+        for teams, missing in ((("T2",), ["T1"]), (("T1",), ["T2"]), ((), ["T1", "T2"])):
+            evs = [e for e in sc_events(pd, [x for x in exp if x != pid])] + sc_events(pd, [pid], teams)
+            d = score_match(pd, fmt=fmt, side_changes=evs)
+            got = [i for i in d["incoherences"] if i["kind"] == "missing_side_change"]
+            assert sorted(i["team"] for i in got) == sorted(missing)
+            assert all(i["after_point"] == pid and abs(i["game_index"] - gi) <= 1 for i in got)
+            assert not [i for i in d["incoherences"] if i["kind"] != "missing_side_change"]
+            assert structure(d) == structure(base)
+
+
+def test_sc7_cambios_de_mas_en_descansos_que_no_tocan():
+    w = hand_match()
+    pd = make_doc(w)
+    base = score_match(pd)
+    exp = set(base["expected_side_changes"])
+    cands = [-1] + [g["last_point"] for g in base["games"] if g["last_point"] not in exp][:8]
+    tb_mid = next(p["id"] for p in base["points"] if p["game"] == 13 and p["set"] == 3 and p["id"] not in exp)
+    cands.append(tb_mid)
+    assert len(cands) >= 10 and -1 in cands
+    for pid in cands:
+        evs = sc_events(pd, sorted(exp)) + sc_events(pd, [pid], ("T1",))
+        d = score_match(pd, side_changes=evs)
+        extra = [i for i in d["incoherences"] if i["kind"] == "unexpected_side_change"]
+        gi = 0 if pid == -1 else base["points"][pid]["game_index"]
+        assert len(extra) == 1 and extra[0]["team"] == "T1" and abs(extra[0]["game_index"] - gi) <= 1
+        assert extra[0]["after_point"] == (None if pid == -1 else pid)
+        assert not [i for i in d["incoherences"] if i["kind"] == "missing_side_change"]
+        assert structure(d) == structure(base)
+    # un segundo cambio de la misma pareja en un descanso que sí toca también es de más
+    pid = sorted(exp)[2]
+    d = score_match(pd, side_changes=sc_events(pd, sorted(exp)) + sc_events(pd, [pid], ("T2",)))
+    assert [(i["kind"], i["team"], i["after_point"]) for i in d["incoherences"]] == [
+        ("unexpected_side_change", "T2", pid)]
+
+
+def with_flip(winners, idx, to):
+    out = list(winners)
+    assert out[idx] != to
+    out[idx] = to
+    return out
+
+
+def _dup_check(true_w, prop_w, affected, fmt):
+    """Con los cambios verdaderos y una propuesta con un punto mal: señala el juego afectado (± 1)."""
+    truth = score_match(make_doc(true_w), fmt=fmt)
+    sc = sc_events(make_doc(true_w), truth["expected_side_changes"])
+    pd = make_doc(prop_w)
+    d = score_match(pd, fmt=fmt, side_changes=sc)
+    near = [i for i in d["incoherences"] if i["kind"] != "points_after_end" and abs(i["game_index"] - affected) <= 1]
+    assert near, d["incoherences"]
+    assert d["games"] != truth["games"] or d["final"] != truth["final"]  # el marcador sigue siendo la propuesta
+    return d
+
+
+def test_sc7_juego_mal_asignado_a_mano():
+    # (a) el juego 1 se cierra un punto antes (el punto del perdedor se atribuye al ganador)
+    true_a = flow([("T1", 1)] + SET_B[1:])
+    _dup_check(true_a, with_flip(true_a, 0, "T1"), 0, OROS)
+    # (b) un juego 3 alargado a iguales sin oro: el punto 2 del juego 3 pasa al rival
+    true_b = flow(SET_A)
+    _dup_check(true_b, with_flip(true_b, 4 * 2 + 1, "T2"), 2, VENT)
+    # (c) el juego 2 se cierra antes y arrastra el cierre del 3 (mismo ganador en los dos: no se resincroniza)
+    true_c = flow([("T1", 0), ("T2", 1), ("T2", 0)] + SET_A[3:])
+    _dup_check(true_c, with_flip(true_c, 4 + 0, "T2"), 1, OROS)
+    # (d) un punto del tie-break que lo cierra un punto antes: mueve el cambio del cierre (13 juegos)
+    tb = ["T1", "T2"] * 5 + ["T1", "T1"]  # 7-5
+    true_d = alt_games(12) + tb + game("T1", 6)
+    d = _dup_check(true_d, with_flip(true_d, 48 + 9, "T1"), 12, OROS)
+    assert d["sets"][0]["tiebreak_points"] == [7, 4]
+
+
+def test_sc7_la_propuesta_nunca_se_corrige_sola():
+    w = flow([("T1", 1)] + SET_B[1:])
+    pd = make_doc(w)
+    base = score_match(pd)
+    sc = sc_events(pd, [3, 11, 19])  # lados que no cuadran con el marcador
+    d = score_match(pd, side_changes=sc)
+    assert d["incoherences"] and structure(d) == structure(base)
+    assert [p["winner"] for p in d["points"]] == w
+
+
+def test_sc7_dos_ejecuciones_dan_los_mismos_bytes_con_lados():
+    pd = make_doc(hand_match())
+    exp = score_match(pd)["expected_side_changes"]
+    sc = sc_events(pd, exp[:-1]) + sc_events(pd, [-1], ("T2",))
+    a = dump(score_match(pd, side_changes=sc))
+    b = dump(score_match(pd, side_changes=list(reversed(sc))))
+    assert a == b
+    m = review_markdown(json.loads(a))
+    assert "missing_side_change" in m and "unexpected_side_change" in m
