@@ -315,18 +315,33 @@ Cómo se opera:
      `/workspace` se conserva y el Mac no se queja de la huella.
   5. Sólo con 1–4 en verde, terminar el pod anterior. Si 3 o 4 fallan, parar el pod nuevo, copiar su `ledger.csv` de
      vuelta y seguir en el anterior.
-- **Huella SSH.** El contenedor es nuevo en cada Start y regenera sus claves de host; `docker/runpod_start.sh`
-  (`setup_host_keys`) las guarda en `$REMOTE_DIR/ssh_host_keys/` la primera vez y las reinstala en `/etc/ssh`
-  (modo 600) en los siguientes arranques. Para el pod nuevo, quita la huella antigua en el Mac
-  (`ssh-keygen -R padel-gpu`) y acepta la nueva a mano **una sola vez**, comparándola con `ssh-keygen -lf` en la
-  consola del pod. Medido en T-227: tras terminar el pod y desplegar otro sobre `padel-data`, el Mac no se quejó
-  (misma huella, guardada en el volumen).
+- **Huella SSH (T-226, T-256).** La imagen sale **sin** claves de host (se borran en el `RUN` del `apt-get`). El
+  contenedor es nuevo en cada Start; `docker/runpod_start.sh` (`setup_host_keys`) reinstala en `/etc/ssh` (modo 600)
+  las de `$REMOTE_DIR/ssh_host_keys/`. El primer arranque sobre un volumen sin ese directorio las **genera** (ed25519,
+  ecdsa y rsa, comentario `padel-gpu-host`), las guarda y las instala. Si no hay claves guardadas ni se pueden
+  guardar (volumen raro, disco lleno), el pod arranca con **claves temporales** en `/etc/ssh` y avisa: la huella
+  cambia en el próximo arranque y el Mac lo dirá (falla `BatchMode`); se arregla con el runbook de abajo. Para el
+  pod nuevo, quita la huella antigua en el Mac (`ssh-keygen -R padel-gpu`) y acepta la nueva a mano **una sola
+  vez**, comparándola con `ssh-keygen -lf` en la consola del pod. Medido en T-227: tras terminar el pod y desplegar
+  otro sobre `padel-data`, el Mac no se quejó (misma huella, guardada en el volumen).
 - **Riesgo asumido.** Las claves privadas de host están en `$REMOTE_DIR/ssh_host_keys/` con modo 0666 (MooseFS ignora
   `chmod`): las lee cualquier proceso del pod (los trabajos ya son root) y quien monte el volumen. Para rotarlas,
-  borra ese directorio y haz Stop/Start. Hallazgo de T-227: la clave ed25519 guardada lleva el comentario
-  `root@buildkitsandbox`, es decir, se generó al construir la imagen y todo pod creado con esa imagen comparte la
-  misma clave privada de host (imagen privada: riesgo bajo; generarla en el primer arranque queda como propuesta de
-  tarea en `docs/progress/T-227.md`).
+  borra ese directorio y haz Stop/Start (con la imagen nueva: ver «Rotar las claves de la imagen antigua»). Hallazgo
+  de T-227, **resuelto por T-256**: la clave ed25519 guardada llevaba el comentario `root@buildkitsandbox`, es decir, se generó
+  al construir la imagen y todo pod creado con esa imagen compartía la misma clave privada de host. La imagen antigua
+  la sigue teniendo en su capa y el volumen actual la conserva hasta rotarla. La visibilidad del paquete `padel-gpu`
+  de GHCR no está medida aquí: compruébala en GitHub (Packages → `padel-gpu`), no la des por privada.
+- **Rotar las claves de la imagen antigua** (T-256), en este orden:
+  1. Publicar la imagen nueva (workflow `gpu-image`, a mano) y poner su tag en la plantilla `padel-gpu`. **Antes** de
+     borrar nada: con la imagen antigua, borrar `ssh_host_keys/` volvería a guardar las claves de la imagen.
+  2. Con la cola sin trabajos en `running/` ni subidas en curso, borrar `/workspace/padel/ssh_host_keys/` en el pod.
+  3. Stop/Start (si ofrece migrar, la regla de «Si un Start ofrece migrar»: terminar y desplegar desde la plantilla
+     sobre `padel-data`).
+  4. En la consola web del pod: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; la huella es nueva y el
+     comentario es `padel-gpu-host`, no `root@buildkitsandbox`.
+  5. En el Mac: `ssh-keygen -R padel-gpu` (y la IP de Tailscale si se usó alguna vez), `ssh root@padel-gpu`, comparar
+     la huella que ofrece con la del paso 4 y aceptarla **una sola vez**. Un segundo Stop/Start no debe volver a
+     preguntar.
 - **Qué bastaba para enmendar ADR-016 (cumplido en T-227, enmienda del 2026-12-12).** Todo esto, con la salida literal en
   `docs/progress/T-227.md`: `fscheck` en el pod de GPU nuevo, único sobre `padel-data`, con su worker en marcha y sin
   trabajos; `/workspace` sobre el volumen de red en `/proc/self/mounts` y el SHA de la imagen; tres ejecuciones

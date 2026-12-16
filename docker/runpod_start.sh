@@ -28,10 +28,18 @@ chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys
 
 # T-226: huella SSH estable. El contenedor es nuevo en cada Start y regenera sus claves de host; el Mac vería otra
 # huella y `BatchMode` fallaría. Si en `saved` (volumen) hay claves, se instalan en `etc` (disco del contenedor)
-# con modo 600 (MooseFS ignora chmod: el origen suele ser 0666 y sshd lo rechazaría); si no, se guardan las del
-# contenedor. Sólo ficheros normales ssh_host_*_key; el .pub se deriva. Todo o nada: si alguna guardada no valida
-# no se instala ninguna y `saved` no se toca. Se llama con `||` (set -e no actúa dentro): cada paso lleva su
-# `|| return 1`; un fallo avisa y no impide arrancar. Nunca imprime el contenido de una clave.
+# con modo 600 (MooseFS ignora chmod: el origen suele ser 0666 y sshd lo rechazaría); si no, T-256 las GENERA
+# (la imagen sale sin claves: antes se guardaban las de la imagen y todos los pods las compartían). Sólo ficheros
+# normales ssh_host_*_key; el .pub se deriva. Todo o nada: si alguna guardada no valida no se instala ninguna y
+# `saved` no se toca. Se llama con `||` (set -e no actúa dentro): cada paso lleva su `|| return 1`; un fallo avisa
+# y no impide arrancar. Nunca imprime el contenido de una clave (ssh-keygen -q, stdout a /dev/null).
+# `gen_host_keys dir`: los tres tipos que sshd carga por defecto, con comentario fijo (nunca el host del build).
+gen_host_keys() {
+  local dir="$1" t
+  for t in ed25519 ecdsa rsa; do
+    ssh-keygen -q -t "$t" -N '' -C padel-gpu-host -f "$dir/ssh_host_${t}_key" </dev/null >/dev/null || return 1
+  done
+}
 setup_host_keys() {
   local saved="$1" etc="$2" f b tmp
   local -a keys=()
@@ -44,46 +52,58 @@ setup_host_keys() {
       if [ -f "$f" ] && [ ! -L "$f" ]; then keys+=("$f"); fi
     done
   fi
-  if [ "${#keys[@]}" -gt 0 ]; then
-    tmp="$(mktemp -d "$etc/.hostkeys.XXXXXX")" || return 1
-    for f in "${keys[@]}"; do
-      b="$(basename "$f")"
-      if ! install -m 600 "$f" "$tmp/$b" || ! ssh-keygen -y -P '' -f "$tmp/$b" >"$tmp/$b.pub" 2>/dev/null; then
-        echo "gpuq: aviso: la clave de host guardada $b no es válida; quedan las del contenedor"
-        rm -rf "$tmp"
-        return 1
-      fi
-      chmod 644 "$tmp/$b.pub" || { rm -rf "$tmp"; return 1; }
-    done
-    for f in "${keys[@]}"; do
-      b="$(basename "$f")"
-      mv -f "$tmp/$b" "$etc/$b" && mv -f "$tmp/$b.pub" "$etc/$b.pub" || { rm -rf "$tmp"; return 1; }
-    done
-    rm -rf "$tmp" || return 1
-    return 0
-  fi
-  for f in "$etc"/ssh_host_*_key; do
-    if [ -f "$f" ] && [ ! -L "$f" ]; then keys+=("$f"); fi
-  done
   if [ "${#keys[@]}" -eq 0 ]; then
-    echo "gpuq: aviso: no hay claves de host en $etc que guardar"
-    return 0
+    # Sin claves guardadas: se generan nuevas en `saved.tmp` (nunca se copian las de `etc`, que podrían venir de
+    # una imagen antigua) y, ya guardadas, se instalan con el mismo código que las reutilizadas.
+    rm -rf "$saved.tmp" || return 1
+    if ! ( umask 077; mkdir "$saved.tmp" && gen_host_keys "$saved.tmp" ); then
+      rm -rf "$saved.tmp"
+      return 1
+    fi
+    rm -f "$saved.tmp"/*.pub || { rm -rf "$saved.tmp"; return 1; }  # el .pub se deriva
+    if [ -d "$saved" ]; then rmdir "$saved" 2>/dev/null || true; fi
+    if [ -e "$saved" ]; then
+      echo "gpuq: aviso: $saved existe sin claves de host y no está vacío; no se toca"
+      rm -rf "$saved.tmp"
+      return 1
+    fi
+    mv "$saved.tmp" "$saved" || { rm -rf "$saved.tmp"; return 1; }
+    for f in "$saved"/ssh_host_*_key; do
+      if [ -f "$f" ] && [ ! -L "$f" ]; then keys+=("$f"); fi
+    done
+    [ "${#keys[@]}" -gt 0 ] || return 1
   fi
-  rm -rf "$saved.tmp" || return 1
-  if ! ( umask 077; mkdir "$saved.tmp" && cp "${keys[@]}" "$saved.tmp/" ); then
-    rm -rf "$saved.tmp"
-    return 1
-  fi
-  if [ -d "$saved" ]; then rmdir "$saved" 2>/dev/null || true; fi
-  if [ -e "$saved" ]; then
-    echo "gpuq: aviso: $saved existe sin claves de host y no está vacío; no se toca"
-    rm -rf "$saved.tmp"
-    return 1
-  fi
-  mv "$saved.tmp" "$saved" || { rm -rf "$saved.tmp"; return 1; }
+  tmp="$(mktemp -d "$etc/.hostkeys.XXXXXX")" || return 1
+  for f in "${keys[@]}"; do
+    b="$(basename "$f")"
+    if ! install -m 600 "$f" "$tmp/$b" || ! ssh-keygen -y -P '' -f "$tmp/$b" >"$tmp/$b.pub" 2>/dev/null; then
+      echo "gpuq: aviso: la clave de host guardada $b no es válida; quedan las del contenedor"
+      rm -rf "$tmp"
+      return 1
+    fi
+    chmod 644 "$tmp/$b.pub" || { rm -rf "$tmp"; return 1; }
+  done
+  for f in "${keys[@]}"; do
+    b="$(basename "$f")"
+    mv -f "$tmp/$b" "$etc/$b" && mv -f "$tmp/$b.pub" "$etc/$b.pub" || { rm -rf "$tmp"; return 1; }
+  done
+  rm -rf "$tmp" || return 1
+}
+# Última red: si tras `setup_host_keys` no hay ninguna clave de host en `etc`, sshd no arrancaría («no hostkeys
+# available») y `set -e` abortaría el script antes de autostop (el pod cobraría sin parada). Se generan unas
+# temporales (la huella cambiará en el próximo arranque: visible, se arregla con el runbook).
+ensure_host_keys() {
+  local etc="$1" f
+  for f in "$etc"/ssh_host_*_key; do
+    if [ -f "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  done
+  echo "gpuq: aviso: claves de host temporales: la huella cambiará en el próximo arranque"
+  ( umask 077; gen_host_keys "$etc" ) || return 1
+  chmod 644 "$etc"/ssh_host_*_key.pub || return 1
 }
 setup_host_keys "$REMOTE_DIR/ssh_host_keys" "/etc/ssh" || echo "gpuq: huella SSH no estabilizada (ver mensaje anterior)"
-service ssh start
+ensure_host_keys "/etc/ssh" || echo "gpuq: aviso: sin claves de host sshd no arrancará (ver mensaje anterior)"
+service ssh start || echo "gpuq: aviso: sshd no arrancó (ver /var/log/auth.log)"
 tailscaled --tun=userspace-networking --state=/workspace/tailscaled.state \
   --socks5-server=localhost:1055 >/var/log/tailscaled.log 2>&1 &
 sleep 2
