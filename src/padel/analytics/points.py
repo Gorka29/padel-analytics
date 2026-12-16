@@ -25,6 +25,9 @@ Con una ambigüedad declarada (un solo bote del receptor, fin sin eventos ni pel
 eventos incoherentes) o mitad o pareja desconocida el ganador es «unknown»: nunca se adivina. La presencia de pelota
 sólo desempata «fuera» frente a «pérdida»; nunca fecha un fin.
 
+Cada `Point` lleva además su último golpe (T-267): `last_hit_t` (sólo si es un golpe detectado y válido; `None` si
+es inferido por cambio de mitad o reetiquetado tras una pared) y `last_hit_half`. No cambian ninguna regla.
+
 `segments` debe venir de `segment_rallies(events, t, ball_seen, rally_rules)` con las mismas entradas y el mismo
 `rally_rules` que se pasan a `detect_points`.
 """
@@ -95,11 +98,17 @@ class Point:
     winner: str  # "T1" | "T2" | "unknown"
     rule: str  # regla que decidió (lista cerrada)
     evidence: str  # "observed" | "extrapolated" | "inferred" | "none"
+    # Último golpe del punto (T-267): `last_hit_t` sólo si es un golpe detectado y válido (None si es inferido por
+    # cambio de mitad o reetiquetado tras una pared); `last_hit_half` es su mitad, detectado o no.
+    last_hit_t: float | None
+    last_hit_half: str | None  # "near" | "far" | None
 
     def to_dict(self) -> dict[str, Any]:
         return {"start": float(self.start), "end": float(self.end), "closed_at": float(self.closed_at),
                 "cause": str(self.cause), "loser_half": None if self.loser_half is None else str(self.loser_half),
-                "winner": str(self.winner), "rule": str(self.rule), "evidence": str(self.evidence)}
+                "winner": str(self.winner), "rule": str(self.rule), "evidence": str(self.evidence),
+                "last_hit_t": None if self.last_hit_t is None else float(self.last_hit_t),
+                "last_hit_half": None if self.last_hit_half is None else str(self.last_hit_half)}
 
 
 @dataclass(frozen=True)
@@ -314,7 +323,9 @@ def detect_points(segments: Sequence[RallySegment], events: Sequence[BallEvent],
             evidence = "inferred"
         out.append(Point(start=float(seg.start), end=end, closed_at=float(seg.closed_at), cause=cause,
                          loser_half=loser, winner=_winner(loser, seg.start, side_list), rule=rule,
-                         evidence=evidence))
+                         evidence=evidence,
+                         last_hit_t=float(rp.state.T) if rp.real else None,
+                         last_hit_half=rp.state.H))
     return out
 
 

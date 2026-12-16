@@ -203,6 +203,42 @@ def test_sc4_vii_max_relabels_cero_no_reetiqueta():
     check(p, "wall_before_bounce", "direct_wall", "near", "T2", "observed", end=1.8)
 
 
+# --------------------------------------------------------------------------- SC8 (T-267): último golpe del punto
+
+
+def test_sc8_ultimo_golpe_detectado():
+    p = one([HIT, ev("bounce", B1, FAR), ev("bounce", B2, FAR)], seen=((0.9, 3.5),))
+    assert (p.last_hit_t, p.last_hit_half) == (1.0, "near")
+    d = p.to_dict()
+    assert (d["last_hit_t"], d["last_hit_half"]) == (1.0, "near")
+    assert d["rule"] == "second_bounce" and d["winner"] == "T1"  # el resto no cambia
+
+
+def test_sc8_ultimo_golpe_tras_golpe_del_receptor():
+    evs = [HIT, ev("bounce", 1.5, FAR), ev("hit", 2.0, FAR), ev("bounce", 2.4, NEAR), ev("bounce", 3.1, NEAR)]
+    p = one(evs, seen=((0.9, 4.5),))
+    assert (p.last_hit_t, p.last_hit_half) == (2.0, "far")
+    assert (p.cause, p.loser_half) == ("double_bounce", "near")
+
+
+def test_sc8_golpe_inferido_por_cambio_de_mitad_no_tiene_instante():
+    evs = [HIT, ev("bounce", 1.5, FAR), ev("bounce", 2.0, NEAR), ev("bounce", 2.7, NEAR)]
+    p = one(evs, seen=((0.9, 4.0),))
+    assert (p.cause, p.loser_half) == ("double_bounce", "near")
+    assert (p.last_hit_t, p.last_hit_half) == (None, "far")
+    assert p.to_dict()["last_hit_t"] is None
+
+
+def test_sc8_golpe_reetiquetado_tras_pared_no_tiene_instante():
+    p = one([HIT, ev("wall", 1.8, 19.9), ev("wall", 2.4, 0.1)], seen=((0.9, 3.5),))
+    assert (p.last_hit_t, p.last_hit_half) == (None, "far")
+
+
+def test_sc8_mitad_desconocida():
+    p = one([ev("hit", 1.0, None)], seen=((0.9, 2.0),))
+    assert (p.last_hit_t, p.last_hit_half) == (1.0, None)  # golpe detectado, sin mitad
+
+
 # --------------------------------------------------------------------------- SC5: validación y determinismo
 
 
@@ -300,7 +336,8 @@ def _sc5(matches, degraded):
         if len({e.t for e in shuffled}) == len(shuffled):
             assert detect_points(segs, shuffled, mt.t, mt.seen, SIDES_SIM) == pts
         assert doc["rules"]["restitution"] == 0.75 and doc["rules"]["max_relabels"] == 3
-        assert all(set(p) == {"start", "end", "closed_at", "cause", "loser_half", "winner", "rule", "evidence"}
+        assert all(set(p) == {"start", "end", "closed_at", "cause", "loser_half", "winner", "rule", "evidence",
+                              "last_hit_t", "last_hit_half"}
                    for p in doc["points"])
 
 
