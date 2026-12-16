@@ -69,11 +69,15 @@ class Camera:
         K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
         return cls(K=K, R=R, C=C)
 
-    def rotated(self, pan_deg: float = 0.0, tilt_deg: float = 0.0) -> Camera:
+    def rotated(self, pan_deg: float = 0.0, tilt_deg: float = 0.0, roll_deg: float = 0.0) -> Camera:
         """Copia de la cámara girada por su centro óptico (misma `K` y `C`), para simular que se mueve.
 
         Panorámica: giro de `pan_deg` alrededor del eje vertical del mundo (0, 0, 1). Inclinación: giro
         de `tilt_deg` alrededor del eje derecho de la cámara (`R[0]`, tras la panorámica si la hay).
+        Alabeo (T-038): giro de `roll_deg` alrededor del eje óptico (`R[2]` tras la panorámica y la
+        inclinación): el punto principal no se mueve y los puntos del suelo giran alrededor de él
+        `-roll_deg` grados medidos con `atan2(v - c_y, u - c_x)` (con `+5` la imagen gira −5°, es decir,
+        en sentido antihorario en pantalla con `v` hacia abajo). Con `roll_deg == 0` no se multiplica nada.
         Con la matriz de giro `Q` (Rodrigues) los ejes de la cámara pasan de `R` a `R @ Q.T`.
         """
 
@@ -87,6 +91,8 @@ class Camera:
         Q_pan = rodrigues(np.array([0.0, 0.0, 1.0]), pan_deg)
         Q_tilt = rodrigues(Q_pan @ self.R[0], tilt_deg)
         Q = Q_tilt @ Q_pan
+        if roll_deg != 0.0:
+            Q = rodrigues(Q @ self.R[2], roll_deg) @ Q
         return Camera(K=self.K.copy(), R=self.R @ Q.T, C=self.C.copy(), width=self.width,
                       height=self.height)
 
@@ -337,32 +343,55 @@ _SKELETON = {
 }
 
 
-def player_skeleton(xy, height: float = 1.8) -> np.ndarray:
-    """Keypoints COCO-17 en 3D (17×3) de un jugador de pie con los pies centrados en (x, y)."""
+def player_skeleton(xy, height: float = 1.8, *, ankle_height: float = ANKLE_HEIGHT) -> np.ndarray:
+    """Keypoints COCO-17 en 3D (17×3) de un jugador de pie con los pies centrados en (x, y).
+
+    `ankle_height` (T-038): altura z de los tobillos (keypoints 15 y 16); por defecto `ANKLE_HEIGHT`."""
     x, y = xy
     k = height / 1.8
-    return np.array([[x + lat * k, y, h * k if i < 15 else h] for i, (lat, h) in sorted(_SKELETON.items())])
+    return np.array([[x + lat * k, y, h * k if i < 15 else ankle_height]
+                     for i, (lat, h) in sorted(_SKELETON.items())])
 
 
-def player_keypoints(cam: Camera, xy, height: float = 1.8, conf: float = 0.9):
+def player_keypoints(cam: Camera, xy, height: float = 1.8, conf: float = 0.9, *,
+                     ankle_height: float = ANKLE_HEIGHT):
     """Keypoints en imagen (u, v, conf); conf 0 para los que caen fuera de la imagen."""
-    uv = cam.project(player_skeleton(xy, height))
+    uv = cam.project(player_skeleton(xy, height, ankle_height=ankle_height))
     inside = (uv[:, 0] >= 0) & (uv[:, 0] < cam.width) & (uv[:, 1] >= 0) & (uv[:, 1] < cam.height)
     return [(float(u), float(v), conf if ok else 0.0) for (u, v), ok in zip(uv, inside)]
 
 
-def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: bool = True):
+def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: bool = True, *,
+                depth: float = 0.0, paddle: float = 0.0, paddle_side: int = 1, yaw_deg: float = 0.0):
     """Bbox en imagen de un jugador de pie en (x, y) (caja vertical de ancho `width`), recortado
-    a la imagen como lo daría un detector real."""
+    a la imagen como lo daría un detector real.
+
+    Variantes de cuerpo (T-038), todas apagadas por defecto (con ellas el resultado es el de 4 vértices):
+    `depth` fondo del cuerpo en y (la caja pasa a tener `width × depth × height`, base centrada en xy);
+    `paddle` pala extendida: dos puntos más a `width/2 + paddle` del eje, a 1,2 y 1,5 m de altura, del lado
+    `paddle_side` (+1 → x mayor, −1 → x menor; otro valor → `ValueError`); `yaw_deg` giro del cuerpo
+    alrededor de la vertical por (x, y), en sentido antihorario visto desde arriba (x hacia y)."""
+    if paddle_side not in (1, -1):
+        raise ValueError(f"paddle_side debe ser +1 o −1, no {paddle_side!r}")
     x, y = xy
-    pts = np.array(
-        [
-            [x - width / 2, y, 0],
-            [x + width / 2, y, 0],
-            [x - width / 2, y, height],
-            [x + width / 2, y, height],
-        ]
-    )
+    if depth > 0 or paddle > 0 or yaw_deg != 0:
+        hw, hd = width / 2, depth / 2
+        body = [[sx * hw, sy * hd, z] for z in (0.0, height) for sx in (-1, 1) for sy in (-1, 1)]
+        if paddle > 0:
+            body += [[paddle_side * (hw + paddle), 0.0, 1.2], [paddle_side * (hw + paddle), 0.0, 1.5]]
+        body = np.array(body)
+        th = math.radians(yaw_deg)
+        c, s = math.cos(th), math.sin(th)
+        pts = np.c_[x + c * body[:, 0] - s * body[:, 1], y + s * body[:, 0] + c * body[:, 1], body[:, 2]]
+    else:
+        pts = np.array(
+            [
+                [x - width / 2, y, 0],
+                [x + width / 2, y, 0],
+                [x - width / 2, y, height],
+                [x + width / 2, y, height],
+            ]
+        )
     uv = cam.project(pts)
     x1, y1, x2, y2 = uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()
     if clip:
