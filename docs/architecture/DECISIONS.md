@@ -93,9 +93,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-009 — El marcador automático propone y un humano confirma
 
-- **Estado:** propuesta.
+- **Estado:** propuesta; concretada para T-023 (diseño 2026-12-16, el PO la pide en el criterio de T-023). Pasa a
+  aceptada cuando T-023 se mergee.
 - **Motivo:** viabilidad baja del ganador o marcador totalmente automático con una cámara
   (`CAPABILITY_MATRIX.md`). Es el patrón de padel_analyzer (diseño, no código).
+- **Concreción (T-023):** `padel.analytics.score` propone el marcador desde el JSON de puntos de T-022; marca «a
+  revisar» los puntos con ganador `unknown` (no suman hasta que una persona decide) y los de reglas de baja confianza
+  (`LOW_CONFIDENCE_RULES`: ganador por supuesto físico o golpe inferido); una persona corrige con un JSON (pareja o
+  anular por punto, validado contra su inicio) y el marcador se recalcula entero. Los cambios de lado del tracker sólo
+  generan incoherencias; la propuesta nunca se corrige sola. La interfaz de revisión es T-053.
+- **Límite medido:** los ganadores equivocados con regla normal (3,4 % en T-022 (b)) no se marcan y desalinean juegos
+  (83,8 % de juegos correctos con punto de oro tras revisar los marcados, `docs/designs/T-023.md`).
 
 ## ADR-010 — Métricas de tracking reimplementadas, no TrackEval como dependencia
 

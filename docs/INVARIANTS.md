@@ -158,6 +158,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `src/padel/analytics/points.py`; T-022. — Violación: un ganador emitido en una ambigüedad declarada, una altura o
   velocidad 3D en la salida, un fin fechado con la última pelota vista, umbrales en fotogramas, cambiar los segmentos
   de T-026 o leer `sim_truth`.
+- **Marcador propuesto y revisión humana** — el marcador es una propuesta (ADR-009): se recalcula entero desde el JSON
+  de puntos de T-022 (`points_to_dict`), el formato declarado y las correcciones de una persona, sin RNG ni reloj
+  (misma entrada, mismos bytes). Un punto con ganador `unknown` o con regla de `LOW_CONFIDENCE_RULES` queda «a revisar»
+  con un motivo de la lista cerrada; un `unknown` sin corregir no suma a nadie. Sólo una corrección (pareja o anular,
+  validada contra el índice y el inicio del punto; falla cerrada) cambia un ganador. Los cambios de lado del tracker
+  sólo se comparan con los que pide el reglamento FIP y se señalan como incoherencias: nunca cambian un ganador, un
+  juego ni el marcador. Ningún punto suma tras el final del partido; un set se cierra sólo 6-x (x ≤ 4), 7-5 o 7-6 (o
+  super tie-break a ≥ 10 con diferencia 2). — `src/padel/analytics/score.py`; T-023, ADR-009. — Violación: un ganador
+  adivinado o deducido del lado esperado, un `unknown` que suma, una corrección aplicada a un punto con otro inicio o
+  a medias, un marcador que cambia al pasar `side_changes`, un punto que suma tras el final o leer `sim_truth`.
 
 ## Datos y etapas
 
