@@ -93,8 +93,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-009 — El marcador automático propone y un humano confirma
 
-- **Estado:** propuesta; concretada para T-023 (diseño 2026-12-16, el PO la pide en el criterio de T-023). Pasa a
-  aceptada cuando T-023 se mergee.
+- **Estado:** aceptada (diseño T-023, 2026-12-16; opción A del PO en el groom del 2026-12-16).
 - **Motivo:** viabilidad baja del ganador o marcador totalmente automático con una cámara
   (`CAPABILITY_MATRIX.md`). Es el patrón de padel_analyzer (diseño, no código).
 - **Concreción (T-023):** `padel.analytics.score` propone el marcador desde el JSON de puntos de T-022; marca «a
