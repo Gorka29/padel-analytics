@@ -1600,7 +1600,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   global ≥ 90 % (medido 91,2 %) sigue exigiendo recuperar la mayoría de esos puntos. Si al reimplementar el global
   queda < 90 % o el subgrupo < 60 %, el desarrollador vuelve al PO con la cifra; no se ajustan parámetros al
   escenario. Los ganadores de esos puntos ambiguos salen «desconocido» (los revisa una persona en T-023).
-- [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
+- [x] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
   **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. CPU pura, módulo nuevo en
   `src/padel/analytics/`; no toca `points.py`, `players.py` ni `sim.py`. Entrada: los puntos de T-022
   (`points_to_dict`: inicio, fin, causa, pareja ganadora o «desconocido», regla), los `side_changes` del tracker
