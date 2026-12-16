@@ -641,3 +641,27 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** `drag_k = 0` (ya es el defecto); quitar `fit_chain_drag_kernel` y su despacho.
 - **Evidencia:** tabla «Base medida: prototipo del TL» y escenarios SC5–SC10 de `docs/designs/T-027.md`; cifras
   definitivas en `docs/progress/T-027.md`.
+
+## ADR-029 — Reproductor web estático abierto desde `file://`; Playwright sólo en el extra `e2e` (T-053)
+
+- **Estado:** aceptada (diseño T-053, 2026-12-16). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** el informe JSON de T-015 necesita verse junto al vídeo del partido sin servidor (fase personal), sin
+  dependencias de ejecución nuevas y sin red. La CLI que sirva la página es de T-033; la revisión del marcador
+  (ADR-009) irá encima de esta página.
+- **Decisión:** página estática propia en `web/report_player/` (HTML, JS clásico y CSS, sin framework, sin build,
+  sin CDN) que se abre desde `file://`: el informe y el vídeo entran por `<input type="file">` (nunca `fetch`), el
+  vídeo por URL `blob:`. Sólo lee el JSON y formatea como `report_md` (mismos decimales, coma, «—» ⇔ `null`, mismo
+  redondeo que `format` de Python). Los tests de navegador usan `playwright` (Apache-2.0) sin el plugin
+  `pytest-playwright`, en un extra `[e2e]` propio (ni `dependencies` ni `dev`: CI no lo instala), con
+  `@pytest.mark.e2e` y fuera del gate; un test sin navegador sí del gate fija lo comprobable sin Chromium (sin URL
+  http(s), sin API de red, constantes de formato iguales a `report_md`).
+- **Alternativas descartadas:** framework con build (React/Vite: dependencias de Node y paso de compilación);
+  módulos ES (Chromium los bloquea desde `file://` por CORS); `fetch` del JSON (mismo bloqueo); servir con
+  `http.server` (es T-033); `pytest-playwright` (arrastra `pytest-base-url` y `python-slugify` → `text-unidecode`, con
+  licencia a auditar, por fixtures que caben en 30 líneas); Selenium (driver aparte).
+- **Consecuencias:** CI no corre los e2e: QA los corre con `.venv/bin/pytest -m e2e` y la deriva de formato frente a
+  `report_md` la vigila en el gate el test de constantes; Chromium se descarga fuera del repo con
+  `.venv/bin/playwright install chromium` (sin él, los e2e fallan, nunca se saltan). Si `report_md` cambia una
+  cabecera, un decimal o una frase fija, el gate obliga a cambiar la página en el mismo PR.
+- **Cómo revertirla:** borrar `web/report_player/`, sus tests y el extra `e2e`; nada del análisis depende de ella.
+- **Evidencia:** escenarios SC-G1–SC-G5 y SC-A1–SC-C4 de `docs/designs/T-053.md`.

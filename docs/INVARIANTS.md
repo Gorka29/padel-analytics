@@ -386,3 +386,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
   donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, o un Markdown que
   lee los módulos en vez del JSON.
+- **Reproductor web del informe** — la página sólo lee el JSON del informe (nunca recalcula una cifra ni lee los
+  módulos) y lo presenta como `report_markdown`: mismas cabeceras, rótulos y frases fijas, decimales de `DECIMALS`,
+  coma decimal, «—» ⇔ `null` y el redondeo de `format` de Python (mitad al par en empates exactos, no el de
+  `toFixed`). Se abre desde `file://` sin red: sus ficheros no contienen `http://` ni `https://`, ni `fetch`, XHR,
+  WebSocket, `sendBeacon` o módulos ES; informe y vídeo entran por selector de fichero. Con un informe no válido
+  (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
+  errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
+  nunca se saltan si falta Chromium. — `web/report_player/`, `tests/test_report_player_static.py`,
+  `tests/test_report_player_e2e.py`; T-053, ADR-029. — Violación: una cifra calculada en JS, `toFixed` a secas, una
+  URL http(s) o un CDN, una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un
+  informe malo, o `playwright` en `dependencies`.
