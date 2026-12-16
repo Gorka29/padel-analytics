@@ -734,10 +734,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Ampliación (PO, groom de T-038, 2026-12-16):** T-038 deja apagada por defecto la fusión de la altura del tobillo con
   la base del bbox (`fuse_bbox_base`), porque en `sim` sólo se valida con ruido sintético. T-039 decide si se enciende
   por defecto, y por eso depende de T-038. Criterio añadido: el error del pie con la fusión encendida y apagada (mediana,
-  p95 e IC95 de la diferencia de medianas, por bootstrap por sujeto o por partido) se mide con el mocap de PadelVic
+  p95 e IC95 de la diferencia de medianas, por bootstrap por sujeto en PadelVic y, como PT100 sólo tiene un partido
+  de test, por bloques de fotogramas contiguos en PT100; el TL fija el tamaño del bloque en el diseño) se mide con el mocap de PadelVic
   (altura real del tobillo y de la suela) y en el partido de test de PT100, con el aviso de GT «a nivel de tobillo». Las
   cifras van a `docs/progress/T-039.md`. Se enciende por defecto sólo si la mediana baja, el p95 no sube y el IC95 de la
-  diferencia no cruza 0. En ese caso, B-02 sobre PT100 no puede empeorar en IDF1 ni en intercambios, y los tests del
+  diferencia no cruza 0. En ese caso, B-02 sobre PT100 no puede empeorar en IDF1 ni en intercambios, ni con
+  `b_y = 20` ni con el `b_y` estimado, y los tests del
   tracker que fijan cifras exactas se vuelven a medir en la misma tarea, con la cifra de antes y la de después en el
   diario. Si no se cumple, la fusión sigue apagada y la medida queda anotada.
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
@@ -1630,12 +1632,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del marcador verdadero con el mismo ganador en el juego `k` propuesto (por índice, juego a juego). El resto de
   (a)–(d) no cambia: marcados ≤ 20 %, ganador correcto ≥ 95 % y oráculo idéntico. Motivo: el TL midió (prototipo,
   `docs/designs/T-023.md`, «Por qué está bloqueado») 83,8 % con oro (peor `rep` 12/16) y 77,1 % con ventaja (peor
-  10/14), con 15,3 % marcados y 96,6 % de ganador correcto. La causa está aguas arriba: T-022 emite 17 ganadores
+  9/14), con 15,3 % marcados y 96,6 % de ganador correcto. La causa está aguas arriba: T-022 emite 17 ganadores
   equivocados con regla de confianza normal en las 500 jugadas (3,4 %; 14 de `wall_before_bounce`), que la revisión no
   puede señalar y que desalinean los juegos siguientes. Marcar `wall_before_bounce` (opción B) pone a revisar el 43 %
   de los puntos y vacía ADR-009; se descarta. El 90 % de juegos queda como objetivo de una tarea nueva que baje esos
-  errores en T-022 con evidencia que hoy no usa (opción C); su alta espera clave de Jira y la propone el PR de este
-  groom. La cifra de juegos se anota por `rep` y combinación en `docs/progress/T-023.md`. Se acepta el emparejamiento del TL (un
+  errores en T-022 con evidencia que hoy no usa (opción C); su alta espera clave de Jira y la propone el PR #171
+  (ID a asignar en el alta). La cifra de juegos se anota por `rep` y combinación en `docs/progress/T-023.md`. Se acepta el emparejamiento del TL (un
   rally que T-026 parte en dos se queda con el punto de mayor solape; los demás son duplicados y el oráculo los anula),
   porque con la unicidad estricta de `evaluate_points` el oráculo no puede ser idéntico (medido 2/5). Si al implementar
   la media queda por debajo de 75 % u 70 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni
