@@ -10,7 +10,7 @@ import pytest
 
 from padel.court import ANKLE_HEIGHT, CourtCalibration
 from padel.sim import Camera, player_bbox, player_keypoints
-from padel.tracking.players import _at_height, ground_position
+from padel.tracking.players import _at_height, _axis_u_through, _one_ankle_ground, ground_position
 from padel.types import PlayerDetection
 
 R = [(float(x), float(y)) for x in np.linspace(0, 10, 21) for y in np.linspace(0, 20, 41)]
@@ -133,25 +133,34 @@ def test_sc10_corner_camera():
     assert run("corner", R, "bb")[0].mean() < 0.15  # 1,32 (hoy 17,33)
 
 
-# --- Un solo tobillo con alabeo y cámara en esquina (el camino cambió respecto al centro del bbox) -----------------
+# --- Un solo tobillo con cámaras oblicuas (alabeo y esquina) ---------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["roll+", "roll-"])
+@pytest.mark.parametrize("name", ["roll+", "roll-", "corner"])
+@pytest.mark.parametrize("missing", [15, 16])
 @pytest.mark.parametrize("fuse", [False, True])
-def test_one_ankle_with_roll(name, fuse):
-    # medido (media / máx. cm, 858 puntos): roll+ 2,77 / 4,34; roll- 2,82 / 5,36, con la fusión apagada y encendida.
-    # La cámara en esquina da 6,51 / 8,32 cm (> 5 cm): pendiente de decisión del TL (ver diario).
+def test_one_ankle_oblique_cameras(name, missing, fuse):
+    # medido: ver diario (ronda de revisión), media y máx. en cm por cámara y tobillo quitado.
     cam, calib, pc = setup(name)
     errs = []
     for xy in R:
         det = _det(cam, xy, kp=True)
         if det.bbox[3] >= cam.height - 1:
             continue
-        kps = [(u, v, 0.0) if i == 15 else (u, v, c) for i, (u, v, c) in enumerate(det.keypoints)]
+        kps = [(u, v, 0.0) if i == missing else (u, v, c) for i, (u, v, c) in enumerate(det.keypoints)]
         g = ground_position(PlayerDetection(det.bbox, 0.9, kps), calib, pc, fuse_bbox_base=fuse)
         if g is not None:
             errs.append(float(np.linalg.norm(g - np.array(xy))))
     e = np.array(errs)
     assert len(e) > 800 and e.mean() < 0.05
+
+
+def test_one_ankle_fallback_is_previous_path():
+    """Con el rayo C→Gb paralelo a x de pista (d[1] = 0) se usa exactamente la u del eje por Gb en la fila v."""
+    _, calib, pc = setup("default")
+    Gb = np.array([pc.C[0] + 5.0, pc.C[1]])
+    uv = (900.0, 700.0)
+    expected = _at_height(calib, pc, [(_axis_u_through(calib, pc, Gb, uv[1]), uv[1])], ANKLE_HEIGHT)[0]
+    assert np.array_equal(_one_ankle_ground(calib, pc, uv, Gb), expected)
 
 
 # --- SC11: con la fusión apagada la salida es la de hoy, bit a bit -----------------------------------------------

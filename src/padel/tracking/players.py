@@ -212,6 +212,27 @@ def _axis_u_through(calib: CourtCalibration, cam: PinholeCamera, G, v: float) ->
     return _axis_through(float(q[0]), float(q[1]), v, cam)
 
 
+_ONE_ANKLE_MIN_SIN = 0.25  # |d_y| / |d| mínimo para cortar el rayo C→Gb por la fila de pista del tobillo
+
+
+def _one_ankle_ground(calib: CourtCalibration, cam: PinholeCamera, uv, Gb) -> np.ndarray:
+    """Posición con un solo tobillo (T-038). El pie del eje del cuerpo está en el rayo de suelo C→Gb (Gb = apoyo
+    sólo con el bbox) y el tobillo A (a `ANKLE_HEIGHT`) fija en qué punto: el de la misma coordenada y de pista que A.
+    Tomar la fila v del tobillo como la del eje sólo vale si x de pista va paralela a las filas de la imagen (esquina
+    y alabeo la rompen). Reserva (rayo casi paralelo a x, t <= 0 o algo no finito): la u del eje que pasa por Gb en
+    la fila v del tobillo."""
+    A = _at_height(calib, cam, [uv], ANKLE_HEIGHT)[0]
+    c = np.asarray(cam.C[:2], float)
+    d = np.asarray(Gb, float) - c
+    with np.errstate(all="ignore"):
+        norm = float(np.linalg.norm(d))
+        t = (A[1] - c[1]) / d[1]
+        if np.all(np.isfinite(d)) and np.isfinite(t) and t > 0 and abs(d[1]) >= _ONE_ANKLE_MIN_SIN * norm:
+            return c + t * d
+    v = uv[1]
+    return _at_height(calib, cam, [(_axis_u_through(calib, cam, Gb, v), v)], ANKLE_HEIGHT)[0]
+
+
 def _ankle_height_from_base(calib: CourtCalibration, cam: PinholeCamera, good, y2: float) -> float | None:
     """Altura z_b del tobillo coherente con la base del bbox (`y2`), sólo con la homografía y el centro óptico C.
 
@@ -254,8 +275,9 @@ def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeC
          decide T-039 con datos reales) y el bbox no recortado, la altura del tobillo se corrige con la base
          del bbox (`_ankle_height_from_base`; ganancia `ANKLE_FUSE_GAIN`, tope `ANKLE_FUSE_CAP`): < 5 cm
          también con el tobillo a 5 u 11 cm o con el cuerpo de 0,3 m de fondo, en `padel.sim`;
-      2. un solo tobillo fiable → su altura v en la imagen y la u del eje vertical que pasa por el punto de
-         apoyo `_bbox_ground` (un tobillo está ~13 cm a un lado del centro);
+      2. un solo tobillo fiable → el punto del rayo de suelo C→`_bbox_ground` con la misma coordenada y de pista
+         que el tobillo (`_one_ankle_ground`; un tobillo está ~13 cm a un lado del centro y, con cámara oblicua
+         o alabeo, su fila v no es la del eje). Reserva: la u del eje vertical por `_bbox_ground` en su fila v;
       3. sin tobillos → `_bbox_ground`: autosimulación de una plantilla de persona (tamaño de los lados
          visibles si el bbox está recortado a un lado o arriba, `BODY_DEPTH` de fondo) para que el alabeo,
          la cámara oblicua y los recortes no sesguen el eje vertical del bbox.
@@ -282,9 +304,8 @@ def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeC
                         np.clip(z_b - ANKLE_HEIGHT, -ANKLE_FUSE_CAP, ANKLE_FUSE_CAP))
             return _at_height(calib, cam, good, z).mean(axis=0)
         if len(good) == 1:
-            v = good[0][1]
             Gb = _bbox_ground((x1, y1, x2, y2), calib, cam)
-            return _at_height(calib, cam, [(_axis_u_through(calib, cam, Gb, v), v)], ANKLE_HEIGHT)[0]
+            return _one_ankle_ground(calib, cam, good[0], Gb)
     return _bbox_ground((x1, y1, x2, y2), calib, cam)
 
 
