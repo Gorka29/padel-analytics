@@ -1,7 +1,7 @@
 # Cortes de vídeo por rally (T-264, ADR-030)
 
 `padel clips VIDEO --rallies R.json --out DIR` corta un clip por rally con ffmpeg y escribe `DIR/clips.json`.
-Módulo: `src/padel/clips.py` (sólo stdlib + `padel.video`; fuera de `analytics`/`tracking`).
+Módulo: `src/padel/clips.py` (stdlib + `padel.video` + `padel.analytics.report` (`validate_report`), que de forma indirecta cargan numpy; fuera de `analytics`/`tracking`).
 
 ## Entrada
 

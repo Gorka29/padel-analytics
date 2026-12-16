@@ -403,10 +403,10 @@ def test_sc6_informe_de_partido(no_path, tmp_path):
 
 def _import_loads(code: str) -> set[str]:
     res = subprocess.run(
-        [sys.executable, "-I", "-c", code + "\nprint(sorted(sys.modules))"],
+        [sys.executable, "-I", "-c", code + "\nimport json\nprint(json.dumps(sorted(sys.modules)))"],
         capture_output=True, text=True, check=True,
     )
-    return set(eval(res.stdout))
+    return set(json.loads(res.stdout))
 
 
 def test_sc7_aislamiento_de_importaciones():

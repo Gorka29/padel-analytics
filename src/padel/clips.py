@@ -3,7 +3,7 @@
 Etapa de exportación fuera de `analytics`/`tracking` (el análisis no abre vídeo). Lee los rallies de T-026
 (directos o dentro del informe de partido de T-015), planifica un rango de fotogramas por rally con un margen
 configurable y corta un clip por rally llamando a `ffmpeg` por `subprocess` (argv en lista, sin shell).
-Sólo biblioteca estándar + `padel.video`.
+Biblioteca estándar + `padel.video` + `padel.analytics.report` (`validate_report`); de forma indirecta carga numpy.
 
 Supuesto: el `t` de los rallies es el tiempo del vídeo desde su primer fotograma (`index / fps`, T-032), es
 decir, el vídeo es el mismo que pasó por detect. Vídeo de fps constante y un paquete por fotograma; si no, los
