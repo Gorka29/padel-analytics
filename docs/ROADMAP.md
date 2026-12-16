@@ -2752,21 +2752,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - (c) Totales winners/errores por jugador (P1–P4) y por pareja (pareja = suma de sus dos jugadores; los «sin
     atribuir» no suman a nadie) en el informe JSON de T-015; en el partido sintético 0 con eventos de la verdad,
     iguales a los recuentos de la verdad. Lo que falta sale `null` con motivo, como el resto del informe. El
-    Markdown y el reproductor web quedan fuera (T-269).
+    Markdown y el reproductor web quedan fuera: tarea nueva «Winners y errores en el resumen Markdown y en el
+    reproductor web del informe» (deps: T-267, T-053), que propone el TL y el PO acepta; su alta espera clave de
+    Jira (`docs/harness/jira_map.json`) y se hará en el próximo PR de docs con conector, con ID a asignar entonces.
+    Criterio previsto: tabla por jugador y pareja en el Markdown con cada número igual al del JSON, la misma tabla
+    en el reproductor celda a celda igual al Markdown (paridad de T-053), y «—»/«No disponible» con motivo para lo
+    que falte (informes 1.0 incluidos).
   Determinista y serializable a JSON; tests nuevos < 20 s en el gate. Si al implementar la media de (b) queda por
   debajo de 90 % u 80 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni parámetros al escenario.
-- [ ] T-269 — Winners y errores en el resumen Markdown y en el reproductor web del informe (deps: T-267, T-053)
-  **Alta (PO, 2026-12-16, groom de T-267; la propone el TL en su diseño):** T-267 deja los winners/errores sólo en
-  el JSON; sin esto el usuario no los ve. CPU pura; lee el informe, no recalcula cifras ni toca `winners.py`.
-  Criterio: (a) Markdown (`report_markdown`): tabla «Winners y errores» por jugador (P1–P4) y por pareja (T1, T2) y
-  línea con puntos atribuidos / total y «sin atribuir» por motivo; con el informe de `match_report` del partido
-  sintético 0 de T-020 (eventos de la verdad y las parejas de `padel.sim`), un test lee la tabla y cada número es
-  igual al del JSON (`players.P.winners_errors`, `teams.T.winners_errors`, `points`). (b) Reproductor web
-  (`web/report_player/`): la misma tabla, cada celda igual como texto a la del Markdown para ese informe (paridad
-  tabla a tabla de T-053). (c) Datos que faltan: `null` con motivo sale «—» con el mismo motivo en los dos; un
-  informe sin la sección (`schema_version` 1.0, o sin las parejas por mitad) sale «No disponible» con motivo, sin
-  error, en los dos. (d) `pytest -m e2e tests/test_report_player_e2e.py` y los tests de T-015 y T-053 en verde;
-  tests nuevos del gate < 20 s.
 - [ ] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
