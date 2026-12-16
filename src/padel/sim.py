@@ -17,9 +17,12 @@ from padel.court import (  # noqa: F401  (BALL_DRAG_K y ball_drag_k se reexporta
     BALL_DRAG_K,
     COURT_LENGTH,
     COURT_WIDTH,
+    NET_Y,
     REFERENCE_POINTS,
     G,
+    ServiceBox,
     ball_drag_k,
+    side_of,
 )
 from padel.types import BallDetection, FrameDetections, PlayerDetection
 
@@ -929,3 +932,188 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
               if detections else None)
     return Rally(seed=int(seed), fps=float(fps), cam=cam, t=t, ball_xyz=ball, players_xy=players_xy,
                  events=events, end_cause=cause, winner=winner, t_end=float(t_end), frames=frames)
+
+
+# ---------------------------------------------------------------------------------------------
+# Saques (T-263): un saque por semilla con la posición verdadera del primer bote respecto al cuadro de saque.
+#
+# `simulate_rally` no genera saques al cuadro (su primer golpe es en t = 0 sin bote previo), así que el saque
+# tiene su propio generador. No toca ninguna función de rally ni `_rally_frames` ni `SIM_VERSION`. Flujos de
+# RNG propios: verdad `[seed, 2]` y detecciones `[seed, 3]` (los de rally son `[seed, 0]` y `[seed, 1]`).
+# El orden de consumo de la RNG de verdad es parte del escenario:
+#   1) mitad del sacador (integers(2): 0 cercana, 1 lejana); 2) lado (integers(2): 0 left, 1 right);
+#   3) profundidad d ~ U(0,5; 2,6) m desde su fondo; 4) x del sacador (U(1; 4,5) o U(5,5; 9));
+#   5) categoría del bote, UNA sola vez (random()); luego, por objetivo (hasta 200): los sorteos del objetivo
+#   de la categoría (`_serve_target`) y, por intento de golpe (hasta 50): h ~ U(1,3; 1,7), índice del
+#   fotograma de golpe (integers) y rapidez horizontal media s ~ U(8; 22).
+# ---------------------------------------------------------------------------------------------
+
+SERVE_KINDS = ("net", "near_line", "clear_out", "clear_in")
+_SERVE_KIND_CUM = (0.05, 0.50, 0.75, 1.0)  # 5 % net, 45 % near_line, 25 % clear_out, 25 % clear_in
+_SERVE_DROP_S = 2.0  # s de simulación de la suelta (bote previo y subida)
+_SERVE_HIT_Z = (0.50, 0.95)  # m: altura del golpe (≤ cintura, reglamento FIP)
+_SERVE_NET_CLEAR = 0.05  # m de margen sobre `NET_HEIGHT` en el paso de red
+_SERVE_TRIES = 50  # golpes por objetivo
+_SERVE_TARGETS = 200  # objetivos por saque
+_SERVE_TAIL_S = 0.5  # s de pelota tras el bote (sin resto del receptor)
+
+
+@dataclass
+class Serve:
+    """Un saque simulado con su verdad terreno. `frames` es None si no se pidieron detecciones.
+
+    Verdad: `server_xy` (sacador, m), `box` (cuadro diagonal del receptor), el bote previo del sacador, el golpe
+    (`t_hit`, `hit_xyz`) y el primer bote tras el golpe (`t_bounce`, `bounce_xy`). `call` es «in» / «out» respecto
+    a las líneas geométricas de `court.py` (ancho 0; el ancho real de 5 cm, que cuenta como dentro, queda fuera:
+    sesgo hacia «out» de hasta 5 cm) o «net» (el saque bota en la mitad del sacador sin pasar la red). `line` y
+    `signed_distance_m` son la línea decisiva (`service` / `center`, empate → `service`) y su distancia firmada
+    (positiva dentro); None en `net`. Con `drag_k` la `kind` es nominal (sólo para el escenario de estrés).
+    """
+
+    seed: int
+    fps: float
+    cam: Camera
+    t: np.ndarray
+    ball_xyz: np.ndarray
+    server_half: str  # "near" | "far"
+    server_side: str  # "left" (x < 5) | "right"
+    server_xy: tuple[float, float]
+    box: ServiceBox
+    kind: str  # SERVE_KINDS
+    t_drop_bounce: float
+    drop_bounce_xy: tuple[float, float]
+    t_hit: float
+    hit_xyz: tuple[float, float, float]
+    t_bounce: float
+    bounce_xy: tuple[float, float]
+    call: str  # "in" | "out" | "net"
+    line: str | None
+    signed_distance_m: float | None
+    frames: list[FrameDetections] | None = None
+
+
+def _serve_target(rng, kind: str, box: ServiceBox, server_half: str) -> tuple[float, float]:
+    """Bote objetivo (x, y) de la categoría `kind`. `server_half` sólo se usa en `net`."""
+    far = box.half == "far"
+    inward_x = 1.0 if box.x0 == COURT_WIDTH / 2 else -1.0  # sentido de x hacia dentro desde la central
+    # y permitida para un bote junto a la central: entre red + 1,5 m y línea de saque − 0,3 m
+    y_lo, y_hi = (NET_Y + 1.5, box.y1 - 0.3) if far else (box.y0 + 0.3, NET_Y - 1.5)
+
+    def on_service(u: float) -> tuple[float, float]:  # u > 0: dentro
+        return float(rng.uniform(box.x0 + 0.3, box.x1 - 0.3)), (box.y1 - u if far else box.y0 + u)
+
+    def on_center(u: float) -> tuple[float, float]:
+        return COURT_WIDTH / 2 + inward_x * u, float(rng.uniform(y_lo, y_hi))
+
+    if kind == "net":
+        sg = 1.0 if server_half == "near" else -1.0
+        return float(rng.uniform(0.5, 9.5)), NET_Y - sg * float(rng.uniform(0.5, 3.0))
+    if kind == "near_line":
+        on_serv = rng.integers(2) == 0
+        u = float(rng.uniform(-0.20, 0.20))
+        return on_service(u) if on_serv else on_center(u)
+    if kind == "clear_out":
+        on_serv = rng.integers(2) == 0
+        u = -float(rng.uniform(0.2, 2.0))
+        return on_service(u) if on_serv else on_center(u)
+    # clear_in: dentro a ≥ 0,2 m de las dos líneas y ≥ 1,5 m de la red
+    y_in = (NET_Y + 1.5, box.y1 - 0.2) if far else (box.y0 + 0.2, NET_Y - 1.5)
+    return float(rng.uniform(box.x0 + 0.2, box.x1 - 0.2)), float(rng.uniform(*y_in))
+
+
+def _serve_frames(cam, seed, t, ball_xyz, noise_px, drop):
+    """Detecciones simuladas del saque con el flujo [seed, 3]; `ball = None` si sale de la imagen o queda detrás."""
+    frames = make_frames(cam, t, None, ball_xyz, rng=np.random.default_rng([seed, 3]),
+                         ball_noise_px=noise_px, ball_drop_rate=drop)
+    behind = ((ball_xyz - cam.C) @ cam.R.T)[:, 2] <= 0
+    for fd, bh in zip(frames, behind):
+        b = fd.ball
+        if b is not None and (bh or not (0 <= b.u < cam.width and 0 <= b.v < cam.height)):
+            fd.ball = None
+    return frames
+
+
+def simulate_serve(seed: int, fps: float = 30.0, cam: Camera | None = None, noise_px: float = 1.0,
+                   drop: float = 0.0, detections: bool = True, drag_k: float | None = None) -> Serve:
+    """Un saque por semilla: el sacador suelta la pelota detrás de su línea de saque, bota en su campo, la golpea a
+    la altura de la cintura y el primer bote cae en el campo rival (cuadro diagonal o fuera de él) o, en el 5 % de
+    «net», en el suyo sin pasar la red.
+
+    La verdad sale de `default_rng([seed, 2])` y no depende de `noise_px`, `drop` ni `detections`; las
+    detecciones, de `default_rng([seed, 3])`. Categoría del bote (una sola vez): `net` 5 %, `near_line` 45 %
+    (a ≤ 0,20 m de la línea de saque o de la central), `clear_out` 25 %, `clear_in` 25 %. Sin arrastre el primer
+    contacto tras el golpe es el bote objetivo a 1e-9; con `drag_k` la verdad es el bote real de `simulate_ball`.
+    No se modela la red (un saque que la toca) ni el resto del receptor; el golpe cae en un fotograma exacto.
+    Si no se logra un objetivo en 200 intentos de 50 golpes, `RuntimeError`.
+    """
+    if not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"fps debe ser > 0, no {fps!r}")
+    cam = cam or Camera.default()
+    rng = np.random.default_rng([int(seed), 2])
+    near = rng.integers(2) == 0
+    server_half = "near" if near else "far"
+    left = rng.integers(2) == 0
+    sg = 1.0 if near else -1.0  # +1: el receptor está en y > 10
+    d = float(rng.uniform(0.5, 2.6))
+    x_s = float(rng.uniform(1.0, 4.5) if left else rng.uniform(5.5, 9.0))
+    y_s = d if near else COURT_LENGTH - d
+    server_xy = (x_s, y_s)
+    box = ServiceBox.for_server(server_xy)
+    u_kind = float(rng.random())
+    kind = SERVE_KINDS[next(i for i, c in enumerate(_SERVE_KIND_CUM) if u_kind < c)]
+    drop_xy = (x_s + 0.3, y_s + sg * 0.3)
+
+    built = None
+    for _ in range(_SERVE_TARGETS):
+        b = _serve_target(rng, kind, box, server_half)
+        for _ in range(_SERVE_TRIES):
+            h = float(rng.uniform(1.3, 1.7))
+            ts0, pos0, ev0 = simulate_ball((*drop_xy, h), (0.0, 0.0, 0.0), _SERVE_DROP_S, fps, drag_k=drag_k)
+            bounces0 = [e for e in ev0 if e.kind == "bounce"]
+            if not bounces0:
+                continue
+            cand = np.nonzero((ts0 > bounces0[0].t) & (pos0[:, 2] >= _SERVE_HIT_Z[0])
+                              & (pos0[:, 2] <= _SERVE_HIT_Z[1]))[0]
+            if not len(cand):
+                continue
+            k = int(cand[int(rng.integers(len(cand)))])
+            s = float(rng.uniform(8.0, 22.0))
+            p_h = pos0[k]
+            D = float(np.hypot(b[0] - p_h[0], b[1] - p_h[1]))
+            v = _shot_velocity(p_h, b, D / s)
+            if v is None:
+                continue
+            if kind != "net":
+                nc = _net_cross(p_h, v, sg)
+                if nc is None or nc[1] < NET_HEIGHT + _SERVE_NET_CLEAR:
+                    continue
+            built = (ts0, pos0, bounces0[0], k, p_h, v, D / s)
+            break
+        if built is not None:
+            break
+    if built is None:
+        raise RuntimeError(f"simulate_serve: no se pudo generar el saque de la semilla {seed} ({kind})")
+    _, pos0, bounce0, k, p_h, v, T = built
+    _, pos1, ev1 = simulate_ball(p_h, v, T + _SERVE_TAIL_S, fps, drag_k=drag_k)
+    if kind == "net":  # la red no se modela: se corta en el primer fotograma que cruza y = 10
+        crossed = np.nonzero((pos1[:, 1] - NET_Y) * sg > 0)[0]
+        if len(crossed):
+            pos1 = pos1[: crossed[0] + 1]
+    ball = np.vstack([pos0[:k], pos1])
+    t = np.arange(len(ball)) / fps
+    first = next(e for e in ev1 if e.kind == "bounce")
+    t_hit = k / fps
+    bxy = (float(first.xyz[0]), float(first.xyz[1]))
+    if side_of(bxy[1]) == server_half:  # bota en su propia mitad: no pasa la red
+        call, line, sd = "net", None, None
+    else:
+        ds, dc = box.distances(bxy)
+        line, sd = ("service", ds) if ds <= dc else ("center", dc)
+        call = "in" if ds >= 0 and dc >= 0 else "out"
+    frames = _serve_frames(cam, int(seed), t, ball, noise_px, drop) if detections else None
+    return Serve(seed=int(seed), fps=float(fps), cam=cam, t=t, ball_xyz=ball, server_half=server_half,
+                 server_side="left" if left else "right", server_xy=server_xy, box=box, kind=kind,
+                 t_drop_bounce=float(bounce0.t), drop_bounce_xy=(float(bounce0.xyz[0]), float(bounce0.xyz[1])),
+                 t_hit=float(t_hit), hit_xyz=tuple(float(c) for c in p_h), t_bounce=float(t_hit + first.t),
+                 bounce_xy=bxy, call=call, line=line, signed_distance_m=None if sd is None else float(sd),
+                 frames=frames)
