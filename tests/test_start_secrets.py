@@ -29,7 +29,6 @@ SCRIPT = REPO / "docker" / "runpod_start.sh"
 RUNPOD_S = "rpa_SENTINEL_RUNPOD_KEY_0001"
 TS_S = "tskey-auth-SENTINEL_TS_0002"
 SENTINELS = (RUNPOD_S, TS_S)
-HOST_KEY = "ssh_host_ed25519_key"
 WAIT_S = 120.0  # tope de la espera del trabajo y de la prueba: >= 10x lo medido (unos segundos)
 IS_LINUX = Path("/proc/self/environ").exists()
 
@@ -157,9 +156,7 @@ def run_start(tmp: Path, script_text: str, *, with_ts: bool = True, with_job: bo
     base = tmp / "t"  # sin espacios: el volcado de Linux busca este directorio en argv y environ
     base.mkdir()
     (base / "log").mkdir()
-    (base / "etc" / "ssh").mkdir(parents=True)  # /etc/ssh falso con una clave de host de prueba (T-226)
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(base / "etc" / "ssh" / HOST_KEY)],
-                   check=True)
+    (base / "etc" / "ssh").mkdir(parents=True)  # /etc/ssh falso y vacío, como la imagen de T-256 (sin claves)
     script = make_script(base, script_text)
     bindir, dump = make_fakes(base)
     pod = base / "pod"
@@ -255,15 +252,20 @@ def test_sc5_ningun_centinela_en_salidas_logs_ni_cola(full):
 
 
 def test_t226_sc5_la_clave_privada_de_host_se_guarda_y_no_sale_en_salidas_ni_logs(full):
-    priv = full.base / "etc" / "ssh" / HOST_KEY
-    saved = full.pod / "ssh_host_keys" / HOST_KEY
-    assert saved.read_bytes() == priv.read_bytes()  # primer arranque: se guardó la del contenedor
-    body = [ln for ln in priv.read_text().splitlines() if ln and not ln.startswith("-----")]
+    names = ("ssh_host_ecdsa_key", "ssh_host_ed25519_key", "ssh_host_rsa_key")
+    saved_dir = full.pod / "ssh_host_keys"
+    assert sorted(p.name for p in saved_dir.iterdir()) == sorted(names)  # primer arranque: se generaron y guardaron
+    body = []
+    for n in names:
+        priv = full.base / "etc" / "ssh" / n
+        assert priv.read_bytes() == (saved_dir / n).read_bytes() and (priv.stat().st_mode & 0o777) == 0o600
+        body += [ln for ln in priv.read_text().splitlines() if ln and not ln.startswith("-----")]
     assert body
     seen = [full.stdout, full.stderr]
     for p in [*full.pod.rglob("*"), *(full.base / "log").rglob("*")]:
-        if p.is_file() and p != saved:
+        if p.is_file() and p.parent != saved_dir:
             seen.append(p.read_text(errors="replace"))
+    assert not any("+---[" in txt for txt in seen)
     assert not any(ln in txt for txt in seen for ln in body)
 
 
