@@ -82,6 +82,24 @@ def test_sc2_triangulation_without_noise_is_exact(name):
     assert np.linalg.norm(e, axis=1).max() < 1e-6
 
 
+def test_e3_interpolation_compensates_a_known_delay():
+    """E3: con σ = 0 y Δ = 20 ms la interpolación (pesos Δ·fps y 1 − Δ·fps) deja un error pequeño y sin ella es
+    claramente mayor; intercambiar los pesos lo rompe."""
+    r = rally(3)
+    cam1 = Camera.default()
+    cam2 = t266.opposite(cam1)
+    (_, pc1), (_, pc2) = t266.setup(cam1), t266.setup(cam2)
+    ks, _ = t266.flight_frames(r)
+    noise = np.zeros((len(ks), 3, 2))
+    args = (r.ball_xyz, ks, r.fps, (cam1, cam2), (pc1.P, pc2.P), noise, 0.0, 0.020)
+    e_i, ok_i = t266.ball_errors(*args, interp=True)
+    e_n, ok_n = t266.ball_errors(*args)
+    assert ok_i.sum() > 50 and ok_n.sum() > 50
+    n_i, n_n = np.linalg.norm(e_i, axis=1), np.linalg.norm(e_n, axis=1)
+    assert np.median(n_i) < 0.02 and n_i.max() < 0.05
+    assert np.median(n_n) > 0.10 and np.median(n_n) > 5 * np.median(n_i)
+
+
 def test_sc2_triangulate_recovers_point_from_two_views():
     cam1 = Camera.default()
     cam2 = t266.opposite(cam1)
@@ -148,9 +166,16 @@ def test_sc4_overlap_fraction_and_volumetric_body():
     assert t266.overlap_fraction(box, (0.0, 0.0, 2.0, 10.0)) < 0.30 <= t266.overlap_fraction(box, (0.0, 0.0, 4.0, 10.0))
     # con el cuerpo volumétrico del estudio el orden de profundidad no cambia
     c1 = Camera.default()
-    b = t266.bodies(0)
-    f = t266.cover_fractions(c1, {"P1": (5.0, 13.0), "P3": (5.0, 15.0)}, {"P1": b["P1"], "P3": b["P3"]})
-    assert f["P3"] > 0.3 and f["P1"] == 0.0
+    b = {"P1": {**t266.BODY, "paddle_side": 1}, "P3": {**t266.BODY, "paddle_side": 1}}
+    c2 = t266.opposite(c1)
+    pts = {"P1": (5.0, 13.0), "P3": (5.0, 15.0)}
+    f = t266.cover_fractions(c1, pts, {"P1": b["P1"], "P3": b["P3"]})
+    g = t266.cover_fractions(c2, pts, {"P1": b["P1"], "P3": b["P3"]})
+    assert f["P3"] == pytest.approx(0.713, abs=1e-3) and f["P1"] == 0.0
+    assert g["P1"] == pytest.approx(0.454, abs=1e-3) and g["P3"] == 0.0
+    # con τ = 0,50 la cámara 1 ocluye y la 2 no, también con el cuerpo volumétrico
+    assert t266.occluded(c1, pts, {"P1": b["P1"], "P3": b["P3"]}, 0.50) == {"P3"}
+    assert t266.occluded(c2, pts, {"P1": b["P1"], "P3": b["P3"]}, 0.50) == set()
 
 
 def test_sc4_feet_behind_net():
