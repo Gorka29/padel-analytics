@@ -37,10 +37,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Ampliación (T-038):** sólo con bbox, el punto de apoyo se obtiene con una plantilla autosimulada (caja de
   `w × BODY_DEPTH × h` alineada con la pista, tamaño reescalado con los lados no recortados, punto fijo sobre el corte
   de la base), proyectada con una proyección híbrida: suelo con la homografía y sólo la dirección vertical de la cámara
-  recuperada. Sustituye a `_unclip` (cuerpo fijo de 1,8 × 0,7 m) y corrige roll, cámara oblicua y recortes. Con un
-  solo tobillo, la y del tobillo en pista (a su altura) se corta con la recta de planta que va del centro óptico a ese
-  punto. Del bbox sólo se usa el azimut. Si la recta es casi paralela a la línea de fondo, se usa el eje vertical por
-  ese punto. Con dos tobillos, el camino por defecto no cambia; la fusión de la altura
+  recuperada. Sustituye a `_unclip` (cuerpo fijo de 1,8 × 0,7 m) y corrige roll, cámara oblicua y recortes. Un tobillo
+  usa el eje vertical que pasa por ese punto, en la fila v del tobillo. Con la cámara en esquina, eso deja ~6,5 cm de
+  media, un límite medido. Se descartó cortar con la y del tobillo en pista porque amplifica la zancada hasta 3×. Con
+  dos tobillos, el camino por defecto no cambia; la fusión de la altura
   del tobillo con la base del bbox existe como opción (`fuse_bbox_base`, apagada por defecto, como `swap_geo` en
   ADR-025 y `drag_k` en ADR-028) y se enciende sólo con medida en datos reales (T-039). Límites anotados: pala extendida
   sólo con bbox (≈ 26 cm, el bbox no dice el lado) y guiñada del cuerpo.
