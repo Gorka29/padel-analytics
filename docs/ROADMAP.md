@@ -2716,7 +2716,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   30000/1001 fps, y el test exige el primer y el último fotograma de cada clip dentro de ±1 del inicio − margen y del
   fin + margen. Los tests con ffmpeg real siguen la pauta de `tests/test_video.py` (en el CI nunca se saltan; en
   local sin ffmpeg, se saltan con motivo); (d) se prueba sin ffmpeg en el `PATH`.
-- [ ] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
+- [x] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
   Para cada punto de T-022: quién lo gana y, según la causa del fin y el último golpe (T-021), si es winner o error
