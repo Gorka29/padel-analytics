@@ -44,7 +44,7 @@ setup_host_keys() {
   local saved="$1" etc="$2" f b tmp
   local -a keys=()
   if [ -e "$saved" ] && [ ! -d "$saved" ]; then
-    echo "gpuq: aviso: $saved no es un directorio; claves de host del contenedor sin guardar"
+    echo "gpuq: aviso: $saved no es un directorio; no se guardan claves de host (si /etc/ssh no tiene, quedarán unas temporales)"
     return 1
   fi
   if [ -d "$saved" ]; then
@@ -77,7 +77,7 @@ setup_host_keys() {
   for f in "${keys[@]}"; do
     b="$(basename "$f")"
     if ! install -m 600 "$f" "$tmp/$b" || ! ssh-keygen -y -P '' -f "$tmp/$b" >"$tmp/$b.pub" 2>/dev/null; then
-      echo "gpuq: aviso: la clave de host guardada $b no es válida; quedan las del contenedor"
+      echo "gpuq: aviso: la clave de host guardada $b no es válida; no se instala ninguna guardada (si /etc/ssh no tiene, quedarán unas temporales)"
       rm -rf "$tmp"
       return 1
     fi
