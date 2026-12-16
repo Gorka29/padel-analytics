@@ -162,10 +162,23 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `player`. Con una ambigüedad declarada (un solo bote del receptor, fin sin eventos ni pelota, `no_hit_long` sin
   candidato, eventos incoherentes) o mitad o pareja desconocida, el ganador es `unknown`, nunca se adivina. Los
   supuestos físicos (restitución, cota de altura del golpe, caída desde la red) sólo eligen entre hipótesis de fecha y
-  nunca salen como medidas; la presencia de pelota sólo desempata «fuera» frente a «pérdida», nunca fecha un fin. —
-  `src/padel/analytics/points.py`; T-022. — Violación: un ganador emitido en una ambigüedad declarada, una altura o
-  velocidad 3D en la salida, un fin fechado con la última pelota vista, umbrales en fotogramas, cambiar los segmentos
-  de T-026 o leer `sim_truth`.
+  nunca salen como medidas; la presencia de pelota sólo desempata «fuera» frente a «pérdida», nunca fecha un fin. El
+  punto lleva su último golpe tal como lo reprodujo la detección (`last_hit_t` sólo si es un golpe detectado y válido,
+  `None` si es inferido; `last_hit_half` su mitad), sin que eso cambie segmentos, fines, causas, ganadores ni reglas. —
+  `src/padel/analytics/points.py`; T-022, T-267. — Violación: un ganador emitido en una ambigüedad declarada, una
+  altura o velocidad 3D en la salida, un fin fechado con la última pelota vista, umbrales en fotogramas, cambiar los
+  segmentos de T-026, un `last_hit_t` de un golpe inferido o leer `sim_truth`.
+- **Winners y errores** — la atribución de un punto sale sólo de la causa, la pareja ganadora, la mitad que pierde y
+  el último golpe de T-022 y del jugador que T-021 asigna a ese golpe, con la tabla cerrada `KIND_OF_CAUSE`
+  (`double_bounce` → winner del último golpeador; `net`, `out`, `direct_wall` → error del último golpeador). Con
+  punto `unknown`, último golpe inferido, mitad del golpe o pareja del jugador que no casan con la causa, golpes
+  simultáneos de jugadores distintos o golpe sin jugador, el punto queda «sin atribuir» con un motivo de la lista
+  cerrada `UNATTRIBUTED_REASONS`, nunca con un compañero elegido; `n_points = n_attributed + Σ unattributed`. Los no
+  atribuidos no suman a nadie y el total de una pareja es la suma de sus dos jugadores. Entradas de eventos distintos
+  (golpe de T-022 que no está en los golpes de T-021) fallan cerradas. Error forzado / no forzado no se distingue. —
+  `src/padel/analytics/winners.py`; T-267. — Violación: adivinar el jugador de un golpe inferido, atribuir un punto
+  `unknown`, corregir la pareja ante un `team_mismatch`, leer `BallEvent.player`, `padel.sim` o `sim_truth`, un no
+  atribuido que suma, o un total de pareja distinto de la suma de sus jugadores.
 - **Marcador propuesto y revisión humana** — el marcador es una propuesta (ADR-009): se recalcula entero desde el JSON
   de puntos de T-022 (`points_to_dict`), el formato declarado y las correcciones de una persona, sin RNG ni reloj
   (misma entrada, mismos bytes). Un punto con ganador `unknown` o con regla de `LOW_CONFIDENCE_RULES` queda «a revisar»
@@ -392,13 +405,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   un motivo sube la menor; quitar, renombrar o cambiar significado o unidad, la mayor) y nada de hora de reloj, rutas
   ni host: misma entrada, mismos bytes. Se serializa con `allow_nan=False`; un NaN de un módulo es un error, nunca un
   `null`. Una sección sin datos (jugador ausente todo el partido, sin eventos de pelota) es `null`, nunca ceros, y todo
-  `null` fuera de los registros de golpe (que siguen la regla de T-021) tiene una entrada en `missing` con un motivo de
-  la lista cerrada `REASONS`. El Markdown se genera sólo desde el JSON: «—» ⇔ `null`, velocidades de jugador «en el
+  `null` fuera de los registros de golpe (que siguen la regla de T-021) y de los registros de punto (`/points/points/`,
+  que siguen la de T-022/T-267) tiene una entrada en `missing` con un motivo de la lista cerrada `REASONS`. El informe
+  se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
+  contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON: «—» ⇔ `null`, velocidades de jugador «en el
   suelo», de pelota «horizontal media estimada», cobertura «aproximada» con su nota de sobrestimación. —
   `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015. — Violación: una cifra
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
-  donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, o un Markdown que
-  lee los módulos en vez del JSON.
+  donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
+  versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
 - **Perfil acumulado de jugador** — el perfil sólo lee informes de partido JSON que pasan `validate_report` (nunca
   los módulos de estadística) y una correspondencia completa P1–P4 → nombre por partido (falta, sobra o se repite
   un id o un nombre: error, nunca se adivina ni se normaliza un nombre). Copia cada valor del informe tal cual a la
