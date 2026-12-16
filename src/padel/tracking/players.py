@@ -88,6 +88,11 @@ INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 
 
 PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
 PERSON_HEIGHT = 1.8  # m
+# Supuestos de cuerpo de `ground_position` (T-038; la fusión con los tobillos se decide con datos reales en T-039):
+BODY_DEPTH = 0.04  # m: fondo supuesto del cuerpo en la plantilla (no se observa con el bbox; recalibrable en T-039)
+ANKLE_FUSE_GAIN = 0.5  # fracción de (z_b − ANKLE_HEIGHT) que se aplica a la altura del tobillo (fusión opcional)
+ANKLE_FUSE_CAP = 0.03  # m: tope de esa corrección (rango físico del tobillo: 5 a 11 cm)
+_BBOX_ITERS = 4  # iteraciones de la autosimulación de `_bbox_ground`
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
 EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
 _GEO_DEG = 2  # T-253: grado del polinomio de los ajustes de la corrección geométrica
@@ -100,31 +105,13 @@ def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
     return cam.project([[x - w, y, 0.0], [x + w, y, 0.0], [x - w, y, h], [x + w, y, h]])
 
 
-def _unclip(x1: float, y1: float, x2: float, y2: float, calib: CourtCalibration, cam: PinholeCamera
-            ) -> tuple[float, float, float, float]:
-    """Si el bbox toca el borde lateral o el superior de la imagen, su centro está sesgado: se
-    reconstruye el lado cortado desde el visible con el tamaño de una persona típica en esa
-    posición (dos iteraciones: posición estimada → tamaño → posición). Supone 1,8 × 0,7 m: con
-    otros tamaños el error en las esquinas cercanas recortadas llega a ~19 cm (T-007)."""
-    w_img, _ = calib.image_size
-    left, right = x1 <= EDGE_PX, x2 >= w_img - EDGE_PX
-    top = y1 <= EDGE_PX
-    if left == right and not top:
-        return x1, y1, x2, y2
-    a, b, c = x1, y1, x2
-    for _ in range(2):
-        box = _person_box_uv(cam, _foot_from_bbox(a, b, c, y2, cam, calib))
-        width = float(box[:, 0].max() - box[:, 0].min())
-        if left != right:
-            a, c = (x2 - width, x2) if left else (x1, x1 + width)
-        if top:
-            b = min(y1, float(box[:, 1].min()))
-    return a, b, c, y2
-
-
 def _axis_u(x1, y1, x2, y2, v: float, cam: PinholeCamera) -> float:
     """u del eje vertical del jugador (recta centro del bbox – punto de fuga) a la altura v."""
-    uc, vc = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    return _axis_through((x1 + x2) / 2.0, (y1 + y2) / 2.0, v, cam)
+
+
+def _axis_through(uc: float, vc: float, v: float, cam: PinholeCamera) -> float:
+    """u en la fila v de la recta vertical de la imagen que pasa por (uc, vc) (hacia el punto de fuga)."""
     vp = cam.vertical_vanishing_point()
     if abs(vp[2]) > 1e-12 and abs(vp[1] / vp[2] - vc) > 1e-6:
         vu, vv = vp[0] / vp[2], vp[1] / vp[2]
@@ -151,37 +138,154 @@ def _at_height(calib: CourtCalibration, cam: PinholeCamera, uv, z: float) -> np.
     return g + (cam.C[:2] - g) * (z / cam.C[2])
 
 
+def _ground_P(calib: CourtCalibration, cam: PinholeCamera) -> np.ndarray:
+    """Proyección híbrida 3 × 4 (T-038): suelo exacto con la homografía y, de la cámara recuperada, sólo la
+    dirección vertical (columna z de `cam.P`). α pone la homografía en la escala de `cam.P` (mínimos
+    cuadrados). Mismo principio que `_at_height` (ADR-005): el supuesto de punto principal centrado sólo
+    afecta a lo vertical."""
+    H = calib.H_court2img
+    B = cam.P[:, [0, 1, 3]]
+    alpha = float((H * B).sum() / (H * H).sum())
+    return np.c_[alpha * H[:, 0], alpha * H[:, 1], cam.P[:, 2], alpha * H[:, 2]]
+
+
+def _template_bbox(P: np.ndarray, calib: CourtCalibration, G, w: float, h: float) -> tuple[float, float, float, float]:
+    """Bbox previsto, recortado a la imagen, de la plantilla `w × BODY_DEPTH × h` con la base centrada en G
+    (ancho en x, fondo en y: jugador mirando a la red)."""
+    gx, gy = float(G[0]), float(G[1])
+    pts = np.array([[gx + sx * w / 2, gy + sy * BODY_DEPTH / 2, z, 1.0]
+                    for z in (0.0, h) for sx in (-1, 1) for sy in (-1, 1)])
+    uvw = pts @ P.T
+    uv = uvw[:, :2] / uvw[:, 2:3]
+    W, H = calib.image_size
+    x1, x2 = np.clip([uv[:, 0].min(), uv[:, 0].max()], 0.0, W)
+    y1, y2 = np.clip([uv[:, 1].min(), uv[:, 1].max()], 0.0, H)
+    return float(x1), float(y1), float(x2), float(y2)
+
+
+def _bbox_ground(bbox, calib: CourtCalibration, cam: PinholeCamera) -> np.ndarray:
+    """Punto de apoyo (x, y) sólo con el bbox, por autosimulación de una plantilla (T-038).
+
+    `F(bbox)` es el corte de la base con el eje vertical por el centro del bbox. Ese centro no es el eje del
+    cuerpo si la caja no es simétrica (alabeo, cámara oblicua, recorte). Se busca el G cuya plantilla, proyectada
+    y recortada como el observado, da el mismo `F`: G ← G + (T − F(previsto(G))) con T = F(observado). El tamaño
+    de la plantilla se reescala con los lados no recortados (si no, 1,8 × 0,7 m). Con algo no finito o una
+    corrección total > 1 m devuelve T (el método anterior sin reconstrucción). El fondo del cuerpo no se observa:
+    se supone `BODY_DEPTH`. La pala extendida mueve el centro de la caja a un lado desconocido: límite físico."""
+    x1, y1, x2, y2 = bbox
+    T = _foot_from_bbox(x1, y1, x2, y2, cam, calib)
+    W = calib.image_size[0]
+    left, right, top = x1 <= EDGE_PX, x2 >= W - EDGE_PX, y1 <= EDGE_PX
+    side = left or right
+    P = _ground_P(calib, cam)
+    G = np.array(T, float)
+    w, h = PERSON_WIDTH, PERSON_HEIGHT
+    ratio = PERSON_WIDTH / PERSON_HEIGHT
+    with np.errstate(all="ignore"):
+        for _ in range(_BBOX_ITERS):
+            px1, py1, px2, py2 = _template_bbox(P, calib, G, w, h)
+            if (not top and not py2 - py1 > 0) or (not side and not px2 - px1 > 0):
+                return T  # la plantilla cae fuera de la imagen: sin tamaño que reescalar
+            if not top:
+                h *= (y2 - y1) / (py2 - py1)
+            if not side:
+                w *= (x2 - x1) / (px2 - px1)
+            if side and not top:
+                w = ratio * h
+            elif top and not side:
+                h = w / ratio
+            elif top and side:
+                w, h = PERSON_WIDTH, PERSON_HEIGHT
+            pb = _template_bbox(P, calib, G, w, h)
+            G = G + (T - _foot_from_bbox(*pb, cam, calib))
+            if not np.all(np.isfinite(G)) or not np.isfinite(w * h):
+                return T
+    if float(np.linalg.norm(G - T)) > 1.0:
+        return T
+    return G
+
+
+def _axis_u_through(calib: CourtCalibration, cam: PinholeCamera, G, v: float) -> float:
+    """u, en la fila v, del eje vertical de la imagen que pasa por el punto del suelo G (recta imagen de G y
+    punto de fuga de las verticales, como `_axis_u`)."""
+    q = calib.to_image(G)[0]
+    return _axis_through(float(q[0]), float(q[1]), v, cam)
+
+
+def _ankle_height_from_base(calib: CourtCalibration, cam: PinholeCamera, good, y2: float) -> float | None:
+    """Altura z_b del tobillo coherente con la base del bbox (`y2`), sólo con la homografía y el centro óptico C.
+
+    g = punto medio de los tobillos llevado al suelo. El pie está en la recta de suelo C→g; se toma el G_v de
+    esa recta cuya base de plantilla (G ± PERSON_WIDTH/2 en x, z = 0) tiene su v máxima en `y2` (corte de la recta
+    imagen del eje con v = objetivo, y corrección del objetivo con el desfase de la esquina más baja). De ahí:
+    z_b = C_z · (1 − proyección de (G_v − C) sobre (g − C) / |g − C|²). None si algo no es finito."""
+    g = calib.to_court(good).mean(axis=0)
+    c, cz = cam.C[:2], float(cam.C[2])
+    n = float(np.linalg.norm(g - c))
+    if not n > 1e-6 or not cz > 0:
+        return None
+    a = g + (c - g) * (ANKLE_HEIGHT / cz)
+    qa, qg = calib.to_image(np.array([a, g]))
+    dv = qg[1] - qa[1]
+    if not abs(dv) > 1e-9:
+        return None
+    hw = PERSON_WIDTH / 2
+
+    def cut(target: float) -> np.ndarray:
+        return calib.to_court(qa + (qg - qa) * ((target - qa[1]) / dv))[0]
+
+    Gv = cut(y2)
+    vs = calib.to_image(np.array([[Gv[0] - hw, Gv[1]], [Gv[0] + hw, Gv[1]], Gv]))[:, 1]
+    Gv = cut(y2 - (vs[:2].max() - vs[2]))
+    z_b = cz * (1.0 - float((Gv - c) @ (g - c)) / n / n)
+    return z_b if np.isfinite(z_b) else None
+
+
 def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeCamera | None = None,
-                    min_kp_conf: float = 0.5) -> np.ndarray | None:
+                    min_kp_conf: float = 0.5, *, fuse_bbox_base: bool = False) -> np.ndarray | None:
     """Posición en pista (x, y) del punto de apoyo de un jugador detectado, o None si no es
     fiable (bbox recortado por abajo: los pies están fuera de la imagen).
 
-    Con la cámara (calibración con `image_size`, ADR-005):
+    Con la cámara (calibración con `image_size`, ADR-005, T-038):
       1. dos tobillos fiables → su punto medio a la altura del tobillo (`ANKLE_HEIGHT`, 8 cm;
-         proyectarlos al suelo los alejaría ~27 cm en el fondo lejano). Sensibilidad: si el
-         tobillo real está a 5 u 11 cm el error medio es ~7 cm (máx. 12 cm al fondo);
-      2. un solo tobillo fiable → su altura v en la imagen y la u del eje vertical del jugador
-         (un tobillo está ~13 cm a un lado del centro);
-      3. sin tobillos → el eje vertical del jugador (centro del bbox – punto de fuga de las
-         verticales) corta la base del bbox en el pie; bbox recortado a un lado o arriba → se
-         reconstruye con el tamaño de una persona típica.
-    Sin cámara se usa el método antiguo (homografía del `foot_point()`, sesgado).
+         proyectarlos al suelo los alejaría ~27 cm en el fondo lejano). Con la configuración por defecto
+         es exactamente `_at_height(..., ANKLE_HEIGHT).mean(axis=0)`. Sensibilidad: si el tobillo real está
+         a 5 u 11 cm el error medio es ~6,8 cm (máx. ~12 cm). Con `fuse_bbox_base=True` (APAGADO por defecto;
+         decide T-039 con datos reales) y el bbox no recortado, la altura del tobillo se corrige con la base
+         del bbox (`_ankle_height_from_base`; ganancia `ANKLE_FUSE_GAIN`, tope `ANKLE_FUSE_CAP`): < 5 cm
+         también con el tobillo a 5 u 11 cm o con el cuerpo de 0,3 m de fondo, en `padel.sim`;
+      2. un solo tobillo fiable → su altura v en la imagen y la u del eje vertical que pasa por el punto de
+         apoyo `_bbox_ground` (un tobillo está ~13 cm a un lado del centro);
+      3. sin tobillos → `_bbox_ground`: autosimulación de una plantilla de persona (tamaño de los lados
+         visibles si el bbox está recortado a un lado o arriba, `BODY_DEPTH` de fondo) para que el alabeo,
+         la cámara oblicua y los recortes no sesguen el eje vertical del bbox.
+    Supuestos: jugador de pie mirando a la red, cámara sin distorsión. Límites físicos medidos en `padel.sim`
+    (T-038): con la pala extendida 0,6 m sólo con bbox el error medio es ~26 cm (el bbox no dice de qué lado
+    está la pala; no se elige lado con ninguna constante); el fondo del cuerpo no se observa con el bbox.
+    El suelo siempre con la homografía. Sin cámara se usa el método antiguo (homografía del `foot_point()`).
     """
     if cam is None:
         return calib.to_court(det.foot_point())[0]
     x1, y1, x2, y2 = det.bbox
-    if y2 >= calib.image_size[1] - EDGE_PX:
+    W, H = calib.image_size
+    if y2 >= H - EDGE_PX:
         return None  # pies fuera de la imagen: cualquier estimación sería de metros
-    x1, y1, x2, y2 = _unclip(x1, y1, x2, y2, calib, cam)
     kps = det.keypoints
     if kps is not None and len(kps) >= 17:
         good = [(u, v) for u, v, c in (kps[15], kps[16]) if c >= min_kp_conf]
         if len(good) == 2:
-            return _at_height(calib, cam, good, ANKLE_HEIGHT).mean(axis=0)
+            z = ANKLE_HEIGHT
+            if fuse_bbox_base and not (x1 <= EDGE_PX or x2 >= W - EDGE_PX or y1 <= EDGE_PX):
+                z_b = _ankle_height_from_base(calib, cam, good, y2)
+                if z_b is not None:
+                    z = ANKLE_HEIGHT + ANKLE_FUSE_GAIN * float(
+                        np.clip(z_b - ANKLE_HEIGHT, -ANKLE_FUSE_CAP, ANKLE_FUSE_CAP))
+            return _at_height(calib, cam, good, z).mean(axis=0)
         if len(good) == 1:
             v = good[0][1]
-            return _at_height(calib, cam, [(_axis_u(x1, y1, x2, y2, v, cam), v)], ANKLE_HEIGHT)[0]
-    return _foot_from_bbox(x1, y1, x2, y2, cam, calib)
+            Gb = _bbox_ground((x1, y1, x2, y2), calib, cam)
+            return _at_height(calib, cam, [(_axis_u_through(calib, cam, Gb, v), v)], ANKLE_HEIGHT)[0]
+    return _bbox_ground((x1, y1, x2, y2), calib, cam)
 
 
 @dataclass
