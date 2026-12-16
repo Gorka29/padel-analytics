@@ -2710,7 +2710,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036)
   El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
   que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
-- [ ] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
+- [x] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
   la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm
   (máx. 11); cámara en esquina → 19 cm (máx. 27); tobillo a 5 u 11 cm en vez de 8 → ~7 cm (máx. 12);
@@ -2740,6 +2740,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     cambiar el comportamiento por defecto.
   La guiñada del cuerpo (45° y 90°) se mide y se anota en `docs/progress/T-038.md` sin umbral, y no abre tarea por ahora.
   Si al implementar alguna cifra no cumple, el desarrollador vuelve al PO con la medida.
+  Resultado (2026-12-16, `docs/progress/T-038.md`): todas las variantes cumplen. Medias en rejilla R: fondo 0,3 m
+  bb 13,62 cm / kp on 3,39; pala bb 25,81 (techo 26) con los dos lados; tobillo 5 y 11 cm kp on 3,39 y 3,43 (off 6,77
+  y 6,84, sin umbral); roll ±5° bb 2,07; cuerpos recortados bb 7,68 y 5,13; cámara en esquina bb 1,32; nominal kp 0,00 y
+  bb máx. 3,43. Guiñada 45°/90° sólo bbox: 24,05 y 34,55 cm (sin umbral). Tests nuevos ≈ 5 s.
 
 
 ## F5 — Orquestación y tiempo real (en espera)
