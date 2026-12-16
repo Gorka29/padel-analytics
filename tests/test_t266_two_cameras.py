@@ -111,3 +111,119 @@ def test_sc3_flight_frames_and_parabola(seed):
     assert np.abs(nxt - X[ks + 1]).max() < 1e-9
     assert np.abs(prv - X[ks - 1]).max() < 1e-9
     assert np.abs(t266.ball_at(X, ks, 0.0, r.fps) - X[ks]).max() == 0.0
+
+
+# ---------------------------------------------------------------- SC4
+
+NOMINAL = {"height": 1.8, "width": 0.7}  # sin fondo ni pala: la fracción tapada medida por el TL (0,695 / 0,393)
+
+
+def _occ(cam, pts, tau, body=NOMINAL):
+    xys = dict(pts)
+    return t266.occluded(cam, xys, {n: body for n in xys}, tau)
+
+
+def test_sc4_occlusion_depends_on_the_camera_side():
+    c1 = Camera.default()
+    c2 = t266.opposite(c1)
+    pts = {"near": (5.0, 13.0), "far": (5.0, 15.0)}  # «near/far» respecto de la cámara 1
+    f1 = t266.cover_fractions(c1, pts, {n: NOMINAL for n in pts})
+    f2 = t266.cover_fractions(c2, pts, {n: NOMINAL for n in pts})
+    assert f1["far"] == pytest.approx(0.695, abs=1e-3) and f1["near"] == 0.0
+    assert f2["near"] == pytest.approx(0.393, abs=1e-3) and f2["far"] == 0.0
+    assert _occ(c1, pts, 0.30) == {"far"}
+    assert _occ(c2, pts, 0.30) == {"near"}
+    assert _occ(c1, pts, 0.50) == {"far"}
+    assert _occ(c2, pts, 0.50) == set()  # 0,393 < 0,5
+    apart = {"a": (2.0, 12.0), "b": (8.0, 15.0)}
+    assert _occ(c1, apart, 0.30) == set() and _occ(c2, apart, 0.30) == set()
+
+
+def test_sc4_overlap_fraction_and_volumetric_body():
+    box = (0.0, 0.0, 10.0, 10.0)
+    assert t266.overlap_fraction(box, (0.0, 0.0, 2.0, 10.0)) == pytest.approx(0.2)
+    assert t266.overlap_fraction(box, (0.0, 0.0, 4.0, 10.0)) == pytest.approx(0.4)
+    assert t266.overlap_fraction(box, (20.0, 0.0, 30.0, 10.0)) == 0.0
+    # el 20 % no es oclusión y el 40 % sí con τ = 0,30
+    assert t266.overlap_fraction(box, (0.0, 0.0, 2.0, 10.0)) < 0.30 <= t266.overlap_fraction(box, (0.0, 0.0, 4.0, 10.0))
+    # con el cuerpo volumétrico del estudio el orden de profundidad no cambia
+    c1 = Camera.default()
+    b = t266.bodies(0)
+    f = t266.cover_fractions(c1, {"P1": (5.0, 13.0), "P3": (5.0, 15.0)}, {"P1": b["P1"], "P3": b["P3"]})
+    assert f["P3"] > 0.3 and f["P1"] == 0.0
+
+
+def test_sc4_feet_behind_net():
+    c1 = Camera.default()
+    c2 = t266.opposite(c1)
+    assert t266.feet_behind_net(c1, (5.0, 10.3))  # pegado a la red por el lado lejano: tapado en la cámara 1
+    assert not t266.feet_behind_net(c1, (5.0, 18.0))
+    assert not t266.feet_behind_net(c1, (5.0, 5.0))  # mismo lado que la cámara
+    assert t266.feet_behind_net(c2, (5.0, 9.7))
+    assert not t266.feet_behind_net(c2, (5.0, 15.0))
+
+
+# ---------------------------------------------------------------- SC5
+
+
+def _grid():
+    return [(float(x), float(y)) for x in np.linspace(0.5, 9.5, 5) for y in np.linspace(10.5, 19.5, 5)]
+
+
+@pytest.mark.parametrize("keypoints", [True, False])
+def test_sc5_second_camera_chain_is_symmetric(keypoints):
+    c1 = Camera.default()
+    c2 = t266.opposite(c1)
+    cal1, pc1 = t266.setup(c1)
+    cal2, pc2 = t266.setup(c2)
+    worst, n = 0.0, 0
+    for side in (1, -1):
+        b1 = {**t266.BODY, "paddle_side": side}
+        b2 = {**t266.BODY, "paddle_side": -side}
+        for xy in _grid():
+            g1 = t266.locate(t266.detect(c1, xy, b1, keypoints=keypoints), cal1, pc1)
+            xy2 = S @ np.array([xy[0], xy[1], 0.0]) + B
+            g2 = t266.locate(t266.detect(c2, tuple(xy2[:2]), b2, keypoints=keypoints), cal2, pc2)
+            assert (g1 is None) == (g2 is None)
+            if g1 is None:
+                continue
+            exp = (S @ np.array([g1[0], g1[1], 0.0]) + B)[:2]
+            worst = max(worst, float(np.linalg.norm(g2 - exp)))
+            n += 1
+    assert n > 40
+    assert worst < 1e-6
+
+
+def test_sc5_noise_is_applied_after_projection_and_keeps_conf():
+    c1 = Camera.default()
+    b = {**t266.BODY, "paddle_side": 1}
+    clean = t266.detect(c1, (5.0, 15.0), b)
+    z = np.random.default_rng(1).normal(size=38)
+    noisy = t266.detect(c1, (5.0, 15.0), b, sigma=1.0, noise=z)
+    assert np.allclose(np.array(noisy.bbox), np.array(clean.bbox) + z[:4], atol=1e-9)
+    assert [k[2] for k in noisy.keypoints] == [k[2] for k in clean.keypoints]
+    assert noisy.keypoints[15][0] == pytest.approx(clean.keypoints[15][0] + z[4 + 30])
+    assert t266.detect(c1, (5.0, 15.0), b, keypoints=False).keypoints is None
+    assert t266.bodies(3) == t266.bodies(3)
+
+
+# ---------------------------------------------------------------- SC6
+
+
+def test_sc6_choose_camera_by_estimated_position():
+    c1, c2 = np.array([5.0, -3.0]), np.array([5.0, 23.0])
+    g = np.array([5.0, 18.0])
+    assert t266.choose_camera(g, g, c1, c2) == (pytest.approx(g), 1, False)
+    far_from_2 = np.array([5.0, 2.0])
+    assert t266.choose_camera(far_from_2, far_from_2, c1, c2)[1:] == (0, False)
+    mid = np.array([5.0, 10.0])
+    assert t266.choose_camera(mid, mid, c1, c2)[1:] == (0, False)  # empate → cámara 1
+    # la elegida (cámara 2) no da posición: se usa la otra y se cuenta
+    got, cam, fb = t266.choose_camera(g, None, c1, c2)
+    assert (cam, fb) == (0, True) and np.allclose(got, g)
+    got, cam, fb = t266.choose_camera(None, far_from_2, c1, c2)  # ref = g2; la elegida es la 1, que es None
+    assert (cam, fb) == (1, True) and np.allclose(got, far_from_2)
+    assert t266.choose_camera(None, None, c1, c2)[0] is None
+    # oráculo: la referencia es la verdad, no la estimación
+    got, cam, _ = t266.choose_camera(np.array([5.0, 9.0]), np.array([5.0, 9.5]), c1, c2, ref=(5.0, 19.0))
+    assert cam == 1 and np.allclose(got, [5.0, 9.5])

@@ -17,8 +17,10 @@ import warnings
 
 import numpy as np
 
-from padel.court import CourtCalibration, G
-from padel.sim import Camera
+from padel.court import ANKLE_HEIGHT, NET_Y, CourtCalibration, G
+from padel.sim import NET_HEIGHT, Camera, player_bbox, player_keypoints
+from padel.tracking.players import ground_position
+from padel.types import PlayerDetection
 
 FPS = 30.0
 SEEDS = tuple(range(10))
@@ -143,3 +145,95 @@ def ball_errors(X: np.ndarray, ks: np.ndarray, fps: float, cams, Ps, noise: np.n
         obs = w * (cam2.project(pa) + sigma * noise[:, 2]) + (1 - w) * obs
     Xh = triangulate(Ps[0], Ps[1], uv1[ok], obs[ok], (cam1.width, cam1.height))
     return Xh - Xk[ok], ok
+
+
+# ------------------------------------------------------------------ jugadores (a) y oclusión (b)
+
+BODY = {"height": 1.8, "width": 0.7, "depth": 0.3, "paddle": 0.6}  # cuerpo volumétrico de T-038
+
+
+def bodies(seed: int) -> dict[str, dict]:
+    """Cuerpo por jugador, fijo en todo el rally; el lado de la pala se sortea con el flujo [seed, 2]."""
+    rng = np.random.default_rng([seed, 2])
+    return {p: {**BODY, "paddle_side": 1 if rng.integers(2) else -1} for p in PLAYERS}
+
+
+def detect(cam: Camera, xy, body: dict, *, ankle_height: float = ANKLE_HEIGHT, keypoints: bool = True,
+           sigma: float = 0.0, noise: np.ndarray | None = None) -> PlayerDetection:
+    """Detección simulada de un jugador en `cam`: bbox recortado y, con `keypoints`, tobillos a `ankle_height`.
+
+    `noise` (38,) es ruido normal unitario: 4 para el bbox y 17×2 para los keypoints; se escala por `sigma` px
+    después de proyectar, el bbox se vuelve a recortar y la `conf` no cambia."""
+    bb = np.array(player_bbox(cam, xy, **body), float)
+    noisy = sigma > 0 and noise is not None
+    if noisy:
+        bb = bb + sigma * noise[:4]
+        bb[[0, 2]] = np.clip(bb[[0, 2]], 0, cam.width)
+        bb[[1, 3]] = np.clip(bb[[1, 3]], 0, cam.height)
+    kp = None
+    if keypoints:
+        kp = player_keypoints(cam, xy, body["height"], ankle_height=ankle_height)
+        if noisy:
+            kp = [(u + sigma * noise[4 + 2 * i], v + sigma * noise[5 + 2 * i], c) for i, (u, v, c) in enumerate(kp)]
+    return PlayerDetection(bbox=tuple(float(b) for b in bb), conf=0.9, keypoints=kp)
+
+
+def locate(det: PlayerDetection, calib, pc):
+    """Posición de apoyo con `ground_position` tal cual (configuración por defecto, fusión apagada)."""
+    return ground_position(det, calib, pc)
+
+
+def choose_camera(g1, g2, c1, c2, ref=None):
+    """Elige la cámara cuyo centro está más cerca en el plano de la posición de referencia (`ref`, o `g1`, o `g2`);
+    empate → cámara 1. Si la elegida no dio posición se usa la otra. Devuelve (g, índice de cámara 0/1, ¿recurrió
+    a la otra?). Nunca mira la verdad salvo que se pase como `ref` (el oráculo)."""
+    if ref is None:
+        ref = g1 if g1 is not None else g2
+    if ref is None:
+        return None, 0, False
+    ref = np.asarray(ref, float)
+    pick = 1 if np.linalg.norm(ref - c2) < np.linalg.norm(ref - c1) - 1e-9 else 0
+    gs = (g1, g2)
+    if gs[pick] is not None:
+        return gs[pick], pick, False
+    other = 1 - pick
+    if gs[other] is not None:
+        return gs[other], other, True
+    return None, pick, False
+
+
+def overlap_fraction(a, b) -> float:
+    """Fracción del área de la caja `a` tapada por la caja `b` (cajas x1, y1, x2, y2 sin recortar)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    area = (a[2] - a[0]) * (a[3] - a[1])
+    return max(0.0, w) * max(0.0, h) / area if area > 0 else 0.0
+
+
+def cover_fractions(cam: Camera, xys: dict, bods: dict) -> dict[str, float]:
+    """Por jugador: la mayor fracción de su bbox sin recortar tapada por UN jugador más cercano a la cámara
+    (profundidad = z en el sistema de la cámara del punto (x, y, 0,9))."""
+    names = list(xys)
+    depth = {n: float(((np.array([xys[n][0], xys[n][1], 0.9]) - cam.C) @ cam.R.T)[2]) for n in names}
+    box = {n: player_bbox(cam, xys[n], clip=False, **bods[n]) for n in names}
+    return {p: max([overlap_fraction(box[p], box[q]) for q in names if q != p and depth[q] < depth[p]],
+                   default=0.0) for p in names}
+
+
+def occluded(cam: Camera, xys: dict, bods: dict, tau: float) -> set[str]:
+    """Jugadores cuyo bbox sin recortar queda tapado al menos `tau` por otro más cercano a la cámara."""
+    return {p for p, f in cover_fractions(cam, xys, bods).items() if f >= tau}
+
+
+def feet_behind_net(cam: Camera, xy, ankle_height: float = ANKLE_HEIGHT) -> bool:
+    """¿El segmento cámara→tobillo cruza el plano de la red dentro de la pista y por debajo de su altura?
+    (La red es malla: «pies tras la malla», no oclusión total.)"""
+    p = np.array([xy[0], xy[1], ankle_height], float)
+    dy = p[1] - cam.C[1]
+    if dy == 0:
+        return False
+    s = (NET_Y - cam.C[1]) / dy
+    if not 0.0 < s < 1.0:
+        return False
+    x, z = cam.C[0] + s * (p[0] - cam.C[0]), cam.C[2] + s * (p[2] - cam.C[2])
+    return bool(0.0 <= x <= 10.0 and z < NET_HEIGHT)
