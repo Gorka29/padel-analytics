@@ -1,0 +1,219 @@
+"""Perfil acumulado por jugador (T-265): SC1-SC6 sobre tres partidos del simulador (`padel.sim`)."""
+
+from __future__ import annotations
+
+import json
+import math
+from functools import cache
+
+import pytest
+from rally_scenarios import N_RALLIES
+from report_scenarios import match_sm, with_players
+
+from padel.analytics.profile import MatchInput, player_profiles, profile_json
+from padel.analytics.report import match_report, report_json
+from padel.types import PLAYER_IDS
+
+NAMES = {"P1": "Ana", "P2": "Bea", "P3": "Carla", "P4": "Dani"}
+
+
+@cache
+def report_bytes(m: int, variant: str = "full") -> bytes:
+    mt, sm = match_sm(m)
+    if variant == "full":
+        rep = match_report(sm, events=mt.events, ball_seen=mt.seen)
+    elif variant == "blank_p2":
+        rep = match_report(with_players(sm, blank=("P2",)), events=mt.events, ball_seen=mt.seen)
+    elif variant == "no_seen":
+        rep = match_report(sm, events=mt.events)
+    elif variant == "no_events":
+        rep = match_report(sm)
+    else:
+        raise KeyError(variant)
+    return report_json(rep).encode()
+
+
+def doc(m: int, variant: str = "full") -> dict:
+    return json.loads(report_bytes(m, variant))
+
+
+def hits(m: int, pid: str) -> int:
+    mt, _ = match_sm(m)
+    return sum(1 for e in mt.events if e.kind == "hit" and e.player == pid)
+
+
+def inputs(mapping=None, variants=("full", "full", "full")) -> list[MatchInput]:
+    mapping = mapping or [NAMES] * 3
+    return [MatchInput(f"m{i}", report_bytes(i, v), mapping[i]) for i, v in enumerate(variants)]
+
+
+ROTATED = [
+    NAMES,
+    {"P1": "Eva", "P2": "Dani", "P3": "Ana", "P4": "Carla"},
+    {"P1": "Dani", "P2": "Ana", "P3": "Bea", "P4": "Eva"},
+]
+
+
+# SC1 (a): totales y medias exactos con verdad conocida
+def test_sc1_totals_and_means_exact():
+    prof = player_profiles(inputs())
+    assert set(prof["players"]) == set(NAMES.values())
+    for pid, name in NAMES.items():
+        p = prof["players"][name]
+        assert p["n_matches"] == 3
+        shots = sum(hits(m, pid) for m in range(3))
+        assert shots > 0
+        assert p["metrics"]["n_shots"]["total"] == shots
+        assert p["metrics"]["n_shots"]["mean_per_match"] == shots / 3
+        assert p["metrics"]["points_played"]["total"] == 3 * N_RALLIES
+        assert p["metrics"]["points_played"]["mean_per_match"] == N_RALLIES
+        for key, path in (("distance_m", ("movement", "distance_m")), ("time_s", ("movement", "time_s")),
+                          ("mean_speed", ("movement", "mean_speed")), ("max_speed", ("movement", "max_speed")),
+                          ("zone_pct_net", ("zone_pct", "net")), ("zone_pct_defense", ("zone_pct", "defense")),
+                          ("zone_pct_transition", ("zone_pct", "transition"))):
+            vals = [doc(m)["players"][pid][path[0]][path[1]] for m in range(3)]
+            mt = p["metrics"][key]
+            assert mt["n_matches_with"] == 3
+            assert [b["value"] for b in mt["by_match"]] == vals
+            assert all(b["reason"] is None for b in mt["by_match"])
+            assert mt["mean_per_match"] == math.fsum(vals) / 3
+            if key in ("distance_m", "time_s"):
+                assert mt["total"] == math.fsum(vals)
+            else:
+                assert "total" not in mt
+
+
+def test_sc1b_binary_exact_values():
+    out = []
+    for i, v in enumerate((100.5, 201.25, 300.125)):
+        d = doc(0)
+        d["players"]["P1"]["movement"]["distance_m"] = v
+        out.append(MatchInput(f"m{i}", json.dumps(d).encode(), NAMES))
+    m = player_profiles(out)["players"]["Ana"]["metrics"]["distance_m"]
+    assert m["total"] == 601.875
+    assert m["mean_per_match"] == 200.625
+
+
+# SC2 (b): cambio de P-id y de pareja
+def test_sc2_rotating_ids_and_partners():
+    prof = player_profiles(inputs(ROTATED))
+    ana = prof["players"]["Ana"]
+    assert ana["n_matches"] == 3
+    assert ana["matches"] == [
+        {"match": "m0", "pid": "P1", "team": "T1", "partner": "Bea"},
+        {"match": "m1", "pid": "P3", "team": "T2", "partner": "Carla"},
+        {"match": "m2", "pid": "P2", "team": "T1", "partner": "Dani"},
+    ]
+    assert ana["metrics"]["n_shots"]["total"] == hits(0, "P1") + hits(1, "P3") + hits(2, "P2")
+    dist = [doc(0)["players"]["P1"]["movement"]["distance_m"], doc(1)["players"]["P3"]["movement"]["distance_m"],
+            doc(2)["players"]["P2"]["movement"]["distance_m"]]
+    assert ana["metrics"]["distance_m"]["total"] == math.fsum(dist)
+    for name, n in (("Bea", 2), ("Eva", 2)):
+        assert prof["players"][name]["n_matches"] == n
+    assert [b["match"] for b in prof["players"]["Bea"]["metrics"]["distance_m"]["by_match"]] == ["m0", "m2"]
+    assert [b["match"] for b in prof["players"]["Eva"]["metrics"]["n_shots"]["by_match"]] == ["m1", "m2"]
+    assert {x["partner"] for x in prof["players"]["Dani"]["matches"]} == {"Carla", "Eva", "Ana"}
+    assert [x["pid"] for x in prof["players"]["Dani"]["matches"]] == ["P4", "P2", "P1"]
+
+
+# SC3 (c): null no cuenta en la media y se informa cuántos partidos tienen dato
+def test_sc3_nulls_not_counted():
+    prof = player_profiles(inputs(variants=("full", "blank_p2", "no_seen")))
+    bea = prof["players"]["Bea"]["metrics"]["distance_m"]
+    assert bea["by_match"][1] == {"match": "m1", "value": None, "reason": "player_absent"}
+    assert bea["n_matches_with"] == 2
+    v0, v2 = doc(0)["players"]["P2"]["movement"]["distance_m"], doc(2, "no_seen")["players"]["P2"]["movement"]["distance_m"]
+    assert bea["mean_per_match"] == math.fsum([v0, v2]) / 2
+    assert bea["total"] == math.fsum([v0, v2])
+    for name in NAMES.values():
+        pts = prof["players"][name]["metrics"]["points_played"]
+        assert pts["by_match"][2] == {"match": "m2", "value": None, "reason": "no_ball_presence"}
+        assert pts["n_matches_with"] == 2
+        assert pts["total"] == 2 * N_RALLIES
+    shots = prof["players"]["Bea"]["metrics"]["n_shots"]
+    assert shots["by_match"][1]["reason"] == "player_absent"
+    assert shots["n_matches_with"] == 2
+
+
+def test_sc3_no_data_at_all_is_null_never_zero():
+    prof = player_profiles(inputs(variants=("no_events",) * 3))
+    for name in NAMES.values():
+        s = prof["players"][name]["metrics"]["n_shots"]
+        assert s["total"] is None and s["mean_per_match"] is None and s["n_matches_with"] == 0
+        assert [b["value"] for b in s["by_match"]] == [None] * 3
+        assert all(b["reason"] == "no_ball_events" for b in s["by_match"])
+        pts = prof["players"][name]["metrics"]["points_played"]
+        assert pts["total"] is None and pts["n_matches_with"] == 0
+        assert all(b["reason"] == "no_ball_events" for b in pts["by_match"])
+
+
+# SC4 (d): entradas erróneas -> ValueError claro
+def _expect(match_inputs, *fragments):
+    with pytest.raises(ValueError) as ei:
+        player_profiles(match_inputs)
+    for f in fragments:
+        assert f in str(ei.value), str(ei.value)
+
+
+def test_sc4_missing_id():
+    mp = [NAMES, NAMES, {k: v for k, v in NAMES.items() if k != "P4"}]
+    _expect(inputs(mp), "m2", "P4")
+
+
+def test_sc4_extra_id():
+    _expect(inputs([NAMES, {**NAMES, "P5": "Eva"}, NAMES]), "m1", "P5")
+
+
+def test_sc4_repeated_name():
+    _expect(inputs([NAMES, NAMES, {**NAMES, "P4": "Ana"}]), "m2", "Ana")
+
+
+@pytest.mark.parametrize("bad", ["", " Ana", "Ana ", None, 3])
+def test_sc4_bad_names(bad):
+    _expect(inputs([{**NAMES, "P1": bad}, NAMES, NAMES]), "m0", "P1")
+
+
+def test_sc4_empty_list():
+    _expect([], "partidos")
+
+
+def test_sc4_repeated_label():
+    ms = inputs()
+    _expect([ms[0], MatchInput("m0", ms[1].report_bytes, NAMES)], "m0")
+
+
+def test_sc4_empty_label():
+    _expect([MatchInput("", report_bytes(0), NAMES)], "etiqueta")
+
+
+def test_sc4_same_report_twice():
+    _expect([MatchInput("a", report_bytes(0), NAMES), MatchInput("b", report_bytes(0), NAMES)], "'a'", "'b'")
+
+
+def test_sc4_wrong_schema_version():
+    d = doc(0)
+    d["schema_version"] = "2.0"
+    _expect([MatchInput("m0", json.dumps(d).encode(), NAMES)], "m0", "2.0")
+
+
+def test_sc4_broken_json():
+    _expect([MatchInput("m0", b'{"kind": ', NAMES)], "m0")
+
+
+def test_sc4_nan_token():
+    text = report_bytes(0).decode().replace('"distance_m": ', '"distance_m": NaN, "x": ', 1).encode()
+    _expect([MatchInput("m0", text, NAMES)], "m0", "NaN")
+
+
+def test_sc4_not_a_report():
+    _expect([MatchInput("m0", b'{"a": 1}', NAMES)], "m0")
+
+
+def test_profile_json_deterministic_and_no_paths():
+    prof = player_profiles(inputs(variants=("full", "blank_p2", "no_seen")))
+    a = profile_json(prof)
+    assert a == profile_json(player_profiles(inputs(variants=("full", "blank_p2", "no_seen"))))
+    perm = [dict(reversed(list(x.items()))) for x in ([NAMES] * 3)]
+    assert profile_json(player_profiles(inputs(perm, ("full", "blank_p2", "no_seen")))) == a
+    assert a.endswith("}\n") and "NaN" not in a
+    assert set(PLAYER_IDS) <= set(json.loads(a)["matches"][0]["players"])
