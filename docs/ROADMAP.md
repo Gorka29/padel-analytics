@@ -2668,7 +2668,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
-- [ ] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
+- [~] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
+  **Bloqueo (desarrollador, 2026-12-16):** implementado (simulador de saques, juez, bandas p99, (a), (c), (d), (e) en
+  verde); (b) pendiente de reformulación del PO (con bandas p99: 3/3 con noise 1 y 3/4 con noise 2 en 0–199; 94,1 % y
+  94,1 % en 0–999; el mal llamado sin cubrir es un bote falso del localizador, no de la banda). Ver
+  `docs/designs/T-263.md` («Decisiones») y `docs/progress/T-263.md`.
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim` (ampliado con saques al cuadro, ver abajo). El PO puede afinar el criterio en el groom.
   **Reformulada (PO, 2026-12-16, revisión del PR #176):** en pádel el suelo de 20×10 m está cerrado por paredes en

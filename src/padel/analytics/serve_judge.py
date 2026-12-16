@@ -14,7 +14,7 @@ es una pared, un golpe, un contacto libre (`other`) o no hay ninguno, «sin dato
 bote siguiente ni se juzga el bote previo del sacador (la ventana empieza `delta_s` después del golpe). La posición en
 la pista sale del píxel del bote con la homografía de la calibración.
 
-**Bandas.** `ServeBands` (m, por mitad del receptor y línea) son el p95 del error de posición del bote medido en
+**Bandas.** `ServeBands` (m, por mitad del receptor y línea) son el p99 del error de posición del bote medido en
 simulación (`scripts/experiments/serve_judge_eval.py calibrate`, semillas 1000-1199, distintas de las de evaluación
 0-199; cámara `Camera.default()`, 30 fps, `EventParams()`). Con otra cámara, otro fps o el detector real hay que volver
 a medirlas. «Dudoso» ⇔ el rectángulo `[x ± banda_central] × [y ± banda_saque]` corta el borde del cuadro. Las líneas
@@ -49,7 +49,7 @@ TIE_M = 1e-6  # m: |d_service − d_center| menor que esto es empate (→ `servi
 
 @dataclass(frozen=True)
 class ServeBands:
-    """Banda de duda (m) por mitad del receptor y línea: p95 de |error| de la posición del bote medido en
+    """Banda de duda (m) por mitad del receptor y línea: p99 de |error| de la posición del bote medido en
     simulación (Δx para la central, Δy para la línea de saque)."""
 
     near_center_m: float
@@ -71,9 +71,9 @@ class ServeBands:
 
 
 # Medidas con `serve_judge_eval.py calibrate` (semillas 1000-1199, `Camera.default()`, 30 fps, `EventParams()`),
-# p95 de |error| por mitad del receptor y eje, redondeadas hacia arriba al milímetro. Ver docs/progress/T-263.md.
-SERVE_BANDS_NOISE1 = ServeBands(near_center_m=0.013, near_service_m=0.044, far_center_m=0.020, far_service_m=0.065)
-SERVE_BANDS_NOISE2 = ServeBands(near_center_m=0.022, near_service_m=0.087, far_center_m=0.046, far_service_m=0.133)
+# p99 de |error| (`np.percentile`, interpolación lineal) por mitad del receptor y eje, redondeadas hacia arriba al milímetro. Ver docs/progress/T-263.md.
+SERVE_BANDS_NOISE1 = ServeBands(near_center_m=0.019, near_service_m=0.065, far_center_m=0.030, far_service_m=0.094)
+SERVE_BANDS_NOISE2 = ServeBands(near_center_m=0.040, near_service_m=0.129, far_center_m=0.074, far_service_m=0.170)
 
 
 @dataclass

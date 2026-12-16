@@ -8,12 +8,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from serve_scenarios import make_calib, series
+from serve_scenarios import Metrics, evaluate, judge_truth, make_calib, measure_bands, score, series
 
 from padel.analytics import serve_judge
 from padel.analytics.serve_judge import (
     LABELS_ES,
     SERVE_BANDS_NOISE1,
+    SERVE_BANDS_NOISE2,
     ServeBands,
     judge_bounce,
     judge_serve,
@@ -170,6 +171,67 @@ def test_sc6_informe_da_linea_distancia_en_cm_y_decision():
     d = serve_report([c], B5)["serves"][0]
     assert (d["line"], d["label"], d["decision"]) == ("service", LABELS_ES["doubtful"], "doubtful")
     assert d["signed_distance_cm"] == pytest.approx(4.0, abs=1e-4) and d["band_cm"] == pytest.approx(5.0)
+
+
+# --------------------------------------------------------------------------------------------- SC3 / SC4
+# (b) (cobertura de la banda) NO se prueba aquí: con p99 da 3/3 (noise 1) y 3/4 (noise 2) en 0-199 y 94,1 % en 0-999;
+# su umbral lo reformula el PO (docs/designs/T-263.md, «Decisiones»). Las cifras van al diario, sin umbral.
+def _common_checks(m):
+    assert m.n == 200 and m.n_net_truth > 0 and m.n_nonnet > 100
+    assert m.n_nodata / m.n_nonnet <= 0.05, f"sin datos {m.n_nodata}/{m.n_nonnet}"
+    assert m.n_nonnet_net == 0, "un saque no-net salió «red»"
+    assert m.n_net_wrong == 0, "un saque que no pasa la red salió dentro/fuera/dudoso"
+    assert m.n_net_called >= 0.9 * m.n_net_truth
+    assert m.n_firm > 100 and m.acc >= 0.98, f"(a) {m.n_firm_ok}/{m.n_firm}"
+
+
+def test_sc3_criterio_con_noise_1():
+    m = evaluate(range(200), SERVE_BANDS_NOISE1, 1.0)
+    _common_checks(m)
+    assert m.doubtful <= 0.20, f"(c) {m.n_doubtful}/{m.n_judged}"
+    # SC8: |t_bounce − verdad| <= 1/fps en todos los juzgados de SC3 (con noise 2 la semilla 173 da 0,054 s: diario)
+    assert max(m.t_err) <= 1.0 / 30.0, f"t_bounce a {max(m.t_err):.4f} s del real"
+
+
+def test_sc4_criterio_con_noise_2():
+    m = evaluate(range(200), SERVE_BANDS_NOISE2, 2.0)
+    _common_checks(m)  # (c) sin umbral: va al diario
+
+
+def test_sc3_control_negativo_sin_banda_nunca_hay_dudoso_y_el_acierto_cae():
+    """Con bandas nulas (c) = 0 y (a) mide la llamada cruda: es peor que con banda, que es lo que la banda compra."""
+    m0 = evaluate(range(60), ServeBands(0.0, 0.0, 0.0, 0.0), 1.0)
+    m1 = evaluate(range(60), SERVE_BANDS_NOISE1, 1.0)
+    assert m0.n_doubtful == 0 and m1.n_doubtful > 0
+    assert m1.acc >= m0.acc and m1.n_firm_ok / max(m1.n_firm, 1) >= 0.98
+
+
+# --------------------------------------------------------------------------------------------- SC5
+@pytest.mark.parametrize("noise, const", [(1.0, SERVE_BANDS_NOISE1), (2.0, SERVE_BANDS_NOISE2)])
+def test_sc5_las_bandas_son_el_p99_medido_en_1000_1199(noise, const):
+    measured, counts = measure_bands(range(1000, 1200), noise)
+    for name in ("near_center_m", "near_service_m", "far_center_m", "far_service_m"):
+        assert abs(getattr(const, name) - getattr(measured, name)) <= 1e-3, (name, getattr(const, name),
+                                                                              getattr(measured, name))
+        assert getattr(const, name) >= getattr(measured, name) - 1e-9  # redondeadas hacia arriba
+    assert min(counts.values()) > 60
+
+
+# --------------------------------------------------------------------------------------------- SC8
+@pytest.mark.parametrize("shift", [-2.0 / 30.0, 2.0 / 30.0])
+def test_sc8_robusto_a_dos_fotogramas_de_error_en_el_golpe_y_nunca_juzga_el_bote_previo(shift):
+    cam = Camera.default()
+    calib = make_calib(cam)
+    m = Metrics()
+    for s in range(50):
+        sv = simulate_serve(s, cam=cam, noise_px=1.0)
+        c = judge_truth(sv, calib, SERVE_BANDS_NOISE1, t_hit_shift=shift)
+        score(sv, c, m)
+        if c.t_bounce is not None and sv.call != "net":
+            assert abs(c.t_bounce - sv.t_bounce) <= 1.0 / 30.0
+            assert abs(c.t_bounce - sv.t_drop_bounce) > 0.1
+    assert m.n_firm > 30 and m.acc >= 0.98, f"(a) {m.n_firm_ok}/{m.n_firm}"
+    assert m.doubtful <= 0.20, f"(c) {m.n_doubtful}/{m.n_judged}"
 
 
 # --------------------------------------------------------------------------------------------- invariantes

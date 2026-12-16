@@ -2,7 +2,7 @@
 
 Uso (CPU, ~0,07 s por saque):
     .venv/bin/python -u scripts/experiments/serve_judge_eval.py calibrate
-        Mide las bandas (p95 de |error| por mitad del receptor y eje) en las semillas 1000-1199 con `noise_px` 1 y 2
+        Mide las bandas (p99 de |error| por mitad del receptor y eje) en las semillas 1000-1199 con `noise_px` 1 y 2
         y las imprime sin redondear y redondeadas hacia arriba al mm (las constantes `SERVE_BANDS_NOISE1/2`).
     .venv/bin/python -u scripts/experiments/serve_judge_eval.py eval
         Criterio (a)-(c) en las semillas 0-199 con `noise_px` 1 y 2 y las bandas versionadas; sin datos, `net`,
@@ -73,6 +73,12 @@ def cmd_eval() -> None:
         dt = time.perf_counter() - t0
         print(fmt(m, f"noise_px {noise:g}"))
         print(f"  CPU {dt:.1f} s para {m.n} saques ({dt / m.n:.3f} s por saque, con simulación)", flush=True)
+
+
+def cmd_wide() -> None:
+    """(b) y el resto en las semillas 0-999 (sin umbral): denominadores mayores que en 0-199."""
+    for noise, bands in ((1.0, SERVE_BANDS_NOISE1), (2.0, SERVE_BANDS_NOISE2)):
+        print(fmt(evaluate(range(1000), bands, noise), f"0-999 noise_px {noise:g}"), flush=True)
 
 
 def _net_polygon(cam: Camera) -> np.ndarray:
@@ -171,7 +177,8 @@ def cmd_nearest() -> None:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    fn = {"calibrate": cmd_calibrate, "eval": cmd_eval, "stress": cmd_stress, "nearest": cmd_nearest}.get(cmd)
+    fn = {"calibrate": cmd_calibrate, "eval": cmd_eval, "stress": cmd_stress, "nearest": cmd_nearest,
+                                    "wide": cmd_wide}.get(cmd)
     if fn is None:
         raise SystemExit(__doc__)
     fn()

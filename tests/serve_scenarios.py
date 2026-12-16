@@ -112,7 +112,7 @@ BANDS_REF = ServeBands(0.0, 0.0, 0.0, 0.0)  # sólo para medir errores: la posic
 
 
 def measure_bands(seeds, noise_px: float, *, fps: float = 30.0) -> tuple[ServeBands, dict[str, int]]:
-    """p95 de |error| del bote juzgado (Δx para la central, Δy para la línea de saque) por mitad del receptor, sin
+    """p99 de |error| del bote juzgado (Δx para la central, Δy para la línea de saque) por mitad del receptor, sin
     los saques `net` ni los «sin datos». Devuelve las bandas SIN redondear y el recuento por mitad."""
     cam = Camera.default()
     calib = make_calib(cam)
@@ -127,10 +127,10 @@ def measure_bands(seeds, noise_px: float, *, fps: float = 30.0) -> tuple[ServeBa
             continue
         ex[sv.box.half].append(abs(c.bounce_xy[0] - sv.bounce_xy[0]))
         ey[sv.box.half].append(abs(c.bounce_xy[1] - sv.bounce_xy[1]))
-    p95 = {k: float(np.percentile(v, 95)) for k, v in {**{f"{h}x": ex[h] for h in ex},
+    p99 = {k: float(np.percentile(v, 99)) for k, v in {**{f"{h}x": ex[h] for h in ex},
                                                          **{f"{h}y": ey[h] for h in ey}}.items()}
-    bands = ServeBands(near_center_m=p95["nearx"], near_service_m=p95["neary"], far_center_m=p95["farx"],
-                       far_service_m=p95["fary"])
+    bands = ServeBands(near_center_m=p99["nearx"], near_service_m=p99["neary"], far_center_m=p99["farx"],
+                       far_service_m=p99["fary"])
     return bands, {h: len(ex[h]) for h in ex}
 
 
