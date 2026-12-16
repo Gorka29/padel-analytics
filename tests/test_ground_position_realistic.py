@@ -133,6 +133,27 @@ def test_sc10_corner_camera():
     assert run("corner", R, "bb")[0].mean() < 0.15  # 1,32 (hoy 17,33)
 
 
+# --- Un solo tobillo con alabeo y cámara en esquina (el camino cambió respecto al centro del bbox) -----------------
+
+@pytest.mark.parametrize("name", ["roll+", "roll-"])
+@pytest.mark.parametrize("fuse", [False, True])
+def test_one_ankle_with_roll(name, fuse):
+    # medido (media / máx. cm, 858 puntos): roll+ 2,77 / 4,34; roll- 2,82 / 5,36, con la fusión apagada y encendida.
+    # La cámara en esquina da 6,51 / 8,32 cm (> 5 cm): pendiente de decisión del TL (ver diario).
+    cam, calib, pc = setup(name)
+    errs = []
+    for xy in R:
+        det = _det(cam, xy, kp=True)
+        if det.bbox[3] >= cam.height - 1:
+            continue
+        kps = [(u, v, 0.0) if i == 15 else (u, v, c) for i, (u, v, c) in enumerate(det.keypoints)]
+        g = ground_position(PlayerDetection(det.bbox, 0.9, kps), calib, pc, fuse_bbox_base=fuse)
+        if g is not None:
+            errs.append(float(np.linalg.norm(g - np.array(xy))))
+    e = np.array(errs)
+    assert len(e) > 800 and e.mean() < 0.05
+
+
 # --- SC11: con la fusión apagada la salida es la de hoy, bit a bit -----------------------------------------------
 
 _SC11 = [
@@ -140,7 +161,7 @@ _SC11 = [
     ("default", {"paddle": 0.6, "paddle_side": 1}), ("default", {"paddle": 0.6, "paddle_side": -1}),
     ("roll+", {}), ("roll-", {}), ("corner", {}),
     ("default", {"ankle": 0.05}), ("default", {"ankle": 0.11}),
-    ("default", {"height": 1.65, "width": 0.5}),
+    ("default", {"height": 1.65, "width": 0.5}), ("default", {"height": 1.95, "width": 0.9}),
 ]
 
 

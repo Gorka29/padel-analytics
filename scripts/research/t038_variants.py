@@ -53,7 +53,7 @@ def measure(cam, grid, *, mode, height=1.8, width=0.7, ankle_height=0.08, body=N
         else:
             err.append(float(np.linalg.norm(g - np.array(xy))))
     e = np.array(err)
-    return float(e.mean()), float(e.max()), none, len(err) + none
+    return float(e.mean()), float(e.max()), none, len(err)
 
 
 def variants():
