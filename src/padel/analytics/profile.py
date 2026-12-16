@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,6 +95,11 @@ def _parse(m: MatchInput) -> dict:
     return report
 
 
+def _unsafe_text(s: str) -> bool:
+    """`|` o carácter de control: rompería la tabla o crearía secciones falsas en el Markdown."""
+    return "|" in s or any(unicodedata.category(c) == "Cc" for c in s)
+
+
 def _check_players(label: str, players: Mapping[str, str]) -> dict[str, str]:
     where = f"partido {label!r}"
     if not isinstance(players, Mapping):
@@ -111,6 +117,8 @@ def _check_players(label: str, players: Mapping[str, str]) -> dict[str, str]:
             raise ValueError(f"{where}: nombre de {pid} vacío o no es texto ({name!r})")
         if name != name.strip():
             raise ValueError(f"{where}: nombre de {pid} con espacios al principio o al final ({name!r})")
+        if _unsafe_text(name):
+            raise ValueError(f"{where}: nombre de {pid} con '|' o caracteres de control ({name!r})")
         if name in seen:
             raise ValueError(f"{where}: nombre {name!r} repetido ({seen[name]} y {pid})")
         seen[name] = pid
@@ -165,6 +173,8 @@ def player_profiles(matches: Sequence[MatchInput]) -> dict:
     for m in matches:
         if not isinstance(m.label, str) or not m.label:
             raise ValueError(f"etiqueta de partido vacía o no es texto ({m.label!r})")
+        if _unsafe_text(m.label):
+            raise ValueError(f"etiqueta {m.label!r} con '|' o caracteres de control")
         if m.label in labels:
             raise ValueError(f"etiqueta {m.label!r} repetida")
         labels.add(m.label)

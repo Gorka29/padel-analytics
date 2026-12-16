@@ -19,8 +19,9 @@ Manifiesto JSON (las rutas son relativas al directorio del manifiesto y nunca pa
 
 - `label`: etiqueta única del partido; el orden de la lista es el orden de la evolución (el informe no lleva fecha).
 - `players`: correspondencia **completa** P1–P4 → nombre en cada partido (también del jugador ausente todo el partido).
-  Falta o sobra un id, o un nombre vacío, con espacios en los extremos o repetido en el partido: `ValueError` con la
-  etiqueta y el id o nombre. Los nombres no se normalizan: «Ana» y «ana» son jugadores distintos.
+  Falta o sobra un id, o un nombre vacío, con espacios en los extremos, con `|` o caracteres de control (saltos de línea, tabuladores…) o repetido en el
+  partido: `ValueError` con la etiqueta y el id o nombre. Las etiquetas también rechazan `|` y caracteres de control
+  (romperían la tabla o crearían secciones falsas en el Markdown). Los nombres no se normalizan: «Ana» y «ana» son jugadores distintos.
 - Se rechazan: lista vacía, etiqueta vacía o repetida, el mismo informe dos veces (mismo SHA-256), JSON ilegible o con
   `NaN`/`Infinity`, informe que no pasa `validate_report` o con otra `schema_version`.
 
@@ -75,5 +76,6 @@ padel profile MANIFEST --json perfil.json --md perfil.md
 ```
 
 Calcula perfil y Markdown en memoria y sólo entonces escribe los dos ficheros (temporal + `os.replace`). Ante
-`ValueError`/`OSError` imprime `error: <mensaje>` en stderr, sale con 2 y no deja ninguno. Los datos de personas
+`ValueError`/`OSError` imprime `error: <mensaje>` en stderr, sale con 2 y no deja ninguno (si el segundo `os.replace` falla, se borra el JSON recién creado; un JSON previo ya
+sobrescrito no se restaura). `--json` y `--md` deben ser rutas distintas (si no, error y código 2 sin calcular). Los datos de personas
 (manifiesto, perfil) no se versionan.

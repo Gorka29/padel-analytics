@@ -96,7 +96,7 @@ def profile_markdown(profile: dict, player: str | None = None) -> str:
     lines = [
         "# Perfil de jugadores",
         "",
-        f"Esquema {profile['schema_version']} · {len(labels)} partidos: {', '.join(labels)}",
+        f"Esquema {profile['schema_version']} · {len(labels)} {'partido' if len(labels) == 1 else 'partidos'}: {', '.join(labels)}",
         "",
         NOTE,
     ]

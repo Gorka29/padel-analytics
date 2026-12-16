@@ -176,9 +176,21 @@ def test_sc4_repeated_name():
     _expect(inputs([NAMES, NAMES, {**NAMES, "P4": "Ana"}]), "m2", "Ana")
 
 
-@pytest.mark.parametrize("bad", ["", " Ana", "Ana ", None, 3])
+@pytest.mark.parametrize("bad", ["", " Ana", "Ana ", None, 3, "Ana|B", "Ana\n## Falsa", "A\tna", "A\rna"])
 def test_sc4_bad_names(bad):
     _expect(inputs([{**NAMES, "P1": bad}, NAMES, NAMES]), "m0", "P1")
+
+
+@pytest.mark.parametrize("bad", ["m|0", "m\n# x", "m\t0"])
+def test_sc4_bad_labels(bad):
+    ms = inputs()
+    ms[0] = type(ms[0])(**{**ms[0].__dict__, "label": bad})
+    _expect(ms, "etiqueta")
+
+
+def test_md_singular_one_match():
+    prof = player_profiles(inputs()[:1])
+    assert "1 partido: m0" in profile_markdown(prof)
 
 
 def test_sc4_empty_list():
@@ -301,6 +313,24 @@ def test_sc6_cli_error_leaves_no_files(tmp_path, capsys):
     err = capsys.readouterr().err
     assert err.startswith("error:") and "P4" in err and "m2" in err
     assert not out_j.exists() and not out_m.exists() and not list(tmp_path.glob("*.tmp"))
+
+
+def test_sc6_cli_same_path_rejected(tmp_path, capsys):
+    man = _write_manifest(tmp_path, ROTATED)
+    out = tmp_path / "x"
+    assert main(["profile", str(man), "--json", str(out), "--md", str(out)]) == 2
+    assert "distintas" in capsys.readouterr().err
+    assert not out.exists() and not list(tmp_path.glob("*.tmp"))
+
+
+def test_sc6_cli_second_replace_failure_removes_json(tmp_path, capsys):
+    man = _write_manifest(tmp_path, ROTATED)
+    out_j = tmp_path / "perfil.json"
+    out_m = tmp_path / "dir_md"
+    out_m.mkdir()  # os.replace(fichero, directorio) falla
+    assert main(["profile", str(man), "--json", str(out_j), "--md", str(out_m)]) == 2
+    assert "error:" in capsys.readouterr().err
+    assert not out_j.exists() and not list(tmp_path.glob("*.tmp"))
 
 
 def test_sc6_cli_missing_report_file(tmp_path, capsys):
