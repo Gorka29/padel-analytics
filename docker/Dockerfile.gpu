@@ -1,9 +1,12 @@
 # Imagen del pod GPU de RunPod (plantilla del pod: no se ejecuta docker dentro). Instala `gpuq`.
 # Sin secretos: TS_AUTHKEY, SSH_PUBLIC_KEY y el presupuesto llegan como variables de la plantilla del pod.
 FROM pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime
+# T-256: sin claves de host en la imagen (el postinst de openssh-server las genera): se borran en la MISMA capa;
+# las genera el primer arranque del pod (docker/runpod_start.sh).
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg openssh-server rsync git curl ca-certificates \
+    && rm -f /etc/ssh/ssh_host_* \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL https://tailscale.com/install.sh | sh
 WORKDIR /opt/padel

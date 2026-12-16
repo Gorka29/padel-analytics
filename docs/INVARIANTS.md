@@ -245,6 +245,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   usa `--safe-links` (T-218). — `src/padel/gpuq/remote.py`,
   `runpod.py`, `worker.py` (`SECRET_ENV`); ADR-020. — Violación: una f-string con una ruta en la orden remota,
   `shell=True`, un bucle de reintentos o la clave en un mensaje de error.
+- **Claves de host SSH del pod** — la imagen (`docker/Dockerfile.gpu`) sale sin claves de host: se borran en el mismo
+  `RUN` que instala `openssh-server` y nada las regenera en el build. `runpod_start.sh` reutiliza las guardadas en
+  `$REMOTE_DIR/ssh_host_keys/` (instaladas en `/etc/ssh` con modo 600, todo o nada) o, si no hay, genera unas nuevas,
+  las guarda y las instala; nunca guarda las del contenedor ni imprime una privada. Un fallo avisa sin impedir
+  arrancar: sin claves, `sshd` arranca con unas temporales y su fallo no aborta el script (sin `autostop` el pod
+  cobraría). — `docker/Dockerfile.gpu`, `docker/runpod_start.sh` (`setup_host_keys`, `ensure_host_keys`); T-226,
+  T-256. — Violación: `ssh-keygen` o claves en una capa de la imagen, un `rm` en un `RUN` posterior al que instala (la
+  privada sigue en la capa anterior), copiar al volumen las claves del contenedor, un `cat` de una clave o un fallo de
+  claves o de `sshd` que aborta el arranque bajo `set -e`.
 - **Parada por inactividad** — `gpuq autostop` sólo para el pod con `gpu.lock` tomado y tras comprobar de nuevo que
   no hay trabajo en `running/`, pendientes reclamables ni marcador de actividad vigente; no mueve trabajos. Un
   marcador siempre caduca (plazo del pod, no del marcador) y el ilegible o futuro cuenta como ausente. Sólo se da por parado con un `GET` 2xx

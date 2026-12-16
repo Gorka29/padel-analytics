@@ -1,6 +1,7 @@
 """T-214: SC19–SC22, scripts de despliegue del pod, imagen y workflow (pruebas de texto: no hay pod)."""
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -259,32 +260,66 @@ def test_sc15_limites_documentados_con_quien_lee_y_la_orden_de_t162():
 
 
 # -- T-226: huella SSH estable (SC1-SC4) ---------------------------------------------------------------
-KEY_FILES = ("ssh_host_ed25519_key", "ssh_host_rsa_key")
+KEY_FILES = ("ssh_host_ecdsa_key", "ssh_host_ed25519_key", "ssh_host_rsa_key")
+KEY_KINDS = ("ecdsa", "ed25519", "rsa")
 
 
 def _host_function() -> str:
-    m = re.search(r"^setup_host_keys\(\) \{\n.*?^\}\n", START.read_text(), re.MULTILINE | re.DOTALL)
-    assert m, "falta setup_host_keys en runpod_start.sh"
-    return m.group(0)
+    """Las tres funciones de claves de host de runpod_start.sh (T-226 y T-256)."""
+    out = []
+    for name in ("gen_host_keys", "setup_host_keys", "ensure_host_keys"):
+        m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", START.read_text(), re.MULTILINE | re.DOTALL)
+        assert m, f"falta {name} en runpod_start.sh"
+        out.append(m.group(0))
+    return "\n".join(out)
 
 
-def _run_host(saved, etc):
-    script = (f"set -euo pipefail\n{_host_function()}\n"
-              'setup_host_keys "$1" "$2" || echo "AVISO-FALLO rc=$?"\necho FIN\n')
-    return subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
-                          check=False)
+HOST_SCRIPT = ('setup_host_keys "$1" "$2" || echo "AVISO-FALLO rc=$?"\n'
+               'ensure_host_keys "$2" || echo "AVISO-ENSURE rc=$?"\necho FIN\n')
 
 
-def _gen_keys(d: Path) -> dict[str, bytes]:
-    """Dos claves de host nuevas (ed25519 y rsa) en `d`; devuelve nombre -> bytes de la privada."""
+def _assert_no_key_leak(r, *dirs) -> None:
+    """SC5 de T-256: ninguna línea del cuerpo de una privada de `dirs` sale por stdout/stderr, ni randomart."""
+    out = r.stdout + r.stderr
+    assert "+---[" not in out and "BEGIN OPENSSH PRIVATE KEY" not in out
+    for d in dirs:
+        if not Path(d).is_dir():
+            continue
+        for p in Path(d).rglob("ssh_host_*_key"):
+            if p.is_file():
+                for ln in p.read_text(errors="replace").splitlines():
+                    assert len(ln) < 40 or ln.startswith("-----") or ln not in out, "fuga del cuerpo de una privada"
+
+
+def _run_host(saved, etc, fakebin=None):
+    script = f"set -euo pipefail\n{_host_function()}\n{HOST_SCRIPT}"
+    env = os.environ if fakebin is None else {**os.environ, "PATH": f"{fakebin}{os.pathsep}{os.environ['PATH']}"}
+    r = subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
+                       check=False, env=env)
+    _assert_no_key_leak(r, saved, etc)  # SC5: vale para todos los escenarios que pasan por aquí
+    return r
+
+
+def _gen_keys(d: Path, comment: str | None = None) -> dict[str, bytes]:
+    """Claves de host nuevas (los tres tipos) en `d`; devuelve nombre -> bytes de la privada."""
     d.mkdir(parents=True, exist_ok=True)
-    for name, kind in zip(KEY_FILES, ("ed25519", "rsa"), strict=True):
-        subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-f", str(d / name)], check=True)
+    for name, kind in zip(KEY_FILES, KEY_KINDS, strict=True):
+        cmd = ["ssh-keygen", "-q", "-t", kind, "-N", "", "-f", str(d / name)]
+        if kind == "rsa":
+            cmd += ["-b", "2048"]
+        if comment:
+            cmd += ["-C", comment]
+        subprocess.run(cmd, check=True)
     return {n: (d / n).read_bytes() for n in KEY_FILES}
 
 
 def _fp(p) -> str:
     return subprocess.run(["ssh-keygen", "-lf", str(p)], capture_output=True, text=True, check=True).stdout.split()[1]
+
+
+def _comment(p) -> str:
+    f = subprocess.run(["ssh-keygen", "-lf", str(p)], capture_output=True, text=True, check=True).stdout.split()
+    return " ".join(f[2:-1])
 
 
 def _bodies(keys: dict[str, bytes]) -> list[str]:
@@ -299,21 +334,55 @@ def _final(r) -> None:
     assert "FIN" in r.stdout  # nunca aborta
 
 
-@pytest.mark.parametrize("empty_dir", [False, True])
-def test_sc1_primer_arranque_guarda_las_claves_del_contenedor(tmp_path, empty_dir):
-    etc, saved = tmp_path / "etc", tmp_path / "vol" / "ssh_host_keys"
-    keys = _gen_keys(etc)
-    before = _tree(etc)
+def _empty_volume(tmp_path, name, empty_dir):
+    etc, saved = tmp_path / f"etc-{name}", tmp_path / f"vol-{name}" / "ssh_host_keys"
+    etc.mkdir()
     if empty_dir:
         saved.mkdir(parents=True)
     else:
         saved.parent.mkdir()
+    return saved, etc
+
+
+@pytest.mark.parametrize("empty_dir", [False, True])
+def test_t256_sc2_volumen_vacio_genera_guarda_e_instala(tmp_path, empty_dir):
+    saved, etc = _empty_volume(tmp_path, "a", empty_dir)
     r = _run_host(saved, etc)
-    assert r.returncode == 0 and "FIN" in r.stdout and "AVISO-FALLO" not in r.stdout, r.stdout + r.stderr
-    assert {p.name: p.read_bytes() for p in saved.iterdir()} == keys
-    assert not (tmp_path / "vol" / "ssh_host_keys.tmp").exists()
-    assert _tree(etc) == before  # etc intacto
-    assert not any(b in r.stdout + r.stderr for b in _bodies(keys))
+    assert r.returncode == 0 and "FIN" in r.stdout, r.stdout + r.stderr
+    assert "aviso" not in r.stdout.lower() and "AVISO" not in r.stdout
+    assert sorted(p.name for p in saved.iterdir()) == sorted(KEY_FILES)  # sin .pub ni saved.tmp
+    assert not (saved.parent / "ssh_host_keys.tmp").exists()
+    assert sorted(p.name for p in etc.iterdir()) == sorted([*KEY_FILES, *(f"{n}.pub" for n in KEY_FILES)])
+    for n in KEY_FILES:
+        assert (etc / n).read_bytes() == (saved / n).read_bytes() and _mode(etc / n) == 0o600
+        assert _mode(etc / f"{n}.pub") == 0o644
+        assert _fp(etc / n) == _fp(etc / f"{n}.pub")
+        assert _comment(etc / f"{n}.pub") == "padel-gpu-host"
+    assert not any(b in r.stdout + r.stderr for b in _bodies({n: (saved / n).read_bytes() for n in KEY_FILES}))
+
+
+def test_t256_sc2b_las_claves_de_la_imagen_no_se_copian(tmp_path):
+    saved, etc = tmp_path / "vol" / "ssh_host_keys", tmp_path / "etc"
+    saved.parent.mkdir()
+    image = _gen_keys(etc, comment="root@buildkitsandbox")
+    image_fps = {_fp(etc / n) for n in image}
+    r = _run_host(saved, etc)
+    assert r.returncode == 0 and "AVISO" not in r.stdout, r.stdout + r.stderr
+    new = {_fp(saved / n) for n in KEY_FILES} | {_fp(etc / n) for n in KEY_FILES}
+    assert not (new & image_fps)
+    for n in KEY_FILES:
+        assert (etc / n).read_bytes() == (saved / n).read_bytes() != image[n]
+    for p in [*saved.iterdir(), *etc.iterdir()]:
+        assert b"buildkitsandbox" not in p.read_bytes(), p
+
+
+def test_t256_sc4_dos_volumenes_vacios_dan_claves_distintas(tmp_path):
+    fps = []
+    for name in ("a", "b"):
+        saved, etc = _empty_volume(tmp_path, name, False)
+        assert _run_host(saved, etc).returncode == 0
+        fps += [_fp(etc / n) for n in KEY_FILES]
+    assert len(fps) == 6 and len(set(fps)) == 6
 
 
 def test_sc2_segundo_y_tercer_arranque_reutilizan_las_guardadas(tmp_path):
@@ -362,18 +431,16 @@ def test_sc3_saved_ajeno_fichero_etc_sin_claves_y_etc_fichero(tmp_path):
     _final(r)
     assert "AVISO-FALLO" in r.stdout and "no se toca" in r.stdout
     assert [p.name for p in saved.iterdir()] == ["otro.txt"] and not (saved.parent / "ssh_host_keys.tmp").exists()
-    # saved es un fichero
+    # saved es un fichero; etc sin claves: claves temporales
     (tmp_path / "v2").mkdir()
     (tmp_path / "v2" / "ssh_host_keys").write_text("x")
-    r = _run_host(tmp_path / "v2" / "ssh_host_keys", etc)
+    (tmp_path / "e2").mkdir()
+    r = _run_host(tmp_path / "v2" / "ssh_host_keys", tmp_path / "e2")
     _final(r)
     assert "AVISO-FALLO" in r.stdout and (tmp_path / "v2" / "ssh_host_keys").read_text() == "x"
-    # etc sin claves
-    (tmp_path / "e3").mkdir()
-    (tmp_path / "v3").mkdir()
-    r = _run_host(tmp_path / "v3" / "ssh_host_keys", tmp_path / "e3")
-    _final(r)
-    assert "no hay claves" in r.stdout and not (tmp_path / "v3" / "ssh_host_keys").exists()
+    assert "temporales" in r.stdout and "AVISO-ENSURE" not in r.stdout
+    assert sorted(p.name for p in (tmp_path / "e2").glob("ssh_host_*_key")) == sorted(KEY_FILES)
+    assert all(_mode(tmp_path / "e2" / n) == 0o600 for n in KEY_FILES)
     # etc que es un fichero, con claves guardadas: no aborta, saved intacto
     saved4 = tmp_path / "v4" / "ssh_host_keys"
     _gen_keys(saved4)
@@ -382,6 +449,64 @@ def test_sc3_saved_ajeno_fichero_etc_sin_claves_y_etc_fichero(tmp_path):
     r = _run_host(saved4, tmp_path / "e4")
     _final(r)
     assert "AVISO-FALLO" in r.stdout and _tree(saved4) == before and (tmp_path / "e4").read_text() == "x"
+
+
+def _fake_keygen(tmp_path) -> Path:
+    """`ssh-keygen` falso: falla al generar (`-t`) y delega en el real con `-y`/`-l`."""
+    real = shutil.which("ssh-keygen")
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    (fakebin / "ssh-keygen").write_text(f'#!/bin/sh\ncase " $* " in *" -t "*) exit 1;; esac\nexec "{real}" "$@"\n')
+    (fakebin / "ssh-keygen").chmod(0o755)
+    return fakebin
+
+
+def test_t256_sc6_ssh_keygen_roto_avisa_sin_crear_nada_y_llega_a_fin(tmp_path):
+    saved, etc = _empty_volume(tmp_path, "a", False)
+    r = _run_host(saved, etc, _fake_keygen(tmp_path))
+    _final(r)
+    assert "AVISO-FALLO" in r.stdout and "AVISO-ENSURE" in r.stdout
+    assert not saved.exists() and not (saved.parent / "ssh_host_keys.tmp").exists()
+    assert list(etc.iterdir()) == []
+
+
+def test_t256_sc6_mv_que_falla_deja_claves_temporales_y_saved_sin_crear(tmp_path):
+    saved, etc = _empty_volume(tmp_path, "a", False)
+    fakebin = tmp_path / "mvbin"
+    fakebin.mkdir()
+    (fakebin / "mv").write_text("#!/bin/sh\nexit 1\n")
+    (fakebin / "mv").chmod(0o755)
+    r = _run_host(saved, etc, fakebin)
+    _final(r)
+    assert "AVISO-FALLO" in r.stdout and "temporales" in r.stdout and "AVISO-ENSURE" not in r.stdout
+    assert not saved.exists() and not (saved.parent / "ssh_host_keys.tmp").exists()
+    assert sorted(p.name for p in etc.glob("ssh_host_*_key")) == sorted(KEY_FILES)
+    assert all(_mode(etc / n) == 0o600 for n in KEY_FILES)
+    assert [p.name for p in etc.iterdir() if p.name.startswith(".")] == []
+
+
+def test_t256_sc6_ensure_no_toca_un_etc_con_claves(tmp_path):
+    saved, etc = tmp_path / "vol" / "ssh_host_keys", tmp_path / "etc"
+    _gen_keys(etc)
+    before = _tree(etc)
+    script = f"set -euo pipefail\n{_host_function()}\nensure_host_keys \"$1\"\necho FIN\n"
+    r = subprocess.run(["bash", "-c", script, "x", str(etc)], capture_output=True, text=True, check=False)
+    _final(r)
+    _assert_no_key_leak(r, etc)
+    assert r.returncode == 0 and "temporales" not in r.stdout and _tree(etc) == before
+    assert not saved.exists()
+
+
+def test_t256_sc5_el_detector_de_fugas_ve_el_cuerpo_y_la_randomart(tmp_path):
+    keys = tmp_path / "k"
+    _gen_keys(keys)
+    body = next(ln for ln in (keys / "ssh_host_ed25519_key").read_text().splitlines()
+                if len(ln) >= 40 and not ln.startswith("-----"))
+    clean = subprocess.CompletedProcess([], 0, stdout="todo bien\n", stderr="")
+    _assert_no_key_leak(clean, keys)
+    for leak in (body, "+---[ED25519 256]----+"):
+        with pytest.raises(AssertionError):
+            _assert_no_key_leak(subprocess.CompletedProcess([], 0, stdout=f"x\n{leak}\n", stderr=""), keys)
 
 
 def test_sc3_escritura_en_etc_que_falla_no_mezcla_claves(tmp_path):
@@ -399,6 +524,7 @@ def test_sc3_escritura_en_etc_que_falla_no_mezcla_claves(tmp_path):
     r = subprocess.run(["bash", "-c", script, "x", str(saved), str(etc)], capture_output=True, text=True,
                        check=False, env={**os.environ, "PATH": f"{fakebin}{os.pathsep}{os.environ['PATH']}"})
     _final(r)
+    _assert_no_key_leak(r, saved, etc)
     assert "AVISO-FALLO" in r.stdout and _tree(saved) == before
     assert {n: (etc / n).read_bytes() for n in KEY_FILES} == container
     assert _tree(etc) == before_etc and [p.name for p in etc.iterdir() if p.name.startswith(".")] == []
@@ -406,20 +532,44 @@ def test_sc3_escritura_en_etc_que_falla_no_mezcla_claves(tmp_path):
 
 def test_sc3_resto_tmp_de_un_corte_se_borra_y_se_guarda_normal(tmp_path):
     etc, vol = tmp_path / "etc", tmp_path / "vol"
-    keys = _gen_keys(etc)
+    etc.mkdir()
     (vol / "ssh_host_keys.tmp").mkdir(parents=True)
     (vol / "ssh_host_keys.tmp" / "ssh_host_rsa_key").write_text("a medias")
     r = _run_host(vol / "ssh_host_keys", etc)
-    assert r.returncode == 0 and "AVISO-FALLO" not in r.stdout
-    assert {p.name: p.read_bytes() for p in (vol / "ssh_host_keys").iterdir()} == keys
+    assert r.returncode == 0 and "AVISO" not in r.stdout, r.stdout
+    assert sorted(p.name for p in (vol / "ssh_host_keys").iterdir()) == sorted(KEY_FILES)
+    assert _fp(vol / "ssh_host_keys" / "ssh_host_rsa_key") == _fp(etc / "ssh_host_rsa_key")
     assert not (vol / "ssh_host_keys.tmp").exists()
 
 
-def test_sc4_llamada_con_echo_antes_de_sshd_y_sin_volcar_claves():
+def test_t256_sc8_runbook_rota_las_claves_de_la_imagen_antigua_en_orden():
+    text = _runbook()
+    sec = text[text.index("## Pod sobre Network Volume (T-227)"):]
+    assert "imagen privada: riesgo bajo" not in sec
+    for needle in ("claves temporales", "padel-gpu-host", "una sola vez", "resuelto por T-256"):
+        assert needle in sec, needle
+    rot = sec[sec.index("Rotar las claves de la imagen antigua"):]
+    pasos = [rot.index(f"\n  {n}. ") for n in range(1, 6)]
+    assert pasos == sorted(pasos)
+    rot = rot[:rot.index("\n- **Qué bastaba")]
+    assert rot.index("Publicar la imagen nueva") < rot.index("borrar `/workspace/padel/ssh_host_keys/`")
+    for needle in ("ssh-keygen -R padel-gpu", "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub", "padel-gpu-host",
+                   "una sola vez", "Stop/Start", "**Antes**"):
+        assert needle in rot, needle
+
+
+def test_t256_sc7_orden_de_las_llamadas_y_sin_volcar_claves():
     text = START.read_text()
-    call = re.search(r'^setup_host_keys "\$REMOTE_DIR/ssh_host_keys" "/etc/ssh" \|\| echo ', text, re.MULTILINE)
-    assert call, "la llamada debe llevar `|| echo` para no abortar bajo set -e"
-    assert call.start() < text.index("service ssh start") < text.index("tailscaled --tun")
+    pat = (r'^setup_host_keys "\$REMOTE_DIR/ssh_host_keys" "/etc/ssh" \|\| echo ',
+           r'^ensure_host_keys "/etc/ssh" \|\| echo ',
+           r'^service ssh start \|\| echo ',
+           r'^tailscaled --tun')
+    pos = []
+    for p in pat:
+        m = re.search(p, text, re.MULTILINE)
+        assert m, p
+        pos.append(m.start())
+    assert pos == sorted(pos)
     assert "cat " not in _host_function()  # nada imprime la clave
 
 
@@ -439,3 +589,22 @@ def test_t226_sc8_runbook_network_volume_con_todos_los_puntos_y_pasos_en_orden()
     assert "`padel-data`" in text and "nunca dos pods" in text
     example = EXAMPLE.read_text()
     assert "padel-data" in example and "nunca dos pods" in example
+
+
+# -- T-256: claves de host generadas en el primer arranque, no en la imagen ------------------------------
+def _dockerfile_runs() -> list[str]:
+    """Instrucciones `RUN` del Dockerfile, con las continuaciones `\\` unidas."""
+    joined = re.sub(r"\\\n\s*", " ", DOCKERFILE.read_text())
+    return [ln for ln in joined.splitlines() if ln.startswith("RUN ")]
+
+
+def test_t256_sc1_la_imagen_borra_las_claves_de_host_en_la_misma_capa():
+    runs = _dockerfile_runs()
+    idx = [i for i, r in enumerate(runs) if "openssh-server" in r]
+    assert len(idx) == 1, "un único RUN instala openssh-server"
+    run = runs[idx[0]]
+    assert "rm -f /etc/ssh/ssh_host_*" in run
+    assert run.index("apt-get install") < run.index("rm -f /etc/ssh/ssh_host_*")
+    for later in runs[idx[0] + 1:]:
+        assert not any(w in later for w in ("apt-get install", "openssh", "dpkg-reconfigure")), later
+    assert "ssh-keygen" not in DOCKERFILE.read_text()

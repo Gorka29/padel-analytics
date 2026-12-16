@@ -711,7 +711,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
   apoyo de 0,20 m) se descartó al integrar. El criterio de esta tarea (4 cámaras sintéticas, rejilla 10×20)
   no se ha medido con la implementación de `main`: queda dentro de T-038.
-- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234) #data
+- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234, T-038) #data
   `#data` (PO, 2026-11-30): necesita PadelTracker100 y el mocap de PadelVic descargados; sin ellos no es abordable.
   Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
@@ -731,6 +731,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sola no basta: T-234 ya midió tobillos COCO → `location_m` con mediana 0,040 m (F) y 0,041 m (M), que es el
   componente circular. Cuando T-039 se retome, el error del pie frente a PT100 se da con `b_y = 20` y con el `b_y`
   estimado (19,04 m en F y 19,45 m en M).
+  **Ampliación (PO, groom de T-038, 2026-12-16):** T-038 deja apagada por defecto la fusión de la altura del tobillo con
+  la base del bbox (`fuse_bbox_base`), porque en `sim` sólo se valida con ruido sintético. T-039 decide si se enciende
+  por defecto, y por eso depende de T-038. Criterio añadido: el error del pie con la fusión encendida y apagada (mediana,
+  p95 e IC95 de la diferencia de medianas, por bootstrap por sujeto en PadelVic y, como PT100 sólo tiene un partido
+  de test, por bloques de fotogramas contiguos en PT100; el TL fija el tamaño del bloque en el diseño) se mide con el mocap de PadelVic
+  (altura real del tobillo y de la suela) y en el partido de test de PT100, con el aviso de GT «a nivel de tobillo». Las
+  cifras van a `docs/progress/T-039.md`. Se enciende por defecto sólo si la mediana baja, el p95 no sube y el IC95 de la
+  diferencia no cruza 0. En ese caso, B-02 sobre PT100 no puede empeorar en IDF1 ni en intercambios, ni con
+  `b_y = 20` ni con el `b_y` estimado, y los tests del
+  tracker que fijan cifras exactas se vuelven a medir en la misma tarea, con la cifra de antes y la de después en el
+  diario. Si no se cumple, la fusión sigue apagada y la medida queda anotada.
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -1615,6 +1626,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Salida (marcador punto a punto, puntos a revisar, incoherencias) determinista y serializable a JSON; integrarla
   en el informe de T-015 y una interfaz de revisión quedan fuera (T-053). Tests nuevos < 20 s en el gate. Si el TL mide
   que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  **Decisión del PO sobre T-023 (groom, 2026-12-16), opción A del diseño:** en (b), «juegos con ganador correcto
+  ≥ 90 %» pasa a **≥ 75 % con punto de oro y ≥ 70 % con ventaja** (media de las 5 `rep`, corrigiendo con la verdad
+  sólo los marcados; cada umbral vale con tercer set normal y con super tie-break). Juego correcto = juego `k` cerrado
+  del marcador verdadero con el mismo ganador en el juego `k` propuesto (por índice, juego a juego). El resto de
+  (a)–(d) no cambia: marcados ≤ 20 %, ganador correcto ≥ 95 % y oráculo idéntico. Motivo: el TL midió (prototipo,
+  `docs/designs/T-023.md`, «Por qué está bloqueado») 83,8 % con oro (peor `rep` 12/16) y 77,1 % con ventaja (peor
+  9/14), con 15,3 % marcados y 96,6 % de ganador correcto. La causa está aguas arriba: T-022 emite 17 ganadores
+  equivocados con regla de confianza normal en las 500 jugadas (3,4 %; 14 de `wall_before_bounce`), que la revisión no
+  puede señalar y que desalinean los juegos siguientes. Marcar `wall_before_bounce` (opción B) pone a revisar el 43 %
+  de los puntos y vacía ADR-009; se descarta. El 90 % de juegos queda como objetivo de una tarea nueva que baje esos
+  errores en T-022 con evidencia que hoy no usa (opción C); su alta espera clave de Jira y la propone el PR #171
+  (ID a asignar en el alta). La cifra de juegos se anota por `rep` y combinación en `docs/progress/T-023.md`. Se acepta el emparejamiento del TL (un
+  rally que T-026 parte en dos se queda con el punto de mayor solape; los demás son duplicados y el oráculo los anula),
+  porque con la unicidad estricta de `evaluate_points` el oráculo no puede ser idéntico (medido 2/5). Si al implementar
+  la media queda por debajo de 75 % u 70 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni
+  parámetros al escenario.
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
   golpes realistas pasa de 45 % (2D actual) a 99 % de botes y de 48 % a 99 % de paredes.
@@ -2605,7 +2632,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
-- [ ] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
+- [x] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
   Hallado en T-227 (2026-12-12): la clave ed25519 de host del pod lleva el comentario `root@buildkitsandbox`; se
   generó al construir la imagen (`docker/Dockerfile.gpu`) y `setup_host_keys` la guardó tal cual en el volumen, así
   que todos los pods de esa imagen comparten la misma clave privada de host. Criterio, sin GPU, sin red y sin pods:
@@ -2696,6 +2723,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tobillos y < 15 cm sólo con el bbox, en cada variante; el máximo se anota en `docs/progress/T-038.md` sin umbral.
   El cuerpo nominal y la cámara de T-007 no empeoran (tobillos < 0,1 cm, bbox máx. < 5 cm; hoy 0,0 y 3,7 cm) y los tests existentes de
   `sim` y del tracker siguen en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  **Decisión del PO sobre T-038 (groom, 2026-12-16), opciones A1 y B1 del diseño:** dos variantes cambian de umbral; las
+  demás y el resto del criterio, igual.
+  - Pala extendida 0,6 m, **sólo bbox**: sin el umbral de 15 cm. Es un límite físico: el bbox no dice de qué lado del
+    cuerpo está la pala, así que el estimador honesto se equivoca en ≈ e/2 (medido 25,8 cm con el diseño; hoy 25,9).
+    Se fija un techo para que no empeore: media ≤ 26 cm en la rejilla de la variante. Con tobillos sigue < 5 cm.
+    Elegir el lado por una constante del simulador queda prohibido (sobreajuste). A2 (caderas) se descarta porque en
+    `sim` es una tautología, y A3 (predicción del tracker) porque acopla el tracker al punto de apoyo.
+  - Tobillo a 5 y a 11 cm, **con tobillos**: < 5 cm de media con la fusión de la altura del tobillo con la base del bbox
+    encendida (`fuse_bbox_base=True`, keyword de `ground_position`, **apagada por defecto**, mismo patrón que `swap_geo`
+    y `drag_k`). Con la fusión apagada la cifra se anota sin umbral (medido 6,8 cm). Con la configuración por defecto y
+    dos tobillos fiables, la salida es idéntica bit a bit a la de hoy. Con ruido de 2 px en los tobillos y en la base del
+    bbox, la media con la fusión no es peor que sin ella. Encenderla por defecto se decide con datos reales en T-039.
+    B2 (encenderla y volver a fijar 43 tests del tracker) se descarta: contradice «sin tocarlos», y el simulador la
+    premia con un modelo de ruido irreal (bbox exacto). B3 (sin fusión) también se descarta, porque B1 cumple sin
+    cambiar el comportamiento por defecto.
+  La guiñada del cuerpo (45° y 90°) se mide y se anota en `docs/progress/T-038.md` sin umbral, y no abre tarea por ahora.
+  Si al implementar alguna cifra no cumple, el desarrollador vuelve al PO con la medida.
 
 
 ## F5 — Orquestación y tiempo real (en espera)
