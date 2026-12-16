@@ -8,7 +8,10 @@ from padel.court import (
     COURT_WIDTH,
     NET_Y,
     REFERENCE_POINTS,
+    SERVICE_Y_FAR,
+    SERVICE_Y_NEAR,
     CourtCalibration,
+    ServiceBox,
     apply_homography,
     camera_from_homography,
     fit_homography,
@@ -323,3 +326,41 @@ def test_general_position_subset():
     assert not has_general_position_subset(np.array([[0, 0], [0, 3.05], [0, 10], [0, 20], [10, 0]]))
     assert not has_general_position_subset(np.array([[0, 3.05], [5, 3.05], [10, 3.05], [0, 0]]))
     assert has_general_position_subset(np.array([[0, 3.05], [5, 3.05], [10, 3.05], [0, 0], [10, 20]]))
+
+
+# ---------------------------------------------------------------- cuadro de saque (T-263)
+@pytest.mark.parametrize("server, half, x0, x1, y0, y1", [
+    ((2.0, 1.5), "far", 5.0, 10.0, 10.0, SERVICE_Y_FAR),    # cercana, izquierda -> cuadro lejano derecho
+    ((8.0, 1.5), "far", 0.0, 5.0, 10.0, SERVICE_Y_FAR),     # cercana, derecha -> lejano izquierdo
+    ((2.0, 18.5), "near", 5.0, 10.0, SERVICE_Y_NEAR, 10.0),  # lejana, izquierda -> cercano derecho
+    ((8.0, 18.5), "near", 0.0, 5.0, SERVICE_Y_NEAR, 10.0),   # lejana, derecha -> cercano izquierdo
+])
+def test_service_box_for_server_cuatro_combinaciones(server, half, x0, x1, y0, y1):
+    box = ServiceBox.for_server(server)
+    assert (box.half, box.x0, box.x1, box.y0, box.y1) == (half, x0, x1, y0, y1)
+
+
+def test_service_box_distancias_firmadas_a_mano():
+    far_right = ServiceBox.for_server((2.0, 1.5))  # x en [5,10], y en [10; 16,95]
+    ds, dc = far_right.distances((7.0, 16.85))
+    assert ds == pytest.approx(0.10, abs=1e-9) and dc == pytest.approx(2.0, abs=1e-9)
+    ds, dc = far_right.distances((4.9, 17.04))
+    assert ds == pytest.approx(-0.09, abs=1e-9) and dc == pytest.approx(-0.10, abs=1e-9)
+    near_left = ServiceBox.for_server((8.0, 18.5))  # x en [0,5], y en [3,05; 10]... receptor cercano
+    assert near_left.half == "near"
+    ds, dc = near_left.distances((2.0, 2.98))
+    assert ds == pytest.approx(-0.07, abs=1e-9) and dc == pytest.approx(3.0, abs=1e-9)
+    ds, dc = near_left.distances((5.03, 6.0))
+    assert ds == pytest.approx(2.95, abs=1e-9) and dc == pytest.approx(-0.03, abs=1e-9)
+
+
+def test_service_box_contains_las_lineas_son_dentro_y_la_otra_mitad_no():
+    box = ServiceBox.for_server((2.0, 1.5))
+    assert box.contains((5.0, 12.0))  # sobre la central: dentro (ancho 0)
+    assert box.contains((7.0, SERVICE_Y_FAR))  # sobre la línea de saque
+    assert box.contains((7.0, 10.0))  # sobre la red (borde del cuadro)
+    assert not box.contains((4.99, 12.0))
+    assert not box.contains((7.0, 16.9501))
+    assert not box.contains((7.0, 9.5))  # mitad del sacador: distancias positivas pero fuera del cuadro
+    assert not ServiceBox.for_server((8.0, 18.5)).contains((2.0, 10.2))
+

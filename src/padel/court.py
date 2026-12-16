@@ -343,6 +343,47 @@ def zone_of(y: float) -> str:
     return "defense"
 
 
+@dataclass(frozen=True)
+class ServiceBox:
+    """Cuadro de saque del receptor (T-263): rectángulo `x ∈ [x0, x1]`, `y ∈ [y0, y1]` en metros.
+
+    Es el diagonal al sacador: mitad contraria a la suya y lado de x contrario (sacador con `x < 5` →
+    cuadro `x ∈ [5, 10]`). Sus bordes con llamada son la línea de saque (`SERVICE_Y_NEAR`/`SERVICE_Y_FAR`) y la
+    central (x = 5); la red (y = 10) y la pared lateral no tienen llamada. Líneas de ancho 0: la línea es
+    dentro (distancia 0). `half` es la mitad del RECEPTOR ('near' o 'far').
+
+    Si el sacador está a menos del error del tracker de la central, el cuadro puede salir el contrario:
+    pasa el cuadro explícito en ese caso.
+    """
+
+    half: str
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+
+    @classmethod
+    def for_server(cls, server_xy) -> ServiceBox:
+        """Cuadro diagonal al sacador en `server_xy` (m): `x < 5` → cuadro de x > 5, y viceversa."""
+        x, y = float(server_xy[0]), float(server_xy[1])
+        half = "far" if side_of(y) == "near" else "near"
+        x0, x1 = (COURT_WIDTH / 2, COURT_WIDTH) if x < COURT_WIDTH / 2 else (0.0, COURT_WIDTH / 2)
+        y0, y1 = (NET_Y, SERVICE_Y_FAR) if half == "far" else (SERVICE_Y_NEAR, NET_Y)
+        return cls(half=half, x0=x0, x1=x1, y0=y0, y1=y1)
+
+    def distances(self, xy) -> tuple[float, float]:
+        """`(d_service, d_center)` en m, positivas dentro: |Δy| a la línea de saque y |Δx| a la central."""
+        x, y = float(xy[0]), float(xy[1])
+        d_service = (self.y1 - y) if self.half == "far" else (y - self.y0)
+        d_center = (x - self.x0) if self.x0 == COURT_WIDTH / 2 else (self.x1 - x)
+        return d_service, d_center
+
+    def contains(self, xy) -> bool:
+        """¿Está el punto en el cuadro (bordes incluidos)? Exige también la mitad del receptor."""
+        x, y = float(xy[0]), float(xy[1])
+        return self.x0 <= x <= self.x1 and self.y0 <= y <= self.y1
+
+
 def wall_distance(xy) -> tuple[str, float]:
     """Pared más cercana ('left','right','back_near','back_far') y distancia en metros."""
     x, y = float(xy[0]), float(xy[1])
