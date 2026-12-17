@@ -34,7 +34,7 @@ from typing import Any
 
 import numpy as np
 
-from padel.court import CourtCalibration, ServiceBox, side_of
+from padel.court import LENS_INPUT_MSG, CourtCalibration, ServiceBox, side_of
 from padel.tracking.ball import BallEvent, track_ball
 from padel.tracking.ball_events import EventParams
 
@@ -83,7 +83,7 @@ class ServeCall:
     decision: str
     reason: str | None = None
     t_bounce: float | None = None
-    bounce_uv: tuple[float, float] | None = None
+    bounce_uv: tuple[float, float] | None = None  # píxeles del espacio de análisis (sin distorsión, T-270)
     bounce_xy: tuple[float, float] | None = None
     box: ServiceBox | None = None
     line: str | None = None  # "service" | "center": la línea decisiva (la más cercana, o la más violada si fuera)
@@ -119,6 +119,8 @@ def judge_bounce(bounce_uv, calib: CourtCalibration | None, box: ServiceBox, ban
     """
     if calib is None:
         return _no_data("no_calibration", box)
+    if calib.k1 != 0.0:  # `bounce_uv` está en el espacio de análisis (T-270): falta `prepare`, no es «sin datos»
+        raise ValueError(LENS_INPUT_MSG)
     uv = np.asarray(bounce_uv, float).reshape(-1)
     if uv.shape != (2,) or not np.isfinite(uv).all():
         return _no_data("no_bounce", box)
@@ -150,6 +152,8 @@ def locate_serve_bounce(t, uv, calib: CourtCalibration | None, t_hit: float | No
     """
     if calib is None or calib.image_size is None:
         return None, "no_calibration"
+    if calib.k1 != 0.0:  # `uv` está en el espacio de análisis (T-270): falta `prepare`
+        raise ValueError(LENS_INPUT_MSG)
     if t_hit is None or not math.isfinite(t_hit):
         return None, "no_hit"
     t = np.asarray(t, float)

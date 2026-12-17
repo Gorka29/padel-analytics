@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from padel.court import CourtCalibration, side_of
+from padel.court import LENS_INPUT_MSG, CourtCalibration, side_of
 from padel.tracking.ball_events import FREE, EventParams, segment
 
 
@@ -27,7 +27,7 @@ class BallEvent:
     frame_idx: int
     t: float
     kind: str  # "hit" | "bounce" | "wall" | "other"
-    uv: tuple[float, float]
+    uv: tuple[float, float]  # píxeles del espacio de análisis (sin distorsión con `k1 ≠ 0`, T-270)
     court_xy: tuple[float, float] | None = None
     player: str | None = None
     wall: str | None = None
@@ -53,7 +53,7 @@ class Shot:
 @dataclass
 class BallTrack:
     t: np.ndarray
-    uv: np.ndarray  # (N, 2) con NaN donde no hay pelota
+    uv: np.ndarray  # (N, 2) con NaN donde no hay pelota; píxeles del espacio de análisis (T-270)
     interpolated: np.ndarray  # (N,) bool
     events: list[BallEvent]
     shots: list[Shot]
@@ -267,7 +267,13 @@ def track_ball(
     modelo balístico por tramos. Necesita `calib.image_size` para recuperar la cámara.
     `workers` > 1 reparte los tramos independientes (≈ puntos) entre procesos: para un partido
     entero (~1,2–1,5 s de CPU por golpe en un núcleo, medido en T-028).
+
+    `uv` en píxeles del espacio de análisis: con una lente `k1 ≠ 0` (T-270, ADR-033) los de `lens_input.prepare` y
+    su calibración (sin distorsión); con la original, `ValueError`. Los umbrales en píxeles (`max_jump_px`, ...) son
+    píxeles sin distorsión: en las esquinas de una lente de barril la escala crece (límite, ver ADR-033).
     """
+    if calib.k1 != 0.0:
+        raise ValueError(LENS_INPUT_MSG)
     t = np.asarray(t, float)
     uv = np.asarray(uv, float)
     clean = remove_outliers(uv, max_jump_px=max_jump_px)

@@ -239,6 +239,10 @@ def distort_bbox(bbox, k1: float, image_size: tuple[int, int]) -> tuple[float, f
     return _bbox_envelope(bbox, k1, image_size, distort_points)
 
 
+LENS_INPUT_MSG = ("calibración con distorsión (k1≠0): pasa las detecciones por padel.tracking.lens_input.prepare y "
+                  "usa la calibración que devuelve")
+
+
 @dataclass(frozen=True)
 class LensView:
     """Lente de la que viene una vista sin distorsión (T-270, ADR-033): `k1` original y `frame` («marco»),
