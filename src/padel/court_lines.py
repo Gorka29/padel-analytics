@@ -15,8 +15,14 @@ Convención de píxel: el píxel de la fila `i`, columna `j` tiene su centro en 
 píxel. La homografía guardada sigue siendo imagen→pista (`CourtCalibration.H_img2court`); el ajuste
 trabaja internamente con su inversa (pista→imagen).
 
-Supuestos: suelo plano, sin distorsión de lente, líneas de 5 cm centradas en la geometría de `court.py`,
-imagen en gris con las líneas más claras que el suelo. Unidades: píxeles, metros y segundos (`t`).
+Supuestos: suelo plano, líneas de 5 cm centradas en la geometría de `court.py`, imagen en gris con las líneas
+más claras que el suelo. Unidades: píxeles, metros y segundos (`t`).
+
+Distorsión de lente (T-271, ADR-034): con `calib.k1 ≠ 0` se usa el modelo radial de `court.py`. Las muestras de
+las líneas se proyectan con `distort_points` (curvas) y la medida es en píxeles REALES; el ajuste trabaja en el
+espacio sin distorsión (donde las líneas son rectas y vive la homografía) con el residuo expresado en píxeles
+reales, y reajusta `k1` junto con la homografía (9 parámetros; con `k1 = 0` el camino es el de siempre, 8
+parámetros y sin distorsión, bit a bit). El monitor usa muestras curvas y no toca `k1`.
 """
 
 from __future__ import annotations
@@ -31,7 +37,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.optimize import least_squares
 
-from padel.court import COURT_LINES, CourtCalibration
+from padel.court import COURT_LINES, K1_BOUND, CourtCalibration, distort_points, undistort_points
 
 Segment = tuple[tuple[float, float], tuple[float, float]]
 
@@ -43,7 +49,8 @@ FLOOR_LINES: Mapping[str, Segment] = MappingProxyType({
 # σ_min/σ_max mínimo del jacobiano normalizado: los degenerados de rango 7 miden ~5e-8, los bien
 # condicionados ~6e-2 (medido); 1e-4 deja margen a ambos lados.
 MIN_SV_RATIO = 1e-4
-LENS_UNSUPPORTED = "distorsión de lente (k1≠0) no soportada por el refinado por líneas"
+_GAIN_H_PX = 0.01  # paso (px reales) de las diferencias centrales de `undistort_points`
+_NORMAL_EPS_M = 1e-3  # paso (m) para la tangente de la línea curva en la imagen
 
 LINE_HALF_WIDTH_M = 0.025  # las líneas miden 5 cm
 PROFILE_STEP_PX = 0.25
@@ -68,6 +75,9 @@ class _Samples:
     line: np.ndarray  # (N,) índice de línea
     lhom: np.ndarray  # (N, 3) la línea en coordenadas de pista (homogéneas)
     names: tuple[str, ...] = field(default_factory=tuple)
+    # Con lente: píxeles sin distorsión a lo largo de la normal de la recta por píxel real a lo largo de
+    # `normal`; `None` sin lente (camino de siempre).
+    gain: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.pts)
@@ -91,13 +101,98 @@ def _dist_to_segment(g: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.linalg.norm(g - (a + t[:, None] * d), axis=1)
 
 
+def _proj_lens(Hc2i: np.ndarray, g: np.ndarray, k1: float, size: tuple[int, int]):
+    """Pista → píxel real (con `k1`); `ok` = delante de la cámara y finito."""
+    uv, w = _project(Hc2i, g)
+    ok = (w > 1e-9) & np.isfinite(uv).all(axis=1)
+    out = np.full_like(uv, np.nan)
+    if ok.any():
+        out[ok] = distort_points(uv[ok], k1, size)
+    return out, ok & np.isfinite(out).all(axis=1)
+
+
+def _make_samples_lens(Hc2i: np.ndarray, lines: Mapping[str, Segment], step_px: float,
+                       shape: tuple[int, int], R: float, k1: float) -> _Samples:
+    """`_make_samples` con distorsión radial `k1` (T-271, §2.3 del diseño): muestras sobre la línea curva."""
+    Hh, Ww = shape
+    size = (Ww, Hh)
+    Hc2i = _orient(Hc2i)
+    Mt = np.linalg.inv(Hc2i).T
+    names = tuple(lines)
+    segs = [(np.array(a, float), np.array(b, float)) for a, b in lines.values()]
+    cols: dict[str, list] = {k: [] for k in ("pts", "normal", "hw", "wesp", "line", "lhom", "gain")}
+    t_dense = np.linspace(0.0, 1.0, 801)
+    eps, hg = _NORMAL_EPS_M, _GAIN_H_PX
+    for li, (a, b) in enumerate(segs):
+        ud, okd = _proj_lens(Hc2i, a + t_dense[:, None] * (b - a), k1, size)
+        if okd.sum() < 2:
+            continue
+        ud, td = ud[okd], t_dense[okd]
+        arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(ud, axis=0), axis=1))]
+        total = arc[-1]
+        n = int(total // step_px)
+        if n < 1:
+            continue
+        t_s = np.interp((np.arange(n) + 0.5) * total / n, arc, td)
+        g = a + t_s[:, None] * (b - a)
+        keep = np.minimum(np.linalg.norm(g - a, axis=1), np.linalg.norm(g - b, axis=1)) >= EXCLUDE_NEAR_M
+        for lj, (c, d) in enumerate(segs):
+            if lj != li:
+                keep &= _dist_to_segment(g, c, d) >= EXCLUDE_NEAR_M
+        lhom = np.cross(np.r_[a, 1.0], np.r_[b, 1.0])
+        m = Mt @ lhom
+        n_u = m[:2] / np.hypot(m[0], m[1])  # normal de la recta en el espacio sin distorsión
+        d_u = (b - a) / np.linalg.norm(b - a)
+        perp = np.array([-d_u[1], d_u[0]]) * LINE_HALF_WIDTH_M
+        pts, ok0 = _proj_lens(Hc2i, g, k1, size)
+        tp, okp = _proj_lens(Hc2i, g + eps * d_u, k1, size)
+        tm, okm = _proj_lens(Hc2i, g - eps * d_u, k1, size)
+        tang = tp - tm
+        with np.errstate(invalid="ignore", divide="ignore"):
+            tang = tang / np.linalg.norm(tang, axis=1, keepdims=True)
+        n_d = np.c_[-tang[:, 1], tang[:, 0]]
+        n_d = np.where(((n_d @ n_u) < 0)[:, None], -n_d, n_d)
+        pp, okpp = _proj_lens(Hc2i, g + perp, k1, size)
+        pm, okpm = _proj_lens(Hc2i, g - perp, k1, size)
+        wesp = np.abs(((pp - pm) * n_d).sum(axis=1))
+        hw = wesp / 2.0 + 2.0
+        ext = (R + hw)[:, None] * n_d
+        lo, hi = pts - ext, pts + ext
+        with np.errstate(invalid="ignore"):
+            inside = ((lo >= 0) & (hi >= 0) & (lo <= [Ww - 1, Hh - 1]) & (hi <= [Ww - 1, Hh - 1])).all(axis=1)
+        with np.errstate(invalid="ignore"):
+            su = undistort_points(pts + hg * n_d, k1, size) - undistort_points(pts - hg * n_d, k1, size)
+        gain = (su @ n_u) / (2.0 * hg)
+        with np.errstate(invalid="ignore"):
+            keep &= (ok0 & okp & okm & okpp & okpm & inside & np.isfinite(wesp) & np.isfinite(n_d).all(axis=1)
+                     & np.isfinite(gain) & (gain > 0))
+        if not keep.any():
+            continue
+        k = int(keep.sum())
+        cols["pts"].append(pts[keep])
+        cols["normal"].append(n_d[keep])
+        cols["hw"].append(hw[keep])
+        cols["wesp"].append(wesp[keep])
+        cols["line"].append(np.full(k, li))
+        cols["lhom"].append(np.tile(lhom, (k, 1)))
+        cols["gain"].append(gain[keep])
+    if not cols["pts"]:
+        z = np.zeros((0, 2))
+        return _Samples(z, z, np.zeros(0), np.zeros(0), np.zeros(0, int), np.zeros((0, 3)), names,
+                        np.zeros(0))
+    return _Samples(**{k: np.concatenate(v) for k, v in cols.items()}, names=names)
+
+
 def _make_samples(Hc2i: np.ndarray, lines: Mapping[str, Segment], step_px: float,
-                  shape: tuple[int, int], R: float) -> _Samples:
+                  shape: tuple[int, int], R: float, k1: float = 0.0) -> _Samples:
     """Muestras de las líneas con la `H` pista→imagen dada (ver el diseño T-111, §2.2).
 
     Se excluyen los puntos a < 0,30 m de otra línea o de su extremo, los detrás de la cámara y aquellos
-    cuyo perfil completo (`±(R + hw)` a lo largo de la normal) no cabe en la imagen.
+    cuyo perfil completo (`±(R + hw)` a lo largo de la normal) no cabe en la imagen. Con `k1 ≠ 0` las
+    muestras son las de la línea curva (`_make_samples_lens`).
     """
+    if k1 != 0.0:
+        return _make_samples_lens(Hc2i, lines, step_px, shape, R, k1)
     Hh, Ww = shape
     Hc2i = _orient(Hc2i)
     Mt = np.linalg.inv(Hc2i).T
@@ -229,6 +324,21 @@ def _grid_shift(Hold: np.ndarray, Hnew: np.ndarray) -> float:
     return float(np.linalg.norm(back - _GRID, axis=1).max())
 
 
+def _grid_shift_lens(Hold: np.ndarray, kold: float, Hnew: np.ndarray, knew: float,
+                     size: tuple[int, int]) -> float:
+    """`_grid_shift` con lente: la rejilla se lleva a la imagen real con `(Hold, kold)` y se devuelve a la
+    pista con `(Hnew, knew)`. Ignora los `NaN`; si todos lo son, `inf` (falla cerrada)."""
+    img, _ = _project(_orient(Hold), _GRID)
+    real = distort_points(img, kold, size)
+    und = undistort_points(real, knew, size)
+    ph = np.c_[und, np.ones(len(und))] @ np.linalg.inv(Hnew).T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        back = ph[:, :2] / ph[:, 2:3]
+    d = np.linalg.norm(back - _GRID, axis=1)
+    d = d[np.isfinite(d)]
+    return float(d.max()) if len(d) else float("inf")
+
+
 def _h_of(Hbase: np.ndarray, p: np.ndarray) -> np.ndarray:
     P = np.zeros(9)
     P[:8] = p
@@ -241,6 +351,13 @@ def _residuals(p: np.ndarray, Hbase: np.ndarray, lhom: np.ndarray, q: np.ndarray
     m = lhom @ Mt.T
     num = m[:, 0] * q[:, 0] + m[:, 1] * q[:, 1] + m[:, 2]
     return num / np.hypot(m[:, 0], m[:, 1])
+
+
+def _residuals_lens(p: np.ndarray, Hbase: np.ndarray, lhom: np.ndarray, q_d: np.ndarray, gain: np.ndarray,
+                    kcur: float, size: tuple[int, int]) -> np.ndarray:
+    """Residuo con lente: distancia a la recta `H(p[:8])` en el espacio sin distorsión (con `kcur + p[8]`),
+    dividida por `gain` para expresarla en píxeles reales de la imagen."""
+    return _residuals(p[:8], Hbase, lhom, undistort_points(q_d, kcur + p[8], size)) / gain
 
 
 def _check_gray(gray, calib: CourtCalibration) -> np.ndarray:
@@ -268,6 +385,12 @@ def _families(names: tuple[str, ...], lines: Mapping[str, Segment], ids) -> tupl
     return horiz, vert
 
 
+def _reject_view(calib: CourtCalibration) -> None:
+    """La vista sin distorsión de T-270 (`calib.lens`) no sirve para las líneas: hay que usar la original."""
+    if getattr(calib, "lens", None) is not None:
+        raise ValueError("vista sin distorsión: pasa la calibración original")
+
+
 def refine_calibration(
     gray: np.ndarray,
     calib: CourtCalibration,
@@ -290,9 +413,19 @@ def refine_calibration(
     resultado ≤ `max_shift_m` (cota de producto: clics a más de ~1 m de error se rechazan aunque el ajuste
     converja). Si falla una devuelve `calib` (el mismo objeto, sin tocar) y `ok=False`.
 
+    Con `calib.k1 ≠ 0` (T-271, ADR-034): muestras y medida sobre las líneas curvas en píxeles reales, ajuste en el
+    espacio sin distorsión con el residuo en píxeles reales, y `k1` se reajusta junto con la homografía (9
+    parámetros, `k1` acotado a `|k1| < K1_BOUND`). Fallan cerradas, además: `|k1|` de entrada o reajustado
+    ≥ `K1_BOUND - 0,001`, rango < 9 y el cambio en el suelo (G3) medido a través de la imagen real con ambos `k1`.
+    Devuelve `dataclasses.replace(calib, H_img2court=…, k1=…)` (la entrada no se modifica). Con `k1 = 0` no se
+    libera `k1` (camino de T-111, bit a bit). `RefineReport` y los diagnósticos de la calibración
+    (`radial_fit`, `reprojection_error_m`, `ground_error_1px_m`) siguen describiendo los clics: `radial_fit.k1`
+    es el de los clics, no el devuelto.
+
     Raises:
-        ValueError: `gray` no es 2D, no casa con `calib.image_size` o tiene valores no finitos.
+        ValueError: `calib` es una vista sin distorsión (`calib.lens`, T-270); `gray` no es 2D, no casa con `calib.image_size` o tiene valores no finitos.
     """
+    _reject_view(calib)
     gray = _check_gray(gray, calib)
     Hin = _orient(np.linalg.inv(calib.H_img2court))
     Hcur = Hin / Hin[2, 2]
@@ -306,13 +439,20 @@ def refine_calibration(
     def fail(reason: str) -> tuple[CourtCalibration, RefineReport]:
         return calib, RefineReport(False, reason, per_line, accept_fraction, rms, shift, n_pass)
 
-    if calib.k1 != 0.0:  # líneas curvas: una H sola daría una calibración incoherente (T-269, ADR-031)
-        return fail(LENS_UNSUPPORTED)
+    lens = calib.k1 != 0.0
+    kcur = float(calib.k1)
+    size = (gray.shape[1], gray.shape[0])
+    if lens and abs(kcur) > K1_BOUND - 1e-3:
+        return fail(f"k1 de entrada en la cota ({kcur:.3f}, cota {K1_BOUND}): calibración de partida sin fiar")
 
     for R, fscale in PASSES:
-        S = _make_samples(Hcur, lines, step_px, gray.shape, R)
+        S = _make_samples(Hcur, lines, step_px, gray.shape, R, kcur) if lens else \
+            _make_samples(Hcur, lines, step_px, gray.shape, R)
         c = _measure(gray, S, R, min_contrast)
         acc = np.isfinite(c)
+        if lens:  # puntos medidos fuera del dominio de la lente con el `k1` actual: no aceptados
+            qa = np.where(acc[:, None], S.pts + np.nan_to_num(c)[:, None] * S.normal, 0.0)
+            acc &= np.isfinite(undistort_points(qa, kcur, size)).all(axis=1)
         per_line = {n: int((acc & (S.line == i)).sum()) for i, n in enumerate(names)}
         accept_fraction = float(acc.sum() / max(len(S), 1))
         n_pass += 1
@@ -328,9 +468,17 @@ def refine_calibration(
                         f"{horiz}, paralelas a y: {vert}) entre las detectadas {[names[i] for i in good]}")
         q = S.pts[acc] + c[acc, None] * S.normal[acc]
         lhom = S.lhom[acc]
+        n_par = 9 if lens else 8
         try:
-            res = least_squares(_residuals, np.zeros(8), args=(Hcur, lhom, q), loss="huber",
-                                f_scale=fscale, x_scale="jac")
+            if lens:
+                gain = S.gain[acc]
+                lb = np.r_[np.full(8, -np.inf), -K1_BOUND - kcur]
+                ub = np.r_[np.full(8, np.inf), K1_BOUND - kcur]
+                res = least_squares(_residuals_lens, np.zeros(9), args=(Hcur, lhom, q, gain, kcur, size),
+                                    bounds=(lb, ub), loss="huber", f_scale=fscale, x_scale="jac")
+            else:
+                res = least_squares(_residuals, np.zeros(8), args=(Hcur, lhom, q), loss="huber",
+                                    f_scale=fscale, x_scale="jac")
         except (ValueError, np.linalg.LinAlgError) as exc:
             return fail(f"el ajuste no converge: {exc}")
         if not np.isfinite(res.x).all():
@@ -340,29 +488,44 @@ def refine_calibration(
         if (norms <= 0).any():
             return fail("sistema mal condicionado: jacobiano con columnas nulas")
         sv = np.linalg.svd(J / norms, compute_uv=False)
-        if len(sv) < 8 or sv[-1] / sv[0] <= MIN_SV_RATIO:
-            return fail("sistema mal condicionado: jacobiano de rango < 8")
-        Hnew = _h_of(Hcur, res.x)
+        if len(sv) < n_par or sv[-1] / sv[0] <= MIN_SV_RATIO:
+            return fail(f"sistema mal condicionado: jacobiano de rango < {n_par}")
+        knew = kcur + float(res.x[8]) if lens else kcur
+        if lens and abs(knew) > K1_BOUND - 1e-3:
+            return fail(f"k1 en la cota del refinado: {knew:.3f} (cota {K1_BOUND}): distorsión mayor que "
+                        "el modelo o clics erróneos")
+        Hnew = _h_of(Hcur, res.x[:8])
         if not np.isfinite(Hnew).all() or abs(Hnew[2, 2]) < 1e-12:
             return fail("el ajuste no converge: homografía degenerada")
         Hnew = Hnew / Hnew[2, 2]
-        r_fin = _residuals(np.zeros(8), Hnew, lhom, q)
+        if lens:
+            r_fin = _residuals_lens(np.zeros(9), Hnew, lhom, q, gain, knew, size)
+        else:
+            r_fin = _residuals(np.zeros(8), Hnew, lhom, q)
         inl = np.abs(r_fin) < 1.0
         rms = float(np.sqrt(np.mean(r_fin[inl] ** 2))) if inl.any() else float("nan")
-        step_change = _grid_shift(Hcur, Hnew)
+        step_change = _grid_shift_lens(Hcur, kcur, Hnew, knew, size) if lens else _grid_shift(Hcur, Hnew)
         Hcur = Hnew
+        kcur = knew
         if n_pass >= 2 and step_change < 1e-3:
             break
+
+    def total_shift() -> float:
+        return _grid_shift_lens(Hin, float(calib.k1), Hcur, kcur, size) if lens else _grid_shift(Hin, Hcur)
+
     # La última pasada decide G2 con sus propios contadores (aceptadas / muestras dentro de la imagen).
     if accept_fraction < min_accept_fraction:
-        shift = _grid_shift(Hin, Hcur)
+        shift = total_shift()
         return fail(f"fracción de muestras aceptadas baja: {accept_fraction:.2f} < {min_accept_fraction:.2f}"
                     " (clics muy lejos de las líneas o líneas ocluidas)")
-    shift = _grid_shift(Hin, Hcur)
+    shift = total_shift()
     if shift > max_shift_m:
         return fail(f"cambio en el suelo excesivo: {shift:.2f} m > {max_shift_m:.2f} m")
     Hi2c = np.linalg.inv(Hcur)
-    refined = dataclasses.replace(calib, H_img2court=Hi2c / Hi2c[2, 2])
+    if lens:
+        refined = dataclasses.replace(calib, H_img2court=Hi2c / Hi2c[2, 2], k1=kcur)
+    else:
+        refined = dataclasses.replace(calib, H_img2court=Hi2c / Hi2c[2, 2])
     return refined, RefineReport(True, "", per_line, accept_fraction, rms, shift, n_pass)
 
 
@@ -424,14 +587,14 @@ class CameraMotionMonitor:
 
     def reset(self, calib: CourtCalibration) -> None:
         """Rearma el monitor con una calibración (nueva referencia, sin historial ni aviso previo)."""
+        _reject_view(calib)
         if calib.image_size is None:
             raise ValueError("el monitor necesita calib.image_size para saber el tamaño de la imagen")
-        if calib.k1 != 0.0:
-            raise ValueError(LENS_UNSUPPORTED)
         w, h = calib.image_size
         self._shape = (int(h), int(w))
         Hc2i = _orient(np.linalg.inv(calib.H_img2court))
-        self._S = _make_samples(Hc2i / Hc2i[2, 2], self._lines, self.step_px, self._shape, self.search_px)
+        self._S = _make_samples(Hc2i / Hc2i[2, 2], self._lines, self.step_px, self._shape, self.search_px,
+                                k1=calib.k1)
         if len(self._S) < _MIN_VALID:
             raise ValueError(f"la calibración deja sólo {len(self._S)} muestras de línea en la imagen")
         self._ref_rows: list[np.ndarray] = []

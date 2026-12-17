@@ -42,14 +42,23 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Refinado de la calibración y cámara movida** — el refinado por líneas sólo usa las líneas pintadas del suelo
   (nunca la red) y, si una guarda falla (líneas insuficientes o mal condicionadas, fracción de muestras aceptadas
   baja o cambio en el suelo por encima del tope), devuelve la calibración de entrada intacta con `ok=False` y el
-  motivo, nunca una a medias; no muta la de entrada. Con distorsión (`k1 ≠ 0`) el refinado falla cerrado
-  (`ok=False`, motivo «distorsión») y el monitor de cámara movida no arranca (`ValueError`) mientras no la soporten
-  (T-269). El aviso de cámara movida mide contra su propia referencia (sus
+  motivo, nunca una a medias; no muta la de entrada. Con distorsión (`k1 ≠ 0`, T-271, ADR-034) las muestras siguen
+  las líneas curvas (`distort_points` de la `H` sin distorsión) y se miden en píxeles reales; el ajuste es en el
+  espacio sin distorsión con el residuo expresado en píxeles reales y **reajusta `k1` junto con la homografía sólo si
+  la calibración de entrada lo trae ≠ 0** (con `k1 = 0` el camino de T-111, bit a bit, sin liberar `k1`); un `k1` de
+  entrada o reajustado en la cota (`|k1| > K1_BOUND − 0,001`, `K1_BOUND = 0,9` de `court.py`) falla cerrado; el
+  cambio en el suelo (paro y tope) se mide a través de la imagen real con los dos `k1`; la calibración devuelta lleva
+  `H` y `k1` del mismo ajuste. El monitor de cámara movida usa las mismas muestras curvas y nunca cambia `k1`. Las
+  imágenes son píxeles reales: una vista sin distorsión (T-270) no es una entrada válida. El aviso de cámara movida
+  mide contra su propia referencia (sus
   primeras comprobaciones), con periodo en segundos sobre `t` real, y avisa una vez por evento. En estos módulos el
   centro del píxel (fila `i`, columna `j`) está en `(u, v) = (j, i)`. Consumen imágenes: lado detect/calibración; no
-  los importan `analytics` ni `tracking`, y no importan `padel.sim`. — `src/padel/court_lines.py`; T-111. —
+  los importan `analytics` ni `tracking`, y no importan `padel.sim`. — `src/padel/court_lines.py`; T-111, T-271. —
   Violación: devolver una homografía refinada con una guarda fallida, un periodo en fotogramas, un aviso por
-  comprobación en vez de por evento, muestrear con medio píxel de desplazamiento o leer la verdad del simulador.
+  comprobación en vez de por evento, muestrear con medio píxel de desplazamiento o leer la verdad del simulador;
+  con lente: muestras rectas, liberar `k1` con `k1 = 0` de entrada, devolver la `H` nueva con el `k1` viejo (o al
+  revés), un `ok` con `k1` en la cota, un monitor que reajusta `k1` o una copia de la fórmula de la lente fuera de
+  `court.py`.
 - **Golpes y velocidad de golpe** — un golpe es del jugador más cercano a la posición del evento en su instante, en su
   misma mitad y dentro de un radio configurable; si no hay ninguno queda «sin asignar» y se cuenta, nunca se reparte a
   la fuerza, y la asignación nunca lee el `player` que traiga el evento. Su velocidad es la «velocidad horizontal media

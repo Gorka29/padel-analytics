@@ -2955,7 +2955,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) `image_size` distinto entre calibración y detecciones → error con causa y sin informe. Tests nuevos < 20 s en el
   gate. Si el TL mide que un umbral no es alcanzable, lo dice con la medida y el PO decide.
   Fuera de alcance: el refinado por líneas y el monitor de cámara movida con distorsión (T-271).
-- [ ] T-271 — Refinado por líneas y aviso de cámara movida con calibración con distorsión (deps: T-269, T-111)
+- [x] T-271 — Refinado por líneas y aviso de cámara movida con calibración con distorsión (deps: T-269, T-111)
   Alta (usuario, 2026-12-17, SCRUM-162). Origen: tarea propuesta 2 del diseño de T-269. Hoy `refine_calibration`
   devuelve el mismo objeto con `ok=False` y `CameraMotionMonitor.reset` lanza `ValueError` si `k1 ≠ 0` (guardas de
   T-269, §5 de su diseño). Alcance: muestras de las líneas proyectadas con `to_image` (curvas), homografía reajustada

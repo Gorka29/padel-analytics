@@ -12,16 +12,24 @@ la distancia con signo (px, positiva dentro) a cada recta y `Φ` la normal está
 va ANTES de integrar el píxel (4×4 submuestras). Un render nítido (desenfoque después de integrar) deja
 sin posición subpíxel observable una línea de 0,4 px y sesga el centroide ~0,3 px (≈ 4 cm en el fondo
 lejano).
+
+Con `cam.k1 != 0` (T-271, ADR-034) las líneas salen curvas. El borde de la tira es recto en el espacio SIN
+distorsión (`cam` con `k1 = 0`); para un píxel real `q` se quita la distorsión, se evalúa la distancia con signo
+a cada borde y se pasa a píxeles reales dividiendo por la norma del gradiente local de esa distancia respecto de
+`q` (diferencias centrales de `undistort_points`): distancia con signo de primer orden al borde curvo (error de
+segundo orden ≈ 0,003 px en la banda). La red se rellena por prueba de pertenencia en el espacio sin distorsión.
+Con `k1 = 0` el camino es el de siempre, bit a bit.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping, Sequence
 
 import numpy as np
 from scipy.special import ndtr
 
-from padel.court import COURT_LINES
+from padel.court import COURT_LINES, undistort_points
 from padel.sim import NET_HEIGHT, Camera, player_bbox
 
 LINE_HALF_WIDTH_M = 0.025  # media anchura de la línea (5 cm de ancho)
@@ -93,6 +101,8 @@ def floor_line_coverage(
     `psf_px = 0` da la tira nítida (sólo para probar el render). Sólo se evalúan los píxeles de la banda
     `min_k s_k > -(4·psf + 1,5)` de alguna línea.
     """
+    if cam.k1 != 0.0:
+        return _coverage_lens(cam, floor_lines() if lines is None else lines, half_width_m, psf_px, supersample)
     lines = floor_lines() if lines is None else lines
     H, W = cam.height, cam.width
     cov = np.zeros((H, W), np.float32)
@@ -123,6 +133,108 @@ def floor_line_coverage(
         val = val.reshape(len(pi), -1).mean(axis=1).astype(np.float32)
         cov[pi, pj] = np.maximum(cov[pi, pj], val)
     return cov
+
+
+_GRAD_H_PX = 0.01  # paso de las diferencias centrales del gradiente (px reales)
+
+
+def _signed_lens(cam: Camera, edges: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Distancia con signo (4, N) en píxeles reales a los bordes curvos; NaN fuera del dominio de la lente."""
+    size = (cam.width, cam.height)
+    h = _GRAD_H_PX
+    q = np.c_[u, v]
+
+    def s_u(pts: np.ndarray) -> np.ndarray:
+        return _signed(edges, *undistort_points(pts, cam.k1, size).T)
+
+    s0 = s_u(q)
+    gu = (s_u(q + [h, 0.0]) - s_u(q - [h, 0.0])) / (2 * h)
+    gv = (s_u(q + [0.0, h]) - s_u(q - [0.0, h])) / (2 * h)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return s0 / np.hypot(gu, gv)
+
+
+def _coverage_lens(cam: Camera, lines: Mapping[str, Segment], half_width_m: float, psf_px: float,
+                   supersample: int) -> np.ndarray:
+    """`floor_line_coverage` con distorsión radial (`cam.k1 != 0`); ver el docstring del módulo."""
+    H, W = cam.height, cam.width
+    cov = np.zeros((H, W), np.float32)
+    cam0 = dataclasses.replace(cam, k1=0.0)
+    margin = 4.0 * psf_px + 1.5
+    off = (np.arange(supersample) + 0.5) / supersample - 0.5
+    ou, ov = np.meshgrid(off, off)
+    ou, ov = ou.ravel(), ov.ravel()
+    tt = np.linspace(0.0, 1.0, 129)[:, None]
+    for seg in lines.values():
+        edges, _ = _strip_edges(cam0, seg, half_width_m)
+        if edges is None:
+            continue
+        a, b = np.array(seg[0], float), np.array(seg[1], float)
+        d = (b - a) / np.linalg.norm(b - a)
+        n = np.array([-d[1], d[0]])
+        h = half_width_m
+        ground = np.array([a - d * h - n * h, b + d * h - n * h, b + d * h + n * h, a - d * h + n * h])
+        contour = np.concatenate([ground[k] + tt * (ground[(k + 1) % 4] - ground[k]) for k in range(4)])
+        uv = cam.project(np.c_[contour, np.zeros(len(contour))])
+        uv = uv[np.isfinite(uv).all(axis=1)]
+        if len(uv) == 0:
+            continue
+        j0 = max(int(np.floor(uv[:, 0].min() - margin - 1)), 0)
+        j1 = min(int(np.ceil(uv[:, 0].max() + margin + 1)), W - 1)
+        i0 = max(int(np.floor(uv[:, 1].min() - margin - 1)), 0)
+        i1 = min(int(np.ceil(uv[:, 1].max() + margin + 1)), H - 1)
+        if j1 < j0 or i1 < i0:
+            continue
+        ii, jj = np.mgrid[i0:i1 + 1, j0:j1 + 1]
+        s = _signed_lens(cam, edges, jj.ravel().astype(float), ii.ravel().astype(float))
+        with np.errstate(invalid="ignore"):
+            sel = s.min(axis=0) > -margin  # NaN -> False
+        if not sel.any():
+            continue
+        pi, pj = ii.ravel()[sel], jj.ravel()[sel]
+        u = pj[:, None] + ou[None]
+        v = pi[:, None] + ov[None]
+        sub = _signed_lens(cam, edges, u.ravel(), v.ravel())  # (4, n*16)
+        if psf_px > 0:
+            val = ndtr(sub / psf_px).prod(axis=0)
+        else:
+            with np.errstate(invalid="ignore"):
+                val = (sub > 0).all(axis=0).astype(float)
+        val = np.nan_to_num(val, nan=0.0)
+        val = val.reshape(len(pi), -1).mean(axis=1).astype(np.float32)
+        cov[pi, pj] = np.maximum(cov[pi, pj], val)
+    return cov
+
+
+def _fill_lens(img: np.ndarray, cam: Camera, xyz: np.ndarray, value: float) -> None:
+    """`_fill_convex` con distorsión: el cuadrilátero 3D `xyz` (4, 3) se prueba en el espacio sin distorsión."""
+    H, W = img.shape
+    cam0 = dataclasses.replace(cam, k1=0.0)
+    tt = np.linspace(0.0, 1.0, 65)[:, None]
+    contour = np.concatenate([xyz[k] + tt * (xyz[(k + 1) % len(xyz)] - xyz[k]) for k in range(len(xyz))])
+    uv_c = cam.project(contour)
+    uv_c = uv_c[np.isfinite(uv_c).all(axis=1)]
+    if len(uv_c) == 0:
+        return
+    j0, j1 = max(int(np.ceil(uv_c[:, 0].min())), 0), min(int(np.floor(uv_c[:, 0].max())), W - 1)
+    i0, i1 = max(int(np.ceil(uv_c[:, 1].min())), 0), min(int(np.floor(uv_c[:, 1].max())), H - 1)
+    if j1 < j0 or i1 < i0:
+        return
+    ii, jj = np.mgrid[i0:i1 + 1, j0:j1 + 1]
+    qu = undistort_points(np.c_[jj.ravel(), ii.ravel()].astype(float), cam.k1, (cam.width, cam.height))
+    poly = cam0.project(xyz)
+    area = 0.0
+    for k in range(len(poly)):
+        p, q = poly[k], poly[(k + 1) % len(poly)]
+        area += p[0] * q[1] - q[0] * p[1]
+    sign = 1.0 if area > 0 else -1.0
+    inside = np.isfinite(qu).all(axis=1)
+    with np.errstate(invalid="ignore"):
+        for k in range(len(poly)):
+            p, q = poly[k], poly[(k + 1) % len(poly)]
+            e = (q[0] - p[0]) * (qu[:, 1] - p[1]) - (q[1] - p[1]) * (qu[:, 0] - p[0])
+            inside &= sign * e >= 0
+    img[i0:i1 + 1, j0:j1 + 1][inside.reshape(ii.shape)] = value
 
 
 def _fill_convex(img: np.ndarray, uv: np.ndarray, value: float) -> None:
@@ -181,8 +293,12 @@ def court_frame(
         tape = body.copy()
         tape[:2, 2] = NET_HEIGHT - NET_TAPE_M
         tape[2:, 2] = NET_HEIGHT
-        _fill_convex(img, cam.project(body), NET_GRAY)
-        _fill_convex(img, cam.project(tape), NET_TAPE_GRAY)
+        if cam.k1 != 0.0:
+            _fill_lens(img, cam, body, NET_GRAY)
+            _fill_lens(img, cam, tape, NET_TAPE_GRAY)
+        else:
+            _fill_convex(img, cam.project(body), NET_GRAY)
+            _fill_convex(img, cam.project(tape), NET_TAPE_GRAY)
     if players:
         ys = (3.05 + rng.uniform(-0.2, 0.2), 16.95 + rng.uniform(-0.2, 0.2),
               rng.uniform(0.5, 9.5), rng.uniform(10.5, 19.5))
