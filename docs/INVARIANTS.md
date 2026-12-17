@@ -279,14 +279,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   CI corre en cada push/PR sin argumentos y sin tragar su código de salida (`tests/test_ci_workflow.py`, T-208);
   excepciones sólo en `research/inventory/license_exceptions.json`, con motivo y decididas por una persona. —
   Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
-- **Oráculo TrackEval sólo en tests** — TrackEval (oficial, MIT) vive sólo en el extra `[bench]` como
-  `trackeval @ git+https://github.com/JonathonLuiten/TrackEval…@<sha40>`; nunca en `[project.dependencies]`, nunca el
-  fork de PyPI, nunca importado desde `src/`. `padel.bench.tracking` coincide con él a 1e-6 en la referencia
-  congelada `tests/data/trackeval_t136.json` (el gate rápido lo comprueba siempre; el CI recalcula con TrackEval y
-  `PADEL_REQUIRE_TRACKEVAL=1`, sin saltos); las únicas diferencias son las deliberadas de ADR-010 (sin GT, MOTP sin
-  TP). — `pyproject.toml`, `tests/test_trackeval_crosscheck.py`, `.github/workflows/ci.yml`; T-136, ADR-010. —
-  Violación: `trackeval>=…` sin URL, `@master` o SHA corto, `import trackeval` en `src/`, subir la tolerancia, quitar
-  la variable del CI o regenerar la referencia sin TrackEval.
+- **Oráculo TrackEval sólo en tests** — TrackEval (oficial, MIT), si entra, vive sólo en un extra opcional por URL
+  git fijada a un SHA de 40 hex; nunca en `[project.dependencies]`, nunca el fork de PyPI, nunca importado desde
+  `src/`. — T-136, ADR-010. — Violación: `trackeval` en `[project.dependencies]`, el fork de PyPI, `import trackeval`
+  en `src/` o un pin que no sea un SHA de 40.
+  **Pendiente de T-136, bloqueada por la sonda (2026-12-17):** la referencia congelada
+  `tests/data/trackeval_t136.json`, su comparación a 1e-6 en el gate rápido, el recálculo en el CI con
+  `PADEL_REQUIRE_TRACKEVAL=1` y el extra `[bench]` no existen aún; no se pueden citar como protección vigente.
 - **Un trabajo de GPU a la vez** — todo trabajo de GPU del host (pod de RunPod, ADR-015) pasa por `padel.gpuq`;
   sólo el worker con `flock` sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su
   propio grupo de procesos para poder pararlo entero. Su comando no empieza hasta que `proc.json` está escrito con
