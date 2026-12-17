@@ -400,6 +400,12 @@ def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: 
                 [x + width / 2, y, height],
             ]
         )
+    if cam.k1 != 0.0:
+        # con lente los lados rectos del cuerpo se curvan: envolvente de la silueta, no de los vértices (T-270)
+        n = len(pts)
+        ii, jj = np.triu_indices(n, k=1)
+        tt = np.linspace(0.0, 1.0, 33)[None, :, None]
+        pts = (pts[ii][:, None, :] * (1.0 - tt) + pts[jj][:, None, :] * tt).reshape(-1, 3)
     uv = cam.project(pts)
     x1, y1, x2, y2 = uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()
     if clip:
