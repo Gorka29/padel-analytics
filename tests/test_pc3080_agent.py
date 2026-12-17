@@ -145,6 +145,16 @@ def test_sc7_sha_not_in_bundle_does_not_run(env, capfd):
     assert env.pip_calls() == []
 
 
+def test_t272_r5_data_inside_repo_is_rejected_before_git_clean(env, capfd):
+    sha, bundle = make_repo(env.tmp)
+    precious = env.base / "repo" / "datos" / "v.mp4"
+    precious.parent.mkdir(parents=True)
+    precious.write_bytes(b"video")
+    marker, _ = env.run(capfd, bundle, sha=sha, install=True, cmd=CMD, data=str(env.base / "repo" / "datos"))
+    assert marker["phase"] == "prepare" and "PC3080_DATA" in marker["reason"]
+    assert precious.read_bytes() == b"video" and env.pip_calls() == []
+
+
 def test_sc7_pyproject_changed_without_install_fails_closed(env, capfd):
     sha, bundle = make_repo(env.tmp)
     env.run(capfd, bundle, sha=sha, install=True, cmd=CMD)

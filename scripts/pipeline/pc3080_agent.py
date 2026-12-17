@@ -90,11 +90,20 @@ def _git(job: dict, repo: Path, *args: str, check: bool = True) -> str:
     return p.stdout.strip()
 
 
+def _inside(path: Path, parent: Path) -> bool:
+    a, b = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(parent))
+    return a == b or a.startswith(b.rstrip("\\/") + os.sep)
+
+
 def sync_repo(job: dict) -> Path:
     base, sha = Path(job["base_dir"]), job.get("sha", "")
     if len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
         raise Prepare("sha inválido")
     repo = base / "repo"
+    data = job.get("data") or ""
+    if data and _inside(Path(data), repo):
+        # `git clean -ffd` borraría los datos: PC3080_DATA no puede colgar de <PC3080_DIR>\repo.
+        raise Prepare("PC3080_DATA no puede estar dentro de <PC3080_DIR>/repo (git clean lo borraría)")
     bundle = Path(job.get("bundle") or Path(job["run_dir"]) / "repo.bundle")
     if not bundle.is_file():
         raise Prepare("falta repo.bundle")
