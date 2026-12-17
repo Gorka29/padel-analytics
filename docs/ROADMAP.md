@@ -2884,7 +2884,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   bb 13,62 cm / kp on 3,39; pala bb 25,81 (techo 26) con los dos lados; tobillo 5 y 11 cm kp on 3,39 y 3,43 (off 6,77
   y 6,84, sin umbral); roll ±5° bb 2,07; cuerpos recortados bb 7,68 y 5,13; cámara en esquina bb 1,32; nominal kp 0,00 y
   bb máx. 3,43. Guiñada 45°/90° sólo bbox: 24,05 y 34,55 cm (sin umbral). Tests nuevos ≈ 5 s.
-- [ ] T-269 — Calibración con distorsión radial de la lente (cámaras gran angular / ojo de pez) (deps: T-034)
+- [x] T-269 — Calibración con distorsión radial de la lente (cámaras gran angular / ojo de pez) (deps: T-034)
   Alta (usuario, 2026-12-17, SCRUM-160). Origen: primera prueba con vídeo real de una cámara de club (1920×1080,
   gran angular, detector provisional en la RTX 3080 fuera del pipeline). La línea de saque cercana sale curvada en la
   imagen y la homografía plana de `padel calib fit` no la puede seguir: 10 puntos de referencia dan 36 cm de error medio

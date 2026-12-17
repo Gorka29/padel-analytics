@@ -1,10 +1,11 @@
 """CLI `padel`. De momento: `padel bench score` (T-130), `padel bench cvat-gt` (T-121) y `padel calib` (T-034).
 
     padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
-    padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png]
+    padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png] [--distortion]
     Calibración sin pantalla: `frame` saca un fotograma y una plantilla con los puntos de referencia;
-    se anotan sus píxeles (u, v) y `fit` escribe `calib.json` y una imagen de control. Código: 0 bien
-    (con o sin avisos); 2 error de entrada (nada escrito).
+    se anotan sus píxeles (u, v) y `fit` escribe `calib.json` y una imagen de control. Con `--distortion`
+    (≥ 6 puntos, cámaras gran angular) ajusta además el coeficiente radial `k1` y dibuja las líneas como
+    curvas (T-269). Código: 0 bien (con o sin avisos); 2 error de entrada (nada escrito).
 
     padel bench score --gt gt.jsonl --pred pred.jsonl --suite ball@v1 --dataset S0-synthetic@v1 \\
         --model mi-modelo --host pc3080 [--events-gt e.json --events-pred e.json] \\
@@ -193,7 +194,7 @@ def _calib_fit(a: argparse.Namespace) -> int:
         image = calibm.read_frame_png(a.frame)
         h, w, _ = image.shape
         points = calibm.load_points(a.points, (w, h))
-        calib, notes = calibm.fit_points(points, (w, h))
+        calib, notes = calibm.fit_points(points, (w, h), distortion=a.distortion)
         rendered = calibm.render_control(image, calib, points)
         corners = calibm.control_corners(calib)
         tmp_control = control.with_name(control.name + ".tmp")
@@ -217,9 +218,23 @@ def _calib_fit(a: argparse.Namespace) -> int:
         print("nota: con exactamente 4 puntos el error de reproyección es ~0 por construcción "
               "(no valida los clics); fíate de ground_error_1px_m y revisa la imagen de control")
     print(f"ground_error_1px_m={calib.ground_error_1px_m!r}")
+    rf = calib.radial_fit
+    if rf is not None:  # sólo con --distortion
+        print(f"k1={calib.k1!r}")
+        print(f"k1_fit={rf.k1_fit!r}")
+        print(f"reprojection_error_m_plain={rf.reproj_m_plain!r}")
+        print(f"reprojection_error_px={rf.reproj_px!r}")
+        print(f"reprojection_error_px_plain={rf.reproj_px_plain!r}")
+        print(f"loo_error_px={rf.loo_px!r}")
+        print(f"loo_error_px_plain={rf.loo_px_plain!r}")
+        print(f"distorsión: con corrección {calib.reprojection_error_m * 100:.1f} cm / "
+              f"sin corrección {rf.reproj_m_plain * 100:.1f} cm de error de reproyección")
     for name, (u, v) in corners.items():
         print(f"corner {name} u={u!r} v={v!r}")
     print(f"≈ {calib.ground_error_1px_m * 100:.1f} cm con 1 px de error en los clics")
+    if calib.k1 != 0.0:
+        print("nota: k1≠0: el tracker y la pelota aún no corrigen la distorsión de las detecciones y el "
+              "refinado por líneas no la soporta (tareas propuestas en docs/designs/T-269.md)", file=sys.stderr)
     print(f"calib={out} control={control}")
     return 0
 
@@ -381,6 +396,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ct.add_argument("--frame", required=True, help="PNG del fotograma")
     ct.add_argument("--out", default="calib.json")
     ct.add_argument("--control", help="imagen de control (por defecto <out>_control.png)")
+    ct.add_argument("--distortion", action="store_true",
+                    help="ajusta también la distorsión radial de la lente (k1; ≥ 6 puntos) y la guarda "
+                         "sólo si la validación dejando uno fuera mejora (T-269)")
     ct.set_defaults(func=_calib_fit)
     pf = sub.add_parser("profile", help="perfil acumulado por jugador a partir de varios informes (T-265)")
     pf.add_argument("manifest", help='JSON {"matches": [{"label", "report", "players"}]} (rutas relativas a él)')

@@ -43,6 +43,7 @@ FLOOR_LINES: Mapping[str, Segment] = MappingProxyType({
 # σ_min/σ_max mínimo del jacobiano normalizado: los degenerados de rango 7 miden ~5e-8, los bien
 # condicionados ~6e-2 (medido); 1e-4 deja margen a ambos lados.
 MIN_SV_RATIO = 1e-4
+LENS_UNSUPPORTED = "distorsión de lente (k1≠0) no soportada por el refinado por líneas"
 
 LINE_HALF_WIDTH_M = 0.025  # las líneas miden 5 cm
 PROFILE_STEP_PX = 0.25
@@ -305,6 +306,9 @@ def refine_calibration(
     def fail(reason: str) -> tuple[CourtCalibration, RefineReport]:
         return calib, RefineReport(False, reason, per_line, accept_fraction, rms, shift, n_pass)
 
+    if calib.k1 != 0.0:  # líneas curvas: una H sola daría una calibración incoherente (T-269, ADR-031)
+        return fail(LENS_UNSUPPORTED)
+
     for R, fscale in PASSES:
         S = _make_samples(Hcur, lines, step_px, gray.shape, R)
         c = _measure(gray, S, R, min_contrast)
@@ -422,6 +426,8 @@ class CameraMotionMonitor:
         """Rearma el monitor con una calibración (nueva referencia, sin historial ni aviso previo)."""
         if calib.image_size is None:
             raise ValueError("el monitor necesita calib.image_size para saber el tamaño de la imagen")
+        if calib.k1 != 0.0:
+            raise ValueError(LENS_UNSUPPORTED)
         w, h = calib.image_size
         self._shape = (int(h), int(w))
         Hc2i = _orient(np.linalg.inv(calib.H_img2court))

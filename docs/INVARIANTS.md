@@ -13,6 +13,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — Violación: un `y` en píxeles, ejes cambiados o una red en otro sitio.
 - **Imagen** — píxeles `(u, v)`, `v` hacia abajo; la homografía va de imagen a pista (`fit_homography`,
   `apply_homography`). — Violación: mezclar `(v, u)` o aplicar la inversa sin decirlo.
+- **Distorsión de la lente** — con `CourtCalibration.k1 ≠ 0` (modelo de división de un parámetro, T-269, ADR-031)
+  las homografías (`H_img2court`, `H_court2img`) y la cámara de `camera()` viven en el espacio de imagen SIN
+  distorsión; un píxel real (clic, detección, dibujo) sólo pasa a pista y vuelve por `to_court`/`to_image` o por
+  `undistort_points`/`distort_points` de `court.py`, la única implementación del modelo (la usa también `padel.sim`).
+  Con `k1 = 0` (o un `calib.json` sin `k1`) todo es bit a bit igual que antes de T-269. — `src/padel/court.py`. —
+  Violación: aplicar `H_img2court` o `camera()` a un píxel real con `k1 ≠ 0`, una segunda copia de la fórmula, un
+  `calib.json` sin `k1` que cambie alguna salida o un `k1 ≠ 0` sin `image_size`.
 - **Unidades explícitas** — distancias en m, tiempos en s, velocidades en m/s internamente (km/h sólo al
   presentar); fotograma ≠ tiempo: la conversión usa el `timestamp` o el fps real del vídeo. — Violación: dividir
   por 30 a fuego, sumar px con m, comparar s con fotogramas.
@@ -23,7 +30,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Refinado de la calibración y cámara movida** — el refinado por líneas sólo usa las líneas pintadas del suelo
   (nunca la red) y, si una guarda falla (líneas insuficientes o mal condicionadas, fracción de muestras aceptadas
   baja o cambio en el suelo por encima del tope), devuelve la calibración de entrada intacta con `ok=False` y el
-  motivo, nunca una a medias; no muta la de entrada. El aviso de cámara movida mide contra su propia referencia (sus
+  motivo, nunca una a medias; no muta la de entrada. Con distorsión (`k1 ≠ 0`) el refinado falla cerrado
+  (`ok=False`, motivo «distorsión») y el monitor de cámara movida no arranca (`ValueError`) mientras no la soporten
+  (T-269). El aviso de cámara movida mide contra su propia referencia (sus
   primeras comprobaciones), con periodo en segundos sobre `t` real, y avisa una vez por evento. En estos módulos el
   centro del píxel (fila `i`, columna `j`) está en `(u, v) = (j, i)`. Consumen imágenes: lado detect/calibración; no
   los importan `analytics` ni `tracking`, y no importan `padel.sim`. — `src/padel/court_lines.py`; T-111. —

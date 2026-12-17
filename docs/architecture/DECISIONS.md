@@ -687,3 +687,35 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   análisis depende de ellos.
 - **Evidencia:** sonda del diseño (32/32 cortes exactos a 25 y 30000/1001 fps) y escenarios SC1–SC7 de
   `docs/designs/T-264.md`.
+
+## ADR-031 — Distorsión radial de la lente: modelo de división de un parámetro y homografías en el espacio sin distorsión (T-269)
+
+- **Estado:** aceptada (diseño T-269, 2026-12-17). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** la cámara gran angular de un club curva las líneas de la pista; la homografía plana deja 36 cm de
+  error de reproyección con 10 clics. Un prototipo del usuario con un modelo de división de un parámetro lo bajó a
+  10 cm. Hace falta un modelo de lente sin OpenCV en el núcleo y sin romper ninguna calibración existente.
+- **Decisión:** `CourtCalibration` gana `k1: float = 0.0`. Modelo de división con centro `c = (W/2, H/2)` (el mismo
+  punto principal que supone `camera()`) y radio normalizado por la media diagonal `s = hypot(W, H)/2`:
+  `p_u = c + (p_d − c)/(1 + k1·r_d²)`, `r_d = |p_d − c|/s`; la inversa es cerrada (raíz estable de una cuadrática), sin
+  iteraciones. Una sola implementación (`undistort_points`/`distort_points` en `court.py`) compartida por la
+  calibración y por `padel.sim` (ground truth). Las homografías y la cámara derivada viven en el espacio **sin
+  distorsión**; `to_court` quita la distorsión antes de `H_img2court` y `to_image` la pone después de `H_court2img`.
+  `|k1| < 1` (toda la imagen, `r_d ≤ 1`, queda en la rama monótona) y `k1 ≠ 0` exige `image_size`. Con `k1 == 0` el
+  código toma el camino de antes sin una sola operación más (bit a bit igual). `k1` se ajusta en `from_points
+  (distortion=True)` minimizando el error medio de reproyección en píxeles (escalar acotado; `H` por DLT para cada
+  `k1`) y sólo se queda si mejora la validación dejando uno fuera frente a `k1 = 0`; si no, `k1 = 0` (calibración
+  idéntica a la de la homografía sola).
+- **Alternativas descartadas:** OpenCV `calibrateCamera` / modelo de Brown-Conrady (dependencia de ejecución en el
+  núcleo, varios coeficientes no identificables con 6–12 clics de un plano); polinomio `1 + k·r²` en el sentido
+  directo (su inversa necesita iterar); objetivo en metros como el prototipo (pesa de más las esquinas lejanas, donde
+  1 px son muchos cm: más varianza en `k1` medida en la sonda); quedarse siempre con el `k1` ajustado (con `k1 = 0`
+  en la cámara empeoraba el suelo > 0,5 cm en 5 de 50 semillas, frente a 2 de 50 con la selección).
+- **Consecuencias:** quien aplique `H_img2court`, `H_court2img` o `camera()` directamente a píxeles reales está mal
+  con `k1 ≠ 0`: hoy lo hacen el tracker de jugadores (`_ground_P`, `_template_bbox`), la pelota (`calib.camera()` en
+  `ball.py`, `ball_events.py`), `bench/b02` y el refinado/monitor de T-111. T-269 no los adapta: el refinado y el
+  monitor fallan cerrados con `k1 ≠ 0`, y el resto queda para tareas propuestas en `docs/designs/T-269.md`. La CLI
+  lo avisa al escribir un `k1 ≠ 0`. Un `calib.json` con `k1` sólo vale para su resolución (`c` y `s` dependen de ella).
+- **Cómo revertirla:** no pasar `--distortion` (o poner `k1 = 0` en el `calib.json`) devuelve el comportamiento
+  anterior; quitar el campo y las dos funciones no toca nada más.
+- **Evidencia:** sondas del diseño en `docs/designs/T-269.md` (cámara de T-034 con `k1 = −0,45`: suelo 2,2–3,7 cm
+  con corrección frente a 33,9–35,4 cm sin ella; ida y vuelta 5·10⁻¹³ px) y escenarios SC1–SC10.
