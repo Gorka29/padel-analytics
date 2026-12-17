@@ -1354,8 +1354,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   clip (el inventario decía una por fotograma).
 - [ ] T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
   Alta (PO, 2026-12-08, SCRUM-129): sale de T-106; no es dependencia de nadie (T-140 la usa si está hecha).
-  Necesita el vídeo de la final masculina alineado con las etiquetas: ya está, el clip recortado de Zenodo 14653706
-  en `pc3080` (2026-12-17, ver T-140); los
+  Vídeo (2026-12-17, ver T-140): el clip recortado de Zenodo 14653706 está en `pc3080` con los mismos fotogramas
+  que las etiquetas (53 953 en FinalM_1; coincide el recuento, la alineación no está comprobada). Antes de
+  reetiquetar se comprueba la alineación en unos fotogramas (cuántos y el resultado, en `docs/progress/T-235.md`),
+  salvo que T-140 ya lo haya hecho. Los
   fotogramas no se versionan ni sus etiquetas por fotograma ni recortes, sólo agregados (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
   (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
   CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:

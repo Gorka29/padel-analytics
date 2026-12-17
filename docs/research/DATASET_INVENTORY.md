@@ -43,7 +43,8 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   3. ~~La homografía cambia en cada fotograma~~ **Corregido en T-234:** hay **una única `H` por clip** (una sola
      matriz en las 91 868 y 107 776 entradas; `distinct_H = 1`). Sigue siendo una cámara de TV (otro dominio
      respecto a una cámara fija de club), pero las etiquetas no demuestran que se mueva: o es fija o la `H` no se
-     actualizó. Sin vídeo no se puede distinguir.
+     actualizó. A 2026-12-09 (T-234), sin vídeo, no se podía distinguir; con los clips de 14653706 (2026-12-17) se puede
+     mirar, sin hacer todavía.
   4. Sólo hay 2 partidos: un split por partido deja **un único partido de test**. Las métricas tendrán varianza
      alta.
   5. "Dropshot" está muy poco representado: 25 y 66 ejemplos.
@@ -110,8 +111,9 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
     vídeo con otro nombre (`..._FinalF_2`) y no contiene instantes de inicio ni de fin, ni los identificadores de
     YouTube, ni `ffmpeg`/`yt-dlp`. El notebook sólo da las **duraciones** de los clips (1 531,13 s = 45 934
     fotogramas y 1 798,43 s = 53 953 a 30 fps, coherentes con el paper), no dónde empiezan dentro del vídeo de
-    YouTube. **Alineación etiqueta↔vídeo no reproducible sin los instantes de corte** desde los vídeos de YouTube;
-    resuelto con los clips ya recortados de la versión 14653706 (abajo).
+    YouTube. **Alineación etiqueta↔vídeo no reproducible sin los instantes de corte** desde los vídeos de YouTube.
+    Con los clips ya recortados de la versión 14653706 (abajo, 2026-12-17): resuelto en recuento de fotogramas; la
+    alineación se comprueba en T-140.
   - **(e) Versiones de Zenodo** (API):
 
 | Versión | Ficheros (tamaño) | Licencia |
@@ -120,8 +122,9 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 | 17020011 (vigente) | `labels.zip` (69 739 976 B), `scripts.zip` (2 596 B), notebook (39 161 B) | `cc-by-4.0` |
 
   Difieren en contenido: sí (el notebook es idéntico, mismo md5; `padel-data-labels.zip` no tiene par por checksum en la
-  nueva y `labels.zip`/`scripts.zip` no lo tienen en la vieja). No se descargó nada de 14653706: si `labels.zip` es
-  un subconjunto del zip de 7,1 GB no se puede saber sin descargarlo.
+  nueva y `labels.zip`/`scripts.zip` no lo tienen en la vieja). A 2026-12-09 (T-234) no se descargó nada de 14653706:
+  si `labels.zip` es un subconjunto del zip de 7,1 GB no se podía saber sin descargarlo (descargado el 2026-12-17,
+  abajo; la comparación queda para T-140).
 - **Vídeos de la versión 14653706** (2026-12-17, descargado por el usuario a `pc3080`, en `C:\padel\datasets\pt100\`,
   fuera del repo). `padel-data-labels.zip` (7 143 110 555 B, md5 `8711f5d584f602fba1dcb745c2ba70a6`, igual al de
   Zenodo) contiene 11 entradas: `2022_BCN_FinalF_1.mp4` (2 900 087 494 B), `2022_BCN_FinalM_1.mp4`
@@ -129,8 +132,9 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   `*_ball.json`, `*_pose.json` y `*_shots.csv` de los dos clips (sin `*_homography.json`). Medido con OpenCV en el PC:
   FinalF_1 **45 934** fotogramas y FinalM_1 **53 953**, los dos a 30,0 fps y 1920×1080, **los mismos recuentos que
   las etiquetas** (índices 0–45 933 y 0–53 952): son los clips ya recortados, sin instantes de corte que buscar.
+  Coincide el recuento; la alineación (que las cajas caigan sobre la pelota) no está comprobada.
   Pendiente (T-140): comparar `labels/` de 14653706 con `labels.zip` de 17020011 (SHA-256 de `*_ball.json` en
-  14653706: F `e2de44ab…f1cafc6`, M `069bccb3…3f7d92`) y comprobar la alineación con unos fotogramas.
+  14653706: F `e2de44ab…1cafc6`, M `069bccb3…3f7d92`) y comprobar la alineación con unos fotogramas.
   Uso: sólo investigación (fotogramas de TV con derechos); nada al repo y modelos `research_only` (`LICENSE_AUDIT.md`).
 - **Uso recomendado:**
   - preentrenamiento de pelota y pose;

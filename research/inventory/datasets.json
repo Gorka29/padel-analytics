@@ -12,7 +12,7 @@
    },
    "license": {
     "labels": "CC-BY-4.0",
-    "video": "NO INCLUIDO: retransmisiones WPT en YouTube (Mdq42o4jdg0, tCuZ6i-aVbY); derechos del titular de la emisión"
+    "video": "No incluido en 17020011. Los dos clips ya recortados (2022_BCN_FinalF_1.mp4 y 2022_BCN_FinalM_1.mp4) van dentro de padel-data-labels.zip de la versión 14653706 (descargado por el usuario a pc3080 el 2026-12-17, fuera del repo; coincide el recuento de fotogramas con las etiquetas, la alineación se comprueba en T-140). Las retransmisiones originales de YouTube (Mdq42o4jdg0, tCuZ6i-aVbY) son privadas desde el 2026-12-17. La etiqueta cc-by-4.0 del registro 14653706 no se toma como licencia de los vídeos: derechos del titular de la emisión; sólo investigación, nada al repo, modelos research_only"
    },
    "license_evidence": "verified",
    "source": "2 partidos, finales World Padel Tour 2022 Barcelona (F y M), 1920x1080@30, cámara de TV; una única homografía por clip en las etiquetas (T-234: distinct_H = 1 en F y en M), no por fotograma",
