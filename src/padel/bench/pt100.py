@@ -51,6 +51,7 @@ class Pt100Clip:
     extent: tuple[float, float, float, float]  # x0, x1, y0, y1 en las unidades de `location_m`
     image_size: tuple[int, int]
     counts: dict[str, Any]
+    k1: float = 0.0  # distorsión radial de la lente (T-270); PT100 no tiene (`load_clip` no lo lee), los tests sí
 
     def players_in(self, f: int) -> list[Player]:
         return self.frames.get(f, [])
@@ -77,7 +78,7 @@ def calibration(clip: Pt100Clip, b_y: float = B_Y_CANONICAL) -> CourtCalibration
     """Calibración nuestra (imagen → pista) del clip: `T_b · H_pt`."""
     T = np.eye(3)
     T[:2, :2], T[:2, 2] = A_PT_TO_OURS, (B_X, b_y)
-    return CourtCalibration(H_img2court=T @ clip.H_pt, image_size=clip.image_size)
+    return CourtCalibration(H_img2court=T @ clip.H_pt, image_size=clip.image_size, k1=clip.k1)
 
 
 def inside_extent(clip: Pt100Clip, loc_pt) -> np.ndarray:

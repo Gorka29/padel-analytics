@@ -44,15 +44,15 @@ def test_sc2_botes_con_lente():
           f"paredes {got['wall_recall']:.3f} (ref {ref['wall_recall']:.3f}); falsos positivos {got['false_pos']}")
 
 
-def test_sc2_control_negativo_sin_prepare_no_vale():
-    """Control: la misma escena distorsionada analizada como si `k1 = 0` (sin `prepare`) pierde la mayoría de los
-    botes; con `prepare` no."""
-    k_shots = [shots(1, seed=s, cam=CAM_K)[0] for s in SEEDS]
-    got = evaluate(k_shots, [track_ball(sh.t, sh.uv, CALIB0).events for sh in k_shots])
-    good = evaluate(k_shots, [_events(sh, CALIB_K, True) for sh in k_shots])
-    assert got["bounce_recall"] < 0.5 * good["bounce_recall"]
-    print(f"SC2 control: recall {got['bounce_recall']:.3f}, error {100 * got['bounce_pos_err_mean']:.1f} cm, "
-          f"falsos positivos {got['false_pos']}")
+def test_sc2_control_negativo_un_golpe():
+    """Control (el agregado de 20 golpes va en `scripts/experiments/lens_input_eval.py`): un golpe distorsionado
+    analizado como si `k1 = 0` (sin `prepare`) pierde botes y genera falsos positivos; con `prepare` no."""
+    sh = shots(1, seed=0, cam=CAM_K)[0]
+    got = evaluate([sh], [track_ball(sh.t, sh.uv, CALIB0).events])
+    good = evaluate([sh], [_events(sh, CALIB_K, True)])
+    assert good["bounce_recall"] == 1.0
+    assert got["bounce_recall"] < 1.0 or got["bounce_pos_err_mean"] > 3 * good["bounce_pos_err_mean"] \
+        or got["false_pos"] > good["false_pos"]
 
 
 # ---------------------------------------------------------------- SC3

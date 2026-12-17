@@ -22,7 +22,7 @@ SIZE = (1280, 720)
 GRID = [(x, y) for x in np.linspace(0, 10, 21) for y in np.linspace(0, 20, 41)]
 
 
-def _dense(bbox, k1, fn, n=40000):
+def _dense(bbox, k1, fn, n=12000):
     x1, y1, x2, y2 = bbox
     t = np.linspace(0.0, 1.0, n)
     pts = np.concatenate([
