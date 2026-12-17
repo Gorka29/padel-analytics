@@ -751,6 +751,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `b_y = 20` ni con el `b_y` estimado, y los tests del
   tracker que fijan cifras exactas se vuelven a medir en la misma tarea, con la cifra de antes y la de después en el
   diario. Si no se cumple, la fusión sigue apagada y la medida queda anotada.
+  **Entra en el sprint 25 (PO, ampliación automática del 2026-12-17, fila 22c, con `--allow data`):** los datos son
+  públicos y los baja el equipo, sin GPU. Criterio aclarado para que sea medible:
+  (1) Datos: un script versionado en `scripts/research/` (como `pt100_fetch.py`; el único con red) baja el mocap BVH
+  de PadelVic del enlace de su README a `datasets/padelvic/` (ignorado por git), anota su SHA-256 y su tamaño en
+  `research/inventory/datasets.json` y sale con un código distinto de 0 (borrando el fichero) si el SHA-256 cambia
+  en una segunda ejecución. Las etiquetas de PT100 se bajan con `pt100_fetch.py` (SHA-256 ya en `datasets.json`).
+  Si el enlace pide sesión, ya no existe o no se puede bajar desde el bucle, la tarea queda `[~]` con la orden exacta
+  que debe ejecutar el usuario: no se sustituye el mocap por datos sintéticos.
+  (2) El mocap es de **un solo jugador**, así que no hay «bootstrap por sujeto»: en PadelVic el IC95 (de la altura del
+  tobillo, del radio de apoyo y de la diferencia de medianas con la fusión encendida y apagada) sale de un bootstrap
+  por bloques de fotogramas contiguos, igual que en PT100; el TL fija el tamaño del bloque en el diseño y el diario
+  anota el número de bloques. Lo demás del criterio y la regla para encender `fuse_bbox_base` no cambian.
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -1352,6 +1364,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
   la tolerancia usada) y de nuestra grabación. Las cifras de PadelOptic (91 % «quién golpea») y de Padel Video
   Analyzer (F1 0,95 in-sample) no se citan como referencia ni como línea base.
+  **No entra en la ampliación del 2026-12-17 (PO, fila 22c):** la mitad de visión necesita detecciones de jugadores y
+  pelota sobre los vídeos de Decorte, es decir GPU, y el PC con la RTX 3080 espera a que el usuario cree
+  `configs/remote.env` (T-272 en `[~]`); la parte de «nuestra cámara» necesita una grabación propia con audio y los
+  instantes de golpe etiquetados por una persona (T-120/T-204). Propuesta para el próximo plan: dividirla en una tarea
+  de sólo audio sobre Decorte (CPU, F1 temporal ±50 ms con split por torneo) y la comparación con visión, detrás de T-272.
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
 - [x] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
