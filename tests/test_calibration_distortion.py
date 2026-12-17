@@ -108,17 +108,20 @@ def calib_k() -> CourtCalibration:
     return c
 
 
-def test_sc8_refinado_falla_cerrado_con_k1(calib_k):
+def test_sc8_refinado_con_k1_sobre_imagen_sin_lineas_falla_cerrado(calib_k):
+    """T-271 (SC7 vi): ya no se rechaza `k1 ≠ 0` por la lente; sin líneas en la imagen falla por «líneas»."""
     gray = np.full((720, 1280), 128, np.uint8)
     out, report = refine_calibration(gray, calib_k)
     assert out is calib_k
     assert report.ok is False
-    assert "distorsión" in report.reason
+    assert "líneas" in report.reason
 
 
-def test_sc8_monitor_rechaza_k1(calib_k):
-    with pytest.raises(ValueError, match="distorsión"):
-        CameraMotionMonitor(calib_k)
+def test_sc8_monitor_arranca_con_k1(calib_k):
+    """T-271 (SC7 vi): el monitor admite `k1 ≠ 0` y fija muestras curvas."""
+    mon = CameraMotionMonitor(calib_k)
+    assert len(mon._S) >= 10
+    assert mon._S.gain is not None
 
 
 # ---------------------------------------------------------------- SC10
