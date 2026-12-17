@@ -83,6 +83,13 @@ MLflow server (Mac)  ◀─HTTP── el trabajo registra parámetros, métricas
 | Resultados | `rsync` de vuelta + registro en MLflow |
 | Modelos | MLflow artifacts en el Mac. Los motores TensorRT se generan **en el PC** (no son portables) y se cachean por GPU + versión de TRT |
 
+## PC con la RTX 3080: Windows nativo (ADR-032, 2026-12-17)
+
+El PC del usuario se usa para B-01 y B-03 **sin WSL2 y sin `gpuq`**: OpenSSH de Windows con el puerto 22 abierto
+sólo a Tailscale (`100.64.0.0/10`), acceso sólo con la clave del Mac (contraseña desactivada) y el PC sin suspensión
+enchufado. Un trabajo a la vez lo lanza un script de `scripts/pipeline/` (T-272). Las opciones A/B/C siguientes
+quedan como referencia si algún día se despliega `gpuq` en el PC.
+
 ## Red: Tailscale + SSH hacia WSL2
 
 WSL2 tiene su propia IP virtual. Hay tres opciones, todas **[requiere autorización]**:

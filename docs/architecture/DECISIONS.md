@@ -201,7 +201,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-015 — GPU de la fase 0: RunPod (RTX 4090) en lugar del PC con la RTX 3080 (T-160)
 
-- **Estado:** **aceptada** (decisión humana del 2026-11-30).
+- **Estado:** **aceptada** (decisión humana del 2026-11-30); **sustituida en parte por ADR-032** (2026-12-17): B-01 y
+  B-03 pueden medirse en el PC con la RTX 3080.
 - **Contexto:** `GPU_EXECUTION.md` diseñaba la cola `gpuq` sobre el PC con la RTX 3080 en WSL2 (opciones de red
   A/B/C, inventario T-160) y dejaba RunPod como destino alternativo de la misma cola. El usuario prefiere
   RunPod para probar más rápido, sin preparar el PC.
@@ -719,3 +720,36 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   anterior; quitar el campo y las dos funciones no toca nada más.
 - **Evidencia:** sondas del diseño en `docs/designs/T-269.md` (cámara de T-034 con `k1 = −0,45`: suelo 2,2–3,7 cm
   con corrección frente a 33,9–35,4 cm sin ella; ida y vuelta 5·10⁻¹³ px) y escenarios SC1–SC10.
+
+## ADR-032 — B-01 y B-03 en el PC propio con la RTX 3080 (Windows nativo, SSH por Tailscale); B-04 sigue en RunPod
+
+- **Estado:** **aceptada** (decisión humana del 2026-12-17). Sustituye en parte a ADR-015.
+- **Contexto:** ADR-015 llevó toda la GPU de la fase 0 a RunPod y aplazó el PC. T-162 (el despliegue de `gpuq` en el
+  pod) sigue `[~]`, y con ella T-134 (B-01) y T-140 (B-03). El 2026-12-16/17 el usuario detectó jugadores en dos
+  vídeos propios con su RTX 3080 (RF-DETR M a ~70 fps sobre 1080p) y dejó el PC accesible desde el Mac: OpenSSH de
+  Windows, puerto 22 abierto sólo a la red de Tailscale (`100.64.0.0/10`), acceso sólo con la clave del Mac y sin
+  contraseña, y el PC sin suspensión mientras está enchufado.
+- **Decisión:**
+  - Host `pc3080`: el PC del usuario con la **RTX 3080 de 10 GB**, **Windows nativo** (no WSL2), alcanzado desde el
+    Mac por **SSH sobre Tailscale**. El nombre del equipo, el usuario y las rutas viven en la configuración remota
+    ignorada por git, nunca en el repo.
+  - **B-01 (T-134) y B-03 (T-140)** pueden medirse en `pc3080`, con `host: pc3080` en el resultado
+    (`BENCHMARK_PROTOCOL.md`). Son benchmarks de **precisión**: la GPU no cambia AP ni F1 (salvo la variación numérica
+    que el protocolo ya admite), sólo el tiempo. Los de entrenamiento (B-03) ajustan el lote a 10 GB de VRAM y lo
+    anotan.
+  - **B-04 (T-135) sigue en la RTX 4090 de RunPod** (ADR-015): mide velocidad, que depende de la tarjeta.
+  - **Sin `gpuq` en el PC** en esta fase: un trabajo a la vez, lanzado por SSH por un script versionado (T-272) que
+    el bucle ejecuta con `.venv/bin/python` (sin `ssh` directo). Si el PC está apagado o no responde, el paso termina
+    `blocked` con el motivo; nada se reintenta solo ni se reencola.
+  - **Sin presupuesto:** el PC no tiene coste por hora (`eur_per_gpu_hour = 0` en el resultado).
+  - **Datos en el PC:** PadelVic, PadelTracker100 y las grabaciones propias pueden estar en el PC (ya lo permitía
+    «sólo en el Mac y el PC propios» de `DATASET_INVENTORY.md`). El régimen de licencia no cambia: todo modelo o cifra
+    derivada de PadelVic o de fotogramas de PT100 sigue siendo `research_only`.
+- **Alternativas descartadas:** esperar a T-162 (bloqueada desde el 2026-12-02 y con coste por hora); WSL2 con
+  Tailscale dentro (opción A de `GPU_EXECUTION.md`: más piezas que mantener para un trabajo a la vez); mover también
+  B-04 al PC (sus cifras no valdrían para el producto en la nube).
+- **Consecuencias:** T-134 y T-140 dejan de depender de T-162 y pasan a depender de T-272 (runner del PC y PadelVic
+  descargado). T-135 sigue dependiendo de T-162. Las cifras de VRAM de B-01/B-03 son las de 10 GB: un modelo que no
+  cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
+- **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
+  siguen siendo válidos porque declaran su host.
