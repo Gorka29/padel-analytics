@@ -157,3 +157,97 @@ def test_sc7_vi_fuera_de_dominio_es_nan_sin_avisos():
         assert np.isnan(out).all()
         out = distort_points(c + np.array([s * 1.0, 0.0]), 0.45, SIZE)
         assert np.isnan(out).all()
+
+
+# ---------------------------------------------------------------- ajuste (tarea 2)
+def _fit(k: float, seed: int, *, distortion: bool, names=None) -> CourtCalibration:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return CourtCalibration.from_points(_sim_points(k, seed, names), SIZE, distortion=distortion)
+
+
+def _ground_error(calib: CourtCalibration, k: float) -> float:
+    cam_k = dataclasses.replace(Camera.default(), k1=k)
+    grid = _court_grid()
+    uv = cam_k.project(grid)
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] <= 1280) & (uv[:, 1] >= 0) & (uv[:, 1] <= 720)
+    assert inside.all()
+    return float(np.linalg.norm(calib.to_court(uv) - grid, axis=1).mean())
+
+
+def test_sc1_ida_y_vuelta_de_la_calibracion():
+    calib = CourtCalibration.from_points(_sim_points(K_TRUE), SIZE, distortion=True)
+    assert abs(calib.k1 - K_TRUE) < 0.05
+    img = _image_grid()
+    back = calib.to_image(calib.to_court(img))
+    assert np.isfinite(back).all()
+    assert np.abs(back - img).max() < 0.1
+    grid = _court_grid()
+    assert np.abs(calib.to_court(calib.to_image(grid)) - grid).max() < 1e-6
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sc3_k1_ajustado_y_suelo(seed):
+    calib = _fit(K_TRUE, seed, distortion=True)
+    plain = _fit(K_TRUE, seed, distortion=False)
+    e_fit, e_plain = _ground_error(calib, K_TRUE), _ground_error(plain, K_TRUE)
+    print(f"SC3 seed={seed} k1={calib.k1:.4f} suelo_con={e_fit * 100:.2f}cm suelo_sin={e_plain * 100:.2f}cm")
+    assert abs(calib.k1 - K_TRUE) <= 0.05
+    assert e_fit < 0.05
+    assert e_plain > 0.20  # control negativo: sin corrección no llega
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sc4_sin_distorsion_no_empeora(seed):
+    calib = _fit(0.0, seed, distortion=True)
+    plain = _fit(0.0, seed, distortion=False)
+    e_fit, e_plain = _ground_error(calib, 0.0), _ground_error(plain, 0.0)
+    print(f"SC4 seed={seed} k1={calib.k1:.4f} delta_suelo={(e_fit - e_plain) * 100:+.2f}cm")
+    assert abs(calib.k1) < 0.02
+    assert e_fit - e_plain <= 0.005
+    if calib.k1 == 0.0:
+        assert np.array_equal(calib.H_img2court, plain.H_img2court)
+        assert calib.reprojection_error_m == plain.reprojection_error_m
+        assert calib.ground_error_1px_m == plain.ground_error_1px_m
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sc9_diez_puntos_sin_esquinas_cercanas(seed):
+    names = [n for n in REFERENCE_POINTS if n not in ("near_left", "near_right")]
+    k = -0.46
+    calib = _fit(k, seed, distortion=True, names=names)
+    plain = _fit(k, seed, distortion=False, names=names)
+    e_fit, e_plain = _ground_error(calib, k), _ground_error(plain, k)
+    print(f"SC9 seed={seed} k1={calib.k1:.4f} suelo_con={e_fit * 100:.2f}cm suelo_sin={e_plain * 100:.2f}cm")
+    assert calib.k1 != 0.0
+    assert e_fit < 0.08
+    assert e_plain > 0.20
+
+
+def test_sc7_i_menos_de_seis_puntos():
+    pts = _sim_points(0.0, names=list(REFERENCE_POINTS)[:5])
+    with pytest.raises(ValueError, match="6"):
+        CourtCalibration.from_points(pts, SIZE, distortion=True)
+
+
+def test_sc7_ii_sin_image_size():
+    with pytest.raises(ValueError, match="image_size"):
+        CourtCalibration.from_points(_sim_points(0.0), None, distortion=True)
+
+
+def test_sc7_vii_clics_en_el_centro_avisan():
+    names = [n for n in REFERENCE_POINTS if n.startswith(("net_", "service_"))]
+    assert len(names) == 8
+    pts = _sim_points(K_TRUE, 0, names)
+    w, h = SIZE
+    r = max(np.hypot(p[0] - w / 2, p[1] - h / 2) for p in pts.values()) / (math.hypot(w, h) / 2)
+    print(f"SC7 vii max r_d = {r:.3f}")
+    assert r < 0.5
+    with pytest.warns(UserWarning, match="borde"):
+        CourtCalibration.from_points(pts, SIZE, distortion=True)
+
+
+def test_distortion_false_no_guarda_diagnostico():
+    assert CourtCalibration.from_points(_sim_points(0.0), SIZE).radial_fit is None
+    rf = _fit(K_TRUE, 0, distortion=True).radial_fit
+    assert rf is not None and rf.n_folds == 12 and rf.loo_px < rf.loo_px_plain
