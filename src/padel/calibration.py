@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from padel.court import COURT_LINES, REFERENCE_POINTS, CourtCalibration
+from padel.court import COURT_LINES, REFERENCE_POINTS, CourtCalibration, distort_points
 from padel.video import VideoReader
 
 GREEN = (0, 255, 0)
@@ -118,13 +118,14 @@ def load_points(path: str | Path, image_size: tuple[int, int]) -> dict[str, tupl
     return points
 
 
-def fit_points(points: dict[str, tuple[float, float]], image_size: tuple[int, int]
+def fit_points(points: dict[str, tuple[float, float]], image_size: tuple[int, int], distortion: bool = False
                ) -> tuple[CourtCalibration, list[str]]:
-    """`CourtCalibration.from_points` capturando los avisos. `ValueError` → `CalibrationInputError`."""
+    """`CourtCalibration.from_points` capturando los avisos. `ValueError` → `CalibrationInputError`.
+    Con `distortion=True` ajusta también el coeficiente radial `k1` (T-269)."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            calib = CourtCalibration.from_points(points, image_size=image_size)
+            calib = CourtCalibration.from_points(points, image_size=image_size, distortion=distortion)
         except ValueError as e:
             raise CalibrationInputError(str(e)) from e
     check_orientation(calib, points)
@@ -160,6 +161,7 @@ def control_corners(calib: CourtCalibration) -> dict[str, tuple[float, float]]:
     names = ("near_left", "near_right", "far_left", "far_right")
     xy = np.array([REFERENCE_POINTS[n] for n in names], dtype=float)
     uv, _ = _project(calib.H_court2img, xy)
+    uv = distort_points(uv, calib.k1, calib.image_size)
     return {n: (float(u), float(v)) for n, (u, v) in zip(names, uv, strict=True)}
 
 
@@ -189,7 +191,7 @@ def render_control(image: np.ndarray, calib: CourtCalibration,
         s = np.linspace(0.0, 1.0, n + 1)[:, None]
         uv, wv = _project(H, a_ + s * (b_ - a_))
         keep = (np.sign(wv) == ref_sign) & np.isfinite(uv).all(axis=1)
-        uv = uv[keep]
+        uv = distort_points(uv[keep], calib.k1, calib.image_size)  # k1 = 0: atajo, sin tocar nada
         keep = (uv[:, 0] >= 0) & (uv[:, 0] <= w - 1) & (uv[:, 1] >= 0) & (uv[:, 1] <= h - 1)
         _stamp(out, uv[keep], 1, MAGENTA)
     return out
