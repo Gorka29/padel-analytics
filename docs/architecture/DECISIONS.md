@@ -757,8 +757,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
 
-- **Estado:** aceptada (decisión del PO en el groom de T-271 y diseño T-271, 2026-12-17). Enmienda ADR-031. (Número
-  033 reservado por T-270; si al integrar `main` está ocupado o libre, se renumera.)
+- **Estado:** aceptada (decisión del PO en el groom de T-271 y diseño T-271, 2026-12-17). Enmienda ADR-031. (El 033
+  es el de T-270, ya en `main`.)
 - **Contexto:** ADR-031 ajusta `k1` sólo en `from_points` con 6–12 clics. Con clics de σ = 3 px ese `k1` sale entre
   −0,39 y −0,58 para una lente de −0,45 (semillas 0–9), y una homografía no endereza la curvatura que sobra: el
   refinado por líneas con `k1` fijo dejaba 20,00 / 3,15 / 10,77 cm en 3 de 5 semillas (criterio < 2 cm). Las líneas
@@ -784,3 +784,29 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   `k1 = 0` nada cambia.
 - **Evidencia:** sondas en `docs/designs/T-271.md` (con `H` y `k1` libres: 0,25–0,65 cm en las semillas 0–4, también
   con señuelos y con clics σ = 6 px; `k1` final a ±0,0002 del verdadero) y escenarios SC1, SC2, SC6 y SC9.
+
+## ADR-033 — El análisis quita la distorsión una sola vez, a la entrada, y trabaja con una calibración «vista» sin lente (T-270)
+
+- **Estado:** aceptada (diseño T-270, 2026-12-17).
+- **Contexto:** con `k1 ≠ 0` (ADR-031) sólo `to_court`/`to_image` aplican la lente; el tracker de jugadores (plantilla,
+  punto de fuga, cámara recuperada), el modelo balístico de la pelota (`cam.P`, rayos `K⁻¹·uv`), el juez de saque y
+  B-02 trabajan con la cámara pinhole y estaban mal sobre píxeles reales.
+- **Decisión:** `tracking.lens_input.prepare(frames, calib, image_size)` es la única entrada del análisis: comprueba la
+  resolución (también con `k1 = 0`), quita la distorsión a pelota, keypoints y cajas (caja = envolvente exacta con 8
+  candidatos; lados recortados en píxeles reales fijados al «marco», la envolvente del fotograma sin distorsión; fuera
+  del dominio = pérdida contada) y devuelve la vista `CourtCalibration.undistorted()` (misma `H`, `k1 = 0`, campo
+  `lens` no persistido). Con `k1 = 0` devuelve los mismos objetos. Los consumidores de detecciones rechazan `k1 ≠ 0`.
+  El tracker sólo consulta la lente para el borde (igualdad con el marco), para la plantilla (se distorsiona, se recorta
+  en píxeles reales y pasa por la misma transformación que la caja observada) y para `meas_noise_px` (píxeles reales).
+- **Alternativas descartadas:** que cada consumidor use `to_court`/`to_image` (habría que reescribir el modelo
+  balístico y la plantilla, que usan la cámara pinhole entera); decidir los bordes con `EDGE_PX` en el espacio sin
+  distorsión (con `k1 > 0` confunde cajas a 1–1,6 px del borde); recortar la plantilla en el espacio sin distorsión
+  (sonda: 60 cm de error sólo con bbox frente a 2,8 cm); marcar los lados recortados con un campo nuevo de
+  `PlayerDetection` (toca el tipo compartido y `detections.jsonl`).
+- **Consecuencias:** los píxeles de salida del análisis (cajas de `PlayerTrack`, `uv` de pelota, `bounce_uv`) están en
+  el espacio sin distorsión cuando `k1 ≠ 0`; los umbrales en píxeles de la pelota (`max_jump_px`) también (límite
+  anotado: en las esquinas valen más metros). Una vista no se guarda (`save` falla). El refinado por líneas y el monitor
+  siguen fallando cerrados con `k1 ≠ 0` (T-271).
+- **Cómo revertirla:** quitar `prepare` y las guardas devuelve el comportamiento de T-269; con `k1 = 0` nada cambia.
+- **Evidencia:** sondas del diseño en `docs/designs/T-270.md` (jugadores +0,21 cm frente a `k1 = 0`, control sin
+  corregir 30 cm; botes 2,08 frente a 1,69 cm con el mismo recall; B-02 nivel medio con el mismo IDF1 en 5 semillas).

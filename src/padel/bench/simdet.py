@@ -24,6 +24,7 @@ import numpy as np
 
 from padel.bench.gt_identity import GTIdentity
 from padel.bench.pt100 import FPS, Pt100Clip
+from padel.court import distort_bbox, undistort_bbox
 from padel.detections_io import DetectionsHeader
 from padel.types import FrameDetections, PlayerDetection
 
@@ -160,6 +161,16 @@ def _false_positive(clip: Pt100Clip, gt, Hinv: np.ndarray, u: np.ndarray, conf: 
             dest = np.array([side[0] + (side[1] - side[0]) * u[2],
                              OFF_COURT_Y[0] + (OFF_COURT_Y[1] - OFF_COURT_Y[0]) * u[4]])
     s = float(np.sqrt(_jac_det(Hinv, dest) / _jac_det(Hinv, np.asarray(src.loc, float))))
+    if clip.k1 != 0.0:
+        # T-270: con lente `H_pt` vive en el espacio sin distorsión. La caja del FP se construye allí, sin recortar
+        # (tamaño de la fuente sin distorsión), se lleva a píxeles reales y se recorta después: la escena
+        # distorsionada es la equivalente de la de `k1 = 0`.
+        ub = undistort_bbox(src.bbox, clip.k1, clip.image_size)
+        w, h = (ub[2] - ub[0]) * s, (ub[3] - ub[1]) * s
+        uf, vf = _project(Hinv, dest)
+        real = distort_bbox((uf - w / 2, vf - h, uf + w / 2, vf), clip.k1, clip.image_size)
+        box = _clip_box(np.array(real), clip.image_size)
+        return PlayerDetection(tuple(float(x) for x in box), conf, None), kind
     w, h = (src.bbox[2] - src.bbox[0]) * s, (src.bbox[3] - src.bbox[1]) * s
     uf, vf = _project(Hinv, dest)
     box = _clip_box(np.array([uf - w / 2, vf - h, uf + w / 2, vf]), clip.image_size)

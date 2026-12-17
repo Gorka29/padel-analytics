@@ -75,13 +75,19 @@ from padel.court import (
     ANKLE_HEIGHT,
     COURT_LENGTH,
     COURT_WIDTH,
+    LENS_INPUT_MSG,
     NET_Y,
     CourtCalibration,
     PinholeCamera,
+    distort_points,
     in_court,
     side_of,
+    undistort_bbox,
+    undistort_points,
 )
 from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection, partner_of
+
+_LENS_MSG = LENS_INPUT_MSG
 
 INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 m)
 
@@ -149,12 +155,59 @@ def _ground_P(calib: CourtCalibration, cam: PinholeCamera) -> np.ndarray:
     return np.c_[alpha * H[:, 0], alpha * H[:, 1], cam.P[:, 2], alpha * H[:, 2]]
 
 
+def _edges(bbox, calib: CourtCalibration) -> tuple[bool, bool, bool, bool]:
+    """(izquierda, derecha, arriba, abajo): lados del bbox recortados por el borde del fotograma. Sin lente, a ≤
+    `EDGE_PX` del borde. Con la vista sin distorsión (T-270) la caja ya viene con los lados recortados fijados al
+    marco (`undistort_detection_bbox`): se decide por igualdad con él, no con `EDGE_PX` en el espacio sin distorsión
+    (con k1 > 0 el jacobiano baja de 1 y confundiría cajas a 1–1,6 px del borde)."""
+    x1, y1, x2, y2 = bbox
+    if calib.lens is None:
+        W, H = calib.image_size
+        return x1 <= EDGE_PX, x2 >= W - EDGE_PX, y1 <= EDGE_PX, y2 >= H - EDGE_PX
+    fx0, fy0, fx1, fy1 = calib.lens.frame
+    return x1 <= fx0, x2 >= fx1, y1 <= fy0, y2 >= fy1
+
+
+def undistort_detection_bbox(bbox, calib: CourtCalibration) -> tuple[float, float, float, float]:
+    """Caja de una detección (píxeles reales) en el espacio sin distorsión de la vista `calib` (T-270, ADR-033):
+    envolvente exacta (`undistort_bbox`) y cada lado recortado por el borde real (regla de `EDGE_PX`) fijado al
+    marco del fotograma. `NaN` en las cuatro si algún punto cae fuera del dominio del modelo. Sin lente, la caja."""
+    if calib.lens is None:
+        return tuple(float(v) for v in bbox)
+    W, H = calib.image_size
+    x1, y1, x2, y2 = (float(v) for v in bbox)
+    ux1, uy1, ux2, uy2 = undistort_bbox((x1, y1, x2, y2), calib.lens.k1, calib.image_size)
+    if np.isnan(ux1):
+        return (float("nan"),) * 4
+    fx0, fy0, fx1, fy1 = calib.lens.frame
+    return (fx0 if x1 <= EDGE_PX else ux1, fy0 if y1 <= EDGE_PX else uy1,
+            fx1 if x2 >= W - EDGE_PX else ux2, fy1 if y2 >= H - EDGE_PX else uy2)
+
+
+_TEMPLATE_PAIRS = np.array([(i, j) for i in range(8) for j in range(i + 1, 8)])  # los 28 segmentos
+_TEMPLATE_T = np.linspace(0.0, 1.0, 17)[None, :, None]
+
+
 def _template_bbox(P: np.ndarray, calib: CourtCalibration, G, w: float, h: float) -> tuple[float, float, float, float]:
     """Bbox previsto, recortado a la imagen, de la plantilla `w × BODY_DEPTH × h` con la base centrada en G
-    (ancho en x, fondo en y: jugador mirando a la red)."""
+    (ancho en x, fondo en y: jugador mirando a la red). Con la vista sin distorsión (T-270) es la misma
+    transformación que la de la caja observada: silueta curvada (segmentos muestreados) → píxeles reales →
+    recorte → `undistort_detection_bbox`."""
     gx, gy = float(G[0]), float(G[1])
     pts = np.array([[gx + sx * w / 2, gy + sy * BODY_DEPTH / 2, z, 1.0]
                     for z in (0.0, h) for sx in (-1, 1) for sy in (-1, 1)])
+    if calib.lens is not None:
+        seg = (pts[_TEMPLATE_PAIRS[:, 0]][:, None, :] * (1.0 - _TEMPLATE_T)
+               + pts[_TEMPLATE_PAIRS[:, 1]][:, None, :] * _TEMPLATE_T).reshape(-1, 4)
+        uvw = seg @ P.T
+        with np.errstate(all="ignore"):
+            uv = distort_points(uvw[:, :2] / uvw[:, 2:3], calib.lens.k1, calib.image_size)
+        if not np.isfinite(uv).all():
+            return (float("nan"),) * 4
+        W, H = calib.image_size
+        x1, x2 = np.clip([uv[:, 0].min(), uv[:, 0].max()], 0.0, W)
+        y1, y2 = np.clip([uv[:, 1].min(), uv[:, 1].max()], 0.0, H)
+        return undistort_detection_bbox((float(x1), float(y1), float(x2), float(y2)), calib)
     uvw = pts @ P.T
     uv = uvw[:, :2] / uvw[:, 2:3]
     W, H = calib.image_size
@@ -174,8 +227,7 @@ def _bbox_ground(bbox, calib: CourtCalibration, cam: PinholeCamera) -> np.ndarra
     se supone `BODY_DEPTH`. La pala extendida mueve el centro de la caja a un lado desconocido: límite físico."""
     x1, y1, x2, y2 = bbox
     T = _foot_from_bbox(x1, y1, x2, y2, cam, calib)
-    W = calib.image_size[0]
-    left, right, top = x1 <= EDGE_PX, x2 >= W - EDGE_PX, y1 <= EDGE_PX
+    left, right, top, _ = _edges(bbox, calib)
     side = left or right
     P = _ground_P(calib, cam)
     G = np.array(T, float)
@@ -262,23 +314,26 @@ def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeC
       3. sin tobillos → `_bbox_ground`: autosimulación de una plantilla de persona (tamaño de los lados
          visibles si el bbox está recortado a un lado o arriba, `BODY_DEPTH` de fondo) para que el alabeo,
          la cámara oblicua y los recortes no sesguen el eje vertical del bbox.
-    Supuestos: jugador de pie mirando a la red, cámara sin distorsión. Límites físicos medidos en `padel.sim`
+    Supuestos: jugador de pie mirando a la red, detecciones en el espacio sin distorsión (con `k1 ≠ 0` pásalas por
+    `padel.tracking.lens_input.prepare` y usa la vista que devuelve; con la calibración original, `ValueError`). Límites físicos medidos en `padel.sim`
     (T-038): con la pala extendida 0,6 m sólo con bbox el error medio es ~26 cm (el bbox no dice de qué lado
     está la pala; no se elige lado con ninguna constante); el fondo del cuerpo no se observa con el bbox.
     El suelo siempre con la homografía. Sin cámara se usa el método antiguo (homografía del `foot_point()`).
     """
+    if calib.k1 != 0.0:
+        raise ValueError(_LENS_MSG)
     if cam is None:
         return calib.to_court(det.foot_point())[0]
     x1, y1, x2, y2 = det.bbox
-    W, H = calib.image_size
-    if y2 >= H - EDGE_PX:
+    left, right, top, bottom = _edges(det.bbox, calib)
+    if bottom:
         return None  # pies fuera de la imagen: cualquier estimación sería de metros
     kps = det.keypoints
     if kps is not None and len(kps) >= 17:
         good = [(u, v) for u, v, c in (kps[15], kps[16]) if c >= min_kp_conf]
         if len(good) == 2:
             z = ANKLE_HEIGHT
-            if fuse_bbox_base and not (x1 <= EDGE_PX or x2 >= W - EDGE_PX or y1 <= EDGE_PX):
+            if fuse_bbox_base and not (left or right or top):
                 z_b = _ankle_height_from_base(calib, cam, good, y2)
                 if z_b is not None:
                     z = ANKLE_HEIGHT + ANKLE_FUSE_GAIN * float(
@@ -337,7 +392,8 @@ class PlayerTrack:
     frames: np.ndarray  # (N,)
     positions: dict[str, np.ndarray]  # pid -> (N, 2)
     side_changes: list[SideChange]
-    bboxes: dict[str, np.ndarray] = field(default_factory=dict)  # pid -> (N, 4) en píxeles
+    # pid -> (N, 4) en píxeles del espacio de análisis (sin distorsión con `k1 ≠ 0`, ver `lens_input.prepare`)
+    bboxes: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 class PlayerTracker:
@@ -422,6 +478,8 @@ class PlayerTracker:
         self.swap_geo_sep_m = swap_geo_sep_m
         self.swap_geo_sep_sigma = swap_geo_sep_sigma
         self.swap_geo_max = int(swap_geo_max)
+        if calib.k1 != 0.0:
+            raise ValueError(_LENS_MSG)
         self.calib = calib
         # cámara completa si la calibración la permite (punto de apoyo sin sesgo, T-007)
         self.cam = None
@@ -484,9 +542,15 @@ class PlayerTracker:
     def _meas_cov(self, xy) -> np.ndarray:
         """Covarianza (m²) en el suelo de un error de `meas_noise_px` píxeles en la imagen
         alrededor de `xy`: jacobiano local imagen→pista de la homografía."""
-        uv = self.calib.to_image(xy)[0]
-        pts = self.calib.to_court(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]))
-        J = np.column_stack([pts[1] - pts[0], pts[2] - pts[0]])  # metros por píxel
+        if self.calib.lens is not None:
+            # metros por píxel REAL: `meas_noise_px` es ruido del detector (T-270)
+            k1, size = self.calib.lens.k1, self.calib.image_size
+            uv = distort_points(self.calib.to_image(xy), k1, size)[0]
+            pts = self.calib.to_court(undistort_points(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]), k1, size))
+        else:
+            uv = self.calib.to_image(xy)[0]
+            pts = self.calib.to_court(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]))
+        J =np.column_stack([pts[1] - pts[0], pts[2] - pts[0]])  # metros por píxel
         return (J @ J.T) * self.meas_noise_px**2
 
     def _inside_lines(self, xy) -> bool:

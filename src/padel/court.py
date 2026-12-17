@@ -207,6 +207,51 @@ def distort_points(uv, k1: float, image_size: tuple[int, int]) -> np.ndarray:
     return np.where(disc >= 0.0, out, np.nan)
 
 
+def _bbox_envelope(bbox, k1: float, image_size: tuple[int, int], fn) -> tuple[float, float, float, float]:
+    """Envolvente exacta de la imagen de una caja alineada con los ejes por `fn` (`undistort_points` o
+    `distort_points`): las 4 esquinas y, en cada lado, el punto más cercano al centro de la imagen (el modelo es
+    radial y monótono en la rama válida, así que cada extremo está ahí). `NaN` en cualquiera → `(nan,)*4`."""
+    x1, y1, x2, y2 = (float(v) for v in bbox)
+    w, h = image_size
+    cx, cy = w / 2.0, h / 2.0
+    ncx = min(max(cx, x1), x2)
+    ncy = min(max(cy, y1), y2)
+    cand = np.array([(x1, y1), (x2, y1), (x1, y2), (x2, y2),
+                     (x1, ncy), (x2, ncy), (ncx, y1), (ncx, y2)], dtype=float)
+    out = fn(cand, k1, image_size)
+    if np.isnan(out).any():
+        return (math.nan,) * 4
+    return (float(out[:, 0].min()), float(out[:, 1].min()), float(out[:, 0].max()), float(out[:, 1].max()))
+
+
+def undistort_bbox(bbox, k1: float, image_size: tuple[int, int]) -> tuple[float, float, float, float]:
+    """Caja envolvente exacta, sin distorsión, de una caja `(x1, y1, x2, y2)` en píxeles reales (T-270, ADR-033).
+    Con `k1 == 0.0` devuelve la entrada sin aritmética; con algún candidato fuera del dominio, `(nan,)*4`."""
+    if k1 == 0.0:
+        return tuple(float(v) for v in bbox)
+    return _bbox_envelope(bbox, k1, image_size, undistort_points)
+
+
+def distort_bbox(bbox, k1: float, image_size: tuple[int, int]) -> tuple[float, float, float, float]:
+    """Caja envolvente exacta, en píxeles reales, de una caja `(x1, y1, x2, y2)` sin distorsión (T-270)."""
+    if k1 == 0.0:
+        return tuple(float(v) for v in bbox)
+    return _bbox_envelope(bbox, k1, image_size, distort_points)
+
+
+LENS_INPUT_MSG = ("calibración con distorsión (k1≠0): pasa las detecciones por padel.tracking.lens_input.prepare y "
+                  "usa la calibración que devuelve")
+
+
+@dataclass(frozen=True)
+class LensView:
+    """Lente de la que viene una vista sin distorsión (T-270, ADR-033): `k1` original y `frame` («marco»),
+    la envolvente del fotograma real sin distorsión `(x1, y1, x2, y2)`. Sólo sirve para saber dónde está el borde."""
+
+    k1: float
+    frame: tuple[float, float, float, float]
+
+
 @dataclass
 class PinholeCamera:
     """Cámara completa (intrínsecos y pose) en coordenadas de pista, derivada de la calibración.
@@ -395,6 +440,8 @@ class CourtCalibration:
     ground_error_1px_m: float | None = None
     k1: float = 0.0  # coeficiente radial adimensional (centro y escala de `undistort_points`); 0 = sin lente
     radial_fit: RadialFit | None = field(default=None, compare=False, repr=False)  # diagnóstico, no se persiste
+    # vista sin distorsión (T-270): `k1 == 0` sobre píxeles sin distorsión, con la lente original; no se persiste
+    lens: LensView | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         k = float(self.k1)
@@ -402,7 +449,20 @@ class CourtCalibration:
             raise ValueError(f"k1 debe ser finito con |k1| < 1 (recibido {self.k1!r})")
         if k != 0.0 and self.image_size is None:
             raise ValueError("k1 ≠ 0 necesita image_size (centro y escala de la distorsión)")
+        if self.lens is not None and (k != 0.0 or self.image_size is None or self.lens.k1 == 0.0):
+            raise ValueError("lens exige k1 == 0, image_size y lens.k1 ≠ 0 (es una vista sin distorsión)")
         self.k1 = k
+
+    def undistorted(self) -> CourtCalibration:
+        """Vista de la calibración sobre píxeles sin distorsión (T-270, ADR-033): `k1 = 0` y `lens` con la lente y
+        el marco del fotograma. Con `k1 == 0` devuelve `self`. Su `camera()` es la misma que la de la original."""
+        if self.k1 == 0.0:
+            return self
+        w, h = self.image_size
+        frame = undistort_bbox((0.0, 0.0, float(w), float(h)), self.k1, self.image_size)
+        return CourtCalibration(
+            self.H_img2court.copy(), self.reprojection_error_m, self.image_size, self.ground_error_1px_m,
+            k1=0.0, lens=LensView(self.k1, frame))
 
     @property
     def H_court2img(self) -> np.ndarray:
@@ -526,6 +586,8 @@ class CourtCalibration:
         return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
+        if self.lens is not None:
+            raise ValueError("una vista sin distorsión no se guarda: guarda la calibración original")
         Path(path).write_text(
             json.dumps(
                 {
