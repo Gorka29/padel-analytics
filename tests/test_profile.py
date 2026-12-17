@@ -216,6 +216,34 @@ def test_sc4_wrong_schema_version():
     _expect([MatchInput("m0", json.dumps(d).encode(), NAMES)], "m0", "2.0")
 
 
+def as_report_1_0(d: dict) -> dict:
+    """El informe de hoy sin lo que añadió 1.1 (T-267): `points`, `winners_errors`, `meta.params.points`, `no_sides`."""
+    d = json.loads(json.dumps(d))
+    d["schema_version"] = "1.0"
+    del d["points"], d["meta"]["params"]["points"]
+    for sec in ("players", "teams"):
+        for v in d[sec].values():
+            del v["winners_errors"]
+    d["missing"] = [e for e in d["missing"] if e["reason"] != "no_sides"]
+    return d
+
+
+def test_sc5_t267_report_1_0_still_enters_the_profile():
+    old = as_report_1_0(doc(0))
+    assert old["schema_version"] == "1.0" and "points" not in old
+    ms = [MatchInput("m0", json.dumps(old).encode(), NAMES)]
+    new = [MatchInput("m0", report_bytes(0), NAMES)]
+    a, b = player_profiles(ms), player_profiles(new)
+    assert a["matches"][0]["report_schema_version"] == "1.0" and b["matches"][0]["report_schema_version"] == "1.1"
+    assert {k: v for k, v in a.items() if k != "matches"} == {k: v for k, v in b.items() if k != "matches"}
+
+
+def test_sc5_t267_report_1_1_without_points_is_invalid():
+    d = as_report_1_0(doc(0))
+    d["schema_version"] = "1.1"
+    _expect([MatchInput("m0", json.dumps(d).encode(), NAMES)], "m0", "/points")
+
+
 def test_sc4_broken_json():
     _expect([MatchInput("m0", b'{"kind": ', NAMES)], "m0")
 

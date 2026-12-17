@@ -1,4 +1,4 @@
-# Informe de partido (esquema v1.0)
+# Informe de partido (esquema v1.1)
 
 Implementación: `src/padel/analytics/report.py` (`match_report`, `validate_report`, `report_json`, `SCHEMA`,
 `REASONS`) y `src/padel/analytics/report_md.py` (`report_markdown`). Tarea T-015; diseño en `docs/designs/T-015.md`.
@@ -6,27 +6,35 @@ La CLI que lo escribe a disco (`padel analyze`) es T-033.
 
 El informe **agrega, no recalcula**: llama una vez a `player_movement` (T-011), `player_occupancy` (T-012),
 `partner_stats` (T-013), `pair_positioning` (T-014) y, si se le pasan eventos de pelota, `shot_stats` (T-021) y
-`segment_rallies` (T-026), y copia su salida tal cual (mismas claves, mismos floats, sin redondear). La única cifra
-derivada es `players.P.zone_pct`. Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes
-(`report_json`: `sort_keys`, `allow_nan=False`, sangría de 2, `\n` final).
+`segment_rallies` (T-026) y, con además `sides`, `detect_points` (T-022) y `attribute_points` (T-267), y copia su
+salida tal cual (mismas claves, mismos floats, sin redondear). La única cifra derivada es `players.P.zone_pct`.
+Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes (`report_json`: `sort_keys`,
+`allow_nan=False`, sangría de 2, `\n` final).
 
 ## Versión del esquema
 
-`SCHEMA_VERSION = "1.0"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
+`SCHEMA_VERSION = "1.1"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
 sube la menor; quitar o renombrar un campo, o cambiar su significado o su unidad, sube la mayor. La procedencia
 (fichero de detecciones, calibración, suavizado, commit) la añadirá T-033 como bloque nuevo con versión menor.
+
+**1.1 (T-267)** añade `points`, `players.P.winners_errors`, `teams.T.winners_errors`, `meta.params.points` y el motivo
+`no_sides`. `SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")`: `validate_report` valida cada informe contra el esquema de
+**su** versión (el de 1.0 es el de 1.1 sin esas claves ni `no_sides`), así que los informes 1.0 ya escritos siguen
+siendo válidos y entran en el perfil acumulado (T-265); `match_report` siempre escribe 1.1. Un informe que dice 1.1
+sin `points` es inválido; una versión no soportada (p. ej. «2.0») falla en `/schema_version`.
 
 ## Estructura
 
 | Ruta | Contenido | Origen |
 |---|---|---|
-| `schema_version`, `kind` | `"1.0"`, `"padel.match_report"` | constantes |
+| `schema_version`, `kind` | `"1.1"`, `"padel.match_report"` | constantes |
 | `meta` | `n_frames`, `frame_first`, `frame_last`, `t_start_s`, `t_end_s`, `period_s` (mediana de `diff(t)`), `fps` (= 1/`period_s`, derivado de `t`), `duration_s` (= `t_end_s - t_start_s + period_s`) | `SmoothedTrack` |
-| `meta.params` | parámetros usados, tal como los declara cada módulo: `movement`, `occupancy`, `partners`, `positioning`, `shots` y `rallies` (los dos últimos `null` sin eventos) | salida de cada módulo |
-| `players.P1`…`P4` | `team`, `presence.n_frames`, `movement`, `occupancy`, `zone_pct`, `shots` | T-011, T-012, T-021 |
-| `teams.T1`, `T2` | `players`, `partners`, `positioning` | T-013, T-014 |
+| `meta.params` | parámetros usados, tal como los declara cada módulo: `movement`, `occupancy`, `partners`, `positioning`, `shots`, `rallies` y `points` (`{"rules": PointRules}`; `null` sin eventos, presencia o `sides`) | salida de cada módulo |
+| `players.P1`…`P4` | `team`, `presence.n_frames`, `movement`, `occupancy`, `zone_pct`, `shots`, `winners_errors` (`{winners, errors}`) | T-011, T-012, T-021, T-267 |
+| `teams.T1`, `T2` | `players`, `partners`, `positioning`, `winners_errors` (suma de sus dos jugadores) | T-013, T-014, T-267 |
 | `ball.shots` | `n_hits`, `n_unassigned`, `shots` (registros de golpe) | T-021 |
 | `ball.rallies` | `rallies` | T-026 |
+| `points` | `points` (un registro por punto: `point` = `Point.to_dict()` con `last_hit_t`/`last_hit_half`, `player`, `kind` = `winner`\|`error`, `reason`), `n_points`, `n_attributed`, `unattributed` (motivo → n, todas las claves con ceros); `n_points = n_attributed + Σ unattributed` | T-022, T-267 |
 | `missing` | lista `{path, reason}` ordenada por `path` | informe |
 
 Unidades: metros, segundos, m/s (internos); km/h sólo los de golpes (T-021). Las velocidades de jugador son
@@ -46,13 +54,16 @@ clave. `number` = `float` de Python finito (no `int`, no `bool`); `integer` = `i
 
 Todo `null` del informe tiene una entrada en `missing` con `path` = JSON Pointer (RFC 6901) y un `reason` de la
 lista cerrada siguiente. Excepción: los registros de golpe (`/ball/shots/shots/*`) conservan la semántica de T-021
-(`player = null` = sin asignar, `speed_ms = null` con su `next_kind` y `dt_s`).
+(`player = null` = sin asignar, `speed_ms = null` con su `next_kind` y `dt_s`) y los registros de punto
+(`/points/points/*`) la de T-022/T-267 (`reason` es `null` ⇔ `player` y `kind` no lo son; `loser_half`, `last_hit_t` y
+`last_hit_half` `null` como en T-022; la lista cerrada de motivos de «sin atribuir» es `winners.UNATTRIBUTED_REASONS`).
 
 | Código | Dónde | Cuándo |
 |---|---|---|
-| `player_absent` | `/players/P/{movement,occupancy,zone_pct,shots}`, `/teams/T/{partners,positioning}` | `P` (o un jugador de `T`) sin ningún fotograma con posición. Tiene prioridad sobre `no_ball_events` |
-| `no_ball_events` | `/ball/shots`, `/ball/rallies`, `/meta/params/{shots,rallies}`, `/players/P/shots` | `events is None` |
-| `no_ball_presence` | `/ball/rallies`, `/meta/params/rallies` | hay `events` pero no `ball_seen` |
+| `player_absent` | `/players/P/{movement,occupancy,zone_pct,shots,winners_errors}`, `/teams/T/{partners,positioning,winners_errors}` | `P` (o un jugador de `T`) sin ningún fotograma con posición. Tiene prioridad sobre `no_ball_events` (un ausente no tiene golpes asignados: su 0 no sería dato). `/points` y `/meta/params/points` no dependen de ausencias |
+| `no_ball_events` | `/ball/shots`, `/ball/rallies`, `/points`, `/meta/params/{shots,rallies,points}`, `/players/P/{shots,winners_errors}`, `/teams/T/winners_errors` | `events is None` |
+| `no_ball_presence` | `/ball/rallies`, `/points`, `/meta/params/{rallies,points}`, `/players/P/winners_errors`, `/teams/T/winners_errors` | hay `events` pero no `ball_seen` |
+| `no_sides` | `/points`, `/meta/params/points`, `/players/P/winners_errors`, `/teams/T/winners_errors` | hay `events` y `ball_seen` pero no `sides` (qué pareja ocupa la mitad cercana). Sólo en 1.1 |
 | `no_time` | `/players/P/movement/mean_speed`, `/players/P/zone_pct/*` | tiempo igual a 0 |
 | `no_moving_samples` | `/players/P/movement/{max_speed,p95_speed}` | `n_speed_samples == 0` |
 | `no_common_frames` | `/teams/T/partners/separation/{mean_m,median_m,min_m,max_m}` | ningún fotograma con los dos |

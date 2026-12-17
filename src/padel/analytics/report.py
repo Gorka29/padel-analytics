@@ -8,6 +8,12 @@ derivada** es `players.P.zone_pct` (% de tiempo en red / transición / fondo, pr
 
 `occupied_s` (T-012), `time_s` (T-011) y `total_s` (T-014) son magnitudes distintas que el informe no mezcla.
 
+**Versión 1.1 (T-267).** Con `events`, `ball_seen` y `sides`, una sola llamada a `detect_points` (T-022) y a
+`attribute_points` (T-267) añade la sección `points` (un registro por punto con su atribución y los recuentos),
+`players.P.winners_errors`, `teams.T.winners_errors` (suma de sus dos jugadores) y `meta.params.points`. Sin `sides`:
+`null` con motivo `no_sides`. `validate_report` acepta `SUPPORTED_SCHEMA_VERSIONS` (cada informe contra el esquema de
+su versión); `match_report` siempre escribe la última.
+
 **Datos que faltan** (docs/INVARIANTS.md, «Informe de partido»):
 
 - *Jugador ausente todo el partido* = sin ningún fotograma dentro de `sm.segments[pid]`, o `pid` fuera de
@@ -39,15 +45,19 @@ import numpy as np
 from padel.analytics.heatmap import SIDES, player_occupancy
 from padel.analytics.movement import MovementStats, player_movement
 from padel.analytics.pairs import AREA_BIAS, partner_stats
+from padel.analytics.points import _EVIDENCE as _POINT_RULES
+from padel.analytics.points import PointRules, Sides, detect_points, points_to_dict
 from padel.analytics.positioning import MIN_DWELL_S, STATES, pair_positioning
 from padel.analytics.rallies import RallyRules, rallies_to_dict, segment_rallies
 from padel.analytics.shots import LATERALS, SPEED_KIND, shot_stats
+from padel.analytics.winners import KINDS, UNATTRIBUTED_REASONS, attribute_points
 from padel.court import ZONES
 from padel.tracking.ball import BallEvent
 from padel.tracking.smoothing import SmoothedTrack
 from padel.types import PLAYER_IDS, TEAMS, team_of
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
+SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")  # cada informe se valida contra el esquema de su versión
 REPORT_KIND = "padel.match_report"
 
 REASONS: dict[str, str] = {
@@ -59,11 +69,14 @@ REASONS: dict[str, str] = {
     "no_common_frames": "ningún fotograma con posición de los dos compañeros",
     "no_pair_data": "ningún instante con posición de los dos compañeros (sin tiempo con dato)",
     "no_shot_speed": "ningún golpe del jugador con velocidad estimable",
+    "no_sides": "no se pasó qué pareja ocupa la mitad cercana (`sides`): sin puntos ni winners/errores",
 }
+_REASONS_1_0 = tuple(k for k in REASONS if k != "no_sides")
 
 _ALLOWED_KEYWORDS = frozenset({"type", "description", "properties", "additionalProperties", "items", "enum", "const"})
 _TYPES = ("object", "array", "string", "number", "integer", "boolean", "null")
-_FREE_PREFIX = "/ball/shots/shots/"  # registros de golpe: la semántica de sus null es la de T-021
+# registros de golpe (T-021) y de punto (T-022/T-267): la semántica de sus null es la de su módulo
+_FREE_PREFIXES = ("/ball/shots/shots/", "/points/points/")
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -113,7 +126,8 @@ def _by(keys: Sequence[str], make, desc: str, null: bool = False) -> dict:
     return _obj(desc, {k: make(k) for k in keys}, null)
 
 
-def _schema() -> dict:
+def _schema(version: str = SCHEMA_VERSION) -> dict:
+    v11 = version != "1.0"  # 1.1 añade `points`, `winners_errors` y `meta.params.points` (T-267)
     movement = _obj(
         "Movimiento del jugador (T-011, `asdict(MovementStats)`). Velocidades horizontales en el suelo, en m/s.",
         {
@@ -174,6 +188,11 @@ def _schema() -> dict:
         },
         True,
     )
+    winners_errors = _obj(
+        "Winners y errores (T-267): sólo puntos atribuidos; los sin atribuir no suman a nadie.",
+        {"winners": _int("Puntos ganados con su último golpe."), "errors": _int("Puntos perdidos con su último golpe.")},
+        True,
+    )
     player = lambda pid: _obj(
         f"Sección del jugador {pid}.",
         {
@@ -185,6 +204,7 @@ def _schema() -> dict:
             "occupancy": occupancy,
             "zone_pct": zone_pct,
             "shots": pshots,
+            **({"winners_errors": winners_errors} if v11 else {}),
         },
     )
     sep = _obj(
@@ -240,6 +260,52 @@ def _schema() -> dict:
             "players": _arr("Jugadores de la pareja.", _str("Jugador.", enum=PLAYER_IDS)),
             "partners": partners,
             "positioning": positioning,
+            **({"winners_errors": winners_errors} if v11 else {}),
+        },
+    )
+    halves = ("near", "far")
+    point = _obj(
+        "Un punto (T-022, `Point.to_dict()`); los null conservan la semántica de T-022.",
+        {
+            "start": _num("Saque, s."),
+            "end": _num("Fin reconstruido, s."),
+            "closed_at": _num("Instante en que saltó la regla de cierre, s."),
+            "cause": _str("Causa del fin.", enum=("double_bounce", "net", "out", "direct_wall", "unknown")),
+            "loser_half": _str("Mitad que pierde; null = desconocida.", enum=halves, null=True),
+            "winner": _str("Pareja ganadora.", enum=(*TEAMS, "unknown")),
+            "rule": _str("Regla que decidió.", enum=tuple(_POINT_RULES)),
+            "evidence": _str("Evidencia del fin.", enum=("observed", "extrapolated", "inferred", "none")),
+            "last_hit_t": _num("Instante del último golpe si es detectado y válido; null = inferido.", True),
+            "last_hit_half": _str("Mitad del último golpe; null = desconocida.", enum=halves, null=True),
+        },
+    )
+    attribution = _obj(
+        "Atribución de un punto (T-267, `PointAttribution.to_dict()`): `reason` null ⇔ `player` y `kind` no lo son.",
+        {
+            "point": point,
+            "player": _str("Jugador del último golpe; null = sin atribuir.", enum=PLAYER_IDS, null=True),
+            "kind": _str("winner o error del jugador; null = sin atribuir.", enum=KINDS, null=True),
+            "reason": _str("Motivo de no atribuir; null = atribuido.", enum=tuple(UNATTRIBUTED_REASONS), null=True),
+        },
+    )
+    points_sec = _obj(
+        "Puntos y su atribución (T-022 + T-267, `WinnersErrors.to_dict()`).",
+        {
+            "points": _arr("Un registro por punto, en orden.", attribution),
+            "n_points": _int("Puntos detectados."),
+            "n_attributed": _int("Puntos atribuidos a un jugador."),
+            "unattributed": _by(
+                tuple(UNATTRIBUTED_REASONS), lambda k: _int(f"Puntos sin atribuir por {k}."),
+                "Puntos sin atribuir por motivo (n_points = n_attributed + suma).",
+            ),
+        },
+        True,
+    )
+    point_rules = _obj(
+        "Supuestos y umbrales de la detección de puntos usados (`PointRules`).",
+        {
+            f.name: (_int("Umbral entero.") if isinstance(f.default, int) else _num("Umbral (s, m o razón)."))
+            for f in dataclasses.fields(PointRules)
         },
     )
     xy = lambda d: _arr(d, _num("Coordenada en m."), True)
@@ -321,6 +387,7 @@ def _schema() -> dict:
                 True,
             ),
             "rallies": _obj("segment_rallies (T-026).", {"rules": rules}, True),
+            **({"points": _obj("detect_points (T-022).", {"rules": point_rules}, True)} if v11 else {}),
         },
     )
     meta = _obj(
@@ -343,14 +410,14 @@ def _schema() -> dict:
             "Entrada de datos que faltan.",
             {
                 "path": _str("JSON Pointer (RFC 6901) del valor null."),
-                "reason": _str("Código de REASONS.", enum=tuple(REASONS)),
+                "reason": _str("Código de REASONS.", enum=tuple(REASONS) if v11 else _REASONS_1_0),
             },
         ),
     )
     return _obj(
-        "Informe de partido (padel.match_report) v" + SCHEMA_VERSION + ".",
+        "Informe de partido (padel.match_report) v" + version + ".",
         {
-            "schema_version": _str("Versión MAYOR.MENOR del esquema.", const=SCHEMA_VERSION),
+            "schema_version": _str("Versión MAYOR.MENOR del esquema.", const=version),
             "kind": _str("Tipo de documento.", const=REPORT_KIND),
             "meta": meta,
             "players": _by(PLAYER_IDS, player, "Secciones por jugador, siempre P1-P4."),
@@ -364,12 +431,14 @@ def _schema() -> dict:
                     ),
                 },
             ),
+            **({"points": points_sec} if v11 else {}),
             "missing": missing,
         },
     )
 
 
-SCHEMA: dict = _schema()
+_SCHEMAS: dict[str, dict] = {v: _schema(v) for v in SUPPORTED_SCHEMA_VERSIONS}
+SCHEMA: dict = _SCHEMAS[SCHEMA_VERSION]
 
 
 def check_schema(schema: Mapping[str, Any] = SCHEMA, ptr: str = "") -> None:
@@ -438,7 +507,7 @@ def _walk(v: Any, schema: Mapping[str, Any], ptr: str, nulls: list[str]) -> None
     if v is None:
         if "null" not in types:
             raise _fail(ptr, "null no permitido")
-        if not ptr.startswith(_FREE_PREFIX):
+        if not ptr.startswith(_FREE_PREFIXES):
             nulls.append(ptr)
         return
     if not any(_is(v, t) for t in types):
@@ -465,12 +534,16 @@ def _walk(v: Any, schema: Mapping[str, Any], ptr: str, nulls: list[str]) -> None
 
 
 def validate_report(report: dict) -> None:
-    """Valida `report` contra `SCHEMA` y las reglas de `missing`; `ValueError("<puntero>: <qué falla>")`.
+    """Valida `report` contra el esquema de **su** versión (`SUPPORTED_SCHEMA_VERSIONS`) y las reglas de `missing`;
+    `ValueError("<puntero>: <qué falla>")`. Una versión no soportada se valida contra el esquema vigente y falla en
+    `/schema_version`.
 
     Reglas que el esquema no expresa: `missing` ordenada por `path` y sin repetidos, y el conjunto de punteros a
-    `null` del informe (fuera de `/ball/shots/shots/`) es exactamente el conjunto de `path` de `missing`."""
+    `null` del informe (fuera de `/ball/shots/shots/` y `/points/points/`) es exactamente el conjunto de `path` de
+    `missing`."""
     nulls: list[str] = []
-    _walk(report, SCHEMA, "", nulls)
+    version = report.get("schema_version") if isinstance(report, dict) else None
+    _walk(report, _SCHEMAS.get(version, SCHEMA) if isinstance(version, str) else SCHEMA, "", nulls)
     paths = [e["path"] for e in report["missing"]]
     for i in range(1, len(paths)):
         if paths[i] <= paths[i - 1]:
@@ -530,7 +603,7 @@ def _pattern(ptr: str) -> str:
 
 
 def _scan_nulls(node: Any, ptr: str, missing: dict[str, str]) -> None:
-    if ptr.startswith(_FREE_PREFIX):
+    if ptr.startswith(_FREE_PREFIXES):
         return
     if node is None:
         if ptr not in missing:
@@ -555,13 +628,17 @@ def match_report(
     min_dwell_s: float = MIN_DWELL_S,
     shot_kw: Mapping[str, Any] | None = None,
     rally_rules: RallyRules | None = None,
+    sides: Sides | None = None,
+    point_rules: PointRules | None = None,
 ) -> dict:
     """Informe del partido (dict de tipos JSON puros, ya validado). Ver el docstring del módulo.
 
     `events`: eventos de pelota ordenados por `t` (`None` = no se pasaron). `ball_seen`: `(N,)` bool, presencia de
-    pelota en `sm.times[k]` (requiere `events`). `ValueError` si `sm` tiene menos de 2 fotogramas, una clave de
-    `sm.positions` fuera de `PLAYER_IDS`, `ball_seen` sin `events` o que no es bool de forma `(N,)`; los errores de
-    los módulos (eventos desordenados, NaN dentro de un tramo) se propagan."""
+    pelota en `sm.times[k]` (requiere `events`). `sides`: qué pareja ocupa la mitad cercana desde cuándo (el de
+    `detect_points`; `None` = no se pasó: sin puntos ni winners/errores, motivo `no_sides`). `ValueError` si `sm`
+    tiene menos de 2 fotogramas, una clave de `sm.positions` fuera de `PLAYER_IDS`, `ball_seen` sin `events` o que no
+    es bool de forma `(N,)`; los errores de los módulos (eventos desordenados, NaN dentro de un tramo) se
+    propagan."""
     times = np.asarray(sm.times, dtype=float)
     n = len(times)
     if n < 2:
@@ -586,6 +663,15 @@ def match_report(
     sh = shot_stats(events, sm, **dict(shot_kw or {})) if events is not None else None
     rules = rally_rules or RallyRules()
     rl = segment_rallies(events, times, seen, rules) if events is not None and seen is not None else None
+    pr = point_rules or PointRules()
+    no_ev = None if events is not None else "no_ball_events"
+    no_seen = no_ev or (None if seen is not None else "no_ball_presence")
+    pts_reason = no_seen or (None if sides is not None else "no_sides")
+    we = None
+    if pts_reason is None:
+        pts = detect_points(rl, events, times, seen, sides, pr, rules)  # type: ignore[arg-type]
+        we = attribute_points(pts, sh)  # type: ignore[arg-type]
+    we_d = we.to_dict() if we is not None else None
 
     n_frames = {
         pid: sum(k1 - k0 + 1 for k0, k1 in sm.segments.get(pid, [])) if pid in sm.positions else 0
@@ -624,6 +710,9 @@ def match_report(
             "occupancy": section(f"{base}/occupancy", None if gone else oc_d[pid], gone),
             "zone_pct": zp,
             "shots": section(f"{base}/shots", None if shots_reason else sh_d["players"][pid], shots_reason),
+            "winners_errors": section(
+                f"{base}/winners_errors", None if gone or we is None else dict(we.players[pid]), gone or pts_reason
+            ),
         }
     pa_d = pa.to_dict()["teams"]
     po_d = po.to_dict()["teams"]
@@ -635,10 +724,11 @@ def match_report(
             "players": list(members),
             "partners": section(f"{base}/partners", None if gone else pa_d[tid], gone),
             "positioning": section(f"{base}/positioning", None if gone else po_d[tid], gone),
+            "winners_errors": section(
+                f"{base}/winners_errors", None if gone or we is None else dict(we.teams[tid]), gone or pts_reason
+            ),
         }
 
-    no_ev = None if events is not None else "no_ball_events"
-    no_seen = no_ev or (None if seen is not None else "no_ball_presence")
     rl_d = rallies_to_dict(rl, rules) if rl is not None else None
     ball = {
         "shots": section(
@@ -678,6 +768,11 @@ def match_report(
             "rallies": section(
                 "/meta/params/rallies", None if rl_d is None else {"rules": rl_d["rules"]}, no_seen
             ),
+            "points": section(
+                "/meta/params/points",
+                None if pts_reason else {"rules": points_to_dict([], pr)["rules"]},
+                pts_reason,
+            ),
         },
     }
     report: dict[str, Any] = {
@@ -687,6 +782,7 @@ def match_report(
         "players": players,
         "teams": teams,
         "ball": ball,
+        "points": section("/points", we_d, pts_reason),
     }
     _scan_nulls(report, "", missing)
     report["missing"] = [{"path": p, "reason": missing[p]} for p in sorted(missing)]

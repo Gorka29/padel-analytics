@@ -57,8 +57,8 @@ def _runs(ok: np.ndarray) -> list[tuple[int, int]]:
     return out
 
 
-def _match_sm_build(m: int):
-    mt = build_match(m)
+def smoothed_of(mt):
+    """`SmoothedTrack` con la pista de la verdad de un `Match` de `build_match` (cualquier fps)."""
     n = len(mt.t)
     pos, interp, segs, noise = {}, {}, {}, {}
     for pid in PLAYER_IDS:
@@ -67,8 +67,13 @@ def _match_sm_build(m: int):
         interp[pid] = np.zeros(n, bool)
         segs[pid] = _runs(np.isfinite(xy).all(axis=1))
         noise[pid] = 0.0
-    return mt, SmoothedTrack(times=np.array(mt.t, float), frames=np.arange(n), positions=pos, interpolated=interp,
-                             segments=segs, noise_px=noise)
+    return SmoothedTrack(times=np.array(mt.t, float), frames=np.arange(n), positions=pos, interpolated=interp,
+                         segments=segs, noise_px=noise)
+
+
+def _match_sm_build(m: int):
+    mt = build_match(m)
+    return mt, smoothed_of(mt)
 
 
 match_sm = cache(_match_sm_build)

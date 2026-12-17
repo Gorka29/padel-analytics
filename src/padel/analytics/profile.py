@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from padel.analytics.report import REPORT_KIND, SCHEMA_VERSION, validate_report
+from padel.analytics.report import REPORT_KIND, SUPPORTED_SCHEMA_VERSIONS, validate_report
 from padel.types import PLAYER_IDS, partner_of
 
 PROFILE_KIND = "padel.player_profile"
@@ -90,8 +90,10 @@ def _parse(m: MatchInput) -> dict:
         raise ValueError(f"{where}: informe no válido: {e}") from e
     if report.get("kind") != REPORT_KIND:
         raise ValueError(f"{where}: kind {report.get('kind')!r} distinto de {REPORT_KIND!r}")
-    if report.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError(f"{where}: schema_version {report.get('schema_version')!r} no soportada ({SCHEMA_VERSION!r})")
+    if report.get("schema_version") not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(
+            f"{where}: schema_version {report.get('schema_version')!r} no soportada {SUPPORTED_SCHEMA_VERSIONS!r}"
+        )
     return report
 
 
