@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
@@ -20,6 +20,7 @@ from padel.bench import manifest as manm
 from padel.bench import pt100, simdet, stats, tracking
 from padel.bench import result as resm
 from padel.court import CourtCalibration
+from padel.tracking.lens_input import prepare
 from padel.tracking.players import PlayerTracker, ground_position
 from padel.types import PLAYER_IDS, FrameDetections, team_of
 
@@ -74,6 +75,28 @@ def _calibration(clip: pt100.Pt100Clip, b_y: float) -> tuple[CourtCalibration, A
     return calib, cam
 
 
+def _inputs(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float):
+    """`(calib, cam, frames, prep)` del análisis (T-270, ADR-033): con `clip.k1 ≠ 0` las detecciones pasan por
+    `lens_input.prepare` y la calibración y la cámara son las de la vista sin distorsión; con `k1 = 0` son las de
+    siempre (los mismos objetos)."""
+    calib, cam = _calibration(clip, b_y)
+    prep = prepare(frames, calib, clip.image_size if clip is not None else None)
+    if prep.calib is not calib:
+        calib = prep.calib
+        try:
+            cam = calib.camera()
+        except ValueError:
+            cam = None
+    return calib, cam, prep.frames, prep
+
+
+def _lens_diag(clip: pt100.Pt100Clip, prep) -> dict[str, Any]:
+    """Diagnóstico de la lente: sólo con `k1 ≠ 0` (con `k1 = 0` el diagnóstico queda bit a bit como antes)."""
+    if prep.calib.lens is None:
+        return {}
+    return {"lens_input": {"k1": float(clip.k1), "losses": asdict(prep.losses)}}
+
+
 def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
                tracker_kw: dict[str, Any] | None = None) -> Pred:
     """`PlayerTracker(calib, **tracker_kw)`; sin `tracker_kw`, el de parámetros por defecto (no se toca: criterio (f)
@@ -81,7 +104,7 @@ def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
     `provisional_frames_changed` (diagnóstico, no métrica) cuenta los fotogramas en que `update()` difiere de
     `result()`; `tracker_config` es la configuración EFECTIVA leída de la instancia y `swaps` los intercambios
     retroactivos aplicados (T-259)."""
-    calib, _ = _calibration(clip, b_y)
+    calib, _, frames, prep = _inputs(clip, frames, b_y)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         tracker = PlayerTracker(calib, **(tracker_kw or {}))
@@ -110,13 +133,14 @@ def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
             "swaps": len(tracker.swaps),
             "side_changes": [{"frame": c.frame, "team": c.team, "new_side": c.new_side}
                              for c in final.side_changes]}
+    diag.update(_lens_diag(clip, prep))
     return Pred(ids, xy, diag)
 
 
 def track_external(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float) -> Pred:
     """Predicción de un tracker externo (`track_id` por detección): posición = `ground_position` de la detección de
     entrada con la misma calibración y punto de apoyo que nuestro tracker; sólo cambia la asociación."""
-    calib, cam = _calibration(clip, b_y)
+    calib, cam, frames, prep = _inputs(clip, frames, b_y)
     ids: dict[int, np.ndarray] = {}
     xy: dict[int, np.ndarray] = {}
     n_none = n_det = 0
@@ -135,7 +159,7 @@ def track_external(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: fl
         ids[fd.frame] = np.array(keep_i, int)
         xy[fd.frame] = np.array(keep_p, float).reshape(-1, 2)
     return Pred(ids, xy, {"camera_recovered": cam is not None, "detections_with_track_id": n_det,
-                          "ground_position_none": n_none})
+                          "ground_position_none": n_none, **_lens_diag(clip, prep)})
 
 
 # ------------------------------------------------------------------------------------------------ zona ignorada
