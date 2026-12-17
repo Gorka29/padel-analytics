@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 MARKER = "PC3080-AGENT"
 ALLOWED = {"bench", "detect"}
 CHUNK = 1 << 20
+DOWNLOAD_TIMEOUT_S = 60
 
 
 class Prepare(Exception):
@@ -186,7 +187,8 @@ def _hash_file(path: Path) -> tuple[str, int]:
 
 def _download(url: str, target: Path, opener) -> None:
     import urllib.request
-    opener = opener or urllib.request.urlopen
+    # Timeout de socket por operación (conexión y cada lectura): una descarga parada no retiene el cerrojo.
+    opener = opener or (lambda u: urllib.request.urlopen(u, timeout=DOWNLOAD_TIMEOUT_S))
     part = target.with_name(target.name + ".part")
     part.parent.mkdir(parents=True, exist_ok=True)
     h, n, nxt = hashlib.sha256(), 0, 1 << 30

@@ -285,6 +285,24 @@ def test_sc10_failure_midway_removes_part(env, capfd):
     assert not (env.data / "p" / "v.mp4").exists() and parts(env) == []
 
 
+def test_t272_r5_default_opener_has_a_socket_timeout(env, capfd, monkeypatch):
+    import urllib.request
+    seen = {}
+
+    def stalled(url, *args, **kw):
+        seen["timeout"] = kw.get("timeout")
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(urllib.request, "urlopen", stalled)
+    marker, _ = fetch(env, capfd, None, dest="p/v.mp4", url="https://example.invalid/v")
+    assert seen["timeout"] == agent.DOWNLOAD_TIMEOUT_S and 0 < seen["timeout"] <= 120
+    assert marker["phase"] == "prepare" and "descarga fallida" in marker["reason"]
+    assert parts(env) == [] and not (env.data / "p" / "v.mp4").exists()
+    held = agent._lock(env.base / "agent.lock")
+    assert held is not None  # el cerrojo se soltó
+    agent._unlock(held)
+
+
 @pytest.mark.parametrize("dest", ["../x.bin", "a/../../x.bin", "/abs/x.bin", "C:\\x\\y.bin", "\\x.bin", ""])
 def test_sc10_bad_dest_is_rejected(env, capfd, dest):
     op = Opener(b"datos")
