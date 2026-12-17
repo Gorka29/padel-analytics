@@ -133,6 +133,15 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   FinalF_1 **45 934** fotogramas y FinalM_1 **53 953**, los dos a 30,0 fps y 1920×1080, **los mismos recuentos que
   las etiquetas** (índices 0–45 933 y 0–53 952): son los clips ya recortados, sin instantes de corte que buscar.
   Coincide el recuento; la alineación (que las cajas caigan sobre la pelota) no está comprobada.
+  SHA-256 completos (`Get-FileHash` en `pc3080`, 2026-12-17), para que T-140 verifique que usa los mismos ficheros:
+
+| Fichero | SHA-256 |
+|---|---|
+| `padel-data-labels.zip` | `6e8cf27ed38ce7fccb35085392bec7830d506405548364785908453c100aa9ca` |
+| `2022_BCN_FinalF_1.mp4` | `ae0df5e0c3852d087f2972087198d1170f63b48edd3f2e92e5c917d9b66b93ad` |
+| `2022_BCN_FinalM_1.mp4` | `1ec35c94ce13ad7f1a53fb75e303973500bb86a3c515b35c31d142590f096caa` |
+| `2022_BCN_FinalF_1_sample.mp4` | `6f9e0959f07d021f42f9d68eb6fcea041f6b16bff68a5bee058ef55c628ca990` |
+
   Pendiente (T-140): comparar `labels/` de 14653706 con `labels.zip` de 17020011 (SHA-256 de `*_ball.json` en
   14653706: F `e2de44ab…1cafc6`, M `069bccb3…3f7d92`) y comprobar la alineación con unos fotogramas.
   Uso: sólo investigación (fotogramas de TV con derechos); nada al repo y modelos `research_only` (`LICENSE_AUDIT.md`).
