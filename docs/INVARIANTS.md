@@ -17,9 +17,21 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   las homografías (`H_img2court`, `H_court2img`) y la cámara de `camera()` viven en el espacio de imagen SIN
   distorsión; un píxel real (clic, detección, dibujo) sólo pasa a pista y vuelve por `to_court`/`to_image` o por
   `undistort_points`/`distort_points` de `court.py`, la única implementación del modelo (la usa también `padel.sim`).
-  Con `k1 = 0` (o un `calib.json` sin `k1`) todo es bit a bit igual que antes de T-269. — `src/padel/court.py`. —
+  Con `k1 = 0` (o un `calib.json` sin `k1`) todo es bit a bit igual que antes de T-269. El análisis quita la
+  distorsión **una sola vez, a la entrada** (T-270, ADR-033): `tracking.lens_input.prepare(frames, calib, image_size)`
+  comprueba la resolución (calibración y detecciones distintas → `ValueError` con los dos tamaños, también con
+  `k1 = 0`), lleva pelota, keypoints y cajas al espacio sin distorsión (un punto fuera del dominio es una pérdida
+  contada: pelota `None`, keypoint `(nan, nan, 0)`, persona descartada; nunca un valor inventado) y devuelve la
+  **vista** (`CourtCalibration.undistorted()`: misma `H`, `k1 = 0`, `lens` con el marco del fotograma; no se guarda);
+  con `k1 = 0` devuelve los mismos objetos. Tracker, `track_ball` y juez de saque rechazan (`ValueError`) una
+  calibración con `k1 ≠ 0`. El tracker decide los bordes recortados en píxeles reales (lados fijados al marco) y su
+  plantilla pasa por la misma transformación que la caja observada; `meas_noise_px` es de píxeles reales. Los píxeles
+  que salen del análisis (cajas de `PlayerTrack`, `uv` de la pelota, `bounce_uv`) están en ese espacio de análisis.
+  — `src/padel/court.py`, `src/padel/tracking/lens_input.py`, `tracking/players.py`. —
   Violación: aplicar `H_img2court` o `camera()` a un píxel real con `k1 ≠ 0`, una segunda copia de la fórmula, un
-  `calib.json` sin `k1` que cambie alguna salida o un `k1 ≠ 0` sin `image_size`.
+  `calib.json` sin `k1` que cambie alguna salida, un `k1 ≠ 0` sin `image_size`, quitar la distorsión dos veces (la
+  original en vez de la vista tras `prepare`), un borde de imagen decidido en el espacio sin distorsión o un `NaN` de
+  la lente convertido en posición.
 - **Unidades explícitas** — distancias en m, tiempos en s, velocidades en m/s internamente (km/h sólo al
   presentar); fotograma ≠ tiempo: la conversión usa el `timestamp` o el fps real del vídeo. — Violación: dividir
   por 30 a fuego, sumar px con m, comparar s con fotogramas.

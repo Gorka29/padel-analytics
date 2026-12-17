@@ -753,3 +753,29 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
 - **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
   siguen siendo válidos porque declaran su host.
+
+## ADR-033 — El análisis quita la distorsión una sola vez, a la entrada, y trabaja con una calibración «vista» sin lente (T-270)
+
+- **Estado:** aceptada (diseño T-270, 2026-12-17). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** con `k1 ≠ 0` (ADR-031) sólo `to_court`/`to_image` aplican la lente; el tracker de jugadores (plantilla,
+  punto de fuga, cámara recuperada), el modelo balístico de la pelota (`cam.P`, rayos `K⁻¹·uv`), el juez de saque y
+  B-02 trabajan con la cámara pinhole y estaban mal sobre píxeles reales.
+- **Decisión:** `tracking.lens_input.prepare(frames, calib, image_size)` es la única entrada del análisis: comprueba la
+  resolución (también con `k1 = 0`), quita la distorsión a pelota, keypoints y cajas (caja = envolvente exacta con 8
+  candidatos; lados recortados en píxeles reales fijados al «marco», la envolvente del fotograma sin distorsión; fuera
+  del dominio = pérdida contada) y devuelve la vista `CourtCalibration.undistorted()` (misma `H`, `k1 = 0`, campo
+  `lens` no persistido). Con `k1 = 0` devuelve los mismos objetos. Los consumidores de detecciones rechazan `k1 ≠ 0`.
+  El tracker sólo consulta la lente para el borde (igualdad con el marco), para la plantilla (se distorsiona, se recorta
+  en píxeles reales y pasa por la misma transformación que la caja observada) y para `meas_noise_px` (píxeles reales).
+- **Alternativas descartadas:** que cada consumidor use `to_court`/`to_image` (habría que reescribir el modelo
+  balístico y la plantilla, que usan la cámara pinhole entera); decidir los bordes con `EDGE_PX` en el espacio sin
+  distorsión (con `k1 > 0` confunde cajas a 1–1,6 px del borde); recortar la plantilla en el espacio sin distorsión
+  (sonda: 60 cm de error sólo con bbox frente a 2,8 cm); marcar los lados recortados con un campo nuevo de
+  `PlayerDetection` (toca el tipo compartido y `detections.jsonl`).
+- **Consecuencias:** los píxeles de salida del análisis (cajas de `PlayerTrack`, `uv` de pelota, `bounce_uv`) están en
+  el espacio sin distorsión cuando `k1 ≠ 0`; los umbrales en píxeles de la pelota (`max_jump_px`) también (límite
+  anotado: en las esquinas valen más metros). Una vista no se guarda (`save` falla). El refinado por líneas y el monitor
+  siguen fallando cerrados con `k1 ≠ 0` (T-271).
+- **Cómo revertirla:** quitar `prepare` y las guardas devuelve el comportamiento de T-269; con `k1 = 0` nada cambia.
+- **Evidencia:** sondas del diseño en `docs/designs/T-270.md` (jugadores +0,21 cm frente a `k1 = 0`, control sin
+  corregir 30 cm; botes 2,08 frente a 1,69 cm con el mismo recall; B-02 nivel medio con el mismo IDF1 en 5 semillas).
