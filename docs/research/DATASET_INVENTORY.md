@@ -6,7 +6,7 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 
 | Dataset | Cámara | Tamaño | Etiquetas útiles | Licencia | Encaje con nuestro caso |
 |---|---|---|---|---|---|
-| **PadelTracker100** | Broadcast TV (una única H por clip en las etiquetas, T-234), 1080p30 | 2 partidos, ~100k fotogramas | Pelota (bbox), pose COCO-17, **posición en metros de los 4 jugadores por fotograma**, tipo de golpe | Etiquetas **CC-BY-4.0**. **Vídeos no incluidos** (YouTube / WPT) | Medio: buen preentrenamiento, mala similitud de dominio |
+| **PadelTracker100** | Broadcast TV (una única H por clip en las etiquetas, T-234), 1080p30 | 2 partidos, ~100k fotogramas | Pelota (bbox), pose COCO-17, **posición en metros de los 4 jugadores por fotograma**, tipo de golpe | Etiquetas **CC-BY-4.0**. Vídeos: **sólo en la versión 14653706** de Zenodo, ya recortados a los clips etiquetados (YouTube privado desde 2026-12-17) | Medio: buen preentrenamiento, mala similitud de dominio |
 | **PadelVic** | **Fija** (6 m y 7,5 m) + 2 a nivel de pista | 1 partido, 4 cámaras, 4K a 50/60 fps + mocap de 1 jugador + sintéticos | Mocap (BVH), GT sintética. **Sin etiquetas de pelota** | "Sólo investigación", licencia "CC-BY-like" pendiente | **Alto** en dominio (cámara fija elevada). Uso limitado a investigación |
 | **Decorte / Play Sports** | Broadcast, plano general fijo por torneo, 1080p25 | 99 rallies, 55,5 min, 11 torneos, con audio (2,24 GB) | 2377 golpes (ventanas), jugador que golpea (~320). **Sin pelota** | **Ninguna declarada** (T-103); derechos de Play Sports | Alto para audio y golpes; sólo investigación |
 | Tesis de Calvanese (WPT) | Broadcast 25 fps | 5 vídeos | Pelota | No publicado | — |
@@ -23,7 +23,8 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   - `scripts.zip`;
   - un notebook de exploración.
 - **Origen:** finales del World Padel Tour Barcelona 2022, femenina (`FinalF_1`) y masculina (`FinalM_1`).
-  Vídeos en YouTube: `Mdq42o4jdg0` y `tCuZ6i-aVbY`.
+  Vídeos en YouTube: `Mdq42o4jdg0` y `tCuZ6i-aVbY`, **privados** al comprobarlo el 2026-12-17. Los clips recortados
+  están dentro de `padel-data-labels.zip` de la versión 14653706: ver «Vídeos de la versión 14653706» más abajo.
 - **Descargado y analizado por nosotros:**
 
 | Fichero | FinalF_1 | FinalM_1 |
@@ -109,7 +110,8 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
     vídeo con otro nombre (`..._FinalF_2`) y no contiene instantes de inicio ni de fin, ni los identificadores de
     YouTube, ni `ffmpeg`/`yt-dlp`. El notebook sólo da las **duraciones** de los clips (1 531,13 s = 45 934
     fotogramas y 1 798,43 s = 53 953 a 30 fps, coherentes con el paper), no dónde empiezan dentro del vídeo de
-    YouTube. **Alineación etiqueta↔vídeo no reproducible sin los instantes de corte.**
+    YouTube. **Alineación etiqueta↔vídeo no reproducible sin los instantes de corte** desde los vídeos de YouTube;
+    resuelto con los clips ya recortados de la versión 14653706 (abajo).
   - **(e) Versiones de Zenodo** (API):
 
 | Versión | Ficheros (tamaño) | Licencia |
@@ -120,6 +122,16 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   Difieren en contenido: sí (el notebook es idéntico, mismo md5; `padel-data-labels.zip` no tiene par por checksum en la
   nueva y `labels.zip`/`scripts.zip` no lo tienen en la vieja). No se descargó nada de 14653706: si `labels.zip` es
   un subconjunto del zip de 7,1 GB no se puede saber sin descargarlo.
+- **Vídeos de la versión 14653706** (2026-12-17, descargado por el usuario a `pc3080`, en `C:\padel\datasets\pt100\`,
+  fuera del repo). `padel-data-labels.zip` (7 143 110 555 B, md5 `8711f5d584f602fba1dcb745c2ba70a6`, igual al de
+  Zenodo) contiene 11 entradas: `2022_BCN_FinalF_1.mp4` (2 900 087 494 B), `2022_BCN_FinalM_1.mp4`
+  (4 270 535 398 B), `2022_BCN_FinalF_1_sample.mp4` (30 354 509 B, 407 fotogramas), `.gitkeep` y `labels/` con
+  `*_ball.json`, `*_pose.json` y `*_shots.csv` de los dos clips (sin `*_homography.json`). Medido con OpenCV en el PC:
+  FinalF_1 **45 934** fotogramas y FinalM_1 **53 953**, los dos a 30,0 fps y 1920×1080, **los mismos recuentos que
+  las etiquetas** (índices 0–45 933 y 0–53 952): son los clips ya recortados, sin instantes de corte que buscar.
+  Pendiente (T-140): comparar `labels/` de 14653706 con `labels.zip` de 17020011 (SHA-256 de `*_ball.json` en
+  14653706: F `e2de44ab…f1cafc6`, M `069bccb3…3f7d92`) y comprobar la alineación con unos fotogramas.
+  Uso: sólo investigación (fotogramas de TV con derechos); nada al repo y modelos `research_only` (`LICENSE_AUDIT.md`).
 - **Uso recomendado:**
   - preentrenamiento de pelota y pose;
   - **ground truth de posiciones para benchmark de tracking** (B-02);

@@ -1296,6 +1296,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
 - [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-207, T-272) #gpu #data
   Se mide en `pc3080` (ADR-032, 2026-12-17; lote ajustado a 10 GB de VRAM y anotado); antes dependía de T-162.
+  Vídeos (2026-12-17, decisión del usuario): los de YouTube son privados; se usan los clips ya recortados de
+  Zenodo 14653706 (`padel-data-labels.zip`), en `pc3080` en `C:\padel\datasets\pt100\`, con los mismos fotogramas
+  que las etiquetas (45 934 F y 53 953 M; `DATASET_INVENTORY.md`). Antes de entrenar, el informe comprueba que
+  `labels/` de 14653706 coincide con `labels.zip` de 17020011 (o dice en qué difiere y cuál usa) y que unas cajas
+  de pelota caen sobre la pelota en sus fotogramas.
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
   checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.
@@ -1349,7 +1354,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   clip (el inventario decía una por fotograma).
 - [ ] T-235 — PT100: auditoría manual de la GT de pelota en FinalM_1 (deps: T-234, T-121) #human #data
   Alta (PO, 2026-12-08, SCRUM-129): sale de T-106; no es dependencia de nadie (T-140 la usa si está hecha).
-  Necesita el vídeo de la final masculina descargado por el usuario y alineado con las etiquetas (T-234 (d)); los
+  Necesita el vídeo de la final masculina alineado con las etiquetas: ya está, el clip recortado de Zenodo 14653706
+  en `pc3080` (2026-12-17, ver T-140); los
   fotogramas no se versionan ni sus etiquetas por fotograma ni recortes, sólo agregados (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
   (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
   CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
