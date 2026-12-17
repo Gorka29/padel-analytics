@@ -22,6 +22,7 @@ from padel.court import (  # noqa: F401  (BALL_DRAG_K y ball_drag_k se reexporta
     G,
     ServiceBox,
     ball_drag_k,
+    distort_points,
     side_of,
 )
 from padel.types import BallDetection, FrameDetections, PlayerDetection
@@ -34,6 +35,7 @@ class Camera:
     C: np.ndarray  # centro óptico en coordenadas de pista (x, y, z)
     width: int = 1280
     height: int = 720
+    k1: float = 0.0  # distorsión radial de la lente (T-269, ADR-031); 0 = pinhole puro
 
     @classmethod
     def default(cls) -> Camera:
@@ -97,7 +99,7 @@ class Camera:
         if roll_deg != 0.0:
             Q = rodrigues(Q @ self.R[2], roll_deg) @ Q
         return Camera(K=self.K.copy(), R=self.R @ Q.T, C=self.C.copy(), width=self.width,
-                      height=self.height)
+                      height=self.height, k1=self.k1)
 
     def project(self, X: np.ndarray) -> np.ndarray:
         X = np.atleast_2d(np.asarray(X, float))
@@ -105,7 +107,10 @@ class Camera:
             X = np.c_[X, np.zeros(len(X))]
         pc = (X - self.C) @ self.R.T
         uv = pc @ self.K.T
-        return uv[:, :2] / uv[:, 2:3]
+        uv = uv[:, :2] / uv[:, 2:3]
+        if self.k1 != 0.0:
+            uv = distort_points(uv, self.k1, (self.width, self.height))
+        return uv
 
     def reference_image_points(self) -> dict[str, tuple[float, float]]:
         return {
@@ -522,11 +527,14 @@ class Rally:
     def to_meta(self) -> dict[str, Any]:
         """Verdad en JSON puro (floats de Python; JSON los relee bit a bit). Sin `frames`."""
         c = self.cam
+        cam_meta = {"K": np.asarray(c.K, float).tolist(), "R": np.asarray(c.R, float).tolist(),
+                    "C": np.asarray(c.C, float).tolist(), "width": int(c.width), "height": int(c.height)}
+        if c.k1 != 0.0:  # sólo si hay distorsión: las metas de hoy quedan idénticas
+            cam_meta["k1"] = float(c.k1)
         return {
             "sim_version": SIM_VERSION, "seed": int(self.seed), "fps": float(self.fps),
             "end_cause": self.end_cause, "winner": self.winner, "t_end": float(self.t_end),
-            "camera": {"K": np.asarray(c.K, float).tolist(), "R": np.asarray(c.R, float).tolist(),
-                       "C": np.asarray(c.C, float).tolist(), "width": int(c.width), "height": int(c.height)},
+            "camera": cam_meta,
             "t": self.t.tolist(), "ball_xyz": self.ball_xyz.tolist(),
             "players_xy": {k: v.tolist() for k, v in self.players_xy.items()},
             "events": [e.to_dict() for e in self.events],
@@ -536,7 +544,7 @@ class Rally:
     def from_meta(cls, meta: dict[str, Any]) -> Rally:
         c = meta["camera"]
         cam = Camera(K=np.array(c["K"], float), R=np.array(c["R"], float), C=np.array(c["C"], float),
-                     width=int(c["width"]), height=int(c["height"]))
+                     width=int(c["width"]), height=int(c["height"]), k1=float(c.get("k1", 0.0)))
         return cls(
             seed=int(meta["seed"]), fps=float(meta["fps"]), cam=cam,
             t=np.array(meta["t"], float), ball_xyz=np.array(meta["ball_xyz"], float).reshape(-1, 3),

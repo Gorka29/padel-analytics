@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 
@@ -163,6 +163,50 @@ def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: in
     return out if np.isfinite(out) else float("inf")
 
 
+def _lens_frame(uv, image_size: tuple[int, int]) -> tuple[np.ndarray, np.ndarray, float]:
+    """Puntos (N, 2), centro de la imagen y escala `s = hypot(W, H)/2` del modelo radial."""
+    w, h = image_size
+    c = np.array([w / 2.0, h / 2.0])
+    s = math.hypot(w, h) / 2.0
+    return np.atleast_2d(np.asarray(uv, dtype=float)), c, s
+
+
+def undistort_points(uv, k1: float, image_size: tuple[int, int]) -> np.ndarray:
+    """Píxel real → píxel sin distorsión (modelo radial de un coeficiente, ADR-031).
+
+    Centro `c = (W/2, H/2)`, escala `s = hypot(W, H)/2` y `d = (p − c)/s`; `p_u = c + s·d/(1 + k1·|d|²)`.
+    Sólo es válido en la rama monótona (`1 + k1·r_d² > 0` y `1 − k1·r_d² > 0`): fuera devuelve `NaN`, nunca
+    extrapola. Con `k1 == 0.0` devuelve la entrada sin aritmética (bit a bit)."""
+    if k1 == 0.0:
+        return np.atleast_2d(np.asarray(uv, dtype=float))
+    p, c, s = _lens_frame(uv, image_size)
+    d = (p - c) / s
+    r2 = (d ** 2).sum(axis=1, keepdims=True)
+    den = 1.0 + k1 * r2
+    ok = (den > 0.0) & (1.0 - k1 * r2 > 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = c + s * d / den
+    return np.where(ok, out, np.nan)
+
+
+def distort_points(uv, k1: float, image_size: tuple[int, int]) -> np.ndarray:
+    """Píxel sin distorsión → píxel real: inversa cerrada de `undistort_points` (ADR-031).
+
+    Raíz estable de `k1·r_u·r_d² − r_d + r_u = 0`: `r_d = 2·r_u / (1 + √(1 − 4·k1·r_u²))`. Con discriminante
+    negativo (sólo `k1 > 0`) devuelve `NaN`. Con `k1 == 0.0` devuelve la entrada sin aritmética (bit a bit)."""
+    if k1 == 0.0:
+        return np.atleast_2d(np.asarray(uv, dtype=float))
+    p, c, s = _lens_frame(uv, image_size)
+    d = (p - c) / s
+    r2 = (d ** 2).sum(axis=1, keepdims=True)
+    disc = 1.0 - 4.0 * k1 * r2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        root = np.sqrt(disc)
+        ratio = 2.0 / (1.0 + root)  # r_d / r_u (con r_u = 0 vale 1, sin dividir)
+        out = c + s * d * ratio
+    return np.where(disc >= 0.0, out, np.nan)
+
+
 @dataclass
 class PinholeCamera:
     """Cámara completa (intrínsecos y pose) en coordenadas de pista, derivada de la calibración.
@@ -243,18 +287,48 @@ def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float
     return PinholeCamera(K=K, R=R, t=t, C=C)
 
 
+@dataclass(frozen=True)
+class RadialFit:
+    """Diagnóstico del ajuste de `k1` (T-269): no se persiste. Errores de reproyección en píxeles (`*_px`) o
+    metros (`*_m`); `loo_*` es la validación dejando un clic fuera sobre `n_folds` pliegues válidos."""
+
+    k1: float  # el elegido (0.0 si la validación no mejora)
+    k1_fit: float  # el que minimiza el error de reproyección con todos los clics
+    reproj_px: float  # error en px del modelo elegido
+    reproj_px_plain: float  # error en px de la homografía sola
+    reproj_m_plain: float  # error en metros de la homografía sola
+    loo_px: float  # validación dejando uno fuera con `k_fit` (nan sin pliegues)
+    loo_px_plain: float  # lo mismo con la homografía sola
+    n_folds: int
+    max_r_d: float  # radio normalizado del clic más alejado del centro (1 = esquina de la imagen)
+
+
 @dataclass
 class CourtCalibration:
-    """Relación imagen↔pista para una cámara fija concreta."""
+    """Relación imagen↔pista para una cámara fija concreta.
+
+    Con `k1 ≠ 0` (T-269, ADR-031) `to_court`/`to_image` quitan/ponen la distorsión radial de la lente y
+    `H_img2court`/`H_court2img`/`camera()` viven en el espacio SIN distorsión: no se aplican a píxeles reales."""
 
     H_img2court: np.ndarray
     reprojection_error_m: float = 0.0
     image_size: tuple[int, int] | None = None  # (ancho, alto) en píxeles; necesario para camera()
     # error medio en el suelo (m, sobre toda la pista) si los clics tuvieran 1 px de error
     ground_error_1px_m: float | None = None
+    k1: float = 0.0  # coeficiente radial adimensional (centro y escala de `undistort_points`); 0 = sin lente
+    radial_fit: RadialFit | None = field(default=None, compare=False, repr=False)  # diagnóstico, no se persiste
+
+    def __post_init__(self) -> None:
+        k = float(self.k1)
+        if not math.isfinite(k) or abs(k) >= 1.0:
+            raise ValueError(f"k1 debe ser finito con |k1| < 1 (recibido {self.k1!r})")
+        if k != 0.0 and self.image_size is None:
+            raise ValueError("k1 ≠ 0 necesita image_size (centro y escala de la distorsión)")
+        self.k1 = k
 
     @property
     def H_court2img(self) -> np.ndarray:
+        """Pista → imagen SIN distorsión (con `k1 ≠ 0`; `to_image` añade la distorsión)."""
         return np.linalg.inv(self.H_img2court)
 
     @classmethod
@@ -292,9 +366,15 @@ class CourtCalibration:
     def load(cls, path: str | Path) -> CourtCalibration:
         data = json.loads(Path(path).read_text())
         size = tuple(data["image_size"]) if data.get("image_size") else None
+        k1 = data.get("k1", 0.0)
+        if isinstance(k1, bool) or not isinstance(k1, (int, float)) or not math.isfinite(k1):
+            raise ValueError(f"k1 del calib.json debe ser un número finito (recibido {k1!r})")
         if "H_img2court" in data:
             return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size,
-                       data.get("ground_error_1px_m"))
+                       data.get("ground_error_1px_m"), k1=float(k1))
+        if k1 != 0.0:
+            raise ValueError("calib.json con image_points y k1 ≠ 0: la distorsión no se ajusta al cargar; "
+                             "usa `padel calib fit --distortion`")
         return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
@@ -305,19 +385,28 @@ class CourtCalibration:
                     "reprojection_error_m": self.reprojection_error_m,
                     "image_size": list(self.image_size) if self.image_size else None,
                     "ground_error_1px_m": self.ground_error_1px_m,
+                    "k1": float(self.k1),
                 },
                 indent=2,
             )
         )
 
     def to_court(self, uv) -> np.ndarray:
-        return apply_homography(self.H_img2court, uv)
+        """Píxel real → pista (m). Con `k1 ≠ 0` quita la distorsión antes de la homografía (`NaN` fuera de la
+        rama monótona del modelo)."""
+        if self.k1 == 0.0:
+            return apply_homography(self.H_img2court, uv)
+        return apply_homography(self.H_img2court, undistort_points(uv, self.k1, self.image_size))
 
     def to_image(self, xy) -> np.ndarray:
-        return apply_homography(self.H_court2img, xy)
+        """Pista (m) → píxel real; con `k1 ≠ 0` pone la distorsión después de la homografía."""
+        if self.k1 == 0.0:
+            return apply_homography(self.H_court2img, xy)
+        return distort_points(apply_homography(self.H_court2img, xy), self.k1, self.image_size)
 
     def camera(self) -> PinholeCamera:
-        """Cámara completa suponiendo el punto principal en el centro de la imagen."""
+        """Cámara completa suponiendo el punto principal en el centro de la imagen. Con `k1 ≠ 0` es la cámara
+        del espacio SIN distorsión: sus rayos no valen para píxeles reales (quítales la distorsión antes)."""
         if self.image_size is None:
             raise ValueError("La calibración no tiene image_size: no se puede recuperar la cámara")
         w, h = self.image_size
