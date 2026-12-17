@@ -23,6 +23,7 @@ PR y entra en `main` sólo por `merge_pr.py` (gates fallan cerrados). Metodolog�
 | `src/padel/analytics/` | Estadísticas de jugadores y detección de puntos (en construcción) |
 | `src/padel/detection/` | Wrappers de modelos GPU (YOLO-Pose, TrackNet) (en construcción) |
 | `src/padel/orchestrator/` | Jobs: subir vídeo → GPU remota → análisis (en construcción) |
+| `web/report_player/` | Reproductor web estático del informe JSON (HTML/JS/CSS, abre desde `file://`, sin red); tests en `tests/test_report_player_*.py` (`pytest -m e2e` con el extra `e2e`) |
 | `docs/ROADMAP.md` | **Backlog: la fuente de verdad de qué hacer** |
 | `docs/architecture/ARCHITECTURE.md` | Arquitectura (`DECISIONS.md` al lado: ADRs) |
 | `docs/INVARIANTS.md` | Reglas que todo diseño, commit y revisión conserva (las recorre el revisor adversarial) |

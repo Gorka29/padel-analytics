@@ -76,7 +76,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   4 esquinas exteriores; poco viable con nuestra cámara (esquinas cercanas fuera de imagen, Hough engañado por
   cristales y red, validación débil). Lo aprovechable, como idea propia: refinado por modelo de líneas y detección
   de movimiento de la cámara → T-111.
-- [ ] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034)
+- [x] T-111 — Refinado de la calibración por las líneas de la pista y aviso si la cámara se mueve (deps: T-008, T-034)
   Origen: T-110. Desde la calibración manual, proyectar las líneas conocidas (fondos, saque, central, laterales),
   buscar los bordes blancos a lo largo de su normal y reajustar la homografía con pérdida robusta; comparar
   periódicamente para detectar un desplazamiento o giro de la cámara. Criterio, en `padel.sim` con líneas
@@ -324,6 +324,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   propio)**. `backlog.py` sólo entiende dependencias en conjunción, así que la línea lleva T-134; si T-120 se cierra
   antes, el PO cambia `T-134` por `T-120` en la línea. OSNet sólo con su licencia verificada (`LICENSE_AUDIT.md`,
   ADR-006, decisión del usuario). Criterio (el de T-009 antes de dividirse): mejora de IDF1 en ese B-02 con IC95.
+  **Evidencia con vídeo real (usuario, 2026-12-17), sin cambiar el criterio:** en la primera prueba con un clip propio
+  de 3,7 min (cámara de club, detector provisional RF-DETR Medium COCO fuera del pipeline, `track_players` +
+  `smooth_tracks` de `main` sólo con geometría), P1–P4 se intercambian a menudo entre compañeros en el mapa de
+  posiciones y salen 2 cambios de lado en 54 s que no están verificados contra el vídeo. Sin GT de identidad no hay
+  IDF1; es un indicio de que el caso real necesita la apariencia que pide esta tarea, no una medida.
 - [x] T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja (deps: T-002)
   **Resultado (desarrollador, 2026-12-10; cifras en `docs/progress/T-244.md`):** (a2) acierto del descriptor suelto 62,5 %
   cerca frente a 76,3 % resto (13,8 puntos); recalibración elegida `appearance_sep_lo=0,2`, `swap_min_mean=0,2`; regla (b2)
@@ -711,7 +716,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
   apoyo de 0,20 m) se descartó al integrar. El criterio de esta tarea (4 cámaras sintéticas, rejilla 10×20)
   no se ha medido con la implementación de `main`: queda dentro de T-038.
-- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234) #data
+- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234, T-038) #data
   `#data` (PO, 2026-11-30): necesita PadelTracker100 y el mocap de PadelVic descargados; sin ellos no es abordable.
   Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
@@ -731,6 +736,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sola no basta: T-234 ya midió tobillos COCO → `location_m` con mediana 0,040 m (F) y 0,041 m (M), que es el
   componente circular. Cuando T-039 se retome, el error del pie frente a PT100 se da con `b_y = 20` y con el `b_y`
   estimado (19,04 m en F y 19,45 m en M).
+  **Ampliación (PO, groom de T-038, 2026-12-16):** T-038 deja apagada por defecto la fusión de la altura del tobillo con
+  la base del bbox (`fuse_bbox_base`), porque en `sim` sólo se valida con ruido sintético. T-039 decide si se enciende
+  por defecto, y por eso depende de T-038. Criterio añadido: el error del pie con la fusión encendida y apagada (mediana,
+  p95 e IC95 de la diferencia de medianas, por bootstrap por sujeto en PadelVic y, como PT100 sólo tiene un partido
+  de test, por bloques de fotogramas contiguos en PT100; el TL fija el tamaño del bloque en el diseño) se mide con el mocap de PadelVic
+  (altura real del tobillo y de la suela) y en el partido de test de PT100, con el aviso de GT «a nivel de tobillo». Las
+  cifras van a `docs/progress/T-039.md`. Se enciende por defecto sólo si la mediana baja, el p95 no sube y el IC95 de la
+  diferencia no cruza 0. En ese caso, B-02 sobre PT100 no puede empeorar en IDF1 ni en intercambios, ni con
+  `b_y = 20` ni con el `b_y` estimado, y los tests del
+  tracker que fijan cifras exactas se vuelven a medir en la misma tarea, con la cifra de antes y la de después en el
+  diario. Si no se cumple, la fusión sigue apagada y la medida queda anotada.
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -1257,14 +1273,29 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162, T-207) #gpu
+- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Alta (2026-12-17, decisión del usuario, ADR-032). Sustituye a T-162 como dependencia de T-134 y T-140. Criterio:
+  (a) un script versionado en `scripts/pipeline/` que el bucle lanza con `.venv/bin/python` (sin `ssh` directo):
+  sincroniza el código del repo en el commit de cabeza a una carpeta del PC, ejecuta allí una orden (`padel bench …`
+  o `padel detect …`) dentro del venv del PC, muestra su salida y se trae los ficheros de resultado; host, usuario y
+  rutas salen de `configs/remote.env` (ignorado por git; claves nuevas en `configs/remote.env.example`); el usuario
+  de Windows puede llevar espacios; (b) tests sin red con `ssh`/`scp` falsos: orden enviada, comillas del usuario,
+  código de salida remoto propagado, PC inaccesible ⇒ salida `blocked` con el motivo y sin reintentos, ningún secreto
+  ni ruta del PC en logs ni en el repo; (c) en el PC: venv con el extra `gpu` del repo instalado y `padel bench env
+  --host pc3080` (o el equivalente de `env.py`) con la GPU detectada; (d) PadelVic, cámara principal (5,2 GB),
+  descargado en el PC con su SHA-256 anotado en `research/inventory/datasets.json` y el manifiesto congelado con la
+  herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
+  motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
+- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu
+  Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
   Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
-- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162, T-207) #gpu #data
+- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-207, T-272) #gpu #data
+  Se mide en `pc3080` (ADR-032, 2026-12-17; lote ajustado a 10 GB de VRAM y anotado); antes dependía de T-162.
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
   checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.
@@ -1330,6 +1361,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   evaluación de detectores en este proyecto personal no comercial, sin redistribuir vídeos ni fotogramas y citando
   su paper y dataset (`LICENSE_AUDIT.md`). Sigue `#human`: falta que el usuario descargue el vídeo de FinalM_1 y
   haga el reetiquetado.
+
+- [x] T-266 — Estudio: mejora medida de una segunda cámara en el fondo opuesto, simulada con `padel.sim` (deps: T-020, T-038)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Antes de comprar hardware: añadir al simulador una segunda cámara (fondo opuesto, misma altura) y medir, con
+  los rallies de T-020 y semillas 0–9, frente a una sola cámara: (a) error del punto de apoyo de los jugadores de
+  la mitad lejana (mediana y p95, en cm) usando la cámara más cercana a cada jugador, con los cuerpos volumétricos y
+  cámaras realistas de T-038; (b) fracción de fotogramas
+  con algún jugador ocluido en al menos una vista frente a en las dos; (c) error de la posición 3D de la pelota en
+  el aire por triangulación con ruido de 1 y 2 px y desfase entre cámaras de 0, 5 y 20 ms. Entregable: informe en
+  `docs/research/` con las cifras y una recomendación; no cambia el pipeline ni `detections.jsonl`. Si el desfase
+  hace inútil la triangulación, el informe lo dice con la cifra.
+  **Resultado (simulado, `docs/research/T266_SECOND_CAMERA.md`, commit `35da2a5`):** mitad lejana con tobillos a 8 cm,
+  mediana/p95 4,76 / 13,16 cm con una cámara y 1,52 / 4,32 cm con dos; algún jugador ocluido 12,52 % de los fotogramas
+  con una cámara y el mismo jugador en las dos vistas 0,00 %; pelota 3D con 1 px: 3,39 / 7,94 cm (Δ = 0), 4,68 / 10,85
+  cm (5 ms), 12,58 / 31,73 cm (20 ms, «limitada», no inútil; compensado 2,94 / 6,98 cm). Recomendación: decisión de
+  hardware del usuario con ADR; el valor está en la oclusión y la pelota 3D con sincronización ≤ 5 ms.
 
 ## F0 — Base y calidad (semilla)
 
@@ -1477,7 +1525,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   destino), determinista y serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate.
   Si el TL mide que algún umbral con ruido no es alcanzable (como pasó en T-011–T-013 por la deriva de T-010), lo dice
   con la medida y el PO decide.
-- [ ] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014, T-021, T-026)
+- [x] T-015 — Informe JSON por partido + resumen Markdown legible (deps: T-011, T-012, T-013, T-014, T-021, T-026)
   **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible. Junta en un informe lo que ya
   calculan T-011–T-014 y, si se le pasan eventos de pelota, T-021 (golpes) y T-026 (rallies): por eso se añaden
   como dependencias (ya hechas; las dos dicen «la consume T-015»). CPU pura, módulo nuevo en `src/padel/analytics/`;
@@ -1498,6 +1546,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   horizontales en el suelo y la de la pelota como «horizontal media estimada».
   (d) Datos que faltan: un jugador ausente todo el partido y un partido sin eventos de pelota generan el informe sin
   excepción; lo ausente sale como `null` con motivo en el JSON y «—» en el Markdown. Tests nuevos < 20 s en el gate.
+
+- [x] T-265 — Perfil acumulado por jugador a partir de varios informes de partido (deps: T-015)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Entrada: varios informes JSON de T-015 y una correspondencia de ids que da el usuario (P1–P4 de cada partido →
+  nombre del jugador). Salida JSON y Markdown por jugador: partidos jugados, totales (distancia, golpes, puntos
+  si hay), medias por partido y la evolución partido a partido de cada métrica. Criterio: (a) con 3 partidos
+  sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
+  cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
+  cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
@@ -1547,7 +1605,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (e) Salida por jugador (golpes, velocidad media/máx. estimadas, golpes por celda) y lista de golpes, determinista y
   serializable a JSON (la consume T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es
   alcanzable, lo dice con la medida y el PO decide.
-- [ ] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
+- [x] T-022 — Detección de puntos por reglas: inicio (saque), fin por doble bote, pelota fuera, red o pérdida prolongada (deps: T-020)
   Criterio en rallies simulados: ≥ 95 % de puntos segmentados con ±0,5 s; ganador correcto en ≥ 90 %.
   **Pendiente heredado de T-026 (PO, groom 2026-12-15):** con eventos degradados (escenario (b) de T-026: partidos
   0–9, degradaciones `rep` 0–4), el 22,7 % de los rallies pierde el evento que fecha el fin (2.º bote, pared, bote tras
@@ -1555,13 +1613,112 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   por el TL en `docs/designs/T-026.md`). Recuperarlos con la causa del fin es alcance de esta tarea; al afinar su
   criterio, el PO incluirá en ese escenario ≥ 90 % de todos los rallies con inicio y fin a ±0,5 s y ≥ 70 % de fin a
   ±0,5 s en los que pierden la evidencia, sin bajar T-026 de su (a) y (b).
-- [ ] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible (sustituye a las dos líneas de
+  arriba). CPU pura, módulo nuevo en `src/padel/analytics/`; parte de `segment_rallies` (T-026) y, si lo cambia, los
+  tests de T-026 siguen en verde con sus umbrales (a) y (b). No toca `sim.py`, `ball.py` ni `ball_events.py`. **La lógica
+  se mide separada del detector de pelota**, como T-021 y T-026. Entrada: eventos de pelota (golpe, bote, pared, con
+  instante y posición en pista), presencia de pelota por fotograma y qué pareja ocupa cada mitad en el punto. Escenario:
+  los «partidos sintéticos» 0–9 de T-026 (10 rallies de `simulate_rally` por partido, 25 fps, 100 rallies). Verdad de
+  cada punto: inicio = primer golpe, fin = `t_end`, causa y pareja ganadora del evento `end` de `simulate_rally`. Regla
+  de ganador: doble bote en una mitad pierde la pareja de esa mitad; red, fuera o pared directa sin bote pierde la pareja
+  del último golpe; fin por pérdida prolongada sin causa visible → ganador «desconocido» (nunca se adivina). Criterio:
+  (a) Eventos de la verdad y pelota con `drop` = 0,1: ≥ 95 % de los puntos con inicio y fin a ±0,5 s, ningún punto
+  partido en dos ni dos fundidos; causa del fin correcta en ≥ 90 % y pareja ganadora correcta en ≥ 90 % de los 100.
+  (b) Eventos degradados de T-026 (b) (mismas degradaciones fijas `rep` 0–4, media de las 5): ≥ 90 % de todos los
+  puntos con inicio y fin a ±0,5 s; en los que pierden el evento que fecha el fin (el 21,8 % medido en
+  `docs/progress/T-026.md`), ≥ 60 % con fin a ±0,5 s (antes ≥ 70 %: ver la decisión del PO abajo); pareja ganadora
+  correcta en ≥ 80 % de todos los puntos
+  («desconocido» cuenta como fallo) y ganador emitido pero equivocado en ≤ 5 % (mejor «desconocido» que un punto mal
+  dado: lo revisa una persona en T-023); número de puntos = 100 ± 3 en cada degradación.
+  (c) Extremo a extremo con el detector de T-003 (`track_ball`) sobre las 20 semillas de SC10 de T-020, encadenadas
+  como en T-026 (c): se miden y anotan en `docs/progress/T-022.md` el % de puntos a ±0,5 s y el % de ganador correcto,
+  sin umbral (dato para T-027).
+  (d) Salida por punto (inicio, fin, causa, pareja ganadora o «desconocido», regla que lo decidió), determinista y
+  serializable a JSON (la consume T-023). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable,
+  lo dice con la medida y el PO decide.
+  **Decisión del PO sobre T-022 (groom, 2026-12-15), opción A del diseño:** en (b), el subgrupo que pierde el evento
+  que fecha el fin pasa de ≥ 70 % a ≥ 60 % con fin a ±0,5 s (media de las 5 `rep`); el resto de (a)–(d) no cambia.
+  Motivo: el TL midió (prototipo, `docs/designs/T-022.md`, «Decisión pendiente del PO») 66,4 % (73/109) con reglas
+  que sólo usan supuestos físicos declarados, y un techo de 78,0 % aun con un oráculo que eligiera la hipótesis
+  correcta. El 70 % sólo se alcanza (70,1 %, margen de 0,1 puntos) fechando el bote único como pared directa y con un
+  adelanto de red de 0,5 s sin justificación física: eso codifica la mezcla de causas del simulador (25 % cada una),
+  que en partidos reales es la contraria (el doble bote domina), así que se descarta (opción B). Tampoco se deja sin
+  umbral (opción C): el 60 % mantiene un suelo con margen (+6,4 puntos) que impide volver al 46,8 % de T-026, y el
+  global ≥ 90 % (medido 91,2 %) sigue exigiendo recuperar la mayoría de esos puntos. Si al reimplementar el global
+  queda < 90 % o el subgrupo < 60 %, el desarrollador vuelve al PO con la cifra; no se ajustan parámetros al
+  escenario. Los ganadores de esos puntos ambiguos salen «desconocido» (los revisa una persona en T-023).
+- [x] T-023 — Marcador propuesto + revisión humana (ADR-009): juegos, sets, punto de oro; cambios de lado coherentes (deps: T-022, T-002)
+  **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. CPU pura, módulo nuevo en
+  `src/padel/analytics/`; no toca `points.py`, `players.py` ni `sim.py`. Entrada: los puntos de T-022
+  (`points_to_dict`: inicio, fin, causa, pareja ganadora o «desconocido», regla), los `side_changes` del tracker
+  (T-002) y la configuración del partido (punto de oro sí/no; tie-break a 7 con diferencia de 2 a 6-6; mejor de 3
+  sets; tercer set normal o super tie-break a 10). Cambios de lado según el reglamento FIP: tras los juegos impares de
+  cada set (contando el total de juegos del set) y cada 6 puntos en el tie-break. Criterio:
+  (a) Motor de marcador: casos escritos a mano con el marcador esperado explícito (40-40 con punto de oro; ventaja y
+  vuelta a iguales sin punto de oro; set 7-5; tie-break 7-6 (7-5) y 7-6 (9-7); super tie-break 10-8; partido a 2-0 y
+  a 2-1) correctos al 100 %, y 0 violaciones de invariantes (set cerrado sólo con 6 y diferencia ≥ 2, 7-5 o 7-6;
+  partido cerrado a 2 sets; ningún punto después del final) en ≥ 200 partidos de ganadores aleatorios con semilla
+  fija, en las 4 combinaciones de punto de oro y tercer set.
+  (b) Revisión humana (ADR-009): todo punto con ganador «desconocido» o con una regla que el diseño declare de baja
+  confianza queda marcado «a revisar»; un fichero JSON de correcciones (por punto: pareja ganadora o anular) recalcula
+  el marcador entero de forma determinista, y se genera la lista de puntos a revisar en Markdown (instante, causa,
+  regla). Escenario: los puntos de T-022 (b) (partidos 0–9 encadenados como un solo partido, degradaciones `rep` 0–4,
+  media de las 5), emparejados con la verdad por tiempo como `evaluate_points`; marcador verdadero = el motor de (a)
+  sobre los ganadores verdaderos. Puntos marcados ≤ 20 %; corrigiendo con la verdad sólo los marcados, ganador
+  correcto ≥ 95 % de los puntos y juegos con ganador correcto ≥ 90 %; corrigiendo todos los errores (oráculo),
+  marcador final y juego a juego idéntico al verdadero.
+  (c) Coherencia de cambios de lado, casos a mano: con los `side_changes` en los descansos que tocan, 0 incoherencias;
+  con un cambio de lado que falta, uno de más o un juego mal asignado en el marcador, se señala la incoherencia en el
+  juego afectado (± 1 juego) en el 100 % de los casos, y la propuesta nunca se corrige sola (lo decide la persona).
+  (d) Salida (marcador punto a punto, puntos a revisar, incoherencias) determinista y serializable a JSON; integrarla
+  en el informe de T-015 y una interfaz de revisión quedan fuera (T-053). Tests nuevos < 20 s en el gate. Si el TL mide
+  que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  **Decisión del PO sobre T-023 (groom, 2026-12-16), opción A del diseño:** en (b), «juegos con ganador correcto
+  ≥ 90 %» pasa a **≥ 75 % con punto de oro y ≥ 70 % con ventaja** (media de las 5 `rep`, corrigiendo con la verdad
+  sólo los marcados; cada umbral vale con tercer set normal y con super tie-break). Juego correcto = juego `k` cerrado
+  del marcador verdadero con el mismo ganador en el juego `k` propuesto (por índice, juego a juego). El resto de
+  (a)–(d) no cambia: marcados ≤ 20 %, ganador correcto ≥ 95 % y oráculo idéntico. Motivo: el TL midió (prototipo,
+  `docs/designs/T-023.md`, «Por qué está bloqueado») 83,8 % con oro (peor `rep` 12/16) y 77,1 % con ventaja (peor
+  9/14), con 15,3 % marcados y 96,6 % de ganador correcto. La causa está aguas arriba: T-022 emite 17 ganadores
+  equivocados con regla de confianza normal en las 500 jugadas (3,4 %; 14 de `wall_before_bounce`), que la revisión no
+  puede señalar y que desalinean los juegos siguientes. Marcar `wall_before_bounce` (opción B) pone a revisar el 43 %
+  de los puntos y vacía ADR-009; se descarta. El 90 % de juegos queda como objetivo de una tarea nueva que baje esos
+  errores en T-022 con evidencia que hoy no usa (opción C); su alta espera clave de Jira y la propone el PR #171
+  (ID a asignar en el alta). La cifra de juegos se anota por `rep` y combinación en `docs/progress/T-023.md`. Se acepta el emparejamiento del TL (un
+  rally que T-026 parte en dos se queda con el punto de mayor solape; los demás son duplicados y el oráculo los anula),
+  porque con la unicidad estricta de `evaluate_points` el oráculo no puede ser idéntico (medido 2/5). Si al implementar
+  la media queda por debajo de 75 % u 70 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni
+  parámetros al escenario.
 - [x] T-024 — Detector de cambios de dirección por ajuste a ambos lados del contacto (idea de CVZone), comparado con el actual sobre `padel.sim` (deps: T-003)
   Cerrada por T-003: el modelo balístico por tramos (ADR-005) sustituye a ambos detectores 2D; en los mismos
   golpes realistas pasa de 45 % (2D actual) a 99 % de botes y de 48 % a 99 % de paredes.
-- [ ] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
+- [x] T-025 — Métricas tácticas: regiones respecto a la red (demasiado cerca / ideal / fondo), «la cuerda» (separación lateral entre compañeros y % de desplazamientos conjuntos) y modo de pareja ataque/defensa/mixto (deps: T-013, T-014)
   Umbrales configurables (por defecto 2,25 / 5,5 m y cuerda 2,75–5,5 m). Tests con trayectorias
   sintéticas de tiempos conocidos: error < 1 fotograma por segmento.
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible (sustituye a la línea de arriba).
+  CPU pura, módulo nuevo en `src/padel/analytics/`; no toca `players.py`, `smoothing.py`, `tests/player_scenarios.py`
+  (se usa, no se modifica) ni el informe de T-015 (meter estas cifras en el informe sería tarea nueva). Mismas
+  convenciones que T-011–T-014: 25 fps, «con ruido» = 2 px en las detecciones y trayectoria pasada por
+  `padel.tracking.smoothing` (T-010), semillas 0–4. Definiciones: región de cada jugador según su distancia a la red
+  `d = |y − 10|`: «demasiado cerca» si d < 2,25 m, «ideal» si 2,25 ≤ d ≤ 5,5 m, «fondo» si d > 5,5 m. Cuerda de una
+  pareja = separación lateral `|x₁ − x₂|`; «en cuerda» si está en [2,75; 5,5] m. Desplazamiento conjunto = fotograma
+  en que los dos compañeros se mueven en x en el mismo sentido, cada uno a ≥ 0,5 m/s (umbral configurable). Modo de
+  pareja = el de `pair_positioning` (T-014), que se reutiliza y no se recalcula. Criterio:
+  (a) Regiones: trayectorias construidas para P1–P4 en las dos mitades que pasan tiempos conocidos en las tres regiones
+  (cada tramo ≥ 2 s, jugadores a 1–4 m/s): sin ruido, tiempo por región a ±1 fotograma por jugador; con ruido, ±3 % del
+  tiempo total.
+  (b) Cuerda: pareja a separación lateral fija conocida (2, 4 y 6 m) moviéndose junta: separación media a ±2 cm sin
+  ruido y ±5 % con ruido, y % en cuerda exacto (0, 100 y 0 %) sin ruido. Tramos de tiempos conocidos «los dos a la
+  derecha», «los dos a la izquierda», «en sentidos opuestos» y «uno parado» (cada uno ≥ 2 s, a 1–3 m/s): sin ruido, %
+  de desplazamientos conjuntos a ±1 fotograma por tramo; con ruido, ±3 % del tiempo total.
+  (c) Pareja parada 10 s con ruido, cada jugador a ≥ 0,5 m de cualquier umbral de región y de cuerda: ≥ 98 % del tiempo
+  en la región y estado de cuerda correctos y ≤ 2 % de desplazamientos conjuntos.
+  (d) Modo de pareja igual (tras serializar) al de `pair_positioning` con los mismos parámetros. Huecos: los fotogramas
+  sin posición de algún jugador no suman a ninguna región ni a la cuerda y la salida dice cuántos hay.
+  (e) En `rally(fps=25)` sin ruido, tiempo por región, % en cuerda y % de desplazamientos conjuntos iguales a los
+  calculados sobre la verdad (±1 fotograma). Salida por jugador y por pareja, con los umbrales usados, determinista y
+  serializable a JSON. Tests nuevos < 20 s en el gate. Si el TL mide que un umbral con ruido no es alcanzable, lo dice
+  con la medida y el PO decide.
 - [x] T-026 — Inicio y fin de rally por reglas de tiempo (fin tras 2,5 s sin golpe y 1 s sin pelota, o 5 s sin golpe) como base de T-022 (deps: T-020)
   Criterio en rallies simulados con huecos de detección: ≥ 95 % de rallies segmentados con ±0,5 s.
   **Sprint 25 (PO, 2026-12-15):** criterio medible (sustituye a la línea de arriba). Va antes que T-022, que la usa.
@@ -1596,7 +1753,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) Salida por rally (inicio, fin, regla que lo cerró, nº de golpes), determinista y serializable a JSON (la consumen
   T-022 y T-015). Tests nuevos < 20 s en el gate. Si el TL mide que un umbral no es alcanzable (p. ej. el fin a ±0,5 s
   con botes perdidos), lo dice con la medida y el PO decide.
-- [ ] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
+- [x] T-027 — Robustez de los eventos de pelota a efectos reales que el simulador no tiene: resistencia del aire y efecto, distorsión de lente, cámara en otra posición (esquina, más alta), oclusión de la red en ráfaga y pelotas de pistas vecinas (deps: T-003)
   Añadir arrastre cuadrático (y opcionalmente Magnus) a `simulate_ball` y medir el detector de T-003 tal cual;
   si el recall de botes baja del 95 %, añadir una aceleración horizontal libre por tramo al modelo.
   Criterio: criterio de T-003 con arrastre realista (Cd≈0,55, pelota de 57 g y 6,5 cm) y con 2 cámaras distintas.
@@ -1607,6 +1764,45 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     paredes 50 %. Hace falta calibrar o guardar los intrínsecos (puntos con altura conocida: red, cristal).
   - 1 detección falsa de 25 px por golpe: botes 75 %, paredes 62 % (sin pérdida robusta en `fit_chain`).
   - Más ruido o pérdidas: 2–3 px y 10–25 %: botes 90–95 %, paredes 73–80 %, casi sin falsos positivos.
+  **Sprint 25, ampliación automática (PO, 2026-12-15, fila 22c):** criterio medible de esta ronda (sustituye a la línea
+  «Criterio: …» de arriba). Alcance: arrastre del aire y una segunda cámara. Magnus, distorsión de lente, punto
+  principal desplazado, rozamiento en el bote, oclusión de la red y pelotas de pistas vecinas quedan fuera del umbral
+  de esta ronda: al cerrar, el desarrollador los deja en una tarea nueva del backlog con lo ya medido arriba (regla 6),
+  y la tarea se cierra sólo con lo que sigue. CPU pura; toca `sim.py` (y `ball.py`/`ball_events.py` sólo si hace falta
+  el arreglo del modelo). Escenario: `tests/ball_scenarios.shots(20, seed=s)` con semillas 0–3 (80 golpes), ruido 1 px
+  y 10 % de detecciones perdidas, como la medida de cierre de T-003. Criterio:
+  (a) `simulate_ball` admite arrastre cuadrático opcional (Cd = 0,55, masa 57 g, diámetro 6,5 cm, aire 1,2 kg/m³),
+  apagado por defecto: con él apagado la verdad de `simulate_ball` y de `simulate_rally` no cambia (tests de T-003 y
+  T-020 en verde, `SIM_VERSION` igual). Un test comprueba con el arrastre encendido, en un tiro a 20 m/s, que la
+  aceleración horizontal al salir (diferencias finitas sobre la verdad) vale `−k·|v|·vₓ` con k = ρ·Cd·A / (2m) a ±2 %.
+  (b) Una segunda cámara con nombre en `padel.sim` (más alta y/o en esquina; la elige el TL), con el centro óptico a
+  ≥ 2 m del de `Camera.default()`, que proyecta dentro de la imagen las 4 esquinas de la pista en el suelo.
+  (c) Con arrastre, en cada una de las 2 cámaras (la por defecto y la de (b)): recall de botes ≥ 95 %, error de posición
+  del bote < 0,25 m, error temporal ≤ 2 fotogramas y paredes del fondo y laterales detectadas ≥ 85 % (criterio de
+  T-003), con ≤ 4 falsos positivos en los 80 golpes. Si el detector tal cual no llega, se añade al modelo el arrastre
+  cuadrático conocido (mismo k que (a)), linealizado por tramo y apagado por defecto en `EventParams` (con
+  `EventParams()` el detector es el de main), y se mide de nuevo; los tests de `tests/test_ball_events.py` sin arrastre
+  siguen en verde.
+  (d) La medida completa (80 golpes × 2 cámaras, con y sin arrastre) va en un script de `scripts/experiments/` y sus
+  cifras en `docs/progress/T-027.md`; incluye también, sin umbral, la cámara por defecto con el k del modelo a ×0,75 y
+  ×1,25 del k del simulador (dato para la tarea nueva de cierre). El gate sólo lleva una versión reducida, con tests
+  nuevos < 20 s. Si el TL mide que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  **Decisión del PO sobre T-027 (groom, 2026-12-15), opción A del diseño:** en (c), el arreglo prescrito «aceleración
+  horizontal libre por tramo» se sustituye por el arrastre cuadrático conocido linealizado (texto de arriba); umbrales
+  sin cambio. Motivo: el TL midió (prototipo, `docs/designs/T-027.md`, «Opciones para el PO») que la aceleración libre
+  no alcanza (c) (paredes 78,7 % / 82,0 %, falsos positivos 17 / 16 en 80 golpes, cámara por defecto / esquina) porque
+  no es identificable frente a los contactos en profundidad, y que el arrastre conocido sí, en las dos cámaras (botes
+  100 %, paredes 94,4 % / 96,6 %, FP 1 / 0), sin incógnitas nuevas y con la mitad de CPU. El arreglo era un medio y los
+  umbrales son el fin: se mantienen. Se descarta relajar umbrales (B: peor en todo) y cerrar sin (c) (C: deja el
+  detector sin defensa sabiendo cómo arreglarlo). Riesgo aceptado: el modelo supone k conocido (lo comparte con el
+  simulador, como la gravedad); con k a ±25 % el TL midió FP 12–15 (> 4). Por eso va apagado por defecto, y la tarea
+  nueva de cierre (regla 6) incluye la robustez a k desconocido con esa cifra y la decisión de encenderlo con vídeo real.
+  **Cerrada (2026-12-15, `docs/progress/T-027.md`, ADR-028).** Medido con el script `ball_events_drag_eval.py` (80
+  golpes, semillas 0–3): con arrastre en el simulador y `EventParams(drag_k=BALL_DRAG_K)`, cámara por defecto / esquina:
+  botes 100 % / 100 %, error 0,025 / 0,025 m, error temporal máx 0,45 / 0,66 f, paredes 94,4 % / 96,6 %, FP 1 / 0,
+  CPU/golpe 0,31 / 0,26 s. El detector tal cual (gravedad sola) da botes 56,2 % / 55,0 % y FP 97 / 93. Sin arrastre en el
+  simulador no cambia nada con `EventParams()` (huellas SHA-256 de `origin/main`). Lo que queda fuera (tarea nueva
+  propuesta, sin alta en Jira todavía): `docs/progress/T-027.md`, «Propuesta de tarea nueva».
 - [x] T-028 — Velocidad del detector de eventos de pelota: hoy ~4 s por golpe en CPU (un partido de 90 min tendría >1 h de CPU) (deps: T-003)
   Ideas medidas en T-003: casi todo el tiempo es `fit_chain` (~1 ms, ~3.000–9.000 llamadas por golpe).
   Criterio: ≤ 0,5 s por golpe con el mismo resultado en `tests/test_ball_events.py`, y el gate rápido < 60 s
@@ -2483,7 +2679,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     migra, `/workspace` se conserva y el Mac no se queja de la huella;
   - **(5) sólo con (1)–(4) en verde**, el pod anterior terminado. Si (3) o (4) fallan, el pod nuevo se para a mano y,
     tras copiar su `ledger.csv` de vuelta, se sigue en el anterior (sólo uno en marcha); se anota y la tarea queda `[~]`.
-- [ ] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
+- [x] T-256 — Claves SSH de host generadas en el primer arranque, no dentro de la imagen (deps: T-226)
   Hallado en T-227 (2026-12-12): la clave ed25519 de host del pod lleva el comentario `root@buildkitsandbox`; se
   generó al construir la imagen (`docker/Dockerfile.gpu`) y `setup_host_keys` la guardó tal cual en el volumen, así
   que todos los pods de esa imagen comparten la misma clave privada de host. Criterio, sin GPU, sin red y sin pods:
@@ -2496,6 +2692,114 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     volúmenes vacíos → claves distintas; ninguna clave lleva el comentario del build;
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
+
+- [~] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
+  **Bloqueo (desarrollador, 2026-12-16):** implementado (simulador de saques, juez, bandas p99, (a), (c), (d), (e) en
+  verde); (b) pendiente de reformulación del PO (con bandas p99: 3/3 con noise 1 y 3/4 con noise 2 en 0–199; 94,1 % y
+  94,1 % en 0–999; el mal llamado sin cubrir es un bote falso del localizador, no de la banda). Ver
+  `docs/designs/T-263.md` («Decisiones») y `docs/progress/T-263.md`.
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim` (ampliado con saques al cuadro, ver abajo). El PO puede afinar el criterio en el groom.
+  **Reformulada (PO, 2026-12-16, revisión del PR #176):** en pádel el suelo de 20×10 m está cerrado por paredes en
+  fondo y laterales, así que un bote no cae «fuera» de esas líneas (la pelota sale por encima de la pared, causa
+  `out` de `padel.sim`). La única llamada de línea con sentido es el bote del saque respecto al cuadro de saque
+  diagonal: red (y = 10), línea de saque a 6,95 m de la red (`SERVICE_Y_NEAR`/`SERVICE_Y_FAR` de `court.py`) y
+  línea central (x = 5); el lado exterior del cuadro es la pared lateral, sin llamada. `simulate_rally` no genera
+  saques al cuadro («sin cuadro de saque ni bote previo», `sim.py`), así que la tarea incluye dos partes:
+  1. **Simulador de saques** (alcance de esta tarea): función nueva en `padel.sim` (p. ej. `simulate_serve(seed, …)`)
+     que genera un saque por semilla —sacador detrás de su línea de saque, bote previo en su campo, golpe y primer
+     bote en el campo rival— con la posición verdadera del bote, el cuadro diagonal que toca y la verdad
+     «dentro/fuera» respecto a las líneas geométricas de `court.py` (ancho 0; el ancho real de 5 cm, que cuenta como
+     dentro, se documenta como sesgo y queda fuera). La distribución de botes, en las semillas 0–199: ≥ 25 % «fuera»
+     (pasado de la línea de saque o al otro lado de la central), ≥ 30 % a ≤ 20 cm de la línea de saque o de la
+     central, y saques desde las dos mitades y los dos lados. No cambia la salida de `simulate_rally` para ninguna
+     semilla (sus tests siguen igual sin tocarlos).
+  2. **Juez**: desde el píxel del bote (detecciones del simulador con `noise_px` 1 y 2) y la homografía, la posición
+     en pista y la decisión «dentro», «fuera» o «dudoso», con una banda de duda igual al error de posición del bote
+     medido en simulación (valor documentado en el diario).
+  Criterio, semillas 0–199 de saques con `noise_px` 1 y 2: (a) ≥ 98 % de aciertos en los botes fuera de la banda;
+  (b) la banda cubre ≥ 95 % de los errores (botes mal llamados dentro de la banda / todos los mal llamados);
+  (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
+  línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
+  sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
+- [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
+  Lista de rallies (inicio y fin de T-026, en segundos y fotogramas) y, por cada uno, un clip con ffmpeg (o la
+  orden exacta si se pide sólo el plan), con un margen configurable antes y después. Criterio: (a) con un vídeo
+  sintético generado por ffmpeg con fotogramas numerados y rallies de inicio y fin conocidos, cada clip empieza y
+  termina a ±1 fotograma de lo pedido (se comprueba leyendo los números de los fotogramas); (b) márgenes que salen
+  del vídeo se recortan sin error; (c) nombres de fichero deterministas y un índice JSON de los clips; (d) sin
+  ffmpeg disponible, error claro y el plan de órdenes sigue generándose.
+  **Aclaración (PO, 2026-12-16, ampliación del sprint 25):** en (a) el número de fotograma va codificado en los
+  píxeles (p. ej. nivel de gris o barras binarias) y se lee con `padel.video` sin OCR; al menos 3 rallies, a 25 y a
+  30000/1001 fps, y el test exige el primer y el último fotograma de cada clip dentro de ±1 del inicio − margen y del
+  fin + margen. Los tests con ffmpeg real siguen la pauta de `tests/test_video.py` (en el CI nunca se saltan; en
+  local sin ffmpeg, se saltan con motivo); (d) se prueba sin ffmpeg en el `PATH`.
+- [x] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Para cada punto de T-022: quién lo gana y, según la causa del fin y el último golpe (T-021), si es winner o error
+  del último golpeador. **Mapeo exacto (PO, 2026-12-16, revisión del PR #176)**, igual que la verdad de `padel.sim`
+  (`END_CAUSES` y `winner_is_hitter` en `sim.py`): `double_bounce` → winner del último golpeador; `net`, `out` y
+  `direct_wall` (pared del campo rival sin bote previo) → error del último golpeador. La verdad de cada punto es
+  (último golpeador de los eventos `hit`, tipo según `cause` del evento `end`). Error forzado / no forzado queda
+  fuera: con una cámara y el simulador actual no se distingue. Criterio en rallies de `padel.sim` (semillas 0–9):
+  (a) sin ruido, atribución (jugador y tipo winner/error) correcta en ≥ 95 % de los puntos; (b) con los eventos degradados de T-026 (b), ≥ 85 %, y
+  los no atribuibles salen como «sin atribuir» con motivo; (c) totales por jugador y por pareja en el informe.
+  **Decisión del PO sobre T-267 (groom, 2026-12-16), opción A del diseño** (sustituye a «semillas 0–9» y a (b) de
+  arriba, y concreta (a) y (c) como sigue; las viñetas de debajo son el criterio vinculante). Motivo: el TL
+  midió (prototipo, `docs/designs/T-267.md` en la rama `task/T-267-winners-errores-jugador`, «Para el PO»)
+  81,8 % de acertados sobre todos los puntos en (b), con techo de 85,4 % aun recuperando con un oráculo cada último golpe perdido: la
+  atribución hereda el techo de T-022 en (b) (ganador correcto 87,4 %, «desconocido» 8,6 %) y la pérdida del 10 % de
+  los golpes, así que el 85 % «de todos» sólo se alcanzaría adivinando cuál de los dos compañeros golpeó, contra la
+  regla de T-022/T-023 de no adivinar. Para el producto un winner o un error mal dado a un jugador es peor que un
+  punto «sin atribuir» (lo mismo que se decidió en T-022: ganador emitido y equivocado acotado). Se descartan B
+  (≥ 78 % de todos: margen de sólo 3,8 puntos sobre lo medido, aunque acotaba lo emitido y equivocado a ≤ 6 %) y C
+  (adivinar el compañero).
+  - **Escenario («semillas 0–9», aclarado):** los partidos sintéticos 0–9 de T-026 (`build_match`, 10 rallies por
+    partido de las semillas 0–99, 25 fps, 100 puntos); contienen las semillas 0–9 y es el único escenario con los
+    eventos degradados de T-026 (b). Pista de jugadores = la verdad del simulador y qué pareja ocupa cada mitad
+    = la de `padel.sim`, como en T-022. Un punto es acertado si es el único punto de T-022 que solapa el rally
+    verdadero (regla de `evaluate_points`) y su atribución (jugador, winner/error) es la verdad; «sin atribuir» y
+    «sin punto único» cuentan como no acertados.
+  - (a) Eventos de la verdad (presencia de pelota con `drop` = 0,1): acertados ≥ 95 de 100, y emitidos y
+    equivocados ≤ 1.
+  - (b) Eventos degradados de T-026 (b) (degradaciones fijas `rep` 0–4, media de las 5): de las atribuciones
+    emitidas, **≥ 90 % correctas**; puntos atribuidos **≥ 80 % de todos**; todo punto no atribuido lleva un motivo
+    de una lista cerrada documentada (nunca se elige un compañero ni se atribuye un punto con ganador
+    «desconocido»), y `n_points = n_atribuidos + Σ sin atribuir` por motivo. El % de acertados sobre todos los
+    puntos y el reparto por motivo se anotan por `rep` en `docs/progress/T-267.md`, sin umbral.
+  - (c) Totales winners/errores por jugador (P1–P4) y por pareja (pareja = suma de sus dos jugadores; los «sin
+    atribuir» no suman a nadie) en el informe JSON de T-015; en el partido sintético 0 con eventos de la verdad,
+    iguales a los recuentos de la verdad. Lo que falta sale `null` con motivo, como el resto del informe. El
+    Markdown y el reproductor web quedan fuera: tarea nueva «Winners y errores en el resumen Markdown y en el
+    reproductor web del informe» (deps: T-267, T-053), que propone el TL y el PO acepta; su alta espera clave de
+    Jira (`docs/harness/jira_map.json`) y se hará en el próximo PR de docs con conector, con ID a asignar entonces.
+    Criterio previsto: tabla por jugador y pareja en el Markdown con cada número igual al del JSON, la misma tabla
+    en el reproductor celda a celda igual al Markdown (paridad de T-053), y «—»/«No disponible» con motivo para lo
+    que falte (informes 1.0 incluidos).
+  Determinista y serializable a JSON; tests nuevos < 20 s en el gate. Si al implementar la media de (b) queda por
+  debajo de 90 % u 80 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni parámetros al escenario.
+- [x] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
+  **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
+  medible con `padel.sim`. El PO puede afinar el criterio en el groom.
+  Texto en español generado sólo con plantillas (sin LLM; uno con LLM sería otra tarea: red y clave) desde el
+  informe de T-015 y los winners/errores de T-267: resultado, quién más puntos ganó y cómo, rally más largo,
+  distancia recorrida y frases por pareja. Criterio: (a) cada cifra del texto coincide con la del JSON (test que
+  extrae los números del texto y los compara); (b) determinista (mismo informe → mismo texto); (c) métricas
+  ausentes se omiten sin frases rotas; (d) nunca presenta velocidades como medidas 3D.
+  **Sprint 25, ampliación automática (PO, 2026-12-17, fila 22c):** escenario fijado para que QA lo mida sin
+  preguntar. Lee sólo el informe de T-015 (con la sección `points` de T-267) y no recalcula ni modifica
+  `report.py`, `winners.py` ni los módulos que consumen; módulo nuevo en `src/padel/analytics/`. «Resultado» =
+  puntos ganados por pareja según `points` (el marcador de juegos y sets de T-023 no está en el informe: fuera).
+  Escenario: informes de `match_report` sobre los partidos sintéticos de T-020 con eventos de la verdad (semillas
+  0–4) y sobre `rally(fps=25)` sin eventos de pelota. (a) En las 5 semillas, el 100 % de los números del texto
+  aparece en el JSON con el redondeo que declara la plantilla, y cada frase de la plantilla con su sección presente
+  sale en el texto; (b) dos ejecuciones dan bytes idénticos; (c) en `rally(fps=25)` sin eventos (secciones de
+  golpes, rallies y puntos ausentes en `missing`) el texto no menciona golpes, rallies, winners ni errores, no tiene
+  huecos («None», «nan», «{}», dobles espacios) y conserva las frases de distancia; (d) ninguna frase de velocidad
+  sale sin «horizontal media estimada». Tests nuevos < 10 s en el gate.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
@@ -2561,18 +2865,138 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036)
   El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
   que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
-- [ ] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
+- [x] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
   la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm
   (máx. 11); cámara en esquina → 19 cm (máx. 27); tobillo a 5 u 11 cm en vez de 8 → ~7 cm (máx. 12);
   bbox recortado en las esquinas cercanas con un cuerpo distinto de 1,8 × 0,7 m → 19 cm.
   Criterio: criterio de T-007 (< 5 cm con tobillos, < 15 cm sin ellos) con esos cuerpos y cámaras.
+  **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio aclarado. Cada una de las seis variantes
+  de arriba (cuerpo de 0,3 m de fondo, pala extendida 0,6 m, roll de 5°, cámara en esquina, tobillo a 5 y a 11 cm,
+  cuerpo distinto de 1,8 × 0,7 m recortado en las esquinas cercanas) se mide por separado con `padel.sim` sobre una
+  rejilla de posiciones en pista que cubra las dos mitades y las esquinas: error medio de `ground_position` < 5 cm con
+  tobillos y < 15 cm sólo con el bbox, en cada variante; el máximo se anota en `docs/progress/T-038.md` sin umbral.
+  El cuerpo nominal y la cámara de T-007 no empeoran (tobillos < 0,1 cm, bbox máx. < 5 cm; hoy 0,0 y 3,7 cm) y los tests existentes de
+  `sim` y del tracker siguen en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  **Decisión del PO sobre T-038 (groom, 2026-12-16), opciones A1 y B1 del diseño:** dos variantes cambian de umbral; las
+  demás y el resto del criterio, igual.
+  - Pala extendida 0,6 m, **sólo bbox**: sin el umbral de 15 cm. Es un límite físico: el bbox no dice de qué lado del
+    cuerpo está la pala, así que el estimador honesto se equivoca en ≈ e/2 (medido 25,8 cm con el diseño; hoy 25,9).
+    Se fija un techo para que no empeore: media ≤ 26 cm en la rejilla de la variante. Con tobillos sigue < 5 cm.
+    Elegir el lado por una constante del simulador queda prohibido (sobreajuste). A2 (caderas) se descarta porque en
+    `sim` es una tautología, y A3 (predicción del tracker) porque acopla el tracker al punto de apoyo.
+  - Tobillo a 5 y a 11 cm, **con tobillos**: < 5 cm de media con la fusión de la altura del tobillo con la base del bbox
+    encendida (`fuse_bbox_base=True`, keyword de `ground_position`, **apagada por defecto**, mismo patrón que `swap_geo`
+    y `drag_k`). Con la fusión apagada la cifra se anota sin umbral (medido 6,8 cm). Con la configuración por defecto y
+    dos tobillos fiables, la salida es idéntica bit a bit a la de hoy. Con ruido de 2 px en los tobillos y en la base del
+    bbox, la media con la fusión no es peor que sin ella. Encenderla por defecto se decide con datos reales en T-039.
+    B2 (encenderla y volver a fijar 43 tests del tracker) se descarta: contradice «sin tocarlos», y el simulador la
+    premia con un modelo de ruido irreal (bbox exacto). B3 (sin fusión) también se descarta, porque B1 cumple sin
+    cambiar el comportamiento por defecto.
+  La guiñada del cuerpo (45° y 90°) se mide y se anota en `docs/progress/T-038.md` sin umbral, y no abre tarea por ahora.
+  Si al implementar alguna cifra no cumple, el desarrollador vuelve al PO con la medida.
+  Resultado (2026-12-16, `docs/progress/T-038.md`): todas las variantes cumplen. Medias en rejilla R: fondo 0,3 m
+  bb 13,62 cm / kp on 3,39; pala bb 25,81 (techo 26) con los dos lados; tobillo 5 y 11 cm kp on 3,39 y 3,43 (off 6,77
+  y 6,84, sin umbral); roll ±5° bb 2,07; cuerpos recortados bb 7,68 y 5,13; cámara en esquina bb 1,32; nominal kp 0,00 y
+  bb máx. 3,43. Guiñada 45°/90° sólo bbox: 24,05 y 34,55 cm (sin umbral). Tests nuevos ≈ 5 s.
+- [x] T-269 — Calibración con distorsión radial de la lente (cámaras gran angular / ojo de pez) (deps: T-034)
+  Alta (usuario, 2026-12-17, SCRUM-160). Origen: primera prueba con vídeo real de una cámara de club (1920×1080,
+  gran angular, detector provisional en la RTX 3080 fuera del pipeline). La línea de saque cercana sale curvada en la
+  imagen y la homografía plana de `padel calib fit` no la puede seguir: 10 puntos de referencia dan 36 cm de error medio
+  de reproyección (aviso de > 15 cm de `CourtCalibration.from_points`). Un modelo de división de un parámetro,
+  `p_u = c + (p_d − c) / (1 + k·r²)` con `c` el centro de la imagen y `r` normalizado por la media diagonal, ajustado
+  con un escalar sobre el error en metros de la homografía, lo bajó a 10 cm (k ≈ −0,46) y las líneas reproyectadas
+  casan con las curvas del fotograma. Ese prototipo no está en el repo; es la referencia de lo que se pide.
+  Alcance: `CourtCalibration` guarda un coeficiente radial opcional (`k1`, por defecto 0) y `to_court`/`to_image` lo
+  aplican (quitar distorsión antes de la homografía, ponerla después); `save`/`load` lo escriben y un `calib.json` sin
+  `k1` carga como hoy. `padel calib fit` ajusta `k1` con una opción (`--distortion`), imprime el error con y sin
+  corrección y dibuja las líneas de la imagen de control como curvas. `padel.sim` gana una cámara con distorsión
+  radial (`k1`) para tener ground truth. CPU pura, numpy/scipy, sin OpenCV en el núcleo.
+  Criterio, con `padel.sim` (cámara de los tests de T-034 con `k1 = −0,45`, puntos de `REFERENCE_POINTS` visibles con
+  1 px de ruido gaussiano, semillas 0–4): (a) con `--distortion`, error medio en el suelo < 5 cm sobre una rejilla de
+  0,5 m de la parte visible de la pista, y el `k1` ajustado a ±0,05 del verdadero; sin corrección, el mismo escenario
+  da > 20 cm (control negativo, se anota la cifra); (b) con `k1 = 0` en la cámara, el ajuste con `--distortion` da
+  |k1| < 0,02 y el error no empeora más de 0,5 cm frente a la homografía sola; (c) `to_image(to_court(p))` devuelve
+  `p` a < 0,1 px en la imagen con `k1 = −0,45`; (d) un `calib.json` de hoy (sin `k1`) da salidas idénticas bit a bit
+  y los tests existentes de calibración, tracker y pelota siguen en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  **Sprint 25, ampliación automática (PO, 2026-12-17, fila 22c):** entra con el criterio de arriba, ya medible.
+  Toca `court.py`, `sim.py` y la CLI de `padel calib`; no comparte ficheros con T-268. Si al implementar alguna
+  cifra no cumple, el desarrollador vuelve al PO con la medida.
+  Fuera de alcance: distorsión tangencial, más de un coeficiente, punto principal fuera del centro (eso es T-047) y
+  la calibración automática por líneas (T-111 refina sobre la homografía; combinarlo con `k1` es otra tarea si hace
+  falta).
+- [ ] T-270 — Análisis con calibración con distorsión: jugadores, pelota y B-02 en el espacio sin distorsión (deps: T-269)
+  Alta (usuario, 2026-12-17, SCRUM-161). Origen: tarea propuesta 1 del diseño de T-269 (`docs/designs/T-269.md`,
+  «Trabajo fuera de alcance»). Con `k1 ≠ 0` sólo `to_court`/`to_image` aplican la distorsión; los consumidores que
+  usan `H_court2img` o `calib.camera()` sobre píxeles reales (`tracking/players.py`: `_ground_P`, `_template_bbox`,
+  cámara; `tracking/ball.py`, `tracking/ball_events.py` y `bench/b02.py`) siguen en el espacio distorsionado y la CLI
+  sólo lo avisa por stderr. En la prueba con vídeo real del usuario (2026-12-17) el prototipo de fuera del repo quitó
+  la distorsión a las cajas y a la pelota antes del tracker y del análisis; esta tarea lo hace en el código.
+  Alcance, decide el TL cómo: llevar las detecciones (bbox, keypoints, pelota) al espacio sin distorsión una sola vez a
+  la entrada del análisis, o hacer que cada consumidor use `to_court`/`to_image`; comprobar `image_size` de la
+  calibración frente al de `detections.jsonl` con un error con causa; un punto fuera del dominio del modelo (`NaN` de
+  `to_court`) cuenta como pérdida de esa detección, no como posición. CPU pura, numpy/scipy, sin OpenCV en el núcleo.
+  Criterio, con `padel.sim` (cámara de los tests de T-269 con `k1 = −0,45`, la misma escena con `k1 = 0` como
+  referencia, semillas 0–4): (a) jugadores: error medio de la posición suavizada en el escenario de los tests de
+  T-010 ≤ el de `k1 = 0` + 2 cm, y 0 cambios de identidad más que con `k1 = 0`; control negativo: tratar la misma
+  escena como si `k1 = 0` (sin corregir) da > 15 cm (se anota la cifra); (b) pelota: en el escenario de los tests de
+  T-003, recall de botes y de golpes ≥ el de `k1 = 0` − 5 puntos y error medio de bote ≤ el de `k1 = 0` + 3 cm; si el
+  simulador de pelota no aplica todavía `k1` a las detecciones, la tarea lo añade; (c) B-02 (`bench/b02.py`) con una
+  calibración `k1 ≠ 0` da las mismas métricas (± 0,01 en IDF1) que con la escena equivalente sin distorsión;
+  (d) con `k1 = 0`, salidas idénticas bit a bit a las de hoy y los tests existentes en verde sin tocarlos;
+  (e) `image_size` distinto entre calibración y detecciones → error con causa y sin informe. Tests nuevos < 20 s en el
+  gate. Si el TL mide que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  Fuera de alcance: el refinado por líneas y el monitor de cámara movida con distorsión (T-271).
+- [ ] T-271 — Refinado por líneas y aviso de cámara movida con calibración con distorsión (deps: T-269, T-111)
+  Alta (usuario, 2026-12-17, SCRUM-162). Origen: tarea propuesta 2 del diseño de T-269. Hoy `refine_calibration`
+  devuelve el mismo objeto con `ok=False` y `CameraMotionMonitor.reset` lanza `ValueError` si `k1 ≠ 0` (guardas de
+  T-269, §5 de su diseño). Alcance: muestras de las líneas proyectadas con `to_image` (curvas), homografía reajustada
+  con `k1` fijo (el de `from_points(distortion=True)`), quitar esas guardas, y que `sim_image` dibuje las líneas
+  curvas con `k1 ≠ 0` para tener ground truth. CPU pura, sin OpenCV en el núcleo.
+  Criterio: el de T-111, igual en umbrales y escenario (imagen sintética con líneas de 5 cm, ruido y oclusiones,
+  semillas 0–4, clics con σ = 3 px), con la cámara de `padel.sim` con `k1 = −0,45`: (a) error en el suelo (máximo
+  sobre la rejilla de 0,5 m de la parte visible) < 2 cm tras refinar, y el diario da el de los clics sin refinar;
+  (b) giro de 0,5° (panorámica e inclinación, por separado) → aviso en < 5 s de vídeo; cámara quieta 10 min → 0
+  avisos (la prueba de 10 min puede ir marcada `e2e` como en T-111, con su medida en el diario); (c) con `k1 = 0`,
+  salidas idénticas bit a bit a las de hoy y los tests de T-111 en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  Si el TL mide que un umbral no es alcanzable con `k1` fijo, lo dice con la medida y el PO decide (reajustar `k1` en
+  el refinado sería otra tarea).
 
 
 ## F5 — Orquestación y tiempo real (en espera)
 
 - [ ] T-052 — Modo near-real-time: RTSP → segmentos de N s → estadísticas incrementales (deps: T-033, T-162)
-- [ ] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
+- [x] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
+  **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. Página web estática (HTML, JS y
+  CSS propios, sin framework ni CDN) que se abre desde `file://` sin servidor, carga con selectores de fichero el
+  informe JSON de T-015 (`schema_version` 1.x) y, si se le da, el vídeo del partido, y los enseña juntos. Lee el
+  informe y no recalcula cifras; no toca `report.py`, `report_md.py` ni los módulos que consumen. CPU pura, sin GPU.
+  Tiempo del informe = tiempo del vídeo (un desfase configurable queda fuera). Criterio:
+  (a) Tablas: con el informe de `match_report` del partido sintético 0 de T-020 (eventos de la verdad) y con el de
+  `rally(fps=25)` sin eventos de pelota, cada celda de las tablas Jugadores, Parejas y Golpes de la página es igual,
+  como texto, a la de la misma tabla de `report_markdown` para ese informe (mismos decimales, coma decimal, «—» para
+  `null`), y la cabecera da esquema, fotogramas, duración y fps como el Markdown. Sin eventos de pelota, golpes y
+  rallies salen «No disponibles» con el mismo motivo que el Markdown.
+  (b) Rallies: una fila por elemento de `ball.rallies.rallies`, en orden, con inicio y fin en s a 2 decimales. Con un
+  vídeo de prueba generado por el propio test (sin binarios versionados, sin ffmpeg ni GPU; el TL elige cómo) y un
+  informe con ≥ 3 rallies dentro de ese vídeo: pulsar la fila de un rally deja `video.currentTime` en su `start` a
+  ±0,04 s (1 fotograma a 25 fps), para cada rally; con el vídeo en el instante t, la fila activa (marcada en el DOM)
+  es el único rally con `start ≤ t < end`, comprobado en el inicio, la mitad y `end − 0,1 s` de cada rally, y en un
+  instante entre dos rallies no hay ninguna activa. Sin vídeo la lista se ve igual y pulsar una fila no da error.
+  (c) Robustez: JSON mal formado, `schema_version` distinta de 1.x o informe sin una sección obligatoria → mensaje de
+  error visible y ninguna tabla parcial. En todos los escenarios de (a)–(c), 0 errores en la consola del navegador y 0
+  peticiones de red fuera de `file://` (el test las intercepta y las cuenta).
+  (d) Tests: los de navegador con `@pytest.mark.e2e` (Playwright, Chromium sin cabeza), fuera del gate como ya fija
+  `pyproject.toml`; QA los corre con `.venv/bin/pytest -m e2e` y el diario anota la orden, la salida y cuántos pasan.
+  En el gate, un test sin navegador comprueba que los ficheros de la página no contienen `http://` ni `https://`.
+  `playwright` (Apache-2.0) es sólo dependencia de pruebas, en un extra opcional y nunca en `dependencies`, con
+  revisión de `license-auditor`, entrada en `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde. Ninguna
+  dependencia de ejecución nueva: si el diseño la necesitara, la decide el usuario (diseño `bloqueado`). Si el carril
+  no puede descargar Chromium (`.venv/bin/playwright install chromium`), el paso termina `blocked` con esa orden exacta
+  para el usuario; nunca se rodea marcando o saltando tests.
+  Fuera: la interfaz de revisión del marcador de ADR-009 (cargar la salida de `score_match`, elegir pareja o anular y
+  exportar el JSON que acepta `parse_corrections`), que irá en una tarea nueva sobre este reproductor; servir la
+  página desde la CLI (T-033) y el desfase vídeo-informe.
 
 ## F6 — Camino a SaaS (no empezar sin decisión humana)
 

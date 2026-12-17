@@ -1,0 +1,514 @@
+/* Reproductor web del informe de partido (T-053).
+ *
+ * Lee el informe JSON de `match_report` (schema_version 1.x) y, si se le da, el vídeo del partido, y los enseña
+ * juntos. No calcula ninguna cifra: sólo da formato a las del informe igual que `report_markdown`. Tiempo del
+ * informe = tiempo del vídeo. Sin red: informe y vídeo entran por selector de fichero. Script clásico (no módulo),
+ * para que funcione desde el esquema file del navegador.
+ */
+(function () {
+  "use strict";
+
+  // <md-constants>
+  const MD = {
+    "DASH": "—",
+    "DECIMALS": {
+      "distance_m": 1,
+      "mean_speed": 2,
+      "max_speed": 2,
+      "zone_pct": 1,
+      "separation_mean_m": 2,
+      "area_m2": 1,
+      "positioning_pct": 1,
+      "speed_kmh": 1,
+      "duration_s": 2,
+      "fps": 2,
+      "gate_speed": 2,
+      "min_dwell_s": 2
+    },
+    "PLAYER_HEADER": ["Jugador", "Pareja", "Distancia (m)", "Vel. media en el suelo (m/s)",
+      "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
+    "TEAM_HEADER": ["Pareja", "Jugadores", "Separación media (m)", "Cobertura aprox. (m²)", "Ataque (%)",
+      "Mixto (%)", "Defensa (%)", "Transiciones"],
+    "SHOT_HEADER": ["Jugador", "Golpes", "Con velocidad", "Vel. horizontal media estimada, media (km/h)",
+      "Vel. horizontal media estimada, máx. (km/h)"],
+    "NO_EVENTS": "Sin eventos de pelota: golpes y rallies no disponibles.",
+    "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma."
+  };
+  // </md-constants>
+
+  const RALLY_HEADER = ["#", "Inicio (s)", "Fin (s)", "Golpes"];
+  const VERSION_RE = /^1\.(0|[1-9][0-9]*)$/;
+  const MAX_ABS = 1e21;
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Formato: igual que `f"{v:.{d}f}".replace(".", ",")` de Python (mitad al par en empates exactos)
+  // ------------------------------------------------------------------------------------------------------------
+
+  function incrementDecimalString(digits) {
+    const out = digits.split("");
+    let i = out.length - 1;
+    while (i >= 0) {
+      if (out[i] === "9") {
+        out[i] = "0";
+        i -= 1;
+      } else {
+        out[i] = String(Number(out[i]) + 1);
+        return out.join("");
+      }
+    }
+    return "1" + out.join("");
+  }
+
+  function formatNumber(v, d) {
+    if (v === null || v === undefined) {
+      return MD.DASH;
+    }
+    const negative = v < 0 || Object.is(v, -0);
+    const s = Math.abs(v).toFixed(100);
+    const dot = s.indexOf(".");
+    const ent = s.slice(0, dot);
+    const frac = s.slice(dot + 1);
+    let digits = ent + frac.slice(0, d);
+    const rest = frac.slice(d);
+    let up = false;
+    if (rest.charAt(0) > "5") {
+      up = true;
+    } else if (rest.charAt(0) === "5") {
+      if (/[1-9]/.test(rest.slice(1))) {
+        up = true;
+      } else {
+        up = (Number(digits.charAt(digits.length - 1)) % 2) === 1;
+      }
+    }
+    if (up) {
+      digits = incrementDecimalString(digits);
+    }
+    let text = digits;
+    if (d > 0) {
+      text = digits.slice(0, digits.length - d) + "," + digits.slice(digits.length - d);
+    }
+    return (negative ? "-" : "") + text;
+  }
+
+  function fmt(v, key) {
+    return formatNumber(v, MD.DECIMALS[key]);
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Validación de lo que se lee (no reimplementa el esquema completo: la fuente de verdad es validate_report)
+  // ------------------------------------------------------------------------------------------------------------
+
+  class ReportError extends Error {}
+
+  function typeName(t) {
+    return { object: "objeto", array: "array", string: "cadena", number: "número", integer: "entero" }[t] || t;
+  }
+
+  function isObject(x) {
+    return x !== null && typeof x === "object" && !Array.isArray(x);
+  }
+
+  function matches(x, t) {
+    switch (t) {
+      case "object": return isObject(x);
+      case "array": return Array.isArray(x);
+      case "string": return typeof x === "string";
+      case "number": return typeof x === "number" && Number.isFinite(x);
+      case "integer": return typeof x === "number" && Number.isInteger(x);
+      default: return false;
+    }
+  }
+
+  // Devuelve node[key] tras comprobar presencia y tipo; `type` admite "…|null".
+  function need(node, ptr, key, type) {
+    const p = ptr + "/" + key;
+    if (!Object.prototype.hasOwnProperty.call(node, key)) {
+      throw new ReportError("Falta la sección obligatoria " + p + ".");
+    }
+    const v = node[key];
+    const nullable = type.endsWith("|null");
+    const base = nullable ? type.slice(0, -5) : type;
+    if (v === null && nullable) {
+      return v;
+    }
+    if (!matches(v, base)) {
+      throw new ReportError("Tipo no válido en " + p + ": se esperaba " + typeName(base) +
+        (nullable ? " o null" : "") + ".");
+    }
+    if ((base === "number" || base === "integer") && Math.abs(v) >= MAX_ABS) {
+      throw new ReportError("Valor fuera de rango en " + p + ".");
+    }
+    return v;
+  }
+
+  function validate(report) {
+    if (!isObject(report)) {
+      throw new ReportError("El informe debe ser un objeto JSON.");
+    }
+    const sv = report.schema_version;
+    if (typeof sv !== "string" || !VERSION_RE.test(sv)) {
+      const shown = sv === undefined ? "(ausente)" : (typeof sv === "string" ? sv : JSON.stringify(sv));
+      throw new ReportError("Versión de esquema no soportada: «" + shown + "» (se espera 1.x).");
+    }
+    const kind = need(report, "", "kind", "string");
+    if (kind !== "padel.match_report") {
+      throw new ReportError("No es un informe de partido (kind).");
+    }
+    const meta = need(report, "", "meta", "object");
+    need(meta, "/meta", "n_frames", "integer");
+    need(meta, "/meta", "duration_s", "number");
+    need(meta, "/meta", "fps", "number");
+    const params = need(meta, "/meta", "params", "object");
+    need(need(params, "/meta/params", "movement", "object"), "/meta/params/movement", "gate_speed", "number");
+    need(need(params, "/meta/params", "partners", "object"), "/meta/params/partners", "area_bias", "string");
+    need(need(params, "/meta/params", "positioning", "object"), "/meta/params/positioning", "min_dwell_s",
+      "number");
+
+    const players = need(report, "", "players", "object");
+    for (const pid of ["P1", "P2", "P3", "P4"]) {
+      const pp = "/players/" + pid;
+      const p = need(players, "/players", pid, "object");
+      need(p, pp, "team", "string");
+      const mv = need(p, pp, "movement", "object|null");
+      if (mv !== null) {
+        need(mv, pp + "/movement", "distance_m", "number");
+        need(mv, pp + "/movement", "mean_speed", "number|null");
+        need(mv, pp + "/movement", "max_speed", "number|null");
+      }
+      const zp = need(p, pp, "zone_pct", "object|null");
+      if (zp !== null) {
+        for (const z of ["net", "transition", "defense"]) {
+          need(zp, pp + "/zone_pct", z, "number|null");
+        }
+      }
+      const sh = need(p, pp, "shots", "object|null");
+      if (sh !== null) {
+        need(sh, pp + "/shots", "n_shots", "integer");
+        need(sh, pp + "/shots", "n_with_speed", "integer");
+        need(sh, pp + "/shots", "mean_speed_kmh", "number|null");
+        need(sh, pp + "/shots", "max_speed_kmh", "number|null");
+      }
+    }
+
+    const teams = need(report, "", "teams", "object");
+    for (const tid of ["T1", "T2"]) {
+      const tp = "/teams/" + tid;
+      const t = need(teams, "/teams", tid, "object");
+      const names = need(t, tp, "players", "array");
+      names.forEach(function (n, i) {
+        if (typeof n !== "string") {
+          throw new ReportError("Tipo no válido en " + tp + "/players/" + i + ": se esperaba cadena.");
+        }
+      });
+      const pa = need(t, tp, "partners", "object|null");
+      if (pa !== null) {
+        const sep = need(pa, tp + "/partners", "separation", "object");
+        need(sep, tp + "/partners/separation", "mean_m", "number|null");
+        need(pa, tp + "/partners", "area_m2", "number");
+      }
+      const po = need(t, tp, "positioning", "object|null");
+      if (po !== null) {
+        const pct = need(po, tp + "/positioning", "pct", "object");
+        for (const s of ["attack", "mixed", "defense"]) {
+          need(pct, tp + "/positioning/pct", s, "number|null");
+        }
+        need(po, tp + "/positioning", "transitions", "array");
+      }
+    }
+
+    const ball = need(report, "", "ball", "object");
+    const shots = need(ball, "/ball", "shots", "object|null");
+    if (shots !== null) {
+      need(shots, "/ball/shots", "n_hits", "integer");
+      need(shots, "/ball/shots", "n_unassigned", "integer");
+    }
+    const rallies = need(ball, "/ball", "rallies", "object|null");
+    if (rallies !== null) {
+      const list = need(rallies, "/ball/rallies", "rallies", "array");
+      list.forEach(function (r, i) {
+        const rp = "/ball/rallies/rallies/" + i;
+        if (!isObject(r)) {
+          throw new ReportError("Tipo no válido en " + rp + ": se esperaba objeto.");
+        }
+        need(r, rp, "start", "number");
+        need(r, rp, "end", "number");
+        need(r, rp, "n_hits", "integer");
+      });
+    }
+    need(report, "", "missing", "array");
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Render (se construye en un fragmento y sólo al final sustituye el contenido de #report)
+  // ------------------------------------------------------------------------------------------------------------
+
+  function el(tag, text, id) {
+    const e = document.createElement(tag);
+    if (text !== undefined && text !== null) {
+      e.textContent = text;
+    }
+    if (id) {
+      e.id = id;
+    }
+    return e;
+  }
+
+  function buildTable(id, header, rows) {
+    const table = el("table", null, id);
+    const thead = el("thead");
+    const htr = el("tr");
+    header.forEach(function (h) { htr.appendChild(el("th", h)); });
+    thead.appendChild(htr);
+    const tbody = el("tbody");
+    rows.forEach(function (r) {
+      const tr = el("tr");
+      r.forEach(function (c) { tr.appendChild(el("td", c)); });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function dig(node) {
+    // Valor anidado; null si un nodo intermedio es null (como `_get` de report_md).
+    let d = node;
+    for (let i = 1; i < arguments.length; i += 1) {
+      if (d === null) {
+        return null;
+      }
+      d = d[arguments[i]];
+    }
+    return d;
+  }
+
+  function buildReport(report) {
+    const meta = report.meta;
+    const prm = meta.params;
+    const frag = document.createDocumentFragment();
+
+    frag.appendChild(el("p", "Esquema " + report.schema_version + " · " + String(meta.n_frames) +
+      " fotogramas · " + fmt(meta.duration_s, "duration_s") + " s · " + fmt(meta.fps, "fps") + " fps",
+      "report-meta"));
+
+    // Jugadores
+    frag.appendChild(el("h2", "Jugadores"));
+    const prow = Object.keys(report.players).map(function (pid) {
+      const p = report.players[pid];
+      return [
+        pid, p.team,
+        fmt(dig(p.movement, "distance_m"), "distance_m"),
+        fmt(dig(p.movement, "mean_speed"), "mean_speed"),
+        fmt(dig(p.movement, "max_speed"), "max_speed"),
+        fmt(dig(p.zone_pct, "net"), "zone_pct"),
+        fmt(dig(p.zone_pct, "transition"), "zone_pct"),
+        fmt(dig(p.zone_pct, "defense"), "zone_pct")
+      ];
+    });
+    frag.appendChild(buildTable("players-table", MD.PLAYER_HEADER, prow));
+    frag.appendChild(el("p",
+      "Velocidades de jugador: horizontales en el suelo, estimadas del punto de apoyo suavizado; la distancia y la " +
+      "máxima no cuentan los desplazamientos más lentos que " + fmt(prm.movement.gate_speed, "gate_speed") +
+      " m/s (puerta de parada). Red / transición / fondo: % del tiempo con posición.", "players-note"));
+
+    // Parejas
+    frag.appendChild(el("h2", "Parejas"));
+    const trow = Object.keys(report.teams).map(function (tid) {
+      const t = report.teams[tid];
+      const pa = t.partners;
+      const po = t.positioning;
+      return [
+        tid, t.players.join(", "),
+        fmt(dig(pa, "separation", "mean_m"), "separation_mean_m"),
+        fmt(dig(pa, "area_m2"), "area_m2"),
+        fmt(dig(po, "pct", "attack"), "positioning_pct"),
+        fmt(dig(po, "pct", "mixed"), "positioning_pct"),
+        fmt(dig(po, "pct", "defense"), "positioning_pct"),
+        po === null ? MD.DASH : String(po.transitions.length)
+      ];
+    });
+    frag.appendChild(buildTable("teams-table", MD.TEAM_HEADER, trow));
+    let bias = "";
+    if (prm.partners.area_bias === "overestimate") {
+      bias = "Cobertura aproximada: área del casco convexo de las posiciones de los dos compañeros; con ruido de " +
+        "detección se sobrestima (sesgo de un solo signo). ";
+    }
+    frag.appendChild(el("p", bias +
+      "Ataque / mixto / defensa: % del tiempo con dato de los dos. Una transición exige que el estado nuevo dure " +
+      "al menos " + fmt(prm.positioning.min_dwell_s, "min_dwell_s") + " s; un estado de duración parecida puede " +
+      "contar o no según el ruido.", "teams-note"));
+
+    // Golpes
+    frag.appendChild(el("h2", "Golpes"));
+    const ball = report.ball;
+    if (ball.shots === null) {
+      frag.appendChild(el("p", MD.NO_EVENTS, "shots-unavailable"));
+    } else {
+      const srow = Object.keys(report.players).map(function (pid) {
+        const s = report.players[pid].shots;
+        return [
+          pid,
+          s === null ? MD.DASH : String(s.n_shots),
+          s === null ? MD.DASH : String(s.n_with_speed),
+          fmt(dig(s, "mean_speed_kmh"), "speed_kmh"),
+          fmt(dig(s, "max_speed_kmh"), "speed_kmh")
+        ];
+      });
+      frag.appendChild(buildTable("shots-table", MD.SHOT_HEADER, srow));
+      frag.appendChild(el("p", "Golpes sin asignar: " + String(ball.shots.n_unassigned) + " de " +
+        String(ball.shots.n_hits) + ". Velocidad de la pelota: horizontal media estimada entre el golpe y el " +
+        "evento siguiente (bote, pared o golpe); no es velocidad de salida ni 3D.", "shots-note"));
+    }
+
+    // Rallies
+    frag.appendChild(el("h2", "Rallies"));
+    let rallies = [];
+    if (ball.shots === null) {
+      frag.appendChild(el("p", MD.NO_EVENTS, "rallies-unavailable"));
+    } else if (ball.rallies === null) {
+      frag.appendChild(el("p", MD.NO_PRESENCE, "rallies-unavailable"));
+    } else {
+      rallies = ball.rallies.rallies;
+      const rrow = rallies.map(function (r, i) {
+        return [String(i + 1), formatNumber(r.start, 2), formatNumber(r.end, 2), String(r.n_hits)];
+      });
+      frag.appendChild(buildTable("rallies-table", RALLY_HEADER, rrow));
+    }
+    return { fragment: frag, rallies: rallies };
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Página
+  // ------------------------------------------------------------------------------------------------------------
+
+  const reportFile = document.getElementById("report-file");
+  const videoFile = document.getElementById("video-file");
+  const errorBox = document.getElementById("error");
+  const video = document.getElementById("video");
+  const videoError = document.getElementById("video-error");
+  const reportBox = document.getElementById("report");
+  const data = document.body.dataset;
+  data.reportLoads = "0";
+  data.videoLoads = "0";
+
+  let rallyTimes = [];   // [{start, end}] tal cual del JSON (nunca releídos del texto de las celdas)
+  let rallyRows = [];
+  let videoUrl = null;
+
+  function videoReady() {
+    return Boolean(video.currentSrc) && video.readyState >= 1;
+  }
+
+  function updateActive() {
+    const t = videoReady() ? video.currentTime : null;
+    rallyRows.forEach(function (tr, i) {
+      const on = t !== null && rallyTimes[i].start <= t && t < rallyTimes[i].end;
+      tr.classList.toggle("active", on);
+      if (on) {
+        tr.setAttribute("aria-current", "true");
+      } else {
+        tr.removeAttribute("aria-current");
+      }
+    });
+  }
+
+  function seekToRally(i) {
+    if (!videoReady()) {
+      return;
+    }
+    video.currentTime = rallyTimes[i].start;
+  }
+
+  function clearReport() {
+    reportBox.replaceChildren();
+    reportBox.hidden = true;
+    rallyTimes = [];
+    rallyRows = [];
+  }
+
+  function showError(message) {
+    clearReport();
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+    data.reportState = "error";
+  }
+
+  function showReport(report) {
+    const built = buildReport(report);
+    reportBox.replaceChildren(built.fragment);
+    reportBox.hidden = false;
+    errorBox.textContent = "";
+    errorBox.hidden = true;
+    rallyTimes = built.rallies.map(function (r) { return { start: r.start, end: r.end }; });
+    const table = document.getElementById("rallies-table");
+    rallyRows = table ? Array.prototype.slice.call(table.tBodies[0].rows) : [];
+    rallyRows.forEach(function (tr, i) {
+      tr.tabIndex = 0;
+      tr.addEventListener("click", function () { seekToRally(i); });
+      tr.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          seekToRally(i);
+        }
+      });
+    });
+    data.reportState = "ready";
+    updateActive();
+  }
+
+  function processText(text) {
+    try {
+      let report;
+      try {
+        report = JSON.parse(text);
+      } catch (e) {
+        throw new ReportError("No es un JSON válido: " + e.message);
+      }
+      validate(report);
+      showReport(report);
+    } catch (e) {
+      showError(e instanceof ReportError ? e.message : "No se puede mostrar el informe: " + e.message);
+    }
+  }
+
+  reportFile.addEventListener("change", function () {
+    const file = reportFile.files && reportFile.files[0];
+    if (!file) {
+      return;
+    }
+    file.text().then(processText, function () {
+      showError("No se puede leer el fichero del informe.");
+    }).then(function () {
+      reportFile.value = "";
+      data.reportLoads = String(Number(data.reportLoads) + 1);
+    });
+  });
+
+  videoFile.addEventListener("change", function () {
+    const file = videoFile.files && videoFile.files[0];
+    if (!file) {
+      return;
+    }
+    if (videoUrl) {
+      URL.revokeObjectURL(videoUrl);
+    }
+    videoError.hidden = true;
+    videoUrl = URL.createObjectURL(file);
+    video.src = videoUrl;
+    videoFile.value = "";
+  });
+
+  video.addEventListener("loadedmetadata", function () {
+    data.videoLoads = String(Number(data.videoLoads) + 1);
+    updateActive();
+  });
+  video.addEventListener("timeupdate", updateActive);
+  video.addEventListener("seeked", updateActive);
+  video.addEventListener("emptied", updateActive);
+  video.addEventListener("error", function () {
+    if (video.currentSrc) {
+      videoError.hidden = false;
+    }
+  });
+
+  window.PadelReportPlayer = { formatNumber: formatNumber };
+}());

@@ -34,6 +34,16 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Estado:** aceptada (T-003, ampliada en T-007).
 - **Decisión:** De la homografía del suelo se recupera la cámara completa (K con píxeles cuadrados y punto principal en el centro de la imagen, R, t), por lo que `calib.json` guarda también `image_size`. La trayectoria se explica como una cadena de arcos con sólo gravedad unidos por contactos con planos conocidos (suelo, cuatro paredes) o contactos "libres" (golpes junto a un jugador). Para instantes y planos fijos el ajuste es lineal con restricciones lineales; la segmentación es una búsqueda con aceptación por coste global (RSS/σ² + BIC). Motivo: en 2D no se distingue un bote de la pared del fondo cercano (ambos invierten el movimiento vertical en la imagen) y la posición del bote necesita precisión sub-fotograma (a 20 m/s la pelota recorre 0,67 m por fotograma). Alcance: la altura y la velocidad 3D del ajuste son **hipótesis internas** y no se publican (ADR-002 sigue vigente); se publican instante, tipo, pared y posición del contacto. Riesgos no cubiertos por el simulador: resistencia del aire y efecto, distorsión de lente, reflejos en el cristal, pelotas de otras pistas (ver T-027).
 - **Ampliación (T-007):** el punto de apoyo usa los tobillos a su altura (homografía + centro óptico, robusto a un punto principal desplazado) o, sin tobillos, el eje vertical del jugador por el punto de fuga de las verticales. Las calibraciones sin `image_size` siguen funcionando con el método antiguo (sesgado), con un aviso si la cámara no se puede recuperar.
+- **Ampliación (T-038):** sólo con bbox, el punto de apoyo se obtiene con una plantilla autosimulada (caja de
+  `w × BODY_DEPTH × h` alineada con la pista, tamaño reescalado con los lados no recortados, punto fijo sobre el corte
+  de la base), proyectada con una proyección híbrida: suelo con la homografía y sólo la dirección vertical de la cámara
+  recuperada. Sustituye a `_unclip` (cuerpo fijo de 1,8 × 0,7 m) y corrige roll, cámara oblicua y recortes. Un tobillo
+  usa el eje vertical que pasa por ese punto, en la fila v del tobillo. Con la cámara en esquina, eso deja ~6,5 cm de
+  media, un límite medido. Se descartó cortar con la y del tobillo en pista porque amplifica la zancada hasta 3×. Con
+  dos tobillos, el camino por defecto no cambia; la fusión de la altura
+  del tobillo con la base del bbox existe como opción (`fuse_bbox_base`, apagada por defecto, como `swap_geo` en
+  ADR-025 y `drag_k` en ADR-028) y se enciende sólo con medida en datos reales (T-039). Límites anotados: pala extendida
+  sólo con bbox (≈ 26 cm, el bbox no dice el lado) y guiñada del cuerpo.
 
 ## ADR-006 — Detector detrás de una interfaz; Ultralytics sólo como opción intercambiable
 
@@ -93,9 +103,18 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-009 — El marcador automático propone y un humano confirma
 
-- **Estado:** propuesta.
+- **Estado:** aceptada (diseño T-023, 2026-12-16; opción A del PO en el groom del 2026-12-16).
 - **Motivo:** viabilidad baja del ganador o marcador totalmente automático con una cámara
   (`CAPABILITY_MATRIX.md`). Es el patrón de padel_analyzer (diseño, no código).
+- **Concreción (T-023):** `padel.analytics.score` propone el marcador desde el JSON de puntos de T-022; marca «a
+  revisar» los puntos con ganador `unknown` (no suman hasta que una persona decide) y los de reglas de baja confianza
+  (`LOW_CONFIDENCE_RULES`: ganador por supuesto físico o golpe inferido); una persona corrige con un JSON (pareja o
+  anular por punto, validado contra su inicio) y el marcador se recalcula entero. Los cambios de lado del tracker sólo
+  generan incoherencias; la propuesta nunca se corrige sola. La interfaz de revisión es T-053.
+- **Límite medido:** los ganadores equivocados con regla normal (3,4 % en T-022 (b)) no se marcan y desalinean juegos
+  (83,8 % de juegos correctos con punto de oro y 77,1 % con ventaja tras revisar los marcados,
+  `docs/designs/T-023.md`). El PO fijó el umbral de T-023 en ≥ 75 % / ≥ 70 % (groom 2026-12-16, opción A); el 90 %
+  queda para una tarea que baje esos errores en T-022.
 
 ## ADR-010 — Métricas de tracking reimplementadas, no TrackEval como dependencia
 
@@ -189,7 +208,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-015 — GPU de la fase 0: RunPod (RTX 4090) en lugar del PC con la RTX 3080 (T-160)
 
-- **Estado:** **aceptada** (decisión humana del 2026-11-30).
+- **Estado:** **aceptada** (decisión humana del 2026-11-30); **sustituida en parte por ADR-032** (2026-12-17): B-01 y
+  B-03 pueden medirse en el PC con la RTX 3080.
 - **Contexto:** `GPU_EXECUTION.md` diseñaba la cola `gpuq` sobre el PC con la RTX 3080 en WSL2 (opciones de red
   A/B/C, inventario T-160) y dejaba RunPod como destino alternativo de la misma cola. El usuario prefiere
   RunPod para probar más rápido, sin preparar el PC.
@@ -606,3 +626,137 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar la excepción del invariante; las decisiones tomadas con ella se revisan con datos
   `valid`.
 - **Evidencia:** escenarios SC-v5 y SC-m2 de `docs/designs/T-259.md`.
+
+## ADR-028 — Arrastre del aire conocido y linealizado por tramo en la cadena de arcos, apagado por defecto (T-027)
+
+- **Estado:** aceptada (diseño T-027, 2026-12-15; el PO eligió la opción A en el groom del 2026-12-15 y el criterio
+  (c) de T-027 en el ROADMAP prescribe ya este arreglo). Amplía ADR-005 («arcos con sólo gravedad») y se apoya en
+  ADR-012. (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** con arrastre cuadrático realista en el simulador (Cd 0,55, 57 g, 6,5 cm, ρ 1,2 → k = 0,0192 m⁻¹) el
+  detector de T-003 cae a ~55 % de botes y ~95 falsos positivos en 80 golpes. Una aceleración horizontal libre por
+  tramo recupera los botes pero no es identificable frente a la pared del fondo lejano: paredes 79–82 % y 16–17 FP
+  (medido con prototipo, tabla en el diseño).
+- **Decisión:** el ajuste admite un arrastre conocido `EventParams.drag_k` (0 por defecto). En cada tramo la rapidez
+  se aproxima por su media ŝ (Simpson, con el ajuste anterior) y v̇ = −k·ŝ·v − g·ẑ, que es lineal y tiene solución
+  cerrada: sin incógnitas nuevas (BIC y grados de libertad iguales). Se itera ŝ dos veces dentro de un núcleo numba
+  nuevo con su referencia numpy; el núcleo de main no se toca y con `drag_k = 0` el detector es el de main bit a bit.
+  k vive en `padel.court` (`BALL_DRAG_K`), no en `padel.sim`. Se publica lo mismo que en ADR-005: ŝ y c son internas.
+- **Alternativas descartadas:** aceleración libre horizontal o 3D por tramo (absorbe `back_far`), arrastre conocido
+  más aceleración libre (ídem), arrastre exacto no lineal (ajuste iterativo no lineal, más CPU y sin solución cerrada).
+- **Consecuencias:** supone k conocido. Medido con k del modelo a ±25 % del real: botes ≥ 95 % y paredes ≥ 85 %, pero
+  12–15 FP. Encenderlo por defecto exige medida con vídeo real (tarea nueva al cerrar T-027). CPU medida 0,33–0,37 s
+  por golpe con arrastre (≤ 0,5 de T-028).
+- **Cómo revertirla:** `drag_k = 0` (ya es el defecto); quitar `fit_chain_drag_kernel` y su despacho.
+- **Evidencia:** tabla «Base medida: prototipo del TL» y escenarios SC5–SC10 de `docs/designs/T-027.md`; cifras
+  definitivas en `docs/progress/T-027.md`.
+
+## ADR-029 — Reproductor web estático abierto desde `file://`; Playwright sólo en el extra `e2e` (T-053)
+
+- **Estado:** aceptada (diseño T-053, 2026-12-16). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** el informe JSON de T-015 necesita verse junto al vídeo del partido sin servidor (fase personal), sin
+  dependencias de ejecución nuevas y sin red. La CLI que sirva la página es de T-033; la revisión del marcador
+  (ADR-009) irá encima de esta página.
+- **Decisión:** página estática propia en `web/report_player/` (HTML, JS clásico y CSS, sin framework, sin build,
+  sin CDN) que se abre desde `file://`: el informe y el vídeo entran por `<input type="file">` (nunca `fetch`), el
+  vídeo por URL `blob:`. Sólo lee el JSON y formatea como `report_md` (mismos decimales, coma, «—» ⇔ `null`, mismo
+  redondeo que `format` de Python). Los tests de navegador usan `playwright` (Apache-2.0) sin el plugin
+  `pytest-playwright`, en un extra `[e2e]` propio (ni `dependencies` ni `dev`: CI no lo instala), con
+  `@pytest.mark.e2e` y fuera del gate; un test sin navegador sí del gate fija lo comprobable sin Chromium (sin URL
+  http(s), sin API de red, constantes de formato iguales a `report_md`).
+- **Alternativas descartadas:** framework con build (React/Vite: dependencias de Node y paso de compilación);
+  módulos ES (Chromium los bloquea desde `file://` por CORS); `fetch` del JSON (mismo bloqueo); servir con
+  `http.server` (es T-033); `pytest-playwright` (arrastra `pytest-base-url` y `python-slugify` → `text-unidecode`, con
+  licencia a auditar, por fixtures que caben en 30 líneas); Selenium (driver aparte).
+- **Consecuencias:** CI no corre los e2e: QA los corre con `.venv/bin/pytest -m e2e` y la deriva de formato frente a
+  `report_md` la vigila en el gate el test de constantes; Chromium se descarga fuera del repo con
+  `.venv/bin/playwright install chromium` (sin él, los e2e fallan, nunca se saltan). Si `report_md` cambia una
+  cabecera, un decimal o una frase fija, el gate obliga a cambiar la página en el mismo PR.
+- **Cómo revertirla:** borrar `web/report_player/`, sus tests y el extra `e2e`; nada del análisis depende de ella.
+- **Evidencia:** escenarios SC-G1–SC-G5 y SC-A1–SC-C4 de `docs/designs/T-053.md`.
+
+## ADR-030 — Cortes de vídeo por rally: etapa de exportación con ffmpeg re-codificando (T-264)
+
+- **Estado:** aceptada (diseño T-264, 2026-12-16). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** se quiere un clip por rally con margen, a ±1 fotograma, sin romper la separación detect / analyze
+  (el análisis no abre vídeo) y sin dependencias nuevas.
+- **Decisión:** módulo `padel.clips` fuera de `analytics`/`tracking` (etapa de exportación: lee los rallies ya
+  segmentados y el vídeo; `analytics` nunca lo importa). Fotograma de un instante = `floor(t·fps + ½)` con el fps
+  exacto de `probe`; longitud del vídeo con `ffprobe -count_packets` (sólo demuxa). Cada clip con el binario `ffmpeg`
+  del sistema (ADR-014): búsqueda de entrada a medio fotograma antes del primero, `-frames:v` exacto, re-codificado
+  (`libx264` por defecto, configurable) y audio opcional recortado con `atrim`; argv en lista, sin shell, con `cwd`
+  en el directorio de salida; tras cada clip se comprueba su número de fotogramas. Índice `clips.json` determinista
+  (sin hora, host ni la ruta de salida) con la orden exacta de cada clip; sin ffmpeg se escribe sólo el plan.
+- **Alternativas descartadas:** `-c copy` (empieza en el fotograma clave anterior: no cumple ±1); filtro
+  `select=between(n,…)` (decodifica desde el principio en cada clip: inviable en un partido de 90 min); PyAV u OpenCV
+  (dependencia nueva, ADR-014); `-t` para recortar el audio (perdía el último fotograma de vídeo, medido).
+- **Consecuencias:** cortar re-codifica (CPU, segundos por clip a 1080p) y exige un ffmpeg ≥ 5.1 con el codificador
+  pedido; `libx264` es GPL dentro del binario, que no se enlaza: su licencia se revisa al empaquetar (ADR-014).
+- **Cómo revertirla:** borrar `padel.clips`, `count_frames`, el subcomando `padel clips` y sus tests; nada del
+  análisis depende de ellos.
+- **Evidencia:** sonda del diseño (32/32 cortes exactos a 25 y 30000/1001 fps) y escenarios SC1–SC7 de
+  `docs/designs/T-264.md`.
+
+## ADR-031 — Distorsión radial de la lente: modelo de división de un parámetro y homografías en el espacio sin distorsión (T-269)
+
+- **Estado:** aceptada (diseño T-269, 2026-12-17). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** la cámara gran angular de un club curva las líneas de la pista; la homografía plana deja 36 cm de
+  error de reproyección con 10 clics. Un prototipo del usuario con un modelo de división de un parámetro lo bajó a
+  10 cm. Hace falta un modelo de lente sin OpenCV en el núcleo y sin romper ninguna calibración existente.
+- **Decisión:** `CourtCalibration` gana `k1: float = 0.0`. Modelo de división con centro `c = (W/2, H/2)` (el mismo
+  punto principal que supone `camera()`) y radio normalizado por la media diagonal `s = hypot(W, H)/2`:
+  `p_u = c + (p_d − c)/(1 + k1·r_d²)`, `r_d = |p_d − c|/s`; la inversa es cerrada (raíz estable de una cuadrática), sin
+  iteraciones. Una sola implementación (`undistort_points`/`distort_points` en `court.py`) compartida por la
+  calibración y por `padel.sim` (ground truth). Las homografías y la cámara derivada viven en el espacio **sin
+  distorsión**; `to_court` quita la distorsión antes de `H_img2court` y `to_image` la pone después de `H_court2img`.
+  `|k1| < 1` (toda la imagen, `r_d ≤ 1`, queda en la rama monótona) y `k1 ≠ 0` exige `image_size`. Con `k1 == 0` el
+  código toma el camino de antes sin una sola operación más (bit a bit igual). `k1` se ajusta en `from_points
+  (distortion=True)` minimizando el error medio de reproyección en píxeles (escalar acotado; `H` por DLT para cada
+  `k1`) y sólo se queda si mejora la validación dejando uno fuera frente a `k1 = 0`; si no, `k1 = 0` (calibración
+  idéntica a la de la homografía sola).
+- **Alternativas descartadas:** OpenCV `calibrateCamera` / modelo de Brown-Conrady (dependencia de ejecución en el
+  núcleo, varios coeficientes no identificables con 6–12 clics de un plano); polinomio `1 + k·r²` en el sentido
+  directo (su inversa necesita iterar); objetivo en metros como el prototipo (pesa de más las esquinas lejanas, donde
+  1 px son muchos cm: más varianza en `k1` medida en la sonda); quedarse siempre con el `k1` ajustado (con `k1 = 0`
+  en la cámara empeoraba el suelo > 0,5 cm en 5 de 50 semillas, frente a 2 de 50 con la selección).
+- **Consecuencias:** quien aplique `H_img2court`, `H_court2img` o `camera()` directamente a píxeles reales está mal
+  con `k1 ≠ 0`: hoy lo hacen el tracker de jugadores (`_ground_P`, `_template_bbox`), la pelota (`calib.camera()` en
+  `ball.py`, `ball_events.py`), `bench/b02` y el refinado/monitor de T-111. T-269 no los adapta: el refinado y el
+  monitor fallan cerrados con `k1 ≠ 0`, y el resto queda para tareas propuestas en `docs/designs/T-269.md`. La CLI
+  lo avisa al escribir un `k1 ≠ 0`. Un `calib.json` con `k1` sólo vale para su resolución (`c` y `s` dependen de ella).
+- **Cómo revertirla:** no pasar `--distortion` (o poner `k1 = 0` en el `calib.json`) devuelve el comportamiento
+  anterior; quitar el campo y las dos funciones no toca nada más.
+- **Evidencia:** sondas del diseño en `docs/designs/T-269.md` (cámara de T-034 con `k1 = −0,45`: suelo 2,2–3,7 cm
+  con corrección frente a 33,9–35,4 cm sin ella; ida y vuelta 5·10⁻¹³ px) y escenarios SC1–SC10.
+
+## ADR-032 — B-01 y B-03 en el PC propio con la RTX 3080 (Windows nativo, SSH por Tailscale); B-04 sigue en RunPod
+
+- **Estado:** **aceptada** (decisión humana del 2026-12-17). Sustituye en parte a ADR-015.
+- **Contexto:** ADR-015 llevó toda la GPU de la fase 0 a RunPod y aplazó el PC. T-162 (el despliegue de `gpuq` en el
+  pod) sigue `[~]`, y con ella T-134 (B-01) y T-140 (B-03). El 2026-12-16/17 el usuario detectó jugadores en dos
+  vídeos propios con su RTX 3080 (RF-DETR M a ~70 fps sobre 1080p) y dejó el PC accesible desde el Mac: OpenSSH de
+  Windows, puerto 22 abierto sólo a la red de Tailscale (`100.64.0.0/10`), acceso sólo con la clave del Mac y sin
+  contraseña, y el PC sin suspensión mientras está enchufado.
+- **Decisión:**
+  - Host `pc3080`: el PC del usuario con la **RTX 3080 de 10 GB**, **Windows nativo** (no WSL2), alcanzado desde el
+    Mac por **SSH sobre Tailscale**. El nombre del equipo, el usuario y las rutas viven en la configuración remota
+    ignorada por git, nunca en el repo.
+  - **B-01 (T-134) y B-03 (T-140)** pueden medirse en `pc3080`, con `host: pc3080` en el resultado
+    (`BENCHMARK_PROTOCOL.md`). Son benchmarks de **precisión**: la GPU no cambia AP ni F1 (salvo la variación numérica
+    que el protocolo ya admite), sólo el tiempo. Los de entrenamiento (B-03) ajustan el lote a 10 GB de VRAM y lo
+    anotan.
+  - **B-04 (T-135) sigue en la RTX 4090 de RunPod** (ADR-015): mide velocidad, que depende de la tarjeta.
+  - **Sin `gpuq` en el PC** en esta fase: un trabajo a la vez, lanzado por SSH por un script versionado (T-272) que
+    el bucle ejecuta con `.venv/bin/python` (sin `ssh` directo). Si el PC está apagado o no responde, el paso termina
+    `blocked` con el motivo; nada se reintenta solo ni se reencola.
+  - **Sin presupuesto:** el PC no tiene coste por hora (`eur_per_gpu_hour = 0` en el resultado).
+  - **Datos en el PC:** PadelVic, PadelTracker100 y las grabaciones propias pueden estar en el PC (ya lo permitía
+    «sólo en el Mac y el PC propios» de `DATASET_INVENTORY.md`). El régimen de licencia no cambia: todo modelo o cifra
+    derivada de PadelVic o de fotogramas de PT100 sigue siendo `research_only`.
+- **Alternativas descartadas:** esperar a T-162 (bloqueada desde el 2026-12-02 y con coste por hora); WSL2 con
+  Tailscale dentro (opción A de `GPU_EXECUTION.md`: más piezas que mantener para un trabajo a la vez); mover también
+  B-04 al PC (sus cifras no valdrían para el producto en la nube).
+- **Consecuencias:** T-134 y T-140 dejan de depender de T-162 y pasan a depender de T-272 (runner del PC y PadelVic
+  descargado). T-135 sigue dependiendo de T-162. Las cifras de VRAM de B-01/B-03 son las de 10 GB: un modelo que no
+  cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
+- **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
+  siguen siendo válidos porque declaran su host.

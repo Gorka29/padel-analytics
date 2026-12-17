@@ -9,14 +9,27 @@ proyectar directamente: ver tracking/ball.py.
 from __future__ import annotations
 
 import json
+import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 
 G = 9.81  # m/s², gravedad
+
+
+def ball_drag_k(cd: float = 0.55, mass: float = 0.057, diameter: float = 0.065, rho: float = 1.2) -> float:
+    """Coeficiente k (m⁻¹) del arrastre cuadrático del aire: a = −k·|v|·v, con k = ρ·Cd·A / (2m).
+
+    Valores por defecto de una pelota de pádel (Cd 0,55, 57 g, 6,5 cm) en aire a 1,2 kg/m³: k ≈ 0,0192 m⁻¹
+    (decelera 1,9 / 7,7 / 17,3 m/s² a 10 / 20 / 30 m/s). Constante conocida compartida por el simulador y por el
+    modelo de arcos opcional de `ball_events` (T-027, ADR-028), como la gravedad."""
+    return rho * cd * math.pi * (diameter / 2.0) ** 2 / (2.0 * mass)
+
+
+BALL_DRAG_K = ball_drag_k()  # m⁻¹
 ANKLE_HEIGHT = 0.08  # m: altura típica del tobillo (keypoints COCO 15/16) sobre el suelo
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0
@@ -150,6 +163,50 @@ def ground_error_per_px(img: np.ndarray, court: np.ndarray, H: np.ndarray, n: in
     return out if np.isfinite(out) else float("inf")
 
 
+def _lens_frame(uv, image_size: tuple[int, int]) -> tuple[np.ndarray, np.ndarray, float]:
+    """Puntos (N, 2), centro de la imagen y escala `s = hypot(W, H)/2` del modelo radial."""
+    w, h = image_size
+    c = np.array([w / 2.0, h / 2.0])
+    s = math.hypot(w, h) / 2.0
+    return np.atleast_2d(np.asarray(uv, dtype=float)), c, s
+
+
+def undistort_points(uv, k1: float, image_size: tuple[int, int]) -> np.ndarray:
+    """Píxel real → píxel sin distorsión (modelo radial de un coeficiente, ADR-031).
+
+    Centro `c = (W/2, H/2)`, escala `s = hypot(W, H)/2` y `d = (p − c)/s`; `p_u = c + s·d/(1 + k1·|d|²)`.
+    Sólo es válido en la rama monótona (`1 + k1·r_d² > 0` y `1 − k1·r_d² > 0`): fuera devuelve `NaN`, nunca
+    extrapola. Con `k1 == 0.0` devuelve la entrada sin aritmética (bit a bit)."""
+    if k1 == 0.0:
+        return np.atleast_2d(np.asarray(uv, dtype=float))
+    p, c, s = _lens_frame(uv, image_size)
+    d = (p - c) / s
+    r2 = (d ** 2).sum(axis=1, keepdims=True)
+    den = 1.0 + k1 * r2
+    ok = (den > 0.0) & (1.0 - k1 * r2 > 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = c + s * d / den
+    return np.where(ok, out, np.nan)
+
+
+def distort_points(uv, k1: float, image_size: tuple[int, int]) -> np.ndarray:
+    """Píxel sin distorsión → píxel real: inversa cerrada de `undistort_points` (ADR-031).
+
+    Raíz estable de `k1·r_u·r_d² − r_d + r_u = 0`: `r_d = 2·r_u / (1 + √(1 − 4·k1·r_u²))`. Con discriminante
+    negativo (sólo `k1 > 0`) devuelve `NaN`. Con `k1 == 0.0` devuelve la entrada sin aritmética (bit a bit)."""
+    if k1 == 0.0:
+        return np.atleast_2d(np.asarray(uv, dtype=float))
+    p, c, s = _lens_frame(uv, image_size)
+    d = (p - c) / s
+    r2 = (d ** 2).sum(axis=1, keepdims=True)
+    disc = 1.0 - 4.0 * k1 * r2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        root = np.sqrt(disc)
+        ratio = 2.0 / (1.0 + root)  # r_d / r_u (con r_u = 0 vale 1, sin dividir)
+        out = c + s * d * ratio
+    return np.where(disc >= 0.0, out, np.nan)
+
+
 @dataclass
 class PinholeCamera:
     """Cámara completa (intrínsecos y pose) en coordenadas de pista, derivada de la calibración.
@@ -230,24 +287,136 @@ def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float
     return PinholeCamera(K=K, R=R, t=t, C=C)
 
 
+K1_BOUND = 0.9  # cota del ajuste escalar de k1 (el modelo exige |k1| < 1)
+MIN_POINTS_DISTORTION = 6  # con 4 el coste es idénticamente 0; con 5 la validación deja pliegues de 4
+WARN_MAX_R_D = 0.5  # aviso si el clic más alejado del centro queda por debajo de este radio normalizado
+
+
+def _radial_cost(img: np.ndarray, court: np.ndarray, k: float, image_size: tuple[int, int]) -> float:
+    """Error medio de reproyección (px) de los clics con distorsión `k`: homografía sobre los puntos sin
+    distorsión, vuelta a la imagen real. `inf` si el ajuste falla o no es finito."""
+    try:
+        with np.errstate(all="ignore"):
+            H = fit_homography(undistort_points(img, k, image_size), court)
+            back = distort_points(apply_homography(np.linalg.inv(H), court), k, image_size)
+            e = float(np.linalg.norm(back - img, axis=1).mean())
+    except (ValueError, np.linalg.LinAlgError):
+        return float("inf")
+    return e if np.isfinite(e) else float("inf")
+
+
+def _fit_k1(img: np.ndarray, court: np.ndarray, image_size: tuple[int, int]) -> float:
+    """`k` que minimiza el error de reproyección en píxeles (ajuste escalar acotado, ~1 ms)."""
+    from scipy.optimize import minimize_scalar  # perezoso: court.py lo importa todo el análisis
+
+    res = minimize_scalar(lambda k: _radial_cost(img, court, float(k), image_size),
+                          bounds=(-K1_BOUND, K1_BOUND), method="bounded", options={"xatol": 1e-4})
+    return float(res.x)
+
+
+def ground_error_per_px_radial(img: np.ndarray, court: np.ndarray, H: np.ndarray, k1: float,
+                               image_size: tuple[int, int], n: int = 50, seed: int = 0) -> float:
+    """Como `ground_error_per_px` pero con distorsión: en cada tirada con 1 px de ruido en los clics se
+    reajustan `k1` y `H`, y la rejilla de pista (llevada a la imagen real con el `k1`/`H` dados) se devuelve a
+    la pista con el ajuste ruidoso. `inf` si algo no es finito."""
+    grid = np.array([(x, y) for x in np.linspace(0, COURT_WIDTH, 11) for y in np.linspace(0, COURT_LENGTH, 21)])
+    with np.errstate(all="ignore"):
+        grid_img = distort_points(apply_homography(np.linalg.inv(H), grid), k1, image_size)
+    if not np.isfinite(grid_img).all():
+        return float("inf")
+    rng = np.random.default_rng(seed)
+    errs = []
+    for _ in range(n):
+        noisy = img + rng.normal(0.0, 1.0, img.shape)
+        try:
+            kn = _fit_k1(noisy, court, image_size)
+            with np.errstate(all="ignore"):
+                Hn = fit_homography(undistort_points(noisy, kn, image_size), court)
+                back = apply_homography(Hn, undistort_points(grid_img, kn, image_size))
+        except (ValueError, np.linalg.LinAlgError):
+            return float("inf")
+        errs.append(np.linalg.norm(back - grid, axis=1).mean())
+    out = float(np.mean(errs))
+    return out if np.isfinite(out) else float("inf")
+
+
+def _loo_radial(img: np.ndarray, court: np.ndarray, image_size: tuple[int, int]) -> tuple[float, float, int]:
+    """Validación dejando un clic fuera: error medio (px) del clic omitido con corrección (ajustando `k` y `H`
+    con los demás) y con la homografía sola, y nº de pliegues válidos. Un pliegue donde alguno de los dos
+    ajustes falla se excluye de las dos medias."""
+    with_k, plain = [], []
+    for i in range(len(img)):
+        keep = np.arange(len(img)) != i
+        try:
+            ki = _fit_k1(img[keep], court[keep], image_size)
+            with np.errstate(all="ignore"):
+                Hk = fit_homography(undistort_points(img[keep], ki, image_size), court[keep])
+                pk = distort_points(apply_homography(np.linalg.inv(Hk), court[i:i + 1]), ki, image_size)[0]
+                Hp = fit_homography(img[keep], court[keep])
+                pp = apply_homography(np.linalg.inv(Hp), court[i:i + 1])[0]
+        except (ValueError, np.linalg.LinAlgError):
+            continue
+        ek, ep = float(np.linalg.norm(pk - img[i])), float(np.linalg.norm(pp - img[i]))
+        if np.isfinite(ek) and np.isfinite(ep):
+            with_k.append(ek)
+            plain.append(ep)
+    if not with_k:
+        return float("nan"), float("nan"), 0
+    return float(np.mean(with_k)), float(np.mean(plain)), len(with_k)
+
+
+@dataclass(frozen=True)
+class RadialFit:
+    """Diagnóstico del ajuste de `k1` (T-269): no se persiste. Errores de reproyección en píxeles (`*_px`) o
+    metros (`*_m`); `loo_*` es la validación dejando un clic fuera sobre `n_folds` pliegues válidos."""
+
+    k1: float  # el elegido (0.0 si la validación no mejora)
+    k1_fit: float  # el que minimiza el error de reproyección con todos los clics
+    reproj_px: float  # error en px del modelo elegido
+    reproj_px_plain: float  # error en px de la homografía sola
+    reproj_m_plain: float  # error en metros de la homografía sola
+    loo_px: float  # validación dejando uno fuera con `k_fit` (nan sin pliegues)
+    loo_px_plain: float  # lo mismo con la homografía sola
+    n_folds: int
+    max_r_d: float  # radio normalizado del clic más alejado del centro (1 = esquina de la imagen)
+
+
 @dataclass
 class CourtCalibration:
-    """Relación imagen↔pista para una cámara fija concreta."""
+    """Relación imagen↔pista para una cámara fija concreta.
+
+    Con `k1 ≠ 0` (T-269, ADR-031) `to_court`/`to_image` quitan/ponen la distorsión radial de la lente y
+    `H_img2court`/`H_court2img`/`camera()` viven en el espacio SIN distorsión: no se aplican a píxeles reales."""
 
     H_img2court: np.ndarray
     reprojection_error_m: float = 0.0
     image_size: tuple[int, int] | None = None  # (ancho, alto) en píxeles; necesario para camera()
     # error medio en el suelo (m, sobre toda la pista) si los clics tuvieran 1 px de error
     ground_error_1px_m: float | None = None
+    k1: float = 0.0  # coeficiente radial adimensional (centro y escala de `undistort_points`); 0 = sin lente
+    radial_fit: RadialFit | None = field(default=None, compare=False, repr=False)  # diagnóstico, no se persiste
+
+    def __post_init__(self) -> None:
+        k = float(self.k1)
+        if not math.isfinite(k) or abs(k) >= 1.0:
+            raise ValueError(f"k1 debe ser finito con |k1| < 1 (recibido {self.k1!r})")
+        if k != 0.0 and self.image_size is None:
+            raise ValueError("k1 ≠ 0 necesita image_size (centro y escala de la distorsión)")
+        self.k1 = k
 
     @property
     def H_court2img(self) -> np.ndarray:
+        """Pista → imagen SIN distorsión (con `k1 ≠ 0`; `to_image` añade la distorsión)."""
         return np.linalg.inv(self.H_img2court)
 
     @classmethod
     def from_points(
-        cls, image_points: dict[str, tuple[float, float]], image_size: tuple[int, int] | None = None
+        cls, image_points: dict[str, tuple[float, float]], image_size: tuple[int, int] | None = None,
+        distortion: bool = False,
     ) -> CourtCalibration:
+        """Calibra con clics sobre puntos de referencia. Con `distortion=True` (T-269, ADR-031) ajusta además
+        `k1` (≥ 6 puntos e `image_size`) y lo conserva sólo si la validación dejando uno fuera mejora; si no,
+        `k1 = 0` y el resultado es el mismo que con `distortion=False`. `radial_fit` guarda el diagnóstico."""
         names = [n for n in image_points if n in REFERENCE_POINTS]
         unknown = set(image_points) - set(REFERENCE_POINTS)
         if unknown:
@@ -258,6 +427,17 @@ class CourtCalibration:
             raise ValueError(
                 f"Puntos de calibración degenerados: {sorted(names)} no incluyen 4 puntos sin 3 alineados "
                 "en la pista (p. ej. todos en la misma línea). Usa al menos las 4 esquinas.")
+        radial = None
+        if distortion:
+            if image_size is None:
+                raise ValueError("distortion=True necesita image_size (centro y escala de la distorsión)")
+            if len(court) < MIN_POINTS_DISTORTION:
+                raise ValueError(
+                    f"Ajustar la distorsión necesita al menos {MIN_POINTS_DISTORTION} puntos (hay {len(court)}): "
+                    "con menos, la homografía absorbe cualquier k1 y no se puede validar.")
+            radial = cls._select_radial(img, court, image_size)
+            if radial.k1 != 0.0:
+                return cls._from_radial(img, court, image_size, radial)
         H = fit_homography(img, court)
         err = float(np.mean(np.linalg.norm(apply_homography(H, img) - court, axis=1)))
         sens = ground_error_per_px(img, court, H)
@@ -273,15 +453,76 @@ class CourtCalibration:
                 f"Calibración poco fiable: 1 px de error en los clics da {sens * 100:.0f} cm de error medio "
                 f"en el suelo (> {WARN_GROUND_ERROR_M * 100:.0f} cm). Usa puntos repartidos por toda la "
                 f"pista (las 4 esquinas y los de la red/saque).", stacklevel=2)
-        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size, ground_error_1px_m=sens)
+        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size, ground_error_1px_m=sens,
+                   radial_fit=radial)
+
+    @staticmethod
+    def _select_radial(img: np.ndarray, court: np.ndarray, image_size: tuple[int, int]) -> RadialFit:
+        """Ajusta `k` y decide por validación dejando uno fuera si se queda (estrictamente mejor) o vale 0."""
+        H0 = fit_homography(img, court)
+        with np.errstate(all="ignore"):
+            plain_px = float(np.linalg.norm(apply_homography(np.linalg.inv(H0), court) - img, axis=1).mean())
+        plain_m = float(np.mean(np.linalg.norm(apply_homography(H0, img) - court, axis=1)))
+        k_fit = _fit_k1(img, court, image_size)
+        fit_px = _radial_cost(img, court, k_fit, image_size)
+        if not np.isfinite(fit_px):
+            raise ValueError("No se pudo ajustar la distorsión: la homografía falla con cualquier k1")
+        loo_k, loo_p, folds = _loo_radial(img, court, image_size)
+        keep = folds > 0 and loo_k < loo_p
+        w, h = image_size
+        max_r_d = float((np.linalg.norm(img - np.array([w / 2.0, h / 2.0]), axis=1) / (math.hypot(w, h) / 2.0)).max())
+        if abs(k_fit) > K1_BOUND - 0.001:
+            warnings.warn("k1 en la cota del ajuste: ¿distorsión mayor que el modelo o clics erróneos?",
+                          stacklevel=4)
+        if max_r_d < WARN_MAX_R_D:
+            warnings.warn(
+                f"Los clics no llegan cerca del borde de la imagen (el más alejado está a r={max_r_d:.2f} del "
+                f"centro, 1 = esquina): k1 poco determinado.", stacklevel=4)
+        if not keep:
+            what = (f"{loo_k:.2f} px frente a {loo_p:.2f} px" if folds > 0 else "sin pliegues válidos")
+            warnings.warn(f"La corrección de distorsión no mejora la validación ({what}): se guarda k1 = 0",
+                          stacklevel=4)
+        return RadialFit(k1=k_fit if keep else 0.0, k1_fit=k_fit, reproj_px=fit_px if keep else plain_px,
+                         reproj_px_plain=plain_px, reproj_m_plain=plain_m, loo_px=loo_k, loo_px_plain=loo_p,
+                         n_folds=folds, max_r_d=max_r_d)
+
+    @classmethod
+    def _from_radial(cls, img: np.ndarray, court: np.ndarray, image_size: tuple[int, int],
+                     radial: RadialFit) -> CourtCalibration:
+        k1 = radial.k1
+        H = fit_homography(undistort_points(img, k1, image_size), court)
+        err = float(np.mean(np.linalg.norm(apply_homography(H, undistort_points(img, k1, image_size)) - court,
+                                           axis=1)))
+        sens = ground_error_per_px_radial(img, court, H, k1, image_size)
+        if not np.isfinite(sens):
+            raise ValueError("Puntos de calibración degenerados: la calibración con distorsión no es estable "
+                             "ante 1 px de ruido.")
+        if err > WARN_REPROJECTION_M:
+            warnings.warn(
+                f"Los clics de calibración no encajan entre sí: error de reproyección medio {err * 100:.0f} cm "
+                f"(> {WARN_REPROJECTION_M * 100:.0f} cm). ¿Algún punto repetido o con el nombre cambiado?",
+                stacklevel=3)
+        if sens > WARN_GROUND_ERROR_M:
+            warnings.warn(
+                f"Calibración poco fiable: 1 px de error en los clics da {sens * 100:.0f} cm de error medio "
+                f"en el suelo (> {WARN_GROUND_ERROR_M * 100:.0f} cm). Usa puntos repartidos por toda la "
+                f"pista (las 4 esquinas y los de la red/saque).", stacklevel=3)
+        return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size, ground_error_1px_m=sens,
+                   k1=k1, radial_fit=radial)
 
     @classmethod
     def load(cls, path: str | Path) -> CourtCalibration:
         data = json.loads(Path(path).read_text())
         size = tuple(data["image_size"]) if data.get("image_size") else None
+        k1 = data.get("k1", 0.0)
+        if isinstance(k1, bool) or not isinstance(k1, (int, float)) or not math.isfinite(k1):
+            raise ValueError(f"k1 del calib.json debe ser un número finito (recibido {k1!r})")
         if "H_img2court" in data:
             return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size,
-                       data.get("ground_error_1px_m"))
+                       data.get("ground_error_1px_m"), k1=float(k1))
+        if k1 != 0.0:
+            raise ValueError("calib.json con image_points y k1 ≠ 0: la distorsión no se ajusta al cargar; "
+                             "usa `padel calib fit --distortion`")
         return cls.from_points({k: tuple(v) for k, v in data["image_points"].items()}, size)
 
     def save(self, path: str | Path) -> None:
@@ -292,19 +533,28 @@ class CourtCalibration:
                     "reprojection_error_m": self.reprojection_error_m,
                     "image_size": list(self.image_size) if self.image_size else None,
                     "ground_error_1px_m": self.ground_error_1px_m,
+                    "k1": float(self.k1),
                 },
                 indent=2,
             )
         )
 
     def to_court(self, uv) -> np.ndarray:
-        return apply_homography(self.H_img2court, uv)
+        """Píxel real → pista (m). Con `k1 ≠ 0` quita la distorsión antes de la homografía (`NaN` fuera de la
+        rama monótona del modelo)."""
+        if self.k1 == 0.0:
+            return apply_homography(self.H_img2court, uv)
+        return apply_homography(self.H_img2court, undistort_points(uv, self.k1, self.image_size))
 
     def to_image(self, xy) -> np.ndarray:
-        return apply_homography(self.H_court2img, xy)
+        """Pista (m) → píxel real; con `k1 ≠ 0` pone la distorsión después de la homografía."""
+        if self.k1 == 0.0:
+            return apply_homography(self.H_court2img, xy)
+        return distort_points(apply_homography(self.H_court2img, xy), self.k1, self.image_size)
 
     def camera(self) -> PinholeCamera:
-        """Cámara completa suponiendo el punto principal en el centro de la imagen."""
+        """Cámara completa suponiendo el punto principal en el centro de la imagen. Con `k1 ≠ 0` es la cámara
+        del espacio SIN distorsión: sus rayos no valen para píxeles reales (quítales la distorsión antes)."""
         if self.image_size is None:
             raise ValueError("La calibración no tiene image_size: no se puede recuperar la cámara")
         w, h = self.image_size
@@ -328,6 +578,47 @@ def zone_of(y: float) -> str:
     if d <= TRANSITION_MAX:
         return "transition"
     return "defense"
+
+
+@dataclass(frozen=True)
+class ServiceBox:
+    """Cuadro de saque del receptor (T-263): rectángulo `x ∈ [x0, x1]`, `y ∈ [y0, y1]` en metros.
+
+    Es el diagonal al sacador: mitad contraria a la suya y lado de x contrario (sacador con `x < 5` →
+    cuadro `x ∈ [5, 10]`). Sus bordes con llamada son la línea de saque (`SERVICE_Y_NEAR`/`SERVICE_Y_FAR`) y la
+    central (x = 5); la red (y = 10) y la pared lateral no tienen llamada. Líneas de ancho 0: la línea es
+    dentro (distancia 0). `half` es la mitad del RECEPTOR ('near' o 'far').
+
+    Si el sacador está a menos del error del tracker de la central, el cuadro puede salir el contrario:
+    pasa el cuadro explícito en ese caso.
+    """
+
+    half: str
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+
+    @classmethod
+    def for_server(cls, server_xy) -> ServiceBox:
+        """Cuadro diagonal al sacador en `server_xy` (m): `x < 5` → cuadro de x > 5, y viceversa."""
+        x, y = float(server_xy[0]), float(server_xy[1])
+        half = "far" if side_of(y) == "near" else "near"
+        x0, x1 = (COURT_WIDTH / 2, COURT_WIDTH) if x < COURT_WIDTH / 2 else (0.0, COURT_WIDTH / 2)
+        y0, y1 = (NET_Y, SERVICE_Y_FAR) if half == "far" else (SERVICE_Y_NEAR, NET_Y)
+        return cls(half=half, x0=x0, x1=x1, y0=y0, y1=y1)
+
+    def distances(self, xy) -> tuple[float, float]:
+        """`(d_service, d_center)` en m, positivas dentro: |Δy| a la línea de saque y |Δx| a la central."""
+        x, y = float(xy[0]), float(xy[1])
+        d_service = (self.y1 - y) if self.half == "far" else (y - self.y0)
+        d_center = (x - self.x0) if self.x0 == COURT_WIDTH / 2 else (self.x1 - x)
+        return d_service, d_center
+
+    def contains(self, xy) -> bool:
+        """¿Está el punto en el cuadro (bordes incluidos)? Exige también la mitad del receptor."""
+        x, y = float(xy[0]), float(xy[1])
+        return self.x0 <= x <= self.x1 and self.y0 <= y <= self.y1
 
 
 def wall_distance(xy) -> tuple[str, float]:

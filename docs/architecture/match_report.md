@@ -1,0 +1,139 @@
+# Informe de partido (esquema v1.1)
+
+Implementación: `src/padel/analytics/report.py` (`match_report`, `validate_report`, `report_json`, `SCHEMA`,
+`REASONS`) y `src/padel/analytics/report_md.py` (`report_markdown`). Tarea T-015; diseño en `docs/designs/T-015.md`.
+La CLI que lo escribe a disco (`padel analyze`) es T-033.
+
+El informe **agrega, no recalcula**: llama una vez a `player_movement` (T-011), `player_occupancy` (T-012),
+`partner_stats` (T-013), `pair_positioning` (T-014) y, si se le pasan eventos de pelota, `shot_stats` (T-021) y
+`segment_rallies` (T-026) y, con además `sides`, `detect_points` (T-022) y `attribute_points` (T-267), y copia su
+salida tal cual (mismas claves, mismos floats, sin redondear). La única cifra derivada es `players.P.zone_pct`.
+Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes (`report_json`: `sort_keys`,
+`allow_nan=False`, sangría de 2, `\n` final).
+
+## Versión del esquema
+
+`SCHEMA_VERSION = "1.1"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
+sube la menor; quitar o renombrar un campo, o cambiar su significado o su unidad, sube la mayor. La procedencia
+(fichero de detecciones, calibración, suavizado, commit) la añadirá T-033 como bloque nuevo con versión menor.
+
+**1.1 (T-267)** añade `points`, `players.P.winners_errors`, `teams.T.winners_errors`, `meta.params.points` y el motivo
+`no_sides`. `SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")`: `validate_report` valida cada informe contra el esquema de
+**su** versión (el de 1.0 es el de 1.1 sin esas claves ni `no_sides`), así que los informes 1.0 ya escritos siguen
+siendo válidos y entran en el perfil acumulado (T-265); `match_report` siempre escribe 1.1. Un informe que dice 1.1
+sin `points` es inválido; una versión no soportada (p. ej. «2.0») falla en `/schema_version`.
+
+## Estructura
+
+| Ruta | Contenido | Origen |
+|---|---|---|
+| `schema_version`, `kind` | `"1.1"`, `"padel.match_report"` | constantes |
+| `meta` | `n_frames`, `frame_first`, `frame_last`, `t_start_s`, `t_end_s`, `period_s` (mediana de `diff(t)`), `fps` (= 1/`period_s`, derivado de `t`), `duration_s` (= `t_end_s - t_start_s + period_s`) | `SmoothedTrack` |
+| `meta.params` | parámetros usados, tal como los declara cada módulo: `movement`, `occupancy`, `partners`, `positioning`, `shots`, `rallies` y `points` (`{"rules": PointRules}`; `null` sin eventos, presencia o `sides`) | salida de cada módulo |
+| `players.P1`…`P4` | `team`, `presence.n_frames`, `movement`, `occupancy`, `zone_pct`, `shots`, `winners_errors` (`{winners, errors}`) | T-011, T-012, T-021, T-267 |
+| `teams.T1`, `T2` | `players`, `partners`, `positioning`, `winners_errors` (suma de sus dos jugadores) | T-013, T-014, T-267 |
+| `ball.shots` | `n_hits`, `n_unassigned`, `shots` (registros de golpe) | T-021 |
+| `ball.rallies` | `rallies` | T-026 |
+| `points` | `points` (un registro por punto: `point` = `Point.to_dict()` con `last_hit_t`/`last_hit_half`, `player`, `kind` = `winner`\|`error`, `reason`), `n_points`, `n_attributed`, `unattributed` (motivo → n, todas las claves con ceros); `n_points = n_attributed + Σ unattributed` | T-022, T-267 |
+| `missing` | lista `{path, reason}` ordenada por `path` | informe |
+
+Unidades: metros, segundos, m/s (internos); km/h sólo los de golpes (T-021). Las velocidades de jugador son
+horizontales en el suelo; la de la pelota es «velocidad horizontal media estimada» (no de salida, no 3D).
+`occupied_s` (T-012), `time_s` (T-011) y `total_s` (T-014) son magnitudes distintas y no se mezclan.
+
+`zone_pct[z] = 100 * (zones_s.near[z] + zones_s.far[z]) / occupied_s` para `z` en `net`, `transition`, `defense`;
+suman 100.
+
+El esquema completo (campo a campo, con su `description`) es `report.SCHEMA`, un subconjunto de JSON Schema:
+`type` (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null` o lista), `properties` (todas
+obligatorias) con `additionalProperties: false`, `items`, `enum`, `const` y `description`; ninguna otra palabra
+clave. `number` = `float` de Python finito (no `int`, no `bool`); `integer` = `int` que no es `bool`.
+`validate_report` lo recorre y comprueba además las reglas de `missing`.
+
+## Datos que faltan: `null` con motivo
+
+Todo `null` del informe tiene una entrada en `missing` con `path` = JSON Pointer (RFC 6901) y un `reason` de la
+lista cerrada siguiente. Excepción: los registros de golpe (`/ball/shots/shots/*`) conservan la semántica de T-021
+(`player = null` = sin asignar, `speed_ms = null` con su `next_kind` y `dt_s`) y los registros de punto
+(`/points/points/*`) la de T-022/T-267 (`reason` es `null` ⇔ `player` y `kind` no lo son; `loser_half`, `last_hit_t` y
+`last_hit_half` `null` como en T-022; la lista cerrada de motivos de «sin atribuir» es `winners.UNATTRIBUTED_REASONS`).
+
+| Código | Dónde | Cuándo |
+|---|---|---|
+| `player_absent` | `/players/P/{movement,occupancy,zone_pct,shots,winners_errors}`, `/teams/T/{partners,positioning,winners_errors}` | `P` (o un jugador de `T`) sin ningún fotograma con posición. Tiene prioridad sobre `no_ball_events` (un ausente no tiene golpes asignados: su 0 no sería dato). `/points` y `/meta/params/points` no dependen de ausencias |
+| `no_ball_events` | `/ball/shots`, `/ball/rallies`, `/points`, `/meta/params/{shots,rallies,points}`, `/players/P/{shots,winners_errors}`, `/teams/T/winners_errors` | `events is None` |
+| `no_ball_presence` | `/ball/rallies`, `/points`, `/meta/params/{rallies,points}`, `/players/P/winners_errors`, `/teams/T/winners_errors` | hay `events` pero no `ball_seen` |
+| `no_sides` | `/points`, `/meta/params/points`, `/players/P/winners_errors`, `/teams/T/winners_errors` | hay `events` y `ball_seen` pero no `sides` (qué pareja ocupa la mitad cercana). Sólo en 1.1 |
+| `no_time` | `/players/P/movement/mean_speed`, `/players/P/zone_pct/*` | tiempo igual a 0 |
+| `no_moving_samples` | `/players/P/movement/{max_speed,p95_speed}` | `n_speed_samples == 0` |
+| `no_common_frames` | `/teams/T/partners/separation/{mean_m,median_m,min_m,max_m}` | ningún fotograma con los dos |
+| `no_pair_data` | `/teams/T/positioning/pct/*` | `data_s == 0` |
+| `no_shot_speed` | `/players/P/shots/{mean,max}_speed_{ms,kmh}` | `n_with_speed == 0` |
+
+`events=[]` no es «sin eventos»: las secciones existen con 0 golpes y 0 rallies. Un jugador visto sólo una parte no es
+ausente: sus cifras son las del módulo. Un NaN o infinito de un módulo hace fallar `match_report` con `ValueError`;
+nunca se convierte en `null`.
+
+## Markdown (`report_markdown`)
+
+Sólo lee el dict del informe. Números con coma decimal, sin separador de miles; `null` -> «—». Decimales
+(`report_md.DECIMALS`):
+
+| Tabla | Columna | Valor del JSON | Decimales |
+|---|---|---|---|
+| Jugadores | Distancia (m) | `players.P.movement.distance_m` | 1 |
+| Jugadores | Vel. media / máx. en el suelo (m/s) | `movement.mean_speed` / `max_speed` | 2 |
+| Jugadores | Red / Transición / Fondo (%) | `players.P.zone_pct.*` | 1 |
+| Parejas | Separación media (m) | `teams.T.partners.separation.mean_m` | 2 |
+| Parejas | Cobertura aprox. (m²) | `teams.T.partners.area_m2` | 1 |
+| Parejas | Ataque / Mixto / Defensa (%) | `teams.T.positioning.pct.*` | 1 |
+| Parejas | Transiciones | `len(teams.T.positioning.transitions)` | entero |
+| Golpes | Golpes / Con velocidad | `players.P.shots.n_shots` / `n_with_speed` | entero |
+| Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
+| Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
+
+La cabecera usa `meta` (`duration_s` y `fps` con 2 decimales). Notas: velocidades de jugador «horizontales en el
+suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura «aproximada» que «se sobrestima»
+(`area_bias == "overestimate"`); una transición exige `min_dwell_s`. Sin eventos: `## Golpes` con «Sin eventos de
+pelota: golpes y rallies no disponibles.»; con golpes pero sin presencia: `## Rallies` con «No disponibles: falta la
+presencia de pelota por fotograma.».
+
+## Resumen en texto (`match_summary`)
+
+`padel.analytics.match_summary` (T-268) escribe el partido en español con plantillas fijas (sin LLM ni red). Sólo lee
+el dict del informe validado (1.0 o 1.1) y recorre jugadores en `PLAYER_IDS` y parejas en `TEAMS`, así que el texto de
+`json.loads(report_json(r))` es idéntico al de `r`. API: `summary_sentences(r)` (`Sentence(key, text, values)`, con el
+origen `Value(source, decimals)` de cada número en orden de aparición) y `summary_text(r)` (una frase por línea).
+
+**Qué número sale.** (i) una hoja numérica del informe con los decimales de `DECIMALS` (`duration_s` 1,
+`rally_start_s` 1, `distance_m` 1, `positioning_pct` 1, `separation_mean_m` 2, `speed_kmh` 1; coma decimal, sin
+separador de miles; enteros tal cual) o (ii) uno de los recuentos de la lista cerrada `DERIVED`: `#points_won/T1`,
+`#points_won/T2`, `#points_unknown` (registros de `points.points` por `point.winner`) y `#n_rallies`
+(`len(ball.rallies.rallies)`). Ninguna otra aritmética.
+
+| Key | Sale si | Contenido |
+|---|---|---|
+| `header` | siempre | duración analizada |
+| `result` | `points` presente | puntos ganados por pareja, jugados, «(n sin ganador conocido)», quién ganó más o «empate»; sin puntos: «No se detectó ningún punto.» |
+| `players_we` | `points` con `n_points > 0` y algún `winners_errors` | jugador(es) con más winners y con más errores (o «Ningún jugador tiene … atribuidos.») |
+| `rallies` | `ball.rallies` presente | nº de rallies y el más largo (más `n_hits`; empate: el que empieza antes) o «No se detectó ningún rally.» |
+| `distance` | algún `movement` presente | distancia por jugador con dato y el de mayor distancia |
+| `team_T1`, `team_T2` | alguna cláusula | puntos ganados con winners propios y errores del rival («el resto, sin atribuir a un jugador»), posicionamiento y separación media |
+| `speed` | algún `shots.max_speed_kmh` | golpe de mayor «velocidad horizontal media estimada» (no es velocidad de salida) |
+
+**Omisión.** Sección `null` o ausente (informe 1.0 no tiene `points` ni `winners_errors`) -> no sale su frase; cifra
+`null` -> no sale su cláusula; sin cláusulas -> no sale la frase. No se lee `missing`. Nunca «—», «None» ni frases a
+medias. Las velocidades de jugador no salen (el informe las rotula «en el suelo»). Los máximos se eligen con el valor
+sin redondear: dos cifras iguales a la vista pueden nombrar sólo al mayor. Un informe válido donde una pareja tiene
+más winners propios + errores del rival que puntos ganados es incoherente: `ValueError`.
+
+## Ver el informe en el navegador
+
+`web/report_player/index.html` (T-053, ADR-029) es una página estática: se abre con doble clic (`file://`), sin
+servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el vídeo del partido. La página enseña
+las tablas Jugadores, Parejas y Golpes con las mismas cabeceras, notas, decimales, coma decimal y «—» que
+`report_markdown`, y una lista de rallies: pulsar una fila lleva el vídeo al inicio del rally y la fila del rally en
+curso queda marcada. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada: un informe
+no válido (JSON roto, esquema distinto de 1.x o sección ausente) da un mensaje de error y ninguna tabla. Tests:
+`tests/test_report_player_static.py` (gate) y `tests/test_report_player_e2e.py` (`.venv/bin/pytest -m e2e`, extra
+`e2e`).

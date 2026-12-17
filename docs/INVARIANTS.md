@@ -13,6 +13,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — Violación: un `y` en píxeles, ejes cambiados o una red en otro sitio.
 - **Imagen** — píxeles `(u, v)`, `v` hacia abajo; la homografía va de imagen a pista (`fit_homography`,
   `apply_homography`). — Violación: mezclar `(v, u)` o aplicar la inversa sin decirlo.
+- **Distorsión de la lente** — con `CourtCalibration.k1 ≠ 0` (modelo de división de un parámetro, T-269, ADR-031)
+  las homografías (`H_img2court`, `H_court2img`) y la cámara de `camera()` viven en el espacio de imagen SIN
+  distorsión; un píxel real (clic, detección, dibujo) sólo pasa a pista y vuelve por `to_court`/`to_image` o por
+  `undistort_points`/`distort_points` de `court.py`, la única implementación del modelo (la usa también `padel.sim`).
+  Con `k1 = 0` (o un `calib.json` sin `k1`) todo es bit a bit igual que antes de T-269. — `src/padel/court.py`. —
+  Violación: aplicar `H_img2court` o `camera()` a un píxel real con `k1 ≠ 0`, una segunda copia de la fórmula, un
+  `calib.json` sin `k1` que cambie alguna salida o un `k1 ≠ 0` sin `image_size`.
 - **Unidades explícitas** — distancias en m, tiempos en s, velocidades en m/s internamente (km/h sólo al
   presentar); fotograma ≠ tiempo: la conversión usa el `timestamp` o el fps real del vídeo. — Violación: dividir
   por 30 a fuego, sumar px con m, comparar s con fotogramas.
@@ -20,6 +27,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   dan coordenadas reales; la velocidad es "horizontal media estimada" entre eventos. —
   `src/padel/tracking/ball.py`, `ball_events.py`. — Violación: una "velocidad 3D" o una altura presentadas como
   medidas.
+- **Refinado de la calibración y cámara movida** — el refinado por líneas sólo usa las líneas pintadas del suelo
+  (nunca la red) y, si una guarda falla (líneas insuficientes o mal condicionadas, fracción de muestras aceptadas
+  baja o cambio en el suelo por encima del tope), devuelve la calibración de entrada intacta con `ok=False` y el
+  motivo, nunca una a medias; no muta la de entrada. Con distorsión (`k1 ≠ 0`) el refinado falla cerrado
+  (`ok=False`, motivo «distorsión») y el monitor de cámara movida no arranca (`ValueError`) mientras no la soporten
+  (T-269). El aviso de cámara movida mide contra su propia referencia (sus
+  primeras comprobaciones), con periodo en segundos sobre `t` real, y avisa una vez por evento. En estos módulos el
+  centro del píxel (fila `i`, columna `j`) está en `(u, v) = (j, i)`. Consumen imágenes: lado detect/calibración; no
+  los importan `analytics` ni `tracking`, y no importan `padel.sim`. — `src/padel/court_lines.py`; T-111. —
+  Violación: devolver una homografía refinada con una guarda fallida, un periodo en fotogramas, un aviso por
+  comprobación en vez de por evento, muestrear con medio píxel de desplazamiento o leer la verdad del simulador.
 - **Golpes y velocidad de golpe** — un golpe es del jugador más cercano a la posición del evento en su instante, en su
   misma mitad y dentro de un radio configurable; si no hay ninguno queda «sin asignar» y se cuenta, nunca se reparte a
   la fuerza, y la asignación nunca lee el `player` que traiga el evento. Su velocidad es la «velocidad horizontal media
@@ -37,7 +55,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   cambian con el cambio de lado. — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
   Violación: reasignar IDs por posición tras un cambio de lado.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
-  homografía, nunca el centro de la caja. — `tracking/players.py`. — Violación: usar el centro de la bbox.
+  homografía, nunca el centro de la caja. `ground_position` sólo lee la detección, la calibración y la cámara (nunca
+  `padel.sim`, `sim_truth` ni el estado del tracker). Los supuestos de cuerpo (`BODY_DEPTH`, proporción
+  `PERSON_WIDTH/PERSON_HEIGHT`, `ANKLE_HEIGHT`, ganancia y tope de la fusión) son constantes de `tracking/players.py`.
+  El suelo se proyecta siempre con la homografía, y de la cámara recuperada sólo se usan la dirección vertical y el
+  centro óptico. La fusión de la altura del tobillo con la base del bbox está **apagada por defecto**
+  (`fuse_bbox_base=False`); encenderla exige medida con datos reales (T-039). — `tracking/players.py`; T-007, T-038. —
+  Violación: usar el centro de la bbox; leer la altura del tobillo o el fondo del cuerpo del simulador; proyectar el
+  suelo con `cam.project`; una salida distinta con dos tobillos fiables y la configuración por defecto; elegir el lado
+  de la pala (o del brazo extendido) con una constante.
 - **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
   intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`) es el único corrector de
@@ -107,6 +133,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   T-014. — Violación: una permanencia en fotogramas fijos, fronteras de zona copiadas, un hueco que parte un estado en
   dos transiciones, fotogramas sin dato sumados a un estado o a la permanencia, o un tiempo por estado contado con el
   estado crudo mientras las transiciones usan el confirmado.
+- **Métricas tácticas de pareja** — la región de un jugador sale de su distancia a la red `d = |y − NET_Y|` con
+  umbrales `near_m`/`far_m` (no de `zone_of`: son otra partición y se nombran distinto, `too_close`/`ideal`/`back`); la
+  cuerda es `|xₐ − x_b|` sólo en fotogramas con posición de los dos; un desplazamiento conjunto exige que los dos
+  tengan velocidad lateral `≥ joint_speed` en el mismo sentido, con la velocidad de T-011 (recta en ventana en
+  segundos sobre `t` real, por tramo, sin cruzar cortes; un tramo de un fotograma no tiene velocidad y se cuenta
+  aparte). Los fotogramas sin posición (o sin velocidad) no suman a ninguna región, estado de cuerda ni conjunto y se
+  cuentan; un porcentaje sin denominador es `None`. Todos los umbrales salen en la salida. El modo de pareja se copia
+  de `pair_positioning` sin recalcular. — `src/padel/analytics/tactics.py`; T-025. — Violación: regiones con
+  `zone_of` o umbrales a fuego, una separación o un conjunto con un compañero ausente, una velocidad por diferencia
+  entre tramos, ventana en fotogramas fijos, un 0 % donde no hay dato o un modo recalculado.
 
 ## Pelota y rallies
 
@@ -119,6 +155,62 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   desconocida no se reparte a una mitad. — `src/padel/analytics/rallies.py`; T-026. — Violación: fechar el fin con el
   instante de cierre o con la última pelota vista, umbrales en fotogramas, sumar golpes inferidos a `n_hits` o leer
   `sim_truth`.
+- **Arrastre del aire en el modelo de arcos** — **apagado por defecto** (`EventParams().drag_k == 0`): con la
+  configuración por defecto el ajuste de la cadena de arcos es el de sólo gravedad, por el núcleo de antes de T-027, y
+  la salida de `track_ball` no cambia. Encendido, k es una constante conocida que vive en `padel.court`
+  (`BALL_DRAG_K`), la rapidez por tramo y su c son hipótesis internas del ajuste (nunca se publican como velocidad 3D)
+  y no se añaden incógnitas al BIC. Encenderlo por defecto exige medida con vídeo real y la robustez a k desconocido
+  (decisión del PO). — `src/padel/tracking/ball_events.py`, `_chain_kernel.py`; T-027, ADR-028. — Violación: cambiar
+  la salida con `EventParams()`, leer k de `padel.sim` o de `sim_truth`, publicar ŝ o c, encenderlo por defecto sin
+  esa medida, o tocar `fit_chain_kernel` para el arrastre.
+- **Detección de puntos** — un punto es un segmento de `segment_rallies` (mismo inicio, cierre y recuento; los puntos no
+  cambian la segmentación); su fin, causa y mitad que pierde salen sólo de los eventos de `[start, closed_at]` con la
+  regla de la lista cerrada que lo decide y su evidencia (`observed` / `extrapolated` / `inferred` / `none`). Pierde la
+  mitad de los dos botes (doble bote), la mitad donde cae la pelota junto a la red (red), la contraria a la pared
+  (pared directa) o la del último golpe (fuera); la pareja sale de la entrada «qué pareja ocupa cada mitad», nunca de
+  `player`. Con una ambigüedad declarada (un solo bote del receptor, fin sin eventos ni pelota, `no_hit_long` sin
+  candidato, eventos incoherentes) o mitad o pareja desconocida, el ganador es `unknown`, nunca se adivina. Los
+  supuestos físicos (restitución, cota de altura del golpe, caída desde la red) sólo eligen entre hipótesis de fecha y
+  nunca salen como medidas; la presencia de pelota sólo desempata «fuera» frente a «pérdida», nunca fecha un fin. El
+  punto lleva su último golpe tal como lo reprodujo la detección (`last_hit_t` sólo si es un golpe detectado y válido,
+  `None` si es inferido; `last_hit_half` su mitad), sin que eso cambie segmentos, fines, causas, ganadores ni reglas. —
+  `src/padel/analytics/points.py`; T-022, T-267. — Violación: un ganador emitido en una ambigüedad declarada, una
+  altura o velocidad 3D en la salida, un fin fechado con la última pelota vista, umbrales en fotogramas, cambiar los
+  segmentos de T-026, un `last_hit_t` de un golpe inferido o leer `sim_truth`.
+- **Winners y errores** — la atribución de un punto sale sólo de la causa, la pareja ganadora, la mitad que pierde y
+  el último golpe de T-022 y del jugador que T-021 asigna a ese golpe, con la tabla cerrada `KIND_OF_CAUSE`
+  (`double_bounce` → winner del último golpeador; `net`, `out`, `direct_wall` → error del último golpeador). Con
+  punto `unknown`, último golpe inferido, mitad del golpe o pareja del jugador que no casan con la causa, golpes
+  simultáneos de jugadores distintos o golpe sin jugador, el punto queda «sin atribuir» con un motivo de la lista
+  cerrada `UNATTRIBUTED_REASONS`, nunca con un compañero elegido; `n_points = n_attributed + Σ unattributed`. Los no
+  atribuidos no suman a nadie y el total de una pareja es la suma de sus dos jugadores. Entradas de eventos distintos
+  (golpe de T-022 que no está en los golpes de T-021) fallan cerradas. Error forzado / no forzado no se distingue. —
+  `src/padel/analytics/winners.py`; T-267. — Violación: adivinar el jugador de un golpe inferido, atribuir un punto
+  `unknown`, corregir la pareja ante un `team_mismatch`, leer `BallEvent.player`, `padel.sim` o `sim_truth`, un no
+  atribuido que suma, o un total de pareja distinto de la suma de sus jugadores.
+- **Marcador propuesto y revisión humana** — el marcador es una propuesta (ADR-009): se recalcula entero desde el JSON
+  de puntos de T-022 (`points_to_dict`), el formato declarado y las correcciones de una persona, sin RNG ni reloj
+  (misma entrada, mismos bytes). Un punto con ganador `unknown` o con regla de `LOW_CONFIDENCE_RULES` queda «a revisar»
+  con un motivo de la lista cerrada; un `unknown` sin corregir no suma a nadie. Sólo una corrección (pareja o anular,
+  validada contra el índice y el inicio del punto; falla cerrada) cambia un ganador. Los cambios de lado del tracker
+  sólo se comparan con los que pide el reglamento FIP y se señalan como incoherencias: nunca cambian un ganador, un
+  juego ni el marcador. Ningún punto suma tras el final del partido; un set se cierra sólo 6-x (x ≤ 4), 7-5 o 7-6 (o
+  super tie-break a ≥ 10 con diferencia 2). — `src/padel/analytics/score.py`; T-023, ADR-009. — Violación: un ganador
+  adivinado o deducido del lado esperado, un `unknown` que suma, una corrección aplicada a un punto con otro inicio o
+  a medias, un marcador que cambia al pasar `side_changes`, un punto que suma tras el final o leer `sim_truth`.
+- **Juez de línea del saque** — el bote del saque es el primer contacto de la cadena balística (`track_ball` con los
+  `params` recibidos, sin encender nada) en la ventana `[t_golpe + delta_s, t_golpe + delta_s + window_s]` (segundos
+  sobre `t` real), y sólo si ese primer contacto es un bote; si es pared, libre o no hay, «sin datos» (nunca se salta
+  al bote siguiente ni se juzga el bote previo). La posición sale del píxel del bote con la homografía. El cuadro es el
+  diagonal al sacador; líneas con llamada, la de saque y la central (ancho 0, la línea es dentro); un bote en la mitad
+  del sacador es «red», sin banda; la pared lateral no tiene llamada. «Dudoso» ⇔ el rectángulo de bandas alrededor del
+  bote corta el borde del cuadro. Las bandas (mitad del receptor × línea) son el p99 del error medido en simulación en
+  semillas distintas de las de evaluación, van declaradas en la salida y un test las recalcula; nunca se eligen para
+  pasar un criterio. Sin calibración, sin golpe o sin bote: «sin datos» con motivo de la lista cerrada, nunca una
+  excepción. No importa `padel.sim` ni lee `sim_truth`. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
+  `src/padel/court.py`; T-263. — Violación: juzgar con el fotograma más cercano, saltar un primer contacto que no es
+  bote, una ventana en fotogramas, una banda a mano o medida en las semillas de evaluación, una excepción por falta de
+  calibración o encender el arrastre del modelo desde el juez.
 
 ## Datos y etapas
 
@@ -127,6 +219,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   vídeo o importa el detector.
 - **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **Cortes de vídeo por rally** — los clips los hace una etapa de exportación (`padel.clips`) fuera de
+  `analytics`/`tracking`, que lee rallies ya segmentados (JSON de `rallies_to_dict` o informe validado) y el vídeo;
+  `analytics` nunca importa `padel.clips` ni `padel.video`. Fotograma de un instante = `floor(t·fps + ½)` con el fps
+  exacto del vídeo (`Fraction`; sin ffprobe, el `--fps` del usuario), nunca uno a fuego ni el derivado de `t`; márgenes
+  en segundos; rango inclusivo recortado a `[0, n − 1]` y declarado (`clipped_start`/`clipped_end`, `null` si no se
+  conoce `n`). Se re-codifica con búsqueda de entrada a medio fotograma y `-frames:v` exacto, argv en lista sin shell;
+  el recuento de cada clip se comprueba contra el índice y ante un fallo no queda ni índice ni clips de esa ejecución.
+  Nombres `rally_NNN.mp4` por orden de inicio; `clips.json` sin hora, host ni ruta de salida (misma entrada, mismos
+  bytes) y con la orden exacta de cada clip; sin ffmpeg se escribe el plan (`cut: false`) y el comando acaba en error.
+  — `src/padel/clips.py`, `video.py` (`count_frames`), `docs/architecture/rally_clips.md`; T-264, ADR-030. —
+  Violación: `-c copy`, un fps a fuego o tomado del informe, un clip cuyo número de fotogramas no casa con su índice,
+  `cut: true` sin todos los clips, la ruta de salida o la hora en el índice, o `analytics` que abre vídeo.
 - **Verdad de simulación aparte** — la verdad terreno de un rally simulado viaja en `meta["sim_truth"]` de
   `detections.jsonl` (`Rally.to_meta()`) y sólo la leen tests y scripts de evaluación; el análisis nunca la lee ni
   se ramifica por su presencia. — `src/padel/sim.py`, T-020. — Violación: un módulo de `src/padel/` (fuera de
@@ -204,6 +308,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   usa `--safe-links` (T-218). — `src/padel/gpuq/remote.py`,
   `runpod.py`, `worker.py` (`SECRET_ENV`); ADR-020. — Violación: una f-string con una ruta en la orden remota,
   `shell=True`, un bucle de reintentos o la clave en un mensaje de error.
+- **Claves de host SSH del pod** — la imagen (`docker/Dockerfile.gpu`) sale sin claves de host: se borran en el mismo
+  `RUN` que instala `openssh-server` y nada las regenera en el build. `runpod_start.sh` reutiliza las guardadas en
+  `$REMOTE_DIR/ssh_host_keys/` (instaladas en `/etc/ssh` con modo 600, todo o nada) o, si no hay, genera unas nuevas,
+  las guarda y las instala; nunca guarda las del contenedor ni imprime una privada. Un fallo avisa sin impedir
+  arrancar: sin claves, `sshd` arranca con unas temporales y su fallo no aborta el script (sin `autostop` el pod
+  cobraría). — `docker/Dockerfile.gpu`, `docker/runpod_start.sh` (`setup_host_keys`, `ensure_host_keys`); T-226,
+  T-256. — Violación: `ssh-keygen` o claves en una capa de la imagen, un `rm` en un `RUN` posterior al que instala (la
+  privada sigue en la capa anterior), copiar al volumen las claves del contenedor, un `cat` de una clave o un fallo de
+  claves o de `sshd` que aborta el arranque bajo `set -e`.
 - **Parada por inactividad** — `gpuq autostop` sólo para el pod con `gpu.lock` tomado y tras comprobar de nuevo que
   no hay trabajo en `running/`, pendientes reclamables ni marcador de actividad vigente; no mueve trabajos. Un
   marcador siempre caduca (plazo del pod, no del marcador) y el ilegible o futuro cuenta como ausente. Sólo se da por parado con un `GET` 2xx
@@ -312,3 +425,58 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   detect/analyze.
 - Un servicio externo, coste de GPU cloud o infraestructura de pago.
 - Cualquier paso hacia multi-tenant/SaaS (Fase 6).
+
+## Informe de partido
+
+- **Informe de partido** — el informe llama a los módulos de estadística y copia su `to_dict()` (o `asdict`) tal cual
+  en su sitio, sin recalcular ni redondear; los parámetros declarados son los que devuelve cada módulo, y la única
+  cifra derivada es la declarada en el esquema (`zone_pct`). Lleva `schema_version` («MAYOR.MENOR»: añadir un campo o
+  un motivo sube la menor; quitar, renombrar o cambiar significado o unidad, la mayor) y nada de hora de reloj, rutas
+  ni host: misma entrada, mismos bytes. Se serializa con `allow_nan=False`; un NaN de un módulo es un error, nunca un
+  `null`. Una sección sin datos (jugador ausente todo el partido, sin eventos de pelota) es `null`, nunca ceros, y todo
+  `null` fuera de los registros de golpe (que siguen la regla de T-021) y de los registros de punto (`/points/points/`,
+  que siguen la de T-022/T-267) tiene una entrada en `missing` con un motivo de la lista cerrada `REASONS`. El informe
+  se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
+  contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
+  «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
+  con su nota de sobrestimación. —
+  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015. — Violación: una cifra
+  recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
+  donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
+  versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
+- **Perfil acumulado de jugador** — el perfil sólo lee informes de partido JSON que pasan `validate_report` (nunca
+  los módulos de estadística) y una correspondencia completa P1–P4 → nombre por partido (falta, sobra o se repite
+  un id o un nombre: error, nunca se adivina ni se normaliza un nombre). Copia cada valor del informe tal cual a la
+  evolución; sólo deriva totales (métricas aditivas, `fsum` de los partidos con dato), medias por partido
+  (`total / n_matches_with`) y recuentos. Un `null` del informe sigue siendo `null` con el `reason` del informe, no
+  cuenta en totales ni medias y se declara `n_matches_with`; sin ningún dato, total y media son `null`, nunca 0.
+  Sin rutas, hora ni host (procedencia por SHA-256 de los bytes del informe); misma entrada, mismos bytes;
+  `allow_nan=False`. El Markdown sale sólo del JSON del perfil con las reglas de presentación del informe. —
+  `src/padel/analytics/profile.py`, `profile_md.py`, `docs/architecture/player_profile.md`; T-265. — Violación:
+  recalcular una cifra de partido, un `null` contado como 0 o fuera de `n_matches_with`, una media ponderada sin
+  decirlo, un id sin correspondencia que se salta en silencio, el mismo informe sumado dos veces o una ruta del
+  manifiesto en la salida.
+- **Resumen en texto del partido** — el resumen sale sólo con plantillas (sin LLM ni red, ADR-004) del JSON del informe
+  ya validado (`validate_report`, versiones de `SUPPORTED_SCHEMA_VERSIONS`), nunca de los módulos de estadística ni de
+  `padel.sim`. Cada número del texto es una hoja numérica del informe con los decimales que declara su plantilla
+  (`DECIMALS`, coma decimal, redondeo de `format` de Python) o un recuento de la lista cerrada `DERIVED` (puntos
+  ganados por pareja y sin ganador según `points`, número de rallies); ninguna otra aritmética. Cada frase declara el
+  origen de sus números (`Sentence.values`). Una sección ausente (`null` o, en 1.0, sin clave) quita su frase y una
+  cifra `null` su cláusula: nunca «—», «None», «nan» ni una frase a medias. La única velocidad es la de la pelota, con
+  «velocidad horizontal media estimada» en la misma frase; las de jugador no salen. Recorre `PLAYER_IDS`/`TEAMS` y
+  las listas en su orden: el mismo informe (también releído con las claves ordenadas) da los mismos bytes. —
+  `src/padel/analytics/match_summary.py`, `docs/architecture/match_report.md`; T-268. — Violación: un porcentaje,
+  una resta o una duración calculados en el texto, un número sin origen declarado, una frase de velocidad sin
+  «horizontal media estimada», un hueco o «—» por un `null`, un texto que cambia con el orden de las claves o un
+  import de un módulo de estadística.
+- **Reproductor web del informe** — la página sólo lee el JSON del informe (nunca recalcula una cifra ni lee los
+  módulos) y lo presenta como `report_markdown`: mismas cabeceras, rótulos y frases fijas, decimales de `DECIMALS`,
+  coma decimal, «—» ⇔ `null` y el redondeo de `format` de Python (mitad al par en empates exactos, no el de
+  `toFixed`). Se abre desde `file://` sin red: sus ficheros no contienen `http://` ni `https://`, ni `fetch`, XHR,
+  WebSocket, `sendBeacon` o módulos ES; informe y vídeo entran por selector de fichero. Con un informe no válido
+  (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
+  errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
+  nunca se saltan si falta Chromium. — `web/report_player/`, `tests/test_report_player_static.py`,
+  `tests/test_report_player_e2e.py`; T-053, ADR-029. — Violación: una cifra calculada en JS, `toFixed` a secas, una
+  URL http(s) o un CDN, una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un
+  informe malo, o `playwright` en `dependencies`.

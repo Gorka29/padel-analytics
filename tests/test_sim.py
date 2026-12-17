@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from padel.court import COURT_LENGTH, COURT_WIDTH, CourtCalibration
-from padel.sim import Camera, G, make_frames, player_bbox, simulate_ball
+from padel.sim import BALL_DRAG_K, Camera, G, ball_drag_k, make_frames, player_bbox, simulate_ball
 
 
 @pytest.fixture(scope="module")
@@ -209,3 +209,104 @@ def test_floor_friction_scales_horizontal_speed():
     vy = np.gradient(xyz[:, 1], t)
     assert vy[(t > tb + 0.02) & (t < tb + 0.2)].mean() == pytest.approx(0.7 * 6.0, rel=1e-6)
     assert ev[0].t == pytest.approx(ev1[0].t)
+
+
+# ------------------------------------------------------------------ T-027: arrastre del aire en el simulador
+
+
+def test_t027_sc2_drag_acceleration_is_minus_k_speed_v():
+    """SC2: con el arrastre encendido, a = −k·|v|·v (k = ρ·Cd·A/(2m) calculado aquí desde las constantes de la
+    pelota, no desde `BALL_DRAG_K`) por diferencias finitas sobre la verdad; sin él no hay aceleración horizontal."""
+    rho, cd, d, m = 1.2, 0.55, 0.065, 0.057
+    k = rho * cd * np.pi * (d / 2) ** 2 / (2 * m)
+    fps = 240.0
+    p0, v0 = [5.0, 2.0, 1.0], np.array([12.0, 16.0, 0.0])
+    _, xyz, _ = simulate_ball(p0, v0, 0.2, fps=fps, drag_k=BALL_DRAG_K)
+    a = (xyz[0] - 2 * xyz[1] + xyz[2]) * fps**2  # diferencia central de 2.º orden en el fotograma 1
+    v_mid = (xyz[2] - xyz[0]) * fps / 2
+    for v in (v_mid, v0):
+        pred = -k * np.linalg.norm(v) * v
+        assert abs(a[0] / pred[0] - 1) <= 0.02 and abs(a[1] / pred[1] - 1) <= 0.02, (a, pred)
+    _, xyz0, _ = simulate_ball(p0, v0, 0.2, fps=fps)
+    a0 = (xyz0[0] - 2 * xyz0[1] + xyz0[2]) * fps**2
+    assert abs(a0[0]) < 1e-6 and abs(a0[1]) < 1e-6  # sin arrastre el test fallaría
+
+
+def test_t027_drag_k_validation():
+    with pytest.raises(ValueError):
+        simulate_ball([5, 5, 1], [1, 1, 1], 1.0, drag_k=-0.01)
+    with pytest.raises(ValueError):
+        simulate_ball([5, 5, 1], [1, 1, 1], 1.0, drag_k=float("nan"))
+
+
+def test_t027_ball_drag_k_value():
+    assert ball_drag_k() == BALL_DRAG_K
+    assert pytest.approx(0.019211, abs=1e-6) == BALL_DRAG_K
+
+
+def test_t027_sc3_integrator_branch_with_k_zero_matches_exact_truth():
+    """SC3: `drag_k=0.0` (rama del integrador) reproduce la verdad exacta (`drag_k=None`) en 40 tiros de 3 s con
+    paredes, esquinas y (al menos uno) rodando: misma lista de eventos, |Δpos| ≤ 1e-9 m y |Δt| ≤ 1e-9 s."""
+    rng = np.random.default_rng(27)
+    cases = [(np.array([rng.uniform(0.5, 9.5), rng.uniform(0.5, 19.5), rng.uniform(0.3, 3.0)]),
+              np.array([*rng.uniform(-14, 14, 2), rng.uniform(-4, 8)])) for _ in range(34)]
+    cases += [(np.array(p, float), np.array(v, float)) for p, v in (
+        ([9, 19, 2], [2, 2, 5]), ([0.3, 0.3, 1.0], [-0.3, -0.3, 0.0]), ([5, 10, 1], [10, 10, 0]),
+        ([5, 5, 0.3], [3, 2, 0.5]), ([1, 1, 1], [-6, -7, 0]), ([9, 1, 1], [8, -5, 0.5]))]
+    max_dpos = max_dt = 0.0
+    n_events = n_rolling = 0
+    for p0, v0 in cases:
+        ts, a, ea = simulate_ball(p0, v0, 3.0)
+        tb, b, eb = simulate_ball(p0, v0, 3.0, drag_k=0.0)
+        assert np.array_equal(ts, tb)
+        # en una esquina exacta los dos choques son simultáneos y su orden es indiferente: se ordena por (t, nombre)
+        ea, eb = (sorted(es, key=lambda e: (round(e.t, 6), e.kind, e.wall or "")) for es in (ea, eb))
+        assert [(e.kind, e.wall) for e in ea] == [(e.kind, e.wall) for e in eb]
+        max_dpos = max(max_dpos, float(np.abs(a - b).max()))
+        if ea:
+            max_dt = max(max_dt, max(abs(x.t - y.t) for x, y in zip(ea, eb, strict=True)))
+        n_events += len(ea)
+        n_rolling += bool(np.all(a[-10:, 2] == 0.0))
+    assert max_dpos <= 1e-9 and max_dt <= 1e-9, (max_dpos, max_dt)
+    assert n_events > 100 and n_rolling >= 1, (n_events, n_rolling)
+
+
+def test_t027_sc4_corner_camera_sees_the_four_corners_and_is_calibrable():
+    """SC4: `Camera.corner()` proyecta las 4 esquinas del suelo dentro de 1280×720 con ≥ 20 px de margen y
+    delante de la cámara, su centro está a ≥ 2 m del de `default()` y la calibración desde sus puntos de
+    referencia recupera C (≤ 1 cm) y la focal (≤ 0,1 %)."""
+    cam = Camera.corner()
+    corners = np.array([[0, 0, 0], [COURT_WIDTH, 0, 0], [0, COURT_LENGTH, 0], [COURT_WIDTH, COURT_LENGTH, 0]], float)
+    uv = cam.project(corners)
+    depth = ((corners - cam.C) @ cam.R.T)[:, 2]
+    margin = min(uv[:, 0].min(), uv[:, 1].min(), cam.width - uv[:, 0].max(), cam.height - uv[:, 1].max())
+    assert margin >= 20.0 and np.all(depth > 0), (margin, depth)
+    assert np.linalg.norm(cam.C - Camera.default().C) >= 2.0
+    pc = CourtCalibration.from_points(cam.reference_image_points(), (1280, 720)).camera()
+    assert np.linalg.norm(pc.C - cam.C) <= 0.01
+    assert abs(pc.K[0, 0] - cam.K[0, 0]) / cam.K[0, 0] <= 1e-3
+
+
+def test_t027_drag_decelerates_and_keeps_court_bounds():
+    """Con arrastre la pelota llega menos lejos que sin él y sigue dentro de la pista (esquinas incluidas)."""
+    _, free, _ = simulate_ball([5, 2, 1.0], [0, 20, 3], 0.6)
+    _, drag, _ = simulate_ball([5, 2, 1.0], [0, 20, 3], 0.6, drag_k=BALL_DRAG_K)
+    assert drag[-1, 1] < free[-1, 1] - 0.5
+    for p0, v0 in (([9, 19, 2], [2, 2, 5]), ([0.3, 0.3, 1.0], [-0.3, -0.3, 0.0]), ([5, 10, 1], [10, 10, 0])):
+        _, xyz, ev = simulate_ball(p0, v0, 3.0, drag_k=BALL_DRAG_K)
+        assert xyz[:, 0].min() >= -1e-9 and xyz[:, 0].max() <= COURT_WIDTH + 1e-9
+        assert xyz[:, 1].min() >= -1e-9 and xyz[:, 1].max() <= COURT_LENGTH + 1e-9
+        assert len({e.wall for e in ev if e.kind == "wall"}) >= 2
+
+
+def test_t027_drag_step_cap_raises_instead_of_returning_uninitialised_frames(monkeypatch):
+    """Revisión: si se agota el tope de vuelos+choques, `simulate_ball(drag_k=...)` lanza RuntimeError (antes devolvía
+    `pos` sin inicializar); con el tope normal todos los fotogramas son finitos."""
+    from padel import sim
+
+    p0, v0 = [5, 5, 1], [3, 10, 2]  # varios choques en 3 s
+    _, xyz, ev = simulate_ball(p0, v0, 3.0, drag_k=BALL_DRAG_K)
+    assert np.all(np.isfinite(xyz)) and len(ev) > 2
+    monkeypatch.setattr(sim, "_DRAG_MAX_STEPS", 2)
+    with pytest.raises(RuntimeError, match="simulate_ball"):
+        simulate_ball(p0, v0, 3.0, drag_k=BALL_DRAG_K)

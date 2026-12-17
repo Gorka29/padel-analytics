@@ -12,7 +12,19 @@ from typing import Any
 
 import numpy as np
 
-from padel.court import ANKLE_HEIGHT, COURT_LENGTH, COURT_WIDTH, REFERENCE_POINTS, G
+from padel.court import (  # noqa: F401  (BALL_DRAG_K y ball_drag_k se reexportan)
+    ANKLE_HEIGHT,
+    BALL_DRAG_K,
+    COURT_LENGTH,
+    COURT_WIDTH,
+    NET_Y,
+    REFERENCE_POINTS,
+    G,
+    ServiceBox,
+    ball_drag_k,
+    distort_points,
+    side_of,
+)
 from padel.types import BallDetection, FrameDetections, PlayerDetection
 
 
@@ -23,6 +35,7 @@ class Camera:
     C: np.ndarray  # centro óptico en coordenadas de pista (x, y, z)
     width: int = 1280
     height: int = 720
+    k1: float = 0.0  # distorsión radial de la lente (T-269, ADR-031); 0 = pinhole puro
 
     @classmethod
     def default(cls) -> Camera:
@@ -42,13 +55,62 @@ class Camera:
         K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
         return cls(K=K, R=R, C=C)
 
+    @classmethod
+    def corner(cls) -> Camera:
+        """Segunda cámara (T-027): en el poste de la esquina cercana izquierda, 1,5 m fuera del lateral, 4 m
+        detrás del fondo y 6,5 m de alto, mirando a (4; 6; 0) (inclinación 29,7°). Misma K que `default()`.
+
+        Rompe la simetría de `default()` (centrada en x = 5) y deja la pared izquierda casi de canto. Proyecta
+        las 4 esquinas del suelo dentro de la imagen con ≥ 29 px de margen; su centro óptico está a 6,6 m del
+        de `default()`."""
+        C = np.array([-1.5, -4.0, 6.5])
+        target = np.array([4.0, 6.0, 0.0])
+        f = np.array(target - C)
+        f /= np.linalg.norm(f)
+        right = np.cross(f, [0, 0, 1.0])
+        right /= np.linalg.norm(right)
+        down = np.cross(f, right)
+        R = np.vstack([right, down, f])
+        K = np.array([[640.0, 0, 640], [0, 640.0, 360], [0, 0, 1]])
+        return cls(K=K, R=R, C=C)
+
+    def rotated(self, pan_deg: float = 0.0, tilt_deg: float = 0.0, roll_deg: float = 0.0) -> Camera:
+        """Copia de la cámara girada por su centro óptico (misma `K` y `C`), para simular que se mueve.
+
+        Panorámica: giro de `pan_deg` alrededor del eje vertical del mundo (0, 0, 1). Inclinación: giro
+        de `tilt_deg` alrededor del eje derecho de la cámara (`R[0]`, tras la panorámica si la hay).
+        Alabeo (T-038): giro de `roll_deg` alrededor del eje óptico (`R[2]` tras la panorámica y la
+        inclinación): el punto principal no se mueve y los puntos del suelo giran alrededor de él
+        `-roll_deg` grados medidos con `atan2(v - c_y, u - c_x)` (con `+5` la imagen gira −5°, es decir,
+        en sentido antihorario en pantalla con `v` hacia abajo). Con `roll_deg == 0` no se multiplica nada.
+        Con la matriz de giro `Q` (Rodrigues) los ejes de la cámara pasan de `R` a `R @ Q.T`.
+        """
+
+        def rodrigues(axis: np.ndarray, deg: float) -> np.ndarray:
+            a = np.asarray(axis, float)
+            a = a / np.linalg.norm(a)
+            th = math.radians(deg)
+            Kx = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+            return np.eye(3) + math.sin(th) * Kx + (1 - math.cos(th)) * (Kx @ Kx)
+
+        Q_pan = rodrigues(np.array([0.0, 0.0, 1.0]), pan_deg)
+        Q_tilt = rodrigues(Q_pan @ self.R[0], tilt_deg)
+        Q = Q_tilt @ Q_pan
+        if roll_deg != 0.0:
+            Q = rodrigues(Q @ self.R[2], roll_deg) @ Q
+        return Camera(K=self.K.copy(), R=self.R @ Q.T, C=self.C.copy(), width=self.width,
+                      height=self.height, k1=self.k1)
+
     def project(self, X: np.ndarray) -> np.ndarray:
         X = np.atleast_2d(np.asarray(X, float))
         if X.shape[1] == 2:
             X = np.c_[X, np.zeros(len(X))]
         pc = (X - self.C) @ self.R.T
         uv = pc @ self.K.T
-        return uv[:, :2] / uv[:, 2:3]
+        uv = uv[:, :2] / uv[:, 2:3]
+        if self.k1 != 0.0:
+            uv = distort_points(uv, self.k1, (self.width, self.height))
+        return uv
 
     def reference_image_points(self) -> dict[str, tuple[float, float]]:
         return {
@@ -102,15 +164,26 @@ def simulate_ball(
     min_bounce_speed: float = 0.2,
     floor_friction: float = 1.0,
     wall_friction: float = 1.0,
+    drag_k: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[TrueEvent]]:
-    """Pelota con gravedad, botes en el suelo y rebotes en las paredes, integrada de forma
-    EXACTA: entre choques la trayectoria es la parábola analítica y cada choque se calcula en
-    forma cerrada (sin error de integración, para que sirva de ground truth sub-píxel).
+    """Pelota con gravedad, botes en el suelo y rebotes en las paredes. SIN arrastre (`drag_k=None`, por
+    defecto) está integrada de forma EXACTA: entre choques la trayectoria es la parábola analítica y cada
+    choque se calcula en forma cerrada (sin error de integración, para que sirva de ground truth sub-píxel).
 
     Cuando la velocidad vertical tras un bote baja de `min_bounce_speed`, la pelota rueda.
     `floor_friction` / `wall_friction`: factor que multiplica las componentes tangenciales en
     cada choque (1 = sin rozamiento; una pelota real pierde parte de la velocidad horizontal).
+
+    `drag_k` (m⁻¹, ≥ 0; `padel.court.BALL_DRAG_K` para una pelota de pádel): arrastre cuadrático del aire
+    p̈ = −k·|ṗ|·ṗ − g·ẑ (T-027). Entonces la verdad es NUMÉRICA (DOP853, rtol 1e-10, atol 1e-12) entre
+    choques; los choques se detectan por eventos de la propia integración y se tratan igual. Con `None` el
+    código es el de siempre, bit a bit (`SIM_VERSION` no cambia).
     """
+    if drag_k is not None:
+        if not (math.isfinite(drag_k) and drag_k >= 0):
+            raise ValueError(f"drag_k debe ser un número >= 0, no {drag_k!r}")
+        return _simulate_ball_drag(p0, v0, duration, fps, restitution, wall_restitution, min_bounce_speed,
+                                   floor_friction, wall_friction, float(drag_k))
     p = np.array(p0, float)
     v = np.array(v0, float)
     n = round(duration * fps)
@@ -165,6 +238,110 @@ def simulate_ball(
     return ts, pos, events
 
 
+_WALLS = ((1, 0.0, "back_near", -1.0), (1, COURT_LENGTH, "back_far", 1.0),
+          (0, 0.0, "left", -1.0), (0, COURT_WIDTH, "right", 1.0))  # (eje, valor, nombre, dirección hacia fuera)
+
+
+_DRAG_MAX_STEPS = 100_000  # tope de vuelos+choques de `_simulate_ball_drag` (un tiro de 3 s tiene decenas)
+
+
+def _simulate_ball_drag(p0, v0, duration, fps, restitution, wall_restitution, min_bounce_speed,
+                        floor_friction, wall_friction, kd):
+    """`simulate_ball` con arrastre cuadrático `kd`: cada vuelo entre choques se integra con DOP853 y eventos
+    terminales (suelo y las 4 paredes); los fotogramas salen de la solución densa. Misma respuesta al choque."""
+    from scipy.integrate import solve_ivp
+
+    p = np.array(p0, float)
+    v = np.array(v0, float)
+    n = round(duration * fps)
+    ts = np.arange(n) / fps
+    pos = np.empty((n, 3))
+    events: list[TrueEvent] = []
+    t = 0.0
+    rolling = False
+    k = 0
+    t_end = (ts[-1] + 1.0 / fps) if n else 0.0
+
+    def rhs3(_t, y):
+        sp = math.sqrt(y[3] * y[3] + y[4] * y[4] + y[5] * y[5])
+        return [y[3], y[4], y[5], -kd * sp * y[3], -kd * sp * y[4], -kd * sp * y[5] - G]
+
+    def rhs2(_t, y):
+        sp = math.hypot(y[2], y[3])
+        return [y[2], y[3], -kd * sp * y[2], -kd * sp * y[3]]
+
+    def make_event(idx, value, sign):
+        def f(_t, y):
+            return y[idx] - value
+
+        f.terminal = True
+        f.direction = sign
+        return f
+
+    def floor_ev(_t, y):
+        return y[2]
+
+    floor_ev.terminal = True
+    floor_ev.direction = -1.0
+    wall_evs = [make_event(ax, val, sg) for ax, val, _name, sg in _WALLS]
+
+    guard = 0
+    while k < n:
+        if guard >= _DRAG_MAX_STEPS:
+            raise RuntimeError(f"simulate_ball(drag_k=...): más de {_DRAG_MAX_STEPS} choques/vuelos sin cubrir "
+                               f"los {n} fotogramas (¿pelota atascada entre choques simultáneos?)")
+        guard += 1
+        # choque inmediato: sobre un plano de pared y moviéndose hacia fuera (esquinas, tras el primer choque)
+        hit = None
+        for i, (ax, val, name, sg) in enumerate(_WALLS):
+            if abs(p[ax] - val) < 1e-9 and sg * v[ax] > 0:
+                hit = (ax, name)
+                break
+        if hit is None:
+            if rolling:
+                sol = solve_ivp(rhs2, (t, t_end), [p[0], p[1], v[0], v[1]], method="DOP853", rtol=1e-10,
+                                atol=1e-12, dense_output=True, events=wall_evs)
+            else:
+                sol = solve_ivp(rhs3, (t, t_end), [*p, *v], method="DOP853", rtol=1e-10, atol=1e-12,
+                                dense_output=True, events=[floor_ev, *wall_evs])
+            ev_t = [(float(te[0]), i) for i, te in enumerate(sol.t_events) if len(te)]
+            t_c, which = min(ev_t) if ev_t else (np.inf, None)
+            while k < n and ts[k] < t_c:
+                y = sol.sol(ts[k])
+                pos[k] = (y[0], y[1], 0.0) if rolling else y[:3]
+                k += 1
+            if k >= n or which is None:
+                break
+            y = sol.y[:, -1]
+            t = t_c
+            if rolling:
+                p = np.array([y[0], y[1], 0.0])
+                v = np.array([y[2], y[3], 0.0])
+                ax, _val, name, _sg = _WALLS[which]
+            else:
+                p, v = y[:3].copy(), y[3:].copy()
+                if which == 0:
+                    ax, name = 2, "floor"
+                else:
+                    ax, _val, name, _sg = _WALLS[which - 1]
+        else:
+            ax, name = hit
+        if ax == 2:
+            p[2] = 0.0
+            v[2] = -v[2] * restitution
+            v[:2] *= floor_friction
+            events.append(TrueEvent(t, "bounce", (p[0], p[1], 0.0)))
+            if v[2] < min_bounce_speed:
+                v[2] = 0.0
+                rolling = True
+        else:
+            p[ax] = COURT_LENGTH if name == "back_far" else COURT_WIDTH if name == "right" else 0.0
+            v[ax] = -v[ax] * wall_restitution
+            v[[i for i in range(3) if i != ax]] *= wall_friction
+            events.append(TrueEvent(t, "wall", tuple(p), name))
+    return ts, pos, events
+
+
 # Esqueleto COCO-17 de un jugador de 1,80 m de pie, mirando a la red: (lateral, altura) en m.
 _SKELETON = {
     0: (0.0, 1.68), 1: (-0.04, 1.71), 2: (0.04, 1.71), 3: (-0.08, 1.69), 4: (0.08, 1.69),  # cara
@@ -174,32 +351,55 @@ _SKELETON = {
 }
 
 
-def player_skeleton(xy, height: float = 1.8) -> np.ndarray:
-    """Keypoints COCO-17 en 3D (17×3) de un jugador de pie con los pies centrados en (x, y)."""
+def player_skeleton(xy, height: float = 1.8, *, ankle_height: float = ANKLE_HEIGHT) -> np.ndarray:
+    """Keypoints COCO-17 en 3D (17×3) de un jugador de pie con los pies centrados en (x, y).
+
+    `ankle_height` (T-038): altura z de los tobillos (keypoints 15 y 16); por defecto `ANKLE_HEIGHT`."""
     x, y = xy
     k = height / 1.8
-    return np.array([[x + lat * k, y, h * k if i < 15 else h] for i, (lat, h) in sorted(_SKELETON.items())])
+    return np.array([[x + lat * k, y, h * k if i < 15 else ankle_height]
+                     for i, (lat, h) in sorted(_SKELETON.items())])
 
 
-def player_keypoints(cam: Camera, xy, height: float = 1.8, conf: float = 0.9):
+def player_keypoints(cam: Camera, xy, height: float = 1.8, conf: float = 0.9, *,
+                     ankle_height: float = ANKLE_HEIGHT):
     """Keypoints en imagen (u, v, conf); conf 0 para los que caen fuera de la imagen."""
-    uv = cam.project(player_skeleton(xy, height))
+    uv = cam.project(player_skeleton(xy, height, ankle_height=ankle_height))
     inside = (uv[:, 0] >= 0) & (uv[:, 0] < cam.width) & (uv[:, 1] >= 0) & (uv[:, 1] < cam.height)
     return [(float(u), float(v), conf if ok else 0.0) for (u, v), ok in zip(uv, inside)]
 
 
-def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: bool = True):
+def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: bool = True, *,
+                depth: float = 0.0, paddle: float = 0.0, paddle_side: int = 1, yaw_deg: float = 0.0):
     """Bbox en imagen de un jugador de pie en (x, y) (caja vertical de ancho `width`), recortado
-    a la imagen como lo daría un detector real."""
+    a la imagen como lo daría un detector real.
+
+    Variantes de cuerpo (T-038), todas apagadas por defecto (con ellas el resultado es el de 4 vértices):
+    `depth` fondo del cuerpo en y (la caja pasa a tener `width × depth × height`, base centrada en xy);
+    `paddle` pala extendida: dos puntos más a `width/2 + paddle` del eje, a 1,2 y 1,5 m de altura, del lado
+    `paddle_side` (+1 → x mayor, −1 → x menor; otro valor → `ValueError`); `yaw_deg` giro del cuerpo
+    alrededor de la vertical por (x, y), en sentido antihorario visto desde arriba (x hacia y)."""
+    if paddle_side not in (1, -1):
+        raise ValueError(f"paddle_side debe ser +1 o −1, no {paddle_side!r}")
     x, y = xy
-    pts = np.array(
-        [
-            [x - width / 2, y, 0],
-            [x + width / 2, y, 0],
-            [x - width / 2, y, height],
-            [x + width / 2, y, height],
-        ]
-    )
+    if depth > 0 or paddle > 0 or yaw_deg != 0:
+        hw, hd = width / 2, depth / 2
+        body = [[sx * hw, sy * hd, z] for z in (0.0, height) for sx in (-1, 1) for sy in (-1, 1)]
+        if paddle > 0:
+            body += [[paddle_side * (hw + paddle), 0.0, 1.2], [paddle_side * (hw + paddle), 0.0, 1.5]]
+        body = np.array(body)
+        th = math.radians(yaw_deg)
+        c, s = math.cos(th), math.sin(th)
+        pts = np.c_[x + c * body[:, 0] - s * body[:, 1], y + s * body[:, 0] + c * body[:, 1], body[:, 2]]
+    else:
+        pts = np.array(
+            [
+                [x - width / 2, y, 0],
+                [x + width / 2, y, 0],
+                [x - width / 2, y, height],
+                [x + width / 2, y, height],
+            ]
+        )
     uv = cam.project(pts)
     x1, y1, x2, y2 = uv[:, 0].min(), uv[:, 1].min(), uv[:, 0].max(), uv[:, 1].max()
     if clip:
@@ -327,11 +527,14 @@ class Rally:
     def to_meta(self) -> dict[str, Any]:
         """Verdad en JSON puro (floats de Python; JSON los relee bit a bit). Sin `frames`."""
         c = self.cam
+        cam_meta = {"K": np.asarray(c.K, float).tolist(), "R": np.asarray(c.R, float).tolist(),
+                    "C": np.asarray(c.C, float).tolist(), "width": int(c.width), "height": int(c.height)}
+        if c.k1 != 0.0:  # sólo si hay distorsión: las metas de hoy quedan idénticas
+            cam_meta["k1"] = float(c.k1)
         return {
             "sim_version": SIM_VERSION, "seed": int(self.seed), "fps": float(self.fps),
             "end_cause": self.end_cause, "winner": self.winner, "t_end": float(self.t_end),
-            "camera": {"K": np.asarray(c.K, float).tolist(), "R": np.asarray(c.R, float).tolist(),
-                       "C": np.asarray(c.C, float).tolist(), "width": int(c.width), "height": int(c.height)},
+            "camera": cam_meta,
             "t": self.t.tolist(), "ball_xyz": self.ball_xyz.tolist(),
             "players_xy": {k: v.tolist() for k, v in self.players_xy.items()},
             "events": [e.to_dict() for e in self.events],
@@ -341,7 +544,7 @@ class Rally:
     def from_meta(cls, meta: dict[str, Any]) -> Rally:
         c = meta["camera"]
         cam = Camera(K=np.array(c["K"], float), R=np.array(c["R"], float), C=np.array(c["C"], float),
-                     width=int(c["width"]), height=int(c["height"]))
+                     width=int(c["width"]), height=int(c["height"]), k1=float(c.get("k1", 0.0)))
         return cls(
             seed=int(meta["seed"]), fps=float(meta["fps"]), cam=cam,
             t=np.array(meta["t"], float), ball_xyz=np.array(meta["ball_xyz"], float).reshape(-1, 3),
@@ -737,3 +940,188 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
               if detections else None)
     return Rally(seed=int(seed), fps=float(fps), cam=cam, t=t, ball_xyz=ball, players_xy=players_xy,
                  events=events, end_cause=cause, winner=winner, t_end=float(t_end), frames=frames)
+
+
+# ---------------------------------------------------------------------------------------------
+# Saques (T-263): un saque por semilla con la posición verdadera del primer bote respecto al cuadro de saque.
+#
+# `simulate_rally` no genera saques al cuadro (su primer golpe es en t = 0 sin bote previo), así que el saque
+# tiene su propio generador. No toca ninguna función de rally ni `_rally_frames` ni `SIM_VERSION`. Flujos de
+# RNG propios: verdad `[seed, 2]` y detecciones `[seed, 3]` (los de rally son `[seed, 0]` y `[seed, 1]`).
+# El orden de consumo de la RNG de verdad es parte del escenario:
+#   1) mitad del sacador (integers(2): 0 cercana, 1 lejana); 2) lado (integers(2): 0 left, 1 right);
+#   3) profundidad d ~ U(0,5; 2,6) m desde su fondo; 4) x del sacador (U(1; 4,5) o U(5,5; 9));
+#   5) categoría del bote, UNA sola vez (random()); luego, por objetivo (hasta 200): los sorteos del objetivo
+#   de la categoría (`_serve_target`) y, por intento de golpe (hasta 50): h ~ U(1,3; 1,7), índice del
+#   fotograma de golpe (integers) y rapidez horizontal media s ~ U(8; 22).
+# ---------------------------------------------------------------------------------------------
+
+SERVE_KINDS = ("net", "near_line", "clear_out", "clear_in")
+_SERVE_KIND_CUM = (0.05, 0.50, 0.75, 1.0)  # 5 % net, 45 % near_line, 25 % clear_out, 25 % clear_in
+_SERVE_DROP_S = 2.0  # s de simulación de la suelta (bote previo y subida)
+_SERVE_HIT_Z = (0.50, 0.95)  # m: altura del golpe (≤ cintura, reglamento FIP)
+_SERVE_NET_CLEAR = 0.05  # m de margen sobre `NET_HEIGHT` en el paso de red
+_SERVE_TRIES = 50  # golpes por objetivo
+_SERVE_TARGETS = 200  # objetivos por saque
+_SERVE_TAIL_S = 0.5  # s de pelota tras el bote (sin resto del receptor)
+
+
+@dataclass
+class Serve:
+    """Un saque simulado con su verdad terreno. `frames` es None si no se pidieron detecciones.
+
+    Verdad: `server_xy` (sacador, m), `box` (cuadro diagonal del receptor), el bote previo del sacador, el golpe
+    (`t_hit`, `hit_xyz`) y el primer bote tras el golpe (`t_bounce`, `bounce_xy`). `call` es «in» / «out» respecto
+    a las líneas geométricas de `court.py` (ancho 0; el ancho real de 5 cm, que cuenta como dentro, queda fuera:
+    sesgo hacia «out» de hasta 5 cm) o «net» (el saque bota en la mitad del sacador sin pasar la red). `line` y
+    `signed_distance_m` son la línea decisiva (`service` / `center`, empate → `service`) y su distancia firmada
+    (positiva dentro); None en `net`. Con `drag_k` la `kind` es nominal (sólo para el escenario de estrés).
+    """
+
+    seed: int
+    fps: float
+    cam: Camera
+    t: np.ndarray
+    ball_xyz: np.ndarray
+    server_half: str  # "near" | "far"
+    server_side: str  # "left" (x < 5) | "right"
+    server_xy: tuple[float, float]
+    box: ServiceBox
+    kind: str  # SERVE_KINDS
+    t_drop_bounce: float
+    drop_bounce_xy: tuple[float, float]
+    t_hit: float
+    hit_xyz: tuple[float, float, float]
+    t_bounce: float
+    bounce_xy: tuple[float, float]
+    call: str  # "in" | "out" | "net"
+    line: str | None
+    signed_distance_m: float | None
+    frames: list[FrameDetections] | None = None
+
+
+def _serve_target(rng, kind: str, box: ServiceBox, server_half: str) -> tuple[float, float]:
+    """Bote objetivo (x, y) de la categoría `kind`. `server_half` sólo se usa en `net`."""
+    far = box.half == "far"
+    inward_x = 1.0 if box.x0 == COURT_WIDTH / 2 else -1.0  # sentido de x hacia dentro desde la central
+    # y permitida para un bote junto a la central: entre red + 1,5 m y línea de saque − 0,3 m
+    y_lo, y_hi = (NET_Y + 1.5, box.y1 - 0.3) if far else (box.y0 + 0.3, NET_Y - 1.5)
+
+    def on_service(u: float) -> tuple[float, float]:  # u > 0: dentro
+        return float(rng.uniform(box.x0 + 0.3, box.x1 - 0.3)), (box.y1 - u if far else box.y0 + u)
+
+    def on_center(u: float) -> tuple[float, float]:
+        return COURT_WIDTH / 2 + inward_x * u, float(rng.uniform(y_lo, y_hi))
+
+    if kind == "net":
+        sg = 1.0 if server_half == "near" else -1.0
+        return float(rng.uniform(0.5, 9.5)), NET_Y - sg * float(rng.uniform(0.5, 3.0))
+    if kind == "near_line":
+        on_serv = rng.integers(2) == 0
+        u = float(rng.uniform(-0.20, 0.20))
+        return on_service(u) if on_serv else on_center(u)
+    if kind == "clear_out":
+        on_serv = rng.integers(2) == 0
+        u = -float(rng.uniform(0.2, 2.0))
+        return on_service(u) if on_serv else on_center(u)
+    # clear_in: dentro a ≥ 0,2 m de las dos líneas y ≥ 1,5 m de la red
+    y_in = (NET_Y + 1.5, box.y1 - 0.2) if far else (box.y0 + 0.2, NET_Y - 1.5)
+    return float(rng.uniform(box.x0 + 0.2, box.x1 - 0.2)), float(rng.uniform(*y_in))
+
+
+def _serve_frames(cam, seed, t, ball_xyz, noise_px, drop):
+    """Detecciones simuladas del saque con el flujo [seed, 3]; `ball = None` si sale de la imagen o queda detrás."""
+    frames = make_frames(cam, t, None, ball_xyz, rng=np.random.default_rng([seed, 3]),
+                         ball_noise_px=noise_px, ball_drop_rate=drop)
+    behind = ((ball_xyz - cam.C) @ cam.R.T)[:, 2] <= 0
+    for fd, bh in zip(frames, behind):
+        b = fd.ball
+        if b is not None and (bh or not (0 <= b.u < cam.width and 0 <= b.v < cam.height)):
+            fd.ball = None
+    return frames
+
+
+def simulate_serve(seed: int, fps: float = 30.0, cam: Camera | None = None, noise_px: float = 1.0,
+                   drop: float = 0.0, detections: bool = True, drag_k: float | None = None) -> Serve:
+    """Un saque por semilla: el sacador suelta la pelota detrás de su línea de saque, bota en su campo, la golpea a
+    la altura de la cintura y el primer bote cae en el campo rival (cuadro diagonal o fuera de él) o, en el 5 % de
+    «net», en el suyo sin pasar la red.
+
+    La verdad sale de `default_rng([seed, 2])` y no depende de `noise_px`, `drop` ni `detections`; las
+    detecciones, de `default_rng([seed, 3])`. Categoría del bote (una sola vez): `net` 5 %, `near_line` 45 %
+    (a ≤ 0,20 m de la línea de saque o de la central), `clear_out` 25 %, `clear_in` 25 %. Sin arrastre el primer
+    contacto tras el golpe es el bote objetivo a 1e-9; con `drag_k` la verdad es el bote real de `simulate_ball`.
+    No se modela la red (un saque que la toca) ni el resto del receptor; el golpe cae en un fotograma exacto.
+    Si no se logra un objetivo en 200 intentos de 50 golpes, `RuntimeError`.
+    """
+    if not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"fps debe ser > 0, no {fps!r}")
+    cam = cam or Camera.default()
+    rng = np.random.default_rng([int(seed), 2])
+    near = rng.integers(2) == 0
+    server_half = "near" if near else "far"
+    left = rng.integers(2) == 0
+    sg = 1.0 if near else -1.0  # +1: el receptor está en y > 10
+    d = float(rng.uniform(0.5, 2.6))
+    x_s = float(rng.uniform(1.0, 4.5) if left else rng.uniform(5.5, 9.0))
+    y_s = d if near else COURT_LENGTH - d
+    server_xy = (x_s, y_s)
+    box = ServiceBox.for_server(server_xy)
+    u_kind = float(rng.random())
+    kind = SERVE_KINDS[next(i for i, c in enumerate(_SERVE_KIND_CUM) if u_kind < c)]
+    drop_xy = (x_s + 0.3, y_s + sg * 0.3)
+
+    built = None
+    for _ in range(_SERVE_TARGETS):
+        b = _serve_target(rng, kind, box, server_half)
+        for _ in range(_SERVE_TRIES):
+            h = float(rng.uniform(1.3, 1.7))
+            ts0, pos0, ev0 = simulate_ball((*drop_xy, h), (0.0, 0.0, 0.0), _SERVE_DROP_S, fps, drag_k=drag_k)
+            bounces0 = [e for e in ev0 if e.kind == "bounce"]
+            if not bounces0:
+                continue
+            cand = np.nonzero((ts0 > bounces0[0].t) & (pos0[:, 2] >= _SERVE_HIT_Z[0])
+                              & (pos0[:, 2] <= _SERVE_HIT_Z[1]))[0]
+            if not len(cand):
+                continue
+            k = int(cand[int(rng.integers(len(cand)))])
+            s = float(rng.uniform(8.0, 22.0))
+            p_h = pos0[k]
+            D = float(np.hypot(b[0] - p_h[0], b[1] - p_h[1]))
+            v = _shot_velocity(p_h, b, D / s)
+            if v is None:
+                continue
+            if kind != "net":
+                nc = _net_cross(p_h, v, sg)
+                if nc is None or nc[1] < NET_HEIGHT + _SERVE_NET_CLEAR:
+                    continue
+            built = (ts0, pos0, bounces0[0], k, p_h, v, D / s)
+            break
+        if built is not None:
+            break
+    if built is None:
+        raise RuntimeError(f"simulate_serve: no se pudo generar el saque de la semilla {seed} ({kind})")
+    _, pos0, bounce0, k, p_h, v, T = built
+    _, pos1, ev1 = simulate_ball(p_h, v, T + _SERVE_TAIL_S, fps, drag_k=drag_k)
+    if kind == "net":  # la red no se modela: se corta en el primer fotograma que cruza y = 10
+        crossed = np.nonzero((pos1[:, 1] - NET_Y) * sg > 0)[0]
+        if len(crossed):
+            pos1 = pos1[: crossed[0] + 1]
+    ball = np.vstack([pos0[:k], pos1])
+    t = np.arange(len(ball)) / fps
+    first = next(e for e in ev1 if e.kind == "bounce")
+    t_hit = k / fps
+    bxy = (float(first.xyz[0]), float(first.xyz[1]))
+    if side_of(bxy[1]) == server_half:  # bota en su propia mitad: no pasa la red
+        call, line, sd = "net", None, None
+    else:
+        ds, dc = box.distances(bxy)
+        line, sd = ("service", ds) if ds <= dc else ("center", dc)
+        call = "in" if ds >= 0 and dc >= 0 else "out"
+    frames = _serve_frames(cam, int(seed), t, ball, noise_px, drop) if detections else None
+    return Serve(seed=int(seed), fps=float(fps), cam=cam, t=t, ball_xyz=ball, server_half=server_half,
+                 server_side="left" if left else "right", server_xy=server_xy, box=box, kind=kind,
+                 t_drop_bounce=float(bounce0.t), drop_bounce_xy=(float(bounce0.xyz[0]), float(bounce0.xyz[1])),
+                 t_hit=float(t_hit), hit_xyz=tuple(float(c) for c in p_h), t_bounce=float(t_hit + first.t),
+                 bounce_xy=bxy, call=call, line=line, signed_distance_m=None if sd is None else float(sd),
+                 frames=frames)

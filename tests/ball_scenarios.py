@@ -27,12 +27,14 @@ class Shot:
 
 def random_shot(rng: np.random.Generator, cam: Camera, noise_px: float = 1.0, drop: float = 0.10,
                 friction: float | tuple[float, float] = 1.0, outliers: int = 0,
-                outlier_px: float = 25.0) -> Shot:
+                outlier_px: float = 25.0, drag_k: float | None = None) -> Shot:
     """Golpe aleatorio: desde la mitad cercana o la lejana, con tiempo hasta el bote entre
     0,35 s (drive fuerte) y 1,6 s (globo).
 
     `friction`: factor tangencial en cada choque (o rango (min, max) aleatorio por golpe).
-    `outliers`: detecciones falsas por golpe, desplazadas ~`outlier_px` de la pelota real."""
+    `outliers`: detecciones falsas por golpe, desplazadas ~`outlier_px` de la pelota real.
+    `drag_k` (T-027): arrastre del aire, sólo en `simulate_ball` (la v₀ se calcula sin él y la RNG no cambia:
+    los golpes con y sin arrastre son los mismos tiros)."""
     while True:
         near = rng.random() < 0.5
         y0 = rng.uniform(1.0, 9.0) if near else rng.uniform(11.0, 19.0)
@@ -46,7 +48,8 @@ def random_shot(rng: np.random.Generator, cam: Camera, noise_px: float = 1.0, dr
         if z_net >= NET_CLEARANCE and np.hypot(*v0[:2]) <= 30.0:
             break
     kappa = rng.uniform(*friction) if isinstance(friction, tuple) else friction
-    t, xyz, events = simulate_ball(p0, v0, 3.0, fps=FPS, floor_friction=kappa, wall_friction=kappa)
+    t, xyz, events = simulate_ball(p0, v0, 3.0, fps=FPS, floor_friction=kappa, wall_friction=kappa,
+                                  drag_k=drag_k)
     bounces = [e for e in events if e.kind == "bounce"]
     t_end = bounces[1].t + 0.3 if len(bounces) >= 2 else t[-1]
     keep = t <= t_end

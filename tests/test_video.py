@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from fractions import Fraction
@@ -12,19 +11,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from video_fixtures import require_ffmpeg
 
 from padel.video import VideoError, VideoReader, probe
 
 W, H = 640, 360
-
-
-def require_ffmpeg() -> None:
-    """En el CI nunca se salta; en local sin ffmpeg se salta con motivo."""
-    if shutil.which("ffmpeg") and shutil.which("ffprobe"):
-        return
-    if os.environ.get("CI"):
-        pytest.fail("ffmpeg/ffprobe no están instalados en el CI")
-    pytest.skip("ffmpeg/ffprobe no disponibles en este entorno")
 
 
 def _gen(path, rate: str) -> None:
