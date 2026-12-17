@@ -2925,7 +2925,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Fuera de alcance: distorsión tangencial, más de un coeficiente, punto principal fuera del centro (eso es T-047) y
   la calibración automática por líneas (T-111 refina sobre la homografía; combinarlo con `k1` es otra tarea si hace
   falta).
-- [ ] T-270 — Análisis con calibración con distorsión: jugadores, pelota y B-02 en el espacio sin distorsión (deps: T-269)
+- [x] T-270 — Análisis con calibración con distorsión: jugadores, pelota y B-02 en el espacio sin distorsión (deps: T-269)
   Alta (usuario, 2026-12-17, SCRUM-161). Origen: tarea propuesta 1 del diseño de T-269 (`docs/designs/T-269.md`,
   «Trabajo fuera de alcance»). Con `k1 ≠ 0` sólo `to_court`/`to_image` aplican la distorsión; los consumidores que
   usan `H_court2img` o `calib.camera()` sobre píxeles reales (`tracking/players.py`: `_ground_P`, `_template_bbox`,
