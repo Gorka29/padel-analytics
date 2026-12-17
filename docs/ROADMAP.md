@@ -324,6 +324,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   propio)**. `backlog.py` sólo entiende dependencias en conjunción, así que la línea lleva T-134; si T-120 se cierra
   antes, el PO cambia `T-134` por `T-120` en la línea. OSNet sólo con su licencia verificada (`LICENSE_AUDIT.md`,
   ADR-006, decisión del usuario). Criterio (el de T-009 antes de dividirse): mejora de IDF1 en ese B-02 con IC95.
+  **Evidencia con vídeo real (usuario, 2026-12-17), sin cambiar el criterio:** en la primera prueba con un clip propio
+  de 3,7 min (cámara de club, detector provisional RF-DETR Medium COCO fuera del pipeline, `track_players` +
+  `smooth_tracks` de `main` sólo con geometría), P1–P4 se intercambian a menudo entre compañeros en el mapa de
+  posiciones y salen 2 cambios de lado en 54 s que no están verificados contra el vídeo. Sin GT de identidad no hay
+  IDF1; es un indicio de que el caso real necesita la apariencia que pide esta tarea, no una medida.
 - [x] T-244 — Descriptor simulado realista: contaminación por cercanía y componente común por pareja (deps: T-002)
   **Resultado (desarrollador, 2026-12-10; cifras en `docs/progress/T-244.md`):** (a2) acierto del descriptor suelto 62,5 %
   cerca frente a 76,3 % resto (13,8 puntos); recalibración elegida `appearance_sep_lo=0,2`, `swap_min_mean=0,2`; regla (b2)
@@ -2868,6 +2873,29 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   bb 13,62 cm / kp on 3,39; pala bb 25,81 (techo 26) con los dos lados; tobillo 5 y 11 cm kp on 3,39 y 3,43 (off 6,77
   y 6,84, sin umbral); roll ±5° bb 2,07; cuerpos recortados bb 7,68 y 5,13; cámara en esquina bb 1,32; nominal kp 0,00 y
   bb máx. 3,43. Guiñada 45°/90° sólo bbox: 24,05 y 34,55 cm (sin umbral). Tests nuevos ≈ 5 s.
+- [ ] T-269 — Calibración con distorsión radial de la lente (cámaras gran angular / ojo de pez) (deps: T-034)
+  Alta (usuario, 2026-12-17, SCRUM-160). Origen: primera prueba con vídeo real de una cámara de club (1920×1080,
+  gran angular, detector provisional en la RTX 3080 fuera del pipeline). La línea de saque cercana sale curvada en la
+  imagen y la homografía plana de `padel calib fit` no la puede seguir: 10 puntos de referencia dan 36 cm de error medio
+  de reproyección (aviso de > 15 cm de `CourtCalibration.from_points`). Un modelo de división de un parámetro,
+  `p_u = c + (p_d − c) / (1 + k·r²)` con `c` el centro de la imagen y `r` normalizado por la media diagonal, ajustado
+  con un escalar sobre el error en metros de la homografía, lo bajó a 10 cm (k ≈ −0,46) y las líneas reproyectadas
+  casan con las curvas del fotograma. Ese prototipo no está en el repo; es la referencia de lo que se pide.
+  Alcance: `CourtCalibration` guarda un coeficiente radial opcional (`k1`, por defecto 0) y `to_court`/`to_image` lo
+  aplican (quitar distorsión antes de la homografía, ponerla después); `save`/`load` lo escriben y un `calib.json` sin
+  `k1` carga como hoy. `padel calib fit` ajusta `k1` con una opción (`--distortion`), imprime el error con y sin
+  corrección y dibuja las líneas de la imagen de control como curvas. `padel.sim` gana una cámara con distorsión
+  radial (`k1`) para tener ground truth. CPU pura, numpy/scipy, sin OpenCV en el núcleo.
+  Criterio, con `padel.sim` (cámara de los tests de T-034 con `k1 = −0,45`, puntos de `REFERENCE_POINTS` visibles con
+  1 px de ruido gaussiano, semillas 0–4): (a) con `--distortion`, error medio en el suelo < 5 cm sobre una rejilla de
+  0,5 m de la parte visible de la pista, y el `k1` ajustado a ±0,05 del verdadero; sin corrección, el mismo escenario
+  da > 20 cm (control negativo, se anota la cifra); (b) con `k1 = 0` en la cámara, el ajuste con `--distortion` da
+  |k1| < 0,02 y el error no empeora más de 0,5 cm frente a la homografía sola; (c) `to_image(to_court(p))` devuelve
+  `p` a < 0,1 px en la imagen con `k1 = −0,45`; (d) un `calib.json` de hoy (sin `k1`) da salidas idénticas bit a bit
+  y los tests existentes de calibración, tracker y pelota siguen en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  Fuera de alcance: distorsión tangencial, más de un coeficiente, punto principal fuera del centro (eso es T-047) y
+  la calibración automática por líneas (T-111 refina sobre la homografía; combinarlo con `k1` es otra tarea si hace
+  falta).
 
 
 ## F5 — Orquestación y tiempo real (en espera)
