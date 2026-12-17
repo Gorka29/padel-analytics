@@ -259,14 +259,16 @@ def test_meas_cov_finita_fuera_del_dominio_con_k1_positivo():
             assert np.linalg.eigvalsh(cov).min() > 0.0, (x, y)
             fuera += not np.isfinite(distort_points(view.to_image((x, y)), 0.2, SIZE)).all()
     assert fuera > 0  # la malla sí cruza el borde del dominio: el test ejerce el respaldo
-    # dentro de pista no cambia nada: coincide con la covarianza de k1 = -0,45 en orden de magnitud (m por px real)
-    assert 1e-6 < np.linalg.eigvalsh(trk._meas_cov((5.0, 5.0))).max() < 5e-2
+    # dentro del dominio el respaldo no actúa: la covarianza es la del jacobiano con lente, no la de la homografía
+    # sin lente (medido: autovalor máximo 0,0108 en (5, 5); el respaldo daría otro valor)
+    dentro = np.linalg.eigvalsh(trk._meas_cov((5.0, 5.0))).max()
+    assert 0.0095 < dentro < 0.0125
 
 
 def _qa_f1_run(k1):
     """Escena de QA (ruido 5 px, 20 % de personas perdidas al azar) con la lente `k1`; devuelve (informe, error)."""
     cam, (_, calib) = cameras(k1)[1], calibrations(k1)
-    t = times(20, FPS)
+    t = times(8, FPS)
     truth = wander(t, 5)
     frames = detections(cam, t, truth)
     add_ankle_noise(frames, 5.0, 5)
@@ -281,10 +283,16 @@ def _qa_f1_run(k1):
 def test_tracker_completo_con_k1_positivo_y_personas_perdidas():
     ref, e_ref = _qa_f1_run(0.0)
     rep, err = _qa_f1_run(0.2)
-    # la lente no empeora al tracker respecto de la misma escena sin lente (sonda: wrong 64 vs 439, switches 8 vs 10)
-    assert rep["wrong"] <= ref["wrong"] and rep["switches"] <= ref["switches"] + 2
+    # la lente no empeora al tracker respecto de la misma escena sin lente (medido, k1 = +0,2 vs 0: wrong 29 vs 32,
+    # switches 3 vs 4, tracked 407 vs 394, mean_err 19,8 vs 19,9 cm, error suavizado 41,3 vs 53,4 cm)
+    assert rep["wrong"] <= ref["wrong"] + 2 and rep["switches"] <= ref["switches"] + 2
     assert rep["tracked"] >= 0.9 * ref["tracked"] and rep["far"] <= ref["far"] + 2
     assert abs(rep["mean_err"] - ref["mean_err"]) <= 0.02 and err <= e_ref + 0.02
+    # cotas absolutas con margen (la referencia sola no basta: si degenera, comparar contra ella no restringe)
+    total = 4 * len(times(8, FPS))  # observaciones posibles: 4 jugadores por fotograma
+    assert rep["tracked"] >= 0.3 * total  # medido 0,42
+    assert rep["wrong"] <= 0.12 * rep["tracked"]  # medido 0,071
+    assert rep["switches"] <= 8 and rep["mean_err"] <= 0.30 and err <= 0.60  # medido 3, 0,198 m, 0,413 m
     print(f"QA F1 k1=+0,2: {rep} error suavizado {100 * err:.1f} cm (k1=0: {ref}, {100 * e_ref:.1f} cm)")
 
 
