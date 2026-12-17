@@ -2766,7 +2766,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     que falte (informes 1.0 incluidos).
   Determinista y serializable a JSON; tests nuevos < 20 s en el gate. Si al implementar la media de (b) queda por
   debajo de 90 % u 80 %, el desarrollador vuelve al PO con la cifra; no se ajustan reglas ni parámetros al escenario.
-- [ ] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
+- [x] T-268 — Resumen del partido en texto con plantillas deterministas a partir de los eventos (deps: T-015, T-267)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
   Texto en español generado sólo con plantillas (sin LLM; uno con LLM sería otra tarea: red y clave) desde el

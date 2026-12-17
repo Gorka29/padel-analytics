@@ -98,6 +98,35 @@ suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura 
 pelota: golpes y rallies no disponibles.»; con golpes pero sin presencia: `## Rallies` con «No disponibles: falta la
 presencia de pelota por fotograma.».
 
+## Resumen en texto (`match_summary`)
+
+`padel.analytics.match_summary` (T-268) escribe el partido en español con plantillas fijas (sin LLM ni red). Sólo lee
+el dict del informe validado (1.0 o 1.1) y recorre jugadores en `PLAYER_IDS` y parejas en `TEAMS`, así que el texto de
+`json.loads(report_json(r))` es idéntico al de `r`. API: `summary_sentences(r)` (`Sentence(key, text, values)`, con el
+origen `Value(source, decimals)` de cada número en orden de aparición) y `summary_text(r)` (una frase por línea).
+
+**Qué número sale.** (i) una hoja numérica del informe con los decimales de `DECIMALS` (`duration_s` 1,
+`rally_start_s` 1, `distance_m` 1, `positioning_pct` 1, `separation_mean_m` 2, `speed_kmh` 1; coma decimal, sin
+separador de miles; enteros tal cual) o (ii) uno de los recuentos de la lista cerrada `DERIVED`: `#points_won/T1`,
+`#points_won/T2`, `#points_unknown` (registros de `points.points` por `point.winner`) y `#n_rallies`
+(`len(ball.rallies.rallies)`). Ninguna otra aritmética.
+
+| Key | Sale si | Contenido |
+|---|---|---|
+| `header` | siempre | duración analizada |
+| `result` | `points` presente | puntos ganados por pareja, jugados, «(n sin ganador conocido)», quién ganó más o «empate»; sin puntos: «No se detectó ningún punto.» |
+| `players_we` | `points` con `n_points > 0` y algún `winners_errors` | jugador(es) con más winners y con más errores (o «Ningún jugador tiene … atribuidos.») |
+| `rallies` | `ball.rallies` presente | nº de rallies y el más largo (más `n_hits`; empate: el que empieza antes) o «No se detectó ningún rally.» |
+| `distance` | algún `movement` presente | distancia por jugador con dato y el de mayor distancia |
+| `team_T1`, `team_T2` | alguna cláusula | puntos ganados con winners propios y errores del rival («el resto, sin atribuir a un jugador»), posicionamiento y separación media |
+| `speed` | algún `shots.max_speed_kmh` | golpe de mayor «velocidad horizontal media estimada» (no es velocidad de salida) |
+
+**Omisión.** Sección `null` o ausente (informe 1.0 no tiene `points` ni `winners_errors`) -> no sale su frase; cifra
+`null` -> no sale su cláusula; sin cláusulas -> no sale la frase. No se lee `missing`. Nunca «—», «None» ni frases a
+medias. Las velocidades de jugador no salen (el informe las rotula «en el suelo»). Los máximos se eligen con el valor
+sin redondear: dos cifras iguales a la vista pueden nombrar sólo al mayor. Un informe válido donde una pareja tiene
+más winners propios + errores del rival que puntos ganados es incoherente: `ValueError`.
+
 ## Ver el informe en el navegador
 
 `web/report_player/index.html` (T-053, ADR-029) es una página estática: se abre con doble clic (`file://`), sin
