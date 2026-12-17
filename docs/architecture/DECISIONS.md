@@ -806,7 +806,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Consecuencias:** los píxeles de salida del análisis (cajas de `PlayerTrack`, `uv` de pelota, `bounce_uv`) están en
   el espacio sin distorsión cuando `k1 ≠ 0`; los umbrales en píxeles de la pelota (`max_jump_px`) también (límite
   anotado: en las esquinas valen más metros). Una vista no se guarda (`save` falla). El refinado por líneas y el monitor
-  siguen fallando cerrados con `k1 ≠ 0` (T-271).
+  siguen fallando cerrados con `k1 ≠ 0` (T-271) (hasta T-271, ADR-034).
 - **Cómo revertirla:** quitar `prepare` y las guardas devuelve el comportamiento de T-269; con `k1 = 0` nada cambia.
 - **Evidencia:** sondas del diseño en `docs/designs/T-270.md` (jugadores +0,21 cm frente a `k1 = 0`, control sin
   corregir 30 cm; botes 2,08 frente a 1,69 cm con el mismo recall; B-02 nivel medio con el mismo IDF1 en 5 semillas).

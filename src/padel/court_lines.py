@@ -385,6 +385,12 @@ def _families(names: tuple[str, ...], lines: Mapping[str, Segment], ids) -> tupl
     return horiz, vert
 
 
+def _reject_view(calib: CourtCalibration) -> None:
+    """La vista sin distorsión de T-270 (`calib.lens`) no sirve para las líneas: hay que usar la original."""
+    if getattr(calib, "lens", None) is not None:
+        raise ValueError("vista sin distorsión: pasa la calibración original")
+
+
 def refine_calibration(
     gray: np.ndarray,
     calib: CourtCalibration,
@@ -417,8 +423,9 @@ def refine_calibration(
     es el de los clics, no el devuelto.
 
     Raises:
-        ValueError: `gray` no es 2D, no casa con `calib.image_size` o tiene valores no finitos.
+        ValueError: `calib` es una vista sin distorsión (`calib.lens`, T-270); `gray` no es 2D, no casa con `calib.image_size` o tiene valores no finitos.
     """
+    _reject_view(calib)
     gray = _check_gray(gray, calib)
     Hin = _orient(np.linalg.inv(calib.H_img2court))
     Hcur = Hin / Hin[2, 2]
@@ -580,6 +587,7 @@ class CameraMotionMonitor:
 
     def reset(self, calib: CourtCalibration) -> None:
         """Rearma el monitor con una calibración (nueva referencia, sin historial ni aviso previo)."""
+        _reject_view(calib)
         if calib.image_size is None:
             raise ValueError("el monitor necesita calib.image_size para saber el tamaño de la imagen")
         w, h = calib.image_size

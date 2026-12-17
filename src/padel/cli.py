@@ -233,8 +233,7 @@ def _calib_fit(a: argparse.Namespace) -> int:
         print(f"corner {name} u={u!r} v={v!r}")
     print(f"≈ {calib.ground_error_1px_m * 100:.1f} cm con 1 px de error en los clics")
     if calib.k1 != 0.0:
-        print("nota: k1≠0: el análisis debe pasar las detecciones por padel.tracking.lens_input.prepare (T-270); "
-              "el refinado por líneas reajusta k1 con la homografía (T-271)", file=sys.stderr)
+        print("nota: k1≠0: el análisis debe pasar las detecciones por padel.tracking.lens_input.prepare (T-270)", file=sys.stderr)
     print(f"calib={out} control={control}")
     return 0
 
