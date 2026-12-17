@@ -1310,6 +1310,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
   Licencia: la ficha `.card.json` de todo modelo entrenado con fotogramas de PT100 lo marca `research_only`
   (fotogramas de TV, `LICENSE_AUDIT.md`), aunque las etiquetas sean CC-BY-4.0.
+- [ ] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-140) #data
+  Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100). Sirve para mirar en qué falla el detector de T-140
+  y, con cajas, el de jugadores de B-01 (T-134). Se ejecuta en local (Mac o `pc3080`); la forma (página estática
+  como `web/report_player/` alimentada por un JSON, u otra) la decide el TL. Criterio:
+  (a) dado un vídeo local, la GT de pelota (formato que lee `padel.bench.pt100`) y las predicciones de un resultado
+  de `bench run`, reproduce el vídeo y dibuja en cada fotograma la pelota de la GT en verde y la predicha en rojo;
+  si la entrada trae cajas de jugadores (GT y predicción), también las dibuja; abre sin red;
+  (b) lista de fallos con tres clases según la regla de `padel.bench.ball` a una τ elegible (por defecto 8 px de
+  1080p): «no vista» (GT sin predicción), «falso positivo» (predicción sin GT) y «error grande» (las dos, a más de
+  τ), cada entrada con fotograma, tiempo y distancia en px de 1080p; elegir una entrada salta a ese fotograma.
+  Test en el gate, sobre una secuencia de `padel.sim` con detecciones degradadas de semilla fija (`bench.simdet`):
+  para τ = 4, 8 y 15 px, «no vista» + «error grande» = FN y «falso positivo» + «error grande» = FP de
+  `ball_counts`, exactos;
+  (c) tests `e2e` (fuera del gate, como T-053) con un vídeo sintético de fotogramas numerados: saltar a cada entrada
+  de la lista deja el reproductor en ese fotograma exacto (0 fotogramas de error) y los puntos dibujados caen a
+  ≤ 1 px de la coordenada de entrada, también con el vídeo a una resolución distinta de la de la página;
+  (d) licencias (`LICENSE_AUDIT.md`, `research_only`): ningún fotograma, recorte, miniatura ni etiqueta por
+  fotograma de PT100 o PadelVic entra en el repo ni se publica; lo que genere la herramienta no incrusta píxeles
+  (un test lo comprueba: sin imágenes ni `data:` de imagen) y se escribe fuera del árbol versionado (un test
+  comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
+  (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
+  T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
 - [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
