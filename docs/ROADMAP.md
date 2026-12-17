@@ -1277,7 +1277,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+- [~] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Estado 2026-12-17: hechas (a), (b) y `padel bench env` (código y tests, en el gate); pendientes (c) y (d) con el
+  PC real: `pc3080.py check` salió 78 porque este carril no tiene `configs/remote.env` (ignorado por git; ni existe
+  ni se puede leer desde el bucle). El usuario debe crearlo (copiando `configs/remote.env.example`) con las claves
+  `PC3080_HOST`, `PC3080_USER`, `PC3080_DIR`, `PC3080_PYTHON` y `PC3080_DATA` (opcionales `PC3080_SSH_KEY`,
+  `PC3080_GIT`) en la copia desde la que corre el bucle, y relanzar con `--allow gpu,data` (tareas 4-6 del diseño).
   Alta (2026-12-17, decisión del usuario, ADR-032). Sustituye a T-162 como dependencia de T-134 y T-140. Criterio:
   (a) un script versionado en `scripts/pipeline/` que el bucle lanza con `.venv/bin/python` (sin `ssh` directo):
   sincroniza el código del repo en el commit de cabeza a una carpeta del PC, ejecuta allí una orden (`padel bench …`
