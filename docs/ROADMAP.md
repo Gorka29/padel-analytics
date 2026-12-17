@@ -2910,6 +2910,42 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Fuera de alcance: distorsión tangencial, más de un coeficiente, punto principal fuera del centro (eso es T-047) y
   la calibración automática por líneas (T-111 refina sobre la homografía; combinarlo con `k1` es otra tarea si hace
   falta).
+- [ ] T-270 — Análisis con calibración con distorsión: jugadores, pelota y B-02 en el espacio sin distorsión (deps: T-269)
+  Alta (usuario, 2026-12-17, SCRUM-161). Origen: tarea propuesta 1 del diseño de T-269 (`docs/designs/T-269.md`,
+  «Trabajo fuera de alcance»). Con `k1 ≠ 0` sólo `to_court`/`to_image` aplican la distorsión; los consumidores que
+  usan `H_court2img` o `calib.camera()` sobre píxeles reales (`tracking/players.py`: `_ground_P`, `_template_bbox`,
+  cámara; `tracking/ball.py`, `tracking/ball_events.py` y `bench/b02.py`) siguen en el espacio distorsionado y la CLI
+  sólo lo avisa por stderr. En la prueba con vídeo real del usuario (2026-12-17) el prototipo de fuera del repo quitó
+  la distorsión a las cajas y a la pelota antes del tracker y del análisis; esta tarea lo hace en el código.
+  Alcance, decide el TL cómo: llevar las detecciones (bbox, keypoints, pelota) al espacio sin distorsión una sola vez a
+  la entrada del análisis, o hacer que cada consumidor use `to_court`/`to_image`; comprobar `image_size` de la
+  calibración frente al de `detections.jsonl` con un error con causa; un punto fuera del dominio del modelo (`NaN` de
+  `to_court`) cuenta como pérdida de esa detección, no como posición. CPU pura, numpy/scipy, sin OpenCV en el núcleo.
+  Criterio, con `padel.sim` (cámara de los tests de T-269 con `k1 = −0,45`, la misma escena con `k1 = 0` como
+  referencia, semillas 0–4): (a) jugadores: error medio de la posición suavizada en el escenario de los tests de
+  T-010 ≤ el de `k1 = 0` + 2 cm, y 0 cambios de identidad más que con `k1 = 0`; control negativo: tratar la misma
+  escena como si `k1 = 0` (sin corregir) da > 15 cm (se anota la cifra); (b) pelota: en el escenario de los tests de
+  T-003, recall de botes y de golpes ≥ el de `k1 = 0` − 5 puntos y error medio de bote ≤ el de `k1 = 0` + 3 cm; si el
+  simulador de pelota no aplica todavía `k1` a las detecciones, la tarea lo añade; (c) B-02 (`bench/b02.py`) con una
+  calibración `k1 ≠ 0` da las mismas métricas (± 0,01 en IDF1) que con la escena equivalente sin distorsión;
+  (d) con `k1 = 0`, salidas idénticas bit a bit a las de hoy y los tests existentes en verde sin tocarlos;
+  (e) `image_size` distinto entre calibración y detecciones → error con causa y sin informe. Tests nuevos < 20 s en el
+  gate. Si el TL mide que un umbral no es alcanzable, lo dice con la medida y el PO decide.
+  Fuera de alcance: el refinado por líneas y el monitor de cámara movida con distorsión (T-271).
+- [ ] T-271 — Refinado por líneas y aviso de cámara movida con calibración con distorsión (deps: T-269, T-111)
+  Alta (usuario, 2026-12-17, SCRUM-162). Origen: tarea propuesta 2 del diseño de T-269. Hoy `refine_calibration`
+  devuelve el mismo objeto con `ok=False` y `CameraMotionMonitor.reset` lanza `ValueError` si `k1 ≠ 0` (guardas de
+  T-269, §5 de su diseño). Alcance: muestras de las líneas proyectadas con `to_image` (curvas), homografía reajustada
+  con `k1` fijo (el de `from_points(distortion=True)`), quitar esas guardas, y que `sim_image` dibuje las líneas
+  curvas con `k1 ≠ 0` para tener ground truth. CPU pura, sin OpenCV en el núcleo.
+  Criterio: el de T-111, igual en umbrales y escenario (imagen sintética con líneas de 5 cm, ruido y oclusiones,
+  semillas 0–4, clics con σ = 3 px), con la cámara de `padel.sim` con `k1 = −0,45`: (a) error en el suelo (máximo
+  sobre la rejilla de 0,5 m de la parte visible) < 2 cm tras refinar, y el diario da el de los clics sin refinar;
+  (b) giro de 0,5° (panorámica e inclinación, por separado) → aviso en < 5 s de vídeo; cámara quieta 10 min → 0
+  avisos (la prueba de 10 min puede ir marcada `e2e` como en T-111, con su medida en el diario); (c) con `k1 = 0`,
+  salidas idénticas bit a bit a las de hoy y los tests de T-111 en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  Si el TL mide que un umbral no es alcanzable con `k1` fijo, lo dice con la medida y el PO decide (reajustar `k1` en
+  el refinado sería otra tarea).
 
 
 ## F5 — Orquestación y tiempo real (en espera)
