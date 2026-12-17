@@ -1310,7 +1310,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
   Licencia: la ficha `.card.json` de todo modelo entrenado con fotogramas de PT100 lo marca `research_only`
   (fotogramas de TV, `LICENSE_AUDIT.md`), aunque las etiquetas sean CC-BY-4.0.
-
 - [ ] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-140) #data
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
@@ -1334,7 +1333,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
   (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
   T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
-
 - [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
