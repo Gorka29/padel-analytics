@@ -1273,14 +1273,29 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-162, T-207) #gpu
+- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Alta (2026-12-17, decisión del usuario, ADR-032). Sustituye a T-162 como dependencia de T-134 y T-140. Criterio:
+  (a) un script versionado en `scripts/pipeline/` que el bucle lanza con `.venv/bin/python` (sin `ssh` directo):
+  sincroniza el código del repo en el commit de cabeza a una carpeta del PC, ejecuta allí una orden (`padel bench …`
+  o `padel detect …`) dentro del venv del PC, muestra su salida y se trae los ficheros de resultado; host, usuario y
+  rutas salen de `configs/remote.env` (ignorado por git; claves nuevas en `configs/remote.env.example`); el usuario
+  de Windows puede llevar espacios; (b) tests sin red con `ssh`/`scp` falsos: orden enviada, comillas del usuario,
+  código de salida remoto propagado, PC inaccesible ⇒ salida `blocked` con el motivo y sin reintentos, ningún secreto
+  ni ruta del PC en logs ni en el repo; (c) en el PC: venv con el extra `gpu` del repo instalado y `padel bench env
+  --host pc3080` (o el equivalente de `env.py`) con la GPU detectada; (d) PadelVic, cámara principal (5,2 GB),
+  descargado en el PC con su SHA-256 anotado en `research/inventory/datasets.json` y el manifiesto congelado con la
+  herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
+  motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
+- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu
+  Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
   Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
-- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-162, T-207) #gpu #data
+- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-207, T-272) #gpu #data
+  Se mide en `pc3080` (ADR-032, 2026-12-17; lote ajustado a 10 GB de VRAM y anotado); antes dependía de T-162.
   Aportado por T-105: WASB reimplementado y entrenado desde cero (sus pesos no tienen licencia); no copiar el
   TrackNetV2/UNet de WASB (GPL-3.0); activar la predicción del tracker; FPS por fotograma real; τ en px de 1080p;
   checkpoints elegidos con una validación por partido. Sin código de entrenamiento publicado: hay que escribirlo.
