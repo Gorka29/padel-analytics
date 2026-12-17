@@ -379,7 +379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     e.add_argument("--host", required=True, choices=envm.KNOWN_HOSTS)
     e.add_argument("--json", action="store_true")
     e.set_defaults(func=_bench_env)
-    c = bsub.add_parser("cvat-gt",help="convierte una exportación de CVAT (video 1.1) en GT")
+    c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
     c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
     c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")
     c.add_argument("--gt", required=True, help="salida detections.jsonl")

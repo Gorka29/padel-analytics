@@ -18,7 +18,7 @@ print("linea 1")
 print(f"out={out}")
 print(f"data={data}")
 print(f"home=C:\\Users\\{os.environ.get('FAKE_PC_USER', 'Ana María')}\\x")
-print("linea final")
+print("linea final", end="" if os.environ.get("FAKE_NO_EOL") else "\n")
 if out:
     p = Path(out)
     p.mkdir(parents=True, exist_ok=True)

@@ -362,3 +362,66 @@ def test_fetch_data_hashes_the_download(pc, monkeypatch, tmp_path):
 def test_fetch_data_bad_arguments_are_config_errors(pc, args):
     rc, _, _ = pc.go("fetch-data", *args)
     assert rc == 78 and pc.calls() == []
+
+
+# --- ronda de revisión (T-272) ------------------------------------------------------------------------------
+
+
+def test_t272_r2_fetch_to_with_colon_is_a_local_path(pc, tmp_path, monkeypatch):
+    work = tmp_path / "cwd"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    rc, _, err = pc.go("run", "--install", "--fetch-to", "evil:dir", "--", "padel", "bench", "run",
+                       "--out", "{out}")
+    assert rc == 0, err
+    last_scp = [c for c in pc.calls() if c["tool"] == "scp"][-1]["argv"]
+    assert os.path.isabs(last_scp[-1]) and not last_scp[-1].startswith("evil:")
+    assert (work / "evil:dir" / "out" / "result.json").is_file()
+    run_id = next((pc.dir / "runs").iterdir()).name
+    rc, _, err = pc.go("fetch", run_id, "--fetch-to", "otro:dir")
+    assert rc == 0, err
+    assert os.path.isabs([c for c in pc.calls() if c["tool"] == "scp"][-1]["argv"][-1])
+
+
+def test_t272_r3_command_without_final_newline(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_NO_EOL", "1")
+    rc, out, err = pc.go(*RUN)
+    assert rc == 0, err
+    assert "linea final" in out.splitlines()
+    assert "PC3080-AGENT" not in out + err
+    assert len(pc.fetched()) == 1
+
+
+@pytest.mark.parametrize("remote_rc", [256, 512, -1, 3221225477])
+def test_t272_r4_exit_code_outside_0_255_is_never_zero(pc, monkeypatch, remote_rc):
+    orig = runner.Session.stream
+
+    def stream(self, argv, nonce):
+        rc, marker = orig(self, argv, nonce)
+        return rc, {**marker, "rc": remote_rc}
+
+    monkeypatch.setattr(runner.Session, "stream", stream)
+    rc, _, err = pc.go(*RUN)
+    assert rc not in (0, 75, 78) and 1 <= rc <= 255
+    assert err.strip().splitlines()[-1].startswith(f"pc3080: la orden terminó con código {remote_rc}")
+    assert len(pc.fetched()) == 1
+
+
+def test_t272_safe_tokens_reject_trailing_newline():
+    with pytest.raises(ValueError):
+        runner.remote_cmd("mkdir", "C:\\a\n")
+    assert not runner.RUN_ID.fullmatch("20261217T101010-0123abcd\n")
+
+
+def test_t272_redactor_survives_case_folding_oddities():
+    red = runner.Redactor(runner.Config(host="pass-x", user="u" * 3, dir="/a/b", python="/a/b/p"))
+    assert red("host paſs-x fin") == "host <PC3080_HOST> fin"
+
+
+def test_t272_root_drive_dir_keeps_its_separator():
+    base = {"PC3080_HOST": "h", "PC3080_USER": "u", "PC3080_PYTHON": "C:\\py\\python.exe"}
+    cfg = runner.load_config({**base, "PC3080_DIR": "C:\\"})
+    assert cfg.dir == "C:\\"
+    assert runner._paths(cfg, "20261217T101010-0123abcd")[0] == "C:\\runs\\20261217T101010-0123abcd"
+    cfg2 = runner.load_config({**base, "PC3080_DIR": "D:\\padel\\"})
+    assert runner._paths(cfg2, "20261217T101010-0123abcd")[0] == "D:\\padel\\runs\\20261217T101010-0123abcd"

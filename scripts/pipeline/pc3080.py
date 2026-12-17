@@ -38,6 +38,7 @@ ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|/)")
 ALLOWED = {"bench", "detect"}
 MARKER = "PC3080-AGENT"
 EXIT_BLOCKED, EXIT_PREPARE, EXIT_CONFIG = 75, 70, 78
+EXIT_OUT_OF_RANGE = 1  # rc remoto fuera de 0-255 (nunca 0); la última línea dice el real
 CONTROL_TIMEOUT_S, TRANSFER_TIMEOUT_S = 60.0, 1800.0
 SCAN_SUFFIXES = {".json", ".jsonl", ".txt", ".md", ".csv", ".log"}
 SCAN_MAX_BYTES = 50 * 1024 * 1024
@@ -82,16 +83,20 @@ def load_config(env: dict[str, str]) -> Config:
         raise Fail(EXIT_CONFIG, 'PC3080_USER inválido (no puede llevar `"`, `\\` ni caracteres de control)')
     for k in ("PC3080_DIR", "PC3080_PYTHON"):
         v = env[k]
-        if not ABS.match(v) or not SAFE.match(v):
+        if not ABS.match(v) or not SAFE.fullmatch(v):
             raise Fail(EXIT_CONFIG, f"{k} tiene que ser una ruta absoluta sin espacios ni comillas")
-    return Config(host=host, user=user, dir=env["PC3080_DIR"].rstrip("\\/") or env["PC3080_DIR"],
+    raw_dir = env["PC3080_DIR"]
+    trimmed = raw_dir.rstrip("\\/")
+    # La raíz (`C:\` o `/`) conserva su barra: `C:` sería «el directorio actual de la unidad C».
+    keep = trimmed == "" or re.fullmatch(r"[A-Za-z]:", trimmed)
+    return Config(host=host, user=user, dir=raw_dir if keep else trimmed,
                   python=env["PC3080_PYTHON"], data=env.get("PC3080_DATA", ""),
                   git=env.get("PC3080_GIT", ""), key=env.get("PC3080_SSH_KEY", ""))
 
 
 def remote_cmd(*tokens: str) -> str:
     for t in tokens:
-        if not SAFE.match(t):
+        if not SAFE.fullmatch(t):
             raise ValueError("ficha de la orden remota no segura")
     return " ".join(tokens)
 
@@ -129,8 +134,19 @@ class Redactor:
 
     def __call__(self, text: str) -> str:
         if self._rx:
-            text = self._rx.sub(lambda m: self._map[m.group(0).lower()], text)
+            text = self._rx.sub(self._label, text)
         return self._home.sub("<PC_HOME>", text)
+
+    def _label(self, m: re.Match) -> str:
+        found = m.group(0)
+        hit = self._map.get(found.lower())
+        if hit:
+            return hit
+        # IGNORECASE casa caracteres (p. ej. `ſ` con `s`) que `lower()` no lleva a la clave: se busca por la regex.
+        for variant, label in self._map.items():
+            if re.fullmatch(re.escape(variant), found, re.IGNORECASE):
+                return label
+        return "<PC3080>"
 
     def leaks(self, text: str) -> bool:
         return self(text) != text
@@ -187,14 +203,21 @@ class Session:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         marker = None
+        held_blank = False  # el agente antepone `\n` al marcador: esa línea vacía no es de la orden
         try:
             for line in proc.stdout:
                 line = line.rstrip("\r\n")
                 m = parse_marker(line, nonce)
                 if m is not None:
-                    marker = m
-                else:
+                    marker, held_blank = m, False
+                    continue
+                if held_blank:
+                    self.say("", out=True)
+                held_blank = line == ""
+                if not held_blank:
                     self.say(line, out=True)
+            if held_blank:
+                self.say("", out=True)
             rc = proc.wait()
         finally:
             if proc.poll() is None:
@@ -256,7 +279,8 @@ def _fetch(s: Session, run: str, fetch_dir: Path, run_id: str) -> None:
 
 def _paths(cfg: Config, run_id: str) -> tuple[str, str, str]:
     sep = _sep(cfg.dir)
-    run = f"{cfg.dir}{sep}runs{sep}{run_id}"
+    prefix = cfg.dir if cfg.dir[-1] in "\\/" else cfg.dir + sep  # la raíz ya lleva su barra
+    run = f"{prefix}runs{sep}{run_id}"
     return run, f"{run}{sep}pc3080_agent.py", f"{run}{sep}job.json"
 
 
@@ -286,8 +310,12 @@ def _upload_and_run(s: Session, job: dict, files: list[Path], run: str, agent: s
     cmd_rc = marker["rc"]
     if fetch_dir is not None:
         _fetch(s, run, fetch_dir, run_id)
-    s.say(f"pc3080: la orden terminó con código {cmd_rc}")
-    return cmd_rc
+    if 0 <= cmd_rc <= 255:
+        s.say(f"pc3080: la orden terminó con código {cmd_rc}")
+        return cmd_rc
+    # Windows devuelve códigos de 32 bits (p. ej. 0xC0000005): `sys.exit` los truncaría a 0 en el 256.
+    s.say(f"pc3080: la orden terminó con código {cmd_rc} (fuera de 0-255; el runner sale {EXIT_OUT_OF_RANGE})")
+    return EXIT_OUT_OF_RANGE
 
 
 def _cmd_run(s: Session, a: argparse.Namespace, cmd: list[str]) -> int:
@@ -305,7 +333,8 @@ def _cmd_run(s: Session, a: argparse.Namespace, cmd: list[str]) -> int:
     nonce = secrets.token_hex(8)
     job = {"action": "run", "nonce": nonce, "run_dir": run, "base_dir": s.cfg.dir, "python": s.cfg.python,
            "data": s.cfg.data, "git": s.cfg.git or "git", "sha": sha, "install": bool(a.install), "cmd": cmd}
-    fetch_dir = Path(a.fetch_to) if a.fetch_to else s.root / "runs" / "pc3080" / run_id
+    # Absoluta: `evil:dir/` lo tomaría `scp` por un host remoto.
+    fetch_dir = Path(a.fetch_to).resolve() if a.fetch_to else s.root / "runs" / "pc3080" / run_id
     staging = Path(tempfile.mkdtemp(prefix="pc3080-"))
     try:
         (staging / "job.json").write_text(json.dumps(job), encoding="utf-8")
@@ -362,12 +391,12 @@ def _cmd_check(s: Session) -> int:
 
 
 def _cmd_fetch(s: Session, a: argparse.Namespace) -> int:
-    if not RUN_ID.match(a.run_id):
+    if not RUN_ID.fullmatch(a.run_id):
         raise Fail(EXIT_CONFIG, "run_id inválido")
     if not shutil.which("scp"):
         raise Fail(EXIT_CONFIG, "no se encuentra `scp` en el PATH")
     run, _, _ = _paths(s.cfg, a.run_id)
-    fetch_dir = Path(a.fetch_to) if a.fetch_to else s.root / "runs" / "pc3080" / a.run_id
+    fetch_dir = Path(a.fetch_to).resolve() if a.fetch_to else s.root / "runs" / "pc3080" / a.run_id
     _fetch(s, run, fetch_dir, a.run_id)
     return 0
 
