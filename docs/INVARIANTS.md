@@ -304,9 +304,22 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sólo el worker con `flock` sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su
   propio grupo de procesos para poder pararlo entero. Su comando no empieza hasta que `proc.json` está escrito con
   la identidad del proceso (hora de arranque y, en Linux, `boot_id`), y la recuperación de huérfanos sólo señala
-  un pgid/pid cuya identidad coincide con la grabada. — `src/padel/gpuq/`, ADR-016. — Violación: lanzar un
+  un pgid/pid cuya identidad coincide con la grabada. En el PC `pc3080` no hay `gpuq` (ADR-032): un trabajo a la
+  vez lo garantiza el cerrojo del agente (`agent.lock`, ver «Runner de `pc3080`»). — `src/padel/gpuq/`, ADR-016,
+  `scripts/pipeline/pc3080_agent.py`. — Violación: lanzar un
   entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock, un `Popen` sin
   `start_new_session` o enviar una señal a un pid/pgid leído de disco sin verificar su identidad.
+- **Runner de `pc3080`** — el bucle sólo llega al PC por `scripts/pipeline/pc3080.py` (nunca `ssh` directo):
+  `ssh`/`scp` con argv en lista y `shell=False`, una llamada por orden y sin reintentos; PC inaccesible, conexión
+  cortada o cerrojo tomado ⇒ código 75 con `blocked:` y el motivo. La orden remota sólo lleva fichas seguras
+  (`[A-Za-z0-9_.:\\/=+@-]`, sin comillas: igual en `cmd` y PowerShell); argv de la orden y rutas de datos viajan en
+  `job.json` y el agente los ejecuta en lista. El usuario va sólo en `-o User="…"`. Sólo se ejecuta `padel bench|detect`
+  (lista cerrada, comprobada en el Mac y en el PC). El código viaja como `git bundle` de `HEAD` y la orden sólo corre
+  con el repo del PC en ese SHA y `status --porcelain` vacío; nunca se instala nada sin `--install`. Ningún valor de
+  la configuración (host, usuario, rutas, clave) sale por la salida ni a un fichero del repo: se redacta. Un trabajo a
+  la vez por el cerrojo del agente. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
+  citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
+  usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h) y presupuesto
   diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
   parada) cabe en lo que queda del día; todo trabajo ejecutado,
