@@ -439,6 +439,19 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   recalcular una cifra de partido, un `null` contado como 0 o fuera de `n_matches_with`, una media ponderada sin
   decirlo, un id sin correspondencia que se salta en silencio, el mismo informe sumado dos veces o una ruta del
   manifiesto en la salida.
+- **Resumen en texto del partido** — el resumen sale sólo con plantillas (sin LLM ni red, ADR-004) del JSON del informe
+  ya validado (`validate_report`, versiones de `SUPPORTED_SCHEMA_VERSIONS`), nunca de los módulos de estadística ni de
+  `padel.sim`. Cada número del texto es una hoja numérica del informe con los decimales que declara su plantilla
+  (`DECIMALS`, coma decimal, redondeo de `format` de Python) o un recuento de la lista cerrada `DERIVED` (puntos
+  ganados por pareja y sin ganador según `points`, número de rallies); ninguna otra aritmética. Cada frase declara el
+  origen de sus números (`Sentence.values`). Una sección ausente (`null` o, en 1.0, sin clave) quita su frase y una
+  cifra `null` su cláusula: nunca «—», «None», «nan» ni una frase a medias. La única velocidad es la de la pelota, con
+  «velocidad horizontal media estimada» en la misma frase; las de jugador no salen. Recorre `PLAYER_IDS`/`TEAMS` y
+  las listas en su orden: el mismo informe (también releído con las claves ordenadas) da los mismos bytes. —
+  `src/padel/analytics/match_summary.py`, `docs/architecture/match_report.md`; T-268. — Violación: un porcentaje,
+  una resta o una duración calculados en el texto, un número sin origen declarado, una frase de velocidad sin
+  «horizontal media estimada», un hueco o «—» por un `null`, un texto que cambia con el orden de las claves o un
+  import de un módulo de estadística.
 - **Reproductor web del informe** — la página sólo lee el JSON del informe (nunca recalcula una cifra ni lee los
   módulos) y lo presenta como `report_markdown`: mismas cabeceras, rótulos y frases fijas, decimales de `DECIMALS`,
   coma decimal, «—» ⇔ `null` y el redondeo de `format` de Python (mitad al par en empates exactos, no el de
