@@ -37,6 +37,7 @@ RUN_ID = re.compile(r"^\d{8}T\d{6}-[0-9a-f]{8}$")
 ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|/)")
 ALLOWED = {"bench", "detect"}
 MARKER = "PC3080-AGENT"
+LOGICAL_HOST = "pc3080"
 EXIT_BLOCKED, EXIT_PREPARE, EXIT_CONFIG = 75, 70, 78
 EXIT_OUT_OF_RANGE = 1  # rc remoto fuera de 0-255 (nunca 0); la última línea dice el real
 CONTROL_TIMEOUT_S, TRANSFER_TIMEOUT_S = 60.0, 1800.0
@@ -70,6 +71,11 @@ class Config:
         return {"PC3080_HOST": self.host, "PC3080_USER": self.user, "PC3080_DIR": self.dir,
                 "PC3080_PYTHON": self.python, "PC3080_DATA": self.data, "PC3080_GIT": self.git,
                 "PC3080_SSH_KEY": self.key}
+
+    def secrets(self) -> dict[str, str]:
+        """Valores a redactar: los de `values()` salvo el nombre lógico `pc3080` (alias de ssh), que no es un
+        dato del PC y es literal de los mensajes del runner, de `pc3080.py fetch …` y de `--host pc3080`."""
+        return {k: v for k, v in self.values().items() if v.lower() != LOGICAL_HOST}
 
 
 def load_config(env: dict[str, str]) -> Config:
@@ -122,7 +128,7 @@ def scp_argv(cfg: Config, sources: list[str], dest: str, recursive: bool = False
 class Redactor:
     def __init__(self, cfg: Config):
         variants: dict[str, str] = {}
-        for key, val in cfg.values().items():
+        for key, val in cfg.secrets().items():
             if len(val) < 3:
                 continue
             for v in {val, val.replace("\\", "/"), val.replace("/", "\\")}:
@@ -248,7 +254,7 @@ def _scan_leaks(s: Session, fetch_dir: Path) -> None:
     base = fetch_dir / "out"
     if not base.is_dir():
         return
-    vals = [v for v in s.cfg.values().values() if len(v) >= 3]
+    vals = [v for v in s.cfg.secrets().values() if len(v) >= 3]
     for f in sorted(base.rglob("*")):
         if not f.is_file() or f.suffix.lower() not in SCAN_SUFFIXES or f.stat().st_size > SCAN_MAX_BYTES:
             continue

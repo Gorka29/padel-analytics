@@ -236,6 +236,29 @@ def test_sc5_nothing_of_the_pc_in_output_or_disk(pc, monkeypatch):
     assert not any(re.search(r"result\.json", ln) and "aviso" in ln for ln in err.splitlines())
 
 
+def test_t272_r5_logical_host_name_is_not_redacted_nor_a_leak(pc, monkeypatch):
+    # PC3080_HOST=pc3080 (el alias de ssh): es el nombre lógico, no un dato del PC.
+    pc.write_env(PC3080_HOST="pc3080")
+    monkeypatch.setenv("FAKE_LEAK_FILE", "host: pc3080 y nada mas")
+    rc, out, err = pc.go(*RUN)
+    assert rc == 0, err
+    assert err.strip().splitlines()[-1] == "pc3080: la orden terminó con código 0"
+    assert "<PC3080_HOST>" not in out + err
+    assert "aviso: " not in err.replace("aviso: sólo viaja", "")
+    assert "contiene un dato del PC" not in err
+    # los demás valores siguen redactándose
+    assert "<PC3080_DIR>" in out + err
+
+
+def test_t272_r5_recovery_command_keeps_its_literal_with_logical_host(pc, monkeypatch):
+    pc.write_env(PC3080_HOST="pc3080")
+    monkeypatch.setenv("FAKE_SSH_MODE", "drop")
+    rc, _, err = pc.go(*RUN)
+    assert rc == 75
+    assert re.search(r"recupera con: pc3080\.py fetch \d{8}T\d{6}-[0-9a-f]{8}", err), err
+    assert "<PC3080_HOST>" not in err
+
+
 def test_sc5_staging_is_removed_on_error_too(pc, monkeypatch):
     monkeypatch.setenv("FAKE_SSH_MODE", "down")
     rc, out, err = pc.go(*RUN, control_timeout=5)
