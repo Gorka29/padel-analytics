@@ -8,7 +8,31 @@
    "doi": "10.5281/zenodo.17020011",
    "previous_version": {
     "doi": "10.5281/zenodo.14653706",
-    "note": "misma colección (concept 14653705); incluía padel-data-labels.zip de 7,1 GB"
+    "note": "misma colección (concept 14653705); incluía padel-data-labels.zip de 7,1 GB",
+    "files_note": "descargados por el usuario a pc3080 (C:\\padel\\datasets\\pt100\\) el 2026-12-17, fuera del repo; SHA-256 con Get-FileHash en pc3080; md5 del zip igual al publicado en Zenodo",
+    "files": [
+     {
+      "name": "padel-data-labels.zip",
+      "bytes": 7143110555,
+      "md5": "8711f5d584f602fba1dcb745c2ba70a6",
+      "sha256": "6e8cf27ed38ce7fccb35085392bec7830d506405548364785908453c100aa9ca"
+     },
+     {
+      "name": "2022_BCN_FinalF_1.mp4",
+      "bytes": 2900087494,
+      "sha256": "ae0df5e0c3852d087f2972087198d1170f63b48edd3f2e92e5c917d9b66b93ad"
+     },
+     {
+      "name": "2022_BCN_FinalM_1.mp4",
+      "bytes": 4270535398,
+      "sha256": "1ec35c94ce13ad7f1a53fb75e303973500bb86a3c515b35c31d142590f096caa"
+     },
+     {
+      "name": "2022_BCN_FinalF_1_sample.mp4",
+      "bytes": 30354509,
+      "sha256": "6f9e0959f07d021f42f9d68eb6fcea041f6b16bff68a5bee058ef55c628ca990"
+     }
+    ]
    },
    "license": {
     "labels": "CC-BY-4.0",
