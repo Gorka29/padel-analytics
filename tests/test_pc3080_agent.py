@@ -325,3 +325,47 @@ def test_sc10_zip_with_dotdot_extracts_nothing(env, capfd):
     assert marker["phase"] == "prepare"
     assert not (env.data / "p" / "mala").exists()
     assert not (env.data / "x").exists() and not (env.data / "p" / "x").exists()
+
+
+def test_t272_r1_truncated_download_is_not_kept(env, capfd):
+    """Una conexión cortada antes de Content-Length acaba en EOF sin excepción: no puede quedar como completo."""
+    class Short(FakeResp):
+        def __init__(self):
+            super().__init__(b"x" * 500)
+            self.headers["Content-Length"] = "1000"
+
+    marker, _ = fetch(env, capfd, lambda url: Short(), dest="p/v.mp4", url="https://example.invalid/v")
+    assert marker["phase"] == "prepare" and "1000" in marker["reason"]
+    assert not (env.data / "p" / "v.mp4").exists() and parts(env) == []
+
+
+def test_t272_r1_matching_content_length_is_fine(env, capfd):
+    class Exact(FakeResp):
+        def __init__(self):
+            super().__init__(b"x" * 1000)
+            self.headers["Content-Length"] = "1000"
+
+    marker, _ = fetch(env, capfd, lambda url: Exact(), dest="p/v.mp4", url="https://example.invalid/v")
+    assert marker["phase"] == "done" and (env.data / "p" / "v.mp4").stat().st_size == 1000
+
+
+def test_t272_r1_redirect_to_http_is_rejected(env, capfd):
+    class Redirected(FakeResp):
+        def geturl(self):
+            return "http://example.invalid/v"
+
+    marker, _ = fetch(env, capfd, lambda url: Redirected(b"datos"), dest="p/v.mp4",
+                      url="https://example.invalid/v")
+    assert marker["phase"] == "prepare" and "https" in marker["reason"]
+    assert not (env.data / "p" / "v.mp4").exists() and parts(env) == []
+
+
+def test_t272_r3_marker_goes_on_its_own_line(env, capfd, tmp_path):
+    """Si la orden acaba sin salto de línea, el marcador no puede quedar pegado a su última línea."""
+    sha, bundle = make_repo(env.tmp)
+    partial = tmp_path / "partial_padel.py"
+    partial.write_text("import sys; sys.stdout.write('sin salto'); sys.stdout.flush()\n")
+    env.padel = [sys.executable, str(partial)]
+    marker, out = env.run(capfd, bundle, sha=sha, install=True, cmd=CMD)
+    assert marker == {"phase": "done", "rc": 0}
+    assert any(ln == "sin salto" for ln in out.splitlines())

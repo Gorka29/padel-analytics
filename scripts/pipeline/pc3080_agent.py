@@ -37,7 +37,9 @@ class Prepare(Exception):
 
 
 def _emit(nonce: str, payload: dict) -> None:
-    print(f"{MARKER} {nonce} {json.dumps(payload, ensure_ascii=False)}", flush=True)
+    # `\n` previo: si la orden acabó sin salto de línea, el marcador no se pega a su última línea. El runner
+    # descarta la línea vacía que queda justo antes del marcador.
+    print(f"\n{MARKER} {nonce} {json.dumps(payload, ensure_ascii=False)}", flush=True)
 
 
 def _lock(path: Path):
@@ -190,6 +192,9 @@ def _download(url: str, target: Path, opener) -> None:
     h, n, nxt = hashlib.sha256(), 0, 1 << 30
     try:
         with opener(url) as resp:
+            final = resp.geturl() if hasattr(resp, "geturl") else url
+            if not final.startswith("https://"):
+                raise Prepare("la descarga terminó en una URL que no es https (redirección)")
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if ctype.startswith("text/html"):
                 raise Prepare("la respuesta es HTML (página intermedia): usa el enlace con dl=1")
@@ -201,6 +206,9 @@ def _download(url: str, target: Path, opener) -> None:
                     if n >= nxt:
                         print(f"descargados {n >> 20} MiB", flush=True)
                         nxt += 1 << 30
+        announced = resp.headers.get("Content-Length")
+        if announced and announced.isdigit() and int(announced) != n:
+            raise Prepare(f"descarga incompleta: {n} bytes de {int(announced)} anunciados")
         part.replace(target)
     except Prepare:
         raise
