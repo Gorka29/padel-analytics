@@ -131,7 +131,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho el 2026-11-29: `padel.bench` + `padel bench score`. HOTA/IDF1/CLEAR reimplementados (ADR-010),
   comparación con TrackEval en T-136; `bench run` con suites en T-137.
   Al integrar `auto/dev` en `main`: portado a `padel.detections_io` (rallies en `meta.rallies`).
-- [ ] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
+- [~] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
+  **Bloqueada por la sonda (2026-12-17):** TrackEval@12c8791b303e0a0b50f753af204249e622d0281a (cabeza de `master`)
+  no corre con numpy 2.5.5 / scipy 1.18.1: `HOTA.eval_sequence` falla con `AttributeError: module 'numpy' has no
+  attribute 'float'` (hota.py:31) e `Identity.eval_sequence` usa `np.int` (identity.py:83-85). Decide el PO; ver
+  opciones (a)(b)(c) en `docs/designs/T-136.md` y la traza en `docs/progress/T-136.md`.
   Instalar TrackEval (MIT) como extra opcional `[bench]` exige decisión humana y `license-auditor`: el
   paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
   **Decisión del usuario (2026-12-12):** opción A. Se instala desde el repositorio oficial
