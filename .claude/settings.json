@@ -2,6 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
+      "Bash(ssh pc3080:*)",
+      "Bash(scp pc3080:*)",
       "Bash(.venv/bin/pytest:*)",
       "Bash(.venv/bin/python:*)",
       "Bash(.venv/bin/pip install:*)",
@@ -64,7 +66,6 @@
     "ask": [
       "Bash(scripts/pipeline/remote_detect.sh:*)",
       "Bash(scripts/pipeline/run_match.sh:*)",
-      "Bash(ssh:*)",
       "Bash(rsync:*)",
       "Bash(docker:*)"
     ],
