@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import random
 import subprocess
 import sys
 
@@ -18,7 +19,7 @@ from player_scenarios import add_ankle_noise, detections, identity_report, times
 
 from padel.analytics.report import match_report, report_json
 from padel.analytics.serve_judge import SERVE_BANDS_NOISE1, judge_bounce, locate_serve_bounce
-from padel.court import CourtCalibration, ServiceBox
+from padel.court import CourtCalibration, ServiceBox, distort_points
 from padel.sim import player_bbox
 from padel.tracking.ball import track_ball
 from padel.tracking.lens_input import LensLosses, prepare
@@ -241,6 +242,59 @@ def test_sc12_borde_con_k1_positivo():
 
     assert left_edge(0.5) is True
     assert left_edge(1.3) is False  # con EDGE_PX en el espacio sin distorsión se confundiría con un recorte
+
+
+# ---------------------------------------------------------------- QA T-270: fuera del dominio de la lente
+def test_meas_cov_finita_fuera_del_dominio_con_k1_positivo():
+    """Con k1 > 0 una posición predicha fuera de pista sale del dominio de `distort_points`: es pérdida de lente, no
+    covarianza NaN. Respaldo: jacobiano sin lente en ese punto (simétrico, definido positivo)."""
+    _, calib_k = calibrations(0.2)
+    view = calib_k.undistorted()
+    trk = PlayerTracker(view)
+    fuera = 0
+    for x in np.linspace(-15, 25, 21):
+        for y in np.linspace(-15, 35, 26):
+            cov = trk._meas_cov((x, y))
+            assert np.isfinite(cov).all(), (x, y)
+            assert np.linalg.eigvalsh(cov).min() > 0.0, (x, y)
+            fuera += not np.isfinite(distort_points(view.to_image((x, y)), 0.2, SIZE)).all()
+    assert fuera > 0  # la malla sí cruza el borde del dominio: el test ejerce el respaldo
+    # cota de ESCALA, no distingue lente de respaldo: en (5, 5) k1 = +0,2, k1 = -0,45 y el respaldo sin lente dan el
+    # mismo autovalor máximo (0,0108056 hasta 1e-7); sólo comprueba que la covarianza dentro de pista es la esperable
+    # (m² para 2 px, medido 0,0108) y no, p. ej., una escala errónea del jacobiano
+    dentro = np.linalg.eigvalsh(trk._meas_cov((5.0, 5.0))).max()
+    assert 0.0095 < dentro < 0.0125
+
+
+def _qa_f1_run(k1):
+    """Escena de QA (ruido 5 px, 20 % de personas perdidas al azar) con la lente `k1`; devuelve (informe, error)."""
+    cam, (_, calib) = cameras(k1)[1], calibrations(k1)
+    t = times(8, FPS)
+    truth = wander(t, 5)
+    frames = detections(cam, t, truth)
+    add_ankle_noise(frames, 5.0, 5)
+    rng = random.Random(5)
+    for fd in frames:
+        fd.players = [p for p in fd.players if rng.random() >= 0.2]
+    p = prepare(frames, calib, SIZE)
+    trk = track_players(p.calib, p.frames)  # con k1 > 0 antes: ValueError en linear_sum_assignment (covarianza NaN)
+    return identity_report(trk, truth, far_m=1.0), _smoothed_error(smooth_tracks(trk, p.calib), truth)
+
+
+def test_tracker_completo_con_k1_positivo_y_personas_perdidas():
+    ref, e_ref = _qa_f1_run(0.0)
+    rep, err = _qa_f1_run(0.2)
+    # la lente no empeora al tracker respecto de la misma escena sin lente (medido, k1 = +0,2 vs 0: wrong 29 vs 32,
+    # switches 3 vs 4, tracked 407 vs 394, mean_err 19,8 vs 19,9 cm, error suavizado 41,3 vs 53,4 cm)
+    assert rep["wrong"] <= ref["wrong"] + 2 and rep["switches"] <= ref["switches"] + 2
+    assert rep["tracked"] >= 0.9 * ref["tracked"] and rep["far"] <= ref["far"] + 2
+    assert abs(rep["mean_err"] - ref["mean_err"]) <= 0.02 and err <= e_ref + 0.02
+    # cotas absolutas con margen (la referencia sola no basta: si degenera, comparar contra ella no restringe)
+    total = 4 * len(times(8, FPS))  # observaciones posibles: 4 jugadores por fotograma
+    assert rep["tracked"] >= 0.3 * total  # medido 0,42
+    assert rep["wrong"] <= 0.12 * rep["tracked"]  # medido 0,071
+    assert rep["switches"] <= 8 and rep["mean_err"] <= 0.30 and err <= 0.60  # medido 3, 0,198 m, 0,413 m
+    print(f"QA F1 k1=+0,2: {rep} error suavizado {100 * err:.1f} cm (k1=0: {ref}, {100 * e_ref:.1f} cm)")
 
 
 # ---------------------------------------------------------------- SC13 (núcleo)
