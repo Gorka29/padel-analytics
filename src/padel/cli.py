@@ -52,6 +52,7 @@ from padel.analytics import profile as profilem
 from padel.analytics import profile_md as profile_mdm
 from padel.bench import adapters as adaptersm
 from padel.bench import cvat as cvatm
+from padel.bench import env as envm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
 from padel.bench import run as runm
@@ -122,6 +123,18 @@ def _bench_run(a: argparse.Namespace) -> int:
         return 2
     print(path)
     return 0 if res["status"] == "valid" else 1
+
+
+def _bench_env(a: argparse.Namespace) -> int:
+    """Entorno del host tal como lo capturaría `bench run` (T-272); 1 si falta algo obligatorio."""
+    env, host, git, missing = envm.capture(a.host, repo=Path.cwd(), probes=envm.DEFAULT_PROBES)
+    doc = {"host": host, "env": env, "git": git, "missing": missing}
+    if a.json:
+        print(json.dumps(doc, ensure_ascii=False, sort_keys=True))
+    else:
+        for k, v in doc.items():
+            print(f"{k}: {json.dumps(v, ensure_ascii=False, sort_keys=True)}")
+    return 0 if not missing else 1
 
 
 def _manifest_freeze(a: argparse.Namespace) -> int:
@@ -362,6 +375,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--keep-work", help="directorio donde conservar gt.jsonl y pred.jsonl fusionados")
     r.add_argument("--mlflow-uri", help="URI de tracking (si no, MLFLOW_TRACKING_URI; sin ninguna no se registra)")
     r.set_defaults(func=_bench_run)
+    e = bsub.add_parser("env", help="entorno del host (GPU, CUDA, dependencias, git) sin ejecutar nada (T-272)")
+    e.add_argument("--host", required=True, choices=envm.KNOWN_HOSTS)
+    e.add_argument("--json", action="store_true")
+    e.set_defaults(func=_bench_env)
     c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
     c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
     c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")
