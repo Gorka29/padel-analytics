@@ -547,6 +547,11 @@ class PlayerTracker:
             k1, size = self.calib.lens.k1, self.calib.image_size
             uv = distort_points(self.calib.to_image(xy), k1, size)[0]
             pts = self.calib.to_court(undistort_points(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]), k1, size))
+            if not np.isfinite(pts).all():
+                # `xy` (p. ej. una posición predicha fuera de pista) cae fuera del dominio de la lente (k1 > 0):
+                # sin lente en ese punto, jacobiano de la homografía sobre píxeles sin distorsión (nunca NaN)
+                uv = self.calib.to_image(xy)[0]
+                pts = self.calib.to_court(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]))
         else:
             uv = self.calib.to_image(xy)[0]
             pts = self.calib.to_court(np.array([uv, uv + (1.0, 0.0), uv + (0.0, 1.0)]))
