@@ -129,6 +129,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   casos de Frag) y revisión independiente contra la lógica de `hota.py`, `identity.py` y `clear.py`.
 - **Cómo revertirla:** T-136 instala TrackEval como extra `[bench]` y, si hay diferencias no documentadas,
   se usa TrackEval directamente detrás de la misma interfaz.
+- **Actualización T-136 (diseño, 2026-12-15):** decisión del usuario del 2026-12-12 (opción A): TrackEval oficial
+  (`JonathonLuiten/TrackEval`, MIT) entra sólo como extra `[bench]`, por URL git fijada a un SHA de 40 hex, y sólo
+  como **oráculo de tests**: `src/` no lo importa y la implementación sigue siendo `padel.bench.tracking`. La
+  equivalencia se vigila con una referencia congelada (entradas de `padel.sim` + valores de TrackEval) que el gate
+  rápido compara siempre a 1e-6 y que el CI recalcula con TrackEval instalado. Diferencias deliberadas: sin GT,
+  NaN donde TrackEval da 0 (LocA 1, MOTA −FP); MOTP sin TP, NaN donde TrackEval da 0. Lo anterior es el diseño
+  previsto, no un mecanismo construido.
+- **Actualización T-136 (sonda, 2026-12-17):** la sonda falló: TrackEval@12c8791b no corre con numpy 2.x (ver
+  `docs/progress/T-136.md`). ADR-010 sigue **«aceptada provisionalmente»**: no hay extra `[bench]`, referencia
+  congelada ni comprobación en el CI. El mecanismo descrito queda pendiente de lo que decida el PO (SC1–SC6 de
+  `docs/designs/T-136.md` no se han cumplido).
 
 ## ADR-011 — Base tecnológica: **opción D (pipeline modular propio combinando componentes) + E donde haga falta**
 
