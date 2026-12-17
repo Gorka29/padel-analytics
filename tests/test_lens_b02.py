@@ -15,7 +15,7 @@ from padel.bench import b02, pt100, simdet
 from padel.tracking.players import PlayerTracker
 from padel.types import PLAYER_IDS, FrameDetections, PlayerDetection
 
-DURATION = 20.0  # s del clip del gate (SC13: baja a 15 s si los tests nuevos suman > 20 s)
+DURATION = 15.0  # s del clip del gate (SC13: el diseño lo baja de 20 a 15 s si los tests nuevos suman > 20 s)
 SEED = 1
 
 

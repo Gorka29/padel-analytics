@@ -259,8 +259,9 @@ def test_meas_cov_finita_fuera_del_dominio_con_k1_positivo():
             assert np.linalg.eigvalsh(cov).min() > 0.0, (x, y)
             fuera += not np.isfinite(distort_points(view.to_image((x, y)), 0.2, SIZE)).all()
     assert fuera > 0  # la malla sí cruza el borde del dominio: el test ejerce el respaldo
-    # dentro del dominio el respaldo no actúa: la covarianza es la del jacobiano con lente, no la de la homografía
-    # sin lente (medido: autovalor máximo 0,0108 en (5, 5); el respaldo daría otro valor)
+    # cota de ESCALA, no distingue lente de respaldo: en (5, 5) k1 = +0,2, k1 = -0,45 y el respaldo sin lente dan el
+    # mismo autovalor máximo (0,0108056 hasta 1e-7); sólo comprueba que la covarianza dentro de pista es la esperable
+    # (m² para 2 px, medido 0,0108) y no, p. ej., una escala errónea del jacobiano
     dentro = np.linalg.eigvalsh(trk._meas_cov((5.0, 5.0))).max()
     assert 0.0095 < dentro < 0.0125
 
