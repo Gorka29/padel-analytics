@@ -692,6 +692,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 ## ADR-031 — Distorsión radial de la lente: modelo de división de un parámetro y homografías en el espacio sin distorsión (T-269)
 
 - **Estado:** aceptada (diseño T-269, 2026-12-17). (Si al integrar `main` el número está ocupado, se renumera.)
+  **Enmendada por ADR-034** (T-271): el refinado por líneas también reajusta `k1` cuando la entrada lo trae ≠ 0.
 - **Contexto:** la cámara gran angular de un club curva las líneas de la pista; la homografía plana deja 36 cm de
   error de reproyección con 10 clics. Un prototipo del usuario con un modelo de división de un parámetro lo bajó a
   10 cm. Hace falta un modelo de lente sin OpenCV en el núcleo y sin romper ninguna calibración existente.
@@ -753,3 +754,33 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
 - **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
   siguen siendo válidos porque declaran su host.
+
+## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
+
+- **Estado:** aceptada (decisión del PO en el groom de T-271 y diseño T-271, 2026-12-17). Enmienda ADR-031. (Número
+  033 reservado por T-270; si al integrar `main` está ocupado o libre, se renumera.)
+- **Contexto:** ADR-031 ajusta `k1` sólo en `from_points` con 6–12 clics. Con clics de σ = 3 px ese `k1` sale entre
+  −0,39 y −0,58 para una lente de −0,45 (semillas 0–9), y una homografía no endereza la curvatura que sobra: el
+  refinado por líneas con `k1` fijo dejaba 20,00 / 3,15 / 10,77 cm en 3 de 5 semillas (criterio < 2 cm). Las líneas
+  pintadas dan miles de muestras a lo largo de toda la imagen y miden la curvatura mucho mejor que los clics.
+- **Decisión:** `refine_calibration` con una calibración de entrada `k1 ≠ 0` ajusta 9 parámetros en el mismo
+  `least_squares` Huber (los 8 de la homografía y `k1`): muestras y medida en píxeles reales sobre las líneas curvas,
+  residuo = distancia a la recta en el espacio sin distorsión dividida por la ganancia local de la lente (píxeles
+  reales). `k1` va acotado a `±K1_BOUND` (0,9, de `court.py`) y un `k1` de entrada o final con
+  `|k1| > K1_BOUND − 0,001` falla cerrado (`ok=False`, devuelve la calibración de entrada). Con `k1 = 0` en la entrada
+  no se libera `k1`: el camino de T-111, bit a bit. La calibración devuelta lleva `H` y `k1` del mismo ajuste; la de
+  entrada no se toca. `from_points` sigue siendo quien decide si hay distorsión (validación dejando uno fuera) y su
+  diagnóstico (`radial_fit`) sigue describiendo los clics. El monitor de cámara movida no ajusta `k1`.
+- **Alternativas descartadas:** `k1` fijo (lo que pedía la tarea: no cumple (a), tabla en `docs/designs/T-271.md`);
+  liberar `k1` también con `k1 = 0` en la entrada (rompería «`k1 = 0` bit a bit» y deja al refinado decidir que hay
+  lente sin la validación de los clics); ajustar `k1` en otra etapa después de la `H` (mismo coste de código, dos
+  óptimos alternos en lugar de uno); quitar la distorsión a la imagen y ajustar sobre ella (remuestrea, rompe el
+  ancho y el contraste de las líneas y cuesta por fotograma en el monitor).
+- **Consecuencias:** una calibración refinada puede tener un `k1` distinto del de `from_points`; quien guarde la
+  refinada guarda ese `k1`. Con una lente real que no sea de división de un parámetro, `k1` libre absorbe parte del
+  error del modelo (mejor ajuste en el suelo, no una medida de la lente). Una calibración con `k1 = 0` sobre una
+  lente con distorsión no mejora por refinar: hay que calibrar con `--distortion`.
+- **Cómo revertirla:** fijar `p[8] = 0` (8 parámetros) en el camino con lente devuelve el refinado con `k1` fijo; con
+  `k1 = 0` nada cambia.
+- **Evidencia:** sondas en `docs/designs/T-271.md` (con `H` y `k1` libres: 0,25–0,65 cm en las semillas 0–4, también
+  con señuelos y con clics σ = 6 px; `k1` final a ±0,0002 del verdadero) y escenarios SC1, SC2, SC6 y SC9.
