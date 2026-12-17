@@ -2961,6 +2961,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   salidas idénticas bit a bit a las de hoy y los tests de T-111 en verde sin tocarlos. Tests nuevos < 20 s en el gate.
   Si el TL mide que un umbral no es alcanzable con `k1` fijo, lo dice con la medida y el PO decide (reajustar `k1` en
   el refinado sería otra tarea).
+  **Decisión del PO (groom, 2026-12-17): T-271 incluye reajustar `k1` en el refinado.** El TL midió que con `k1` fijo
+  (a) no se alcanza: 3 de 5 semillas > 2 cm (20,00 / 3,15 / 10,77 cm; el `k1` de los clics sale entre −0,394 y
+  −0,546); con `H` y `k1` libres en el mismo ajuste (9 parámetros) da 0,25–0,65 cm en las 5, también con señuelos y
+  con clics σ = 6 px. Abrir otra tarea tocaría las mismas funciones poco después y obligaría a rebajar (a); se amplía
+  el alcance y los umbrales (a), (b), (c) **no cambian**. Alcance añadido: el refinado reajusta `k1` junto con la
+  homografía **sólo cuando la calibración de entrada trae `k1 ≠ 0`** (con `k1 = 0` el camino de hoy, criterio c);
+  la calibración devuelta lleva el `k1` reajustado y la de entrada no se modifica; un `k1` reajustado con
+  `|k1| ≥ 0,9` (cota de `court.py`) falla cerrado (`ok=False`, devuelve la calibración de entrada). El TL escribe el
+  ADR que enmienda ADR-031 («`k1` se ajusta en `from_points`») y el invariante. Criterio añadido, medible en el
+  escenario de (a): (d) en cada semilla 0–4, `|k1 devuelto + 0,45| ≤ 0,01`, y `H` y `k1` de la entrada iguales a una
+  copia previa; con una cámara de `k1 = −0,97` y los clics de la semilla 0, nunca `ok` con `|k1| ≥ 0,9`.
 
 
 ## F5 — Orquestación y tiempo real (en espera)
