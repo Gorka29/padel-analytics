@@ -2774,6 +2774,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   distancia recorrida y frases por pareja. Criterio: (a) cada cifra del texto coincide con la del JSON (test que
   extrae los números del texto y los compara); (b) determinista (mismo informe → mismo texto); (c) métricas
   ausentes se omiten sin frases rotas; (d) nunca presenta velocidades como medidas 3D.
+  **Sprint 25, ampliación automática (PO, 2026-12-17, fila 22c):** escenario fijado para que QA lo mida sin
+  preguntar. Lee sólo el informe de T-015 (con la sección `points` de T-267) y no recalcula ni modifica
+  `report.py`, `winners.py` ni los módulos que consumen; módulo nuevo en `src/padel/analytics/`. «Resultado» =
+  puntos ganados por pareja según `points` (el marcador de juegos y sets de T-023 no está en el informe: fuera).
+  Escenario: informes de `match_report` sobre los partidos sintéticos de T-020 con eventos de la verdad (semillas
+  0–4) y sobre `rally(fps=25)` sin eventos de pelota. (a) En las 5 semillas, el 100 % de los números del texto
+  aparece en el JSON con el redondeo que declara la plantilla, y cada frase de la plantilla con su sección presente
+  sale en el texto; (b) dos ejecuciones dan bytes idénticos; (c) en `rally(fps=25)` sin eventos (secciones de
+  golpes, rallies y puntos ausentes en `missing`) el texto no menciona golpes, rallies, winners ni errores, no tiene
+  huecos («None», «nan», «{}», dobles espacios) y conserva las frases de distancia; (d) ninguna frase de velocidad
+  sale sin «horizontal media estimada». Tests nuevos < 10 s en el gate.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
@@ -2893,6 +2904,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   |k1| < 0,02 y el error no empeora más de 0,5 cm frente a la homografía sola; (c) `to_image(to_court(p))` devuelve
   `p` a < 0,1 px en la imagen con `k1 = −0,45`; (d) un `calib.json` de hoy (sin `k1`) da salidas idénticas bit a bit
   y los tests existentes de calibración, tracker y pelota siguen en verde sin tocarlos. Tests nuevos < 20 s en el gate.
+  **Sprint 25, ampliación automática (PO, 2026-12-17, fila 22c):** entra con el criterio de arriba, ya medible.
+  Toca `court.py`, `sim.py` y la CLI de `padel calib`; no comparte ficheros con T-268. Si al implementar alguna
+  cifra no cumple, el desarrollador vuelve al PO con la medida.
   Fuera de alcance: distorsión tangencial, más de un coeficiente, punto principal fuera del centro (eso es T-047) y
   la calibración automática por líneas (T-111 refina sobre la homografía; combinarlo con `k1` es otra tarea si hace
   falta).
