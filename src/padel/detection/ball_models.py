@@ -74,7 +74,7 @@ def build_wasb(in_channels: int = 9, out_channels: int = 3):
                 for i, x in enumerate(xs):
                     y = self.ops[j][i](x)
                     if i > j:
-                        y = F.interpolate(y, size=xs[j].shape[-2:], mode="nearest")
+                        y = F.interpolate(y, size=xs[j].shape[-2:], mode="bilinear", align_corners=False)
                     acc = y if acc is None else acc + y
                 outs.append(F.relu(acc))
             return outs
