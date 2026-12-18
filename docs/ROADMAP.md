@@ -720,7 +720,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
   apoyo de 0,20 m) se descartó al integrar. El criterio de esta tarea (4 cámaras sintéticas, rejilla 10×20)
   no se ha medido con la implementación de `main`: queda dentro de T-038.
-- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234, T-038) #data
+- [x] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234, T-038) #data
   `#data` (PO, 2026-11-30): necesita PadelTracker100 y el mocap de PadelVic descargados; sin ellos no es abordable.
   Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
@@ -763,6 +763,35 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tobillo, del radio de apoyo y de la diferencia de medianas con la fusión encendida y apagada) sale de un bootstrap
   por bloques de fotogramas contiguos, igual que en PT100; el TL fija el tamaño del bloque en el diseño y el diario
   anota el número de bloques. Lo demás del criterio y la regla para encender `fuse_bbox_base` no cambian.
+  **Resultado (2026-12-18, `docs/progress/T-039.md`):** mocap de PadelVic (28 tomas, 72,0 min, 144 bloques de 30 s):
+  altura del centro articular del tobillo 0,1456 m (IC95 0,1442–0,1469) y radio de apoyo 0,2364 m (IC95 0,2337–0,2391),
+  ninguno contiene el supuesto actual (0,08 y 0,02): constantes sin cambiar y dos tareas nuevas propuestas (A y B, abajo). Fusión
+  `fuse_bbox_base`: pasa las 4 celdas primarias de PadelVic (D entre −0,036 y −0,013 m, IC95 < 0) pero PT100 es
+  `no_informativa` (su caja sale de los keypoints): veredicto `no_decidible`, **sigue apagada**. Valores derivados de
+  PadelVic: research-only. Ronda de revisión: con un suelo alternativo (pie plano, fotogramas casi quietos) la altura baja a
+  0,1229 m (IC95 0,1215–0,1241), aún por encima de 0,08: el suelo del mocap pesa unos 0,023 m y es sesgo sistemático que el IC95 no recoge (los IC95 principal y alternativo son disjuntos; tampoco recogen la variación entre sujetos, hay uno solo). Las cifras de apoyo (0,1254 m con el suelo principal; 0,1031 m con el alternativo), SR5 y D3 (z = 0,145) son condicionales al suelo p1: la tarea A repite D3 con la altura del suelo alternativo (0,123 m). Fusión: en `default` satura el 97 % y equivale a la constante 0,095 m (diferencia de medianas 0,0000); en `corner` es peor que esa constante (+0,0144 m a 0 px), así que las 4 celdas del mocap miden sobre todo subir la altura, no la fusión: la tarea B compara `on` con el control constante / la altura ajustada.
+  **Tareas nuevas propuestas (sin alta: el alta lleva su incidencia Jira y su entrada en `docs/harness/jira_map.json`, que
+  el desarrollador no puede crear; `test_real_map_matches_roadmap` falla si se añaden como tareas sin ella; IDs
+  provisionales, el PO las da de alta con el ID siguiente):**
+  (A, «T-274») Decidir `ANKLE_HEIGHT` y `BODY_DEPTH` con la salida de un detector de pose real (deps: T-039, T-272)
+  #gpu #data. Sale de T-039 (SR9): el centro articular del tobillo del mocap está a 0,1456 m y el radio de apoyo es 0,2364 m, fuera
+  de los supuestos (0,08 y 0,02 m); con z = 0,145 m el error del pie del mocap baja de 0,145 a 0,030 m (mediana, cámara
+  por defecto, 0 px; D3 del diario). Pero el keypoint COCO 15/16 del detector (maléolo) no es el centro articular de
+  MVN y la caja de un detector no es la envolvente del mocap. Criterio: medir con YOLO-Pose (o el detector de B-03/B-04)
+  sobre los vídeos sintéticos de PadelVic con CSV de posiciones GT (renderizados del mocap) y, si hay, sobre vídeo
+  propio: la altura sobre el suelo del keypoint 15/16 y la distancia de la base del bbox al centro de los pies, cada
+  una con IC95 por bloques de fotogramas contiguos (bloque de 30 s, ADR-021) y el error del pie con la constante actual
+  y con la candidata. Si el IC95 de la candidata no contiene la actual y el error baja, el cambio de constante (y de los
+  tests con cifras exactas, p. ej. SC11 de T-038 y `sim`, que usa `ANKLE_HEIGHT` por defecto) lo fija el TL.
+  Licencia: PadelVic es research-only; los valores derivados se anotan así y se recalibran con datos propios antes
+  del SaaS.
+  (B, «T-275») Medir `fuse_bbox_base` con cajas y keypoints de un detector real (deps: T-039, A) #gpu #data. Sale de
+  T-039: en PT100 la caja sale de los keypoints (control de la caja = 1,0 en los dos clips) y la fusión no se
+  puede medir; en el mocap pasa las 4 celdas (D entre −0,036 y −0,013 m) con cajas sintéticas. Criterio: repetir la
+  regla de encendido de T-039 (`t039_calibrate.py`: mediana(on) < mediana(off), p95(on) ≤ p95(off), IC95 de D < 0, en
+  cada celda) con detecciones de un detector real (cajas independientes de los keypoints) sobre vídeo con GT del pie.
+  Si pasa en todas, siguen las tareas 6 y 7 del diseño de T-039 (keyword del tracker, `fuse_verdict` y B-02 sin empeorar
+  IDF1 ni intercambios, con `b_y` = 20 y estimado).
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la

@@ -336,8 +336,8 @@ def markdown(results: list[dict]) -> str:
         if has_tramos:
             for suffix, title in (("[tramos]", "todos los fotogramas"),
                                   ("[tramos,excl15]", "excluyendo ±15 f de cada fotograma ambiguo o con ≠ 4")):
-                out += [f"**{clip} — por tramos continuos `{suffix}`, {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw y FP "
-                        "en cuenta; IC95 por bloques de 900 f)", "", AVISO_TRAMOS, "",
+                out += [(f"**{clip} — por tramos continuos `{suffix}`, {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw y FP "
+                        "en cuenta; IC95 por bloques de 900 f)"), "", AVISO_TRAMOS, "",
                         "| Nivel | Tracker | `b_y` | IDF1 | HOTA | IDsw | FP | MOTA |", "|---|---|---|---|---|---|---|---|"]
                 for r in rs:
                     m = r["metrics"]
@@ -351,8 +351,8 @@ def markdown(results: list[dict]) -> str:
                 out.append("")
         for suffix, title in (("", "todos los fotogramas"), ("[excl15]", "excluyendo ±15 f de cada fotograma ambiguo o con ≠ 4")):
             if has_tramos:
-                out += [f"**{clip} — referencia, biyección global, {title}** (IDF1 en [0, 1]; IDsw en cuenta; IC95 por "
-                        "bloques de 900 f; NO mide calidad de tracking: se conserva para trazabilidad con T-132)", "",
+                out += [(f"**{clip} — referencia, biyección global, {title}** (IDF1 en [0, 1]; IDsw en cuenta; IC95 por "
+                        "bloques de 900 f; NO mide calidad de tracking: se conserva para trazabilidad con T-132)"), "",
                         AVISO_GT, "", "| Nivel | Tracker | `b_y` | IDF1 | IDsw |", "|---|---|---|---|---|"]
             else:
                 out += [f"**{clip} — {title}** (IDF1, HOTA, MOTA en [0, 1]; IDsw en cuenta; IC95 por bloques de 900 f)", "",
@@ -433,8 +433,8 @@ def markdown(results: list[dict]) -> str:
                    f"{_num(oc['track_IDF1']['delta'], 4)} | {_num(ex['delta'], 4)} | "
                    f"{_num(seg.get('idf1_excl15'), 4)} ({seg.get('segments')} tramos) | {causes} |")
     if has_tramos:
-        out += ["", "**Control (c) y origen (e)** (T-240: IDF1 por tramos `[tramos,excl15]`, umbral 0,95, sólo nivel cero con "
-                "`b_y` = 20 y nuestro tracker; ΔIDF1 por tramos con el `b_y` estimado)", "",
+        out += ["", ("**Control (c) y origen (e)** (T-240: IDF1 por tramos `[tramos,excl15]`, umbral 0,95, sólo nivel cero con "
+                "`b_y` = 20 y nuestro tracker; ΔIDF1 por tramos con el `b_y` estimado)"), "",
                 ("| Clip | Control (c): IDF1 `[tramos,excl15]` | Umbral | Cumplido | IDF1 `[tramos,excl15]` `b_y` estimado | "
                  "ΔIDF1 `[tramos]` | ΔIDF1 `[tramos,excl15]` | IDsw nivel cero por causa (por tramos) |"),
                 "|---|---|---|---|---|---|---|---|"]
@@ -451,8 +451,8 @@ def markdown(results: list[dict]) -> str:
             out.append(f"| {clip} | {_num(cc['value'], 4)} | {_num(cc['threshold'], 2)} | "
                        f"{'sí' if cc['met'] else 'no'} | {_num(ex.get('estimated'), 4)}{by} | "
                        f"{_num(ts.get('delta'), 4)} | {_num(ex.get('delta'), 4)} | {causes} |")
-        out += ["", "**Falsos positivos simulados por tipo** (`extra.simdet.fp_counts`: fuera de pista / reflejo / dentro "
-                "de pista)", "", "| Clip | Nivel | Fuera | Reflejo | Dentro |", "|---|---|---|---|---|"]
+        out += ["", ("**Falsos positivos simulados por tipo** (`extra.simdet.fp_counts`: fuera de pista / reflejo / dentro "
+                "de pista)"), "", "| Clip | Nivel | Fuera | Reflejo | Dentro |", "|---|---|---|---|---|"]
         for r in rows:
             fc = (r.get("simdet") or {}).get("fp_counts")
             if r["model"]["name"] != "padel-tracker" or r["b_y"] != pt100.B_Y_CANONICAL or not fc:

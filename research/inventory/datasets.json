@@ -803,7 +803,159 @@
    "hosting": "Dropbox (enlaces en README)",
    "evidence": "verified",
    "annotations": "Mocap BVH de un jugador; CSV con posiciones GT en clips sintéticos. Sin etiquetas de pelota oficiales (padel_analyzer etiquetó a mano ~52 visibles en test).",
-   "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club"
+   "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club",
+   "files": [
+    {
+     "name": "bvh.zip",
+     "role": "mocap",
+     "url": "https://www.dropbox.com/scl/fi/sl5hdlr6bal69v2acdbei/bvh.zip?rlkey=13ttllqg65ayoujhozpy75yzd&dl=0",
+     "bytes": 78248010,
+     "sha256": "ed42174adf9f41f524e9121e44568515018e63084c2e8c29be89b7da30947a75",
+     "sha256_evidence": "medido por scripts/research/padelvic_fetch.py (T-039); PadelVic no publica hashes",
+     "members": [
+      {
+       "bytes": 12949011,
+       "name": "bvh/padel_001.bvh",
+       "sha256": "db9b52a0753e68b747082dcc62b3fad563e21040831d68c8e56aeec4055ccd83"
+      },
+      {
+       "bytes": 8569929,
+       "name": "bvh/padel_002.bvh",
+       "sha256": "ccddd648e46726ee779fc2793de4402ef288d41a3152f2cd54167116f4099b32"
+      },
+      {
+       "bytes": 7557479,
+       "name": "bvh/padel_003.bvh",
+       "sha256": "b5577296d9ca2284351c3ff94822e727d354826c9d129be4c56fe0717fb76ff1"
+      },
+      {
+       "bytes": 3274765,
+       "name": "bvh/padel_004.bvh",
+       "sha256": "a992282ce351617f16b0c458b0b068876fc47497809ea7b68fcac9eecde331f7"
+      },
+      {
+       "bytes": 6975208,
+       "name": "bvh/padel_005.bvh",
+       "sha256": "3ab405d13518f41be9480c08eac503df3bccc6befd321a52f08d92cdc6421a83"
+      },
+      {
+       "bytes": 8501022,
+       "name": "bvh/padel_006.bvh",
+       "sha256": "d60fbbacc0a3835f287b58db18601a9708abd0522696de51d0d4cfadf236288c"
+      },
+      {
+       "bytes": 6034024,
+       "name": "bvh/padel_007.bvh",
+       "sha256": "27f2ab0c1ff1c352e35b29e44c5d1d72832400ea3485f67b85f8076abd20dbc5"
+      },
+      {
+       "bytes": 9519092,
+       "name": "bvh/padel_008.bvh",
+       "sha256": "d3be4da1fd893dfbe48dff25bb9681de9f7e4bd3e0fc06b40a9270fddfe20391"
+      },
+      {
+       "bytes": 6673591,
+       "name": "bvh/padel_009.bvh",
+       "sha256": "94f2590f72c6e5e84091d171044f140c8b0cd7c30bf81fe9e2df91e9bceeba64"
+      },
+      {
+       "bytes": 4325601,
+       "name": "bvh/padel_010.bvh",
+       "sha256": "434ecb1f41577bfea355ccd50e8ae4da4df0d0a38fb892c8e2581edf6a0b1c8f"
+      },
+      {
+       "bytes": 10510607,
+       "name": "bvh/padel_011.bvh",
+       "sha256": "49c95b8b8096a92bd4cb6160bbd2222644a74e6322540c45edbc8191148e9e90"
+      },
+      {
+       "bytes": 5805484,
+       "name": "bvh/padel_012.bvh",
+       "sha256": "606ade876c233208bd8ced351480c3c330ff49dd61d54452c75dd10ba9bb522b"
+      },
+      {
+       "bytes": 5983820,
+       "name": "bvh/padel_013.bvh",
+       "sha256": "1a9b7e8b174b1be830fa0199d35af4aac8b1697146a9f3b5fdde90156f8079ff"
+      },
+      {
+       "bytes": 8053946,
+       "name": "bvh/padel_014.bvh",
+       "sha256": "89886e9ab8b37168f3e0a7534b8103433cef78ef0eaf2cfbc42ab5d84a4a7093"
+      },
+      {
+       "bytes": 8439819,
+       "name": "bvh/padel_015.bvh",
+       "sha256": "08291424d76ead99d2c187efcf9d18a33ed13ffee05f1feb3d50920c49814e99"
+      },
+      {
+       "bytes": 3309868,
+       "name": "bvh/padel_015_betweengames.bvh",
+       "sha256": "347ff43f650acd9a12afb8f3072bbb7deb175a12a59cf4b9214107cf8d394f77"
+      },
+      {
+       "bytes": 10749955,
+       "name": "bvh/padel_016.bvh",
+       "sha256": "677fd2babe169c4c5fb6d082bb0a0b8adee8a3f9ce3dce3fe6a02fb6b59f1e12"
+      },
+      {
+       "bytes": 4711801,
+       "name": "bvh/padel_017.bvh",
+       "sha256": "1b35a6724a04207d3ad3d4120868d6adaff83e63606cb6f520f20850f11170cd"
+      },
+      {
+       "bytes": 5444548,
+       "name": "bvh/padel_018.bvh",
+       "sha256": "c32776b5ccc0239ff28b9fbfc4deecc84e46dfc9442b05aee0623bb444aface6"
+      },
+      {
+       "bytes": 3559271,
+       "name": "bvh/padel_019.bvh",
+       "sha256": "d0ff02bd92d5aa541594f869449ffb5307fc21e1e297155f45abf88d62859854"
+      },
+      {
+       "bytes": 6273559,
+       "name": "bvh/padel_020.bvh",
+       "sha256": "09fa00efdeb36151fc947ba48be8d2e0320c86b0ac8a8aba9e6bdd1082d59ba6"
+      },
+      {
+       "bytes": 6167880,
+       "name": "bvh/padel_021.bvh",
+       "sha256": "fe36a2d88b05d2efa0097dbdfaa5f083aad88c724bb75005c183ed072db5826e"
+      },
+      {
+       "bytes": 4749154,
+       "name": "bvh/padel_022.bvh",
+       "sha256": "014ed495c9fb8cff4862096385125e3bf9195cb20528a609e601ab554c85e118"
+      },
+      {
+       "bytes": 9060594,
+       "name": "bvh/padel_023.bvh",
+       "sha256": "f6bb225da1353f0604415a6044c44f8b2aacfb3f81d1bc17dfd0bd310e48e4a6"
+      },
+      {
+       "bytes": 5548893,
+       "name": "bvh/padel_024.bvh",
+       "sha256": "49bbc36d0395fb4dae862b1f01ea64df27ec848b62c18a7aafd77605f21f21e4"
+      },
+      {
+       "bytes": 4754467,
+       "name": "bvh/padel_025.bvh",
+       "sha256": "c1c74ae0b664fcf43883df059a4213f815ca16b2158e6f7ec5f0f27c94b2cdbd"
+      },
+      {
+       "bytes": 3792550,
+       "name": "bvh/padel_026.bvh",
+       "sha256": "2d636922b60783aa8b6dee14de90d6e5e48c85efbcb05bc989771ae239c400f3"
+      },
+      {
+       "bytes": 11043877,
+       "name": "bvh/padel_calentamiento.bvh",
+       "sha256": "e9db75a28bd24f1c2b309512e35b53e45b4ff20c0d0b38a50956c02805e42c5b"
+      }
+     ]
+    }
+   ]
   },
   {
    "id": "decorte-playsports-hits",
