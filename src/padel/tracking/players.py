@@ -95,9 +95,19 @@ INF_COST = 1e6  # los costes válidos pueden ser negativos (2·ln σ con σ < 1 
 PERSON_WIDTH = 0.7  # m: ancho típico del bbox de un jugador (con brazos), para bboxes recortados
 PERSON_HEIGHT = 1.8  # m
 # Supuestos de cuerpo de `ground_position` (T-038; la fusión con los tobillos se decide con datos reales en T-039):
-BODY_DEPTH = 0.04  # m: fondo supuesto del cuerpo en la plantilla (no se observa con el bbox; recalibrable en T-039)
+# T-039: radio de apoyo r = (p* − m)·d̂ (p* = punto del cuerpo que fija la base del bbox, m = punto medio de los tobillos
+# bajado al suelo, d̂ = de m hacia la cámara) medido en el mocap Xsens de PadelVic con `Camera.default()`, cerca y lejos
+# juntas: mediana 0,2364 m (IC95 0,2337–0,2391; 144 bloques de 30 s); 0,1033 m cerca y 0,3184 m lejos (en `lejos` la
+# base la fija la punta en el 95 %). El supuesto de aquí es r = BODY_DEPTH/2 = 0,02 m. Es el pie MVN (End Site de la punta
+# a 0,25 m del tobillo), no el bbox de un detector: la constante NO cambia (tarea aparte, docs/progress/T-039.md).
+# Derivado de PadelVic, «research only» (docs/research/LICENSE_AUDIT.md): antes del SaaS, consultar a PadelVic o
+# recalibrar con datos propios (LicenseRef-padel-own).
+BODY_DEPTH = 0.04  # m: fondo supuesto del cuerpo en la plantilla (no se observa con el bbox)
 ANKLE_FUSE_GAIN = 0.5  # fracción de (z_b − ANKLE_HEIGHT) que se aplica a la altura del tobillo (fusión opcional)
 ANKLE_FUSE_CAP = 0.03  # m: tope de esa corrección (rango físico del tobillo: 5 a 11 cm)
+# T-039 (fusión `fuse_bbox_base`, APAGADA por defecto): con el mocap de PadelVic baja la mediana y el p95 del error del pie
+# en las 4 celdas primarias (IC95 de la diferencia < 0), pero PT100 no la puede medir (su caja sale de los keypoints:
+# veredicto `no_decidible`), así que no se enciende. Cifras en docs/progress/T-039.md.
 _BBOX_ITERS = 4  # iteraciones de la autosimulación de `_bbox_ground`
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
 EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos

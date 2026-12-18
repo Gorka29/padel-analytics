@@ -30,6 +30,11 @@ def ball_drag_k(cd: float = 0.55, mass: float = 0.057, diameter: float = 0.065, 
 
 
 BALL_DRAG_K = ball_drag_k()  # m⁻¹
+# T-039: el mocap Xsens de PadelVic (1 jugador, 28 tomas, 72,2 min; mediana con IC95 por bloques de 30 s, 144 bloques)
+# da el CENTRO ARTICULAR del tobillo a 0,1456 m del suelo en todos los fotogramas (IC95 0,1442–0,1469) y a 0,1254 m en
+# apoyo; no es el keypoint COCO 15/16 del detector (maléolo), así que la constante NO cambia aquí (decide una tarea
+# aparte: docs/progress/T-039.md). Derivado de PadelVic, «research only» (docs/research/LICENSE_AUDIT.md): antes del
+# SaaS, consultar a PadelVic o recalibrar con datos propios (LicenseRef-padel-own).
 ANKLE_HEIGHT = 0.08  # m: altura típica del tobillo (keypoints COCO 15/16) sobre el suelo
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0
