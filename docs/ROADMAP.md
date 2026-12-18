@@ -763,13 +763,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tobillo, del radio de apoyo y de la diferencia de medianas con la fusión encendida y apagada) sale de un bootstrap
   por bloques de fotogramas contiguos, igual que en PT100; el TL fija el tamaño del bloque en el diseño y el diario
   anota el número de bloques. Lo demás del criterio y la regla para encender `fuse_bbox_base` no cambian.
-  **Resultado (2026-12-18, `docs/progress/T-039.md`):** mocap de PadelVic (28 tomas, 72,2 min, 144 bloques de 30 s):
+  **Resultado (2026-12-18, `docs/progress/T-039.md`):** mocap de PadelVic (28 tomas, 72,0 min, 144 bloques de 30 s):
   altura del centro articular del tobillo 0,1456 m (IC95 0,1442–0,1469) y radio de apoyo 0,2364 m (IC95 0,2337–0,2391),
   ninguno contiene el supuesto actual (0,08 y 0,02): constantes sin cambiar y dos tareas nuevas propuestas (A y B, abajo). Fusión
   `fuse_bbox_base`: pasa las 4 celdas primarias de PadelVic (D entre −0,036 y −0,013 m, IC95 < 0) pero PT100 es
   `no_informativa` (su caja sale de los keypoints): veredicto `no_decidible`, **sigue apagada**. Valores derivados de
   PadelVic: research-only. Ronda de revisión: con un suelo alternativo (pie plano, fotogramas casi quietos) la altura baja a
-  0,1229 m (IC95 0,1215–0,1241), aún por encima de 0,08: el suelo del mocap pesa unos 0,023 m y es sesgo sistemático que el IC95 no recoge.
+  0,1229 m (IC95 0,1215–0,1241), aún por encima de 0,08: el suelo del mocap pesa unos 0,023 m y es sesgo sistemático que el IC95 no recoge (los IC95 principal y alternativo son disjuntos; tampoco recogen la variación entre sujetos, hay uno solo). Las cifras de apoyo (0,1254 m con el suelo principal; 0,1031 m con el alternativo), SR5 y D3 (z = 0,145) son condicionales al suelo p1: la tarea A repite D3 con la altura del suelo alternativo (0,123 m). Fusión: en `default` satura el 97 % y equivale a la constante 0,095 m (diferencia de medianas 0,0000); en `corner` es peor que esa constante (+0,0144 m a 0 px), así que las 4 celdas del mocap miden sobre todo subir la altura, no la fusión: la tarea B compara `on` con el control constante / la altura ajustada.
   **Tareas nuevas propuestas (sin alta: el alta lleva su incidencia Jira y su entrada en `docs/harness/jira_map.json`, que
   el desarrollador no puede crear; `test_real_map_matches_roadmap` falla si se añaden como tareas sin ella; IDs
   provisionales, el PO las da de alta con el ID siguiente):**
