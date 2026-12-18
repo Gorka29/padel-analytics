@@ -51,6 +51,7 @@ from padel import clips as clipsm
 from padel.analytics import profile as profilem
 from padel.analytics import profile_md as profile_mdm
 from padel.bench import adapters as adaptersm
+from padel.bench import b03_cli as b03m
 from padel.bench import cvat as cvatm
 from padel.bench import env as envm
 from padel.bench import manifest as manm
@@ -379,6 +380,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     e.add_argument("--host", required=True, choices=envm.KNOWN_HOSTS)
     e.add_argument("--json", action="store_true")
     e.set_defaults(func=_bench_env)
+    b03m.register(bsub)
     c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
     c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
     c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")

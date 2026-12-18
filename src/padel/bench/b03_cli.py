@@ -1,0 +1,247 @@
+"""Órdenes `padel bench b03 …` de CPU (T-140): `check-data`, `check-gt` y `score`.
+
+Los nombres de las demás órdenes (`cache`, `probe`, `train`, `predict`, `batch`) las añaden sus módulos. Aquí `score` no abre
+vídeo ni importa torch; `check-data` y `check-gt` abren el vídeo con OpenCV (perezoso, dentro de `padel.detection`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from padel.bench import b03, b03_result, pt100_ball
+from padel.bench import env as envm
+from padel.bench import manifest as manm
+from padel.bench import result as resm
+from padel.bench import stats as statsm
+
+EXIT_BAD = 2
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_json(path: Path, doc: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+# --- check-gt ------------------------------------------------------------------------------------------------------
+def check_gt(video: Path, gt_path: Path, *, gt_version: str, clip: str, out: Path) -> int:
+    """«Las cajas caen sobre la pelota», con control de desfase. Escribe `{out}/gt_check_<clip>_<versión>.json`; 0 si
+    pasa, 1 si no. Los umbrales son los de `b03.gt_check_verdict` (fijados en el diseño)."""
+    from padel.detection import ball_data as bd  # perezoso: OpenCV sólo al leer el vídeo
+
+    gt = pt100_ball.load_ball(gt_path)
+    n = gt.hi + 1
+    boxes = {t: (p[0], p[1], *gt.sizes[t]) for t, p in gt.points.items()}
+    sample = bd.select_sample(gt.points, n)
+    size = pt100_ball.EXPECTED_IMAGE_SIZE
+    need = bd.required_patches(boxes, sample, size)
+    store = bd.collect_patches(video, need)
+    measure = bd.gt_motion_probe(bd.patch_getter(store), boxes, sample, size)
+    verdict = b03.gt_check_verdict(measure)
+    per_seg = {s: sum(1 for g, _ in sample if g == s) for s in sorted({g for g, _ in sample})}
+    doc = {
+        "clip": clip, "gt_version": gt_version, "gt_file": gt_path.name, "gt_sha256": gt.sha256,
+        "video": video.name, "video_sha256": bd.file_sha256(video), "n_frames_gt": n,
+        "sample": {"size": len(sample), "per_segment": {str(k): v for k, v in per_seg.items()},
+                   "segments_below_target": [s for s in range(bd.N_SEGMENTS) if per_seg.get(s, 0) < bd.PER_SEGMENT]},
+        "thresholds": {"hit0_min": b03.GT_HIT_MIN, "med0_max_px": b03.GT_MED_MAX_PX,
+                       "segment_hit0_min": b03.GT_SEG_HIT_MIN, "segment_min_n": b03.GT_SEG_MIN_N},
+        "measure": measure, **verdict,
+    }
+    _write_json(out / f"gt_check_{clip}_{gt_version}.json", doc)
+    print(f"check-gt {clip} {gt_version}: {'PASA' if verdict['passed'] else 'NO PASA'}")
+    for f in verdict["failures"]:
+        print(f"  - {f}")
+    return 0 if verdict["passed"] else 1
+
+
+# --- check-data ----------------------------------------------------------------------------------------------------
+def _label_files(src: Path) -> dict[str, dict[str, Any]]:
+    """Nombre → bytes y SHA-256 de cada fichero de etiquetas de una carpeta o un zip."""
+    out: dict[str, dict[str, Any]] = {}
+    if src.is_file() and zipfile.is_zipfile(src):
+        with zipfile.ZipFile(src) as z:
+            for i in z.infolist():
+                if not i.is_dir():
+                    data = z.read(i)
+                    out[Path(i.filename).name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        return out
+    for p in sorted(src.rglob("*.json")):
+        out[p.name] = {"bytes": p.stat().st_size, "sha256": _sha(p)}
+    return out
+
+
+def check_data(
+    videos: dict[str, Path], datasets_json: Path, labels_a: Path, labels_b: Path, *, ball_a: dict[str, Path],
+    ball_b: dict[str, Path], out: Path, gt_checks: dict[str, dict[str, Any]] | None = None,
+) -> int:
+    """Vídeos (SHA-256, propiedades, recuento por decodificación completa) y comparación de las dos versiones de
+    etiquetas. `ball_a`/`ball_b`: `*_ball.json` por clip de 14653706 y de 17020011. Escribe `{out}/data_check.json`."""
+    from padel.detection import ball_data as bd
+
+    inv = json.loads(datasets_json.read_text(encoding="utf-8"))
+    ds = next(d for d in inv["datasets"] if d["id"] == "padeltracker100")
+    files = {f["name"]: f for f in ds["previous_version"]["files"]}
+    expected_frames = {"FinalF_1": 45934, "FinalM_1": 53953}
+    vids, errors = {}, []
+    for clip, path in videos.items():
+        exp = files[f"2022_BCN_{clip}.mp4"]
+        r = bd.check_data(path, {"sha256": exp["sha256"], "width": 1920, "height": 1080, "fps": 30.0,
+                                 "frames": expected_frames[clip]})
+        vids[clip] = r
+        errors += [f"{clip}: {e}" for e in r["errors"]]
+    la, lb = _label_files(labels_a), _label_files(labels_b)
+    pairs = {n: {"a": la[n], "b": lb[n], "identical": la[n]["sha256"] == lb[n]["sha256"]} for n in sorted(set(la) & set(lb))}
+    balls = {}
+    for clip, path_a in ball_a.items():
+        balls[clip] = pt100_ball.diff_ball(pt100_ball.load_ball(path_a), pt100_ball.load_ball(ball_b[clip]))
+    chosen = None
+    if gt_checks:
+        passed = {k: bool(v.get("passed")) for k, v in gt_checks.items()}
+        per_clip = {c: pt100_ball.choose_gt(passed.get(f"{c}:17020011", False), passed.get(f"{c}:14653706", False))
+                    for c in ball_a}
+        chosen = per_clip
+        errors += [f"{c}: ninguna GT pasa check-gt" for c, v in per_clip.items() if v is None]
+    doc = {"videos": vids, "labels": {"only_in_14653706": sorted(set(la) - set(lb)),
+                                      "only_in_17020011": sorted(set(lb) - set(la)), "pairs": pairs},
+           "ball_diff": balls, "chosen_gt": chosen, "errors": errors, "passed": not errors}
+    _write_json(out / "data_check.json", doc)
+    print("check-data:", "OK" if not errors else "; ".join(errors))
+    return 0 if not errors else 1
+
+
+# --- score ---------------------------------------------------------------------------------------------------------
+def _split_from(gt: pt100_ball.BallGT, header: dict[str, Any], cands, segments) -> b03_result.Split:
+    n = int(header["n_frames"])
+    lst, usable = gt.to_list(n)
+    return b03_result.Split(gt=lst, usable=usable, cands=cands, segments=[tuple(s) for s in segments],
+                            height=int(header["image_size"][1]), cuts=list(header.get("cuts", [])))
+
+
+def score(a: argparse.Namespace) -> int:
+    run = Path(a.run_dir)
+    status = json.loads((run / "train_status.json").read_text(encoding="utf-8"))
+    val_h, val_c, val_sha = b03_result.read_candidates(run / "candidates_val.jsonl.gz")
+    test_h, test_c, test_sha = b03_result.read_candidates(run / "candidates_test.jsonl.gz")
+    val_gt, test_gt = pt100_ball.load_ball(a.val_gt), pt100_ball.load_ball(a.test_gt)
+    gtc_val, gtc_test = Path(a.gt_check_val), Path(a.gt_check_test)
+    b03_result.require_gt_check(json.loads(gtc_val.read_text(encoding="utf-8")), video_sha256=val_h["video_sha256"],
+                                gt_sha256=val_gt.sha256)
+    b03_result.require_gt_check(json.loads(gtc_test.read_text(encoding="utf-8")), video_sha256=test_h["video_sha256"],
+                                gt_sha256=test_gt.sha256)
+    n_train = int(status["n_frames_val_clip"])
+    _, val_idx = b03.split_indices(n_train)
+    if hashlib.sha256(val_idx.astype("<i8").tobytes()).hexdigest() != status["val_indices_sha256"]:
+        raise ValueError("los índices de validación de train_status no son los de `validation_blocks`")
+    if test_h["clip"] in {c["id"] for c in status["train_clips"]}:
+        raise ValueError(f"el clip de test {test_h['clip']!r} está entre los de entrenamiento")
+    val = _split_from(val_gt, val_h, val_c, status["val_blocks"])
+    test = _split_from(test_gt, test_h, test_c, [(0, int(test_h["n_frames"]))])
+
+    git = resm.git_info()
+    env, host, _git, missing = envm.capture(a.host, repo=Path.cwd(), probes=envm.DEFAULT_PROBES)
+    man = manm.parse_manifest(Path(a.manifest).read_bytes(), a.manifest)
+    weights_bad: list[str] = []
+    weights_inc: list[str] = []
+    if a.weights:
+        wsha = _sha(Path(a.weights))
+        if status.get("weights_sha256") != wsha:
+            weights_bad.append(f"pesos: train_status declara {str(status.get('weights_sha256'))[:12]}, el fichero es {wsha[:12]}")
+    else:
+        weights_inc.append("pesos no comprobados frente a su ficha (sin --weights)")
+    latency = vram = None
+    if (run / "latency.json").is_file():
+        latency = statsm.latency_summary(json.loads((run / "latency.json").read_text())["repetitions_ms"])
+    if (run / "vram.json").is_file():
+        vram = json.loads((run / "vram.json").read_text())
+    facts = {
+        "fold": a.fold, "validation": {"blocks": status["val_blocks"], "indices_sha256": status["val_indices_sha256"]},
+        "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "vram_peak_mb",
+                                                 "weights_sha256", "cache_sha256", "train_indices_sha256",
+                                                 "mlflow_run_id", "seed", "wall_minutes", "status")},
+        "latency_ms": latency, "vram_inference": vram,
+        "gt": {"version": a.gt_version, "test_sha256": test_gt.sha256, "val_sha256": val_gt.sha256,
+               "test_counts": test_gt.recount(int(test_h["n_frames"])), "val_counts": val_gt.recount(n_train)},
+        "windows": {"test_without_window": int(sum(1 for f in range(int(test_h["n_frames"])) if test_c.get(f) is None)),
+                    "cuts": test.cuts},
+        "candidates_sha256": test_sha, "candidates_val_sha256": val_sha,
+        "video_sha256": test_h["video_sha256"], "gt_check_sha256": _sha(gtc_test),
+        "gt_check_val_sha256": _sha(gtc_val),
+        "cache_losses": "reescalado a 1 280 px de ancho (720p) y JPEG de calidad 95",
+    }
+    for sel in b03_result.SELECTIONS:
+        scored = b03_result.score_selection(val, test, sel)
+        checks = b03_result.result_checks(
+            man, a.spec, a.data_root, a.dataset, git, missing, gt_path=a.test_gt, gt_rel=a.gt_rel,
+            trained_on=b03_result.trained_on_entries(status["train_manifest"], status["train_clips"]),
+            weights_bad=weights_bad, weights_incomplete=weights_inc)
+        res = b03_result.build_row(
+            conjunto=a.conjunto, fold=a.fold, selection=sel, model={"name": f"{a.model}-{sel}",
+                                                                      "weights_sha256": status.get("weights_sha256")},
+            scored=scored, dataset=a.dataset, manifest={"path": Path(a.manifest).name, "sha256": _sha(Path(a.manifest))},
+            checks=checks, env=env, host=host, git=git, facts=facts)
+        print(resm.write_result(a.out, res))
+    return 0
+
+
+# --- registro en la CLI --------------------------------------------------------------------------------------------
+def _cmd(fn):
+    def run(a: argparse.Namespace) -> int:
+        try:
+            return fn(a)
+        except (ValueError, OSError, KeyError, manm.SpecError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return EXIT_BAD
+
+    return run
+
+
+def _check_gt_cmd(a):
+    return check_gt(Path(a.video), Path(a.gt), gt_version=a.gt_version, clip=a.clip, out=Path(a.out))
+
+
+def _check_data_cmd(a):
+    clips = {"FinalF_1": Path(a.video_f), "FinalM_1": Path(a.video_m)}
+    gts = {}
+    for spec in a.gt_check or []:
+        key, path = spec.split("=", 1)
+        gts[key] = json.loads(Path(path).read_text(encoding="utf-8"))
+    return check_data(
+        clips, Path(a.datasets_json), Path(a.labels_a), Path(a.labels_b),
+        ball_a={"FinalF_1": Path(a.ball_a_f), "FinalM_1": Path(a.ball_a_m)},
+        ball_b={"FinalF_1": Path(a.ball_b_f), "FinalM_1": Path(a.ball_b_m)}, out=Path(a.out), gt_checks=gts or None)
+
+
+def register(bsub: argparse._SubParsersAction) -> None:
+    """Añade `padel bench b03 …` al subparser de `bench`."""
+    b = bsub.add_parser("b03", help="B-03: detector de pelota (T-140)")
+    sub = b.add_subparsers(dest="b03_cmd", required=True)
+    g = sub.add_parser("check-gt", help="¿las cajas de la GT caen sobre la pelota? (control de desfase)")
+    g.add_argument("--video", required=True)
+    g.add_argument("--gt", required=True, help="*_ball.json")
+    g.add_argument("--gt-version", required=True, help="versión de Zenodo de la GT (17020011 o 14653706)")
+    g.add_argument("--clip", required=True)
+    g.add_argument("--out", required=True)
+    g.set_defaults(func=_cmd(_check_gt_cmd))
+    d = sub.add_parser("check-data", help="vídeos (SHA-256, tamaño, fps, recuento) y comparación de etiquetas")
+    for opt in ("video-f", "video-m", "datasets-json", "labels-a", "labels-b", "ball-a-f", "ball-a-m", "ball-b-f",
+                "ball-b-m", "out"):
+        d.add_argument(f"--{opt}", required=True)
+    d.add_argument("--gt-check", action="append", help="`<clip>:<versión>=<gt_check.json>` (repetible)")
+    d.set_defaults(func=_cmd(_check_data_cmd))
+    s = sub.add_parser("score", help="puntúa los candidatos guardados por `predict` (CPU)")
+    for opt in ("run-dir", "fold", "conjunto", "model", "val-gt", "test-gt", "gt-check-val", "gt-check-test",
+                "manifest", "spec", "data-root", "dataset", "gt-version", "gt-rel", "host"):
+        s.add_argument(f"--{opt}", required=True)
+    s.add_argument("--weights")
+    s.add_argument("--out", default="benchmarks/results")
+    s.set_defaults(func=_cmd(score))

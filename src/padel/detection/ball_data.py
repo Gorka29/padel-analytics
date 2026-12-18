@@ -7,7 +7,9 @@ el veredicto lo toma `padel.bench.b03.gt_check_verdict`. La lectura de vídeo co
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -62,6 +64,27 @@ def double_difference(prev: np.ndarray, cur: np.ndarray, nxt: np.ndarray) -> np.
     return ndimage.uniform_filter(m, size=3, mode="nearest")
 
 
+def patch_window(cx: float, cy: float, image_size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Recorte `(x0, y0, x1, y1)` (fin excluido) que lee la medida alrededor del centro de la etiqueta."""
+    W, H = image_size
+    r = SEARCH_RADIUS + 1
+    return (max(0, round(cx) - r), max(0, round(cy) - r), min(W, round(cx) + r + 1), min(H, round(cy) + r + 1))
+
+
+def required_patches(
+    boxes: Mapping[int, tuple[float, float, float, float]], sample: Sequence[tuple[int, int]],
+    image_size: tuple[int, int], offsets: Sequence[int] = OFFSETS,
+) -> dict[int, set[tuple[int, int, int, int]]]:
+    """Fotogramas de vídeo que necesita la medida y los recortes de cada uno: una sola pasada secuencial los reúne."""
+    need: dict[int, set[tuple[int, int, int, int]]] = {}
+    for _, t in sample:
+        win = patch_window(boxes[t][0], boxes[t][1], image_size)
+        for d in offsets:
+            for k in (-2, 0, 2):
+                need.setdefault(t + d + k, set()).add(win)
+    return need
+
+
 def gt_motion_probe(
     get_patch: Callable[[int, int, int, int, int], np.ndarray | None],
     boxes: Mapping[int, tuple[float, float, float, float]],
@@ -76,14 +99,11 @@ def gt_motion_probe(
     `t` se aplica al fotograma `t + d`: se busca el pico de `M` en ±48 px del centro y se mide si cae en la caja
     ampliada 3 px (`hit`) y a qué distancia del centro (`med` es la mediana). Devuelve globales y por tramo.
     """
-    W, H = image_size
     rows: dict[int, list[tuple[int, float, bool]]] = {d: [] for d in offsets}  # d → (tramo, distancia, hit)
     skipped = {d: 0 for d in offsets}
-    r = SEARCH_RADIUS + 1
     for seg, t in sample:
         cx, cy, bw, bh = boxes[t]
-        x0, y0 = max(0, round(cx) - r), max(0, round(cy) - r)
-        x1, y1 = min(W, round(cx) + r + 1), min(H, round(cy) + r + 1)
+        x0, y0, x1, y1 = patch_window(cx, cy, image_size)
         for d in offsets:
             ps = [get_patch(t + d + k, x0, y0, x1, y1) for k in (-2, 0, 2)]
             if any(p is None for p in ps):
@@ -134,3 +154,87 @@ def cuts_from_diffs(diffs: np.ndarray) -> list[int]:
         return []
     thr = max(CUT_FACTOR * float(np.median(d[1:])), CUT_MIN_LEVELS)
     return [int(i) for i in range(1, len(d)) if d[i] > thr]
+
+
+# --- vídeo (OpenCV perezoso: el decodificador con el que los autores extrajeron sus fotogramas) -------------------
+def file_sha256(path: str | Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 22):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _open(path: str | Path):
+    import cv2  # perezoso: sólo en el PC (extra `gpu`)
+
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise ValueError(f"no se puede abrir el vídeo {Path(path).name}")
+    return cv2, cap
+
+
+def _gray_frames(path: str | Path):
+    """Fotogramas en gris por decodificación secuencial (índice, imagen)."""
+    cv2, cap = _open(path)
+    try:
+        i = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                return
+            yield i, (cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame)
+            i += 1
+    finally:
+        cap.release()
+
+
+def check_data(video: str | Path, expect: Mapping[str, Any]) -> dict[str, Any]:
+    """Comprobaciones de `check-data` sobre un vídeo: SHA-256, 1920×1080, fps y **recuento por decodificación completa**.
+
+    `expect`: `sha256`, `width`, `height`, `fps`, `frames`. `errors` lista cada discrepancia; sin remuestrear.
+    """
+    cv2, cap = _open(video)
+    try:
+        info = {
+            "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+            "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+            "fps": float(cap.get(cv2.CAP_PROP_FPS)),
+        }
+    finally:
+        cap.release()
+    n = sum(1 for _ in _gray_frames(video))
+    sha = file_sha256(video)
+    errors: list[str] = []
+    if sha != expect["sha256"]:
+        errors.append(f"SHA-256 {sha[:12]} ≠ {expect['sha256'][:12]} del inventario")
+    if (info["width"], info["height"]) != (expect["width"], expect["height"]):
+        errors.append(f"tamaño {info['width']}×{info['height']} ≠ {expect['width']}×{expect['height']}")
+    if abs(info["fps"] - expect["fps"]) > 0.01:
+        errors.append(f"fps {info['fps']} ≠ {expect['fps']}")
+    if n != expect["frames"]:
+        errors.append(f"fotogramas decodificados {n} ≠ {expect['frames']}")
+    return {"name": Path(video).name, "sha256": sha, **info, "decoded_frames": n, "errors": errors}
+
+
+def collect_patches(
+    video: str | Path, need: Mapping[int, set[tuple[int, int, int, int]]]
+) -> dict[tuple[int, int, int, int, int], np.ndarray]:
+    """Una pasada secuencial: `{(fotograma, x0, y0, x1, y1): recorte en gris}` de lo que pide `required_patches`."""
+    out: dict[tuple[int, int, int, int, int], np.ndarray] = {}
+    last = max(need) if need else -1
+    for i, g in _gray_frames(video):
+        if i > last:
+            break
+        for x0, y0, x1, y1 in need.get(i, ()):
+            out[(i, x0, y0, x1, y1)] = g[y0:y1, x0:x1].astype(np.float32).copy()
+    return out
+
+
+def patch_getter(store: Mapping[tuple[int, int, int, int, int], np.ndarray]):
+    """`get_patch` de `gt_motion_probe` sobre lo reunido por `collect_patches` (`None` si el fotograma no existe)."""
+
+    def get_patch(i: int, x0: int, y0: int, x1: int, y1: int):
+        return store.get((i, x0, y0, x1, y1))
+
+    return get_patch
