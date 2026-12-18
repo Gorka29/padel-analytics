@@ -1388,7 +1388,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
   (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
   T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
-- [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
+- [ ] T-141 — B-05 (audio): instantes de golpe por audio en Decorte, sin visión (deps: T-103, T-130) #data
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
   la tolerancia usada) y de nuestra grabación. Las cifras de PadelOptic (91 % «quién golpea») y de Padel Video
@@ -1398,6 +1398,36 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `configs/remote.env` (T-272 en `[~]`); la parte de «nuestra cámara» necesita una grabación propia con audio y los
   instantes de golpe etiquetados por una persona (T-120/T-204). Propuesta para el próximo plan: dividirla en una tarea
   de sólo audio sobre Decorte (CPU, F1 temporal ±50 ms con split por torneo) y la comparación con visión, detrás de T-272.
+  **División (PO, 2026-12-18, ampliación de la fila 22c):** T-141 se queda con la mitad de sólo audio sobre Decorte
+  (CPU, sin GPU ni grabación propia). La comparación con visión y con nuestra cámara pasa a la propuesta de abajo.
+  Criterio de aceptación:
+  (a) Datos: los 99 rallies y `metadata/` de Decorte se bajan con un script versionado a un directorio ignorado por git.
+  El SHA-256 de `metadata/rallies.csv` y `metadata/hits.csv` coincide con el de `research/inventory/datasets.json`
+  (si no, `[~]` y se para) y el de cada MP4 se anota. Si el enlace no se puede bajar desde el bucle, `[~]` con el
+  motivo. Licencia (T-153, ADR-006): ni audio, ni vídeo, ni etiquetas por golpe entran en el repo ni se publican; lo
+  entrenado con Decorte es `research_only`; el diario sólo lleva agregados.
+  (b) Tests en el gate, sin Decorte: audio sintético a 48 kHz con impactos en instantes conocidos sobre ruido de fondo
+  (más ruido impulsivo que no es golpe): con SNR del impacto ≥ 10 dB, F1 ≥ 0,95 a ±20 ms. La métrica empareja uno a
+  uno, comprobado con casos exactos (dos detecciones en la misma ventana = 1 TP + 1 FP; una detección entre dos
+  ventanas cuenta para una sola).
+  (c) Medida en Decorte: validación cruzada dejando fuera un torneo (11 pliegues; umbrales y cualquier ajuste sólo
+  con los torneos de entrenamiento). TP = detección dentro de la ventana anotada ampliada ±50 ms. Se informan
+  precisión, exhaustividad y F1 micro, en total y por torneo, con IC95 por bootstrap con el rally como bloque, y la
+  anchura de las ventanas (mediana y p90) para leer la tolerancia. Como referencia, la F1 con el centro de la ventana
+  ±50 ms. Línea base obligatoria: un detector de onsets sin entrenamiento (p. ej. flujo espectral con umbral elegido
+  en los torneos de entrenamiento), además del método que elija el TL. Los botes y los golpes al cristal no están
+  anotados: cuentan como FP y el diario lo dice al leer la precisión.
+  (d) Regla fijada antes de medir: el audio es «fuente de golpes viable» para T-021/T-026 si la F1 micro es ≥ 0,85,
+  el límite inferior de su IC95 ≥ 0,80 y ningún torneo baja de 0,70. Si no, «no viable aún», con el torneo y la causa
+  peores. La tarea se cierra con cualquiera de los dos veredictos.
+  (e) Coste: tiempo de CPU (no de pared, como en T-029) de los 55,5 min. Sin dependencia de ejecución nueva en el
+  núcleo (`numpy`/`scipy` y el ffmpeg que ya se usa); si hace falta otra, va en un extra opcional y pasa el gate de
+  licencias (`LICENSE_AUDIT.md`). Diario: `docs/progress/T-141.md`.
+  **Propuesta sin alta (B-05 visión):** necesita su incidencia Jira y su entrada en `docs/harness/jira_map.json`; se da
+  de alta con el ID siguiente en el próximo plan. Título: «golpes por visión frente a audio y fusión» (deps: T-141,
+  T-272 y el detector que elija el TL entre T-134 y T-140) #gpu #data. Usa detecciones de un detector real sobre los
+  rallies de Decorte en `pc3080`, con el protocolo de (c), para visión sola y para audio + visión. La parte de nuestra
+  cámara va detrás de T-120, con los instantes de golpe etiquetados por una persona.
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
 - [x] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
