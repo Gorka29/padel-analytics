@@ -252,6 +252,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — `src/padel/clips.py`, `video.py` (`count_frames`), `docs/architecture/rally_clips.md`; T-264, ADR-030. —
   Violación: `-c copy`, un fps a fuego o tomado del informe, un clip cuyo número de fotogramas no casa con su índice,
   `cut: true` sin todos los clips, la ruta de salida o la hora en el índice, o `analytics` que abre vídeo.
+- **Golpes por audio** — `padel.audio` es del lado detect aunque corra en CPU: decodifica con el binario `ffmpeg`
+  (ADR-014, argv en lista) y `analytics`/`tracking` nunca lo importan. Tiempo del audio = tiempo del vídeo (0 = primer
+  fotograma, con el `start_time` de los streams aplicado); STFT, refractarios y ventanas en segundos, convertidos con la
+  frecuencia de muestreo. Un clip sin audio es un error con causa (sus golpes, FN contados), nunca un array vacío. La
+  métrica de ventanas (`padel.bench.windows`) empareja uno a uno con cardinalidad máxima y por rally. Con datos
+  externos, umbrales, refractarios y pesos sólo se eligen con los grupos de entrenamiento (en Decorte, el torneo); lo
+  entrenado con Decorte es `research_only` y vive fuera del árbol versionado. `padel.audio` no importa `padel.sim` ni
+  `padel.sim_audio`. — `src/padel/audio/`, `src/padel/bench/windows.py`; T-141, ADR-035. — Violación: `analytics` que
+  importa `padel.audio`, un refractario en muestras o fotogramas fijos, un desfase de stream ignorado, un clip sin
+  audio que se salta en silencio, un emparejamiento voraz o entre rallies, un umbral elegido con el torneo de test o
+  un modelo o etiqueta de Decorte en el repo.
 - **Verdad de simulación aparte** — la verdad terreno de un rally simulado viaja en `meta["sim_truth"]` de
   `detections.jsonl` (`Rally.to_meta()`) y sólo la leen tests y scripts de evaluación; el análisis nunca la lee ni
   se ramifica por su presencia. — `src/padel/sim.py`, T-020. — Violación: un módulo de `src/padel/` (fuera de
