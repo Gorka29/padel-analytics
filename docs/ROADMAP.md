@@ -1318,24 +1318,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [~] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
-  Estado 2026-12-18 (desarrollador): hechas (a), (b) y (c) medida en el PC real (`pc3080.py check` ok, Python 3.12.4;
-  `run --install -- padel bench env --host pc3080 --json`: código 0, `missing == []`, GPU «NVIDIA GeForce RTX 3080»,
-  CUDA 12.4, bundle de 4 358 076 bytes). Bloqueo de (d) (tareas 5-6): la URL de Dropbox de la cámara principal sólo
-  está en el README de PadelVic y el bucle no pudo leerlo (`curl` y `gh api` piden aprobación; el repo sólo tiene la
-  URL de `bvh.zip`). Qué hace falta de una persona: pasar la URL de la cámara principal (enlace `dl=1`) o descargar el
-  fichero en el PC en la ruta `padelvic/main/<fichero>` bajo `PC3080_DATA`; después relanzar con `--allow gpu,data`
-  (`pc3080.py fetch-data --dest padelvic/main/<fichero> [--url <URL>]`, SHA-256 a `datasets.json`, spec y congelado).
-  Estado 2026-12-18 (decisión del usuario en el chat): desbloqueada. El usuario creó `configs/remote.env` con las
-  claves `PC3080_*` y lo enlazó en los tres carriles (lane-1..3), y el PC está encendido (`ssh pc3080 nvidia-smi`
-  responde «NVIDIA GeForce RTX 3080, 10240 MiB», comprobado desde el Mac). Quedan (c) y (d) del criterio (tareas 4-6
-  de `docs/designs/T-272.md`): venv con el extra `gpu` y `padel bench env` en el PC; PadelVic main descargado con
-  SHA-256 y manifiesto. Si el PC vuelve a no responder, el desarrollador la devuelve a `[~]` con el motivo.
-  Estado 2026-12-17: hechas (a), (b) y `padel bench env` (código y tests, en el gate); pendientes (c) y (d) con el
-  PC real: `pc3080.py check` salió 78 porque este carril no tiene `configs/remote.env` (ignorado por git; ni existe
-  ni se puede leer desde el bucle). El usuario debe crearlo (copiando `configs/remote.env.example`) con las claves
-  `PC3080_HOST`, `PC3080_USER`, `PC3080_DIR`, `PC3080_PYTHON` y `PC3080_DATA` (opcionales `PC3080_SSH_KEY`,
-  `PC3080_GIT`) en la copia desde la que corre el bucle, y relanzar con `--allow gpu,data` (tareas 4-6 del diseño).
+- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Estado 2026-12-18 (tarde; decisión y aprobación del usuario en el chat): (d) desbloqueado. La URL de la cámara
+  principal sale del README oficial de PadelVic (github.com/UPC-ViRVIG/PadelVic, tabla «Captured datasets», fila «Main
+  camera», enlace Dropbox `https://www.dropbox.com/scl/fi/hrzytt71wc92zaq8oq0fh/panasonic_final.mp4?rlkey=vhj3rp9xbmxhemmx24bkfnu55&dl=0`,
+  «3626x1960 version, 5.2 GB»; licencia del README: sólo investigación). Con aprobación del usuario ya está descargado
+  en el PC en `padelvic/main/panasonic_final.mp4` bajo `PC3080_DATA`. Comprobado en el PC por el orquestador:
+  5 604 044 286 bytes, SHA-256 `a7ef1bddc53a2e02c81067be34aa36b320600dbdafff9969c0f4813c954ce649` (certutil); OpenCV lo
+  abre: 3626x1960, 50,0 fps, 219 402 fotogramas. Queda de (d) para el desarrollador (sin volver a descargar): verificar
+  él mismo en el PC tamaño y SHA-256 con el runner `scripts/pipeline/pc3080.py` (no copiar estas cifras a ciegas),
+  anotar origen (URL del README), tamaño, SHA-256 y licencia en `research/inventory/datasets.json` y congelar el
+  manifiesto con la herramienta de T-131. Si el SHA-256 medido no coincide o el PC no responde, `[~]` con el motivo.
+  Historia (2026-12-17/18): hechas (a), (b) y (c) en el PC real (`pc3080.py check` ok, Python 3.12.4; `run --install --
+  padel bench env --host pc3080 --json`: código 0, `missing == []`, GPU «NVIDIA GeForce RTX 3080», CUDA 12.4, bundle de
+  4 358 076 bytes), después de que el usuario creara `configs/remote.env` con las claves `PC3080_*` en los tres
+  carriles. (d) estuvo bloqueado porque el bucle no pudo leer el README de PadelVic (`curl` y `gh api` piden
+  aprobación; el repo sólo tenía la URL de `bvh.zip`).
   Alta (2026-12-17, decisión del usuario, ADR-032). Sustituye a T-162 como dependencia de T-134 y T-140. Criterio:
   (a) un script versionado en `scripts/pipeline/` que el bucle lanza con `.venv/bin/python` (sin `ssh` directo):
   sincroniza el código del repo en el commit de cabeza a una carpeta del PC, ejecuta allí una orden (`padel bench …`
