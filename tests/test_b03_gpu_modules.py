@@ -37,6 +37,33 @@ def test_el_plan_p0_checks_es_valido_y_usa_pasos_conocidos():
     assert steps == ["check-gt"] * 4 + ["check-data"]
 
 
+@pytest.mark.parametrize("name", ["fm", "mf"])
+def test_cada_paso_de_los_planes_fm_y_mf_se_parsea_con_la_orden_real(name, monkeypatch, tmp_path):
+    """Los argv de `make_plans.py` casan con los argumentos de cada subcomando (sin ejecutar nada de GPU)."""
+    import importlib
+
+    from padel.bench import b03_cli
+
+    seen = []
+    fake = type("M", (), {n: staticmethod(lambda a, n=n: seen.append((n, a)) or 0)
+                          for n in ("cmd_cache", "cmd_probe", "cmd_train", "cmd_predict")})
+    monkeypatch.setattr(importlib, "import_module", lambda *_a, **_k: fake)
+    monkeypatch.setattr(b03_cli, "score", lambda a: seen.append(("score", a)) or 0)
+    plan = b03_batch.load_plan(f"benchmarks/b03/plans/{name}.json")
+    for job in [{"steps": plan["shared"]}, *plan["jobs"]]:
+        for step in job["steps"]:
+            argv = [t.replace("{data}", str(tmp_path / "d")).replace("{out}", str(tmp_path / "o")) for t in step]
+            argv += ["--max-minutes", "5"] + (["--resume"] if step[0] in b03_batch.RESUMABLE else [])
+            assert cli.main(["bench", "b03", *argv]) == 0, step
+    assert [n for n, _ in seen][:2] == ["cmd_cache", "cmd_cache"]
+    assert {n for n, _ in seen} == {"cmd_cache", "cmd_probe", "cmd_train", "cmd_predict", "score"}
+    train = next(a for n, a in seen if n == "cmd_train")
+    assert train.max_minutes == 5 and train.resume and train.clip.startswith("Final")
+    # el pliegue FM entrena con F y prueba con M; MF al revés
+    test_clips = {a.clip for n, a in seen if n == "cmd_predict" and a.split == "test"}
+    assert test_clips == ({"FinalM_1"} if name == "fm" else {"FinalF_1"})
+
+
 def test_los_modelos_candidatos_son_los_de_la_tabla_del_diseno():
     from padel.detection.ball_models import SPECS
 
