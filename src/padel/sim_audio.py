@@ -7,7 +7,8 @@ convierte en llegadas al micrófono (`rally.cam.C`, 343 m/s, 0,5 s de preámbulo
 Componentes:
 - Golpe: ráfaga de banda ancha de 1 ms + 2–4 modos amortiguados en 1,5–4 kHz (constante de caída 5–20 ms).
 - Señuelos con la misma potencia máxima en 10 ms que un golpe (±1 dB): bote (ataque suave de 3–5 ms, modos
-  150–700 Hz), cristal en cada pared (ataque de 1 ms, modos 300–1500 Hz, caída larga), pasos (Poisson 2/s, ruido
+  150–700 Hz y un chasquido de banda ancha de 2 ms), cristal en cada pared (ataque de 1 ms, modos 300–1500 Hz,
+  caída larga y chasquido de 1 ms), pasos (Poisson 2/s, ruido
   < 800 Hz de 20 ms) y voz (Poisson 0,2/s, armónicos de f0 en [120, 250] Hz, 150–400 ms).
 - Fondo rosa; reverberación exponencial (RT60 0,6–1,2 s, relación directo/reverberado 0–6 dB) sobre los eventos.
 - SNR = 10·log10(potencia media del golpe seco en sus primeros 10 ms / potencia media del fondo): el generador
@@ -66,6 +67,11 @@ def _modes(rng, sr, n, f_lo, f_hi, k_lo, k_hi, d_lo, d_hi):
     return out
 
 
+def _click(rng, tau: np.ndarray, dur_s: float, amp: float) -> np.ndarray:
+    """Chasquido de banda ancha del contacto (el bote y el cristal reales también lo tienen)."""
+    return amp * rng.standard_normal(len(tau)) * np.exp(-tau / (dur_s / 2.5)) * (tau < dur_s)
+
+
 def _unit_first(w: np.ndarray, sr: int) -> np.ndarray:
     return w / np.sqrt(power_first_10ms(w, sr))
 
@@ -86,14 +92,14 @@ def _bounce_wave(rng, sr):
     tau = np.arange(n) / sr
     att = rng.uniform(0.003, 0.005)
     w = _modes(rng, sr, n, 150, 700, 2, 3, 0.020, 0.040) * np.minimum(tau / att, 1.0)
-    return _unit_peak(w, sr)
+    return _unit_peak(w + _click(rng, tau, 0.002, 1.5), sr)
 
 
 def _glass_wave(rng, sr):
     n = round(0.5 * sr)
     tau = np.arange(n) / sr
     w = _modes(rng, sr, n, 300, 1500, 2, 4, 0.040, 0.100) * np.minimum(tau / 0.001, 1.0)
-    return _unit_peak(w, sr)
+    return _unit_peak(w + _click(rng, tau, 0.001, 2.0), sr)
 
 
 def _step_wave(rng, sr):
