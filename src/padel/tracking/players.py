@@ -104,13 +104,17 @@ PERSON_HEIGHT = 1.8  # m
 # recalibrar con datos propios (LicenseRef-padel-own).
 BODY_DEPTH = 0.04  # m: fondo supuesto del cuerpo en la plantilla (no se observa con el bbox)
 ANKLE_FUSE_GAIN = 0.5  # fracción de (z_b − ANKLE_HEIGHT) que se aplica a la altura del tobillo (fusión opcional)
-ANKLE_FUSE_CAP = 0.03  # m: tope de esa corrección (rango físico del tobillo: 5 a 11 cm)
+# m: tope de z_b − ANKLE_HEIGHT, que se recorta ANTES de aplicar la ganancia: la altura aplicada queda en
+# ANKLE_HEIGHT ± GAIN·CAP = 0,065 a 0,095 m (no llega a 0,11 m)
+ANKLE_FUSE_CAP = 0.03
 # T-039 (fusión `fuse_bbox_base`, APAGADA por defecto): con el mocap de PadelVic baja la mediana
 # y el p95 del error del pie en las 4 celdas primarias, pero eso mide sobre todo subir la altura:
 # en `default:0px` la fusión satura el 97 % y equivale a fijar la altura a 0,095 m (diferencia de
 # medianas 0,0000) y en `corner:0px` es peor que esa constante (+0,0144 m). No hay evidencia a
 # favor de la fusión; PT100 no la puede medir (su caja sale de los keypoints: veredicto
-# `no_decidible`). Decide la tarea B. Cifras en docs/progress/T-039.md.
+# `no_decidible`). Decide la tarea B del ROADMAP («T-275», ID provisional). Esto NO sube
+# `ANKLE_HEIGHT` a 0,095: la altura no cambia (ver `ANKLE_HEIGHT` en `court.py`).
+# Cifras en docs/progress/T-039.md.
 _BBOX_ITERS = 4  # iteraciones de la autosimulación de `_bbox_ground`
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
 EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
@@ -315,10 +319,12 @@ def ground_position(det: PlayerDetection, calib: CourtCalibration, cam: PinholeC
       1. dos tobillos fiables → su punto medio a la altura del tobillo (`ANKLE_HEIGHT`, 8 cm;
          proyectarlos al suelo los alejaría ~27 cm en el fondo lejano). Con la configuración por defecto
          es exactamente `_at_height(..., ANKLE_HEIGHT).mean(axis=0)`. Sensibilidad: si el tobillo real está
-         a 5 u 11 cm el error medio es ~6,8 cm (máx. ~12 cm). Con `fuse_bbox_base=True` (APAGADO por defecto;
-         decide T-039 con datos reales) y el bbox no recortado, la altura del tobillo se corrige con la base
-         del bbox (`_ankle_height_from_base`; ganancia `ANKLE_FUSE_GAIN`, tope `ANKLE_FUSE_CAP`): < 5 cm
-         también con el tobillo a 5 u 11 cm o con el cuerpo de 0,3 m de fondo, en `padel.sim`;
+         a 5 u 11 cm el error medio es ~6,8 cm (máx. ~12 cm). Con `fuse_bbox_base=True` (APAGADO por defecto)
+         y el bbox no recortado, la altura del tobillo se corrige con la base del bbox
+         (`_ankle_height_from_base`; ganancia `ANKLE_FUSE_GAIN`, tope `ANKLE_FUSE_CAP`): < 5 cm también con el
+         tobillo a 5 u 11 cm o con el cuerpo de 0,3 m de fondo, en `padel.sim`. Pero T-039 no encontró
+         evidencia a favor con datos reales: en el mocap de PadelVic equivale a la constante 0,095 m en
+         `default:0px` y es peor en `corner:0px`; decide la tarea B del ROADMAP («T-275», ID provisional);
       2. un solo tobillo fiable → su altura v en la imagen y la u del eje vertical que pasa por el punto de
          apoyo `_bbox_ground` (un tobillo está ~13 cm a un lado del centro). Límites medidos en `padel.sim`
          (T-038): con la cámara en esquina el error medio es 6,51 cm (máx. 8,54; ya era así antes de T-038) y con
