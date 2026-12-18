@@ -229,6 +229,60 @@ def _batch_cmd(a: argparse.Namespace) -> int:
     return b03_batch.run_batch(a.plan, a.data, a.out, a.max_minutes)
 
 
+def _gpu_cmd(module: str, fn: str):
+    """Órdenes de GPU: el módulo (`torch`, OpenCV) se importa sólo al ejecutarlas. 10 = tramo parcial (se relanza)."""
+
+    def run(a: argparse.Namespace) -> int:
+        import importlib
+
+        try:
+            return getattr(importlib.import_module(f"padel.detection.{module}"), fn)(a)
+        except (ValueError, OSError, KeyError, ImportError, manm.SpecError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return EXIT_BAD
+
+    return run
+
+
+def _register_gpu(sub: argparse._SubParsersAction) -> None:
+    def common(p, *names):
+        for n in names:
+            p.add_argument(f"--{n}", required=True)
+        p.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda")
+
+    c = sub.add_parser("cache", help="decodifica el clip una vez: JPEG 1 280 px, cortes y fondo mediano (GPU/PC)")
+    common(c, "video", "clip", "gt", "gt-check", "data")
+    c.add_argument("--out")
+    c.add_argument("--resume", action="store_true")
+    c.set_defaults(func=_gpu_cmd("ball_train", "cmd_cache"))
+    p = sub.add_parser("probe", help="el mayor lote de {16, 8, 4, 2} que cabe en la GPU")
+    common(p, "model", "fold", "data", "out")
+    p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(func=_gpu_cmd("ball_train", "cmd_probe"))
+    t = sub.add_parser("train", help="entrena un modelo por tramos (reanudable, código 10 si queda por hacer)")
+    common(t, "model", "fold", "clip", "gt", "gt-check", "manifest", "data", "out")
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--max-epochs", type=int, default=30)
+    t.add_argument("--patience", type=int, default=5)
+    t.add_argument("--workers", type=int)
+    t.add_argument("--resume", action="store_true")
+    t.set_defaults(func=_gpu_cmd("ball_train", "cmd_train"))
+    r = sub.add_parser("predict", help="candidatos por fotograma de validación o de test, latencia y VRAM")
+    common(r, "model", "fold", "clip", "gt", "gt-check", "data", "out")
+    r.add_argument("--split", required=True, choices=("val", "test"))
+    r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--workers", type=int, default=4)
+    r.set_defaults(func=_gpu_cmd("ball_predict", "cmd_predict"))
+    s = sub.add_parser("selftest", help="escenarios SC-GPU1–4 sin pytest (para el PC)")
+    s.add_argument("--out", required=True)
+    s.add_argument("--data")
+    s.add_argument("--device")
+    s.add_argument("--only", action="append", help="escenario (SC-GPU1…4); repetible")
+    s.add_argument("--kind", action="append", choices=("wasb", "tracknetv2", "yolo"), help="modelos de SC-GPU2")
+    s.add_argument("--max-minutes", type=float)
+    s.set_defaults(func=_gpu_cmd("ball_selftest", "cmd_selftest"))
+
+
 def register(bsub: argparse._SubParsersAction) -> None:
     """Añade `padel bench b03 …` al subparser de `bench`."""
     b = bsub.add_parser("b03", help="B-03: detector de pelota (T-140)")
@@ -256,6 +310,7 @@ def register(bsub: argparse._SubParsersAction) -> None:
     s.add_argument("--out", default="benchmarks/results")
     s.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     s.set_defaults(func=_cmd(score))
+    _register_gpu(sub)
     t = sub.add_parser("batch", help="ejecuta un plan de pasos en serie dentro de un único trabajo (T-140)")
     t.add_argument("--plan", required=True, help="plan JSON versionado (ruta relativa sin ..)")
     t.add_argument("--data", required=True)

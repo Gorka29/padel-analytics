@@ -1,0 +1,417 @@
+"""Inferencia de B-03 (T-140): candidatos por fotograma, latencia y VRAM. `torch`, OpenCV y Ultralytics son perezosos.
+
+`predict` (GPU) no elige la pelota: escribe hasta 5 candidatos `(u, v, score)` por fotograma en píxeles originales; el
+umbral, el tracker y las métricas son de CPU (`padel.bench.b03_cli score`). Las piezas de datos compartidas con el
+entrenamiento (caché, ventanas, entrada de la red) viven aquí: `ball_train` las importa.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from padel.bench import b03, b03_result, pt100_ball
+from padel.detection import ball_heatmap, st_io
+from padel.detection.ball_heatmap import MAX_CANDIDATES, Letterbox
+from padel.detection.ball_models import Spec
+
+CACHE_W, CACHE_H = 1280, 720
+PAD = 114  # gris del relleno del letterbox (como Ultralytics)
+SRC_SIZE = (1920, 1080)
+YOLO_CONF = 0.05
+LATENCY_REPS = 3
+LATENCY_FRAMES_CUT = 5400  # 3 min a 30 fps
+CHUNK = 300  # fotogramas que se cargan a memoria (sin cronometrar) antes de medir la latencia
+
+
+# --- caché ---------------------------------------------------------------------------------------------------------
+@dataclass
+class Cache:
+    """Fotogramas de un clip reescalados a 1 280 px de ancho (JPEG q95) con su índice (cortes, SHA-256)."""
+
+    dir: Path
+    index: dict[str, Any]
+
+    @classmethod
+    def load(cls, data: str | Path, clip: str) -> Cache:
+        d = Path(data) / "b03" / "cache" / clip
+        try:
+            index = json.loads((d / "index.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ValueError(f"no hay caché completa de {clip!r}: ejecuta `b03 cache` ({e})") from e
+        return cls(d, index)
+
+    @property
+    def n_frames(self) -> int:
+        return int(self.index["n_frames"])
+
+    @property
+    def cuts(self) -> list[int]:
+        return [int(c) for c in self.index.get("cuts", [])]
+
+    @property
+    def src_size(self) -> tuple[int, int]:
+        return tuple(self.index.get("src_size", SRC_SIZE))  # type: ignore[return-value]
+
+    def read(self, i: int) -> np.ndarray:
+        import cv2
+
+        img = cv2.imread(str(self.dir / "frames" / f"{i:06d}.jpg"), cv2.IMREAD_COLOR)
+        if img is None:
+            raise ValueError(f"falta el fotograma {i} de la caché {self.dir.name}")
+        return img
+
+    def background(self) -> np.ndarray | None:
+        import cv2
+
+        p = self.dir / self.index["bg"] if self.index.get("bg") else None
+        return None if p is None else cv2.imread(str(p), cv2.IMREAD_COLOR)
+
+    def sha256(self) -> str:
+        import hashlib
+
+        return hashlib.sha256((self.dir / "index.json").read_bytes()).hexdigest()
+
+
+def input_box(spec: Spec) -> Letterbox:
+    """Letterbox de la imagen de la caché (1280×720) a la entrada de la red."""
+    return Letterbox(CACHE_W, CACHE_H, spec.width, spec.height)
+
+
+def original_box(spec: Spec, src: tuple[int, int] = SRC_SIZE) -> Letterbox:
+    """Letterbox de la imagen original (coordenadas de la GT y de los candidatos) a la entrada de la red."""
+    return Letterbox(src[0], src[1], spec.width, spec.height)
+
+
+def prep_frame(img_bgr: np.ndarray, lb: Letterbox) -> np.ndarray:
+    """Imagen de la caché → lienzo `(H, W, 3)` uint8 BGR de la entrada (reescalado por área + relleno gris)."""
+    import cv2
+
+    cw, ch = lb.content
+    if (cw, ch) != (img_bgr.shape[1], img_bgr.shape[0]):
+        img_bgr = cv2.resize(img_bgr, (cw, ch), interpolation=cv2.INTER_AREA)
+    canvas = np.full((lb.dst_h, lb.dst_w, 3), PAD, np.uint8)
+    ox, oy = lb.offset
+    canvas[oy : oy + ch, ox : ox + cw] = img_bgr
+    return canvas
+
+
+def to_chw(canvas: np.ndarray) -> np.ndarray:
+    """Lienzo BGR uint8 → `(3, H, W)` float32 RGB en [0, 1]."""
+    return np.ascontiguousarray(canvas[..., ::-1].transpose(2, 0, 1), dtype=np.float32) / 255.0
+
+
+def window_array(canvases: list[np.ndarray], bg: np.ndarray | None, temporal: bool) -> np.ndarray:
+    """Entrada de la red: 3 fotogramas (t−1, t, t+1) + fondo opcional apilados en canales; YOLO sólo el central."""
+    if not temporal:
+        return to_chw(canvases[1])
+    parts = [to_chw(c) for c in canvases]
+    if bg is not None:
+        parts.append(to_chw(bg))
+    return np.concatenate(parts, axis=0)
+
+
+class InferSet:
+    """Ventanas de los fotogramas `indices` (nivel de módulo: `DataLoader` con *spawn* en Windows). Sin etiquetas."""
+
+    def __init__(self, cache_dir: str, index: dict[str, Any], indices, spec: Spec):
+        self.cache = Cache(Path(cache_dir), index)
+        self.indices = [int(i) for i in indices]
+        self.spec = spec
+        self.lb = input_box(spec)
+        bg = self.cache.background() if spec.bg else None
+        self.bg = None if bg is None else prep_frame(bg, self.lb)
+        if spec.bg and self.bg is None:
+            raise ValueError("el modelo usa fondo mediano y la caché no lo tiene")
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    def __getitem__(self, k: int):
+        t = self.indices[k]
+        if self.spec.temporal:
+            cv = [prep_frame(self.cache.read(i), self.lb) for i in (t - 1, t, t + 1)]
+        else:
+            cv = [None, prep_frame(self.cache.read(t), self.lb), None]
+        return t, window_array(cv, self.bg, self.spec.temporal)
+
+
+# --- salida de la red → candidatos ---------------------------------------------------------------------------------
+def decode_output(spec: Spec, out, lb_orig: Letterbox) -> list[list[tuple[float, float, float]]]:
+    """Candidatos `(u, v, score)` en píxeles originales por elemento del lote."""
+    import torch
+
+    if spec.kind == "yolo":
+        try:
+            from ultralytics.utils.nms import non_max_suppression  # perezoso (8.4: movida desde `ops`)
+        except ImportError:
+            from ultralytics.utils.ops import non_max_suppression
+
+        y = out[0] if isinstance(out, (list, tuple)) else out
+        dets = non_max_suppression(y.float(), conf_thres=YOLO_CONF, iou_thres=0.7, max_det=20)
+        res: list[list[tuple[float, float, float]]] = []
+        for d in dets:
+            d = d.detach().cpu().numpy()
+            d = d[np.argsort(-d[:, 4], kind="stable")[:MAX_CANDIDATES]]
+            if len(d) == 0:
+                res.append([])
+                continue
+            # cajas en coordenadas de borde: el centro del píxel (j, i) es (j, i) (convención única) → −½
+            ctr = np.stack([(d[:, 0] + d[:, 2]) / 2 - 0.5, (d[:, 1] + d[:, 3]) / 2 - 0.5], axis=1)
+            orig = lb_orig.to_original(ctr)
+            res.append([(float(orig[k, 0]), float(orig[k, 1]), float(d[k, 4])) for k in range(len(d))])
+        return res
+    with torch.no_grad():
+        heat = torch.sigmoid(out[:, 1].float()).cpu().numpy()
+    return [ball_heatmap.decode(h, lb_orig) for h in heat]
+
+
+def forward_logits(spec: Spec, net, x, amp: bool):
+    import torch
+
+    with torch.no_grad(), torch.autocast(device_type=x.device.type, dtype=torch.float16, enabled=amp):
+        return net(x)
+
+
+# --- pesos ---------------------------------------------------------------------------------------------------------
+def state_to_numpy(net) -> dict[str, np.ndarray]:
+    out = {}
+    for k, v in net.state_dict().items():
+        a = v.detach().cpu().numpy()
+        if a.dtype == np.float64:
+            a = a.astype(np.float32)
+        if a.dtype == np.bool_:
+            a = a.astype(np.uint8)
+        out[k] = a
+    return out
+
+
+def load_numpy_state(net, tensors: dict[str, np.ndarray]) -> None:
+    import torch
+
+    ref = net.state_dict()
+    sd = {}
+    for k, v in tensors.items():
+        t = torch.from_numpy(np.array(v))
+        if k in ref and ref[k].dtype == torch.bool:
+            t = t.to(torch.bool)
+        sd[k] = t
+    net.load_state_dict(sd, strict=True)
+
+
+def load_weights_into(net, weights: str | Path) -> str:
+    """Carga pesos publicables **sólo** por `model_card.load_weights(modo investigación)` y `st_io` (sin pickle)."""
+    from padel import model_card
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", model_card.ModelCardWarning)
+        lw = model_card.load_weights(weights, mode="research")
+    tensors, _meta = st_io.parse(lw.data)
+    load_numpy_state(net, tensors)
+    return lw.sha256
+
+
+# --- inferencia por lotes (validación y bloques) -------------------------------------------------------------------
+def pick_device(want: str | None = None):
+    import torch
+
+    return torch.device(want or ("cuda" if torch.cuda.is_available() else "cpu"))
+
+
+def infer_indices(
+    spec: Spec, net, cache: Cache, indices, *, batch: int = 8, device=None, workers: int = 0, amp: bool | None = None,
+) -> dict[int, list[tuple[float, float, float]]]:
+    """Candidatos de los fotogramas `indices` (ventana ya válida) con la red en modo evaluación, por lotes en orden."""
+    import torch
+
+    device = device or pick_device()
+    amp = (device.type == "cuda") if amp is None else amp
+    ds = InferSet(str(cache.dir), cache.index, indices, spec)
+    dl = torch.utils.data.DataLoader(ds, batch_size=batch, shuffle=False, num_workers=workers,
+                                     persistent_workers=False, collate_fn=_collate_infer)
+    lb_orig = original_box(spec, cache.src_size)
+    net.eval()
+    out: dict[int, list] = {}
+    for ts, x in dl:
+        res = decode_output(spec, forward_logits(spec, net, x.to(device, non_blocking=True), amp), lb_orig)
+        out.update(zip(ts, res, strict=True))
+    return out
+
+
+def _collate_infer(items):
+    import torch
+
+    return [t for t, _ in items], torch.from_numpy(np.stack([a for _, a in items]))
+
+
+# --- evaluación de validación (elección del checkpoint) -------------------------------------------------------------
+VAL_GRID = tuple(round(0.05 * k, 2) for k in range(2, 20))  # 0,10 … 0,95
+
+
+def val_split(gt: pt100_ball.BallGT, cache: Cache, cands: dict[int, Any], blocks: list[tuple[int, int]],
+              window: np.ndarray) -> b03_result.Split:
+    """`Split` de validación: los bloques con la GT del partido de entrenamiento; sin ventana → `None` (cuenta como FN)."""
+    lst, usable = gt.to_list(cache.n_frames)
+    full = {f: (cands.get(f) if window[f] else None) for a, b in blocks for f in range(a, b)}
+    return b03_result.Split(gt=lst, usable=usable, cands=full, segments=list(blocks), height=cache.src_size[1],
+                            cuts=cache.cuts)
+
+
+def best_f1(split: b03_result.Split, grid=VAL_GRID) -> dict[str, Any]:
+    """Selección cruda, umbral F1-óptimo en `grid` (criterio de elección del checkpoint, diseño T-140)."""
+    def ev(t: float) -> dict[str, Any]:
+        picks = b03_result.run_selection(split, "raw", t)
+        gt, pred, use = b03_result._vectors(split, picks)
+        return b03.split_counts(gt, pred, split.height, 8.0, use)["all"]
+
+    res = b03.choose_thresholds(list(grid), ev)["f1opt"]
+    return {"f1": res.get("f1"), "precision": res.get("precision"), "recall": res.get("recall"),
+            "threshold": res.get("threshold")}
+
+
+# --- latencia por fotograma real (paso 1, lote 1) --------------------------------------------------------------------
+def timed_pass(
+    spec: Spec, net, cache: Cache, window: np.ndarray, *, device, amp: bool, limit: int | None = None,
+    deadline: float | None = None,
+) -> tuple[dict[int, list], list[float]]:
+    """Un recorrido del clip con lote 1 y paso 1. Latencia por fotograma (ms): desde el fotograma ya en memoria hasta los
+    candidatos (reescalado del que llega, normalización, forward, sincronización CUDA y decodificación); sin disco ni
+    decodificación de vídeo. Los fotogramas sin ventana no se miden. Devuelve candidatos y latencias de `limit` primeros."""
+    import torch
+
+    n = cache.n_frames if limit is None else min(limit, cache.n_frames)
+    lb_in, lb_orig = input_box(spec), original_box(spec, cache.src_size)
+    bgc = None
+    if spec.bg:
+        bg = cache.background()
+        bgc = None if bg is None else prep_frame(bg, lb_in)
+    cands: dict[int, list] = {}
+    lat: list[float] = []
+    net.eval()
+    for c0 in range(0, n, CHUNK):
+        c1 = min(n, c0 + CHUNK)
+        lo, hi = max(0, c0 - 1), min(cache.n_frames, c1 + 1)
+        mem = {i: cache.read(i) for i in range(lo, hi)}  # sin cronometrar
+        prepped: dict[int, np.ndarray] = {}
+        for t in range(c0, c1):
+            if not window[t]:
+                cands[t] = None  # type: ignore[assignment]
+                continue
+            if deadline is not None and time.monotonic() > deadline:
+                raise TimeoutError("tiempo agotado durante la pasada de latencia")
+            t0 = time.perf_counter()
+            for i in ((t - 1, t, t + 1) if spec.temporal else (t,)):
+                if i not in prepped:
+                    prepped[i] = prep_frame(mem[i], lb_in)
+            cv = [prepped.get(t - 1), prepped[t], prepped.get(t + 1)]
+            x = torch.from_numpy(window_array(cv, bgc, spec.temporal))[None].to(device)
+            res = decode_output(spec, forward_logits(spec, net, x, amp), lb_orig)[0]
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            lat.append((time.perf_counter() - t0) * 1000.0)
+            cands[t] = res
+            for old in [k for k in prepped if k < t - 1]:
+                del prepped[old]
+    return cands, lat
+
+
+def predict_val(spec: Spec, net, cache: Cache, *, batch: int = 16, device=None, workers: int = 0,
+                val_kw: dict[str, int] | None = None) -> dict[int, list | None]:
+    """Candidatos de los bloques de validación del partido de entrenamiento (sin latencia)."""
+    n = cache.n_frames
+    window = b03.windows_ok(n, cache.cuts) if spec.temporal else np.ones(n, dtype=bool)
+    blocks = b03.validation_blocks(n, **(val_kw or {}))["val"]
+    want = [f for a, b in blocks for f in range(a, b)]
+    done = infer_indices(spec, net, cache, [f for f in want if window[f]], batch=batch, device=device, workers=workers)
+    return {f: (done.get(f) if window[f] else None) for f in want}
+
+
+def predict_test(spec: Spec, net, cache: Cache, *, device, deadline: float | None = None) -> tuple[dict[int, list], dict]:
+    """Candidatos del clip de test con lote 1 y paso 1 (primera repetición) + latencia (3 repeticiones del clip o de los
+    primeros 5 400 fotogramas, declarado) y VRAM pico de inferencia."""
+    import torch
+
+    n = cache.n_frames
+    amp = device.type == "cuda"
+    window = b03.windows_ok(n, cache.cuts) if spec.temporal else np.ones(n, dtype=bool)
+    if amp:
+        torch.cuda.reset_peak_memory_stats()
+    t0 = time.monotonic()
+    cands, lat0 = timed_pass(spec, net, cache, window, device=device, amp=amp, deadline=deadline)
+    t1 = time.monotonic() - t0
+    budget = float("inf") if deadline is None else deadline - time.monotonic() - 60.0
+    limit = None if budget > 2.1 * t1 else min(n, LATENCY_FRAMES_CUT)
+    scope = "clip completo" if limit is None else f"primeros {limit} fotogramas"
+    est = 2 * t1 * (1.0 if limit is None else limit / n)
+    nondet = 0
+    if limit is None or budget > 1.1 * est:
+        reps = [lat0 if limit is None else lat0[: int(window[:limit].sum())]]
+        ref = cands if limit is None else {f: c for f, c in cands.items() if f < limit}
+        for _ in range(LATENCY_REPS - 1):
+            c_i, l_i = timed_pass(spec, net, cache, window, device=device, amp=amp, limit=limit, deadline=deadline)
+            reps.append(l_i)
+            nondet = max(nondet, _same(ref, c_i))
+    else:
+        reps, scope = [lat0[: int(window[:LATENCY_FRAMES_CUT].sum())]], f"primeros {LATENCY_FRAMES_CUT} fotogramas, 1 repetición"
+    info = {
+        "latency": {"repetitions_ms": [[round(x, 4) for x in r] for r in reps], "scope": scope,
+                    "unit": "ms por fotograma real, lote 1, paso 1, sin disco ni decodificación de vídeo",
+                    "nondeterministic_frames": nondet, "frames_in_pass": len(lat0)},
+        "vram": {"peak_mb": torch.cuda.max_memory_allocated() / 2**20 if amp else None,
+                 "scope": "inferencia, lote 1", "host": "pc3080" if amp else "cpu"},
+    }
+    return cands, info
+
+
+def cmd_predict(a) -> int:
+    import json as _json
+
+    from padel.bench import b03_result as r
+    from padel.detection import ball_train as bt
+
+    spec = bt.get_spec(a.model)
+    cache = Cache.load(a.data, a.clip)
+    gt = pt100_ball.load_ball(a.gt)
+    check = _json.loads(Path(a.gt_check).read_text(encoding="utf-8"))
+    r.require_gt_check(check, video_sha256=cache.index["video_sha256"], gt_sha256=gt.sha256)
+    device = pick_device()
+    from padel.detection.ball_models import build_net
+
+    net = build_net(spec)
+    wsha = load_weights_into(net, bt.model_dir(a.data, a.fold, spec, a.seed) / bt.WEIGHTS)
+    net.to(device).eval()
+    deadline = None if a.max_minutes is None else time.monotonic() + float(a.max_minutes) * 60.0
+    out = Path(a.out)
+    header = {"clip": a.clip, "n_frames": cache.n_frames, "image_size": list(cache.src_size),
+              "video_sha256": cache.index["video_sha256"], "cuts": cache.cuts, "split": a.split, "model": spec.name,
+              "weights_sha256": wsha}
+    if a.split == "val":
+        cands = predict_val(spec, net, cache, device=device, workers=a.workers)
+        name = "candidates_val.jsonl.gz"
+    else:
+        cands, info = predict_test(spec, net, cache, device=device, deadline=deadline)
+        bt._write_json(out / "latency.json", info["latency"])
+        bt._write_json(out / "vram.json", info["vram"])
+        name = "candidates_test.jsonl.gz"
+    st_io.write_atomic(out / name, r.dump_candidates(header, cands))
+    print(f"predict {a.split} {spec.name}: {len(cands)} fotogramas → {name}")
+    return 0
+
+
+def _same(a: dict[int, list], b: dict[int, list], tol: float = 1e-3) -> int:
+    """Fotogramas cuyos candidatos difieren entre dos pasadas (> `tol` px o de otro número)."""
+    bad = 0
+    for f, ca in a.items():
+        cb = b.get(f)
+        if (ca is None) != (cb is None) or (ca is not None and len(ca) != len(cb)):
+            bad += 1
+            continue
+        if ca is not None and any(abs(x - y) > tol for p, q in zip(ca, cb, strict=True) for x, y in zip(p, q, strict=True)):
+            bad += 1
+    return bad
