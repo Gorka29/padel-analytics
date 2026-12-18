@@ -1388,7 +1388,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
   (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
   T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
-- [ ] T-141 — B-05 (audio): instantes de golpe por audio en Decorte, sin visión (deps: T-103, T-130) #data
+- [x] T-141 — B-05 (audio): instantes de golpe por audio en Decorte, sin visión (deps: T-103, T-130) #data
+  **Resultado (2026-12-18): veredicto «viable»** (ver `docs/progress/T-141.md`): método del TL, validación cruzada
+  dejando fuera un torneo, F1 micro 0,9101 (IC95 0,8997-0,9200), peor torneo FINLAND 0,8666; línea base sin entrenar
+  0,9036 (IC95 0,8937-0,9129). Lectura con tolerancia de ventana (mediana 0,371 s, p90 0,551 s): el criterio mide
+  «golpe dentro de su ventana ±50 ms», no el instante exacto.
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
   la tolerancia usada) y de nuestra grabación. Las cifras de PadelOptic (91 % «quién golpea») y de Padel Video
