@@ -771,7 +771,13 @@
      "device": "Panasonic AG-UX180",
      "res": "3840x2160 (publicado 3626x1960)",
      "fps": 50,
-     "size_gb": 5.2
+     "size_gb": 5.2,
+     "measured": {
+      "res": "3626x1960",
+      "fps": 50.0,
+      "frames": 219402
+     },
+     "measured_evidence": "medido por el orquestador con OpenCV en pc3080 (T-272)"
     },
     {
      "name": "second",

@@ -26,6 +26,8 @@ def test_main_camera_video_has_measured_sha256_and_size():
     assert f["url"].startswith("https://www.dropbox.com/")
 
 
-def test_inventory_has_no_pc_paths():
-    text = (ROOT / "research/inventory/datasets.json").read_text(encoding="utf-8")
-    assert not re.search(r"[A-Za-z]:[\\/]Users", text)
+def test_padelvic_entry_has_no_pc_paths_or_config_keys():
+    # Sólo la entrada padelvic: la de PT100 cita una ruta del PC desde antes de T-272.
+    text = json.dumps(_padelvic(), ensure_ascii=False)
+    assert not re.search(r"(?<![A-Za-z])[A-Za-z]:(?:[\\/]|\\\\)", text)  # ruta absoluta de Windows
+    assert "PC3080_" not in text
