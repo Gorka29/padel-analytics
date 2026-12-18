@@ -151,12 +151,20 @@ def _f1_at(spec: Spec, net, cache, gt, idx, device, tol_px: float = 4.0) -> floa
     return float(b03.split_counts([lst[int(t)] for t in idx], pred, cache.src_size[1], tol_px)["all"]["f1"] or 0.0)
 
 
-def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "yolo")) -> dict[str, Any]:
-    """Sobreajuste de cada modelo a 64 ventanas del clip sintético: `f1@4px` ≥ 0,95 en ≤ 500 pasos."""
+def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "yolo"),
+            real: bool | None = None) -> dict[str, Any]:
+    """Sobreajuste de cada modelo a 64 ventanas del clip sintético: `f1@4px` ≥ 0,95 en ≤ 500 pasos.
+
+    En GPU con las resoluciones reales de la tabla (288×512, 1280); en CPU con tamaños pequeños (la pelota mide menos
+    de 1 px a 96×160: sólo comprueba que el bucle corre, no el umbral)."""
     import torch
 
     from padel.detection import ball_predict as bp
     from padel.detection import ball_train as bt
+    from padel.detection.ball_models import SPECS
+
+    real = (device.type == "cuda") if real is None else real
+    table = {"wasb": SPECS["wasb@288x512"], "tracknetv2": SPECS["tracknetv2@288x512"], "yolo": SPECS["yolo11s@1280"]}
 
     clip = make_clip(tmp, "Ov_1", n=96, seed=3)
     cache = bp.Cache.load(tmp, "Ov_1")
@@ -164,7 +172,7 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
     idx = np.arange(1, 65)
     rows, ok_all = [], True
     for kind in kinds:
-        spec = SMALL[kind]
+        spec = table[kind] if real else SMALL[kind]
         torch.manual_seed(0)
         net = build_net(spec).to(device).train()
         ema = None
@@ -173,7 +181,8 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
 
             ema = ModelEMA(net)
         opt = torch.optim.AdamW(net.parameters(), lr=2e-3)
-        scaler = torch.amp.GradScaler(device.type, enabled=False)
+        amp = device.type == "cuda"  # como en el entrenamiento real (AMP FP16)
+        scaler = torch.amp.GradScaler(device.type, enabled=amp)
         ds = bt.TrainSet(str(cache.dir), cache.index, idx, spec, gt.points, gt.sizes, augment=False)
         dl = torch.utils.data.DataLoader(ds, batch_size=8, shuffle=True, num_workers=0,
                                          collate_fn=bt.collate_yolo if kind == "yolo" else None,
@@ -188,7 +197,7 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
                     x = y["img"]
                 else:
                     x, y = item[0].to(device), item[1].to(device)
-                bt._step(spec, net, opt, scaler, x, y, False, ema)
+                bt._step(spec, net, opt, scaler, x, y, amp, ema)
                 net.train()
                 step += 1
                 if step % 50 == 0 or step >= steps:

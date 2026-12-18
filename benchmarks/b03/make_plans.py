@@ -41,7 +41,7 @@ def steps(fold: str, model: str, seed: int) -> list[list[str]]:
          "--manifest", f"benchmarks/manifests/{man}.json", "--spec", f"benchmarks/specs/{man}.json",
          "--data-root", "{data}/pt100/z17020011", "--dataset", man, "--gt-version", "17020011",
          "--gt-rel", f"labels/{te}_ball.json", "--host", "pc3080",
-         "--weights", "{data}/b03/%s/%s/s%d/weights.safetensors" % (fold, model.replace("@", "-"), seed),
+         "--weights", "{data}/b03/" + f"{fold}/{model.replace('@', '-')}/s{seed}/weights.safetensors",
          "--out", "{out}"],
     ]
     return s

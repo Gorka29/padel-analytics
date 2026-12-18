@@ -148,8 +148,8 @@ def decode_output(spec: Spec, out, lb_orig: Letterbox) -> list[list[tuple[float,
     import torch
 
     if spec.kind == "yolo":
-        try:
-            from ultralytics.utils.nms import non_max_suppression  # perezoso (8.4: movida desde `ops`)
+        try:  # perezoso; en 8.4 la NMS se movió de `ops` a `nms`
+            from ultralytics.utils.nms import non_max_suppression
         except ImportError:
             from ultralytics.utils.ops import non_max_suppression
 
