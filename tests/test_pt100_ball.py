@@ -70,6 +70,14 @@ def test_sc_d1_categoria_ajena_y_tamano_son_errores(tmp_path):
         load_ball(write(tmp_path, "d.json", coco({0: []}, size=(1280, 720))))
 
 
+def test_sc_d1_la_categoria_real_de_pt100_se_llama_Ball_con_mayuscula(tmp_path):
+    """Medido en `pc3080` (2026-12-18): en los `*_ball.json` reales la categoría 1 es `Ball`; `Wall` etc. van vacías."""
+    doc = coco({0: [[1, 1, 2, 2]], 1: []}, cat="Ball")
+    doc["categories"].append({"id": 2, "name": "Wall"})  # declarada y vacía, como en los ficheros reales
+    gt = load_ball(write(tmp_path, "e.json", doc))
+    assert gt.points == {0: (2.0, 2.0)} and gt.empty == {1}
+
+
 def test_sc_d1_la_etiqueta_no_depende_del_orden_ni_del_image_id(tmp_path):
     a = coco({0: [[0, 0, 4, 4]], 1: [[10, 10, 4, 4]]}, id_shift=0)
     b = coco({1: [[10, 10, 4, 4]], 0: [[0, 0, 4, 4]]}, id_shift=5000)

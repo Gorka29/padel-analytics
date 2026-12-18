@@ -83,7 +83,7 @@ def load_ball(path: str | Path) -> BallGT:
     data: Any = json.loads(raw.decode("utf-8"))
     name = Path(path).name
     cats = {int(c["id"]): str(c.get("name", "")) for c in data.get("categories", [])}
-    ball_ids = {i for i, n in cats.items() if n == "ball"}
+    ball_ids = {i for i, n in cats.items() if n.strip().casefold() == "ball"}  # en PT100 se llama `Ball`
     if not ball_ids:
         raise ValueError(f"{name}: sin categoría `ball` (categorías: {sorted(f'{i}={n!r}' for i, n in cats.items())})")
     images = {int(im["id"]): im for im in data.get("images", [])}
