@@ -1,0 +1,155 @@
+{
+ "commit": "508d2e208f293da6c28e66724b6b730b497af16f",
+ "exit_code": 0,
+ "finished": "2026-12-18T16:56:31",
+ "max_minutes": 90.0,
+ "minutes_used": 13.0,
+ "plan": "p0-checks",
+ "plan_sha256": "e9b430c761c87be6e7f80b044d3b1f25b95ee51ed1a18692ec4dc5d24eef3b5d",
+ "started": "2026-12-18T16:43:31",
+ "steps": [
+  {
+   "argv": [
+    "check-gt",
+    "--video",
+    "{data}/pt100/2022_BCN_FinalF_1.mp4",
+    "--gt",
+    "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json",
+    "--gt-version",
+    "17020011",
+    "--clip",
+    "FinalF_1",
+    "--out",
+    "{out}"
+   ],
+   "code": 0,
+   "commit": "508d2e208f293da6c28e66724b6b730b497af16f",
+   "files": {
+    "gt_check_FinalF_1_17020011.json": "68b98d6a852f3ea2f7b1b16472389ee7a66e0e7e17d65a69f726944d77505544"
+   },
+   "id": "p0",
+   "k": 0,
+   "minutes": 2.5,
+   "status": "done",
+   "step": "check-gt"
+  },
+  {
+   "argv": [
+    "check-gt",
+    "--video",
+    "{data}/pt100/2022_BCN_FinalM_1.mp4",
+    "--gt",
+    "{data}/pt100/z17020011/labels/2022_BCN_FinalM_1_ball.json",
+    "--gt-version",
+    "17020011",
+    "--clip",
+    "FinalM_1",
+    "--out",
+    "{out}"
+   ],
+   "code": 0,
+   "commit": "508d2e208f293da6c28e66724b6b730b497af16f",
+   "files": {
+    "gt_check_FinalM_1_17020011.json": "7a01bbf8ab4d2cfeb33f5e6e5ff302fdbe5ccd957d099b94df45cf2110e15820"
+   },
+   "id": "p0",
+   "k": 1,
+   "minutes": 1.31,
+   "status": "done",
+   "step": "check-gt"
+  },
+  {
+   "argv": [
+    "check-gt",
+    "--video",
+    "{data}/pt100/2022_BCN_FinalF_1.mp4",
+    "--gt",
+    "{data}/pt100/labels/2022_BCN_FinalF_1_ball.json",
+    "--gt-version",
+    "14653706",
+    "--clip",
+    "FinalF_1",
+    "--out",
+    "{out}"
+   ],
+   "code": 0,
+   "commit": "508d2e208f293da6c28e66724b6b730b497af16f",
+   "files": {
+    "gt_check_FinalF_1_14653706.json": "9648f50790096fdb2689bc9a618578bee574d7f5e739edeb01a293ec2b50f101"
+   },
+   "id": "p0",
+   "k": 2,
+   "minutes": 2.49,
+   "status": "done",
+   "step": "check-gt"
+  },
+  {
+   "argv": [
+    "check-gt",
+    "--video",
+    "{data}/pt100/2022_BCN_FinalM_1.mp4",
+    "--gt",
+    "{data}/pt100/labels/2022_BCN_FinalM_1_ball.json",
+    "--gt-version",
+    "14653706",
+    "--clip",
+    "FinalM_1",
+    "--out",
+    "{out}"
+   ],
+   "code": 0,
+   "commit": "508d2e208f293da6c28e66724b6b730b497af16f",
+   "files": {
+    "gt_check_FinalM_1_14653706.json": "d89e4530eb6bec1d70af4ba55bca6098ca4cc753cb19c619f1529d2387bf8735"
+   },
+   "id": "p0",
+   "k": 3,
+   "minutes": 1.21,
+   "status": "done",
+   "step": "check-gt"
+  },
+  {
+   "argv": [
+    "check-data",
+    "--video-f",
+    "{data}/pt100/2022_BCN_FinalF_1.mp4",
+    "--video-m",
+    "{data}/pt100/2022_BCN_FinalM_1.mp4",
+    "--datasets-json",
+    "research/inventory/datasets.json",
+    "--labels-a",
+    "{data}/pt100/labels",
+    "--labels-b",
+    "{data}/pt100/z17020011/labels",
+    "--ball-a-f",
+    "{data}/pt100/labels/2022_BCN_FinalF_1_ball.json",
+    "--ball-a-m",
+    "{data}/pt100/labels/2022_BCN_FinalM_1_ball.json",
+    "--ball-b-f",
+    "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json",
+    "--ball-b-m",
+    "{data}/pt100/z17020011/labels/2022_BCN_FinalM_1_ball.json",
+    "--gt-check",
+    "FinalF_1:17020011={out}/gt_check_FinalF_1_17020011.json",
+    "--gt-check",
+    "FinalM_1:17020011={out}/gt_check_FinalM_1_17020011.json",
+    "--gt-check",
+    "FinalF_1:14653706={out}/gt_check_FinalF_1_14653706.json",
+    "--gt-check",
+    "FinalM_1:14653706={out}/gt_check_FinalM_1_14653706.json",
+    "--out",
+    "{out}"
+   ],
+   "code": 0,
+   "commit": "508d2e208f293da6c28e66724b6b730b497af16f",
+   "files": {
+    "data_check.json": "0fcdec5244d4881c05c6023b5371bc54b716d50a1dc0fadcfd39bc543257fb08"
+   },
+   "id": "p0",
+   "k": 4,
+   "minutes": 5.49,
+   "status": "done",
+   "step": "check-data"
+  }
+ ]
+}
