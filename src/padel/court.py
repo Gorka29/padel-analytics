@@ -35,8 +35,9 @@ BALL_DRAG_K = ball_drag_k()  # m⁻¹
 # apoyo con el suelo principal (p1 del mínimo del pie); con un suelo alternativo (pie plano, fotogramas casi quietos)
 # da 0,1229 m (IC95 0,1215–0,1241) y 0,1031 m en apoyo: los IC95 son disjuntos y NO recogen el sesgo del suelo (~0,023 m)
 # ni la variación entre sujetos (un solo jugador). No es el keypoint COCO 15/16 del detector (maléolo), así que la
-# constante NO cambia aquí (decide una tarea aparte: docs/progress/T-039.md). Derivado de PadelVic, «research only» (docs/research/LICENSE_AUDIT.md): antes del
-# SaaS, consultar a PadelVic o recalibrar con datos propios (LicenseRef-padel-own).
+# constante NO cambia aquí (decide una tarea aparte: docs/progress/T-039.md). Derivado de PadelVic, «research only»
+# (docs/research/LICENSE_AUDIT.md): antes del SaaS, consultar a PadelVic o recalibrar con datos propios
+# (LicenseRef-padel-own).
 ANKLE_HEIGHT = 0.08  # m: altura típica del tobillo (keypoints COCO 15/16) sobre el suelo
 COURT_WIDTH = 10.0
 COURT_LENGTH = 20.0

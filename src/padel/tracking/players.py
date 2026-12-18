@@ -105,10 +105,11 @@ PERSON_HEIGHT = 1.8  # m
 BODY_DEPTH = 0.04  # m: fondo supuesto del cuerpo en la plantilla (no se observa con el bbox)
 ANKLE_FUSE_GAIN = 0.5  # fracción de (z_b − ANKLE_HEIGHT) que se aplica a la altura del tobillo (fusión opcional)
 ANKLE_FUSE_CAP = 0.03  # m: tope de esa corrección (rango físico del tobillo: 5 a 11 cm)
-# T-039 (fusión `fuse_bbox_base`, APAGADA por defecto): con el mocap de PadelVic baja la mediana y el p95 del error del pie
-# en las 4 celdas primarias, pero eso mide sobre todo subir la altura: en `default:0px` la fusión satura el 97 % y equivale
-# a fijar la altura a 0,095 m (diferencia de medianas 0,0000) y en `corner:0px` es peor que esa constante (+0,0144 m).
-# No hay evidencia a favor de la fusión; PT100 no la puede medir (su caja sale de los keypoints: veredicto
+# T-039 (fusión `fuse_bbox_base`, APAGADA por defecto): con el mocap de PadelVic baja la mediana
+# y el p95 del error del pie en las 4 celdas primarias, pero eso mide sobre todo subir la altura:
+# en `default:0px` la fusión satura el 97 % y equivale a fijar la altura a 0,095 m (diferencia de
+# medianas 0,0000) y en `corner:0px` es peor que esa constante (+0,0144 m). No hay evidencia a
+# favor de la fusión; PT100 no la puede medir (su caja sale de los keypoints: veredicto
 # `no_decidible`). Decide la tarea B. Cifras en docs/progress/T-039.md.
 _BBOX_ITERS = 4  # iteraciones de la autosimulación de `_bbox_ground`
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
