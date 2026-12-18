@@ -1,0 +1,23 @@
+{
+  "plan": "p0-checks",
+  "shared": [],
+  "jobs": [
+    {
+      "id": "p0",
+      "steps": [
+        ["check-gt", "--video", "{data}/pt100/2022_BCN_FinalF_1.mp4", "--gt", "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json", "--gt-version", "17020011", "--clip", "FinalF_1", "--out", "{out}"],
+        ["check-gt", "--video", "{data}/pt100/2022_BCN_FinalM_1.mp4", "--gt", "{data}/pt100/z17020011/labels/2022_BCN_FinalM_1_ball.json", "--gt-version", "17020011", "--clip", "FinalM_1", "--out", "{out}"],
+        ["check-gt", "--video", "{data}/pt100/2022_BCN_FinalF_1.mp4", "--gt", "{data}/pt100/labels/2022_BCN_FinalF_1_ball.json", "--gt-version", "14653706", "--clip", "FinalF_1", "--out", "{out}"],
+        ["check-gt", "--video", "{data}/pt100/2022_BCN_FinalM_1.mp4", "--gt", "{data}/pt100/labels/2022_BCN_FinalM_1_ball.json", "--gt-version", "14653706", "--clip", "FinalM_1", "--out", "{out}"],
+        ["check-data", "--video-f", "{data}/pt100/2022_BCN_FinalF_1.mp4", "--video-m", "{data}/pt100/2022_BCN_FinalM_1.mp4",
+         "--datasets-json", "research/inventory/datasets.json",
+         "--labels-a", "{data}/pt100/labels", "--labels-b", "{data}/pt100/z17020011/labels",
+         "--ball-a-f", "{data}/pt100/labels/2022_BCN_FinalF_1_ball.json", "--ball-a-m", "{data}/pt100/labels/2022_BCN_FinalM_1_ball.json",
+         "--ball-b-f", "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json", "--ball-b-m", "{data}/pt100/z17020011/labels/2022_BCN_FinalM_1_ball.json",
+         "--gt-check", "FinalF_1:17020011={out}/gt_check_FinalF_1_17020011.json", "--gt-check", "FinalM_1:17020011={out}/gt_check_FinalM_1_17020011.json",
+         "--gt-check", "FinalF_1:14653706={out}/gt_check_FinalF_1_14653706.json", "--gt-check", "FinalM_1:14653706={out}/gt_check_FinalM_1_14653706.json",
+         "--out", "{out}"]
+      ]
+    }
+  ]
+}
