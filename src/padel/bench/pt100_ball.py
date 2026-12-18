@@ -36,6 +36,7 @@ class BallGT:
     lo: int  # primer y último índice con imagen
     hi: int
     counts: dict[str, int] = field(default_factory=dict)
+    sizes: dict[int, tuple[float, float]] = field(default_factory=dict)  # fotograma → (ancho, alto) de la caja
 
     def state(self, f: int) -> str:
         if f in self.points:
@@ -103,6 +104,7 @@ def load_ball(path: str | Path) -> BallGT:
             raise ValueError(f"{name}: anotación {a.get('id')} de una imagen que no existe ({iid})")
         boxes[idx_of[iid]].append(tuple(float(v) for v in a["bbox"]))
     points: dict[int, tuple[float, float]] = {}
+    sizes: dict[int, tuple[float, float]] = {}
     empty: set[int] = set()
     ambiguous: set[int] = set()
     duplicated = 0
@@ -113,12 +115,13 @@ def load_ball(path: str | Path) -> BallGT:
             empty.add(f)
         elif len(distinct) == 1:
             points[f] = _centre(distinct[0])
+            sizes[f] = (float(distinct[0][2]), float(distinct[0][3]))
         else:
             ambiguous.add(f)
     lo, hi = min(idx_of.values()), max(idx_of.values())
     gt = BallGT(
         name=name, sha256=sha, image_size=EXPECTED_IMAGE_SIZE, points=points,
-        empty=frozenset(empty), ambiguous=frozenset(ambiguous), lo=lo, hi=hi,
+        empty=frozenset(empty), ambiguous=frozenset(ambiguous), lo=lo, hi=hi, sizes=sizes,
     )
     gt.counts = {**gt.recount(), "duplicates_resolved": duplicated, "images": len(images)}
     return gt

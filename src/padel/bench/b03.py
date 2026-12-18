@@ -180,6 +180,38 @@ def row_cis(gt: Sequence, pred: Sequence, image_height: int, tol_px: float, usab
     }
 
 
+# --- «las cajas caen sobre la pelota» (`check-gt`) ----------------------------------------------------------------
+GT_HIT_MIN = 0.70  # hit(0) global
+GT_MED_MAX_PX = 4.0  # med(0) global
+GT_SEG_MIN_N = 20  # un tramo cuenta si tiene al menos tantos fotogramas en la muestra...
+GT_SEG_HIT_MIN = 0.40  # ... y entonces su hit(0) debe llegar a esto
+
+
+def gt_check_verdict(measure: dict[str, Any]) -> dict[str, Any]:
+    """Veredicto de `check-gt` sobre las medidas de `ball_data.gt_motion_probe` (umbrales fijados antes de medir).
+
+    Pasa si `hit(0) ≥ 0,70`, `med(0) ≤ 4 px`, `med(0) < med(d)` para todo `d ≠ 0` y, en cada tramo con ≥ 20 fotogramas,
+    `hit(0) ≥ 0,40`. Devuelve `passed` y la lista de `failures` con su causa; nunca relaja un umbral.
+    """
+    g = measure["global"]
+    z = g.get("0")
+    fails: list[str] = []
+    if not z or not z["n"]:
+        return {"passed": False, "failures": ["sin muestra para el desfase 0"]}
+    if z["hit"] < GT_HIT_MIN:
+        fails.append(f"hit(0) = {z['hit']:.3f} < {GT_HIT_MIN}")
+    if z["med"] > GT_MED_MAX_PX:
+        fails.append(f"med(0) = {z['med']:.2f} px > {GT_MED_MAX_PX}")
+    for d, v in g.items():
+        if d != "0" and v["n"] and not z["med"] < v["med"]:
+            fails.append(f"med(0) = {z['med']:.2f} px no es menor que med({d}) = {v['med']:.2f} px")
+    for seg, per in measure["per_segment"].items():
+        s0 = per.get("0")
+        if s0 and s0["n"] >= GT_SEG_MIN_N and s0["hit"] < GT_SEG_HIT_MIN:
+            fails.append(f"tramo {seg}: hit(0) = {s0['hit']:.3f} < {GT_SEG_HIT_MIN} con {s0['n']} fotogramas")
+    return {"passed": not fails, "failures": fails}
+
+
 # --- umbrales (d) -------------------------------------------------------------------------------------------------
 def threshold_grid(scores: Sequence[float], decimals: int = 3) -> list[float]:
     """Umbrales candidatos: los `score` distintos de los candidatos (redondeados), de menor a mayor."""

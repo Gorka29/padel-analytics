@@ -59,30 +59,37 @@ def render_frame(
     blobs=(),
     other_balls=(),
     reflection_uv=None,
+    window=None,
 ) -> np.ndarray:
-    """Fotograma gris `(height, width)` float32.
+    """Fotograma gris `(height, width)` float32 (o sólo el recorte `window = (x0, y0, x1, y1)` de él).
 
     `ball_uv`: centro de la pelota (o `None`); `trail_from`: posición anterior, dibuja una estela de 6 discos que se
     atenúan; `blobs`: manchas gaussianas `(u, v, sx, sy, amplitud)` (jugador); `other_balls`: pelotas de pista vecina
-    (mismo brillo); `reflection_uv`: reflejo atenuado (0,45).
+    (mismo brillo); `reflection_uv`: reflejo atenuado (0,45). Con `window` sólo se dibuja y se ruidifica el recorte
+    (más barato; las coordenadas siguen siendo las de la imagen entera).
     """
-    img = np.full((height, width), background, np.float32)
+    x0, y0, x1, y1 = window if window is not None else (0, 0, width, height)
+    img = np.full((y1 - y0, x1 - x0), background, np.float32)
     if noise > 0:
         rng = rng or np.random.default_rng(0)
-        img += rng.normal(0.0, noise, img.shape).astype(np.float32)
+        img += (rng.standard_normal(img.shape, dtype=np.float32) * np.float32(noise))
+
+    def sh(uv):
+        return (float(uv[0]) - x0, float(uv[1]) - y0)
+
     for b in blobs:
-        _blob(img, (b[0], b[1]), b[2], b[3], b[4])
+        _blob(img, sh(b), b[2], b[3], b[4])
     radius = radius_1080 * height / 1080.0
     for uv in other_balls:
-        _disc(img, uv, radius, 1.0)
+        _disc(img, sh(uv), radius, 1.0)
     if reflection_uv is not None:
-        _disc(img, reflection_uv, radius, 0.45)
+        _disc(img, sh(reflection_uv), radius, 0.45)
     if ball_uv is not None:
         if trail_from is not None:
             a, b = np.asarray(trail_from, float), np.asarray(ball_uv, float)
             for k in range(1, 7):
-                _disc(img, b + (a - b) * k / 7, radius, 1.0 - k / 8)  # de la pelota hacia la posición anterior
-        _disc(img, ball_uv, radius, 1.0)
+                _disc(img, sh(b + (a - b) * k / 7), radius, 1.0 - k / 8)  # de la pelota hacia la posición anterior
+        _disc(img, sh(ball_uv), radius, 1.0)
     return np.clip(img, 0.0, 1.0)
 
 
