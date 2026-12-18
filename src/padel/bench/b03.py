@@ -1,0 +1,242 @@
+"""B-03 (detector de pelota): la parte de CPU y numpy puro del benchmark (T-140).
+
+Aquí no hay vídeo, torch ni OpenCV: bloques de validación, ventanas, recuentos con y sin pelota, intervalos de
+confianza por bloques y elección de umbrales. La GPU (`padel.detection`) sólo guarda candidatos; esto los puntúa.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import numpy as np
+
+from padel.bench.ball import ball_counts, prf
+from padel.bench.stats import bootstrap_ci, group_sums
+
+# --- textos fijos del informe (C, D2) -----------------------------------------------------------------------------
+GT_NOISE_FLOOR_FALLBACK = "≈ 2 px, estimado, no medido"
+GT_BIAS_NOTE = (
+    "La GT de pelota de PT100 es semiautomática (YOLOv8 con revisión que sólo quitó falsos positivos): faltan pelotas "
+    "difíciles, un detector temporal que las encuentra cuenta como falso positivo y el sesgo favorece a los "
+    "detectores tipo YOLO."
+)
+VALIDATION_NOTE = (
+    "validación: bloques del partido de entrenamiento (separados por huecos); test: otro partido; "
+    "el test no se usa para elegir época, umbral ni constante."
+)
+
+# --- validación (D2) ----------------------------------------------------------------------------------------------
+N_VAL_BLOCKS = 5
+VAL_BLOCK = 1350  # 45 s a 30 fps
+VAL_GAP = 150
+CI_BLOCK = 900  # bloques del bootstrap (ADR-021: PT100 no marca rallies)
+PRECISION_STRICT = 0.95
+PRECISION_LAX = 0.80
+
+
+def validation_blocks(
+    n: int, n_blocks: int = N_VAL_BLOCKS, block: int = VAL_BLOCK, gap: int = VAL_GAP
+) -> dict[str, list[tuple[int, int]]]:
+    """Bloques de validación `[ini, fin)` centrados en `(k + ½)·n/n_blocks` y huecos a cada lado. Determinista.
+
+    Devuelve `val` y `gaps` (fuera de entrenamiento y de validación). Los huecos se recortan a `[0, n)`.
+    """
+    if n <= 0 or n_blocks <= 0 or block <= 0 or gap < 0:
+        raise ValueError("n, n_blocks y block deben ser > 0 y gap ≥ 0")
+    val: list[tuple[int, int]] = []
+    gaps: list[tuple[int, int]] = []
+    for k in range(n_blocks):
+        centre = (k + 0.5) * n / n_blocks
+        a = round(centre - block / 2)
+        b = a + block
+        if a - gap < 0 or b + gap > n:
+            raise ValueError(f"el bloque {k} (+hueco) se sale del clip de {n} fotogramas")
+        if val and a - gap < val[-1][1] + gap:
+            raise ValueError("bloques de validación (+huecos) solapados")
+        val.append((a, b))
+        gaps.append((a - gap, a))
+        gaps.append((b, b + gap))
+    return {"val": val, "gaps": gaps}
+
+
+def split_indices(n: int, **kw) -> tuple[np.ndarray, np.ndarray]:
+    """(índices de entrenamiento, de validación): todo salvo validación y huecos / los bloques de validación."""
+    vb = validation_blocks(n, **kw)
+    role = np.zeros(n, dtype=np.int8)  # 0 entrenamiento, 1 validación, 2 hueco
+    for a, b in vb["gaps"]:
+        role[a:b] = 2
+    for a, b in vb["val"]:
+        role[a:b] = 1
+    return np.flatnonzero(role == 0), np.flatnonzero(role == 1)
+
+
+def assert_train_clips(split_of: dict[str, str], clips: Sequence[str]) -> None:
+    """`train` sólo acepta clips del split `train` del manifiesto; falla antes de leer ningún dato."""
+    for c in clips:
+        if c not in split_of:
+            raise ValueError(f"el clip {c!r} no está en el manifiesto")
+        if split_of[c] != "train":
+            raise ValueError(f"el clip {c!r} es del split {split_of[c]!r}: el test no se usa para entrenar ni validar")
+
+
+def windows_ok(n: int, cuts: Sequence[int] = ()) -> np.ndarray:
+    """Máscara (n,) de fotogramas con ventana centrada (t−1, t, t+1) completa y sin cruzar un corte.
+
+    `cuts` son los fotogramas `c` que abren un plano nuevo (corte entre `c−1` y `c`). Sin ventana: el primer y el último
+    fotograma del clip y los dos contiguos a cada corte (`c−1` y `c`). Esos fotogramas no tienen predicción.
+    """
+    ok = np.ones(n, dtype=bool)
+    if n:
+        ok[0] = ok[-1] = False
+    for c in cuts:
+        for f in (c - 1, c):
+            if 0 <= f < n:
+                ok[f] = False
+    return ok
+
+
+# --- recuentos con y sin pelota (a) -------------------------------------------------------------------------------
+def frame_counts(gt: Sequence, pred: Sequence, image_height: int, tol_px: float, usable: np.ndarray | None = None) -> dict:
+    """Vectores por fotograma `tp, fp, fn, has_gt` y máscara de fotogramas evaluados (ambiguos y sin etiqueta fuera)."""
+    c = ball_counts(gt, pred, image_height, tol_px)
+    has_gt = np.array([g is not None for g in gt])
+    use = np.ones(len(gt), dtype=bool) if usable is None else np.asarray(usable, bool)
+    if len(use) != len(gt):
+        raise ValueError("usable con distinta longitud que la GT")
+    return {"tp": c.tp * use, "fp": c.fp * use, "fn": c.fn * use, "has_gt": has_gt & use, "use": use}
+
+
+def _metrics(tp: float, fp: float, fn: float) -> dict[str, float | None]:
+    m = prf(tp, fp, fn)
+    return {k: (None if np.isnan(v) else float(v)) for k, v in m.items()}
+
+
+def split_counts(gt: Sequence, pred: Sequence, image_height: int, tol_px: float, usable: np.ndarray | None = None) -> dict:
+    """Recuentos globales, con pelota y sin pelota; suman exactamente los globales.
+
+    En fotogramas sin pelota sólo hay falsos positivos: la precisión es 0 o `null` y el recall `null` por definición;
+    lo informativo es `fp_per_1000` (falsos positivos por cada 1000 fotogramas vacíos) y la especificidad.
+    """
+    f = frame_counts(gt, pred, image_height, tol_px, usable)
+    wb, nb = f["has_gt"], f["use"] & ~f["has_gt"]
+
+    def tot(mask) -> dict[str, int]:
+        return {"tp": int(f["tp"][mask].sum()), "fp": int(f["fp"][mask].sum()), "fn": int(f["fn"][mask].sum())}
+
+    allm, withm, nom = tot(f["use"]), tot(wb), tot(nb)
+    n_empty = int(nb.sum())
+    out = {
+        "all": {**allm, "frames": int(f["use"].sum()), **_metrics(allm["tp"], allm["fp"], allm["fn"])},
+        "with_ball": {**withm, "frames": int(wb.sum()), **_metrics(withm["tp"], withm["fp"], withm["fn"])},
+        "no_ball": {
+            **nom,
+            "frames": n_empty,
+            "precision": None if nom["fp"] == 0 else 0.0,
+            "recall": None,
+            "fp_per_1000": (1000.0 * nom["fp"] / n_empty) if n_empty else None,
+            "specificity": (1.0 - nom["fp"] / n_empty) if n_empty else None,
+        },
+    }
+    return out
+
+
+def block_ci(values: np.ndarray, stat: Callable[[np.ndarray], float], block: int = CI_BLOCK, seed: int = 0):
+    """IC95 por bootstrap de bloques de `block` fotogramas contiguos sobre sumas por bloque `(N, k)`.
+
+    `stat` recibe la suma `(k,)` de una muestra. Con menos de 2 bloques → `None` (no hay intervalo inventado).
+    """
+    values = np.asarray(values, float)
+    if values.ndim == 1:
+        values = values[:, None]
+    ids, sums = group_sums(values, np.arange(len(values)) // block)
+    if len(ids) < 2:
+        return None
+    return bootstrap_ci(sums, stat, seed=seed)
+
+
+def row_cis(gt: Sequence, pred: Sequence, image_height: int, tol_px: float, usable: np.ndarray | None = None,
+            block: int = CI_BLOCK, seed: int = 0) -> dict[str, Any]:
+    """IC95 de `f1`, `recall[con_pelota]` y `fp_per_1000` por bootstrap de bloques de fotogramas."""
+    f = frame_counts(gt, pred, image_height, tol_px, usable)
+    empty = f["use"] & ~f["has_gt"]
+    vals = np.stack([f["tp"], f["fp"], f["fn"], f["fp"] * empty, empty], 1).astype(float)
+
+    def f1(s):
+        d = 2 * s[0] + s[1] + s[2]
+        return 2 * s[0] / d if d else np.nan
+
+    def rec(s):
+        d = s[0] + s[2]
+        return s[0] / d if d else np.nan
+
+    def fp1000(s):
+        return 1000.0 * s[3] / s[4] if s[4] else np.nan
+
+    return {
+        "f1": block_ci(vals, f1, block, seed),
+        "recall_with_ball": block_ci(vals, rec, block, seed),
+        "fp_per_1000": block_ci(vals, fp1000, block, seed),
+    }
+
+
+# --- umbrales (d) -------------------------------------------------------------------------------------------------
+def threshold_grid(scores: Sequence[float], decimals: int = 3) -> list[float]:
+    """Umbrales candidatos: los `score` distintos de los candidatos (redondeados), de menor a mayor."""
+    s = np.asarray(list(scores), float)
+    s = s[np.isfinite(s)]
+    return sorted({float(v) for v in np.round(s, decimals)})
+
+
+def choose_thresholds(
+    thresholds: Sequence[float], evaluate: Callable[[float], dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """`f1opt`, `strict` y `lax` sobre la validación (diseño T-140, «Umbrales»).
+
+    `evaluate(t)` devuelve `precision`, `recall`, `f1` (`None`/NaN si no medible) del `ball_f1@8px` con el umbral `t`.
+    - `f1opt`: el que maximiza `f1` (empate → el más alto).
+    - `strict`: el menor con `precision ≥ 0,95` (cinemática).
+    - `lax`: el de mayor `recall` con `precision ≥ 0,80` (cobertura; empate → el más alto).
+    Si ninguno llega a la precisión pedida: `threshold = None`, `reason` y la mejor precisión obtenida (sin umbral
+    inventado).
+    """
+    ts = sorted(float(t) for t in thresholds)
+    if not ts:
+        raise ValueError("sin umbrales candidatos")
+    rows = []
+    for t in ts:
+        m = evaluate(t)
+        rows.append({"threshold": t, **{k: _num(m.get(k)) for k in ("precision", "recall", "f1")},
+                     **{k: v for k, v in m.items() if k not in ("precision", "recall", "f1")}})
+
+    def pick(r):
+        return {k: v for k, v in r.items()}
+
+    best = None
+    for r in rows:  # ascendente: `>=` deja el más alto en empate
+        if r["f1"] is not None and (best is None or r["f1"] >= best["f1"]):
+            best = r
+    best_precision = max((r["precision"] for r in rows if r["precision"] is not None), default=None)
+
+    def unreachable():
+        return {"threshold": None, "reason": "no alcanzable en validación", "best_precision": best_precision}
+
+    strict = next((r for r in rows if r["precision"] is not None and r["precision"] >= PRECISION_STRICT), None)
+    lax = None
+    for r in rows:
+        if r["precision"] is not None and r["precision"] >= PRECISION_LAX and r["recall"] is not None and (
+            lax is None or r["recall"] >= lax["recall"]
+        ):
+            lax = r
+    return {
+        "f1opt": pick(best) if best else {"threshold": None, "reason": "sin F1 medible", "best_precision": best_precision},
+        "strict": pick(strict) if strict else unreachable(),
+        "lax": pick(lax) if lax else unreachable(),
+    }
+
+
+def _num(v) -> float | None:
+    if v is None:
+        return None
+    v = float(v)
+    return None if np.isnan(v) else v
