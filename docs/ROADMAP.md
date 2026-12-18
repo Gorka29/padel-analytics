@@ -1392,7 +1392,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Resultado (2026-12-18): veredicto «viable»** (ver `docs/progress/T-141.md`): método del TL, validación cruzada
   dejando fuera un torneo, F1 micro 0,9101 (IC95 0,8997-0,9200), peor torneo FINLAND 0,8666; línea base sin entrenar
   0,9036 (IC95 0,8937-0,9129). Lectura con tolerancia de ventana (mediana 0,371 s, p90 0,551 s): el criterio mide
-  «golpe dentro de su ventana ±50 ms», no el instante exacto.
+  «golpe dentro de su ventana ±50 ms», no el instante exacto. **Límites de la conclusión:** no hay referencia de azar
+  medida (las ventanas ±50 ms cubren hasta ~1/3 del audio); la línea base sin entrenar ya pasa la regla y la diferencia
+  método−línea base (+0,0065) no está contrastada; el IC95 es por rally y no recoge la varianza entre torneos (F1 por
+  torneo 0,867-0,938); no vale para el instante exacto ni para nuestra pista.
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
   la tolerancia usada) y de nuestra grabación. Las cifras de PadelOptic (91 % «quién golpea») y de Padel Video
