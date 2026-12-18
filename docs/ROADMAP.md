@@ -1318,7 +1318,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [~] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+- [x] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  **Enmienda 2026-12-18 (decisión del usuario, HUMAN-DECISION en el PR de este cambio):** el congelado del manifiesto
+  `PV-main@v1` sale de (d) y pasa a T-134 (primer paso de esa tarea, que necesita antes etiquetas de jugadores de la
+  cámara principal); el resto de (d) está hecho (#209: descarga verificada con SHA-256 en `pc3080` y entrada en
+  `research/inventory/datasets.json`), igual que (a), (b) y (c) (#207). Con esto T-272 queda cerrada.
   Estado 2026-12-18 (noche): (a), (b), (c) hechos y la descarga de (d) cerrada: `pc3080.py fetch-data --dest
   padelvic/main/panasonic_final.mp4` midió 5 604 044 286 bytes y SHA-256 `a7ef1bdd…ce649` (igual que el orquestador),
   anotados con origen y licencia en `research/inventory/datasets.json` (`tests/test_padelvic_inventory.py`). BLOQUEADO
@@ -1353,9 +1357,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   descargado en el PC con su SHA-256 anotado en `research/inventory/datasets.json` y el manifiesto congelado con la
   herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
   motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
-- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu
+- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu #human
   Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
-  Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
+  **Primer paso (PO, 2026-12-18, decisión del usuario al cerrar T-272):** el congelado de `PV-main@v1` (sale de
+  T-272 (d)) necesita antes etiquetas de jugadores de la cámara principal: la herramienta de T-131 exige `labels` no
+  vacío por clip y PadelVic no las publica (sólo mocap BVH de un jugador y posiciones de un tracker experimental, que
+  no son verdad terreno). Dos caminos, a decidir por el usuario cuando T-134 entre a trabajarse (por eso `#human`):
+  (i) etiquetar un tramo de la cámara principal en CVAT según `CVAT_LABELING_SPEC.md`; (ii) derivarlas del mocap BVH
+  proyectado con la calibración de la cámara. Sin etiquetas, T-134 no congela `PV-main@v1` ni mide en PadelVic. El
+  vídeo ya está en `pc3080` con SHA-256 verificado (#209).
+  Primer paso original (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
