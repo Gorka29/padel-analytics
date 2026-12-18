@@ -771,7 +771,13 @@
      "device": "Panasonic AG-UX180",
      "res": "3840x2160 (publicado 3626x1960)",
      "fps": 50,
-     "size_gb": 5.2
+     "size_gb": 5.2,
+     "measured": {
+      "res": "3626x1960",
+      "fps": 50.0,
+      "frames": 219402
+     },
+     "measured_evidence": "medido por el orquestador con OpenCV en pc3080 (T-272)"
     },
     {
      "name": "second",
@@ -805,6 +811,16 @@
    "annotations": "Mocap BVH de un jugador; CSV con posiciones GT en clips sintéticos. Sin etiquetas de pelota oficiales (padel_analyzer etiquetó a mano ~52 visibles en test).",
    "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club",
    "files": [
+    {
+     "name": "panasonic_final.mp4",
+     "role": "video",
+     "camera": "main",
+     "url": "https://www.dropbox.com/scl/fi/hrzytt71wc92zaq8oq0fh/panasonic_final.mp4?rlkey=vhj3rp9xbmxhemmx24bkfnu55&dl=0",
+     "bytes": 5604044286,
+     "sha256": "a7ef1bddc53a2e02c81067be34aa36b320600dbdafff9969c0f4813c954ce649",
+     "sha256_evidence": "medido en pc3080 (T-272); PadelVic no publica hashes",
+     "license": "sólo investigación (README oficial de PadelVic)"
+    },
     {
      "name": "bvh.zip",
      "role": "mocap",
