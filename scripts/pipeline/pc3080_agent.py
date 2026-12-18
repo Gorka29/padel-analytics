@@ -122,6 +122,9 @@ def sync_repo(job: dict) -> Path:
     return repo
 
 
+EXTRAS = "gpu,mlops"  # T-140: `train` registra en MLflow; cambiar los extras pide --install igual que pyproject
+
+
 def ensure_install(job: dict, repo: Path, pip_cmd) -> None:
     pyproject = repo / "pyproject.toml"
     if not pyproject.is_file():
@@ -129,7 +132,7 @@ def ensure_install(job: dict, repo: Path, pip_cmd) -> None:
     digest = hashlib.sha256(pyproject.read_bytes()).hexdigest()
     state = Path(job["base_dir"]) / "installed.json"
     if job.get("install"):
-        cmd = [*(pip_cmd or [job["python"], "-m", "pip"]), "install", "-e", f"{repo}[gpu]"]
+        cmd = [*(pip_cmd or [job["python"], "-m", "pip"]), "install", "-e", f"{repo}[{EXTRAS}]"]
         sys.stdout.flush()
         try:
             rc = subprocess.run(cmd, check=False).returncode
@@ -137,14 +140,17 @@ def ensure_install(job: dict, repo: Path, pip_cmd) -> None:
             raise Prepare(f"pip no se pudo ejecutar: {e}") from e
         if rc != 0:
             raise Prepare(f"pip install falló (código {rc})")
-        state.write_text(json.dumps({"pyproject_sha256": digest}), encoding="utf-8")
+        state.write_text(json.dumps({"pyproject_sha256": digest, "extras": EXTRAS}), encoding="utf-8")
         return
     try:
-        have = json.loads(state.read_text(encoding="utf-8")).get("pyproject_sha256")
-    except (OSError, ValueError):
-        have = None
-    if have != digest:
-        raise Prepare("pyproject.toml cambió (o no hay instalación registrada): relanza con --install")
+        saved = json.loads(state.read_text(encoding="utf-8"))
+        have, extras = saved.get("pyproject_sha256"), saved.get("extras")
+    except (OSError, ValueError, AttributeError):
+        have = extras = None
+    if have != digest or extras != EXTRAS:
+        raise Prepare(
+            "pyproject.toml o los extras instalados cambiaron (o no hay instalación registrada): relanza con --install"
+        )
 
 
 def _padel_exe(job: dict) -> list[str]:
