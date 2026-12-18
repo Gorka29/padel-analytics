@@ -226,6 +226,22 @@ def get_spec(name: str) -> Spec:
         raise ValueError(f"modelo desconocido {name!r} (candidatos: {', '.join(SPECS)})") from None
 
 
+def small_box_init(net, decay: float = 0.7) -> None:
+    """Sesgo de la rama de cajas de YOLO para que las cajas iniciales midan ≈ 1 paso (8 px a P3) por lado.
+
+    Sin preentrenar (C3) y con una pelota de ≈ 7 px, las cajas iniciales de Ultralytics (≈ 7,5 pasos por lado) tienen un
+    CIoU ≤ 0 con la caja real: el asignador no encuentra ningún positivo (`box_loss = dfl_loss = 0`, medido) y la red nunca
+    arranca. Con el sesgo `−decay·k` en el bin `k` de la DFL, la distancia esperada es ≈ 1 bin. Es una inicialización, no
+    toca la pérdida ni sus hiperparámetros."""
+    import torch
+
+    head = net.model[-1]
+    for branch in head.cv2:
+        conv = branch[-1]
+        with torch.no_grad():
+            conv.bias.view(4, head.reg_max)[:] = -decay * torch.arange(head.reg_max, dtype=conv.bias.dtype)
+
+
 def build_net(spec: Spec):
     """Red sin pesos preentrenados. YOLO: `DetectionModel` desde `yolo11s.yaml` con 1 clase (C3: no se carga ningún `.pt`)."""
     if spec.kind == "yolo":
@@ -236,5 +252,6 @@ def build_net(spec: Spec):
         net = DetectionModel("yolo11s.yaml", ch=3, nc=1, verbose=False)
         net.args = get_cfg(DEFAULT_CFG)  # hiperparámetros de pérdida por defecto de Ultralytics
         net.names = {0: "ball"}
+        small_box_init(net)
         return net
     return build_model(spec.kind, spec.in_channels)

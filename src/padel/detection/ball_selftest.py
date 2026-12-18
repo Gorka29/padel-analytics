@@ -149,6 +149,10 @@ def _f1_at(spec: Spec, net, cache, gt, idx, device, tol_px: float = 4.0) -> tupl
         ok = [c for c in cands[int(t)] if c[2] >= thr]
         pred.append(None if not ok else max(ok, key=lambda c: c[2])[:2])
     f1 = float(b03.split_counts([lst[int(t)] for t in idx], pred, cache.src_size[1], tol_px)["all"]["f1"] or 0.0)
+    err = [float(np.hypot(p[0] - lst[int(t)][0], p[1] - lst[int(t)][1])) for t, p in zip(idx, pred, strict=True)
+           if p is not None and lst[int(t)] is not None]
+    _f1_at.last_error = {"n_pred": len(err), "median_px": float(np.median(err)) if err else None,
+                         "p90_px": float(np.percentile(err, 90)) if err else None}
     return f1, max((c[2] for t in idx for c in cands[int(t)]), default=0.0)
 
 
@@ -206,7 +210,7 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
                 if step % 50 == 0 or step >= steps:
                     f1, top = _f1_at(spec, ema.ema if ema else net, cache, gt, idx, device)
                     net.train()
-                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3)))
+                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3), dict(_f1_at.last_error)))
                     if f1 >= 0.95 or step >= steps:
                         stop = True
                         break
