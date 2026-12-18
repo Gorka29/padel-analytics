@@ -48,6 +48,7 @@ JPEG_QUALITY = 95
 BG_EVERY = 300  # un fotograma cada 10 s a 30 fps
 BYTES_PER_FRAME = 230_000  # estimación para comprobar el espacio libre
 BATCHES = (16, 8, 4, 2)
+VRAM_FIT = 0.95  # un lote «cabe» si su pico es ≤ 95 % de la VRAM física
 MAX_EPOCHS = 30
 PATIENCE = 5
 MAX_WALL_H = 12.0
@@ -328,6 +329,12 @@ def probe(spec: Spec, data: str | Path, fold: str, out: str | Path, *, seed: int
             if amp:
                 torch.cuda.synchronize()
             peak = torch.cuda.max_memory_allocated() / 2**20 if amp else None
+            total = torch.cuda.get_device_properties(0).total_memory / 2**20 if amp else None
+            if peak is not None and peak > VRAM_FIT * total:
+                # Windows (WDDM) deja pasar de la VRAM física usando memoria compartida del sistema: no hay OOM
+                # pero el entrenamiento es inviable; se mide el pico y se descarta como si no cupiera
+                tried.append({"batch": b, "ok": False, "reason": f"pico {peak:.0f} MB > {VRAM_FIT:.0%} de {total:.0f} MB"})
+                continue
             tried.append({"batch": b, "ok": True, "vram_peak_mb": peak})
             chosen = b
             break
@@ -350,14 +357,21 @@ def probe(spec: Spec, data: str | Path, fold: str, out: str | Path, *, seed: int
 
 # --- entrenamiento -------------------------------------------------------------------------------------------------
 class _MlflowRun:
-    """Registro en MLflow (almacén de ficheros en `{data}/b03/mlruns`). Sin `mlflow` importable falla antes de entrenar."""
+    """Registro en MLflow con una base SQLite en `{data}/b03/mlflow.db` (MLflow 3 ya no admite el almacén de ficheros:
+    «maintenance mode», medido en `pc3080`). Sin `mlflow` importable falla antes de entrenar."""
 
     def __init__(self, data: Path, run_id: str | None, name: str, params: dict[str, Any], tags: dict[str, str]):
         import mlflow  # ImportError → `train` no empieza
 
         self.m = mlflow
-        mlflow.set_tracking_uri((data / "b03" / "mlruns").resolve().as_uri())
-        mlflow.set_experiment("B-03")
+        root = (data / "b03").resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        mlflow.set_tracking_uri("sqlite:///" + (root / "mlflow.db").as_posix())
+        exp = mlflow.get_experiment_by_name("B-03")
+        # artefactos fuera del repo (por defecto irían a `./mlruns` del directorio de trabajo)
+        exp_id = exp.experiment_id if exp else mlflow.create_experiment(
+            "B-03", artifact_location=(root / "mlartifacts").as_uri())
+        mlflow.set_experiment(experiment_id=exp_id)
         if run_id:
             run = mlflow.start_run(run_id=run_id)
         else:

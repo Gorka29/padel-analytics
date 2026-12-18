@@ -142,8 +142,18 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 | `2022_BCN_FinalM_1.mp4` | `1ec35c94ce13ad7f1a53fb75e303973500bb86a3c515b35c31d142590f096caa` |
 | `2022_BCN_FinalF_1_sample.mp4` | `6f9e0959f07d021f42f9d68eb6fcea041f6b16bff68a5bee058ef55c628ca990` |
 
-  Pendiente (T-140): comparar `labels/` de 14653706 con `labels.zip` de 17020011 (SHA-256 de `*_ball.json` en
-  14653706: F `e2de44ab…1cafc6`, M `069bccb3…3f7d92`) y comprobar la alineación con unos fotogramas.
+  **Comparación y alineación medidas en T-140 (2026-12-18, `pc3080`; cifras en `benchmarks/b03/data_check.json` y
+  `gt_check_*.json`):**
+  - Los tres tipos de etiqueta que están en las dos versiones (`*_ball.json`, `*_pose.json`, `*_shots.csv`) son
+    **idénticos byte a byte** (mismo SHA-256: F `*_ball.json` `e2de44ab…1cafc6`, M `069bccb3…3f7d92`); `*_homography.json`
+    sólo está en 17020011. Se usa la GT de 17020011 (la regla de elección da igual al ser idénticas).
+  - Vídeos: SHA-256 igual a la tabla de arriba, 1920×1080, 30,0 fps y **45 934 y 53 953 fotogramas por decodificación
+    secuencial completa** con OpenCV.
+  - Alineación (`b03 check-gt`: pico de la doble diferencia temporal dentro de la caja GT ampliada 3 px, con control de
+    desfase): F `hit(0)` = 0,803 y `med(0)` = 3,48 px con 300 fotogramas (10 tramos de 30), y los desfases ±1, ±2, ±5, ±15 dan
+    `hit` ≤ 0,15 y `med` ≥ 18 px; M `hit(0)` = 0,808 y `med(0)` = 3,52 px con **120** fotogramas: los tramos 4–9 del clip M
+    no tienen ningún fotograma con pelota etiquetada en `t−2`, `t` y `t+2` y movimiento ≥ 12 px, así que la comprobación de M
+    sólo cubre el primer 40 % del clip. Los dos clips pasan los umbrales (fijados antes de medir).
   Uso: sólo investigación (fotogramas de TV con derechos); nada al repo y modelos `research_only` (`LICENSE_AUDIT.md`).
 - **Uso recomendado:**
   - preentrenamiento de pelota y pose;

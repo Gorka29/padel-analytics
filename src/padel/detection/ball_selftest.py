@@ -7,6 +7,7 @@ Los tests `@pytest.mark.gpu` (`tests/test_ball_models_gpu.py`) llaman a las mism
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import tempfile
@@ -232,7 +233,7 @@ def sc_gpu4(device, tmp: Path, kind: str = "wasb") -> dict[str, Any]:
     clip = make_clip(tmp, "Rs_1", n=240, seed=5)
     kw = {"gt_path": clip["gt"], "gt_check": clip["check"], "manifest_path": clip["manifest"], "clip": "Rs_1",
           "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": 4,
-          "use_mlflow": False, "deterministic": True}
+          "use_mlflow": importlib.util.find_spec("mlflow") is not None, "deterministic": True}
     runs = {}
     for name in ("seguido", "cortado"):
         d, out = tmp / name, tmp / f"out_{name}"
@@ -250,10 +251,12 @@ def sc_gpu4(device, tmp: Path, kind: str = "wasb") -> dict[str, Any]:
     diff = max(float(np.abs(ta[k].astype(np.float64) - tb[k].astype(np.float64)).max()) for k in ta if ta[k].dtype.kind == "f")
     pts = [p for p in tmp.rglob("*.pt")]
     card = (runs["cortado"] / (bt.WEIGHTS + ".card.json")).is_file()
-    good = diff <= 1e-6 and not pts and card and set(ta) == set(tb)
+    run_id = json.loads((tmp / "out_cortado" / "train_status.json").read_text())["mlflow_run_id"]
+    ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
+    good = diff <= 1e-6 and not pts and card and set(ta) == set(tb) and ml_ok
     del torch
     return {"ok": bool(good), "max_abs_diff": diff, "pt_files": [p.name for p in pts], "card": card,
-            "model": spec.name}
+            "model": spec.name, "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
 
 
 def cmd_selftest(a) -> int:

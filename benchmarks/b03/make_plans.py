@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+REV = "r2"
 MODELS = ["wasb@288x512", "tracknetv2@288x512", "yolo11s@1280", "tracknetv2bg@288x512", "wasb@576x1024"]
 VIDEO = "{data}/pt100/2022_BCN_%s.mp4"
 GT = "{data}/pt100/z17020011/labels/2022_BCN_%s_ball.json"
@@ -61,7 +62,9 @@ def plan(name: str, fold: str, models: list[str], seed: int) -> dict:
 def main() -> None:
     out = Path(__file__).parent / "plans"
     out.mkdir(exist_ok=True)
-    plans = {"fm": plan("fm", "FM", MODELS, 0), "mf": plan("mf", "MF", MODELS, 0)}
+    # `REV` forma parte del nombre del plan (y de los marcadores de reanudación del PC): se sube al corregir un paso que
+    # ya salió `done` con un defecto (r2: la sonda dejaba pasar lotes que desbordaban a la memoria compartida)
+    plans = {"fm": plan(f"fm-{REV}", "FM", MODELS, 0), "mf": plan(f"mf-{REV}", "MF", MODELS, 0)}
     for name, p in plans.items():
         (out / f"{name}.json").write_text(json.dumps(p, indent=1) + "\n", encoding="utf-8")
 
