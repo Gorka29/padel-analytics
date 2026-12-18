@@ -139,3 +139,28 @@ def test_referencia_centro_mas_menos_50ms():
 )
 def test_sc11_veredicto_en_la_frontera(f1, lo, groups, expected):
     assert verdict(f1, lo, groups) == expected
+
+
+def _result_with_counts(per_rally):
+    """RallyData/LotoResult con contadores fijos: 2 torneos, rallies idénticos salvo el último."""
+    c, w, _ = synth_cache(1, True)
+    rallies = [RallyData(f"r{i}", "G" if i % 2 == 0 else "H", w, c) for i in range(len(per_rally))]
+    res = LotoResult("m", {r.rally_id: np.zeros(0) for r in rallies},
+                     {r.rally_id: tuple(k) for r, k in zip(rallies, per_rally, strict=True)}, {})
+    return rallies, res
+
+
+def test_veredicto_con_valores_sin_redondear_en_la_frontera():
+    from padel.audio.protocol import verdict_from_result
+
+    # 20 rallies: TP 17000, FP+FN 6001 -> F1 = 0,849979 (se redondea a 0,8500 pero NO alcanza 0,85)
+    rows = [(850, 150, 150)] * 19 + [(850, 150, 151)]
+    rallies, res = _result_with_counts(rows)
+    s = summarize(rallies, res, n_boot=50)
+    assert s["total"]["f1"] == 0.85  # el redondeo a 4 decimales lo deja en la frontera
+    assert verdict(s["total"]["f1"], 0.84, [0.85, 0.85]) == "viable"  # el bug: con el valor redondeado pasa
+    out = verdict_from_result(rallies, res, n_boot=50)
+    assert out["f1"] < 0.85 and out["label"] == "no viable aún"
+    # 6000 exactos: F1 = 0,85 y sí es viable
+    rallies, res = _result_with_counts([(850, 150, 150)] * 20)
+    assert verdict_from_result(rallies, res, n_boot=50)["label"] == "viable"

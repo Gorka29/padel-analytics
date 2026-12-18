@@ -136,6 +136,32 @@ def test_sc13_out_dentro_del_repo_ignorado_se_admite(ev):
     ev.check_out_path(ROOT / "datasets" / "decorte" / "out")  # no lanza
 
 
+def test_clip_sin_audio_cuenta_como_fallo_y_sus_ventanas_son_fn(ev, tmp_path, monkeypatch):
+    import json
+
+    from padel.audio.decode import AudioError
+
+    data = _write_data(ev, tmp_path / "d")
+    bad = next(iter(ev.WINS))
+    ok_stage1 = ev.stage1
+
+    def stage1(path, sha, cache_dir, tag):
+        if Path(path).name == bad:
+            raise AudioError("sin stream de audio")
+        return ok_stage1(path, sha, cache_dir, tag)
+
+    monkeypatch.setattr(ev, "stage1", stage1)
+    assert _run(ev, data, tmp_path / "o") == 0
+    res = json.loads((tmp_path / "o" / "t141_eval.json").read_text())
+    n_bad = len(ev.WINS[bad])
+    n_all = sum(len(w) for w in ev.WINS.values())
+    assert res["data"]["failed_clips"] == 1
+    for k in ("method", "baseline"):
+        t = res[k]["total"]
+        assert t["n_hits"] == n_all and t["tp"] + t["fn"] == n_all  # no se salta en silencio
+        assert t["fn"] >= n_bad and t["tp"] <= n_all - n_bad  # sus ventanas son FN seguras
+
+
 def test_schema_imprime_cabeceras_y_tipos_sin_valores(ev, tmp_path, capsys):
     data = _write_data(ev, tmp_path / "d")
     assert ev.main(["--data", str(data), "--schema"]) == 0

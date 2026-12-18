@@ -190,6 +190,22 @@ def summarize(rallies: Sequence[RallyData], res: LotoResult, n_boot: int = N_BOO
     return out
 
 
+def verdict_from_result(rallies: Sequence[RallyData], res: LotoResult, n_boot: int = N_BOOTSTRAP,
+                        seed: int = 0) -> dict:
+    """Veredicto con los valores SIN redondear (el redondeo a 4 decimales es sólo para el JSON)."""
+    ids = [r.rally_id for r in rallies]
+    arr = np.array([res.counts[i] for i in ids], dtype=float).reshape(-1, 3)
+    _, sums = group_sums(arr, ids)
+    f1 = f1_from_counts(arr.sum(axis=0))
+    ci = bootstrap_ci(sums, f1_from_counts, n_boot=n_boot, seed=seed)
+    per_group = {}
+    for g in _groups(rallies):
+        sel = [k for k, r in enumerate(rallies) if r.group == g]
+        per_group[g] = f1_from_counts(arr[sel].sum(axis=0))
+    label = verdict(f1, None if ci is None else ci[0], list(per_group.values()))
+    return {"label": label, "f1": f1, "ci95_lo": None if ci is None else ci[0], "per_group_f1": per_group}
+
+
 def to_json(obj) -> str:
     """Serialización determinista: claves ordenadas, sin NaN."""
     return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False)

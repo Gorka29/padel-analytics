@@ -42,7 +42,7 @@ from padel.audio.protocol import (
     reference_center,
     summarize,
     to_json,
-    verdict,
+    verdict_from_result,
 )
 from padel.bench.windows import match_windows
 
@@ -375,10 +375,9 @@ def run(data: Path, out_dir: Path, cache_dir: Path, n_boot: int) -> tuple[dict, 
     widths = [e - s for w in hits.values() for s, e in w]
     gf1 = {g: v["f1"] for g, v in sm["per_group"].items()}
     ci = sm["total"]["f1_ci95"]
-    label = verdict(sm["total"]["f1"], None if ci is None else ci[0], list(gf1.values()))
+    label = verdict_from_result(rallies, meth, n_boot)["label"]  # sin redondear: el redondeo es sólo del JSON
     worst = min(sm["per_group"].items(), key=lambda kv: (kv[1]["f1"] if kv[1]["f1"] is not None else -1.0, kv[0]))
     wb = worst[1]
-    base_ci = sb["total"]["f1_ci95"]
     result = {
         "schema_version": 1,
         "tol_s": TOL_S,
@@ -401,8 +400,7 @@ def run(data: Path, out_dir: Path, cache_dir: Path, n_boot: int) -> tuple[dict, 
             "worst_group": {"group": worst[0], "f1": wb["f1"], "precision": wb["precision"], "recall": wb["recall"],
                             "dominant_error": "falsos positivos" if (wb["precision"] or 0) < (wb["recall"] or 0)
                             else "falsos negativos"},
-            "baseline_label": verdict(sb["total"]["f1"], None if base_ci is None else base_ci[0],
-                                      [v["f1"] for v in sb["per_group"].values()]),
+            "baseline_label": verdict_from_result(rallies, base, n_boot)["label"],
         },
         "diagnostics": {"method": diagnostics(rallies, meth, TOL_S, meta),
                         "baseline": diagnostics(rallies, base, TOL_S, meta)},
