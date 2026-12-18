@@ -1,0 +1,56 @@
+"""`scp` falso (T-272). Registra el argv en JSONL en `$FAKE_LOG`; copia `host:ruta` <-> local (con `-r`).
+Modo `$FAKE_SCP_MODE`: `down` (255), `fail` (1); si no, copia."""
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({"tool": "scp", "argv": argv}) + "\n")
+
+recursive, pos, i = False, [], 0
+while i < len(argv):
+    a = argv[i]
+    if a in ("-o", "-i", "-P"):
+        i += 2
+    elif a == "--":
+        pos += argv[i + 1:]
+        break
+    elif a.startswith("-"):
+        recursive = recursive or "r" in a
+        i += 1
+    else:
+        pos.append(a)
+        i += 1
+mode = os.environ.get("FAKE_SCP_MODE", "copy")
+if mode == "down":
+    print("ssh: connect to host x port 22: Connection timed out", file=sys.stderr)
+    sys.exit(255)
+if mode == "fail":
+    print("scp: fallo simulado", file=sys.stderr)
+    sys.exit(1)
+
+
+def local(p: str) -> str:
+    return p.split(":", 1)[1] if ":" in p and not p.startswith("/") else p
+
+
+*sources, dest = pos
+d = Path(local(dest))
+for s in sources:
+    src = Path(local(s))
+    if not src.exists():
+        print(f"scp: {src.name}: No such file or directory", file=sys.stderr)
+        sys.exit(1)
+    if src.is_dir():
+        if not recursive:
+            print("scp: not a regular file", file=sys.stderr)
+            sys.exit(1)
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, d / src.name, dirs_exist_ok=True)
+    else:
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, d / src.name)

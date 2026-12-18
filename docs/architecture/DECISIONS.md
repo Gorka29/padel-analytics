@@ -822,10 +822,29 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Evidencia:** sondas del diseño en `docs/designs/T-270.md` (jugadores +0,21 cm frente a `k1 = 0`, control sin
   corregir 30 cm; botes 2,08 frente a 1,69 cm con el mismo recall; B-02 nivel medio con el mismo IDF1 en 5 semillas).
 
-## ADR-035 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
+## ADR-035 — Golpes por audio: módulo `padel.audio` del lado detect, flujo espectral + regresión logística en numpy (T-141)
 
-- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Si al integrar `main`
-  el número está ocupado, se renumera.)
+- **Estado:** aceptada (diseño T-141, 2026-12-18). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** B-05 pide medir si el audio da los instantes de golpe (Decorte, 11 torneos con audio) sin GPU y sin
+  dependencias nuevas, como fuente para T-021/T-026.
+- **Decisión:** `padel.audio` (numpy/scipy) es una pieza de la etapa detect que corre en CPU: decodifica el audio con
+  el binario `ffmpeg` (ADR-014) alineado al tiempo del vídeo; `analytics`/`tracking` no lo importan. Método: candidatos
+  por flujo espectral logarítmico normalizado por clip y un clasificador logístico (IRLS con L2) sobre rasgos relativos
+  del candidato (bandas, centroide, ataque, caída, cola, cresta, vecinos); línea base sin entrenamiento = el mismo flujo
+  con umbral y refractario elegidos en entrenamiento. Métrica de ventanas uno a uno con cardinalidad máxima por rally
+  (`padel.bench.windows`). Audio sintético con señuelos (`padel.sim_audio`) sólo para tests.
+- **Alternativas descartadas:** librosa/madmom o una red (dependencias nuevas, y madmom con licencia no comercial en sus
+  modelos); GBM (fuera de numpy/scipy); desfase global aprendido (no aporta con TP = ventana ±50 ms).
+- **Consecuencias:** los modelos entrenados con Decorte son `research_only` y no entran en el repo; si el veredicto
+  es «viable», escribir golpes por audio en `detections.jsonl` es otra tarea (campo opcional, con migración y test).
+- **Cómo revertirla:** borrar `padel.audio`, `padel.sim_audio`, `padel.bench.windows` y sus tests; nada más depende de
+  ellos.
+- **Evidencia:** escenarios SC1–SC16 de `docs/designs/T-141.md` y el diario `docs/progress/T-141.md`.
+
+## ADR-036 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
+
+- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 al
+  integrar `main`, que ya usa ADR-035 para T-141.)
 - **Contexto:** B-03 entrena 5–6 detectores de pelota en el PC de la 3080, sólo alcanzable por el runner síncrono de
   T-272 (un trabajo a la vez, cerrojo en el PC). Un paso del repartidor no pasa de `STEP_MAX` (4 h, ADR-023) y un
   entrenamiento puede durar más. Sin dependencias nuevas y sin pickle (ADR-007, «Carga de pesos»). Los umbrales y el

@@ -252,6 +252,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — `src/padel/clips.py`, `video.py` (`count_frames`), `docs/architecture/rally_clips.md`; T-264, ADR-030. —
   Violación: `-c copy`, un fps a fuego o tomado del informe, un clip cuyo número de fotogramas no casa con su índice,
   `cut: true` sin todos los clips, la ruta de salida o la hora en el índice, o `analytics` que abre vídeo.
+- **Golpes por audio** — `padel.audio` es del lado detect aunque corra en CPU: decodifica con el binario `ffmpeg`
+  (ADR-014, argv en lista) y `analytics`/`tracking` nunca lo importan. Tiempo del audio = tiempo del vídeo (0 = primer
+  fotograma, con el `start_time` de los streams aplicado); STFT, refractarios y ventanas en segundos, convertidos con la
+  frecuencia de muestreo. Un clip sin audio es un error con causa (sus golpes, FN contados), nunca un array vacío. La
+  métrica de ventanas (`padel.bench.windows`) empareja uno a uno con cardinalidad máxima y por rally. Con datos
+  externos, umbrales, refractarios y pesos sólo se eligen con los grupos de entrenamiento (en Decorte, el torneo); lo
+  entrenado con Decorte es `research_only` y vive fuera del árbol versionado. `padel.audio` no importa `padel.sim` ni
+  `padel.sim_audio`. — `src/padel/audio/`, `src/padel/bench/windows.py`; T-141, ADR-035. — Violación: `analytics` que
+  importa `padel.audio`, un refractario en muestras o fotogramas fijos, un desfase de stream ignorado, un clip sin
+  audio que se salta en silencio, un emparejamiento voraz o entre rallies, un umbral elegido con el torneo de test o
+  un modelo o etiqueta de Decorte en el repo.
 - **Verdad de simulación aparte** — la verdad terreno de un rally simulado viaja en `meta["sim_truth"]` de
   `detections.jsonl` (`Rally.to_meta()`) y sólo la leen tests y scripts de evaluación; el análisis nunca la lee ni
   se ramifica por su presencia. — `src/padel/sim.py`, T-020. — Violación: un módulo de `src/padel/` (fuera de
@@ -289,7 +300,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   código de entrenamiento rechaza clips del split `test` antes de leer nada y el resultado guarda la huella (SHA-256)
   de los índices de entrenamiento y validación, que la puntuación vuelve a comprobar. Las constantes que no se
   aprenden (p. ej. las del tracker) se fijan antes de medir. — `padel.bench.b03`, `padel.detection.ball_train`;
-  T-140, ADR-035. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
+  T-140, ADR-036. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
   entrenamiento o validación.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
@@ -318,9 +329,22 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sólo el worker con `flock` sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su
   propio grupo de procesos para poder pararlo entero. Su comando no empieza hasta que `proc.json` está escrito con
   la identidad del proceso (hora de arranque y, en Linux, `boot_id`), y la recuperación de huérfanos sólo señala
-  un pgid/pid cuya identidad coincide con la grabada. — `src/padel/gpuq/`, ADR-016. — Violación: lanzar un
+  un pgid/pid cuya identidad coincide con la grabada. En el PC `pc3080` no hay `gpuq` (ADR-032): un trabajo a la
+  vez lo garantiza el cerrojo del agente (`agent.lock`, ver «Runner de `pc3080`»). — `src/padel/gpuq/`, ADR-016,
+  `scripts/pipeline/pc3080_agent.py`. — Violación: lanzar un
   entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock, un `Popen` sin
   `start_new_session` o enviar una señal a un pid/pgid leído de disco sin verificar su identidad.
+- **Runner de `pc3080`** — el bucle sólo llega al PC por `scripts/pipeline/pc3080.py` (nunca `ssh` directo):
+  `ssh`/`scp` con argv en lista y `shell=False`, una llamada por orden y sin reintentos; PC inaccesible, conexión
+  cortada o cerrojo tomado ⇒ código 75 con `blocked:` y el motivo. La orden remota sólo lleva fichas seguras
+  (`[A-Za-z0-9_.:\\/=+@-]`, sin comillas: igual en `cmd` y PowerShell); argv de la orden y rutas de datos viajan en
+  `job.json` y el agente los ejecuta en lista. El usuario va sólo en `-o User="…"`. Sólo se ejecuta `padel bench|detect`
+  (lista cerrada, comprobada en el Mac y en el PC). El código viaja como `git bundle` de `HEAD` y la orden sólo corre
+  con el repo del PC en ese SHA y `status --porcelain` vacío; nunca se instala nada sin `--install`. Ningún valor de
+  la configuración (host, usuario, rutas, clave) sale por la salida ni a un fichero del repo: se redacta. Un trabajo a
+  la vez por el cerrojo del agente. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
+  citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
+  usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h) y presupuesto
   diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
   parada) cabe en lo que queda del día; todo trabajo ejecutado,

@@ -720,7 +720,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   La implementación paralela de `auto/dev` (`padel.camera`, con supuestos de tobillo a 0,08 m y radio de
   apoyo de 0,20 m) se descartó al integrar. El criterio de esta tarea (4 cámaras sintéticas, rejilla 10×20)
   no se ha medido con la implementación de `main`: queda dentro de T-038.
-- [ ] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234, T-038) #data
+- [x] T-039 — Calibrar altura de tobillo y radio de apoyo con datos reales (deps: T-007, T-234, T-038) #data
   `#data` (PO, 2026-11-30): necesita PadelTracker100 y el mocap de PadelVic descargados; sin ellos no es abordable.
   Con PadelTracker100 (pose COCO-17 + posiciones en metros por fotograma, split por partido) y el mocap de
   PadelVic. Criterio: valores ajustados con IC95 y error del pie medido frente a la GT del partido de test,
@@ -751,6 +751,47 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `b_y = 20` ni con el `b_y` estimado, y los tests del
   tracker que fijan cifras exactas se vuelven a medir en la misma tarea, con la cifra de antes y la de después en el
   diario. Si no se cumple, la fusión sigue apagada y la medida queda anotada.
+  **Entra en el sprint 25 (PO, ampliación automática del 2026-12-17, fila 22c, con `--allow data`):** los datos son
+  públicos y los baja el equipo, sin GPU. Criterio aclarado para que sea medible:
+  (1) Datos: un script versionado en `scripts/research/` (como `pt100_fetch.py`; el único con red) baja el mocap BVH
+  de PadelVic del enlace de su README a `datasets/padelvic/` (ignorado por git), anota su SHA-256 y su tamaño en
+  `research/inventory/datasets.json` y sale con un código distinto de 0 (borrando el fichero) si el SHA-256 cambia
+  en una segunda ejecución. Las etiquetas de PT100 se bajan con `pt100_fetch.py` (SHA-256 ya en `datasets.json`).
+  Si el enlace pide sesión, ya no existe o no se puede bajar desde el bucle, la tarea queda `[~]` con la orden exacta
+  que debe ejecutar el usuario: no se sustituye el mocap por datos sintéticos.
+  (2) El mocap es de **un solo jugador**, así que no hay «bootstrap por sujeto»: en PadelVic el IC95 (de la altura del
+  tobillo, del radio de apoyo y de la diferencia de medianas con la fusión encendida y apagada) sale de un bootstrap
+  por bloques de fotogramas contiguos, igual que en PT100; el TL fija el tamaño del bloque en el diseño y el diario
+  anota el número de bloques. Lo demás del criterio y la regla para encender `fuse_bbox_base` no cambian.
+  **Resultado (2026-12-18, `docs/progress/T-039.md`):** mocap de PadelVic (28 tomas, 72,0 min, 144 bloques de 30 s):
+  altura del centro articular del tobillo 0,1456 m (IC95 0,1442–0,1469) y radio de apoyo 0,2364 m (IC95 0,2337–0,2391),
+  ninguno contiene el supuesto actual (0,08 y 0,02): constantes sin cambiar y dos tareas nuevas propuestas (A y B, abajo). Fusión
+  `fuse_bbox_base`: pasa las 4 celdas primarias de PadelVic (D entre −0,036 y −0,013 m, IC95 < 0) pero PT100 es
+  `no_informativa` (su caja sale de los keypoints): veredicto `no_decidible`, **sigue apagada**. Valores derivados de
+  PadelVic: research-only. Ronda de revisión: con un suelo alternativo (pie plano, fotogramas casi quietos) la altura baja a
+  0,1229 m (IC95 0,1215–0,1241), aún por encima de 0,08: el suelo del mocap pesa unos 0,023 m y es sesgo sistemático que el IC95 no recoge (los IC95 principal y alternativo son disjuntos; tampoco recogen la variación entre sujetos, hay uno solo). Las cifras de apoyo (0,1254 m con el suelo principal; 0,1031 m con el alternativo), SR5 y D3 (z = 0,145) son condicionales al suelo p1: la tarea A repite D3 con la altura del suelo alternativo (0,123 m). Fusión: en `default` satura el 97 % y equivale a la constante 0,095 m (diferencia de medianas 0,0000); en `corner` es peor que esa constante (+0,0144 m a 0 px), así que las 4 celdas del mocap miden sobre todo subir la altura, no la fusión: la tarea B compara `on` con el control constante / la altura ajustada.
+  **Tareas nuevas propuestas (sin alta: el alta lleva su incidencia Jira y su entrada en `docs/harness/jira_map.json`, que
+  el desarrollador no puede crear; `test_real_map_matches_roadmap` falla si se añaden como tareas sin ella; IDs
+  provisionales, el PO las da de alta con el ID siguiente):**
+  (A, «T-274») Decidir `ANKLE_HEIGHT` y `BODY_DEPTH` con la salida de un detector de pose real (deps: T-039, T-272)
+  #gpu #data. Sale de T-039 (SR9): el centro articular del tobillo del mocap está a 0,1456 m y el radio de apoyo es 0,2364 m, fuera
+  de los supuestos (0,08 y 0,02 m); con z = 0,145 m el error del pie del mocap baja de 0,145 a 0,030 m (mediana, cámara
+  por defecto, 0 px; D3 del diario). Pero el keypoint COCO 15/16 del detector (maléolo) no es el centro articular de
+  MVN y la caja de un detector no es la envolvente del mocap. Criterio: medir con YOLO-Pose (o el detector de B-03/B-04)
+  sobre los vídeos sintéticos de PadelVic con CSV de posiciones GT (renderizados del mocap) y, si hay, sobre vídeo
+  propio: la altura sobre el suelo del keypoint 15/16 y la distancia de la base del bbox al centro de los pies, cada
+  una con IC95 por bloques de fotogramas contiguos (bloque de 30 s, ADR-021) y el error del pie con la constante actual
+  y con la candidata. Si el IC95 de la candidata no contiene la actual y el error baja, el cambio de constante (y de los
+  tests con cifras exactas, p. ej. SC11 de T-038 y `sim`, que usa `ANKLE_HEIGHT` por defecto) lo fija el TL.
+  Licencia: PadelVic es research-only; los valores derivados se anotan así y se recalibran con datos propios antes
+  del SaaS.
+  (B, «T-275») Medir `fuse_bbox_base` con cajas y keypoints de un detector real (deps: T-039, A) #gpu #data. Sale de
+  T-039: en PT100 la caja sale de los keypoints (control de la caja = 1,0 en los dos clips) y la fusión no se
+  puede medir; en el mocap pasa las 4 celdas (D entre −0,036 y −0,013 m) con cajas sintéticas. Criterio: repetir la
+  regla de encendido de T-039 (`t039_calibrate.py`: mediana(on) < mediana(off), p95(on) ≤ p95(off), IC95 de D < 0, en
+  cada celda) con detecciones de un detector real (cajas independientes de los keypoints) sobre vídeo con GT del pie.
+  Si pasa en todas, siguen las tareas 6 y 7 del diseño de T-039 (keyword del tracker, `fuse_verdict` y B-02 sin empeorar
+  IDF1 ni intercambios, con `b_y` = 20 y estimado).
 - [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
@@ -1277,7 +1318,33 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+- [x] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  **Enmienda 2026-12-18 (decisión del usuario, HUMAN-DECISION en el PR de este cambio):** el congelado del manifiesto
+  `PV-main@v1` sale de (d) y pasa a T-134 (primer paso de esa tarea, que necesita antes etiquetas de jugadores de la
+  cámara principal); el resto de (d) está hecho (#209: descarga verificada con SHA-256 en `pc3080` y entrada en
+  `research/inventory/datasets.json`), igual que (a), (b) y (c) (#207). Con esto T-272 queda cerrada.
+  Estado 2026-12-18 (noche): (a), (b), (c) hechos y la descarga de (d) cerrada: `pc3080.py fetch-data --dest
+  padelvic/main/panasonic_final.mp4` midió 5 604 044 286 bytes y SHA-256 `a7ef1bdd…ce649` (igual que el orquestador),
+  anotados con origen y licencia en `research/inventory/datasets.json` (`tests/test_padelvic_inventory.py`). BLOQUEADO
+  sólo el congelado del manifiesto: la spec de T-131 exige `labels` no vacío por clip y PadelVic no publica etiquetas
+  de jugadores ni de pelota para la cámara principal (sólo mocap BVH de un jugador y CSV de clips sintéticos); no se
+  inventan etiquetas ni rangos. Propuesta al PO: tarea nueva para etiquetar la cámara principal (CVAT) o decidir si el
+  mocap BVH sirve de etiqueta; hasta entonces T-134 no tiene manifiesto `PV-main@v1`.
+  Estado 2026-12-18 (tarde; decisión y aprobación del usuario en el chat): (d) desbloqueado. La URL de la cámara
+  principal sale del README oficial de PadelVic (github.com/UPC-ViRVIG/PadelVic, tabla «Captured datasets», fila «Main
+  camera», enlace Dropbox `https://www.dropbox.com/scl/fi/hrzytt71wc92zaq8oq0fh/panasonic_final.mp4?rlkey=vhj3rp9xbmxhemmx24bkfnu55&dl=0`,
+  «3626x1960 version, 5.2 GB»; licencia del README: sólo investigación). Con aprobación del usuario ya está descargado
+  en el PC en `padelvic/main/panasonic_final.mp4` bajo `PC3080_DATA`. Comprobado en el PC por el orquestador:
+  5 604 044 286 bytes, SHA-256 `a7ef1bddc53a2e02c81067be34aa36b320600dbdafff9969c0f4813c954ce649` (certutil); OpenCV lo
+  abre: 3626x1960, 50,0 fps, 219 402 fotogramas. Queda de (d) para el desarrollador (sin volver a descargar): verificar
+  él mismo en el PC tamaño y SHA-256 con el runner `scripts/pipeline/pc3080.py` (no copiar estas cifras a ciegas),
+  anotar origen (URL del README), tamaño, SHA-256 y licencia en `research/inventory/datasets.json` y congelar el
+  manifiesto con la herramienta de T-131. Si el SHA-256 medido no coincide o el PC no responde, `[~]` con el motivo.
+  Historia (2026-12-17/18): hechas (a), (b) y (c) en el PC real (`pc3080.py check` ok, Python 3.12.4; `run --install --
+  padel bench env --host pc3080 --json`: código 0, `missing == []`, GPU «NVIDIA GeForce RTX 3080», CUDA 12.4, bundle de
+  4 358 076 bytes), después de que el usuario creara `configs/remote.env` con las claves `PC3080_*` en los tres
+  carriles. (d) estuvo bloqueado porque el bucle no pudo leer el README de PadelVic (`curl` y `gh api` piden
+  aprobación; el repo sólo tenía la URL de `bvh.zip`).
   Alta (2026-12-17, decisión del usuario, ADR-032). Sustituye a T-162 como dependencia de T-134 y T-140. Criterio:
   (a) un script versionado en `scripts/pipeline/` que el bucle lanza con `.venv/bin/python` (sin `ssh` directo):
   sincroniza el código del repo en el commit de cabeza a una carpeta del PC, ejecuta allí una orden (`padel bench …`
@@ -1290,9 +1357,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   descargado en el PC con su SHA-256 anotado en `research/inventory/datasets.json` y el manifiesto congelado con la
   herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
   motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
-- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu
+- [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu #human
   Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
-  Primer paso (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
+  **Primer paso (PO, 2026-12-18, decisión del usuario al cerrar T-272):** el congelado de `PV-main@v1` (sale de
+  T-272 (d)) necesita antes etiquetas de jugadores de la cámara principal: la herramienta de T-131 exige `labels` no
+  vacío por clip y PadelVic no las publica (sólo mocap BVH de un jugador y posiciones de un tracker experimental, que
+  no son verdad terreno). Dos caminos, a decidir por el usuario cuando T-134 entre a trabajarse (por eso `#human`):
+  (i) etiquetar un tramo de la cámara principal en CVAT según `CVAT_LABELING_SPEC.md`; (ii) derivarlas del mocap BVH
+  proyectado con la calibración de la cámara. Sin etiquetas, T-134 no congela `PV-main@v1` ni mide en PadelVic. El
+  vídeo ya está en `pc3080` con SHA-256 verificado (#209).
+  Primer paso original (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
@@ -1342,11 +1416,53 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
   (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
   T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
-- [ ] T-141 — B-05: golpes por audio frente a visión (deps: T-103, T-130) #data
+- [x] T-141 — B-05 (audio): instantes de golpe por audio en Decorte, sin visión (deps: T-103, T-130) #data
+  **Resultado (2026-12-18): veredicto «viable»** (ver `docs/progress/T-141.md`): método del TL, validación cruzada
+  dejando fuera un torneo, F1 micro 0,9101 (IC95 0,8997-0,9200), peor torneo FINLAND 0,8666; línea base sin entrenar
+  0,9036 (IC95 0,8937-0,9129). Lectura con tolerancia de ventana (mediana 0,371 s, p90 0,551 s): el criterio mide
+  «golpe dentro de su ventana ±50 ms», no el instante exacto. **Límites de la conclusión:** no hay referencia de azar
+  medida (las ventanas ±50 ms cubren hasta ~1/3 del audio); la línea base sin entrenar ya pasa la regla y la diferencia
+  método−línea base (+0,0065) no está contrastada; el IC95 es por rally y no recoge la varianza entre torneos (F1 por
+  torneo 0,867-0,938); no vale para el instante exacto ni para nuestra pista.
   Aportado por T-106 (PO, 2026-12-08): PT100 no sirve aquí (sin audio; sus golpes son ventanas alrededor del
   contacto, no el instante; sólo valen para el tipo, T-043). La GT de instante sale de Decorte (ventanas: se informa
   la tolerancia usada) y de nuestra grabación. Las cifras de PadelOptic (91 % «quién golpea») y de Padel Video
   Analyzer (F1 0,95 in-sample) no se citan como referencia ni como línea base.
+  **No entra en la ampliación del 2026-12-17 (PO, fila 22c):** la mitad de visión necesita detecciones de jugadores y
+  pelota sobre los vídeos de Decorte, es decir GPU, y el PC con la RTX 3080 espera a que el usuario cree
+  `configs/remote.env` (T-272 en `[~]`); la parte de «nuestra cámara» necesita una grabación propia con audio y los
+  instantes de golpe etiquetados por una persona (T-120/T-204). Propuesta para el próximo plan: dividirla en una tarea
+  de sólo audio sobre Decorte (CPU, F1 temporal ±50 ms con split por torneo) y la comparación con visión, detrás de T-272.
+  **División (PO, 2026-12-18, ampliación de la fila 22c):** T-141 se queda con la mitad de sólo audio sobre Decorte
+  (CPU, sin GPU ni grabación propia). La comparación con visión y con nuestra cámara pasa a la propuesta de abajo.
+  Criterio de aceptación:
+  (a) Datos: los 99 rallies y `metadata/` de Decorte se bajan con un script versionado a un directorio ignorado por git.
+  El SHA-256 de `metadata/rallies.csv` y `metadata/hits.csv` coincide con el de `research/inventory/datasets.json`
+  (si no, `[~]` y se para) y el de cada MP4 se anota. Si el enlace no se puede bajar desde el bucle, `[~]` con el
+  motivo. Licencia (T-153, ADR-006): ni audio, ni vídeo, ni etiquetas por golpe entran en el repo ni se publican; lo
+  entrenado con Decorte es `research_only`; el diario sólo lleva agregados.
+  (b) Tests en el gate, sin Decorte: audio sintético a 48 kHz con impactos en instantes conocidos sobre ruido de fondo
+  (más ruido impulsivo que no es golpe): con SNR del impacto ≥ 10 dB, F1 ≥ 0,95 a ±20 ms. La métrica empareja uno a
+  uno, comprobado con casos exactos (dos detecciones en la misma ventana = 1 TP + 1 FP; una detección entre dos
+  ventanas cuenta para una sola).
+  (c) Medida en Decorte: validación cruzada dejando fuera un torneo (11 pliegues; umbrales y cualquier ajuste sólo
+  con los torneos de entrenamiento). TP = detección dentro de la ventana anotada ampliada ±50 ms. Se informan
+  precisión, exhaustividad y F1 micro, en total y por torneo, con IC95 por bootstrap con el rally como bloque, y la
+  anchura de las ventanas (mediana y p90) para leer la tolerancia. Como referencia, la F1 con el centro de la ventana
+  ±50 ms. Línea base obligatoria: un detector de onsets sin entrenamiento (p. ej. flujo espectral con umbral elegido
+  en los torneos de entrenamiento), además del método que elija el TL. Los botes y los golpes al cristal no están
+  anotados: cuentan como FP y el diario lo dice al leer la precisión.
+  (d) Regla fijada antes de medir: el audio es «fuente de golpes viable» para T-021/T-026 si la F1 micro es ≥ 0,85,
+  el límite inferior de su IC95 ≥ 0,80 y ningún torneo baja de 0,70. Si no, «no viable aún», con el torneo y la causa
+  peores. La tarea se cierra con cualquiera de los dos veredictos.
+  (e) Coste: tiempo de CPU (no de pared, como en T-029) de los 55,5 min. Sin dependencia de ejecución nueva en el
+  núcleo (`numpy`/`scipy` y el ffmpeg que ya se usa); si hace falta otra, va en un extra opcional y pasa el gate de
+  licencias (`LICENSE_AUDIT.md`). Diario: `docs/progress/T-141.md`.
+  **Propuesta sin alta (B-05 visión):** necesita su incidencia Jira y su entrada en `docs/harness/jira_map.json`; se da
+  de alta con el ID siguiente en el próximo plan. Título: «golpes por visión frente a audio y fusión» (deps: T-141,
+  T-272 y el detector que elija el TL entre T-134 y T-140) #gpu #data. Usa detecciones de un detector real sobre los
+  rallies de Decorte en `pc3080`, con el protocolo de (c), para visión sola y para audio + visión. La parte de nuestra
+  cámara va detrás de T-120, con los instantes de golpe etiquetados por una persona.
 - [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
 
 - [x] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)

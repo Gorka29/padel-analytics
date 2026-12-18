@@ -771,7 +771,13 @@
      "device": "Panasonic AG-UX180",
      "res": "3840x2160 (publicado 3626x1960)",
      "fps": 50,
-     "size_gb": 5.2
+     "size_gb": 5.2,
+     "measured": {
+      "res": "3626x1960",
+      "fps": 50.0,
+      "frames": 219402
+     },
+     "measured_evidence": "medido por el orquestador con OpenCV en pc3080 (T-272)"
     },
     {
      "name": "second",
@@ -803,7 +809,169 @@
    "hosting": "Dropbox (enlaces en README)",
    "evidence": "verified",
    "annotations": "Mocap BVH de un jugador; CSV con posiciones GT en clips sintéticos. Sin etiquetas de pelota oficiales (padel_analyzer etiquetó a mano ~52 visibles en test).",
-   "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club"
+   "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club",
+   "files": [
+    {
+     "name": "panasonic_final.mp4",
+     "role": "video",
+     "camera": "main",
+     "url": "https://www.dropbox.com/scl/fi/hrzytt71wc92zaq8oq0fh/panasonic_final.mp4?rlkey=vhj3rp9xbmxhemmx24bkfnu55&dl=0",
+     "bytes": 5604044286,
+     "sha256": "a7ef1bddc53a2e02c81067be34aa36b320600dbdafff9969c0f4813c954ce649",
+     "sha256_evidence": "medido en pc3080 (T-272); PadelVic no publica hashes",
+     "license": "sólo investigación (README oficial de PadelVic)"
+    },
+    {
+     "name": "bvh.zip",
+     "role": "mocap",
+     "url": "https://www.dropbox.com/scl/fi/sl5hdlr6bal69v2acdbei/bvh.zip?rlkey=13ttllqg65ayoujhozpy75yzd&dl=0",
+     "bytes": 78248010,
+     "sha256": "ed42174adf9f41f524e9121e44568515018e63084c2e8c29be89b7da30947a75",
+     "sha256_evidence": "medido por scripts/research/padelvic_fetch.py (T-039); PadelVic no publica hashes",
+     "members": [
+      {
+       "bytes": 12949011,
+       "name": "bvh/padel_001.bvh",
+       "sha256": "db9b52a0753e68b747082dcc62b3fad563e21040831d68c8e56aeec4055ccd83"
+      },
+      {
+       "bytes": 8569929,
+       "name": "bvh/padel_002.bvh",
+       "sha256": "ccddd648e46726ee779fc2793de4402ef288d41a3152f2cd54167116f4099b32"
+      },
+      {
+       "bytes": 7557479,
+       "name": "bvh/padel_003.bvh",
+       "sha256": "b5577296d9ca2284351c3ff94822e727d354826c9d129be4c56fe0717fb76ff1"
+      },
+      {
+       "bytes": 3274765,
+       "name": "bvh/padel_004.bvh",
+       "sha256": "a992282ce351617f16b0c458b0b068876fc47497809ea7b68fcac9eecde331f7"
+      },
+      {
+       "bytes": 6975208,
+       "name": "bvh/padel_005.bvh",
+       "sha256": "3ab405d13518f41be9480c08eac503df3bccc6befd321a52f08d92cdc6421a83"
+      },
+      {
+       "bytes": 8501022,
+       "name": "bvh/padel_006.bvh",
+       "sha256": "d60fbbacc0a3835f287b58db18601a9708abd0522696de51d0d4cfadf236288c"
+      },
+      {
+       "bytes": 6034024,
+       "name": "bvh/padel_007.bvh",
+       "sha256": "27f2ab0c1ff1c352e35b29e44c5d1d72832400ea3485f67b85f8076abd20dbc5"
+      },
+      {
+       "bytes": 9519092,
+       "name": "bvh/padel_008.bvh",
+       "sha256": "d3be4da1fd893dfbe48dff25bb9681de9f7e4bd3e0fc06b40a9270fddfe20391"
+      },
+      {
+       "bytes": 6673591,
+       "name": "bvh/padel_009.bvh",
+       "sha256": "94f2590f72c6e5e84091d171044f140c8b0cd7c30bf81fe9e2df91e9bceeba64"
+      },
+      {
+       "bytes": 4325601,
+       "name": "bvh/padel_010.bvh",
+       "sha256": "434ecb1f41577bfea355ccd50e8ae4da4df0d0a38fb892c8e2581edf6a0b1c8f"
+      },
+      {
+       "bytes": 10510607,
+       "name": "bvh/padel_011.bvh",
+       "sha256": "49c95b8b8096a92bd4cb6160bbd2222644a74e6322540c45edbc8191148e9e90"
+      },
+      {
+       "bytes": 5805484,
+       "name": "bvh/padel_012.bvh",
+       "sha256": "606ade876c233208bd8ced351480c3c330ff49dd61d54452c75dd10ba9bb522b"
+      },
+      {
+       "bytes": 5983820,
+       "name": "bvh/padel_013.bvh",
+       "sha256": "1a9b7e8b174b1be830fa0199d35af4aac8b1697146a9f3b5fdde90156f8079ff"
+      },
+      {
+       "bytes": 8053946,
+       "name": "bvh/padel_014.bvh",
+       "sha256": "89886e9ab8b37168f3e0a7534b8103433cef78ef0eaf2cfbc42ab5d84a4a7093"
+      },
+      {
+       "bytes": 8439819,
+       "name": "bvh/padel_015.bvh",
+       "sha256": "08291424d76ead99d2c187efcf9d18a33ed13ffee05f1feb3d50920c49814e99"
+      },
+      {
+       "bytes": 3309868,
+       "name": "bvh/padel_015_betweengames.bvh",
+       "sha256": "347ff43f650acd9a12afb8f3072bbb7deb175a12a59cf4b9214107cf8d394f77"
+      },
+      {
+       "bytes": 10749955,
+       "name": "bvh/padel_016.bvh",
+       "sha256": "677fd2babe169c4c5fb6d082bb0a0b8adee8a3f9ce3dce3fe6a02fb6b59f1e12"
+      },
+      {
+       "bytes": 4711801,
+       "name": "bvh/padel_017.bvh",
+       "sha256": "1b35a6724a04207d3ad3d4120868d6adaff83e63606cb6f520f20850f11170cd"
+      },
+      {
+       "bytes": 5444548,
+       "name": "bvh/padel_018.bvh",
+       "sha256": "c32776b5ccc0239ff28b9fbfc4deecc84e46dfc9442b05aee0623bb444aface6"
+      },
+      {
+       "bytes": 3559271,
+       "name": "bvh/padel_019.bvh",
+       "sha256": "d0ff02bd92d5aa541594f869449ffb5307fc21e1e297155f45abf88d62859854"
+      },
+      {
+       "bytes": 6273559,
+       "name": "bvh/padel_020.bvh",
+       "sha256": "09fa00efdeb36151fc947ba48be8d2e0320c86b0ac8a8aba9e6bdd1082d59ba6"
+      },
+      {
+       "bytes": 6167880,
+       "name": "bvh/padel_021.bvh",
+       "sha256": "fe36a2d88b05d2efa0097dbdfaa5f083aad88c724bb75005c183ed072db5826e"
+      },
+      {
+       "bytes": 4749154,
+       "name": "bvh/padel_022.bvh",
+       "sha256": "014ed495c9fb8cff4862096385125e3bf9195cb20528a609e601ab554c85e118"
+      },
+      {
+       "bytes": 9060594,
+       "name": "bvh/padel_023.bvh",
+       "sha256": "f6bb225da1353f0604415a6044c44f8b2aacfb3f81d1bc17dfd0bd310e48e4a6"
+      },
+      {
+       "bytes": 5548893,
+       "name": "bvh/padel_024.bvh",
+       "sha256": "49bbc36d0395fb4dae862b1f01ea64df27ec848b62c18a7aafd77605f21f21e4"
+      },
+      {
+       "bytes": 4754467,
+       "name": "bvh/padel_025.bvh",
+       "sha256": "c1c74ae0b664fcf43883df059a4213f815ca16b2158e6f7ec5f0f27c94b2cdbd"
+      },
+      {
+       "bytes": 3792550,
+       "name": "bvh/padel_026.bvh",
+       "sha256": "2d636922b60783aa8b6dee14de90d6e5e48c85efbcb05bc989771ae239c400f3"
+      },
+      {
+       "bytes": 11043877,
+       "name": "bvh/padel_calentamiento.bvh",
+       "sha256": "e9db75a28bd24f1c2b309512e35b53e45b4ff20c0d0b38a50956c02805e42c5b"
+      }
+     ]
+    }
+   ]
   },
   {
    "id": "decorte-playsports-hits",
@@ -830,6 +998,600 @@
      "name": "rallies/*.mp4",
      "count": 99,
      "bytes_total_approx": 2236000000
+    },
+    {
+     "bytes": 15049927,
+     "name": "rallies/20230528_VIGO_00.mp4",
+     "role": "rally",
+     "sha256": "d76f38874086b44575180f12b3c810a7db1f3bb46ede9158c764fa419f83fd19"
+    },
+    {
+     "bytes": 32530801,
+     "name": "rallies/20230528_VIGO_01.mp4",
+     "role": "rally",
+     "sha256": "f60e0f16a2167fef633710f24117e8e57a465e47f760146f161f1f8d4f89b82a"
+    },
+    {
+     "bytes": 7316005,
+     "name": "rallies/20230528_VIGO_02.mp4",
+     "role": "rally",
+     "sha256": "bc1902911732f896a138d4eb061a088b2398e65acf69cde0117a783af8bc4b1f"
+    },
+    {
+     "bytes": 13227631,
+     "name": "rallies/20230528_VIGO_03.mp4",
+     "role": "rally",
+     "sha256": "44c7a1982c2db4a0fc898841f7ba1a0f21d5dc7e950554f3ac7ca6649a6db367"
+    },
+    {
+     "bytes": 9471458,
+     "name": "rallies/20230528_VIGO_04.mp4",
+     "role": "rally",
+     "sha256": "a88d33e579fcbee3f75f39f7ad2be01dd86b282ce8fd44000bf0c8bd716d36c2"
+    },
+    {
+     "bytes": 10277440,
+     "name": "rallies/20230528_VIGO_05.mp4",
+     "role": "rally",
+     "sha256": "61f973110a70042edff9365ce033560eeef395b898b1c4ef75abd0c47e4217dc"
+    },
+    {
+     "bytes": 22105936,
+     "name": "rallies/20230528_VIGO_06.mp4",
+     "role": "rally",
+     "sha256": "c2a1eda8b88658a6dda06059d2548b6b4dcc374335da371c8759ebb99436082e"
+    },
+    {
+     "bytes": 16291787,
+     "name": "rallies/20230528_VIGO_07.mp4",
+     "role": "rally",
+     "sha256": "12d0a3d0972fc34af6636fa5c999f4ca16c1b6b4f0775887b087fadd5ea51dcd"
+    },
+    {
+     "bytes": 15261914,
+     "name": "rallies/20230528_VIGO_08.mp4",
+     "role": "rally",
+     "sha256": "052b1ccbdd7e68360d73d0bfc44274382908cbe8bb207aa4f9c480341fb3c146"
+    },
+    {
+     "bytes": 26813948,
+     "name": "rallies/20230528_VIGO_09.mp4",
+     "role": "rally",
+     "sha256": "77c4fb3dfcbe7dcb61f52265be05d408b680fa5d18c8431ddb24a366057d266c"
+    },
+    {
+     "bytes": 9930947,
+     "name": "rallies/20230528_VIGO_10.mp4",
+     "role": "rally",
+     "sha256": "693eb37b5bf1380cb34641ea4fd0f77c49ca97ebe6425d3eb9160dde69a4f2dc"
+    },
+    {
+     "bytes": 35527763,
+     "name": "rallies/20230528_VIGO_11.mp4",
+     "role": "rally",
+     "sha256": "333509e701996aef16263235013140fc893ecda67040a0c2122d08bb585eed8e"
+    },
+    {
+     "bytes": 16795223,
+     "name": "rallies/20230528_VIGO_12.mp4",
+     "role": "rally",
+     "sha256": "bac2a0a64e66dd4e9e3f2f3a824e2f4f97172bfe11b659f822dd5363b5baa448"
+    },
+    {
+     "bytes": 3071842,
+     "name": "rallies/20230528_VIGO_13.mp4",
+     "role": "rally",
+     "sha256": "5e7ee989b5593574ad8127ed9c93b58fe88a29de8e18331de83e0a87cb536286"
+    },
+    {
+     "bytes": 17298507,
+     "name": "rallies/20230528_VIGO_14.mp4",
+     "role": "rally",
+     "sha256": "af2ebe192371d97a443fd1dfda137720ddf5922ab1ef70fe2c6a7737b32e5324"
+    },
+    {
+     "bytes": 27614140,
+     "name": "rallies/20230528_VIGO_15.mp4",
+     "role": "rally",
+     "sha256": "3197e662ee17508b7ade44e3ce966854a0fe0cf0ece920b3f12dd099deca0439"
+    },
+    {
+     "bytes": 5188498,
+     "name": "rallies/20230528_VIGO_16.mp4",
+     "role": "rally",
+     "sha256": "ec334ba1618562d9cb8144a4febbdeab8a96b5f30eb24b09e4c5df844b39876b"
+    },
+    {
+     "bytes": 14538417,
+     "name": "rallies/20230604_BRUSSEL_00.mp4",
+     "role": "rally",
+     "sha256": "75aa28b83262b9771b091c74820d9ccd5134a8b1c27b66d9d60c27eb0e527432"
+    },
+    {
+     "bytes": 15178589,
+     "name": "rallies/20230604_BRUSSEL_01.mp4",
+     "role": "rally",
+     "sha256": "d44b607d9753f247ca6c3290ea2a84f15ffbbf0298a435e3e4b1c9181a5d40b0"
+    },
+    {
+     "bytes": 27355145,
+     "name": "rallies/20230604_BRUSSEL_02.mp4",
+     "role": "rally",
+     "sha256": "240b442def8c0ea33be890293f8c970883043d4754a427534f081f47537f20c0"
+    },
+    {
+     "bytes": 19509377,
+     "name": "rallies/20230604_BRUSSEL_03.mp4",
+     "role": "rally",
+     "sha256": "1f3f743b0afcd84bcd8a055cab4aeb472deca3406f2c4e2eafd473ef829f6745"
+    },
+    {
+     "bytes": 6716370,
+     "name": "rallies/20230604_BRUSSEL_04.mp4",
+     "role": "rally",
+     "sha256": "ef856804c61b47caaae3ea79549f8e69ec6597ca9ce9de7d39e30a18e27fc029"
+    },
+    {
+     "bytes": 29969422,
+     "name": "rallies/20230604_BRUSSEL_05.mp4",
+     "role": "rally",
+     "sha256": "de33453a45916ad2180afb81a13a70a8b1399c1981949a775daea5365bbc3a8e"
+    },
+    {
+     "bytes": 35117346,
+     "name": "rallies/20230604_BRUSSEL_06.mp4",
+     "role": "rally",
+     "sha256": "26d4c8fbacf616cf0900416725c5e4ccd11a2444e22dc0c37a9c4c8fedad6f38"
+    },
+    {
+     "bytes": 17524120,
+     "name": "rallies/20230604_BRUSSEL_07.mp4",
+     "role": "rally",
+     "sha256": "6896f65e68f4fbed4a638e151e5eb92fe71113bfd6d3ae3b887ccf59c39926db"
+    },
+    {
+     "bytes": 15022400,
+     "name": "rallies/20230604_BRUSSEL_08.mp4",
+     "role": "rally",
+     "sha256": "eec3304579d91e5454fde53d841dbd0af4e2ea5c9c926739a22a5115adcd73f5"
+    },
+    {
+     "bytes": 14783905,
+     "name": "rallies/20230604_BRUSSEL_09.mp4",
+     "role": "rally",
+     "sha256": "57278a749a2e574b790d1e1b3ddb77226b42b9ee3fd30d9d31d14d90f071cc45"
+    },
+    {
+     "bytes": 17484702,
+     "name": "rallies/20230604_BRUSSEL_10.mp4",
+     "role": "rally",
+     "sha256": "0dbc56019013337da88157549282c5a0bf901e0ca9fe0298b1a9cd0a07652b84"
+    },
+    {
+     "bytes": 9713876,
+     "name": "rallies/20230604_BRUSSEL_11.mp4",
+     "role": "rally",
+     "sha256": "13acc6c715c28e17b37ce1c8168e0b43586cff0ec55804cf71855392c691443f"
+    },
+    {
+     "bytes": 26356421,
+     "name": "rallies/20230702_VALLADOLID_00.mp4",
+     "role": "rally",
+     "sha256": "80d539bb3954e044252d12c4d1ddba5ec00094fa4c626242c0a3ad82dee3b075"
+    },
+    {
+     "bytes": 6390947,
+     "name": "rallies/20230702_VALLADOLID_01.mp4",
+     "role": "rally",
+     "sha256": "44f3764f9d6691357c6cefa57657324502c3b4f7e86b011b40646534316d2070"
+    },
+    {
+     "bytes": 22483395,
+     "name": "rallies/20230702_VALLADOLID_02.mp4",
+     "role": "rally",
+     "sha256": "b68f1be37dae49fce9838471841704cf5be3b85c0c21b4821f9adf47b4939cb7"
+    },
+    {
+     "bytes": 18700457,
+     "name": "rallies/20230702_VALLADOLID_03.mp4",
+     "role": "rally",
+     "sha256": "92844525d94dae148ccc1788751859b8c6e98516d9baa333bfcd8f16665d6095"
+    },
+    {
+     "bytes": 9451951,
+     "name": "rallies/20230702_VALLADOLID_04.mp4",
+     "role": "rally",
+     "sha256": "0568970383a05caa7454e5b754b12947026f476abdae895ede1677d312f43afb"
+    },
+    {
+     "bytes": 34963634,
+     "name": "rallies/20230702_VALLADOLID_05.mp4",
+     "role": "rally",
+     "sha256": "4eb519b691c64c97473cfb4f6017cc953dbb339bd42bf3cded8d299665591939"
+    },
+    {
+     "bytes": 32839253,
+     "name": "rallies/20230709_VALENCIA_00.mp4",
+     "role": "rally",
+     "sha256": "399fcfeed2de33ae6016d046d034541dbab3432c658ceda06be2d0326c71ad55"
+    },
+    {
+     "bytes": 12143794,
+     "name": "rallies/20230709_VALENCIA_01.mp4",
+     "role": "rally",
+     "sha256": "ef7fc4e94b6df5ea8bacb4e00ea2391d7f184fb47322debffb3f1e704d11bd73"
+    },
+    {
+     "bytes": 19848113,
+     "name": "rallies/20230709_VALENCIA_02.mp4",
+     "role": "rally",
+     "sha256": "220c446ee85169232fff760864ab66761c49dd828ae2ebb532fd2cd93eba59c1"
+    },
+    {
+     "bytes": 28629745,
+     "name": "rallies/20230709_VALENCIA_03.mp4",
+     "role": "rally",
+     "sha256": "9eaaa7f43c8b6a3f28ace6561467a38d84926a311d1edea89d57e6c952fd8ac2"
+    },
+    {
+     "bytes": 3694236,
+     "name": "rallies/20230806_MALAGA_00.mp4",
+     "role": "rally",
+     "sha256": "06522974ce81eb471fd76d5fb8d5989c15edaaae2cbc8cca2f3cf499b23fe816"
+    },
+    {
+     "bytes": 41813732,
+     "name": "rallies/20230806_MALAGA_01.mp4",
+     "role": "rally",
+     "sha256": "a0e9766400f05db5a245869b85ba2eaa4cbea07152abb94d67a421db049a2990"
+    },
+    {
+     "bytes": 17679124,
+     "name": "rallies/20230806_MALAGA_02.mp4",
+     "role": "rally",
+     "sha256": "02cb3f2045301fbe93b2ef96d6a2184b18d266f5d5ce05d1805b7162ad198997"
+    },
+    {
+     "bytes": 8593732,
+     "name": "rallies/20230806_MALAGA_03.mp4",
+     "role": "rally",
+     "sha256": "e27c1db2a5982faaad2dfd5f24100769559d27af755df2b1a13a8baa92f5b859"
+    },
+    {
+     "bytes": 14850045,
+     "name": "rallies/20230806_MALAGA_04.mp4",
+     "role": "rally",
+     "sha256": "b61e0776c3f0a88002968122438f4292b841bb1c1cc7d5aabb7c3854b1a23279"
+    },
+    {
+     "bytes": 6499652,
+     "name": "rallies/20230806_MALAGA_05.mp4",
+     "role": "rally",
+     "sha256": "064be6f84b6a486e06623ff7a23fcaa1f01adf82ac524dcfe2173918b3e4031a"
+    },
+    {
+     "bytes": 24016810,
+     "name": "rallies/20230806_MALAGA_06.mp4",
+     "role": "rally",
+     "sha256": "a6545e1d8c28e51f85d2673212be4b8a0215d6bb9a5897c273fc7116dd10de9c"
+    },
+    {
+     "bytes": 7305842,
+     "name": "rallies/20230806_MALAGA_07.mp4",
+     "role": "rally",
+     "sha256": "8e373a19cb630786960111d32b8f1179001d2b39ca5b204fd94ac4cf04cbfdc8"
+    },
+    {
+     "bytes": 9200633,
+     "name": "rallies/20230806_MALAGA_08.mp4",
+     "role": "rally",
+     "sha256": "74e8cefa1ca7f68299a70ade2668ece1c10d5508c4bb3d358d51b6ba22e47f9f"
+    },
+    {
+     "bytes": 19396739,
+     "name": "rallies/20230806_MALAGA_09.mp4",
+     "role": "rally",
+     "sha256": "8fb6cdb3b8f121753ad7389fec3657c659de8eae2d6fa04fe3f3d63e037d71dc"
+    },
+    {
+     "bytes": 51954820,
+     "name": "rallies/20230903_FINLAND_00.mp4",
+     "role": "rally",
+     "sha256": "a146d6c54eecf1cda688fd19993687e88ebdc744304b24ca2852ab3a1e9ac744"
+    },
+    {
+     "bytes": 10436291,
+     "name": "rallies/20230903_FINLAND_01.mp4",
+     "role": "rally",
+     "sha256": "39c40be824f7fbd5cc292a46a75aec6501005be0dd2c048a36439dc733e8af31"
+    },
+    {
+     "bytes": 20079796,
+     "name": "rallies/20230903_FINLAND_02.mp4",
+     "role": "rally",
+     "sha256": "dae15f1c0a36402646aece65dea462c5999636e5a82e89e1f5b600e3e2e75819"
+    },
+    {
+     "bytes": 39795760,
+     "name": "rallies/20230903_FINLAND_03.mp4",
+     "role": "rally",
+     "sha256": "f9b564dcb20660ed9c6601583f95f029581b358e2d590bc1d8a18b9b4329a43a"
+    },
+    {
+     "bytes": 25695418,
+     "name": "rallies/20230903_FINLAND_04.mp4",
+     "role": "rally",
+     "sha256": "3d1a814f0baf279816dca1cd5bc7e5332d9511fdad9ace5bb4a219a367aedc1e"
+    },
+    {
+     "bytes": 14048559,
+     "name": "rallies/20230903_FINLAND_05.mp4",
+     "role": "rally",
+     "sha256": "79f9819fee12b2b313ebba6098a53a8905487b8fc7a1ce962a8c4444eef0dc14"
+    },
+    {
+     "bytes": 32799658,
+     "name": "rallies/20230903_FINLAND_06.mp4",
+     "role": "rally",
+     "sha256": "2400808e0cb250dbdef2f1224b5a96066826e25ad5eaa3f999fefd4f46af67ed"
+    },
+    {
+     "bytes": 26520626,
+     "name": "rallies/20230903_FINLAND_07.mp4",
+     "role": "rally",
+     "sha256": "a9d9410e6bae482759f9cdcad0ae4ab53bf4171ff2f46f84550fcde25ca7e225"
+    },
+    {
+     "bytes": 47362865,
+     "name": "rallies/20230903_FINLAND_08.mp4",
+     "role": "rally",
+     "sha256": "00f0fff1b747a3381626debae84688730d3942b264b10bd4c98c0aa6a24d5e56"
+    },
+    {
+     "bytes": 22859675,
+     "name": "rallies/20230903_FINLAND_09.mp4",
+     "role": "rally",
+     "sha256": "61189da215b55b552292844967d900d143a7b5cdf43bc9d386af71bcf169c662"
+    },
+    {
+     "bytes": 34226623,
+     "name": "rallies/20230927_MADRID_00.mp4",
+     "role": "rally",
+     "sha256": "4a3c08dc7f0b71b63d2d3c06bac119d7636de258f540e05f74b93233b24936c2"
+    },
+    {
+     "bytes": 49769955,
+     "name": "rallies/20230927_MADRID_01.mp4",
+     "role": "rally",
+     "sha256": "ee5a22974404d2a79940f58cfd5876f3cc17f46e0acf7943112633be440d0276"
+    },
+    {
+     "bytes": 16450999,
+     "name": "rallies/20230927_MADRID_02.mp4",
+     "role": "rally",
+     "sha256": "6ab0e797c9bfde540cdffbf04815a399ad586795b288ce83f34dd741ef15af1e"
+    },
+    {
+     "bytes": 36444825,
+     "name": "rallies/20230927_MADRID_03.mp4",
+     "role": "rally",
+     "sha256": "63a5d2fc47525c6ea2d3478695d86fd272930e092c2647cd75b518d2104b207e"
+    },
+    {
+     "bytes": 11847972,
+     "name": "rallies/20230927_MADRID_04.mp4",
+     "role": "rally",
+     "sha256": "9b34efb4d2a398a175fd7d4fa78ceb6790898e5d01a33aedda92d362c029a8ec"
+    },
+    {
+     "bytes": 23015553,
+     "name": "rallies/20230927_MADRID_05.mp4",
+     "role": "rally",
+     "sha256": "e3bec0e36a772b79dd297139b8fa51a77b66ab37fccb7d98519a852eb5c23edd"
+    },
+    {
+     "bytes": 17902869,
+     "name": "rallies/20230927_MADRID_06.mp4",
+     "role": "rally",
+     "sha256": "90105a6cf3f9800680e2aff74530b8e8d0aae4f8ea961eea7518bc225150ce19"
+    },
+    {
+     "bytes": 36909359,
+     "name": "rallies/20230927_MADRID_07.mp4",
+     "role": "rally",
+     "sha256": "e7d96a21a611e487c68b95e3f4116371fd125ea666caa119f52e80fab72242c8"
+    },
+    {
+     "bytes": 5348779,
+     "name": "rallies/20230927_MADRID_08.mp4",
+     "role": "rally",
+     "sha256": "40878f4fd61fc59847f888db7017feab836b18ba6f8748ad64950e22c3ae42a4"
+    },
+    {
+     "bytes": 8464281,
+     "name": "rallies/20230927_MADRID_09.mp4",
+     "role": "rally",
+     "sha256": "4fb9f35f3e89e70c7425c505b134b98c56a644b010de50c6e1a8f54af1c7c16e"
+    },
+    {
+     "bytes": 43284305,
+     "name": "rallies/20230927_MADRID_10.mp4",
+     "role": "rally",
+     "sha256": "9001ef47cccda7a8789ce634d98a3fb8760e00e9d63faee2b02d713eadd54f06"
+    },
+    {
+     "bytes": 40988614,
+     "name": "rallies/20231008_DUITSLAND_00.mp4",
+     "role": "rally",
+     "sha256": "299424c92d65cd2a2dd0ac7d14f3b723006223c4b00d13d181ecf4af1079eeec"
+    },
+    {
+     "bytes": 49714770,
+     "name": "rallies/20231008_DUITSLAND_01.mp4",
+     "role": "rally",
+     "sha256": "85202e5d6f3e6dfc05df6ec67474b7104a862c5e2c7c072e935aa6fcd7e20362"
+    },
+    {
+     "bytes": 27326312,
+     "name": "rallies/20231008_DUITSLAND_02.mp4",
+     "role": "rally",
+     "sha256": "9f35ee65d26f8d21fd6010878cfcedfb2a45cebd9ac30776e7da3246e143d957"
+    },
+    {
+     "bytes": 20650603,
+     "name": "rallies/20231008_DUITSLAND_03.mp4",
+     "role": "rally",
+     "sha256": "ae68630160061865cbefd33db5aa1450a838ca04d8caee0be27b7d4d765e1cc4"
+    },
+    {
+     "bytes": 24788414,
+     "name": "rallies/20231008_DUITSLAND_04.mp4",
+     "role": "rally",
+     "sha256": "31b3ccb291ad0740b723e6784a077ec6a01b2b6da9f97a211ba55141712ff258"
+    },
+    {
+     "bytes": 19339877,
+     "name": "rallies/20231008_DUITSLAND_05.mp4",
+     "role": "rally",
+     "sha256": "d81427206de1150ba8d09a3f096ddf6cc8d3673f79fbe5d7139b0268a14ff0ab"
+    },
+    {
+     "bytes": 34456766,
+     "name": "rallies/20231008_DUITSLAND_06.mp4",
+     "role": "rally",
+     "sha256": "1cce2b968c3859a61c12f24305060cf65d2e712b422d6261d360896f140140a3"
+    },
+    {
+     "bytes": 8982258,
+     "name": "rallies/20231015_AMSTERDAM_00.mp4",
+     "role": "rally",
+     "sha256": "00977e4ef49a3143ae5c91f6cec60c7c6d3be49050e1dbecd8d76d8ad114afe0"
+    },
+    {
+     "bytes": 27076257,
+     "name": "rallies/20231015_AMSTERDAM_01.mp4",
+     "role": "rally",
+     "sha256": "3c3e84139c7902610bb5f2cb3960dbfd630390e665ae3826c39d2410514f1729"
+    },
+    {
+     "bytes": 18721522,
+     "name": "rallies/20231015_AMSTERDAM_02.mp4",
+     "role": "rally",
+     "sha256": "85c0cadc60f55e0051eb234579b4c3894888517efac3a2c8589706604ea10556"
+    },
+    {
+     "bytes": 35622542,
+     "name": "rallies/20231015_AMSTERDAM_03.mp4",
+     "role": "rally",
+     "sha256": "dae08d24c802a4a2c03162f13a7c819ec06ffdcb23c44dcdf9c2aec3d05d73b0"
+    },
+    {
+     "bytes": 30357972,
+     "name": "rallies/20231015_AMSTERDAM_04.mp4",
+     "role": "rally",
+     "sha256": "e7b20a63520a14e35b1a293f3bf524f5de944ba54d8bbce79b0c83be8e5c9372"
+    },
+    {
+     "bytes": 33374984,
+     "name": "rallies/20231015_AMSTERDAM_05.mp4",
+     "role": "rally",
+     "sha256": "13adb10a302338861766f43aa5027dc78b02e8344fd26f465d94b9639e3bf006"
+    },
+    {
+     "bytes": 17708914,
+     "name": "rallies/20231015_AMSTERDAM_06.mp4",
+     "role": "rally",
+     "sha256": "6ccfa36e0af6c6f7d032ff3fcd51ae0c7a8967d326433bdbb2649d1529cdde0e"
+    },
+    {
+     "bytes": 22076575,
+     "name": "rallies/20231015_AMSTERDAM_07.mp4",
+     "role": "rally",
+     "sha256": "7ccf029976836b7b1a00699c338c30c15bc0936f83d7a0661d5f2dec9f3f3901"
+    },
+    {
+     "bytes": 14858534,
+     "name": "rallies/20231015_AMSTERDAM_08.mp4",
+     "role": "rally",
+     "sha256": "276c93647b8363440859d56f16ef2d42b471fe594a7f134b0486cfce2c398512"
+    },
+    {
+     "bytes": 38095184,
+     "name": "rallies/20231102_MENORCA_00.mp4",
+     "role": "rally",
+     "sha256": "1b7dc179f71fa135924f139202915d764466af4076451eb78746da47014063ac"
+    },
+    {
+     "bytes": 36370930,
+     "name": "rallies/20231102_MENORCA_01.mp4",
+     "role": "rally",
+     "sha256": "ebdf5151bb8e329917dc0c4a85ab261a1b269eae400a42a254f9b9dbc89b19b4"
+    },
+    {
+     "bytes": 40592442,
+     "name": "rallies/20231102_MENORCA_02.mp4",
+     "role": "rally",
+     "sha256": "b58e948b6be96cd7eca626fd04bfdb9bf9e6eef538bcfa6117b71c60f5529a2d"
+    },
+    {
+     "bytes": 10092867,
+     "name": "rallies/20231102_MENORCA_03.mp4",
+     "role": "rally",
+     "sha256": "f2515be6fedf505f39a1ba9884b5f0711b6c3c071677ec41a046ced8822bf62d"
+    },
+    {
+     "bytes": 41774447,
+     "name": "rallies/20231102_MENORCA_04.mp4",
+     "role": "rally",
+     "sha256": "2f524071b7c287faa8ea56de90579920e718a6b7a409dc40c36351334ece767a"
+    },
+    {
+     "bytes": 24631979,
+     "name": "rallies/20231102_MENORCA_05.mp4",
+     "role": "rally",
+     "sha256": "9110b4a82de0053ccb7ced80ad8f3e67b3bb940d69396e79b8b5f894d5a82da2"
+    },
+    {
+     "bytes": 27617341,
+     "name": "rallies/20231112_MALMO_00.mp4",
+     "role": "rally",
+     "sha256": "03963ec260e4abea0d997381a553baa5ef2d1a82b1d04327344cc516175ab9be"
+    },
+    {
+     "bytes": 8488159,
+     "name": "rallies/20231112_MALMO_01.mp4",
+     "role": "rally",
+     "sha256": "34645b2b9f50d1127bb2cee8b044e084b2b5ecef9040bc47f55a5a3e5ffbf44b"
+    },
+    {
+     "bytes": 41399904,
+     "name": "rallies/20231112_MALMO_02.mp4",
+     "role": "rally",
+     "sha256": "128950efc5773298c467eb8d25ec69572d0871f067270c141536bfd65f4f4c42"
+    },
+    {
+     "bytes": 26512950,
+     "name": "rallies/20231112_MALMO_03.mp4",
+     "role": "rally",
+     "sha256": "7bdb61e9a19afc3aebebc71b63a90de703eaf8ea51c1269709e188150ab566e7"
+    },
+    {
+     "bytes": 32558110,
+     "name": "rallies/20231112_MALMO_04.mp4",
+     "role": "rally",
+     "sha256": "90dd4a638b561e6c89c64459d584b7f03d0abaf56deb6be7f67c4e8e38e67806"
+    },
+    {
+     "bytes": 13733907,
+     "name": "rallies/20231112_MALMO_05.mp4",
+     "role": "rally",
+     "sha256": "c5aa9cb755c5ce18653fcfb975f95549fba6e83507543469fbadba388bd6834c"
+    },
+    {
+     "bytes": 21244526,
+     "name": "rallies/20231112_MALMO_06.mp4",
+     "role": "rally",
+     "sha256": "78fdd935c42f894fd29e6a1880f2671b5fcdd11f85e158352a65bdc5f529cfdd"
     },
     {
      "name": "metadata/rallies.csv",
@@ -859,7 +1621,7 @@
     "ball": "no hay anotaciones de pelota ni de botes"
    },
    "discrepancies": "el paper anuncia 5 h 28 min con 2 partidos completos «con comentarios»; el enlace sólo contiene los 99 rallies (2,24 GB, 55,5 min)",
-   "evidence": "[E] listado WebDAV del enlace, metadatos descargados y un vídeo analizado con ffprobe; [C] README y repositorio en d580b18; [A] paper (sección 3 y tabla 1). Vídeos no descargados (2,24 GB)",
+   "evidence": "[E] listado WebDAV del enlace, metadatos descargados y un vídeo analizado con ffprobe; [C] README y repositorio en d580b18; [A] paper (sección 3 y tabla 1). Vídeos no descargados (2,24 GB) hasta T-141; el 2026-12-18 T-141 bajó los 99 MP4 con scripts/research/decorte_fetch.py (2.235.922.339 bytes) y anotó nombre, bytes y SHA-256 de cada uno (role rally); los CSV y el README coinciden con los SHA-256 de arriba",
    "split_advice": "por torneo (cámara, sala y audio distintos), nunca por rally ni por fotograma; el repositorio parte por fichero"
   },
   {
