@@ -42,6 +42,8 @@ from padel.bench.tracking import block_ids
 from padel.court import ANKLE_HEIGHT, CourtCalibration
 from padel.sim import Camera
 from padel.tracking.players import (
+    ANKLE_FUSE_CAP,
+    ANKLE_FUSE_GAIN,
     EDGE_PX,
     _ankle_height_from_base,
     _edges,
@@ -89,6 +91,10 @@ PRIMARY_CELLS = [
     f"pt100:{PRIMARY_CLIP}:best",
 ]
 CONF = 0.9
+# Altura máxima que la fusión puede aplicar (ronda de revisión): ANKLE_HEIGHT + ganancia·tope = 0,095 m.
+FUSION_CAP_HEIGHT = ANKLE_HEIGHT + ANKLE_FUSE_GAIN * ANKLE_FUSE_CAP
+QUIET_V = 0.2  # m/s: «casi quieto» para el suelo alternativo (los dos tobillos más lentos que esto)
+ALT_FLOOR_MIN_FRAMES = 10
 
 
 # ----------------------------------------------------------------------------------------------- cámaras y detección
@@ -218,7 +224,13 @@ def foot_errors(pts, gt, ankle_ids, setup: CamSetup, noise=None, z_alt=None, wan
         out["alt"] = alt
     if want_zb:
         h_true = pts[:, list(ankle_ids), 2].mean(axis=1)
-        out["zb_err"] = fusion_height_bias(dets, setup) - h_true
+        zb = fusion_height_bias(dets, setup)
+        out["zb"] = zb
+        out["zb_err"] = zb - h_true
+        # control diagnóstico (no entra en la regla): los dos tobillos a la altura constante tope de la fusión
+        const = np.linalg.norm(ankles_at_height(setup, dets, FUSION_CAP_HEIGHT) - gt, axis=1)
+        const[~np.isfinite(out["off"])] = np.nan
+        out["const"] = const
     return out
 
 
@@ -234,6 +246,34 @@ def floor_per_block(low_z: np.ndarray, blocks: np.ndarray, q: float = FLOOR_Q) -
     uniq = np.unique(blocks)
     floors = np.array([np.percentile(low_z[blocks == b], q) for b in uniq])
     return floors[np.searchsorted(uniq, blocks)], floors
+
+
+def quiet_mask(take: pb.Take, vmax: float = QUIET_V) -> np.ndarray:
+    """Fotogramas «casi quietos»: los dos tobillos con velocidad horizontal < `vmax` (frecuencia nativa)."""
+    if take.n_frames < 2:
+        return np.ones(take.n_frames, dtype=bool)
+    ok = np.ones(take.n_frames, dtype=bool)
+    for s in ("l", "r"):
+        ok &= np.linalg.norm(np.gradient(take.ankle(s)[:, :2], take.frame_time, axis=0), axis=1) < vmax
+    return ok
+
+
+def floor_alt_per_block(
+    low_z: np.ndarray, quiet: np.ndarray, blocks: np.ndarray, fallback_f: np.ndarray
+) -> tuple[np.ndarray, int]:
+    """Suelo alternativo (diagnóstico, no el principal): mediana del punto más bajo de los pies en los fotogramas casi
+    quietos de cada bloque (pie plano). Con < `ALT_FLOOR_MIN_FRAMES` fotogramas quietos usa el suelo principal de ese
+    bloque. Devuelve (suelo por fotograma, bloques que usaron el respaldo)."""
+    out = np.array(fallback_f, float, copy=True)
+    n_fb = 0
+    for b in np.unique(blocks):
+        m = blocks == b
+        q = m & quiet
+        if q.sum() >= ALT_FLOOR_MIN_FRAMES:
+            out[m] = float(np.median(low_z[q]))
+        else:
+            n_fb += 1
+    return out, n_fb
 
 
 def ankle_heights(take: pb.Take, floor_f: np.ndarray) -> np.ndarray:
@@ -590,7 +630,9 @@ class Prep:
     h: np.ndarray  # (n,) altura media de los tobillos sobre el suelo
     ankle_ids: tuple[int, int]
     floor: dict
-    stance: dict = field(default_factory=dict)  # (tol, vmax) -> (h_l, h_r, mask_l, mask_r) muestreados
+    stance: dict = field(default_factory=dict)  # (tol, vmax) -> (mask_l, mask_r, h_l, h_r) muestreados
+    h_alt: np.ndarray | None = None  # altura media del tobillo con el suelo alternativo (diagnóstico)
+    stance_alt: tuple | None = None  # (mask_l, mask_r, h_l, h_r) con el suelo alternativo y los parámetros centrales
 
 
 def sample_step(frame_time: float) -> int:
@@ -617,7 +659,15 @@ def prepare_take(take: pb.Take, sha256: str = "") -> Prep:
             stance[(tol, vmax)] = (ml, mr)
     h_l = (take.ankle("l")[:, 2] - floor_f)[idx]
     h_r = (take.ankle("r")[:, 2] - floor_f)[idx]
+    quiet = quiet_mask(take)
+    floor_alt_f, n_fb = floor_alt_per_block(low, quiet, fb, floor_f)
+    h_alt = ankle_heights(take, floor_alt_f)
+    ml_a = stance_mask(feet["l"], floor_alt_f, ft, *CENTRAL)[idx]
+    mr_a = stance_mask(feet["r"], floor_alt_f, ft, *CENTRAL)[idx]
     fl = {
+        "alt_minus_p1_median_m": float(np.median(floor_alt_f - floor_f)),
+        "alt_fallback_blocks": n_fb,
+        "quiet_fraction": float(quiet.mean()),
         "floor_median_m": float(np.median(floors)),
         "p0_5": float(np.percentile(low, 0.5)),
         "p1": float(np.percentile(low, 1.0)),
@@ -642,6 +692,13 @@ def prepare_take(take: pb.Take, sha256: str = "") -> Prep:
         floor=fl,
     )
     prep.stance = {k: (v[0], v[1], h_l, h_r) for k, v in stance.items()}
+    prep.h_alt = h_alt[idx]
+    prep.stance_alt = (
+        ml_a,
+        mr_a,
+        (take.ankle("l")[:, 2] - floor_alt_f)[idx],
+        (take.ankle("r")[:, 2] - floor_alt_f)[idx],
+    )
     return prep
 
 
@@ -682,7 +739,7 @@ def _cell_task(args):
             full_r[sel] = r
             res["r_series"].append((full_r, p.dt))
             if arms:
-                e = foot_errors(pts, gt, p.ankle_ids, setup, noise, z_alt, want_zb=noise_px == 0) if len(sel) else {}
+                e = foot_errors(pts, gt, p.ankle_ids, setup, noise, z_alt, want_zb=True) if len(sel) else {}
                 for k, v in e.items():
                     res["err"].setdefault(k, []).append(v)
                 full = np.full(p.n, np.nan)
@@ -746,6 +803,30 @@ def analyze(preps: list[Prep], cams=CAMERA_ORDER, noises=(0.0, 2.0), workers: in
         d2[label] = _r(both / tot) if tot else None
     out["ankle_height_stance_D1"] = d1
     out["both_feet_stance_fraction_D2"] = d2
+    # --- suelo alternativo (diagnóstico de la ronda de revisión; el principal sigue siendo el p1 por bloque)
+    h_alt_all = np.concatenate([p.h_alt for p in preps])
+    vals, srcs, fidxs = [], [], []
+    for i, p in enumerate(preps):
+        ml, mr, hl, hr = p.stance_alt
+        for m, hh in ((ml, hl), (mr, hr)):
+            vals.append(hh[m])
+            srcs.append(np.full(int(m.sum()), i, dtype=np.int64))
+            fidxs.append(np.flatnonzero(m).astype(np.int64))
+    o_alt = Obs(np.concatenate(srcs), np.concatenate(fidxs), [p.n for p in preps], [p.dt for p in preps])
+    out["alt_floor"] = {
+        "definition": (
+            f"mediana del punto más bajo de los pies en los fotogramas casi quietos (los dos tobillos < {QUIET_V} m/s) "
+            "de cada bloque de 30 s; respaldo al p1 con < 10 fotogramas quietos"
+        ),
+        "minus_p1_median_per_take_m": _r(float(np.median([p.floor["alt_minus_p1_median_m"] for p in preps]))),
+        "fallback_blocks": int(sum(p.floor["alt_fallback_blocks"] for p in preps)),
+        "ankle_height_all_frames": value_summary(h_alt_all, obs_h, [(p.h_alt, p.dt) for p in preps]),
+        "ankle_height_stance_central": value_summary(np.concatenate(vals), o_alt, [(p.h_alt, p.dt) for p in preps]),
+        "caveat": (
+            "El IC95 sólo recoge el ruido de muestreo de este jugador y de este suelo; no recoge el error sistemático del "
+            "suelo (p1 del mínimo de 8 puntos: sesgo a la baja) ni la variación entre sujetos."
+        ),
+    }
     tasks =[(c, px, arms) for c in cams for px in noises]
     results = dict(_run_tasks(tasks, preps, z_alt, workers))
     # --- radio de apoyo y p*
@@ -789,6 +870,29 @@ def analyze(preps: list[Prep], cams=CAMERA_ORDER, noises=(0.0, 2.0), workers: in
                 "p95_alt": _r(_p95(alt[ok])) if ok.any() else None,
                 "median_default": cell["median_off"],
                 "p95_default": cell["p95_off"],
+            }
+        if "zb" in res["err"]:
+            zb = res["err"]["zb"]
+            fz = np.isfinite(zb)
+            cell["fusion_cap"] = {
+                "cap_m": ANKLE_FUSE_CAP,
+                "gain": ANKLE_FUSE_GAIN,
+                "max_applied_height_m": _r(FUSION_CAP_HEIGHT),
+                "fraction_at_cap": _r(float(np.mean(np.abs(zb[fz] - ANKLE_HEIGHT) > ANKLE_FUSE_CAP))) if fz.any() else None,
+                "fraction_zb_finite": _r(float(fz.mean())),
+                "zb_median_m": _r(float(np.median(zb[fz]))) if fz.any() else None,
+            }
+            const = res["err"]["const"]
+            common = np.isfinite(errs["off"]) & np.isfinite(errs["on"]) & np.isfinite(const)
+            cell["control_const_0095"] = {
+                "height_m": _r(FUSION_CAP_HEIGHT),
+                "note": "diagnóstico: los dos tobillos a la altura tope de la fusión; no entra en la regla de las 6 celdas",
+                "median": _r(float(np.median(const[common]))) if common.any() else None,
+                "p95": _r(_p95(const[common])) if common.any() else None,
+                "median_on_minus_const": _r(float(np.median(errs["on"][common]) - np.median(const[common])))
+                if common.any()
+                else None,
+                "n": int(common.sum()),
             }
         if px == 0 and "zb_err" in res["err"]:
             zb = res["err"]["zb_err"]
@@ -887,6 +991,7 @@ def cmd_mocap(a) -> int:
         "ankle_height": main_run["ankle_height"],
         "z_alt_m": main_run["z_alt_m"],
         "floor": main_run["floor"],
+        "alt_floor": main_run["alt_floor"],
         "ankle_height_stance_D1": main_run["ankle_height_stance_D1"],
         "both_feet_stance_fraction_D2": main_run["both_feet_stance_fraction_D2"],
         "support_radius": main_run["support_radius"],

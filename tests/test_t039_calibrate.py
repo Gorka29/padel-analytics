@@ -271,7 +271,7 @@ def test_sc14_verdict():
 
 
 # --- SC15: determinismo de los dos subcomandos ------------------------------------------------------------------
-def bvh_text(frames=360):
+def bvh_text(frames=360, still=False):
     def off(v):
         return " ".join(repr(float(c)) for c in v)
 
@@ -303,6 +303,9 @@ def bvh_text(frames=360):
     lines.extend(["MOTION", f"Frames: {frames}", "Frame Time: 0.0333333"])
     rng = np.random.default_rng(3)
     for i in range(frames):
+        if still:  # jugador quieto: tobillos 0,08 m sobre el suelo, punta 0,18 m por delante (verdad conocida)
+            lines.append(" ".join(repr(float(x)) for x in [0.0, 0.0, 0.95] + [0.0] * (3 + 3 * n_joints)))
+            continue
         root = [0.002 * i, 0.001 * i, 0.95 + 0.01 * math.sin(i / 7.0), 0.0, 0.0, 0.0]
         rest = list(rng.normal(0, 1.0, 3 * n_joints)) if i % 2 else [0.0] * (3 * n_joints)
         lines.append(" ".join(repr(float(x)) for x in root + rest))
@@ -379,3 +382,73 @@ def test_sc15_pt100_subcommand_is_deterministic(tmp_path, monkeypatch):
 def test_default_ankle_height_constant_is_unchanged():
     # T-039 no cambia ANKLE_HEIGHT (la medida va al diario y a un comentario): ver docs/designs/T-039.md, punto 2
     assert ANKLE_HEIGHT == 0.08
+
+
+# --- Ronda de revisión: punta a punta con verdad conocida, ramas de `plan_blocks`, suelo alternativo y control de la fusión
+def test_e2e_bvh_on_disk_known_truth(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "BLOCK_S", 1.0)
+    monkeypatch.setattr(tc, "MIN_BLOCK_S", 0.5)
+    monkeypatch.setattr(tc, "N_BOOT", 40)
+    bvh = tmp_path / "in" / "still.bvh"
+    bvh.parent.mkdir()
+    bvh.write_text(bvh_text(360, still=True))
+    out = tmp_path / "m.json"
+    rc = tc.main(["mocap", "--mocap", str(bvh), "--out", str(out), "--cams", "default", "--noise-px", "0", "--workers", "1"])
+    assert rc == 0
+    d = json.loads(out.read_text())
+    assert abs(d["ankle_height"]["median"] - 0.08) < 1e-3
+    assert d["ankle_height"]["ci95"] is not None
+    r = d["support_radius"]["default"]["median_by_placement"]
+    assert abs(r["near"]) < 1e-3 and abs(r["far"] - 0.18) < 1e-3  # cerca: talón; lejos: punta a 0,18 m
+    # suelo alternativo: con el pie plano coincide con el principal
+    assert abs(d["alt_floor"]["ankle_height_all_frames"]["median"] - 0.08) < 1e-3
+    cell = d["cells"]["default:0px"]
+    assert cell["fusion_cap"]["fraction_at_cap"] is not None and cell["control_const_0095"]["n"] > 0
+
+
+def _obs(n, dt):
+    return tc.Obs(np.zeros(n, dtype=np.int64), np.arange(n), [n], [dt])
+
+
+def test_plan_blocks_guard_lengthens_block():
+    n, dt = 20_000, 0.1
+    series = [(np.sin(2 * np.pi * np.arange(n) * dt / 100.0), dt)]  # periodo 100 s: τ₀ ≈ 23 s
+    plan = tc.plan_blocks(_obs(n, dt), series, np.ones(n, bool))
+    assert 20 < plan["tau0_s"] < 27 and plan["L_s"] == tc._ceil_to(2 * plan["tau0_s"], 5.0) > 30
+    assert plan["n_blocks"] >= tc.MIN_BLOCKS
+
+
+def test_plan_blocks_lowers_l_until_ten_blocks():
+    n, dt = 2000, 0.1  # 200 s: con 30 s sólo 6 bloques
+    x = np.random.default_rng(0).normal(size=n)
+    plan = tc.plan_blocks(_obs(n, dt), [(x, dt)], np.ones(n, bool))
+    assert plan["L_s"] == 20.0 and plan["n_blocks"] == 10
+
+
+def test_plan_blocks_without_enough_blocks_gives_none_and_no_ci():
+    n, dt = 400, 0.1  # 40 s: ni con 5 s hay 10 bloques
+    x = np.random.default_rng(1).normal(size=n)
+    obs = _obs(n, dt)
+    plan = tc.plan_blocks(obs, [(x, dt)], np.ones(n, bool))
+    assert plan["L_s"] is None and plan["n_blocks"] == 8
+    v = tc.value_summary(x, obs, [(x, dt)])
+    assert v["ci95"] is None and v["median"] is not None
+
+
+def test_alt_floor_uses_quiet_frames_and_falls_back():
+    low = np.concatenate([np.full(100, 0.02), np.full(100, 0.0)])  # bloque 0: pie plano a 2 cm; bloque 1: sin quietos
+    blocks = np.repeat([0, 1], 100)
+    quiet = np.concatenate([np.ones(100, bool), np.zeros(100, bool)])
+    fb = np.full(200, -0.01)
+    alt, n_fb = tc.floor_alt_per_block(low, quiet, blocks, fb)
+    assert np.allclose(alt[:100], 0.02) and np.allclose(alt[100:], -0.01) and n_fb == 1
+
+
+def test_fusion_cap_height_and_constant_arm():
+    assert abs(tc.FUSION_CAP_HEIGHT - 0.095) < 1e-12
+    take = standing_take(n=10, ankle=0.095)
+    _, _, pts, _ = floor_and_points(take)
+    pl = tc.place_trajectory(pts, tc.mid_ankle_xy(take), tc.front_angles(take), "near")
+    e = tc.foot_errors(pl.pts, pl.gt, (2, 3), setup("default"), want_zb=True)
+    assert np.nanmax(e["const"]) < 1e-3  # los tobillos reales a 0,095 m: el brazo constante es exacto
+    assert np.isfinite(e["zb"]).all() and "zb_err" in e
