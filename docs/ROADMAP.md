@@ -1318,7 +1318,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [~] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Estado 2026-12-18 (decisión del usuario en el chat): desbloqueada. El usuario creó `configs/remote.env` con las
+  claves `PC3080_*` y lo enlazó en los tres carriles (lane-1..3), y el PC está encendido (`ssh pc3080 nvidia-smi`
+  responde «NVIDIA GeForce RTX 3080, 10240 MiB», comprobado desde el Mac). Quedan (c) y (d) del criterio (tareas 4-6
+  de `docs/designs/T-272.md`): venv con el extra `gpu` y `padel bench env` en el PC; PadelVic main descargado con
+  SHA-256 y manifiesto. Si el PC vuelve a no responder, el desarrollador la devuelve a `[~]` con el motivo.
   Estado 2026-12-17: hechas (a), (b) y `padel bench env` (código y tests, en el gate); pendientes (c) y (d) con el
   PC real: `pc3080.py check` salió 78 porque este carril no tiene `configs/remote.env` (ignorado por git; ni existe
   ni se puede leer desde el bucle). El usuario debe crearlo (copiando `configs/remote.env.example`) con las claves
