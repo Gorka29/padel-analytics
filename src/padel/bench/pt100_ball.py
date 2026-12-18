@@ -85,7 +85,7 @@ def load_ball(path: str | Path) -> BallGT:
     cats = {int(c["id"]): str(c.get("name", "")) for c in data.get("categories", [])}
     ball_ids = {i for i, n in cats.items() if n == "ball"}
     if not ball_ids:
-        raise ValueError(f"{name}: sin categoría `ball`")
+        raise ValueError(f"{name}: sin categoría `ball` (categorías: {sorted(f'{i}={n!r}' for i, n in cats.items())})")
     images = {int(im["id"]): im for im in data.get("images", [])}
     if not images:
         raise ValueError(f"{name}: sin imágenes")
