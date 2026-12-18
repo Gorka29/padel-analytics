@@ -768,7 +768,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ninguno contiene el supuesto actual (0,08 y 0,02): constantes sin cambiar y dos tareas nuevas propuestas (A y B, abajo). Fusión
   `fuse_bbox_base`: pasa las 4 celdas primarias de PadelVic (D entre −0,036 y −0,013 m, IC95 < 0) pero PT100 es
   `no_informativa` (su caja sale de los keypoints): veredicto `no_decidible`, **sigue apagada**. Valores derivados de
-  PadelVic: research-only.
+  PadelVic: research-only. Ronda de revisión: con un suelo alternativo (pie plano, fotogramas casi quietos) la altura baja a
+  0,1229 m (IC95 0,1215–0,1241), aún por encima de 0,08: el suelo del mocap pesa unos 0,023 m y es sesgo sistemático que el IC95 no recoge.
   **Tareas nuevas propuestas (sin alta: el alta lleva su incidencia Jira y su entrada en `docs/harness/jira_map.json`, que
   el desarrollador no puede crear; `test_real_map_matches_roadmap` falla si se añaden como tareas sin ella; IDs
   provisionales, el PO las da de alta con el ID siguiente):**
