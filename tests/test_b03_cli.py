@@ -273,6 +273,43 @@ def test_score_es_determinista(score_env, tmp_path):
     assert outs[0] == outs[1]
 
 
+def test_sc_k6_score_dentro_de_la_tanda_es_el_mismo_que_suelto(score_env, tmp_path, monkeypatch):
+    """`score` real, ejecutado por la tanda con `{out}` sustituido y `--max-minutes` añadido, = `score` suelto."""
+    import shutil
+    from datetime import datetime
+
+    from padel.bench import b03_batch
+
+    monkeypatch.chdir(tmp_path)
+    loose = tmp_path / "loose"
+    assert cli.main(_argv(score_env, loose)) == 0
+
+    shutil.copytree(score_env.run, tmp_path / "out" / "m1")  # lo que `train` y `predict` dejaron en {out}/<id>
+    step = ["score", *_argv(score_env, "{out}")[3:]]
+    step[step.index("--run-dir") + 1] = "{out}"
+    plan = tmp_path / "plans" / "p.json"
+    plan.parent.mkdir()
+    plan.write_text(json.dumps({"plan": "k6", "shared": [], "jobs": [{"id": "m1", "steps": [step]}]}))
+
+    def in_process(args, log, timeout_s):
+        assert "--max-minutes" in args and "--resume" not in args
+        return cli.main(["bench", "b03", *args]), False
+
+    code = b03_batch.run_batch("plans/p.json", tmp_path / "data", tmp_path / "out", 90.0, run_step=in_process,
+                               clock=lambda: 0.0, now=lambda: datetime(2026, 12, 18), home=tmp_path / "h", commit="x",
+                               echo=lambda s: None)
+    assert code == 0
+    summ = json.loads((tmp_path / "out" / "batch_summary.json").read_text())
+    files = summ["steps"][0]["files"]
+    results = sorted(k for k in files if k.endswith(".json") and "B-03" in k)
+    assert len(results) == 2
+    for name in results:
+        assert hashlib.sha256((tmp_path / "out" / "m1" / name).read_bytes()).hexdigest() == files[name]
+        a = json.loads((tmp_path / "out" / "m1" / name).read_text())
+        b = json.loads((loose / name).read_text())
+        assert a == b
+
+
 def test_el_gate_no_importa_opencv_ni_torch_al_cargar_los_modulos():
     import subprocess
 

@@ -221,6 +221,14 @@ def _check_data_cmd(a):
         ball_b={"FinalF_1": Path(a.ball_b_f), "FinalM_1": Path(a.ball_b_m)}, out=Path(a.out), gt_checks=gts or None)
 
 
+def _batch_cmd(a: argparse.Namespace) -> int:
+    from padel.bench import (
+        b03_batch,  # stdlib; el código de salida de la tanda se propaga tal cual (0, 1, 2 o 10)
+    )
+
+    return b03_batch.run_batch(a.plan, a.data, a.out, a.max_minutes)
+
+
 def register(bsub: argparse._SubParsersAction) -> None:
     """Añade `padel bench b03 …` al subparser de `bench`."""
     b = bsub.add_parser("b03", help="B-03: detector de pelota (T-140)")
@@ -231,12 +239,14 @@ def register(bsub: argparse._SubParsersAction) -> None:
     g.add_argument("--gt-version", required=True, help="versión de Zenodo de la GT (17020011 o 14653706)")
     g.add_argument("--clip", required=True)
     g.add_argument("--out", required=True)
+    g.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     g.set_defaults(func=_cmd(_check_gt_cmd))
     d = sub.add_parser("check-data", help="vídeos (SHA-256, tamaño, fps, recuento) y comparación de etiquetas")
     for opt in ("video-f", "video-m", "datasets-json", "labels-a", "labels-b", "ball-a-f", "ball-a-m", "ball-b-f",
                 "ball-b-m", "out"):
         d.add_argument(f"--{opt}", required=True)
     d.add_argument("--gt-check", action="append", help="`<clip>:<versión>=<gt_check.json>` (repetible)")
+    d.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     d.set_defaults(func=_cmd(_check_data_cmd))
     s = sub.add_parser("score", help="puntúa los candidatos guardados por `predict` (CPU)")
     for opt in ("run-dir", "fold", "conjunto", "model", "val-gt", "test-gt", "gt-check-val", "gt-check-test",
@@ -244,4 +254,11 @@ def register(bsub: argparse._SubParsersAction) -> None:
         s.add_argument(f"--{opt}", required=True)
     s.add_argument("--weights")
     s.add_argument("--out", default="benchmarks/results")
+    s.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     s.set_defaults(func=_cmd(score))
+    t = sub.add_parser("batch", help="ejecuta un plan de pasos en serie dentro de un único trabajo (T-140)")
+    t.add_argument("--plan", required=True, help="plan JSON versionado (ruta relativa sin ..)")
+    t.add_argument("--data", required=True)
+    t.add_argument("--out", required=True)
+    t.add_argument("--max-minutes", type=float, default=90.0)
+    t.set_defaults(func=_batch_cmd)
