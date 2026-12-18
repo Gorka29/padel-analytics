@@ -136,8 +136,8 @@ def sc_gpu3(device, tmp: Path) -> dict[str, Any]:
     return {"ok": bool(ok), "rows": rows}
 
 
-def _f1_at(spec: Spec, net, cache, gt, idx, device, tol_px: float = 4.0) -> float:
-    """F1@tol_px sobre las ventanas `idx` con selección cruda y umbral 0,3 (heatmaps) o 0,25 (YOLO)."""
+def _f1_at(spec: Spec, net, cache, gt, idx, device, tol_px: float = 4.0) -> tuple[float, float]:
+    """(F1@tol_px, mayor `score` visto) sobre las ventanas `idx` con selección cruda y umbral 0,3 (heatmaps) o 0,25 (YOLO)."""
     from padel.bench import b03
     from padel.detection import ball_predict as bp
 
@@ -148,7 +148,8 @@ def _f1_at(spec: Spec, net, cache, gt, idx, device, tol_px: float = 4.0) -> floa
     for t in idx:
         ok = [c for c in cands[int(t)] if c[2] >= thr]
         pred.append(None if not ok else max(ok, key=lambda c: c[2])[:2])
-    return float(b03.split_counts([lst[int(t)] for t in idx], pred, cache.src_size[1], tol_px)["all"]["f1"] or 0.0)
+    f1 = float(b03.split_counts([lst[int(t)] for t in idx], pred, cache.src_size[1], tol_px)["all"]["f1"] or 0.0)
+    return f1, max((c[2] for t in idx for c in cands[int(t)]), default=0.0)
 
 
 def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "yolo"),
@@ -197,13 +198,15 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
                     x = y["img"]
                 else:
                     x, y = item[0].to(device), item[1].to(device)
-                bt._step(spec, net, opt, scaler, x, y, amp, ema)
+                for g in opt.param_groups:  # calentamiento de 20 pasos y coseno hasta 0 (sólo para sobreajustar)
+                    g["lr"] = 2e-3 * min(1.0, (step + 1) / 20) * 0.5 * (1.0 + np.cos(np.pi * step / steps))
+                loss = bt._step(spec, net, opt, scaler, x, y, amp, ema)
                 net.train()
                 step += 1
                 if step % 50 == 0 or step >= steps:
-                    f1 = _f1_at(spec, ema.ema if ema else net, cache, gt, idx, device)
+                    f1, top = _f1_at(spec, ema.ema if ema else net, cache, gt, idx, device)
                     net.train()
-                    hist.append((step, round(f1, 3)))
+                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3)))
                     if f1 >= 0.95 or step >= steps:
                         stop = True
                         break
