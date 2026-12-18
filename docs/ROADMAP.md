@@ -1318,7 +1318,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+- [~] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Estado 2026-12-18 (noche): (a), (b), (c) hechos y la descarga de (d) cerrada: `pc3080.py fetch-data --dest
+  padelvic/main/panasonic_final.mp4` midió 5 604 044 286 bytes y SHA-256 `a7ef1bdd…ce649` (igual que el orquestador),
+  anotados con origen y licencia en `research/inventory/datasets.json` (`tests/test_padelvic_inventory.py`). BLOQUEADO
+  sólo el congelado del manifiesto: la spec de T-131 exige `labels` no vacío por clip y PadelVic no publica etiquetas
+  de jugadores ni de pelota para la cámara principal (sólo mocap BVH de un jugador y CSV de clips sintéticos); no se
+  inventan etiquetas ni rangos. Propuesta al PO: tarea nueva para etiquetar la cámara principal (CVAT) o decidir si el
+  mocap BVH sirve de etiqueta; hasta entonces T-134 no tiene manifiesto `PV-main@v1`.
   Estado 2026-12-18 (tarde; decisión y aprobación del usuario en el chat): (d) desbloqueado. La URL de la cámara
   principal sale del README oficial de PadelVic (github.com/UPC-ViRVIG/PadelVic, tabla «Captured datasets», fila «Main
   camera», enlace Dropbox `https://www.dropbox.com/scl/fi/hrzytt71wc92zaq8oq0fh/panasonic_final.mp4?rlkey=vhj3rp9xbmxhemmx24bkfnu55&dl=0`,

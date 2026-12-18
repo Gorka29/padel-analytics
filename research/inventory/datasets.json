@@ -806,6 +806,16 @@
    "split_advice": "por cámara y por rally; es el más parecido a una cámara fija de club",
    "files": [
     {
+     "name": "panasonic_final.mp4",
+     "role": "video",
+     "camera": "main",
+     "url": "https://www.dropbox.com/scl/fi/hrzytt71wc92zaq8oq0fh/panasonic_final.mp4?rlkey=vhj3rp9xbmxhemmx24bkfnu55&dl=0",
+     "bytes": 5604044286,
+     "sha256": "a7ef1bddc53a2e02c81067be34aa36b320600dbdafff9969c0f4813c954ce649",
+     "sha256_evidence": "medido en pc3080 (T-272); PadelVic no publica hashes",
+     "license": "sólo investigación (README oficial de PadelVic)"
+    },
+    {
      "name": "bvh.zip",
      "role": "mocap",
      "url": "https://www.dropbox.com/scl/fi/sl5hdlr6bal69v2acdbei/bvh.zip?rlkey=13ttllqg65ayoujhozpy75yzd&dl=0",
