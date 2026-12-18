@@ -1318,7 +1318,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   frente a `main`; (d) `validate_result` sigue aceptando los resultados ya versionados en `benchmarks/results/`
   o, si alguno cambia de estado, el diario lo lista con el motivo; (e) los tests de `bench score` y `bench run`
   existentes siguen verdes sin relajar aserciones.
-- [ ] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+- [~] T-272 — Host `pc3080`: runner SSH (Windows nativo) y PadelVic main en el PC (deps: T-130, T-207) #gpu
+  Estado 2026-12-18 (desarrollador): hechas (a), (b) y (c) medida en el PC real (`pc3080.py check` ok, Python 3.12.4;
+  `run --install -- padel bench env --host pc3080 --json`: código 0, `missing == []`, GPU «NVIDIA GeForce RTX 3080»,
+  CUDA 12.4, bundle de 4 358 076 bytes). Bloqueo de (d) (tareas 5-6): la URL de Dropbox de la cámara principal sólo
+  está en el README de PadelVic y el bucle no pudo leerlo (`curl` y `gh api` piden aprobación; el repo sólo tiene la
+  URL de `bvh.zip`). Qué hace falta de una persona: pasar la URL de la cámara principal (enlace `dl=1`) o descargar el
+  fichero en el PC en la ruta `padelvic/main/<fichero>` bajo `PC3080_DATA`; después relanzar con `--allow gpu,data`
+  (`pc3080.py fetch-data --dest padelvic/main/<fichero> [--url <URL>]`, SHA-256 a `datasets.json`, spec y congelado).
   Estado 2026-12-18 (decisión del usuario en el chat): desbloqueada. El usuario creó `configs/remote.env` con las
   claves `PC3080_*` y lo enlazó en los tres carriles (lane-1..3), y el PC está encendido (`ssh pc3080 nvidia-smi`
   responde «NVIDIA GeForce RTX 3080, 10240 MiB», comprobado desde el Mac). Quedan (c) y (d) del criterio (tareas 4-6
