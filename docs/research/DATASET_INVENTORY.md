@@ -164,6 +164,9 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
 - **Riesgo legal:** las etiquetas son CC-BY. Los **fotogramas** salen de una emisión con derechos. Para uso
   personal de investigación hay que descargarlos uno mismo. No redistribuir los fotogramas ni los modelos
   entrenados con ellos sin revisar los derechos.
+- **Dónde puede estar (T-140, 2026-12-20):** en el Mac y el PC propios (ADR-032). En el volumen privado de RunPod, sólo el
+  partido F, para entrenar y evaluar, sin redistribuir, con borrado al terminar y como tarde a los 30 días. Lo de RunPod **no
+  tiene efecto hasta el `HUMAN-DECISION` del usuario** (enmienda de ADR-015).
 
 ## PadelVic (verificado)
 
