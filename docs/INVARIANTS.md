@@ -228,10 +228,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   bote corta el borde del cuadro. Las bandas (mitad del receptor × línea) son el p99 del error medido en simulación en
   semillas distintas de las de evaluación, van declaradas en la salida y un test las recalcula; nunca se eligen para
   pasar un criterio. Sin calibración, sin golpe o sin bote: «sin datos» con motivo de la lista cerrada, nunca una
-  excepción. No importa `padel.sim` ni lee `sim_truth`. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
+  excepción. No importa `padel.sim` ni lee `sim_truth`. Las semillas 2000–2999 son de reserva: sólo las lee
+  `scripts/experiments/serve_judge_eval.py reserve` (criterio (b′)), ningún test, banda, umbral ni parámetro se fija
+  con ellas y su resultado no se repite tras cambiar lo medido. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
   `src/padel/court.py`; T-263. — Violación: juzgar con el fotograma más cercano, saltar un primer contacto que no es
   bote, una ventana en fotogramas, una banda a mano o medida en las semillas de evaluación, una excepción por falta de
-  calibración o encender el arrastre del modelo desde el juez.
+  calibración, encender el arrastre del modelo desde el juez, o leer o ajustar algo con las semillas de reserva fuera
+  de `reserve`.
 
 ## Datos y etapas
 
