@@ -17,10 +17,15 @@ import time
 from pathlib import Path
 
 import pytest
-from report_scenarios import REPORT_NAMES, report_text
+from report_scenarios import REPORT_NAMES, WE_REPORT_NAMES, report_text
 from webm import write_webm
 
-from padel.analytics.report_md import report_markdown
+from padel.analytics.report_md import (
+    WE_SCHEMA_10,
+    WE_TITLE,
+    WE_UNAVAILABLE,
+    report_markdown,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -94,10 +99,10 @@ def browser():
 
 @pytest.fixture(scope="session")
 def report_files(tmp_path_factory) -> dict[str, Path]:
-    """R1…R6 escritos con `report_json` (ver `tests/report_scenarios.py`)."""
+    """R1…R6 y W* escritos con `report_json` (ver `tests/report_scenarios.py`)."""
     base = tmp_path_factory.mktemp("reports")
     out = {}
-    for name in REPORT_NAMES:
+    for name in (*REPORT_NAMES, *WE_REPORT_NAMES):
         out[name] = base / f"{name}.json"
         out[name].write_text(report_text(name), encoding="utf-8")
     return out
@@ -358,17 +363,19 @@ def oracle(name: str) -> dict[str, list[str]]:
     return md_sections(report_markdown(json.loads(report_text(name))))
 
 
-@pytest.mark.parametrize("name", REPORT_NAMES)
+@pytest.mark.parametrize("name", (*REPORT_NAMES, *WE_REPORT_NAMES))
 def test_sc_a1_tables_equal_markdown(probe, report_files, name):
     probe.load_report(report_files[name])
     sec = oracle(name)
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     assert probe.text("#report-meta") == sec[""][2]
     h2 = probe.page.evaluate('[...document.querySelectorAll("#report h2")].map(h => h.textContent)')
-    # Sin eventos el Markdown corta tras «Golpes» (con su frase); la página enseña también «Rallies» (no disponible).
-    assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies"], (name, h2)
-    assert [t for t in sec if t] == h2[: len([t for t in sec if t])], name
-    for title, sel in (("Jugadores", "#players-table"), ("Parejas", "#teams-table"), ("Golpes", "#shots-table")):
+    # Sin eventos el Markdown no tiene «Rallies» (la página enseña esa sección con su frase de no disponible).
+    assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE], (name, h2)
+    it = iter(h2)
+    assert all(t in it for t in sec if t), (name, [t for t in sec if t], h2)  # subsecuencia en orden
+    for title, sel in (("Jugadores", "#players-table"), ("Parejas", "#teams-table"), ("Golpes", "#shots-table"),
+                       (WE_TITLE, "#we-table")):
         table_lines = [ln for ln in sec[title] if ln.startswith("|")]
         if not table_lines:
             assert probe.count(sel) == 0, (name, sel)
@@ -434,6 +441,37 @@ def test_sc_a2_notes_equal_markdown(probe, report_files, name):
         assert "horizontal media estimada" in shots_note[0]
     else:
         assert name == "R2"
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ("W0", "W0D", "W0P2", "W0E"))
+def test_sc_e2_winners_errors_table_and_note_equal_markdown(probe, report_files, name):
+    probe.load_report(report_files[name])
+    sec = oracle(name)[WE_TITLE]
+    head, rows = md_table(sec)
+    got_head, got_rows = probe.table("#we-table")
+    assert head == ["Jugador o pareja", "Winners", "Errores"] and len(rows) == 6
+    assert got_head == head and got_rows == rows, (name, got_rows, rows)
+    notes = md_paragraphs(sec)
+    assert len(notes) == 1 and probe.text("#we-note") == notes[0]
+    assert probe.count("#we-unavailable") == 0
+    if name == "W0P2":
+        assert {r[0]: r[1:] for r in got_rows}["P2"] == ["—", "—"]
+        assert {r[0]: r[1:] for r in got_rows}["T1"] == ["—", "—"]
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize(
+    ("name", "phrase"),
+    [("R2", WE_UNAVAILABLE["no_ball_events"]), ("R1", WE_UNAVAILABLE["no_sides"]),
+     ("R5", WE_UNAVAILABLE["no_ball_presence"]), ("W10", WE_SCHEMA_10)],
+)
+def test_sc_e2_winners_errors_unavailable_phrase(probe, report_files, name, phrase):
+    probe.load_report(report_files[name])
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    assert md_paragraphs(oracle(name)[WE_TITLE]) == [phrase]
+    assert probe.text("#we-unavailable") == phrase
+    assert probe.count("#we-table") == 0 and probe.count("#we-note") == 0
     probe.assert_clean()
 
 
@@ -632,6 +670,7 @@ MISSING_POINTERS = [
     "/kind", "/meta", "/meta/fps", "/meta/duration_s", "/meta/n_frames", "/meta/params/movement/gate_speed",
     "/players", "/players/P3", "/players/P1/movement", "/players/P4/shots", "/teams", "/teams/T2",
     "/teams/T1/positioning", "/ball", "/ball/shots", "/ball/rallies", "/ball/rallies/rallies/0/start", "/missing",
+    "/points", "/players/P2/winners_errors", "/teams/T1/winners_errors",
 ]
 
 
@@ -648,6 +687,30 @@ def test_sc_c3_missing_sections(probe, report_files, tmp_path):
     probe.load_report(report_files["R1"])
     probe.load_report(write_text(tmp_path, "players_list.json", json.dumps(doc)))
     assert_error_state(probe, "/players", "Tipo no válido")
+    probe.assert_clean()
+
+
+def test_sc_e3_winners_errors_validation(probe, report_files, tmp_path):
+    # Sin la entrada /points en missing no hay motivo que enseñar.
+    doc = json.loads(report_text("R1"))
+    doc["missing"] = [e for e in doc["missing"] if e["path"] != "/points"]
+    probe.load_report(write_text(tmp_path, "no_reason.json", json.dumps(doc)))
+    assert_error_state(probe, "Falta el motivo de /points en missing.")
+    # Un motivo de /points sin frase tampoco se inventa.
+    doc = json.loads(report_text("R1"))
+    for e in doc["missing"]:
+        if e["path"] == "/points":
+            e["reason"] = "no_time"
+    probe.load_report(write_text(tmp_path, "no_phrase.json", json.dumps(doc)))
+    assert_error_state(probe, "no_time")
+    # Un motivo desconocido de «sin atribuir» no se esconde.
+    doc = json.loads(report_text("W0"))
+    doc["points"]["unattributed"]["foo"] = 1
+    probe.load_report(write_text(tmp_path, "foo.json", json.dumps(doc)))
+    assert_error_state(probe, "/points/unattributed/foo")
+    # En un esquema 1.0 la ausencia de points es lo normal.
+    probe.load_report(report_files["W10"])
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     probe.assert_clean()
 
 

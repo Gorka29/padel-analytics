@@ -7,17 +7,18 @@ pista de la verdad como `SmoothedTrack` a mano (un tramo por racha finita).
 
 from __future__ import annotations
 
+import json
 from functools import cache
 
 import numpy as np
 from player_scenarios import add_ankle_noise, detections, identity_report, rally
-from rally_scenarios import build_match
+from rally_scenarios import SIDES_SIM, build_match, degrade
 
 from padel.court import CourtCalibration
 from padel.sim import Camera
 from padel.tracking.players import track_players
 from padel.tracking.smoothing import SmoothedTrack, smooth_tracks
-from padel.types import PLAYER_IDS
+from padel.types import PLAYER_IDS, TEAMS
 
 FPS = 25.0
 CAM = Camera.default()
@@ -105,6 +106,8 @@ def _report_text(name: str) -> str:
         return report_json(match_report(rally_sm(2.0, 0)))
     if name == "R3":
         return report_json(match_report(with_players(rally_sm(2.0, 0), blank=("P2",))))
+    if name.startswith("W"):
+        return _we_report_text(name)
     mt, sm = match_sm(0)
     if name == "R1":
         return report_json(match_report(sm, events=mt.events, ball_seen=mt.seen))
@@ -119,3 +122,64 @@ def _report_text(name: str) -> str:
 
 report_text = cache(_report_text)
 REPORT_NAMES = ("R1", "R2", "R3", "R4", "R5", "R6")
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Ediciones del JSON y informes con `sides` (T-276: winners y errores en Markdown y reproductor)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def recompute_attribution(r: dict) -> None:
+    """Recalcula winners/errores, `n_attributed` y `unattributed` de las entradas de `points` editadas."""
+    pts = r["points"]
+    pts["n_points"] = len(pts["points"])
+    for pid in PLAYER_IDS:
+        r["players"][pid]["winners_errors"] = {"winners": 0, "errors": 0}
+    for t in TEAMS:
+        r["teams"][t]["winners_errors"] = {"winners": 0, "errors": 0}
+    for k in pts["unattributed"]:
+        pts["unattributed"][k] = 0
+    n_att = 0
+    for p in pts["points"]:
+        if p["player"] is None:
+            pts["unattributed"][p["reason"]] += 1
+            continue
+        n_att += 1
+        field = "winners" if p["kind"] == "winner" else "errors"
+        r["players"][p["player"]]["winners_errors"][field] += 1
+        team = r["players"][p["player"]]["team"]
+        r["teams"][team]["winners_errors"][field] += 1
+    pts["n_attributed"] = n_att
+
+
+def to_v10(r: dict) -> dict:
+    r["schema_version"] = "1.0"
+    del r["points"]
+    for pid in PLAYER_IDS:
+        del r["players"][pid]["winners_errors"]
+    for t in TEAMS:
+        del r["teams"][t]["winners_errors"]
+    del r["meta"]["params"]["points"]
+    return r
+
+
+def _we_report_text(name: str) -> str:
+    from padel.analytics.report import match_report, report_json
+
+    mt, sm = match_sm(0)
+    if name == "W10":
+        return report_json(to_v10(json.loads(report_text("W0"))))
+    if name == "W0":
+        return report_json(match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM))
+    if name == "W0D":
+        evs, _kept = degrade(mt, 3)
+        return report_json(match_report(sm, events=evs, ball_seen=mt.seen, sides=SIDES_SIM))
+    if name == "W0P2":
+        return report_json(match_report(with_players(sm, blank=("P2",)), events=mt.events, ball_seen=mt.seen,
+                                        sides=SIDES_SIM))
+    if name == "W0E":
+        return report_json(match_report(sm, events=[], ball_seen=mt.seen, sides=SIDES_SIM))
+    raise KeyError(name)
+
+
+WE_REPORT_NAMES = ("W0", "W0D", "W0P2", "W0E", "W10")

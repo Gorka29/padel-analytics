@@ -32,7 +32,24 @@
     "SHOT_HEADER": ["Jugador", "Golpes", "Con velocidad", "Vel. horizontal media estimada, media (km/h)",
       "Vel. horizontal media estimada, máx. (km/h)"],
     "NO_EVENTS": "Sin eventos de pelota: golpes y rallies no disponibles.",
-    "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma."
+    "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma.",
+    "WE_TITLE": "Winners y errores",
+    "WE_HEADER": ["Jugador o pareja", "Winners", "Errores"],
+    "UNATTRIBUTED_LABELS": [
+      ["point_unknown", "punto sin causa o ganador conocidos"],
+      ["last_hit_inferred", "último golpe no detectado"],
+      ["hitter_half_mismatch", "último golpe en la mitad contraria"],
+      ["last_hit_ambiguous", "golpes simultáneos"],
+      ["last_hit_unassigned", "último golpe sin jugador"],
+      ["team_mismatch", "pareja del jugador incoherente"]
+    ],
+    "WE_NOTE_TAIL": "Winner: el punto acaba en doble bote tras el último golpe del jugador; error: su último golpe acaba en la red, fuera o en la pared del campo rival sin botar. No se distingue error forzado de no forzado; los puntos sin atribuir no suman a nadie y cada pareja suma sus dos jugadores.",
+    "WE_UNAVAILABLE": {
+      "no_ball_events": "No disponibles: sin eventos de pelota.",
+      "no_ball_presence": "No disponibles: falta la presencia de pelota por fotograma.",
+      "no_sides": "No disponibles: no se indicó qué pareja ocupa cada mitad de la pista."
+    },
+    "WE_SCHEMA_10": "No disponibles: el informe es de esquema 1.0, anterior a winners y errores."
   };
   // </md-constants>
 
@@ -235,7 +252,67 @@
         need(r, rp, "n_hits", "integer");
       });
     }
-    need(report, "", "missing", "array");
+    const missing = need(report, "", "missing", "array");
+
+    // Winners y errores (T-276): el esquema 1.0 no los tiene; en 1.x se lee sólo lo que se enseña.
+    if (sv !== "1.0") {
+      const points = need(report, "", "points", "object|null");
+      if (points === null) {
+        validatePointsMissing(missing);
+      } else {
+        need(points, "/points", "n_points", "integer");
+        need(points, "/points", "n_attributed", "integer");
+        const un = need(points, "/points", "unattributed", "object");
+        const known = MD.UNATTRIBUTED_LABELS.map(function (pair) { return pair[0]; });
+        Object.keys(un).forEach(function (k) {
+          if (known.indexOf(k) < 0) {
+            throw new ReportError("Motivo de punto sin atribuir desconocido: /points/unattributed/" + k + ".");
+          }
+        });
+        known.forEach(function (k) { need(un, "/points/unattributed", k, "integer"); });
+      }
+      for (const pid of ["P1", "P2", "P3", "P4"]) {
+        validateWinnersErrors(report.players[pid], "/players/" + pid);
+      }
+      for (const tid of ["T1", "T2"]) {
+        validateWinnersErrors(report.teams[tid], "/teams/" + tid);
+      }
+    }
+  }
+
+  function validateWinnersErrors(node, ptr) {
+    const we = need(node, ptr, "winners_errors", "object|null");
+    if (we !== null) {
+      need(we, ptr + "/winners_errors", "winners", "integer");
+      need(we, ptr + "/winners_errors", "errors", "integer");
+    }
+  }
+
+  // Con `points` null, el motivo está en `missing` (entrada con path /points) y debe tener frase.
+  function pointsMissingReason(missing) {
+    let reason = null;
+    missing.forEach(function (e, i) {
+      if (!isObject(e)) {
+        throw new ReportError("Tipo no válido en /missing/" + i + ": se esperaba objeto.");
+      }
+      if (e.path === "/points") {
+        if (typeof e.reason !== "string") {
+          throw new ReportError("Tipo no válido en /missing/" + i + "/reason: se esperaba cadena.");
+        }
+        reason = e.reason;
+      }
+    });
+    return reason;
+  }
+
+  function validatePointsMissing(missing) {
+    const reason = pointsMissingReason(missing);
+    if (reason === null) {
+      throw new ReportError("Falta el motivo de /points en missing.");
+    }
+    if (!Object.prototype.hasOwnProperty.call(MD.WE_UNAVAILABLE, reason)) {
+      throw new ReportError("Motivo de /points sin frase: " + reason + ".");
+    }
   }
 
   // ------------------------------------------------------------------------------------------------------------
@@ -373,6 +450,30 @@
         return [String(i + 1), formatNumber(r.start, 2), formatNumber(r.end, 2), String(r.n_hits)];
       });
       frag.appendChild(buildTable("rallies-table", RALLY_HEADER, rrow));
+    }
+
+    // Winners y errores (siempre la última sección; sólo se copian cifras del informe, sin sumas)
+    frag.appendChild(el("h2", MD.WE_TITLE));
+    if (report.schema_version === "1.0") {
+      frag.appendChild(el("p", MD.WE_SCHEMA_10, "we-unavailable"));
+    } else if (report.points === null) {
+      frag.appendChild(el("p", MD.WE_UNAVAILABLE[pointsMissingReason(report.missing)], "we-unavailable"));
+    } else {
+      const cells = function (we) {
+        return we === null ? [MD.DASH, MD.DASH] : [String(we.winners), String(we.errors)];
+      };
+      const wrow = Object.keys(report.players).map(function (pid) {
+        return [pid].concat(cells(report.players[pid].winners_errors));
+      }).concat(Object.keys(report.teams).map(function (tid) {
+        return [tid].concat(cells(report.teams[tid].winners_errors));
+      }));
+      frag.appendChild(buildTable("we-table", MD.WE_HEADER, wrow));
+      const un = report.points.unattributed;
+      const reasons = MD.UNATTRIBUTED_LABELS.filter(function (pair) { return un[pair[0]] > 0; })
+        .map(function (pair) { return pair[1] + " " + String(un[pair[0]]); });
+      frag.appendChild(el("p", "Puntos detectados: " + String(report.points.n_points) +
+        "; atribuidos a un jugador: " + String(report.points.n_attributed) + "; sin atribuir por motivo: " +
+        (reasons.length > 0 ? reasons.join(", ") : "ninguno") + ". " + MD.WE_NOTE_TAIL, "we-note"));
     }
     return { fragment: frag, rallies: rallies };
   }

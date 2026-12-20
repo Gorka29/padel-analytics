@@ -225,5 +225,12 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["SHOT_HEADER"] == list(report_md.SHOT_HEADER)
     r2 = report_markdown(json.loads(report_text("R2"))).splitlines()
     r5 = report_markdown(json.loads(report_text("R5"))).splitlines()
+    assert md["WE_TITLE"] == report_md.WE_TITLE
+    assert md["WE_HEADER"] == list(report_md.WE_HEADER)
+    assert md["UNATTRIBUTED_LABELS"] == [[k, v] for k, v in report_md.UNATTRIBUTED_LABELS.items()]
+    assert md["WE_NOTE_TAIL"] == report_md.WE_NOTE_TAIL
+    assert md["WE_UNAVAILABLE"] == report_md.WE_UNAVAILABLE
+    assert list(md["WE_UNAVAILABLE"]) == list(report_md.WE_UNAVAILABLE)
+    assert md["WE_SCHEMA_10"] == report_md.WE_SCHEMA_10
     assert md["NO_EVENTS"] in r2
     assert md["NO_PRESENCE"] in r5
