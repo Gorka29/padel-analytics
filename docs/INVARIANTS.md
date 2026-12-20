@@ -465,6 +465,20 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `snapshot.py --parked`; T-260, ADR-026. — Violación: que el repartidor se aparque con candidatas elegibles, o que
   la 22c meta tareas `#human`/`#hold`.
 
+## Colocación de golpes
+
+- **Colocación de golpes** — la colocación de un golpe asignado por T-021 es el primer bote con posición tras él (en
+  el orden de los eventos) si ocurre en la mitad contraria a la del golpeador y antes de cualquier golpe, pared u otro
+  contacto; si no, «sin colocación» con un motivo de la lista cerrada `NO_PLACEMENT_REASONS`, nunca una posición
+  inventada. Jugador y posición al golpear se copian del `ShotReport` de `shot_stats` para los mismos eventos (no se
+  reasigna; `shots` de otros eventos falla cerrado); no lee `BallEvent.player`, `side` ni `wall`. Celda =
+  `zone_of` × lateral (x < 5 / x ≥ 5, vista desde la cámara) del bote; cruzado/paralelo compara el lateral del bote
+  con el del jugador al golpear. Por jugador, celdas + motivos = golpes asignados; los sin asignar se cuentan aparte.
+  Sin alturas, velocidades ni recorte a la pista o por rallies. — `src/padel/analytics/placement.py`; T-277. —
+  Violación: saltar una pared o un golpe para buscar un bote posterior, una colocación en la mitad del golpeador, una
+  asignación recalculada o leída del evento, un golpe sin asignar repartido a un jugador, cambiar la definición sin
+  decisión del PO, o importar `padel.sim` / leer `sim_truth`.
+
 ## Cambios radicales (los decide el usuario, nunca un agente)
 
 - Una dependencia de ejecución nueva o un modelo/peso nuevo en producción.
