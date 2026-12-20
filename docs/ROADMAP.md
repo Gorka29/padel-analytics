@@ -2866,7 +2866,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
-- [ ] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
+- [x] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
   **Decisión del PO (2026-12-20): se reabre y se sustituye (b).** El bloqueo era una reformulación que tocaba al PO,
   no a una persona. (a), (c), (d), (e), el juez, el simulador y las bandas p99 no cambian. La (b) de abajo mide la
   cobertura sólo sobre los saques mal llamados (3–4 casos en 0–199, 17 y 34 en 0–999), que por selección son los
@@ -2882,6 +2882,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Si no se cumple, no se tocan bandas, umbrales ni semillas: `[~]` con la cifra.
   - Los tests de gate actuales siguen en verde sin cambiarlos. El fallo conocido del localizador (bote falso con poca
     paralaje en el fondo lejano, semilla 173 con `noise_px` 2) queda declarado como límite en el docstring del juez.
+  **Resultado (b′), reserva 2000–2999 (desarrollador, 2026-12-20):** noise 1: firmes mal 0/824, sin datos 7/948;
+  noise 2: firmes mal 4/718 (0,56 %), sin datos 18/948 (1,90 %); pasa en los dos. Ver `docs/progress/T-263.md`.
   **Bloqueo (histórico, resuelto arriba; desarrollador, 2026-12-16):** implementado (simulador de saques, juez, bandas p99, (a), (c), (d), (e) en
   verde); (b) pendiente de reformulación del PO (con bandas p99: 3/3 con noise 1 y 3/4 con noise 2 en 0–199; 94,1 % y
   94,1 % en 0–999; el mal llamado sin cubrir es un bote falso del localizador, no de la banda). Ver
