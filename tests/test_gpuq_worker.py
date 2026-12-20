@@ -17,6 +17,7 @@ from gpuq_helpers import (
     job,
     lanzamiento_lento,
     make_cfg,
+    reloj_adelantado,
     result,
     state_of,
     wait_for,
@@ -129,13 +130,27 @@ def test_sc3_ignora_sigterm_muere_por_sigkill_tras_la_gracia(q):
 
 
 # -- SC5 ---------------------------------------------------------------------
+# SC5 prueba la reanudación, no la duración del trabajo (T-278): el tope (`minutes x minute_s` = 30 s) lleva margen
+# sobre lo que acota (lanzamiento incluido; invariante «Topes de reloj real con margen»). Con 100 (tope 10 s, ~7×
+# lo medido con 4 procesos al 100 %) el test podía fallar bajo carga.
+SC5_ARGS = ("--epochs", "8", "--epoch-s", "0.15")
+SC5_MINUTES = 300  # 922abba: 100  (tope = minutes x minute_s = 30 s)
+
+
+def test_sc5_resiste_un_lanzamiento_lento(q, monkeypatch):
+    # Reproducción determinista (T-278): cada lanzamiento adelanta 10 s el reloj del worker, sin esperar.
+    reloj_adelantado(monkeypatch, lag_s=10.0)
+    ref = run_job(q, job(*SC5_ARGS, minutes=SC5_MINUTES))
+    assert state_of(q, ref) == "done", result(q, ref, state_of(q, ref))
+
+
 def test_sc5_reanudar_continua_en_k_mas_1_con_el_mismo_resultado(q):
-    args = ("--epochs", "8", "--epoch-s", "0.15")
-    ref = run_job(q, job(*args))
+    args = SC5_ARGS
+    ref = run_job(q, job(*args, minutes=SC5_MINUTES))
     expected = json.loads((q.config.runs / ref / "out" / "metrics.json").read_text())
     assert expected["epochs"] == 8
 
-    jid = q.submit(job(*args))
+    jid = q.submit(job(*args, minutes=SC5_MINUTES))
     t = in_thread(lambda: Worker(q).run_once())
     wait_for(lambda: (q.config.runs / jid / "ckpt" / "epoch-3.json").exists())
     q.cancel(jid)
@@ -293,19 +308,44 @@ def test_comando_inexistente_es_spawn_error_sin_reintento_ni_ledger(q):
 
 
 # -- SC10 --------------------------------------------------------------------
-def test_sc10_monitorizacion_con_y_sin_nvidia_smi(q, tmp_path, monkeypatch):
-    jid = run_job(q, job("--sleep", "0.2"))  # sin nvidia-smi en PATH
-    res = result(q, jid, "done")
-    assert res["gpu_monitor"] == "unavailable"
-    assert "AVISO: nvidia-smi no disponible" in (q.root / "done" / jid / "log.txt").read_text()
+# SC10 prueba la monitorización de GPU, no la duración del trabajo (T-278): el tope (`minutes x minute_s` = 60 s)
+# lleva margen sobre lo que acota (lanzamiento incluido; invariante «Topes de reloj real con margen»). Con 100 (tope
+# 10 s, ~4× lo medido con 4 procesos al 100 %) el test podía fallar bajo carga. 60 s no caben en el presupuesto
+# por defecto de `make_cfg` (4 EUR a 0,6 EUR/h), así que la cola propia lleva 10 EUR; SC10 no asevera presupuesto.
+SC10_MINUTES = 600  # 922abba: 100  (tope = minutes x minute_s = 60 s)
 
+
+def sc10_cola(tmp_path) -> Queue:
+    return Queue(make_cfg(tmp_path / "q10", daily_budget_eur=10.0))
+
+
+def sc10_trabajos(q, tmp_path, monkeypatch, minutes=SC10_MINUTES) -> tuple[str, str]:
+    """Escenario SC10: un trabajo sin nvidia-smi en el PATH y otro con el falso. Devuelve sus ids."""
+    first = run_job(q, job("--sleep", "0.2", minutes=minutes))  # sin nvidia-smi en PATH
     bindir = tmp_path / "bin"
     bindir.mkdir()
     exe = bindir / "nvidia-smi"
     exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_SMI}" "$@"\n')
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", str(bindir))
-    jid = run_job(q, job("--sleep", "2.5"))
+    return first, run_job(q, job("--sleep", "2.5", minutes=minutes))
+
+
+def test_sc10_resiste_un_lanzamiento_lento(tmp_path, monkeypatch):
+    # Reproducción determinista (T-278): cada lanzamiento adelanta 10 s el reloj del worker, sin esperar.
+    reloj_adelantado(monkeypatch, lag_s=10.0)
+    q = sc10_cola(tmp_path)
+    for jid in sc10_trabajos(q, tmp_path, monkeypatch):
+        assert state_of(q, jid) == "done", result(q, jid, state_of(q, jid))
+
+
+def test_sc10_monitorizacion_con_y_sin_nvidia_smi(tmp_path, monkeypatch):
+    q = sc10_cola(tmp_path)
+    first, jid = sc10_trabajos(q, tmp_path, monkeypatch)
+    res = result(q, first, "done")
+    assert res["gpu_monitor"] == "unavailable"
+    assert "AVISO: nvidia-smi no disponible" in (q.root / "done" / first / "log.txt").read_text()
+
     res = result(q, jid, "done")
     assert res["gpu_monitor"] == "ok"
     dur = res["gpu_minutes"] * q.config.minute_s
@@ -417,11 +457,31 @@ def test_sc13_presupuesto_por_entorno_sin_fichero_funciona(tmp_path):
     assert "GPUQ_DAILY_BUDGET_EUR" not in json.dumps(result(q, jid, "done")["log_tail"])
 
 
-def test_el_trabajo_no_hereda_tarifa_ni_presupuesto(q, monkeypatch):
+# El test prueba el entorno del trabajo, no su duración (T-278): el tope (`minutes x minute_s` = 10 s) lleva margen
+# sobre lo que acota (lanzamiento incluido; invariante «Topes de reloj real con margen»). Con `max_gpu_minutes: 1`
+# (tope 0,1 s) el test fallaba al azar bajo carga.
+NO_HEREDA_MINUTES = 100  # 922abba: 1  (tope = minutes x minute_s = 10 s)
+
+
+def no_hereda(q, monkeypatch, minutes=NO_HEREDA_MINUTES) -> str:
+    """Escenario: `GPUQ_DAILY_BUDGET_EUR` en el entorno del worker y un trabajo que imprime sus `GPUQ_*`."""
     monkeypatch.setenv("GPUQ_DAILY_BUDGET_EUR", "4")
-    jid = run_job(q, {"command": [sys.executable, "-c",
-                                  ("import os;print(sorted(k for k in os.environ if "
-                                   "k.startswith('GPUQ_')))")], "max_gpu_minutes": 1})  # fmt: skip
+    return run_job(q, {"command": [sys.executable, "-c",
+                                   ("import os;print(sorted(k for k in os.environ if "
+                                    "k.startswith('GPUQ_')))")], "max_gpu_minutes": minutes})  # fmt: skip
+
+
+def test_el_trabajo_no_hereda_tarifa_ni_presupuesto(q, monkeypatch):
+    jid = no_hereda(q, monkeypatch)
+    tail = result(q, jid, "done")["log_tail"][-1]
+    assert "GPUQ_DAILY_BUDGET_EUR" not in tail and "GPUQ_JOB_ID" in tail
+
+
+def test_el_trabajo_no_hereda_resiste_un_lanzamiento_lento(q, monkeypatch):
+    # Reproducción determinista (T-278): `spawn_gated` tarda >= 0,3 s (cota inferior, no depende de la carga).
+    lanzamiento_lento(monkeypatch, lag_s=0.3)
+    jid = no_hereda(q, monkeypatch)
+    assert state_of(q, jid) == "done", result(q, jid, state_of(q, jid))
     tail = result(q, jid, "done")["log_tail"][-1]
     assert "GPUQ_DAILY_BUDGET_EUR" not in tail and "GPUQ_JOB_ID" in tail
 
