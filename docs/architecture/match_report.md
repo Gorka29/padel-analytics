@@ -91,12 +91,24 @@ Sólo lee el dict del informe. Números con coma decimal, sin separador de miles
 | Golpes | Golpes / Con velocidad | `players.P.shots.n_shots` / `n_with_speed` | entero |
 | Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
+| Winners y errores | Winners / Errores | `players.P.winners_errors.*`, `teams.T.winners_errors.*` | entero |
 
 La cabecera usa `meta` (`duration_s` y `fps` con 2 decimales). Notas: velocidades de jugador «horizontales en el
 suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura «aproximada» que «se sobrestima»
 (`area_bias == "overestimate"`); una transición exige `min_dwell_s`. Sin eventos: `## Golpes` con «Sin eventos de
 pelota: golpes y rallies no disponibles.»; con golpes pero sin presencia: `## Rallies` con «No disponibles: falta la
 presencia de pelota por fotograma.».
+
+**Winners y errores (T-276).** Sección `## Winners y errores`, siempre la última (también sin eventos de pelota). Con
+`points`: tabla `Jugador o pareja | Winners | Errores` con 6 filas (P1–P4, T1, T2; «—» en las dos celdas si
+`winners_errors` es `null`) y una nota «Puntos detectados: N; atribuidos a un jugador: N; sin atribuir por motivo:
+<motivo n, …>|ninguno.» con los motivos > 0 en el orden de `report_md.UNATTRIBUTED_LABELS`, más la definición de
+winner y error y la advertencia de que no se distingue forzado de no forzado y de que los puntos sin atribuir no suman
+a nadie. No hay ningún total de «sin atribuir» ni resta: cada cifra es una del JSON. Sin `points`, una sola línea y ni
+tabla ni ceros: «No disponibles: sin eventos de pelota.», «No disponibles: falta la presencia de pelota por
+fotograma.» o «No disponibles: no se indicó qué pareja ocupa cada mitad de la pista.» (motivo de `/points` en
+`missing`; un motivo sin frase es `ValueError`), y «No disponibles: el informe es de esquema 1.0, anterior a winners y
+errores.» para un informe 1.0. El resto del Markdown es el de antes, byte a byte (`_t015_markdown`).
 
 ## Resumen en texto (`match_summary`)
 
@@ -132,7 +144,8 @@ más winners propios + errores del rival que puntos ganados es incoherente: `Val
 `web/report_player/index.html` (T-053, ADR-029) es una página estática: se abre con doble clic (`file://`), sin
 servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el vídeo del partido. La página enseña
 las tablas Jugadores, Parejas y Golpes con las mismas cabeceras, notas, decimales, coma decimal y «—» que
-`report_markdown`, y una lista de rallies: pulsar una fila lleva el vídeo al inicio del rally y la fila del rally en
+`report_markdown`, la sección «Winners y errores» (misma tabla y misma nota, o la frase «No disponibles: …»; una
+clave desconocida en `/points/unattributed` es un error visible) y una lista de rallies: pulsar una fila lleva el vídeo al inicio del rally y la fila del rally en
 curso queda marcada. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada: un informe
 no válido (JSON roto, esquema distinto de 1.x o sección ausente) da un mensaje de error y ninguna tabla. Tests:
 `tests/test_report_player_static.py` (gate) y `tests/test_report_player_e2e.py` (`.venv/bin/pytest -m e2e`, extra

@@ -2988,7 +2988,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   golpes, rallies y puntos ausentes en `missing`) el texto no menciona golpes, rallies, winners ni errores, no tiene
   huecos («None», «nan», «{}», dobles espacios) y conserva las frases de distancia; (d) ninguna frase de velocidad
   sale sin «horizontal media estimada». Tests nuevos < 10 s en el gate.
-- [ ] T-276 — Winners y errores en el resumen Markdown y en el reproductor web del informe (deps: T-267, T-053)
+- [x] T-276 — Winners y errores en el resumen Markdown y en el reproductor web del informe (deps: T-267, T-053)
   Alta (PO, 2026-12-20; clave de Jira SCRUM-165 creada con el visto bueno del usuario). CPU pura, sin descargas. El
   número salta a T-276 porque los dos anteriores son provisionales en las propuestas A y B de T-039.
   Es la tarea que el PO aceptó en el groom de T-267: el JSON 1.1 ya trae las cifras, pero no se ven. Toca
