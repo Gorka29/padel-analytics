@@ -1707,6 +1707,53 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
   cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
   cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
+- [ ] T-284 — Mapa de calor de cada jugador en el reproductor web del informe (deps: T-012, T-053, T-276)
+  Alta (usuario, 2026-12-20; clave de Jira SCRUM-169). Fuera del sprint 25. Va detrás de T-276 porque las dos tocan
+  `web/report_player/`. CPU pura.
+  El reproductor pinta sobre un dibujo de la pista la ocupación de T-012 de cada jugador (P1–P4) y enseña su tiempo por
+  zona (red, transición, fondo). **El informe ya trae los datos** (comprobado en `report.py` y `heatmap.py`, esquemas
+  1.0 y 1.1): la rejilla completa en `players.P.occupancy.grid_s` (40 filas de `y`, la 0 junto a la cámara, × 20
+  columnas de `x`, en segundos), los tiempos en `occupancy.zones_s` por mitad y zona, y `cell_m`, `nx` y `ny` en
+  `meta.params.occupancy`. No hace falta ningún campo: no se tocan `report.py`, `heatmap.py` ni el esquema.
+  Paridad con el Markdown (invariante «Reproductor web del informe», ADR-029): los 6 tiempos por mitad y zona de
+  `zones_s` salen **también** en `report_markdown`, en una tabla nueva dentro de la sección `## Jugadores`, después de
+  la tabla de jugadores y su nota (una fila por jugador; columnas: cerca/lejos × red/transición/fondo; las tablas y
+  notas de hoy no cambian), con una clave nueva `zones_s` en `report_md.DECIMALS` (1 decimal) copiada en
+  `player.js`; así que la tarea **sí toca `report_md.py`** y la paridad de `DECIMALS` que comprueba
+  `tests/test_report_player_static.py` se mantiene. El dibujo del mapa (celdas, leyenda y nota de cambio de lado) es
+  una **excepción declarada** a «lo presenta como `report_markdown`»: el TL enmienda en el diseño ese invariante (y
+  ADR-029 si hace falta) para admitir vistas gráficas que sólo lean el JSON, sin cifras calculadas en JS. El diseño
+  parte del `report_md.py` y el `player.js` que haya en `main` al empezar (T-276 los reorganiza).
+  Cambios de lado: la rejilla acumula el partido entero por mitad real de la pista, así que un jugador que cambia de
+  lado tiene tiempo en las dos, y el informe no permite separarlo por sets. Se pintan las dos mitades tal cual, sin
+  plegar ni reflejar una sobre otra, con los tiempos de cada mitad por separado y una nota que lo dice. Un mapa por
+  set o normalizado a una mitad pediría datos nuevos en el informe: otra tarea.
+  Criterio (tests `e2e` con Chromium salvo lo que se pueda comprobar sin navegador, en el gate):
+  (a) Fiel al JSON: con el informe de `match_report` del partido sintético 0 de T-026, para cada jugador, las 800 celdas
+  del mapa exponen en el DOM el valor de `grid_s[iy][ix]` sin recalcular (800/800 iguales); una celda con 0 s no se
+  pinta y toda celda con más de 0 s sí; los 6 tiempos por mitad y zona son los de `zones_s` con los decimales de
+  `DECIMALS["zones_s"]`, y los textos se formatean como el resto de la página. En el gate, sin navegador: el Markdown
+  de ese informe trae la tabla de tiempos por mitad y zona de cada jugador con los mismos 6 textos que la página
+  (24/24 iguales), y el resto del Markdown es idéntico byte a byte al de antes de la tarea.
+  (b) Orientación: con un informe asimétrico construido a mano (una celda con tiempo en cada cuadrante, con cuatro
+  valores distintos), cada una aparece en su sitio a ±1 px, medido en la página: mitad cercana (`y` < 10) abajo,
+  `x` = 0 a la izquierda, sin reflejar, y la red en el centro (`y` = 10). El mismo test falla si se invierte `x` o `y`
+  (control negativo anotado en el diario).
+  (c) Cambio de lado: con un informe en el que un jugador tiene 60 s en una mitad y 40 s en la otra, se ven las dos
+  mitades y sus tiempos (60 y 40), y la nota.
+  (d) Escala: una leyenda da el mínimo y el máximo en segundos y dice si la escala es común a los cuatro jugadores o
+  propia de cada uno; los dos extremos son valores de `grid_s` tal cual vienen en el JSON (elegidos, sin aritmética;
+  el diseño fija si el mínimo es 0 o el menor valor > 0) y el color no es una cifra que se enseñe; a más segundos,
+  color nunca más claro (comprobado sobre los colores pintados), y los valores se
+  pueden leer sin depender sólo del color.
+  (e) Sin datos: con `occupancy` en `null` (jugador ausente), ese jugador sale «No disponibles» con su motivo de
+  `missing`, sin una pista vacía que parezca un 0, y los demás se ven. Una rejilla que no mide `ny` × `nx` o con un
+  valor no numérico o negativo da el error de informe no válido, sin tablas a medias. Todos los informes válidos
+  que ya usan los tests de T-053 y T-276 (1.0 y 1.1) siguen abriéndose sin error con la validación nueva.
+  (f) Se abre desde `file://` con informes 1.0 y 1.1: 0 peticiones de red y 0 errores de consola en todos los casos
+  anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
+  Fuera: el dibujo del mapa en el Markdown (sólo van los tiempos), el de los golpes (T-277) y el del perfil acumulado
+  (T-265).
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
@@ -3298,6 +3345,50 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ADR que enmienda ADR-031 («`k1` se ajusta en `from_points`») y el invariante. Criterio añadido, medible en el
   escenario de (a): (d) en cada semilla 0–4, `|k1 devuelto + 0,45| ≤ 0,01`, y `H` y `k1` de la entrada iguales a una
   copia previa; con una cámara de `k1 = −0,97` y los clics de la semilla 0, nunca `ok` con `|k1| ≥ 0,9`.
+- [ ] T-283 — Pixelar en el vídeo exportado las caras de quien no quiere salir (deps: T-030, T-264) #gpu #data #human
+  Alta (usuario, 2026-12-20; clave de Jira SCRUM-168). Para más adelante: fuera del sprint 25. Idea vista en un
+  competidor que el usuario llama «Padelmi», probablemente Padmi (el de T-279 y T-281); que Padmi lo haga **no está
+  verificado**.
+  Acordado con el usuario:
+  - Cada jugador decide si sale. Si no quiere, su cara se pixela en todo vídeo o clip que se exporte o comparta,
+    incluidos los cortes de T-264. Sin una respuesta registrada, cuenta como «no quiere».
+  - La gente de fuera de la pista (público, pistas vecinas) se pixela siempre.
+  - Ante una identidad dudosa o un fallo del seguimiento, se pixela (falla cerrado).
+  - El pixelado es un paso posterior de la exportación (como `padel.clips`): la detección lee el vídeo original y el
+    análisis sólo su `detections.jsonl` (invariante «detect / analyze separados»: `analytics` nunca abre vídeo), así
+    que las estadísticas no cambian.
+  - Alcance explícito para el TL: (a) y (b) piden ampliar `padel.sim` con personas fuera de la pista y cabezas
+    proyectadas, apagado por defecto (como en T-279), sin cambiar la salida de los escenarios de hoy.
+  Etiquetas: `#gpu` por la detección en vídeo real; `#data` por las caras etiquetadas de (e); `#human` por las
+  decisiones sobre consentimiento y menores de abajo.
+  Criterio (umbrales fijados sin haber medido). Una cara está **cubierta** en un fotograma si ≥ 95 % del área de su
+  caja verdadera está pixelada en el fichero de salida; si no, está **expuesta**. Cuenta toda cara visible de quien debe
+  ir tapado. En simulación, la caja verdadera sale de la cabeza proyectada, nunca de la detección; (a)–(d) son CPU:
+  (a) Cobertura en `padel.sim`: rallies de las semillas 0–19 a 25 fps, 2 px de ruido y 10 % de detecciones perdidas, con
+  0, 1, 2 y 4 jugadores que no quieren salir y al menos 2 personas fuera de la pista: ≥ 99,9 % de las caras cubiertas y
+  ninguna expuesta 2 fotogramas seguidos.
+  (b) Casos difíciles, con los umbrales de (a) en cada uno: oclusión de un jugador por su compañero; cruces de
+  `player_scenarios` entre uno que quiere salir y otro que no, incluidos los que hoy intercambian identidades; y
+  pérdida del seguimiento de 0,2, 1 y 5 s. Si no se puede acotar dónde está una cara que debe ir tapada, se pixela el
+  fotograma entero o no se exporta el clip, con el motivo; nunca se exporta sin tapar.
+  (c) No vale taparlo todo: en rallies sin cruces, oclusiones ni pérdidas, la cara de quien sí quiere salir queda sin
+  pixelar en ≥ 90 % de sus fotogramas.
+  (d) Irreversible y sin fugas: el pixelado va en los píxeles del vídeo recodificado, no en una capa ni en metadatos, y
+  cada cara queda en ≤ 6×6 bloques de color uniforme. Dos originales que sólo difieren dentro de los bloques, con la
+  misma media, dan caras iguales al descodificar la salida (tolerancia del códec declarada en el diseño). La carpeta de
+  salida no contiene el original, un corte sin tapar ni su ruta, tampoco si la exportación falla a medias o falta el
+  fichero de consentimiento. Las estadísticas del partido son idénticas byte a byte con y sin pixelado.
+  (e) Vídeo real de nuestra cámara, con ≥ 1.000 caras visibles etiquetadas en ≥ 2 partidos distintos de los usados para
+  ajustar, y personas fuera de la pista: ≥ 99 % cubiertas y ninguna expuesta 3 fotogramas seguidos. El diario da las
+  cifras por grupo (jugadores, fuera de la pista) y las expuestas por causa, sin capturas ni nombres. Si no se cumple,
+  la función no se ofrece para compartir vídeos.
+  El registro de quién quiere salir y los vídeos originales quedan fuera del repo. Un detector de caras, si hiciera
+  falta, pasa por `license-auditor` y lo decide el usuario (modelo nuevo en producción).
+  Límites, que la exportación declara: pixelar la cara **no anonimiza** (quedan la ropa, el cuerpo, la forma de moverse,
+  el nombre si se muestra y la voz si el clip lleva audio); los reflejos de una cara en el cristal no están cubiertos
+  hasta que se midan; y lo ya compartido no se puede retirar de las copias de otros.
+  Decide el usuario antes de empezar (como en T-282): cómo se recoge y se retira el consentimiento, y qué pasa entonces
+  con los clips ya exportados; qué se hace con los menores; y si los clips compartidos llevan audio.
 
 
 ## F5 — Orquestación y tiempo real (en espera)
