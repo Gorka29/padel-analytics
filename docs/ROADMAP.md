@@ -3004,7 +3004,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   reproductor dicen «No disponibles» con el motivo, sin ceros inventados, sin «None» y sin error.
   (d) El resto del Markdown de los informes de hoy no cambia (igual línea a línea al quitar la sección nueva), y los
   tests de T-015 y T-053 siguen en verde; sólo se amplían donde fijan el texto completo.
-- [ ] T-277 — Colocación de golpes: dónde bota cada golpe de cada jugador (deps: T-021, T-026)
+- [x] T-277 — Colocación de golpes: dónde bota cada golpe de cada jugador (deps: T-021, T-026)
   Alta (PO, 2026-12-20; clave de Jira SCRUM-166 creada con el visto bueno del usuario). CPU pura, sin descargas.
   T-021 dice desde dónde golpea cada jugador, pero no adónde manda la pelota. Módulo nuevo en
   `src/padel/analytics/` (p. ej. `placement.py`); consume los eventos de pelota y los golpes de T-021 y no toca
