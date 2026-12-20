@@ -417,11 +417,31 @@ def test_sc13_presupuesto_por_entorno_sin_fichero_funciona(tmp_path):
     assert "GPUQ_DAILY_BUDGET_EUR" not in json.dumps(result(q, jid, "done")["log_tail"])
 
 
-def test_el_trabajo_no_hereda_tarifa_ni_presupuesto(q, monkeypatch):
+# El test prueba el entorno del trabajo, no su duración (T-278): el tope (`minutes x minute_s` = 10 s) lleva margen
+# sobre lo que acota (lanzamiento incluido; invariante «Topes de reloj real con margen»). Con `max_gpu_minutes: 1`
+# (tope 0,1 s) el test fallaba al azar bajo carga.
+NO_HEREDA_MINUTES = 100  # 922abba: 1  (tope = minutes x minute_s = 10 s)
+
+
+def no_hereda(q, monkeypatch, minutes=NO_HEREDA_MINUTES) -> str:
+    """Escenario: `GPUQ_DAILY_BUDGET_EUR` en el entorno del worker y un trabajo que imprime sus `GPUQ_*`."""
     monkeypatch.setenv("GPUQ_DAILY_BUDGET_EUR", "4")
-    jid = run_job(q, {"command": [sys.executable, "-c",
-                                  ("import os;print(sorted(k for k in os.environ if "
-                                   "k.startswith('GPUQ_')))")], "max_gpu_minutes": 1})  # fmt: skip
+    return run_job(q, {"command": [sys.executable, "-c",
+                                   ("import os;print(sorted(k for k in os.environ if "
+                                    "k.startswith('GPUQ_')))")], "max_gpu_minutes": minutes})  # fmt: skip
+
+
+def test_el_trabajo_no_hereda_tarifa_ni_presupuesto(q, monkeypatch):
+    jid = no_hereda(q, monkeypatch)
+    tail = result(q, jid, "done")["log_tail"][-1]
+    assert "GPUQ_DAILY_BUDGET_EUR" not in tail and "GPUQ_JOB_ID" in tail
+
+
+def test_el_trabajo_no_hereda_resiste_un_lanzamiento_lento(q, monkeypatch):
+    # Reproducción determinista (T-278): `spawn_gated` tarda >= 0,3 s (cota inferior, no depende de la carga).
+    lanzamiento_lento(monkeypatch, lag_s=0.3)
+    jid = no_hereda(q, monkeypatch)
+    assert state_of(q, jid) == "done", result(q, jid, state_of(q, jid))
     tail = result(q, jid, "done")["log_tail"][-1]
     assert "GPUQ_DAILY_BUDGET_EUR" not in tail and "GPUQ_JOB_ID" in tail
 
