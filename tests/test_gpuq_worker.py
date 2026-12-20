@@ -17,6 +17,7 @@ from gpuq_helpers import (
     job,
     lanzamiento_lento,
     make_cfg,
+    reloj_adelantado,
     result,
     state_of,
     wait_for,
@@ -129,13 +130,27 @@ def test_sc3_ignora_sigterm_muere_por_sigkill_tras_la_gracia(q):
 
 
 # -- SC5 ---------------------------------------------------------------------
+# SC5 prueba la reanudación, no la duración del trabajo (T-278): el tope (`minutes x minute_s` = 30 s) lleva margen
+# sobre lo que acota (lanzamiento incluido; invariante «Topes de reloj real con margen»). Con 100 (tope 10 s, ~7×
+# lo medido con 4 procesos al 100 %) el test podía fallar bajo carga.
+SC5_ARGS = ("--epochs", "8", "--epoch-s", "0.15")
+SC5_MINUTES = 300  # 922abba: 100  (tope = minutes x minute_s = 30 s)
+
+
+def test_sc5_resiste_un_lanzamiento_lento(q, monkeypatch):
+    # Reproducción determinista (T-278): cada lanzamiento adelanta 10 s el reloj del worker, sin esperar.
+    reloj_adelantado(monkeypatch, lag_s=10.0)
+    ref = run_job(q, job(*SC5_ARGS, minutes=SC5_MINUTES))
+    assert state_of(q, ref) == "done", result(q, ref, state_of(q, ref))
+
+
 def test_sc5_reanudar_continua_en_k_mas_1_con_el_mismo_resultado(q):
-    args = ("--epochs", "8", "--epoch-s", "0.15")
-    ref = run_job(q, job(*args))
+    args = SC5_ARGS
+    ref = run_job(q, job(*args, minutes=SC5_MINUTES))
     expected = json.loads((q.config.runs / ref / "out" / "metrics.json").read_text())
     assert expected["epochs"] == 8
 
-    jid = q.submit(job(*args))
+    jid = q.submit(job(*args, minutes=SC5_MINUTES))
     t = in_thread(lambda: Worker(q).run_once())
     wait_for(lambda: (q.config.runs / jid / "ckpt" / "epoch-3.json").exists())
     q.cancel(jid)

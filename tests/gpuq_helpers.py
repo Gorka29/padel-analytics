@@ -40,6 +40,31 @@ def lanzamiento_lento(monkeypatch, lag_s: float = 0.3) -> None:
     monkeypatch.setattr(w, "spawn_gated", lento)
 
 
+def reloj_adelantado(monkeypatch, lag_s: float) -> None:
+    """Latencia de lanzamiento virtual: cada `spawn_gated` adelanta `lag_s` s el reloj monotónico del worker, sin esperar."""
+    import padel.gpuq.worker as w
+
+    offset = [0.0]
+
+    class RelojAdelantado:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        @staticmethod
+        def monotonic() -> float:
+            return time.monotonic() + offset[0]
+
+    real = w.spawn_gated
+
+    def adelantado(*a, **kw):
+        gate = real(*a, **kw)
+        offset[0] += lag_s
+        return gate
+
+    monkeypatch.setattr(w, "time", RelojAdelantado())
+    monkeypatch.setattr(w, "spawn_gated", adelantado)
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
