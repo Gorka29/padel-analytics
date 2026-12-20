@@ -339,3 +339,56 @@ def check_train_host(fold: str, model: str, host: str | None, *, platform: str |
     elif env.get("RUNPOD_POD_ID"):
         raise ValueError("`--host pc3080` no puede ejecutarse dentro de un pod (hay `RUNPOD_POD_ID`)")
     return host
+
+
+# --- previsión del ensayo en RunPod (RP4) ----------------------------------------------------------------------------
+FORECAST_CAP_H = 12.0  # tope de reloj de un entrenamiento (`ball_train.MAX_WALL_H`)
+FORECAST_EPOCHS = 30  # `ball_train.MAX_EPOCHS`
+FORECAST_RATE_EUR_H = 0.85  # tarifa de la plantilla del pod
+FORECAST_GO_S = 1440.0  # S ≤ 1 440: caben las 30 épocas en 12 h
+FORECAST_STOP_S = 2880.0  # S > 2 880: a ese precio no compensa
+FORECAST_TOTAL_CAP_EUR = 35.0  # tope total de gasto por debajo de los 40 € aprobados
+
+
+def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur: float = 0.0,
+             rate_eur_h: float = FORECAST_RATE_EUR_H, cap_h: float = FORECAST_CAP_H, max_epochs: int = FORECAST_EPOCHS,
+             go_s: float = FORECAST_GO_S, stop_s: float = FORECAST_STOP_S,
+             total_cap_eur: float = FORECAST_TOTAL_CAP_EUR) -> dict[str, Any]:
+    """Previsión del entrenamiento de `wasb@576x1024` en RunPod a partir de los segundos `S` de la **última época completa**
+    (función pura). `epochs_done`: épocas ya hechas; `spent_eur`: lo ya gastado (el `ledger.csv`).
+
+    Épocas previstas = las que caben en el tope de reloj (`cap_h`, sobre todo el entrenamiento) con un máximo de
+    `max_epochs`; euros restantes = las que faltan × S × tarifa. Veredicto: `seguir` (S ≤ 1 440), `preguntar`
+    (1 440 < S ≤ 2 880: seguir con 12 h o ampliar), `parar` (S > 2 880 o ninguna época completa). **En cualquier caso**, si
+    lo gastado más lo previsto pasa de 35 € → `parar`. La suma se hace en céntimos enteros: 35,00 no pasa de 35."""
+    if seconds_per_epoch is not None and not (float(seconds_per_epoch) > 0.0 and np.isfinite(float(seconds_per_epoch))):
+        raise ValueError(f"segundos por época inválidos: {seconds_per_epoch!r}")
+    if seconds_per_epoch is None:
+        return {"verdict": "parar", "reason": "ninguna época completa: no hay con qué prever", "seconds_per_epoch": None,
+                "epochs_predicted": None, "epochs_predicted_with_overrun": None, "hours_remaining": None,
+                "eur_remaining": None, "eur_total": None, "eur_if_max_epochs": None, "epochs_done": epochs_done,
+                "spent_eur": spent_eur}
+    s = float(seconds_per_epoch)
+    cap_s = cap_h * 3600.0
+    fit = min(max_epochs, int(np.floor(cap_s / s + 1e-9)))  # épocas completas dentro del tope
+    over = min(max_epochs, int(np.ceil(cap_s / s - 1e-9)))  # el tope se mira al empezar cada época: puede pasarse en una
+    remaining = max(0, fit - int(epochs_done))
+    hours = remaining * s / 3600.0
+    cents = int(round(hours * rate_eur_h * 100.0))
+    full_cents = int(round(max(0, max_epochs - int(epochs_done)) * s / 3600.0 * rate_eur_h * 100.0))
+    total_cents = int(round(float(spent_eur) * 100.0)) + cents
+    if total_cents > int(round(total_cap_eur * 100.0)):
+        verdict, reason = "parar", (f"lo gastado ({spent_eur:.2f} €) más lo previsto ({cents / 100:.2f} €) = "
+                                    f"{total_cents / 100:.2f} € pasa de {total_cap_eur:g} €")
+    elif s > stop_s:
+        verdict, reason = "parar", f"S = {s:g} s > {stop_s:g} s: a ese precio no compensa"
+    elif s > go_s:
+        verdict, reason = "preguntar", (f"{go_s:g} s < S = {s:g} s ≤ {stop_s:g} s: no caben las {max_epochs} épocas en "
+                                        f"{cap_h:g} h; seguir con {cap_h:g} h ({cents / 100:.2f} €) o ampliar "
+                                        f"({full_cents / 100:.2f} € para las {max_epochs})")
+    else:
+        verdict, reason = "seguir", f"S = {s:g} s ≤ {go_s:g} s: caben las {max_epochs} épocas en {cap_h:g} h"
+    return {"verdict": verdict, "reason": reason, "seconds_per_epoch": s, "epochs_predicted": fit,
+            "epochs_predicted_with_overrun": over, "hours_remaining": round(hours, 4), "eur_remaining": cents / 100.0,
+            "eur_total": total_cents / 100.0, "eur_if_max_epochs": full_cents / 100.0, "epochs_done": int(epochs_done),
+            "spent_eur": float(spent_eur)}

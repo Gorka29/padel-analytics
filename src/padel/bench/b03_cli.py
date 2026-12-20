@@ -243,6 +243,29 @@ def _batch_cmd(a: argparse.Namespace) -> int:
     return b03_batch.run_batch(a.plan, a.data, out, a.max_minutes)
 
 
+def _forecast_cmd(a: argparse.Namespace) -> int:
+    """`b03 forecast`: épocas previstas, horas, euros restantes y veredicto (seguir / preguntar / parar) con los segundos de
+    la última época completa, dados con `--seconds` o leídos de `--train-status` (la última fila de `curves`)."""
+    seconds, done = a.seconds, a.epochs_done
+    if a.train_status:
+        status = json.loads(Path(a.train_status).read_text(encoding="utf-8"))
+        curves = status.get("curves") or []
+        seconds = float(curves[-1]["seconds"]) if curves else None
+        done = int(status.get("epochs_done", len(curves)))
+    elif seconds is None and not a.no_epoch:
+        raise ValueError("da --seconds, --train-status o --no-epoch (ninguna época completa)")
+    r = b03.forecast(seconds, epochs_done=done, spent_eur=a.spent_eur, rate_eur_h=a.rate)
+    if a.json:
+        print(json.dumps(r, ensure_ascii=False, indent=1, sort_keys=True))
+    else:
+        print(f"veredicto: {r['verdict']} — {r['reason']}")
+        if r["epochs_predicted"] is not None:
+            print(f"épocas previstas {r['epochs_predicted']} (hasta {r['epochs_predicted_with_overrun']} si el tope se pasa "
+                  f"una), {r['hours_remaining']:.2f} h y {r['eur_remaining']:.2f} € por delante; total con lo gastado "
+                  f"{r['eur_total']:.2f} €")
+    return 0
+
+
 def _pod_setup_cmd(a: argparse.Namespace) -> int:
     from padel.bench import b03_pod  # stdlib; devuelve 0 o 2
 
@@ -345,6 +368,15 @@ def register(bsub: argparse._SubParsersAction) -> None:
     pod.add_argument("--gt-check", default="benchmarks/b03/gt_check_FinalF_1_17020011.json")
     pod.add_argument("--max-minutes", type=float, help="presupuesto que fija el trabajo (la descarga no es reanudable)")
     pod.set_defaults(func=_pod_setup_cmd)
+    fc = sub.add_parser("forecast", help="previsión del entrenamiento en RunPod con los segundos de la última época (Mac, CPU)")
+    fc.add_argument("--seconds", type=float, help="segundos de la última época completa")
+    fc.add_argument("--train-status", help="train_status.json del ensayo (usa su última época y `epochs_done`)")
+    fc.add_argument("--no-epoch", action="store_true", help="ninguna época completa")
+    fc.add_argument("--epochs-done", type=int, default=0)
+    fc.add_argument("--spent-eur", type=float, default=0.0, help="lo gastado hasta ahora (ledger.csv)")
+    fc.add_argument("--rate", type=float, default=b03.FORECAST_RATE_EUR_H, help="€/h de la plantilla del pod")
+    fc.add_argument("--json", action="store_true")
+    fc.set_defaults(func=_cmd(_forecast_cmd))
     t = sub.add_parser("batch", help="ejecuta un plan de pasos en serie dentro de un único trabajo (T-140)")
     t.add_argument("--plan", required=True, help="plan JSON versionado (ruta relativa sin ..)")
     t.add_argument("--data", required=True)
