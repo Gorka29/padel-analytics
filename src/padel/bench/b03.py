@@ -374,10 +374,10 @@ def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur
     over = min(max_epochs, int(np.ceil(cap_s / s - 1e-9)))  # el tope se mira al empezar cada época: puede pasarse en una
     remaining = max(0, fit - int(epochs_done))
     hours = remaining * s / 3600.0
-    cents = int(round(hours * rate_eur_h * 100.0))
-    full_cents = int(round(max(0, max_epochs - int(epochs_done)) * s / 3600.0 * rate_eur_h * 100.0))
-    total_cents = int(round(float(spent_eur) * 100.0)) + cents
-    if total_cents > int(round(total_cap_eur * 100.0)):
+    cents = round(hours * rate_eur_h * 100.0)
+    full_cents = round(max(0, max_epochs - int(epochs_done)) * s / 3600.0 * rate_eur_h * 100.0)
+    total_cents = round(float(spent_eur) * 100.0) + cents
+    if total_cents > round(total_cap_eur * 100.0):
         verdict, reason = "parar", (f"lo gastado ({spent_eur:.2f} €) más lo previsto ({cents / 100:.2f} €) = "
                                     f"{total_cents / 100:.2f} € pasa de {total_cap_eur:g} €")
     elif s > stop_s:

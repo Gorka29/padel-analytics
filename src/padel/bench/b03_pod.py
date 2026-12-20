@@ -149,7 +149,7 @@ def download(url: str, target: Path, opener: Opener, *, expect_sha256: str, expe
     except SetupError:
         target.unlink(missing_ok=True)
         raise
-    except Exception as e:  # noqa: BLE001  (red, disco lleno…: sin reintento)
+    except Exception as e:  # red, disco lleno…: sin reintento
         target.unlink(missing_ok=True)
         raise SetupError(f"descarga fallida de {Path(urlparse(url).path).name}: {type(e).__name__}: {e}") from e
     if expect_bytes is not None and n != expect_bytes:
@@ -231,7 +231,7 @@ def pod_setup(
         if opener is None:
             import urllib.request
 
-            def opener(u: str) -> Any:  # noqa: F811
+            def opener(u: str) -> Any:
                 return urllib.request.urlopen(u, timeout=TIMEOUT_S)
 
         video_dest = data / "pt100" / VIDEO_NAME

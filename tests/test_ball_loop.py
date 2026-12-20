@@ -66,7 +66,6 @@ class Harness:
             state["curves"].append({"epoch": state["epoch"] + 1, "val_seconds": val_s})
             state["epoch"] += 1
             self.prog = None
-            return None
 
         prog = self.prog if self.prog is not None and self.prog_epoch == self.state["epoch"] else None
         return bl.run_loop(self.state, prog, max_epochs=self.max_epochs, n_batches=self.n_batches,
@@ -123,7 +122,7 @@ def test_sc_x3_la_validacion_que_no_cabe_se_deja_para_la_tanda_siguiente():
     assert h.state["epoch"] == 0 and h.prog["batch_in_epoch"] == 40
     h.calls.clear()
     res = h.run(deadline_min=44)
-    assert [c for c in h.calls if c[0] != "batches"][0] == ("val", 0)  # valida antes de ningún lote
+    assert next(c for c in h.calls if c[0] != "batches") == ("val", 0)  # valida antes de ningún lote
     assert h.calls[0] == ("batches", 0, 40)
     assert h.state["epoch"] == 1
     assert any(c == ("step", 1, 0) for c in h.calls) and res.status == "partial"  # y sigue con la época siguiente
@@ -218,7 +217,6 @@ def toy_process(d: Path, clock: Clock, *, deadline=None, save_every_s=1e9, fail_
             st_io.write_atomic(best, st_io.dump({"ema": t["ema"]}, {"epoch": str(st["epoch"] + 1)}))
         st["epoch"] += 1
         st_io.write_atomic(ck, st_io.dump(t, {"state": json.dumps(st, sort_keys=True)}))
-        return None
 
     return bl.run_loop(state, prog, max_epochs=EPOCHS, n_batches=NB, n_val_batches=2, batches=batches, step=step,
                        validate=validate, save_mid=save_mid, end_epoch=end_epoch, clock=clock, deadline=deadline,

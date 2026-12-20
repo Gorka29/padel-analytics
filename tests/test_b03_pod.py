@@ -89,7 +89,7 @@ def run(env: Path, opener, **kw):
     msgs: list[str] = []
     args = {"datasets_json": env / "datasets.json", "gt_check": env / "gt_check.json", "volume": env / "vol",
             "opener": opener, "tmp_root": env / "tmp", "shm": env, "min_shm_bytes": 1, "limit_bytes": 10**9,
-            "needed_bytes": 1000, "import_check": lambda: [], "echo": msgs.append}
+            "needed_bytes": 1000, "import_check": list, "echo": msgs.append}
     args.update(kw)
     return b03_pod.pod_setup(env / "vol" / "data", **args), msgs
 

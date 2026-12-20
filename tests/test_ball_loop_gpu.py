@@ -9,7 +9,7 @@ from padel.detection import ball_loop
 pytestmark = pytest.mark.gpu
 
 
-@pytest.mark.parametrize("skip", range(0, 10))
+@pytest.mark.parametrize("skip", range(10))
 def test_skip_first_con_el_sampler_de_torch_da_el_mismo_orden_que_shuffle(skip):
     import torch
     from torch.utils.data import BatchSampler, DataLoader, RandomSampler
