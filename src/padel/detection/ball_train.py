@@ -25,7 +25,7 @@ import numpy as np
 
 from padel.bench import b03, b03_result, pt100_ball
 from padel.bench import manifest as manm
-from padel.detection import ball_data, ball_heatmap, st_io
+from padel.detection import ball_data, ball_heatmap, ball_loop, st_io
 from padel.detection.ball_models import Spec, build_net, get_spec, wbce
 from padel.detection.ball_predict import (
     CACHE_H,
@@ -480,6 +480,44 @@ def prepare_start(mdir: Path, *, batch: int | None = None, resume: bool = True, 
     return out
 
 
+def read_state(path: Path) -> dict[str, Any] | None:
+    """Estado (JSON de los metadatos) de un `ckpt` o `mid`; `None` si no existe."""
+    if not path.is_file():
+        return None
+    _, meta = st_io.parse(path.read_bytes())
+    return json.loads(meta["state"])
+
+
+def epoch_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Estado de fin de época: el de siempre, sin la sección `mid` (así `ckpt` conserva sus claves y lo leen los dos códigos)."""
+    return {k: v for k, v in state.items() if k != "mid"}
+
+
+def clear_run(mdir: Path) -> None:
+    for name in (CKPT, MID, BEST, WEIGHTS):
+        (mdir / name).unlink(missing_ok=True)
+
+
+def resume_source(mdir: Path, *, resume: bool, batch: int, train_fp: str, n_batches: int) -> tuple[str, Path | None]:
+    """De dónde arranca `train`: `("fresh", None)`, `("ckpt", ruta)` (fin de época) o `("mid", ruta)` (a mitad de época).
+    Sin `resume` se borra todo (también `mid`). `ckpt` terminado (`done`) manda y `mid` no se mira. Si no, `mid` se usa
+    cuando es de la misma época que `ckpt` (o de la 0 sin `ckpt`): ver `ball_loop.pick_mid` (otro lote u otra huella → error)."""
+    if not resume:
+        clear_run(mdir)
+        return "fresh", None
+    ck_state = read_state(mdir / CKPT)
+    if ck_state is None:  # sin `ckpt`, un `best` o unos pesos sueltos son de otro entrenamiento
+        (mdir / BEST).unlink(missing_ok=True)
+        (mdir / WEIGHTS).unlink(missing_ok=True)
+    elif ck_state.get("done"):
+        return "ckpt", mdir / CKPT
+    picked = ball_loop.pick_mid(None if ck_state is None else int(ck_state["epoch"]), read_state(mdir / MID),
+                                batch=batch, train_fp=train_fp, n_batches=n_batches)
+    if picked is not None:
+        return "mid", mdir / MID
+    return ("ckpt", mdir / CKPT) if ck_state is not None else ("fresh", None)
+
+
 # --- entrenamiento -------------------------------------------------------------------------------------------------
 class _MlflowRun:
     """Registro en MLflow con una base SQLite en `{data}/b03/mlflow.db` (MLflow 3 ya no admite el almacén de ficheros:
@@ -532,9 +570,13 @@ def run_train(
     max_epochs: int = MAX_EPOCHS, patience: int = PATIENCE, device=None, workers: int | None = None,
     batch: int | None = None, use_mlflow: bool = True, val_kw: dict[str, int] | None = None,
     deterministic: bool = False, stop_after_epoch: int | None = None, effective_batch: int = b03.EFFECTIVE_BATCH,
-    host: str = b03.DEFAULT_HOST,
+    host: str = b03.DEFAULT_HOST, save_every_s: float = ball_loop.SAVE_EVERY_S, stop_at: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
-    """Un tramo de entrenamiento; devuelve el `train_status` (`status`: `partial` o `complete`). Ver el diseño T-140."""
+    """Un tramo de entrenamiento; devuelve el `train_status` (`status`: `partial` o `complete`). Ver el diseño T-140.
+
+    Corta a mitad de época (12f): antes de cada lote mira el plazo y, si no cabe otro, guarda `mid.safetensors` y sale
+    `partial`; también guarda cada `save_every_s` y al acabar los lotes. `stop_at=(época, lote)` corta antes de ese lote
+    (pruebas); `stop_after_epoch` corta tras esa época."""
     import torch
 
     t_start = time.monotonic()
@@ -585,11 +627,15 @@ def run_train(
     ck = mdir / CKPT
     state: dict[str, Any] = {"epoch": 0, "best_f1": -1.0, "best_epoch": 0, "bad": 0, "curves": [], "mlflow_run_id": None,
                              "wall_s": 0.0, "step": 0, "vram_peak_mb": 0.0, "done": False}
-    if resume and ck.is_file():
-        state = load_checkpoint(ck, net, ema, opt, scaler)
-    else:
-        for f in (ck, mdir / BEST, mdir / WEIGHTS):
-            f.unlink(missing_ok=True)
+    n_batches = len(train_idx) // effective_batch  # drop_last
+    train_fp = _sha_idx(train_idx)
+    kind, src = resume_source(mdir, resume=resume, batch=batch, train_fp=train_fp, n_batches=n_batches)
+    prog: dict[str, Any] | None = None
+    if src is not None:
+        state = load_checkpoint(src, net, ema, opt, scaler)
+        mid = state.pop("mid", None)
+        if kind == "mid" and mid is not None:
+            prog = {k: mid[k] for k in ("batch_in_epoch", "losses", "epoch_s")}
     if not state.get("done"):
         state.update(batch=batch, effective_batch=effective_batch, probe_rule=probe_info.get("rule"))
     commit = git_commit()
@@ -631,7 +677,8 @@ def run_train(
                                      mlflow_run_id=state["mlflow_run_id"],
                                      metadata={"model": spec.name, "fold": fold, "epoch": str(state["best_epoch"])})
             state["done"] = True
-            save_checkpoint(ck, net, ema, opt, scaler, state)
+            save_checkpoint(ck, net, ema, opt, scaler, epoch_state(state))
+            (mdir / MID).unlink(missing_ok=True)
         doc = status_doc(status)
         _write_json(out / "train_status.json", doc)
         ml.end("FINISHED" if status == "complete" else "KILLED")
@@ -640,66 +687,98 @@ def run_train(
     if state.get("done"):
         return finish("complete")
 
-    last_epoch_s = None
-    while state["epoch"] < max_epochs:
-        if state["wall_s"] + (time.monotonic() - t_start) > MAX_WALL_H * 3600:
-            state["stop_reason"] = f"tope de {MAX_WALL_H:g} h de reloj: se queda el mejor de validación"
-            return finish("complete")
-        if deadline is not None and last_epoch_s is not None and time.monotonic() + 1.1 * last_epoch_s > deadline:
-            return finish("partial")
-        e = state["epoch"]
-        t_ep = time.monotonic()
-        ds = TrainSet(str(cache.dir), cache.index, train_idx, spec, points, sizes, seed=seed, epoch=e)
-        gen = torch.Generator().manual_seed(seed * 100003 + e)
-        dl = torch.utils.data.DataLoader(
-            ds, batch_size=effective_batch, shuffle=True, generator=gen, num_workers=workers, drop_last=True,
-            persistent_workers=False, pin_memory=amp, collate_fn=collate_yolo if spec.kind == "yolo" else None,
-            prefetch_factor=4 if workers else None)
-        net.train()
-        losses = []
-        for item in dl:
-            for g in opt.param_groups:
-                g["lr"] = _lr_at(spec, e, state["step"], max_epochs)
-            if spec.kind == "yolo":
-                y = {k: v.to(device, non_blocking=True) for k, v in item.items()}
-                x = y["img"]
-            else:
-                x, y = item[0].to(device, non_blocking=True), item[1].to(device, non_blocking=True)
-            if amp and state["step"] == 0:
-                torch.cuda.reset_peak_memory_stats()
-            losses.append(_step(spec, net, opt, scaler, x, y, amp, ema, micro=batch))
-            state["step"] += 1
+    # --- piezas de torch para el bucle sin torch de `ball_loop` (cortes a mitad de época, 12f) ---
+    n_val_batches = -(-len(val_windows) // max(2, batch))
+
+    def wall_now() -> float:
+        return state["wall_s"] + (time.monotonic() - t_start)
+
+    def wall_exceeded() -> str | None:
+        if wall_now() > MAX_WALL_H * 3600:
+            return f"tope de {MAX_WALL_H:g} h de reloj: se queda el mejor de validación"
+        return None
+
+    def vram_update() -> None:
         if amp:
             state["vram_peak_mb"] = max(state["vram_peak_mb"], torch.cuda.max_memory_allocated() / 2**20)
+
+    def batches(e: int, skip: int):
+        net.train()
+        if skip >= n_batches:  # todos los lotes de la época ya estaban hechos: sólo falta validar
+            return iter(())
+        ds = TrainSet(str(cache.dir), cache.index, train_idx, spec, points, sizes, seed=seed, epoch=e)
+        gen = torch.Generator().manual_seed(seed * 100003 + e)
+        # mismo orden que `shuffle=True, generator=gen, drop_last=True`; los `skip` primeros lotes no leen imágenes
+        bs = ball_loop.SkipFirst(torch.utils.data.BatchSampler(
+            torch.utils.data.RandomSampler(ds, generator=gen), effective_batch, drop_last=True), skip)
+        dl = torch.utils.data.DataLoader(
+            ds, batch_sampler=bs, generator=gen, num_workers=workers, persistent_workers=False, pin_memory=amp,
+            collate_fn=collate_yolo if spec.kind == "yolo" else None, prefetch_factor=4 if workers else None)
+        return iter(dl)
+
+    def step(e: int, _i: int, item) -> float:
+        for g in opt.param_groups:
+            g["lr"] = _lr_at(spec, e, state["step"], max_epochs)
+        if spec.kind == "yolo":
+            y = {k: v.to(device, non_blocking=True) for k, v in item.items()}
+            x = y["img"]
+        else:
+            x, y = item[0].to(device, non_blocking=True), item[1].to(device, non_blocking=True)
+        if amp and state["step"] == 0:
+            torch.cuda.reset_peak_memory_stats()
+        loss = _step(spec, net, opt, scaler, x, y, amp, ema, micro=batch)
+        state["step"] += 1
+        return loss
+
+    def validate(_e: int) -> dict[str, Any]:
         eval_net = ema.ema if ema is not None else net
         cands = infer_indices(spec, eval_net, cache, val_windows, batch=max(2, batch), device=device, workers=workers,
                               amp=amp)
-        val = best_f1(val_split(gt, cache, cands, blocks, window))
-        e_s = time.monotonic() - t_ep
+        return best_f1(val_split(gt, cache, cands, blocks, window))
+
+    def save_mid(st: dict[str, Any], pg: dict[str, Any]) -> None:
+        vram_update()
+        meta = {**epoch_state(st), "wall_s": wall_now(),
+                "mid": {"batch": batch, "effective_batch": effective_batch, "train_fp": train_fp,
+                        "batch_in_epoch": pg["batch_in_epoch"], "losses": pg["losses"], "epoch_s": pg["epoch_s"]}}
+        save_checkpoint(mdir / MID, net, ema, opt, scaler, meta)
+
+    def end_epoch(st: dict[str, Any], pg: dict[str, Any], val: dict[str, Any], val_s: float) -> str | None:
+        nonlocal t_start
+        e = st["epoch"]
+        vram_update()
+        eval_net = ema.ema if ema is not None else net
+        losses = pg["losses"]
         row = {"epoch": e + 1, "train_loss": float(np.mean(losses)) if losses else None, "val_f1_8px": val["f1"],
                "val_precision": val["precision"], "val_recall": val["recall"], "val_threshold": val["threshold"],
-               "seconds": round(e_s, 1)}
-        state["curves"].append(row)
-        state["epoch"] = e + 1
+               "seconds": round(pg["epoch_s"] + val_s, 1), "val_seconds": round(val_s, 1)}
+        st["curves"].append(row)
+        st["epoch"] = e + 1
         f1 = val["f1"] if val["f1"] is not None else -1.0
-        if f1 > state["best_f1"]:
-            state.update(best_f1=f1, best_epoch=e + 1, bad=0)
+        if f1 > st["best_f1"]:
+            st.update(best_f1=f1, best_epoch=e + 1, bad=0)
             st_io.write_atomic(mdir / BEST, st_io.dump(state_to_numpy(eval_net), {"model": spec.name, "epoch": str(e + 1)}))
         else:
-            state["bad"] += 1
-        state["wall_s"] += time.monotonic() - t_start
+            st["bad"] += 1
+        st["wall_s"] += time.monotonic() - t_start
         t_start = time.monotonic()
-        save_checkpoint(ck, net, ema, opt, scaler, state)
+        save_checkpoint(ck, net, ema, opt, scaler, epoch_state(st))
+        (mdir / MID).unlink(missing_ok=True)  # el `ckpt` ya cubre esta época
         ml.metrics({"train_loss": row["train_loss"], "val_f1_8px": val["f1"], "val_precision": val["precision"],
-                    "val_recall": val["recall"], "vram_peak_mb": state["vram_peak_mb"]}, step=e + 1)
-        last_epoch_s = e_s
-        if state["bad"] >= patience:
-            state["stop_reason"] = f"parada temprana: {patience} épocas sin mejorar la validación"
-            return finish("complete")
-        if stop_after_epoch is not None and state["epoch"] >= stop_after_epoch and state["epoch"] < max_epochs:
-            return finish("partial")
-    state["stop_reason"] = state.get("stop_reason") or f"{max_epochs} épocas"
-    return finish("complete")
+                    "val_recall": val["recall"], "vram_peak_mb": st["vram_peak_mb"]}, step=e + 1)
+        if st["bad"] >= patience:
+            return f"parada temprana: {patience} épocas sin mejorar la validación"
+        return None
+
+    res = ball_loop.run_loop(
+        state, prog, max_epochs=max_epochs, n_batches=n_batches, n_val_batches=n_val_batches, batches=batches,
+        step=step, validate=validate, save_mid=save_mid, end_epoch=end_epoch, deadline=deadline,
+        wall_exceeded=wall_exceeded, save_every_s=save_every_s, stop_after_epoch=stop_after_epoch, stop_at=stop_at)
+    vram_update()
+    if res.status == "complete":
+        state["stop_reason"] = res.reason or state.get("stop_reason") or f"{max_epochs} épocas"
+        return finish("complete")
+    return finish("partial")
 
 
 # --- órdenes -------------------------------------------------------------------------------------------------------

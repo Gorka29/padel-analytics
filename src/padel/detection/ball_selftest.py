@@ -222,9 +222,10 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
     return {"ok": bool(ok_all), "rows": rows}
 
 
-def sc_gpu4(device, tmp: Path, kind: str = "wasb") -> dict[str, Any]:
-    """Entrenamiento cortado tras la época 2 y reanudado hasta la 4 frente a 4 épocas seguidas (modo determinista):
-    pesos finales iguales a 1e-6; ningún `.pt` descargado ni leído; pesos `st_io` y su ficha existen."""
+def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
+    """Entrenamiento cortado tras la época 2 **y a mitad de la 3** (con `mid.safetensors` real) y reanudado hasta la 4 frente
+    a 4 épocas seguidas (modo determinista): pesos finales iguales a 1e-6; ningún `.pt` descargado ni leído; pesos `st_io`
+    y su ficha existen."""
     import torch
 
     from padel.detection import ball_train as bt
@@ -236,7 +237,7 @@ def sc_gpu4(device, tmp: Path, kind: str = "wasb") -> dict[str, Any]:
           "use_mlflow": importlib.util.find_spec("mlflow") is not None, "deterministic": True}
     runs = {}
     for name in ("seguido", "cortado"):
-        d, out = tmp / name, tmp / f"out_{name}"
+        d, out = tmp / kind / name, tmp / kind / f"out_{name}"
         out.mkdir(parents=True, exist_ok=True)
         shutil.copytree(tmp / "b03" / "cache", d / "b03" / "cache")
         if name == "seguido":
@@ -244,19 +245,32 @@ def sc_gpu4(device, tmp: Path, kind: str = "wasb") -> dict[str, Any]:
         else:
             first = bt.run_train(spec, data=d, out=out, fold="FM", stop_after_epoch=2, **kw)
             assert first["status"] == "partial" and first["epochs_done"] == 2, first["status"]
+            # 12f: segundo corte a mitad de la época 3 (tras 3 lotes), con `mid` real; la reanudación sigue de ahí
+            second = bt.run_train(spec, data=d, out=out, fold="FM", resume=True, stop_at=(2, 3), **kw)
+            mid = bt.read_state(bt.model_dir(d, "FM", spec, 0) / bt.MID)
+            assert second["status"] == "partial" and second["epochs_done"] == 2, second["status"]
+            assert mid is not None and mid["epoch"] == 2 and mid["mid"]["batch_in_epoch"] == 3, mid
             bt.run_train(spec, data=d, out=out, fold="FM", resume=True, **kw)
         runs[name] = bt.model_dir(d, "FM", spec, 0)
     ta, _ = st_io.parse((runs["seguido"] / bt.WEIGHTS).read_bytes())
     tb, _ = st_io.parse((runs["cortado"] / bt.WEIGHTS).read_bytes())
     diff = max(float(np.abs(ta[k].astype(np.float64) - tb[k].astype(np.float64)).max()) for k in ta if ta[k].dtype.kind == "f")
-    pts = [p for p in tmp.rglob("*.pt")]
+    pts = [p for p in (tmp / kind).rglob("*.pt")]
     card = (runs["cortado"] / (bt.WEIGHTS + ".card.json")).is_file()
-    run_id = json.loads((tmp / "out_cortado" / "train_status.json").read_text())["mlflow_run_id"]
+    run_id = json.loads((tmp / kind / "out_cortado" / "train_status.json").read_text())["mlflow_run_id"]
     ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
     good = diff <= 1e-6 and not pts and card and set(ta) == set(tb) and ml_ok
     del torch
     return {"ok": bool(good), "max_abs_diff": diff, "pt_files": [p.name for p in pts], "card": card,
             "model": spec.name, "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
+
+
+def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",)) -> dict[str, Any]:
+    """SC-GPU4 de cada modelo de `kinds` (la orden `selftest` pasa los tres). `max_abs_diff` y `pt_files` de la raíz
+    resumen todas las filas."""
+    rows = [_sc_gpu4_one(device, tmp, k) for k in kinds]
+    return {"ok": all(r["ok"] for r in rows), "rows": rows, "max_abs_diff": max(r["max_abs_diff"] for r in rows),
+            "pt_files": sorted({f for r in rows for f in r["pt_files"]}), "model": [r["model"] for r in rows]}
 
 
 def cmd_selftest(a) -> int:
@@ -278,7 +292,7 @@ def run(out: str | Path, data: str | Path | None = None, device: str | None = No
     try:
         warnings.simplefilter("ignore")
         for name, fn in (("SC-GPU1", lambda: sc_gpu1(dev)), ("SC-GPU3", lambda: sc_gpu3(dev, tmp)),
-                         ("SC-GPU2", lambda: sc_gpu2(dev, tmp, kinds=kinds)), ("SC-GPU4", lambda: sc_gpu4(dev, tmp))):
+                         ("SC-GPU2", lambda: sc_gpu2(dev, tmp, kinds=kinds)), ("SC-GPU4", lambda: sc_gpu4(dev, tmp, kinds=kinds))):
             if only and name not in only:
                 continue
             try:
