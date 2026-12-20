@@ -178,6 +178,22 @@ def test_sc3_el_total_bloquea_la_reserva_de_1_5_y_deja_pasar_la_de_0_5(tmp_path)
     assert sum(float(r["eur"]) for r in q.ledger.rows()) <= 35
 
 
+def test_sc11_status_muestra_gasto_y_tope_totales_en_texto_y_json(tmp_path, capsys):
+    q = total_queue(tmp_path)
+    cfg_file(q.root, eur_per_gpu_hour=0.1, daily_budget_eur=14, total_budget_eur=35)
+    q.submit(job(minutes=A_MINUTES, priority=5))
+    b = q.submit(job(minutes=B_MINUTES, priority=1))
+    assert Worker(q).run_once() == b
+    eur_b = float(q.ledger.rows()[-1]["eur"])
+    assert gpuq_cli.main(["status", "--root", str(q.root)]) == 0
+    text = capsys.readouterr().out
+    assert "total: 34." in text and "/ 35 EUR" in text
+    assert gpuq_cli.main(["status", "--json", "--root", str(q.root)]) == 0
+    budget = json.loads(capsys.readouterr().out)["budget"]
+    assert budget["total_budget_eur"] == 35
+    assert budget["spent_total_eur"] == pytest.approx(34.0 + eur_b, abs=1e-9)
+
+
 def test_sc4_control_con_33_eur_el_mismo_trabajo_se_ejecuta(tmp_path):
     previous = [*PREVIOUS[:3], (utc(2026, 12, 10), 6.0)]  # 10 + 7 + 10 + 6
     q = total_queue(tmp_path, seeded=previous)

@@ -39,6 +39,8 @@ class BudgetStatus:
     daily_budget_eur: float | None
     weekly_budget_eur: float | None
     eur_per_gpu_hour: float | None
+    spent_total_eur: float | None
+    total_budget_eur: float | None
     fs_warning: str | None = None
     warnings: list[str] = field(default_factory=list)
 
@@ -246,16 +248,17 @@ class Queue:
     def budget(self) -> BudgetStatus:
         cfg = self.config
         missing, invalid = cfg.budget_problems()
-        sd = sw = None
+        sd = sw = st = None
         try:
             sp = self.spent()
-            sd, sw = sp.day, sp.week
+            sd, sw, st = sp.day, sp.week, sp.total
         except LedgerError as e:
             invalid["ledger"] = str(e)
         return BudgetStatus(
             configured=not missing and not invalid, missing=missing, invalid=invalid,
             spent_day_eur=sd, spent_week_eur=sw, daily_budget_eur=cfg.daily_budget_eur,
             weekly_budget_eur=cfg.weekly_budget_eur, eur_per_gpu_hour=cfg.eur_per_gpu_hour,
+            spent_total_eur=st, total_budget_eur=cfg.total_budget_eur,
             fs_warning=fs_warning(self.root),
         )  # fmt: skip
 
