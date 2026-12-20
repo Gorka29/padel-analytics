@@ -498,6 +498,18 @@ def clear_run(mdir: Path) -> None:
         (mdir / name).unlink(missing_ok=True)
 
 
+def export_for_fetch(data: Path, mdir: Path, out: Path) -> list[str]:
+    """Con `--host runpod`, al terminar copia a `out` los pesos, su ficha y `mlflow.db` para que `gpuq remote fetch` los
+    traiga (RP2). Devuelve los nombres copiados; lo que no exista no se inventa."""
+    out.mkdir(parents=True, exist_ok=True)
+    done = []
+    for src in (mdir / WEIGHTS, mdir / (WEIGHTS + ".card.json"), Path(data) / "b03" / "mlflow.db"):
+        if src.is_file():
+            shutil.copyfile(src, out / src.name)
+            done.append(src.name)
+    return done
+
+
 def resume_source(mdir: Path, *, resume: bool, batch: int, train_fp: str, n_batches: int) -> tuple[str, Path | None]:
     """De dónde arranca `train`: `("fresh", None)`, `("ckpt", ruta)` (fin de época) o `("mid", ruta)` (a mitad de época).
     Sin `resume` se borra todo (también `mid`). `ckpt` terminado (`done`) manda y `mid` no se mira. Si no, `mid` se usa
@@ -682,6 +694,8 @@ def run_train(
         doc = status_doc(status)
         _write_json(out / "train_status.json", doc)
         ml.end("FINISHED" if status == "complete" else "KILLED")
+        if status == "complete" and host == "runpod":  # `mlflow.db` ya con el run cerrado
+            export_for_fetch(data, mdir, out)
         return doc
 
     if state.get("done"):

@@ -274,7 +274,12 @@ def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",)) -> dict[str, 
 
 
 def cmd_selftest(a) -> int:
-    return run(a.out, a.data, a.device, a.only, tuple(a.kind) if a.kind else ("wasb", "tracknetv2", "yolo"))
+    from padel.bench.b03_cli import OUTPUT_ENV, resolve_out
+
+    out = resolve_out(a.out)
+    if out is None:
+        raise ValueError(f"falta --out y no hay {OUTPUT_ENV}")  # la CLI lo convierte en código 2, sin ejecutar nada
+    return run(out, a.data, a.device, a.only, tuple(a.kind) if a.kind else ("wasb", "tracknetv2", "yolo"))
 
 
 def run(out: str | Path, data: str | Path | None = None, device: str | None = None, only: list[str] | None = None,

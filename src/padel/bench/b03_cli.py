@@ -21,6 +21,16 @@ from padel.bench import result as resm
 from padel.bench import stats as statsm
 
 EXIT_BAD = 2
+OUTPUT_ENV = "GPUQ_OUTPUT_DIR"  # carpeta de salida que `gpuq` da a cada trabajo (RP2)
+
+
+def resolve_out(out: str | None, environ: Any = None) -> str | None:
+    """`--out` si se da; si no, `GPUQ_OUTPUT_DIR` (vacío = ausente); si no hay ninguno, `None` (el que llama sale con 2)."""
+    import os
+
+    if out:
+        return out
+    return (os.environ if environ is None else environ).get(OUTPUT_ENV) or None
 
 
 def _sha(path: Path) -> str:
@@ -226,7 +236,11 @@ def _batch_cmd(a: argparse.Namespace) -> int:
         b03_batch,  # stdlib; el código de salida de la tanda se propaga tal cual (0, 1, 2 o 10)
     )
 
-    return b03_batch.run_batch(a.plan, a.data, a.out, a.max_minutes)
+    out = resolve_out(a.out)
+    if out is None:
+        print(f"error: falta --out y no hay {OUTPUT_ENV}", file=sys.stderr)
+        return EXIT_BAD
+    return b03_batch.run_batch(a.plan, a.data, out, a.max_minutes)
 
 
 def _gpu_cmd(module: str, fn: str):
@@ -279,8 +293,8 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--workers", type=int, default=4)
     r.set_defaults(func=_gpu_cmd("ball_predict", "cmd_predict"))
-    s = sub.add_parser("selftest", help="escenarios SC-GPU1–4 sin pytest (para el PC)")
-    s.add_argument("--out", required=True)
+    s = sub.add_parser("selftest", help="escenarios SC-GPU1–4 sin pytest (para el PC y el pod)")
+    s.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
     s.add_argument("--data")
     s.add_argument("--device")
     s.add_argument("--only", action="append", help="escenario (SC-GPU1…4); repetible")
@@ -320,6 +334,6 @@ def register(bsub: argparse._SubParsersAction) -> None:
     t = sub.add_parser("batch", help="ejecuta un plan de pasos en serie dentro de un único trabajo (T-140)")
     t.add_argument("--plan", required=True, help="plan JSON versionado (ruta relativa sin ..)")
     t.add_argument("--data", required=True)
-    t.add_argument("--out", required=True)
+    t.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV} (la pone `gpuq`); sin ninguna, código 2")
     t.add_argument("--max-minutes", type=float, default=90.0)
     t.set_defaults(func=_batch_cmd)

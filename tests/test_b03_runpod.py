@@ -280,3 +280,114 @@ def test_sc_rp2_reanudar_con_otra_gpu_falla_sin_cambiar_ningun_fichero(tmp_path)
     assert plan["action"] == "resume" and plan["batch"] == 8
     assert _snapshot(tmp_path) == before
     assert bt.prepare_start(mdir, batch=None, resume=True)["action"] == "resume"  # sin GPU conocida: no se compara
+
+
+# --- SC-RP3 --------------------------------------------------------------------------------------------------------
+def test_sc_rp3_resolve_out():
+    from padel.bench import b03_cli
+
+    assert b03_cli.resolve_out("x", {"GPUQ_OUTPUT_DIR": "y"}) == "x"  # `--out` manda
+    assert b03_cli.resolve_out(None, {"GPUQ_OUTPUT_DIR": "y"}) == "y"
+    assert b03_cli.resolve_out(None, {"GPUQ_OUTPUT_DIR": ""}) is None and b03_cli.resolve_out(None, {}) is None
+
+
+def test_sc_rp3_batch_sin_out_usa_gpuq_output_dir_y_sin_ninguno_sale_con_2(tmp_path, monkeypatch, capsys):
+    seen = []
+
+    def fake_run_batch(plan, data, out, max_minutes, **_kw):
+        seen.append((plan, str(data), str(out), max_minutes))
+        return 0
+
+    monkeypatch.setattr(b03_batch, "run_batch", fake_run_batch)
+    base = ["bench", "b03", "batch", "--plan", "benchmarks/b03/plans/fm-runpod.json", "--data", str(tmp_path / "d")]
+    monkeypatch.delenv("GPUQ_OUTPUT_DIR", raising=False)
+    assert cli.main(base) == 2 and seen == []  # ningún paso lanzado
+    assert "GPUQ_OUTPUT_DIR" in capsys.readouterr().err
+    monkeypatch.setenv("GPUQ_OUTPUT_DIR", str(tmp_path / "gpuq-out"))
+    assert cli.main(base) == 0 and seen == [("benchmarks/b03/plans/fm-runpod.json", str(tmp_path / "d"),
+                                             str(tmp_path / "gpuq-out"), 90.0)]
+    assert cli.main([*base, "--out", str(tmp_path / "otra")]) == 0 and seen[-1][2] == str(tmp_path / "otra")
+
+
+def test_sc_rp3_selftest_sin_out_usa_gpuq_output_dir_y_sin_ninguno_sale_con_2(tmp_path, monkeypatch):
+    from padel.detection import ball_selftest as st
+
+    seen = []
+    monkeypatch.setattr(st, "run", lambda out, *a, **k: seen.append(str(out)) or 0)
+    monkeypatch.delenv("GPUQ_OUTPUT_DIR", raising=False)
+    assert cli.main(["bench", "b03", "selftest", "--only", "SC-GPU4"]) == 2 and seen == []
+    monkeypatch.setenv("GPUQ_OUTPUT_DIR", str(tmp_path / "o"))
+    assert cli.main(["bench", "b03", "selftest", "--only", "SC-GPU4"]) == 0 and seen == [str(tmp_path / "o")]
+
+
+def test_sc_rp3_runpod_copia_pesos_ficha_y_mlflow_a_la_salida(tmp_path):
+    data, out = tmp_path / "data", tmp_path / "out" / "fm-wasb576x1024-s0"
+    mdir = bt.model_dir(data, "FM", get_spec(W576), 0)
+    mdir.mkdir(parents=True)
+    (data / "b03").mkdir(exist_ok=True)
+    files = {mdir / bt.WEIGHTS: b"pesos", mdir / (bt.WEIGHTS + ".card.json"): b'{"usage": "research_only"}',
+             data / "b03" / "mlflow.db": b"sqlite"}
+    for p, raw in files.items():
+        p.write_bytes(raw)
+    (mdir / bt.CKPT).write_bytes(b"no se copia")
+    (mdir / bt.BEST).write_bytes(b"no se copia")
+    assert sorted(bt.export_for_fetch(data, mdir, out)) == sorted(p.name for p in files)
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == {p.name: raw for p, raw in files.items()}
+    # lo que no existe no se inventa
+    (mdir / bt.WEIGHTS).unlink()
+    out2 = tmp_path / "out2"
+    assert sorted(bt.export_for_fetch(data, mdir, out2)) == ["mlflow.db", bt.WEIGHTS + ".card.json"]
+
+
+# --- SC-RP4 --------------------------------------------------------------------------------------------------------
+JOBS = sorted((ROOT / "benchmarks" / "b03" / "jobs").glob("*.json"))
+
+
+def test_sc_rp4_hay_los_cuatro_trabajos_del_pod():
+    assert [p.name for p in JOBS] == ["rp-rehearsal.json", "rp-selftest.json", "rp-setup.json", "rp-train.json"]
+    mins = {p.name: json.loads(p.read_text())["max_gpu_minutes"] for p in JOBS}
+    assert mins == {"rp-setup.json": 90, "rp-selftest.json": 20, "rp-rehearsal.json": 110, "rp-train.json": 660}
+
+
+@pytest.mark.parametrize("path", JOBS, ids=lambda p: p.name)
+def test_sc_rp4_los_job_json_son_validos_sin_commit_sin_reintentos_y_con_margen_de_10_min(path):
+    from padel.gpuq.spec import validate_spec
+
+    raw = json.loads(path.read_text())
+    assert "commit" not in raw  # se añade al enviar
+    spec = validate_spec({**raw, "commit": "0" * 40})
+    assert spec["retries"] == 0 and raw["retries"] == 0
+    cmd = raw["command"]
+    assert cmd[0] == "/opt/conda/bin/python" and cmd[1:5] == ["-m", "padel.cli", "bench", "b03"]
+    assert int(cmd[cmd.index("--max-minutes") + 1]) == raw["max_gpu_minutes"] - 10
+    assert "--out" not in cmd  # la salida es `GPUQ_OUTPUT_DIR`
+    assert cmd[cmd.index("--data") + 1] == "/workspace/padel/data"  # nunca `data/own`
+    if cmd[5] == "batch":
+        monkey_plan = ROOT / cmd[cmd.index("--plan") + 1]
+        assert monkey_plan.is_file() and json.loads(monkey_plan.read_text())["plan"] == "fm-rp1"
+
+
+def test_sc_rp4_un_trabajo_que_sale_con_10_se_ejecuta_una_vez_se_cobra_una_vez_y_no_se_reintenta(tmp_path, monkeypatch):
+    from gpuq_helpers import job, make_cfg, result
+
+    from padel.gpuq import Queue, Worker
+    from padel.gpuq.spec import validate_spec
+
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR"):
+        monkeypatch.delenv(k, raising=False)
+    retries = validate_spec({**json.loads((ROOT / "benchmarks/b03/jobs/rp-train.json").read_text()),
+                             "commit": "0" * 40})["retries"]
+    q = Queue(make_cfg(tmp_path / "q"))
+    jid = q.submit(job("--exit", "10", retries=retries))  # el `batch` que deja trabajo por hacer sale con 10
+    assert Worker(q).run_once() == jid
+    res = result(q, jid, "failed")
+    assert res["exit_code"] == 10 and res["reason"] == "exit_code" and res["retry_job"] is None
+    assert [r["job_id"] for r in q.ledger.rows()] == [jid]  # una fila: se cobra una vez
+    assert Worker(q).run_once() is None and len(q.status()) == 1  # ningún reintento
+    # control: con el valor por defecto (1) `gpuq` lo volvería a lanzar y a cobrar
+    q2 = Queue(make_cfg(tmp_path / "q2"))
+    jid2 = q2.submit(job("--exit", "10"))
+    assert Worker(q2).run_once() == jid2 and result(q2, jid2, "failed")["retry_job"] is not None
