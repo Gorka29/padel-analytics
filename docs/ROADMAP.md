@@ -2938,6 +2938,57 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     hora; ≥ 95 % de las marcas verdaderas en su rally. Se dan los recuentos y, aparte, el recall de los gestos con
     alguna muñeca tapada. Si no se cumple, la función no se enciende por defecto y el diario da la cifra.
 
+  **Pendientes de alta (PO, 2026-12-20, idea del usuario): rankings semanales del club.** Padmi anuncia tres: más
+  metros, más puntos ganadores y golpe más fuerte (<https://www.padmi.es/blog/camaras-ia-pistas-padel>, marketing sin
+  verificar). Sin casilla por la misma razón que T-278 (clave de Jira). Se parte en dos: calcular la clasificación en
+  local (T-280) no necesita T-060 ni T-061; enseñarla al club (T-281), sí. T-280 va detrás de T-277 y delante de T-278:
+  es más barata y no depende de la pose, pero con partidos reales espera a los informes de T-033. Fuera del sprint 25.
+  - **T-280 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
+    pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
+    código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
+    T-265 tampoco y rechaza claves nuevas, y su perfil agrega distancia pero no winners. Por eso la fecha la da el
+    usuario en el manifiesto; no se cambia el esquema del informe. Decisiones de producto:
+    1. **Semana:** ISO, de lunes 00:00 a domingo, en una zona IANA configurable (`Europe/Madrid` por defecto). Un
+       partido cuenta en la semana en que empieza. Su hora de inicio es obligatoria y lleva desfase UTC; sin ella, o sin
+       desfase, error con la etiqueta del partido. Nunca se usa la fecha del fichero.
+    2. **Métricas:** metros recorridos (T-011) y winners (T-267), cada una con dos tablas: **total** de la semana, sin
+       mínimo de partidos, y **ritmo** (metros por hora con posición; winners por cada 100 puntos detectados), con un
+       mínimo configurable de 2 partidos con dato. Así jugar más sólo da ventaja en la tabla de totales.
+    3. **«Golpe más fuerte» queda fuera.** Sólo hay «velocidad horizontal media estimada», no la de salida ni en 3D, y
+       un máximo semanal premia el mayor error de estimación. Se podrá proponer con ese nombre cuando haya un error
+       medido en vídeo real.
+    4. **Empates:** valores iguales en el JSON comparten puesto y el siguiente se salta (1, 1, 3); dentro del empate,
+       orden por nombre. No se redondea antes de comparar.
+    5. **`null`:** ese partido no cuenta ni en el numerador ni en el denominador de la métrica, y cada fila dice cuántos
+       partidos tienen dato. Quien no tiene ninguno sale aparte como «sin dato», y quien no llega al mínimo, como «por
+       debajo del mínimo»; nunca con 0.
+    6. **Identidad:** el nombre exacto que da el usuario por partido, como en T-265; no se reconoce a nadie por la
+       imagen. Dos grafías son dos personas, y el Markdown lista los nombres para que se vea.
+
+    Criterio. Verdad = cálculo independiente del test a partir de los JSON y del manifiesto; informes de `match_report`
+    de los partidos sintéticos 0–4 de T-026, con eventos de la verdad y `sides`, repartidos en 2 semanas entre ≥ 8
+    nombres inventados que cambian de P-id y de pareja:
+    (a) Las cuatro tablas de cada semana coinciden al 100 % con la verdad en puesto, valor, partidos jugados y partidos
+    con dato (enteros exactos; decimales con error relativo ≤ 1e-9).
+    (b) Semana correcta en el 100 % de estos inicios, hora de Madrid: domingo 23:59 y lunes 00:00; un inicio dado en UTC
+    que cae en otra semana en Madrid; los dos domingos de cambio de hora de 2026; y 2026-12-31 y 2027-01-03, ambos en
+    2026-W53. Un partido que empieza el domingo a las 23:30 y acaba el lunes cuenta en la primera semana.
+    (c) Casos fijos: empate de dos en cabeza (1, 1, 3); un partido sin winners (`null`) que no cambia el ritmo de ese
+    jugador; un jugador sin ningún dato; uno por debajo del mínimo; y uno que lidera el total pero no el ritmo.
+    (d) Error con la causa y sin escribir nada: fecha ausente, ilegible o sin desfase, zona desconocida, informe
+    repetido (mismo SHA-256) o jugador sin correspondencia.
+    (e) Cada cifra del Markdown es la del JSON redondeada. El orden del manifiesto no cambia ningún byte de la salida.
+    Ninguna salida menciona «golpe más fuerte» ni velocidades. Los tests de T-015 y T-265 siguen en verde. Tests nuevos
+    < 20 s en el gate.
+    Esto mide la agregación, no la precisión de los metros ni de los winners, que es la de T-011 y T-267. Los
+    manifiestos y clasificaciones con nombres reales no se suben al repo.
+  - **T-281 — Enseñar la clasificación semanal al club** (deps: T-280, T-060, T-061) #human. Fase F6. Publica nombres y
+    datos de jugadores, así que no empieza sin que el usuario decida: si hace falta consentimiento y cómo se recoge y se
+    retira; qué pasa con los menores; nombre real o alias; y quién la ve (los jugadores, el club o cualquiera).
+    Criterio mínimo, a completar con esa decisión: con dos clubes de prueba, 0 datos de un club visibles desde el otro y
+    0 sin autenticar; y lo que el usuario decida sobre consentimiento se prueba con un jugador que lo da, uno que no y
+    uno que lo retira.
+
 - [x] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
