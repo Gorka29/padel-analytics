@@ -178,14 +178,12 @@ def test_sc4_unavailable(name, phrase):
 
 
 def test_unknown_missing_reason_without_phrase_is_error():
-    r = W("W0")
     r2 = _no_data_report("R1")
     assert "/points" in {e["path"] for e in r2["missing"]}
     r2["missing"] = [{"path": e["path"], "reason": "no_time" if e["path"] == "/points" else e["reason"]}
                      for e in r2["missing"]]
     with pytest.raises(ValueError, match="/points"):
         rm._we_section(r2)
-    assert r  # W0 sigue sirviendo
 
 
 # --------------------------------------------------------------------------------------------------------------
