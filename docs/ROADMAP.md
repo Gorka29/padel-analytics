@@ -2887,6 +2887,57 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   30000/1001 fps, y el test exige el primer y el último fotograma de cada clip dentro de ±1 del inicio − margen y del
   fin + margen. Los tests con ffmpeg real siguen la pauta de `tests/test_video.py` (en el CI nunca se saltan; en
   local sin ffmpeg, se saltan con motivo); (d) se prueba sin ffmpeg en el `PATH`.
+  **Pendientes de alta (PO, 2026-12-20, idea del usuario): marcar la jugada con un gesto.** Al acabar un punto, un
+  jugador levanta los dos brazos en V unos 3 s y la jugada queda como destacada, con su corte de vídeo desde el saque
+  hasta el fin. Origen: el competidor Padmi (<https://www.padmi.es/preguntas-frecuentes>), marketing sin verificar. Van
+  sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira por tarea y este paso no las crea: con su
+  clave en `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2. Prioridad media-baja, detrás de
+  T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-278
+  deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-279.
+  - **T-278 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
+    T-026, T-264). CPU pura. Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
+    (hombros 5–6, codos 7–8, muñecas 9–10), pero `padel.sim` sólo genera un cuerpo de pie con los brazos abajo y
+    `PlayerTrack` guarda las cajas, no los keypoints. Alcance:
+    1. Simulador: pose de brazos por jugador y fotograma, apagada por defecto (sin ella, la salida de
+       `player_keypoints`, `make_frames` y `simulate_rally` no cambia en ninguna semilla).
+    2. Detector del gesto en un módulo nuevo de `src/padel/analytics/`, a partir de los keypoints de cada persona.
+    3. Atribución al último punto de T-022 acabado antes del gesto, dentro de un plazo configurable (10 s por defecto).
+       Un gesto con un rally en curso o fuera de plazo no marca nada y sale con su motivo. Varios gestos tras el mismo
+       punto dan una sola marca. El jugador es informativo: `null` si no se sabe; lo que se marca es la jugada.
+    4. JSON de destacados con el rally original y sus cortes, reutilizando `plan_clips` de T-264.
+
+    Escenario de medida: partidos 0–9 de T-026 (`build_match`, 25 fps, 100 rallies), con los cuatro jugadores presentes
+    también en las pausas y keypoints con ruido σ = 2 px y un 10 % perdido (`conf` 0). Los umbrales del detector se
+    ajustan sólo con los partidos 10–19. Tras 60 rallies hay un gesto (15 por jugador, 30 por mitad): empieza 0,5–4 s
+    después del fin, dura 2,5–4 s y el cuerpo está girado hasta ±45°. Los otros 40 no llevan gesto. Distractores, al
+    menos 20 de cada tipo: un solo brazo arriba 3 s; los dos arriba ≤ 1 s (remate, saque o celebración corta, también
+    durante el rally); manos en la cabeza 3 s; y una persona fuera de la pista con los brazos en V 3 s.
+    Criterio (umbrales fijados sin haber medido):
+    (a) Recall del gesto con eventos de la verdad: ≥ 29 de 30 en la mitad cercana y ≥ 27 de 30 en la lejana.
+    (b) Falsos positivos: ≤ 1 marca en los 10 partidos que no venga de un gesto verdadero, y 0 durante un rally.
+    (c) Rally correcto: con eventos de la verdad, el 100 % de los gestos detectados marca su rally; con los eventos
+    degradados de T-026 (b) (`rep` 0–4, media de las 5), ≥ 95 % de las marcas emitidas solapan el rally verdadero del
+    gesto y ningún otro.
+    (d) Oclusión, aparte: en los mismos 60 gestos, otro jugador tapa las muñecas (`conf` 0) 0,5 s seguidos → recall
+    total ≥ 54 de 60; tapadas todo el gesto → 0 marcas. El recall con 1 y 2 s tapados se anota sin umbral.
+    (e) Corte: con eventos de la verdad, cada destacado va del saque − margen al fin + margen a ±1 fotograma, sólo hay
+    cortes de las jugadas marcadas y el índice conserva el número del rally original. Se comprueba sobre el plan; el
+    corte con ffmpeg real, en un caso, con el vídeo de fotogramas numerados de T-264.
+    (f) Sin keypoints: «sin datos» con motivo, nunca «0 destacados». Salida determinista y serializable a JSON. Tests
+    nuevos < 20 s en el gate.
+    Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
+    perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
+    ajusta el escenario.
+  - **T-279 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-278, T-030, T-033) #gpu #data #human. La
+    simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-030 exigen hoy keypoints: si
+    gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
+    Necesita a una persona: grabar dos sesiones con permiso de los jugadores, pidiéndoles el gesto, y anotar el inicio y
+    fin de cada gesto y su rally. Una sesión sirve para ajustar y la otra sólo para medir; la de medir tiene ≥ 60 min de
+    juego, ≥ 20 gestos en la mitad cercana y ≥ 20 en la lejana.
+    Criterio, en la sesión de medir: recall ≥ 90 % en la mitad cercana y ≥ 80 % en la lejana; ≤ 2 marcas falsas por
+    hora; ≥ 95 % de las marcas verdaderas en su rally. Se dan los recuentos y, aparte, el recall de los gestos con
+    alguna muñeca tapada. Si no se cumple, la función no se enciende por defecto y el diario da la cifra.
+
 - [x] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
