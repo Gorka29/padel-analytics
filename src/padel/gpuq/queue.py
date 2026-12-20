@@ -226,9 +226,13 @@ class Queue:
                     out.append(d.name)
                     continue
                 gm = res.get("gpu_minutes") if isinstance(res, dict) else None
-                ok = (isinstance(res, dict) and isinstance(gm, int | float) and not isinstance(gm, bool)
-                      and math.isfinite(gm) and gm >= 0)
-                if not ok or gm > 0:
+                try:
+                    ok = (isinstance(res, dict) and isinstance(gm, int | float)
+                          and not isinstance(gm, bool) and math.isfinite(gm) and gm >= 0)
+                    spent = not ok or gm > 0
+                except OverflowError:  # entero enorme: no cabe en float; falla cerrado
+                    spent = True
+                if spent:
                     out.append(d.name)
         return out
 

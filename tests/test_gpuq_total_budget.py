@@ -324,6 +324,8 @@ RESULTS = {
     "gpu_cadena": '{"gpu_minutes": "1"}', "gpu_nan": '{"gpu_minutes": NaN}',
     "gpu_bool": '{"gpu_minutes": true}', "gpu_negativo": '{"gpu_minutes": -1}', "sin_clave": "{}",
     "no_objeto": "[]", "gpu_positivo": '{"gpu_minutes": 0.5}', "anidado": "[" * 200_000,
+    "entero_enorme": '{"gpu_minutes": ' + "9" * 400 + "}",
+    "entero_enorme_negativo": '{"gpu_minutes": -' + "9" * 400 + "}",
 }
 
 
