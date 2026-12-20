@@ -2764,6 +2764,40 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   lleva una tabla con su tope, su duración máxima medida con carga y la decisión. Se arreglan aquí sólo los que tengan
   la misma causa, con (b)–(e) para cada uno; los que prueban el tope a propósito (p. ej. SC6) no se tocan;
   (g) gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+  **Pendientes de alta (PO, 2026-12-20, a petición del usuario): tope total de gasto en `gpuq`.** Prioridad alta y en
+  el sprint 25. Va sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira por tarea y este paso no
+  las crea; el bucle no la toma hasta que, con su clave en `docs/harness/jira_map.json`, pase a su línea con casilla.
+  - **T-285 — gpuq: tope TOTAL de gasto obligatorio y comprobación de importaciones en la imagen GPU** (deps: T-278).
+    CPU pura, sin red, pod ni gasto. Origen: diseño de T-140, «WASB 576×1024 en RunPod», apartado «Gasto» y SC-RP8.
+    Tiene que estar en `main` antes de construir la imagen con la que se entrene en el pod. Hoy `gpuq` tiene tope
+    diario obligatorio y semanal opcional, los dos se reinician, y ninguno limita el gasto acumulado.
+    Criterio, con tests del gate:
+    (a) `GPUQ_TOTAL_BUDGET_EUR` (`total_budget_eur` en `config.json`) es obligatorio, como la tarifa y el tope diario:
+    ausente, vacío, 0, negativo, no numérico, NaN o infinito → el worker no reclama nada, los pendientes quedan con
+    `budget_not_configured` y la CLI sale con 2. No hay valor por defecto en el código;
+    (b) la admisión suma el `eur` de todas las filas de `ledger.csv`, sin reinicio por día ni semana, más la misma
+    reserva que ya usa el tope diario. Con total 35 €, diario 14 € y 34 € repartidos en dos semanas anteriores: un
+    trabajo con reserva de 1,5 € queda `pending` con `reason: total_budget` y uno de 0,5 € se ejecuta. Un trabajo que
+    por sí solo supera el total queda con `exceeds_total_budget`. Los topes diario y semanal siguen actuando igual;
+    (c) un registro perdido no pone el gasto a cero: si `ledger.csv` falta, está vacío o sólo tiene la cabecera y en
+    `done/`, `failed/` o `cancelled/` hay algún trabajo con `gpu_minutes` > 0 en su `result.json`, o sin `result.json`
+    legible, el worker no reclama nada y el error nombra el ledger. Una cola nueva, o con sólo trabajos que no
+    llegaron a gastar (cancelados en `pending/`, `invalid_spec`, `spawn_error`), sí arranca;
+    (d) el tope llega a todos los sitios del diario: `config.json` al arrancar el pod (`sync_env_to_file`), aviso de
+    `docker/runpod_start.sh`, `configs/remote.env.example` (sin valor), gasto y tope totales en `gpuq status` (texto
+    y JSON), y `SECRET_ENV`: el trabajo no hereda la variable. Un pendiente bloqueado por el total no impide la parada
+    por inactividad;
+    (e) `docker/Dockerfile.gpu` importa `cv2`, `torch` y `mlflow` en un `RUN` posterior a todos los `pip install`, y un
+    fallo rompe la construcción (sin `|| true` ni `|| echo`); un test de texto en `tests/test_deploy_scripts.py` lo
+    fija. No exige CUDA, que no existe al construir;
+    (f) la invariante «El presupuesto de GPU falla cerrado» y ADR-016 recogen el tope total y (c). La documentación dice
+    que el ledger no cuenta el tiempo ocioso del pod, así que el tope se configura por debajo del máximo real: para
+    T-140, 14 €/día y 35 € en total frente a un máximo aprobado de 15 y 40;
+    (g) los tests de `gpuq` que ya existen sólo cambian para configurar el total, sin relajar aserciones ni añadir
+    `skip`, `xfail` o reintentos; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+    Fuera, a mano del usuario y con su visto bueno aparte: lanzar el workflow `gpu-image`, poner los topes en la
+    plantilla del pod, comprobar en la consola que el pod paró y desactivar la recarga automática de saldo. Esta tarea
+    no autoriza a descargar datos, arrancar el pod ni gastar.
 - [x] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
   camino de seguridad del presupuesto.
