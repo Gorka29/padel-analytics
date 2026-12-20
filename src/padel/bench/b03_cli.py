@@ -243,6 +243,12 @@ def _batch_cmd(a: argparse.Namespace) -> int:
     return b03_batch.run_batch(a.plan, a.data, out, a.max_minutes)
 
 
+def _pod_setup_cmd(a: argparse.Namespace) -> int:
+    from padel.bench import b03_pod  # stdlib; devuelve 0 o 2
+
+    return b03_pod.cmd_pod_setup(a)
+
+
 def _gpu_cmd(module: str, fn: str):
     """Órdenes de GPU: el módulo (`torch`, OpenCV) se importa sólo al ejecutarlas. 10 = tramo parcial (se relanza)."""
 
@@ -331,6 +337,14 @@ def register(bsub: argparse._SubParsersAction) -> None:
     s.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     s.set_defaults(func=_cmd(score))
     _register_gpu(sub)
+    pod = sub.add_parser("pod-setup", help="prepara el volumen de RunPod: comprobaciones y datos de F desde Zenodo (RP3)")
+    pod.add_argument("--data", required=True)
+    pod.add_argument("--clip", default="FinalF_1", help="sólo FinalF_1 (el partido de entrenamiento de FM)")
+    pod.add_argument("--volume", default="/workspace", help="raíz del volumen (para medir lo ocupado)")
+    pod.add_argument("--datasets-json", default="research/inventory/datasets.json")
+    pod.add_argument("--gt-check", default="benchmarks/b03/gt_check_FinalF_1_17020011.json")
+    pod.add_argument("--max-minutes", type=float, help="presupuesto que fija el trabajo (la descarga no es reanudable)")
+    pod.set_defaults(func=_pod_setup_cmd)
     t = sub.add_parser("batch", help="ejecuta un plan de pasos en serie dentro de un único trabajo (T-140)")
     t.add_argument("--plan", required=True, help="plan JSON versionado (ruta relativa sin ..)")
     t.add_argument("--data", required=True)
