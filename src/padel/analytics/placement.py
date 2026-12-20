@@ -30,7 +30,7 @@ eventos siguientes en orden y el primero que decide manda:
 `volley`, y un bote de la cola del punto puede colocar el último golpe; un bote con `court_xy` fuera de la pista en
 la mitad contraria sale como colocación. Quien llama puede recortar los eventos por rally antes. Una pared no
 detectada antes del bote deja pasar el bote como colocación. Determinista, sin aleatoriedad. Sólo `padel.court`,
-`padel.analytics.shots` y `padel.tracking.ball`.
+`padel.analytics.shots`, `padel.tracking.ball` y `padel.types`.
 """
 
 from __future__ import annotations

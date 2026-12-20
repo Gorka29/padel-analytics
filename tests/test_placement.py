@@ -213,6 +213,7 @@ def test_match_truth_cubre_golpes():
 
 
 # ---------------------------------------------------------------- SC4: suma exacta en todos los informes
+# SC4 se comprueba con `check_report` dentro de test_sc1_sin_ruido, test_sc2_ruido y test_sc3_eventos_degradados.
 
 
 # ---------------------------------------------------------------- SC5: filas de la definición
