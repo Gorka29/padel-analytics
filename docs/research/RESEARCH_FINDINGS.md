@@ -63,7 +63,10 @@ Fecha: 2026-11-29. Resumen ejecutivo de `REPOSITORY_AUDIT.md`, `CAPABILITY_MATRI
   pendientes. Siguen bloqueados para herramientas automáticas, pero el usuario pegó el texto y se leyeron el
   2026-12-08 (T-106, nivel [A]). Del paper: la GT de pelota es semiautomática (IoU entre anotadores 0,677 con cajas
   de ~10 px, suelo de ruido estimado en ~2 px [D], posible sesgo a favor de detectores tipo YOLO), la presencia de
-  pelota es muy distinta entre partidos (82,5 % en F, 35,8 % en M), `location_m` no documenta ejes y supone el
+  pelota es alta en los dos partidos (82,5 % en F y 90,2 % en M, en el rango etiquetado; el 35,8 % de M que se deduce
+  del paper, citado antes aquí como «muy distinta entre partidos», sale de contar como vacíos los 32 480 fotogramas
+  posteriores al 21472, sin ninguna etiqueta de pelota; corregido por el PO el 2026-12-20, aprobado por el usuario),
+  `location_m` no documenta ejes y supone el
   tobillo a altura 0 (no sirve para calibrar esa altura, T-039), y los golpes son ventanas (no dan el instante,
   T-141). De Reddit: ninguna cifra utilizable (91 % sin protocolo; F1 0,95 in-sample); confirman la calibración
   manual, el audio como vía de golpes y que el fin de punto necesita revisión humana (hallazgo 9). Pendiente: T-234
