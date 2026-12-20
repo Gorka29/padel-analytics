@@ -1707,6 +1707,38 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
   cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
   cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
+- [ ] T-284 — Mapa de calor de cada jugador en el reproductor web del informe (deps: T-012, T-053, T-276)
+  Alta (usuario, 2026-12-20; clave de Jira SCRUM-169). Fuera del sprint 25. Va detrás de T-276 porque las dos tocan
+  `web/report_player/`. CPU pura.
+  El reproductor pinta sobre un dibujo de la pista la ocupación de T-012 de cada jugador (P1–P4) y enseña su tiempo por
+  zona (red, transición, fondo). **El informe ya trae los datos** (comprobado en `report.py` y `heatmap.py`, esquemas
+  1.0 y 1.1): la rejilla completa en `players.P.occupancy.grid_s` (40 filas de `y`, la 0 junto a la cámara, × 20
+  columnas de `x`, en segundos), los tiempos en `occupancy.zones_s` por mitad y zona, y `cell_m`, `nx` y `ny` en
+  `meta.params.occupancy`. No hace falta ningún campo: no se tocan `report.py`, `heatmap.py` ni el esquema.
+  Cambios de lado: la rejilla acumula el partido entero por mitad real de la pista, así que un jugador que cambia de
+  lado tiene tiempo en las dos, y el informe no permite separarlo por sets. Se pintan las dos mitades tal cual, sin
+  plegar ni reflejar una sobre otra, con los tiempos de cada mitad por separado y una nota que lo dice. Un mapa por
+  set o normalizado a una mitad pediría datos nuevos en el informe: otra tarea.
+  Criterio (tests `e2e` con Chromium salvo lo que se pueda comprobar sin navegador, en el gate):
+  (a) Fiel al JSON: con el informe de `match_report` del partido sintético 0 de T-026, para cada jugador, las 800 celdas
+  del mapa exponen en el DOM el valor de `grid_s[iy][ix]` sin recalcular (800/800 iguales); una celda con 0 s no se
+  pinta y toda celda con más de 0 s sí; los 6 tiempos por mitad y zona son los de `zones_s` con los decimales
+  declarados, y los textos se formatean como el resto de la página.
+  (b) Orientación: con un informe asimétrico construido a mano (una celda con tiempo en cada cuadrante, con cuatro
+  valores distintos), cada una aparece en su sitio a ±1 px, medido en la página: mitad cercana (`y` < 10) abajo,
+  `x` = 0 a la izquierda, sin reflejar, y la red en el centro (`y` = 10). El mismo test falla si se invierte `x` o `y`
+  (control negativo anotado en el diario).
+  (c) Cambio de lado: con un informe en el que un jugador tiene 60 s en una mitad y 40 s en la otra, se ven las dos
+  mitades y sus tiempos (60 y 40), y la nota.
+  (d) Escala: una leyenda da el mínimo y el máximo en segundos y dice si la escala es común a los cuatro jugadores o
+  propia de cada uno; a más segundos, color nunca más claro (comprobado sobre los colores pintados), y los valores se
+  pueden leer sin depender sólo del color.
+  (e) Sin datos: con `occupancy` en `null` (jugador ausente), ese jugador sale «No disponibles» con su motivo de
+  `missing`, sin una pista vacía que parezca un 0, y los demás se ven. Una rejilla que no mide `ny` × `nx` o con un
+  valor no numérico o negativo da el error de informe no válido, sin tablas a medias.
+  (f) Se abre desde `file://` con informes 1.0 y 1.1: 0 peticiones de red y 0 errores de consola en todos los casos
+  anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
+  Fuera: el mapa en el Markdown, el de los golpes (T-277) y el del perfil acumulado (T-265).
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
