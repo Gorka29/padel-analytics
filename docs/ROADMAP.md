@@ -1715,6 +1715,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   1.0 y 1.1): la rejilla completa en `players.P.occupancy.grid_s` (40 filas de `y`, la 0 junto a la cámara, × 20
   columnas de `x`, en segundos), los tiempos en `occupancy.zones_s` por mitad y zona, y `cell_m`, `nx` y `ny` en
   `meta.params.occupancy`. No hace falta ningún campo: no se tocan `report.py`, `heatmap.py` ni el esquema.
+  Paridad con el Markdown (invariante «Reproductor web del informe», ADR-029): los 6 tiempos por mitad y zona de
+  `zones_s` salen **también** en `report_markdown`, en una tabla nueva al final de la sección de cada jugador (las
+  tablas de hoy no cambian), con una clave nueva `zones_s` en `report_md.DECIMALS` (1 decimal) copiada en
+  `player.js`; así que la tarea **sí toca `report_md.py`** y la paridad de `DECIMALS` que comprueba
+  `tests/test_report_player_static.py` se mantiene. El dibujo del mapa (celdas, leyenda y nota de cambio de lado) es
+  una **excepción declarada** a «lo presenta como `report_markdown`»: el TL enmienda en el diseño ese invariante (y
+  ADR-029 si hace falta) para admitir vistas gráficas que sólo lean el JSON, sin cifras calculadas en JS.
   Cambios de lado: la rejilla acumula el partido entero por mitad real de la pista, así que un jugador que cambia de
   lado tiene tiempo en las dos, y el informe no permite separarlo por sets. Se pintan las dos mitades tal cual, sin
   plegar ni reflejar una sobre otra, con los tiempos de cada mitad por separado y una nota que lo dice. Un mapa por
@@ -1722,8 +1729,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Criterio (tests `e2e` con Chromium salvo lo que se pueda comprobar sin navegador, en el gate):
   (a) Fiel al JSON: con el informe de `match_report` del partido sintético 0 de T-026, para cada jugador, las 800 celdas
   del mapa exponen en el DOM el valor de `grid_s[iy][ix]` sin recalcular (800/800 iguales); una celda con 0 s no se
-  pinta y toda celda con más de 0 s sí; los 6 tiempos por mitad y zona son los de `zones_s` con los decimales
-  declarados, y los textos se formatean como el resto de la página.
+  pinta y toda celda con más de 0 s sí; los 6 tiempos por mitad y zona son los de `zones_s` con los decimales de
+  `DECIMALS["zones_s"]`, y los textos se formatean como el resto de la página. En el gate, sin navegador: el Markdown
+  de ese informe trae la tabla de tiempos por mitad y zona de cada jugador con los mismos 6 textos que la página
+  (24/24 iguales), y el resto del Markdown es idéntico byte a byte al de antes de la tarea.
   (b) Orientación: con un informe asimétrico construido a mano (una celda con tiempo en cada cuadrante, con cuatro
   valores distintos), cada una aparece en su sitio a ±1 px, medido en la página: mitad cercana (`y` < 10) abajo,
   `x` = 0 a la izquierda, sin reflejar, y la red en el centro (`y` = 10). El mismo test falla si se invierte `x` o `y`
@@ -1735,10 +1744,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   pueden leer sin depender sólo del color.
   (e) Sin datos: con `occupancy` en `null` (jugador ausente), ese jugador sale «No disponibles» con su motivo de
   `missing`, sin una pista vacía que parezca un 0, y los demás se ven. Una rejilla que no mide `ny` × `nx` o con un
-  valor no numérico o negativo da el error de informe no válido, sin tablas a medias.
+  valor no numérico o negativo da el error de informe no válido, sin tablas a medias. Todos los informes válidos
+  que ya usan los tests de T-053 y T-276 (1.0 y 1.1) siguen abriéndose sin error con la validación nueva.
   (f) Se abre desde `file://` con informes 1.0 y 1.1: 0 peticiones de red y 0 errores de consola en todos los casos
   anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
-  Fuera: el mapa en el Markdown, el de los golpes (T-277) y el del perfil acumulado (T-265).
+  Fuera: el dibujo del mapa en el Markdown (sólo van los tiempos), el de los golpes (T-277) y el del perfil acumulado
+  (T-265).
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
@@ -3339,8 +3350,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     incluidos los cortes de T-264. Sin una respuesta registrada, cuenta como «no quiere».
   - La gente de fuera de la pista (público, pistas vecinas) se pixela siempre.
   - Ante una identidad dudosa o un fallo del seguimiento, se pixela (falla cerrado).
-  - El análisis va antes: lee el vídeo original y el pixelado es un paso de la exportación, así que las estadísticas
-    no cambian.
+  - El pixelado es un paso posterior de la exportación (como `padel.clips`): la detección lee el vídeo original y el
+    análisis sólo su `detections.jsonl` (invariante «detect / analyze separados»: `analytics` nunca abre vídeo), así
+    que las estadísticas no cambian.
+  - Alcance explícito para el TL: (a) y (b) piden ampliar `padel.sim` con personas fuera de la pista y cabezas
+    proyectadas, apagado por defecto (como en T-279), sin cambiar la salida de los escenarios de hoy.
   Etiquetas: `#gpu` por la detección en vídeo real; `#data` por las caras etiquetadas de (e); `#human` por las
   decisiones sobre consentimiento y menores de abajo.
   Criterio (umbrales fijados sin haber medido). Una cara está **cubierta** en un fotograma si ≥ 95 % del área de su
