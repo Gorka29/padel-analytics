@@ -232,7 +232,7 @@ def sc_gpu4(device, tmp: Path, kind: str = "wasb") -> dict[str, Any]:
     spec = SMALL[kind]
     clip = make_clip(tmp, "Rs_1", n=240, seed=5)
     kw = {"gt_path": clip["gt"], "gt_check": clip["check"], "manifest_path": clip["manifest"], "clip": "Rs_1",
-          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": 4,
+          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": 4, "effective_batch": 4,
           "use_mlflow": importlib.util.find_spec("mlflow") is not None, "deterministic": True}
     runs = {}
     for name in ("seguido", "cortado"):

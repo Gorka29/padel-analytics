@@ -11,7 +11,9 @@ from pathlib import Path
 
 REV = "r2"
 MODELS = ["wasb@288x512", "tracknetv2@288x512", "yolo11s@1280", "tracknetv2bg@288x512", "wasb@576x1024"]
-VIDEO = "{data}/pt100/2022_BCN_%s.mp4"
+WASB_DONE = "wasb@288x512"
+EXPECT_MODEL = "tracknetv2@288x512"
+VIDEO ="{data}/pt100/2022_BCN_%s.mp4"
 GT = "{data}/pt100/z17020011/labels/2022_BCN_%s_ball.json"
 GTC = "benchmarks/b03/gt_check_%s_17020011.json"
 FOLDS = {
@@ -31,8 +33,15 @@ def steps(fold: str, model: str, seed: int) -> list[list[str]]:
     f = FOLDS[fold]
     tr, te, man = f["train"], f["test"], f["manifest"]
     both = ["--model", model, "--fold", fold, "--data", "{data}", "--out", "{out}", "--seed", str(seed)]
+    probe = ["probe", *both]
+    # 12h: la sonda `probe/v2` va en todas menos en la de WASB 288×512 de FM (hecha, no se repite ni se reentrena); su
+    # marcador conserva el argv viejo y sale `already_done`. Los demás cambian de argv y por eso se repiten.
+    if not (fold == "FM" and model == WASB_DONE):
+        probe += ["--rule", "v2"]
+    if fold == "FM" and model == EXPECT_MODEL:
+        probe += ["--expect", "8"]  # control barato de 8 frente a 16: si sale otro lote, su `train` se salta
     s = [
-        ["probe", *both],
+        probe,
         ["train", *both, "--clip", tr, "--gt", GT % tr, "--gt-check", GTC % tr,
          "--manifest", f"benchmarks/manifests/{man}.json"],
         ["predict", "--split", "val", *both, "--clip", tr, "--gt", GT % tr, "--gt-check", GTC % tr],

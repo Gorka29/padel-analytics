@@ -165,7 +165,7 @@ def score(a: argparse.Namespace) -> int:
         vram = json.loads((run / "vram.json").read_text())
     facts = {
         "fold": a.fold, "validation": {"blocks": status["val_blocks"], "indices_sha256": status["val_indices_sha256"]},
-        "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "vram_peak_mb",
+        "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",
                                                  "weights_sha256", "cache_sha256", "train_indices_sha256",
                                                  "mlflow_run_id", "seed", "wall_minutes", "status")},
         "latency_ms": latency, "vram_inference": vram,
@@ -255,9 +255,11 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     c.add_argument("--out")
     c.add_argument("--resume", action="store_true")
     c.set_defaults(func=_gpu_cmd("ball_train", "cmd_cache"))
-    p = sub.add_parser("probe", help="el mayor lote de {16, 8, 4, 2} que cabe en la GPU")
+    p = sub.add_parser("probe", help="micro-lote de {16, 8, 4, 2}: el mayor que cabe y no es más lento que 1,10 × el mejor")
     common(p, "model", "fold", "data", "out")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--rule", help="regla de la sonda; sólo `v2` (sin ella, error)")
+    p.add_argument("--expect", type=int, help="lote esperado: si sale otro, escribe probe.json y termina con 1")
     p.set_defaults(func=_gpu_cmd("ball_train", "cmd_probe"))
     t = sub.add_parser("train", help="entrena un modelo por tramos (reanudable, código 10 si queda por hacer)")
     common(t, "model", "fold", "clip", "gt", "gt-check", "manifest", "data", "out")

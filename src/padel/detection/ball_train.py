@@ -1,8 +1,9 @@
 """Caché, `probe` y entrenamiento por tramos de B-03 (T-140, ADR-036). `torch`, OpenCV, Ultralytics y MLflow son perezosos.
 
 - `cache`: una pasada secuencial con OpenCV por clip → JPEG q95 a 1 280 px de ancho, cortes de plano y fondo mediano.
-- `probe`: el mayor lote de {16, 8, 4, 2} que cabe (un paso de entrenamiento hasta el primer OOM).
-- `train`: bucle propio (heatmaps y YOLO con `DetectionModel`), AMP, AdamW con coseno, validación por bloques del partido
+- `probe` (`probe/v2`): mide memoria reservada y tiempo por ejemplo con micro-lotes de {16, 8, 4, 2} y elige el mayor
+  que cabe y no es más lento que 1,10 × el mejor (`b03.choose_batch`).
+- `train`: lote efectivo 16 con acumulación de gradientes en micro-lotes del tamaño de la sonda; bucle propio (heatmaps y YOLO con `DetectionModel`), AMP, AdamW con coseno, validación por bloques del partido
   de entrenamiento, checkpoint de reanudación por época en `st_io` (sin pickle) y parada por tiempo con código 10.
 
 Toda la aleatoriedad es función de `(semilla, época, fotograma)`: la reanudación no depende de estados de RNG de los
@@ -48,7 +49,6 @@ JPEG_QUALITY = 95
 BG_EVERY = 300  # un fotograma cada 10 s a 30 fps
 BYTES_PER_FRAME = 230_000  # estimación para comprobar el espacio libre
 BATCHES = (16, 8, 4, 2)
-VRAM_FIT = 0.95  # un lote «cabe» si su pico es ≤ 95 % de la VRAM física
 MAX_EPOCHS = 30
 PATIENCE = 5
 MAX_WALL_H = 12.0
@@ -286,66 +286,129 @@ def _fake_batch(spec: Spec, b: int, device):
     return x, torch.zeros(b, 3, spec.height, spec.width, device=device)
 
 
-def _step(spec: Spec, net, opt, scaler, x, y, amp: bool, ema=None) -> float:
+def slice_batch(kind: str, x, y, lo: int, hi: int):
+    """Micro-lote `[lo, hi)` de un lote. Sólo operaciones comunes a numpy y torch. YOLO: las cajas del micro-lote, con
+    `batch_idx` reenumerado desde 0."""
+    if kind == "yolo":
+        bi = y["batch_idx"]
+        m = (bi >= lo) & (bi < hi)
+        return x[lo:hi], {"img": y["img"][lo:hi], "batch_idx": bi[m] - lo, "cls": y["cls"][m], "bboxes": y["bboxes"][m]}
+    return x[lo:hi], y[lo:hi]
+
+
+def accumulated_step(kind: str, x, y, micro: int | None, backward, apply) -> float:
+    """Un paso del optimizador sobre un lote efectivo, repartido en micro-lotes de `micro` ejemplos (acumulación de
+    gradientes). `backward(x_mb, y_mb, escala)` hace la pasada hacia atrás y devuelve la pérdida ya escalada; `apply()` se
+    llama **una** vez. Heatmaps: la pérdida es una media, así que cada micro-lote pesa `len(mb)/n` (la suma es la del lote
+    completo). YOLO: su pérdida ya crece con el tamaño del lote, se suma sin dividir. Con `micro ≥ n` hay una sola pasada y
+    no se divide: es el paso de siempre."""
+    n = len(x)
+    micro = n if not micro else max(1, min(int(micro), n))
+    total = 0.0
+    if micro >= n:
+        total = backward(x, y, 1.0)
+    else:
+        for lo in range(0, n, micro):
+            hi = min(n, lo + micro)
+            xm, ym = slice_batch(kind, x, y, lo, hi)
+            total += backward(xm, ym, 1.0 if kind == "yolo" else (hi - lo) / n)
+    apply()
+    return total
+
+
+def _step(spec: Spec, net, opt, scaler, x, y, amp: bool, ema=None, micro: int | None = None) -> float:
     import torch
 
-    with torch.autocast(device_type=x.device.type, dtype=torch.float16, enabled=amp):
-        if spec.kind == "yolo":
-            loss, _items = net.loss(y)
-            loss = loss.sum()
-        else:
-            loss = wbce(net(x), y)
     opt.zero_grad(set_to_none=True)
-    scaler.scale(loss).backward()
-    scaler.unscale_(opt)
-    torch.nn.utils.clip_grad_norm_(net.parameters(), CLIP_NORM)
-    scaler.step(opt)
-    scaler.update()
-    if ema is not None:
-        ema.update(net)
-    return float(loss.detach())
+
+    def backward(xm, ym, scale: float) -> float:
+        with torch.autocast(device_type=xm.device.type, dtype=torch.float16, enabled=amp):
+            if spec.kind == "yolo":
+                loss, _items = net.loss(ym)
+                loss = loss.sum()
+            else:
+                loss = wbce(net(xm), ym)
+        scaler.scale(loss if scale == 1.0 else loss * scale).backward()
+        return float(loss.detach()) * scale
+
+    def apply() -> None:
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(net.parameters(), CLIP_NORM)
+        scaler.step(opt)
+        scaler.update()
+        if ema is not None:
+            ema.update(net)
+
+    return accumulated_step(spec.kind, x, y, micro, backward, apply)
 
 
-def probe(spec: Spec, data: str | Path, fold: str, out: str | Path, *, seed: int = 0, batches=BATCHES, device=None,
-          steps: int = 3) -> dict[str, Any]:
-    """El mayor lote que cabe (un paso de entrenamiento con AMP hasta el primer OOM). Escribe `probe.json`."""
+def _time_micro(spec: Spec, b: int, device, eff: int, warmup: int, measure: int, cap_s: float,
+                min_measure: int) -> dict[str, Any]:
+    """Un micro-lote de la sonda con la red recién creada: pico reservado y asignado, mediana de s/ejemplo, o `oom`."""
     import torch
 
-    device = device or pick_device()
     amp = device.type == "cuda"
-    tried = []
-    chosen, peak = None, None
-    for b in batches:
+    entry: dict[str, Any] = {"batch": b, "oom": False, "reserved_mb": None, "allocated_mb": None,
+                             "sec_per_example": None, "steps_measured": 0}
+    try:
         net = build_net(spec).to(device).train()
         opt = torch.optim.AdamW(net.parameters(), lr=1e-4)
         scaler = torch.amp.GradScaler(device.type, enabled=amp)
         if amp:
-            torch.cuda.empty_cache()
             torch.cuda.reset_peak_memory_stats()
-        try:
-            x, y = _fake_batch(spec, b, device)
-            for _ in range(steps):
-                _step(spec, net, opt, scaler, x, y, amp)
+        x, y = _fake_batch(spec, eff, device)
+        times: list[float] = []
+
+        def one_step() -> float:
+            t0 = time.perf_counter()
+            _step(spec, net, opt, scaler, x, y, amp, micro=b)
             if amp:
                 torch.cuda.synchronize()
-            peak = torch.cuda.max_memory_allocated() / 2**20 if amp else None
-            total = torch.cuda.get_device_properties(0).total_memory / 2**20 if amp else None
-            if peak is not None and peak > VRAM_FIT * total:
-                # Windows (WDDM) deja pasar de la VRAM física usando memoria compartida del sistema: no hay OOM
-                # pero el entrenamiento es inviable; se mide el pico y se descarta como si no cupiera
-                tried.append({"batch": b, "ok": False, "reason": f"pico {peak:.0f} MB > {VRAM_FIT:.0%} de {total:.0f} MB"})
-                continue
-            tried.append({"batch": b, "ok": True, "vram_peak_mb": peak})
-            chosen = b
-            break
-        except torch.cuda.OutOfMemoryError:
-            tried.append({"batch": b, "ok": False, "reason": "OOM"})
-        finally:
-            del net, opt
-            if amp:
-                torch.cuda.empty_cache()
+            return time.perf_counter() - t0
+
+        for _ in range(warmup):
+            one_step()
+        t_start = time.monotonic()
+        while len(times) < measure and (len(times) < min_measure or time.monotonic() - t_start < cap_s):
+            times.append(one_step())
+        entry["sec_per_example"] = float(np.median(times)) / eff
+        entry["steps_measured"] = len(times)
+        if amp:
+            entry["reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
+            entry["allocated_mb"] = torch.cuda.max_memory_allocated() / 2**20
+    except torch.cuda.OutOfMemoryError:
+        entry["oom"] = True
+    return entry
+
+
+def probe(spec: Spec, data: str | Path, fold: str, out: str | Path, *, seed: int = 0, batches=BATCHES, device=None,
+          warmup: int = 5, measure: int = 20, cap_s: float = 60.0, min_measure: int = 5) -> dict[str, Any]:
+    """Sonda `probe/v2`: para cada micro-lote de {16, 8, 4, 2}, con la red recién creada, `warmup` pasos de calentamiento
+    y hasta `measure` medidos (tope `cap_s` s, mínimo `min_measure`). Un paso son siempre 16 ejemplos en micro-lotes del
+    tamaño probado. Apunta pico reservado y asignado y la mediana de segundos por ejemplo; la elección es
+    `b03.choose_batch`. Escribe `probe.json`."""
+    import torch
+
+    device = device or pick_device()
+    amp = device.type == "cuda"
+    eff = b03.EFFECTIVE_BATCH
+    free_mb = None
+    if amp:
+        torch.cuda.empty_cache()
+        free_mb = torch.cuda.mem_get_info()[0] / 2**20  # descuenta lo que ya ocupa el escritorio
+    tried = []
+    for b in batches:
+        tried.append(_time_micro(spec, b, device, eff, warmup, measure, cap_s, min_measure))
+        if amp:
+            torch.cuda.empty_cache()  # la red y los tensores ya salieron del ámbito de `_time_micro`
+    chosen, reason = b03.choose_batch(tried, free_mb)
+    pick = next((t for t in tried if t["batch"] == chosen), None)
     info = {
-        "model": spec.name, "batch": chosen, "vram_peak_mb": peak, "tried": tried,
+        "rule": b03.PROBE_RULE, "model": spec.name, "batch": chosen, "effective_batch": eff, "reason": reason,
+        "vram_peak_mb": pick["allocated_mb"] if pick else None,
+        "vram_reserved_mb": pick["reserved_mb"] if pick else None, "tried": tried,
+        "vram_free_mb": free_mb, "vram_margin_mb": b03.VRAM_MARGIN_MB, "time_tolerance": b03.TIME_TOLERANCE,
+        "warmup_steps": warmup, "measure_max": measure, "measure_cap_s": cap_s,
         "device": torch.cuda.get_device_name(0) if amp else "cpu",
         "vram_total_mb": torch.cuda.get_device_properties(0).total_memory / 2**20 if amp else None,
         "resolution": [spec.height, spec.width], "channels": spec.in_channels,
@@ -353,6 +416,64 @@ def probe(spec: Spec, data: str | Path, fold: str, out: str | Path, *, seed: int
     _write_json(Path(out) / "probe.json", info)
     _write_json(model_dir(data, fold, spec, seed) / "probe.json", info)
     return info
+
+
+# --- arranque sin mezclar lotes ------------------------------------------------------------------------------------
+MID = "mid.safetensors"
+
+
+def _discard(mdir: Path, state: dict[str, Any]) -> Path:
+    """Aparta `ckpt`, `best`, `mid` y `weights` (y su ficha) de este modelo a `descartado-<n>/`. No borra nada."""
+    n = 1
+    while (mdir / f"descartado-{n}").exists():
+        n += 1
+    dest = mdir / f"descartado-{n}"
+    dest.mkdir()
+    moved = []
+    for name in (CKPT, BEST, MID, WEIGHTS, WEIGHTS + ".card.json"):
+        if (mdir / name).is_file():
+            os.replace(mdir / name, dest / name)
+            moved.append(name)
+    _write_json(dest / "descartado.json", {
+        "reason": "checkpoint anterior a la enmienda del lote (sin `batch`): entrenado con otro lote, no se mezcla",
+        "mlflow_run_id": state.get("mlflow_run_id"), "epoch": state.get("epoch"), "moved": moved})
+    return dest
+
+
+def prepare_start(mdir: Path, *, batch: int | None = None, resume: bool = True) -> dict[str, Any]:
+    """Decide el arranque de `train` mirando sólo la carpeta **de este modelo**. Sin `batch` explícito exige un
+    `probe.json` con `rule: probe/v2`. Con checkpoint (y `resume`): terminado (`done`) → `done`, se respeta; con `batch`
+    igual al de la sonda → `resume`; con otro → `ValueError`, para no tirar horas en silencio; sin `batch` (anterior a la
+    enmienda) → se aparta a `descartado-<n>/` y `discarded`. Sin checkpoint → `fresh`."""
+    pj = mdir / "probe.json"
+    info: dict[str, Any] = json.loads(pj.read_text(encoding="utf-8")) if pj.is_file() else {}
+    if batch is None:
+        if not pj.is_file():
+            raise ValueError(f"no hay sonda de lote en {mdir.parent.parent.name}/{mdir.parent.name}: ejecuta "
+                             "`b03 probe --rule v2` antes de `train`")
+        if info.get("rule") != b03.PROBE_RULE:
+            raise ValueError(f"la sonda de {mdir.parent.name} no es `{b03.PROBE_RULE}` (regla {info.get('rule')!r}): "
+                             "repite `b03 probe --rule v2`")
+        batch = info.get("batch")
+        if not batch:
+            raise ValueError("la sonda no encontró ningún lote que quepa en la GPU (fila `incomplete`)")
+    ck = mdir / CKPT
+    out = {"batch": int(batch), "probe": info, "action": "fresh", "discarded_to": None}
+    if not resume or not ck.is_file():
+        return out
+    _, meta = st_io.parse(ck.read_bytes())
+    state = json.loads(meta["state"])
+    if state.get("done"):
+        out["action"] = "done"
+    elif "batch" not in state:
+        out["action"] = "discarded"
+        out["discarded_to"] = _discard(mdir, state)
+    elif int(state["batch"]) != int(batch):
+        raise ValueError(f"el checkpoint de {mdir.parent.name} se entrenó con lote {state['batch']} y la sonda da "
+                         f"{batch}: no se mezclan (revisa la carpeta antes de relanzar)")
+    else:
+        out["action"] = "resume"
+    return out
 
 
 # --- entrenamiento -------------------------------------------------------------------------------------------------
@@ -406,7 +527,7 @@ def run_train(
     manifest_path: str | Path, seed: int = 0, resume: bool = False, deadline: float | None = None,
     max_epochs: int = MAX_EPOCHS, patience: int = PATIENCE, device=None, workers: int | None = None,
     batch: int | None = None, use_mlflow: bool = True, val_kw: dict[str, int] | None = None,
-    deterministic: bool = False, stop_after_epoch: int | None = None,
+    deterministic: bool = False, stop_after_epoch: int | None = None, effective_batch: int = b03.EFFECTIVE_BATCH,
 ) -> dict[str, Any]:
     """Un tramo de entrenamiento; devuelve el `train_status` (`status`: `partial` o `complete`). Ver el diseño T-140."""
     import torch
@@ -441,14 +562,8 @@ def run_train(
 
     mdir = model_dir(data, fold, spec, seed)
     mdir.mkdir(parents=True, exist_ok=True)
-    pj = mdir / "probe.json"
-    if batch is None:
-        if not pj.is_file():
-            raise ValueError(f"no hay sonda de lote en {fold}/{spec.dirname}: ejecuta `b03 probe` antes de `train`")
-        batch = json.loads(pj.read_text(encoding="utf-8"))["batch"]
-        if not batch:
-            raise ValueError("la sonda no encontró ningún lote que quepa en la GPU (fila `incomplete`)")
-    probe_info = json.loads(pj.read_text(encoding="utf-8")) if pj.is_file() else {}
+    start = prepare_start(mdir, batch=batch, resume=resume)  # `batch` aquí es el micro-lote de la sonda
+    batch, probe_info = start["batch"], start["probe"]
     workers = workers if workers is not None else max(0, min(8, (os.cpu_count() or 2) - 2))
 
     torch.manual_seed(seed)
@@ -468,8 +583,11 @@ def run_train(
     else:
         for f in (ck, mdir / BEST, mdir / WEIGHTS):
             f.unlink(missing_ok=True)
+    if not state.get("done"):
+        state.update(batch=batch, effective_batch=effective_batch, probe_rule=probe_info.get("rule"))
     commit = git_commit()
-    params = {"model": spec.name, "fold": fold, "clip": clip, "batch": batch, "seed": seed, "max_epochs": max_epochs,
+    params = {"model": spec.name, "fold": fold, "clip": clip, "batch": batch, "effective_batch": effective_batch,
+              "probe_rule": probe_info.get("rule"), "seed": seed, "max_epochs": max_epochs,
               "patience": patience, "lr": LR[spec.kind], "weight_decay": WEIGHT_DECAY, "amp": amp,
               "n_train": len(train_idx), "n_val": len(val_windows), "commit": commit}
     ml: Any = _MlflowRun(data, state.get("mlflow_run_id"), f"{fold}-{spec.dirname}-s{seed}", params,
@@ -487,8 +605,9 @@ def run_train(
                 c["unit"] for c in man["clips"] if c["id"] == clip), "video_sha256": cache.index["video_sha256"]}],
             "train_manifest": f"{man['set']}@{man['version']}", "weights_sha256": wsha,
             "epochs_done": state["epoch"], "epoch_chosen": state["best_epoch"] if best.is_file() else None,
-            "best_val_f1": state["best_f1"] if best.is_file() else None, "curves": state["curves"], "batch": batch,
-            "vram_peak_mb": state["vram_peak_mb"], "vram_total_mb": probe_info.get("vram_total_mb"),
+            "best_val_f1": state["best_f1"] if best.is_file() else None, "curves": state["curves"],
+            "batch": state.get("batch"), "effective_batch": state.get("effective_batch"),
+            "probe_rule": state.get("probe_rule"), "vram_peak_mb": state["vram_peak_mb"], "vram_total_mb": probe_info.get("vram_total_mb"),
             "device": probe_info.get("device"), "cache_sha256": cache.sha256(), "mlflow_run_id": state["mlflow_run_id"],
             "wall_minutes": round(state["wall_s"] / 60.0, 2), "gt_sha256": gt.sha256, "commit": commit,
             "cuts": cache.cuts, "max_epochs": max_epochs, "patience": patience,
@@ -526,7 +645,7 @@ def run_train(
         ds = TrainSet(str(cache.dir), cache.index, train_idx, spec, points, sizes, seed=seed, epoch=e)
         gen = torch.Generator().manual_seed(seed * 100003 + e)
         dl = torch.utils.data.DataLoader(
-            ds, batch_size=batch, shuffle=True, generator=gen, num_workers=workers, drop_last=True,
+            ds, batch_size=effective_batch, shuffle=True, generator=gen, num_workers=workers, drop_last=True,
             persistent_workers=False, pin_memory=amp, collate_fn=collate_yolo if spec.kind == "yolo" else None,
             prefetch_factor=4 if workers else None)
         net.train()
@@ -541,7 +660,7 @@ def run_train(
                 x, y = item[0].to(device, non_blocking=True), item[1].to(device, non_blocking=True)
             if amp and state["step"] == 0:
                 torch.cuda.reset_peak_memory_stats()
-            losses.append(_step(spec, net, opt, scaler, x, y, amp, ema))
+            losses.append(_step(spec, net, opt, scaler, x, y, amp, ema, micro=batch))
             state["step"] += 1
         if amp:
             state["vram_peak_mb"] = max(state["vram_peak_mb"], torch.cuda.max_memory_allocated() / 2**20)
@@ -600,9 +719,16 @@ def cmd_cache(a) -> int:
 
 
 def cmd_probe(a) -> int:
+    if getattr(a, "rule", None) != "v2":  # antes de importar torch: la sonda vieja ya no vale
+        raise ValueError("`probe` exige `--rule v2` (la regla de la sonda vieja, sólo memoria asignada, no vale)")
     spec = get_spec(a.model)
     info = probe(spec, a.data, a.fold, a.out, seed=a.seed)
-    print(f"probe {spec.name}: lote {info['batch']} (VRAM pico {info['vram_peak_mb']})")
+    print(f"probe {spec.name}: lote {info['batch']} (reservado {info['vram_reserved_mb']}, asignado {info['vram_peak_mb']} "
+          f"MB; {info['reason']})")
+    expect = getattr(a, "expect", None)
+    if info["batch"] and expect is not None and info["batch"] != expect:
+        print(f"probe {spec.name}: se esperaba lote {expect} y salió {info['batch']}; probe.json escrito, fin con 1")
+        return 1
     return 0 if info["batch"] else 1
 
 

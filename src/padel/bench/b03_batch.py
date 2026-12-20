@@ -21,7 +21,7 @@ from typing import Any
 EXIT_OK, EXIT_FAILED, EXIT_BAD_PLAN, EXIT_PARTIAL = 0, 1, 2, 10
 ALLOWED_STEPS = ("check-data", "check-gt", "cache", "probe", "train", "predict", "score")
 RESUMABLE = ("cache", "train")
-MIN_MINUTES = {"check-data": 15, "check-gt": 10, "cache": 10, "probe": 5, "train": 10, "predict": 10, "score": 2}
+MIN_MINUTES = {"check-data": 15, "check-gt": 10, "cache": 10, "probe": 8, "train": 10, "predict": 10, "score": 2}
 SUMMARY_MARGIN_MIN = 2  # minutos que se reservan para escribir el resumen
 WATCHDOG_EXTRA_MIN = 5  # un paso no reanudable que pasa de `restante + 5` min se mata
 TAIL_LINES, TAIL_CHARS = 20, 200

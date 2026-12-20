@@ -272,3 +272,32 @@ def _num(v) -> float | None:
         return None
     v = float(v)
     return None if np.isnan(v) else v
+
+
+# --- lote de entrenamiento (12h): sonda `probe/v2` --------------------------------------------------------------------
+PROBE_RULE = "probe/v2"
+EFFECTIVE_BATCH = 16  # ejemplos por paso del optimizador, para todos los modelos
+VRAM_MARGIN_MB = 512.0  # holgura sobre la VRAM libre inicial: reservado + margen ≤ libre
+TIME_TOLERANCE = 1.10  # el mayor lote que no pasa de 1,10 × el mejor tiempo por ejemplo
+
+
+def choose_batch(tried: Sequence[dict[str, Any]], free_mb: float | None) -> tuple[int | None, str]:
+    """Elige el micro-lote de la sonda `probe/v2` (función pura). Cada entrada de `tried`: `batch`, `oom` (bool),
+    `reserved_mb` (pico reservado) y `sec_per_example` (mediana). **Cabe** si no hubo OOM y reservado + 512 MB ≤ VRAM libre
+    inicial (`None`: decide sólo el tiempo). De los que caben, el **mayor** cuyo tiempo por ejemplo no pasa de 1,10 × el
+    mejor. Devuelve `(lote | None, motivo)`; `None` si no cabe ninguno."""
+    fits = []
+    for t in tried:
+        if t.get("oom") or t.get("sec_per_example") is None:
+            continue
+        if free_mb is not None and float(t["reserved_mb"]) + VRAM_MARGIN_MB > free_mb:
+            continue
+        fits.append(t)
+    if not fits:
+        return None, "ningún lote cabe (OOM o reservado + 512 MB por encima de la VRAM libre)"
+    best = min(fits, key=lambda t: float(t["sec_per_example"]))
+    limit = TIME_TOLERANCE * float(best["sec_per_example"])
+    pick = max((t for t in fits if float(t["sec_per_example"]) <= limit), key=lambda t: int(t["batch"]))
+    return int(pick["batch"]), (
+        f"lote {int(pick['batch'])}: el mayor que cabe con {float(pick['sec_per_example']):.4f} s/ejemplo, "
+        f"≤ {TIME_TOLERANCE:g} × el mejor ({int(best['batch'])}: {float(best['sec_per_example']):.4f} s/ejemplo)")
