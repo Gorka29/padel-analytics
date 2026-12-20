@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from collections.abc import Callable
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import QueueConfig, fs_warning
-from .ledger import Ledger, LedgerError
+from .ledger import Ledger, LedgerError, Spent, summarize
 from .spec import JobError, iso, new_id, read_json, validate_spec, write_json
 
 STATES = ("pending", "running", "done", "failed", "cancelled")
@@ -201,12 +202,53 @@ class Queue:
         out.sort(key=lambda j: (STATES.index(j.state), j.id))
         return out
 
+    def unledgered_spend(self) -> list[str]:
+        """Ids de `done/`, `failed/` y `cancelled/` que pudieron gastar (T-285): sin `result.json` legible
+        o con `gpu_minutes` > 0 o no válido. Falla cerrado: lo dudoso cuenta como posible gasto.
+
+        `gpu_minutes == 0` no gasta (cancelado en pendiente, `invalid_spec`, `spawn_error`).
+        """
+        out: list[str] = []
+        for state in FINAL:
+            base = self.root / state
+            try:
+                entries = sorted(base.iterdir())
+            except OSError:
+                continue
+            for d in entries:
+                if d.name.startswith(".") or not d.is_dir():
+                    continue
+                try:
+                    res = read_json(d / "result.json")
+                except (OSError, ValueError, RecursionError):
+                    out.append(d.name)
+                    continue
+                gm = res.get("gpu_minutes") if isinstance(res, dict) else None
+                ok = (isinstance(res, dict) and isinstance(gm, int | float) and not isinstance(gm, bool)
+                      and math.isfinite(gm) and gm >= 0)
+                if not ok or gm > 0:
+                    out.append(d.name)
+        return out
+
+    def spent(self) -> Spent:
+        """Gasto del día, la semana y total. Un ledger vacío con trabajos que pudieron gastar es un ledger
+        perdido: `LedgerError` (el gasto no puede valer 0 porque se haya perdido el registro)."""
+        rows = self.ledger.rows()
+        if not rows:
+            lost = self.unledgered_spend()
+            if lost:
+                shown = ", ".join(lost[:5]) + (", ..." if len(lost) > 5 else "")
+                raise LedgerError(
+                    f"ledger.csv ausente o vacío, pero hay {len(lost)} trabajo(s) terminado(s) que pudieron "
+                    f"gastar ({shown}): restaura queue/ledger.csv (ADR-016)")
+        return summarize(rows, self.now())
+
     def budget(self) -> BudgetStatus:
         cfg = self.config
         missing, invalid = cfg.budget_problems()
         sd = sw = None
         try:
-            sp = self.ledger.spent(self.now())
+            sp = self.spent()
             sd, sw = sp.day, sp.week
         except LedgerError as e:
             invalid["ledger"] = str(e)

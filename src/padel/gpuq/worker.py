@@ -227,7 +227,7 @@ class Worker:
         spent = None
         if not missing and not invalid:
             try:
-                spent = q.ledger.spent(q.now())
+                spent = q.spent()
             except LedgerError as e:
                 invalid["ledger"] = str(e)
         if missing or invalid or spent is None:

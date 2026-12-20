@@ -12,6 +12,8 @@ from gpuq_helpers import job, make_cfg, wait_for
 from padel.gpuq import Queue, Worker
 from padel.gpuq import cli as gpuq_cli
 from padel.gpuq.autostop import AutoStop
+from padel.gpuq.config import BudgetNotConfigured
+from padel.gpuq.ledger import make_row
 from padel.gpuq.runpod import RunPodClient, RunPodError
 from padel.gpuq.spec import iso
 
@@ -167,6 +169,48 @@ def test_sc13_pendiente_bloqueado_no_mantiene_encendido(env):
     (q.root / "pending" / jid / "blocked.json").write_text('{"reason": "budget_exhausted"}')
     clock.t += 30 * MIN
     assert a.tick() == "stopped" and len(api.posts) == 1
+
+
+def sc13_autostop(env, tmp_path, name, total):
+    """Cola propia con el tope total `total` y un AutoStop con el reloj y la API falsos de la fixture."""
+    _, clock, api, client = env
+    q = Queue(make_cfg(tmp_path / name, total_budget_eur=total))
+    return q, AutoStop(q, client, idle_s=30 * MIN, now=clock, sleep=lambda s: None), clock, api
+
+
+def test_sc13_bloqueado_por_el_total_no_mantiene_encendido(env, tmp_path):
+    """T-285 SC13 (i): un pendiente que el worker bloquea con `total_budget` deja parar el pod."""
+    q, a, clock, api = sc13_autostop(env, tmp_path, "qt", 35.0)
+    t = clock.t
+    q.ledger.append(make_row("old", t - 3 * 86400, t - 3 * 86400 + 1, 1.0, 0.6, "done", "monotonic", 34.99))
+    jid = q.submit(job("--sleep", "0", minutes=1))
+    assert Worker(q).run_once() is None
+    blocked = json.loads((q.root / "pending" / jid / "blocked.json").read_text())
+    assert blocked["reason"] == "total_budget"
+    clock.t += 30 * MIN
+    assert a.tick() == "stopped" and len(api.posts) == 1
+
+
+def test_sc13_ledger_perdido_no_mantiene_encendido(env, tmp_path):
+    """SC13 (ii): con el ledger borrado el worker bloquea con `budget_not_configured` y el pod puede parar."""
+    q, a, clock, api = sc13_autostop(env, tmp_path, "ql", 1000.0)
+    done = q.submit(job(minutes=100))
+    assert Worker(q).run_once() == done
+    (q.root / "ledger.csv").unlink()
+    jid = q.submit(job("--sleep", "0", minutes=1))
+    with pytest.raises(BudgetNotConfigured):
+        Worker(q).run_once()
+    blocked = json.loads((q.root / "pending" / jid / "blocked.json").read_text())
+    assert blocked["reason"] == "budget_not_configured" and "ledger" in blocked["invalid"]
+    clock.t += 30 * MIN
+    assert a.tick() == "stopped" and len(api.posts) == 1
+
+
+def test_sc13_control_pendiente_sin_bloqueo_mantiene_encendido(env, tmp_path):
+    q, a, clock, api = sc13_autostop(env, tmp_path, "qc", 35.0)
+    q.submit(job("--sleep", "0", minutes=1))
+    clock.t += 30 * MIN
+    assert a.tick() == "active" and api.posts == []
 
 
 def test_sc14_api_con_error_reintenta_con_espera_exponencial_y_sin_filtrar_la_clave(

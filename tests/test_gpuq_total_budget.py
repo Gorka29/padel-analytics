@@ -8,14 +8,16 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from datetime import UTC, datetime
 
 import pytest
-from gpuq_helpers import job, make_cfg, result, state_of
+from gpuq_helpers import job, make_cfg, result, state_of, wait_for
 
 from padel.gpuq import Queue, QueueConfig, Worker
 from padel.gpuq import cli as gpuq_cli
-from padel.gpuq.ledger import Spent, fits, make_row, summarize
+from padel.gpuq.config import BudgetNotConfigured
+from padel.gpuq.ledger import FIELDS, LedgerError, Spent, fits, make_row, summarize
 from padel.gpuq.worker import SECRET_ENV
 
 GPUQ_ENV = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
@@ -223,3 +225,128 @@ def test_spent_exige_los_tres_acumulados():
 def test_fits_con_total_no_finito_falla_cerrado(tmp_path):
     cfg = make_cfg(tmp_path)
     assert fits(0.01, Spent(0.0, 0.0, float("nan")), cfg)["reason"] == "ledger_invalid"
+
+
+# -- SC7 / SC8: ledger perdido --------------------------------------------------
+def spoil_ledger(q, form):
+    path = q.root / "ledger.csv"
+    if form == "ausente":
+        path.unlink()
+    elif form == "vacio":
+        path.write_text("")
+    else:
+        path.write_text(",".join(FIELDS) + "\n")
+    assert q.ledger.rows() == []
+
+
+def finish_real_job(q, state):
+    """Un trabajo real que termina en `state` y deja gasto (`gpu_minutes` > 0) en su `result.json`."""
+    if state == "done":
+        jid = q.submit(job(minutes=100, retries=0))
+        assert Worker(q).run_once() == jid
+    elif state == "failed":
+        jid = q.submit(job("--exit", "3", minutes=100, retries=0))
+        assert Worker(q).run_once() == jid
+    else:
+        jid = q.submit(job("--sleep", "30", minutes=100, retries=0))
+        t = threading.Thread(target=Worker(q).run_once, daemon=True)
+        t.start()
+        wait_for(lambda: state_of(q, jid) == "running")
+        q.cancel(jid)
+        t.join(60)
+        assert not t.is_alive()
+    assert state_of(q, jid) == state
+    assert result(q, jid, state)["gpu_minutes"] > 0
+    return jid
+
+
+def assert_ledger_lost(q, tmp_path, monkeypatch, capsys):
+    rec = tmp_path / "intervals.jsonl"
+    new = q.submit(job("--record", str(rec)))
+    with pytest.raises(BudgetNotConfigured) as ei:
+        Worker(q).run_once()
+    assert "ledger" in ei.value.invalid and "ledger.csv" in str(ei.value)
+    assert blocked_of(q, new)["reason"] == "budget_not_configured"
+    assert state_of(q, new) == "pending" and not rec.exists()
+    cfg_file(q.root)  # la CLI carga la configuración del fichero
+    rc, out = drain_cli(q.root, monkeypatch, capsys)
+    assert rc == 2 and "ledger" in out.err
+    capsys.readouterr()
+    assert gpuq_cli.main(["status", "--json", "--root", str(q.root)]) == 0
+    budget = json.loads(capsys.readouterr().out)["budget"]
+    assert budget["configured"] is False and "ledger" in budget["invalid"]
+
+
+@pytest.mark.parametrize("form", ["ausente", "vacio", "cabecera"])
+@pytest.mark.parametrize("state", ["done", "failed", "cancelled"])
+def test_sc7_ledger_perdido_con_gasto_previo_no_reclama_nada(tmp_path, monkeypatch, capsys, state, form):
+    q = Queue(make_cfg(tmp_path / "q"))
+    finish_real_job(q, state)
+    assert len(q.ledger.rows()) == 1  # el trabajo real sí dejó su fila
+    spoil_ledger(q, form)
+    assert_ledger_lost(q, tmp_path, monkeypatch, capsys)
+
+
+RESULTS = {
+    "sin_result": None, "roto": "{roto", "gpu_null": '{"gpu_minutes": null}',
+    "gpu_cadena": '{"gpu_minutes": "1"}', "gpu_nan": '{"gpu_minutes": NaN}',
+    "gpu_bool": '{"gpu_minutes": true}', "gpu_negativo": '{"gpu_minutes": -1}', "sin_clave": "{}",
+    "no_objeto": "[]", "gpu_positivo": '{"gpu_minutes": 0.5}', "anidado": "[" * 200_000,
+}
+
+
+@pytest.mark.parametrize("kind", list(RESULTS))
+def test_sc7_resultado_dudoso_sin_ledger_cuenta_como_posible_gasto(tmp_path, monkeypatch, capsys, kind):
+    q = Queue(make_cfg(tmp_path / "q"))
+    d = q.root / "done" / "X1"
+    d.mkdir()
+    if RESULTS[kind] is not None:
+        (d / "result.json").write_text(RESULTS[kind])
+    assert q.unledgered_spend() == ["X1"]
+    assert_ledger_lost(q, tmp_path, monkeypatch, capsys)
+
+
+def test_sc7_el_error_nombra_el_ledger_los_trabajos_y_corta_a_cinco_ids(tmp_path):
+    q = Queue(make_cfg(tmp_path / "q"))
+    for i in range(7):
+        (q.root / "failed" / f"J{i}").mkdir()
+    with pytest.raises(LedgerError) as ei:
+        q.spent()
+    msg = str(ei.value)
+    assert "ledger.csv" in msg and "7" in msg and "J0" in msg and "J4" in msg and "J6" not in msg
+
+
+# -- SC8: controles ------------------------------------------------------------
+def test_sc8_cola_nueva_sin_ledger_arranca(tmp_path):
+    q = Queue(make_cfg(tmp_path / "q"))
+    assert q.unledgered_spend() == []
+    new = q.submit(job(minutes=100))
+    assert Worker(q).run_once() == new
+    assert state_of(q, new) == "done" and len(q.ledger.rows()) == 1
+
+
+@pytest.mark.parametrize("form", ["ausente", "vacio", "cabecera"])
+def test_sc8_trabajos_que_no_gastaron_no_cuentan_como_ledger_perdido(tmp_path, form):
+    q = Queue(make_cfg(tmp_path / "q"))
+    cancelled = q.submit(job())
+    assert q.cancel(cancelled) == "cancelled"
+    bad = q.submit(job())
+    p = q.root / "pending" / bad / "job.json"
+    data = json.loads(p.read_text())
+    data["max_gpu_minutes"] = float("nan")
+    p.write_text(json.dumps(data))
+    spawn = q.submit({"command": ["/no/existe/nada"], "max_gpu_minutes": 1})
+    assert Worker(q).run_once() == spawn
+    assert result(q, spawn, "failed")["reason"] == "spawn_error"
+    assert result(q, bad, "failed")["reason"] == "invalid_spec"
+    for name, text in (("Z0", '{"gpu_minutes": 0}'), ("Z1", '{"gpu_minutes": 0.0}')):
+        (q.root / "done" / name).mkdir()
+        (q.root / "done" / name / "result.json").write_text(text)
+    (q.root / "done" / ".oculto").mkdir()  # directorios ocultos y ficheros sueltos se ignoran
+    (q.root / "done" / "suelto.txt").write_text("x")
+    if form != "ausente":
+        (q.root / "ledger.csv").write_text("" if form == "vacio" else ",".join(FIELDS) + "\n")
+    assert q.unledgered_spend() == []
+    new = q.submit(job(minutes=100))
+    assert Worker(q).run_once() == new
+    assert state_of(q, new) == "done" and len(q.ledger.rows()) == 1
