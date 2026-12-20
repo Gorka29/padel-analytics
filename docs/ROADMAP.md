@@ -1716,12 +1716,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   columnas de `x`, en segundos), los tiempos en `occupancy.zones_s` por mitad y zona, y `cell_m`, `nx` y `ny` en
   `meta.params.occupancy`. No hace falta ningún campo: no se tocan `report.py`, `heatmap.py` ni el esquema.
   Paridad con el Markdown (invariante «Reproductor web del informe», ADR-029): los 6 tiempos por mitad y zona de
-  `zones_s` salen **también** en `report_markdown`, en una tabla nueva al final de la sección de cada jugador (las
-  tablas de hoy no cambian), con una clave nueva `zones_s` en `report_md.DECIMALS` (1 decimal) copiada en
+  `zones_s` salen **también** en `report_markdown`, en una tabla nueva dentro de la sección `## Jugadores`, después de
+  la tabla de jugadores y su nota (una fila por jugador; columnas: cerca/lejos × red/transición/fondo; las tablas y
+  notas de hoy no cambian), con una clave nueva `zones_s` en `report_md.DECIMALS` (1 decimal) copiada en
   `player.js`; así que la tarea **sí toca `report_md.py`** y la paridad de `DECIMALS` que comprueba
   `tests/test_report_player_static.py` se mantiene. El dibujo del mapa (celdas, leyenda y nota de cambio de lado) es
   una **excepción declarada** a «lo presenta como `report_markdown`»: el TL enmienda en el diseño ese invariante (y
-  ADR-029 si hace falta) para admitir vistas gráficas que sólo lean el JSON, sin cifras calculadas en JS.
+  ADR-029 si hace falta) para admitir vistas gráficas que sólo lean el JSON, sin cifras calculadas en JS. El diseño
+  parte del `report_md.py` y el `player.js` que haya en `main` al empezar (T-276 los reorganiza).
   Cambios de lado: la rejilla acumula el partido entero por mitad real de la pista, así que un jugador que cambia de
   lado tiene tiempo en las dos, y el informe no permite separarlo por sets. Se pintan las dos mitades tal cual, sin
   plegar ni reflejar una sobre otra, con los tiempos de cada mitad por separado y una nota que lo dice. Un mapa por
@@ -1740,7 +1742,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) Cambio de lado: con un informe en el que un jugador tiene 60 s en una mitad y 40 s en la otra, se ven las dos
   mitades y sus tiempos (60 y 40), y la nota.
   (d) Escala: una leyenda da el mínimo y el máximo en segundos y dice si la escala es común a los cuatro jugadores o
-  propia de cada uno; a más segundos, color nunca más claro (comprobado sobre los colores pintados), y los valores se
+  propia de cada uno; los dos extremos son valores de `grid_s` tal cual vienen en el JSON (elegidos, sin aritmética;
+  el diseño fija si el mínimo es 0 o el menor valor > 0) y el color no es una cifra que se enseñe; a más segundos,
+  color nunca más claro (comprobado sobre los colores pintados), y los valores se
   pueden leer sin depender sólo del color.
   (e) Sin datos: con `occupancy` en `null` (jugador ausente), ese jugador sale «No disponibles» con su motivo de
   `missing`, sin una pista vacía que parezca un 0, y los demás se ven. Una rejilla que no mide `ny` × `nx` o con un
