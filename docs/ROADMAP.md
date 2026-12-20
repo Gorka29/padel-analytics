@@ -2966,45 +2966,42 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   golpes, rallies y puntos ausentes en `missing`) el texto no menciona golpes, rallies, winners ni errores, no tiene
   huecos («None», «nan», «{}», dobles espacios) y conserva las frases de distancia; (d) ninguna frase de velocidad
   sale sin «horizontal media estimada». Tests nuevos < 10 s en el gate.
-
-  **Pendientes de alta (PO, 2026-12-20, petición del usuario de llenar los carriles libres).** Dos tareas listas, CPU
-  pura, sin descargas ni personas, en ficheros distintos entre sí y de T-263 y T-140. No llevan casilla porque
-  `test_real_map_matches_roadmap` exige una clave de Jira por tarea y este paso no las crea. Con su clave en
-  `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2 y entra en el sprint 25. (Los dos números
-  anteriores ya se usan como provisionales en las propuestas A y B de T-039.)
-  - **T-276 — Winners y errores en el resumen Markdown y en el reproductor web del informe** (deps: T-267, T-053).
-    Es la tarea que el PO aceptó en el groom de T-267: el JSON 1.1 ya trae las cifras, pero no se ven. Toca
-    `report_md.py`, `web/report_player/` y sus tests; no toca `report.py`, `winners.py` ni el esquema.
-    Criterio:
-    (a) Con los informes de `match_report` de los partidos sintéticos 0–4 de T-026 (`build_match`, eventos de la
-    verdad, con `sides`), el Markdown lleva una tabla de winners y errores con 6 filas (P1–P4, T1, T2) y el 100 % de
-    sus celdas es igual al JSON; debajo, una nota con los puntos detectados, los atribuidos y los sin atribuir por
-    motivo, también iguales al JSON.
-    (b) El reproductor enseña la misma tabla y la misma nota: en el partido 0, cada celda es igual, como texto, a la
-    del Markdown; 0 errores de consola y 0 peticiones de red (tests `e2e`).
-    (c) Sin datos: con `rally(fps=25)` sin eventos, con un informe sin `sides` y con uno de esquema 1.0, Markdown y
-    reproductor dicen «No disponibles» con el motivo, sin ceros inventados, sin «None» y sin error.
-    (d) El resto del Markdown de los informes de hoy no cambia (igual línea a línea al quitar la sección nueva), y los
-    tests de T-015 y T-053 siguen en verde; sólo se amplían donde fijan el texto completo.
-  - **T-277 — Colocación de golpes: dónde bota cada golpe de cada jugador** (deps: T-021, T-026).
-    T-021 dice desde dónde golpea cada jugador, pero no adónde manda la pelota. Módulo nuevo en
-    `src/padel/analytics/` (p. ej. `placement.py`); consume los eventos de pelota y los golpes de T-021 y no toca
-    `shots.py`, `report.py` ni `sim.py` (llevarlo al informe sería otra tarea). La colocación de un golpe asignado es el
-    primer bote con posición tras él y antes del golpe siguiente, si ocurre en la mitad contraria y sin una pared antes;
-    si no, «sin colocación» con un motivo de una lista cerrada (volea del rival, red, pared directa, sin bote…), nunca
-    una posición inventada. Celda = 3 franjas de `zone_of` × 2 lados (x < 5 / x ≥ 5) de la mitad contraria; además,
-    cruzado o paralelo según si el lado (x) del bote es distinto o igual al del jugador al golpear. Sin alturas ni
-    velocidades nuevas.
-    Criterio, en `simulate_rally` semillas 0–99 a 25 fps con los auxiliares de `tests/shot_scenarios.py`; verdad =
-    la misma definición aplicada a `Rally.events` con el jugador verdadero (umbrales fijados sin haber medido):
-    (a) eventos de la verdad y jugadores sin ruido: jugador, celda y cruzado/paralelo correctos en ≥ 99 % de los golpes
-    con colocación verdadera, y 0 colocaciones en golpes que no la tienen;
-    (b) botes con ruido σ = 0,2 m y jugadores con ruido (2 px): celda correcta en ≥ 90 % de las colocaciones verdaderas;
-    (c) eventos degradados de T-026 (b) (partidos 0–9, `rep` 0–4, media de las 5): de las colocaciones emitidas, ≥ 90 %
-    con jugador y celda correctos; y se emite colocación en ≥ 70 % de los golpes conservados que la tienen;
-    (d) por jugador, suma de celdas + «sin colocación» por motivo = sus golpes asignados; los golpes sin asignar se
-    cuentan aparte; salida determinista y serializable a JSON. Tests nuevos < 20 s en el gate. Si el TL mide que un
-    umbral no es alcanzable, lo dice con la medida y el PO decide.
+- [ ] T-276 — Winners y errores en el resumen Markdown y en el reproductor web del informe (deps: T-267, T-053)
+  Alta (PO, 2026-12-20; clave de Jira SCRUM-165 creada con el visto bueno del usuario). CPU pura, sin descargas. El
+  número salta a T-276 porque los dos anteriores son provisionales en las propuestas A y B de T-039.
+  Es la tarea que el PO aceptó en el groom de T-267: el JSON 1.1 ya trae las cifras, pero no se ven. Toca
+  `report_md.py`, `web/report_player/` y sus tests; no toca `report.py`, `winners.py` ni el esquema.
+  Criterio:
+  (a) Con los informes de `match_report` de los partidos sintéticos 0–4 de T-026 (`build_match`, eventos de la
+  verdad, con `sides`), el Markdown lleva una tabla de winners y errores con 6 filas (P1–P4, T1, T2) y el 100 % de
+  sus celdas es igual al JSON; debajo, una nota con los puntos detectados, los atribuidos y los sin atribuir por
+  motivo, también iguales al JSON.
+  (b) El reproductor enseña la misma tabla y la misma nota: en el partido 0, cada celda es igual, como texto, a la
+  del Markdown; 0 errores de consola y 0 peticiones de red (tests `e2e`).
+  (c) Sin datos: con `rally(fps=25)` sin eventos, con un informe sin `sides` y con uno de esquema 1.0, Markdown y
+  reproductor dicen «No disponibles» con el motivo, sin ceros inventados, sin «None» y sin error.
+  (d) El resto del Markdown de los informes de hoy no cambia (igual línea a línea al quitar la sección nueva), y los
+  tests de T-015 y T-053 siguen en verde; sólo se amplían donde fijan el texto completo.
+- [ ] T-277 — Colocación de golpes: dónde bota cada golpe de cada jugador (deps: T-021, T-026)
+  Alta (PO, 2026-12-20; clave de Jira SCRUM-166 creada con el visto bueno del usuario). CPU pura, sin descargas.
+  T-021 dice desde dónde golpea cada jugador, pero no adónde manda la pelota. Módulo nuevo en
+  `src/padel/analytics/` (p. ej. `placement.py`); consume los eventos de pelota y los golpes de T-021 y no toca
+  `shots.py`, `report.py` ni `sim.py` (llevarlo al informe sería otra tarea). La colocación de un golpe asignado es el
+  primer bote con posición tras él y antes del golpe siguiente, si ocurre en la mitad contraria y sin una pared antes;
+  si no, «sin colocación» con un motivo de una lista cerrada (volea del rival, red, pared directa, sin bote…), nunca
+  una posición inventada. Celda = 3 franjas de `zone_of` × 2 lados (x < 5 / x ≥ 5) de la mitad contraria; además,
+  cruzado o paralelo según si el lado (x) del bote es distinto o igual al del jugador al golpear. Sin alturas ni
+  velocidades nuevas.
+  Criterio, en `simulate_rally` semillas 0–99 a 25 fps con los auxiliares de `tests/shot_scenarios.py`; verdad =
+  la misma definición aplicada a `Rally.events` con el jugador verdadero (umbrales fijados sin haber medido):
+  (a) eventos de la verdad y jugadores sin ruido: jugador, celda y cruzado/paralelo correctos en ≥ 99 % de los golpes
+  con colocación verdadera, y 0 colocaciones en golpes que no la tienen;
+  (b) botes con ruido σ = 0,2 m y jugadores con ruido (2 px): celda correcta en ≥ 90 % de las colocaciones verdaderas;
+  (c) eventos degradados de T-026 (b) (partidos 0–9, `rep` 0–4, media de las 5): de las colocaciones emitidas, ≥ 90 %
+  con jugador y celda correctos; y se emite colocación en ≥ 70 % de los golpes conservados que la tienen;
+  (d) por jugador, suma de celdas + «sin colocación» por motivo = sus golpes asignados; los golpes sin asignar se
+  cuentan aparte; salida determinista y serializable a JSON. Tests nuevos < 20 s en el gate. Si el TL mide que un
+  umbral no es alcanzable, lo dice con la medida y el PO decide.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
