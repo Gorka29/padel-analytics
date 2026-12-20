@@ -483,8 +483,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
   contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
   «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
-  con su nota de sobrestimación. —
-  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015. — Violación: una cifra
+  con su nota de sobrestimación. La sección de winners y errores (T-276) copia `winners_errors` y los recuentos de
+  `points` tal cual, sin ningún total ni resta calculados (tampoco en el reproductor); con `points` `null` o en un
+  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. —
+  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015, T-276. — Violación: una cifra
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
   donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
   versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
