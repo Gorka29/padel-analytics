@@ -144,6 +144,22 @@ def test_sc10_el_trabajo_no_hereda_el_tope_total(tmp_path, monkeypatch):
     assert "GPUQ_TOTAL_BUDGET_EUR" not in tail and "GPUQ_JOB_ID" in tail
 
 
+# -- SC15: documentación --------------------------------------------------------
+def test_sc15_la_documentacion_recoge_el_total_el_ledger_perdido_y_el_pod_ocioso():
+    from pathlib import Path
+
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    inv = (docs / "INVARIANTS.md").read_text(encoding="utf-8")
+    adr = (docs / "architecture" / "DECISIONS.md").read_text(encoding="utf-8")
+    gpu = (docs / "architecture" / "GPU_EXECUTION.md").read_text(encoding="utf-8")
+    for text in (inv, adr):
+        assert "GPUQ_TOTAL_BUDGET_EUR" in text and "ledger.csv" in text
+    assert "T-285" in adr
+    assert "no cuenta el tiempo ocioso del pod" in gpu
+    assert "14" in gpu and "35" in gpu and "15" in gpu and "40" in gpu
+    assert "histórico" in gpu and "GPUQ_TOTAL_BUDGET_EUR" in gpu
+
+
 # -- SC3-SC6: admisión por el tope total ---------------------------------------
 # Tarifa 0,1 EUR/h; la reserva suma 5,2 min al `max_gpu_minutes` (poll 0,02 + gracia 0,5 con minute_s 0,1).
 A_MINUTES = 894.8  # reserva 900 min -> 1,5 EUR; tope de reloj 89 s (> 10x lo que tarda al salir)
