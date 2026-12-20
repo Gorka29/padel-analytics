@@ -23,6 +23,12 @@ tienen ancho 0 (la línea es dentro); el ancho real de 5 cm y el radio de la pel
 **Límites.** El juez no enciende el arrastre del aire (`params` se pasa tal cual a `track_ball`; con arrastre real y
 `EventParams()` hay saques «sin datos»); un saque que toca la red (let) no se distingue; con el sacador a menos del
 error del tracker de la central, el cuadro puede salir el contrario (usa `box=`).
+
+El localizador puede poner un bote falso cuando la pelota se aleja casi a lo largo del eje óptico en el fondo lejano
+(poca paralaje, `v` casi constante alrededor del bote): `track_ball` parte el arco antes del bote real y la posición
+sale con un error de decenas de cm que ninguna banda p99 cubre, y la llamada puede salir firme y equivocada. Caso
+medido: semilla 173 con `noise_px` 2 (bote 1,6 fotogramas antes, Δt −0,054 s, 21,7 cm en x junto a la central
+lejana). Corregirlo es trabajo del localizador (tarea aparte si el PO la abre), no de las bandas.
 """
 
 from __future__ import annotations
