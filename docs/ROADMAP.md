@@ -2682,6 +2682,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
   `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
   diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
+- [ ] T-278 — gpuq: estabilizar `test_el_trabajo_no_hereda_tarifa_ni_presupuesto` (fallo intermitente) (deps: —)
+  Alta (PO, 2026-12-20; clave de Jira SCRUM-167 creada con el visto bueno del usuario). CPU pura. Va primero en la
+  ampliación del sprint 25 porque puede tumbar las entregas de las demás tareas.
+  Hecho observado (2026-12-20, entregas del PR #211): `tests/test_gpuq_worker.py::
+  test_el_trabajo_no_hereda_tarifa_ni_presupuesto` falló en 2 de 4 gates completos con los carriles en marcha, siempre
+  como único fallo; el fichero solo pasó entero. Hipótesis sin verificar (no se guardó la traza): el test encola un
+  trabajo con `max_gpu_minutes: 1` y `minute_s=0.1` (tope de ~0,1 s de reloj real, lanzamiento incluido) y espera
+  `done/`, el patrón que T-232 y T-238 quitaron de SC7b y SC14 y que prohíbe la invariante «Topes de reloj real con
+  margen». Criterio, como T-232 y T-238, sin GPU ni red:
+  (a) causa confirmada y explicada en `docs/progress/T-278.md` con evidencia del trabajo fallido (`result.json`, traza
+  o log); si no es el tope, el arreglo va a la causa real (al código de `gpuq` si es suya);
+  (b) reproducción determinista: un test del gate con la condición inyectada (`lanzamiento_lento` de
+  `tests/gpuq_helpers.py` si es el tope) que falla con la fijación de `main` en 922abba (control negativo anotado en
+  el diario) y pasa con la nueva;
+  (c) si es el tope: tope ≥ 10× la duración máxima del trabajo medida con 4 procesos al 100 %;
+  (d) las aserciones del test no cambian: el trabajo sigue sin heredar `GPUQ_DAILY_BUDGET_EUR` y sí recibe
+  `GPUQ_JOB_ID`; sin `xfail`, `skip` ni reintentos;
+  (e) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el diario;
+  (f) revisar los demás tests de `tests/test_gpuq_worker.py` que acotan un trabajo que no prueba el tope: el diario
+  lleva una tabla con su tope, su duración máxima medida con carga y la decisión. Se arreglan aquí sólo los que tengan
+  la misma causa, con (b)–(e) para cada uno; los que prueban el tope a propósito (p. ej. SC6) no se tocan;
+  (g) gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
 - [x] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
   camino de seguridad del presupuesto.
