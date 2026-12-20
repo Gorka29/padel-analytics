@@ -44,6 +44,29 @@ SHOT_HEADER = (
 )  # fmt: skip
 RALLY_HEADER = ("Rallies",)
 
+# Winners y errores (T-276). Las copia el bloque `<md-constants>` de web/report_player/player.js (lo fija un test).
+WE_TITLE = "Winners y errores"
+WE_HEADER = ("Jugador o pareja", "Winners", "Errores")
+UNATTRIBUTED_LABELS: dict[str, str] = {  # mismas claves y orden que `winners.UNATTRIBUTED_REASONS` (lo fija un test)
+    "point_unknown": "punto sin causa o ganador conocidos",
+    "last_hit_inferred": "último golpe no detectado",
+    "hitter_half_mismatch": "último golpe en la mitad contraria",
+    "last_hit_ambiguous": "golpes simultáneos",
+    "last_hit_unassigned": "último golpe sin jugador",
+    "team_mismatch": "pareja del jugador incoherente",
+}
+WE_NOTE_TAIL = (
+    "Winner: el punto acaba en doble bote tras el último golpe del jugador; error: su último golpe acaba en la "
+    "red, fuera o en la pared del campo rival sin botar. No se distingue error forzado de no forzado; los puntos "
+    "sin atribuir no suman a nadie y cada pareja suma sus dos jugadores."
+)
+WE_UNAVAILABLE: dict[str, str] = {  # motivo de `missing` para /points -> frase completa
+    "no_ball_events": "No disponibles: sin eventos de pelota.",
+    "no_ball_presence": "No disponibles: falta la presencia de pelota por fotograma.",
+    "no_sides": "No disponibles: no se indicó qué pareja ocupa cada mitad de la pista.",
+}
+WE_SCHEMA_10 = "No disponibles: el informe es de esquema 1.0, anterior a winners y errores."
+
 
 def _fmt(v, key: str | None = None) -> str:
     """`None` -> «—»; `int` tal cual; `float` con los decimales de `DECIMALS[key]` y coma decimal."""
@@ -69,9 +92,8 @@ def _table(header, rows) -> list[str]:
     return out
 
 
-def report_markdown(report: dict) -> str:
-    """Markdown del informe (valida antes de generar). Estructura y columnas: docs/architecture/match_report.md."""
-    validate_report(report)
+def _t015_markdown(report: dict) -> str:
+    """Markdown de T-015 / T-268 sin la sección de winners y errores (cuerpo de `report_markdown` de antes)."""
     meta = report["meta"]
     prm = meta["params"]
     lines = [
@@ -163,3 +185,33 @@ def report_markdown(report: dict) -> str:
     else:
         lines += _table(RALLY_HEADER, [[str(len(ball["rallies"]["rallies"]))]])
     return "\n".join(lines) + "\n"
+
+
+def _we_section(report: dict) -> str:
+    """Sección «Winners y errores» (T-276): copia de las cifras del JSON, sin totales ni restas."""
+    head = f"\n## {WE_TITLE}\n\n"
+    if report["schema_version"] == "1.0":
+        return head + WE_SCHEMA_10 + "\n"
+    pts = report["points"]
+    if pts is None:
+        reason = next(e["reason"] for e in report["missing"] if e["path"] == "/points")
+        if reason not in WE_UNAVAILABLE:
+            raise ValueError(f"/points: motivo {reason!r} sin frase")
+        return head + WE_UNAVAILABLE[reason] + "\n"
+
+    def cells(we) -> list[str]:
+        return [DASH, DASH] if we is None else [str(we["winners"]), str(we["errors"])]
+
+    rows = [[pid, *cells(p["winners_errors"])] for pid, p in report["players"].items()]
+    rows += [[tid, *cells(t["winners_errors"])] for tid, t in report["teams"].items()]
+    reasons = [f"{label} {pts['unattributed'][key]}" for key, label in UNATTRIBUTED_LABELS.items()
+               if pts["unattributed"][key] > 0]
+    note = (f"Puntos detectados: {pts['n_points']}; atribuidos a un jugador: {pts['n_attributed']}; sin atribuir "
+            f"por motivo: {', '.join(reasons) if reasons else 'ninguno'}. {WE_NOTE_TAIL}")
+    return head + "\n".join(_table(WE_HEADER, rows)) + "\n\n" + note + "\n"
+
+
+def report_markdown(report: dict) -> str:
+    """Markdown del informe (valida antes de generar). Estructura y columnas: docs/architecture/match_report.md."""
+    validate_report(report)
+    return _t015_markdown(report) + _we_section(report)
