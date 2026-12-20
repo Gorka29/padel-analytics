@@ -345,6 +345,23 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene (`fscheck` lo imprime y es esperado).
   - **Cómo revertirla:** volver a la plantilla con «Volume disk» (enmienda de T-220) y copiar `queue/ledger.csv`
     al pod nuevo antes del primer trabajo.
+- **Enmienda (T-285, 2026-12-20): tope total obligatorio y ledger perdido.** El diario y el semanal se reinician, y
+  ninguno acota el gasto acumulado de un proyecto (T-140 pide hasta 40 € en total).
+  - **Tope total obligatorio:** `GPUQ_TOTAL_BUDGET_EUR` (`total_budget_eur` en `config.json`) se exige como la tarifa y el
+    diario, sin valor por defecto; ausente o inválido → `budget_not_configured` y código 2. La admisión suma el `eur`
+    de todas las filas de `ledger.csv`, sin reinicio, más la misma reserva (`max_gpu_minutes` + sondeo + gracia). Se
+    comprueba antes que el diario y el semanal, que no cambian (`exceeds_total_budget`, `total_budget`, periodo
+    `total`). El total incluye el histórico del ledger del volumen: el valor de la plantilla es «gastado hasta hoy +
+    autorizado».
+  - **Ledger perdido:** si `ledger.csv` falta, está vacío o sólo tiene la cabecera y algún trabajo terminado pudo gastar
+    (`gpu_minutes` > 0, no numérico o sin `result.json` legible), el worker no reclama nada y el motivo nombra el ledger.
+    Remedio: restaurar `queue/ledger.csv` (ver «Cómo revertirla» de la enmienda de T-227). Una pérdida parcial (faltan
+    filas) sigue sin detectarse: es el riesgo asumido en las enmiendas de T-220 y T-227.
+  - **Lo que el ledger no mide:** el pod ocioso hasta la parada por inactividad, el arranque y la preparación. Por eso
+    los topes van por debajo del máximo aprobado: para T-140, 14 €/día y 35 € en total frente a 15 y 40.
+  - **Imagen:** `docker/Dockerfile.gpu` importa `cv2`, `torch` y `mlflow` al construir, tras el último `pip install` y
+    sin tragarse el fallo (sin CUDA, que no existe al construir).
+  - **Evidencia:** escenarios SC1–SC16 de `docs/designs/T-285.md`.
 - **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.
