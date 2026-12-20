@@ -3298,6 +3298,47 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ADR que enmienda ADR-031 («`k1` se ajusta en `from_points`») y el invariante. Criterio añadido, medible en el
   escenario de (a): (d) en cada semilla 0–4, `|k1 devuelto + 0,45| ≤ 0,01`, y `H` y `k1` de la entrada iguales a una
   copia previa; con una cámara de `k1 = −0,97` y los clics de la semilla 0, nunca `ok` con `|k1| ≥ 0,9`.
+- [ ] T-283 — Pixelar en el vídeo exportado las caras de quien no quiere salir (deps: T-030, T-264) #gpu #data #human
+  Alta (usuario, 2026-12-20; clave de Jira SCRUM-168). Para más adelante: fuera del sprint 25. Idea vista en un
+  competidor que el usuario llama «Padelmi», probablemente Padmi (el de T-279 y T-281); que Padmi lo haga **no está
+  verificado**.
+  Acordado con el usuario:
+  - Cada jugador decide si sale. Si no quiere, su cara se pixela en todo vídeo o clip que se exporte o comparta,
+    incluidos los cortes de T-264. Sin una respuesta registrada, cuenta como «no quiere».
+  - La gente de fuera de la pista (público, pistas vecinas) se pixela siempre.
+  - Ante una identidad dudosa o un fallo del seguimiento, se pixela (falla cerrado).
+  - El análisis va antes: lee el vídeo original y el pixelado es un paso de la exportación, así que las estadísticas
+    no cambian.
+  Etiquetas: `#gpu` por la detección en vídeo real; `#data` por las caras etiquetadas de (e); `#human` por las
+  decisiones sobre consentimiento y menores de abajo.
+  Criterio (umbrales fijados sin haber medido). Una cara está **cubierta** en un fotograma si ≥ 95 % del área de su
+  caja verdadera está pixelada en el fichero de salida; si no, está **expuesta**. Cuenta toda cara visible de quien debe
+  ir tapado. En simulación, la caja verdadera sale de la cabeza proyectada, nunca de la detección; (a)–(d) son CPU:
+  (a) Cobertura en `padel.sim`: rallies de las semillas 0–19 a 25 fps, 2 px de ruido y 10 % de detecciones perdidas, con
+  0, 1, 2 y 4 jugadores que no quieren salir y al menos 2 personas fuera de la pista: ≥ 99,9 % de las caras cubiertas y
+  ninguna expuesta 2 fotogramas seguidos.
+  (b) Casos difíciles, con los umbrales de (a) en cada uno: oclusión de un jugador por su compañero; cruces de
+  `player_scenarios` entre uno que quiere salir y otro que no, incluidos los que hoy intercambian identidades; y
+  pérdida del seguimiento de 0,2, 1 y 5 s. Si no se puede acotar dónde está una cara que debe ir tapada, se pixela el
+  fotograma entero o no se exporta el clip, con el motivo; nunca se exporta sin tapar.
+  (c) No vale taparlo todo: en rallies sin cruces, oclusiones ni pérdidas, la cara de quien sí quiere salir queda sin
+  pixelar en ≥ 90 % de sus fotogramas.
+  (d) Irreversible y sin fugas: el pixelado va en los píxeles del vídeo recodificado, no en una capa ni en metadatos, y
+  cada cara queda en ≤ 6×6 bloques de color uniforme. Dos originales que sólo difieren dentro de los bloques, con la
+  misma media, dan caras iguales al descodificar la salida (tolerancia del códec declarada en el diseño). La carpeta de
+  salida no contiene el original, un corte sin tapar ni su ruta, tampoco si la exportación falla a medias o falta el
+  fichero de consentimiento. Las estadísticas del partido son idénticas byte a byte con y sin pixelado.
+  (e) Vídeo real de nuestra cámara, con ≥ 1.000 caras visibles etiquetadas en ≥ 2 partidos distintos de los usados para
+  ajustar, y personas fuera de la pista: ≥ 99 % cubiertas y ninguna expuesta 3 fotogramas seguidos. El diario da las
+  cifras por grupo (jugadores, fuera de la pista) y las expuestas por causa, sin capturas ni nombres. Si no se cumple,
+  la función no se ofrece para compartir vídeos.
+  El registro de quién quiere salir y los vídeos originales quedan fuera del repo. Un detector de caras, si hiciera
+  falta, pasa por `license-auditor` y lo decide el usuario (modelo nuevo en producción).
+  Límites, que la exportación declara: pixelar la cara **no anonimiza** (quedan la ropa, el cuerpo, la forma de moverse,
+  el nombre si se muestra y la voz si el clip lleva audio); los reflejos de una cara en el cristal no están cubiertos
+  hasta que se midan; y lo ya compartido no se puede retirar de las copias de otros.
+  Decide el usuario antes de empezar (como en T-282): cómo se recoge y se retira el consentimiento, y qué pasa entonces
+  con los clips ya exportados; qué se hace con los menores; y si los clips compartidos llevan audio.
 
 
 ## F5 — Orquestación y tiempo real (en espera)
