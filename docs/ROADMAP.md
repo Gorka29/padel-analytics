@@ -1385,9 +1385,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Splits: reutiliza el manifiesto congelado de PT100 (F/M) que produce T-132 con la herramienta de T-131; no
   congela otro.
   Aportado por T-106 (PO, 2026-12-08). La GT de pelota de PT100 es semiautomática (YOLOv8 + revisión que sólo quitó
-  falsos positivos; IoU entre anotadores 0,677 con cajas de ~10 px) y la presencia de pelota es 82,5 % en F y 35,8 %
-  en M. El informe de B-03: (a) da precisión, recall y F1 por separado en fotogramas con pelota y sin pelota, y los
-  falsos positivos por cada 1000 fotogramas vacíos; (b) toma `ball_f1@8px` como métrica principal y `@4px` como
+  falsos positivos; IoU entre anotadores 0,677 con cajas de ~10 px). Presencia de pelota en el rango etiquetado: 82,5 %
+  en F (el clip entero) y 90,2 % en M (fotogramas [0, 21473)). El 35,8 % de M que se deduce del paper no es presencia
+  real: reparte las mismas pelotas entre todo el clip, y las etiquetas de M se acaban en el fotograma 21472 (11,93 min);
+  los 32 480 siguientes no tienen ninguna caja (corregido por el PO el 2026-12-20, aprobado por el usuario).
+  El informe de B-03: (a) da precisión, recall y F1 por separado en fotogramas con pelota y sin pelota, y los
+  falsos positivos por cada 1000 fotogramas vacíos. La nota principal se calcula en el rango etiquetado (regla
+  `labeled-range/v1` del diseño: F entero, M [0, 21473)); al lado, como secundaria, va la de todo el clip, con la
+  explicación de que en M incluye 32 480 fotogramas sin etiquetar, donde cada pelota detectada cuenta como falso
+  positivo. El informe dice que esto se decidió después de ver la primera nota de test (WASB 288×512, umbral 0,47,
+  τ = 8 px, sin tracker: F1 0,524 en todo el clip y 0,880 en el rango) y que la regla sólo depende de las etiquetas, no
+  de las predicciones; (b) toma `ball_f1@8px` como métrica principal y `@4px` como
   secundaria, con el suelo de ruido de la GT escrito (medido por T-235 si está hecha; si no, «≈ 2 px, estimado, no
   medido»); (c) advierte del posible sesgo de la GT a favor de detectores tipo YOLO; (d) prueba como variante de
   postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
@@ -1502,11 +1510,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   reetiquetar se comprueba la alineación en unos fotogramas (cuántos y el resultado, en `docs/progress/T-235.md`),
   salvo que T-140 ya lo haya hecho. Los
   fotogramas no se versionan ni sus etiquetas por fotograma ni recortes, sólo agregados (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
-  (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
-  CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
+  dentro del rango etiquetado, [0, 21473) (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla
+  versionadas), reetiquetados a mano en CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT.
+  Por qué el rango (PO, 2026-12-20, aprobado por el usuario): las etiquetas se acaban en el fotograma 21472 y los
+  32 480 siguientes no tienen ninguna caja; sorteando en todo el clip, cerca del 94 % de los 150 sin caja saldrían de
+  ese tramo. Quedan fuera del sorteo los 61 fotogramas ambiguos (≥ 2 cajas distintas) y los 65 sin imagen; hay de
+  sobra: 19 259 con una caja y 2 088 con imagen y sin caja. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
   error mediano y p90 en px (1080p) entre centros de GT y reetiquetado en los fotogramas donde ambos tienen pelota;
   tasa de pelotas omitidas por la GT (reetiquetado sí, GT no) y de cajas de la GT sin pelota (GT sí, reetiquetado
-  no), cada una con IC95. La mediana es el suelo de ruido que usa T-140 (b).
+  no), cada una con IC95. Las dos tasas se refieren sólo a la parte etiquetada y así se escribe: no dicen nada del
+  tramo final sin etiquetar. La mediana es el suelo de ruido que usa T-140 (b).
   **Permiso (usuario, 2026-12-14):** los autores de PadelTracker100 autorizan por escrito el uso del dataset y de
   los vídeos, sujeto a los derechos de terceros que apliquen (son emisiones de TV), para reetiquetado manual y
   evaluación de detectores en este proyecto personal no comercial, sin redistribuir vídeos ni fotogramas y citando
