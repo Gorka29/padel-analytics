@@ -11,11 +11,11 @@ import sys
 from datetime import UTC, datetime
 
 import pytest
-from gpuq_helpers import job, make_cfg, result
+from gpuq_helpers import job, make_cfg, result, state_of
 
 from padel.gpuq import Queue, QueueConfig, Worker
 from padel.gpuq import cli as gpuq_cli
-from padel.gpuq.ledger import make_row
+from padel.gpuq.ledger import Spent, fits, make_row, summarize
 from padel.gpuq.worker import SECRET_ENV
 
 GPUQ_ENV = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
@@ -140,3 +140,86 @@ def test_sc10_el_trabajo_no_hereda_el_tope_total(tmp_path, monkeypatch):
     assert Worker(q).run_once() == jid
     tail = result(q, jid, "done")["log_tail"][-1]
     assert "GPUQ_TOTAL_BUDGET_EUR" not in tail and "GPUQ_JOB_ID" in tail
+
+
+# -- SC3-SC6: admisión por el tope total ---------------------------------------
+# Tarifa 0,1 EUR/h; la reserva suma 5,2 min al `max_gpu_minutes` (poll 0,02 + gracia 0,5 con minute_s 0,1).
+A_MINUTES = 894.8  # reserva 900 min -> 1,5 EUR; tope de reloj 89 s (> 10x lo que tarda al salir)
+B_MINUTES = 294.8  # reserva 300 min -> 0,5 EUR; tope de reloj 29,5 s
+PREVIOUS = [(utc(2026, 12, 1), 10.0), (utc(2026, 12, 3), 7.0), (utc(2026, 12, 8), 10.0),
+            (utc(2026, 12, 10), 7.0)]  # 34 EUR en W49 y W50
+
+
+def total_queue(tmp_path, seeded=PREVIOUS, **kw) -> Queue:
+    cfg = make_cfg(tmp_path / "q", eur_per_gpu_hour=0.1, daily_budget_eur=14.0, total_budget_eur=35.0, **kw)
+    q = Queue(cfg, now=lambda: WED)
+    for i, (t, eur) in enumerate(seeded):
+        seed(q, eur, t, jid=f"old{i}")
+    return q
+
+
+def blocked_of(q, jid) -> dict:
+    return json.loads((q.root / "pending" / jid / "blocked.json").read_text())
+
+
+def test_sc3_el_total_bloquea_la_reserva_de_1_5_y_deja_pasar_la_de_0_5(tmp_path):
+    q = total_queue(tmp_path)
+    a = q.submit(job(minutes=A_MINUTES, priority=5))
+    b = q.submit(job(minutes=B_MINUTES, priority=1))
+    assert Worker(q).run_once() == b
+    assert state_of(q, b) == "done" and state_of(q, a) == "pending"
+    blocked = blocked_of(q, a)
+    assert blocked["reason"] == "total_budget" and blocked["period"] == "total"
+    assert blocked["spent_eur"] == pytest.approx(34.0, abs=1e-9)
+    assert blocked["max_eur"] == pytest.approx(1.5, abs=1e-6)
+    assert blocked["budget_eur"] == 35
+    assert sum(float(r["eur"]) for r in q.ledger.rows()) <= 35
+
+
+def test_sc4_control_con_33_eur_el_mismo_trabajo_se_ejecuta(tmp_path):
+    previous = [*PREVIOUS[:3], (utc(2026, 12, 10), 6.0)]  # 10 + 7 + 10 + 6
+    q = total_queue(tmp_path, seeded=previous)
+    a = q.submit(job(minutes=A_MINUTES, priority=5))
+    assert Worker(q).run_once() == a
+    assert state_of(q, a) == "done"
+
+
+def test_sc5_un_trabajo_que_por_si_solo_supera_el_total(tmp_path):
+    q = Queue(make_cfg(tmp_path / "q", eur_per_gpu_hour=0.1, daily_budget_eur=14.0, total_budget_eur=1.0))
+    a = q.submit(job(minutes=A_MINUTES))
+    assert Worker(q).run_once() is None
+    blocked = blocked_of(q, a)
+    assert blocked["reason"] == "exceeds_total_budget" and blocked["period"] == "total"
+    assert not (q.root / "ledger.csv").exists()
+
+
+def test_sc6_precedencia_y_topes_de_siempre(tmp_path):
+    # (i) el total va primero aunque el diario también bloquee: 34 EUR hoy, diario 14, total 35
+    q = total_queue(tmp_path, seeded=[(WED, 34.0)])
+    a = q.submit(job(minutes=A_MINUTES))
+    assert Worker(q).run_once() is None
+    assert blocked_of(q, a)["reason"] == "total_budget"
+    # (ii) diario: el total (1000) no decide
+    cfg = make_cfg(tmp_path / "x", daily_budget_eur=4.0)
+    assert fits(0.02, Spent(3.99, 3.99, 3.99), cfg)["reason"] == "daily_budget"
+    # (iii) semanal
+    cfg = make_cfg(tmp_path / "y", weekly_budget_eur=10.0)
+    assert fits(0.02, Spent(1.0, 9.99, 9.99), cfg)["reason"] == "weekly_budget"
+    assert fits(0.02, Spent(1.0, 9.0, 9.0), cfg) is None
+
+
+def test_el_total_cuenta_el_eur_de_cada_fila_sin_reinicio(tmp_path):
+    q = total_queue(tmp_path)
+    sp = summarize(q.ledger.rows(), WED)
+    assert (sp.day, sp.week) == (0, 0) and sp.total == pytest.approx(34.0, abs=1e-9)
+    assert q.ledger.spent(WED) == sp
+
+
+def test_spent_exige_los_tres_acumulados():
+    with pytest.raises(TypeError):
+        Spent(day=0.0, week=0.0)  # type: ignore[call-arg]
+
+
+def test_fits_con_total_no_finito_falla_cerrado(tmp_path):
+    cfg = make_cfg(tmp_path)
+    assert fits(0.01, Spent(0.0, 0.0, float("nan")), cfg)["reason"] == "ledger_invalid"
