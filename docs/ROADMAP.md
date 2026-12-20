@@ -2924,6 +2924,108 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   30000/1001 fps, y el test exige el primer y el último fotograma de cada clip dentro de ±1 del inicio − margen y del
   fin + margen. Los tests con ffmpeg real siguen la pauta de `tests/test_video.py` (en el CI nunca se saltan; en
   local sin ffmpeg, se saltan con motivo); (d) se prueba sin ffmpeg en el `PATH`.
+  **Pendientes de alta (PO, 2026-12-20, idea del usuario): marcar la jugada con un gesto.** Al acabar un punto, un
+  jugador levanta los dos brazos en V unos 3 s y la jugada queda como destacada, con su corte de vídeo desde el saque
+  hasta el fin. Origen: el competidor Padmi (<https://www.padmi.es/preguntas-frecuentes>), marketing sin verificar. Van
+  sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira por tarea y este paso no las crea: con su
+  clave en `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2. Prioridad media-baja, detrás de
+  T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-279
+  deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-280.
+  - **T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
+    T-026, T-264). CPU pura. Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
+    (hombros 5–6, codos 7–8, muñecas 9–10), pero `padel.sim` sólo genera un cuerpo de pie con los brazos abajo y
+    `PlayerTrack` guarda las cajas, no los keypoints. Alcance:
+    1. Simulador: pose de brazos por jugador y fotograma, apagada por defecto (sin ella, la salida de
+       `player_keypoints`, `make_frames` y `simulate_rally` no cambia en ninguna semilla).
+    2. Detector del gesto en un módulo nuevo de `src/padel/analytics/`, a partir de los keypoints de cada persona.
+    3. Atribución al último punto de T-022 acabado antes del gesto, dentro de un plazo configurable (10 s por defecto).
+       Un gesto con un rally en curso o fuera de plazo no marca nada y sale con su motivo. Varios gestos tras el mismo
+       punto dan una sola marca. El jugador es informativo: `null` si no se sabe; lo que se marca es la jugada.
+    4. JSON de destacados con el rally original y sus cortes, reutilizando `plan_clips` de T-264.
+
+    Escenario de medida: partidos 0–9 de T-026 (`build_match`, 25 fps, 100 rallies), con los cuatro jugadores presentes
+    también en las pausas y keypoints con ruido σ = 2 px y un 10 % perdido (`conf` 0). Los umbrales del detector se
+    ajustan sólo con los partidos 10–19. Tras 60 rallies hay un gesto (15 por jugador, 30 por mitad): empieza 0,5–4 s
+    después del fin, dura 2,5–4 s y el cuerpo está girado hasta ±45°. Los otros 40 no llevan gesto. Distractores, al
+    menos 20 de cada tipo: un solo brazo arriba 3 s; los dos arriba ≤ 1 s (remate, saque o celebración corta, también
+    durante el rally); manos en la cabeza 3 s; y una persona fuera de la pista con los brazos en V 3 s.
+    Criterio (umbrales fijados sin haber medido):
+    (a) Recall del gesto con eventos de la verdad: ≥ 29 de 30 en la mitad cercana y ≥ 27 de 30 en la lejana.
+    (b) Falsos positivos: ≤ 1 marca en los 10 partidos que no venga de un gesto verdadero, y 0 durante un rally.
+    (c) Rally correcto: con eventos de la verdad, el 100 % de los gestos detectados marca su rally; con los eventos
+    degradados de T-026 (b) (`rep` 0–4, media de las 5), ≥ 95 % de las marcas emitidas solapan el rally verdadero del
+    gesto y ningún otro.
+    (d) Oclusión, aparte: en los mismos 60 gestos, otro jugador tapa las muñecas (`conf` 0) 0,5 s seguidos → recall
+    total ≥ 54 de 60; tapadas todo el gesto → 0 marcas. El recall con 1 y 2 s tapados se anota sin umbral.
+    (e) Corte: con eventos de la verdad, cada destacado va del saque − margen al fin + margen a ±1 fotograma, sólo hay
+    cortes de las jugadas marcadas y el índice conserva el número del rally original. Se comprueba sobre el plan; el
+    corte con ffmpeg real, en un caso, con el vídeo de fotogramas numerados de T-264.
+    (f) Sin keypoints: «sin datos» con motivo, nunca «0 destacados». Salida determinista y serializable a JSON. Tests
+    nuevos < 20 s en el gate.
+    Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
+    perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
+    ajusta el escenario.
+  - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-030, T-033) #gpu #data #human. La
+    simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-030 exigen hoy keypoints: si
+    gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
+    Necesita a una persona: grabar dos sesiones con permiso de los jugadores, pidiéndoles el gesto, y anotar el inicio y
+    fin de cada gesto y su rally. Una sesión sirve para ajustar y la otra sólo para medir; la de medir tiene ≥ 60 min de
+    juego, ≥ 20 gestos en la mitad cercana y ≥ 20 en la lejana.
+    Criterio, en la sesión de medir: recall ≥ 90 % en la mitad cercana y ≥ 80 % en la lejana; ≤ 2 marcas falsas por
+    hora; ≥ 95 % de las marcas verdaderas en su rally. Se dan los recuentos y, aparte, el recall de los gestos con
+    alguna muñeca tapada. Si no se cumple, la función no se enciende por defecto y el diario da la cifra.
+
+  **Pendientes de alta (PO, 2026-12-20, idea del usuario): rankings semanales del club.** Padmi anuncia tres: más
+  metros, más puntos ganadores y golpe más fuerte (<https://www.padmi.es/blog/camaras-ia-pistas-padel>, marketing sin
+  verificar). Sin casilla por la misma razón que T-279 (clave de Jira). Se parte en dos: calcular la clasificación en
+  local (T-281) no necesita T-060 ni T-061; enseñarla al club (T-282), sí. T-281 va detrás de T-277 y delante de T-279:
+  es más barata y no depende de la pose, pero con partidos reales espera a los informes de T-033. Fuera del sprint 25.
+  - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
+    pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
+    código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
+    T-265 tampoco y rechaza claves nuevas, y su perfil agrega distancia pero no winners. Por eso la fecha la da el
+    usuario en el manifiesto; no se cambia el esquema del informe. Decisiones de producto:
+    1. **Semana:** ISO, de lunes 00:00 a domingo, en una zona IANA configurable (`Europe/Madrid` por defecto). Un
+       partido cuenta en la semana en que empieza. Su hora de inicio es obligatoria y lleva desfase UTC; sin ella, o sin
+       desfase, error con la etiqueta del partido. Nunca se usa la fecha del fichero.
+    2. **Métricas:** metros recorridos (T-011) y winners (T-267), cada una con dos tablas: **total** de la semana, sin
+       mínimo de partidos, y **ritmo** (metros por hora con posición; winners por cada 100 puntos detectados), con un
+       mínimo configurable de 2 partidos con dato. Así jugar más sólo da ventaja en la tabla de totales.
+    3. **«Golpe más fuerte» queda fuera.** Sólo hay «velocidad horizontal media estimada», no la de salida ni en 3D, y
+       un máximo semanal premia el mayor error de estimación. Se podrá proponer con ese nombre cuando haya un error
+       medido en vídeo real.
+    4. **Empates:** valores iguales en el JSON comparten puesto y el siguiente se salta (1, 1, 3); dentro del empate,
+       orden por nombre. No se redondea antes de comparar.
+    5. **`null`:** ese partido no cuenta ni en el numerador ni en el denominador de la métrica, y cada fila dice cuántos
+       partidos tienen dato. Quien no tiene ninguno sale aparte como «sin dato», y quien no llega al mínimo, como «por
+       debajo del mínimo»; nunca con 0.
+    6. **Identidad:** el nombre exacto que da el usuario por partido, como en T-265; no se reconoce a nadie por la
+       imagen. Dos grafías son dos personas, y el Markdown lista los nombres para que se vea.
+
+    Criterio. Verdad = cálculo independiente del test a partir de los JSON y del manifiesto; informes de `match_report`
+    de los partidos sintéticos 0–4 de T-026, con eventos de la verdad y `sides`, repartidos en 2 semanas entre ≥ 8
+    nombres inventados que cambian de P-id y de pareja:
+    (a) Las cuatro tablas de cada semana coinciden al 100 % con la verdad en puesto, valor, partidos jugados y partidos
+    con dato (enteros exactos; decimales con error relativo ≤ 1e-9).
+    (b) Semana correcta en el 100 % de estos inicios, hora de Madrid: domingo 23:59 y lunes 00:00; un inicio dado en UTC
+    que cae en otra semana en Madrid; los dos domingos de cambio de hora de 2026; y 2026-12-31 y 2027-01-03, ambos en
+    2026-W53. Un partido que empieza el domingo a las 23:30 y acaba el lunes cuenta en la primera semana.
+    (c) Casos fijos: empate de dos en cabeza (1, 1, 3); un partido sin winners (`null`) que no cambia el ritmo de ese
+    jugador; un jugador sin ningún dato; uno por debajo del mínimo; y uno que lidera el total pero no el ritmo.
+    (d) Error con la causa y sin escribir nada: fecha ausente, ilegible o sin desfase, zona desconocida, informe
+    repetido (mismo SHA-256) o jugador sin correspondencia.
+    (e) Cada cifra del Markdown es la del JSON redondeada. El orden del manifiesto no cambia ningún byte de la salida.
+    Ninguna salida menciona «golpe más fuerte» ni velocidades. Los tests de T-015 y T-265 siguen en verde. Tests nuevos
+    < 20 s en el gate.
+    Esto mide la agregación, no la precisión de los metros ni de los winners, que es la de T-011 y T-267. Los
+    manifiestos y clasificaciones con nombres reales no se suben al repo.
+  - **T-282 — Enseñar la clasificación semanal al club** (deps: T-281, T-060, T-061) #human. Fase F6. Publica nombres y
+    datos de jugadores, así que no empieza sin que el usuario decida: si hace falta consentimiento y cómo se recoge y se
+    retira; qué pasa con los menores; nombre real o alias; y quién la ve (los jugadores, el club o cualquiera).
+    Criterio mínimo, a completar con esa decisión: con dos clubes de prueba, 0 datos de un club visibles desde el otro y
+    0 sin autenticar; y lo que el usuario decida sobre consentimiento se prueba con un jugador que lo da, uno que no y
+    uno que lo retira.
+
 - [x] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
