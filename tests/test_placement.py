@@ -87,6 +87,12 @@ def check_report(rep: PlacementReport, shots) -> None:
             assert r.reason is None or r.reason in NO_PLACEMENT_REASONS
 
 
+def check_all(reps, n):
+    assert len(reps) == n
+    for rep, shots in reps:
+        check_report(rep, shots)
+
+
 # ---------------------------------------------------------------- SC1: sin ruido
 
 
@@ -128,7 +134,8 @@ def _sc1(mode: str = ""):
 
 
 def test_sc1_sin_ruido():
-    tp, ok, _cell_ok, extra, _ = _sc1()
+    tp, ok, _cell_ok, extra, reps = _sc1()
+    check_all(reps, 100)  # SC4
     assert tp == 547, tp  # recuento del oráculo (la sonda del TL dio 547)
     assert ok / tp >= 0.99, (ok, tp)
     assert extra == 0
@@ -164,7 +171,8 @@ def _sc2():
 
 
 def test_sc2_ruido():
-    tp, ok, _ = _sc2()
+    tp, ok, reps = _sc2()
+    check_all(reps, 100)  # SC4
     assert ok / tp >= 0.90, (ok, tp)
 
 
@@ -189,7 +197,8 @@ def _sc3():
 
 
 def test_sc3_eventos_degradados():
-    per_rep, _ = _sc3()
+    per_rep, reps = _sc3()
+    check_all(reps, 50)  # SC4
     prec = [c / e for e, c, _, _ in per_rep]
     cov = [cv / cons for _, _, cons, cv in per_rep]
     assert sum(prec) / 5 >= 0.90, (prec, per_rep)
@@ -204,14 +213,6 @@ def test_match_truth_cubre_golpes():
 
 
 # ---------------------------------------------------------------- SC4: suma exacta en todos los informes
-
-
-def test_sc4_coherencia_de_todos_los_informes():
-    n = 0
-    for rep, shots in _sc1()[4] + _sc2()[2] + _sc3()[1]:
-        check_report(rep, shots)
-        n += 1
-    assert n == 100 + 100 + 50
 
 
 # ---------------------------------------------------------------- SC5: filas de la definición
@@ -338,7 +339,9 @@ def test_sc5_eventos_desordenados_o_no_finitos():
     with pytest.raises(ValueError):
         shot_placement([ev(1.0, "hit", P1_HIT), ev(math.nan, "bounce", (3.0, 15.0))], shots)
     with pytest.raises(ValueError):
-        shot_placement([ev(1.0, "hit", P1_HIT), ev(math.inf, "bounce", (3.0, 15.0))], shots)
+        shot_placement([ev(1.0, "hit", P1_HIT),
+                        BallEvent(frame_idx=0, t=math.inf, kind="bounce", uv=(0.0, 0.0), court_xy=(3.0, 15.0))],
+                       shots)
 
 
 def test_sc5_sin_golpes():

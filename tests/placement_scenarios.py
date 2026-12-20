@@ -6,8 +6,6 @@ de `padel.sim` con el jugador verdadero y su posición verdadera en el fotograma
 
 from __future__ import annotations
 
-import math
-
 from rally_scenarios import MAX_SHIFT, degrade
 
 from padel.court import side_of, zone_of
@@ -65,19 +63,22 @@ def match_truth(mt):
 def degrade_indexed(mt, rep):
     """`degrade(mt, rep)` y `src[k]` = índice en `mt.events` del evento degradado `k` (None = golpe falso)."""
     events, kept = degrade(mt, rep)
+    # Clave (kind, court_xy) exacta: `degrade` copia `court_xy`. Hay claves repetidas en `mt.events` (la pelota
+    # que muere en la red repite el mismo bote); ahí se toma, entre los candidatos conservados y sin usar, el de
+    # `t` más cercano, y se exige que quepa en el desplazamiento máximo.
     index: dict = {}
     for j, e in enumerate(mt.events):
-        key = (e.kind, (float(e.court_xy[0]), float(e.court_xy[1])))
-        assert key not in index, f"clave de emparejamiento repetida en mt.events: {key}"
-        index[key] = j
+        if kept[j]:
+            index.setdefault((e.kind, (float(e.court_xy[0]), float(e.court_xy[1]))), []).append(j)
     src: list[int | None] = []
     for e in events:
         key = (e.kind, (float(e.court_xy[0]), float(e.court_xy[1])))
-        j = index.get(key)
-        if j is None:
+        cands = index.get(key)
+        if not cands:
             src.append(None)
             continue
-        assert kept[j], f"evento degradado emparejado con uno no conservado: {key}"
+        j = min(cands, key=lambda c: abs(mt.events[c].t - e.t))
+        cands.remove(j)
         assert abs(e.t - mt.events[j].t) <= MAX_SHIFT / mt.fps + 1e-9, (e.t, mt.events[j].t)
         src.append(j)
     matched = [j for j in src if j is not None]
@@ -106,7 +107,3 @@ def place_eval_c(mt, report, events, src):
             if rec.player == tr[0] and tuple(rec.cell) == tr[1]:
                 correct += 1
     return emitted, correct, cons, covered
-
-
-def finite(x) -> bool:
-    return isinstance(x, float) and math.isfinite(x)
