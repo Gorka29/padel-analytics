@@ -1,13 +1,19 @@
 """Genera los planes de tanda de B-03 (T-140) con los argv reales: `python benchmarks/b03/make_plans.py`.
 
-Escribe `benchmarks/b03/plans/{fm,mf}.json` (la tanda de semilla 1 se genera con `plan(...)` si aplica la regla). Cada paso es el argv de un subcomando de `padel bench b03` sin el
-prefijo; los comodines son sólo `{data}` y `{out}` (la tanda pone `--max-minutes` y `--resume`).
+Escribe `benchmarks/b03/plans/{fm,mf,fm-runpod,fm-w576-eval}.json` (la tanda de semilla 1 se genera con `plan(...)` si aplica
+la regla). Cada paso es el argv de un subcomando de `padel bench b03` sin el prefijo; los comodines son sólo `{data}` y
+`{out}` (la tanda pone `--max-minutes` y `--resume`).
+
+Un modelo, un host (`b03.TRAIN_HOST`): `fm.json` y `mf.json` llevan los modelos que se entrenan en la 3080; `fm-runpod.json`
+(`fm-rp1`) entrena `wasb@576x1024` de FM en RunPod, y `fm-w576-eval.json` (`fm-w576-r1`) lo evalúa en la 3080.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+from padel.bench.b03 import DEFAULT_HOST, train_host
 
 REV = "r2"
 MODELS = ["wasb@288x512", "tracknetv2@288x512", "yolo11s@1280", "tracknetv2bg@288x512", "wasb@576x1024"]
@@ -33,6 +39,9 @@ def steps(fold: str, model: str, seed: int) -> list[list[str]]:
     f = FOLDS[fold]
     tr, te, man = f["train"], f["test"], f["manifest"]
     both = ["--model", model, "--fold", fold, "--data", "{data}", "--out", "{out}", "--seed", str(seed)]
+    host = train_host(fold, model)
+    # sin `--host` = pc3080: los argv ya hechos en la 3080 no cambian; sólo el entrenamiento de RunPod lo lleva
+    host_args = [] if host == DEFAULT_HOST else ["--host", host]
     probe = ["probe", *both]
     # 12h: la sonda `probe/v2` va en todas menos en la de WASB 288×512 de FM (hecha, no se repite ni se reentrena); su
     # marcador conserva el argv viejo y sale `already_done`. Los demás cambian de argv y por eso se repiten.
@@ -40,10 +49,11 @@ def steps(fold: str, model: str, seed: int) -> list[list[str]]:
         probe += ["--rule", "v2"]
     if fold == "FM" and model == EXPECT_MODEL:
         probe += ["--expect", "8"]  # control barato de 8 frente a 16: si sale otro lote, su `train` se salta
+    probe += host_args
     s = [
         probe,
         ["train", *both, "--clip", tr, "--gt", GT % tr, "--gt-check", GTC % tr,
-         "--manifest", f"benchmarks/manifests/{man}.json"],
+         "--manifest", f"benchmarks/manifests/{man}.json", *host_args],
         ["predict", "--split", "val", *both, "--clip", tr, "--gt", GT % tr, "--gt-check", GTC % tr],
         ["predict", "--split", "test", *both, "--clip", te, "--gt", GT % te, "--gt-check", GTC % te],
         ["score", "--run-dir", "{out}", "--fold", fold, "--conjunto", f["conjunto"], "--model", model,
@@ -62,19 +72,44 @@ def cache_steps(clips: list[str]) -> list[list[str]]:
             for c in clips]
 
 
+def pc_models(fold: str) -> list[str]:
+    """Modelos que se entrenan en la 3080 en este pliegue (el resto va a su propio plan)."""
+    return [m for m in MODELS if train_host(fold, m) == DEFAULT_HOST]
+
+
 def plan(name: str, fold: str, models: list[str], seed: int) -> dict:
     f = FOLDS[fold]
     return {"plan": name, "shared": cache_steps([f["train"], f["test"]]),
             "jobs": [{"id": job_id(fold, m, seed), "steps": steps(fold, m, seed)} for m in models]}
 
 
+def runpod_plan(name: str, fold: str, seed: int) -> dict:
+    """`cache` del partido de entrenamiento y un trabajo `probe → train` por cada modelo que entrena RunPod en `fold`."""
+    models = [m for m in MODELS if train_host(fold, m) == "runpod"]
+    return {"plan": name, "shared": cache_steps([FOLDS[fold]["train"]]),
+            "jobs": [{"id": job_id(fold, m, seed), "steps": steps(fold, m, seed)[:2]} for m in models]}
+
+
+def eval_plan(name: str, fold: str, model: str, seed: int) -> dict:
+    """`predict val → predict test → score` en la 3080 de un modelo entrenado en otro host (los pesos llegan con `send-data`)."""
+    return {"plan": name, "jobs": [{"id": job_id(fold, model, seed), "steps": steps(fold, model, seed)[2:]}]}
+
+
+def all_plans() -> dict[str, dict]:
+    # `REV` forma parte del nombre del plan (y de los marcadores de reanudación del PC): se sube al corregir un paso que
+    # ya salió `done` con un defecto (r2: la sonda dejaba pasar lotes que desbordaban a la memoria compartida)
+    return {
+        "fm": plan(f"fm-{REV}", "FM", pc_models("FM"), 0),
+        "mf": plan(f"mf-{REV}", "MF", pc_models("MF"), 0),
+        "fm-runpod": runpod_plan("fm-rp1", "FM", 0),
+        "fm-w576-eval": eval_plan("fm-w576-r1", "FM", "wasb@576x1024", 0),
+    }
+
+
 def main() -> None:
     out = Path(__file__).parent / "plans"
     out.mkdir(exist_ok=True)
-    # `REV` forma parte del nombre del plan (y de los marcadores de reanudación del PC): se sube al corregir un paso que
-    # ya salió `done` con un defecto (r2: la sonda dejaba pasar lotes que desbordaban a la memoria compartida)
-    plans = {"fm": plan(f"fm-{REV}", "FM", MODELS, 0), "mf": plan(f"mf-{REV}", "MF", MODELS, 0)}
-    for name, p in plans.items():
+    for name, p in all_plans().items():
         (out / f"{name}.json").write_text(json.dumps(p, indent=1) + "\n", encoding="utf-8")
 
 

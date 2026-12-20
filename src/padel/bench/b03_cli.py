@@ -260,6 +260,8 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--rule", help="regla de la sonda; sólo `v2` (sin ella, error)")
     p.add_argument("--expect", type=int, help="lote esperado: si sale otro, escribe probe.json y termina con 1")
+    p.add_argument("--host", choices=("pc3080", "runpod"),
+                   help="dónde se entrena este modelo (`b03.TRAIN_HOST`); sin ella, pc3080")
     p.set_defaults(func=_gpu_cmd("ball_train", "cmd_probe"))
     t = sub.add_parser("train", help="entrena un modelo por tramos (reanudable, código 10 si queda por hacer)")
     common(t, "model", "fold", "clip", "gt", "gt-check", "manifest", "data", "out")
@@ -267,6 +269,8 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     t.add_argument("--max-epochs", type=int, default=30)
     t.add_argument("--patience", type=int, default=5)
     t.add_argument("--workers", type=int)
+    t.add_argument("--host", choices=("pc3080", "runpod"),
+                   help="dónde se entrena este modelo (`b03.TRAIN_HOST`); sin ella, pc3080")
     t.add_argument("--resume", action="store_true")
     t.set_defaults(func=_gpu_cmd("ball_train", "cmd_train"))
     r = sub.add_parser("predict", help="candidatos por fotograma de validación o de test, latencia y VRAM")

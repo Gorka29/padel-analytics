@@ -440,13 +440,17 @@ def _discard(mdir: Path, state: dict[str, Any]) -> Path:
     return dest
 
 
-def prepare_start(mdir: Path, *, batch: int | None = None, resume: bool = True) -> dict[str, Any]:
+def prepare_start(mdir: Path, *, batch: int | None = None, resume: bool = True, gpu: str | None = None) -> dict[str, Any]:
     """Decide el arranque de `train` mirando sólo la carpeta **de este modelo**. Sin `batch` explícito exige un
     `probe.json` con `rule: probe/v2`. Con checkpoint (y `resume`): terminado (`done`) → `done`, se respeta; con `batch`
     igual al de la sonda → `resume`; con otro → `ValueError`, para no tirar horas en silencio; sin `batch` (anterior a la
-    enmienda) → se aparta a `descartado-<n>/` y `discarded`. Sin checkpoint → `fresh`."""
+    enmienda) → se aparta a `descartado-<n>/` y `discarded`. Sin checkpoint → `fresh`. Con `gpu` (nombre de la GPU que va
+    a entrenar), si la sonda guardó otra → `ValueError` antes de mover nada: el micro-lote se midió en aquella GPU (RP1)."""
     pj = mdir / "probe.json"
     info: dict[str, Any] = json.loads(pj.read_text(encoding="utf-8")) if pj.is_file() else {}
+    if gpu is not None and info.get("device") and info["device"] != gpu:
+        raise ValueError(f"la sonda de {mdir.parent.name} se midió en la GPU {info['device']!r} y esta es {gpu!r}: "
+                         "el micro-lote no vale en otra GPU (repite la sonda en la GPU del entrenamiento)")
     if batch is None:
         if not pj.is_file():
             raise ValueError(f"no hay sonda de lote en {mdir.parent.parent.name}/{mdir.parent.name}: ejecuta "
@@ -528,6 +532,7 @@ def run_train(
     max_epochs: int = MAX_EPOCHS, patience: int = PATIENCE, device=None, workers: int | None = None,
     batch: int | None = None, use_mlflow: bool = True, val_kw: dict[str, int] | None = None,
     deterministic: bool = False, stop_after_epoch: int | None = None, effective_batch: int = b03.EFFECTIVE_BATCH,
+    host: str = b03.DEFAULT_HOST,
 ) -> dict[str, Any]:
     """Un tramo de entrenamiento; devuelve el `train_status` (`status`: `partial` o `complete`). Ver el diseño T-140."""
     import torch
@@ -562,7 +567,9 @@ def run_train(
 
     mdir = model_dir(data, fold, spec, seed)
     mdir.mkdir(parents=True, exist_ok=True)
-    start = prepare_start(mdir, batch=batch, resume=resume)  # `batch` aquí es el micro-lote de la sonda
+    gpu_name = torch.cuda.get_device_name(0) if amp else "cpu"
+    # `batch` aquí es el micro-lote de la sonda; la GPU debe ser la de la sonda (RP1)
+    start = prepare_start(mdir, batch=batch, resume=resume, gpu=gpu_name)
     batch, probe_info = start["batch"], start["probe"]
     workers = workers if workers is not None else max(0, min(8, (os.cpu_count() or 2) - 2))
 
@@ -586,7 +593,7 @@ def run_train(
     if not state.get("done"):
         state.update(batch=batch, effective_batch=effective_batch, probe_rule=probe_info.get("rule"))
     commit = git_commit()
-    params = {"model": spec.name, "fold": fold, "clip": clip, "batch": batch, "effective_batch": effective_batch,
+    params = {"model": spec.name, "fold": fold, "clip": clip, "host": host, "gpu": gpu_name, "batch": batch, "effective_batch": effective_batch,
               "probe_rule": probe_info.get("rule"), "seed": seed, "max_epochs": max_epochs,
               "patience": patience, "lr": LR[spec.kind], "weight_decay": WEIGHT_DECAY, "amp": amp,
               "n_train": len(train_idx), "n_val": len(val_windows), "commit": commit}
@@ -608,7 +615,7 @@ def run_train(
             "best_val_f1": state["best_f1"] if best.is_file() else None, "curves": state["curves"],
             "batch": state.get("batch"), "effective_batch": state.get("effective_batch"),
             "probe_rule": state.get("probe_rule"), "vram_peak_mb": state["vram_peak_mb"], "vram_total_mb": probe_info.get("vram_total_mb"),
-            "device": probe_info.get("device"), "cache_sha256": cache.sha256(), "mlflow_run_id": state["mlflow_run_id"],
+            "device": probe_info.get("device") or gpu_name, "host": host, "cache_sha256": cache.sha256(), "mlflow_run_id": state["mlflow_run_id"],
             "wall_minutes": round(state["wall_s"] / 60.0, 2), "gt_sha256": gt.sha256, "commit": commit,
             "cuts": cache.cuts, "max_epochs": max_epochs, "patience": patience,
             "stop_reason": state.get("stop_reason"),
@@ -722,6 +729,7 @@ def cmd_probe(a) -> int:
     if getattr(a, "rule", None) != "v2":  # antes de importar torch: la sonda vieja ya no vale
         raise ValueError("`probe` exige `--rule v2` (la regla de la sonda vieja, sólo memoria asignada, no vale)")
     spec = get_spec(a.model)
+    b03.check_train_host(a.fold, spec.name, getattr(a, "host", None))  # antes de importar torch ni crear nada
     info = probe(spec, a.data, a.fold, a.out, seed=a.seed)
     print(f"probe {spec.name}: lote {info['batch']} (reservado {info['vram_reserved_mb']}, asignado {info['vram_peak_mb']} "
           f"MB; {info['reason']})")
@@ -734,11 +742,12 @@ def cmd_probe(a) -> int:
 
 def cmd_train(a) -> int:
     spec = get_spec(a.model)
+    host = b03.check_train_host(a.fold, spec.name, getattr(a, "host", None))  # antes de leer ningún dato
     gt = pt100_ball.load_ball(a.gt)
     check = json.loads(Path(a.gt_check).read_text(encoding="utf-8"))
     doc = run_train(spec, data=a.data, out=a.out, fold=a.fold, clip=a.clip, gt_path=a.gt, gt_check=check,
                     manifest_path=a.manifest, seed=a.seed, resume=a.resume, deadline=_deadline(a),
-                    max_epochs=a.max_epochs, patience=a.patience, workers=a.workers)
+                    max_epochs=a.max_epochs, patience=a.patience, workers=a.workers, host=host)
     del gt
     last = doc["curves"][-1] if doc["curves"] else {}
     print(f"train {spec.name}: {doc['status']} épocas {doc['epochs_done']} mejor época {doc['epoch_chosen']} "

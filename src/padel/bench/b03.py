@@ -301,3 +301,41 @@ def choose_batch(tried: Sequence[dict[str, Any]], free_mb: float | None) -> tupl
     return int(pick["batch"]), (
         f"lote {int(pick['batch'])}: el mayor que cabe con {float(pick['sec_per_example']):.4f} s/ejemplo, "
         f"≤ {TIME_TOLERANCE:g} × el mejor ({int(best['batch'])}: {float(best['sec_per_example']):.4f} s/ejemplo)")
+
+
+# --- dónde se entrena cada modelo (RP1) -------------------------------------------------------------------------------
+DEFAULT_HOST = "pc3080"
+HOSTS = ("pc3080", "runpod")
+# Un modelo, un host: `(pliegue, modelo)` → host. Lo que no está aquí se entrena en `pc3080`.
+TRAIN_HOST: dict[tuple[str, str], str] = {("FM", "wasb@576x1024"): "runpod"}
+
+
+def train_host(fold: str, model: str) -> str:
+    """Host donde se entrena `(pliegue, modelo)`."""
+    return TRAIN_HOST.get((fold, model), DEFAULT_HOST)
+
+
+def check_train_host(fold: str, model: str, host: str | None, *, platform: str | None = None,
+                     environ: Any = None) -> str:
+    """Falla (`ValueError`) si `host` no es el de `TRAIN_HOST` para `(fold, model)`, antes de leer datos. `host` ausente =
+    `pc3080` (para no cambiar los argv ya hechos). `runpod` exige Linux y `RUNPOD_POD_ID`; `pc3080`, que esa variable
+    no exista. Devuelve el host."""
+    import os
+    import sys
+
+    host = host or DEFAULT_HOST
+    platform = sys.platform if platform is None else platform
+    env = os.environ if environ is None else environ
+    if host not in HOSTS:
+        raise ValueError(f"host desconocido {host!r} (permitidos: {', '.join(HOSTS)})")
+    want = train_host(fold, model)
+    if host != want:
+        raise ValueError(f"{model} en el pliegue {fold} se entrena en `{want}` (`--host {want}`), no en `{host}`")
+    if host == "runpod":
+        if not platform.startswith("linux"):
+            raise ValueError("`--host runpod` exige Linux")
+        if not env.get("RUNPOD_POD_ID"):
+            raise ValueError("`--host runpod` exige `RUNPOD_POD_ID` (sólo existe dentro de un pod)")
+    elif env.get("RUNPOD_POD_ID"):
+        raise ValueError("`--host pc3080` no puede ejecutarse dentro de un pod (hay `RUNPOD_POD_ID`)")
+    return host

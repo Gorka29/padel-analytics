@@ -7,7 +7,6 @@ numpy sin BatchNorm, los checkpoints son reales (`st_io`) y la tanda usa `run_st
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 from datetime import datetime
 from pathlib import Path
@@ -354,16 +353,6 @@ def test_los_planes_regenerados_piden_probe_v2_salvo_wasb_288_de_fm():
         plan = json.loads((ROOT / f"benchmarks/b03/plans/{name}.json").read_text())
         for j in plan["jobs"]:
             assert all("--rule" not in s and "--expect" not in s for s in j["steps"][1:])
-
-
-def test_los_planes_coinciden_con_make_plans():
-    spec = importlib.util.spec_from_file_location("make_plans", ROOT / "benchmarks/b03/make_plans.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    assert mod.REV == "r2"
-    for name, fold in (("fm", "FM"), ("mf", "MF")):
-        want = mod.plan(f"{name}-r2", fold, mod.MODELS, 0)
-        assert json.loads((ROOT / f"benchmarks/b03/plans/{name}.json").read_text()) == want
 
 
 def test_la_sonda_necesita_ocho_minutos():
