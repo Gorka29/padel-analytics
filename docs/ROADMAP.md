@@ -2892,9 +2892,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   hasta el fin. Origen: el competidor Padmi (<https://www.padmi.es/preguntas-frecuentes>), marketing sin verificar. Van
   sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira por tarea y este paso no las crea: con su
   clave en `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2. Prioridad media-baja, detrás de
-  T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-278
-  deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-279.
-  - **T-278 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
+  T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-279
+  deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-280.
+  - **T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
     T-026, T-264). CPU pura. Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
     (hombros 5–6, codos 7–8, muñecas 9–10), pero `padel.sim` sólo genera un cuerpo de pie con los brazos abajo y
     `PlayerTrack` guarda las cajas, no los keypoints. Alcance:
@@ -2928,7 +2928,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
     perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
     ajusta el escenario.
-  - **T-279 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-278, T-030, T-033) #gpu #data #human. La
+  - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-030, T-033) #gpu #data #human. La
     simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-030 exigen hoy keypoints: si
     gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
     Necesita a una persona: grabar dos sesiones con permiso de los jugadores, pidiéndoles el gesto, y anotar el inicio y
@@ -2940,10 +2940,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
   **Pendientes de alta (PO, 2026-12-20, idea del usuario): rankings semanales del club.** Padmi anuncia tres: más
   metros, más puntos ganadores y golpe más fuerte (<https://www.padmi.es/blog/camaras-ia-pistas-padel>, marketing sin
-  verificar). Sin casilla por la misma razón que T-278 (clave de Jira). Se parte en dos: calcular la clasificación en
-  local (T-280) no necesita T-060 ni T-061; enseñarla al club (T-281), sí. T-280 va detrás de T-277 y delante de T-278:
+  verificar). Sin casilla por la misma razón que T-279 (clave de Jira). Se parte en dos: calcular la clasificación en
+  local (T-281) no necesita T-060 ni T-061; enseñarla al club (T-282), sí. T-281 va detrás de T-277 y delante de T-279:
   es más barata y no depende de la pose, pero con partidos reales espera a los informes de T-033. Fuera del sprint 25.
-  - **T-280 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
+  - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
     T-265 tampoco y rechaza claves nuevas, y su perfil agrega distancia pero no winners. Por eso la fecha la da el
@@ -2982,7 +2982,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     < 20 s en el gate.
     Esto mide la agregación, no la precisión de los metros ni de los winners, que es la de T-011 y T-267. Los
     manifiestos y clasificaciones con nombres reales no se suben al repo.
-  - **T-281 — Enseñar la clasificación semanal al club** (deps: T-280, T-060, T-061) #human. Fase F6. Publica nombres y
+  - **T-282 — Enseñar la clasificación semanal al club** (deps: T-281, T-060, T-061) #human. Fase F6. Publica nombres y
     datos de jugadores, así que no empieza sin que el usuario decida: si hace falta consentimiento y cómo se recoge y se
     retira; qué pasa con los menores; nombre real o alias; y quién la ve (los jugadores, el club o cualquiera).
     Criterio mínimo, a completar con esa decisión: con dos clubes de prueba, 0 datos de un club visibles desde el otro y
