@@ -304,7 +304,8 @@ def test_h3_ejemplo_real_con_variables_nuevas_vacias_usa_gpuq_por_defecto(tmp_pa
     example = Path(__file__).resolve().parents[1] / "configs" / "remote.env.example"
     env = remote_mod.parse_env_file(example)
     for k in ("REMOTE_GPUQ", "GPUQ_IDLE_STOP_MINUTES", "GPUQ_EUR_PER_GPU_HOUR",
-              "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR", "RUNPOD_API_KEY", "RUNPOD_POD_ID"):
+              "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR", "GPUQ_TOTAL_BUDGET_EUR",
+              "RUNPOD_API_KEY", "RUNPOD_POD_ID"):
         assert env[k] == "", k
     assert not any(v.startswith("#") for v in env.values())
     assert Remote.load(example).gpuq == ["gpuq"]

@@ -34,7 +34,8 @@ def no_nvidia_smi(tmp_path, monkeypatch):
     empty = tmp_path / "emptybin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
-    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR"):
+    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
+              "GPUQ_TOTAL_BUDGET_EUR"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -75,7 +76,8 @@ def test_sc1_un_trabajo_a_la_vez_y_orden_de_prioridad(tmp_path):
     ids = {p: q.submit(job("--sleep", "0.4", "--record", str(rec), minutes=1, priority=p))
            for p in (1, 5, 3)}  # fmt: skip
     (root / "config.json").write_text(json.dumps({"poll_s": 0.05, "grace_s": 0.5}))
-    env = {"GPUQ_EUR_PER_GPU_HOUR": "0.6", "GPUQ_DAILY_BUDGET_EUR": "4"}
+    env = {"GPUQ_EUR_PER_GPU_HOUR": "0.6", "GPUQ_DAILY_BUDGET_EUR": "4",
+           "GPUQ_TOTAL_BUDGET_EUR": "1000"}
     t0 = time.monotonic()
     ws = [worker_cli(root, env), worker_cli(root, env)]
     for w in ws:
@@ -193,7 +195,8 @@ def drain_cli(root, monkeypatch, capsys):
 
 
 def cfg_file(root, **kw):
-    base = {"eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "minute_s": 0.1, "grace_s": 0.5,
+    base = {"eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "total_budget_eur": 1000,
+            "minute_s": 0.1, "grace_s": 0.5,
             "poll_s": 0.02}  # fmt: skip
     base.update(kw)
     root.mkdir(parents=True, exist_ok=True)
@@ -449,7 +452,8 @@ def test_sc13_presupuesto_por_entorno_sin_fichero_funciona(tmp_path):
     (root / "config.json").write_text(json.dumps({"poll_s": 0.02}))
     q = Queue(make_cfg(root))
     jid = q.submit(job("--sleep", "0.1", minutes=1))
-    w = worker_cli(root, {"GPUQ_EUR_PER_GPU_HOUR": "0.6", "GPUQ_DAILY_BUDGET_EUR": "4"})
+    w = worker_cli(root, {"GPUQ_EUR_PER_GPU_HOUR": "0.6", "GPUQ_DAILY_BUDGET_EUR": "4",
+                          "GPUQ_TOTAL_BUDGET_EUR": "1000"})
     _, err = w.communicate(timeout=20)
     assert w.returncode == 0, err
     assert state_of(q, jid) == "done"

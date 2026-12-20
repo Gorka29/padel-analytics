@@ -62,7 +62,7 @@ def write_cfg(root, text):
 @pytest.mark.parametrize("key", ["eur_per_gpu_hour", "daily_budget_eur"])
 def test_config_valor_invalido_es_invalido_no_por_defecto(tmp_path, key, raw):
     other = "daily_budget_eur" if key == "eur_per_gpu_hour" else "eur_per_gpu_hour"
-    write_cfg(tmp_path, f'{{"{key}": {raw}, "{other}": 1}}')
+    write_cfg(tmp_path, f'{{"{key}": {raw}, "{other}": 1, "total_budget_eur": 1000}}')
     cfg = QueueConfig.load(tmp_path, environ={})
     missing, invalid = cfg.budget_problems()
     assert key in invalid and key not in missing
@@ -70,7 +70,7 @@ def test_config_valor_invalido_es_invalido_no_por_defecto(tmp_path, key, raw):
 
 
 def test_config_falta_clave_y_entorno_manda_sobre_fichero(tmp_path):
-    write_cfg(tmp_path, '{"daily_budget_eur": 4}')
+    write_cfg(tmp_path, '{"daily_budget_eur": 4, "total_budget_eur": 1000}')
     missing, invalid = QueueConfig.load(tmp_path, environ={}).budget_problems()
     assert missing == ["eur_per_gpu_hour"] and invalid == {}
     cfg = QueueConfig.load(tmp_path, environ={"GPUQ_EUR_PER_GPU_HOUR": "0.7",

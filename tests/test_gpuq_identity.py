@@ -27,7 +27,8 @@ def no_nvidia_smi(tmp_path, monkeypatch):
     empty = tmp_path / "emptybin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty) + os.pathsep + "/bin:/usr/bin")
-    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR"):
+    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
+              "GPUQ_TOTAL_BUDGET_EUR"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -224,8 +225,8 @@ def test_sc6_worker_matado_trabajo_con_exec_se_recupera_y_se_mata(tmp_path):
     root = tmp_path / "q"
     root.mkdir()
     (root / "config.json").write_text(json.dumps({
-        "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "minute_s": 0.1, "grace_s": 0.5,
-        "poll_s": 0.02}))  # fmt: skip
+        "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "total_budget_eur": 1000, "minute_s": 0.1,
+        "grace_s": 0.5, "poll_s": 0.02}))  # fmt: skip
     q = Queue(make_cfg(root))
     jid = q.submit({"command": ["sh", "-c", f"exec {sys.executable} {FAKE_JOB} --sleep 60"],
                     "max_gpu_minutes": 100})  # fmt: skip
@@ -253,8 +254,8 @@ def test_sc7_worker_muerto_en_el_arranque_no_deja_trabajo_ni_proceso(tmp_path, m
     root = tmp_path / "q"
     root.mkdir()
     (root / "config.json").write_text(json.dumps({
-        "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "minute_s": 0.1, "grace_s": 0.5,
-        "poll_s": 0.02}))  # fmt: skip
+        "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "total_budget_eur": 1000, "minute_s": 0.1,
+        "grace_s": 0.5, "poll_s": 0.02}))  # fmt: skip
     q = Queue(make_cfg(root))
     rec, pidfile = tmp_path / "rec.jsonl", tmp_path / "pid"
     jid = q.submit(job("--record", str(rec), "--sleep", "30"))

@@ -57,10 +57,11 @@ def legacy_child(root: Path) -> int:
     empty = root.parent / "emptybin"
     empty.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(empty)  # sin nvidia-smi
-    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR"):
+    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
+              "GPUQ_TOTAL_BUDGET_EUR"):
         os.environ.pop(k, None)
     q = Queue(QueueConfig(root=root, minute_s=0.1, grace_s=0.5, poll_s=0.02,
-                          eur_per_gpu_hour=0.6, daily_budget_eur=4.0))  # fmt: skip
+                          eur_per_gpu_hour=0.6, daily_budget_eur=4.0, total_budget_eur=1000.0))  # fmt: skip
     seeded = time.time() - 2 * 86400
     q.ledger.append(make_row("old", seeded, seeded + 1, 1.0, 0.6, "done", "monotonic", 3.99))
     q.submit({"command": [sys.executable, FAKE_JOB, "--sleep", "0.1"], "max_gpu_minutes": 2, "retries": 0})

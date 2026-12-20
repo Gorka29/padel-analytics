@@ -71,7 +71,8 @@ class FakeApi:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR"):
+    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
+              "GPUQ_TOTAL_BUDGET_EUR"):
         monkeypatch.delenv(k, raising=False)
     q = Queue(make_cfg(tmp_path / "q"))
     clock, api = Clock(), FakeApi()
