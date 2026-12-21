@@ -923,8 +923,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-038 — Fusión de golpes por audio y trayectoria: paso opcional en `tracking` que confirma, afina y rescata, nunca borra (T-037)
 
-- **Estado:** propuesta (diseño T-037, 2026-12-21, bloqueado por la regla de (d) que decide el PO). Si al integrar
-  `main` el número está ocupado, se renumera.
+- **Estado:** propuesta (diseño T-037, 2026-12-21, `listo` tras el groom del PO de la fila 5: el umbral cero de (d)
+  cuenta sólo los golpes que la fusión crea o mueve). Si al integrar `main` el número está ocupado, se renumera.
 - **Contexto:** `track_ball` encuentra uno de cada cuatro golpes en rallies simulados con pérdidas (R 0,25, P 0,66 en
   0–19). T-141 da onsets de audio con un error de ~1,5 ms, pero un onset solo no distingue un golpe de un bote, de un
   cristal o de la pista de al lado.
@@ -937,6 +937,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     detecciones reales en ese instante y la pelota en la columna de un jugador. Los rescates se eligen por
     programación dinámica para que las parejas alternen.
   - Nunca borra ni toca botes, paredes u `other`. Sin audio, devuelve los mismos objetos.
+  - «Golpe creado o movido» = golpe de la salida que no es el mismo objeto que un evento de entrada. Es lo que cuenta
+    el umbral cero de los golpes junto a un señuelo de pista vecina (decisión del PO, opción A): los golpes heredados
+    de `track_ball` no los decide el audio y su precisión la mide la comparación con «sólo trayectoria».
 - **Alternativas descartadas:** meter los onsets como contacto previo en la segmentación de `ball_events.py` (cambia
   `track_ball` y sus huellas); vetar con el audio los golpes sin onset (borra aciertos con SNR baja); alternancia golpe
   a golpe con los vecinos (bloquea rachas de golpes perdidos, el 89 % en 0–19); clasificador de audio entrenado con el

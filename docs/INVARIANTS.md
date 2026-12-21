@@ -245,7 +245,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   puede quedar a menos de `contact_guard_s`, y la secuencia de parejas tiene que alternar. Esa secuencia se elige por
   programación dinámica: un golpe sin pareja o un hueco mayor que `turn_reset_s` la reinicia.
   `2·side_s` < 1 s, así que una ventana de 1 s sin pelota nunca recibe un golpe nuevo. La fusión nunca borra un evento
-  de entrada ni toca botes, paredes u `other`, y un movimiento no cruza otro evento. No lee `BallEvent.player` de la
+  de entrada ni toca botes, paredes u `other`, y un movimiento no cruza otro evento. Con audio, todo evento de entrada
+  que no mueve sale como el mismo objeto: la identidad separa lo que decide la fusión (creado o movido) de lo heredado,
+  y es lo que cuenta el umbral cero de T-037 (d). No lee `BallEvent.player` de la
   entrada ni compara el nivel de un onset con el de otros golpes: el simulador no atenúa con la distancia. El micrófono
   se supone en el centro óptico y la propagación se calcula hasta el jugador a `hit_height_m`; son hipótesis internas
   y no se publica nada en 3D. Ventanas y tolerancias van en segundos sobre `t` real. Las semillas 20–39 del escenario
@@ -253,7 +255,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   alineación y huella del audio, que no miden la fusión. —
   `src/padel/tracking/hit_fusion.py`, `src/padel/sim_audio.py` (`neighbor`); T-037, ADR-038. — Violación: un golpe
   creado o movido sin detecciones reales a los dos lados; que `onsets=None` cambie un evento; borrar un golpe de
-  `track_ball`; un umbral por nivel relativo; `import padel.audio` en `tracking`; parámetros ajustados con las
+  `track_ball`; copiar un evento de entrada que no se mueve (rompe la identidad); un umbral por nivel relativo; `import padel.audio` en `tracking`; parámetros ajustados con las
   semillas 20–39; o `side_s ≥ 0,5`.
 
 ## Datos y etapas
