@@ -303,6 +303,23 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —
   `src/padel/bench/env.py`; ADR-017. — Violación: un valor por defecto, una cadena vacía o una versión
   supuesta en lugar de `null`.
+- **Visor de benchmark de detección** — la clase de cada fotograma («no vista», «falso positivo», «error grande»,
+  acierto, sin pelota, no evaluado) la decide sólo `padel.bench.viewer`, con `ball.ball_distances` y `d ≤ τ`, sobre
+  los fotogramas de la GT alineados como `bench score`; a cada τ, «no vista» + «error grande» = Σ FN y «falso
+  positivo» + «error grande» = Σ FP de `ball_counts`, exactos. Las τ se fijan al generar; la página
+  (`web/bench_viewer/`) sólo presenta el JSON: no clasifica ni calcula distancias (JS sólo calcula posiciones de
+  dibujo y el fotograma visible, con `t = fotograma/fps` de la cabecera y el centro de píxel en `(u, v) = (j, i)`), se
+  abre desde `file://` sin red (sin `http(s)://`, `fetch`, XHR, WebSocket, `sendBeacon`, módulos ES) y no tiene
+  `<img>`, `<canvas>` ni `data:` de imagen. El JSON sólo lleva coordenadas, clases y recuentos (esquema cerrado
+  `padel-bench-viewer/v1`), nunca píxeles, rutas absolutas, hora ni host, y se escribe fuera del árbol versionado o
+  en una ruta que git ignora (sin git, o con un fichero seguido, se rechaza: falla cerrado). Python no abre el vídeo ni
+  lee `sim_truth`. Un solo lector de `*_ball.json` de PT100 en `src/`: hasta mergear T-140, el privado
+  `viewer._read_pt100_ball`; desde ese merge, sólo `padel.bench.pt100_ball.load_ball` (el PR que lo mergea quita la
+  copia del visor y `tests/test_bench_viewer_pt100.py` pasa sin tocarlo). — `src/padel/bench/viewer.py`,
+  `web/bench_viewer/`; T-273, ADR-037. — Violación: una clase calculada en JS, una regla distinta de `d ≤ τ` o sin
+  normalizar a 1080p, un recuento que no casa con `ball_counts`, una miniatura o un `data:image` en la salida o en la
+  página, una salida escrita en una ruta seguida o no ignorada del repo, una ruta absoluta en el JSON, o dos lectores
+  de `*_ball.json` en `main` tras mergear T-140.
 
 ## Dependencias y GPU
 
