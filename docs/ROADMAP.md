@@ -1408,6 +1408,54 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   avanzan en cuanto el usuario lance el bucle con `--allow gpu,data` (T-140 lleva `#gpu #data` y el bucle la aparta si
   falta cualquiera de las dos; las etiquetas siguen, porque el resto sí usa el PC y los datos de PT100). El
   visor T-273 sale de detrás de T-140 y entra en el sprint 25.
+  **Aclaración (PO, 2026-12-21, decisión del usuario en el chat): la fila de `yolo11s@1280` del informe de B-03 va
+  marcada como provisional.** Su validación se vino abajo en las épocas 10 y 11 (ver T-286, abajo), así que su F1 no se
+  compara de igual a igual con WASB y TrackNetV2 hasta que T-286 la repita. No cambia el resto del criterio de T-140.
+- [ ] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
+  Alta (PO, 2026-12-21, decisión del usuario en el chat; incidencia SCRUM-171 creada con su visto bueno). En el sprint
+  25 detrás de T-140. Depende de T-140 porque el código de entrenamiento de B-03 sólo existe en la rama
+  `task/T-140-detector-pelota-b03`, sin mergear, y una tarea nueva no puede tocarlo ahí. Se ejecuta en `pc3080`
+  (ADR-032), sin GPU en la nube.
+  Hechos medidos (usuario, 2026-12-21; run de MLflow `650bb807f5ef4ce79942a46774dddedc`, pliegue FM, `fm-r2`, código
+  del lote en `0bd611c`, checkpoint de `fm-yolo11s1280-s0` en el PC): lote 8, lote efectivo 16, AMP (escala del `GradScaler` 128). Épocas 1–9: `val_f1_8px` de 0,831 a 0,875 (mejor en la 8, umbral
+  0,1). Épocas 10 y 11: `val_f1_8px` 0,0 con umbral elegido 0,95 (en la 11, precisión `None`: ninguna predicción),
+  mientras `train_loss` baja con normalidad (47,19 → 46,14 → 45,28 → 44,39). La época 10 se rompió dentro de la
+  tanda `20261221T073852-6298c9dd` sin cambios de entorno en el PC. El checkpoint no tiene NaN ni inf, pero sí
+  `bn.running_var` muy grandes (máx. 26 372 en `m.model.9.cv2.bn.running_var`, 16 636 en su EMA, 21 253 en
+  `m.model.8.m.0.m.1.cv2.bn.running_var`). Hipótesis sin confirmar: desbordamiento en FP16 al evaluar con las
+  estadísticas de BN; alternativa: fallo de la decodificación o de la selección del umbral en validación. Con paciencia
+  5, la parada temprana cortaría en la época 13 con la 8, así que el 0,875 de YOLO probablemente queda por debajo de
+  lo que da el modelo frente a WASB 288×512 (0,905) y TrackNetV2 (0,909, época 29).
+  Corte a mano (decisión del usuario, 2026-12-21 hacia las 09:40): el entrenamiento se paró tras la época 11 para
+  pasar a `tracknetv2bg@288x512`. Para que las tandas no lo retomaran, en el `batch_state` de `fm-r2` del PC los pasos
+  1–4 de `fm-yolo11s1280-s0` (train, predict val, predict test y score) quedaron marcados como hechos, con un campo
+  `saltado` que lo explica, sin haberse ejecutado: no hay predicciones ni score de YOLO en FM.
+  Criterio:
+  (a) Causa con evidencia: sobre los fotogramas de validación de FM, se evalúan el checkpoint de la época 8 (o el
+  mejor guardado) y uno colapsado (10 u 11; si no se guardó, se reproduce reanudando o repitiendo el entrenamiento
+  con la misma semilla y configuración hasta la primera época que se vacíe), modelo y EMA, en FP16 y en FP32. Para
+  cada combinación, el diario da: fotogramas con alguna detección ≥ 0,1, confianza máxima, valores NaN o inf en las
+  salidas de la cabeza y `val_f1_8px`. La causa se declara con esas cifras. Si el colapso no se reproduce, se dice
+  así con las cifras, y (b) se limita a lo que esas cifras muestren, más (c);
+  (b) Arreglo con un test que falla antes y pasa después, en el gate si se puede hacer en CPU (caso sintético o
+  `padel.sim`; p. ej. una red o unas salidas que desbordan en FP16 o un barrido de umbrales sin ninguna predicción);
+  lo que necesite CUDA lleva `@pytest.mark.gpu` y su resultado se anota en el diario con la máquina;
+  (c) Una época de validación con 0 predicciones (o `val_f1_8px` = 0) después de alguna época con
+  `val_f1_8px` > 0 queda señalada: un campo en el estado del entrenamiento y una etiqueta o métrica en MLflow con la
+  época, y el registro lo nombra. No cuenta en silencio como «época sin mejora» para la paciencia: el TL decide si el
+  entrenamiento para con ese motivo o sigue, pero el estado final nunca dice sólo «parada temprana». Cuando ningún
+  umbral da predicciones, el umbral elegido sale `null`, no 0,95. Test del gate con una secuencia sintética de F1
+  por época (p. ej. 0,83, 0,87, 0,0, 0,0) que comprueba el campo, el motivo y el umbral `null`;
+  (d) Repetición de `yolo11s@1280` en el pliegue FM en `pc3080`, con el arreglo, hasta 30 épocas o una parada
+  temprana sin ninguna época señalada por (c). Antes de repetir, se borran del `batch_state` de `fm-r2` las cuatro
+  marcas `saltado` de los pasos 1–4 de `fm-yolo11s1280-s0` (el diario dice que se hizo y que tras borrarlas esos pasos
+  aparecen como pendientes); ninguna nota de YOLO en FM sale de un paso marcado como saltado. El diario anota, sin
+  inventar ni redondear a favor: id del run de MLflow, curva de `val_f1_8px` por época, mejor época y su umbral, y
+  F1@8px (y @4px como secundaria) en test con la misma regla que el resto de B-03 (`labeled-range/v1`, τ en px de 1080p), al lado de WASB 288×512 y TrackNetV2. La
+  fila de YOLO del informe de B-03 se sustituye por la nueva y deja de ser provisional. No hay umbral de F1 que
+  cumplir: el resultado se da tal cual sale. Si el colapso vuelve con el arreglo, la tarea queda `[~]` con las cifras;
+  (e) La ficha `.card.json` del modelo nuevo es `research_only` (fotogramas de PT100). Los tests que ya existen no
+  se relajan ni se saltan; gate verde.
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
