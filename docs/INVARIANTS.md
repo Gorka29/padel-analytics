@@ -243,6 +243,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   vídeo o importa el detector.
 - **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **Orden `padel analyze`** — la cadena es la declarada en `docs/designs/T-033.md` (lector columnar, `prepare` una
+  vez, tracker, suavizado, `track_ball` sólo si hay alguna pelota, `sides` del tracker, `match_report`) con los
+  defaults de cada módulo; todo parámetro de la cadena que el esquema del informe no admite está en
+  `analyze_params.json` (por introspección), sin hora, host, rutas ni `header.meta`; misma entrada, mismos bytes en
+  los tres ficheros; ante un error no queda ninguno. — `src/padel/analyze.py`, `cli.py`; T-033. — Violación: un
+  parámetro de un módulo que no sale en `analyze_params.json`, leer `header.meta`, una ruta absoluta en la salida,
+  quitar la distorsión dos veces, un `report.json` escrito con `analyze_params.json` ausente, o importar
+  `padel.video`/`padel.detection`/`padel.sim` desde `analyze.py`.
 - **Cortes de vídeo por rally** — los clips los hace una etapa de exportación (`padel.clips`) fuera de
   `analytics`/`tracking`, que lee rallies ya segmentados (JSON de `rallies_to_dict` o informe validado) y el vídeo;
   `analytics` nunca importa `padel.clips` ni `padel.video`. Fotograma de un instante = `floor(t·fps + ½)` con el fps
