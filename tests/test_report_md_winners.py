@@ -205,7 +205,12 @@ def test_sc5_rest_of_markdown_unchanged_and_section_is_last(name):
     sec = "\n".join(section(md))
     assert md.endswith(sec)
     assert md[: len(md) - len(sec)].endswith("\n\n")
-    assert md[: len(md) - len(sec) - 1] == _t015_markdown(r)
+    # T-284: sin las 7 líneas de la tabla de tiempos por zona (cabecera, separador, 4 jugadores, línea vacía)
+    lines = md.split("\n")
+    i = next(k for k, ln in enumerate(lines) if ln.startswith("| Jugador | Mitad cercana: red (s)"))
+    assert lines[i + 6] == "" and lines[i + 7] == "## Parejas"
+    md_old = "\n".join(lines[:i] + lines[i + 7:])
+    assert md_old[: len(md_old) - len(sec) - 1] == _t015_markdown(r)
     assert md.count("## Winners y errores") == 1
 
 

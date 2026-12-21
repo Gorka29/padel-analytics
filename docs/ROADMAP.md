@@ -1720,7 +1720,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
   cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
   cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
-- [ ] T-284 — Mapa de calor de cada jugador en el reproductor web del informe (deps: T-012, T-053, T-276)
+- [x] T-284 — Mapa de calor de cada jugador en el reproductor web del informe (deps: T-012, T-053, T-276)
   Alta (usuario, 2026-12-20; clave de Jira SCRUM-169). Fuera del sprint 25. Va detrás de T-276 porque las dos tocan
   `web/report_player/`. CPU pura.
   El reproductor pinta sobre un dibujo de la pista la ocupación de T-012 de cada jugador (P1–P4) y enseña su tiempo por

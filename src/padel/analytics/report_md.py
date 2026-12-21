@@ -28,6 +28,7 @@ DECIMALS: dict[str, int] = {
     "fps": 2,
     "gate_speed": 2,
     "min_dwell_s": 2,
+    "zones_s": 1,
 }
 
 PLAYER_HEADER = (
@@ -43,6 +44,18 @@ SHOT_HEADER = (
     "Vel. horizontal media estimada, máx. (km/h)",
 )  # fmt: skip
 RALLY_HEADER = ("Rallies",)
+
+# Tiempo por mitad y zona (T-284): copia de `occupancy.zones_s` de cada jugador, sin aritmética. Orden de las columnas
+# (un test lo compara con `heatmap.SIDES` x `court.ZONES`: este módulo no importa ninguno de los dos). Las copia el
+# bloque `<md-constants>` de web/report_player/player.js (lo fija un test).
+ZONES_KEYS = (
+    ("near", "net"), ("near", "transition"), ("near", "defense"),
+    ("far", "net"), ("far", "transition"), ("far", "defense"),
+)  # fmt: skip
+ZONES_HEADER = (
+    "Jugador", "Mitad cercana: red (s)", "Mitad cercana: transición (s)", "Mitad cercana: fondo (s)",
+    "Mitad lejana: red (s)", "Mitad lejana: transición (s)", "Mitad lejana: fondo (s)",
+)  # fmt: skip
 
 # Winners y errores (T-276). Las copia el bloque `<md-constants>` de web/report_player/player.js (lo fija un test).
 WE_TITLE = "Winners y errores"
@@ -211,7 +224,25 @@ def _we_section(report: dict) -> str:
     return head + "\n".join(_table(WE_HEADER, rows)) + "\n\n" + note + "\n"
 
 
+def _zones_table(report: dict) -> list[str]:
+    """Tabla de tiempos por mitad y zona (T-284): una fila por jugador, «—» si no tiene `occupancy`."""
+    rows = []
+    for pid, p in report["players"].items():
+        occ = p["occupancy"]
+        rows.append([pid] + [_fmt(_get(occ, "zones_s", s, z), "zones_s") for s, z in ZONES_KEYS])
+    return _table(ZONES_HEADER, rows)
+
+
+def _with_zones(base: str, table: list[str]) -> str:
+    """Inserta la tabla (y una línea vacía) justo antes de la línea `## Parejas` de `base`."""
+    lines = base.split("\n")
+    idx = [i for i, ln in enumerate(lines) if ln == "## Parejas"]
+    if len(idx) != 1:
+        raise ValueError(f"se esperaba una sola línea '## Parejas' y hay {len(idx)}")
+    return "\n".join(lines[:idx[0]] + table + [""] + lines[idx[0]:])
+
+
 def report_markdown(report: dict) -> str:
     """Markdown del informe (valida antes de generar). Estructura y columnas: docs/architecture/match_report.md."""
     validate_report(report)
-    return _t015_markdown(report) + _we_section(report)
+    return _with_zones(_t015_markdown(report), _zones_table(report)) + _we_section(report)

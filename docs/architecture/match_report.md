@@ -84,6 +84,7 @@ Sólo lee el dict del informe. Números con coma decimal, sin separador de miles
 | Jugadores | Distancia (m) | `players.P.movement.distance_m` | 1 |
 | Jugadores | Vel. media / máx. en el suelo (m/s) | `movement.mean_speed` / `max_speed` | 2 |
 | Jugadores | Red / Transición / Fondo (%) | `players.P.zone_pct.*` | 1 |
+| Jugadores | Tiempo por mitad y zona (s) | `players.P.occupancy.zones_s.{near,far}.{net,transition,defense}` (clave `zones_s`) | 1 |
 | Parejas | Separación media (m) | `teams.T.partners.separation.mean_m` | 2 |
 | Parejas | Cobertura aprox. (m²) | `teams.T.partners.area_m2` | 1 |
 | Parejas | Ataque / Mixto / Defensa (%) | `teams.T.positioning.pct.*` | 1 |
@@ -92,6 +93,12 @@ Sólo lee el dict del informe. Números con coma decimal, sin separador de miles
 | Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
 | Winners y errores | Winners / Errores | `players.P.winners_errors.*`, `teams.T.winners_errors.*` | entero |
+
+**Tiempo por mitad y zona (T-284).** Dentro de `## Jugadores`, tras la tabla de jugadores y su nota, una segunda tabla
+`report_md.ZONES_HEADER` con una fila por jugador (orden del informe) y 6 columnas, en el orden de
+`report_md.ZONES_KEYS` (cerca/lejos x red/transición/fondo): cada celda es `occupancy.zones_s[mitad][zona]` con 1
+decimal; con `occupancy` `null`, «—» x 6. Sin nota nueva ni dibujo del mapa. El resto del Markdown es el de antes, byte
+a byte (`_t015_markdown`, `_we_section`).
 
 La cabecera usa `meta` (`duration_s` y `fps` con 2 decimales). Notas: velocidades de jugador «horizontales en el
 suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura «aproximada» que «se sobrestima»
@@ -146,7 +153,15 @@ servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el 
 las tablas Jugadores, Parejas y Golpes con las mismas cabeceras, notas, decimales, coma decimal y «—» que
 `report_markdown`, la sección «Winners y errores» (misma tabla y misma nota, o la frase «No disponibles: …»; una
 clave desconocida en `/points/unattributed` es un error visible) y una lista de rallies: pulsar una fila lleva el vídeo al inicio del rally y la fila del rally en
-curso queda marcada. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada: un informe
+curso queda marcada. En «Jugadores» enseña además la tabla de tiempos por mitad y zona (misma que el Markdown) y, debajo,
+el **mapa de calor** de cada jugador (T-284, ADR-036): `occupancy.grid_s` dibujado como una rejilla CSS de `<div>` (sin
+SVG ni canvas) sobre la pista, con la mitad cercana (`y` < 10) abajo, `x` = 0 a la izquierda, sin reflejar, y la red en
+la línea central. Cada celda expone su valor (`data-s`, el de `grid_s` tal cual, y su `title` con 2 decimales); una celda
+de 0 s no se pinta. La leyenda da el menor valor > 0 y el mayor de las rejillas de los cuatro jugadores (escala común,
+elegidos sin aritmética) y el color más oscuro es más tiempo. Un jugador sin `occupancy` sale «No disponibles» con su
+motivo (sin pista vacía). Un jugador que cambia de lado tiene tiempo en las dos mitades: se pintan tal cual y una nota lo
+dice (el informe no permite separarlo por sets). La página rechaza (error visible, sin tablas a medias) una rejilla que
+no mide `ny` x `nx` o con un valor no numérico o negativo, aunque `validate_report` no lo compruebe. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada: un informe
 no válido (JSON roto, esquema distinto de 1.x o sección ausente) da un mensaje de error y ninguna tabla. Tests:
 `tests/test_report_player_static.py` (gate) y `tests/test_report_player_e2e.py` (`.venv/bin/pytest -m e2e`, extra
 `e2e`).
