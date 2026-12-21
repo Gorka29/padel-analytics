@@ -88,3 +88,175 @@ def test_sc7_import_in_src_is_detected(tmp_path):
 def test_sc7_pin_matches_probe_sha():
     pin = _real()["project"]["optional-dependencies"]["bench"][0]
     assert pin.endswith("@12c8791b303e0a0b50f753af204249e622d0281a")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Comparación de métricas (SC1–SC6). Rápidos: sólo el fichero congelado; vivos (`trackeval`): TrackEval instalado.
+# ---------------------------------------------------------------------------------------------------------------
+
+import json
+import math
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(ROOT / "tests"))
+from trackeval_oracle import METRICS, numpy_aliases, trackeval_commit, trackeval_metrics
+from trackeval_sequences import CORE, DATA, load, to_frames
+
+from padel.bench.tracking import tracking_metrics
+
+TOL = 1e-6
+NAN = float("nan")
+PIN_SHA = "12c8791b303e0a0b50f753af204249e622d0281a"
+ALIAS_NAMES = ("float", "int", "bool")
+# Diferencias deliberadas (ADR-010, D1–D2): (secuencia, métrica) -> (nuestro valor, valor de TrackEval).
+# D1: sin GT nuestro NaN (nada que medir), TrackEval 0 (LocA 1; MOTA 0 porque `CLEAR.eval_sequence` sale antes de
+# calcular los campos finales, no −FP como suponía el diseño). D2: MOTP sin ningún TP, nuestro NaN y TrackEval 0.
+DELIBERATE: dict[tuple[str, str], tuple[float, float]] = {("S4a", "MOTP"): (NAN, 0.0)}
+for _s in ("S4b", "S4c"):
+    for _m in ("HOTA", "DetA", "AssA", "IDF1", "IDP", "IDR", "MOTA", "MOTP"):
+        DELIBERATE[(_s, _m)] = (NAN, 0.0)
+    DELIBERATE[(_s, "LocA")] = (NAN, 1.0)
+SEQS = ("S1", "S2", "S3", "S3b", "S4a", "S4b", "S4c")
+
+
+@pytest.fixture(scope="module")
+def doc() -> dict:
+    return load()
+
+
+def _same(a: float, b: float, tol: float) -> bool:
+    return (math.isnan(a) and math.isnan(b)) or abs(a - b) <= tol
+
+
+def _ours(doc: dict, name: str) -> dict[str, float]:
+    return tracking_metrics(to_frames(doc["sequences"][name]))
+
+
+MISSING = object()
+
+
+def _alias_state() -> dict:
+    return {n: getattr(np, n, MISSING) for n in ALIAS_NAMES}
+
+
+def test_reference_file_provenance(doc):
+    assert DATA.stat().st_size <= 256 * 1024
+    prov = doc["trackeval"]
+    assert prov["commit"] == PIN_SHA == _real()["project"]["optional-dependencies"]["bench"][0].rsplit("@", 1)[1]
+    assert set(doc["sequences"]) == set(SEQS)
+    assert prov["n_frames"] == 150 and prov["sim_version"] == 1
+    for k in ("python", "numpy", "scipy", "platform", "seeds", "date"):
+        assert prov[k]
+
+
+@pytest.mark.parametrize("name", SEQS)
+def test_matches_trackeval_on_stored_inputs(doc, name):
+    """SC1–SC5: nuestras métricas sobre las entradas guardadas = valores guardados de TrackEval a 1e-6."""
+    ours, ref = _ours(doc, name), doc["sequences"][name]["trackeval"]
+    assert set(ref) == set(METRICS)
+    for m in METRICS:
+        if (name, m) in DELIBERATE:
+            continue
+        assert _same(ours[m], ref[m], TOL), f"{name} {m}: nuestro {ours[m]!r}, TrackEval {ref[m]!r}"
+
+
+def test_sc1_perfect(doc):
+    ref = doc["sequences"]["S1"]["trackeval"]
+    assert [ref[m] for m in CORE] == [1, 1, 1, 1, 1, 1, 0, 0]
+
+
+def test_sc2_swap(doc):
+    seq = doc["sequences"]["S2"]
+    ref = seq["trackeval"]
+    assert ref["IDSW"] == 4 and ref["DetA"] == 1 and ref["IDF1"] < 1 and ref["AssA"] < 1
+    # el escenario conserva su objeto: en cada intercambio los compañeros están a > 1 m
+    for k, (a, b) in zip(seq["swap_frames"], ((0, 1), (2, 3)), strict=True):
+        gt = np.array(seq["frames"][k][1])
+        assert np.linalg.norm(gt[a] - gt[b]) > 1.0
+
+
+def test_sc3_gaps_and_noise(doc):
+    ref = doc["sequences"]["S3"]["trackeval"]
+    assert 0 < ref["HOTA"] < 1 and ref["LocA"] < 1 and ref["DetA"] < 1
+    assert ref["IDSW"] >= 1 and ref["Frag"] >= 1 and ref["MOTA"] < 1
+
+
+def test_sc3_has_the_designed_events(doc):
+    frames = doc["sequences"]["S3"]["frames"]
+    assert any(not p_ids for _, _, p_ids, _ in frames)  # un fotograma sin predicciones
+    assert any(900 in p_ids for _, _, p_ids, _ in frames)  # fantasma fuera de pista
+    assert any(len(g_ids) == 3 for g_ids, _, _, _ in frames)  # P4 ausente del GT
+    assert {201, 202, 203, 204} <= {i for _, _, p_ids, _ in frames for i in p_ids}  # ids nuevos tras un hueco
+
+
+def test_sc4_boxes(doc):
+    seq = doc["sequences"]["S3b"]
+    assert seq["kind"] == "boxes"
+    ref = seq["trackeval"]
+    assert 0 < ref["HOTA"] < 1 and ref["IDSW"] >= 1 and ref["Frag"] >= 1
+
+
+def test_sc5_deliberate_differences(doc):
+    """Las dos listas de la tabla D1–D2: nuestro valor (calculado) y el de TrackEval (guardado)."""
+    for (name, m), (ours_v, te_v) in DELIBERATE.items():
+        assert _same(_ours(doc, name)[m], ours_v, TOL), (name, m)
+        assert _same(doc["sequences"][name]["trackeval"][m], te_v, TOL), (name, m)
+
+
+def test_sc5_s4a_equal_where_defined(doc):
+    ours, ref = _ours(doc, "S4a"), doc["sequences"]["S4a"]["trackeval"]
+    keys = ("HOTA", "LocA", "IDF1", "MOTA")
+    assert [ours[m] for m in keys] == [0.0, 1.0, 0.0, 0.0]
+    assert [ref[m] for m in keys] == [0.0, 1.0, 0.0, 0.0]
+
+
+def test_numpy_aliases_are_restored():
+    before = _alias_state()
+    with numpy_aliases():
+        assert np.float is float and np.int is int
+    assert _alias_state() == before
+    with pytest.raises(RuntimeError), numpy_aliases():
+        raise RuntimeError
+    assert _alias_state() == before
+
+
+# --- vivos -----------------------------------------------------------------------------------------------------
+
+
+def _require_trackeval() -> None:
+    try:
+        import trackeval  # noqa: F401
+    except ImportError:
+        if os.environ.get("PADEL_REQUIRE_TRACKEVAL") == "1":
+            raise
+        pytest.skip("extra [bench] no instalado (T-136)")
+
+
+@pytest.mark.trackeval
+def test_sc6_live_installed_commit_is_pin_and_file():
+    _require_trackeval()
+    doc = json.loads(DATA.read_text(encoding="utf-8"))
+    assert trackeval_commit() == PIN_SHA == doc["trackeval"]["commit"]
+
+
+@pytest.mark.trackeval
+@pytest.mark.parametrize("name", SEQS)
+def test_sc6_live_trackeval_reproduces_stored_and_matches_ours(doc, name):
+    _require_trackeval()
+    before = _alias_state()
+    seq = doc["sequences"][name]
+    frames = to_frames(seq)
+    live = trackeval_metrics(frames)
+    assert _alias_state() == before  # los alias no se filtran al proceso
+    ours = tracking_metrics(frames)
+    for m in METRICS:
+        assert _same(live[m], seq["trackeval"][m], 1e-9), f"{name} {m}: vivo {live[m]!r}, guardado {seq['trackeval'][m]!r}"
+        if (name, m) in DELIBERATE:
+            assert _same(ours[m], DELIBERATE[(name, m)][0], TOL), (name, m)
+            assert _same(live[m], DELIBERATE[(name, m)][1], TOL), (name, m)
+        else:
+            assert _same(ours[m], live[m], TOL), f"{name} {m}: nuestro {ours[m]!r}, TrackEval {live[m]!r}"
