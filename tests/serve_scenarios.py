@@ -56,6 +56,18 @@ class Metrics:
     n_doubtful: int = 0
     t_err: list[float] = field(default_factory=list)  # |t_bounce − verdad| de los juzgados
     calls: list[ServeCall] = field(default_factory=list)
+    # (b′), aditivos: `net` verdad llamados «in»/«out» y cada llamada firme equivocada
+    n_net_firm: int = 0
+    firm_wrong: list[dict] = field(default_factory=list)
+
+    @property
+    def n_firm_all(self) -> int:
+        """Todas las llamadas firmes («in»/«out»), también las de saques que en la verdad no pasan la red."""
+        return self.n_firm + self.n_net_firm
+
+    @property
+    def n_firm_wrong(self) -> int:
+        return (self.n_firm - self.n_firm_ok) + self.n_net_firm
 
     @property
     def acc(self) -> float:
@@ -74,6 +86,28 @@ class Metrics:
         return self.n_nodata / self.n_nonnet if self.n_nonnet else float("nan")
 
 
+def _wrong_entry(sv: Serve, call: ServeCall) -> dict:
+    """Una llamada firme equivocada de (b′); todo en cm sin redondear (`None` si no hay dato)."""
+    dx = 100.0 * (call.bounce_xy[0] - sv.bounce_xy[0])
+    dy = 100.0 * (call.bounce_xy[1] - sv.bounce_xy[1])
+    return {
+        "seed": sv.seed, "half": sv.box.half, "truth": sv.call, "decision": call.decision, "line": call.line,
+        "true_signed_cm": None if sv.call == "net" else 100.0 * sv.signed_distance_m,
+        "judged_signed_cm": 100.0 * call.signed_distance_m,
+        "dx_cm": dx, "dy_cm": dy, "err_cm": math.hypot(dx, dy),
+    }
+
+
+def reserve_failures(m: Metrics) -> list[str]:
+    """Reglas de (b′): firmes equivocadas ≤ 1 % y «sin datos» ≤ 3 %. Lista vacía si pasa; denominador 0 falla."""
+    out = []
+    if m.n_firm_all == 0 or 100 * m.n_firm_wrong > m.n_firm_all:
+        out.append(f"firmes equivocadas {m.n_firm_wrong}/{m.n_firm_all} > 1 %")
+    if m.n_nonnet == 0 or 100 * m.n_nodata > 3 * m.n_nonnet:
+        out.append(f"sin datos {m.n_nodata}/{m.n_nonnet} > 3 %")
+    return out
+
+
 def score(sv: Serve, call: ServeCall, m: Metrics) -> None:
     """Acumula una llamada en las métricas (a)–(c) y las de `net`."""
     m.n += 1
@@ -86,6 +120,9 @@ def score(sv: Serve, call: ServeCall, m: Metrics) -> None:
             m.n_net_nodata += 1
         else:
             m.n_net_wrong += 1
+            if call.decision in ("in", "out"):
+                m.n_net_firm += 1
+                m.firm_wrong.append(_wrong_entry(sv, call))
         return
     m.n_nonnet += 1
     if call.decision == "net":
@@ -101,6 +138,8 @@ def score(sv: Serve, call: ServeCall, m: Metrics) -> None:
     else:
         m.n_firm += 1
         m.n_firm_ok += call.decision == sv.call
+        if call.decision != sv.call:
+            m.firm_wrong.append(_wrong_entry(sv, call))
     # (b): llamada sin banda (signo de la línea decisiva) frente a la verdad
     raw = "in" if call.signed_distance_m >= 0 else "out"
     if raw != sv.call:

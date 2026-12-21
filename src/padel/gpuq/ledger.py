@@ -56,8 +56,21 @@ def reserved_minutes(max_gpu_minutes: float, cfg: QueueConfig) -> float:
 
 @dataclass(frozen=True)
 class Spent:
+    """Gasto acumulado en €. Los tres son obligatorios: un `total` olvidado no puede valer 0 en silencio."""
+
     day: float
     week: float
+    total: float
+
+
+def summarize(rows: list[dict[str, str]], now: float) -> Spent:
+    """Gasto del día y la semana UTC de `now` y total sin reinicio (suma el `eur` de cada fila)."""
+    d, w = day_of(now), week_of(now)
+    return Spent(
+        day=sum(float(r["eur"]) for r in rows if r["day"] == d),
+        week=sum(float(r["eur"]) for r in rows if r["week"] == w),
+        total=sum(float(r["eur"]) for r in rows),
+    )
 
 
 class Ledger:
@@ -109,21 +122,26 @@ class Ledger:
             os.close(fd)
 
     def spent(self, now: float) -> Spent:
-        d, w = day_of(now), week_of(now)
-        rows = self.rows()
-        return Spent(
-            day=sum(float(r["eur"]) for r in rows if r["day"] == d),
-            week=sum(float(r["eur"]) for r in rows if r["week"] == w),
-        )
+        return summarize(self.rows(), now)
 
 
 def fits(max_eur: float, spent: Spent, cfg: QueueConfig) -> dict[str, object] | None:
     """None si cabe; si no, el contenido de `blocked.json`."""
     daily = cfg.daily_budget_eur
     assert daily is not None
-    if not (math.isfinite(spent.day) and math.isfinite(spent.week) and math.isfinite(max_eur)):
+    total = cfg.total_budget_eur
+    assert total is not None
+    if not (math.isfinite(spent.day) and math.isfinite(spent.week) and math.isfinite(spent.total)
+            and math.isfinite(max_eur)):
         return {"reason": "ledger_invalid", "spent_eur": spent.day, "max_eur": max_eur,
                 "budget_eur": daily, "period": "day"}  # fmt: skip
+    # El total va primero: es el único tope que esperar no arregla (mañana tampoco cabría).
+    if max_eur > total + EPS:
+        return {"reason": "exceeds_total_budget", "spent_eur": spent.total, "max_eur": max_eur,
+                "budget_eur": total, "period": "total"}  # fmt: skip
+    if spent.total + max_eur > total + EPS:
+        return {"reason": "total_budget", "spent_eur": spent.total, "max_eur": max_eur,
+                "budget_eur": total, "period": "total"}  # fmt: skip
     if max_eur > daily + EPS:
         return {"reason": "exceeds_daily_budget", "spent_eur": spent.day, "max_eur": max_eur,
                 "budget_eur": daily, "period": "day"}  # fmt: skip

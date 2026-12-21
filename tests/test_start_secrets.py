@@ -170,7 +170,8 @@ def run_start(tmp: Path, script_text: str, *, with_ts: bool = True, with_job: bo
     env = {
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "HOME": str(base), "REMOTE_DIR": str(pod),
         "RUNPOD_API_KEY": RUNPOD_S, "RUNPOD_POD_ID": "INVALIDO!", "SSH_PUBLIC_KEY": "ssh-ed25519 AAAAtest t218",
-        "GPUQ_EUR_PER_GPU_HOUR": "0.6", "GPUQ_DAILY_BUDGET_EUR": "4", "TS_HOSTNAME": "padel-test",
+        "GPUQ_EUR_PER_GPU_HOUR": "0.6", "GPUQ_DAILY_BUDGET_EUR": "4", "GPUQ_TOTAL_BUDGET_EUR": "1000",
+        "TS_HOSTNAME": "padel-test",
     }
     if with_ts:
         env["TS_AUTHKEY"] = TS_S

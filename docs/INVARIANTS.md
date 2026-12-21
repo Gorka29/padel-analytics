@@ -228,10 +228,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   bote corta el borde del cuadro. Las bandas (mitad del receptor × línea) son el p99 del error medido en simulación en
   semillas distintas de las de evaluación, van declaradas en la salida y un test las recalcula; nunca se eligen para
   pasar un criterio. Sin calibración, sin golpe o sin bote: «sin datos» con motivo de la lista cerrada, nunca una
-  excepción. No importa `padel.sim` ni lee `sim_truth`. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
+  excepción. No importa `padel.sim` ni lee `sim_truth`. Las semillas 2000–2999 son de reserva: sólo las lee
+  `scripts/experiments/serve_judge_eval.py reserve` (criterio (b′)), ningún test, banda, umbral ni parámetro se fija
+  con ellas y su resultado no se repite tras cambiar lo medido. — `src/padel/analytics/serve_judge.py`, `ServiceBox` en
   `src/padel/court.py`; T-263. — Violación: juzgar con el fotograma más cercano, saltar un primer contacto que no es
   bote, una ventana en fotogramas, una banda a mano o medida en las semillas de evaluación, una excepción por falta de
-  calibración o encender el arrastre del modelo desde el juez.
+  calibración, encender el arrastre del modelo desde el juez, o leer o ajustar algo con las semillas de reserva fuera
+  de `reserve`.
 
 ## Datos y etapas
 
@@ -300,13 +303,30 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   código de entrenamiento rechaza clips del split `test` antes de leer nada y el resultado guarda la huella (SHA-256)
   de los índices de entrenamiento y validación, que la puntuación vuelve a comprobar. Las constantes que no se
   aprenden (p. ej. las del tracker) se fijan antes de medir. — `padel.bench.b03`, `padel.detection.ball_train`;
-  T-140, ADR-036. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
+  T-140, ADR-038. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
   entrenamiento o validación.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
   cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —
   `src/padel/bench/env.py`; ADR-017. — Violación: un valor por defecto, una cadena vacía o una versión
   supuesta en lugar de `null`.
+- **Visor de benchmark de detección** — la clase de cada fotograma («no vista», «falso positivo», «error grande»,
+  acierto, sin pelota, no evaluado) la decide sólo `padel.bench.viewer`, con `ball.ball_distances` y `d ≤ τ`, sobre
+  los fotogramas de la GT alineados como `bench score`; a cada τ, «no vista» + «error grande» = Σ FN y «falso
+  positivo» + «error grande» = Σ FP de `ball_counts`, exactos. Las τ se fijan al generar; la página
+  (`web/bench_viewer/`) sólo presenta el JSON: no clasifica ni calcula distancias (JS sólo calcula posiciones de
+  dibujo y el fotograma visible, con `t = fotograma/fps` de la cabecera y el centro de píxel en `(u, v) = (j, i)`), se
+  abre desde `file://` sin red (sin `http(s)://`, `fetch`, XHR, WebSocket, `sendBeacon`, módulos ES) y no tiene
+  `<img>`, `<canvas>` ni `data:` de imagen. El JSON sólo lleva coordenadas, clases y recuentos (esquema cerrado
+  `padel-bench-viewer/v1`), nunca píxeles, rutas absolutas, hora ni host, y se escribe fuera del árbol versionado o
+  en una ruta que git ignora (sin git, o con un fichero seguido, se rechaza: falla cerrado). Python no abre el vídeo ni
+  lee `sim_truth`. Un solo lector de `*_ball.json` de PT100 en `src/`: hasta mergear T-140, el privado
+  `viewer._read_pt100_ball`; desde ese merge, sólo `padel.bench.pt100_ball.load_ball` (el PR que lo mergea quita la
+  copia del visor y `tests/test_bench_viewer_pt100.py` pasa sin tocarlo). — `src/padel/bench/viewer.py`,
+  `web/bench_viewer/`; T-273, ADR-037. — Violación: una clase calculada en JS, una regla distinta de `d ≤ τ` o sin
+  normalizar a 1080p, un recuento que no casa con `ball_counts`, una miniatura o un `data:image` en la salida o en la
+  página, una salida escrita en una ruta seguida o no ignorada del repo, una ruta absoluta en el JSON, o dos lectores
+  de `*_ball.json` en `main` tras mergear T-140.
 
 ## Dependencias y GPU
 
@@ -345,13 +365,21 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   la vez por el cerrojo del agente. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
   citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
-- **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h) y presupuesto
-  diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
-  parada) cabe en lo que queda del día; todo trabajo ejecutado,
-  también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
-  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar», un cierre
-  que no anota el gasto o una excepción al parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/`
-  (T-239).
+- **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto
+  diario (€) y tope total (€, `GPUQ_TOTAL_BUDGET_EUR`, T-285) configurados y válidos y si su coste máximo
+  (`max_gpu_minutes` más un sondeo y la gracia de parada) cabe en lo que queda del total, del día y, si lo hay, de la
+  semana. El total suma el `eur` de **todas** las filas de `ledger.csv` (histórico incluido) y nunca se reinicia; se
+  comprueba antes que el diario. Todo trabajo ejecutado, también el interrumpido, deja su fila en `ledger.csv`. Un
+  registro perdido no pone el gasto a cero: con `ledger.csv` ausente, vacío o sólo con la cabecera y algún trabajo en
+  `done/`, `failed/` o `cancelled/` con `gpu_minutes` > 0, no numérico o sin `result.json` legible, el worker no
+  reclama nada (`budget_not_configured`, motivo `ledger`); los que no gastaron (`gpu_minutes` = 0: cancelado en
+  pendiente, `invalid_spec`, `spawn_error`) no cuentan. El ledger sólo mide minutos de trabajo (no el pod ocioso, el
+  arranque ni la preparación): los topes se configuran por debajo del máximo aprobado. — `src/padel/gpuq/`
+  (`config.py`, `ledger.py` `fits`/`summarize`, `queue.py` `Queue.spent`), ADR-015, ADR-016. — Violación: un valor por
+  defecto de tarifa, presupuesto o total en el código (también un `Spent.total` con valor por defecto), ejecutar sin
+  configuración «para probar», un total que sólo suma una ventana o se reinicia, leer el gasto sin pasar por
+  `Queue.spent` (y saltarse la comprobación del ledger perdido), un cierre que no anota el gasto o una excepción al
+  parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/` (T-239).
 - **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
   RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque
@@ -469,6 +497,20 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `snapshot.py --parked`; T-260, ADR-026. — Violación: que el repartidor se aparque con candidatas elegibles, o que
   la 22c meta tareas `#human`/`#hold`.
 
+## Colocación de golpes
+
+- **Colocación de golpes** — la colocación de un golpe asignado por T-021 es el primer bote con posición tras él (en
+  el orden de los eventos) si ocurre en la mitad contraria a la del golpeador y antes de cualquier golpe, pared u otro
+  contacto; si no, «sin colocación» con un motivo de la lista cerrada `NO_PLACEMENT_REASONS`, nunca una posición
+  inventada. Jugador y posición al golpear se copian del `ShotReport` de `shot_stats` para los mismos eventos (no se
+  reasigna; `shots` de otros eventos falla cerrado); no lee `BallEvent.player`, `side` ni `wall`. Celda =
+  `zone_of` × lateral (x < 5 / x ≥ 5, vista desde la cámara) del bote; cruzado/paralelo compara el lateral del bote
+  con el del jugador al golpear. Por jugador, celdas + motivos = golpes asignados; los sin asignar se cuentan aparte.
+  Sin alturas, velocidades ni recorte a la pista o por rallies. — `src/padel/analytics/placement.py`; T-277. —
+  Violación: saltar una pared o un golpe para buscar un bote posterior, una colocación en la mitad del golpeador, una
+  asignación recalculada o leída del evento, un golpe sin asignar repartido a un jugador, cambiar la definición sin
+  decisión del PO, o importar `padel.sim` / leer `sim_truth`.
+
 ## Cambios radicales (los decide el usuario, nunca un agente)
 
 - Una dependencia de ejecución nueva o un modelo/peso nuevo en producción.
@@ -490,8 +532,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
   contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
   «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
-  con su nota de sobrestimación. —
-  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015. — Violación: una cifra
+  con su nota de sobrestimación. La sección de winners y errores (T-276) copia `winners_errors` y los recuentos de
+  `points` tal cual, sin ningún total ni resta calculados (tampoco en el reproductor); con `points` `null` o en un
+  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. La
+  tabla de tiempos por mitad y zona (T-284, dentro de «Jugadores») copia `occupancy.zones_s` tal cual («—» con
+  `occupancy` `null`), sin sumar mitades ni zonas. —
+  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284. — Violación: una cifra
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
   donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
   versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
@@ -527,7 +573,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   WebSocket, `sendBeacon` o módulos ES; informe y vídeo entran por selector de fichero. Con un informe no válido
   (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
   errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
-  nunca se saltan si falta Chromium. — `web/report_player/`, `tests/test_report_player_static.py`,
-  `tests/test_report_player_e2e.py`; T-053, ADR-029. — Violación: una cifra calculada en JS, `toFixed` a secas, una
-  URL http(s) o un CDN, una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un
-  informe malo, o `playwright` en `dependencies`.
+  nunca se saltan si falta Chromium. **Excepción declarada: vistas gráficas** (T-284, ADR-036; hoy sólo el mapa de
+  calor de `occupancy.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada valor
+  dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una hoja
+  del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página (`<map-constants>`);
+  un extremo de escala se **elige** entre los valores (comparando), nunca se calcula (suma, media, percentil); JS sólo
+  calcula posiciones de dibujo y colores, que no se enseñan como cifras, con una rampa en la que a más valor el color
+  nunca es más claro; una celda con 0 no se pinta y un `null` sale «No disponibles» con su motivo de `missing`, nunca
+  como un dibujo vacío; la pista se dibuja en el sistema de coordenadas del informe (mitad cercana abajo, `x = 0` a la
+  izquierda, red en el centro, sin reflejar ni plegar mitades). — `web/report_player/`, `tests/test_report_player_static.py`,
+  `tests/test_report_player_e2e.py`; T-053, T-284, ADR-029, ADR-036. — Violación: una cifra calculada en JS, `toFixed`
+  a secas, una URL http(s) o un CDN (también la URI del espacio de nombres SVG), una tabla a medias o de un informe
+  anterior junto a un error, un `console.error` ante un informe malo, `playwright` en `dependencies`; en una vista
+  gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda que no es un valor del JSON, un color que aclara
+  con más tiempo, una pista vacía para un jugador sin datos o una mitad reflejada.

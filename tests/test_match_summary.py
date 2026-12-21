@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from rally_scenarios import SIDES_SIM
-from report_scenarios import match_sm, rally_sm, with_players
+from report_scenarios import match_sm, rally_sm, recompute_attribution, to_v10, with_players
 
 import padel.analytics.match_summary as ms
 from padel.analytics.match_summary import (
@@ -175,40 +175,6 @@ def set_missing(r: dict, entries: dict[str, str]) -> None:
         + [{"path": p, "reason": why} for p, why in entries.items()],
         key=lambda e: e["path"],
     )
-
-
-def recompute_attribution(r: dict) -> None:
-    """Recalcula winners/errores, `n_attributed` y `unattributed` de las entradas de `points` editadas."""
-    pts = r["points"]
-    pts["n_points"] = len(pts["points"])
-    for pid in PLAYER_IDS:
-        r["players"][pid]["winners_errors"] = {"winners": 0, "errors": 0}
-    for t in TEAMS:
-        r["teams"][t]["winners_errors"] = {"winners": 0, "errors": 0}
-    for k in pts["unattributed"]:
-        pts["unattributed"][k] = 0
-    n_att = 0
-    for p in pts["points"]:
-        if p["player"] is None:
-            pts["unattributed"][p["reason"]] += 1
-            continue
-        n_att += 1
-        field = "winners" if p["kind"] == "winner" else "errors"
-        r["players"][p["player"]]["winners_errors"][field] += 1
-        team = r["players"][p["player"]]["team"]
-        r["teams"][team]["winners_errors"][field] += 1
-    pts["n_attributed"] = n_att
-
-
-def to_v10(r: dict) -> dict:
-    r["schema_version"] = "1.0"
-    del r["points"]
-    for pid in PLAYER_IDS:
-        del r["players"][pid]["winners_errors"]
-    for t in TEAMS:
-        del r["teams"][t]["winners_errors"]
-    del r["meta"]["params"]["points"]
-    return r
 
 
 # ------------------------------------------------------------------------------------------------------------

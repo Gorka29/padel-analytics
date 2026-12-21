@@ -357,6 +357,23 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - El aviso de `gpuq` sobre sistemas de ficheros de red se mantiene (`fscheck` lo imprime y es esperado).
   - **Cómo revertirla:** volver a la plantilla con «Volume disk» (enmienda de T-220) y copiar `queue/ledger.csv`
     al pod nuevo antes del primer trabajo.
+- **Enmienda (T-285, 2026-12-20): tope total obligatorio y ledger perdido.** El diario y el semanal se reinician, y
+  ninguno acota el gasto acumulado de un proyecto (T-140 pide hasta 40 € en total).
+  - **Tope total obligatorio:** `GPUQ_TOTAL_BUDGET_EUR` (`total_budget_eur` en `config.json`) se exige como la tarifa y el
+    diario, sin valor por defecto; ausente o inválido → `budget_not_configured` y código 2. La admisión suma el `eur`
+    de todas las filas de `ledger.csv`, sin reinicio, más la misma reserva (`max_gpu_minutes` + sondeo + gracia). Se
+    comprueba antes que el diario y el semanal, que no cambian (`exceeds_total_budget`, `total_budget`, periodo
+    `total`). El total incluye el histórico del ledger del volumen: el valor de la plantilla es «gastado hasta hoy +
+    autorizado».
+  - **Ledger perdido:** si `ledger.csv` falta, está vacío o sólo tiene la cabecera y algún trabajo terminado pudo gastar
+    (`gpu_minutes` > 0, no numérico o sin `result.json` legible), el worker no reclama nada y el motivo nombra el ledger.
+    Remedio: restaurar `queue/ledger.csv` (ver «Cómo revertirla» de la enmienda de T-227). Una pérdida parcial (faltan
+    filas) sigue sin detectarse: es el riesgo asumido en las enmiendas de T-220 y T-227.
+  - **Lo que el ledger no mide:** el pod ocioso hasta la parada por inactividad, el arranque y la preparación. Por eso
+    los topes van por debajo del máximo aprobado: para T-140, 14 €/día y 35 € en total frente a 15 y 40.
+  - **Imagen:** `docker/Dockerfile.gpu` importa `cv2`, `torch` y `mlflow` al construir, tras el último `pip install` y
+    sin tragarse el fallo (sin CUDA, que no existe al construir).
+  - **Evidencia:** escenarios SC1–SC16 de `docs/designs/T-285.md`.
 - **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-161.md` y SC1–SC13 de `docs/designs/T-206.md`.
 - **Cómo revertirla:** otra implementación con la misma CLI, el mismo `job.json` y el mismo `ledger.csv`; el
   estado es legible a mano.
@@ -689,6 +706,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabecera, un decimal o una frase fija, el gate obliga a cambiar la página en el mismo PR.
 - **Cómo revertirla:** borrar `web/report_player/`, sus tests y el extra `e2e`; nada del análisis depende de ella.
 - **Evidencia:** escenarios SC-G1–SC-G5 y SC-A1–SC-C4 de `docs/designs/T-053.md`.
+- **Enmienda (T-284):** las vistas gráficas que no están en el Markdown son una excepción declarada a «formatea como
+  `report_md`»; sus reglas están en ADR-036.
 
 ## ADR-030 — Cortes de vídeo por rally: etapa de exportación con ffmpeg re-codificando (T-264)
 
@@ -853,10 +872,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   ellos.
 - **Evidencia:** escenarios SC1–SC16 de `docs/designs/T-141.md` y el diario `docs/progress/T-141.md`.
 
-## ADR-036 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
+## ADR-038 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
-- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 al
-  integrar `main`, que ya usa ADR-035 para T-141.)
+- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
+  luego de ADR-036 al integrar `main`, que usa ADR-035 (T-141), ADR-036 (T-284) y ADR-037 (T-273).)
 - **Contexto:** B-03 entrena 5–6 detectores de pelota en el PC de la 3080, sólo alcanzable por el runner síncrono de
   T-272 (un trabajo a la vez, cerrojo en el PC). Un paso del repartidor no pasa de `STEP_MAX` (4 h, ADR-023) y un
   entrenamiento puede durar más. Sin dependencias nuevas y sin pickle (ADR-007, «Carga de pesos»). Los umbrales y el
@@ -886,3 +905,63 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
   `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
 - **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.
+## ADR-036 — Vistas gráficas en el reproductor web: excepción declarada a «lo presenta como `report_markdown`» (T-284)
+
+- **Estado:** aceptada (diseño T-284, 2026-12-21). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** ADR-029 hace del reproductor un espejo del Markdown (mismas cifras, mismos decimales, nada calculado
+  en JS). El mapa de calor de T-012 (`occupancy.grid_s`, 800 celdas por jugador) no cabe en el Markdown y necesita
+  colores y posiciones que el Markdown no tiene; se quiere ver sin abrir la puerta a cifras calculadas en JS.
+- **Decisión:** se admiten vistas gráficas sólo en la página, con estas reglas (invariante «Reproductor web del
+  informe»): leen sólo el JSON; cada valor dibujado se expone en el DOM tal cual (`data-s = String(v)`); todo texto
+  con una cifra es una hoja del JSON formateada con `formatNumber` y decimales declarados en un bloque de constantes
+  de la página que el gate lee (`<map-constants>`); los extremos de la escala se eligen entre los valores (mapa de
+  calor: el menor > 0 y el mayor de los cuatro jugadores, escala común) y nunca se calculan; JS sólo calcula
+  posiciones y colores, que no se enseñan como cifras (rampa lineal entre dos colores con cada canal no creciente: a
+  más valor, nunca más claro); 0 = sin pintar; `null` = «No disponibles» con su motivo, nunca un dibujo vacío; la
+  pista en el sistema de coordenadas del informe (mitad cercana abajo, `x = 0` a la izquierda, red en el centro, sin
+  reflejar). Las cifras que se pueden tabular (aquí `zones_s`) sí van también al Markdown con paridad exacta. Se
+  dibuja con `<div>` en una rejilla CSS.
+- **Alternativas descartadas:** SVG (crear sus elementos pide la URI `http://www.w3.org/2000/svg`, contra la regla de
+  ningún `http://` en la página); canvas (no expone cada celda en el DOM para comprobarla); mapa también en el Markdown
+  (fuera del alcance pedido); escala por jugador (impide comparar a los cuatro); extremos calculados (percentiles).
+- **Consecuencias:** la página valida más que `validate_report` en lo que dibuja (forma `ny × nx` y valores ≥ 0 de
+  `grid_s`); una vista gráfica nueva (golpes de T-277, perfil de T-265) sigue estas mismas reglas o pide otro ADR.
+- **Cómo revertirla:** quitar el mapa de `player.js`/`player.css` y sus tests e2e; la tabla de tiempos del Markdown
+  y de la página no depende de él.
+- **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-284.md`.
+
+## ADR-037 — Visor de benchmark de detección: clasificación en Python, página estática que sólo presenta y salida fuera del árbol versionado (T-273)
+
+- **Estado:** aceptada (diseño T-273, 2026-12-21). (Si al integrar `main` el número está ocupado, se renumera; la
+  rama de T-140 trae su propio ADR-036, que también tendrá que renumerarse.)
+- **Contexto:** se quiere mirar fotograma a fotograma en qué falla un detector de pelota (B-03) y, con cajas, uno de
+  jugadores (B-01), sobre vídeos de PT100 que son `research_only` (fotogramas de TV): nada por fotograma puede entrar
+  en el repo. La regla de fallo ya existe (`padel.bench.ball`, `d ≤ τ` normalizada a 1080p) y la lista tiene que casar
+  exactamente con `ball_counts`. El lector de `*_ball.json` de T-140 (`bench/pt100_ball.py`) vive sin mergear.
+- **Decisión:**
+  - Dos piezas: un generador Python `padel.bench.viewer` (`python -m padel.bench.viewer`, stdlib + numpy) que lee GT
+    (`detections.jsonl` o `*_ball.json`) y predicción (`detections.jsonl`, el contrato de `bench run`), alinea como
+    `bench score`, clasifica cada fotograma a cada τ y escribe un JSON columnar de esquema cerrado
+    (`padel-bench-viewer/v1`); y una página estática `web/bench_viewer/` como la de ADR-029 (sin red, sin build,
+    ficheros por selector, vídeo por `blob:`) que dibuja con `<div>` y sólo presenta.
+  - Las τ se fijan al generar (por defecto 4, 8 y 15; inicial 8); la página elige entre ellas. Ninguna regla en JS.
+  - Fotograma → tiempo con el `fps` de la cabecera; salto al centro del fotograma, `(k + ½)/fps`; centro de píxel en
+    `(u, v) = (j, i)`; escala a la caja de contenido del `<video>`; proporción distinta (> 1 %) → error.
+  - La salida se escribe sólo fuera de todo repo git o en una ruta que git ignora (`check-ignore` sin `--no-index`);
+    sin git, rechazo. Sin rutas absolutas, hora ni host: misma entrada, mismos bytes.
+  - Lector de `*_ball.json`: copia privada y provisional en el visor con las reglas de T-140 al pie de la letra; al
+    mergear T-140 el único lector es `pt100_ball.load_ball` y ese PR quita la copia (un test de la API pública del
+    visor, con resultados escritos a mano, prueba que no cambia nada).
+- **Alternativas descartadas:** clasificar en JS (segunda copia de la regla, fuera del gate); ampliar
+  `web/report_player/` (su contrato es ser espejo del Markdown del informe, ADR-029); servir con `http.server` (T-033);
+  vídeo anotado en Python con OpenCV o ffmpeg (escribe píxeles de PT100 y mete OpenCV fuera de `detection/`); HTML
+  autocontenido con los datos dentro (copia la página en cada salida); canvas o SVG para dibujar (canvas no se
+  inspecciona en el DOM y permite sacar píxeles; SVG pide la URI `http://www.w3.org/2000/svg`, ADR-036); importar o
+  copiar `pt100_ball.py` con su nombre (choca con la rama de T-140); subcomando en `cli.py` (también lo toca T-140).
+- **Consecuencias:** cambiar de τ fuera de las generadas obliga a regenerar el JSON; el supuesto «vídeo de fps
+  constante que empieza en el fotograma 0» no se puede comprobar desde la página; los e2e (Playwright, extra `e2e`)
+  no corren en CI, como los de ADR-029; las predicciones de T-140 sólo se abren si se escriben en `padel-detections`
+  v1.
+- **Cómo revertirla:** borrar `padel/bench/viewer.py`, `web/bench_viewer/` y sus tests; nada del análisis ni del
+  benchmark depende de ellos.
+- **Evidencia:** escenarios SC1–SC13 de `docs/designs/T-273.md`.

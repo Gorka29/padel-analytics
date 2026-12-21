@@ -1385,27 +1385,53 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Splits: reutiliza el manifiesto congelado de PT100 (F/M) que produce T-132 con la herramienta de T-131; no
   congela otro.
   Aportado por T-106 (PO, 2026-12-08). La GT de pelota de PT100 es semiautomática (YOLOv8 + revisión que sólo quitó
-  falsos positivos; IoU entre anotadores 0,677 con cajas de ~10 px) y la presencia de pelota es 82,5 % en F y 35,8 %
-  en M. El informe de B-03: (a) da precisión, recall y F1 por separado en fotogramas con pelota y sin pelota, y los
-  falsos positivos por cada 1000 fotogramas vacíos; (b) toma `ball_f1@8px` como métrica principal y `@4px` como
+  falsos positivos; IoU entre anotadores 0,677 con cajas de ~10 px). Presencia de pelota en el rango etiquetado: 82,5 %
+  en F (el clip entero) y 90,2 % en M (fotogramas [0, 21473)). El 35,8 % de M que se deduce del paper no es presencia
+  real: reparte las mismas pelotas entre todo el clip, y las etiquetas de M se acaban en el fotograma 21472 (11,93 min);
+  los 32 480 siguientes no tienen ninguna caja (corregido por el PO el 2026-12-20, aprobado por el usuario).
+  El informe de B-03: (a) da precisión, recall y F1 por separado en fotogramas con pelota y sin pelota, y los
+  falsos positivos por cada 1000 fotogramas vacíos. La nota principal se calcula en el rango etiquetado (regla
+  `labeled-range/v1` del diseño: F entero, M [0, 21473)); al lado, como secundaria, va la de todo el clip, con la
+  explicación de que en M incluye 32 480 fotogramas sin etiquetar, donde cada pelota detectada cuenta como falso
+  positivo. El informe dice que esto se decidió después de ver la primera nota de test (WASB 288×512, umbral 0,47,
+  τ = 8 px, sin tracker: F1 0,524 en todo el clip y 0,880 en el rango) y que la regla sólo depende de las etiquetas, no
+  de las predicciones; (b) toma `ball_f1@8px` como métrica principal y `@4px` como
   secundaria, con el suelo de ruido de la GT escrito (medido por T-235 si está hecha; si no, «≈ 2 px, estimado, no
   medido»); (c) advierte del posible sesgo de la GT a favor de detectores tipo YOLO; (d) prueba como variante de
   postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
   Licencia: la ficha `.card.json` de todo modelo entrenado con fotogramas de PT100 lo marca `research_only`
   (fotogramas de TV, `LICENSE_AUDIT.md`), aunque las etiquetas sean CC-BY-4.0.
-- [ ] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-140) #data
+  **Groom (PO, 2026-12-21, fila 22b): no se parte.** Lo que queda de CPU en el diseño (tareas 12g y 12a–12d: `predict`
+  reanudable, rango etiquetado en `score`, `train` y `predict`, copia de ficheros en la carpeta del modelo) se queda dentro
+  de T-140: modifica código que sólo existe en la rama `task/T-140-detector-pelota-b03`, sin mergear y en uso con el PC, y
+  una tarea nueva no puede llevar commits `T-140:` (`verify_task.py`) ni tiene clave de Jira. Esas subtareas no usan el PC:
+  avanzan en cuanto el usuario lance el bucle con `--allow gpu,data` (T-140 lleva `#gpu #data` y el bucle la aparta si
+  falta cualquiera de las dos; las etiquetas siguen, porque el resto sí usa el PC y los datos de PT100). El
+  visor T-273 sale de detrás de T-140 y entra en el sprint 25.
+- [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
   ejecuta en local (Mac o `pc3080`); la forma (página estática como `web/report_player/` alimentada por un JSON, u
-  otra) la decide el TL. Criterio:
-  (a) dado un vídeo local, la GT de pelota (formato que lee `padel.bench.pt100`) y las predicciones de un resultado
-  de `bench run`, reproduce el vídeo y dibuja en cada fotograma la pelota de la GT en verde y la predicha en rojo;
-  si la entrada trae cajas de jugadores (GT y predicción), también las dibuja; abre sin red;
+  otra) la decide el TL.
+  **Groom (PO, 2026-12-21, fila 22b; sustituye a «deps: T-140» y a la etiqueta `#data`):** el visor deja de esperar a
+  T-140. (a)–(d) se prueban sólo con `padel.sim` y vídeo sintético, sin GPU, sin el PC y sin descargar nada; lo único
+  que necesitaba T-140 era el antiguo (e) (uso real con su mejor modelo), que deja de condicionar el cierre: el visor es
+  una herramienta para que una persona mire los fallos, y ese primer uso lo hace el usuario cuando T-140 acabe. Así, cuando
+  B-03 dé su mejor modelo, el visor ya está en `main`. El código de B-03 (`bench/pt100_ball.py`, `bench/b03*.py`) sigue en
+  la rama de T-140 sin mergear: el visor no lo importa ni toca esos ficheros (el TL decide cómo leer `*_ball.json` sin
+  chocar con esa rama). Nota para el TL (revisión de #224): con `bench/pt100_ball.py` habrá dos lectores de `*_ball.json`
+  cuando se mergee T-140; el diseño de T-273 dice cuál queda como único lector tras ese merge o da de alta en el backlog
+  la tarea de unificarlos. No amplía el criterio. Criterio:
+  (a) dado un vídeo local, la GT de pelota (la de `padel.sim` y el formato `*_ball.json` de PT100, versión 17020011) y
+  las predicciones de un resultado de `bench run` (T-137), reproduce el vídeo y dibuja en cada fotograma la pelota de la
+  GT en verde y la predicha en rojo; si la entrada trae cajas de jugadores (GT y predicción), también las dibuja; abre
+  sin red;
   (b) lista de fallos con tres clases según la regla de `padel.bench.ball` a una τ elegible (por defecto 8 px de
   1080p): «no vista» (GT sin predicción), «falso positivo» (predicción sin GT) y «error grande» (las dos, a más de
   τ), cada entrada con fotograma, tiempo y distancia en px de 1080p; elegir una entrada salta a ese fotograma.
-  Test en el gate, sobre una secuencia de `padel.sim` con detecciones degradadas de semilla fija (`bench.simdet`):
-  para τ = 4, 8 y 15 px, «no vista» + «error grande» = FN y «falso positivo» + «error grande» = FP de
+  Test en el gate, sobre una secuencia de `padel.sim` con detecciones de pelota degradadas con semilla fija
+  (`bench.simdet` sólo degrada jugadores: la degradación de la pelota la fija el TL, con al menos una entrada de cada
+  clase a cada τ): para τ = 4, 8 y 15 px, «no vista» + «error grande» = FN y «falso positivo» + «error grande» = FP de
   `ball_counts`, exactos;
   (c) tests `e2e` (fuera del gate, como T-053) con un vídeo sintético de fotogramas numerados: saltar a cada entrada
   de la lista deja el reproductor en ese fotograma exacto (0 fotogramas de error) y los puntos dibujados caen a
@@ -1414,8 +1440,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fotograma de PT100 o PadelVic entra en el repo ni se publica; lo que genere la herramienta no incrusta píxeles
   (un test lo comprueba: sin imágenes ni `data:` de imagen) y se escribe fuera del árbol versionado (un test
   comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
-  (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
-  T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
+  (e) ~~uso real con un clip de PT100-M y las predicciones del mejor modelo de T-140~~: fuera del criterio desde el
+  groom del 2026-12-21 (ver arriba). Lo hace el usuario cuando T-140 acabe; si se anota, va en `docs/progress/T-273.md`
+  con sólo agregados (fallos por clase y τ usada), sin capturas.
 - [x] T-141 — B-05 (audio): instantes de golpe por audio en Decorte, sin visión (deps: T-103, T-130) #data
   **Resultado (2026-12-18): veredicto «viable»** (ver `docs/progress/T-141.md`): método del TL, validación cruzada
   dejando fuera un torneo, F1 micro 0,9101 (IC95 0,8997-0,9200), peor torneo FINLAND 0,8666; línea base sin entrenar
@@ -1502,11 +1529,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   reetiquetar se comprueba la alineación en unos fotogramas (cuántos y el resultado, en `docs/progress/T-235.md`),
   salvo que T-140 ya lo haya hecho. Los
   fotogramas no se versionan ni sus etiquetas por fotograma ni recortes, sólo agregados (`LICENSE_AUDIT.md`). Criterio: 300 fotogramas de FinalM_1 elegidos con semilla fija
-  (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla versionadas), reetiquetados a mano en
-  CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
+  dentro del rango etiquetado, [0, 21473) (150 con caja de pelota en la GT y 150 sin ella; lista de índices y semilla
+  versionadas), reetiquetados a mano en CVAT según `CVAT_LABELING_SPEC.md` sin ver la GT.
+  Por qué el rango (PO, 2026-12-20, aprobado por el usuario): las etiquetas se acaban en el fotograma 21472 y los
+  32 480 siguientes no tienen ninguna caja; sorteando en todo el clip, cerca del 94 % de los 150 sin caja saldrían de
+  ese tramo. Quedan fuera del sorteo los 61 fotogramas ambiguos (≥ 2 cajas distintas) y los 65 sin imagen; hay de
+  sobra: 19 259 con una caja y 2 088 con imagen y sin caja. Se informa, en `DATASET_INVENTORY.md` y `docs/progress/T-235.md`:
   error mediano y p90 en px (1080p) entre centros de GT y reetiquetado en los fotogramas donde ambos tienen pelota;
   tasa de pelotas omitidas por la GT (reetiquetado sí, GT no) y de cajas de la GT sin pelota (GT sí, reetiquetado
-  no), cada una con IC95. La mediana es el suelo de ruido que usa T-140 (b).
+  no), cada una con IC95. Las dos tasas se refieren sólo a la parte etiquetada y así se escribe: no dicen nada del
+  tramo final sin etiquetar. La mediana es el suelo de ruido que usa T-140 (b).
   **Permiso (usuario, 2026-12-14):** los autores de PadelTracker100 autorizan por escrito el uso del dataset y de
   los vídeos, sujeto a los derechos de terceros que apliquen (son emisiones de TV), para reetiquetado manual y
   evaluación de detectores en este proyecto personal no comercial, sin redistribuir vídeos ni fotogramas y citando
@@ -1707,6 +1739,53 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sintéticos de verdad conocida, totales y medias exactos (a la precisión del JSON de T-015); (b) un jugador que
   cambia de P-id o de pareja entre partidos se agrega bien; (c) una métrica ausente (`null`) en un partido no
   cuenta en la media y se informa cuántos partidos la tienen; (d) un id sin correspondencia da un error claro.
+- [x] T-284 — Mapa de calor de cada jugador en el reproductor web del informe (deps: T-012, T-053, T-276)
+  Alta (usuario, 2026-12-20; clave de Jira SCRUM-169). Fuera del sprint 25. Va detrás de T-276 porque las dos tocan
+  `web/report_player/`. CPU pura.
+  El reproductor pinta sobre un dibujo de la pista la ocupación de T-012 de cada jugador (P1–P4) y enseña su tiempo por
+  zona (red, transición, fondo). **El informe ya trae los datos** (comprobado en `report.py` y `heatmap.py`, esquemas
+  1.0 y 1.1): la rejilla completa en `players.P.occupancy.grid_s` (40 filas de `y`, la 0 junto a la cámara, × 20
+  columnas de `x`, en segundos), los tiempos en `occupancy.zones_s` por mitad y zona, y `cell_m`, `nx` y `ny` en
+  `meta.params.occupancy`. No hace falta ningún campo: no se tocan `report.py`, `heatmap.py` ni el esquema.
+  Paridad con el Markdown (invariante «Reproductor web del informe», ADR-029): los 6 tiempos por mitad y zona de
+  `zones_s` salen **también** en `report_markdown`, en una tabla nueva dentro de la sección `## Jugadores`, después de
+  la tabla de jugadores y su nota (una fila por jugador; columnas: cerca/lejos × red/transición/fondo; las tablas y
+  notas de hoy no cambian), con una clave nueva `zones_s` en `report_md.DECIMALS` (1 decimal) copiada en
+  `player.js`; así que la tarea **sí toca `report_md.py`** y la paridad de `DECIMALS` que comprueba
+  `tests/test_report_player_static.py` se mantiene. El dibujo del mapa (celdas, leyenda y nota de cambio de lado) es
+  una **excepción declarada** a «lo presenta como `report_markdown`»: el TL enmienda en el diseño ese invariante (y
+  ADR-029 si hace falta) para admitir vistas gráficas que sólo lean el JSON, sin cifras calculadas en JS. El diseño
+  parte del `report_md.py` y el `player.js` que haya en `main` al empezar (T-276 los reorganiza).
+  Cambios de lado: la rejilla acumula el partido entero por mitad real de la pista, así que un jugador que cambia de
+  lado tiene tiempo en las dos, y el informe no permite separarlo por sets. Se pintan las dos mitades tal cual, sin
+  plegar ni reflejar una sobre otra, con los tiempos de cada mitad por separado y una nota que lo dice. Un mapa por
+  set o normalizado a una mitad pediría datos nuevos en el informe: otra tarea.
+  Criterio (tests `e2e` con Chromium salvo lo que se pueda comprobar sin navegador, en el gate):
+  (a) Fiel al JSON: con el informe de `match_report` del partido sintético 0 de T-026, para cada jugador, las 800 celdas
+  del mapa exponen en el DOM el valor de `grid_s[iy][ix]` sin recalcular (800/800 iguales); una celda con 0 s no se
+  pinta y toda celda con más de 0 s sí; los 6 tiempos por mitad y zona son los de `zones_s` con los decimales de
+  `DECIMALS["zones_s"]`, y los textos se formatean como el resto de la página. En el gate, sin navegador: el Markdown
+  de ese informe trae la tabla de tiempos por mitad y zona de cada jugador con los mismos 6 textos que la página
+  (24/24 iguales), y el resto del Markdown es idéntico byte a byte al de antes de la tarea.
+  (b) Orientación: con un informe asimétrico construido a mano (una celda con tiempo en cada cuadrante, con cuatro
+  valores distintos), cada una aparece en su sitio a ±1 px, medido en la página: mitad cercana (`y` < 10) abajo,
+  `x` = 0 a la izquierda, sin reflejar, y la red en el centro (`y` = 10). El mismo test falla si se invierte `x` o `y`
+  (control negativo anotado en el diario).
+  (c) Cambio de lado: con un informe en el que un jugador tiene 60 s en una mitad y 40 s en la otra, se ven las dos
+  mitades y sus tiempos (60 y 40), y la nota.
+  (d) Escala: una leyenda da el mínimo y el máximo en segundos y dice si la escala es común a los cuatro jugadores o
+  propia de cada uno; los dos extremos son valores de `grid_s` tal cual vienen en el JSON (elegidos, sin aritmética;
+  el diseño fija si el mínimo es 0 o el menor valor > 0) y el color no es una cifra que se enseñe; a más segundos,
+  color nunca más claro (comprobado sobre los colores pintados), y los valores se
+  pueden leer sin depender sólo del color.
+  (e) Sin datos: con `occupancy` en `null` (jugador ausente), ese jugador sale «No disponibles» con su motivo de
+  `missing`, sin una pista vacía que parezca un 0, y los demás se ven. Una rejilla que no mide `ny` × `nx` o con un
+  valor no numérico o negativo da el error de informe no válido, sin tablas a medias. Todos los informes válidos
+  que ya usan los tests de T-053 y T-276 (1.0 y 1.1) siguen abriéndose sin error con la validación nueva.
+  (f) Se abre desde `file://` con informes 1.0 y 1.1: 0 peticiones de red y 0 errores de consola en todos los casos
+  anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
+  Fuera: el dibujo del mapa en el Markdown (sólo van los tiempos), el de los golpes (T-277) y el del perfil acumulado
+  (T-265).
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
@@ -2682,6 +2761,61 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   admisión por coste máximo sigue discriminando: un control con coste máximo por encima del presupuesto queda
   `pending` con el `reason` de hoy; (d) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el
   diario; (e) sin relajar aserciones, sin `xfail`/`skip`/reintentos; gate verde y CI del PR en verde.
+- [x] T-278 — gpuq: estabilizar `test_el_trabajo_no_hereda_tarifa_ni_presupuesto` (fallo intermitente) (deps: —)
+  Alta (PO, 2026-12-20; clave de Jira SCRUM-167 creada con el visto bueno del usuario). CPU pura. Va primero en la
+  ampliación del sprint 25 porque puede tumbar las entregas de las demás tareas.
+  Hecho observado (2026-12-20, entregas del PR #211): `tests/test_gpuq_worker.py::
+  test_el_trabajo_no_hereda_tarifa_ni_presupuesto` falló en 2 de 4 gates completos con los carriles en marcha, siempre
+  como único fallo; el fichero solo pasó entero. Hipótesis sin verificar (no se guardó la traza): el test encola un
+  trabajo con `max_gpu_minutes: 1` y `minute_s=0.1` (tope de ~0,1 s de reloj real, lanzamiento incluido) y espera
+  `done/`, el patrón que T-232 y T-238 quitaron de SC7b y SC14 y que prohíbe la invariante «Topes de reloj real con
+  margen». Criterio, como T-232 y T-238, sin GPU ni red:
+  (a) causa confirmada y explicada en `docs/progress/T-278.md` con evidencia del trabajo fallido (`result.json`, traza
+  o log); si no es el tope, el arreglo va a la causa real (al código de `gpuq` si es suya);
+  (b) reproducción determinista: un test del gate con la condición inyectada (`lanzamiento_lento` de
+  `tests/gpuq_helpers.py` si es el tope) que falla con la fijación de `main` en 922abba (control negativo anotado en
+  el diario) y pasa con la nueva;
+  (c) si es el tope: tope ≥ 10× la duración máxima del trabajo medida con 4 procesos al 100 %;
+  (d) las aserciones del test no cambian: el trabajo sigue sin heredar `GPUQ_DAILY_BUDGET_EUR` y sí recibe
+  `GPUQ_JOB_ID`; sin `xfail`, `skip` ni reintentos;
+  (e) 50/50 en reposo y 50/50 con 4 procesos al 100 %, órdenes y salida en el diario;
+  (f) revisar los demás tests de `tests/test_gpuq_worker.py` que acotan un trabajo que no prueba el tope: el diario
+  lleva una tabla con su tope, su duración máxima medida con carga y la decisión. Se arreglan aquí sólo los que tengan
+  la misma causa, con (b)–(e) para cada uno; los que prueban el tope a propósito (p. ej. SC6) no se tocan;
+  (g) gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+- [x] T-285 — gpuq: tope TOTAL de gasto obligatorio y comprobación de importaciones en la imagen GPU (deps: T-278)
+  Alta (PO, 2026-12-20, a petición del usuario; clave de Jira SCRUM-170 creada con su visto bueno). Prioridad alta, en
+  el sprint 25 detrás de T-140.
+  CPU pura, sin red, pod ni gasto. Origen: diseño de T-140, «WASB 576×1024 en RunPod», apartado «Gasto» y SC-RP8.
+  Tiene que estar en `main` antes de construir la imagen con la que se entrene en el pod. Hoy `gpuq` tiene tope
+  diario obligatorio y semanal opcional, los dos se reinician, y ninguno limita el gasto acumulado.
+  Criterio, con tests del gate:
+  (a) `GPUQ_TOTAL_BUDGET_EUR` (`total_budget_eur` en `config.json`) es obligatorio, como la tarifa y el tope diario:
+  ausente, vacío, 0, negativo, no numérico, NaN o infinito → el worker no reclama nada, los pendientes quedan con
+  `budget_not_configured` y la CLI sale con 2. No hay valor por defecto en el código;
+  (b) la admisión suma el `eur` de todas las filas de `ledger.csv`, sin reinicio por día ni semana, más la misma
+  reserva que ya usa el tope diario. Con total 35 €, diario 14 € y 34 € repartidos en dos semanas anteriores: un
+  trabajo con reserva de 1,5 € queda `pending` con `reason: total_budget` y uno de 0,5 € se ejecuta. Un trabajo que
+  por sí solo supera el total queda con `exceeds_total_budget`. Los topes diario y semanal siguen actuando igual;
+  (c) un registro perdido no pone el gasto a cero: si `ledger.csv` falta, está vacío o sólo tiene la cabecera y en
+  `done/`, `failed/` o `cancelled/` hay algún trabajo con `gpu_minutes` > 0 en su `result.json`, o sin `result.json`
+  legible, el worker no reclama nada y el error nombra el ledger. Una cola nueva, o con sólo trabajos que no
+  llegaron a gastar (cancelados en `pending/`, `invalid_spec`, `spawn_error`), sí arranca;
+  (d) el tope llega a todos los sitios del diario: `config.json` al arrancar el pod (`sync_env_to_file`), aviso de
+  `docker/runpod_start.sh`, `configs/remote.env.example` (sin valor), gasto y tope totales en `gpuq status` (texto
+  y JSON), y `SECRET_ENV`: el trabajo no hereda la variable. Un pendiente bloqueado por el total no impide la parada
+  por inactividad;
+  (e) `docker/Dockerfile.gpu` importa `cv2`, `torch` y `mlflow` en un `RUN` posterior a todos los `pip install`, y un
+  fallo rompe la construcción (sin `|| true` ni `|| echo`); un test de texto en `tests/test_deploy_scripts.py` lo
+  fija. No exige CUDA, que no existe al construir;
+  (f) la invariante «El presupuesto de GPU falla cerrado» y ADR-016 recogen el tope total y (c). La documentación dice
+  que el ledger no cuenta el tiempo ocioso del pod, así que el tope se configura por debajo del máximo real: para
+  T-140, 14 €/día y 35 € en total frente a un máximo aprobado de 15 y 40;
+  (g) los tests de `gpuq` que ya existen sólo cambian para configurar el total, sin relajar aserciones ni añadir
+  `skip`, `xfail` o reintentos; gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
+  Fuera, a mano del usuario y con su visto bueno aparte: lanzar el workflow `gpu-image`, poner los topes en la
+  plantilla del pod, comprobar en la consola que el pod paró y desactivar la recarga automática de saldo. Esta tarea
+  no autoriza a descargar datos, arrancar el pod ni gastar.
 - [x] T-239 — gpuq: `stop_group` deja el trabajo en `running/` sin `result.json` si `killpg` da `EPERM` (deps: —)
   Alta (PO, 2026-12-09, SCRUM-133), propuesta de `docs/progress/T-232.md` (notas de T-232). Va antes que T-238: es un
   camino de seguridad del presupuesto.
@@ -2844,8 +2978,25 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - runbook (`GPU_EXECUTION.md`): cómo rotar las claves actuales (las de la imagen): borrar `ssh_host_keys/`,
     Stop/Start y aceptar la huella nueva una vez en el Mac, comparándola con la consola del pod.
 
-- [~] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
-  **Bloqueo (desarrollador, 2026-12-16):** implementado (simulador de saques, juez, bandas p99, (a), (c), (d), (e) en
+- [x] T-263 — Juez de línea del saque: dentro / fuera / dudoso para el bote del saque respecto al cuadro, con la homografía de una cámara (deps: T-020, T-111)
+  **Decisión del PO (2026-12-20): se reabre y se sustituye (b).** El bloqueo era una reformulación que tocaba al PO,
+  no a una persona. (a), (c), (d), (e), el juez, el simulador y las bandas p99 no cambian. La (b) de abajo mide la
+  cobertura sólo sobre los saques mal llamados (3–4 casos en 0–199, 17 y 34 en 0–999), que por selección son los
+  de error grueso del localizador. Lo que importa al producto es cuántas llamadas firmes («dentro» o «fuera») están
+  mal. Esto se decide conociendo ya las cifras de 0–999 (1/844 y 2/719 firmes mal; 4/954 y 17/954 sin datos), así que
+  no se valida con ellas, sino en semillas de reserva sin ninguna medida anotada:
+  - (b′) Semillas **2000–2999**, 30 fps, `Camera.default()`, `noise_px` 1 y 2 por separado, con las bandas ya
+    versionadas para cada ruido: llamadas firmes equivocadas ≤ 1 % de las firmes, y «sin datos» ≤ 3 % de los saques que
+    pasan la red. Una orden nueva de `scripts/experiments/serve_judge_eval.py` (p. ej. `reserve`) lo mide y acaba con
+    código ≠ 0 si no se cumple; va fuera del gate y QA la ejecuta.
+  - La cobertura de la antigua (b) en esas semillas, con su denominador, se anota en `docs/progress/T-263.md` sin
+    umbral, junto con cada firme equivocada (semilla y error en cm).
+  - Si no se cumple, no se tocan bandas, umbrales ni semillas: `[~]` con la cifra.
+  - Los tests de gate actuales siguen en verde sin cambiarlos. El fallo conocido del localizador (bote falso con poca
+    paralaje en el fondo lejano, semilla 173 con `noise_px` 2) queda declarado como límite en el docstring del juez.
+  **Resultado (b′), reserva 2000–2999 (desarrollador, 2026-12-20):** noise 1: firmes mal 0/824, sin datos 7/948;
+  noise 2: firmes mal 4/718 (0,56 %), sin datos 18/948 (1,90 %); pasa en los dos. Ver `docs/progress/T-263.md`.
+  **Bloqueo (histórico, resuelto arriba; desarrollador, 2026-12-16):** implementado (simulador de saques, juez, bandas p99, (a), (c), (d), (e) en
   verde); (b) pendiente de reformulación del PO (con bandas p99: 3/3 con noise 1 y 3/4 con noise 2 en 0–199; 94,1 % y
   94,1 % en 0–999; el mal llamado sin cubrir es un bote falso del localizador, no de la banda). Ver
   `docs/designs/T-263.md` («Decisiones») y `docs/progress/T-263.md`.
@@ -2869,7 +3020,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      en pista y la decisión «dentro», «fuera» o «dudoso», con una banda de duda igual al error de posición del bote
      medido en simulación (valor documentado en el diario).
   Criterio, semillas 0–199 de saques con `noise_px` 1 y 2: (a) ≥ 98 % de aciertos en los botes fuera de la banda;
-  (b) la banda cubre ≥ 95 % de los errores (botes mal llamados dentro de la banda / todos los mal llamados);
+  (b) [sustituida por (b′), arriba] la banda cubre ≥ 95 % de los errores (botes mal llamados dentro de la banda / todos los mal llamados);
   (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
   línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
   sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
@@ -2887,6 +3038,112 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   30000/1001 fps, y el test exige el primer y el último fotograma de cada clip dentro de ±1 del inicio − margen y del
   fin + margen. Los tests con ffmpeg real siguen la pauta de `tests/test_video.py` (en el CI nunca se saltan; en
   local sin ffmpeg, se saltan con motivo); (d) se prueba sin ffmpeg en el `PATH`.
+  **Pendientes de alta (PO, 2026-12-20, idea del usuario): marcar la jugada con un gesto.** Al acabar un punto, un
+  jugador levanta los dos brazos en V unos 3 s y la jugada queda como destacada, con su corte de vídeo desde el saque
+  hasta el fin. Origen: el competidor Padmi (<https://www.padmi.es/preguntas-frecuentes>), marketing sin verificar. Van
+  sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira por tarea y este paso no las crea: con su
+  clave en `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2. Prioridad media-baja, detrás de
+  T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-279
+  deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-280.
+  - **T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
+    T-026, T-264). CPU pura. Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
+    (hombros 5–6, codos 7–8, muñecas 9–10), pero `padel.sim` sólo genera un cuerpo de pie con los brazos abajo y
+    `PlayerTrack` guarda las cajas, no los keypoints. Alcance:
+    1. Simulador: pose de brazos por jugador y fotograma, apagada por defecto (sin ella, la salida de
+       `player_keypoints`, `make_frames` y `simulate_rally` no cambia en ninguna semilla).
+    2. Detector del gesto en un módulo nuevo de `src/padel/analytics/`, a partir de los keypoints de cada persona.
+    3. Atribución al último punto de T-022 acabado antes del gesto, dentro de un plazo configurable (10 s por defecto).
+       Un gesto con un rally en curso o fuera de plazo no marca nada y sale con su motivo. Varios gestos tras el mismo
+       punto dan una sola marca. El jugador es informativo: `null` si no se sabe; lo que se marca es la jugada.
+    4. JSON de destacados con el rally original y sus cortes, reutilizando `plan_clips` de T-264.
+
+    Escenario de medida: partidos 0–9 de T-026 (`build_match`, 25 fps, 100 rallies), con los cuatro jugadores presentes
+    también en las pausas y keypoints con ruido σ = 2 px y un 10 % perdido (`conf` 0). Los umbrales del detector se
+    ajustan sólo con los partidos 10–19. Tras 60 rallies hay un gesto (15 por jugador, 30 por mitad): empieza 0,5–4 s
+    después del fin, dura 2,5–4 s y el cuerpo está girado hasta ±45°. Los otros 40 no llevan gesto. Distractores, al
+    menos 20 de cada tipo: un solo brazo arriba 3 s; los dos arriba ≤ 1 s (remate, saque o celebración corta, también
+    durante el rally); manos en la cabeza 3 s; y una persona fuera de la pista con los brazos en V 3 s.
+    Criterio (umbrales fijados sin haber medido):
+    (a) Recall del gesto con eventos de la verdad: ≥ 29 de 30 en la mitad cercana y ≥ 27 de 30 en la lejana.
+    (b) Falsos positivos: ≤ 1 marca en los 10 partidos que no venga de un gesto verdadero, y 0 durante un rally.
+    (c) Rally correcto: con eventos de la verdad, el 100 % de los gestos detectados marca su rally; con los eventos
+    degradados de T-026 (b) (`rep` 0–4, media de las 5), ≥ 95 % de las marcas emitidas solapan el rally verdadero del
+    gesto y ningún otro.
+    (d) Oclusión, aparte: en los mismos 60 gestos, otro jugador tapa las muñecas (`conf` 0) 0,5 s seguidos → recall
+    total ≥ 54 de 60; tapadas todo el gesto → 0 marcas. El recall con 1 y 2 s tapados se anota sin umbral.
+    (e) Corte: con eventos de la verdad, cada destacado va del saque − margen al fin + margen a ±1 fotograma, sólo hay
+    cortes de las jugadas marcadas y el índice conserva el número del rally original. Se comprueba sobre el plan; el
+    corte con ffmpeg real, en un caso, con el vídeo de fotogramas numerados de T-264.
+    (f) Sin keypoints: «sin datos» con motivo, nunca «0 destacados». Salida determinista y serializable a JSON. Tests
+    nuevos < 20 s en el gate.
+    Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
+    perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
+    ajusta el escenario.
+  - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-030, T-033) #gpu #data #human. La
+    simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-030 exigen hoy keypoints: si
+    gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
+    Necesita a una persona: grabar dos sesiones con permiso de los jugadores, pidiéndoles el gesto, y anotar el inicio y
+    fin de cada gesto y su rally. Una sesión sirve para ajustar y la otra sólo para medir; la de medir tiene ≥ 60 min de
+    juego, ≥ 20 gestos en la mitad cercana y ≥ 20 en la lejana.
+    Criterio, en la sesión de medir: recall ≥ 90 % en la mitad cercana y ≥ 80 % en la lejana; ≤ 2 marcas falsas por
+    hora; ≥ 95 % de las marcas verdaderas en su rally. Se dan los recuentos y, aparte, el recall de los gestos con
+    alguna muñeca tapada. Si no se cumple, la función no se enciende por defecto y el diario da la cifra.
+
+  **Pendientes de alta (PO, 2026-12-20, idea del usuario): rankings semanales del club.** Padmi anuncia tres: más
+  metros, más puntos ganadores y golpe más fuerte (<https://www.padmi.es/blog/camaras-ia-pistas-padel>, marketing sin
+  verificar). Sin casilla por la misma razón que T-279 (clave de Jira). Se parte en dos: calcular la clasificación en
+  local (T-281) no necesita T-060 ni T-061; enseñarla al club (T-282), sí. T-281 va detrás de T-277 y delante de T-279:
+  es más barata y no depende de la pose, pero con partidos reales espera a los informes de T-033. Fuera del sprint 25.
+  **Groom (PO, 2026-12-21, fila 22b):** T-281 y T-279 son hoy el único trabajo de CPU listo del backlog fuera del sprint
+  (sus dependencias están en `[x]`). Lo único que les falta es la clave de Jira: con ella en `docs/harness/jira_map.json`
+  (`jira_sync.py record T-XXX SCRUM-NN`), pasan a su línea con casilla y entran en la siguiente ampliación o plan, primero
+  T-281 y después T-279.
+  - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
+    pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
+    código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
+    T-265 tampoco y rechaza claves nuevas, y su perfil agrega distancia pero no winners. Por eso la fecha la da el
+    usuario en el manifiesto; no se cambia el esquema del informe. Decisiones de producto:
+    1. **Semana:** ISO, de lunes 00:00 a domingo, en una zona IANA configurable (`Europe/Madrid` por defecto). Un
+       partido cuenta en la semana en que empieza. Su hora de inicio es obligatoria y lleva desfase UTC; sin ella, o sin
+       desfase, error con la etiqueta del partido. Nunca se usa la fecha del fichero.
+    2. **Métricas:** metros recorridos (T-011) y winners (T-267), cada una con dos tablas: **total** de la semana, sin
+       mínimo de partidos, y **ritmo** (metros por hora con posición; winners por cada 100 puntos detectados), con un
+       mínimo configurable de 2 partidos con dato. Así jugar más sólo da ventaja en la tabla de totales.
+    3. **«Golpe más fuerte» queda fuera.** Sólo hay «velocidad horizontal media estimada», no la de salida ni en 3D, y
+       un máximo semanal premia el mayor error de estimación. Se podrá proponer con ese nombre cuando haya un error
+       medido en vídeo real.
+    4. **Empates:** valores iguales en el JSON comparten puesto y el siguiente se salta (1, 1, 3); dentro del empate,
+       orden por nombre. No se redondea antes de comparar.
+    5. **`null`:** ese partido no cuenta ni en el numerador ni en el denominador de la métrica, y cada fila dice cuántos
+       partidos tienen dato. Quien no tiene ninguno sale aparte como «sin dato», y quien no llega al mínimo, como «por
+       debajo del mínimo»; nunca con 0.
+    6. **Identidad:** el nombre exacto que da el usuario por partido, como en T-265; no se reconoce a nadie por la
+       imagen. Dos grafías son dos personas, y el Markdown lista los nombres para que se vea.
+
+    Criterio. Verdad = cálculo independiente del test a partir de los JSON y del manifiesto; informes de `match_report`
+    de los partidos sintéticos 0–4 de T-026, con eventos de la verdad y `sides`, repartidos en 2 semanas entre ≥ 8
+    nombres inventados que cambian de P-id y de pareja:
+    (a) Las cuatro tablas de cada semana coinciden al 100 % con la verdad en puesto, valor, partidos jugados y partidos
+    con dato (enteros exactos; decimales con error relativo ≤ 1e-9).
+    (b) Semana correcta en el 100 % de estos inicios, hora de Madrid: domingo 23:59 y lunes 00:00; un inicio dado en UTC
+    que cae en otra semana en Madrid; los dos domingos de cambio de hora de 2026; y 2026-12-31 y 2027-01-03, ambos en
+    2026-W53. Un partido que empieza el domingo a las 23:30 y acaba el lunes cuenta en la primera semana.
+    (c) Casos fijos: empate de dos en cabeza (1, 1, 3); un partido sin winners (`null`) que no cambia el ritmo de ese
+    jugador; un jugador sin ningún dato; uno por debajo del mínimo; y uno que lidera el total pero no el ritmo.
+    (d) Error con la causa y sin escribir nada: fecha ausente, ilegible o sin desfase, zona desconocida, informe
+    repetido (mismo SHA-256) o jugador sin correspondencia.
+    (e) Cada cifra del Markdown es la del JSON redondeada. El orden del manifiesto no cambia ningún byte de la salida.
+    Ninguna salida menciona «golpe más fuerte» ni velocidades. Los tests de T-015 y T-265 siguen en verde. Tests nuevos
+    < 20 s en el gate.
+    Esto mide la agregación, no la precisión de los metros ni de los winners, que es la de T-011 y T-267. Los
+    manifiestos y clasificaciones con nombres reales no se suben al repo.
+  - **T-282 — Enseñar la clasificación semanal al club** (deps: T-281, T-060, T-061) #human. Fase F6. Publica nombres y
+    datos de jugadores, así que no empieza sin que el usuario decida: si hace falta consentimiento y cómo se recoge y se
+    retira; qué pasa con los menores; nombre real o alias; y quién la ve (los jugadores, el club o cualquiera).
+    Criterio mínimo, a completar con esa decisión: con dos clubes de prueba, 0 datos de un club visibles desde el otro y
+    0 sin autenticar; y lo que el usuario decida sobre consentimiento se prueba con un jugador que lo da, uno que no y
+    uno que lo retira.
+
 - [x] T-267 — Winners y errores por jugador a partir del fin de cada punto (deps: T-021, T-022)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con `padel.sim`. El PO puede afinar el criterio en el groom.
@@ -2951,6 +3208,42 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   golpes, rallies y puntos ausentes en `missing`) el texto no menciona golpes, rallies, winners ni errores, no tiene
   huecos («None», «nan», «{}», dobles espacios) y conserva las frases de distancia; (d) ninguna frase de velocidad
   sale sin «horizontal media estimada». Tests nuevos < 10 s en el gate.
+- [x] T-276 — Winners y errores en el resumen Markdown y en el reproductor web del informe (deps: T-267, T-053)
+  Alta (PO, 2026-12-20; clave de Jira SCRUM-165 creada con el visto bueno del usuario). CPU pura, sin descargas. El
+  número salta a T-276 porque los dos anteriores son provisionales en las propuestas A y B de T-039.
+  Es la tarea que el PO aceptó en el groom de T-267: el JSON 1.1 ya trae las cifras, pero no se ven. Toca
+  `report_md.py`, `web/report_player/` y sus tests; no toca `report.py`, `winners.py` ni el esquema.
+  Criterio:
+  (a) Con los informes de `match_report` de los partidos sintéticos 0–4 de T-026 (`build_match`, eventos de la
+  verdad, con `sides`), el Markdown lleva una tabla de winners y errores con 6 filas (P1–P4, T1, T2) y el 100 % de
+  sus celdas es igual al JSON; debajo, una nota con los puntos detectados, los atribuidos y los sin atribuir por
+  motivo, también iguales al JSON.
+  (b) El reproductor enseña la misma tabla y la misma nota: en el partido 0, cada celda es igual, como texto, a la
+  del Markdown; 0 errores de consola y 0 peticiones de red (tests `e2e`).
+  (c) Sin datos: con `rally(fps=25)` sin eventos, con un informe sin `sides` y con uno de esquema 1.0, Markdown y
+  reproductor dicen «No disponibles» con el motivo, sin ceros inventados, sin «None» y sin error.
+  (d) El resto del Markdown de los informes de hoy no cambia (igual línea a línea al quitar la sección nueva), y los
+  tests de T-015 y T-053 siguen en verde; sólo se amplían donde fijan el texto completo.
+- [x] T-277 — Colocación de golpes: dónde bota cada golpe de cada jugador (deps: T-021, T-026)
+  Alta (PO, 2026-12-20; clave de Jira SCRUM-166 creada con el visto bueno del usuario). CPU pura, sin descargas.
+  T-021 dice desde dónde golpea cada jugador, pero no adónde manda la pelota. Módulo nuevo en
+  `src/padel/analytics/` (p. ej. `placement.py`); consume los eventos de pelota y los golpes de T-021 y no toca
+  `shots.py`, `report.py` ni `sim.py` (llevarlo al informe sería otra tarea). La colocación de un golpe asignado es el
+  primer bote con posición tras él y antes del golpe siguiente, si ocurre en la mitad contraria y sin una pared antes;
+  si no, «sin colocación» con un motivo de una lista cerrada (volea del rival, red, pared directa, sin bote…), nunca
+  una posición inventada. Celda = 3 franjas de `zone_of` × 2 lados (x < 5 / x ≥ 5) de la mitad contraria; además,
+  cruzado o paralelo según si el lado (x) del bote es distinto o igual al del jugador al golpear. Sin alturas ni
+  velocidades nuevas.
+  Criterio, en `simulate_rally` semillas 0–99 a 25 fps con los auxiliares de `tests/shot_scenarios.py`; verdad =
+  la misma definición aplicada a `Rally.events` con el jugador verdadero (umbrales fijados sin haber medido):
+  (a) eventos de la verdad y jugadores sin ruido: jugador, celda y cruzado/paralelo correctos en ≥ 99 % de los golpes
+  con colocación verdadera, y 0 colocaciones en golpes que no la tienen;
+  (b) botes con ruido σ = 0,2 m y jugadores con ruido (2 px): celda correcta en ≥ 90 % de las colocaciones verdaderas;
+  (c) eventos degradados de T-026 (b) (partidos 0–9, `rep` 0–4, media de las 5): de las colocaciones emitidas, ≥ 90 %
+  con jugador y celda correctos; y se emite colocación en ≥ 70 % de los golpes conservados que la tienen;
+  (d) por jugador, suma de celdas + «sin colocación» por motivo = sus golpes asignados; los golpes sin asignar se
+  cuentan aparte; salida determinista y serializable a JSON. Tests nuevos < 20 s en el gate. Si el TL mide que un
+  umbral no es alcanzable, lo dice con la medida y el PO decide.
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
@@ -3123,6 +3416,50 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ADR que enmienda ADR-031 («`k1` se ajusta en `from_points`») y el invariante. Criterio añadido, medible en el
   escenario de (a): (d) en cada semilla 0–4, `|k1 devuelto + 0,45| ≤ 0,01`, y `H` y `k1` de la entrada iguales a una
   copia previa; con una cámara de `k1 = −0,97` y los clics de la semilla 0, nunca `ok` con `|k1| ≥ 0,9`.
+- [ ] T-283 — Pixelar en el vídeo exportado las caras de quien no quiere salir (deps: T-030, T-264) #gpu #data #human
+  Alta (usuario, 2026-12-20; clave de Jira SCRUM-168). Para más adelante: fuera del sprint 25. Idea vista en un
+  competidor que el usuario llama «Padelmi», probablemente Padmi (el de T-279 y T-281); que Padmi lo haga **no está
+  verificado**.
+  Acordado con el usuario:
+  - Cada jugador decide si sale. Si no quiere, su cara se pixela en todo vídeo o clip que se exporte o comparta,
+    incluidos los cortes de T-264. Sin una respuesta registrada, cuenta como «no quiere».
+  - La gente de fuera de la pista (público, pistas vecinas) se pixela siempre.
+  - Ante una identidad dudosa o un fallo del seguimiento, se pixela (falla cerrado).
+  - El pixelado es un paso posterior de la exportación (como `padel.clips`): la detección lee el vídeo original y el
+    análisis sólo su `detections.jsonl` (invariante «detect / analyze separados»: `analytics` nunca abre vídeo), así
+    que las estadísticas no cambian.
+  - Alcance explícito para el TL: (a) y (b) piden ampliar `padel.sim` con personas fuera de la pista y cabezas
+    proyectadas, apagado por defecto (como en T-279), sin cambiar la salida de los escenarios de hoy.
+  Etiquetas: `#gpu` por la detección en vídeo real; `#data` por las caras etiquetadas de (e); `#human` por las
+  decisiones sobre consentimiento y menores de abajo.
+  Criterio (umbrales fijados sin haber medido). Una cara está **cubierta** en un fotograma si ≥ 95 % del área de su
+  caja verdadera está pixelada en el fichero de salida; si no, está **expuesta**. Cuenta toda cara visible de quien debe
+  ir tapado. En simulación, la caja verdadera sale de la cabeza proyectada, nunca de la detección; (a)–(d) son CPU:
+  (a) Cobertura en `padel.sim`: rallies de las semillas 0–19 a 25 fps, 2 px de ruido y 10 % de detecciones perdidas, con
+  0, 1, 2 y 4 jugadores que no quieren salir y al menos 2 personas fuera de la pista: ≥ 99,9 % de las caras cubiertas y
+  ninguna expuesta 2 fotogramas seguidos.
+  (b) Casos difíciles, con los umbrales de (a) en cada uno: oclusión de un jugador por su compañero; cruces de
+  `player_scenarios` entre uno que quiere salir y otro que no, incluidos los que hoy intercambian identidades; y
+  pérdida del seguimiento de 0,2, 1 y 5 s. Si no se puede acotar dónde está una cara que debe ir tapada, se pixela el
+  fotograma entero o no se exporta el clip, con el motivo; nunca se exporta sin tapar.
+  (c) No vale taparlo todo: en rallies sin cruces, oclusiones ni pérdidas, la cara de quien sí quiere salir queda sin
+  pixelar en ≥ 90 % de sus fotogramas.
+  (d) Irreversible y sin fugas: el pixelado va en los píxeles del vídeo recodificado, no en una capa ni en metadatos, y
+  cada cara queda en ≤ 6×6 bloques de color uniforme. Dos originales que sólo difieren dentro de los bloques, con la
+  misma media, dan caras iguales al descodificar la salida (tolerancia del códec declarada en el diseño). La carpeta de
+  salida no contiene el original, un corte sin tapar ni su ruta, tampoco si la exportación falla a medias o falta el
+  fichero de consentimiento. Las estadísticas del partido son idénticas byte a byte con y sin pixelado.
+  (e) Vídeo real de nuestra cámara, con ≥ 1.000 caras visibles etiquetadas en ≥ 2 partidos distintos de los usados para
+  ajustar, y personas fuera de la pista: ≥ 99 % cubiertas y ninguna expuesta 3 fotogramas seguidos. El diario da las
+  cifras por grupo (jugadores, fuera de la pista) y las expuestas por causa, sin capturas ni nombres. Si no se cumple,
+  la función no se ofrece para compartir vídeos.
+  El registro de quién quiere salir y los vídeos originales quedan fuera del repo. Un detector de caras, si hiciera
+  falta, pasa por `license-auditor` y lo decide el usuario (modelo nuevo en producción).
+  Límites, que la exportación declara: pixelar la cara **no anonimiza** (quedan la ropa, el cuerpo, la forma de moverse,
+  el nombre si se muestra y la voz si el clip lleva audio); los reflejos de una cara en el cristal no están cubiertos
+  hasta que se midan; y lo ya compartido no se puede retirar de las copias de otros.
+  Decide el usuario antes de empezar (como en T-282): cómo se recoge y se retira el consentimiento, y qué pasa entonces
+  con los clips ya exportados; qué se hace con los menores; y si los clips compartidos llevan audio.
 
 
 ## F5 — Orquestación y tiempo real (en espera)

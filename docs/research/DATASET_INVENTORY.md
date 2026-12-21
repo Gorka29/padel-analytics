@@ -55,8 +55,11 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
   - cámara a 7,6 m de altura y 15,5 m detrás de los cristales (teleobjetivo lejano, perspectiva muy plana frente a
     una cámara de club);
   - pelota semiautomática (3000 fotogramas a mano + YOLOv8 en 3 rondas + revisión que sólo retira falsos
-    positivos); IoU entre anotadores 0,677 (pelota) y 0,826 (jugadores). Presencia de pelota: 82,5 % en F y
-    35,8 % en M (el paper da 64,19 % y 64,91 % para los vacíos de M; correcto 64,19 %);
+    positivos); IoU entre anotadores 0,677 (pelota) y 0,826 (jugadores). Presencia de pelota en el
+    rango etiquetado: 82,5 % en F (el clip entero) y 90,2 % en M (fotogramas [0, 21473): 19 320 de 21 408 imágenes).
+    El 35,8 % de M que se deduce del paper (19 320/53 953; da 64,19 % y 64,91 % para los vacíos de M; correcto
+    64,19 %) no es presencia real: las etiquetas de M se acaban en el fotograma 21472 (11,93 min) y los 32 480
+    siguientes no tienen ninguna caja (corregido por el PO el 2026-12-20, aprobado por el usuario);
   - posición = media de los dos tobillos proyectada con una homografía marcada a mano; la malla cubre de la red a
     cerca de la línea de saque contraria; ejes y origen de `location_m` no declarados; sin error declarado;
   - golpes etiquetados en ventanas alrededor del golpe (sirven para tipo, no para instante); keypoints de cabeza

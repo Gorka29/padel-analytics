@@ -17,7 +17,7 @@ SCANNED = [*sorted((ROOT / "docker").glob("*")), *sorted((ROOT / "scripts" / "pi
            EXAMPLE, WORKFLOW, ROOT / ".dockerignore"]
 SECRET_PATTERNS = [r"tskey-", r"rpa_", r"ghp_", r"github_pat_", r"AKIA", r"-----BEGIN .*PRIVATE KEY"]
 NEW_VARS = ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
-            "GPUQ_IDLE_STOP_MINUTES", "RUNPOD_API_KEY", "RUNPOD_POD_ID", "REMOTE_GPUQ")
+            "GPUQ_TOTAL_BUDGET_EUR", "GPUQ_IDLE_STOP_MINUTES", "RUNPOD_API_KEY", "RUNPOD_POD_ID", "REMOTE_GPUQ")
 
 
 @pytest.mark.parametrize("script", SHELL_SCRIPTS, ids=lambda p: p.name)
@@ -84,6 +84,88 @@ def test_sc21_dockerfile_instala_gpuq_sin_secretos():
     ignore = (ROOT / ".dockerignore").read_text().splitlines()
     for pat in ("configs/remote.env", ".env*", ".git", ".venv", "runs/", "datasets/", "*.mp4"):
         assert pat in ignore or pat.replace("*", "") in ignore, pat
+
+
+# -- T-285 SC14: la imagen comprueba sus importaciones al construir ----------------------------------------------
+def _instructions(text: str) -> list[str]:
+    """Instrucciones del Dockerfile: une las líneas que acaban en `\\` y descarta comentarios y blancos."""
+    out: list[str] = []
+    cur = ""
+    for raw in text.splitlines():
+        ln = raw.strip()
+        if not cur and (not ln or ln.startswith("#")):
+            continue
+        if ln.endswith("\\"):
+            cur += ln[:-1].strip() + " "
+            continue
+        out.append((cur + ln).strip())
+        cur = ""
+    if cur:
+        out.append(cur.strip())
+    return out
+
+
+def _check_import_run(ins: list[str]) -> None:
+    """AssertionError si no hay un `RUN` de importación de cv2, torch y mlflow, posterior a todo `pip install`
+    y que rompa la construcción si falla (sin `||`, `; true`, `set +e`; sin exigir CUDA)."""
+    pips = [i for i, s in enumerate(ins) if "pip install" in s]
+    assert pips, "el Dockerfile ya no instala nada"
+    runs = [i for i, s in enumerate(ins)
+            if s.startswith("RUN ") and re.search(r"\bimport\b", s)
+            and all(re.search(rf"\b{m}\b", s) for m in ("cv2", "torch", "mlflow"))]
+    assert runs, "falta el RUN que importa cv2, torch y mlflow"
+    i = runs[0]
+    assert i > max(pips), "el RUN de importación debe ir después de todo pip install"
+    for bad in ("||", "; true", "set +e", "is_available"):
+        assert bad not in ins[i], bad
+
+
+def _mutations(ins: list[str]) -> dict[str, list[str]]:
+    i = next(k for k, s in enumerate(ins) if s.startswith("RUN ") and "import cv2" in s)
+    trt = next(k for k, s in enumerate(ins) if "tensorrt" in s)
+
+    def with_run(new: str) -> list[str]:
+        return [*ins[:i], new, *ins[i + 1:]]
+
+    moved = [s for k, s in enumerate(ins) if k != i]
+    moved.insert(trt, ins[i])
+    return {
+        "antes_de_tensorrt": moved,
+        "con_or_true": with_run(ins[i] + " || true"),
+        "con_or_echo": with_run(ins[i] + " || echo x"),
+        "sin_mlflow": with_run(ins[i].replace("mlflow", "yaml")),
+        "fusionado_con_pip": [*ins[:trt], ins[trt] + " && " + ins[i].removeprefix("RUN "),
+                              *[s for k, s in enumerate(ins) if k > trt and k != i]],
+        "con_cuda": with_run(ins[i] + "; python -c 'import torch; torch.cuda.is_available()'"),
+    }
+
+
+def test_sc14_dockerfile_importa_cv2_torch_y_mlflow_tras_los_pip_install():
+    ins = _instructions(DOCKERFILE.read_text())
+    _check_import_run(ins)  # el real pasa
+    assert any(s.startswith("RUN pip install tensorrt") and "|| echo" in s for s in ins)  # fuera del criterio
+    assert any("gpuq --help" in s for s in ins)
+
+
+def test_sc14_las_variantes_mutadas_no_pasan():
+    ins = _instructions(DOCKERFILE.read_text())
+    for name, mutated in _mutations(ins).items():
+        try:
+            _check_import_run(mutated)
+        except AssertionError:
+            continue
+        pytest.fail(f"la variante «{name}» pasa la comprobación")
+
+
+def test_sc12_arranque_y_ejemplo_nombran_el_tope_total():
+    text = START.read_text()
+    head = text[:text.index("set -euo pipefail")]
+    assert "GPUQ_TOTAL_BUDGET_EUR" in head
+    loop = text[text.index("worker_supervisor()"):text.index("worker_supervisor &")]
+    assert "GPUQ_TOTAL_BUDGET_EUR" in loop and "presupuesto sin configurar" in loop and "ledger.csv" in loop
+    assert not re.search(r"GPUQ_TOTAL_BUDGET_EUR(:-|=)", text)
+    assert _example_vars()["GPUQ_TOTAL_BUDGET_EUR"] == ""
+    assert "sin reinicio" in EXAMPLE.read_text()
 
 
 def test_sc22_orden_de_arranque_y_supervisor_del_worker():

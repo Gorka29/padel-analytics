@@ -15,7 +15,7 @@ FAKE_SMI = str(Path(__file__).parent / "fakes" / "fake_nvidia_smi.py")
 
 def make_cfg(root: Path, **kw) -> QueueConfig:
     base = {"root": root, "minute_s": 0.1, "grace_s": 0.5, "poll_s": 0.02,
-            "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4.0}  # fmt: skip
+            "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4.0, "total_budget_eur": 1000.0}  # fmt: skip
     base.update(kw)
     return QueueConfig(**base)
 
@@ -38,6 +38,31 @@ def lanzamiento_lento(monkeypatch, lag_s: float = 0.3) -> None:
         return gate
 
     monkeypatch.setattr(w, "spawn_gated", lento)
+
+
+def reloj_adelantado(monkeypatch, lag_s: float) -> None:
+    """Latencia de lanzamiento virtual: cada `spawn_gated` adelanta `lag_s` s el reloj monotónico del worker, sin esperar."""
+    import padel.gpuq.worker as w
+
+    offset = [0.0]
+
+    class RelojAdelantado:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        @staticmethod
+        def monotonic() -> float:
+            return time.monotonic() + offset[0]
+
+    real = w.spawn_gated
+
+    def adelantado(*a, **kw):
+        gate = real(*a, **kw)
+        offset[0] += lag_s
+        return gate
+
+    monkeypatch.setattr(w, "time", RelojAdelantado())
+    monkeypatch.setattr(w, "spawn_gated", adelantado)
 
 
 def alive(pid: int) -> bool:

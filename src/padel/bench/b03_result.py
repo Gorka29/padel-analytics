@@ -1,4 +1,4 @@
-"""B-03: puntuación de los candidatos guardados y fila de resultado (T-140, ADR-036). CPU: sin vídeo ni torch.
+"""B-03: puntuación de los candidatos guardados y fila de resultado (T-140, ADR-038). CPU: sin vídeo ni torch.
 
 `predict` (GPU) escribe candidatos por fotograma; aquí se elige la pelota (cruda o con tracker), se fijan los umbrales en
 la validación del partido de entrenamiento y se puntúa el partido de test. Estado del resultado con la misma taxonomía

@@ -1,4 +1,4 @@
-"""Caché, `probe` y entrenamiento por tramos de B-03 (T-140, ADR-036). `torch`, OpenCV, Ultralytics y MLflow son perezosos.
+"""Caché, `probe` y entrenamiento por tramos de B-03 (T-140, ADR-038). `torch`, OpenCV, Ultralytics y MLflow son perezosos.
 
 - `cache`: una pasada secuencial con OpenCV por clip → JPEG q95 a 1 280 px de ancho, cortes de plano y fondo mediano.
 - `probe` (`probe/v2`): mide memoria reservada y tiempo por ejemplo con micro-lotes de {16, 8, 4, 2} y elige el mayor

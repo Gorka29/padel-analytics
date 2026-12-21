@@ -16,6 +16,9 @@ RUN pip install -e ".[gpu,mlops]" \
     && gpuq --help >/dev/null
 # TensorRT (exportación FP16 de los modelos, T-035)
 RUN pip install tensorrt==10.3.0 || echo "TensorRT no disponible para esta plataforma"
+# T-285: las importaciones que usa el entrenamiento se comprueban al construir (sin CUDA: no hay GPU aquí);
+# un fallo rompe la construcción, sin `|| true`.
+RUN python -c "import cv2, torch, mlflow; print('imports ok', cv2.__version__, torch.__version__, mlflow.__version__)"
 COPY docker/runpod_start.sh /usr/local/bin/runpod_start.sh
 RUN chmod +x /usr/local/bin/runpod_start.sh
 CMD ["/usr/local/bin/runpod_start.sh"]

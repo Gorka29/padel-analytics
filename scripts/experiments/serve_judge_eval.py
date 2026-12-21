@@ -12,6 +12,11 @@ Uso (CPU, ~0,07 s por saque):
         `EventParams(drag_k=BALL_DRAG_K)`), 3 outliers de 25 px por saque y oclusión de la red al 50 %.
     .venv/bin/python -u scripts/experiments/serve_judge_eval.py nearest
         Comparación sesgada: el bote tomado del fotograma más cercano al bote verdadero + homografía.
+    .venv/bin/python -u scripts/experiments/serve_judge_eval.py reserve
+        Criterio (b′) en las semillas de reserva 2000-2999 con `noise_px` 1 y 2 y las bandas versionadas: firmes
+        equivocadas ≤ 1 % y «sin datos» ≤ 3 % en cada ruido; imprime cada firme equivocada. Código de salida 0 si
+        pasan los dos ruidos, 1 si no, 2 si el generador falla. Se ejecuta una vez con el código terminado; no se
+        repite tras cambiar lo medido (ver el diseño).
 """
 
 import sys
@@ -28,6 +33,7 @@ from serve_scenarios import (
     evaluate,
     make_calib,
     measure_bands,
+    reserve_failures,
     roundup_mm,
     score,
     series,
@@ -46,6 +52,7 @@ from padel.tracking.ball_events import EventParams
 
 CAL_SEEDS = range(1000, 1200)
 EVAL_SEEDS = range(200)
+RESERVE_SEEDS = range(2000, 3000)  # reserva de (b′): sólo las lee `reserve`
 
 
 def fmt(m: Metrics, label: str) -> str:
@@ -79,6 +86,37 @@ def cmd_wide() -> None:
     """(b) y el resto en las semillas 0-999 (sin umbral): denominadores mayores que en 0-199."""
     for noise, bands in ((1.0, SERVE_BANDS_NOISE1), (2.0, SERVE_BANDS_NOISE2)):
         print(fmt(evaluate(range(1000), bands, noise), f"0-999 noise_px {noise:g}"), flush=True)
+
+
+def _cm(v) -> str:
+    return "—" if v is None else f"{v:+.1f}"
+
+
+def cmd_reserve() -> None:
+    """(b′), SC10: semillas de reserva 2000-2999. Sale con código 1 si algún ruido no cumple."""
+    failed = False
+    for noise, bands in ((1.0, SERVE_BANDS_NOISE1), (2.0, SERVE_BANDS_NOISE2)):
+        try:
+            m = evaluate(RESERVE_SEEDS, bands, noise)
+        except Exception as exc:  # fallo del generador: no se salta la semilla (pregunta al TL)
+            print(f"ERROR del generador con noise_px {noise:g}: {exc!r}", flush=True)
+            raise SystemExit(2) from exc
+        print(fmt(m, f"noise_px {noise:g}"))
+        print(f"  firmes equivocadas {m.n_firm_wrong}/{m.n_firm_all} = "
+              f"{100 * m.n_firm_wrong / m.n_firm_all if m.n_firm_all else float('nan'):.2f} %  (de ellas net firmes "
+              f"{m.n_net_firm})")
+        print(f"  sin datos {m.n_nodata}/{m.n_nonnet} = {100 * m.nodata:.2f} %  no-net «red» {m.n_nonnet_net}")
+        if m.firm_wrong:
+            print("  semilla mitad verdad->decisión línea     d_verd d_juzg   dx    dy   |e|  (cm)")
+            for e in m.firm_wrong:
+                print(f"  {e['seed']:6d} {e['half']:5s} {e['truth']}->{e['decision']:5s} {e['line']!s:8s} "
+                      f"{_cm(e['true_signed_cm']):>7s} {_cm(e['judged_signed_cm']):>7s} {e['dx_cm']:+6.1f} "
+                      f"{e['dy_cm']:+6.1f} {e['err_cm']:5.1f}")
+        fails = reserve_failures(m)
+        print("  PASA" if not fails else "  NO PASA: " + "; ".join(fails), flush=True)
+        failed |= bool(fails)
+    if failed:
+        raise SystemExit(1)
 
 
 def _net_polygon(cam: Camera) -> np.ndarray:
@@ -178,7 +216,7 @@ def cmd_nearest() -> None:
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     fn = {"calibrate": cmd_calibrate, "eval": cmd_eval, "stress": cmd_stress, "nearest": cmd_nearest,
-                                    "wide": cmd_wide}.get(cmd)
+                                    "wide": cmd_wide, "reserve": cmd_reserve}.get(cmd)
     if fn is None:
         raise SystemExit(__doc__)
     fn()
