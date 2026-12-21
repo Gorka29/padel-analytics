@@ -1408,7 +1408,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   avanzan en cuanto el usuario lance el bucle con `--allow gpu,data` (T-140 lleva `#gpu #data` y el bucle la aparta si
   falta cualquiera de las dos; las etiquetas siguen, porque el resto sí usa el PC y los datos de PT100). El
   visor T-273 sale de detrás de T-140 y entra en el sprint 25.
-- [ ] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
+- [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
   ejecuta en local (Mac o `pc3080`); la forma (página estática como `web/report_player/` alimentada por un JSON, u

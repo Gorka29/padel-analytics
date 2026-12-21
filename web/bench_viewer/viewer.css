@@ -1,0 +1,127 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 1rem auto;
+  max-width: 70rem;
+  padding: 0 1rem;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.swatch.gt {
+  background: #1faa3a;
+}
+
+.swatch.pred {
+  background: #e02424;
+  margin-left: 1rem;
+}
+
+#error {
+  border: 1px solid #b00020;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  color: #b00020;
+  background: rgba(176, 0, 32, 0.08);
+}
+
+#stage {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+
+#video {
+  display: block;
+  max-width: 100%;
+  background: #000;
+  object-fit: contain;
+}
+
+#layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#layer .ball {
+  position: absolute;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid;
+}
+
+#layer .box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid;
+}
+
+#layer .gt {
+  border-color: #1faa3a;
+}
+
+#layer .pred {
+  border-color: #e02424;
+}
+
+#status {
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  border-bottom: 1px solid rgba(128, 128, 128, 0.4);
+  padding: 0.25rem 0.6rem;
+  text-align: right;
+}
+
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+
+tbody tr {
+  cursor: pointer;
+}
+
+tbody tr:hover,
+tbody tr.selected {
+  background: rgba(128, 128, 128, 0.2);
+}

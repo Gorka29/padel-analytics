@@ -884,3 +884,39 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar el mapa de `player.js`/`player.css` y sus tests e2e; la tabla de tiempos del Markdown
   y de la página no depende de él.
 - **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-284.md`.
+
+## ADR-037 — Visor de benchmark de detección: clasificación en Python, página estática que sólo presenta y salida fuera del árbol versionado (T-273)
+
+- **Estado:** aceptada (diseño T-273, 2026-12-21). (Si al integrar `main` el número está ocupado, se renumera; la
+  rama de T-140 trae su propio ADR-036, que también tendrá que renumerarse.)
+- **Contexto:** se quiere mirar fotograma a fotograma en qué falla un detector de pelota (B-03) y, con cajas, uno de
+  jugadores (B-01), sobre vídeos de PT100 que son `research_only` (fotogramas de TV): nada por fotograma puede entrar
+  en el repo. La regla de fallo ya existe (`padel.bench.ball`, `d ≤ τ` normalizada a 1080p) y la lista tiene que casar
+  exactamente con `ball_counts`. El lector de `*_ball.json` de T-140 (`bench/pt100_ball.py`) vive sin mergear.
+- **Decisión:**
+  - Dos piezas: un generador Python `padel.bench.viewer` (`python -m padel.bench.viewer`, stdlib + numpy) que lee GT
+    (`detections.jsonl` o `*_ball.json`) y predicción (`detections.jsonl`, el contrato de `bench run`), alinea como
+    `bench score`, clasifica cada fotograma a cada τ y escribe un JSON columnar de esquema cerrado
+    (`padel-bench-viewer/v1`); y una página estática `web/bench_viewer/` como la de ADR-029 (sin red, sin build,
+    ficheros por selector, vídeo por `blob:`) que dibuja con `<div>` y sólo presenta.
+  - Las τ se fijan al generar (por defecto 4, 8 y 15; inicial 8); la página elige entre ellas. Ninguna regla en JS.
+  - Fotograma → tiempo con el `fps` de la cabecera; salto al centro del fotograma, `(k + ½)/fps`; centro de píxel en
+    `(u, v) = (j, i)`; escala a la caja de contenido del `<video>`; proporción distinta (> 1 %) → error.
+  - La salida se escribe sólo fuera de todo repo git o en una ruta que git ignora (`check-ignore` sin `--no-index`);
+    sin git, rechazo. Sin rutas absolutas, hora ni host: misma entrada, mismos bytes.
+  - Lector de `*_ball.json`: copia privada y provisional en el visor con las reglas de T-140 al pie de la letra; al
+    mergear T-140 el único lector es `pt100_ball.load_ball` y ese PR quita la copia (un test de la API pública del
+    visor, con resultados escritos a mano, prueba que no cambia nada).
+- **Alternativas descartadas:** clasificar en JS (segunda copia de la regla, fuera del gate); ampliar
+  `web/report_player/` (su contrato es ser espejo del Markdown del informe, ADR-029); servir con `http.server` (T-033);
+  vídeo anotado en Python con OpenCV o ffmpeg (escribe píxeles de PT100 y mete OpenCV fuera de `detection/`); HTML
+  autocontenido con los datos dentro (copia la página en cada salida); canvas o SVG para dibujar (canvas no se
+  inspecciona en el DOM y permite sacar píxeles; SVG pide la URI `http://www.w3.org/2000/svg`, ADR-036); importar o
+  copiar `pt100_ball.py` con su nombre (choca con la rama de T-140); subcomando en `cli.py` (también lo toca T-140).
+- **Consecuencias:** cambiar de τ fuera de las generadas obliga a regenerar el JSON; el supuesto «vídeo de fps
+  constante que empieza en el fotograma 0» no se puede comprobar desde la página; los e2e (Playwright, extra `e2e`)
+  no corren en CI, como los de ADR-029; las predicciones de T-140 sólo se abren si se escriben en `padel-detections`
+  v1.
+- **Cómo revertirla:** borrar `padel/bench/viewer.py`, `web/bench_viewer/` y sus tests; nada del análisis ni del
+  benchmark depende de ellos.
+- **Evidencia:** escenarios SC1–SC13 de `docs/designs/T-273.md`.

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Visor de benchmark de detección</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="viewer.css">
+  <script src="viewer.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Visor de benchmark de detección</h1>
+    <div class="pickers">
+      <label>Resultado (JSON de <code>padel.bench.viewer</code>) <input type="file" id="data-file" accept=".json,application/json"></label>
+      <label>Vídeo <input type="file" id="video-file" accept="video/*,.webm,.mp4"></label>
+      <label>Tolerancia τ (px de 1080p) <select id="tau" disabled></select></label>
+    </div>
+    <p class="legend"><span class="swatch gt"></span> GT (verde) <span class="swatch pred"></span> predicción (rojo)</p>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <div id="stage">
+    <video id="video" controls preload="auto"></video>
+    <div id="layer" data-frame=""></div>
+  </div>
+  <p id="video-error" hidden>No se puede reproducir el vídeo</p>
+  <p id="status" aria-live="polite"></p>
+  <section id="summary" hidden>
+    <p id="counts"></p>
+    <p id="not-evaluated"></p>
+    <p class="note" id="note"></p>
+  </section>
+  <table id="failures" hidden>
+    <thead><tr><th>Clase</th><th>Fotograma</th><th>Tiempo (s)</th><th>Distancia (px 1080p)</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</body>
+</html>
