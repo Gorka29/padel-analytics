@@ -57,6 +57,7 @@ Procedencia (trazable sin versionar el correo):
 | supervision 0.32.3 | MIT | PyPI | Sí |
 | trackers 2.7.1 | Apache-2.0; partes adaptadas de OC-SORT, BoT-SORT, Deep-OC-SORT y TrackEval (MIT, sin sus textos) | LICENSE + cabeceras (T-105) | Sí, sin el extra `reid` |
 | reid 0.1.0 (extra de trackers) | Apache-2.0 (código); encoder por defecto entrenado con MOT17 (**CC BY-NC-SA 3.0**) | README + catálogo (T-105) | **No** sus pesos por defecto |
+| trackeval 1.0.dev1 (repo oficial JonathonLuiten/TrackEval fijado por SHA `12c8791b303e0a0b50f753af204249e622d0281a`, no el fork de PyPI `kovalp/TrackEval`) | MIT © 2020 Jonathon Luiten | LICENSE instalado + clasificador MIT + `direct_url.json` (T-136, 2026-12-21) | Sí, pero sólo como oráculo de tests en el extra `[bench]`: nunca en `[project.dependencies]` ni importado desde `src/` |
 | ByteTrack | MIT | LICENSE | Sí |
 | BoT-SORT | MIT | LICENSE | Sí |
 | boxmot 26.0.0 | AGPL-3.0 | PyPI | No (SaaS) |
@@ -125,7 +126,7 @@ clasificadores cuando el campo `License` está vacío, es `UNKNOWN` o es un text
 licencia se clasifica por reglas en este orden: `agpl`, `nc`, `pml`, `unknown`, `gpl` (LGPL no cuenta), `permissive`
 (MIT, BSD, Apache, ISC, PSF, Zlib, 0BSD, CC0, Unlicense, MPL-2.0, LGPL, LLVM-exception, HPND) y `unrecognized`. Con
 `OR` vale el término más favorable; con `AND`/`WITH`, el peor. En producción sólo pasa `permissive` (falla cerrado:
-una licencia no reconocida se añade al patrón o pide excepción). Los extras (`gpu`, `mlops`, `dev`, `e2e`) sólo emiten
+una licencia no reconocida se añade al patrón o pide excepción). Los extras (`gpu`, `mlops`, `dev`, `e2e`, `bench`) sólo emiten
 `AVISO`; Ultralytics sale con la nota de ADR-006 (aceptada en T-153: sólo fase personal). Código de salida: 0 bien, 1 paquete prohibido, 2
 fallo de la herramienta.
 
@@ -167,3 +168,25 @@ El resto de la salida (producción: `llvmlite`, `numba`, `numpy`, `scipy`, todos
 instalado»; extra `dev` `OK`) no cambia. Revisión de `license-auditor` del 2026-12-16: OK.
 `playwright` 1.66.0 (Apache-2.0) y `greenlet` 3.5.6 (MIT AND PSF-2.0) confirmados en los metadatos; la rueda trae
 Node.js (MIT) y el driver (Apache-2.0) con sus avisos; la salida de `license_gate.py` reproducida es real.
+
+## Dependencias de benchmark (T-136)
+
+Extra nuevo `bench = ["trackeval @ git+https://github.com/JonathonLuiten/TrackEval.git@<sha40>"]` (decisión del
+usuario 2026-12-12, opción A) para comparar `padel.bench.tracking` con TrackEval. Es un oráculo de tests: queda fuera
+de `[project.dependencies]`, de `dev` y de la imagen de producción, `src/` no lo importa y `license_gate.EXTRAS` lo
+lista. Veredicto de `license-auditor` (2026-12-21): permitido, sólo en `[bench]`.
+
+| Componente | Versión | Licencia | Notas |
+|---|---|---|---|
+| `trackeval` (repo oficial JonathonLuiten/TrackEval, commit `12c8791b303e0a0b50f753af204249e622d0281a`) | 1.0.dev1 | MIT © 2020 Jonathon Luiten | Campo `License` de los metadatos vacío; la licencia sale del `LICENSE` instalado y del clasificador MIT. Requiere sólo `numpy` y `scipy` (ya auditados): sin paquetes nuevos |
+
+Los tests ponen y retiran en memoria `np.float = float` y `np.int = int` (numpy 2 los quitó); no se edita ni se copia
+código de TrackEval. Si algún día se copia, hay que conservar el aviso de copyright. Procedencia: repositorio
+oficial, commit fijado (`direct_url.json`: `commit_id` = `requested_revision`); no es el fork de PyPI
+`kovalp/TrackEval`. Sin pesos ni datos. No es asesoría legal.
+
+Línea real de `license_gate.py` en el CI del PR #230 (`test (3.11)` y `test (3.13)`):
+
+```
+trackeval | 1.0.dev1 | MIT License | pip-licenses | extra:bench | OK
+```

@@ -118,7 +118,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-010 — Métricas de tracking reimplementadas, no TrackEval como dependencia
 
-- **Estado:** aceptada provisionalmente (T-130); se revisa con la comparación cruzada (T-136).
+- **Estado:** aceptada (T-136, 2026-12-21: comparación cruzada hecha; ver «Actualización T-136 (2026-12-21, hecha)»).
 - **Contexto:** el protocolo pide HOTA/IDF1 «con TrackEval» (MIT). El paquete de PyPI `trackeval` lo publica
   un fork (`kovalp/TrackEval`), arrastra OpenCV y pycocotools, y su instalación en el entorno de desarrollo
   quedó pendiente de decisión humana.
@@ -140,6 +140,19 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   `docs/progress/T-136.md`). ADR-010 sigue **«aceptada provisionalmente»**: no hay extra `[bench]`, referencia
   congelada ni comprobación en el CI. El mecanismo descrito queda pendiente de lo que decida el PO (SC1–SC6 de
   `docs/designs/T-136.md` no se han cumplido).
+- **Actualización T-136 (2026-12-21, hecha):** el PO decidió la opción (a): `tests/trackeval_oracle.py` restaura
+  `np.float`/`np.int` sólo si faltan y los quita al terminar; no se toca el código de TrackEval. El extra `[bench]`
+  (TrackEval@12c8791b, MIT, sin paquetes nuevos), la referencia congelada `tests/data/trackeval_t136.json` y el
+  recálculo en el CI (`PADEL_REQUIRE_TRACKEVAL=1`) existen. HOTA, DetA, AssA, LocA, IDF1, MOTA, IDSW y Frag coinciden
+  con TrackEval con diferencia 0 en las secuencias S1–S3b (perfecta, intercambio de ids, huecos + ruido, y su
+  versión en cajas). Diferencias: **D4 (accidente nuestro, corregido):** `identity` y `block_parts` aceptaban
+  `sim ≥ 0,5 − eps` y `Identity` de TrackEval usa `sim ≥ 0,5`; con `sim = nextafter(0,5, 0)` el IDF1 era 1 frente a 0.
+  Ahora se alinean (CLEAR y HOTA sí llevan eps en los dos). **Deliberadas:** sin GT (S4b, S4c) nuestras HOTA, DetA,
+  AssA, LocA, IDF1, IDP, IDR, MOTA y MOTP son NaN y TrackEval da 0 (LocA 1; MOTA 0, no −FP: `CLEAR.eval_sequence`
+  sale antes de calcular los campos finales); MOTP sin ningún TP (S4a) es NaN frente al 0 de TrackEval. Estado:
+  **aceptada**. Comprobado en el CI del PR #230 (ejecución 50815313768): `test (3.11)` y `test (3.13)` en Linux
+  ejecutan los tests vivos de TrackEval con `PADEL_REQUIRE_TRACKEVAL=1`, 4317 passed, 1 skipped (el salto ya existía
+  en `main`: 4280 passed, 1 skipped).
 
 ## ADR-011 — Base tecnológica: **opción D (pipeline modular propio combinando componentes) + E donde haga falta**
 
