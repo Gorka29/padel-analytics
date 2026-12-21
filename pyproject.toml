@@ -28,6 +28,10 @@ dev = ["pytest>=8", "pytest-xdist>=3.6,<4", "ruff>=0.17,<0.18", "pip-licenses>=5
 # Tests de navegador del reproductor web (T-053); sólo pruebas, nunca en `dependencies`
 e2e = ["playwright>=1.49,<2"]
 
+# Oráculo de tests de la comparación con TrackEval (T-136, ADR-010); sólo pruebas, nunca en `dependencies`.
+# Repositorio oficial (MIT) fijado por SHA: cabeza de `master` el 2026-12-17 (sonda). No el fork de PyPI.
+bench = ["trackeval @ git+https://github.com/JonathonLuiten/TrackEval.git@12c8791b303e0a0b50f753af204249e622d0281a"]
+
 [project.scripts]
 padel = "padel.cli:main"
 gpuq = "padel.gpuq.cli:main"
@@ -41,6 +45,7 @@ addopts = "-q -n auto --dist worksteal --durations=30"
 markers = [
     "gpu: necesita GPU NVIDIA y los extras [gpu]",
     "e2e: tests end-to-end con Playwright (dashboard)",
+    "trackeval: necesita el extra [bench] (TrackEval) salvo que falte; con PADEL_REQUIRE_TRACKEVAL=1 falla (T-136)",
 ]
 
 [tool.ruff]
