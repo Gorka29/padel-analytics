@@ -796,6 +796,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
 - **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
   siguen siendo válidos porque declaran su host.
+- **Enmienda (2026-12-21, T-140): `wasb@576x1024` del pliegue FM se entrena en RunPod. Propuesta: sin efecto hasta el
+  `HUMAN-DECISION` del usuario en el PR** (es la misma decisión que la enmienda de ADR-015, que fija datos, gasto y
+  ejecución).
+  - **Qué cambia:** de B-03 (T-140), sólo el entrenamiento de `wasb@576x1024` en FM sale de `pc3080` y va a un pod de
+    RunPod (`--host runpod`, `TRAIN_HOST`). Sigue valiendo para B-03 todo lo demás de este ADR: el resto de modelos, y la
+    evaluación de todos (también la de `wasb@576x1024`, que se hace en `pc3080` con los pesos traídos del pod), siguen en
+    `pc3080`; B-01 también.
+  - **Por qué:** una sonda anterior midió 14 949 MB de VRAM con lote 8 a 576×1024 (diseño de T-140), más que los 10 GB de la 3080.
+  - **Resultado:** declara `host: runpod` para ese entrenamiento y el gasto de `ledger.csv`; el resto conserva
+    `eur_per_gpu_hour = 0`.
+  - **Cómo revertirla:** entrenarlo en `pc3080` con el lote que quepa (`TRAIN_HOST` a `pc3080`).
 
 ## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
 
@@ -905,6 +916,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
   `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
 - **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.
+
 ## ADR-036 — Vistas gráficas en el reproductor web: excepción declarada a «lo presenta como `report_markdown`» (T-284)
 
 - **Estado:** aceptada (diseño T-284, 2026-12-21). (Si al integrar `main` el número está ocupado, se renumera.)

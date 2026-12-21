@@ -236,7 +236,7 @@ def check_frame_counts(n_cache: int, gt_check: dict[str, Any], val_idx, *, fold:
     (`n_frames_gt`: p. ej. 45 934 en FinalF_1) o, en el pliegue FM con la validación por defecto, si los índices de
     validación no son los fijos de FM. Un vídeo decodificado con otro recuento daría otra validación sin avisar."""
     want = gt_check.get("n_frames_gt")
-    if not isinstance(want, int) or isinstance(want, bool):
+    if type(want) is not int:
         raise ValueError("el gt_check no trae `n_frames_gt`")
     if int(n_cache) != want:
         raise ValueError(f"la caché tiene {n_cache} fotogramas y el gt_check aprobó {want}: otro decodificado del vídeo")
