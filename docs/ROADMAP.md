@@ -1401,19 +1401,37 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   postproceso dos umbrales de confianza (estricto para cinemática, laxo para cobertura) y da las dos filas.
   Licencia: la ficha `.card.json` de todo modelo entrenado con fotogramas de PT100 lo marca `research_only`
   (fotogramas de TV, `LICENSE_AUDIT.md`), aunque las etiquetas sean CC-BY-4.0.
-- [ ] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-140) #data
+  **Groom (PO, 2026-12-21, fila 22b): no se parte.** Lo que queda de CPU en el diseño (tareas 12g y 12a–12d: `predict`
+  reanudable, rango etiquetado en `score`, `train` y `predict`, copia de ficheros en la carpeta del modelo) se queda dentro
+  de T-140: modifica código que sólo existe en la rama `task/T-140-detector-pelota-b03`, sin mergear y en uso con el PC, y
+  una tarea nueva no puede llevar commits `T-140:` (`verify_task.py`) ni tiene clave de Jira. Esas subtareas no usan el PC:
+  avanzan en cuanto el usuario lance el bucle con `--allow gpu,data` (T-140 lleva `#gpu #data` y el bucle la aparta si
+  falta cualquiera de las dos; las etiquetas siguen, porque el resto sí usa el PC y los datos de PT100). El
+  visor T-273 sale de detrás de T-140 y entra en el sprint 25.
+- [ ] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
   ejecuta en local (Mac o `pc3080`); la forma (página estática como `web/report_player/` alimentada por un JSON, u
-  otra) la decide el TL. Criterio:
-  (a) dado un vídeo local, la GT de pelota (formato que lee `padel.bench.pt100`) y las predicciones de un resultado
-  de `bench run`, reproduce el vídeo y dibuja en cada fotograma la pelota de la GT en verde y la predicha en rojo;
-  si la entrada trae cajas de jugadores (GT y predicción), también las dibuja; abre sin red;
+  otra) la decide el TL.
+  **Groom (PO, 2026-12-21, fila 22b; sustituye a «deps: T-140» y a la etiqueta `#data`):** el visor deja de esperar a
+  T-140. (a)–(d) se prueban sólo con `padel.sim` y vídeo sintético, sin GPU, sin el PC y sin descargar nada; lo único
+  que necesitaba T-140 era el antiguo (e) (uso real con su mejor modelo), que deja de condicionar el cierre: el visor es
+  una herramienta para que una persona mire los fallos, y ese primer uso lo hace el usuario cuando T-140 acabe. Así, cuando
+  B-03 dé su mejor modelo, el visor ya está en `main`. El código de B-03 (`bench/pt100_ball.py`, `bench/b03*.py`) sigue en
+  la rama de T-140 sin mergear: el visor no lo importa ni toca esos ficheros (el TL decide cómo leer `*_ball.json` sin
+  chocar con esa rama). Nota para el TL (revisión de #224): con `bench/pt100_ball.py` habrá dos lectores de `*_ball.json`
+  cuando se mergee T-140; el diseño de T-273 dice cuál queda como único lector tras ese merge o da de alta en el backlog
+  la tarea de unificarlos. No amplía el criterio. Criterio:
+  (a) dado un vídeo local, la GT de pelota (la de `padel.sim` y el formato `*_ball.json` de PT100, versión 17020011) y
+  las predicciones de un resultado de `bench run` (T-137), reproduce el vídeo y dibuja en cada fotograma la pelota de la
+  GT en verde y la predicha en rojo; si la entrada trae cajas de jugadores (GT y predicción), también las dibuja; abre
+  sin red;
   (b) lista de fallos con tres clases según la regla de `padel.bench.ball` a una τ elegible (por defecto 8 px de
   1080p): «no vista» (GT sin predicción), «falso positivo» (predicción sin GT) y «error grande» (las dos, a más de
   τ), cada entrada con fotograma, tiempo y distancia en px de 1080p; elegir una entrada salta a ese fotograma.
-  Test en el gate, sobre una secuencia de `padel.sim` con detecciones degradadas de semilla fija (`bench.simdet`):
-  para τ = 4, 8 y 15 px, «no vista» + «error grande» = FN y «falso positivo» + «error grande» = FP de
+  Test en el gate, sobre una secuencia de `padel.sim` con detecciones de pelota degradadas con semilla fija
+  (`bench.simdet` sólo degrada jugadores: la degradación de la pelota la fija el TL, con al menos una entrada de cada
+  clase a cada τ): para τ = 4, 8 y 15 px, «no vista» + «error grande» = FN y «falso positivo» + «error grande» = FP de
   `ball_counts`, exactos;
   (c) tests `e2e` (fuera del gate, como T-053) con un vídeo sintético de fotogramas numerados: saltar a cada entrada
   de la lista deja el reproductor en ese fotograma exacto (0 fotogramas de error) y los puntos dibujados caen a
@@ -1422,8 +1440,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fotograma de PT100 o PadelVic entra en el repo ni se publica; lo que genere la herramienta no incrusta píxeles
   (un test lo comprueba: sin imágenes ni `data:` de imagen) y se escribe fuera del árbol versionado (un test
   comprueba que rechaza una salida dentro del repo que no esté ignorada por git);
-  (e) uso real: abierto en el Mac o en `pc3080` con un clip de PT100-M y las predicciones del mejor modelo de
-  T-140; el diario `docs/progress/T-273.md` anota sólo agregados (fallos por clase y τ usada), sin capturas.
+  (e) ~~uso real con un clip de PT100-M y las predicciones del mejor modelo de T-140~~: fuera del criterio desde el
+  groom del 2026-12-21 (ver arriba). Lo hace el usuario cuando T-140 acabe; si se anota, va en `docs/progress/T-273.md`
+  con sólo agregados (fallos por clase y τ usada), sin capturas.
 - [x] T-141 — B-05 (audio): instantes de golpe por audio en Decorte, sin visión (deps: T-103, T-130) #data
   **Resultado (2026-12-18): veredicto «viable»** (ver `docs/progress/T-141.md`): método del TL, validación cruzada
   dejando fuera un torneo, F1 micro 0,9101 (IC95 0,8997-0,9200), peor torneo FINLAND 0,8666; línea base sin entrenar
@@ -3075,6 +3094,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   verificar). Sin casilla por la misma razón que T-279 (clave de Jira). Se parte en dos: calcular la clasificación en
   local (T-281) no necesita T-060 ni T-061; enseñarla al club (T-282), sí. T-281 va detrás de T-277 y delante de T-279:
   es más barata y no depende de la pose, pero con partidos reales espera a los informes de T-033. Fuera del sprint 25.
+  **Groom (PO, 2026-12-21, fila 22b):** T-281 y T-279 son hoy el único trabajo de CPU listo del backlog fuera del sprint
+  (sus dependencias están en `[x]`). Lo único que les falta es la clave de Jira: con ella en `docs/harness/jira_map.json`
+  (`jira_sync.py record T-XXX SCRUM-NN`), pasan a su línea con casilla y entran en la siguiente ampliación o plan, primero
+  T-281 y después T-279.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
