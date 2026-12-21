@@ -3360,7 +3360,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `detections.jsonl` → error con causa.
   (e) **Errores.** Fichero inexistente, `detections.jsonl` mal formado o cortado, calibración ilegible o el caso de
   `image_size` de (d) → código de salida ≠ 0, mensaje que nombra el fichero y la causa, y ninguno de `report.json`,
-  `report.md` ni `analyze_params.json` escrito (tampoco a medias). Un test comprueba que ejecutar `padel analyze` no importa `cv2` ni `torch`.
+  `report.md` ni `analyze_params.json` escrito (tampoco a medias). Un test comprueba que ejecutar `padel analyze` no
+  importa `cv2` ni `torch`.
   Tests nuevos < 20 s en el gate. Si el TL mide que un umbral de (b) o (d) no es alcanzable, lo dice con la medida y el
   PO decide. Fuera: `padel detect` (T-287), audio, servir el reproductor web y el refinado por líneas.
   **Pendiente de alta (PO, 2026-12-21): T-287 — CLI `padel detect`: vídeo → `detections.jsonl` con los adaptadores de
@@ -3442,8 +3443,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   por defecto (`src/padel/sim_audio.py:141`; la verdad depende de `fps` y no de `noise_px`, `drop` ni `detections`):
   así audio y trayectoria son el mismo rally. Un test lo comprueba en las semillas 0–39: los golpes de `rally.events`
   del escenario son tantos como `hit_t` de `synth_rally_audio` y, restando a `hit_t` `PREAMBLE_S` y la propagación
-  hasta `rally.cam.C` a `SOUND_SPEED`, coinciden con sus `t` a 1e-9 s. No se añade `fps` a `synth_rally_audio`. Semillas 0–19 para el desarrollador (cualquier umbral o peso se ajusta sólo aquí) y 20–39 como reserva de QA,
-  que el desarrollador no mide. Se añade a `padel.sim_audio` un señuelo de **pista vecina** (golpes de pala sin pelota
+  hasta `rally.cam.C` a `SOUND_SPEED`, coinciden con sus `t` a 1e-9 s. No se añade `fps` a `synth_rally_audio`.
+  Semillas 0–19 para el desarrollador (cualquier umbral o peso se ajusta sólo aquí) y 20–39 como reserva de QA, que el
+  desarrollador no mide. Se añade a `padel.sim_audio` un señuelo de **pista vecina** (golpes de pala sin pelota
   cerca de ningún jugador de nuestra pista, 6 dB más débiles, Poisson 0,5/s), apagado por defecto: sin él, la salida
   de `synth_rally_audio` no cambia en ninguna semilla (test). En (c) va encendido.
   (c) **Métrica y regla, fijadas antes de medir.** Golpe acertado = emparejado uno a uno con un golpe de la verdad a
