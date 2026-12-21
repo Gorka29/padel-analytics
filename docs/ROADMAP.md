@@ -3102,6 +3102,49 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
   línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
   sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
+  **Pendiente de alta (PO, 2026-12-22, decisión del usuario en el chat): T-288 — Juez de línea del saque y
+  localización de botes medidos en vídeo real con botes etiquetados** (deps: T-263, T-022, T-140) #gpu #data. Sin
+  casilla hasta que tenga su clave de Jira en `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`); la crea el
+  usuario y se registra con `jira_sync.py record T-288 SCRUM-NN`. Fuera del sprint 25 (vence hoy y T-140 sigue sin
+  mergear): con la clave y T-140 en `[x]`, entra en el siguiente plan.
+  Motivo: T-263 (juez del saque) y T-022 (fin de punto) sólo están medidos en `padel.sim`. Cerca de la línea unos
+  centímetros cambian la llamada, y el fondo lejano tiene pocos píxeles de pelota. Hay que saber cuánto se equivocan con
+  el detector real de B-03 (T-140; el mejor hoy es `tracknetv2bg@288x512`, F1 0,917 en `FinalM_1`, PR #228 sin mergear).
+  Datos: `FinalM_1` de PadelTracker100, el pliegue de test de B-03 (el detector se entrenó en `FinalF_1`, que no se usa
+  aquí), con su `H` única por clip (T-234). PT100 no trae botes (`DATASET_INVENTORY.md`, hallazgo 1), así que la verdad
+  se etiqueta a mano sobre los fotogramas; el TL decide en el diseño si parte de candidatos derivados de la GT de pelota
+  (`*_ball.json`) para acelerar el etiquetado, pero cada bote lo confirma una persona. **Licencia
+  (`LICENSE_AUDIT.md`):** vídeos, fotogramas y etiquetas por fotograma derivadas son `research_only` y no se
+  redistribuyen: las etiquetas de botes viven fuera del repo (en `pc3080` o en un directorio de datos ignorado por git)
+  y en el repo sólo van el script, el formato, el SHA-256 del fichero de etiquetas y las cifras agregadas. Ningún
+  fotograma, recorte ni etiqueta por fotograma al repo, a un PR ni a nada publicado. `#gpu`: las predicciones del
+  detector sobre `FinalM_1` se hacen (o se reutilizan, si T-140 las dejó con su commit y SHA-256) en `pc3080`
+  (ADR-032), sin GPU en la nube. La llamada «pelota fuera» de T-022 no es llamada de línea (la pelota sale por encima de
+  la pared, ver la reformulación de T-263): aquí sólo se mide la localización de botes y el juez del saque.
+  Criterio propuesto, que se afina al darla de alta:
+  1. **Conjunto etiquetado** en `FinalM_1`: ≥ 100 botes en el suelo con su fotograma y su píxel de contacto, ≥ 30 en
+     cada mitad (cercana y lejana a la cámara), y entre ellos ≥ 40 primeros botes de saque con la llamada «dentro» o
+     «fuera» decidida por la persona mirando la línea en el fotograma (los que no se puedan decidir a ojo se cuentan
+     aparte como «indecidible» y no entran en el porcentaje de error). La posición verdadera en pista es el píxel
+     etiquetado proyectado con la `H` del clip. Un subconjunto de ≥ 20 botes se etiqueta dos veces (o por dos personas):
+     se da la diferencia entre etiquetados en cm (mediana y p90) como suelo de ruido de la verdad, y el error de la
+     `H` (reproyección de las líneas de la pista en px y en cm, en cada mitad).
+  2. **Localización de botes** (bote del detector real + `track_ball` + `H` frente al etiquetado): error de posición en
+     cm, mediana y p90, por separado en la mitad cercana y en la lejana; recall de botes (etiquetados con un bote
+     detectado a ≤ 0,2 s, el TL fija el emparejamiento en el diseño antes de medir) y botes falsos por minuto de juego.
+     Se anota también el mismo error usando la GT de pelota de PT100 en lugar del detector, para separar lo que pone el
+     detector de lo que pone el localizador.
+  3. **Juez del saque** (T-263, con sus bandas versionadas sin tocar) sobre los saques etiquetados: porcentaje de
+     llamadas firmes equivocadas sobre las firmes, porcentaje de «dudoso» y de «sin datos» sobre los saques que pasan
+     la red, cada cifra con su denominador y por mitad; cada firme equivocada con su fotograma (número, no imagen) y su
+     error en cm.
+  4. **Regla fijada antes de medir:** si las firmes equivocadas son ≤ 5 % de las firmes y «dudoso» ≤ 30 % de los
+     saques que pasan la red, el juez se considera usable en vídeo real con esa cámara; si no, la tarea se cierra igual
+     con las cifras (no se ajustan bandas, umbrales ni el conjunto para pasar) y el PO da de alta la recalibración de
+     las bandas con datos reales como tarea nueva.
+  5. Informe en `docs/progress/T-288.md` con las cifras de 1–4, el commit y el SHA-256 de etiquetas y predicciones, y
+     el límite de dominio declarado: cámara de TV lejana (7,6 m de alto, 15,5 m detrás), no una cámara fija de club; la
+     medida con nuestra cámara queda para cuando haya un partido propio etiquetado.
 - [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
