@@ -3321,7 +3321,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu
 - [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-140) #gpu
-- [ ] T-033 — CLI `padel analyze`: `detections.jsonl` + `calib.json` → informe JSON y Markdown (deps: T-015, T-029, T-034, T-270)
+- [x] T-033 — CLI `padel analyze`: `detections.jsonl` + `calib.json` → informe JSON y Markdown (deps: T-015, T-029, T-034, T-270)
   **Reducida a `padel analyze` (PO, groom del 2026-12-21, fila 22b).** Antes: «CLI `padel detect` (vídeo →
   detections.jsonl) y `padel analyze` (jsonl + calibración → informe)», con deps T-015, T-030, T-031 y T-032. La mitad
   `detect` necesita los adaptadores de T-030 y T-031, que esperan a B-01 y B-03 (GPU y una persona); la mitad
