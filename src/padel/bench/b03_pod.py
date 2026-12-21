@@ -17,6 +17,7 @@ import importlib
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 import zipfile
 from collections.abc import Callable
@@ -101,10 +102,25 @@ def used_bytes(volume: Path) -> int:
     return total
 
 
+def host_failures(platform: str | None = None, environ: Any = None) -> list[str]:
+    """Fallos de entorno que `check_train_host` exigiría para `--host runpod`: Linux y `RUNPOD_POD_ID`. Así un entorno mal
+    heredado falla en `pod-setup` (barato) y no tras decodificar la caché."""
+    import os
+
+    platform = sys.platform if platform is None else platform
+    env = os.environ if environ is None else environ
+    fails = []
+    if not platform.startswith("linux"):
+        fails.append("`pod-setup` exige Linux (es el pod de RunPod)")
+    if not env.get("RUNPOD_POD_ID"):
+        fails.append("`pod-setup` exige `RUNPOD_POD_ID` (sólo existe dentro de un pod)")
+    return fails
+
+
 def preflight(data: Path, *, volume: Path, shm: Path, limit_bytes: int, needed_bytes: int, min_shm_bytes: int,
-              import_check: Callable[[], list[str]]) -> list[str]:
+              import_check: Callable[[], list[str]], host_check: Callable[[], list[str]] = host_failures) -> list[str]:
     """Lista de fallos (vacía = todo bien). No descarga ni crea nada duradero."""
-    fails = list(import_check())
+    fails = list(host_check()) + list(import_check())
     try:
         shm_total = shutil.disk_usage(shm).total
     except OSError as e:
@@ -146,6 +162,8 @@ def download(url: str, target: Path, opener: Opener, *, expect_sha256: str, expe
                     f.write(chunk)
                     h.update(chunk)
                     n += len(chunk)
+                    if expect_bytes is not None and n > expect_bytes:  # más de lo anunciado: se corta sin bajar el resto
+                        raise SetupError(f"{target.name}: se reciben más de {expect_bytes} bytes (los esperados)")
     except SetupError:
         target.unlink(missing_ok=True)
         raise
@@ -207,7 +225,7 @@ def pod_setup(
     opener: Opener | None = None, urls: dict[str, str] | None = None, tmp_root: str | Path | None = None,
     shm: str | Path = "/dev/shm", limit_bytes: int = VOLUME_LIMIT_BYTES, needed_bytes: int = NEEDED_BYTES,
     min_shm_bytes: int = MIN_SHM_BYTES, import_check: Callable[[], list[str]] = import_failures,
-    echo: Callable[[str], None] = print,
+    host_check: Callable[[], list[str]] = host_failures, echo: Callable[[str], None] = print,
 ) -> int:
     """Devuelve 0 o 2. Orden: comprobaciones → descarga y extracción del vídeo de F → GT de F → borrado de los zip."""
     data = Path(data)
@@ -222,7 +240,7 @@ def pod_setup(
         inv = _inventory(Path(datasets_json))
         check = json.loads(Path(gt_check).read_text(encoding="utf-8"))
         fails = preflight(data, volume=Path(volume), shm=Path(shm), limit_bytes=limit_bytes, needed_bytes=needed_bytes,
-                          min_shm_bytes=min_shm_bytes, import_check=import_check)
+                          min_shm_bytes=min_shm_bytes, import_check=import_check, host_check=host_check)
         if fails:
             for f in fails:
                 echo(f"pod-setup: {f}")

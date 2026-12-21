@@ -89,7 +89,7 @@ def run(env: Path, opener, **kw):
     msgs: list[str] = []
     args = {"datasets_json": env / "datasets.json", "gt_check": env / "gt_check.json", "volume": env / "vol",
             "opener": opener, "tmp_root": env / "tmp", "shm": env, "min_shm_bytes": 1, "limit_bytes": 10**9,
-            "needed_bytes": 1000, "import_check": list, "echo": msgs.append}
+            "needed_bytes": 1000, "import_check": list, "host_check": list, "echo": msgs.append}
     args.update(kw)
     return b03_pod.pod_setup(env / "vol" / "data", **args), msgs
 
@@ -209,3 +209,35 @@ def test_sc_rp5_la_orden_esta_registrada_y_el_modulo_no_importa_torch_ni_opencv(
     code = ("import padel.bench.b03_pod, sys;"
             "sys.exit(1 if [m for m in ('torch', 'cv2', 'mlflow', 'ultralytics') if m in sys.modules] else 0)")
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_medium3_el_preflight_exige_linux_y_runpod_pod_id_antes_de_descargar(env, monkeypatch):
+    op = Opener()
+    code, msgs = run(env, op, host_check=lambda: b03_pod.host_failures("darwin", {"RUNPOD_POD_ID": "abc"}))
+    assert code == 2 and op.calls == [] and any("Linux" in m for m in msgs)
+    assert_clean_failure(env)
+    code, msgs = run(env, op, host_check=lambda: b03_pod.host_failures("linux", {}))
+    assert code == 2 and op.calls == [] and any("RUNPOD_POD_ID" in m for m in msgs)
+    assert_clean_failure(env)
+    assert b03_pod.host_failures("linux", {"RUNPOD_POD_ID": "abc"}) == []  # control: en un pod no falla
+    # la comprobación por defecto lee el entorno real: sin la variable, `pod_setup` falla cerrado
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    op2 = Opener()
+    args = {"datasets_json": env / "datasets.json", "gt_check": env / "gt_check.json", "volume": env / "vol",
+            "opener": op2, "tmp_root": env / "tmp", "shm": env, "min_shm_bytes": 1, "limit_bytes": 10**9,
+            "needed_bytes": 1000, "import_check": list, "echo": lambda _m: None}
+    assert b03_pod.pod_setup(env / "vol" / "data", **args) == 2 and op2.calls == []
+
+
+def test_l1_la_descarga_se_corta_si_llegan_mas_bytes_de_los_esperados(tmp_path):
+    class Big(Resp):
+        reads = 0
+
+        def read(self, n=-1):
+            Big.reads += 1
+            return b"x" * 100
+
+    target = tmp_path / "f.zip"
+    with pytest.raises(b03_pod.SetupError, match="más de 250"):
+        b03_pod.download(U_VID, target, lambda _u: Big(b"", U_VID), expect_sha256="0" * 64, expect_bytes=250)
+    assert Big.reads == 3 and not target.exists()  # se cortó al pasar de 250 (100+100+100), no leyó hasta el final
