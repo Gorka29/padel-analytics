@@ -3490,9 +3490,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cero es también la condición de (d) en la regla de ajuste de 0–19. **El TL rehace el diseño** (SC8 y la regla de
   ajuste) y lo pasa a `listo`; el desarrollador no empieza hasta entonces. QA mide la reserva una sola vez, como dice
   (c).
-  **Desarrollador (2026-12-21):** implementado y medido en 0–19 (diario `docs/progress/T-037.md`): fusión F1 0,487 frente
-  a 0,358 (ΔF1 +0,128, IC95 [+0,083, +0,182]), P 0,737 frente a 0,655, jugador correcto 96,4 % frente a 97,4 %,
-  `viol_audio` 0 (y 0 golpes en la ventana sin pelota). La reserva 20–39 (SC6, SC8) **no se ha medido**: es de QA; si falla,
+  **Desarrollador (2026-12-21):** implementado y medido en 0–19 (diario `docs/progress/T-037.md`): fusión F1 0,480 frente
+  a 0,358 (ΔF1 +0,122, IC95 [+0,072, +0,179]), P 0,733 frente a 0,655, jugador correcto 53/55 = 96,4 % frente a
+  97,4 %, 17 rescatados, `viol_audio` 0 (y 0 golpes en la ventana sin pelota). La reserva 20–39 (SC6, SC8) **no se ha medido**: es de QA; si falla,
   la tarea pasa a `[~]` con la tabla por semilla (criterio (e)).
 - [x] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,

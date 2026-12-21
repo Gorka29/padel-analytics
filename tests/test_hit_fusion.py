@@ -221,6 +221,20 @@ def test_t037_r1_un_jugador_de_la_otra_mitad_cuyo_rayo_pasa_por_la_pelota_no_se_
     assert [e.kind for e in out] == ["hit"] and out[0].player == "P1"
 
 
+def test_t037_r3_banda_ciega_de_side_ok_junto_a_la_red():
+    """`side_ok` corta el rayo con z = `hit_height_m` (1 m): una pelota real a otra altura se proyecta desplazada en y
+    (unos ±1,5 m según la altura) y junto a la red puede caer en la otra mitad. Se fija el límite conocido."""
+    def ground_y(ball):
+        t, uv = _arcs(ball=np.array(ball))
+        sc = _Scene(t, uv, CALIB, _far_players(61, (5.0, 8.5)), HAND)
+        return sc, float(sc.cam.backproject_to_height([sc.ball_uv(T_C)], 1.0)[0][1])
+
+    sc, y = ground_y((5.0, 9.0, 1.8))  # volea cercana a la red, jugador en (5; 8,5) de la mitad cercana
+    assert y > 10.0 and not sc.side_ok(T_C, (5.0, 8.5))  # banda ciega: se rechaza un golpe legítimo
+    sc, y = ground_y((5.0, 8.0, 1.0))  # a la altura supuesta no hay error
+    assert y == pytest.approx(8.0, abs=0.05) and sc.side_ok(T_C, (5.0, 8.5))
+
+
 def test_t037_r2_dos_rescates_emitidos_nunca_quedan_a_menos_de_min_hit_gap():
     from padel.tracking.hit_fusion import _dedup
 
@@ -232,8 +246,7 @@ def test_t037_r2_dos_rescates_emitidos_nunca_quedan_a_menos_de_min_hit_gap():
     assert _dedup([a, b], gap) == [a]  # gana la de más puntuación
     c = cand(1.30, 0.0, 4.0)  # clave a 0,30 s y emitido a >= 0,24 s de a: cabe
     assert _dedup([a, c], gap) == [a, c]
-    for x in _dedup([a, b, c], gap):
-        assert x in (a, c)
+    assert _dedup([a, b, c], gap) == [a, c]
 
 
 def test_sc11_ray_dist_frente_a_una_distancia_calculada_a_mano():
