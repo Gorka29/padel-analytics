@@ -32,6 +32,7 @@ from padel.tracking.hit_fusion import (
 )
 
 SEEDS = range(20)
+WINDOW_S = 0.5  # semiventana sin pelota de SC9 (distinta de PREAMBLE_S, que es la llegada del audio)
 
 
 # ---------------------------------------------------------------------------------------------- SC1
@@ -417,7 +418,7 @@ def _window_cases(s):
     cases = []
     arr = s.audio.hit_t - PREAMBLE_S  # llegada en tiempo de vídeo
     for g, a in zip(_hits(s.r), arr, strict=True):
-        if not (PREAMBLE_S <= g.t <= s.t[-1] - PREAMBLE_S):
+        if not (WINDOW_S <= g.t <= s.t[-1] - WINDOW_S):
             continue
         near = (np.abs(s.onsets.t - a) <= 0.005) & (s.onsets.score >= PARAMS.min_score)
         if near.any():
@@ -425,21 +426,21 @@ def _window_cases(s):
     return cases
 
 
-def _no_window(events, g, half=0.5):
+def _no_window(events, g, half=WINDOW_S):
     return [e for e in events if abs(e.t - g.t) > half]
 
 
 def sc9_run(s, g):
     """Pelota quitada a ±0,5 s del golpe `g`, su onset presente y onsets de 1e3 cada 10 ms dentro de la ventana."""
     uv = s.uv.copy()
-    uv[np.abs(s.t - g.t) <= 0.5] = np.nan
+    uv[np.abs(s.t - g.t) <= WINDOW_S] = np.nan
     events = _no_window(fs.truth_events(s.r), g)
-    fake_t = np.arange(g.t - 0.5, g.t + 0.6, 0.01)
+    fake_t = np.arange(g.t - WINDOW_S, g.t + WINDOW_S + 0.1, 0.01)
     t = np.concatenate([s.onsets.t, fake_t])
     sc = np.concatenate([s.onsets.score, np.full(len(fake_t), 1e3)])
     order = np.argsort(t, kind="stable")
     out = _fuse_s(s, events, OnsetTrack(t[order], sc[order]), uv=uv)
-    return [e for e in out if e.kind == "hit" and abs(e.t - g.t) <= 0.5]
+    return [e for e in out if e.kind == "hit" and abs(e.t - g.t) <= WINDOW_S]
 
 
 def sc9c_measure():

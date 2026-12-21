@@ -241,7 +241,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   mismos objetos; si no hay ningún onset útil, la salida es idéntica. El audio nunca decide solo: todo golpe que la
   fusión crea o mueve pasa, en su instante, las puertas visuales con detecciones reales (nunca interpoladas): al menos
   `min_side` a cada lado en `side_s`, un cambio de velocidad con el máximo a ≤ `kink_tol_s` del onset alineado, y el
-  rayo de la pelota a ≤ `max_ray_m` de la columna vertical de un jugador. Además, ningún golpe, bote o pared de entrada
+  rayo de la pelota a ≤ `max_ray_m` de la columna vertical de un jugador de la misma mitad que la pelota
+  (`side_ok`: el corte del rayo a `hit_height_m` queda en la mitad del jugador elegido). Además, ningún golpe, bote o pared de entrada
   puede quedar a menos de `contact_guard_s`, y la secuencia de parejas tiene que alternar. Esa secuencia se elige por
   programación dinámica: un golpe sin pareja o un hueco mayor que `turn_reset_s` la reinicia.
   `2·side_s` < 1 s, así que una ventana de 1 s sin pelota nunca recibe un golpe nuevo. La fusión nunca borra un evento
@@ -254,7 +255,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   de T-037 son la reserva de QA: sólo las lee `scripts/experiments/hit_fusion_eval.py reserve`, salvo las pruebas de
   alineación y huella del audio, que no miden la fusión. —
   `src/padel/tracking/hit_fusion.py`, `src/padel/sim_audio.py` (`neighbor`); T-037, ADR-038. — Violación: un golpe
-  creado o movido sin detecciones reales a los dos lados; que `onsets=None` cambie un evento; borrar un golpe de
+  creado o movido sin detecciones reales a los dos lados; rescatar o afinar sin comprobar la mitad del jugador; que `onsets=None` cambie un evento; borrar un golpe de
   `track_ball`; copiar un evento de entrada que no se mueve (rompe la identidad); un umbral por nivel relativo; `import padel.audio` en `tracking`; parámetros ajustados con las
   semillas 20–39; o `side_s ≥ 0,5`.
 

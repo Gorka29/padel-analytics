@@ -949,4 +949,4 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   defecto.
 - **Cómo revertirla:** borrar `hit_fusion.py`, el señuelo `neighbor` de `sim_audio.py` y sus tests; nada más depende
   de ellos.
-- **Evidencia:** escenarios SC1–SC14 de `docs/designs/T-037.md` y el diario `docs/progress/T-037.md`.
+- **Evidencia:** escenarios SC1–SC15 de `docs/designs/T-037.md` (con los tests r1–r3) y el diario `docs/progress/T-037.md`.
