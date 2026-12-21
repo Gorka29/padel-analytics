@@ -172,7 +172,8 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
    |---|---|
    | `TS_AUTHKEY` | `{{ RUNPOD_SECRET_tailscale_authkey }}` (secreto de RunPod) |
    | `SSH_PUBLIC_KEY` | clave pública del Mac |
-   | `GPUQ_EUR_PER_GPU_HOUR` | tarifa real del pod en € (sin ella el worker no reclama nada) |   | `GPUQ_DAILY_BUDGET_EUR` | `4` (ADR-015: sólo GPU; el almacenamiento del volumen no cuenta) |
+   | `GPUQ_EUR_PER_GPU_HOUR` | tarifa real del pod en € (sin ella el worker no reclama nada) |
+   | `GPUQ_DAILY_BUDGET_EUR` | `4` (ADR-015: sólo GPU; el almacenamiento del volumen no cuenta) |
    | `GPUQ_TOTAL_BUDGET_EUR` | obligatorio (T-285): tope en € sin reinicio, suma **todo** el `ledger.csv`; valor = gastado hasta hoy (`gpuq remote status`) + lo autorizado, por debajo del máximo real (el ledger no cuenta el pod ocioso); sin él el worker no reclama nada |
    | `GPUQ_WEEKLY_BUDGET_EUR` | opcional |
    | `GPUQ_IDLE_STOP_MINUTES` | minutos con la cola vacía antes de parar (30 si falta o es inválido) |
