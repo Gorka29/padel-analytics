@@ -437,6 +437,118 @@
     return d;
   }
 
+  // ------------------------------------------------------------------------------------------------------------
+  // Mapa de calor (T-284, ADR-036): dibuja `occupancy.grid_s` tal cual viene, sin calcular ninguna cifra. Rejilla CSS
+  // de <div> (sin SVG ni canvas): cada celda expone su valor en el DOM. Celda (ix, iy) -> columna ix + 1, fila
+  // ny - iy: la mitad cercana (y < 10, iy bajo) abajo y x = 0 a la izquierda, sin reflejar.
+  // ------------------------------------------------------------------------------------------------------------
+
+  // Color de una celda con `v` segundos en una escala que acaba en `vmax`. Cada canal de COLOR_HIGH es <= el de
+  // COLOR_LOW, así que a más segundos el color nunca es más claro. El color no se enseña como cifra.
+  function cellColor(v, vmax) {
+    const t = v / vmax;
+    const c = MAP.COLOR_LOW.map(function (lo, i) {
+      return Math.round(lo + (MAP.COLOR_HIGH[i] - lo) * t);
+    });
+    return "rgb(" + c.join(", ") + ")";
+  }
+
+  function secondsText(v) {
+    return formatNumber(v, MAP.GRID_DECIMALS) + " s";
+  }
+
+  function legendEnd(id, v, vmax) {
+    const span = el("span", null, id);
+    span.dataset.s = String(v);
+    const sw = el("span");
+    sw.className = "swatch";
+    sw.style.backgroundColor = cellColor(v, vmax);
+    span.appendChild(sw);
+    span.appendChild(document.createTextNode(secondsText(v)));
+    return span;
+  }
+
+  function buildHeatmaps(report, frag) {
+    const ids = Object.keys(report.players);
+    const nx = report.meta.params.occupancy.nx;
+    const ny = report.meta.params.occupancy.ny;
+
+    // Extremos de la escala común: se eligen (menor > 0 y mayor) entre las celdas, sin sumas ni medias.
+    let vmin = null;
+    let vmax = null;
+    ids.forEach(function (pid) {
+      const occ = report.players[pid].occupancy;
+      if (occ === null) {
+        return;
+      }
+      occ.grid_s.forEach(function (row) {
+        row.forEach(function (v) {
+          if (v > 0) {
+            vmin = (vmin === null || v < vmin) ? v : vmin;
+            vmax = (vmax === null || v > vmax) ? v : vmax;
+          }
+        });
+      });
+    });
+
+    frag.appendChild(el("h3", MAP.TITLE));
+    const legend = el("p", null, "heatmap-legend");
+    if (vmax === null) {
+      legend.textContent = MAP.EMPTY;
+    } else {
+      legend.appendChild(document.createTextNode(MAP.SCOPE + ": de "));
+      legend.appendChild(legendEnd("heatmap-min", vmin, vmax));
+      legend.appendChild(document.createTextNode(" (menos tiempo, color más claro) a "));
+      legend.appendChild(legendEnd("heatmap-max", vmax, vmax));
+      legend.appendChild(document.createTextNode(" (más tiempo, color más oscuro). Celda sin color: 0 s. " +
+        "Cada celda enseña sus segundos al pasar el puntero."));
+    }
+    frag.appendChild(legend);
+    frag.appendChild(el("p", MAP.NOTE, "heatmap-note"));
+
+    const box = el("div", null, "heatmaps");
+    ids.forEach(function (pid) {
+      const p = report.players[pid];
+      const fig = el("figure", null, "heatmap-" + pid);
+      fig.className = "heatmap";
+      fig.appendChild(el("figcaption", pid + " · " + p.team));
+      if (p.occupancy === null) {
+        const why = el("p", MAP.UNAVAILABLE[missingReason(report.missing, "/players/" + pid + "/occupancy")]);
+        why.className = "heatmap-unavailable";
+        fig.appendChild(why);
+      } else {
+        const court = el("div");
+        court.className = "court";
+        court.setAttribute("role", "img");
+        court.setAttribute("aria-label", "Mapa de calor de " + pid);
+        court.style.gridTemplateColumns = "repeat(" + String(nx) + ", var(--cell))";
+        court.style.gridTemplateRows = "repeat(" + String(ny) + ", var(--cell))";
+        p.occupancy.grid_s.forEach(function (row, iy) {
+          row.forEach(function (v, ix) {
+            const c = el("div");
+            c.className = "heatmap-cell";
+            c.dataset.ix = String(ix);
+            c.dataset.iy = String(iy);
+            c.dataset.s = String(v);
+            c.title = secondsText(v);
+            c.style.gridColumn = String(ix + 1);
+            c.style.gridRow = String(ny - iy);
+            if (v > 0) {
+              c.style.backgroundColor = cellColor(v, vmax);
+            }
+            court.appendChild(c);
+          });
+        });
+        const net = el("div");
+        net.className = "net";
+        court.appendChild(net);
+        fig.appendChild(court);
+      }
+      box.appendChild(fig);
+    });
+    frag.appendChild(box);
+  }
+
   function buildReport(report) {
     const meta = report.meta;
     const prm = meta.params;
@@ -472,6 +584,7 @@
       }));
     });
     frag.appendChild(buildTable("zones-table", MD.ZONES_HEADER, zrow));
+    buildHeatmaps(report, frag);
 
     // Parejas
     frag.appendChild(el("h2", "Parejas"));

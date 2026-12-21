@@ -52,6 +52,63 @@ td:first-child {
   text-align: left;
 }
 
+/* Mapa de calor (T-284). `.court` no lleva border ni padding: su caja es exactamente la pista (el contorno es un
+   outline, que no mueve la caja). La red es la línea central (la rejilla cubre la pista entera a lo largo). */
+#heatmaps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+}
+
+.heatmap {
+  margin: 0;
+}
+
+.heatmap figcaption {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.heatmap-unavailable {
+  max-width: 20rem;
+}
+
+.court {
+  --cell: 8px;
+  display: grid;
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1px solid currentColor;
+}
+
+.heatmap-cell {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.net {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background: currentColor;
+  pointer-events: none;
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.25em;
+  vertical-align: baseline;
+  outline: 1px solid #8886;
+}
+
 #rallies-table tbody tr {
   cursor: pointer;
 }

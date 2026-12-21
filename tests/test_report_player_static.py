@@ -13,7 +13,7 @@ from pathlib import Path
 from report_scenarios import report_text
 from webm import write_webm
 
-from padel.analytics import report_md
+from padel.analytics import report, report_md
 from padel.analytics.report_md import report_markdown
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -214,6 +214,30 @@ def _md_constants() -> dict:
     block = js[start:end]
     body = block[block.index("const MD =") + len("const MD ="):block.rindex(";")]
     return json.loads(body)
+
+
+def map_constants() -> dict:
+    """Bloque `<map-constants>` de `player.js` (T-284) leído como JSON."""
+    js = (PAGE / "player.js").read_text(encoding="utf-8")
+    block = js[js.index("// <map-constants>"):js.index("// </map-constants>")]
+    return json.loads(block[block.index("const MAP =") + len("const MAP ="):block.rindex(";")])
+
+
+def test_sc9_map_constants():
+    m = map_constants()
+    assert "player_absent" in m["UNAVAILABLE"]
+    assert set(m["UNAVAILABLE"]) <= set(report.REASONS)
+    # el único motivo que `match_report` pone en /players/P/occupancy
+    miss = {e["path"]: e["reason"] for e in json.loads(report_text("R3"))["missing"]}
+    assert miss["/players/P2/occupancy"] == "player_absent"
+    low, high = m["COLOR_LOW"], m["COLOR_HIGH"]
+    assert len(low) == len(high) == 3
+    assert all(isinstance(c, int) and 0 <= c <= 255 for c in low + high)
+    assert all(h <= lo for h, lo in zip(high, low, strict=True))  # a más segundos, nunca más claro
+    assert low != high
+    assert isinstance(m["GRID_DECIMALS"], int) and not isinstance(m["GRID_DECIMALS"], bool)
+    assert m["GRID_DECIMALS"] >= 0
+    assert m["SCOPE"] and m["NOTE"] and m["EMPTY"] and m["TITLE"]
 
 
 def test_sc_g3_md_constants_equal_report_md():
