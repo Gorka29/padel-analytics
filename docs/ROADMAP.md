@@ -3372,8 +3372,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   partido entero y en 6 s mide sobre todo la cuantización de unos pocos fotogramas; con 30 s el fotograma vale 0,13
   puntos y la vara (±1 %, ±2 puntos, ±5 %, ±5 puntos, ±2 %) no se afloja. Coste ≈ 2 s de gate, dentro de los < 20 s.
   Las semillas de ruido siguen siendo 0–4 y la escena es una sola para (b) y (d): ni otra duración ni otras semillas
-  si alguna cifra queda justa. **El TL rehace el diseño** (SC4, SC5, SC9 y la escena común de los escenarios, como
-  dice su «Medida que bloquea») y lo pasa a `listo`; el desarrollador no empieza hasta entonces.
+  si alguna cifra queda justa. **El TL rehace el diseño** (SC4, SC5, SC9 y la escena común (b), que usan SC4–SC6,
+  SC9, SC10 y SC13; su «Medida que bloquea» decía SC2–SC4 y SC9, pero SC2 y SC3 usan la escena de SC1) y lo pasa a
+  `listo`; el desarrollador no empieza hasta entonces.
   **Pendiente de alta (PO, 2026-12-21): T-287 — CLI `padel detect`: vídeo → `detections.jsonl` con los adaptadores de
   T-030 y T-031** (deps: T-030, T-031, T-032) #gpu. Sin casilla hasta que tenga su clave de Jira en
   `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`). Criterio propuesto, que se afina al darla de alta:
@@ -3472,8 +3473,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   creado o movido = golpe de la salida que no es un golpe de entrada intacto (no es el mismo objeto que devolvió la
   cadena de T-021). Se informa además, **sin umbral**, el recuento literal (todos los golpes de cada columna, también
   los heredados de T-021) en las dos columnas, fusión y sólo trayectoria, y cuántos señuelos vecinos dan un onset con
-  `score ≥ min_score`, en 0–19 y en 20–39, en el diario `docs/progress/T-037.md`.
-  (e) Salida determinista (dos ejecuciones iguales) y tests nuevos < 20 s en el gate. Si (c) no se cumple en la
+  `score ≥ min_score`, en 0–19 y en 20–39, en el diario `docs/progress/T-037.md`. La ventana en la que un onset cuenta
+  para un señuelo vecino la fija el TL en SC8 (por ejemplo, ≤ 5 ms de su llegada, como SC9).
+  (e) Salida determinista (dos ejecuciones iguales) y tests nuevos < 20 s en el gate. Si (c) o (d) no se cumplen en la
   reserva, la tarea queda `[~]` con la tabla de las dos columnas por semilla y el PO decide. Si el TL mide que un
   umbral no es alcanzable, lo dice con la medida y el PO decide.
   **Alcance de (d) segunda parte (PO, groom del 2026-12-21, fila 5), fijado antes de medir la reserva 20–39.** El TL
