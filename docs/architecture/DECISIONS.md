@@ -694,6 +694,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabecera, un decimal o una frase fija, el gate obliga a cambiar la página en el mismo PR.
 - **Cómo revertirla:** borrar `web/report_player/`, sus tests y el extra `e2e`; nada del análisis depende de ella.
 - **Evidencia:** escenarios SC-G1–SC-G5 y SC-A1–SC-C4 de `docs/designs/T-053.md`.
+- **Enmienda (T-284):** las vistas gráficas que no están en el Markdown son una excepción declarada a «formatea como
+  `report_md`»; sus reglas están en ADR-036.
 
 ## ADR-030 — Cortes de vídeo por rally: etapa de exportación con ffmpeg re-codificando (T-264)
 
@@ -857,3 +859,28 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** borrar `padel.audio`, `padel.sim_audio`, `padel.bench.windows` y sus tests; nada más depende de
   ellos.
 - **Evidencia:** escenarios SC1–SC16 de `docs/designs/T-141.md` y el diario `docs/progress/T-141.md`.
+
+## ADR-036 — Vistas gráficas en el reproductor web: excepción declarada a «lo presenta como `report_markdown`» (T-284)
+
+- **Estado:** aceptada (diseño T-284, 2026-12-21). (Si al integrar `main` el número está ocupado, se renumera.)
+- **Contexto:** ADR-029 hace del reproductor un espejo del Markdown (mismas cifras, mismos decimales, nada calculado
+  en JS). El mapa de calor de T-012 (`occupancy.grid_s`, 800 celdas por jugador) no cabe en el Markdown y necesita
+  colores y posiciones que el Markdown no tiene; se quiere ver sin abrir la puerta a cifras calculadas en JS.
+- **Decisión:** se admiten vistas gráficas sólo en la página, con estas reglas (invariante «Reproductor web del
+  informe»): leen sólo el JSON; cada valor dibujado se expone en el DOM tal cual (`data-s = String(v)`); todo texto
+  con una cifra es una hoja del JSON formateada con `formatNumber` y decimales declarados en un bloque de constantes
+  de la página que el gate lee (`<map-constants>`); los extremos de la escala se eligen entre los valores (mapa de
+  calor: el menor > 0 y el mayor de los cuatro jugadores, escala común) y nunca se calculan; JS sólo calcula
+  posiciones y colores, que no se enseñan como cifras (rampa lineal entre dos colores con cada canal no creciente: a
+  más valor, nunca más claro); 0 = sin pintar; `null` = «No disponibles» con su motivo, nunca un dibujo vacío; la
+  pista en el sistema de coordenadas del informe (mitad cercana abajo, `x = 0` a la izquierda, red en el centro, sin
+  reflejar). Las cifras que se pueden tabular (aquí `zones_s`) sí van también al Markdown con paridad exacta. Se
+  dibuja con `<div>` en una rejilla CSS.
+- **Alternativas descartadas:** SVG (crear sus elementos pide la URI `http://www.w3.org/2000/svg`, contra la regla de
+  ningún `http://` en la página); canvas (no expone cada celda en el DOM para comprobarla); mapa también en el Markdown
+  (fuera del alcance pedido); escala por jugador (impide comparar a los cuatro); extremos calculados (percentiles).
+- **Consecuencias:** la página valida más que `validate_report` en lo que dibuja (forma `ny × nx` y valores ≥ 0 de
+  `grid_s`); una vista gráfica nueva (golpes de T-277, perfil de T-265) sigue estas mismas reglas o pide otro ADR.
+- **Cómo revertirla:** quitar el mapa de `player.js`/`player.css` y sus tests e2e; la tabla de tiempos del Markdown
+  y de la página no depende de él.
+- **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-284.md`.

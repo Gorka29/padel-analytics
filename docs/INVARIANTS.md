@@ -510,8 +510,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
   con su nota de sobrestimación. La sección de winners y errores (T-276) copia `winners_errors` y los recuentos de
   `points` tal cual, sin ningún total ni resta calculados (tampoco en el reproductor); con `points` `null` o en un
-  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. —
-  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015, T-276. — Violación: una cifra
+  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. La
+  tabla de tiempos por mitad y zona (T-284, dentro de «Jugadores») copia `occupancy.zones_s` tal cual («—» con
+  `occupancy` `null`), sin sumar mitades ni zonas. —
+  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284. — Violación: una cifra
   recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
   donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
   versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
@@ -547,7 +549,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   WebSocket, `sendBeacon` o módulos ES; informe y vídeo entran por selector de fichero. Con un informe no válido
   (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
   errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
-  nunca se saltan si falta Chromium. — `web/report_player/`, `tests/test_report_player_static.py`,
-  `tests/test_report_player_e2e.py`; T-053, ADR-029. — Violación: una cifra calculada en JS, `toFixed` a secas, una
-  URL http(s) o un CDN, una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un
-  informe malo, o `playwright` en `dependencies`.
+  nunca se saltan si falta Chromium. **Excepción declarada: vistas gráficas** (T-284, ADR-036; hoy sólo el mapa de
+  calor de `occupancy.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada valor
+  dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una hoja
+  del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página (`<map-constants>`);
+  un extremo de escala se **elige** entre los valores (comparando), nunca se calcula (suma, media, percentil); JS sólo
+  calcula posiciones de dibujo y colores, que no se enseñan como cifras, con una rampa en la que a más valor el color
+  nunca es más claro; una celda con 0 no se pinta y un `null` sale «No disponibles» con su motivo de `missing`, nunca
+  como un dibujo vacío; la pista se dibuja en el sistema de coordenadas del informe (mitad cercana abajo, `x = 0` a la
+  izquierda, red en el centro, sin reflejar ni plegar mitades). — `web/report_player/`, `tests/test_report_player_static.py`,
+  `tests/test_report_player_e2e.py`; T-053, T-284, ADR-029, ADR-036. — Violación: una cifra calculada en JS, `toFixed`
+  a secas, una URL http(s) o un CDN (también la URI del espacio de nombres SVG), una tabla a medias o de un informe
+  anterior junto a un error, un `console.error` ante un informe malo, `playwright` en `dependencies`; en una vista
+  gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda que no es un valor del JSON, un color que aclara
+  con más tiempo, una pista vacía para un jugador sin datos o una mitad reflejada.
