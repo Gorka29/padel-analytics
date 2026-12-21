@@ -315,9 +315,19 @@ class _Scene:
             return math.inf
         return _ray_dist(self.cam, uv, xy, self.p.column_top_m)
 
+    def side_ok(self, tau: float, xy) -> bool:
+        """La pelota está en la misma mitad (`side_of`) que el jugador, como exige `assign`. Hipótesis interna: el
+        rayo de la pelota cortado con el plano `hit_height_m` (la misma altura de la alineación del audio). Evita elegir
+        a un jugador de la otra mitad cuyo rayo-columna pasa por encima de la pelota."""
+        uv = self.ball_uv(tau)
+        if uv is None:
+            return False
+        ground = self.cam.backproject_to_height([uv], self.p.hit_height_m)[0]
+        return side_of(float(ground[1])) == side_of(float(xy[1]))
+
     def visual_ok(self, tau: float, xy) -> bool:
         return (self.support(tau) and self.kink_ok(tau)
-                and self.ray_dist(tau, xy) <= self.p.max_ray_m)
+                and self.ray_dist(tau, xy) <= self.p.max_ray_m and self.side_ok(tau, xy))
 
     def guard_ok(self, tau: float, events: Sequence[BallEvent], excluding: BallEvent | None = None) -> bool:
         """Ningún `hit`/`bounce`/`wall` (salvo `excluding`) a menos de `contact_guard_s` de `tau`."""
@@ -346,6 +356,17 @@ def _validate(events, t, uv, calib, player_pos, onsets) -> None:
         raise ValueError("onsets.t y onsets.score deben ser finitos")
     if len(ot) > 1 and np.any(np.diff(ot) < 0):
         raise ValueError("onsets.t debe ser no decreciente")
+
+
+def _dedup(cands: Sequence[dict], min_gap_s: float) -> list[dict]:
+    """De dos candidatos demasiado juntos queda el de mayor `score` (empate: el anterior). Cada candidato se emite
+    con el instante de la opción elegida, entre `key` y `key + spread`; por eso la separación exigida entre claves
+    suma los dos `spread`, y dos rescates emitidos nunca quedan a menos de `min_gap_s`."""
+    kept: list[dict] = []
+    for c in sorted(cands, key=lambda c: (-c["score"], c["key"])):
+        if all(abs(c["key"] - k["key"]) >= min_gap_s + c["spread"] + k["spread"] for k in kept):
+            kept.append(c)
+    return sorted(kept, key=lambda c: c["key"])
 
 
 # ---------------------------------------------------------------------------------------------- fusión
@@ -434,13 +455,9 @@ def fuse_hits(
             if team not in options or d < options[team][0]:
                 options[team] = (d, pid, tv, xy)
         if options:
-            key = min(v[2] for v in options.values())
-            cands_r.append({"key": key, "score": o_s, "options": options})
-    kept: list[dict] = []
-    for c in sorted(cands_r, key=lambda c: (-c["score"], c["key"])):
-        if all(abs(c["key"] - k["key"]) >= params.min_hit_gap_s for k in kept):
-            kept.append(c)
-    kept.sort(key=lambda c: c["key"])
+            tvs = [v[2] for v in options.values()]
+            cands_r.append({"key": min(tvs), "spread": max(tvs) - min(tvs), "score": o_s, "options": options})
+    kept = _dedup(cands_r, params.min_hit_gap_s)
 
     # ---- 6. turnos de pareja
     items: list[tuple[float, int, _Item, int]] = []  # (t, orden, item, índice de candidato o -1)

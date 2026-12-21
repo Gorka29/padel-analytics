@@ -129,11 +129,11 @@ T_C = 1.0
 BALL = np.array([5.0, 8.0, 1.5])  # punto del golpe
 
 
-def _arcs(t_c=T_C, n=61):
+def _arcs(t_c=T_C, n=61, ball=BALL):
     """Pelota en dos tramos rectos con un cambio brusco de velocidad en `t_c` (golpe)."""
     t = np.arange(n) / FPS
     v1, v2 = np.array([1.0, -4.0, -0.5]), np.array([-0.5, 6.0, 0.5])
-    p = np.where((t < t_c)[:, None], BALL + v1 * (t - t_c)[:, None], BALL + v2 * (t - t_c)[:, None])
+    p = np.where((t < t_c)[:, None], ball + v1 * (t - t_c)[:, None], ball + v2 * (t - t_c)[:, None])
     return t, CAM.project(p)
 
 
@@ -154,8 +154,8 @@ HAND = FusionParams(min_score=8.0, refine_s=0.2, min_side=3, min_kink=0.8, kink_
                     contact_guard_s=0.1)
 
 
-def _fuse(events=(), t_c=T_C, p1_xy=(5.0, 8.0), onset_t_c=None, mutate=None, params=HAND):
-    t, uv = _arcs(t_c)
+def _fuse(events=(), t_c=T_C, p1_xy=(5.0, 8.0), onset_t_c=None, mutate=None, params=HAND, ball=BALL):
+    t, uv = _arcs(t_c, ball=ball)
     if mutate:
         mutate(uv)
     pos = _far_players(len(t), p1_xy)
@@ -205,6 +205,35 @@ def _offset_player(delta):
 def test_sc11_rayo_a_0_7_m_no_y_a_0_5_m_si():
     assert [e.kind for e in _fuse(p1_xy=_offset_player(0.5))] == ["hit"]
     assert _fuse(p1_xy=_offset_player(0.7)) == []
+
+
+def test_t037_r1_un_jugador_de_la_otra_mitad_cuyo_rayo_pasa_por_la_pelota_no_se_elige():
+    """Pelota a z = 1,5 en (5, 12) (mitad lejana). El rayo de la cámara (5, −3, 6) pasa a z ≈ 2,3 sobre (5, 8): la
+    columna de un jugador de la mitad cercana en (5, 8) queda a ~0 m del rayo, pero no es quien golpea."""
+    ball = np.array([5.0, 12.0, 1.5])
+    t, uv = _arcs(ball=ball)
+    sc = _Scene(t, uv, CALIB, _far_players(61, (5.0, 8.0)), HAND)
+    assert sc.support(T_C) and sc.kink_ok(T_C)
+    assert sc.ray_dist(T_C, (5.0, 8.0)) <= HAND.max_ray_m  # el rayo sí cruza su columna: sin la mitad, sería válido
+    assert not sc.side_ok(T_C, (5.0, 8.0))
+    assert _fuse(p1_xy=(5.0, 8.0), ball=ball) == []
+    out = _fuse(p1_xy=(5.0, 12.0), ball=ball)  # control: el jugador de la mitad lejana sí
+    assert [e.kind for e in out] == ["hit"] and out[0].player == "P1"
+
+
+def test_t037_r2_dos_rescates_emitidos_nunca_quedan_a_menos_de_min_hit_gap():
+    from padel.tracking.hit_fusion import _dedup
+
+    def cand(key, spread, score):
+        return {"key": key, "spread": spread, "score": score, "options": {}}
+
+    gap = 0.15
+    a, b = cand(1.0, 0.06, 5.0), cand(1.17, 0.0, 4.0)  # claves a 0,17 s, pero emitidos a 1,06 y 1,17: 0,11 < 0,15
+    assert _dedup([a, b], gap) == [a]  # gana la de más puntuación
+    c = cand(1.30, 0.0, 4.0)  # clave a 0,30 s y emitido a >= 0,24 s de a: cabe
+    assert _dedup([a, c], gap) == [a, c]
+    for x in _dedup([a, b, c], gap):
+        assert x in (a, c)
 
 
 def test_sc11_ray_dist_frente_a_una_distancia_calculada_a_mano():
@@ -406,8 +435,8 @@ def sc9c_measure():
 
 # Cifras medidas en 0-19 (SNR 10 dB, vecino encendido) con los valores de `FusionParams` fijados por la pasada de
 # ajuste; los umbrales de abajo son «medido − 0,05» (diseño, SC9c, SC12 y SC12b). Diario: docs/progress/T-037.md.
-MEASURED = {"sc12_recall": 30 / 154, "sc12_precision": 1.0, "sc12_player": 28 / 30,
-            "sc12b_back_4": 0 / 72, "sc12b_back_2": 13 / 72, "sc9c": 38 / 132}
+MEASURED = {"sc12_recall": 28 / 154, "sc12_precision": 1.0, "sc12_player": 27 / 28,
+            "sc12b_back_4": 0 / 72, "sc12b_back_2": 13 / 72, "sc9c": 37 / 132}
 SLACK = 0.05
 
 
