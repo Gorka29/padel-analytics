@@ -157,7 +157,7 @@ def identity(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> di
     co = np.zeros((ng, npr))
     for f, (gi, pi) in zip(frames, idx, strict=True):
         if f.sim.size:
-            co[np.ix_(gi, pi)] += f.sim >= threshold - _EPS
+            co[np.ix_(gi, pi)] += f.sim >= threshold  # sin eps, como TrackEval (T-136, D4); CLEAR y HOTA sí lo llevan
     idtp = 0.0
     if co.size:
         r, c = linear_sum_assignment(-co)
@@ -368,7 +368,7 @@ def block_parts(frames: list[TrackFrame], blocks, threshold: float = MATCH_THRES
         if not f.sim.size:
             fp[b] += len(pi)
             continue
-        rr, cc = np.nonzero(f.sim >= threshold - _EPS)
+        rr, cc = np.nonzero(f.sim >= threshold)  # las mismas coocurrencias que `identity` (sin eps, T-136 D4)
         co_b.append(np.full(len(rr), b))
         co_g.append(gi[rr])
         co_p.append(pi[cc])

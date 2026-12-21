@@ -106,7 +106,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from trackeval_oracle import METRICS, numpy_aliases, trackeval_commit, trackeval_metrics
 from trackeval_sequences import CORE, DATA, load, to_frames
 
-from padel.bench.tracking import tracking_metrics
+from padel.bench.tracking import TrackFrame, block_parts, clear, identity, tracking_metrics
 
 TOL = 1e-6
 NAN = float("nan")
@@ -260,3 +260,33 @@ def test_sc6_live_trackeval_reproduces_stored_and_matches_ours(doc, name):
             assert _same(live[m], DELIBERATE[(name, m)][1], TOL), (name, m)
         else:
             assert _same(ours[m], live[m], TOL), f"{name} {m}: nuestro {ours[m]!r}, TrackEval {live[m]!r}"
+
+
+# --- D4: umbral de `Identity` sin eps (el fuente de TrackEval usa `sim >= THRESHOLD`) ---------------------------
+
+
+def _one_pair_frames(sim: float, n: int = 3) -> list:
+    return [TrackFrame(np.array([1]), np.array([7]), np.array([[sim]])) for _ in range(n)]
+
+
+def test_d4_identity_threshold_has_no_eps():
+    """Una similitud un ulp por debajo de 0,5 no es IDTP (como TrackEval), aunque CLEAR sí la empareja (con eps)."""
+    below = float(np.nextafter(0.5, 0.0))
+    assert below < 0.5
+    f = _one_pair_frames(below)
+    i = identity(f)
+    assert i["IDTP"] == 0 and i["IDF1"] == 0.0
+    assert clear(f)["CLR_TP"] == 3  # CLEAR conserva su `threshold - eps`, también en TrackEval
+    assert block_parts(f, [0, 0, 0]).co.sum() == 0  # las coocurrencias del IDF1 son las de `identity`
+    on = _one_pair_frames(0.5)
+    assert identity(on)["IDF1"] == 1.0 and block_parts(on, [0, 0, 0]).co.sum() == 3
+
+
+@pytest.mark.trackeval
+def test_d4_live_trackeval_agrees_at_the_threshold():
+    _require_trackeval()
+    for sim in (float(np.nextafter(0.5, 0.0)), 0.5, float(np.nextafter(0.5, 1.0))):
+        f = _one_pair_frames(sim)
+        live, ours = trackeval_metrics(f), tracking_metrics(f)
+        for m in ("IDF1", "IDP", "IDR", "MOTA", "IDSW", "Frag"):
+            assert _same(ours[m], live[m], TOL), f"sim={sim!r} {m}: nuestro {ours[m]!r}, TrackEval {live[m]!r}"
