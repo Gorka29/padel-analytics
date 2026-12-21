@@ -32,12 +32,17 @@ from padel.bench.events import Event, match_events
 from padel.court import CourtCalibration
 from padel.sim import simulate_rally
 from padel.sim_audio import PREAMBLE_S, synth_rally_audio
-from padel.tracking.hit_fusion import OnsetTrack
+from padel.tracking.hit_fusion import FusionParams, OnsetTrack
 
 __all__ = ["truth_events", "truth_track"]
 
 TOL_FRAMES = 2
 NEIGHBOR_ONSET_WINDOW_S = 0.005
+
+# Valores de partida del diseño (antes de la pasada de ajuste). Los usan `hit_fusion_eval.py tune` (punto de partida
+# de la regla de ajuste) y las puertas a mano de `tests/test_hit_fusion.py` (`HAND`).
+START = FusionParams(min_score=8.0, refine_s=0.2, min_side=3, min_kink=0.8, kink_tol_s=0.035, max_ray_m=0.6,
+                     contact_guard_s=0.1)
 
 
 def fingerprint(audio) -> str:

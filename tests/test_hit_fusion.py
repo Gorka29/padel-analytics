@@ -19,6 +19,7 @@ from padel.analytics.report import match_report, validate_report
 from padel.analytics.shots import shot_stats
 from padel.court import CourtCalibration
 from padel.sim import Camera
+from padel.sim_audio import PREAMBLE_S
 from padel.tracking.ball import BallEvent
 from padel.tracking.hit_fusion import (
     FusionParams,
@@ -150,8 +151,15 @@ def _onset_for(xy, t_c=T_C):
 
 # Las puertas se prueban a mano con los valores de partida del diseño (antes de la pasada de ajuste), para que
 # estos tests no dependan de lo que dejó el ajuste: sólo ejercen la lógica de cada puerta.
-HAND = FusionParams(min_score=8.0, refine_s=0.2, min_side=3, min_kink=0.8, kink_tol_s=0.035, max_ray_m=0.6,
-                    contact_guard_s=0.1)
+HAND = fs.START
+
+
+def test_start_es_el_punto_de_partida_del_diseno():
+    """`START` (que usa `hit_fusion_eval.py tune`) y `HAND` son los valores del diseño, no los defectos finales."""
+    assert dataclasses.asdict(HAND) == dataclasses.asdict(
+        FusionParams(min_score=8.0, refine_s=0.2, min_side=3, min_kink=0.8, kink_tol_s=0.035, max_ray_m=0.6,
+                     contact_guard_s=0.1))
+    assert HAND != FusionParams()
 
 
 def _fuse(events=(), t_c=T_C, p1_xy=(5.0, 8.0), onset_t_c=None, mutate=None, params=HAND, ball=BALL):
@@ -407,9 +415,9 @@ def sc12b_measure(frames=4):
 def _window_cases(s):
     """Golpes de la verdad con t en [0,5; T − 0,5] cuyo onset (score >= min_score, a <= 5 ms de su llegada) está."""
     cases = []
-    arr = s.audio.hit_t - 0.5  # llegada en tiempo de vídeo
+    arr = s.audio.hit_t - PREAMBLE_S  # llegada en tiempo de vídeo
     for g, a in zip(_hits(s.r), arr, strict=True):
-        if not (0.5 <= g.t <= s.t[-1] - 0.5):
+        if not (PREAMBLE_S <= g.t <= s.t[-1] - PREAMBLE_S):
             continue
         near = (np.abs(s.onsets.t - a) <= 0.005) & (s.onsets.score >= PARAMS.min_score)
         if near.any():

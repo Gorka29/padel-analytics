@@ -3492,8 +3492,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c).
   **Desarrollador (2026-12-21):** implementado y medido en 0–19 (diario `docs/progress/T-037.md`): fusión F1 0,480 frente
   a 0,358 (ΔF1 +0,122, IC95 [+0,072, +0,179]), P 0,733 frente a 0,655, jugador correcto 53/55 = 96,4 % frente a
-  97,4 %, 17 rescatados, `viol_audio` 0 (y 0 golpes en la ventana sin pelota). La reserva 20–39 (SC6, SC8) **no se ha medido**: es de QA; si falla,
+  97,4 %, 17 rescatados, `viol_audio` 0 (y 0 golpes en la ventana sin pelota). La reserva 20–39 (SC6, SC8) no la mide el desarrollador: es de QA; si falla,
   la tarea pasa a `[~]` con la tabla por semilla (criterio (e)).
+  **QA (reserva 20–39, QA-PASS en fcbd642d):** F1 base 0,569 → fusión 0,615 (ΔF1 +0,046, IC95 [+0,011, +0,090]), P +0,010,
+  jugador −0,016, `viol_audio` 0/0.
 - [x] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
   la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm

@@ -49,9 +49,11 @@ class OnsetTrack:
 @dataclass(frozen=True)
 class FusionParams:
     """Parámetros de la fusión. Los siete ajustables (`min_score`, `refine_s`, `min_side`, `min_kink`, `kink_tol_s`,
-    `max_ray_m`, `contact_guard_s`) son los que dejó la pasada por coordenadas de T-037 en las semillas 0-19, SNR 10 dB
-    (`scripts/experiments/hit_fusion_eval.py tune`); no se vuelven a tocar. El resto es física o supuestos del
-    simulador."""
+    `max_ray_m`, `contact_guard_s`) salen de la pasada por coordenadas de T-037 en las semillas 0-19, SNR 10 dB
+    (`scripts/experiments/hit_fusion_eval.py tune`, que parte de `START` de `tests/fusion_scenarios.py`). Esa tabla
+    se midió con el código de la ronda 1, anterior a `side_ok` y al cambio de `_dedup` de la ronda 2, y los defectos
+    no se han vuelto a ajustar desde entonces (la reserva 20-39 se midió con estos valores); no se tocan. El resto es
+    física o supuestos del simulador."""
 
     min_score: float = 10.0
     sound_speed_ms: float = 343.0
@@ -136,7 +138,7 @@ def _select_turns(items: Sequence[_Item], turn_reset_s: float) -> dict[int, str]
     consecutivos de la misma pareja se admiten; un opcional nunca es de la misma pareja que el golpe anterior ni el
     siguiente. Estado = (pareja del último, si era fijo), 5 estados con el libre: O(n). En un empate exacto se
     prefiere no rescatar y, después, T1 antes que T2 (las transiciones se ofrecen en ese orden y sólo una mejora
-    estricta sustituye).
+    estricta sustituye). Entre dos opcionales alternativos (que no pueden ir juntos) gana el más temprano.
     """
     chosen: dict[int, str] = {}
     start = 0

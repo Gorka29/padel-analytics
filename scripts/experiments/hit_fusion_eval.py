@@ -6,7 +6,7 @@ Uso:
         antes de tocar `sim_audio.py`.
     .venv/bin/python -u scripts/experiments/hit_fusion_eval.py tune [--workers N] [--cache DIR]
         Pasada por coordenadas (semillas 0-19, SNR 10 dB, vecino encendido) con la regla de ajuste del diseño: de
-        cada rejilla se queda el valor de mayor F1 de la fusión entre los que cumplen (1) P fusión >= P base - 0,02,
+        cada rejilla, partiendo de `fs.START` (valores de partida del diseño), se queda el valor de mayor F1 de la fusión entre los que cumplen (1) P fusión >= P base - 0,02,
         (2) % jugador fusión >= % base - 0,02 y (3) `viol_audio` = 0. Con empate de F1 gana el más conservador.
     .venv/bin/python -u scripts/experiments/hit_fusion_eval.py dev [--snr 10|0] [--workers N] [--cache DIR]
         Semillas 0-19 con los valores por defecto de `FusionParams` (SC7, SC8, SC8b).
@@ -190,7 +190,7 @@ def evaluate(seeds, base, snr, params):
 def tune_mode(workers, cache):
     seeds = DEV
     base = base_events(seeds, workers, cache)
-    params = FusionParams()
+    params = fs.START  # valores de partida del diseño, no los defectos finales
     log = []
     for name, values, tie in GRID:
         results = []
