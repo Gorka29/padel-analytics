@@ -59,6 +59,22 @@
   };
   // </md-constants>
 
+  // Mapa de calor (T-284, ADR-036): textos y colores de la vista gráfica. Los lee `tests/test_report_player_static.py`.
+  // <map-constants>
+  const MAP = {
+    "TITLE": "Mapa de calor",
+    "SCOPE": "Escala común a los cuatro jugadores",
+    "GRID_DECIMALS": 2,
+    "COLOR_LOW": [255, 237, 160],
+    "COLOR_HIGH": [128, 0, 38],
+    "EMPTY": "Escala: ninguna celda tiene tiempo; no hay nada que pintar.",
+    "NOTE": "Cada mapa acumula el partido entero sobre la pista real: abajo la mitad cercana a la cámara, arriba la lejana, x = 0 a la izquierda y la línea central es la red. Si el jugador cambia de lado tiene tiempo en las dos mitades: se pintan tal cual, sin reflejar una sobre otra, y la tabla de arriba da sus segundos por mitad y zona. El informe no permite separarlo por sets.",
+    "UNAVAILABLE": {
+      "player_absent": "No disponibles: el jugador no tiene ningún fotograma con posición en el partido."
+    }
+  };
+  // </map-constants>
+
   const RALLY_HEADER = ["#", "Inicio (s)", "Fin (s)", "Golpes"];
   const VERSION_RE = /^1\.(0|[1-9][0-9]*)$/;
   const MAX_ABS = 1e21;
@@ -186,8 +202,18 @@
     need(need(params, "/meta/params", "partners", "object"), "/meta/params/partners", "area_bias", "string");
     need(need(params, "/meta/params", "positioning", "object"), "/meta/params/positioning", "min_dwell_s",
       "number");
+    const occp = need(params, "/meta/params", "occupancy", "object");
+    const nx = need(occp, "/meta/params/occupancy", "nx", "integer");
+    const ny = need(occp, "/meta/params/occupancy", "ny", "integer");
+    if (nx < 1) {
+      throw new ReportError("Valor fuera de rango en /meta/params/occupancy/nx.");
+    }
+    if (ny < 1) {
+      throw new ReportError("Valor fuera de rango en /meta/params/occupancy/ny.");
+    }
 
     const players = need(report, "", "players", "object");
+    const noOccupancy = [];
     for (const pid of ["P1", "P2", "P3", "P4"]) {
       const pp = "/players/" + pid;
       const p = need(players, "/players", pid, "object");
@@ -210,6 +236,12 @@
         need(sh, pp + "/shots", "n_with_speed", "integer");
         need(sh, pp + "/shots", "mean_speed_kmh", "number|null");
         need(sh, pp + "/shots", "max_speed_kmh", "number|null");
+      }
+      const occ = need(p, pp, "occupancy", "object|null");
+      if (occ === null) {
+        noOccupancy.push(pid);
+      } else {
+        validateOccupancy(occ, pp + "/occupancy", nx, ny);
       }
     }
 
@@ -260,6 +292,18 @@
     }
     const missing = need(report, "", "missing", "array");
 
+    // Mapa de calor (T-284): un jugador sin `occupancy` lleva su motivo en `missing` y el motivo tiene frase.
+    noOccupancy.forEach(function (pid) {
+      const path = "/players/" + pid + "/occupancy";
+      const reason = missingReason(missing, path);
+      if (reason === null) {
+        throw new ReportError("Falta el motivo de " + path + " en missing.");
+      }
+      if (!Object.prototype.hasOwnProperty.call(MAP.UNAVAILABLE, reason)) {
+        throw new ReportError("Motivo de " + path + " sin frase: " + reason + ".");
+      }
+    });
+
     // Winners y errores (T-276): el esquema 1.0 no los tiene; en 1.x se lee sólo lo que se enseña.
     if (sv !== "1.0") {
       const points = need(report, "", "points", "object|null");
@@ -286,6 +330,34 @@
     }
   }
 
+  // `occupancy` de un jugador: tiempos por mitad y zona y la rejilla `ny` x `nx` de segundos (>= 0).
+  function validateOccupancy(occ, ptr, nx, ny) {
+    const zs = need(occ, ptr, "zones_s", "object");
+    for (const s of ["near", "far"]) {
+      const side = need(zs, ptr + "/zones_s", s, "object");
+      for (const z of ["net", "transition", "defense"]) {
+        need(side, ptr + "/zones_s/" + s, z, "number");
+      }
+    }
+    const gp = ptr + "/grid_s";
+    const grid = need(occ, ptr, "grid_s", "array");
+    const shape = "La rejilla " + gp + " no mide ny × nx (" + String(ny) + " × " + String(nx) + ").";
+    if (grid.length !== ny) {
+      throw new ReportError(shape);
+    }
+    grid.forEach(function (row, iy) {
+      if (!Array.isArray(row) || row.length !== nx) {
+        throw new ReportError(shape);
+      }
+      row.forEach(function (v, ix) {
+        if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v >= MAX_ABS) {
+          throw new ReportError("Valor no válido en " + gp + "/" + String(iy) + "/" + String(ix) +
+            ": se esperaba un número ≥ 0 (segundos).");
+        }
+      });
+    });
+  }
+
   function validateWinnersErrors(node, ptr) {
     const we = need(node, ptr, "winners_errors", "object|null");
     if (we !== null) {
@@ -294,14 +366,14 @@
     }
   }
 
-  // Con `points` null, el motivo está en `missing` (entrada con path /points) y debe tener frase.
-  function pointsMissingReason(missing) {
+  // Con un nodo null, el motivo está en `missing` (entrada con ese `path`) y debe tener frase.
+  function missingReason(missing, path) {
     let reason = null;
     missing.forEach(function (e, i) {
       if (!isObject(e)) {
         throw new ReportError("Tipo no válido en /missing/" + i + ": se esperaba objeto.");
       }
-      if (e.path === "/points") {
+      if (e.path === path) {
         if (typeof e.reason !== "string") {
           throw new ReportError("Tipo no válido en /missing/" + i + "/reason: se esperaba cadena.");
         }
@@ -312,7 +384,7 @@
   }
 
   function validatePointsMissing(missing) {
-    const reason = pointsMissingReason(missing);
+    const reason = missingReason(missing, "/points");
     if (reason === null) {
       throw new ReportError("Falta el motivo de /points en missing.");
     }
@@ -393,6 +465,13 @@
       "Velocidades de jugador: horizontales en el suelo, estimadas del punto de apoyo suavizado; la distancia y la " +
       "máxima no cuentan los desplazamientos más lentos que " + fmt(prm.movement.gate_speed, "gate_speed") +
       " m/s (puerta de parada). Red / transición / fondo: % del tiempo con posición.", "players-note"));
+    const zrow = Object.keys(report.players).map(function (pid) {
+      const occ = report.players[pid].occupancy;
+      return [pid].concat(MD.ZONES_KEYS.map(function (k) {
+        return fmt(dig(occ, "zones_s", k[0], k[1]), "zones_s");
+      }));
+    });
+    frag.appendChild(buildTable("zones-table", MD.ZONES_HEADER, zrow));
 
     // Parejas
     frag.appendChild(el("h2", "Parejas"));
@@ -463,7 +542,7 @@
     if (report.schema_version === "1.0") {
       frag.appendChild(el("p", MD.WE_SCHEMA_10, "we-unavailable"));
     } else if (report.points === null) {
-      frag.appendChild(el("p", MD.WE_UNAVAILABLE[pointsMissingReason(report.missing)], "we-unavailable"));
+      frag.appendChild(el("p", MD.WE_UNAVAILABLE[missingReason(report.missing, "/points")], "we-unavailable"));
     } else {
       const cells = function (we) {
         return we === null ? [MD.DASH, MD.DASH] : [String(we.winners), String(we.errors)];

@@ -24,6 +24,8 @@ from padel.analytics.report_md import (
     WE_SCHEMA_10,
     WE_TITLE,
     WE_UNAVAILABLE,
+    ZONES_HEADER,
+    ZONES_KEYS,
     report_markdown,
 )
 
@@ -350,8 +352,17 @@ def md_sections(md: str) -> dict[str, list[str]]:
     return out
 
 
-def md_table(lines: list[str]) -> tuple[list[str], list[list[str]]]:
-    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in lines if ln.startswith("|")]
+def md_table(lines: list[str], k: int = 0) -> tuple[list[str], list[list[str]]]:
+    """Tabla `k`-ésima (0 = la primera) de la sección: bloque contiguo de líneas `|`."""
+    blocks: list[list[str]] = []
+    prev = False
+    for ln in lines:
+        if ln.startswith("|"):
+            if not prev:
+                blocks.append([])
+            blocks[-1].append(ln)
+        prev = ln.startswith("|")
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in blocks[k]]
     return rows[0], rows[2:]
 
 
@@ -727,4 +738,102 @@ def test_sc_c4_error_clears_previous_report_and_recovers(probe, report_files, vi
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     head, rows = md_table(oracle("R2")["Jugadores"])
     assert probe.table("#players-table") == (head, rows)
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-284: tiempos por mitad y zona y mapa de calor de cada jugador
+# --------------------------------------------------------------------------------------------------------------
+
+PIDS = ("P1", "P2", "P3", "P4")
+NX, NY = 20, 40
+
+
+def f1(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
+@pytest.mark.parametrize("name", ["W0", "R1", "W10", "R3", "W0P2"])
+def test_sc1b_zones_table_equals_markdown_and_json(probe, report_files, name):
+    probe.load_report(report_files[name])
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    head, rows = md_table(oracle(name)["Jugadores"], 1)
+    got_head, got_rows = probe.table("#zones-table")
+    assert head == list(ZONES_HEADER) and got_head == head
+    assert got_rows == rows and len(rows) == 4
+    rep = json.loads(report_text(name))
+    for pid, row in zip(PIDS, got_rows, strict=True):
+        occ = rep["players"][pid]["occupancy"]
+        want = ["—"] * 6 if occ is None else [f1(occ["zones_s"][s][z]) for s, z in ZONES_KEYS]
+        assert row == [pid, *want], (name, pid)
+    probe.assert_clean()
+
+
+def _set(doc: dict, pointer: str, value):
+    node = doc
+    toks = pointer.strip("/").split("/")
+    for tok in toks[:-1]:
+        node = node[int(tok)] if isinstance(node, list) else node[tok]
+    last = toks[-1]
+    if isinstance(node, list):
+        node[int(last)] = value
+    else:
+        node[last] = value
+
+
+def _occ_cases() -> list[tuple[str, object, list[str]]]:
+    """(id, mutación `doc -> None`, textos que debe llevar el error)."""
+    def g(pid: str) -> str:
+        return f"/players/{pid}/occupancy/grid_s"
+
+    def drop_row(doc):
+        doc["players"]["P1"]["occupancy"]["grid_s"].pop()
+
+    def short_row(doc):
+        doc["players"]["P3"]["occupancy"]["grid_s"][10].pop()
+
+    def no_missing(doc):
+        doc["players"]["P1"]["occupancy"] = None
+
+    def other_reason(doc):
+        doc["players"]["P1"]["occupancy"] = None
+        doc["missing"].append({"path": "/players/P1/occupancy", "reason": "no_time"})
+
+    return [
+        ("39 filas", drop_row, [g("P1"), "40 × 20"]),
+        ("fila corta", short_row, [g("P3"), "40 × 20"]),
+        ("cadena", lambda d: _set(d, g("P1") + "/0/0", "1.0"), [g("P1") + "/0/0"]),
+        ("negativo", lambda d: _set(d, g("P1") + "/0/0", -0.5), [g("P1") + "/0/0"]),
+        ("null", lambda d: _set(d, g("P1") + "/0/0", None), [g("P1") + "/0/0"]),
+        ("objeto", lambda d: _set(d, g("P1"), {}), [g("P1"), "Tipo no válido"]),
+        ("sin params", lambda d: delete_pointer(d, "/meta/params/occupancy"), ["/meta/params/occupancy"]),
+        ("nx 0", lambda d: _set(d, "/meta/params/occupancy/nx", 0), ["/meta/params/occupancy/nx"]),
+        ("sin occupancy", lambda d: delete_pointer(d, "/players/P1/occupancy"), ["/players/P1/occupancy"]),
+        ("sin zona", lambda d: delete_pointer(d, "/players/P1/occupancy/zones_s/far/net"),
+         ["/players/P1/occupancy/zones_s/far/net"]),
+        ("null sin missing", no_missing, ["Falta el motivo de /players/P1/occupancy en missing."]),
+        ("null con no_time", other_reason, ["Motivo de /players/P1/occupancy sin frase: no_time."]),
+    ]
+
+
+@pytest.mark.parametrize("case", _occ_cases(), ids=lambda c: c[0])
+def test_sc6b_invalid_occupancy_is_an_error(probe, report_files, tmp_path, case):
+    _, mutate, needles = case
+    probe.load_report(report_files["W0"])
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    doc = json.loads(report_text("W0"))
+    mutate(doc)
+    probe.load_report(write_text(tmp_path, "bad.json", json.dumps(doc)))
+    assert_error_state(probe, *needles)
+    assert probe.count(".heatmap-cell") == 0
+    probe.load_report(report_files["W0"])
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", [*REPORT_NAMES, *WE_REPORT_NAMES])
+def test_sc6c_every_valid_report_still_opens(probe, report_files, name):
+    probe.load_report(report_files[name])
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready", name
+    assert not probe.page.locator("#error").is_visible()
     probe.assert_clean()
