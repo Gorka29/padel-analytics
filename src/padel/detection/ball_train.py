@@ -227,6 +227,24 @@ def _sha_idx(idx) -> str:
     return hashlib.sha256(np.asarray(idx, dtype="<i8").tobytes()).hexdigest()
 
 
+# Huella de los índices de validación de FM (la del `train_status.json` de FM, ya entrenado y que no se reentrena).
+FM_VAL_INDICES_SHA256 = "d69d351abb287fc01c9daa9ebc582f1aea6d1fd06d96fcdf8816232b65f40f61"
+
+
+def check_frame_counts(n_cache: int, gt_check: dict[str, Any], val_idx, *, fold: str, default_val: bool) -> None:
+    """Falla (`ValueError`, antes de entrenar) si la caché no tiene los fotogramas de la GT aprobada por `check-gt`
+    (`n_frames_gt`: p. ej. 45 934 en FinalF_1) o, en el pliegue FM con la validación por defecto, si los índices de
+    validación no son los fijos de FM. Un vídeo decodificado con otro recuento daría otra validación sin avisar."""
+    want = gt_check.get("n_frames_gt")
+    if not isinstance(want, int) or isinstance(want, bool):
+        raise ValueError("el gt_check no trae `n_frames_gt`")
+    if int(n_cache) != want:
+        raise ValueError(f"la caché tiene {n_cache} fotogramas y el gt_check aprobó {want}: otro decodificado del vídeo")
+    if fold == "FM" and default_val and _sha_idx(val_idx) != FM_VAL_INDICES_SHA256:
+        raise ValueError("los índices de validación no son los fijos de FM "
+                         f"({_sha_idx(val_idx)[:12]}… y se esperaba {FM_VAL_INDICES_SHA256[:12]}…)")
+
+
 # --- checkpoint ----------------------------------------------------------------------------------------------------
 def _opt_arrays(opt) -> tuple[dict[str, np.ndarray], list[dict[str, Any]]]:
     sd = opt.state_dict()
@@ -512,9 +530,13 @@ def export_for_fetch(data: Path, mdir: Path, out: Path) -> list[str]:
 
 def resume_source(mdir: Path, *, resume: bool, batch: int, train_fp: str, n_batches: int) -> tuple[str, Path | None]:
     """De dónde arranca `train`: `("fresh", None)`, `("ckpt", ruta)` (fin de época) o `("mid", ruta)` (a mitad de época).
-    Sin `resume` se borra todo (también `mid`). `ckpt` terminado (`done`) manda y `mid` no se mira. Si no, `mid` se usa
+    Sin `resume` se borran los restos sueltos (`mid`, `best`, pesos) pero, si hay `ckpt`, es un error (no se pierden épocas
+    pagadas). `ckpt` terminado (`done`) manda y `mid` no se mira. Si no, `mid` se usa
     cuando es de la misma época que `ckpt` (o de la 0 sin `ckpt`): ver `ball_loop.pick_mid` (otro lote u otra huella → error)."""
     if not resume:
+        if (mdir / CKPT).exists():  # épocas ya pagadas: no se borran sin que alguien lo pida (L3)
+            raise ValueError(f"{mdir.name} ya tiene un checkpoint: relanza con `--resume` o aparta la carpeta a mano "
+                             "(sin `--resume` se perderían las épocas ya entrenadas)")
         clear_run(mdir)
         return "fresh", None
     ck_state = read_state(mdir / CKPT)
@@ -607,6 +629,7 @@ def run_train(
         raise ValueError("la caché se hizo con otra GT (SHA-256 distinto)")
     n = cache.n_frames
     train_idx_all, val_idx = b03.split_indices(n, **(val_kw or {}))
+    check_frame_counts(n, gt_check, val_idx, fold=fold, default_val=not val_kw)  # antes de crear nada ni entrenar
     blocks = b03.validation_blocks(n, **(val_kw or {}))["val"]
     window = _dataset_indices(spec, n, cache.cuts)
     _, usable = gt.to_list(n)

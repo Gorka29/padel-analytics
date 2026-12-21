@@ -75,7 +75,7 @@ def make_clip(root: Path, clip: str = "Syn_1", n: int = 480, seed: int = 0, jpeg
                                     "split_unit": "match", "phash": None,
                                     "clips": [{"id": clip, "unit": "Syn", "split": "train", "video": None,
                                                "frames": [0, n - 1], "labels": []}]}))
-    check = {"passed": True, "video_sha256": index["video_sha256"], "gt_sha256": gt.sha256}
+    check = {"passed": True, "video_sha256": index["video_sha256"], "gt_sha256": gt.sha256, "n_frames_gt": n}
     return {"gt": gt_path, "index": index, "gt_obj": gt, "manifest": manifest, "check": check}
 
 

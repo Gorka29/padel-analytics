@@ -328,8 +328,41 @@ def test_sc_x5_resume_source_arranque_en_cada_caso(tmp_path):
     assert (md / bt.CKPT).read_bytes() == raw  # los errores no tocan nada
     _write_mid(md, _mid_state(epoch=3))
     assert bt.resume_source(md, resume=True, **fp) == ("mid", md / bt.MID)
-    assert bt.resume_source(md, resume=False, **fp) == ("fresh", None)  # sin --resume: todo se borra, `mid` incluida
+    with pytest.raises(ValueError, match="--resume"):  # L3: con `ckpt` y sin --resume no se borran épocas pagadas
+        bt.resume_source(md, resume=False, **fp)
+    assert (md / bt.CKPT).read_bytes() == raw and (md / bt.MID).is_file()
+    (md / bt.CKPT).unlink()  # sin `ckpt` quedan sólo restos sueltos: sí se limpian
+    assert bt.resume_source(md, resume=False, **fp) == ("fresh", None)
     assert not any((md / n).exists() for n in (bt.CKPT, bt.MID, bt.BEST, bt.WEIGHTS))
+
+
+def test_medium2_la_validacion_fija_de_fm_con_45934_fotogramas_tiene_la_huella_de_fm():
+    from padel.bench import b03
+
+    _, val = b03.split_indices(45934)
+    assert bt._sha_idx(val) == bt.FM_VAL_INDICES_SHA256  # la huella constante es la de la validación real de FM
+    bt.check_frame_counts(45934, {"n_frames_gt": 45934}, val, fold="FM", default_val=True)
+
+
+def test_medium2_otro_recuento_de_fotogramas_se_rechaza_antes_de_entrenar():
+    from padel.bench import b03
+
+    n = 45933  # un decodificado que pierde un fotograma
+    _, val = b03.split_indices(n)
+    with pytest.raises(ValueError, match="45933 fotogramas.*45934"):
+        bt.check_frame_counts(n, {"n_frames_gt": 45934}, val, fold="FM", default_val=True)
+    with pytest.raises(ValueError, match="n_frames_gt"):
+        bt.check_frame_counts(45934, {}, val, fold="FM", default_val=True)
+
+
+def test_medium2_indices_de_validacion_distintos_de_los_de_fm_se_rechazan_solo_en_fm_por_defecto():
+    from padel.bench import b03
+
+    _, val = b03.split_indices(45934, block=1000)  # mismo recuento pero otra validación
+    with pytest.raises(ValueError, match="fijos de FM"):
+        bt.check_frame_counts(45934, {"n_frames_gt": 45934}, val, fold="FM", default_val=True)
+    bt.check_frame_counts(45934, {"n_frames_gt": 45934}, val, fold="FM", default_val=False)  # val_kw explícito (pruebas)
+    bt.check_frame_counts(45934, {"n_frames_gt": 45934}, val, fold="MF", default_val=True)  # otro pliegue: sólo el recuento
 
 
 def test_sc_x5_sin_ckpt_la_mid_de_la_epoca_cero_se_usa_y_la_de_otra_no(tmp_path):
