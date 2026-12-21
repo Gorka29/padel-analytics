@@ -48,21 +48,24 @@ class OnsetTrack:
 
 @dataclass(frozen=True)
 class FusionParams:
-    """Parámetros de la fusión (valores fijados en la pasada de ajuste de T-037 sobre las semillas 0-19)."""
+    """Parámetros de la fusión. Los siete ajustables (`min_score`, `refine_s`, `min_side`, `min_kink`, `kink_tol_s`,
+    `max_ray_m`, `contact_guard_s`) son los que dejó la pasada por coordenadas de T-037 en las semillas 0-19, SNR 10 dB
+    (`scripts/experiments/hit_fusion_eval.py tune`); no se vuelven a tocar. El resto es física o supuestos del
+    simulador."""
 
-    min_score: float = 8.0
+    min_score: float = 10.0
     sound_speed_ms: float = 343.0
     hit_height_m: float = 1.0
-    refine_s: float = 0.2
+    refine_s: float = 0.1
     side_s: float = 0.2
-    min_side: int = 3
-    min_kink: float = 0.8
+    min_side: int = 4
+    min_kink: float = 1.0
     min_speed_px_s: float = 30.0
     kink_scan_s: float = 0.1
-    kink_tol_s: float = 0.035
+    kink_tol_s: float = 0.02
     max_ray_m: float = 0.6
     column_top_m: float = 2.5
-    contact_guard_s: float = 0.1
+    contact_guard_s: float = 0.25
     min_hit_gap_s: float = 0.15
     turn_reset_s: float = 4.0
     radius_m: float = 2.0

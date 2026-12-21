@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from types import SimpleNamespace
 
 import fusion_scenarios as fs
 import numpy as np
 import pytest
 
+from padel.analytics.report import match_report, validate_report
 from padel.analytics.shots import shot_stats
 from padel.court import CourtCalibration
 from padel.sim import Camera
@@ -146,7 +148,13 @@ def _onset_for(xy, t_c=T_C):
                       score=np.array([20.0]))
 
 
-def _fuse(events=(), t_c=T_C, p1_xy=(5.0, 8.0), onset_t_c=None, mutate=None, params=None):
+# Las puertas se prueban a mano con los valores de partida del diseño (antes de la pasada de ajuste), para que
+# estos tests no dependan de lo que dejó el ajuste: sólo ejercen la lógica de cada puerta.
+HAND = FusionParams(min_score=8.0, refine_s=0.2, min_side=3, min_kink=0.8, kink_tol_s=0.035, max_ray_m=0.6,
+                    contact_guard_s=0.1)
+
+
+def _fuse(events=(), t_c=T_C, p1_xy=(5.0, 8.0), onset_t_c=None, mutate=None, params=HAND):
     t, uv = _arcs(t_c)
     if mutate:
         mutate(uv)
@@ -170,16 +178,16 @@ def test_sc11_apoyo_con_dos_detecciones_en_un_lado_no_rescata():
 
     assert _fuse(mutate=mutate) == []
     _, uv = _arcs()
-    sc = _Scene(np.arange(61) / FPS, uv, CALIB, _far_players(61, (5.0, 8.0)), FusionParams())
+    sc = _Scene(np.arange(61) / FPS, uv, CALIB, _far_players(61, (5.0, 8.0)), HAND)
     assert sc.support(T_C)
     uv[24:28] = np.nan
-    sc = _Scene(np.arange(61) / FPS, uv, CALIB, _far_players(61, (5.0, 8.0)), FusionParams())
+    sc = _Scene(np.arange(61) / FPS, uv, CALIB, _far_players(61, (5.0, 8.0)), HAND)
     assert not sc.support(T_C)
 
 
 def test_sc11_el_maximo_del_cambio_de_velocidad_a_2_fotogramas_no_vale():
     t, uv = _arcs()
-    sc = _Scene(t, uv, CALIB, _far_players(61, (5.0, 8.0)), FusionParams())
+    sc = _Scene(t, uv, CALIB, _far_players(61, (5.0, 8.0)), HAND)
     assert sc.kink(T_C) >= 0.8 and sc.kink_ok(T_C)
     assert not sc.kink_ok(T_C - 2 / FPS)
     assert not sc.kink_ok(T_C + 2 / FPS)
@@ -280,3 +288,235 @@ def test_sc14_validacion():
         FusionParams(side_s=0.5)
     with pytest.raises(ValueError, match="side_s"):
         FusionParams(side_s=0.0)
+
+
+# ---------------------------------------------------------------------------------------------- escenarios (b)
+PARAMS = FusionParams()
+MATCH = 2  # fotogramas
+
+
+def _hits(r):
+    return [e for e in r.events if e.kind == "hit"]
+
+
+def _without_hits(r):
+    return [e for e in fs.truth_events(r) if e.kind != "hit"]
+
+
+def _fuse_s(s, events, onsets=None, uv=None):
+    return fuse_hits(events, s.t, s.uv if uv is None else uv, s.calib, s.pos,
+                     s.onsets if onsets is None else onsets, PARAMS)
+
+
+def _prf(tp, fp, fn):
+    return (tp / (tp + fp) if tp + fp else math.nan, tp / (tp + fn) if tp + fn else math.nan)
+
+
+def sc12_measure():
+    """Recall, precisión y % jugador correcto de los golpes de `out` con la entrada sin ningún golpe (0-19)."""
+    tp = fp = fn = ok = 0
+    for seed in SEEDS:
+        s = fs.scenario(seed)
+        out = _fuse_s(s, _without_hits(s.r))
+        a, b, c, d = fs.counts(s.r, out)
+        tp, fp, fn, ok = tp + a, fp + b, fn + c, ok + d
+    p, r = _prf(tp, fp, fn)
+    return {"recall": r, "precision": p, "player": ok / tp, "tp": tp, "fp": fp, "fn": fn}
+
+
+def _displaced_input(s, frames=4):
+    """`truth_events` con un golpe de cada dos desplazado +`frames` fotogramas (court_xy = su jugador en ese
+    instante)."""
+    r = s.r
+    out, moved, k = [], [], 0
+    for e, tv in zip(fs.truth_events(r), [x for x in r.events if x.kind in ("hit", "bounce", "wall")],
+                     strict=True):
+        if e.kind != "hit":
+            out.append(e)
+            continue
+        k += 1
+        if k % 2 == 0:
+            t = e.t + frames / r.fps
+            f = round(t * r.fps)
+            d = dataclasses.replace(e, t=t, frame_idx=f, court_xy=tuple(r.players_xy[tv.player][f]))
+            out.append(d)
+            moved.append((d, tv))
+        else:
+            out.append(e)
+    out.sort(key=lambda e: e.t)
+    return out, moved
+
+
+def sc12b_measure(frames=4):
+    back = total = same = kept = 0
+    for seed in SEEDS:
+        s = fs.scenario(seed)
+        events, moved = _displaced_input(s, frames)
+        out = _fuse_s(s, events)
+        for d, tv in moved:
+            total += 1
+            back += any(e.kind == "hit" and abs(round(e.t * s.r.fps) - round(tv.t * s.r.fps)) <= 1 for e in out)
+        untouched = [e for e in events if e.kind == "hit" and all(e is not m[0] for m in moved)]
+        kept += len(untouched)
+        same += sum(any(o is e for o in out) for e in untouched)
+    return {"back": back, "total": total, "same": same, "kept": kept}
+
+
+def _window_cases(s):
+    """Golpes de la verdad con t en [0,5; T − 0,5] cuyo onset (score >= min_score, a <= 5 ms de su llegada) está."""
+    cases = []
+    arr = s.audio.hit_t - 0.5  # llegada en tiempo de vídeo
+    for g, a in zip(_hits(s.r), arr, strict=True):
+        if not (0.5 <= g.t <= s.t[-1] - 0.5):
+            continue
+        near = (np.abs(s.onsets.t - a) <= 0.005) & (s.onsets.score >= PARAMS.min_score)
+        if near.any():
+            cases.append(g)
+    return cases
+
+
+def _no_window(events, g, half=0.5):
+    return [e for e in events if abs(e.t - g.t) > half]
+
+
+def sc9_run(s, g):
+    """Pelota quitada a ±0,5 s del golpe `g`, su onset presente y onsets de 1e3 cada 10 ms dentro de la ventana."""
+    uv = s.uv.copy()
+    uv[np.abs(s.t - g.t) <= 0.5] = np.nan
+    events = _no_window(fs.truth_events(s.r), g)
+    fake_t = np.arange(g.t - 0.5, g.t + 0.6, 0.01)
+    t = np.concatenate([s.onsets.t, fake_t])
+    sc = np.concatenate([s.onsets.score, np.full(len(fake_t), 1e3)])
+    order = np.argsort(t, kind="stable")
+    out = _fuse_s(s, events, OnsetTrack(t[order], sc[order]), uv=uv)
+    return [e for e in out if e.kind == "hit" and abs(e.t - g.t) <= 0.5]
+
+
+def sc9c_measure():
+    ok = total = 0
+    for seed in SEEDS:
+        s = fs.scenario(seed)
+        for g in _window_cases(s):
+            out = _fuse_s(s, _no_window(fs.truth_events(s.r), g))
+            total += 1
+            ok += any(e.kind == "hit" and e.player == g.player
+                      and abs(round(e.t * s.r.fps) - round(g.t * s.r.fps)) <= MATCH for e in out)
+    return ok, total
+
+
+# Cifras medidas en 0-19 (SNR 10 dB, vecino encendido) con los valores de `FusionParams` fijados por la pasada de
+# ajuste; los umbrales de abajo son «medido − 0,05» (diseño, SC9c, SC12 y SC12b). Diario: docs/progress/T-037.md.
+MEASURED = {"sc12_recall": 30 / 154, "sc12_precision": 1.0, "sc12_player": 28 / 30,
+            "sc12b_back_4": 0 / 72, "sc12b_back_2": 13 / 72, "sc9c": 38 / 132}
+SLACK = 0.05
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_sc2_con_audio_la_salida_es_del_mismo_tipo_y_la_consumen_shot_stats_y_el_informe(seed):
+    s = fs.scenario(seed)
+    events = _half_hits(fs.truth_events(s.r))
+    out = _fuse_s(s, events)
+    assert isinstance(out, list) and all(isinstance(e, BallEvent) for e in out)
+    assert [e.t for e in out] == sorted(e.t for e in out)
+    assert [e for e in out if e.kind != "hit"] == [e for e in events if e.kind != "hit"]
+    assert all(any(o is e for o in out) for e in events if e.kind != "hit")
+    kinds_in = [e for e in events if e.kind != "hit"]
+    kinds_out = [e for e in out if e.kind != "hit"]
+    assert all(a is b for a, b in zip(kinds_in, kinds_out, strict=True))
+    rep = shot_stats(out, fs.truth_track(s.r))
+    assert rep.n_hits == sum(e.kind == "hit" for e in out)
+    report = match_report(fs.truth_track(s.r), events=out)
+    validate_report(report)
+
+
+def test_sc2_con_audio_sale_algun_golpe_nuevo():
+    """Control: el caso de arriba no es vacío (la fusión rescata o mueve algún golpe en 0-19)."""
+    n_new = 0
+    for seed in SEEDS:
+        s = fs.scenario(seed)
+        events = _half_hits(fs.truth_events(s.r))
+        out = _fuse_s(s, events)
+        n_new += sum(e.kind == "hit" and not any(e is i for i in events) for e in out)
+    assert n_new >= 10
+
+
+def test_sc9_sin_pelota_en_la_ventana_el_audio_no_crea_golpes():
+    n = 0
+    for seed in SEEDS:
+        s = fs.scenario(seed)
+        for g in _window_cases(s):
+            n += 1
+            assert sc9_run(s, g) == [], (seed, g.t)
+    assert n >= 100  # la precondición (onset presente) se cumple en la mayoría de los golpes
+
+
+def test_sc9c_control_con_pelota_se_rescatan_golpes_en_las_mismas_ventanas():
+    ok, total = sc9c_measure()
+    assert ok / total >= MEASURED["sc9c"] - SLACK, (ok, total)
+
+
+def test_sc12_rescate_sin_golpes_de_entrada():
+    m = sc12_measure()
+    assert m["recall"] >= MEASURED["sc12_recall"] - SLACK, m
+    assert m["precision"] >= MEASURED["sc12_precision"] - SLACK, m
+    assert m["player"] >= MEASURED["sc12_player"] - SLACK, m
+
+
+def test_sc12b_afinado_vuelve_a_la_verdad_y_no_toca_los_golpes_bien_puestos():
+    """+4 fotogramas (0,133 s) es el caso del diseño: con `refine_s = 0,1` que dejó el ajuste el afinado no llega (0 de
+    72, anotado en el diario). El caso de +2 fotogramas (0,067 s) sí lo ejerce y no es vacío."""
+    for frames in (4, 2):
+        m = sc12b_measure(frames)
+        assert m["back"] / m["total"] >= MEASURED[f"sc12b_back_{frames}"] - SLACK, m
+        assert m["same"] == m["kept"], m  # los golpes bien puestos siguen siendo el mismo objeto (100 %)
+    assert sc12b_measure(2)["back"] >= 10
+
+
+def test_sc13_salida_determinista():
+    for seed in (0, 7):
+        s = fs.scenario(seed)
+        a = [e.to_dict() for e in _fuse_s(s, _without_hits(s.r))]
+        b = [e.to_dict() for e in _fuse_s(s, _without_hits(s.r))]
+        assert a == b
+
+
+# ---------------------------------------------------------------------------------------------- SC15
+def _fake(neighbor_frames, gt_frames, fps=30.0, arrivals=()):
+    r = SimpleNamespace(fps=fps, events=[SimpleNamespace(kind="hit", t=f / fps) for f in gt_frames])
+    audio = SimpleNamespace(
+        info={"neighbor_t": [f / fps for f in neighbor_frames], "decoy_kind": ["neighbor"] * len(arrivals)},
+        decoy_t=np.array(arrivals, float))
+    return r, audio
+
+
+def _hit(frame):
+    return BallEvent(frame_idx=frame, t=frame / 30.0, kind="hit", uv=(0.0, 0.0), court_xy=(5.0, 5.0))
+
+
+def test_sc15_oraculo_de_d_a_mano():
+    r, audio = _fake([60], [])
+    h = _hit(60)
+    assert fs.neighbor_violations(r, audio, [h]) == 1  # viol_all: cuenta también el heredado
+    assert fs.neighbor_violations(r, audio, [h], inputs=[h]) == 0  # viol_audio: el intacto es heredado
+    assert fs.neighbor_violations(r, audio, [dataclasses.replace(h)], inputs=[h]) == 1  # su copia no lo es
+    assert fs.neighbor_violations(r, audio, [_hit(62)], inputs=[]) == 1  # a +2 fotogramas del vecino
+    assert fs.neighbor_violations(r, audio, [_hit(63)], inputs=[]) == 0  # a +3: no es del vecino
+    assert fs.neighbor_violations(r, audio, [dataclasses.replace(h, kind="bounce")]) == 0  # sólo golpes
+    # un golpe de la verdad a 2 fotogramas del golpe de la fusión: no cuenta; a 3: sí
+    r2, audio2 = _fake([60], [62])
+    assert fs.neighbor_violations(r2, audio2, [_hit(60)], inputs=[]) == 0
+    r3, audio3 = _fake([60], [63])
+    assert fs.neighbor_violations(r3, audio3, [_hit(60)], inputs=[]) == 1
+    # un golpe junto a dos vecinos cuenta una vez
+    r4, audio4 = _fake([60, 62], [])
+    assert fs.neighbor_violations(r4, audio4, [_hit(61)], inputs=[]) == 1
+
+
+def test_sc15_ventana_de_5_ms_del_onset_de_un_vecino():
+    arrival = 5.0
+    audio = SimpleNamespace(decoy_t=np.array([1.0, arrival]), info={"decoy_kind": ["glass", "neighbor"]})
+    a = arrival - 0.5  # llegada en tiempo de vídeo
+    for off, score, expected in ((0.0049, 20.0, 1), (-0.0049, 20.0, 1), (0.0051, 20.0, 0), (-0.0051, 20.0, 0),
+                                 (0.0049, 7.9, 0)):
+        onsets = OnsetTrack(t=np.array([a + off]), score=np.array([score]))
+        assert fs.neighbor_onsets(audio, onsets, 8.0) == (1, expected)
