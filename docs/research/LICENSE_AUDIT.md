@@ -57,6 +57,7 @@ Procedencia (trazable sin versionar el correo):
 | supervision 0.32.3 | MIT | PyPI | Sí |
 | trackers 2.7.1 | Apache-2.0; partes adaptadas de OC-SORT, BoT-SORT, Deep-OC-SORT y TrackEval (MIT, sin sus textos) | LICENSE + cabeceras (T-105) | Sí, sin el extra `reid` |
 | reid 0.1.0 (extra de trackers) | Apache-2.0 (código); encoder por defecto entrenado con MOT17 (**CC BY-NC-SA 3.0**) | README + catálogo (T-105) | **No** sus pesos por defecto |
+| trackeval 1.0.dev1 (repo oficial JonathonLuiten/TrackEval fijado por SHA `12c8791b303e0a0b50f753af204249e622d0281a`, no el fork de PyPI `kovalp/TrackEval`) | MIT © 2020 Jonathon Luiten | LICENSE instalado + clasificador MIT + `direct_url.json` (T-136, 2026-12-21) | Sí, pero sólo como oráculo de tests en el extra `[bench]`: nunca en `[project.dependencies]` ni importado desde `src/` |
 | ByteTrack | MIT | LICENSE | Sí |
 | BoT-SORT | MIT | LICENSE | Sí |
 | boxmot 26.0.0 | AGPL-3.0 | PyPI | No (SaaS) |
@@ -154,6 +155,22 @@ Extra nuevo `e2e = ["playwright>=1.49,<2"]` para los tests de navegador del repr
 | `playwright` (Python) | 1.66.0 | Apache-2.0 | La rueda trae el driver de Playwright y un Node.js empaquetado (el driver y Node.js van con sus propias licencias permisivas en la rueda; sólo se usan en local para pruebas) |
 | `greenlet` | 3.5.6 | MIT AND PSF-2.0 | Dependencia de `playwright` |
 | Chromium (`playwright install chromium`) | 160.0.8195.19 | Mezcla de licencias de Chromium (BSD-3-Clause y licencias de terceros de Chromium) | Se descarga fuera del repo; sólo local, no se redistribuye ni se versiona |
+
+## Dependencias de benchmark (T-136)
+
+Extra nuevo `bench = ["trackeval @ git+https://github.com/JonathonLuiten/TrackEval.git@<sha40>"]` (decisión del
+usuario 2026-12-12, opción A) para comparar `padel.bench.tracking` con TrackEval. Es un oráculo de tests: queda fuera
+de `[project.dependencies]`, de `dev` y de la imagen de producción, `src/` no lo importa y `license_gate.EXTRAS` lo
+lista. Veredicto de `license-auditor` (2026-12-21): permitido, sólo en `[bench]`.
+
+| Componente | Versión | Licencia | Notas |
+|---|---|---|---|
+| `trackeval` (repo oficial JonathonLuiten/TrackEval, commit `12c8791b303e0a0b50f753af204249e622d0281a`) | 1.0.dev1 | MIT © 2020 Jonathon Luiten | Campo `License` de los metadatos vacío; la licencia sale del `LICENSE` instalado y del clasificador MIT. Requiere sólo `numpy` y `scipy` (ya auditados): sin paquetes nuevos |
+
+Los tests ponen y retiran en memoria `np.float = float` y `np.int = int` (numpy 2 los quitó); no se edita ni se copia
+código de TrackEval. Si algún día se copia, hay que conservar el aviso de copyright. Procedencia: repositorio
+oficial, commit fijado (`direct_url.json`: `commit_id` = `requested_revision`); no es el fork de PyPI
+`kovalp/TrackEval`. Sin pesos ni datos. No es asesoría legal.
 
 Salida real de `.venv/bin/python scripts/harness/license_gate.py` (código de salida 0), líneas del extra:
 
