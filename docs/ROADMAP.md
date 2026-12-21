@@ -141,18 +141,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   MIT, fijado por SHA) y el extra `[bench]` siguen siendo los de su decisión del 2026-12-12. (b) no existe: la cabeza de
   `master` es el SHA de la sonda. Se sigue con las tareas 2–6 del diseño y este añadido al criterio:
   - (a1) **Alias sólo en el oráculo de tests.** El adaptador de `tests/` restaura, antes de importar TrackEval, sólo
-    nombres que numpy 2 quitó y que eran **alias de un objeto que existe** (`np.float = float`, `np.int = int`,
-    `np.bool = bool` y, si la sonda ampliada encuentra más, otros del mismo tipo, p. ej. `np.NaN = np.nan`), con la
-    lista completa y su equivalente en el diario. Nunca en `src/`, nunca se edita ni se copia código de TrackEval.
-  - (a2) **Sin fuga a otros tests.** Tras usar el oráculo, `numpy` queda como estaba: un test comprueba que
-    `hasattr(np, "float")`, `hasattr(np, "int")` y `hasattr(np, "bool")` dan lo mismo antes y después de llamar al
-    oráculo en el mismo proceso (o el oráculo corre en un subproceso; lo decide el TL).
+    nombres que numpy 2 quitó y que eran **alias de un objeto que existe** (`np.float = float`, `np.int = int` y, si
+    la sonda ampliada encuentra más, otros del mismo tipo, p. ej. `np.NaN = np.nan`), con la lista completa y su
+    equivalente en el diario. Un nombre de la lista sólo se pone si `hasattr(np, nombre)` da `False` justo antes; los
+    que numpy 2 sí exporta no se tocan nunca (p. ej. `np.bool`, que en numpy 2 es `np.bool_` y no el `bool` de
+    Python). Nunca en `src/`, nunca se edita ni se copia código de TrackEval.
+  - (a2) **Sin fuga a otros tests.** Tras usar el oráculo, `numpy` queda como estaba: un test guarda, para cada nombre
+    de la lista de (a1) y para `bool`, `antes = getattr(np, nombre, MISSING)` (con `MISSING` un centinela propio) y,
+    tras llamar al oráculo en el mismo proceso, comprueba `getattr(np, nombre, MISSING) is antes` (identidad, no
+    `hasattr`). O el oráculo corre en un subproceso y el test comprueba lo mismo en el proceso de los tests; lo
+    decide el TL.
   - (a3) **Sonda ampliada antes de seguir.** Con los alias puestos, `HOTA`, `CLEAR` e `Identity.eval_sequence` corren
     sobre S1–S4 del diseño sin otra excepción; la salida va al diario. El criterio de 1e-6 (SC1–SC12) no cambia.
   - (c) **Salida si (a) no basta.** Si con alias de (a1) sigue fallando algo que exige cambiar el comportamiento de
     TrackEval (no un nombre), el desarrollador no parchea más: cierra la tarea `[x]` con ADR-010 actualizada
-    («aceptada provisionalmente», con la traza y la lista de lo que falla), el invariante «Oráculo TrackEval sólo en
-    tests» sin la parte pendiente, el diario con la traza y **sin** tocar `pyproject.toml` ni el CI. Así la tarea no
+    («aceptada provisionalmente», con la traza y la lista de lo que falla), el diario con la traza, **sin** tocar
+    `pyproject.toml` ni el CI, y en el invariante «Oráculo TrackEval sólo en tests» la nota de lo pendiente se
+    sustituye por una línea fechada que dice que la referencia congelada, el recálculo en el CI y el extra `[bench]`
+    no se implementan (salida (c) de T-136), para que nadie los cite como protección. Así la tarea no
     vuelve a esperar a nadie. Es decisión del PO tomada aquí: QA comprueba que la traza del diario lo justifica.
   Instalar TrackEval (MIT) como extra opcional `[bench]` exige decisión humana y `license-auditor`: el
   paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
@@ -3326,11 +3332,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   OpenCV ni torch en el camino de `analyze`. Criterio:
   (a) **Orden y salida.** `padel analyze <detections.jsonl[.gz]> --calib <calib.json> --out <dir>` lee con
   `read_detection_columns` (T-029) y la calibración con `CourtCalibration.load`, y escribe `<dir>/report.json`
-  (pasa `validate_report`, esquema de T-015) y `<dir>/report.md` (`report_markdown`). La cadena (tracker de jugadores,
-  suavizado, pelota y eventos, `side_changes` del tracker como `sides`, `match_report`) y sus parámetros quedan
-  declarados en el diseño y en `meta.params` del informe. Dos ejecuciones con la misma entrada dan bytes idénticos en
-  los dos ficheros. Un test en el mismo proceso comprueba que `report.json` es idéntico byte a byte al que da esa
-  cadena declarada llamada desde Python con los mismos parámetros.
+  (pasa `validate_report`, esquema de T-015) y `<dir>/report.md` (`report_markdown`). **El esquema del informe no
+  cambia** (ni su versión ni `meta.params`, que es cerrado: `additionalProperties: False`), así que los informes
+  1.0/1.1 y `web/report_player/` siguen igual: `meta.params` lleva sólo lo que ya escribe `match_report`. La cadena
+  (tracker de jugadores, suavizado, pelota y eventos, `side_changes` del tracker como `sides`, `match_report`) queda
+  declarada en el diseño, y sus parámetros que el esquema no admite (tracker, suavizado, limpieza de pelota,
+  eventos, calibración usada) van a `<dir>/analyze_params.json`: JSON con claves ordenadas, la versión de `padel`,
+  los nombres de los ficheros de entrada y su SHA-256, y un test comprueba que cada parámetro de la cadena declarada
+  en el diseño aparece ahí con el valor usado. Dos ejecuciones con la misma entrada dan bytes idénticos en los tres
+  ficheros. Un test en el mismo proceso comprueba que `report.json` es idéntico byte a byte al que da esa cadena
+  declarada llamada desde Python con los parámetros de `analyze_params.json`.
   (b) **Jugadores de punta a punta con `padel.sim`.** `tests/player_scenarios.py`, `rally(fps=25)` (claves A–D →
   P1–P4), pasado a `detections.jsonl` con `detections()` y `write_detections`, y la calibración de la misma cámara
   guardada con `save`. Sin ruido: distancia y velocidad media de cada jugador a ±1 % de la longitud de la polilínea de
@@ -3348,8 +3359,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   stderr (usa el camino sin distorsión de T-270). `image_size` de la calibración distinto del de la cabecera de
   `detections.jsonl` → error con causa.
   (e) **Errores.** Fichero inexistente, `detections.jsonl` mal formado o cortado, calibración ilegible o el caso de
-  `image_size` de (d) → código de salida ≠ 0, mensaje que nombra el fichero y la causa, y ni `report.json` ni
-  `report.md` escritos (tampoco a medias). Un test comprueba que ejecutar `padel analyze` no importa `cv2` ni `torch`.
+  `image_size` de (d) → código de salida ≠ 0, mensaje que nombra el fichero y la causa, y ninguno de `report.json`,
+  `report.md` ni `analyze_params.json` escrito (tampoco a medias). Un test comprueba que ejecutar `padel analyze` no importa `cv2` ni `torch`.
   Tests nuevos < 20 s en el gate. Si el TL mide que un umbral de (b) o (d) no es alcanzable, lo dice con la medida y el
   PO decide. Fuera: `padel detect` (T-287), audio, servir el reproductor web y el refinado por líneas.
   **Pendiente de alta (PO, 2026-12-21): T-287 — CLI `padel detect`: vídeo → `detections.jsonl` con los adaptadores de
@@ -3426,8 +3437,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (a) **Sin audio, nada cambia.** Sin audio, los golpes y su jugador son exactamente los de la cadena de T-021 (test en
   el mismo proceso). Con audio, la salida es del mismo tipo, así que `shot_stats` y el informe de T-015 la consumen
   sin cambios.
-  (b) **Escenario.** `simulate_rally(seed, fps=25, noise_px=1.0, drop=0.1)` y su audio de `synth_rally_audio` con SNR
-  10 dB. Semillas 0–19 para el desarrollador (cualquier umbral o peso se ajusta sólo aquí) y 20–39 como reserva de QA,
+  (b) **Escenario.** `simulate_rally(seed, fps=30, noise_px=1.0, drop=0.1)` y su audio de `synth_rally_audio` con SNR
+  10 dB. Los 30 fps son los de `synth_rally_audio`, que llama a `simulate_rally(seed, detections=False)` con el `fps`
+  por defecto (`src/padel/sim_audio.py:141`; la verdad depende de `fps` y no de `noise_px`, `drop` ni `detections`):
+  así audio y trayectoria son el mismo rally. Un test lo comprueba en las semillas 0–39: los golpes de `rally.events`
+  del escenario son tantos como `hit_t` de `synth_rally_audio` y, restando a `hit_t` `PREAMBLE_S` y la propagación
+  hasta `rally.cam.C` a `SOUND_SPEED`, coinciden con sus `t` a 1e-9 s. No se añade `fps` a `synth_rally_audio`. Semillas 0–19 para el desarrollador (cualquier umbral o peso se ajusta sólo aquí) y 20–39 como reserva de QA,
   que el desarrollador no mide. Se añade a `padel.sim_audio` un señuelo de **pista vecina** (golpes de pala sin pelota
   cerca de ningún jugador de nuestra pista, 6 dB más débiles, Poisson 0,5/s), apagado por defecto: sin él, la salida
   de `synth_rally_audio` no cambia en ninguna semilla (test). En (c) va encendido.
