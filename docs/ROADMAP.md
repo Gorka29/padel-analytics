@@ -131,7 +131,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho el 2026-11-29: `padel.bench` + `padel bench score`. HOTA/IDF1/CLEAR reimplementados (ADR-010),
   comparación con TrackEval en T-136; `bench run` con suites en T-137.
   Al integrar `auto/dev` en `main`: portado a `padel.detections_io` (rallies en `meta.rallies`).
-- [ ] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
+- [x] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
+  **Hecho el 2026-12-21 (opción (a) del PO):** extra `[bench]` (TrackEval@12c8791b), oráculo con alias de numpy sólo en
+  `tests/`, referencia congelada `tests/data/trackeval_t136.json` y CI con `PADEL_REQUIRE_TRACKEVAL=1`. En S1, S2, S3 y
+  S3b (cajas) HOTA, DetA, AssA, LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval con diferencia 0 (tolerancia
+  1e-6). Diferencia de un accidente nuestro (D4: umbral del IDF1 con eps) corregida; las deliberadas (sin GT, MOTP
+  sin TP) en ADR-010. La tabla completa, en `docs/progress/T-136.md`. El CI del PR confirma los tests vivos (SC10).
+  (Historia: bloqueada por la sonda el 2026-12-17.)
   **Bloqueada por la sonda (2026-12-17):** TrackEval@12c8791b303e0a0b50f753af204249e622d0281a (cabeza de `master`)
   no corre con numpy 2.5.5 / scipy 1.18.1: `HOTA.eval_sequence` falla con `AttributeError: module 'numpy' has no
   attribute 'float'` (hota.py:31) e `Identity.eval_sequence` usa `np.int` (identity.py:83-85). Decide el PO; ver

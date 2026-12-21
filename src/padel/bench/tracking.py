@@ -2,7 +2,9 @@
 
 Reimplementación en numpy/scipy de las definiciones que usa TrackEval (Luiten et al., IJCV 2021;
 Ristani et al. 2016; Bernardin y Stiefelhagen 2008). No se copia código: TrackEval no es dependencia
-(la comparación cruzada con su implementación es T-136; decisión en ADR-010).
+de producto (decisión en ADR-010). La comparación cruzada vive en los tests (T-136): `tests/test_trackeval_crosscheck.py`
+compara estas métricas con TrackEval a 1e-6 (referencia congelada en `tests/data/trackeval_t136.json`; el extra
+opcional `[bench]` sólo lo usan los tests vivos y el CI). Diferencias deliberadas: sin GT, NaN donde TrackEval da 0.
 
 Entrada común: una secuencia de fotogramas, cada uno con los ids de GT, los ids predichos y una
 matriz de similitud S ∈ [0, 1] (GT × predicción). Dos constructores:
