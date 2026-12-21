@@ -62,18 +62,57 @@ def test_sc_rp6_segundos_invalidos_son_un_error(bad):
 def test_sc_rp6_la_orden_lee_los_segundos_y_las_epocas_de_train_status(tmp_path, capsys):
     st = tmp_path / "train_status.json"
     st.write_text(json.dumps({"epochs_done": 3, "curves": [{"seconds": 2000.0}, {"seconds": 1500.0}, {"seconds": 1400.0}]}))
-    assert cli.main(["bench", "b03", "forecast", "--train-status", str(st), "--json"]) == 0
+    assert cli.main(["bench", "b03", "forecast", "--train-status", str(st), "--spent-eur", "0", "--json"]) == 0
     r = json.loads(capsys.readouterr().out)
     assert r["verdict"] == "seguir" and r["seconds_per_epoch"] == 1400.0 and r["epochs_done"] == 3
     assert r["epochs_predicted"] == 30 and r["eur_remaining"] == round(27 * 1400 / 3600 * 0.85, 2)
-    assert cli.main(["bench", "b03", "forecast", "--seconds", "3000"]) == 0
+    assert cli.main(["bench", "b03", "forecast", "--seconds", "3000", "--spent-eur", "0"]) == 0
     assert capsys.readouterr().out.startswith("veredicto: parar")
     st.write_text(json.dumps({"epochs_done": 0, "curves": []}))
-    assert cli.main(["bench", "b03", "forecast", "--train-status", str(st)]) == 0
+    assert cli.main(["bench", "b03", "forecast", "--train-status", str(st), "--spent-eur", "0"]) == 0
     assert capsys.readouterr().out.startswith("veredicto: parar")
 
 
 def test_sc_rp6_la_orden_sin_datos_es_un_error(capsys):
-    assert cli.main(["bench", "b03", "forecast"]) == 2
-    assert cli.main(["bench", "b03", "forecast", "--no-epoch"]) == 0
+    assert cli.main(["bench", "b03", "forecast", "--spent-eur", "0"]) == 2
+    assert cli.main(["bench", "b03", "forecast", "--no-epoch", "--spent-eur", "0"]) == 0
     assert capsys.readouterr().out.count("parar") >= 1
+
+
+def test_medium4_spent_eur_es_obligatorio_en_la_orden(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["bench", "b03", "forecast", "--seconds", "1400"])
+    assert e.value.code == 2 and "--spent-eur" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag,val", [("--spent-eur", "nan"), ("--spent-eur", "inf"), ("--spent-eur", "-0.01"),
+                                      ("--spent-eur", "1e308"), ("--rate", "nan"), ("--rate", "inf"), ("--rate", "0"),
+                                      ("--rate", "-1"), ("--rate", "1e308")])
+def test_medium4_gasto_y_tarifa_invalidos_salen_con_2(flag, val):
+    argv = ["bench", "b03", "forecast", "--seconds", "1400", "--spent-eur", "0"]
+    if flag in argv:
+        argv[argv.index(flag) + 1] = val
+    else:
+        argv += [flag, val]
+    assert cli.main(argv) == 2
+
+
+def test_medium4_epocas_hechas_negativas_son_un_error():
+    with pytest.raises(ValueError, match="epochs_done"):
+        b03.forecast(1400, epochs_done=-1)
+    assert cli.main(["bench", "b03", "forecast", "--seconds", "1400", "--spent-eur", "0", "--epochs-done", "-1"]) == 2
+
+
+def test_medium4_el_total_incluye_la_epoca_que_pasa_del_tope():
+    # S = 1500: 12 h dan 28 épocas completas y una más si el tope se pasa (29): 9,92 € y 10,27 €
+    r = b03.forecast(1500, spent_eur=24.74)
+    assert r["epochs_predicted"] == 28 and r["epochs_predicted_with_overrun"] == 29
+    assert r["eur_total"] == 34.66 and r["eur_total_with_overrun"] == 35.01  # sólo con la época de más pasa de 35 €
+    assert r["verdict"] == "parar" and "35.01" in r["reason"]
+    ok = b03.forecast(1500, spent_eur=24.73)  # 24,73 + 10,27 = 35,00: no pasa
+    assert ok["verdict"] == "preguntar" and ok["eur_total_with_overrun"] == 35.0
+
+
+def test_medium4_la_salida_muestra_el_total_con_la_epoca_de_mas(capsys):
+    assert cli.main(["bench", "b03", "forecast", "--seconds", "1400", "--spent-eur", "1"]) == 0
+    assert "si el tope de reloj se pasa en una época" in capsys.readouterr().out

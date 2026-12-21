@@ -208,7 +208,7 @@ def _cmd(fn):
     def run(a: argparse.Namespace) -> int:
         try:
             return fn(a)
-        except (ValueError, OSError, KeyError, manm.SpecError) as e:
+        except (ValueError, OverflowError, OSError, KeyError, manm.SpecError) as e:
             print(f"error: {e}", file=sys.stderr)
             return EXIT_BAD
 
@@ -263,6 +263,7 @@ def _forecast_cmd(a: argparse.Namespace) -> int:
             print(f"épocas previstas {r['epochs_predicted']} (hasta {r['epochs_predicted_with_overrun']} si el tope se pasa "
                   f"una), {r['hours_remaining']:.2f} h y {r['eur_remaining']:.2f} € por delante; total con lo gastado "
                   f"{r['eur_total']:.2f} €")
+            print(f"total con lo gastado si el tope de reloj se pasa en una época: {r['eur_total_with_overrun']:.2f} €")
     return 0
 
 
@@ -373,7 +374,8 @@ def register(bsub: argparse._SubParsersAction) -> None:
     fc.add_argument("--train-status", help="train_status.json del ensayo (usa su última época y `epochs_done`)")
     fc.add_argument("--no-epoch", action="store_true", help="ninguna época completa")
     fc.add_argument("--epochs-done", type=int, default=0)
-    fc.add_argument("--spent-eur", type=float, default=0.0, help="lo gastado hasta ahora (ledger.csv)")
+    fc.add_argument("--spent-eur", type=float, required=True,
+                    help="lo gastado hasta ahora (ledger.csv; obligatorio: 0 si aún no se ha gastado nada)")
     fc.add_argument("--rate", type=float, default=b03.FORECAST_RATE_EUR_H, help="€/h de la plantilla del pod")
     fc.add_argument("--json", action="store_true")
     fc.set_defaults(func=_cmd(_forecast_cmd))

@@ -363,10 +363,16 @@ def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur
     lo gastado más lo previsto pasa de 35 € → `parar`. La suma se hace en céntimos enteros: 35,00 no pasa de 35."""
     if seconds_per_epoch is not None and not (float(seconds_per_epoch) > 0.0 and np.isfinite(float(seconds_per_epoch))):
         raise ValueError(f"segundos por época inválidos: {seconds_per_epoch!r}")
+    if not (np.isfinite(float(spent_eur)) and float(spent_eur) >= 0.0):
+        raise ValueError(f"lo gastado (--spent-eur) debe ser finito y ≥ 0: {spent_eur!r}")
+    if not (np.isfinite(float(rate_eur_h)) and float(rate_eur_h) > 0.0):
+        raise ValueError(f"la tarifa (--rate) debe ser finita y > 0: {rate_eur_h!r}")
+    if int(epochs_done) < 0:
+        raise ValueError(f"epochs_done debe ser ≥ 0: {epochs_done!r}")
     if seconds_per_epoch is None:
         return {"verdict": "parar", "reason": "ninguna época completa: no hay con qué prever", "seconds_per_epoch": None,
                 "epochs_predicted": None, "epochs_predicted_with_overrun": None, "hours_remaining": None,
-                "eur_remaining": None, "eur_total": None, "eur_if_max_epochs": None, "epochs_done": epochs_done,
+                "eur_remaining": None, "eur_total": None, "eur_total_with_overrun": None, "eur_if_max_epochs": None, "epochs_done": epochs_done,
                 "spent_eur": spent_eur}
     s = float(seconds_per_epoch)
     cap_s = cap_h * 3600.0
@@ -376,10 +382,15 @@ def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur
     hours = remaining * s / 3600.0
     cents = round(hours * rate_eur_h * 100.0)
     full_cents = round(max(0, max_epochs - int(epochs_done)) * s / 3600.0 * rate_eur_h * 100.0)
-    total_cents = round(float(spent_eur) * 100.0) + cents
-    if total_cents > round(total_cap_eur * 100.0):
-        verdict, reason = "parar", (f"lo gastado ({spent_eur:.2f} €) más lo previsto ({cents / 100:.2f} €) = "
-                                    f"{total_cents / 100:.2f} € pasa de {total_cap_eur:g} €")
+    over_cents = round(max(0, over - int(epochs_done)) * s / 3600.0 * rate_eur_h * 100.0)  # con la época que pasa del tope
+    spent_cents = round(float(spent_eur) * 100.0)
+    total_cents = spent_cents + cents
+    total_over_cents = spent_cents + over_cents
+    if total_over_cents > round(total_cap_eur * 100.0):
+        verdict, reason = "parar", (f"lo gastado ({spent_eur:.2f} €) más lo previsto ({cents / 100:.2f} €, "
+                                    f"{over_cents / 100:.2f} € si el tope de reloj se pasa en una época) = "
+                                    f"{total_cents / 100:.2f} € ({total_over_cents / 100:.2f} € con esa época) pasa de "
+                                    f"{total_cap_eur:g} €")
     elif s > stop_s:
         verdict, reason = "parar", f"S = {s:g} s > {stop_s:g} s: a ese precio no compensa"
     elif s > go_s:
@@ -390,5 +401,5 @@ def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur
         verdict, reason = "seguir", f"S = {s:g} s ≤ {go_s:g} s: caben las {max_epochs} épocas en {cap_h:g} h"
     return {"verdict": verdict, "reason": reason, "seconds_per_epoch": s, "epochs_predicted": fit,
             "epochs_predicted_with_overrun": over, "hours_remaining": round(hours, 4), "eur_remaining": cents / 100.0,
-            "eur_total": total_cents / 100.0, "eur_if_max_epochs": full_cents / 100.0, "epochs_done": int(epochs_done),
+            "eur_total": total_cents / 100.0, "eur_total_with_overrun": total_over_cents / 100.0, "eur_if_max_epochs": full_cents / 100.0, "epochs_done": int(epochs_done),
             "spent_eur": float(spent_eur)}
