@@ -3438,7 +3438,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
   pistas se cuelan. Tests con audio sintético que incluya golpes de una pista vecina (más débiles y
   sin pelota cerca de un jugador): el audio nunca decide solo un golpe.
-- [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-141)
+- [x] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-141)
   El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
   que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
   **Dependencias y criterio medible (PO, groom del 2026-12-21, fila 22b).** Pasa de `deps: T-021, T-036` a `deps:
@@ -3490,6 +3490,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cero es también la condición de (d) en la regla de ajuste de 0–19. **El TL rehace el diseño** (SC8 y la regla de
   ajuste) y lo pasa a `listo`; el desarrollador no empieza hasta entonces. QA mide la reserva una sola vez, como dice
   (c).
+  **Desarrollador (2026-12-21):** implementado y medido en 0–19 (diario `docs/progress/T-037.md`): fusión F1 0,487 frente
+  a 0,358 (ΔF1 +0,128, IC95 [+0,083, +0,182]), P 0,737 frente a 0,655, jugador correcto 96,4 % frente a 97,4 %,
+  `viol_audio` 0 (y 0 golpes en la ventana sin pelota). La reserva 20–39 (SC6, SC8) **no se ha medido**: es de QA; si falla,
+  la tarea pasa a `[~]` con la tabla por semilla (criterio (e)).
 - [x] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
   la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm
