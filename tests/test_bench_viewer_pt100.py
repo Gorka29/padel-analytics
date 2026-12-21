@@ -130,3 +130,25 @@ def test_formato_por_nombre(tmp_path, capsys):
         viewer.guess_gt_format("x.csv")
     assert viewer.guess_gt_format("a.jsonl.gz") == "detections"
     assert viewer.guess_gt_format("a_ball.json") == "pt100-ball"
+
+
+@pytest.mark.parametrize("case", ["sin_width", "sin_bbox", "sin_category_id", "sin_images", "bbox_corta"])
+def test_coco_con_campo_ausente_es_codigo_2(tmp_path, capsys, case):
+    img = {"id": 1, "file_name": "frame_000001.jpg", "width": 1920, "height": 1080}
+    ann = {"id": 1, "image_id": 1, "category_id": 1, "bbox": [1, 1, 2, 2]}
+    over = {
+        "sin_width": {"images": [{k: v for k, v in img.items() if k != "width"}], "annotations": []},
+        "sin_bbox": {"images": [img], "annotations": [{k: v for k, v in ann.items() if k != "bbox"}]},
+        "sin_category_id": {"images": [img],
+                            "annotations": [{k: v for k, v in ann.items() if k != "category_id"}]},
+        "sin_images": {"images": None},
+        "bbox_corta": {"images": [img], "annotations": [{**ann, "bbox": [1, 2]}]},
+    }[case]
+    (tmp_path / "in").mkdir()
+    coco = _coco(tmp_path / "in" / "rota_ball.json", **over)
+    pred = tmp_path / "in" / "pred.jsonl"
+    write_detections(pred, DetectionsHeader(30.0, (1920, 1080)), [])
+    out = tmp_path / "out" / "v.json"
+    assert viewer.main(["--gt", str(coco), "--pred", str(pred), "--out", str(out)]) == 2
+    assert "rota_ball.json" in capsys.readouterr().err
+    assert not out.exists() and not out.parent.exists()

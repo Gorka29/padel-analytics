@@ -99,6 +99,8 @@ class GtData:
     def from_detections(cls, header: DetectionsHeader, frames: Sequence[FrameDetections]) -> GtData:
         out = {}
         for f in frames:
+            if f.frame in out:
+                raise ValueError(f"la GT repite el fotograma {f.frame}")
             out[f.frame] = GtFrame("point" if f.ball is not None else "empty",
                                    (f.ball.u, f.ball.v) if f.ball is not None else None,
                                    [list(p.bbox) for p in f.players])
@@ -135,6 +137,18 @@ def load_pred(path: str | Path) -> tuple[DetectionsHeader, list[FrameDetections]
 
 
 def _read_pt100_ball(path: Path) -> GtData:
+    """Lector provisional de `*_ball.json`; un campo ausente o de tipo erróneo es `ValueError` con el fichero."""
+    try:
+        return _parse_pt100_ball(path)
+    except (KeyError, TypeError, AttributeError) as e:
+        raise ValueError(f"{path.name}: COCO incompleto o mal formado ({type(e).__name__}: {e})") from e
+    except ValueError as e:
+        if path.name in str(e):
+            raise
+        raise ValueError(f"{path.name}: COCO mal formado ({e})") from e
+
+
+def _parse_pt100_ball(path: Path) -> GtData:
     """Lector de `*_ball.json` (COCO de PT100). Provisional: se sustituye por `pt100_ball.load_ball` al mergear
     T-140 (ADR-037); las reglas son las de ese lector."""
     name = path.name
@@ -242,6 +256,8 @@ def build(gt: GtData, pred_header: DetectionsHeader, pred_frames: Sequence[Frame
     taus = sorted(float(t) for t in taus)
     if not taus or not all(_finite(t) and t > 0 for t in taus):
         raise ValueError(f"las τ deben ser finitas y > 0: {taus}")
+    if any(float(_tau_key(t)) != t for t in taus):
+        raise ValueError(f"τ con más de 6 cifras significativas (la clave `{{τ:g}}` no la representa): {taus}")
     if len({_tau_key(t) for t in taus}) != len(taus):
         raise ValueError(f"τ repetidas: {taus}")
     default_tau = float(default_tau)
@@ -261,6 +277,8 @@ def build(gt: GtData, pred_header: DetectionsHeader, pred_frames: Sequence[Frame
     width, height = (int(pred_header.image_size[0]), int(pred_header.image_size[1]))
 
     g_map = {k + gt_offset: v for k, v in gt.frames.items()}
+    if len({f.frame for f in pred_frames}) != len(pred_frames):
+        raise ValueError("la predicción repite un número de fotograma")
     p_map = {f.frame + pred_offset: f for f in pred_frames}
     for what, m in (("GT", g_map), ("predicción", p_map)):
         if m and min(m) < 0:
@@ -378,6 +396,7 @@ def validate_viewer(doc: Any) -> None:
     taus = doc["taus_px"]
     _need(isinstance(taus, list) and taus and all(_finite(t) and t > 0 for t in taus), "taus_px no válido")
     _need(taus == sorted(set(taus)), "taus_px no está ordenado y sin repetir")
+    _need(all(float(f"{t:g}") == t for t in taus), "taus_px con más de 6 cifras significativas")
     _need(_finite(doc["default_tau_px"]) and doc["default_tau_px"] in taus, "default_tau_px fuera de taus_px")
     _keys(doc["sources"], ("gt", "pred"), "sources")
     for who, formats in (("gt", GT_FORMATS), ("pred", ("detections",))):
@@ -434,12 +453,18 @@ def dumps(doc: dict[str, Any]) -> str:
 # ------------------------------------------------------------------------------------- salida
 
 
+_GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
+
+
 class OutputRejected(ValueError):
     """La ruta de salida cae dentro de un repo git y no está ignorada (o no se puede comprobar)."""
 
 
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    # sin las variables que fijan el repo: git debe decidir por la ruta, no por el entorno
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
+    env.update({"LC_ALL": "C", "LANG": "C"})
     try:
         return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env, check=False)
     except FileNotFoundError as e:

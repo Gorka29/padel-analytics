@@ -66,6 +66,23 @@ def test_sc1_identidad_con_ball_counts(sc1):
         assert all(v >= 1 for v in n.values()), (tau, n)
         assert {f["frame"] for f in doc["failures"][key]} == {g[k].frame for k in range(len(g))
                                                               if c.fn[k] or c.fp[k]}
+        # clase de CADA fotograma contra tp/fp/fn de ball_counts y la presencia de GT y de predicción
+        expect = []
+        for k in range(len(g)):
+            if c.tp[k]:
+                expect.append("tp")
+            elif gl[k] is not None and pl[k] is not None:
+                expect.append("large_error")
+            elif gl[k] is not None:
+                expect.append("missed")
+            elif pl[k] is not None:
+                expect.append("false_positive")
+            else:
+                expect.append("tn")
+            assert (expect[-1] in ("missed", "large_error")) == bool(c.fn[k])
+            assert (expect[-1] in ("false_positive", "large_error")) == bool(c.fp[k])
+        assert doc["frames"]["frame"] == [f.frame for f in g]
+        assert doc["classes"][key] == expect
         cn = doc["counts"][key]
         assert cn == {"tp": int(c.tp.sum()), "fn": int(c.fn.sum()), "fp": int(c.fp.sum()), **n}
 
@@ -316,3 +333,63 @@ def test_escritura_atomica_sin_temporales(tmp_path, monkeypatch):
     assert sorted(p.name for p in out.parent.iterdir()) == ["v.json"]
     assert os.access(out, os.R_OK)
     assert np.isfinite(json.loads(out.read_text())["fps"])
+
+
+# ------------------------------------------------------------------ ronda de revisión
+
+
+@pytest.mark.parametrize(("height", "pred_u", "tau"), [(1080, 648.0, 8.0), (720, 646.0, 9.0)])
+def test_d_igual_a_tau_es_acierto_como_ball_counts(height, pred_u, tau):
+    """`d == τ` exacto tras normalizar a 1080p: acierto en el visor y en `ball_counts`; con τ menor, error grande."""
+    h = DetectionsHeader(FPS, (1280, height))
+    gt = [_fr(0, ball=(640.0, 360.0))]
+    pred = [_fr(0, ball=(pred_u, 360.0))]
+    gl, pl = ball_lists(gt, pred)
+    for t, want in ((tau, "tp"), (tau - 1.0, "large_error")):
+        doc = viewer.build(viewer.GtData.from_detections(h, gt), h, pred, sources=SRC, taus=(t, 15.0), default_tau=t)
+        c = ballm.ball_counts(gl, pl, height, t)
+        assert doc["classes"][f"{t:g}"] == [want]
+        assert (want == "tp") == bool(c.tp[0]) and doc["counts"][f"{t:g}"]["fn"] == int(c.fn[0])
+        assert doc["counts"][f"{t:g}"]["fp"] == int(c.fp[0])
+
+
+def test_tau_no_representable_se_rechaza(tmp_path, capsys):
+    gt, pred = write_inputs(tmp_path / "in")
+    for bad in ("8.1234567", "1234567"):
+        out = tmp_path / "o" / "v.json"
+        assert run_main(gt, pred, out, "--tau", bad, "--default-tau", bad) == 2
+        assert "cifras significativas" in capsys.readouterr().err
+        assert not out.exists()
+    doc = json.loads((write_ok(tmp_path, gt, pred)).read_text())
+    doc["taus_px"] = [8.1234567]
+    doc["default_tau_px"] = 8.1234567
+    with pytest.raises(ValueError, match="cifras"):
+        viewer.validate_viewer(doc)
+
+
+def write_ok(tmp_path, gt, pred) -> Path:
+    out = tmp_path / "ok" / "v.json"
+    assert run_main(gt, pred, out) == 0
+    return out
+
+
+def test_fotograma_repetido_se_rechaza():
+    h = _hdr()
+    with pytest.raises(ValueError, match="repite"):
+        viewer.GtData.from_detections(h, [_fr(3), _fr(3)])
+    gt = viewer.GtData.from_detections(h, [_fr(3)])
+    with pytest.raises(ValueError, match="repite"):
+        viewer.build(gt, h, [_fr(3), _fr(3)], sources=SRC)
+
+
+def test_git_ignora_el_entorno_que_fija_el_repo(tmp_path, repo, monkeypatch):
+    """GIT_DIR apuntando a otro repo no cambia el veredicto sobre la ruta de salida."""
+    other = tmp_path / "otro-repo"
+    other.mkdir()
+    git(other, "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    with pytest.raises(viewer.OutputRejected):
+        viewer.check_output_path(repo / "src" / "v.json")  # dentro de `repo`, no ignorada
+    assert viewer.check_output_path(repo / "runs" / "x" / "v.json").name == "v.json"
+    assert viewer.check_output_path(tmp_path / "libre" / "v.json").name == "v.json"
