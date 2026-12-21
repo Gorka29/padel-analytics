@@ -603,7 +603,13 @@ def sections(md: str) -> dict[str, list[str]]:
 
 
 def table(lines: list[str]) -> tuple[list[str], list[list[str]]]:
-    rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in lines if ln.startswith("|")]
+    first = []  # sólo la primera tabla de la sección (bloque contiguo de líneas `|`)
+    for ln in lines:
+        if ln.startswith("|"):
+            first.append(ln)
+        elif first:
+            break
+    rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in first]
     assert set(rows[1]) == {"---"}
     return rows[0], rows[2:]
 

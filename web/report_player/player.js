@@ -23,7 +23,8 @@
       "duration_s": 2,
       "fps": 2,
       "gate_speed": 2,
-      "min_dwell_s": 2
+      "min_dwell_s": 2,
+      "zones_s": 1
     },
     "PLAYER_HEADER": ["Jugador", "Pareja", "Distancia (m)", "Vel. media en el suelo (m/s)",
       "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
@@ -31,6 +32,11 @@
       "Mixto (%)", "Defensa (%)", "Transiciones"],
     "SHOT_HEADER": ["Jugador", "Golpes", "Con velocidad", "Vel. horizontal media estimada, media (km/h)",
       "Vel. horizontal media estimada, máx. (km/h)"],
+    "ZONES_HEADER": ["Jugador", "Mitad cercana: red (s)", "Mitad cercana: transición (s)",
+      "Mitad cercana: fondo (s)", "Mitad lejana: red (s)", "Mitad lejana: transición (s)",
+      "Mitad lejana: fondo (s)"],
+    "ZONES_KEYS": [["near", "net"], ["near", "transition"], ["near", "defense"], ["far", "net"],
+      ["far", "transition"], ["far", "defense"]],
     "NO_EVENTS": "Sin eventos de pelota: golpes y rallies no disponibles.",
     "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma.",
     "WE_TITLE": "Winners y errores",

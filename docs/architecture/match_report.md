@@ -84,6 +84,7 @@ Sólo lee el dict del informe. Números con coma decimal, sin separador de miles
 | Jugadores | Distancia (m) | `players.P.movement.distance_m` | 1 |
 | Jugadores | Vel. media / máx. en el suelo (m/s) | `movement.mean_speed` / `max_speed` | 2 |
 | Jugadores | Red / Transición / Fondo (%) | `players.P.zone_pct.*` | 1 |
+| Jugadores | Tiempo por mitad y zona (s) | `players.P.occupancy.zones_s.{near,far}.{net,transition,defense}` (clave `zones_s`) | 1 |
 | Parejas | Separación media (m) | `teams.T.partners.separation.mean_m` | 2 |
 | Parejas | Cobertura aprox. (m²) | `teams.T.partners.area_m2` | 1 |
 | Parejas | Ataque / Mixto / Defensa (%) | `teams.T.positioning.pct.*` | 1 |
@@ -92,6 +93,12 @@ Sólo lee el dict del informe. Números con coma decimal, sin separador de miles
 | Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
 | Winners y errores | Winners / Errores | `players.P.winners_errors.*`, `teams.T.winners_errors.*` | entero |
+
+**Tiempo por mitad y zona (T-284).** Dentro de `## Jugadores`, tras la tabla de jugadores y su nota, una segunda tabla
+`report_md.ZONES_HEADER` con una fila por jugador (orden del informe) y 6 columnas, en el orden de
+`report_md.ZONES_KEYS` (cerca/lejos x red/transición/fondo): cada celda es `occupancy.zones_s[mitad][zona]` con 1
+decimal; con `occupancy` `null`, «—» x 6. Sin nota nueva ni dibujo del mapa. El resto del Markdown es el de antes, byte
+a byte (`_t015_markdown`, `_we_section`).
 
 La cabecera usa `meta` (`duration_s` y `fps` con 2 decimales). Notas: velocidades de jugador «horizontales en el
 suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura «aproximada» que «se sobrestima»

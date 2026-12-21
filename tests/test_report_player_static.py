@@ -223,6 +223,8 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["PLAYER_HEADER"] == list(report_md.PLAYER_HEADER)
     assert md["TEAM_HEADER"] == list(report_md.TEAM_HEADER)
     assert md["SHOT_HEADER"] == list(report_md.SHOT_HEADER)
+    assert md["ZONES_HEADER"] == list(report_md.ZONES_HEADER)
+    assert md["ZONES_KEYS"] == [list(k) for k in report_md.ZONES_KEYS]
     r2 = report_markdown(json.loads(report_text("R2"))).splitlines()
     r5 = report_markdown(json.loads(report_text("R5"))).splitlines()
     assert md["WE_TITLE"] == report_md.WE_TITLE
