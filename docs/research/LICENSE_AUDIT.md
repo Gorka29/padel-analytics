@@ -126,7 +126,7 @@ clasificadores cuando el campo `License` está vacío, es `UNKNOWN` o es un text
 licencia se clasifica por reglas en este orden: `agpl`, `nc`, `pml`, `unknown`, `gpl` (LGPL no cuenta), `permissive`
 (MIT, BSD, Apache, ISC, PSF, Zlib, 0BSD, CC0, Unlicense, MPL-2.0, LGPL, LLVM-exception, HPND) y `unrecognized`. Con
 `OR` vale el término más favorable; con `AND`/`WITH`, el peor. En producción sólo pasa `permissive` (falla cerrado:
-una licencia no reconocida se añade al patrón o pide excepción). Los extras (`gpu`, `mlops`, `dev`, `e2e`) sólo emiten
+una licencia no reconocida se añade al patrón o pide excepción). Los extras (`gpu`, `mlops`, `dev`, `e2e`, `bench`) sólo emiten
 `AVISO`; Ultralytics sale con la nota de ADR-006 (aceptada en T-153: sólo fase personal). Código de salida: 0 bien, 1 paquete prohibido, 2
 fallo de la herramienta.
 
@@ -156,6 +156,19 @@ Extra nuevo `e2e = ["playwright>=1.49,<2"]` para los tests de navegador del repr
 | `greenlet` | 3.5.6 | MIT AND PSF-2.0 | Dependencia de `playwright` |
 | Chromium (`playwright install chromium`) | 160.0.8195.19 | Mezcla de licencias de Chromium (BSD-3-Clause y licencias de terceros de Chromium) | Se descarga fuera del repo; sólo local, no se redistribuye ni se versiona |
 
+Salida real de `.venv/bin/python scripts/harness/license_gate.py` (código de salida 0), líneas del extra:
+
+```
+greenlet | 3.5.6 | MIT AND PSF-2.0 | pip-licenses | extra:e2e | OK
+playwright | 1.66.0 | Apache-2.0 | pip-licenses | extra:e2e | OK
+AVISO ultralytics - (-) ADR-006 aceptada (T-153): AGPL sólo en la fase personal; fuera del SaaS salvo licencia Enterprise
+```
+
+El resto de la salida (producción: `llvmlite`, `numba`, `numpy`, `scipy`, todos `OK`; extras `gpu`/`mlops` «no
+instalado»; extra `dev` `OK`) no cambia. Revisión de `license-auditor` del 2026-12-16: OK.
+`playwright` 1.66.0 (Apache-2.0) y `greenlet` 3.5.6 (MIT AND PSF-2.0) confirmados en los metadatos; la rueda trae
+Node.js (MIT) y el driver (Apache-2.0) con sus avisos; la salida de `license_gate.py` reproducida es real.
+
 ## Dependencias de benchmark (T-136)
 
 Extra nuevo `bench = ["trackeval @ git+https://github.com/JonathonLuiten/TrackEval.git@<sha40>"]` (decisión del
@@ -172,15 +185,8 @@ código de TrackEval. Si algún día se copia, hay que conservar el aviso de cop
 oficial, commit fijado (`direct_url.json`: `commit_id` = `requested_revision`); no es el fork de PyPI
 `kovalp/TrackEval`. Sin pesos ni datos. No es asesoría legal.
 
-Salida real de `.venv/bin/python scripts/harness/license_gate.py` (código de salida 0), líneas del extra:
+Línea real de `license_gate.py` en el CI del PR #230 (`test (3.11)` y `test (3.13)`):
 
 ```
-greenlet | 3.5.6 | MIT AND PSF-2.0 | pip-licenses | extra:e2e | OK
-playwright | 1.66.0 | Apache-2.0 | pip-licenses | extra:e2e | OK
-AVISO ultralytics - (-) ADR-006 aceptada (T-153): AGPL sólo en la fase personal; fuera del SaaS salvo licencia Enterprise
+trackeval | 1.0.dev1 | MIT License | pip-licenses | extra:bench | OK
 ```
-
-El resto de la salida (producción: `llvmlite`, `numba`, `numpy`, `scipy`, todos `OK`; extras `gpu`/`mlops` «no
-instalado»; extra `dev` `OK`) no cambia. Revisión de `license-auditor` del 2026-12-16: OK.
-`playwright` 1.66.0 (Apache-2.0) y `greenlet` 3.5.6 (MIT AND PSF-2.0) confirmados en los metadatos; la rueda trae
-Node.js (MIT) y el driver (Apache-2.0) con sus avisos; la salida de `license_gate.py` reproducida es real.

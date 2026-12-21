@@ -150,7 +150,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   Ahora se alinean (CLEAR y HOTA sí llevan eps en los dos). **Deliberadas:** sin GT (S4b, S4c) nuestras HOTA, DetA,
   AssA, LocA, IDF1, IDP, IDR, MOTA y MOTP son NaN y TrackEval da 0 (LocA 1; MOTA 0, no −FP: `CLEAR.eval_sequence`
   sale antes de calcular los campos finales); MOTP sin ningún TP (S4a) es NaN frente al 0 de TrackEval. Estado:
-  **aceptada**; la comprobación en el CI del PR queda por confirmar (SC10).
+  **aceptada**. Comprobado en el CI del PR #230 (ejecución 50815313768): `test (3.11)` y `test (3.13)` en Linux
+  ejecutan los tests vivos de TrackEval con `PADEL_REQUIRE_TRACKEVAL=1`, 4317 passed, 1 skipped (el salto ya existía
+  en `main`: 4280 passed, 1 skipped).
 
 ## ADR-011 — Base tecnológica: **opción D (pipeline modular propio combinando componentes) + E donde haga falta**
 

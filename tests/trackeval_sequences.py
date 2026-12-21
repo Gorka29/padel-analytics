@@ -85,7 +85,9 @@ def s2() -> dict:
     return {"kind": "points", "frames": frames, "swap_frames": [k1, k2]}
 
 
-def _s3_raw() -> tuple[np.ndarray, np.ndarray, list[np.ndarray], list[list[int]], list[np.ndarray]]:
+def _s3_raw() -> tuple[
+    np.ndarray, np.ndarray, list[list[int]], list[np.ndarray], list[list[int]], list[np.ndarray]
+]:
     """GT (N,4,2) y, por fotograma, GT presente, ids y posiciones predichos (con el fantasma 900)."""
     gt = _gt(SEED_NOISE)
     rng = np.random.default_rng(SEED_PRED)
