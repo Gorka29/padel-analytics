@@ -63,9 +63,15 @@ MLflow server (Mac)  ◀─HTTP── el trabajo registra parámetros, métricas
   - las inferencias largas se trocean por segmentos idempotentes, saltando los ya hechos.
 - **Presupuesto (ADR-015/016):** cada trabajo declara `max_gpu_minutes` y el worker lo mata al superarlo. El gasto
   se anota en `ledger.csv` en € (minutos × tarifa del día) y el límite principal es **diario en €** (4 €/día);
-  el semanal es opcional. Antes de reclamar un trabajo se reserva su coste máximo: si no cabe, queda en `pending`
-  con `blocked.json` y el motivo. Tarifa y presupuesto no tienen valor por defecto: sin ellos el worker no
-  ejecuta nada y sale con código 2 (falla cerrado).
+  el semanal es opcional. Desde T-285 hay además un **tope total obligatorio** (`GPUQ_TOTAL_BUDGET_EUR`,
+  `total_budget_eur`): suma el `eur` de **todas** las filas de `ledger.csv`, sin reinicio por día ni semana, y se
+  comprueba antes que el diario y el semanal (esperar no lo arregla). Antes de reclamar un trabajo se reserva su
+  coste máximo: si no cabe, queda en `pending` con `blocked.json` y el motivo (`total_budget`,
+  `exceeds_total_budget`, `daily_budget`…). Tarifa, tope diario y tope total no tienen valor por defecto: sin ellos
+  el worker no ejecuta nada y sale con código 2 (falla cerrado). Un **ledger perdido** tampoco pone el gasto a cero:
+  si `ledger.csv` falta o está vacío y en `done/`, `failed/` o `cancelled/` hay algún trabajo que pudo gastar
+  (`gpu_minutes` > 0 o `result.json` ilegible), el worker no reclama nada, el error nombra `ledger.csv` y la CLI
+  sale con 2; hay que restaurar el fichero (ADR-016). `gpuq status` (texto y JSON) muestra el gasto y el tope totales.
 - **Errores:**
   - código de salida + últimas 200 líneas en `result.json`;
   - un OOM de CUDA se clasifica como `oom` y sugiere reducir el batch;
@@ -131,6 +137,12 @@ sin autorización explícita** con presupuesto. El gasto es el de `ledger.csv` (
 en € declarada en `GPUQ_EUR_PER_GPU_HOUR`); el tiempo del pod sin trabajo (hasta `GPUQ_IDLE_STOP_MINUTES` por
 sesión) no entra en el ledger y lo acota la parada por inactividad.
 
+**El ledger no cuenta el tiempo ocioso del pod, ni el arranque ni la preparación** (descargas, instalación,
+compilación de TensorRT antes de que empiece un trabajo). Por eso los topes se configuran **por debajo** del máximo
+real que se quiere autorizar. Para T-140 (WASB 576×1024 en RunPod): `GPUQ_DAILY_BUDGET_EUR=14` y
+`GPUQ_TOTAL_BUDGET_EUR=35` frente a un máximo aprobado de 15 € al día y 40 € en total. El tope total incluye todo
+el histórico del ledger del volumen (T-162, T-227…), no sólo lo nuevo.
+
 ## Runbook de despliegue (T-162)
 
 Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
@@ -162,6 +174,7 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
    | `SSH_PUBLIC_KEY` | clave pública del Mac |
    | `GPUQ_EUR_PER_GPU_HOUR` | tarifa real del pod en € (sin ella el worker no reclama nada) |
    | `GPUQ_DAILY_BUDGET_EUR` | `4` (ADR-015: sólo GPU; el almacenamiento del volumen no cuenta) |
+   | `GPUQ_TOTAL_BUDGET_EUR` | obligatorio (T-285): tope en € sin reinicio, suma **todo** el `ledger.csv`; valor = gastado hasta hoy (`gpuq remote status`) + lo autorizado, por debajo del máximo real (el ledger no cuenta el pod ocioso); sin él el worker no reclama nada |
    | `GPUQ_WEEKLY_BUDGET_EUR` | opcional |
    | `GPUQ_IDLE_STOP_MINUTES` | minutos con la cola vacía antes de parar (30 si falta o es inválido) |
    | `GPUQ_ACTIVITY_TTL_MINUTES` | caducidad en minutos de un marcador de subida (entre 1 y 360; 120 si falta, con aviso si es inválido). 120 es un supuesto, no una medida: 10 GB a 20 Mbit/s son ~67 min; para una subida mayor, súbelo |
@@ -205,6 +218,9 @@ Lo hace una persona; el código está en T-214 y T-220 (ADR-020).
    (la prueba es el pod en pausa en la consola de RunPod **más** `stop_requested_at` en `autostop.json`, que se
    escribe antes del `POST` y `gpuq status` muestra al rearrancar; `stopped_at` no se espera: el `POST` mata el
    contenedor antes del `GET` de confirmación); (g) un vídeo subido con `gpuq remote push` se borra a los 7 días.
+
+Antes de cambiar `GPUQ_TOTAL_BUDGET_EUR` en la plantilla: el total suma **todo** el histórico del ledger, así que el
+valor es «gastado hasta hoy (`gpuq remote status`, línea `total:`) + lo autorizado para el trabajo nuevo».
 
 Supuestos que conviene conocer: un pendiente bloqueado por presupuesto (`blocked.json`) no mantiene el pod
 encendido (el pod parado no cobra GPU y no puede ejecutarlo hasta otro día); con el pod parado nadie borra, así

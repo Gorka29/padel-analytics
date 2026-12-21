@@ -1,6 +1,7 @@
 """Configuración de la cola: fichero `config.json` + entorno `GPUQ_*`. Falla cerrado (ADR-015/016).
 
-Tarifa y presupuesto NO tienen valor por defecto: si faltan o son inválidos, el worker no reclama nada.
+Tarifa, tope diario y tope total NO tienen valor por defecto: si faltan o son inválidos, el worker no
+reclama nada.
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ _BUDGET_KEYS = {
     "eur_per_gpu_hour": "GPUQ_EUR_PER_GPU_HOUR",
     "daily_budget_eur": "GPUQ_DAILY_BUDGET_EUR",
     "weekly_budget_eur": "GPUQ_WEEKLY_BUDGET_EUR",
+    "total_budget_eur": "GPUQ_TOTAL_BUDGET_EUR",
 }
-_REQUIRED = ("eur_per_gpu_hour", "daily_budget_eur")
+_REQUIRED = ("eur_per_gpu_hour", "daily_budget_eur", "total_budget_eur")
 IDLE_STOP_DEFAULT_MIN = 30.0  # parada por inactividad: el fallo va hacia el lado barato
 ACTIVITY_TTL_DEFAULT_MIN = 120.0  # caducidad de un marcador de subida (T-217): supuesto, no medida
 ACTIVITY_TTL_MAX_MIN = 360.0
@@ -62,6 +64,7 @@ class QueueConfig:
     eur_per_gpu_hour: float | None = None
     daily_budget_eur: float | None = None
     weekly_budget_eur: float | None = None
+    total_budget_eur: float | None = None  # obligatorio (T-285): tope sin reinicio sobre todo el ledger
     grace_s: float = 60.0
     minute_s: float = 60.0
     poll_s: float = 0.5
@@ -166,6 +169,7 @@ class QueueConfig:
             eur_per_gpu_hour=vals["eur_per_gpu_hour"],
             daily_budget_eur=vals["daily_budget_eur"],
             weekly_budget_eur=vals["weekly_budget_eur"],
+            total_budget_eur=vals["total_budget_eur"],
             invalid=invalid,
             **extra,
         )

@@ -341,13 +341,21 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   la vez por el cerrojo del agente. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
   citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
-- **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h) y presupuesto
-  diario (€) configurados y válidos y si su coste máximo (`max_gpu_minutes` más un sondeo y la gracia de
-  parada) cabe en lo que queda del día; todo trabajo ejecutado,
-  también el interrumpido, deja su fila en `ledger.csv`. — `src/padel/gpuq/`, ADR-015, ADR-016. — Violación: un
-  valor por defecto de tarifa o presupuesto en el código, ejecutar sin configuración «para probar», un cierre
-  que no anota el gasto o una excepción al parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/`
-  (T-239).
+- **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto
+  diario (€) y tope total (€, `GPUQ_TOTAL_BUDGET_EUR`, T-285) configurados y válidos y si su coste máximo
+  (`max_gpu_minutes` más un sondeo y la gracia de parada) cabe en lo que queda del total, del día y, si lo hay, de la
+  semana. El total suma el `eur` de **todas** las filas de `ledger.csv` (histórico incluido) y nunca se reinicia; se
+  comprueba antes que el diario. Todo trabajo ejecutado, también el interrumpido, deja su fila en `ledger.csv`. Un
+  registro perdido no pone el gasto a cero: con `ledger.csv` ausente, vacío o sólo con la cabecera y algún trabajo en
+  `done/`, `failed/` o `cancelled/` con `gpu_minutes` > 0, no numérico o sin `result.json` legible, el worker no
+  reclama nada (`budget_not_configured`, motivo `ledger`); los que no gastaron (`gpu_minutes` = 0: cancelado en
+  pendiente, `invalid_spec`, `spawn_error`) no cuentan. El ledger sólo mide minutos de trabajo (no el pod ocioso, el
+  arranque ni la preparación): los topes se configuran por debajo del máximo aprobado. — `src/padel/gpuq/`
+  (`config.py`, `ledger.py` `fits`/`summarize`, `queue.py` `Queue.spent`), ADR-015, ADR-016. — Violación: un valor por
+  defecto de tarifa, presupuesto o total en el código (también un `Spent.total` con valor por defecto), ejecutar sin
+  configuración «para probar», un total que sólo suma una ventana o se reinicia, leer el gasto sin pasar por
+  `Queue.spent` (y saltarse la comprobación del ledger perdido), un cierre que no anota el gasto o una excepción al
+  parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/` (T-239).
 - **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
   RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque

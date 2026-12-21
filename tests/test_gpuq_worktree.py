@@ -106,7 +106,7 @@ def test_sin_repo_el_comportamiento_no_cambia(tmp_path):
 
 def test_sc9_las_claves_no_llegan_al_entorno_del_trabajo(tmp_path, monkeypatch):
     names = ["RUNPOD_API_KEY", "TS_AUTHKEY", "GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR",
-             "GPUQ_WEEKLY_BUDGET_EUR"]
+             "GPUQ_WEEKLY_BUDGET_EUR", "GPUQ_TOTAL_BUDGET_EUR"]
     for n in names:
         monkeypatch.setenv(n, "valor-secreto-" + n)
     q = Queue(make_cfg(tmp_path / "q"))

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Arranque del pod: SSH, Tailscale (userspace, sin privilegios), worker de gpuq, parada por inactividad
 # y MLflow. Variables de la plantilla del pod: TS_AUTHKEY ({{ RUNPOD_SECRET_tailscale_authkey }}),
-# SSH_PUBLIC_KEY, opcional TS_HOSTNAME y REMOTE_DIR; presupuesto GPUQ_EUR_PER_GPU_HOUR y
-# GPUQ_DAILY_BUDGET_EUR (sin ellos el worker no reclama trabajos), GPUQ_IDLE_STOP_MINUTES,
+# SSH_PUBLIC_KEY, opcional TS_HOSTNAME y REMOTE_DIR; presupuesto GPUQ_EUR_PER_GPU_HOUR,
+# GPUQ_DAILY_BUDGET_EUR y GPUQ_TOTAL_BUDGET_EUR (sin ellos el worker no reclama trabajos), GPUQ_IDLE_STOP_MINUTES,
 # GPUQ_REPO y GPUQ_OWN_DATA_DIR. Ningún valor secreto vive en este fichero (ADR-015, ADR-020).
 set -euo pipefail
 # T-218: ni RUNPOD_API_KEY ni TS_AUTHKEY quedan en el `environ` de ningún proceso que arranque este script (un
@@ -141,14 +141,14 @@ gpuq config-sync --root "$Q" || echo "gpuq: config-sync no ejecutado (ver mensaj
 # Barrido inicial de retención (las grabaciones propias se borran a los 7 días): antes de reclamar nada.
 gpuq retention --root "$Q" || echo "gpuq: retención no ejecutada (ver mensaje anterior)"
 
-# Supervisor del worker: nunca un bucle sin pausa. Código 2 = presupuesto sin configurar o inválido.
+# Supervisor del worker: nunca un bucle sin pausa. Código 2 = presupuesto sin configurar o inválido, o ledger perdido.
 worker_supervisor() {
   local rc msg
   while true; do
     rc=0
     gpuq worker --root "$Q" >>/var/log/gpuq-worker.log 2>&1 || rc=$?
     if [ "$rc" -eq 2 ]; then
-      msg="gpuq: presupuesto sin configurar (GPUQ_EUR_PER_GPU_HOUR, GPUQ_DAILY_BUDGET_EUR): el worker no reclama trabajos"
+      msg="gpuq: presupuesto sin configurar (GPUQ_EUR_PER_GPU_HOUR, GPUQ_DAILY_BUDGET_EUR, GPUQ_TOTAL_BUDGET_EUR) o ledger.csv perdido: el worker no reclama trabajos"
       echo "$msg"; echo "$msg" >>/var/log/gpuq-worker.log
       sleep 60
     else

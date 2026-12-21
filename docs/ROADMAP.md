@@ -2764,7 +2764,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   lleva una tabla con su tope, su duración máxima medida con carga y la decisión. Se arreglan aquí sólo los que tengan
   la misma causa, con (b)–(e) para cada uno; los que prueban el tope a propósito (p. ej. SC6) no se tocan;
   (g) gate verde y CI del PR en verde en `test (3.11)` y `test (3.13)`.
-- [ ] T-285 — gpuq: tope TOTAL de gasto obligatorio y comprobación de importaciones en la imagen GPU (deps: T-278)
+- [x] T-285 — gpuq: tope TOTAL de gasto obligatorio y comprobación de importaciones en la imagen GPU (deps: T-278)
   Alta (PO, 2026-12-20, a petición del usuario; clave de Jira SCRUM-170 creada con su visto bueno). Prioridad alta, en
   el sprint 25 detrás de T-140.
   CPU pura, sin red, pod ni gasto. Origen: diseño de T-140, «WASB 576×1024 en RunPod», apartado «Gasto» y SC-RP8.

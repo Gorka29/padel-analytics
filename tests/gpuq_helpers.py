@@ -15,7 +15,7 @@ FAKE_SMI = str(Path(__file__).parent / "fakes" / "fake_nvidia_smi.py")
 
 def make_cfg(root: Path, **kw) -> QueueConfig:
     base = {"root": root, "minute_s": 0.1, "grace_s": 0.5, "poll_s": 0.02,
-            "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4.0}  # fmt: skip
+            "eur_per_gpu_hour": 0.6, "daily_budget_eur": 4.0, "total_budget_eur": 1000.0}  # fmt: skip
     base.update(kw)
     return QueueConfig(**base)
 

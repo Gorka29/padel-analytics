@@ -62,7 +62,7 @@ def write_cfg(root, text):
 @pytest.mark.parametrize("key", ["eur_per_gpu_hour", "daily_budget_eur"])
 def test_config_valor_invalido_es_invalido_no_por_defecto(tmp_path, key, raw):
     other = "daily_budget_eur" if key == "eur_per_gpu_hour" else "eur_per_gpu_hour"
-    write_cfg(tmp_path, f'{{"{key}": {raw}, "{other}": 1}}')
+    write_cfg(tmp_path, f'{{"{key}": {raw}, "{other}": 1, "total_budget_eur": 1000}}')
     cfg = QueueConfig.load(tmp_path, environ={})
     missing, invalid = cfg.budget_problems()
     assert key in invalid and key not in missing
@@ -70,7 +70,7 @@ def test_config_valor_invalido_es_invalido_no_por_defecto(tmp_path, key, raw):
 
 
 def test_config_falta_clave_y_entorno_manda_sobre_fichero(tmp_path):
-    write_cfg(tmp_path, '{"daily_budget_eur": 4}')
+    write_cfg(tmp_path, '{"daily_budget_eur": 4, "total_budget_eur": 1000}')
     missing, invalid = QueueConfig.load(tmp_path, environ={}).budget_problems()
     assert missing == ["eur_per_gpu_hour"] and invalid == {}
     cfg = QueueConfig.load(tmp_path, environ={"GPUQ_EUR_PER_GPU_HOUR": "0.7",
@@ -117,11 +117,11 @@ def test_ledger_suma_por_dia_y_semana(tmp_path):
 
 def test_admision_por_coste_maximo(tmp_path):
     cfg = make_cfg(tmp_path, daily_budget_eur=4.0, weekly_budget_eur=10.0)
-    assert fits(0.02, Spent(3.97, 5), cfg) is None  # 3.97 + 0.02 <= 4
-    b = fits(0.02, Spent(3.99, 5), cfg)
+    assert fits(0.02, Spent(3.97, 5, total=5), cfg) is None  # 3.97 + 0.02 <= 4
+    b = fits(0.02, Spent(3.99, 5, total=5), cfg)
     assert b["reason"] == "daily_budget" and b["spent_eur"] == 3.99
-    assert fits(5.0, Spent(0, 0), cfg)["reason"] == "exceeds_daily_budget"
-    assert fits(0.02, Spent(1, 9.99), cfg)["reason"] == "weekly_budget"
+    assert fits(5.0, Spent(0, 0, total=0), cfg)["reason"] == "exceeds_daily_budget"
+    assert fits(0.02, Spent(1, 9.99, total=9.99), cfg)["reason"] == "weekly_budget"
 
 
 def test_ledger_corrupto_falla_cerrado(tmp_path):
@@ -266,7 +266,7 @@ def test_ledger_dia_semana_incoherentes_fallan_cerrado(tmp_path, over):
 
 def test_fits_con_gasto_no_finito_bloquea(tmp_path):
     cfg = make_cfg(tmp_path)
-    assert fits(0.01, Spent(math.nan, 0), cfg)["reason"] == "ledger_invalid"
+    assert fits(0.01, Spent(math.nan, 0, total=0), cfg)["reason"] == "ledger_invalid"
 
 
 @pytest.mark.parametrize("pgid", [True, 0, 1, -5, 1.5, "7"])
@@ -381,12 +381,12 @@ def test_t206_sc10_reserva_incluye_sondeo_y_gracia_y_decide_la_admision(tmp_path
 
     cfg = make_cfg(tmp_path, daily_budget_eur=0.05)  # minute_s=0.1, grace 0.5, poll 0.02
     assert reserved_minutes(4, cfg) == pytest.approx(9.2, abs=1e-9)
-    spent = Spent(day=0.0, week=0.0)
+    spent = Spent(day=0.0, week=0.0, total=0.0)
     assert fits(4 / 60 * 0.6, spent, cfg) is None  # sin gracia cabría
     assert fits(reserved_minutes(4, cfg) / 60 * 0.6, spent, cfg)["reason"] == (
         "exceeds_daily_budget")  # fmt: skip
     cfg = make_cfg(tmp_path, daily_budget_eur=0.1)
-    prev = Spent(day=0.05, week=0.05)
+    prev = Spent(day=0.05, week=0.05, total=0.05)
     assert fits(4 / 60 * 0.6, prev, cfg) is None  # 0.04: cabe sin gracia
     assert fits(reserved_minutes(4, cfg) / 60 * 0.6, prev, cfg)["reason"] == "daily_budget"
     small = make_cfg(tmp_path, daily_budget_eur=0.1, grace_s=0.05)

@@ -28,7 +28,8 @@ def no_nvidia_smi(tmp_path, monkeypatch):
     empty = tmp_path / "emptybin"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
-    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR"):
+    for k in ("GPUQ_EUR_PER_GPU_HOUR", "GPUQ_DAILY_BUDGET_EUR", "GPUQ_WEEKLY_BUDGET_EUR",
+              "GPUQ_TOTAL_BUDGET_EUR"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -64,7 +65,8 @@ def inject_killpg(monkeypatch, *, fail_first_term=False, fail_all_signals=False,
 
 
 def drain_cli(root, monkeypatch, **cfg):
-    base = {"eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "minute_s": 0.1, "grace_s": 0.5, "poll_s": 0.02}
+    base = {"eur_per_gpu_hour": 0.6, "daily_budget_eur": 4, "total_budget_eur": 1000, "minute_s": 0.1,
+            "grace_s": 0.5, "poll_s": 0.02}
     base.update(cfg)
     root.mkdir(parents=True, exist_ok=True)
     (root / "config.json").write_text(json.dumps(base))

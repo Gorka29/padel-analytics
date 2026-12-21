@@ -33,6 +33,8 @@ def _budget_line(q: Queue) -> str:
     line = f"presupuesto hoy: {b.spent_day_eur:.4f} / {b.daily_budget_eur:g} EUR"
     if b.weekly_budget_eur is not None:
         line += f" | semana: {b.spent_week_eur:.4f} / {b.weekly_budget_eur:g} EUR"
+    if b.spent_total_eur is not None and b.total_budget_eur is not None:
+        line += f" | total: {b.spent_total_eur:.4f} / {b.total_budget_eur:g} EUR"
     return line
 
 
