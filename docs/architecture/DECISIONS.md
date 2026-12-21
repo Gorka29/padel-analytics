@@ -933,3 +933,33 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** borrar `padel/bench/viewer.py`, `web/bench_viewer/` y sus tests; nada del análisis ni del
   benchmark depende de ellos.
 - **Evidencia:** escenarios SC1–SC13 de `docs/designs/T-273.md`.
+
+## ADR-038 — Fusión de golpes por audio y trayectoria: paso opcional en `tracking` que confirma, afina y rescata, nunca borra (T-037)
+
+- **Estado:** propuesta (diseño T-037, 2026-12-21, `listo` tras el groom del PO de la fila 5: el umbral cero de (d)
+  cuenta sólo los golpes que la fusión crea o mueve). Si al integrar `main` el número está ocupado, se renumera.
+- **Contexto:** `track_ball` encuentra uno de cada cuatro golpes en rallies simulados con pérdidas (R 0,25, P 0,66 en
+  0–19). T-141 da onsets de audio con un error de ~1,5 ms, pero un onset solo no distingue un golpe de un bote, de un
+  cristal o de la pista de al lado.
+- **Decisión:**
+  - `padel.tracking.hit_fusion.fuse_hits` es un paso puro y opcional entre `track_ball` y `shot_stats`: mismo tipo de
+    salida (`list[BallEvent]`) y entrada de audio sólo numérica (`OnsetTrack`), así que `tracking` sigue sin importar
+    `padel.audio`. Decodificar el audio sigue siendo del lado detect (ADR-035).
+  - Con audio, afina golpes de `track_ball` al onset compatible y rescata golpes perdidos donde coinciden un onset
+    alineado por candidato (micrófono en el centro óptico, propagación hasta el jugador), un cambio de velocidad con
+    detecciones reales en ese instante y la pelota en la columna de un jugador. Los rescates se eligen por
+    programación dinámica para que las parejas alternen.
+  - Nunca borra ni toca botes, paredes u `other`. Sin audio, devuelve los mismos objetos.
+  - «Golpe creado o movido» = golpe de la salida que no es el mismo objeto que un evento de entrada. Es lo que cuenta
+    el umbral cero de los golpes junto a un señuelo de pista vecina (decisión del PO, opción A): los golpes heredados
+    de `track_ball` no los decide el audio y su precisión la mide la comparación con «sólo trayectoria».
+- **Alternativas descartadas:** meter los onsets como contacto previo en la segmentación de `ball_events.py` (cambia
+  `track_ball` y sus huellas); vetar con el audio los golpes sin onset (borra aciertos con SNR baja); alternancia golpe
+  a golpe con los vecinos (bloquea rachas de golpes perdidos, el 89 % en 0–19); clasificador de audio entrenado con el
+  simulador (aprendería su timbre); umbral por nivel relativo (el simulador no atenúa con la distancia).
+- **Consecuencias:** el uso real espera a T-036 (audio del vídeo o del stream) y a medir con jugadores del tracker. El
+  micrófono fuera de la cámara desalinea ~3 ms/m. `padel.sim_audio` gana un señuelo de pista vecina apagado por
+  defecto.
+- **Cómo revertirla:** borrar `hit_fusion.py`, el señuelo `neighbor` de `sim_audio.py` y sus tests; nada más depende
+  de ellos.
+- **Evidencia:** escenarios SC1–SC15 de `docs/designs/T-037.md` (con los tests r1–r3) y el diario `docs/progress/T-037.md`.

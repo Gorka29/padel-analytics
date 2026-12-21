@@ -10,6 +10,9 @@ Componentes:
   150–700 Hz y un chasquido de banda ancha de 2 ms), cristal en cada pared (ataque de 1 ms, modos 300–1500 Hz,
   caída larga y chasquido de 1 ms), pasos (Poisson 2/s, ruido
   < 800 Hz de 20 ms) y voz (Poisson 0,2/s, armónicos de f0 en [120, 250] Hz, 150–400 ms).
+- Pista vecina (T-037, `neighbor=True`, apagado por defecto): golpes de pala sin pelota cerca de ningún jugador de
+  nuestra pista, 6 dB más débiles, Poisson 0,5/s, fuente a 2–12 m fuera de la pared lateral. RNG propio
+  `default_rng([seed, 8])` (orden de consumo en `_neighbor_hits`); el flujo `[seed, 7]` no cambia.
 - Fondo rosa; reverberación exponencial (RT60 0,6–1,2 s, relación directo/reverberado 0–6 dB) sobre los eventos.
 - SNR = 10·log10(potencia media del golpe seco en sus primeros 10 ms / potencia media del fondo): el generador
   escala el fondo para que cada golpe tenga exactamente `snr_db`.
@@ -134,10 +137,46 @@ def _add(track: np.ndarray, w: np.ndarray, start: int) -> None:
     track[start:start + len(seg)] += seg
 
 
+NEIGHBOR_RATE = 0.5  # golpes por segundo de la pista vecina
+NEIGHBOR_GAIN_DB = -6.0
+NEIGHBOR_OUTSIDE_M = (2.0, 12.0)  # distancia a la pared lateral, hacia fuera de nuestra pista
+NEIGHBOR_Z = 1.0
+
+
+def _neighbor_hits(seed: int, sr: int, t_n: float, c: np.ndarray):
+    """Golpes de pala de la pista vecina (T-037): `(t_e, xyz, onda seca, llegada)` ordenados por emisión `t_e`.
+
+    RNG propio `default_rng([seed, 8])`, creado sólo con `neighbor=True`, que consume en este orden:
+    `k ~ Poisson(0,5 · t_n)`; los `k` instantes de emisión `t_e ~ U(0, t_n)` ordenados; y, para cada uno, el lado
+    (`integers(2)`: 0 = izquierda, 1 = derecha), la distancia `d ~ U(2, 12)` m fuera de la pared lateral (`x = −d`
+    o `x = 10 + d`), `y ~ U(0, 20)`, `z = 1,0` y la forma de onda de un golpe (`_hit_wave`) 6 dB más débil. La
+    llegada es `t_e + ‖src − C‖ / SOUND_SPEED + PREAMBLE_S`. Como los demás señuelos, no se atenúa con la distancia.
+    """
+    rng_n = np.random.default_rng([int(seed), 8])
+    k = int(rng_n.poisson(NEIGHBOR_RATE * t_n))
+    t_e = np.sort(rng_n.uniform(0.0, t_n, size=k))
+    out = []
+    for te in t_e:
+        right = int(rng_n.integers(2))
+        d = rng_n.uniform(*NEIGHBOR_OUTSIDE_M)
+        x = 10.0 + d if right else -d
+        y = rng_n.uniform(0.0, 20.0)
+        xyz = np.array([x, y, NEIGHBOR_Z])
+        w = _hit_wave(rng_n, sr) * 10 ** (NEIGHBOR_GAIN_DB / 20)
+        arrival = float(te + np.linalg.norm(xyz - c) / SOUND_SPEED + PREAMBLE_S)
+        out.append((float(te), xyz, w, arrival))
+    return out
+
+
 def synth_rally_audio(
-    seed: int, *, sr: int = 48000, snr_db: float = 10.0, decoys: bool = True
+    seed: int, *, sr: int = 48000, snr_db: float = 10.0, decoys: bool = True, neighbor: bool = False
 ) -> SynthAudio:
-    """Audio sintético del rally `seed` de `padel.sim` (ver el docstring del módulo)."""
+    """Audio sintético del rally `seed` de `padel.sim` (ver el docstring del módulo).
+
+    `neighbor=True` añade golpes de una pista vecina (T-037), con su propio RNG (ver `_neighbor_hits`); apagado no
+    ejecuta código nuevo y la salida es la de siempre. Tipo `"neighbor"` en `decoy_t`/`decoy_kind`/`decoy_dry`, y
+    `info["neighbor_t"]` (emisión, tiempo de vídeo) y `info["neighbor_xyz"]` (fuente) ordenados por emisión.
+    """
     rally = simulate_rally(seed, detections=False)
     rng = np.random.default_rng([int(seed), 7])
     c = np.asarray(rally.cam.C, float)
@@ -176,6 +215,15 @@ def synth_rally_audio(
                 decoy_t.append(float(t)); decoy_kind.append(kind); decoy_dry.append(w)
                 _add(events, w, round(float(t) * sr))
 
+    neighbor_info: dict[str, Any] = {}
+    if neighbor:
+        nb = _neighbor_hits(seed, sr, last - PREAMBLE_S, c)
+        for _te, _xyz, w, arr in nb:
+            decoy_t.append(arr); decoy_kind.append("neighbor"); decoy_dry.append(w)
+            _add(events, w, round(arr * sr))
+        neighbor_info = {"neighbor_t": np.array([b[0] for b in nb], float),
+                         "neighbor_xyz": np.array([b[1] for b in nb], float).reshape(-1, 3)}
+
     # Reverberación: IR = delta + cola exponencial (RT60) con energía = 10^(-DR/10) de la del directo.
     rt60 = float(rng.uniform(0.6, 1.2))
     dr_db = float(rng.uniform(0.0, 6.0))
@@ -200,5 +248,6 @@ def synth_rally_audio(
         decoy_t=np.asarray(decoy_t, float)[order],
         info={"seed": int(seed), "rt60_s": rt60, "dr_db": dr_db, "bg": bg, "bg_power": float(np.mean(bg ** 2)),
               "snr_db": float(snr_db), "hit_dry": hit_dry,
-              "decoy_dry": [decoy_dry[i] for i in order], "decoy_kind": [decoy_kind[i] for i in order]},
+              "decoy_dry": [decoy_dry[i] for i in order], "decoy_kind": [decoy_kind[i] for i in order],
+              **neighbor_info},
     )
