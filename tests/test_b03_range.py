@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import types
 from pathlib import Path
 
 import numpy as np
 import pytest
+from helpers.ball_render import ball_uv_series, scaled_camera
 
 from padel import cli
-from padel.bench import b03, pt100_ball
+from padel.bench import b03, b03_result, pt100_ball
+from padel.bench import manifest as manm
+from padel.sim import simulate_rally
+
+CAM = scaled_camera(1920, 1080)
 
 N_LONG, LAST_LONG = 20000, 11999  # caja cada 60 hasta el 11 999: rango [0, 12 000)
 
@@ -122,3 +129,363 @@ def test_sc_e6_veredicto_de_la_huella():
     b03.index_fingerprint_verdict(None, "a" * 64, full)
     with pytest.raises(ValueError, match="no hay huella"):
         b03.index_fingerprint_verdict(None, "a" * 64, part)
+
+
+# --- SC-E1 ---------------------------------------------------------------------------------------------------------
+def truth_points(seeds, fps=60.0):
+    pts = []
+    for s in seeds:
+        pts += ball_uv_series(CAM, simulate_rally(s, fps=fps, cam=CAM, detections=False).ball_xyz, border=60)
+    return pts
+
+
+def with_gaps(seeds, gap=60):
+    """Rallies simulados separados por `gap` fotogramas sin pelota."""
+    out: list = []
+    for s in seeds:
+        out += truth_points((s,)) + [None] * gap
+    return out
+
+
+def test_sc_e1_el_tramo_final_sin_etiquetas_sale_de_la_nota_principal(tmp_path):
+    main = with_gaps(range(12))
+    tail = []
+    while len(tail) < 3000:
+        tail += truth_points((len(tail) % 7,))
+    truth = main + tail[:3000]  # pelota en la verdad del final, sin ninguna caja
+    n = len(truth)
+    boxes = {f: p for f, p in enumerate(main) if p is not None}
+    gt = pt100_ball.load_ball(write_gt(tmp_path / "m_ball.json", boxes, n))
+    lab = pt100_ball.labeled_range(gt, n)
+    assert (lab.start, lab.stop) == (0, max(boxes) + 1)
+
+    rng = np.random.default_rng(0)
+    cands = {f: [] if p is None else [(p[0] + rng.normal(0, 1), p[1] + rng.normal(0, 1), 0.9)]
+             for f, p in enumerate(truth)}
+    lst, usable = gt.to_list(n)
+
+    def split(segments):
+        return b03_result.Split(gt=lst, usable=usable, cands=cands, segments=segments, height=1080)
+
+    s = b03_result.score_selection(split([(0, lab.stop)]), split([(lab.start, lab.stop)]), "raw", full=split([(0, n)]))
+    var = s["variants"]["f1opt"]
+    assert var["threshold"]["threshold"] == 0.9
+    pred = [None if not cands[f] else (cands[f][0][0], cands[f][0][1]) for f in range(n)]
+    n_tail_preds = sum(p is not None for p in pred[lab.stop:])
+    assert n_tail_preds > 1000
+    for tol in (4.0, 8.0, 15.0):
+        inside = b03.split_counts(lst[:lab.stop], pred[:lab.stop], 1080, tol, usable[:lab.stop])
+        clip = b03.split_counts(lst, pred, 1080, tol, usable)
+        assert var["test"][f"{tol:g}"] == inside and var["full"][f"{tol:g}"] == clip
+        a, c = inside["all"], clip["all"]
+        assert (a["tp"], a["fn"]) == (c["tp"], c["fn"]) and c["fp"] - a["fp"] == n_tail_preds
+
+
+# --- entorno sintético con versiones v1 y v2 ------------------------------------------------------------------------
+N_VAL = 12000
+HEAD, TAIL = 1000, 1200  # fotogramas sin caja al principio y al final del clip de test (ambos ≥ 900)
+V1_ID, V2_ID = "PT100-t-FM@v1", "PT100-t-FM@v2"
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _cands(rng, pts, frames):
+    """Candidatos con sólo dos valores de `score` (la rejilla de umbrales queda en dos)."""
+    out = {}
+    for f in frames:
+        p, fc = pts[f], []
+        if p is not None and rng.random() > 0.1:
+            fc.append((p[0] + rng.normal(0, 1.5), p[1] + rng.normal(0, 1.5), 0.9))
+        if rng.random() < 0.15:
+            fc.append((float(rng.uniform(0, 1920)), float(rng.uniform(0, 1080)), 0.3))
+        out[f] = fc
+    return out
+
+
+def _write_cands(path: Path, clip: str, n: int, video: str, cands, **extra):
+    head = {"image_size": [1920, 1080], "cuts": [], "clip": clip, "n_frames": n, "video_sha256": video, **extra}
+    path.write_bytes(b03_result.dump_candidates(head, cands))
+
+
+@pytest.fixture(scope="module")
+def base_env(tmp_path_factory):
+    """Datos, manifiestos v1 y v2, `gt_check` v1 y v2 y una ejecución con candidatos. No se modifica."""
+    tmp = tmp_path_factory.mktemp("ruled")
+    root = tmp / "data"
+    (root / "labels").mkdir(parents=True)
+    base = truth_points((2, 6, 7))
+    val_pts = [base[f % len(base)] for f in range(N_VAL)]
+    core = truth_points((0, 1, 5, 9))
+    core = core[next(i for i, p in enumerate(core) if p is not None):]
+    while core[-1] is None:
+        core.pop()
+    test_pts = [None] * HEAD + core + [None] * TAIL
+    clips = []
+    for cid, split, pts in (("F", "train", val_pts), ("M", "test", test_pts)):
+        write_gt(root / "labels" / f"{cid}_ball.json", {f: p for f, p in enumerate(pts) if p is not None}, len(pts))
+        for kind in ("homography", "pose"):
+            (root / "labels" / f"{cid}_{kind}.json").write_text(json.dumps({"k": kind}))
+        clips.append({"id": cid, "unit": f"match-{cid}", "split": split, "frames": [0, len(pts) - 1], "video": None,
+                      "labels": [f"labels/{cid}_{k}.json" for k in ("ball", "homography", "pose")]})
+    e = types.SimpleNamespace(tmp=tmp, root=root, val_pts=val_pts, test_pts=test_pts, n_test=len(test_pts),
+                              test_range=(HEAD, HEAD + len(core)))
+    for ver, extra in (("v1", {}), ("v2", {"label_rule": "labeled-range/v1"})):
+        sp = root / f"spec_{ver}.json"
+        sp.write_text(json.dumps({"schema": manm.SPEC_SCHEMA, "set": "PT100-t-FM", "version": ver,
+                                  "split_unit": "match", "clips": clips, **extra}))
+        man = manm.freeze(manm.load_spec(sp, root), root, phash=False)
+        setattr(e, f"spec_{ver}", sp)
+        setattr(e, f"man_{ver}", manm.write_manifest(man, tmp / "manifests"))
+    for cid, vsha in (("F", "a" * 64), ("M", "b" * 64)):
+        n = N_VAL if cid == "F" else e.n_test
+        (tmp / f"gtc_{cid}.json").write_text(json.dumps(
+            {"passed": True, "clip": cid, "video_sha256": vsha, "gt_version": "1", "n_frames_gt": n,
+             "measure": {"global": {}}, "failures": [], "gt_sha256": _sha(root / "labels" / f"{cid}_ball.json")}))
+        assert cli.main(["bench", "b03", "gt-check-range", "--gt-check", str(tmp / f"gtc_{cid}.json"), "--gt",
+                         str(root / "labels" / f"{cid}_ball.json"), "--manifest", str(e.man_v2), "--clip", cid,
+                         "--out", str(tmp / "v2")]) == 0
+    rng = np.random.default_rng(0)
+    run = tmp / "run"
+    run.mkdir()
+    val_frames = [f for a, b in b03.validation_blocks(N_VAL)["val"] for f in range(a, b)]
+    e.val_cands = _cands(rng, val_pts, val_frames)
+    e.test_cands = _cands(rng, test_pts, range(e.n_test))
+    _write_cands(run / "candidates_val.jsonl.gz", "F", N_VAL, "a" * 64, e.val_cands)
+    _write_cands(run / "candidates_test.jsonl.gz", "M", e.n_test, "b" * 64, e.test_cands)
+    _, val_idx = b03.split_indices(N_VAL)
+    (run / "train_status.json").write_text(json.dumps({
+        "n_frames_val_clip": N_VAL, "val_blocks": [list(b) for b in b03.validation_blocks(N_VAL)["val"]],
+        "val_indices_sha256": sha_idx(val_idx), "train_clips": [{"id": "F", "unit": "match-F", "video_sha256": "a" * 64}],
+        "train_manifest": V1_ID, "weights_sha256": "c" * 64, "epochs_done": 3, "epoch_chosen": 2, "batch": 8,
+        "status": "complete"}))
+    (run / "vram.json").write_text(json.dumps({"host": "pc3080", "peak_mb": 1.0}))
+    e.run = run
+    return e
+
+
+@pytest.fixture()
+def env(base_env, tmp_path):
+    """Copia modificable de la ejecución y de los `gt_check` (datos y manifiestos se comparten, sólo lectura)."""
+    e = types.SimpleNamespace(**vars(base_env))
+    e.run = tmp_path / "run"
+    shutil.copytree(base_env.run, e.run)
+    e.gtc = {k: tmp_path / f"gtc_{k}_v1.json" for k in "FM"}
+    e.gtc2 = {k: tmp_path / f"gtc_{k}_v2.json" for k in "FM"}
+    for k in "FM":
+        shutil.copy(base_env.tmp / f"gtc_{k}.json", e.gtc[k])
+        shutil.copy(base_env.tmp / "v2" / f"gt_check_{k}_1_v2.json", e.gtc2[k])
+    return e
+
+
+def score_argv(e, out, ver="v2", *, gtc=None, dataset=None, runs=None, manifest=None):
+    checks = gtc or (e.gtc2 if ver == "v2" else e.gtc)
+    argv = ["bench", "b03", "score", "--fold", "FM", "--conjunto", "PT100-M", "--model", "wasb@288x512",
+            "--val-gt", str(e.root / "labels/F_ball.json"), "--test-gt", str(e.root / "labels/M_ball.json"),
+            "--gt-check-val", str(checks["F"]), "--gt-check-test", str(checks["M"]),
+            "--manifest", str(manifest or (e.man_v2 if ver == "v2" else e.man_v1)),
+            "--spec", str(e.spec_v2 if ver == "v2" else e.spec_v1), "--data-root", str(e.root),
+            "--dataset", dataset or (V2_ID if ver == "v2" else V1_ID), "--gt-version", "17020011",
+            "--gt-rel", "labels/M_ball.json", "--host", "mac", "--out", str(out)]
+    for r in runs or [e.run]:
+        argv += ["--run-dir", str(r)]
+    return argv
+
+
+def rows(out: Path) -> dict[str, dict]:
+    return {d["selection"]["mode"]: d for d in (json.loads(f.read_text()) for f in sorted(out.glob("*.json")))}
+
+
+# --- SC-E3 ---------------------------------------------------------------------------------------------------------
+def test_sc_e3_el_rango_no_depende_de_las_predicciones_y_el_tracker_empieza_en_a(env, tmp_path):
+    assert cli.main(score_argv(env, tmp_path / "a")) == 0
+    # otro juego de candidatos: igual dentro del rango, y fuera con señales fuertes pegadas a la primera pelota
+    a, b = env.test_range
+    other = dict(env.test_cands)
+    first = env.test_pts[a]
+    for f in [*range(a), *range(b, env.n_test)]:
+        other[f] = [(first[0] + 3.0 * (a - f), first[1], 0.9)]
+    _write_cands(env.run / "candidates_test.jsonl.gz", "M", env.n_test, "b" * 64, other)
+    assert cli.main(score_argv(env, tmp_path / "b")) == 0
+    one, two = rows(tmp_path / "a"), rows(tmp_path / "b")
+    assert set(one) == set(two) == {"raw", "tracker"}
+    for mode in one:
+        r1, r2 = one[mode], two[mode]
+        assert r1["labeled_range"] == r2["labeled_range"]
+        t = r1["labeled_range"]["test"]
+        assert (t["start"], t["stop"], t["n_frames"], t["last_box"]) == (a, b, env.n_test, b - 1)
+        assert r1["labeled_range"]["val"]["stop"] == N_VAL
+        assert r1["label_rule"] == {"name": "labeled-range/v1", "gap": 900}
+        assert r1["decision_note"] == b03.DECISION_NOTE and r1["score_scope"] == "rango etiquetado"
+        assert r1["dataset"] == V2_ID and r1["latency_host"] == "pc3080"
+        for m in ("ball_f1@8px[clip_completo,f1opt]", "ball_precision@4px[f1opt]", "ball_recall@4px[strict]",
+                  "ball_fp_per_1000[sin_pelota,clip_completo,lax]"):
+            assert m in r1["metrics"], m
+        assert set(r1["counts_full_clip"]) == set(r1["counts"])
+        assert r1["thresholds"] == r2["thresholds"]
+        assert r1["counts"] == r2["counts"]  # nada de fuera del rango (ni antes de `a`) llega a la nota principal
+        assert r1["counts_full_clip"] != r2["counts_full_clip"]
+        assert r1["counts"]["f1opt@8"]["all"]["frames"] == b - a
+
+
+# --- SC-M2 ---------------------------------------------------------------------------------------------------------
+def test_sc_m2_v1_con_v1_sigue_como_siempre_y_dice_su_alcance(env, tmp_path):
+    out = tmp_path / "out"
+    assert cli.main(score_argv(env, out, "v1")) == 0
+    r = rows(out)
+    lst, usable = pt100_ball.load_ball(env.root / "labels/M_ball.json").to_list(env.n_test)
+    blocks = [tuple(b) for b in b03.validation_blocks(N_VAL)["val"]]
+    vl, vu = pt100_ball.load_ball(env.root / "labels/F_ball.json").to_list(N_VAL)
+    for mode, res in r.items():
+        want = b03_result.score_selection(
+            b03_result.Split(vl, vu, env.val_cands, blocks, 1080),
+            b03_result.Split(lst, usable, env.test_cands, [(0, env.n_test)], 1080), mode)
+        assert res["counts"]["f1opt@8"]["all"]["frames"] == env.n_test
+        assert res["counts"]["f1opt@8"]["all"]["tp"] == want["variants"]["f1opt"]["test"]["8"]["all"]["tp"]
+        assert set(res["metrics"]) == set(b03_result.metrics_of(want))
+        assert res["label_rule"] is None and res["score_scope"] == "clip entero, sin labeled-range/v1"
+        assert not {"counts_full_clip", "labeled_range", "decision_note"} & set(res)
+
+
+def _mutated(path: Path, **changes) -> Path:
+    doc = {**json.loads(path.read_text()), **changes}
+    path.write_text(json.dumps(doc))
+    return path
+
+
+@pytest.mark.parametrize("case", ["v1+v2_val", "v1+v2_test", "v2+v1", "gap", "rango", "manifiesto_id",
+                                  "manifiesto_sha", "dataset"])
+def test_sc_m2_mezclar_versiones_sale_con_2_sin_escribir(env, tmp_path, capsys, case):
+    out = tmp_path / "out"
+    kw: dict = {}
+    ver = "v2"
+    if case.startswith("v1+v2"):
+        ver = "v1"
+        k = "F" if case.endswith("val") else "M"
+        kw["gtc"] = {**env.gtc, k: env.gtc2[k]}
+    elif case == "v2+v1":
+        kw["gtc"] = {**env.gtc2, "M": env.gtc["M"]}
+    elif case == "gap":
+        _mutated(env.gtc2["M"], label_rule={"name": "labeled-range/v1", "gap": 901})
+    elif case == "rango":
+        _mutated(env.gtc2["M"], labeled_range=[HEAD, env.test_range[1] - 1])
+    elif case == "manifiesto_id":
+        _mutated(env.gtc2["F"], manifest={**json.loads(env.gtc2["F"].read_text())["manifest"], "id": "X@v2"})
+    elif case == "manifiesto_sha":
+        _mutated(env.gtc2["M"], manifest={"id": V2_ID, "sha256": "0" * 64})
+    else:
+        kw["dataset"] = V1_ID
+    capsys.readouterr()
+    assert cli.main(score_argv(env, out, ver, **kw)) == 2
+    assert not out.exists() or not list(out.iterdir())
+    err = capsys.readouterr().err
+    if case == "dataset":
+        assert V1_ID in err and V2_ID in err
+    elif ver == "v1":
+        assert "sin label_rule" in err and "labeled-range/v1" in err and V2_ID in err
+    else:
+        assert "con labeled-range/v1" in err or "de labeled-range" in err
+        assert "mezcla de versiones" in err and V2_ID in err
+        if case == "v2+v1":
+            assert "v1, sin label_rule" in err
+
+
+def test_sc_e6_score_sin_huella_en_train_status_sigue_saliendo_con_2(env, tmp_path):
+    st = json.loads((env.run / "train_status.json").read_text())
+    del st["val_indices_sha256"]
+    (env.run / "train_status.json").write_text(json.dumps(st))
+    for ver in ("v1", "v2"):
+        assert cli.main(score_argv(env, tmp_path / ver, ver)) == 2
+        assert not (tmp_path / ver).exists()
+
+
+# --- SC-M3 ---------------------------------------------------------------------------------------------------------
+def _range_argv(e, out, *, gtc=None, gt=None, manifest=None, clip="M"):
+    return ["bench", "b03", "gt-check-range", "--gt-check", str(gtc or e.gtc["M"]), "--gt",
+            str(gt or e.root / "labels/M_ball.json"), "--manifest", str(manifest or e.man_v2), "--clip", clip,
+            "--out", str(out)]
+
+
+def test_sc_m3_gt_check_v2_copia_medidas_y_cuenta_por_estado(env, tmp_path):
+    before = _sha(env.gtc["M"])
+    out = tmp_path / "o"
+    assert cli.main(_range_argv(env, out)) == 0
+    v1 = json.loads(env.gtc["M"].read_text())
+    doc = json.loads((out / "gt_check_M_1_v2.json").read_text())
+    for k in ("passed", "measure", "failures", "clip", "video_sha256", "gt_sha256", "n_frames_gt"):
+        assert doc[k] == v1[k]
+    a, b = env.test_range
+    inside = env.test_pts[a:b]
+    points = sum(p is not None for p in inside)
+    assert doc["counts_by_state"] == {
+        "point": points, "empty": len(inside) - points, "ambiguous": 0, "unlabeled": HEAD + TAIL,
+        "unlabeled_breakdown": {"no_image": 0, "outside_range": HEAD + TAIL}}
+    assert doc["schema"] == "padel-b03-gt-check/v2" and doc["labeled_range"] == [a, b]
+    assert doc["label_rule"] == {"name": "labeled-range/v1", "gap": 900}
+    assert doc["manifest"] == {"id": V2_ID, "sha256": _sha(env.man_v2)}
+    assert doc["derived_from"] == {"file": env.gtc["M"].name, "sha256": before,
+                                   "note": "medidas copiadas; el vídeo no se ha vuelto a leer"}
+    assert _sha(env.gtc["M"]) == before
+    b03_result.require_gt_check(doc, video_sha256=v1["video_sha256"], gt_sha256=v1["gt_sha256"])
+    assert cli.main(_range_argv(env, out)) == 0  # idempotente
+
+
+@pytest.mark.parametrize("case", ["no_aprobado", "otro_clip", "ya_v2", "gt_distinta", "gt_fuera_del_manifiesto",
+                                  "n_frames", "sin_regla", "destino_distinto"])
+def test_sc_m3_rechazos_con_2_sin_fichero(env, tmp_path, case):
+    out = tmp_path / "o"
+    kw: dict = {}
+    if case == "no_aprobado":
+        _mutated(env.gtc["M"], passed=False)
+    elif case == "otro_clip":
+        kw["clip"] = "F"
+    elif case == "ya_v2":
+        kw["gtc"] = env.gtc2["M"]
+    elif case == "gt_distinta":
+        _mutated(env.gtc["M"], gt_sha256="0" * 64)
+    elif case == "gt_fuera_del_manifiesto":
+        other = write_gt(tmp_path / "otra_ball.json", {HEAD: (1.0, 1.0)}, env.n_test)
+        _mutated(env.gtc["M"], gt_sha256=_sha(other))
+        kw["gt"] = other
+    elif case == "n_frames":
+        _mutated(env.gtc["M"], n_frames_gt=env.n_test - 1)
+    elif case == "sin_regla":
+        kw["manifest"] = env.man_v1
+    else:
+        out.mkdir()
+        (out / "gt_check_M_1_v2.json").write_text("{}")
+    assert cli.main(_range_argv(env, out, **kw)) == 2
+    if case == "destino_distinto":
+        assert (out / "gt_check_M_1_v2.json").read_text() == "{}"
+    else:
+        assert not out.exists()
+
+
+# --- SC-C2 ---------------------------------------------------------------------------------------------------------
+def test_sc_c2_varias_carpetas_dan_lo_mismo_y_no_mezclan_modelos(env, tmp_path):
+    assert cli.main(score_argv(env, tmp_path / "one")) == 0
+    want = {m: (r["metrics"], r["counts"], r["counts_full_clip"]) for m, r in rows(tmp_path / "one").items()}
+    a, b = tmp_path / "ra", tmp_path / "rb"
+    a.mkdir()
+    b.mkdir()
+    shutil.copy(env.run / "train_status.json", a)
+    shutil.copy(env.run / "candidates_val.jsonl.gz", a)
+    for f in ("candidates_test.jsonl.gz", "vram.json"):
+        shutil.copy(env.run / f, b)
+    shutil.copy(env.run / "train_status.json", b)  # duplicado idéntico: vale
+    assert cli.main(score_argv(env, tmp_path / "two", runs=[a, b])) == 0
+    got = rows(tmp_path / "two")
+    assert {m: (r["metrics"], r["counts"], r["counts_full_clip"]) for m, r in got.items()} == want
+    assert got["raw"]["latency_host"] == "pc3080"
+
+    (b / "train_status.json").write_text((a / "train_status.json").read_text() + "\n")
+    assert cli.main(score_argv(env, tmp_path / "dup", runs=[a, b])) == 2
+    assert not (tmp_path / "dup").exists()
+
+
+def test_sc_c2_candidatos_de_otros_pesos_salen_con_2(env, tmp_path, capsys):
+    _write_cands(env.run / "candidates_test.jsonl.gz", "M", env.n_test, "b" * 64, env.test_cands,
+                 weights_sha256="d" * 64)
+    assert cli.main(score_argv(env, tmp_path / "out")) == 2
+    assert "otros pesos" in capsys.readouterr().err and not (tmp_path / "out").exists()

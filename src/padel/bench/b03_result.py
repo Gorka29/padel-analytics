@@ -103,8 +103,13 @@ def _vectors(split: Split, picks: dict[int, tuple | None]):
     return gt, pred, use
 
 
-def score_selection(val: Split, test: Split, mode: str, grid: list[float] | None = None) -> dict[str, Any]:
-    """Umbrales (`f1opt`, `strict`, `lax`) elegidos en la validación y métricas del test con cada uno."""
+def score_selection(val: Split, test: Split, mode: str, grid: list[float] | None = None,
+                    full: Split | None = None) -> dict[str, Any]:
+    """Umbrales (`f1opt`, `strict`, `lax`) elegidos en la validación y métricas del test con cada uno.
+
+    Con `full` (T-290: `test` es el rango etiquetado y `full` el clip entero) se puntúa además el clip entero con los
+    mismos umbrales (`variants[v]["full"]`).
+    """
     if grid is None:
         scores = [c[2] for f in val.frames() for c in (val.cands.get(f) or [])]
         grid = b03.threshold_grid(scores, GRID_DECIMALS)
@@ -130,7 +135,13 @@ def score_selection(val: Split, test: Split, mode: str, grid: list[float] | None
             "ci8": b03.row_cis(gt, pred, test.height, 8.0, use),
             "ci4_f1": b03.row_cis(gt, pred, test.height, 4.0, use)["f1"],
         }
-    return {"selection": mode, "variants": variants, "grid_size": len(grid)}
+        if full is not None:
+            gt, pred, use = _vectors(full, run_selection(full, mode, t))
+            variants[v]["full"] = {f"{tol:g}": b03.split_counts(gt, pred, full.height, tol, use) for tol in TOLS}
+    out = {"selection": mode, "variants": variants, "grid_size": len(grid)}
+    if full is not None:
+        out["ruled"] = True
+    return out
 
 
 def metrics_of(scored: dict[str, Any]) -> dict[str, Any]:
@@ -159,6 +170,14 @@ def metrics_of(scored: dict[str, Any]) -> dict[str, Any]:
             put("ball_f1@8px[con_pelota]", e8 and e8["with_ball"]["f1"])
             put("ball_fp_per_1000[sin_pelota]", e8 and e8["no_ball"]["fp_per_1000"], d["ci8"]["fp_per_1000"] if t else None)
             put("ball_specificity[sin_pelota]", e8 and e8["no_ball"]["specificity"])
+        if scored.get("ruled"):
+            put(f"ball_precision@4px[{v}]", t and t["4"]["all"]["precision"])
+            put(f"ball_recall@4px[{v}]", t and t["4"]["all"]["recall"])
+            f = d.get("full")
+            for tol in ("8", "4"):
+                for k in ("f1", "precision", "recall"):
+                    put(f"ball_{k}@{tol}px[clip_completo,{v}]", f and f[tol]["all"][k])
+            put(f"ball_fp_per_1000[sin_pelota,clip_completo,{v}]", f and f["8"]["no_ball"]["fp_per_1000"])
     return m
 
 
@@ -222,6 +241,9 @@ def build_row(
                    for k in scored["variants"][v]["test"]},
         **facts,
     }
+    if scored.get("ruled"):
+        extra["counts_full_clip"] = {f"{v}@{k}": scored["variants"][v]["full"][k] for v in VARIANTS
+                                     if scored["variants"][v].get("full") for k in scored["variants"][v]["full"]}
     return resm.build_result(
         suite=f"{SUITE_PREFIX}-{conjunto}-{fold}", dataset=dataset, split="test", model=model, host=host,
         metrics=metrics_of(scored), git=git, checks=checks, extra=extra,
