@@ -1557,8 +1557,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   B-03», es el de T-289: si T-289 ya lo escribió, la fila de YOLO se sustituye allí; si no, T-289 toma la de T-286.
   Sin otros cambios en el criterio.
   **Regla de la nota y pasada de test (PO, 2026-12-22, reparto final de T-140; entra en la `HUMAN-DECISION` del descarte
-  de MF):** `labeled-range/v1` ya no la trae T-140 sino T-290 (pendiente de alta, sin casilla: aún no puede ser
-  dependencia). En (d), si T-290 está en `[x]` cuando se puntúe, la nota principal es la del rango; si no, T-286 da la
+  de MF):** `labeled-range/v1` ya no la trae T-140 sino T-290 (SCRUM-174). T-290 no entra en las deps de
+  T-286 a propósito: el arreglo de YOLO no espera a la regla. En (d), si T-290 está en `[x]` cuando se puntúe, la nota principal es la del rango; si no, T-286 da la
   nota del clip entero de `FinalM_1`, rotulada «clip entero, sin `labeled-range/v1`», y guarda las predicciones de test
   con su SHA-256 para que T-290 (d) o T-289 (3) la repuntúen sin volver a predecir. Sin 12g (de T-289), `predict --split
   test` no se reanuda: si la pasada de YOLO@1280 no cabe en una tanda, el TL decide cómo hacerla entera (p. ej. con un
@@ -1569,7 +1569,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   persona. En cuanto T-140 esté `[x]` en `main`, es elegible con `--allow gpu,data`. (b) y (c) se prueban en el gate
   sin el PC; (a) y (d) necesitan `pc3080`. Partir (c) en otra tarea no adelanta nada: también toca código de esa rama
   y, además, necesitaría una clave de Jira.
-- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140) #gpu #data
+- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
   hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
@@ -1624,16 +1624,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   entrenó con la GT que trata como «vacío» ese tramo: no es válido, no se cita como resultado y el diario de T-289 lo
   dice con la causa. PadelVic (5) usa los modelos de FM y sigue igual.
   **Enmienda (PO, 2026-12-22, decisión del usuario en el chat): las notas de FM salen de T-290** (cobertura de la GT de
-  pelota de `FinalM_1`, pendiente de alta justo debajo). En (3), las notas de los modelos ya entrenados son las
+  pelota de `FinalM_1`, SCRUM-174, justo debajo). En (3), las notas de los modelos ya entrenados son las
   repuntuadas por T-290 (d) con `FM@v2`, y `wasb@576x1024` y cualquier candidato nuevo se puntúan con `FM@v2` y su regla
   desde el principio; ninguna nota de B-03 sale de un resultado que trate como «vacío» el tramo de `FinalM_1` sin cajas.
-  Cuando T-290 tenga casilla, el PO la añade a las deps de T-289 (hoy no puede: `test_roadmap_is_parseable_and_consistent`
-  exige que cada dep exista); mientras, T-289 no se cierra sin T-290 en `[x]`.
-  **Pendiente de alta (PO, 2026-12-22, decisión del usuario en el chat): T-290 — B-03: el tramo de `FinalM_1` sin
-  cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar** (deps: T-140)
-  #data. Sin casilla hasta que tenga su clave de Jira en `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`);
-  la crea el usuario y se registra con `jira_sync.py record T-290 SCRUM-NN`. Fuera del sprint 25 (vence hoy y T-140
-  sigue sin mergear): con la clave y T-140 en `[x]`, entra en el siguiente plan por delante de T-289. Depende de T-140
+  Por eso T-289 depende de T-290 desde su alta (SCRUM-174).
+- [ ] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
+  Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-174 creada con su visto bueno). Fuera del
+  sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan por delante de T-289,
+  que depende de ella (y T-286 para la nota en el rango, ver su «Regla de la nota»). Depende de T-140
   porque `bench/pt100_ball.py` y `bench/b03*.py` sólo existen en la rama `task/T-140-detector-pelota-b03` (PR #228).
   Lleva las tareas **12a y 12b** del diseño de T-140, que salen de T-140 en el reparto del 2026-12-22 (regla
   `labeled-range/v1`: `pt100_ball.labeled_range` y la nota principal de `score` en el rango, con `clip_completo` al
@@ -1649,7 +1647,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   como «vacío», así que esas 32 480 entran como negativos: en FM (entrena `FinalF_1`, prueba `FinalM_1`) el
   entrenamiento vale, pero la nota de test cuenta como falso positivo cada pelota detectada en el tramo. La 3080 está
   parada por decisión del usuario hasta que esto se arregle; el trabajo de RunPod sigue.
-  Criterio propuesto, que se afina al darla de alta:
+  Criterio:
   (a) **Tramo sin etiquetar con una regla general** que fija el TL en el diseño (la `labeled-range/v1` del diseño de
   T-140 u otra versionada), que sólo lee las etiquetas y la longitud del clip, nunca predicciones, y no lleva números
   de fotograma escritos a mano: los fotogramas que la regla excluye (como mínimo, los posteriores a la última caja de un
