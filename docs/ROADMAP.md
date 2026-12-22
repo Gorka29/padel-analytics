@@ -1445,7 +1445,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Motivo: QA-FAIL del PR #228 sobre `a16530b` por resultados que faltan (todos los modelos, pliegue MF, PadelVic,
   SC-P0–SC-P6), SC-GPU2 por debajo de 0,95 de `f1@4px` y SC-GPU4 real fuera de la cabeza. Esas cifras necesitan días de
   PC y, mientras no estén, el código de B-03 no llega a `main` y T-286 (YOLO) no puede empezar. Desde hoy **T-140 son las
-  herramientas del benchmark B-03** y los **resultados pasan a T-289** (pendiente de alta, abajo). Todo lo de arriba
+  herramientas del benchmark B-03** y los **resultados pasan a T-289** (SCRUM-173, abajo de T-286). Todo lo de arriba
   que habla del informe (a)–(d), la nota del rango etiquetado, los recuentos de la GT, el suelo de ruido y la fila
   provisional de YOLO pasa a ser criterio de T-289; los hechos de datos y licencia siguen valiendo para las dos.
   **Criterio de T-140 desde el 2026-12-22**, comprobable por QA sin GPU, sin el PC, sin red y sin resultados reales:
@@ -1519,10 +1519,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de B-03 (el código de entrenamiento entra en `main` con ellas); no depende de T-289. Donde (d) dice «el informe de
   B-03», es el de T-289: si T-289 ya lo escribió, la fila de YOLO se sustituye allí; si no, T-289 toma la de T-286.
   Sin otros cambios en el criterio.
-  **Pendiente de alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat): T-289 — B-03: resultados
-  del detector de pelota, todos los candidatos en PT100 FM y MF, PadelVic e informe** (deps: T-140) #gpu #data. Sin
-  casilla ni sprint hasta que tenga su clave de Jira en `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`).
-  Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
+- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM y MF, PadelVic e informe (deps: T-140) #gpu #data
+  Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
+  bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
+  hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
   bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12e, 12f, 13,
   14 y 15; y 12a, 12b, 12d y 12g si el TL las pasa aquí). Criterio:
   (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
@@ -1549,7 +1549,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Cada cifra sale de un fichero de resultado citado por ruta y SHA-256; sin cifras redondeadas a favor.
   (7) Fichas `.card.json` `research_only`; ningún fotograma, recorte ni etiqueta por fotograma en el repo. No hay umbral
   de F1 que cumplir: el benchmark da lo que sale. Gate verde sin relajar tests.
-  Cuando T-289 tenga casilla: T-288 cambia T-140 por T-289 en sus deps (necesita el mejor modelo, que da T-289).
+  T-288 cambia T-140 por T-289 en sus deps (necesita el mejor modelo, que da T-289).
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
@@ -3166,12 +3166,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
   línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
   sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
-- [ ] T-288 — Juez de línea del saque y localización de botes medidos en vídeo real con botes etiquetados (deps: T-263, T-022, T-140) #gpu #data
+- [ ] T-288 — Juez de línea del saque y localización de botes medidos en vídeo real con botes etiquetados (deps: T-263, T-022, T-289) #gpu #data
   Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-172 creada con su visto bueno). Fuera del
   sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan.
   Motivo: T-263 (juez del saque) y T-022 (fin de punto) sólo están medidos en `padel.sim`. Cerca de la línea unos
   centímetros cambian la llamada, y el fondo lejano tiene pocos píxeles de pelota. Hay que saber cuánto se equivocan con
-  el detector real de B-03: el mejor modelo que deje T-140 cuando cierre (PR #228 sin mergear; tras la división del 2026-12-22, el que dé T-289, pendiente de alta), con su commit y su
+  el detector real de B-03: el mejor modelo que deje T-140 cuando cierre (PR #228 sin mergear; tras la división del 2026-12-22, el que dé T-289, SCRUM-173), con su commit y su
   run de MLflow citados en el diario.
   Datos: `FinalM_1` de PadelTracker100, el pliegue de test de B-03 (el detector se entrenó en `FinalF_1`, que no se usa
   aquí), con su `H` única por clip (T-234). PT100 no trae botes (`DATASET_INVENTORY.md`, hallazgo 1), así que la verdad
