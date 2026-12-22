@@ -45,6 +45,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # setup (CPU)
 .venv/bin/python scripts/harness/lanes.py setup            # carriles paralelos: crea los worktrees
 .venv/bin/python scripts/harness/lanes.py run              # carriles paralelos: reparte pasos de /sprint next
 .venv/bin/pip install -e ".[gpu,mlops]"                       # sólo en máquina con GPU
+.venv/bin/pip install -e ".[bench]"                           # sólo la comparación con TrackEval (T-136; el CI lo instala)
 ```
 
 ## Reglas de trabajo (obligatorias)

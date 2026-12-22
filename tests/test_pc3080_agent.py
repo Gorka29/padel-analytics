@@ -116,7 +116,7 @@ def test_sc7_empty_pc_syncs_installs_and_runs(env, capfd):
     assert git(repo, "config", "core.autocrlf") == "false"
     assert not (env.run_dir / "repo.bundle").exists()
     calls = env.pip_calls()
-    assert calls == [["install", "-e", f"{repo}[gpu]"]]
+    assert calls == [["install", "-e", f"{repo}[gpu,mlops]"]]
     assert "--upgrade" not in calls[0]
     state = json.loads((env.base / "installed.json").read_text())
     assert state["pyproject_sha256"] == hashlib.sha256((repo / "pyproject.toml").read_bytes()).hexdigest()
@@ -166,6 +166,20 @@ def test_sc7_pyproject_changed_without_install_fails_closed(env, capfd):
     marker, _ = env.run(capfd, bundle2, sha=sha2, install=True, cmd=CMD)
     assert marker == {"phase": "done", "rc": 0}
     assert len(env.pip_calls()) == 2
+
+
+def test_t140_old_install_without_extras_asks_for_install(env, capfd):
+    sha, bundle = make_repo(env.tmp)
+    env.run(capfd, bundle, sha=sha, install=True, cmd=CMD)
+    state = env.base / "installed.json"
+    saved = json.loads(state.read_text())
+    assert saved["extras"] == "gpu,mlops"
+    del saved["extras"]  # instalación hecha por T-272, sólo con [gpu]
+    state.write_text(json.dumps(saved))
+    marker, out = env.run(capfd, bundle, sha=sha, cmd=CMD)
+    assert marker["phase"] == "prepare" and "--install" in marker["reason"] and "extras" in marker["reason"]
+    assert "ARGV:" not in out
+    assert len(env.pip_calls()) == 1
 
 
 def test_sc7_no_installed_state_fails_closed(env, capfd):

@@ -118,7 +118,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-010 — Métricas de tracking reimplementadas, no TrackEval como dependencia
 
-- **Estado:** aceptada provisionalmente (T-130); se revisa con la comparación cruzada (T-136).
+- **Estado:** aceptada (T-136, 2026-12-21: comparación cruzada hecha; ver «Actualización T-136 (2026-12-21, hecha)»).
 - **Contexto:** el protocolo pide HOTA/IDF1 «con TrackEval» (MIT). El paquete de PyPI `trackeval` lo publica
   un fork (`kovalp/TrackEval`), arrastra OpenCV y pycocotools, y su instalación en el entorno de desarrollo
   quedó pendiente de decisión humana.
@@ -140,6 +140,19 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   `docs/progress/T-136.md`). ADR-010 sigue **«aceptada provisionalmente»**: no hay extra `[bench]`, referencia
   congelada ni comprobación en el CI. El mecanismo descrito queda pendiente de lo que decida el PO (SC1–SC6 de
   `docs/designs/T-136.md` no se han cumplido).
+- **Actualización T-136 (2026-12-21, hecha):** el PO decidió la opción (a): `tests/trackeval_oracle.py` restaura
+  `np.float`/`np.int` sólo si faltan y los quita al terminar; no se toca el código de TrackEval. El extra `[bench]`
+  (TrackEval@12c8791b, MIT, sin paquetes nuevos), la referencia congelada `tests/data/trackeval_t136.json` y el
+  recálculo en el CI (`PADEL_REQUIRE_TRACKEVAL=1`) existen. HOTA, DetA, AssA, LocA, IDF1, MOTA, IDSW y Frag coinciden
+  con TrackEval con diferencia 0 en las secuencias S1–S3b (perfecta, intercambio de ids, huecos + ruido, y su
+  versión en cajas). Diferencias: **D4 (accidente nuestro, corregido):** `identity` y `block_parts` aceptaban
+  `sim ≥ 0,5 − eps` y `Identity` de TrackEval usa `sim ≥ 0,5`; con `sim = nextafter(0,5, 0)` el IDF1 era 1 frente a 0.
+  Ahora se alinean (CLEAR y HOTA sí llevan eps en los dos). **Deliberadas:** sin GT (S4b, S4c) nuestras HOTA, DetA,
+  AssA, LocA, IDF1, IDP, IDR, MOTA y MOTP son NaN y TrackEval da 0 (LocA 1; MOTA 0, no −FP: `CLEAR.eval_sequence`
+  sale antes de calcular los campos finales); MOTP sin ningún TP (S4a) es NaN frente al 0 de TrackEval. Estado:
+  **aceptada**. Comprobado en el CI del PR #230 (ejecución 50815313768): `test (3.11)` y `test (3.13)` en Linux
+  ejecutan los tests vivos de TrackEval con `PADEL_REQUIRE_TRACKEVAL=1`, 4317 passed, 1 skipped (el salto ya existía
+  en `main`: 4280 passed, 1 skipped).
 
 ## ADR-011 — Base tecnológica: **opción D (pipeline modular propio combinando componentes) + E donde haga falta**
 
@@ -283,6 +296,20 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
       datos ya no se mudan.
     - Las claves de host SSH del contenedor cambian en cada Start → T-226.
   - **Cómo revertirla:** desplegar con «Volume disk» como antes y borrar `padel-data` en Storage.
+- **Enmienda (2026-12-20, T-140): un partido de PadelTracker100 en RunPod y otro tope de gasto. Propuesta: sin efecto
+  hasta el `HUMAN-DECISION` del usuario en el PR.**
+  - **Datos:** el volumen privado `padel-data` puede tener el partido F de PadelTracker100 (vídeo, GT de pelota y caché de
+    fotogramas), sólo para entrenar y evaluar, sin redistribuir. Lo descarga el pod de Zenodo; desde el 2026-12-22 (Zenodo
+    da 403 a la IP del pod), `labels.zip` de 17020011 también puede bajarse de Zenodo en el Mac y subirse al volumen
+    (`b03 pod-send-labels`), y `pod-setup` sólo lo acepta con el SHA-256 de `datasets.json` y lo borra al usarlo. Se borra al terminar y
+    como tarde a los 30 días. No pasa por `data/own` ni por su retención de 7 días. Amplía la ubicación de ADR-032 (Mac y PC).
+  - **Uso:** entrenar `wasb@576x1024` en el pliegue FM. Los demás modelos de B-03 y toda su evaluación siguen en `pc3080`.
+  - **Gasto:** 15 €/día y 40 € en total, en lugar de 4 €/día, para este entrenamiento. `gpuq` se configura con 14 y 35,
+    porque el tiempo ocioso no entra en `ledger.csv`. El tope total no existe todavía en `gpuq`: sin él no se lanza. Al
+    acabar se vuelve a 4 €/día.
+  - **Ejecución:** nada se descarga ni se gasta sin un visto bueno expreso del usuario al plan, distinto de esta enmienda.
+  - **Cómo revertirla:** borrar los datos del volumen, volver a 4 €/día y entrenar el modelo en `pc3080` con el lote que
+    quepa.
 
 ## ADR-016 — `gpuq`: cola GPU en el sistema de ficheros con `flock` y presupuesto en € que falla cerrado (T-161)
 
@@ -784,6 +811,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
 - **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
   siguen siendo válidos porque declaran su host.
+- **Enmienda (2026-12-21, T-140): `wasb@576x1024` del pliegue FM se entrena en RunPod. Propuesta: sin efecto hasta el
+  `HUMAN-DECISION` del usuario en el PR** (es la misma decisión que la enmienda de ADR-015, que fija datos, gasto y
+  ejecución).
+  - **Qué cambia:** de B-03 (T-140), sólo el entrenamiento de `wasb@576x1024` en FM sale de `pc3080` y va a un pod de
+    RunPod (`--host runpod`, `TRAIN_HOST`). Sigue valiendo para B-03 todo lo demás de este ADR: el resto de modelos, y la
+    evaluación de todos (también la de `wasb@576x1024`, que se hace en `pc3080` con los pesos traídos del pod), siguen en
+    `pc3080`; B-01 también.
+  - **Por qué:** una sonda anterior midió 14 949 MB de VRAM con lote 8 a 576×1024 (diseño de T-140), más que los 10 GB de la 3080.
+  - **Resultado:** declara `host: runpod` para ese entrenamiento y el gasto de `ledger.csv`; el resto conserva
+    `eur_per_gpu_hour = 0`.
+  - **Cómo revertirla:** entrenarlo en `pc3080` con el lote que quepa (`TRAIN_HOST` a `pc3080`).
 
 ## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
 
@@ -920,3 +958,68 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** borrar `padel/bench/viewer.py`, `web/bench_viewer/` y sus tests; nada del análisis ni del
   benchmark depende de ellos.
 - **Evidencia:** escenarios SC1–SC13 de `docs/designs/T-273.md`.
+
+## ADR-038 — Fusión de golpes por audio y trayectoria: paso opcional en `tracking` que confirma, afina y rescata, nunca borra (T-037)
+
+- **Estado:** propuesta (diseño T-037, 2026-12-21, `listo` tras el groom del PO de la fila 5: el umbral cero de (d)
+  cuenta sólo los golpes que la fusión crea o mueve). Si al integrar `main` el número está ocupado, se renumera.
+- **Contexto:** `track_ball` encuentra uno de cada cuatro golpes en rallies simulados con pérdidas (R 0,25, P 0,66 en
+  0–19). T-141 da onsets de audio con un error de ~1,5 ms, pero un onset solo no distingue un golpe de un bote, de un
+  cristal o de la pista de al lado.
+- **Decisión:**
+  - `padel.tracking.hit_fusion.fuse_hits` es un paso puro y opcional entre `track_ball` y `shot_stats`: mismo tipo de
+    salida (`list[BallEvent]`) y entrada de audio sólo numérica (`OnsetTrack`), así que `tracking` sigue sin importar
+    `padel.audio`. Decodificar el audio sigue siendo del lado detect (ADR-035).
+  - Con audio, afina golpes de `track_ball` al onset compatible y rescata golpes perdidos donde coinciden un onset
+    alineado por candidato (micrófono en el centro óptico, propagación hasta el jugador), un cambio de velocidad con
+    detecciones reales en ese instante y la pelota en la columna de un jugador. Los rescates se eligen por
+    programación dinámica para que las parejas alternen.
+  - Nunca borra ni toca botes, paredes u `other`. Sin audio, devuelve los mismos objetos.
+  - «Golpe creado o movido» = golpe de la salida que no es el mismo objeto que un evento de entrada. Es lo que cuenta
+    el umbral cero de los golpes junto a un señuelo de pista vecina (decisión del PO, opción A): los golpes heredados
+    de `track_ball` no los decide el audio y su precisión la mide la comparación con «sólo trayectoria».
+- **Alternativas descartadas:** meter los onsets como contacto previo en la segmentación de `ball_events.py` (cambia
+  `track_ball` y sus huellas); vetar con el audio los golpes sin onset (borra aciertos con SNR baja); alternancia golpe
+  a golpe con los vecinos (bloquea rachas de golpes perdidos, el 89 % en 0–19); clasificador de audio entrenado con el
+  simulador (aprendería su timbre); umbral por nivel relativo (el simulador no atenúa con la distancia).
+- **Consecuencias:** el uso real espera a T-036 (audio del vídeo o del stream) y a medir con jugadores del tracker. El
+  micrófono fuera de la cámara desalinea ~3 ms/m. `padel.sim_audio` gana un señuelo de pista vecina apagado por
+  defecto.
+- **Cómo revertirla:** borrar `hit_fusion.py`, el señuelo `neighbor` de `sim_audio.py` y sus tests; nada más depende
+  de ellos.
+- **Evidencia:** escenarios SC1–SC15 de `docs/designs/T-037.md` (con los tests r1–r3) y el diario `docs/progress/T-037.md`.
+
+## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
+
+- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
+  luego de ADR-036 y de ADR-038 al integrar `main`, que usa ADR-035 (T-141), ADR-036 (T-284), ADR-037 (T-273) y
+  ADR-038 (T-037).)
+- **Contexto:** B-03 entrena 5–6 detectores de pelota en el PC de la 3080, sólo alcanzable por el runner síncrono de
+  T-272 (un trabajo a la vez, cerrojo en el PC). Un paso del repartidor no pasa de `STEP_MAX` (4 h, ADR-023) y un
+  entrenamiento puede durar más. Sin dependencias nuevas y sin pickle (ADR-007, «Carga de pesos»). Los umbrales y el
+  tracker de la pelota se quieren iterar sin volver a la GPU.
+- **Decisión:**
+  - `padel bench b03 predict` (GPU) escribe hasta 5 candidatos `[u, v, score]` por fotograma; umbrales (fijados en la
+    validación), selección (cruda o con tracker en línea) y métricas los hace `b03 score` en CPU, sin abrir vídeo ni
+    importar torch.
+  - Pesos y checkpoints de reanudación (modelo, estado del optimizador, RNG) en un subconjunto de safetensors escrito y
+    leído por `padel.detection.st_io` (stdlib + numpy). Nunca `torch.load`/pickle, tampoco de checkpoints propios. YOLO
+    se entrena con un bucle propio sobre `DetectionModel` de Ultralytics, sin su `Trainer` (que reanuda y elige con
+    pickles y descarga pesos).
+  - Entrenamiento por tramos: cada orden dura como mucho `--max-minutes` (90 por defecto), guarda un checkpoint atómico
+    por época en el disco de datos del PC y se reanuda con `--resume`. Nunca un proceso desacoplado que suelte el
+    cerrojo del runner.
+  - Vídeo de PT100 decodificado con OpenCV dentro de `padel.detection` (el decodificador con el que los autores
+    extrajeron sus fotogramas), con SHA-256 y recuento por decodificación comprobados antes de usarlo.
+- **Alternativas descartadas:** elegir la pelota dentro de `predict` (cada cambio de umbral vuelve a la GPU); `bench run`
+  con adaptadores que leen vídeo (mezcla inferencia y puntuación); paquete `safetensors` (dependencia nueva);
+  `Trainer` de Ultralytics; un entrenamiento desacoplado en el PC; `padel.video` en el PC (exige ffmpeg en Windows y
+  otro decodificador que el de los autores).
+- **Consecuencias:** YOLO se entrena sin su receta por defecto (sin *mosaic*, sin preentrenar): se declara en cada
+  resultado. Con cuDNN no determinista, reanudar no es bit a bit igual a entrenar seguido (declarado). Las filas se
+  pueden repuntuar contra otro manifiesto (p. ej. un FM@v2 con la GT de pelota) sin reentrenar. Las filas de T-140
+  sobre `PT100-z17020011-FM@v1`/`MF@v1` salen `invalid_manifest` (la GT de pelota no está entre sus etiquetas,
+  ADR-019): es lo que pide su criterio («no congela otro»), y por ADR-021 y el protocolo no deciden nada.
+- **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
+  `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
+- **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.

@@ -1,0 +1,574 @@
+"""T-033: `padel analyze` de punta a punta contra `padel.sim` (ground truth exacto). Diseño: docs/designs/T-033.md.
+
+Escena (b) = `rally(seconds=30, fps=25)` (750 fotogramas, claves A–D → P1–P4; decisión del PO, fila 5), la misma
+para (b) y (d); semillas de ruido 0–4. Los umbrales son los del criterio de aceptación.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import gzip
+import hashlib
+import inspect
+import io
+import json
+import subprocess
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from importlib import metadata
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from player_scenarios import add_ankle_noise, detections, identity_report, rally
+
+from padel import analyze as az
+from padel import cli
+from padel.analytics.heatmap import player_occupancy
+from padel.analytics.report import match_report, report_json, validate_report
+from padel.analytics.report_md import report_markdown
+from padel.court import ZONES, CourtCalibration
+from padel.detections_io import DetectionsHeader, read_detection_columns, write_detections
+from padel.sim import Camera, simulate_rally
+from padel.tracking.ball import track_ball
+from padel.tracking.ball_events import EventParams
+from padel.tracking.lens_input import prepare
+from padel.tracking.players import PlayerTrack, PlayerTracker, SideChange, track_players
+from padel.tracking.smoothing import SmoothedTrack, smooth_tracks, smooth_trajectory
+from padel.types import PLAYER_IDS, BallDetection, FrameDetections
+
+SRC = Path(az.__file__)
+FPS = 25.0
+CAM = Camera.default()
+SIZE = (CAM.width, CAM.height)
+OUT_FILES = ("report.json", "report.md", "analyze_params.json")
+
+
+# ------------------------------------------------------------------------------------------------ ayudantes
+
+def run_cli(*args) -> tuple[int, str, str]:
+    """`padel.cli.main(["analyze", ...])` en el proceso: (código, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(["analyze", *[str(a) for a in args]])
+    return code, out.getvalue(), err.getvalue()
+
+
+def write_scene(d: Path, frames, cam: Camera = CAM, calib: CourtCalibration | None = None, name: str = "scene",
+                meta: dict | None = None) -> tuple[Path, Path]:
+    det = d / f"{name}.jsonl"
+    write_detections(det, DetectionsHeader(fps=FPS, image_size=(cam.width, cam.height), meta=meta or {}), frames)
+    cp = d / f"{name}_calib.json"
+    (calib or CourtCalibration.from_points(cam.reference_image_points(), (cam.width, cam.height))).save(cp)
+    return det, cp
+
+
+def truth_b(seconds: float = 30.0) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    truth = dict(zip(PLAYER_IDS, rally(seconds, FPS).values(), strict=True))
+    return truth, np.arange(len(truth["P1"])) / FPS
+
+
+def truth_sm(truth, t) -> SmoothedTrack:
+    n = len(t)
+    return SmoothedTrack(times=t, frames=np.arange(n), positions=truth,
+                         interpolated={p: np.zeros(n, bool) for p in PLAYER_IDS},
+                         segments={p: [(0, n - 1)] for p in PLAYER_IDS}, noise_px={p: 0.0 for p in PLAYER_IDS})
+
+
+def metrics(report: dict, truth, t) -> dict[str, dict[str, float]]:
+    """Por jugador: error relativo (%) de distancia y velocidad media y error máximo (puntos) de zonas."""
+    occ = player_occupancy(truth_sm(truth, t)).to_dict()["players"]
+    out = {}
+    for pid in PLAYER_IDS:
+        length = float(np.linalg.norm(np.diff(truth[pid], axis=0), axis=1).sum())
+        mv = report["players"][pid]["movement"]
+        o = occ[pid]
+        zt = {z: 100 * (o["zones_s"]["near"][z] + o["zones_s"]["far"][z]) / o["occupied_s"] for z in ZONES}
+        zp = report["players"][pid]["zone_pct"]
+        out[pid] = {
+            "dist": 100 * (mv["distance_m"] / length - 1),
+            "speed": 100 * (mv["mean_speed"] / (length / float(t[-1] - t[0])) - 1),
+            "zones": max(abs(zp[z] - zt[z]) for z in ZONES),
+        }
+    return out
+
+
+def load_report(out: Path) -> dict:
+    return json.loads((out / "report.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def scene_b(tmp_path_factory):
+    """Escena (b) sin ruido y `k1 = 0`: se escribe y se analiza una vez por módulo (por proceso de xdist)."""
+    d = tmp_path_factory.mktemp("scene_b")
+    truth, t = truth_b()
+    det, cp = write_scene(d, detections(CAM, t, truth))
+    code, _, err = run_cli(det, "--calib", cp, "--out", d / "out")
+    assert code == 0, err
+    return SimpleNamespace(dir=d, truth=truth, t=t, det=det, calib=cp, out=d / "out", report=load_report(d / "out"))
+
+
+@pytest.fixture(scope="module")
+def scene_c(tmp_path_factory):
+    """Escena de SC1/SC3/SC7: un rally de `simulate_rally` con pelota; dos ejecuciones (out1 y out2)."""
+    d = tmp_path_factory.mktemp("scene_c")
+    r = simulate_rally(8, 25.0, noise_px=1.0, drop=0.1, detections=True)
+    det, cp = write_scene(d, r.frames, cam=r.cam, name="rally")
+    res = SimpleNamespace(dir=d, rally=r, det=det, calib=cp, out1=d / "out1", out2=d / "out2")
+    res.runs = [run_cli(det, "--calib", cp, "--out", o) for o in (res.out1, res.out2)]
+    return res
+
+
+# ------------------------------------------------------------------------------------------------ parámetros
+
+def _introspect():
+    def names(fn, skip):
+        return {n: p.default for n, p in inspect.signature(fn).parameters.items()
+                if n not in skip and n != "self"}
+    return {
+        "tracker": names(PlayerTracker.__init__, {"calib"}),
+        "smoothing": names(smooth_trajectory, {"t", "xy", "calib"}),
+        "ball": {k: v for k, v in names(track_ball, set()).items() if k in ("max_gap", "max_jump_px", "workers")},
+        "events": {f.name: getattr(EventParams(), f.name) for f in dataclasses.fields(EventParams)},
+    }
+
+
+def _as_json(v):
+    return json.loads(json.dumps(v, allow_nan=False))
+
+
+def test_default_params_es_la_introspeccion_de_cada_modulo():
+    p = az.default_params()
+    want = _introspect()
+    assert set(p) == set(want)
+    for sec, vals in want.items():
+        assert set(p[sec]) == set(vals), sec
+        for k, v in vals.items():
+            assert p[sec][k] == (list(v) if isinstance(v, tuple) else v), (sec, k)
+    assert set(p["ball"]) == {"max_gap", "max_jump_px", "workers"}
+    assert "calib" not in p["tracker"] and "t" not in p["smoothing"]
+    doc = json.loads(json.dumps(p, allow_nan=False))  # se puede escribir como JSON estricto y volver
+    assert az.params_from_json(doc) == az.params_from_json(p)
+
+
+def test_params_from_json_devuelve_las_tuplas_de_eventparams():
+    p = az.params_from_json(json.loads(json.dumps(az.default_params())))
+    base = EventParams()
+    tuples = [f.name for f in dataclasses.fields(EventParams) if isinstance(getattr(base, f.name), tuple)]
+    assert tuples, "EventParams debería tener campos de tipo tupla"
+    for name in tuples:
+        assert isinstance(p["events"][name], tuple)
+    assert az._event_params(p["events"]) == base
+
+
+# ------------------------------------------------------------------------------------------------ SC14
+
+def _track(n=10, has_pos=True, changes=()):
+    t = np.arange(n) / 25.0
+    pos = {pid: np.full((n, 2), np.nan) for pid in PLAYER_IDS}
+    if has_pos:
+        for arr in pos.values():
+            arr[3:] = (5.0, 5.0)  # el tracker se inicializa en el fotograma 3
+    return PlayerTrack(times=t, frames=np.arange(n), positions=pos, side_changes=list(changes))
+
+
+def test_sc14_sides_sin_posiciones_es_none():
+    assert az.sides_from_track(_track(has_pos=False)) is None
+
+
+def test_sc14_sides_sin_cambios_es_t1_en_el_primer_fotograma_con_posicion():
+    tr = _track()
+    assert az.sides_from_track(tr) == [(float(tr.times[3]), "T1")]
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_sc14_un_cambio_de_lado_da_una_sola_entrada_y_en_orden_de_t(order):
+    # cada pareja fecha su cambio con el inicio de su espera: el de T2 puede ir antes en t
+    t1_far = SideChange(t=0.40, frame=10, team="T1", new_side="far")
+    t2_near = SideChange(t=0.32, frame=8, team="T2", new_side="near")
+    tr = _track(n=20, changes=[(t1_far, t2_near)[i] for i in order])
+    out = az.sides_from_track(tr)
+    assert out == [(float(tr.times[3]), "T1"), (0.32, "T2")]
+    assert [t for t, _ in out] == sorted(t for t, _ in out)
+
+
+def test_sc14_un_solo_cambio():
+    tr = _track(n=20, changes=[SideChange(t=0.36, frame=9, team="T1", new_side="far")])
+    assert az.sides_from_track(tr) == [(float(tr.times[3]), "T1"), (0.36, "T2")]
+
+
+def test_sc14_dos_cambios_de_lado_seguidos_vuelven_a_t1():
+    cs = [SideChange(t=0.40, frame=10, team="T1", new_side="far"),
+          SideChange(t=0.40, frame=10, team="T2", new_side="near"),
+          SideChange(t=0.70, frame=17, team="T2", new_side="far"),
+          SideChange(t=0.70, frame=17, team="T1", new_side="near")]
+    tr = _track(n=25, changes=cs)
+    assert az.sides_from_track(tr) == [(float(tr.times[3]), "T1"), (0.40, "T2"), (0.70, "T1")]
+
+
+# ------------------------------------------------------------------------------------------------ imports
+
+FORBIDDEN = ("padel.video", "padel.sim", "padel.detection", "padel.calibration", "padel.clips", "padel.audio",
+             "cv2", "torch", "ultralytics")
+
+
+def test_analyze_no_importa_modulos_pesados_ni_de_otras_etapas():
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    mods = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            mods.add(node.module)
+            mods |= {f"{node.module}.{a.name}" for a in node.names}
+    bad = {m for m in mods for f in FORBIDDEN if m == f or m.startswith(f + ".")}
+    assert not bad, bad
+
+
+# ------------------------------------------------------------------------------------------------ SC1, SC2, SC3
+
+def test_sc1_dos_ejecuciones_dan_los_mismos_bytes_y_el_informe_valida(scene_c):
+    (c1, o1, e1), (c2, _, e2) = scene_c.runs
+    assert (c1, c2) == (0, 0), (e1, e2)
+    assert o1.startswith(f"frames={len(scene_c.rally.frames)} ball_frames=")
+    for name in OUT_FILES:
+        assert (scene_c.out1 / name).read_bytes() == (scene_c.out2 / name).read_bytes(), name
+    assert not list(scene_c.out1.glob("*.tmp"))
+    report = load_report(scene_c.out1)
+    validate_report(report)
+    assert (scene_c.out1 / "report.md").read_text(encoding="utf-8") == report_markdown(report)
+    assert (scene_c.out1 / "report.json").read_text(encoding="utf-8") == report_json(report)
+
+
+def test_sc2_analyze_params_declara_cada_parametro_de_la_cadena(scene_c):
+    text = (scene_c.out1 / "analyze_params.json").read_text(encoding="utf-8")
+    doc = json.loads(text)
+    assert json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False) + "\n" == text
+    assert doc["kind"] == "padel.analyze_params" and doc["format_version"] == 1
+    want = _introspect()
+    for sec in ("tracker", "smoothing", "ball", "events"):
+        assert set(doc[sec]) == set(want[sec]), sec
+        for k, v in want[sec].items():
+            assert doc[sec][k] == _as_json(v), (sec, k)
+    try:
+        version = metadata.version("padel-analytics")
+    except metadata.PackageNotFoundError:
+        version = None
+    assert doc["padel_version"] == version
+    calib = CourtCalibration.load(scene_c.calib)
+    assert doc["calibration"] == {
+        "H_img2court": np.asarray(calib.H_img2court).tolist(), "image_size": list(calib.image_size),
+        "k1": calib.k1, "reprojection_error_m": calib.reprojection_error_m,
+        "ground_error_1px_m": calib.ground_error_1px_m}
+    header = read_detection_columns(scene_c.det).header
+    assert doc["inputs"]["detections"] == {
+        "name": scene_c.det.name, "sha256": hashlib.sha256(scene_c.det.read_bytes()).hexdigest(),
+        "fps": header.fps, "image_size": list(header.image_size), "n_frames": len(scene_c.rally.frames)}
+    assert doc["inputs"]["calib"] == {
+        "name": scene_c.calib.name, "sha256": hashlib.sha256(scene_c.calib.read_bytes()).hexdigest()}
+    assert set(doc["derived"]) == {"sides", "lens_losses", "n_ball_frames"}
+    assert doc["derived"]["lens_losses"] == {"balls": 0, "keypoints": 0, "players": 0}
+    assert doc["derived"]["n_ball_frames"] == sum(fd.ball is not None for fd in scene_c.rally.frames)
+    assert doc["read"] == {"allow_truncated": False, "embeddings": False}
+    assert str(scene_c.dir) not in text  # sin rutas
+
+
+def test_sc3_la_cadena_declarada_desde_python_da_el_mismo_report_json(scene_c):
+    doc = json.loads((scene_c.out1 / "analyze_params.json").read_text(encoding="utf-8"))
+    cols = read_detection_columns(scene_c.det, allow_truncated=False, embeddings=False)
+    calib = CourtCalibration.load(scene_c.calib)
+    prep = prepare(cols.to_frames(), calib, cols.header.image_size)
+    frames = list(prep.frames)
+    track = track_players(prep.calib, frames, **doc["tracker"])
+    sm = smooth_tracks(track, prep.calib, **doc["smoothing"])
+    uv = np.array([(f.ball.u, f.ball.v) if f.ball else (np.nan, np.nan) for f in frames], float)
+    seen = ~np.isnan(uv[:, 0])
+    ev = dict(doc["events"])
+    base = EventParams()
+    for f in dataclasses.fields(EventParams):
+        if isinstance(getattr(base, f.name), tuple):
+            ev[f.name] = tuple(ev[f.name])
+    events = track_ball(track.times, uv, prep.calib, track.bboxes, sm.positions, **doc["ball"],
+                        params=EventParams(**ev)).events
+    sides = doc["derived"]["sides"]
+    sides = None if sides is None else [(t, team) for t, team in sides]
+    text = report_json(match_report(sm, events=events, ball_seen=seen, sides=sides))
+    assert text == (scene_c.out1 / "report.json").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------------------------------------ SC4, SC5
+
+def test_sc4_jugadores_sin_ruido(scene_b):
+    m = metrics(scene_b.report, scene_b.truth, scene_b.t)
+    for pid, v in m.items():
+        assert abs(v["dist"]) <= 1.0, (pid, v)
+        assert abs(v["speed"]) <= 1.0, (pid, v)
+        assert v["zones"] <= 2.0, (pid, v)
+    cols = read_detection_columns(scene_b.det, embeddings=False)
+    res = az.run_chain(cols, CourtCalibration.load(scene_b.calib), az.default_params())
+    idr = identity_report(res.track, scene_b.truth, far_m=1.0)
+    assert idr["wrong"] == 0 and idr["switches"] == 0, idr
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sc5_jugadores_con_ruido_de_2_px(scene_b, tmp_path, seed):
+    frames = add_ankle_noise(detections(CAM, scene_b.t, scene_b.truth), 2.0, seed)
+    det, cp = write_scene(tmp_path, frames)
+    code, _, err = run_cli(det, "--calib", cp, "--out", tmp_path / "out")
+    assert code == 0, err
+    m = metrics(load_report(tmp_path / "out"), scene_b.truth, scene_b.t)
+    for pid, v in m.items():
+        assert abs(v["dist"]) <= 5.0, (seed, pid, v)
+        assert abs(v["speed"]) <= 5.0, (seed, pid, v)
+        assert v["zones"] <= 5.0, (seed, pid, v)
+
+
+# ------------------------------------------------------------------------------------------------ SC6, SC7, SC15
+
+def test_sc6_sin_ninguna_pelota_las_secciones_son_null_con_su_motivo(scene_b):
+    r = scene_b.report
+    assert r["ball"]["shots"] is None and r["ball"]["rallies"] is None and r["points"] is None
+    params = r["meta"]["params"]
+    assert params["shots"] is None and params["rallies"] is None and params["points"] is None
+    reasons = {e["path"]: e["reason"] for e in r["missing"]}
+    for path in ("/ball/shots", "/ball/rallies", "/points", "/meta/params/shots", "/meta/params/rallies",
+                 "/meta/params/points"):
+        assert reasons.get(path) == "no_ball_events", (path, reasons)
+    p = json.loads((scene_b.out / "analyze_params.json").read_text(encoding="utf-8"))
+    assert p["derived"]["n_ball_frames"] == 0
+
+
+def test_sc7_con_pelota_golpes_rallies_y_puntos_no_son_null(scene_c):
+    r = load_report(scene_c.out1)
+    assert r["ball"]["shots"] is not None and r["ball"]["rallies"] is not None and r["points"] is not None
+    assert r["ball"]["shots"]["n_hits"] >= 1
+    assert len(r["ball"]["rallies"]["rallies"]) >= 1
+    assert r["points"]["n_points"] >= 1
+
+
+def test_sc15_solo_pelota_sin_jugadores(tmp_path):
+    frames = []
+    for k in range(30):
+        ball = BallDetection(600.0 + k, 300.0, 0.9) if k in (4, 12, 20) else None
+        frames.append(FrameDetections(frame=k, t=k / FPS, players=[], ball=ball))
+    det, cp = write_scene(tmp_path, frames)
+    code, _, err = run_cli(det, "--calib", cp, "--out", tmp_path / "out")
+    assert code == 0, err
+    r = load_report(tmp_path / "out")
+    reasons = {e["path"]: e["reason"] for e in r["missing"]}
+    for pid in PLAYER_IDS:
+        assert r["players"][pid]["movement"] is None
+        assert reasons[f"/players/{pid}/movement"] == "player_absent"
+    for team in ("T1", "T2"):
+        assert r["teams"][team]["partners"] is None
+        assert reasons[f"/teams/{team}/partners"] == "player_absent"
+    assert r["ball"]["shots"]["n_hits"] == 0 and r["ball"]["shots"]["shots"] == []
+    assert r["ball"]["rallies"]["rallies"] == []
+    assert r["points"] is None and reasons["/points"] == "no_sides"
+    p = json.loads((tmp_path / "out" / "analyze_params.json").read_text(encoding="utf-8"))
+    assert p["derived"]["sides"] is None and p["derived"]["n_ball_frames"] == 3
+
+
+# ------------------------------------------------------------------------------------------------ SC9, SC10, SC13
+
+def test_sc9_con_distorsion_usa_el_camino_sin_distorsion(scene_b, tmp_path):
+    camk = dataclasses.replace(CAM, k1=-0.45)
+    calib0 = CourtCalibration.from_points(CAM.reference_image_points(), SIZE)
+    calibk = dataclasses.replace(calib0, k1=-0.45)
+    frames = detections(camk, scene_b.t, scene_b.truth)
+    det, cpk = write_scene(tmp_path, frames, cam=camk, calib=calibk)
+    code, _, err = run_cli(det, "--calib", cpk, "--out", tmp_path / "out_k")
+    assert code == 0, err
+    params = json.loads((tmp_path / "out_k" / "analyze_params.json").read_text(encoding="utf-8"))
+    assert params["calibration"]["k1"] == -0.45
+    assert params["derived"]["lens_losses"] == {"balls": 0, "keypoints": 0, "players": 0}
+    rk = load_report(tmp_path / "out_k")
+    for pid in PLAYER_IDS:
+        d0 = scene_b.report["players"][pid]["movement"]["distance_m"]
+        dk = rk["players"][pid]["movement"]["distance_m"]
+        assert abs(dk / d0 - 1) * 100 <= 2.0, (pid, d0, dk)
+    # control: las mismas detecciones con la lente ignorada (calibración k1 = 0) quedan lejos
+    cp0 = tmp_path / "calib0.json"
+    calib0.save(cp0)
+    code, _, err = run_cli(det, "--calib", cp0, "--out", tmp_path / "out_ctrl")
+    assert code == 0, err
+    rc = load_report(tmp_path / "out_ctrl")
+    diffs = [abs(rc["players"][p]["movement"]["distance_m"]
+                 / scene_b.report["players"][p]["movement"]["distance_m"] - 1) * 100 for p in PLAYER_IDS]
+    assert min(diffs) > 2.0, diffs
+
+
+def test_sc10_resolucion_distinta_es_error_con_los_dos_ficheros(scene_b, tmp_path):
+    cp = tmp_path / "calib_hd.json"
+    CourtCalibration.from_points(CAM.reference_image_points(), (1920, 1080)).save(cp)
+    out = tmp_path / "no" / "existe"
+    code, _, err = run_cli(scene_b.det, "--calib", cp, "--out", out)
+    assert code == 2
+    assert scene_b.det.name in err and cp.name in err
+    assert "1920" in err and "1280" in err
+    assert not out.exists() and not out.parent.exists()
+
+
+def test_sc13_header_meta_no_llega_a_la_salida(scene_b, tmp_path):
+    meta = {"sim_truth": {"players": [[1.0, 2.0]]}, "video": "/ruta/abs/partido.mp4"}
+    det, cp = write_scene(tmp_path, detections(CAM, scene_b.t, scene_b.truth), meta=meta)
+    assert det.read_bytes() != scene_b.det.read_bytes()
+    code, _, err = run_cli(det, "--calib", cp, "--out", tmp_path / "out")
+    assert code == 0, err
+    for name in ("report.json", "report.md"):
+        assert (tmp_path / "out" / name).read_bytes() == (scene_b.out / name).read_bytes(), name
+    a = json.loads((tmp_path / "out" / "analyze_params.json").read_text(encoding="utf-8"))
+    b = json.loads((scene_b.out / "analyze_params.json").read_text(encoding="utf-8"))
+    assert a["inputs"]["detections"]["sha256"] != b["inputs"]["detections"]["sha256"]
+    for doc in (a, b):
+        doc["inputs"]["detections"].pop("sha256")
+        doc["inputs"]["detections"].pop("name")
+        doc["inputs"]["calib"].pop("name")
+    assert a == b
+    text = (tmp_path / "out" / "analyze_params.json").read_text(encoding="utf-8")
+    assert "sim_truth" not in text and "/ruta/abs" not in text
+
+
+# ------------------------------------------------------------------------------------------------ SC11
+
+SC11_SCRIPT = """
+import json, sys
+BAD = ("cv2", "torch", "ultralytics")
+seen = []
+class Block:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in BAD:
+            seen.append(name)
+            raise ImportError(name)
+sys.meta_path.insert(0, Block())
+import padel.cli as cli
+code = cli.main(["analyze", sys.argv[1], "--calib", sys.argv[2], "--out", sys.argv[3]])
+loaded = sorted(m for m in sys.modules if m.split(".")[0] in BAD)
+print(json.dumps({"code": code, "seen": seen, "loaded": loaded}))
+"""
+
+
+def test_sc11_ejecutar_analyze_no_importa_cv2_ni_torch(scene_b, tmp_path):
+    proc = subprocess.run([sys.executable, "-c", SC11_SCRIPT, str(scene_b.det), str(scene_b.calib),
+                           str(tmp_path / "out")], check=False, capture_output=True, text=True, cwd=tmp_path,
+                          timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got == {"code": 0, "seen": [], "loaded": []}
+    assert (tmp_path / "out" / "report.json").read_bytes() == (scene_b.out / "report.json").read_bytes()
+
+
+# ------------------------------------------------------------------------------------------------ SC12
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    """Escena mínima válida (8 fotogramas) para los casos de error: se rompe una copia por caso."""
+    d = tmp_path_factory.mktemp("tiny")
+    truth, t = truth_b(0.32)
+    det, cp = write_scene(d, detections(CAM, t, truth))
+    return SimpleNamespace(dir=d, det=det, calib=cp, lines=det.read_text(encoding="utf-8").splitlines(keepends=True))
+
+
+def _calib_with(tiny, **edit):
+    data = json.loads(tiny.calib.read_text(encoding="utf-8"))
+    for k, v in edit.items():
+        if v is _DROP:
+            data.pop(k, None)
+        else:
+            data[k] = v
+    return json.dumps(data)
+
+
+_DROP = object()
+
+# nombre -> (qué se rompe, fragmento de la causa)
+SC12_CASES = {
+    "detecciones_inexistentes": ("det_missing", "No such file"),
+    "json_roto_en_la_linea_3": ("det_line3", "línea 3"),
+    "ultima_linea_a_medias": ("det_half_last", "línea"),
+    "gz_cortado": ("det_gz_cut", "cortado"),
+    "cabecera_de_otro_formato": ("det_header", "cabecera"),
+    "calibracion_inexistente": ("calib_missing", "No such file"),
+    "calibracion_json_roto": ("calib_broken", "calibración"),
+    "sin_H_ni_image_points": ("calib_no_h", "image_points"),
+    "k1_no_numerico": ("calib_k1", "k1"),
+    "sin_image_size": ("calib_no_size", "image_size"),
+    "un_solo_fotograma": ("one_frame", "2 fotogramas"),
+}
+
+
+def _break(tiny, d: Path, what: str) -> tuple[Path, Path]:
+    det, cp = tiny.det, tiny.calib
+    if what == "det_missing":
+        det = d / "no_existe.jsonl"
+    elif what == "det_line3":
+        det = d / "roto.jsonl"
+        det.write_text("".join(tiny.lines[:2]) + "{no es json\n" + "".join(tiny.lines[3:]), encoding="utf-8")
+    elif what == "det_half_last":
+        det = d / "media.jsonl"
+        det.write_text("".join(tiny.lines[:-1]) + tiny.lines[-1][:40], encoding="utf-8")
+    elif what == "det_gz_cut":
+        det = d / "cortado.jsonl.gz"
+        det.write_bytes(gzip.compress(tiny.det.read_bytes())[:-12])
+    elif what == "det_header":
+        det = d / "otro.jsonl"
+        det.write_text('{"format": "otra-cosa", "version": 1}\n' + "".join(tiny.lines[1:]), encoding="utf-8")
+    elif what == "one_frame":
+        det = d / "uno.jsonl"
+        det.write_text("".join(tiny.lines[:2]), encoding="utf-8")
+    elif what == "calib_missing":
+        cp = d / "no_existe_calib.json"
+    elif what == "calib_broken":
+        cp = d / "calib_rota.json"
+        cp.write_text("{esto no es json", encoding="utf-8")
+    elif what == "calib_no_h":
+        cp = d / "calib_sin_h.json"
+        cp.write_text(_calib_with(tiny, H_img2court=_DROP), encoding="utf-8")
+    elif what == "calib_k1":
+        cp = d / "calib_k1.json"
+        cp.write_text(_calib_with(tiny, k1="mucho"), encoding="utf-8")
+    elif what == "calib_no_size":
+        cp = d / "calib_sin_size.json"
+        cp.write_text(_calib_with(tiny, image_size=None), encoding="utf-8")
+    return det, cp
+
+
+@pytest.mark.parametrize("case", sorted(SC12_CASES))
+def test_sc12_errores_de_entrada_no_escriben_nada(tiny, tmp_path, case):
+    what, fragment = SC12_CASES[case]
+    det, cp = _break(tiny, tmp_path, what)
+    out = tmp_path / "out"
+    code, stdout, err = run_cli(det, "--calib", cp, "--out", out)
+    culprit = cp if what.startswith("calib") else det
+    assert code == 2, err
+    assert stdout == ""
+    assert err.startswith("error: ") and str(culprit) in err, err
+    assert fragment in err, err
+    assert not out.exists()
+
+
+def test_sc12_out_que_es_un_fichero(tiny, tmp_path):
+    out = tmp_path / "out"
+    out.write_text("x", encoding="utf-8")
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out)
+    assert code == 2 and str(out) in err
+    assert out.read_text(encoding="utf-8") == "x"
+
+
+def test_sc12_un_fallo_al_escribir_es_codigo_1_y_no_deja_nada(tiny, tmp_path, monkeypatch):
+    out = tmp_path / "nuevo" / "out"
+    real = cli.os.replace
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+
+    monkeypatch.setattr(cli.os, "replace", flaky)
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out)
+    assert code == 1 and "No space left" in err
+    assert not out.exists() and not out.parent.exists()

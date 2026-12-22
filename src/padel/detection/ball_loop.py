@@ -1,0 +1,171 @@
+"""Bucle de entrenamiento por lotes con cortes a mitad de época (T-140, 12f). Sin `torch`: todo lo que toca el modelo entra por
+funciones inyectadas (`batches`, `step`, `validate`, `save_mid`, `end_epoch`, `clock`), así que el gate lo prueba entero.
+
+Reglas (diseño «Cortes a mitad de época»):
+
+1. Antes de cada lote, si `ahora ≥ plazo − RESERVE_S`, guarda `mid` y sale `partial` (código 10). Nunca se corta dentro de una
+   acumulación: un lote es el efectivo.
+2. Guarda cada `SAVE_EVERY_S` y al acabar los lotes de la época, antes de validar. Cada guardado deja una línea en el log.
+3. La validación no se parte: antes de empezarla se exige que quepa `VAL_MARGIN × su duración` (la última medida o, si no hay,
+   lotes de validación × segundos medios por lote de entrenamiento). Si no cabe, `partial` con todos los lotes hechos.
+4. El orden de los lotes es el de siempre (`batches(epoch, skip)` salta los `skip` primeros **sin leer sus imágenes**), así que
+   un entrenamiento cortado y reanudado es idéntico al seguido.
+"""
+
+from __future__ import annotations
+
+import itertools
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+RESERVE_S = 60.0  # para guardar y cerrar
+SAVE_EVERY_S = 600.0
+VAL_MARGIN = 1.25
+
+
+class SkipFirst:
+    """`batch_sampler` que consume el mismo orden que `inner` y descarta sus `skip` primeros lotes (sin leer imágenes: sólo
+    son listas de índices). Con `skip = 0` es `inner`."""
+
+    def __init__(self, inner: Iterable[list[int]], skip: int = 0):
+        self.inner, self.skip = inner, max(0, int(skip))
+
+    def __iter__(self) -> Iterator[list[int]]:
+        return itertools.islice(iter(self.inner), self.skip, None)
+
+    def __len__(self) -> int:
+        return max(0, len(self.inner) - self.skip)  # type: ignore[arg-type]
+
+
+def pick_mid(ckpt_epoch: int | None, mid_state: dict[str, Any] | None, *, batch: int, train_fp: str,
+             n_batches: int | None = None) -> dict[str, Any] | None:
+    """¿Se usa `mid`? Función pura sobre los metadatos. `ckpt_epoch`: épocas hechas del `ckpt` (`None` si no hay).
+    `mid_state`: el estado guardado en `mid` (con su sección `mid`). `mid` vale si es de la misma época que `ckpt` (o, sin
+    `ckpt`, de la época 0); de una época anterior se ignora (`None`). Con otro lote o con otra huella de los índices de
+    entrenamiento → `ValueError`: no se mezclan."""
+    if not mid_state:
+        return None
+    mid = mid_state.get("mid") or {}
+    epoch = int(mid_state.get("epoch", -1))
+    want = 0 if ckpt_epoch is None else int(ckpt_epoch)
+    if epoch != want:
+        return None
+    if int(mid.get("batch", -1)) != int(batch):
+        raise ValueError(f"mid se guardó con lote {mid.get('batch')} y ahora es {batch}: no se mezclan "
+                         "(revisa la carpeta del modelo antes de relanzar)")
+    if mid.get("train_fp") != train_fp:
+        raise ValueError("mid se guardó con otros índices de entrenamiento (otra huella): no se mezclan")
+    b = int(mid.get("batch_in_epoch", -1))
+    if b < 0 or (n_batches is not None and b > n_batches):
+        raise ValueError(f"mid con batch_in_epoch {b} fuera de rango (la época tiene {n_batches} lotes)")
+    return mid_state
+
+
+def estimate_val_s(last_val_s: float | None, epoch_s: float, batches_done: int, n_val_batches: int) -> float:
+    """Duración prevista de la validación: la última medida o, si no hay, lotes de validación × s medios por lote."""
+    if last_val_s is not None:
+        return float(last_val_s)
+    if batches_done <= 0:
+        return 0.0
+    return n_val_batches * float(epoch_s) / batches_done
+
+
+def fresh_progress() -> dict[str, Any]:
+    return {"batch_in_epoch": 0, "losses": [], "epoch_s": 0.0}
+
+
+@dataclass
+class LoopResult:
+    status: str  # "partial" | "complete"
+    reason: str | None = None
+    saves: list[tuple[int, int]] = field(default_factory=list)  # (época, lote) de cada guardado de `mid`
+    batches_done: int = 0
+
+
+def _default_log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def run_loop(
+    state: dict[str, Any], prog: dict[str, Any] | None, *, max_epochs: int, n_batches: int, n_val_batches: int,
+    batches: Callable[[int, int], Iterable[Any]], step: Callable[[int, int, Any], float],
+    validate: Callable[[int], Any], save_mid: Callable[[dict[str, Any], dict[str, Any]], None],
+    end_epoch: Callable[[dict[str, Any], dict[str, Any], Any, float], str | None],
+    clock: Callable[[], float] = time.monotonic, deadline: float | None = None,
+    wall_exceeded: Callable[[], str | None] | None = None, save_every_s: float = SAVE_EVERY_S,
+    reserve_s: float = RESERVE_S, stop_after_epoch: int | None = None, stop_at: tuple[int, int] | None = None,
+    log: Callable[[str], None] = _default_log,
+) -> LoopResult:
+    """Sigue desde `state["epoch"]` (épocas hechas) y `prog` (lotes ya hechos de esa época; `None` = ninguno).
+
+    - `batches(e, skip)`: iterable de lotes de la época `e` sin los `skip` primeros.
+    - `step(e, i, item)`: aplica el lote `i` de la época `e` y devuelve su pérdida.
+    - `validate(e)`: valida y devuelve sus métricas (lo mide el bucle con `clock`).
+    - `save_mid(state, prog)`: escribe `mid` (modelo y todo lo demás; `prog` lleva `batch_in_epoch`, `losses`, `epoch_s`).
+    - `end_epoch(state, prog, val, val_s)`: cierra la época (curvas, mejor, `ckpt`, `state["epoch"] += 1`) y devuelve un
+      motivo de parada (parada temprana) o `None`.
+    - `wall_exceeded()`: motivo (texto) si se pasó el tope de reloj; se mira al empezar cada época.
+    - `stop_at=(e, i)`: corta antes del lote `i` de la época `e` (pruebas); `stop_after_epoch`: corta tras esa época.
+    """
+    res = LoopResult("partial")
+    last_save = clock()
+    unsaved = 0
+
+    def save(e: int, p: dict[str, Any]) -> None:
+        nonlocal last_save, unsaved
+        save_mid(state, p)
+        i = int(p["batch_in_epoch"])
+        res.saves.append((e, i))
+        per = (p["epoch_s"] / i) if i else 0.0
+        log(f"guardado mid: época {e + 1} lote {i}/{n_batches} ({per:.2f} s/lote)")
+        last_save, unsaved = clock(), 0
+
+    while state["epoch"] < max_epochs:
+        if wall_exceeded is not None:
+            why = wall_exceeded()
+            if why:
+                res.status, res.reason = "complete", why
+                return res
+        e = int(state["epoch"])
+        p = prog if prog is not None else fresh_progress()
+        prog = None
+        i = int(p["batch_in_epoch"])
+        it = iter(batches(e, i))
+        t_mark = clock()
+        while i < n_batches:
+            if (deadline is not None and clock() >= deadline - reserve_s) or stop_at == (e, i):
+                if unsaved:
+                    save(e, p)
+                return res  # partial
+            item = next(it)
+            loss = step(e, i, item)
+            i += 1
+            now = clock()
+            p["losses"].append(float(loss))
+            p["batch_in_epoch"] = i
+            p["epoch_s"] += now - t_mark
+            t_mark = now
+            res.batches_done += 1
+            unsaved += 1
+            if now - last_save >= save_every_s:
+                save(e, p)
+                t_mark = clock()
+        if unsaved:
+            save(e, p)  # al acabar los lotes, antes de validar
+        curves = state.get("curves") or []
+        est = estimate_val_s(curves[-1].get("val_seconds") if curves else None, p["epoch_s"], i, n_val_batches)
+        if deadline is not None and clock() + VAL_MARGIN * est + reserve_s > deadline:
+            return res  # partial: la validación no cabe; la tanda siguiente empieza validando
+        t_val = clock()
+        val = validate(e)
+        val_s = clock() - t_val
+        why = end_epoch(state, p, val, val_s)
+        if why:
+            res.status, res.reason = "complete", why
+            return res
+        if stop_after_epoch is not None and state["epoch"] >= stop_after_epoch and state["epoch"] < max_epochs:
+            return res
+    res.status = "complete"
+    return res

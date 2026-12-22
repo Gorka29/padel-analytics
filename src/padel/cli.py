@@ -1,4 +1,14 @@
-"""CLI `padel`. De momento: `padel bench score` (T-130), `padel bench cvat-gt` (T-121) y `padel calib` (T-034).
+"""CLI `padel`. De momento: `padel analyze` (T-033), `padel bench score` (T-130), `padel bench cvat-gt` (T-121) y
+`padel calib` (T-034).
+
+    padel analyze DETECTIONS.jsonl[.gz] --calib calib.json --out DIR                              (T-033)
+    Etapa analyze (CPU, sin vídeo, sin OpenCV ni torch): lee `detections.jsonl` (T-029) y `calib.json` y escribe
+    `DIR/report.json` (esquema de T-015), `DIR/report.md` y `DIR/analyze_params.json` (los parámetros de la cadena
+    que el esquema no admite, con el SHA-256 de las entradas). La cadena (docs/designs/T-033.md): tracker de
+    jugadores, suavizado, pelota y eventos sólo si hay alguna pelota, `side_changes` del tracker y `match_report`;
+    con `k1 != 0` quita la distorsión una sola vez (T-270). Misma entrada, mismos bytes. Código: 0 bien (con o sin
+    avisos en stderr); 2 error de entrada o del análisis (fichero inexistente, mal formado o cortado, calibración
+    ilegible o de otra resolución; no se escribe nada); 1 fallo al escribir (no queda nada de esta ejecución).
 
     padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
     padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png] [--distortion]
@@ -51,6 +61,7 @@ from padel import clips as clipsm
 from padel.analytics import profile as profilem
 from padel.analytics import profile_md as profile_mdm
 from padel.bench import adapters as adaptersm
+from padel.bench import b03_cli as b03m
 from padel.bench import cvat as cvatm
 from padel.bench import env as envm
 from padel.bench import manifest as manm
@@ -340,6 +351,59 @@ def _clips(a: argparse.Namespace) -> int:
     return 0
 
 
+def _write_analysis(out: Path, texts: dict[str, str]) -> None:
+    """Escribe los ficheros de `texts` en `out` de forma atómica (`*.tmp` y `os.replace`). Si algo falla borra los
+    temporales, los ficheros de esta ejecución que no existían antes y el directorio si lo creó; relanza `OSError`."""
+    missing_dirs = [d for d in (out, *out.parents) if not d.exists()]
+    existed = {name: (out / name).exists() for name in texts}
+    tmps = {name: out / (name + ".tmp") for name in texts}
+    replaced: list[str] = []
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        for name, text in texts.items():
+            tmps[name].write_bytes(text.encode("utf-8"))
+        for name in texts:
+            os.replace(tmps[name], out / name)
+            replaced.append(name)
+    except OSError:
+        for tmp in tmps.values():
+            tmp.unlink(missing_ok=True)
+        for name in replaced:
+            if not existed[name]:
+                (out / name).unlink(missing_ok=True)
+        for d in missing_dirs:  # del más profundo al más alto; sólo los que creó esta ejecución y quedan vacíos
+            try:
+                d.rmdir()
+            except OSError:
+                break
+        raise
+
+
+def _analyze(a: argparse.Namespace) -> int:
+    from padel import analyze as analyzem  # perezoso: la cadena trae el tracker y la pelota
+
+    out = Path(a.out)
+    if out.exists() and not out.is_dir():
+        print(f"error: {out}: --out existe y no es un directorio", file=sys.stderr)
+        return 2
+    try:
+        res = analyzem.analyze_files(a.detections, a.calib)
+    except analyzem.AnalyzeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for w in res.warnings:
+        print(f"AVISO: {w}", file=sys.stderr)
+    try:
+        _write_analysis(out, {"report.json": res.report_json, "report.md": res.report_md,
+                              "analyze_params.json": res.params_json})
+    except OSError as e:
+        print(f"error: {out}: no se pudo escribir ({e.strerror or e})", file=sys.stderr)
+        return 1
+    print(f"frames={res.n_frames} ball_frames={res.n_ball_frames} report={out / 'report.json'} "
+          f"md={out / 'report.md'} params={out / 'analyze_params.json'}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="padel")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -379,6 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     e.add_argument("--host", required=True, choices=envm.KNOWN_HOSTS)
     e.add_argument("--json", action="store_true")
     e.set_defaults(func=_bench_env)
+    b03m.register(bsub)
     c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
     c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
     c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")
@@ -435,6 +500,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     cl.add_argument("--preset", default=clipsm.DEFAULT_PRESET)
     cl.add_argument("--timeout", type=float, default=clipsm.DEFAULT_TIMEOUT_S, help="s por clip")
     cl.set_defaults(func=_clips)
+    an = sub.add_parser("analyze", help="detections.jsonl + calib.json -> informe del partido (T-033)")
+    an.add_argument("detections", help="detections.jsonl[.gz] (salida de la etapa detect)")
+    an.add_argument("--calib", required=True, help="calib.json (padel calib fit)")
+    an.add_argument("--out", required=True, help="directorio de salida (se crea si falta)")
+    an.set_defaults(func=_analyze)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
         s.error("--manifest requiere --spec y --data-root")
