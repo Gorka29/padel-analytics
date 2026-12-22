@@ -238,6 +238,43 @@ def test_sc_rp9_i_volumen_lleno_quita_el_part_y_devuelve_1(pod, monkeypatch, cap
     assert cleanup == [["rm", "-f", "--", f"{pod.final}.part"]]
 
 
+def test_sc_rp9_i_bis_si_el_borrado_del_part_pierde_la_conexion_sigue_el_codigo_1_y_el_mensaje_de_rsync(
+        pod, monkeypatch, capsys):
+    from padel.gpuq.remote import Remote, RemoteError
+
+    real = Remote.ssh
+
+    def ssh(self, cmd, *a, **kw):
+        if shlex.split(cmd)[0] == "rm":  # el `rm` de limpieza: conexión caída (255 → RemoteError con código 3)
+            raise RemoteError("ssh: connect to host x port 22: Connection refused", 3)
+        return real(self, cmd, *a, **kw)
+
+    monkeypatch.setattr(Remote, "ssh", ssh)
+    monkeypatch.setenv("FAKE_RSYNC_MODE", "full")
+    rc, _, err = pod.run(capsys)
+    assert rc == 1, err
+    assert "No space left on device" in err and "AVISO no se pudo borrar" in err
+
+
+@pytest.mark.parametrize("data", ["workspace/padel/data", "/workspace/padel/..", "/workspace/../padel/data", "/a/b/../../c"])
+def test_sc_rp9_h_pod_data_no_valido_es_codigo_2_sin_ssh_ni_rsync(pod, monkeypatch, capsys, data):
+    monkeypatch.setattr(b03_pod, "POD_DATA", data)
+    rc, _, err = pod.run(capsys)
+    assert rc == 2 and err.strip()
+    assert pod.calls() == []
+
+
+@pytest.mark.parametrize("bad", ["", ".", ".."])
+@pytest.mark.parametrize("pos", [0, 1])
+def test_sc_rp9_h_partes_vacias_punto_o_punto_punto_de_labels_zip_rel(pod, monkeypatch, capsys, bad, pos):
+    rel = list(("z17020011", "labels.zip"))
+    rel[pos] = bad
+    monkeypatch.setattr(b03_pod, "LABELS_ZIP_REL", tuple(rel))
+    rc, _, err = pod.run(capsys)
+    assert rc == 2 and err.strip()
+    assert pod.calls() == []
+
+
 @pytest.mark.parametrize("version", ["rsync version 2.6.9 compatible", "openrsync: protocol version 29"])
 def test_sc_rp9_rsync_de_macos_es_codigo_4_sin_subir(pod, monkeypatch, capsys, version):
     monkeypatch.setenv("FAKE_RSYNC_VERSION", version)

@@ -431,7 +431,13 @@ def pod_send_labels(zip_path: str | Path, *, datasets_json: str | Path = "resear
                 r.rsync([str(path.resolve())], r._remote_path(part))
             except RemoteError as e:
                 if e.code == 1:  # fallo de rsync que no es de conexión (p. ej. volumen lleno): no deja `.part`
-                    r.ssh(shlex.join(["rm", "-f", "--", part]))
+                    try:
+                        cp = r.ssh(shlex.join(["rm", "-f", "--", part]))
+                        if cp.returncode != 0:
+                            print(f"pod-send-labels: AVISO no se pudo borrar {part} del pod "
+                                  f"(rm salió con {cp.returncode})", file=sys.stderr)
+                    except (RemoteError, OSError) as e2:  # no sustituye el error de rsync ni su código
+                        print(f"pod-send-labels: AVISO no se pudo borrar {part} del pod: {e2}", file=sys.stderr)
                 raise
             sh = r.ssh(shlex.join(["sha256sum", "--", part]))
             got = sh.stdout.decode("utf-8", "replace").split()[:1] if sh.returncode == 0 else []

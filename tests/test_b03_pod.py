@@ -421,6 +421,22 @@ def test_sc_rp5b_xi_data_con_punto_punto_es_codigo_2_sin_preflight_ni_cambios(en
     assert z.read_bytes() == LAB and files(env / "vol") == before
 
 
+@pytest.mark.parametrize("data", ["../vol/data", "vol/data/..", "vol/../data"])
+def test_sc_rp5b_xi_bis_data_relativo_con_punto_punto_es_codigo_2_sin_preflight(env, data):
+    llamadas: list[int] = []
+    op = NoCall()
+    code = b03_pod.pod_setup(data, datasets_json=env / "datasets.json", gt_check=env / "gt_check.json",
+                             volume=env / "vol", opener=op, tmp_root=env / "tmp", shm=env, min_shm_bytes=1,
+                             limit_bytes=10**9, needed_bytes=1000, import_check=lambda: llamadas.append(1) or [],
+                             host_check=list, echo=lambda _m: None)
+    assert code == 2 and op.calls == [] and llamadas == []
+
+
+def test_sc_rp5b_xi_ter_ruta_absoluta_pura_no_se_rechaza(env):
+    code, msgs = run(env, Opener())  # `env/vol/data`: absoluta y sin `..`
+    assert code == 0, msgs
+
+
 def test_sc_rp5b_pod_data_es_el_data_de_rp_setup():
     spec = json.loads((Path(__file__).parents[1] / "benchmarks" / "b03" / "jobs" / "rp-setup.json").read_text())
     cmd = spec["command"]
