@@ -267,7 +267,7 @@ def test_sc_rp9_h_pod_data_no_valido_es_codigo_2_sin_ssh_ni_rsync(pod, monkeypat
 @pytest.mark.parametrize("bad", ["", ".", ".."])
 @pytest.mark.parametrize("pos", [0, 1])
 def test_sc_rp9_h_partes_vacias_punto_o_punto_punto_de_labels_zip_rel(pod, monkeypatch, capsys, bad, pos):
-    rel = list(("z17020011", "labels.zip"))
+    rel = ["z17020011", "labels.zip"]
     rel[pos] = bad
     monkeypatch.setattr(b03_pod, "LABELS_ZIP_REL", tuple(rel))
     rc, _, err = pod.run(capsys)
