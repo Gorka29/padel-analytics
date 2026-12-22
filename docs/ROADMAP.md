@@ -1485,10 +1485,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   «seguir»);
   (6) ningún número de benchmark se presenta como resultado: el diario `docs/progress/T-140.md` deja escrito qué cifras
   medidas existen hasta hoy (`fm-r2`, `selftest_20261220.json` con SC-GPU2 por debajo de 0,95) con su fuente y que su
-  cierre es de T-289; pasan a T-289 las tareas del diseño que ejecutan o informan: 12 (tanda `fm.json`), 12e, 14 y 15,
+  cierre es de T-289; pasan a T-289 las tareas del diseño que ejecutan o informan: 12 (tanda `fm.json`), 14 y 15,
   RP5 (`pc3080.py send-data`, SC-RP7), y RP6 y RP7 (uso del pod para `wasb@576x1024` y su evaluación en el PC; el envío
-  de trabajos al pod después de `rp-train.json` sigue las condiciones de T-289 (2b)). La tarea 13 (tanda `mf.json`) se
-  descarta;
+  de trabajos al pod después de `rp-train.json` sigue las condiciones de T-289 (2b)). La 12e (repuntuar con la regla
+  nueva las filas ya hechas, empezando por WASB 288×512 con los recuentos de SC-P2b, y la nota de
+  `docs/research/DATASET_INVENTORY.md` sobre el tramo sin etiquetar de `FinalM_1`) pasa a T-290 (d), no a T-289. La
+  tarea 13 (tanda `mf.json`) se descarta;
   (7) los tests que ya existen no se relajan, saltan ni marcan `xfail`.
   ~~**Lo decide el TL:** si 12a, 12b, 12c, 12d y 12g se quedan en T-140 o pasan a T-289~~: decidido por el TL el
   2026-12-22 (diseño, «Alcance tras la división», commit `1d73522`): **las cinco salen de T-140** y SC-E1–SC-E6, SC-K7,
@@ -1500,10 +1502,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prueba `FinalM_1`). Motivo: la GT de pelota de `FinalM_1` sólo cubre los fotogramas 0–21 472 (los 32 480 siguientes
   no tienen ninguna caja), así que MF entrenaría con unos 12 minutos de juego. Cambios en el criterio de T-140: la
   tarea 13 del diseño (tanda `mf.json`, SC-P4, C5) sale del alcance; `mf.json` y su generación en `make_plans.py` se
-  quedan en el repo sin cambios (quitarlos obligaría a tocar tests que ya existen, y (7) no lo deja), con un comentario
-  que dice que no se lanza. Reparto de las casillas que salen de T-140: **12a y 12b** (regla `labeled-range/v1`:
-  `pt100_ball.labeled_range` y la nota principal de `score` en el rango) → **T-290**, que es la misma regla de «sin
-  etiqueta»; **12d** (copia de ficheros en la carpeta del modelo, SC-K7) y **12g** (`predict --split test` reanudable,
+  quedan en el repo (quitarlos obligaría a tocar tests que ya existen, y (7) no lo deja): `mf.json` no se toca y la
+  cabecera de `make_plans.py` lleva un comentario que dice que no se lanza. Reparto de las casillas que salen de T-140:
+  **12a y 12b** (regla `labeled-range/v1`: `pt100_ball.labeled_range` y la nota principal de `score` en el rango) →
+  **T-290**, que es la misma regla de «sin etiqueta»; **12e** (repuntuación con la regla nueva, recuentos de SC-P2b y
+  nota en `DATASET_INVENTORY.md`) → **T-290 (d)**; **12d** (copia de ficheros en la carpeta del modelo, SC-K7) y **12g** (`predict --split test` reanudable,
   SC-X7, SC-X8) → **T-289**; **12c** (`train` y `predict --split val` con el rango) se descarta: sin MF no cambia ningún
   índice, porque en FM se entrena y valida con `FinalF_1`, cuyo rango es el clip entero. **RP5** (`send-data`, SC-RP7)
   → T-289. El resto del criterio de T-140 no cambia.
@@ -1573,11 +1576,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
   hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
-  bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12, 12e, la
-  parte real de 12f, 14 y 15; 12g y 12d, que salen de T-140 y van primero (orden del diseño: 12g → 12d → 12e → RP5 →
-  RP7); RP5, `pc3080.py send-data` con SC-RP7, incluido el destino con `..`, absoluto o con letra de unidad rechazado
+  bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12, la
+  parte real de 12f, 14 y 15; 12g y 12d, que salen de T-140 y van primero (orden del diseño: 12g → 12d → (12a → 12b →
+  12e, o T-290) → RP5 → RP7; el tramo entre paréntesis es T-290, que es dependencia de T-289); RP5, `pc3080.py send-data` con SC-RP7, incluido el destino con `..`, absoluto o con letra de unidad rechazado
   antes de conectar; y RP6 y RP7: uso del pod, con las condiciones de envío de (2b), y evaluación de `wasb@576x1024` en
-  el PC con el tope de 26 h de la sexta enmienda). 12a y 12b son de T-290; 12c y 13 se descartan con MF. Los escenarios
+  el PC con el tope de 26 h de la sexta enmienda). 12a, 12b y 12e (repuntuación de las filas ya hechas, recuentos de
+  SC-P2b y nota en `DATASET_INVENTORY.md`) son de T-290; 12c y 13 se descartan con MF. Los escenarios
   de CPU de 12g, 12d y RP5 (SC-X7, SC-X8, SC-K7, SC-RP7 y la parte de `predict` de SC-X6 y SC-K1) van en el gate con su
   test nombrado en el diario. Criterio:
   (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
@@ -1620,8 +1624,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   GT de pelota de `FinalM_1` sólo cubre los fotogramas 0–21 472 (los 32 480 siguientes no tienen ninguna caja; ver
   T-290), así que MF entrenaría con unos 12 minutos de juego. Salen del criterio (4) (SC-P4, tanda `mf.json`, tarea 13
   del diseño) y cualquier fila MF del informe (6); `MODEL_COMPARISON.md` y `BASELINE_RESULTS.md` no llevan filas MF.
-  El resultado MF de `tracknetv2bg@288x512` del 2026-12-22 (test F1@8 0,577, precisión 0,862, recall 0,434) se
-  entrenó con la GT que trata como «vacío» ese tramo: no es válido, no se cita como resultado y el diario de T-289 lo
+  El resultado MF de `tracknetv2bg@288x512` del 2026-12-22 se entrenó con la GT que trata como «vacío» ese tramo: no
+  es válido, no se cita como resultado y el diario de T-289 lo
   dice con la causa. PadelVic (5) usa los modelos de FM y sigue igual.
   **Enmienda (PO, 2026-12-22, decisión del usuario en el chat): las notas de FM salen de T-290** (cobertura de la GT de
   pelota de `FinalM_1`, SCRUM-174, justo debajo). En (3), las notas de los modelos ya entrenados son las
@@ -1633,7 +1637,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan por delante de T-289,
   que depende de ella (y T-286 para la nota en el rango, ver su «Regla de la nota»). Depende de T-140
   porque `bench/pt100_ball.py` y `bench/b03*.py` sólo existen en la rama `task/T-140-detector-pelota-b03` (PR #228).
-  Lleva las tareas **12a y 12b** del diseño de T-140, que salen de T-140 en el reparto del 2026-12-22 (regla
+  Lleva las tareas **12a, 12b y 12e** del diseño de T-140, que salen de T-140 en el reparto del 2026-12-22 (12e es (d);
+  regla
   `labeled-range/v1`: `pt100_ball.labeled_range` y la nota principal de `score` en el rango, con `clip_completo` al
   lado; escenarios SC-E1–SC-E4 y SC-E6, más SC-E5 como comprobación de que en FM no cambia ningún índice de
   entrenamiento ni de validación). 12c se descarta con MF. `#data`: usa las etiquetas de PT100 y las predicciones guardadas en
@@ -1674,7 +1679,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   principal en el rango (P, R, F1 a 8 px y a 4 px, FP/1000 vacíos) y la de todo el clip al lado, y el diario pone la
   tabla v1 frente a v2 sin redondear a favor. Si la repuntuación de `wasb@288x512` tiene recuentos de referencia en
   SC-P2b del diseño de T-140, salen exactos. Si `wasb@576x1024` no ha acabado al entregar, el diario lo dice y T-289
-  (3) la puntúa con `FM@v2` y la misma regla en cuanto acabe.
+  (3) la puntúa con `FM@v2` y la misma regla en cuanto acabe. Esta es la tarea 12e del diseño de T-140, y también lleva
+  su nota en `docs/research/DATASET_INVENTORY.md`: el tramo de `FinalM_1` sin cajas (rango etiquetado por la regla y
+  fotogramas «sin etiqueta») queda anotado allí; T-289 no repite ni la repuntuación ni la nota.
   (e) ~~Repetir los entrenamientos MF~~: fuera del alcance (vuelta MF descartada). Gate verde sin relajar tests; ningún
   fotograma, recorte ni etiqueta por fotograma en el repo.
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
