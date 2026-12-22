@@ -296,6 +296,20 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
       datos ya no se mudan.
     - Las claves de host SSH del contenedor cambian en cada Start → T-226.
   - **Cómo revertirla:** desplegar con «Volume disk» como antes y borrar `padel-data` en Storage.
+- **Enmienda (2026-12-20, T-140): un partido de PadelTracker100 en RunPod y otro tope de gasto. Propuesta: sin efecto
+  hasta el `HUMAN-DECISION` del usuario en el PR.**
+  - **Datos:** el volumen privado `padel-data` puede tener el partido F de PadelTracker100 (vídeo, GT de pelota y caché de
+    fotogramas), sólo para entrenar y evaluar, sin redistribuir. Lo descarga el pod de Zenodo; desde el 2026-12-22 (Zenodo
+    da 403 a la IP del pod), `labels.zip` de 17020011 también puede bajarse de Zenodo en el Mac y subirse al volumen
+    (`b03 pod-send-labels`), y `pod-setup` sólo lo acepta con el SHA-256 de `datasets.json` y lo borra al usarlo. Se borra al terminar y
+    como tarde a los 30 días. No pasa por `data/own` ni por su retención de 7 días. Amplía la ubicación de ADR-032 (Mac y PC).
+  - **Uso:** entrenar `wasb@576x1024` en el pliegue FM. Los demás modelos de B-03 y toda su evaluación siguen en `pc3080`.
+  - **Gasto:** 15 €/día y 40 € en total, en lugar de 4 €/día, para este entrenamiento. `gpuq` se configura con 14 y 35,
+    porque el tiempo ocioso no entra en `ledger.csv`. El tope total no existe todavía en `gpuq`: sin él no se lanza. Al
+    acabar se vuelve a 4 €/día.
+  - **Ejecución:** nada se descarga ni se gasta sin un visto bueno expreso del usuario al plan, distinto de esta enmienda.
+  - **Cómo revertirla:** borrar los datos del volumen, volver a 4 €/día y entrenar el modelo en `pc3080` con el lote que
+    quepa.
 
 ## ADR-016 — `gpuq`: cola GPU en el sistema de ficheros con `flock` y presupuesto en € que falla cerrado (T-161)
 
@@ -797,6 +811,17 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   cabe en el PC se declara `incomplete` con el motivo, no se descarta. El PC sólo trabaja si está encendido.
 - **Cómo revertirla:** volver a poner T-162 como dependencia de T-134 y T-140; los resultados medidos en `pc3080`
   siguen siendo válidos porque declaran su host.
+- **Enmienda (2026-12-21, T-140): `wasb@576x1024` del pliegue FM se entrena en RunPod. Propuesta: sin efecto hasta el
+  `HUMAN-DECISION` del usuario en el PR** (es la misma decisión que la enmienda de ADR-015, que fija datos, gasto y
+  ejecución).
+  - **Qué cambia:** de B-03 (T-140), sólo el entrenamiento de `wasb@576x1024` en FM sale de `pc3080` y va a un pod de
+    RunPod (`--host runpod`, `TRAIN_HOST`). Sigue valiendo para B-03 todo lo demás de este ADR: el resto de modelos, y la
+    evaluación de todos (también la de `wasb@576x1024`, que se hace en `pc3080` con los pesos traídos del pod), siguen en
+    `pc3080`; B-01 también.
+  - **Por qué:** una sonda anterior midió 14 949 MB de VRAM con lote 8 a 576×1024 (diseño de T-140), más que los 10 GB de la 3080.
+  - **Resultado:** declara `host: runpod` para ese entrenamiento y el gasto de `ledger.csv`; el resto conserva
+    `eur_per_gpu_hour = 0`.
+  - **Cómo revertirla:** entrenarlo en `pc3080` con el lote que quepa (`TRAIN_HOST` a `pc3080`).
 
 ## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
 
@@ -963,3 +988,38 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** borrar `hit_fusion.py`, el señuelo `neighbor` de `sim_audio.py` y sus tests; nada más depende
   de ellos.
 - **Evidencia:** escenarios SC1–SC15 de `docs/designs/T-037.md` (con los tests r1–r3) y el diario `docs/progress/T-037.md`.
+
+## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
+
+- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
+  luego de ADR-036 y de ADR-038 al integrar `main`, que usa ADR-035 (T-141), ADR-036 (T-284), ADR-037 (T-273) y
+  ADR-038 (T-037).)
+- **Contexto:** B-03 entrena 5–6 detectores de pelota en el PC de la 3080, sólo alcanzable por el runner síncrono de
+  T-272 (un trabajo a la vez, cerrojo en el PC). Un paso del repartidor no pasa de `STEP_MAX` (4 h, ADR-023) y un
+  entrenamiento puede durar más. Sin dependencias nuevas y sin pickle (ADR-007, «Carga de pesos»). Los umbrales y el
+  tracker de la pelota se quieren iterar sin volver a la GPU.
+- **Decisión:**
+  - `padel bench b03 predict` (GPU) escribe hasta 5 candidatos `[u, v, score]` por fotograma; umbrales (fijados en la
+    validación), selección (cruda o con tracker en línea) y métricas los hace `b03 score` en CPU, sin abrir vídeo ni
+    importar torch.
+  - Pesos y checkpoints de reanudación (modelo, estado del optimizador, RNG) en un subconjunto de safetensors escrito y
+    leído por `padel.detection.st_io` (stdlib + numpy). Nunca `torch.load`/pickle, tampoco de checkpoints propios. YOLO
+    se entrena con un bucle propio sobre `DetectionModel` de Ultralytics, sin su `Trainer` (que reanuda y elige con
+    pickles y descarga pesos).
+  - Entrenamiento por tramos: cada orden dura como mucho `--max-minutes` (90 por defecto), guarda un checkpoint atómico
+    por época en el disco de datos del PC y se reanuda con `--resume`. Nunca un proceso desacoplado que suelte el
+    cerrojo del runner.
+  - Vídeo de PT100 decodificado con OpenCV dentro de `padel.detection` (el decodificador con el que los autores
+    extrajeron sus fotogramas), con SHA-256 y recuento por decodificación comprobados antes de usarlo.
+- **Alternativas descartadas:** elegir la pelota dentro de `predict` (cada cambio de umbral vuelve a la GPU); `bench run`
+  con adaptadores que leen vídeo (mezcla inferencia y puntuación); paquete `safetensors` (dependencia nueva);
+  `Trainer` de Ultralytics; un entrenamiento desacoplado en el PC; `padel.video` en el PC (exige ffmpeg en Windows y
+  otro decodificador que el de los autores).
+- **Consecuencias:** YOLO se entrena sin su receta por defecto (sin *mosaic*, sin preentrenar): se declara en cada
+  resultado. Con cuDNN no determinista, reanudar no es bit a bit igual a entrenar seguido (declarado). Las filas se
+  pueden repuntuar contra otro manifiesto (p. ej. un FM@v2 con la GT de pelota) sin reentrenar. Las filas de T-140
+  sobre `PT100-z17020011-FM@v1`/`MF@v1` salen `invalid_manifest` (la GT de pelota no está entre sus etiquetas,
+  ADR-019): es lo que pide su criterio («no congela otro»), y por ADR-021 y el protocolo no deciden nada.
+- **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
+  `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
+- **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.

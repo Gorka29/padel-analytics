@@ -1,0 +1,5 @@
+{
+  "command": ["/opt/conda/bin/python", "-m", "padel.cli", "bench", "b03", "pod-setup", "--data", "/workspace/padel/data", "--clip", "FinalF_1", "--max-minutes", "80"],
+  "max_gpu_minutes": 90,
+  "retries": 0
+}

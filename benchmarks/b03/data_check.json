@@ -1,0 +1,91 @@
+{
+ "ball_diff": {
+  "FinalF_1": {
+   "identical": true,
+   "sha256": "e2de44abd3de0c3056ce1e8783fde1f067440aa6d20e9bce4d3729ba3f1cafc6"
+  },
+  "FinalM_1": {
+   "identical": true,
+   "sha256": "069bccb3e87cd53ffc0c2ea598f7e9513a65c19b861ffb3f6fb12d45d22d7f92"
+  }
+ },
+ "chosen_gt": {
+  "FinalF_1": "17020011",
+  "FinalM_1": "17020011"
+ },
+ "errors": [],
+ "labels": {
+  "only_in_14653706": [],
+  "only_in_17020011": [
+   "2022_BCN_FinalF_1_homography.json",
+   "2022_BCN_FinalM_1_homography.json"
+  ],
+  "pairs": {
+   "2022_BCN_FinalF_1_ball.json": {
+    "a": {
+     "bytes": 12891521,
+     "sha256": "e2de44abd3de0c3056ce1e8783fde1f067440aa6d20e9bce4d3729ba3f1cafc6"
+    },
+    "b": {
+     "bytes": 12891521,
+     "sha256": "e2de44abd3de0c3056ce1e8783fde1f067440aa6d20e9bce4d3729ba3f1cafc6"
+    },
+    "identical": true
+   },
+   "2022_BCN_FinalF_1_pose.json": {
+    "a": {
+     "bytes": 111818891,
+     "sha256": "8739b17e19e5e700d59c7341f8b05f4a98ba76236ce6ac7021cca119854dfbef"
+    },
+    "b": {
+     "bytes": 111818891,
+     "sha256": "8739b17e19e5e700d59c7341f8b05f4a98ba76236ce6ac7021cca119854dfbef"
+    },
+    "identical": true
+   },
+   "2022_BCN_FinalM_1_ball.json": {
+    "a": {
+     "bytes": 10557376,
+     "sha256": "069bccb3e87cd53ffc0c2ea598f7e9513a65c19b861ffb3f6fb12d45d22d7f92"
+    },
+    "b": {
+     "bytes": 10557376,
+     "sha256": "069bccb3e87cd53ffc0c2ea598f7e9513a65c19b861ffb3f6fb12d45d22d7f92"
+    },
+    "identical": true
+   },
+   "2022_BCN_FinalM_1_pose.json": {
+    "a": {
+     "bytes": 130958143,
+     "sha256": "6048ba6b3823b22b110fb47225bc8e278f682f082272495e379cc57f82863073"
+    },
+    "b": {
+     "bytes": 130958143,
+     "sha256": "6048ba6b3823b22b110fb47225bc8e278f682f082272495e379cc57f82863073"
+    },
+    "identical": true
+   }
+  }
+ },
+ "passed": true,
+ "videos": {
+  "FinalF_1": {
+   "decoded_frames": 45934,
+   "errors": [],
+   "fps": 30.0,
+   "height": 1080,
+   "name": "2022_BCN_FinalF_1.mp4",
+   "sha256": "ae0df5e0c3852d087f2972087198d1170f63b48edd3f2e92e5c917d9b66b93ad",
+   "width": 1920
+  },
+  "FinalM_1": {
+   "decoded_frames": 53953,
+   "errors": [],
+   "fps": 30.0,
+   "height": 1080,
+   "name": "2022_BCN_FinalM_1.mp4",
+   "sha256": "1ec35c94ce13ad7f1a53fb75e303973500bb86a3c515b35c31d142590f096caa",
+   "width": 1920
+  }
+ }
+}

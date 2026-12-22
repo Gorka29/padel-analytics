@@ -1,0 +1,65 @@
+{
+ "plan": "fm-rp1",
+ "shared": [
+  [
+   "cache",
+   "--video",
+   "{data}/pt100/2022_BCN_FinalF_1.mp4",
+   "--clip",
+   "FinalF_1",
+   "--gt",
+   "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json",
+   "--gt-check",
+   "benchmarks/b03/gt_check_FinalF_1_17020011.json",
+   "--data",
+   "{data}"
+  ]
+ ],
+ "jobs": [
+  {
+   "id": "fm-wasb576x1024-s0",
+   "steps": [
+    [
+     "probe",
+     "--model",
+     "wasb@576x1024",
+     "--fold",
+     "FM",
+     "--data",
+     "{data}",
+     "--out",
+     "{out}",
+     "--seed",
+     "0",
+     "--rule",
+     "v2",
+     "--host",
+     "runpod"
+    ],
+    [
+     "train",
+     "--model",
+     "wasb@576x1024",
+     "--fold",
+     "FM",
+     "--data",
+     "{data}",
+     "--out",
+     "{out}",
+     "--seed",
+     "0",
+     "--clip",
+     "FinalF_1",
+     "--gt",
+     "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json",
+     "--gt-check",
+     "benchmarks/b03/gt_check_FinalF_1_17020011.json",
+     "--manifest",
+     "benchmarks/manifests/PT100-z17020011-FM@v1.json",
+     "--host",
+     "runpod"
+    ]
+   ]
+  }
+ ]
+}

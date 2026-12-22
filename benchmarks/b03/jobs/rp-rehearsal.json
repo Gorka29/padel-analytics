@@ -1,0 +1,5 @@
+{
+  "command": ["/opt/conda/bin/python", "-m", "padel.cli", "bench", "b03", "batch", "--plan", "benchmarks/b03/plans/fm-runpod.json", "--data", "/workspace/padel/data", "--max-minutes", "100"],
+  "max_gpu_minutes": 110,
+  "retries": 0
+}

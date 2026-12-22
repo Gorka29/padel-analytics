@@ -329,6 +329,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `manifest.sha256`, con un obligatorio ausente, con fuga por `trained_on`, sobre `train`/`val`, con pesos que no
   casan con su ficha o con una referencia elegible como baseline, o decidir con un resultado no `valid` fuera de las
   condiciones de ADR-027.
+- **Selección sin test en benchmarks entrenados** — checkpoint, umbrales y parámetros de postproceso de un modelo
+  entrenado para un benchmark se fijan sólo con la validación declarada, tomada del split `train` del manifiesto; el
+  código de entrenamiento rechaza clips del split `test` antes de leer nada y el resultado guarda la huella (SHA-256)
+  de los índices de entrenamiento y validación, que la puntuación vuelve a comprobar. Las constantes que no se
+  aprenden (p. ej. las del tracker) se fijan antes de medir. — `padel.bench.b03`, `padel.detection.ball_train`;
+  T-140, ADR-039. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
+  entrenamiento o validación.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
   cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —
@@ -406,7 +413,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   configuración «para probar», un total que sólo suma una ventana o se reinicia, leer el gasto sin pasar por
   `Queue.spent` (y saltarse la comprobación del ledger perdido), un cierre que no anota el gasto o una excepción al
   parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/` (T-239).
-- **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
+- **Transporte remoto sin shell local** — `gpuq remote` (y `padel bench b03 pod-send-labels`, que usa su `Remote`) llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
   RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque
   `docker/runpod_start.sh` (a `autostop` le llega por stdin). El cliente de la API no sigue redirecciones y `fetch`

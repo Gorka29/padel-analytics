@@ -1409,7 +1409,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
-- [ ] T-140 — B-03: herramientas del benchmark del detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR): tandas en pc3080, ruta RunPod y previsión de costes (deps: T-105, T-131, T-207, T-272) #gpu #data
+- [x] T-140 — B-03: herramientas del benchmark del detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR): tandas en pc3080, ruta RunPod y previsión de costes (deps: T-105, T-131, T-207, T-272) #gpu #data
   Se mide en `pc3080` (ADR-032, 2026-12-17; lote ajustado a 10 GB de VRAM y anotado); antes dependía de T-162.
   Vídeos (2026-12-17, decisión del usuario): los de YouTube son privados; se usan los clips ya recortados de
   Zenodo 14653706 (`padel-data-labels.zip`), en `pc3080` en `C:\padel\datasets\pt100\`, con los mismos fotogramas
