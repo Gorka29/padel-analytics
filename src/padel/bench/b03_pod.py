@@ -8,6 +8,14 @@ contenedor**, comprueba su SHA-256 con `research/inventory/datasets.json` y extr
 `{data}/pt100/`; baja `labels.zip` (70 MB) y extrae sólo la GT de F, que debe coincidir con el `gt_check` aprobado. Los zip se
 borran siempre, también si algo falla. El partido M pasa por el disco temporal dentro del zip y no llega al volumen. Sólo
 `https://zenodo.org`, sin reintentos. No lee ni escribe `data/own`.
+
+Etiquetas subidas desde el Mac (quinta enmienda, 2026-12-22; RP3b y RP3c). Si Zenodo no responde al pod, `labels.zip`
+(17020011) se baja en el Mac y `pod-send-labels` lo sube a `{POD_DATA}/pt100/z17020011/labels.zip`. `pod-setup`, tras
+`preflight` y antes del vídeo: (1) si la GT de F ya está con su SHA-256, no lee ni descarga ningún zip; (2) si el zip subido
+existe (fichero normal, no enlace), exige los bytes y el SHA-256 de `datasets.json` y, si no casan, código 2 sin descargar nada
+(no se cae a Zenodo); (3) si no existe, descarga como siempre. El zip subido se borra al salir, con éxito o con fallo. Si
+`preflight` falla no se toca. `pod-send-labels` (en el Mac) usa `padel.gpuq.remote.Remote`: comprueba el zip en local antes de
+conectar, marca actividad, hace `mkdir`, `rsync` a `.part`, `sha256sum` en el pod y `mv`.
 """
 
 from __future__ import annotations
@@ -35,6 +43,8 @@ CLIP = "FinalF_1"
 VIDEO_NAME = f"2022_BCN_{CLIP}.mp4"
 GT_NAME = f"2022_BCN_{CLIP}_ball.json"
 GT_REL = ("z17020011", "labels", GT_NAME)  # {data}/pt100/z17020011/labels/…: la ruta que usan los planes
+POD_DATA = "/workspace/padel/data"  # el `--data` de `benchmarks/b03/jobs/rp-setup.json` (un test lo comprueba)
+LABELS_ZIP_REL = ("z17020011", "labels.zip")  # bajo `{data}/pt100`: donde `pod-send-labels` deja el zip subido
 MIN_SHM_BYTES = 2 * 2**30
 VOLUME_LIMIT_BYTES = 45 * 2**30  # de 50 GB
 NEEDED_BYTES = 16 * 2**30  # vídeo + caché + estado, con holgura
@@ -219,6 +229,19 @@ def _inventory(datasets_json: Path) -> dict[str, dict[str, Any]]:
     return {"zip_videos": prev["padel-data-labels.zip"], "video": prev[VIDEO_NAME], "zip_labels": cur["labels.zip"]}
 
 
+def _check_uploaded_zip(path: Path, entry: dict[str, Any], echo: Callable[[str], None]) -> Path:
+    """`labels.zip` subido desde el Mac (RP3b): fichero normal, con los bytes y el SHA-256 de `datasets.json`. Si no, error:
+    un fichero presente y malo es un fallo del operador y no se cae a Zenodo."""
+    if path.is_symlink() or not path.is_file():
+        raise SetupError(f"{path}: debe ser un fichero normal (no un enlace simbólico ni una carpeta)")
+    if path.stat().st_size != int(entry["bytes"]):
+        raise SetupError(f"labels.zip subido: {path.stat().st_size} bytes y se esperaban {entry['bytes']}")
+    if _file_sha256(path) != entry["sha256"]:
+        raise SetupError("labels.zip subido: SHA-256 distinto del de datasets.json")
+    echo("pod-setup: labels.zip ya está en el volumen con su SHA-256; no se baja de Zenodo")
+    return path
+
+
 def pod_setup(
     data: str | Path, clip: str = CLIP, *, datasets_json: str | Path = "research/inventory/datasets.json",
     gt_check: str | Path = f"benchmarks/b03/gt_check_{CLIP}_17020011.json", volume: str | Path = "/workspace",
@@ -234,6 +257,7 @@ def pod_setup(
         echo(f"pod-setup: sólo se prepara {CLIP} (partido de entrenamiento de FM), no {clip!r}")
         return EXIT_BAD
     tmp: Path | None = None
+    to_delete: Path | None = None
     try:
         for u in urls.values():
             _check_url(u)
@@ -254,6 +278,13 @@ def pod_setup(
 
         video_dest = data / "pt100" / VIDEO_NAME
         gt_dest = data / "pt100" / Path(*GT_REL)
+        gt_ok = gt_dest.is_file() and _file_sha256(gt_dest) == check["gt_sha256"]
+        uploaded: Path | None = None
+        zip_up = data / "pt100" / Path(*LABELS_ZIP_REL)
+        if zip_up.is_symlink() or zip_up.exists():
+            to_delete = zip_up  # desde aquí empieza a usarse: se borra al salir, con éxito o con fallo
+            if not gt_ok:  # con la GT de F ya puesta el zip no se lee, sólo se borra (lleva también la de M)
+                uploaded = _check_uploaded_zip(zip_up, inv["zip_labels"], echo)
         tmp = Path(tempfile.mkdtemp(prefix="pod-setup-", dir=str(tmp_root) if tmp_root else None))  # disco del contenedor
         need = int(inv["zip_videos"]["bytes"]) + (1 << 30)
         if shutil.disk_usage(tmp).free < need:
@@ -271,11 +302,17 @@ def pod_setup(
             zv.unlink(missing_ok=True)
         if check.get("video_sha256") != inv["video"]["sha256"]:
             raise SetupError("gt_check y datasets.json no coinciden en el SHA-256 del vídeo")
-        zl = tmp / "labels.zip"
-        echo("pod-setup: bajando labels.zip (17020011) de Zenodo")
-        download(urls["labels"], zl, opener, expect_sha256=inv["zip_labels"]["sha256"],
-                 expect_bytes=int(inv["zip_labels"]["bytes"]))
-        extract_member(zl, GT_NAME, gt_dest, expect_sha256=check["gt_sha256"])  # = la GT que aprobó check-gt
+        if gt_ok:
+            echo(f"pod-setup: {GT_NAME} ya está con su SHA-256; no se necesita labels.zip")
+        else:
+            if uploaded is not None:
+                zl = uploaded
+            else:
+                zl = tmp / "labels.zip"
+                echo("pod-setup: bajando labels.zip (17020011) de Zenodo")
+                download(urls["labels"], zl, opener, expect_sha256=inv["zip_labels"]["sha256"],
+                         expect_bytes=int(inv["zip_labels"]["bytes"]))
+            extract_member(zl, GT_NAME, gt_dest, expect_sha256=check["gt_sha256"])  # = la GT que aprobó check-gt
         echo(f"pod-setup: listo; {VIDEO_NAME} y {GT_NAME} en {data / 'pt100'}")
         return EXIT_OK
     except (SetupError, OSError, KeyError, StopIteration, ValueError) as e:
@@ -285,6 +322,12 @@ def pod_setup(
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
+        if to_delete is not None and to_delete.is_file() and not to_delete.is_symlink():
+            try:
+                to_delete.unlink()
+                echo("pod-setup: labels.zip subido borrado del volumen")
+            except OSError as e:
+                echo(f"pod-setup: AVISO no se pudo borrar {to_delete}: {e}")
 
 
 def _clean_partial(data: Path) -> None:

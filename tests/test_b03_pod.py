@@ -122,8 +122,8 @@ def test_sc_rp5_bueno_deja_solo_el_video_y_la_gt_de_f_y_ningun_zip(env):
 def test_sc_rp5_segunda_vez_no_vuelve_a_bajar_el_video(env):
     run(env, Opener())
     op = Opener()
-    code, msgs = run(env, op)
-    assert code == 0 and op.calls == [U_LAB] and any("ya está" in m for m in msgs)
+    code, msgs = run(env, op)  # RP3b: con la GT de F ya en su ruta tampoco se pide labels.zip
+    assert code == 0 and op.calls == [] and any("ya está" in m for m in msgs)
 
 
 def test_sc_rp5_sha256_malo_del_zip_es_codigo_2_y_no_deja_nada(env):
@@ -241,3 +241,133 @@ def test_l1_la_descarga_se_corta_si_llegan_mas_bytes_de_los_esperados(tmp_path):
     with pytest.raises(b03_pod.SetupError, match="más de 250"):
         b03_pod.download(U_VID, target, lambda _u: Big(b"", U_VID), expect_sha256="0" * 64, expect_bytes=250)
     assert Big.reads == 3 and not target.exists()  # se cortó al pasar de 250 (100+100+100), no leyó hasta el final
+
+
+# --- T-140 · RP3b · SC-RP5b: `labels.zip` subido desde el Mac ------------------------------------------------------
+class NoCall(Opener):
+    """Abridor que registra la llamada y falla: con el zip subido no debe abrirse ninguna conexión."""
+
+    def __call__(self, url: str):
+        self.calls.append(url)
+        raise AssertionError(f"no debe abrirse ninguna conexión (se pidió {url})")
+
+
+GT_F = Path("pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json")
+
+
+def _put_video(env: Path) -> None:
+    v = env / "vol" / "data" / "pt100" / "2022_BCN_FinalF_1.mp4"
+    v.parent.mkdir(parents=True)
+    v.write_bytes(F_VIDEO)
+
+
+def _zip_path(env: Path) -> Path:
+    return env / "vol" / "data" / "pt100" / Path(*b03_pod.LABELS_ZIP_REL)
+
+
+def _put_zip(env: Path, raw: bytes = LAB) -> Path:
+    z = _zip_path(env)
+    z.parent.mkdir(parents=True, exist_ok=True)
+    z.write_bytes(raw)
+    return z
+
+
+def _flip(raw: bytes) -> bytes:
+    i = raw.index(b"FinalF")  # un byte dentro del nombre de un miembro: mismo tamaño, otro SHA-256
+    return raw[:i] + b"X" + raw[i + 1:]
+
+
+def _extra(raw: bytes) -> bytes:
+    return raw + b"\0"
+
+
+def test_sc_rp5b_i_zip_subido_bueno_no_abre_conexion_y_se_borra(env):
+    _put_video(env)
+    z = _put_zip(env)
+    op = NoCall()
+    code, msgs = run(env, op)
+    assert code == 0, msgs
+    data = env / "vol" / "data"
+    assert op.calls == [] and not z.exists()
+    assert (data / GT_F).read_bytes() == F_GT
+    assert files(data) == {"pt100/2022_BCN_FinalF_1.mp4", GT_F.as_posix()}  # la GT de M no llega al volumen
+    assert any("labels.zip ya está en el volumen" in m and "no se baja de Zenodo" in m for m in msgs)
+
+
+@pytest.mark.parametrize("raw_of", [_flip, _extra], ids=["byte_cambiado", "bytes_de_mas"])
+def test_sc_rp5b_ii_iii_zip_malo_es_codigo_2_sin_descarga_y_se_borra(env, raw_of):
+    _put_video(env)
+    z = _put_zip(env, raw_of(LAB))
+    op = NoCall()
+    code, msgs = run(env, op)
+    assert code == 2 and op.calls == [] and not z.exists()
+    assert not (env / "vol" / "data" / GT_F).exists()
+    assert not list((env / "vol").rglob("*.part"))
+    assert any("labels.zip" in m for m in msgs)
+
+
+def test_sc_rp5b_iv_zip_bueno_cuya_gt_no_casa_con_gt_check(env):
+    _put_video(env)
+    z = _put_zip(env)
+    (env / "gt_check.json").write_text(json.dumps({"gt_sha256": "3" * 64, "video_sha256": _sha(F_VIDEO)}))
+    op = NoCall()
+    code, _ = run(env, op)
+    assert code == 2 and op.calls == [] and not z.exists()
+    assert not (env / "vol" / "data" / GT_F).exists() and not list((env / "vol").rglob("*.part"))
+
+
+def test_sc_rp5b_v_sin_zip_y_con_la_gt_de_f_ya_puesta_no_hace_nada_de_red(env):
+    _put_video(env)
+    gt = env / "vol" / "data" / GT_F
+    gt.parent.mkdir(parents=True)
+    gt.write_bytes(F_GT)
+    op = NoCall()
+    code, msgs = run(env, op)
+    assert code == 0 and op.calls == [] and gt.read_bytes() == F_GT, msgs
+
+
+def test_sc_rp5b_v_bis_con_la_gt_ya_puesta_un_zip_subido_ni_se_lee_y_se_borra(env):
+    _put_video(env)
+    gt = env / "vol" / "data" / GT_F
+    gt.parent.mkdir(parents=True)
+    gt.write_bytes(F_GT)
+    z = _put_zip(env, b"basura que no es un zip")  # si se leyera, fallaría
+    code, msgs = run(env, NoCall())
+    assert code == 0, msgs
+    assert not z.exists()
+
+
+def test_sc_rp5b_vi_sin_zip_ni_gt_descarga_labels_como_antes(env):
+    _put_video(env)
+    op = Opener()
+    code, _ = run(env, op)
+    assert code == 0 and op.calls == [U_LAB]
+    assert (env / "vol" / "data" / GT_F).read_bytes() == F_GT
+
+
+def test_sc_rp5b_vii_si_falla_preflight_no_toca_el_zip(env):
+    _put_video(env)
+    z = _put_zip(env)
+    op = NoCall()
+    code, _ = run(env, op, import_check=lambda: ["no se puede importar cv2: boom"])
+    assert code == 2 and op.calls == [] and z.read_bytes() == LAB
+
+
+def test_sc_rp5b_viii_un_enlace_simbolico_no_se_sigue(env, tmp_path):
+    _put_video(env)
+    real = tmp_path / "fuera.zip"
+    real.write_bytes(LAB)  # bueno: si se siguiera el enlace, pasaría
+    link = _zip_path(env)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(real)
+    op = NoCall()
+    code, msgs = run(env, op)
+    assert code == 2 and op.calls == [] and any("enlace" in m for m in msgs)
+    assert not (env / "vol" / "data" / GT_F).exists() and real.read_bytes() == LAB
+
+
+def test_sc_rp5b_pod_data_es_el_data_de_rp_setup():
+    spec = json.loads((Path(__file__).parents[1] / "benchmarks" / "b03" / "jobs" / "rp-setup.json").read_text())
+    cmd = spec["command"]
+    assert cmd[cmd.index("--data") + 1] == b03_pod.POD_DATA == "/workspace/padel/data"
+    assert b03_pod.LABELS_ZIP_REL == ("z17020011", "labels.zip")
