@@ -273,6 +273,14 @@ def _gt_check_range_cmd(a):
     return b03_range.gt_check_range(Path(a.gt_check), Path(a.gt), Path(a.manifest), a.clip, Path(a.out))
 
 
+def _list_candidates_cmd(a):
+    return b03_range.list_candidates(Path(a.runs), Path(a.out))
+
+
+def _compare_cmd(a):
+    return b03_range.compare([Path(p) for p in a.old], [Path(p) for p in a.new])
+
+
 def _batch_cmd(a: argparse.Namespace) -> int:
     from padel.bench import (
         b03_batch,  # stdlib; el código de salida de la tanda se propaga tal cual (0, 1, 2 o 10)
@@ -418,6 +426,14 @@ def register(bsub: argparse._SubParsersAction) -> None:
     gr.add_argument("--clip", required=True)
     gr.add_argument("--out", required=True)
     gr.set_defaults(func=_cmd(_gt_check_range_cmd))
+    lc = sub.add_parser("list-candidates", help="índice de los candidatos guardados en una carpeta de ejecuciones (CPU)")
+    lc.add_argument("--runs", required=True, help="carpeta con `<run_id>/out/<trabajo>/candidates_*.jsonl.gz`")
+    lc.add_argument("--out", required=True)
+    lc.set_defaults(func=_cmd(_list_candidates_cmd))
+    cp = sub.add_parser("compare", help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
+    cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
+    cp.add_argument("--new", required=True, action="append", help="resultado v2")
+    cp.set_defaults(func=_cmd(_compare_cmd))
     _register_gpu(sub)
     pod = sub.add_parser("pod-setup", help="prepara el volumen de RunPod: comprobaciones y datos de F desde Zenodo (RP3)")
     pod.add_argument("--data", required=True)

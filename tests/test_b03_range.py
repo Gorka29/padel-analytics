@@ -484,6 +484,82 @@ def test_sc_c2_varias_carpetas_dan_lo_mismo_y_no_mezclan_modelos(env, tmp_path):
     assert not (tmp_path / "dup").exists()
 
 
+# --- SC-C1 ---------------------------------------------------------------------------------------------------------
+def _files(out: Path) -> dict[str, Path]:
+    return {json.loads(f.read_text())["selection"]["mode"]: f for f in out.glob("*.json")}
+
+
+def _compare(*pairs) -> int:
+    argv = ["bench", "b03", "compare"]
+    for old, new in pairs:
+        argv += ["--old", str(old), "--new", str(new)]
+    return cli.main(argv)
+
+
+def test_sc_c1_compare_da_la_tabla_y_rechaza_lo_que_no_casa(env, tmp_path, capsys):
+    assert cli.main(score_argv(env, tmp_path / "v1", "v1")) == 0
+    assert cli.main(score_argv(env, tmp_path / "v2")) == 0
+    old, new = _files(tmp_path / "v1"), _files(tmp_path / "v2")
+    capsys.readouterr()
+    assert _compare((old["raw"], new["raw"]), (old["tracker"], new["tracker"])) == 0
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("|")]
+    assert len(lines) == 2 + 6 and "manifiesto" in lines[0] and "regla" in lines[0]
+    for ln in lines[2:]:
+        assert (V1_ID in ln and "sin labeled-range" in ln) or (V2_ID in ln and "labeled-range/v1" in ln)
+    res = json.loads(new["raw"].read_text())
+    a = res["counts"]["f1opt@8"]["all"]
+    assert f"| {a['f1']:.4f} |" in lines[3] and f"| {a['tp']} | {a['fp']} | {a['fn']} |" in lines[3]
+
+    def variant(path: Path, change) -> Path:
+        doc = json.loads(path.read_text())
+        change(doc)
+        p = tmp_path / "mut.json"
+        p.write_text(json.dumps(doc))
+        return p
+
+    def sha(d):
+        d["candidates_sha256"] = "0" * 64
+
+    def thr(d):
+        d["thresholds"]["f1opt"]["threshold"] = 0.3
+
+    def count(d):
+        d["counts_full_clip"]["lax@15"]["all"]["fp"] += 1
+
+    for change, want in ((sha, "candidates_sha256"), (thr, "umbral f1opt"), (count, "recuentos lax@15/all")):
+        assert _compare((old["raw"], variant(new["raw"], change))) == 1
+        out = capsys.readouterr().out
+        assert want in out and "|---" not in out
+    for pair in ((old["raw"], old["raw"]), (new["raw"], new["raw"])):
+        assert _compare(pair) == 1
+        out = capsys.readouterr().out
+        assert "lleva regla" in out and "|---" not in out
+
+
+# --- SC-C3 ---------------------------------------------------------------------------------------------------------
+def test_sc_c3_list_candidates(tmp_path):
+    runs = tmp_path / "runs"
+    a = runs / "20261220T000000-aaaaaaaa" / "out" / "fm-x-s0"
+    b = runs / "20261221T000000-bbbbbbbb" / "out" / "fm-y-s0"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    _write_cands(a / "candidates_test.jsonl.gz", "M", 10, "b" * 64, {0: []}, split="test", model="x",
+                 weights_sha256="c" * 64)
+    (a / "train_status.json").write_text(json.dumps({"fold": "FM", "weights_sha256": "c" * 64}))
+    (a / "2026-12-20_B-03-PT100-M-FM_x-raw_pc3080.json").write_text("{}")
+    (b / "candidates_val.jsonl.gz").write_bytes(b"\x1f\x8b roto")
+    assert cli.main(["bench", "b03", "list-candidates", "--runs", str(runs), "--out", str(tmp_path / "o")]) == 0
+    text = (tmp_path / "o" / "candidates_index.json").read_text()
+    good, bad = json.loads(text)["entries"]
+    assert (good["run_id"], good["job"], good["fold"], good["split"], good["model"]) == (
+        "20261220T000000-aaaaaaaa", "fm-x-s0", "FM", "test", "x")
+    assert good["sha256"] == _sha(a / "candidates_test.jsonl.gz") and good["weights_sha256"] == "c" * 64
+    assert good["scores"] == ["2026-12-20_B-03-PT100-M-FM_x-raw_pc3080.json"] and "error" not in good
+    assert bad["job"] == "fm-y-s0" and bad["error"]
+    assert str(tmp_path) not in text
+    assert cli.main(["bench", "b03", "list-candidates", "--runs", str(tmp_path / "no"), "--out", str(tmp_path)]) == 2
+
+
 def test_sc_c2_candidatos_de_otros_pesos_salen_con_2(env, tmp_path, capsys):
     _write_cands(env.run / "candidates_test.jsonl.gz", "M", env.n_test, "b" * 64, env.test_cands,
                  weights_sha256="d" * 64)

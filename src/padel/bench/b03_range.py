@@ -12,8 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from padel.bench import b03_result, pt100_ball
 from padel.bench import manifest as manm
-from padel.bench import pt100_ball
 
 GTC_SCHEMA_V2 = "padel-b03-gt-check/v2"
 DERIVED_NOTE = "medidas copiadas; el vídeo no se ha vuelto a leer"
@@ -131,3 +131,129 @@ def find_in_runs(runs: Sequence[Path], name: str) -> Path:
     if len({sha256_file(p) for p in found}) > 1:
         raise ValueError(f"{name}: distinto contenido en dos carpetas de --run-dir")
     return found[0]
+
+
+# --- índice de predicciones guardadas -------------------------------------------------------------------------------
+INDEX_SCHEMA = "padel-b03-candidates-index/v1"
+INDEX_NAME = "candidates_index.json"
+
+
+def _candidate_entry(path: Path) -> dict[str, Any]:
+    job = path.parent
+    out = job.parent
+    entry: dict[str, Any] = {"run_id": out.parent.name, "job": job.name, "file": path.name,
+                             "scores": sorted(p.name for p in job.glob("*_B-03-*.json"))}
+    if (out / "batch_summary.json").is_file():
+        entry["batch_summary_sha256"] = sha256_file(out / "batch_summary.json")
+    try:
+        header, cands, sha = b03_result.read_candidates(path)
+        entry.update(sha256=sha, split=header.get("split"), model=header.get("model"), clip=header.get("clip"),
+                     weights_sha256=header.get("weights_sha256"), n_frames=header.get("n_frames"), frames=len(cands),
+                     fold=None, train_status_weights_sha256=None)
+        status = job / "train_status.json"
+        if status.is_file():
+            doc = json.loads(status.read_text(encoding="utf-8"))
+            entry.update(fold=doc.get("fold"), train_status_weights_sha256=doc.get("weights_sha256"))
+    except Exception as e:  # noqa: BLE001 - un fichero ilegible se lista con su error, sin rutas
+        entry["error"] = type(e).__name__
+    return entry
+
+
+def list_candidates(runs: Path, out: Path) -> int:
+    """Escribe `{out}/candidates_index.json` con lo que hay en `runs/<run_id>/out/<trabajo>/`. Sólo lee."""
+    runs = Path(runs)
+    if not runs.is_dir():
+        raise ValueError("--runs no es una carpeta")
+    entries = [_candidate_entry(p) for p in sorted(runs.glob("*/out/*/candidates_*.jsonl.gz"))]
+    Path(out).mkdir(parents=True, exist_ok=True)
+    doc = {"schema": INDEX_SCHEMA, "entries": entries}
+    (Path(out) / INDEX_NAME).write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                                        encoding="utf-8")
+    for e in entries:
+        print(f"{e['run_id']} {e['job']} {e['file']} {e.get('model')} {str(e.get('sha256'))[:12]} {e.get('error', '')}")
+    print(f"list-candidates: {len(entries)} ficheros en {INDEX_NAME}")
+    return 0
+
+
+# --- comparación v1 / v2 --------------------------------------------------------------------------------------------
+_COUNT_KEYS = ("tp", "fp", "fn", "frames")
+_GROUPS = ("all", "with_ball", "no_ball")
+
+
+def _int_counts(counts: dict[str, Any]) -> dict[str, tuple]:
+    return {f"{k}/{g}": tuple(v[g][c] for c in _COUNT_KEYS) for k, v in counts.items() for g in _GROUPS}
+
+
+def _differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    diffs: list[str] = []
+    if old.get("label_rule") is not None:
+        diffs.append(f"--old lleva regla ({old.get('dataset')}): tiene que ser una fila sin labeled-range")
+    if new.get("label_rule") is None:
+        diffs.append(f"--new no lleva regla ({new.get('dataset')}): tiene que ser una fila con labeled-range")
+    pairs = [("modelo", old["model"]["name"], new["model"]["name"]),
+             ("selección", old["selection"]["mode"], new["selection"]["mode"]),
+             ("pesos", old["model"].get("weights_sha256"), new["model"].get("weights_sha256"))]
+    pairs += [(k, old.get(k), new.get(k)) for k in ("candidates_sha256", "candidates_val_sha256", "video_sha256")]
+    pairs += [(f"umbral {v}", old["thresholds"][v].get("threshold"), new["thresholds"][v].get("threshold"))
+              for v in b03_result.VARIANTS]
+    diffs += [f"{name}: v1 {a!r} ≠ v2 {b!r}" for name, a, b in pairs if a != b]
+    if not diffs:
+        a, b = _int_counts(old["counts"]), _int_counts(new.get("counts_full_clip", {}))
+        diffs += [f"recuentos {k} (tp, fp, fn, fotogramas): v1 {a.get(k)} ≠ v2 clip completo {b.get(k)}"
+                  for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
+    return diffs
+
+
+def _f4(x) -> str:
+    return "—" if x is None else f"{x:.4f}"
+
+
+def _ci(res: dict[str, Any], name: str) -> str:
+    ci = (res["metrics"].get(name) or {}).get("ci95")
+    return "—" if ci is None else f"{ci[0]:.4f}–{ci[1]:.4f}"
+
+
+def _table_row(res: dict[str, Any], scope: str, counts: dict[str, Any], rule: str, with_ci: bool) -> str:
+    e8, e4 = counts.get("f1opt@8"), counts.get("f1opt@4")
+    a8 = e8["all"] if e8 else {}
+    a4 = e4["all"] if e4 else {}
+    empty = e8["no_ball"] if e8 else {}
+    cells = [res["model"]["name"], res["dataset"], rule, scope, res["status"],
+             _f4(res["thresholds"]["f1opt"].get("threshold")),
+             _f4(a8.get("precision")), _f4(a8.get("recall")), _f4(a8.get("f1")),
+             _ci(res, "ball_f1@8px[f1opt]") if with_ci else "—",
+             _f4(a4.get("precision")), _f4(a4.get("recall")), _f4(a4.get("f1")),
+             _f4(empty.get("fp_per_1000")), _ci(res, "ball_fp_per_1000[sin_pelota]") if with_ci else "—",
+             *(str(a8.get(k, "—")) for k in ("tp", "fp", "fn")), str(empty.get("fp", "—")), str(empty.get("frames", "—"))]
+    return "| " + " | ".join(cells) + " |"
+
+
+_HEADER = ["modelo", "manifiesto", "regla", "alcance", "estado", "umbral", "P@8", "R@8", "F1@8", "IC95 F1@8", "P@4", "R@4",
+           "F1@4", "FP/1000 vacíos", "IC95 FP/1000", "TP@8", "FP@8", "FN@8", "FP en vacíos", "vacíos"]
+
+
+def compare(olds: Sequence[Path], news: Sequence[Path]) -> int:
+    """Tabla v1 frente a v2 (nota `f1opt`). Si algo no casa: código 1 con la diferencia y sin tabla."""
+    if len(olds) != len(news):
+        raise ValueError(f"{len(olds)} --old y {len(news)} --new: van por parejas")
+    rows, diffs = [], []
+    for old_p, new_p in zip(olds, news, strict=True):
+        old = json.loads(Path(old_p).read_text(encoding="utf-8"))
+        new = json.loads(Path(new_p).read_text(encoding="utf-8"))
+        bad = _differences(old, new)
+        diffs += [f"{Path(old_p).name} / {Path(new_p).name}: {d}" for d in bad]
+        if bad:
+            continue
+        rule = new["label_rule"]["name"]
+        rows += [_table_row(old, "clip entero", old["counts"], "sin labeled-range", True),
+                 _table_row(new, new["score_scope"], new["counts"], rule, True),
+                 _table_row(new, "clip completo", new["counts_full_clip"], rule, False)]
+    if diffs:
+        for d in diffs:
+            print(d)
+        return 1
+    print("| " + " | ".join(_HEADER) + " |")
+    print("|" + "---|" * len(_HEADER))
+    for r in rows:
+        print(r)
+    return 0
