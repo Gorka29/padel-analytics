@@ -273,6 +273,12 @@ def _pod_setup_cmd(a: argparse.Namespace) -> int:
     return b03_pod.cmd_pod_setup(a)
 
 
+def _pod_send_labels_cmd(a: argparse.Namespace) -> int:
+    from padel.bench import b03_pod  # stdlib; 0, 1, 2, 3 o 4
+
+    return b03_pod.cmd_pod_send_labels(a)
+
+
 def _gpu_cmd(module: str, fn: str):
     """Órdenes de GPU: el módulo (`torch`, OpenCV) se importa sólo al ejecutarlas. 10 = tramo parcial (se relanza)."""
 
@@ -369,6 +375,10 @@ def register(bsub: argparse._SubParsersAction) -> None:
     pod.add_argument("--gt-check", default="benchmarks/b03/gt_check_FinalF_1_17020011.json")
     pod.add_argument("--max-minutes", type=float, help="presupuesto que fija el trabajo (la descarga no es reanudable)")
     pod.set_defaults(func=_pod_setup_cmd)
+    send = sub.add_parser("pod-send-labels", help="sube labels.zip (17020011, bajado en el Mac) al volumen del pod (RP3c)")
+    send.add_argument("--zip", required=True, help="labels.zip de Zenodo 17020011 en el Mac")
+    send.add_argument("--datasets-json", default="research/inventory/datasets.json")
+    send.set_defaults(func=_pod_send_labels_cmd)
     fc = sub.add_parser("forecast", help="previsión del entrenamiento en RunPod con los segundos de la última época (Mac, CPU)")
     fc.add_argument("--seconds", type=float, help="segundos de la última época completa")
     fc.add_argument("--train-status", help="train_status.json del ensayo (usa su última época y `epochs_done`)")

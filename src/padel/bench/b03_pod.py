@@ -348,5 +348,87 @@ def _clean_partial(data: Path) -> None:
         pass
 
 
+EXIT_REMOTE_BAD = 1
+F_MEMBER = GT_NAME  # el miembro de F que debe llevar el zip
+
+
+def check_local_labels_zip(path: Path, entry: dict[str, Any]) -> str | None:
+    """Comprobación local de `labels.zip` antes de conectar con el pod. Devuelve el motivo del fallo o `None`."""
+    if path.is_symlink() or not path.is_file():
+        return f"{path}: no es un fichero normal (falta, es una carpeta o un enlace simbólico)"
+    if path.stat().st_size != int(entry["bytes"]):
+        return f"{path}: {path.stat().st_size} bytes y datasets.json dice {entry['bytes']}"
+    if _file_sha256(path) != entry["sha256"]:
+        return f"{path}: SHA-256 distinto del de labels.zip en datasets.json"
+    try:
+        with zipfile.ZipFile(path) as z:
+            hits = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).name == F_MEMBER]
+    except zipfile.BadZipFile as e:
+        return f"{path}: zip inválido: {e}"
+    if len(hits) != 1:
+        return f"{path}: {len(hits)} miembros {F_MEMBER} (se esperaba 1)"
+    return None
+
+
+def pod_send_labels(zip_path: str | Path, *, datasets_json: str | Path = "research/inventory/datasets.json",
+                    remote: Any = None, echo: Callable[[str], None] = print) -> int:
+    """Sube `labels.zip` (17020011, bajado en el Mac) al volumen del pod (RP3c). Códigos: 0 bien; 2 comprobación local
+    fallida (no se llama a `ssh` ni a `rsync`); 1 el SHA-256 del pod no casa; 3 conexión; 4 configuración o rsync viejo.
+    Sin reintentos; cada orden remota se construye con `shlex.join`."""
+    import shlex
+
+    from padel.gpuq.remote import Remote, RemoteError
+    from padel.gpuq.spec import new_id
+
+    path = Path(zip_path)
+    try:
+        ds = next(d for d in json.loads(Path(datasets_json).read_text(encoding="utf-8"))["datasets"]
+                  if d["id"] == "padeltracker100")
+        entry = next(f for f in ds["files"] if f["name"] == "labels.zip")
+    except (OSError, KeyError, StopIteration, ValueError) as e:
+        print(f"pod-send-labels: no se puede leer labels.zip de {datasets_json}: {type(e).__name__}: {e}", file=sys.stderr)
+        return EXIT_BAD
+    why = check_local_labels_zip(path, entry)
+    if why:
+        print(f"pod-send-labels: {why}", file=sys.stderr)
+        return EXIT_BAD
+    folder = f"{POD_DATA}/pt100/{LABELS_ZIP_REL[0]}"
+    final = f"{folder}/{LABELS_ZIP_REL[1]}"
+    part = final + ".part"
+    upload_id = new_id()
+    try:
+        r = remote if remote is not None else Remote.load()
+        r._check_rsync()
+        st = r.ssh(r.gpuq_cmd("activity", "start", upload_id))
+        if st.returncode != 0:
+            raise RemoteError(f"{st.stderr.decode('utf-8', 'replace').strip()} (¿imagen del pod sin `gpuq activity`?)".strip(),
+                              st.returncode)
+        try:
+            mk = r.ssh(shlex.join(["mkdir", "-p", "--", folder]))
+            if mk.returncode != 0:
+                raise RemoteError(mk.stderr.decode("utf-8", "replace").strip() or "mkdir falló en el pod", 1)
+            r.rsync([str(path.resolve())], r._remote_path(part))
+            sh = r.ssh(shlex.join(["sha256sum", "--", part]))
+            got = sh.stdout.decode("utf-8", "replace").split()[:1] if sh.returncode == 0 else []
+            if got != [entry["sha256"]]:
+                r.ssh(shlex.join(["rm", "-f", "--", part]))
+                raise RemoteError(f"el SHA-256 de {part} en el pod ({got[0][:12] + '…' if got else 'ilegible'}) no es el de "
+                                  f"datasets.json ({entry['sha256'][:12]}…); se ha borrado, sin fichero final", EXIT_REMOTE_BAD)
+            mv = r.ssh(shlex.join(["mv", "-f", "--", part, final]))
+            if mv.returncode != 0:
+                raise RemoteError(mv.stderr.decode("utf-8", "replace").strip() or "mv falló en el pod", 1)
+            echo(final)
+            return EXIT_OK
+        finally:
+            r._activity_end(upload_id)
+    except RemoteError as e:
+        print(f"pod-send-labels: {e}", file=sys.stderr)
+        return e.code
+
+
+def cmd_pod_send_labels(a) -> int:
+    return pod_send_labels(a.zip, datasets_json=a.datasets_json)
+
+
 def cmd_pod_setup(a) -> int:
     return pod_setup(a.data, a.clip, datasets_json=a.datasets_json, gt_check=a.gt_check, volume=a.volume)
