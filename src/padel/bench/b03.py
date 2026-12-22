@@ -341,25 +341,52 @@ def check_train_host(fold: str, model: str, host: str | None, *, platform: str |
     return host
 
 
-# --- previsión del ensayo en RunPod (RP4) ----------------------------------------------------------------------------
-FORECAST_CAP_H = 12.0  # tope de reloj de un entrenamiento (`ball_train.MAX_WALL_H`)
+# --- tope de reloj por modelo (RP8, sexta enmienda) --------------------------------------------------------------------
+WALL_CAP_DEFAULT_H = 12.0
+# Un modelo, un tope: `(pliegue, modelo)` → (horas, motivo). Lo que no está aquí tiene `WALL_CAP_DEFAULT_H`.
+_WASB576_CAP_REASON = ("ampliado de 12 h por decisión del usuario del 2026-12-22 (PR #228) "
+                       "para llegar a las 30 épocas")
+WALL_CAP: dict[tuple[str, str], tuple[float, str]] = {("FM", "wasb@576x1024"): (26.0, _WASB576_CAP_REASON)}
+
+
+def wall_cap_h(fold: str, model: str) -> float:
+    """Tope de reloj (horas, sumando tramos) del entrenamiento de `(pliegue, modelo)`."""
+    return float(WALL_CAP.get((fold, model), (WALL_CAP_DEFAULT_H, ""))[0])
+
+
+def wall_cap_exceeded(wall_s: float, fold: str, model: str) -> str | None:
+    """Motivo de parada si `wall_s` supera estrictamente el tope de `(pliegue, modelo)`; si no, `None`."""
+    h = wall_cap_h(fold, model)
+    if wall_s > h * 3600:
+        return f"tope de {h:g} h de reloj: se queda el mejor de validación"
+    return None
+
+
+def wall_cap_facts(fold: str, model: str) -> dict[str, Any]:
+    """Tope declarado en `train_status.json`: horas, horas por defecto y motivo (`None` con el tope por defecto)."""
+    entry = WALL_CAP.get((fold, model))
+    return {"wall_cap_h": wall_cap_h(fold, model), "wall_cap_default_h": WALL_CAP_DEFAULT_H,
+            "wall_cap_reason": entry[1] if entry else None}
+
+
+# --- previsión del ensayo en RunPod (RP4)----------------------------------------------------------------------------
+FORECAST_CAP_H = WALL_CAP_DEFAULT_H  # tope por defecto; la orden usa el de `wall_cap_h`
 FORECAST_EPOCHS = 30  # `ball_train.MAX_EPOCHS`
 FORECAST_RATE_EUR_H = 0.85  # tarifa de la plantilla del pod
-FORECAST_GO_S = 1440.0  # S ≤ 1 440: caben las 30 épocas en 12 h
-FORECAST_STOP_S = 2880.0  # S > 2 880: a ese precio no compensa
 FORECAST_TOTAL_CAP_EUR = 35.0  # tope total de gasto por debajo de los 40 € aprobados
 
 
 def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur: float = 0.0,
              rate_eur_h: float = FORECAST_RATE_EUR_H, cap_h: float = FORECAST_CAP_H, max_epochs: int = FORECAST_EPOCHS,
-             go_s: float = FORECAST_GO_S, stop_s: float = FORECAST_STOP_S,
+             go_s: float | None = None, stop_s: float | None = None,
              total_cap_eur: float = FORECAST_TOTAL_CAP_EUR) -> dict[str, Any]:
     """Previsión del entrenamiento de `wasb@576x1024` en RunPod a partir de los segundos `S` de la **última época completa**
     (función pura). `epochs_done`: épocas ya hechas; `spent_eur`: lo ya gastado (el `ledger.csv`).
 
     Épocas previstas = las que caben en el tope de reloj (`cap_h`, sobre todo el entrenamiento) con un máximo de
-    `max_epochs`; euros restantes = las que faltan × S × tarifa. Veredicto: `seguir` (S ≤ 1 440), `preguntar`
-    (1 440 < S ≤ 2 880: seguir con 12 h o ampliar), `parar` (S > 2 880 o ninguna época completa). **En cualquier caso**, si
+    `max_epochs`; `go_s` = cap_h·3600/max_epochs y `stop_s` = 2·go_s por defecto (con 12 h: 1 440 y 2 880; con 26 h: 3 120 y
+    6 240); euros restantes = las que faltan × S × tarifa. Veredicto: `seguir` (S ≤ 1 440), `preguntar`
+    (go_s < S ≤ stop_s: seguir con el tope o ampliar), `parar` (S > stop_s o ninguna época completa). **En cualquier caso**, si
     lo gastado más lo previsto pasa de 35 € → `parar`. La suma se hace en céntimos enteros: 35,00 no pasa de 35."""
     if seconds_per_epoch is not None and not (float(seconds_per_epoch) > 0.0 and np.isfinite(float(seconds_per_epoch))):
         raise ValueError(f"segundos por época inválidos: {seconds_per_epoch!r}")
@@ -376,6 +403,8 @@ def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur
                 "spent_eur": spent_eur}
     s = float(seconds_per_epoch)
     cap_s = cap_h * 3600.0
+    go_s = cap_s / max_epochs if go_s is None else go_s
+    stop_s = 2.0 * go_s if stop_s is None else stop_s
     fit = min(max_epochs, int(np.floor(cap_s / s + 1e-9)))  # épocas completas dentro del tope
     over = min(max_epochs, int(np.ceil(cap_s / s - 1e-9)))  # el tope se mira al empezar cada época: puede pasarse en una
     remaining = max(0, fit - int(epochs_done))

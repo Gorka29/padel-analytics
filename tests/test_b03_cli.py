@@ -317,3 +317,21 @@ def test_el_gate_no_importa_opencv_ni_torch_al_cargar_los_modulos():
             "assert 'cv2' not in sys.modules and 'torch' not in sys.modules")
     r = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent, check=False)
     assert r.returncode == 0
+
+
+def test_sc_rp12_score_lleva_stop_reason_host_device_y_el_tope(score_env, tmp_path):
+    new = {"stop_reason": "30 épocas", "host": "runpod", "device": "NVIDIA GeForce RTX 4090", "wall_cap_h": 26.0,
+           "wall_cap_default_h": 12.0, "wall_cap_reason": "ampliado de 12 h"}
+    (score_env.run / "train_status.json").write_text(json.dumps({**score_env.status, **new}))
+    out = tmp_path / "new"
+    assert cli.main(_argv(score_env, out)) == 0
+    for f in out.glob("*.json"):
+        tr = json.loads(f.read_text())["training"]
+        assert all(tr[k] == v for k, v in new.items())
+    (score_env.run / "train_status.json").write_text(json.dumps(score_env.status))  # anterior a RP8
+    out = tmp_path / "old"
+    assert cli.main(_argv(score_env, out)) == 0
+    for f in out.glob("*.json"):
+        tr = json.loads(f.read_text())["training"]
+        assert tr["wall_cap_h"] is None and tr["wall_cap_default_h"] is None and tr["wall_cap_reason"] is None
+        assert tr["stop_reason"] is None and tr["host"] is None and tr["device"] is None

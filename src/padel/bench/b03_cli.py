@@ -177,7 +177,8 @@ def score(a: argparse.Namespace) -> int:
         "fold": a.fold, "validation": {"blocks": status["val_blocks"], "indices_sha256": status["val_indices_sha256"]},
         "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",
                                                  "weights_sha256", "cache_sha256", "train_indices_sha256",
-                                                 "mlflow_run_id", "seed", "wall_minutes", "status")},
+                                                 "mlflow_run_id", "seed", "wall_minutes", "status", "stop_reason", "host", "device",
+                                                 "wall_cap_h", "wall_cap_default_h", "wall_cap_reason")},
         "latency_ms": latency, "vram_inference": vram,
         "gt": {"version": a.gt_version, "test_sha256": test_gt.sha256, "val_sha256": val_gt.sha256,
                "test_counts": test_gt.recount(int(test_h["n_frames"])), "val_counts": val_gt.recount(n_train)},
@@ -254,11 +255,12 @@ def _forecast_cmd(a: argparse.Namespace) -> int:
         done = int(status.get("epochs_done", len(curves)))
     elif seconds is None and not a.no_epoch:
         raise ValueError("da --seconds, --train-status o --no-epoch (ninguna época completa)")
-    r = b03.forecast(seconds, epochs_done=done, spent_eur=a.spent_eur, rate_eur_h=a.rate)
+    r = b03.forecast(seconds, epochs_done=done, spent_eur=a.spent_eur, rate_eur_h=a.rate, cap_h=a.cap_h)
     if a.json:
         print(json.dumps(r, ensure_ascii=False, indent=1, sort_keys=True))
     else:
         print(f"veredicto: {r['verdict']} — {r['reason']}")
+        print(f"tope de reloj con el que se calcula: {a.cap_h:g} h")
         if r["epochs_predicted"] is not None:
             print(f"épocas previstas {r['epochs_predicted']} (hasta {r['epochs_predicted_with_overrun']} si el tope se pasa "
                   f"una), {r['hours_remaining']:.2f} h y {r['eur_remaining']:.2f} € por delante; total con lo gastado "
@@ -387,6 +389,8 @@ def register(bsub: argparse._SubParsersAction) -> None:
     fc.add_argument("--spent-eur", type=float, required=True,
                     help="lo gastado hasta ahora (ledger.csv; obligatorio: 0 si aún no se ha gastado nada)")
     fc.add_argument("--rate", type=float, default=b03.FORECAST_RATE_EUR_H, help="€/h de la plantilla del pod")
+    fc.add_argument("--cap-h", type=float, default=b03.wall_cap_h("FM", "wasb@576x1024"),
+                    help="tope de reloj en horas (por defecto el de `b03.WALL_CAP` para wasb@576x1024 de FM)")
     fc.add_argument("--json", action="store_true")
     fc.set_defaults(func=_cmd(_forecast_cmd))
     t = sub.add_parser("batch", help="ejecuta un plan de pasos en serie dentro de un único trabajo (T-140)")

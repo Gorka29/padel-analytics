@@ -51,7 +51,6 @@ BYTES_PER_FRAME = 230_000  # estimación para comprobar el espacio libre
 BATCHES = (16, 8, 4, 2)
 MAX_EPOCHS = 30
 PATIENCE = 5
-MAX_WALL_H = 12.0
 LR = {"wasb": 1e-3, "tracknetv2": 1e-3, "yolo": 1e-3}
 WEIGHT_DECAY = 1e-4
 WARMUP_STEPS = 300
@@ -699,7 +698,7 @@ def run_train(
             "device": probe_info.get("device") or gpu_name, "host": host, "cache_sha256": cache.sha256(), "mlflow_run_id": state["mlflow_run_id"],
             "wall_minutes": round(state["wall_s"] / 60.0, 2), "gt_sha256": gt.sha256, "commit": commit,
             "cuts": cache.cuts, "max_epochs": max_epochs, "patience": patience,
-            "stop_reason": state.get("stop_reason"),
+            "stop_reason": state.get("stop_reason"), **b03.wall_cap_facts(fold, spec.name),
         }
 
     def finish(status: str) -> dict[str, Any]:
@@ -731,9 +730,7 @@ def run_train(
         return state["wall_s"] + (time.monotonic() - t_start)
 
     def wall_exceeded() -> str | None:
-        if wall_now() > MAX_WALL_H * 3600:
-            return f"tope de {MAX_WALL_H:g} h de reloj: se queda el mejor de validación"
-        return None
+        return b03.wall_cap_exceeded(wall_now(), fold, spec.name)
 
     def vram_update() -> None:
         if amp:

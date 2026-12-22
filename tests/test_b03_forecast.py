@@ -66,7 +66,7 @@ def test_sc_rp6_la_orden_lee_los_segundos_y_las_epocas_de_train_status(tmp_path,
     r = json.loads(capsys.readouterr().out)
     assert r["verdict"] == "seguir" and r["seconds_per_epoch"] == 1400.0 and r["epochs_done"] == 3
     assert r["epochs_predicted"] == 30 and r["eur_remaining"] == round(27 * 1400 / 3600 * 0.85, 2)
-    assert cli.main(["bench", "b03", "forecast", "--seconds", "3000", "--spent-eur", "0"]) == 0
+    assert cli.main(["bench", "b03", "forecast", "--seconds", "3000", "--spent-eur", "0", "--cap-h", "12"]) == 0
     assert capsys.readouterr().out.startswith("veredicto: parar")
     st.write_text(json.dumps({"epochs_done": 0, "curves": []}))
     assert cli.main(["bench", "b03", "forecast", "--train-status", str(st), "--spent-eur", "0"]) == 0
@@ -116,3 +116,54 @@ def test_medium4_el_total_incluye_la_epoca_que_pasa_del_tope():
 def test_medium4_la_salida_muestra_el_total_con_la_epoca_de_mas(capsys):
     assert cli.main(["bench", "b03", "forecast", "--seconds", "1400", "--spent-eur", "1"]) == 0
     assert "si el tope de reloj se pasa en una época" in capsys.readouterr().out
+
+
+# --- SC-RP10 · SC-RP11 (sexta enmienda: tope de reloj por modelo) ----------------------------------------------------
+H = 3600
+W576 = "wasb@576x1024"
+
+
+def test_sc_rp10_tope_por_pliegue_y_modelo():
+    assert b03.wall_cap_h("FM", W576) == 26.0
+    for fold, model in (("MF", W576), ("FM", "tracknetv2@288x512"), ("FM", "wasb@288x512")):
+        assert b03.wall_cap_h(fold, model) == 12.0
+    assert b03.wall_cap_exceeded(26 * H, "FM", W576) is None
+    assert b03.wall_cap_exceeded(13 * H, "FM", W576) is None
+    assert "26 h" in b03.wall_cap_exceeded(26 * H + 1, "FM", W576)
+    for fold, model in (("MF", W576), ("FM", "tracknetv2@288x512"), ("FM", "wasb@288x512")):
+        assert b03.wall_cap_exceeded(12 * H, fold, model) is None
+        assert "12 h" in b03.wall_cap_exceeded(12 * H + 1, fold, model)
+        assert "12 h" in b03.wall_cap_exceeded(13 * H, fold, model)
+    assert b03.wall_cap_facts("FM", W576)["wall_cap_reason"]
+    assert b03.wall_cap_facts("FM", W576)["wall_cap_h"] == 26.0
+    assert b03.wall_cap_facts("FM", W576)["wall_cap_default_h"] == 12.0
+    other = b03.wall_cap_facts("MF", W576)
+    assert other == {"wall_cap_h": 12.0, "wall_cap_default_h": 12.0, "wall_cap_reason": None}
+
+
+def test_sc_rp10_ball_train_ya_no_define_max_wall_h():
+    from padel.detection import ball_train
+
+    assert not hasattr(ball_train, "MAX_WALL_H")
+
+
+def test_sc_rp11_forecast_con_26_h():
+    r = b03.forecast(2867.7, epochs_done=1, spent_eur=1.61, cap_h=26)
+    assert r["verdict"] == "seguir" and r["epochs_predicted"] == 30
+    assert r["eur_remaining"] == 19.64 and r["eur_total"] == 21.25
+    assert b03.forecast(3120, cap_h=26)["verdict"] == "seguir"
+    assert b03.forecast(3121, cap_h=26)["verdict"] == "preguntar"
+    assert b03.forecast(6240, cap_h=26)["verdict"] == "preguntar"
+    assert b03.forecast(6241, cap_h=26)["verdict"] == "parar"
+    # el corte por 35 € va primero: 35,01 € en total
+    base = b03.forecast(2867.7, epochs_done=1, spent_eur=0.0, cap_h=26)["eur_total"]
+    over = b03.forecast(2867.7, epochs_done=1, spent_eur=round(35.01 - base, 2), cap_h=26)
+    assert over["verdict"] == "parar" and "35" in over["reason"]
+
+
+def test_sc_rp11_la_orden_usa_26_h_por_defecto(capsys):
+    assert cli.main(["bench", "b03", "forecast", "--seconds", "2867.7", "--spent-eur", "1.61"]) == 0
+    out = capsys.readouterr().out
+    assert "26 h" in out and out.startswith("veredicto: seguir")
+    assert cli.main(["bench", "b03", "forecast", "--seconds", "2867.7", "--spent-eur", "1.61", "--cap-h", "12"]) == 0
+    assert capsys.readouterr().out.startswith("veredicto: preguntar")
