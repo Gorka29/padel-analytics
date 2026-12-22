@@ -659,7 +659,7 @@ def run_train(
     torch.manual_seed(seed)
     net = build_net(spec).to(device)
     ema = None
-    if spec.kind == "yolo":
+    if ball_loop.uses_ema(spec.kind):  # T-286: YOLO ya no (ADR-039, enmienda)
         from ultralytics.utils.torch_utils import ModelEMA  # perezoso
 
         ema = ModelEMA(net)
@@ -682,7 +682,7 @@ def run_train(
         state.update(batch=batch, effective_batch=effective_batch, probe_rule=probe_info.get("rule"))
     commit = git_commit()
     params = {"model": spec.name, "fold": fold, "clip": clip, "host": host, "gpu": gpu_name, "batch": batch, "effective_batch": effective_batch,
-              "probe_rule": probe_info.get("rule"), "seed": seed, "max_epochs": max_epochs,
+              "probe_rule": probe_info.get("rule"), "seed": seed, "max_epochs": max_epochs, "ema": ema is not None,
               "patience": patience, "lr": LR[spec.kind], "weight_decay": WEIGHT_DECAY, "amp": amp,
               "n_train": len(train_idx), "n_val": len(val_windows), "commit": commit}
     ml: Any = _MlflowRun(data, state.get("mlflow_run_id"), f"{fold}-{spec.dirname}-s{seed}", params,
@@ -706,7 +706,7 @@ def run_train(
             "device": probe_info.get("device") or gpu_name, "host": host, "cache_sha256": cache.sha256(), "mlflow_run_id": state["mlflow_run_id"],
             "wall_minutes": round(state["wall_s"] / 60.0, 2), "gt_sha256": gt.sha256, "commit": commit,
             "cuts": cache.cuts, "max_epochs": max_epochs, "patience": patience,
-            "stop_reason": state.get("stop_reason"), "val_collapse": state.get("val_collapse"),
+            "stop_reason": state.get("stop_reason"), "val_collapse": state.get("val_collapse"), "ema": ema is not None,
             **b03.wall_cap_facts(fold, spec.name),
         }
 

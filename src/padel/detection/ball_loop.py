@@ -235,3 +235,12 @@ def train_exit_code(doc: dict[str, Any]) -> int:
     if doc.get("status") == "partial":
         return EXIT_PARTIAL
     return EXIT_COLLAPSE if doc.get("val_collapse") else 0
+
+
+def uses_ema(kind: str) -> bool:
+    """¿Se evalúa, elige y exporta con una media móvil (EMA) de los pesos? Ninguno de los tipos la usa.
+
+    YOLO la tenía en la receta de ADR-039, pero con ella `yolo11s@1280` en FM se vació en las épocas 10 a 12 mientras los
+    pesos del modelo seguían en 0,875 (T-286, `benchmarks/b03/diagnose_fm-yolo11s1280-s0.json`). Para revertir: que
+    devuelva `True` para `"yolo"`."""
+    return False

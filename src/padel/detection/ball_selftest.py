@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from padel.detection import st_io
+from padel.detection import ball_loop, st_io
 from padel.detection.ball_models import Spec, build_net, n_params
 
 SRC = (1920, 1080)
@@ -182,7 +182,7 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "y
         torch.manual_seed(0)
         net = build_net(spec).to(device).train()
         ema = None
-        if kind == "yolo":
+        if ball_loop.uses_ema(kind):
             from ultralytics.utils.torch_utils import ModelEMA
 
             ema = ModelEMA(net)

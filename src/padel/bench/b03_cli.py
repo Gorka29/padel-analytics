@@ -178,7 +178,7 @@ def score(a: argparse.Namespace) -> int:
         "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",
                                                  "weights_sha256", "cache_sha256", "train_indices_sha256",
                                                  "mlflow_run_id", "seed", "wall_minutes", "status", "stop_reason", "host", "device",
-                                                 "wall_cap_h", "wall_cap_default_h", "wall_cap_reason", "val_collapse")},
+                                                 "wall_cap_h", "wall_cap_default_h", "wall_cap_reason", "val_collapse", "ema")},
         "latency_ms": latency, "vram_inference": vram,
         "gt": {"version": a.gt_version, "test_sha256": test_gt.sha256, "val_sha256": val_gt.sha256,
                "test_counts": test_gt.recount(int(test_h["n_frames"])), "val_counts": val_gt.recount(n_train)},

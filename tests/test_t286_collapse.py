@@ -258,3 +258,20 @@ def test_diagnose_el_job_por_defecto_es_el_de_make_plans_y_las_utilidades_son_pu
          "ema.a.bn.running_var": np.array([9.0e9]), "m.c.weight": np.array([1e9])}
     top = dg.top_running_var(t, "m.", k=3)
     assert [d["name"] for d in top] == ["a.bn.running_var", "b.running_var"] and top[0]["max"] == 26372.0
+
+
+# --- SC-M1 ---------------------------------------------------------------------------------------------------------
+def test_sc_m1_ningun_tipo_de_modelo_usa_ema_y_el_codigo_de_entrenamiento_la_consulta():
+    import inspect
+
+    from padel.detection import ball_loop, ball_selftest, ball_train
+    from padel.detection.ball_models import SPECS
+
+    assert len(SPECS) == 5
+    assert {s.kind for s in SPECS.values()} >= {"yolo", "wasb", "tracknetv2"}
+    assert [ball_loop.uses_ema(s.kind) for s in SPECS.values()] == [False] * 5
+    # ni `run_train` ni el autotest crean la EMA sin preguntar a `uses_ema` (antes lo hacían por `kind == "yolo"`)
+    for fn in (ball_train.run_train, ball_selftest.sc_gpu2):
+        src = inspect.getsource(fn)
+        assert "ModelEMA" in src and "uses_ema" in src
+        assert 'kind == "yolo":\n        from ultralytics.utils.torch_utils import ModelEMA' not in src
