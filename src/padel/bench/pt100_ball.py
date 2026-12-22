@@ -12,6 +12,7 @@ Sólo biblioteca estándar y numpy. Reglas (diseño T-140, «Datos»):
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,8 @@ from padel.bench.pt100 import EXPECTED_IMAGE_SIZE, frame_index
 
 POINT, EMPTY, AMBIGUOUS, UNLABELED = "point", "empty", "ambiguous", "unlabeled"
 MOVE_TOL_PX = 0.5  # un centro «se mueve» entre dos versiones si lo hace más que esto
+LABEL_RULE = "labeled-range/v1"  # tramo sin etiquetar de los extremos (T-290, ADR-039)
+LABEL_GAP = 900  # fotogramas seguidos sin caja (30 s a 30 fps) a partir de los cuales un extremo queda fuera
 
 
 @dataclass
@@ -125,6 +128,67 @@ def load_ball(path: str | Path) -> BallGT:
     )
     gt.counts = {**gt.recount(), "duplicates_resolved": duplicated, "images": len(images)}
     return gt
+
+
+@dataclass(frozen=True)
+class LabeledRange:
+    """Rango etiquetado `[start, stop)` de un clip de `n_frames` según `labeled-range/v1`.
+
+    `inside` y `outside` cuentan los fotogramas de dentro y de fuera por estado de `BallGT.states` (`unlabeled` = sin
+    imagen). `last_box` es el índice de la última caja (punto o ambiguo).
+    """
+
+    rule: str
+    gap: int
+    start: int
+    stop: int
+    n_frames: int
+    last_box: int
+    inside: dict[str, int]
+    outside: dict[str, int]
+
+    @property
+    def is_full(self) -> bool:
+        return self.start == 0 and self.stop == self.n_frames
+
+    def counts_by_state(self) -> dict[str, Any]:
+        """Recuentos del clip entero: `unlabeled` = sin imagen dentro del rango + todo lo de fuera. Suman `n_frames`."""
+        no_image, out = self.inside[UNLABELED], sum(self.outside.values())
+        return {
+            **{k: self.inside[k] for k in (POINT, EMPTY, AMBIGUOUS)},
+            UNLABELED: no_image + out,
+            "unlabeled_breakdown": {"no_image": no_image, "outside_range": out},
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start": self.start, "stop": self.stop, "n_frames": self.n_frames, "last_box": self.last_box,
+                "inside": dict(self.inside), "outside": dict(self.outside)}
+
+
+def labeled_range(gt: BallGT, n_frames: int) -> LabeledRange:
+    """Regla `labeled-range/v1`: sólo mira las etiquetas y la longitud del clip, nunca predicciones.
+
+    Con caja = punto o ambiguo; vacío y sin imagen = sin caja. Un extremo con `LABEL_GAP` o más fotogramas seguidos sin
+    caja queda fuera del rango. Un hueco interior así, un clip sin cajas o una caja fuera de `[0, n_frames)` → error.
+    """
+    n = int(n_frames)
+    boxes = sorted(set(gt.points) | set(gt.ambiguous))
+    if not boxes:
+        raise ValueError(f"{gt.name}: el clip no tiene ninguna caja de pelota")
+    first, last = boxes[0], boxes[-1]
+    if first < 0 or last >= n:
+        raise ValueError(f"{gt.name}: caja en el fotograma {last if last >= n else first}, fuera de [0, {n})")
+    for a, b in itertools.pairwise(boxes):
+        if b - a - 1 >= LABEL_GAP:
+            raise ValueError(f"{gt.name}: hueco interior de {b - a - 1} fotogramas sin caja, del {a + 1} al {b - 1} "
+                             f"(≥ {LABEL_GAP}): hay que mirarlo, {LABEL_RULE} no lo excluye")
+    start = first if first >= LABEL_GAP else 0
+    stop = last + 1 if n - 1 - last >= LABEL_GAP else n
+    inside = {k: 0 for k in (POINT, EMPTY, AMBIGUOUS, UNLABELED)}
+    outside = dict(inside)
+    for f, s in enumerate(gt.states(n)):
+        (inside if start <= f < stop else outside)[s] += 1
+    return LabeledRange(LABEL_RULE, LABEL_GAP, start, stop, n, last, inside, outside)
 
 
 def diff_ball(a: BallGT, b: BallGT) -> dict[str, Any]:
