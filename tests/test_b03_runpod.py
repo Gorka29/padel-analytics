@@ -343,10 +343,25 @@ def test_sc_rp3_runpod_copia_pesos_ficha_y_mlflow_a_la_salida(tmp_path):
 JOBS = sorted((ROOT / "benchmarks" / "b03" / "jobs").glob("*.json"))
 
 
-def test_sc_rp4_hay_los_cuatro_trabajos_del_pod():
-    assert [p.name for p in JOBS] == ["rp-rehearsal.json", "rp-selftest.json", "rp-setup.json", "rp-train.json"]
+def test_sc_rp4_hay_los_cinco_trabajos_del_pod():
+    assert [p.name for p in JOBS] == ["rp-rehearsal.json", "rp-selftest.json", "rp-setup.json", "rp-train-end.json",
+                                      "rp-train.json"]
     mins = {p.name: json.loads(p.read_text())["max_gpu_minutes"] for p in JOBS}
-    assert mins == {"rp-setup.json": 90, "rp-selftest.json": 20, "rp-rehearsal.json": 110, "rp-train.json": 660}
+    assert mins == {"rp-setup.json": 90, "rp-selftest.json": 20, "rp-rehearsal.json": 110, "rp-train.json": 660,
+                    "rp-train-end.json": 240}
+
+
+def test_sc_rp13_rp_train_end_es_el_mismo_plan_y_data_con_240_min():
+    end = json.loads((ROOT / "benchmarks/b03/jobs/rp-train-end.json").read_text())
+    full = json.loads((ROOT / "benchmarks/b03/jobs/rp-train.json").read_text())
+    assert end["retries"] == 0 and end["max_gpu_minutes"] == 240
+    assert end["command"][end["command"].index("--max-minutes") + 1] == "230"
+    for flag in ("--plan", "--data"):
+        assert end["command"][end["command"].index(flag) + 1] == full["command"][full["command"].index(flag) + 1]
+    assert end["command"][:5] == full["command"][:5]
+    from padel.gpuq.spec import validate_spec
+
+    assert validate_spec({**end, "commit": "0" * 40})["max_gpu_minutes"] == 240
 
 
 @pytest.mark.parametrize("path", JOBS, ids=lambda p: p.name)
