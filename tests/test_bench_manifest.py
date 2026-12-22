@@ -726,3 +726,99 @@ def test_status_checks_flags_null_video_even_with_phash(lab):
     man["phash"] = {"step": 1}  # manifiesto manipulado: declara pHash pero un clip no tiene vídeo
     checks = manm.status_checks(man, sp, root, ds)
     assert any("sin vídeo" in r and "FinalM_1" in r for r in checks["incomplete"])
+
+
+# ----------------------------------------------------------------- T-290: label_rule (SC-M1)
+
+# SHA-256 del manifiesto que escribía el código anterior a T-290 para las etiquetas de relleno de este test.
+REF_NO_RULE = "c8095eda7535abd6931b573ca5125f11c2f0c43f18ba61ca195d6fb96994a729"
+
+
+def _ball_coco(boxes, n):
+    images = [{"id": f + 1, "file_name": f"clip_{f:06d}.jpg", "width": 1920, "height": 1080} for f in range(n)]
+    anns = [{"id": k + 1, "image_id": f + 1, "category_id": 1, "bbox": [10, 10, 8, 8]} for k, f in enumerate(boxes)]
+    return json.dumps({"images": images, "annotations": anns, "categories": [{"id": 1, "name": "ball"}]})
+
+
+def _ruled_set(tmp, *, rule="labeled-range/v1", n=3000, m_boxes=None, kinds=("ball", "homography", "pose"), first=0):
+    """F con cajas hasta el final; M con cajas hasta el 1 999 de 3 000 (1 000 finales sin caja)."""
+    root = tmp / "ruled"
+    (root / "labels").mkdir(parents=True, exist_ok=True)
+    boxes = {"F": [*range(0, n, 60), n - 1], "M": m_boxes if m_boxes is not None else [*range(0, 1999, 60), 1999]}
+    clips = []
+    for cid, split in (("F", "train"), ("M", "test")):
+        labels = []
+        for kind in kinds:
+            text = _ball_coco(boxes[cid], n) if kind.endswith("ball") else json.dumps({"k": kind, "clip": cid})
+            (root / "labels" / f"{cid}_{kind}.json").write_text(text)
+            labels.append(f"labels/{cid}_{kind}.json")
+        clips.append({"id": cid, "unit": f"match-{cid}", "split": split, "frames": [first, n - 1], "video": None,
+                      "labels": labels})
+    spec = {"schema": manm.SPEC_SCHEMA, "set": "PT100-t-FM", "version": "v2", "split_unit": "match", "clips": clips}
+    if rule is not None:
+        spec["label_rule"] = rule
+    return root, write_spec(tmp / "ruled.json", spec)
+
+
+def test_sc_m1_sin_regla_los_bytes_son_los_de_antes(tmp_path):
+    root = tmp_path / "data"
+    (root / "labels").mkdir(parents=True)
+    clips = []
+    for cid, split in (("F", "train"), ("M", "test")):
+        for kind in ("ball", "homography", "pose"):
+            (root / "labels" / f"{cid}_{kind}.json").write_text(json.dumps({"k": kind, "clip": cid}))
+        clips.append({"id": cid, "unit": f"match-{cid}", "split": split, "frames": [0, 99], "video": None,
+                      "labels": [f"labels/{cid}_{k}.json" for k in ("ball", "homography", "pose")]})
+    sp = write_spec(tmp_path / "s.json", {"schema": manm.SPEC_SCHEMA, "set": "PT100-t-FM", "version": "v1",
+                                          "split_unit": "match", "clips": clips})
+    assert freeze_cli(sp, root, tmp_path / "o", "--no-phash") == 0
+    data = (tmp_path / "o" / "PT100-t-FM@v1.json").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == REF_NO_RULE
+    assert verify_cli(tmp_path / "o" / "PT100-t-FM@v1.json", sp, root) == 0
+
+
+def test_sc_m1_con_regla_rango_correcto_e_idempotente(tmp_path):
+    root, sp = _ruled_set(tmp_path)
+    assert freeze_cli(sp, root, tmp_path / "o", "--no-phash") == 0
+    path = tmp_path / "o" / "PT100-t-FM@v2.json"
+    first = path.read_bytes()
+    man = json.loads(first)
+    assert man["label_rule"] == {"name": "labeled-range/v1", "gap": 900}
+    assert {c["id"]: c["labeled_range"] for c in man["clips"]} == {"F": [0, 3000], "M": [0, 2000]}
+    assert freeze_cli(sp, root, tmp_path / "o", "--no-phash") == 0 and path.read_bytes() == first
+    assert verify_cli(path, sp, root) == 0
+
+
+@pytest.mark.parametrize("change, want", [("range", "labeled_range cambiado"), ("gap", "label_rule"),
+                                          ("gt", "labeled_range cambiado"), ("norule", "label_rule")])
+def test_sc_m1_verify_detecta_rango_gap_o_gt_cambiados(tmp_path, capsys, change, want):
+    root, sp = _ruled_set(tmp_path)
+    assert freeze_cli(sp, root, tmp_path / "o", "--no-phash") == 0
+    path = tmp_path / "o" / "PT100-t-FM@v2.json"
+    man = json.loads(path.read_text())
+    if change == "range":
+        man["clips"][1]["labeled_range"] = [0, 2001]
+    elif change == "gap":
+        man["label_rule"]["gap"] = 901
+    elif change == "norule":
+        del man["label_rule"]
+    else:
+        (root / "labels" / "M_ball.json").write_text(_ball_coco([*range(0, 2099, 60), 2099], 3000))
+    path.write_text(json.dumps(man))
+    capsys.readouterr()
+    assert verify_cli(path, sp, root) == 1
+    assert want in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("kw, motivo", [
+    ({"kinds": ("ball", "extra_ball", "pose")}, "exactamente una"),
+    ({"kinds": ("homography", "pose")}, "exactamente una"),
+    ({"first": 1}, "empezar en 0"),
+    ({"rule": "labeled-range/v2"}, "desconocida"),
+    ({"m_boxes": [0, 950, 2000, 2999]}, "hueco interior"),
+])
+def test_sc_m1_spec_mala_codigo_2_sin_fichero(tmp_path, capsys, kw, motivo):
+    root, sp = _ruled_set(tmp_path, **kw)
+    assert freeze_cli(sp, root, tmp_path / "o", "--no-phash") == 2
+    assert motivo in capsys.readouterr().err
+    assert not (tmp_path / "o").exists() or not list((tmp_path / "o").iterdir())
