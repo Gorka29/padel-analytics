@@ -6,6 +6,8 @@ la regla). Cada paso es el argv de un subcomando de `padel bench b03` sin el pre
 
 Un modelo, un host (`b03.TRAIN_HOST`): `fm.json` y `mf.json` llevan los modelos que se entrenan en la 3080; `fm-runpod.json`
 (`fm-rp1`) entrena `wasb@576x1024` de FM en RunPod, y `fm-w576-eval.json` (`fm-w576-r1`) lo evalúa en la 3080.
+
+`mf.json`: pliegue MF descartado por el usuario el 2026-12-22; no se lanza.
 """
 
 from __future__ import annotations
