@@ -3107,7 +3107,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan.
   Motivo: T-263 (juez del saque) y T-022 (fin de punto) sólo están medidos en `padel.sim`. Cerca de la línea unos
   centímetros cambian la llamada, y el fondo lejano tiene pocos píxeles de pelota. Hay que saber cuánto se equivocan con
-  el detector real de B-03 (T-140; el mejor hoy es `tracknetv2bg@288x512`, F1 0,917 en `FinalM_1`, PR #228 sin mergear).
+  el detector real de B-03: el mejor modelo que deje T-140 cuando cierre (PR #228 sin mergear), con su commit y su
+  run de MLflow citados en el diario.
   Datos: `FinalM_1` de PadelTracker100, el pliegue de test de B-03 (el detector se entrenó en `FinalF_1`, que no se usa
   aquí), con su `H` única por clip (T-234). PT100 no trae botes (`DATASET_INVENTORY.md`, hallazgo 1), así que la verdad
   se etiqueta a mano sobre los fotogramas; el TL decide en el diseño si parte de candidatos derivados de la GT de pelota
@@ -3119,8 +3120,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   detector sobre `FinalM_1` se hacen (o se reutilizan, si T-140 las dejó con su commit y SHA-256) en `pc3080`
   (ADR-032), sin GPU en la nube. La llamada «pelota fuera» de T-022 no es llamada de línea (la pelota sale por encima de
   la pared, ver la reformulación de T-263): aquí sólo se mide la localización de botes y el juez del saque.
-  Criterio propuesto, que se afina al darla de alta:
-  1. **Conjunto etiquetado** en `FinalM_1`: ≥ 100 botes en el suelo con su fotograma y su píxel de contacto, ≥ 30 en
+  Criterio (el PO puede afinarlo en el groom):
+  1. **Conjunto etiquetado** en `FinalM_1` (el clip entero; el diario da cuántos de cada mínimo caen dentro y fuera
+     del tramo con GT de pelota, fotogramas [0, 21473), regla `labeled-range/v1` de T-140): ≥ 100 botes en el suelo con su fotograma y su píxel de contacto, ≥ 30 en
      cada mitad (cercana y lejana a la cámara), y entre ellos ≥ 40 primeros botes de saque con la llamada «dentro» o
      «fuera» decidida por la persona mirando la línea en el fotograma (los que no se puedan decidir a ojo se cuentan
      aparte como «indecidible» y no entran en el porcentaje de error). La posición verdadera en pista es el píxel
@@ -3131,7 +3133,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      cm, mediana y p90, por separado en la mitad cercana y en la lejana; recall de botes (etiquetados con un bote
      detectado a ≤ 0,2 s, el TL fija el emparejamiento en el diseño antes de medir) y botes falsos por minuto de juego.
      Se anota también el mismo error usando la GT de pelota de PT100 en lugar del detector, para separar lo que pone el
-     detector de lo que pone el localizador.
+     detector de lo que pone el localizador: sólo sobre los botes etiquetados en [0, 21473), donde termina la GT de
+     pelota de `FinalM_1` (fotograma 21472, 11,93 min, `DATASET_INVENTORY.md`), con su denominador; fuera de ese
+     tramo no hay comparación con la GT. Las cifras del detector se dan en los dos tramos por separado ([0, 21473) y
+     el resto), cada una con su denominador, además del total.
   3. **Juez del saque** (T-263, con sus bandas versionadas sin tocar) sobre los saques etiquetados: porcentaje de
      llamadas firmes equivocadas sobre las firmes, porcentaje de «dudoso» y de «sin datos» sobre los saques que pasan
      la red, cada cifra con su denominador y por mitad; cada firme equivocada con su fotograma (número, no imagen) y su
