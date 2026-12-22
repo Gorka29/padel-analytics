@@ -3102,11 +3102,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
   línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
   sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
-  **Pendiente de alta (PO, 2026-12-22, decisión del usuario en el chat): T-288 — Juez de línea del saque y
-  localización de botes medidos en vídeo real con botes etiquetados** (deps: T-263, T-022, T-140) #gpu #data. Sin
-  casilla hasta que tenga su clave de Jira en `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`); la crea el
-  usuario y se registra con `jira_sync.py record T-288 SCRUM-NN`. Fuera del sprint 25 (vence hoy y T-140 sigue sin
-  mergear): con la clave y T-140 en `[x]`, entra en el siguiente plan.
+- [ ] T-288 — Juez de línea del saque y localización de botes medidos en vídeo real con botes etiquetados (deps: T-263, T-022, T-140) #gpu #data
+  Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-172 creada con su visto bueno). Fuera del
+  sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan.
   Motivo: T-263 (juez del saque) y T-022 (fin de punto) sólo están medidos en `padel.sim`. Cerca de la línea unos
   centímetros cambian la llamada, y el fondo lejano tiene pocos píxeles de pelota. Hay que saber cuánto se equivocan con
   el detector real de B-03 (T-140; el mejor hoy es `tracknetv2bg@288x512`, F1 0,917 en `FinalM_1`, PR #228 sin mergear).
