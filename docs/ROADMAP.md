@@ -509,6 +509,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (7) Con P1 o P2 sin descriptor en `meet_and_stop` (0–19, 2 px): `origen` ≤ geometría en cada semilla (hoy la
     semilla 1 con P1 da 76 frente a 66), sin que la suma suba de 600 / 532.
     En todos, (SE), y el test de limitación conocida de cada punto que se arregle se invierte.
+    **Precisión de T-250 y T-251 (PO, groom del 2026-12-22, fila 22b).** Las cifras de arriba (los 78 de F4, los 76
+    frente a 66 de la semilla 1 y la suma 600 / 532) son de `main` del 2026-12-11. Desde entonces T-247, T-248, T-249 y
+    T-253 a T-255 han cambiado el tracker; T-259 dejó `swap_geo` apagada. Antes de tocar nada, el diario repite esas
+    medidas en `main` al partir con las mismas órdenes y da el SHA del commit. Los umbrales se aplican a esa medida:
+    «de 78 a 0» se lee como «a 0»; «≤ geometría» compara con la geometría de `main` al partir; y «sin que la suma suba»
+    también compara con `main` al partir. Si un punto ya no falla en `main` al partir, esa medida lo descarta: el diario
+    la cita y ese punto se da por cubierto sin arreglo. Lo mismo vale para el escenario de (a) de T-250.
 - [x] T-247 — Tracker con apariencia: neutralidad entre compañeros parados juntos (punto (13) de T-243) (deps: T-002)
   Alta (PO, 2026-12-11, SCRUM-141). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
@@ -1534,6 +1541,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de B-03 (el código de entrenamiento entra en `main` con ellas); no depende de T-289. Donde (d) dice «el informe de
   B-03», es el de T-289: si T-289 ya lo escribió, la fila de YOLO se sustituye allí; si no, T-289 toma la de T-286.
   Sin otros cambios en el criterio.
+  **Groom (PO, 2026-12-22, fila 22b): no se parte ni se toca.** T-286 sólo espera a que se mergee T-140 (PR #228,
+  con los checks en marcha y QA pendiente), porque el código que arregla sólo está en esa rama. No espera a una
+  persona. En cuanto T-140 esté `[x]` en `main`, es elegible con `--allow gpu,data`. (b) y (c) se prueban en el gate
+  sin el PC; (a) y (d) necesitan `pc3080`. Partir (c) en otra tarea no adelanta nada: también toca código de esa rama
+  y, además, necesitaría una clave de Jira.
 - [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM y MF, PadelVic e informe (deps: T-140) #gpu #data
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
@@ -3317,6 +3329,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (sus dependencias están en `[x]`). Lo único que les falta es la clave de Jira: con ella en `docs/harness/jira_map.json`
   (`jira_sync.py record T-XXX SCRUM-NN`), pasan a su línea con casilla y entran en la siguiente ampliación o plan, primero
   T-281 y después T-279.
+  **Groom (PO, 2026-12-22, fila 22b): sigue igual, y se suman T-250 y T-251.** En el backlog no queda ninguna tarea con
+  casilla que el equipo pueda empezar. En el sprint 25 sólo quedan abiertas T-140, con el PR #228 en vuelo, y T-286, que
+  va detrás de ella. Las demás `[ ]` esperan a una persona, a GPU o a una dependencia sin hacer (T-241, T-047 y T-052).
+  El trabajo de CPU con las dependencias en `[x]` y el criterio ya medible son cuatro tareas sin casilla. Sólo les falta
+  la clave de Jira, que crea el usuario. En este orden: **T-281** (clasificación semanal, deps T-265 y T-267),
+  **T-279** (gesto de brazos en V en `padel.sim`, deps T-020, T-022, T-026 y T-264), **T-250** y **T-251** (tracker con
+  apariencia, deps T-002, en las notas de T-243 con la precisión del 2026-12-22). Las cuatro van en ficheros distintos
+  y pueden ir en paralelo: T-281 en un módulo nuevo de `analytics`; T-279 en otro módulo nuevo y en `sim.py`; T-250
+  y T-251 en el tracker y sus tests, y el TL decide si esas dos van en serie. Con su clave, cada una pasa a su línea con casilla en
+  el mismo PR que la registre. Entran en el plan del sprint 26 o, si el sprint sigue abierto, en la siguiente ampliación.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
