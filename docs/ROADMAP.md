@@ -1452,7 +1452,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (1) gate verde (`pytest -m "not gpu and not e2e"`, `ruff check src tests scripts/harness scripts/pipeline`) con los
   escenarios de CPU del diseño `docs/designs/T-140.md` en verde, cada uno con su test nombrado en el diario: SC-H1,
   SC-G2, SC-H2, SC-S1, SC-D1–SC-D3, SC-A1, SC-C2, SC-M1, SC-T1, SC-V1, SC-B1, SC-W1, SC-C1, SC-L1, SC-R1, SC-K1–SC-K6,
-  SC-X1–SC-X6, SC-Y1–SC-Y4 y SC-RP1–SC-RP7; tests nuevos < 30 s y sin cambios en `[project.dependencies]`;
+  SC-X1–SC-X6, SC-Y1–SC-Y4, SC-RP1–SC-RP7 y SC-RP10–SC-RP13; tests nuevos < 30 s y sin cambios en
+  `[project.dependencies]`. SC-RP10–SC-RP13 son de la **sexta enmienda** del diseño (decisión del usuario en el chat del
+  2026-12-22, `HUMAN-DECISION` en #228 sobre ea75ca9: ampliar a 30 épocas `wasb@576x1024` en FM): RP8, tope de reloj por
+  (pliegue, modelo) en la tabla `b03.WALL_CAP`, 26 h sólo para `("FM", "wasb@576x1024")` y `WALL_CAP_DEFAULT_H` = 12 h
+  para todos los demás, sin `MAX_WALL_H` en `ball_train` (SC-RP10), `forecast` con el tope del modelo (SC-RP11) y
+  `facts.training` de `score` con los campos del tope (SC-RP12); RP9, `benchmarks/b03/jobs/rp-train-end.json` con
+  `max_gpu_minutes` 240, `--max-minutes` 230, `retries` 0 y el mismo plan y `--data` que `rp-train.json` (SC-RP13);
   (2) **tandas en el PC**: `padel bench b03 batch` con `run_step` y reloj falsos cumple SC-K1–SC-K6 y SC-X6, y los planes
   versionados (`fm.json`, `mf.json`, `pv.json`, `fm-runpod.json`) pasan su validación (SC-K5, SC-RP1);
   (3) **ruta RunPod**: `b03 pod-setup` (SC-RP5), los `job.json` de `gpuq` (SC-RP3, SC-RP4) y `train --host` (SC-RP2), con
@@ -1462,11 +1468,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (`b03 pod-send-labels` con `ssh` y `rsync` falsos, RP3c), y entran en (1) con su test nombrado en el diario. El TL los
   amplía en el diseño con los dos casos que aún no cubren, destino con `..` y volumen lleno, cada uno con código
   distinto de 0, sin fichero final ni `.part`; QA comprueba los de SC-RP5b y SC-RP9 más esos dos con transporte falso;
-  (5) **previsión de costes**: `b03.forecast` cumple SC-RP6 tal cual (seguir, preguntar, parar y el tope de 35 €);
+  (5) **previsión de costes**: `b03.forecast` cumple SC-RP6 tal cual, con el tope por defecto de 12 h (umbrales 1 440 y
+  2 880 s; seguir, preguntar, parar y el tope de 35 €), y SC-RP11 con `cap_h` = 26 (`S` = 2 867,7 s tras 1 época y
+  1,61 € gastados: seguir, 30 épocas previstas, 19,64 € restantes y 21,25 € en total; `S` = 3 120 s seguir y 3 121 s
+  preguntar; gasto que lleva a 35,01 € parar; `b03 forecast --seconds 2867.7 --spent-eur 1.61` imprime «26 h» y
+  «seguir»);
   (6) ningún número de benchmark se presenta como resultado: el diario `docs/progress/T-140.md` deja escrito qué cifras
   medidas existen hasta hoy (`fm-r2`, `selftest_20261220.json` con SC-GPU2 por debajo de 0,95) con su fuente y que su
   cierre es de T-289; pasan a T-289 las tareas del diseño que ejecutan o informan: 12 (tanda `fm.json`), 12e, 13, 14
-  y 15, y RP6 y RP7 (uso del pod para `wasb@576x1024` y su evaluación en el PC);
+  y 15, y RP6 y RP7 (uso del pod para `wasb@576x1024` y su evaluación en el PC; el envío de trabajos al pod después de
+  `rp-train.json` sigue las condiciones de T-289 (2b));
   (7) los tests que ya existen no se relajan, saltan ni marcan `xfail`.
   **Lo decide el TL:** si las tareas 12a, 12b, 12c, 12d y 12g del diseño (rango etiquetado en `score`; `train` y
   `predict --split val` con el rango y `labeled_range` en `train_status.json`; copia de ficheros en la carpeta del
@@ -1528,7 +1539,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
   hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
   bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12, 12e, la
-  parte real de 12f, 13, 14 y 15, y RP6 y RP7: uso del pod y evaluación de `wasb@576x1024` en el PC; y 12a, 12b, 12c,
+  parte real de 12f, 13, 14 y 15, y RP6 y RP7: uso del pod, con las condiciones de envío de (2b), y evaluación de
+  `wasb@576x1024` en el PC con el tope de 26 h de la sexta enmienda; y 12a, 12b, 12c,
   12d y 12g si el TL las pasa aquí). Criterio:
   (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
   GT elegida y su motivo; si no pasan, `[~]` sin entrenar.
@@ -1537,11 +1549,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   3, reanudación hasta la 4) pasa con pesos iguales a 1e-6. El JSON del selftest se cita con su commit. Si SC-GPU2 no
   llega a 0,95, el diario da la cifra por modelo y la tarea queda `[~]`: no se baja el umbral. Ninguna tanda sigue con el
   código de cortes a mitad de época sin SC-GPU4 aprobado.
+  (2b) **Trabajos del pod tras `rp-train.json`** (sexta enmienda del diseño de T-140, 30 épocas de `wasb@576x1024` en FM):
+  el trabajo que sigue al `rp-train.json` en marcha (otro `rp-train.json` y luego `rp-train-end.json`) sólo se envía con
+  un commit que contenga RP8 (eea5389), comprobado con `git merge-base --is-ancestor eea5389 <commit del trabajo>`
+  (código 0); y antes de enviarlo, el `train_status.json` del pod del trabajo anterior tiene `status` `partial` y
+  `stop_reason` nulo, no `complete`. Si sale `complete` (p. ej. con «tope de 12 h»), no se envía nada y se pregunta al
+  TL. El diario cita, por trabajo enviado, su commit, la salida de la comprobación y el `status` leído.
   (3) **FM (SC-P1–SC-P3, SC-P1b, SC-P2b):** un fichero de resultado por candidato del diseño («Candidatos») y selección
   (`raw` y `tracker`), con `labeled_range`, IC95, filas estricta y laxa, latencia y VRAM; la repuntuación de WASB 288×512
   da exactamente los recuentos de SC-P2b. Un candidato que no se pueda medir sin gasto aprobado sale como «no medido»
   con su motivo, nunca con cifras estimadas. La fila de YOLO es la de T-286 si está hecha; si no, va marcada provisional
-  citando T-286.
+  citando T-286. La fila de `wasb@576x1024` en FM declara en `facts.training` el tope ampliado: `wall_cap_h` 26,
+  `wall_cap_default_h` 12, `wall_cap_reason` no vacío, `host` `runpod` y `stop_reason` (de su `train_status.json`, nunca
+  rellenados a mano); las demás filas llevan `wall_cap_h` 12 y `wall_cap_reason` nulo (o `null` en los tres si su
+  `train_status.json` es anterior a RP8). El informe (6) lleva, bajo la tabla por modelo, la frase fija «RTX 4090 con
+  tope de 26 h, ampliado de 12 h por decisión del usuario» y, si algún modelo paró por tope, lo dice con sus épocas.
   (4) **MF (SC-P4):** lo mismo con MF@v1, con `labeled_range` `[0, 21473)`, los 5 bloques de validación y 13 058 ventanas
   de entrenamiento (13 114 ejemplos en YOLO) en `train_status.json`. No se lanza sin el rango etiquetado en `score`,
   `train` y `predict` en `main` (12a–12c).
