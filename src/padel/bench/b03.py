@@ -25,6 +25,15 @@ VALIDATION_NOTE = (
     "validación: bloques del partido de entrenamiento (separados por huecos); test: otro partido; "
     "el test no se usa para elegir época, umbral ni constante."
 )
+# Rótulos de alcance y nota fija de la regla `labeled-range/v1` (T-290)
+SCOPE_RANGE = "rango etiquetado"
+SCOPE_FULL = "clip entero, sin labeled-range/v1"
+DECISION_NOTE = (
+    "La regla labeled-range/v1 se fijó después de ver la primera nota de test (WASB 288×512 en todo el clip) y la sube. "
+    "Sale sólo de las etiquetas y da lo mismo con cualquier modelo; no toca pesos, época, umbral ni tracker, elegidos "
+    "en el partido de entrenamiento, cuyo rango es el clip entero; se aplica a todos los modelos y la nota del clip "
+    "entero se sigue publicando. No arregla las pelotas sin etiquetar de los fotogramas vacíos del rango."
+)
 
 # --- validación (D2) ----------------------------------------------------------------------------------------------
 N_VAL_BLOCKS = 5
@@ -36,11 +45,12 @@ PRECISION_LAX = 0.80
 
 
 def validation_blocks(
-    n: int, n_blocks: int = N_VAL_BLOCKS, block: int = VAL_BLOCK, gap: int = VAL_GAP
+    n: int, n_blocks: int = N_VAL_BLOCKS, block: int = VAL_BLOCK, gap: int = VAL_GAP, start: int = 0
 ) -> dict[str, list[tuple[int, int]]]:
     """Bloques de validación `[ini, fin)` centrados en `(k + ½)·n/n_blocks` y huecos a cada lado. Determinista.
 
-    Devuelve `val` y `gaps` (fuera de entrenamiento y de validación). Los huecos se recortan a `[0, n)`.
+    Devuelve `val` y `gaps` (fuera de entrenamiento y de validación). Los huecos se recortan a `[0, n)`. Con `start`,
+    `n` es la longitud del rango etiquetado y todos los índices salen desplazados en `start`.
     """
     if n <= 0 or n_blocks <= 0 or block <= 0 or gap < 0:
         raise ValueError("n, n_blocks y block deben ser > 0 y gap ≥ 0")
@@ -57,10 +67,10 @@ def validation_blocks(
         val.append((a, b))
         gaps.append((a - gap, a))
         gaps.append((b, b + gap))
-    return {"val": val, "gaps": gaps}
+    return {k: [(a + start, b + start) for a, b in v] for k, v in (("val", val), ("gaps", gaps))}
 
 
-def split_indices(n: int, **kw) -> tuple[np.ndarray, np.ndarray]:
+def split_indices(n: int, start: int = 0, **kw) -> tuple[np.ndarray, np.ndarray]:
     """(índices de entrenamiento, de validación): todo salvo validación y huecos / los bloques de validación."""
     vb = validation_blocks(n, **kw)
     role = np.zeros(n, dtype=np.int8)  # 0 entrenamiento, 1 validación, 2 hueco
@@ -68,7 +78,48 @@ def split_indices(n: int, **kw) -> tuple[np.ndarray, np.ndarray]:
         role[a:b] = 2
     for a, b in vb["val"]:
         role[a:b] = 1
-    return np.flatnonzero(role == 0), np.flatnonzero(role == 1)
+    return np.flatnonzero(role == 0) + start, np.flatnonzero(role == 1) + start
+
+
+def train_val_indices(
+    labeled: Any, *, window: np.ndarray, usable: np.ndarray, temporal: bool = True
+) -> tuple[list[tuple[int, int]], np.ndarray, np.ndarray]:
+    """(bloques de validación, índices de entrenamiento, de validación) dentro del rango etiquetado (T-290).
+
+    `window` y `usable` son máscaras de todo el clip. Un índice de entrenamiento tiene ventana completa, es utilizable
+    y, si el modelo es `temporal`, `t−1` y `t+1` son utilizables y están **dentro** del rango. Los de validación son los
+    de los bloques, sin filtrar (la huella que guarda `train_status.json`).
+    """
+    a, b = labeled.start, labeled.stop
+    blocks = validation_blocks(b - a, start=a)["val"]
+    train, val = split_indices(b - a, start=a)
+
+    def ok(t: int) -> bool:
+        if not (window[t] and usable[t]):
+            return False
+        return not temporal or (t - 1 >= a and t + 1 < b and bool(usable[t - 1]) and bool(usable[t + 1]))
+
+    return blocks, np.array([t for t in train if ok(t)], dtype=np.int64), val
+
+
+def index_fingerprint_verdict(saved: str | None, expected: str, labeled: Any) -> None:
+    """Huella de validación guardada frente a la que toca (SC-E6): igual → sigue; distinta → `ValueError`; ausente →
+    sigue sólo si el rango etiquetado es el clip entero (entonces es la de siempre)."""
+    if saved is None:
+        if not labeled.is_full:
+            raise ValueError(f"no hay huella de validación y el rango etiquetado [{labeled.start}, {labeled.stop}) no es "
+                             f"el clip entero ({labeled.n_frames} fotogramas)")
+        return
+    if saved != expected:
+        raise ValueError(f"los índices de validación de train_status ({saved[:12]}…) no son los de `validation_blocks` "
+                         f"sobre el rango etiquetado ({expected[:12]}…)")
+
+
+def require_full_labels(labeled: Any, clip: str) -> None:
+    """`train` y `predict --split val` sólo aceptan un clip cuyo rango etiquetado es el clip entero (T-290)."""
+    if not labeled.is_full:
+        raise ValueError(f"{clip}: el rango etiquetado ({labeled.rule}) es [{labeled.start}, {labeled.stop}) de "
+                         f"{labeled.n_frames} fotogramas: entrenar o validar metería fotogramas sin etiquetar")
 
 
 def assert_train_clips(split_of: dict[str, str], clips: Sequence[str]) -> None:

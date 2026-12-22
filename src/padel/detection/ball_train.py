@@ -857,6 +857,7 @@ def cmd_train(a) -> int:
     spec = get_spec(a.model)
     host = b03.check_train_host(a.fold, spec.name, getattr(a, "host", None))  # antes de leer ningún dato
     gt = pt100_ball.load_ball(a.gt)
+    b03.require_full_labels(pt100_ball.labeled_range(gt, gt.hi + 1), a.clip)  # antes de leer caché o pesos
     check = json.loads(Path(a.gt_check).read_text(encoding="utf-8"))
     doc = run_train(spec, data=a.data, out=a.out, fold=a.fold, clip=a.clip, gt_path=a.gt, gt_check=check,
                     manifest_path=a.manifest, seed=a.seed, resume=a.resume, deadline=_deadline(a),

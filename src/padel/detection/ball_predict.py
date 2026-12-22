@@ -376,8 +376,10 @@ def cmd_predict(a) -> int:
     from padel.detection import ball_train as bt
 
     spec = bt.get_spec(a.model)
-    cache = Cache.load(a.data, a.clip)
     gt = pt100_ball.load_ball(a.gt)
+    if a.split == "val":  # antes de leer caché o pesos
+        b03.require_full_labels(pt100_ball.labeled_range(gt, gt.hi + 1), a.clip)
+    cache = Cache.load(a.data, a.clip)
     check = _json.loads(Path(a.gt_check).read_text(encoding="utf-8"))
     r.require_gt_check(check, video_sha256=cache.index["video_sha256"], gt_sha256=gt.sha256)
     device = pick_device()
