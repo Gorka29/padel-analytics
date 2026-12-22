@@ -178,7 +178,7 @@ def score(a: argparse.Namespace) -> int:
         "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",
                                                  "weights_sha256", "cache_sha256", "train_indices_sha256",
                                                  "mlflow_run_id", "seed", "wall_minutes", "status", "stop_reason", "host", "device",
-                                                 "wall_cap_h", "wall_cap_default_h", "wall_cap_reason")},
+                                                 "wall_cap_h", "wall_cap_default_h", "wall_cap_reason", "val_collapse")},
         "latency_ms": latency, "vram_inference": vram,
         "gt": {"version": a.gt_version, "test_sha256": test_gt.sha256, "val_sha256": val_gt.sha256,
                "test_counts": test_gt.recount(int(test_h["n_frames"])), "val_counts": val_gt.recount(n_train)},
@@ -242,6 +242,16 @@ def _batch_cmd(a: argparse.Namespace) -> int:
         print(f"error: falta --out y no hay {OUTPUT_ENV}", file=sys.stderr)
         return EXIT_BAD
     return b03_batch.run_batch(a.plan, a.data, out, a.max_minutes)
+
+
+def _reset_job_cmd(a: argparse.Namespace) -> int:
+    from padel.bench import b03_batch  # stdlib + `ball_train` sin torch; 0 o 2
+
+    out = resolve_out(a.out)
+    if out is None:
+        print(f"error: falta --out y no hay {OUTPUT_ENV}", file=sys.stderr)
+        return EXIT_BAD
+    return b03_batch.reset_job(a.plan, a.job, a.data, out, a.reason)
 
 
 def _forecast_cmd(a: argparse.Namespace) -> int:
@@ -331,6 +341,13 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--workers", type=int, default=4)
     r.set_defaults(func=_gpu_cmd("ball_predict", "cmd_predict"))
+    dg = sub.add_parser("diagnose", help="T-286: ¿por qué se vacía la validación? seis combinaciones modelo/EMA × FP16/FP32 "
+                                         "sobre la validación del partido de entrenamiento (sólo lee)")
+    common(dg, "model", "fold", "clip", "gt", "gt-check", "data", "out", "test-clip")
+    dg.add_argument("--seed", type=int, default=0)
+    dg.add_argument("--workers", type=int)
+    dg.add_argument("--job", help="id del trabajo del plan (nombre de `diagnose_<job>.json`); por defecto el de make_plans")
+    dg.set_defaults(func=_gpu_cmd("ball_diagnose", "cmd_diagnose"))
     s = sub.add_parser("selftest", help="escenarios SC-GPU1–4 sin pytest (para el PC y el pod)")
     s.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
     s.add_argument("--data")
@@ -399,3 +416,11 @@ def register(bsub: argparse._SubParsersAction) -> None:
     t.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV} (la pone `gpuq`); sin ninguna, código 2")
     t.add_argument("--max-minutes", type=float, default=90.0)
     t.set_defaults(func=_batch_cmd)
+    rj = sub.add_parser("reset-job", help="T-286: aparta lo entrenado de un trabajo del plan y borra sus marcas `saltado`")
+    rj.add_argument("--plan", required=True, help="plan JSON versionado (ruta relativa sin ..)")
+    rj.add_argument("--job", required=True)
+    rj.add_argument("--data", required=True)
+    rj.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
+    rj.add_argument("--reason", required=True)
+    rj.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
+    rj.set_defaults(func=_cmd(_reset_job_cmd))

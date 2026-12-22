@@ -192,3 +192,44 @@ def test_sc_d2_los_sin_ventana_cuentan_como_fn_si_hay_pelota():
     c = b03.split_counts(gt, pred, 1080, 8.0)
     assert c["with_ball"]["fn"] == int((~ok).sum()) == 4 and c["with_ball"]["tp"] == 16
     assert len(pred) == len(gt)
+
+
+# --- T-286 · SC-T2 y SC-T3: sin predicciones el umbral sale null, no 0,95 -------------------------------------------------
+def test_sc_t2_sin_predicciones_en_ningun_umbral_el_umbral_es_null():
+    from padel.detection.ball_predict import VAL_GRID
+
+    def ev(_t):
+        return {"precision": None, "recall": 0.0, "f1": 0.0}
+
+    out = b03.choose_thresholds(list(VAL_GRID), ev)
+    f = out["f1opt"]
+    assert f["threshold"] is None and f["reason"] == "ninguna predicción con ningún umbral"
+    assert f["f1"] == 0.0 and f["recall"] == 0.0 and f["precision"] is None
+    assert out["strict"]["threshold"] is None and out["lax"]["threshold"] is None
+
+
+def test_sc_t2_best_f1_de_un_rally_de_padel_sim_sin_candidatos():
+    from helpers.ball_render import ball_uv_series, scaled_camera
+
+    from padel.bench import b03_result
+    from padel.detection.ball_predict import best_f1
+
+    cam = scaled_camera(1920, 1080)
+    truth = ball_uv_series(cam, simulate_rally(0, fps=60.0, cam=cam, detections=False).ball_xyz)
+    n = len(truth)
+    assert any(p is not None for p in truth)
+    split = b03_result.Split(gt=[None if p is None else (float(p[0]), float(p[1])) for p in truth],
+                             usable=np.ones(n, bool), cands={f: [] for f in range(n)}, segments=[(0, n)], height=1080)
+    res = best_f1(split)
+    assert res["threshold"] is None and res["f1"] == 0.0 and res["precision"] is None  # antes: 0,95
+
+
+def test_sc_t3_f1_cero_con_predicciones_gana_el_umbral_mas_alto_con_predicciones():
+    def ev(t):
+        if t <= 0.3:  # predicciones, todas fuera de τ
+            return {"precision": 0.0, "recall": 0.0, "f1": 0.0}
+        return {"precision": None, "recall": 0.0, "f1": 0.0}
+
+    grid = [0.1, 0.2, 0.3, 0.35, 0.5, 0.95]
+    f = b03.choose_thresholds(grid, ev)["f1opt"]
+    assert f["threshold"] == 0.3 and f["precision"] == 0.0

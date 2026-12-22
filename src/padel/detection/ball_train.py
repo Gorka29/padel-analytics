@@ -439,7 +439,9 @@ def probe(spec: Spec, data: str | Path, fold: str, out: str | Path, *, seed: int
 MID = "mid.safetensors"
 
 
-def _discard(mdir: Path, state: dict[str, Any]) -> Path:
+def _discard(mdir: Path, state: dict[str, Any],
+             reason: str = "checkpoint anterior a la enmienda del lote (sin `batch`): entrenado con otro lote, no se mezcla"
+             ) -> Path:
     """Aparta `ckpt`, `best`, `mid` y `weights` (y su ficha) de este modelo a `descartado-<n>/`. No borra nada."""
     n = 1
     while (mdir / f"descartado-{n}").exists():
@@ -452,7 +454,7 @@ def _discard(mdir: Path, state: dict[str, Any]) -> Path:
             os.replace(mdir / name, dest / name)
             moved.append(name)
     _write_json(dest / "descartado.json", {
-        "reason": "checkpoint anterior a la enmienda del lote (sin `batch`): entrenado con otro lote, no se mezcla",
+        "reason": reason,
         "mlflow_run_id": state.get("mlflow_run_id"), "epoch": state.get("epoch"), "moved": moved})
     return dest
 
@@ -579,6 +581,9 @@ class _MlflowRun:
     def metrics(self, m: dict[str, float], step: int) -> None:
         self.m.log_metrics({k: float(v) for k, v in m.items() if v is not None}, step=step)
 
+    def tags(self, d: dict[str, str]) -> None:
+        self.m.set_tags({k: str(v)[:5000] for k, v in d.items()})
+
     def end(self, status: str = "FINISHED") -> None:
         self.m.end_run(status)
 
@@ -587,6 +592,8 @@ class _NoMlflow:
     run_id = None
 
     def metrics(self, *_a, **_k) -> None: ...
+
+    def tags(self, *_a, **_k) -> None: ...
 
     def end(self, *_a, **_k) -> None: ...
 
@@ -660,7 +667,8 @@ def run_train(
     scaler = torch.amp.GradScaler(device.type, enabled=amp)
     ck = mdir / CKPT
     state: dict[str, Any] = {"epoch": 0, "best_f1": -1.0, "best_epoch": 0, "bad": 0, "curves": [], "mlflow_run_id": None,
-                             "wall_s": 0.0, "step": 0, "vram_peak_mb": 0.0, "done": False}
+                             "wall_s": 0.0, "step": 0, "vram_peak_mb": 0.0, "done": False,
+                             "val_collapse": None}
     n_batches = len(train_idx) // effective_batch  # drop_last
     train_fp = _sha_idx(train_idx)
     kind, src = resume_source(mdir, resume=resume, batch=batch, train_fp=train_fp, n_batches=n_batches)
@@ -698,7 +706,8 @@ def run_train(
             "device": probe_info.get("device") or gpu_name, "host": host, "cache_sha256": cache.sha256(), "mlflow_run_id": state["mlflow_run_id"],
             "wall_minutes": round(state["wall_s"] / 60.0, 2), "gt_sha256": gt.sha256, "commit": commit,
             "cuts": cache.cuts, "max_epochs": max_epochs, "patience": patience,
-            "stop_reason": state.get("stop_reason"), **b03.wall_cap_facts(fold, spec.name),
+            "stop_reason": state.get("stop_reason"), "val_collapse": state.get("val_collapse"),
+            **b03.wall_cap_facts(fold, spec.name),
         }
 
     def finish(status: str) -> dict[str, Any]:
@@ -766,9 +775,10 @@ def run_train(
 
     def validate(_e: int) -> dict[str, Any]:
         eval_net = ema.ema if ema is not None else net
+        health: dict[str, Any] = {}
         cands = infer_indices(spec, eval_net, cache, val_windows, batch=max(2, batch), device=device, workers=workers,
-                              amp=amp)
-        return best_f1(val_split(gt, cache, cands, blocks, window))
+                              amp=amp, health=health)
+        return {**best_f1(val_split(gt, cache, cands, blocks, window)), "health": b03.health_summary(health)}
 
     def save_mid(st: dict[str, Any], pg: dict[str, Any]) -> None:
         vram_update()
@@ -783,26 +793,25 @@ def run_train(
         vram_update()
         eval_net = ema.ema if ema is not None else net
         losses = pg["losses"]
+        h = val.get("health") or {}
         row = {"epoch": e + 1, "train_loss": float(np.mean(losses)) if losses else None, "val_f1_8px": val["f1"],
                "val_precision": val["precision"], "val_recall": val["recall"], "val_threshold": val["threshold"],
-               "seconds": round(pg["epoch_s"] + val_s, 1), "val_seconds": round(val_s, 1)}
-        st["curves"].append(row)
-        st["epoch"] = e + 1
-        f1 = val["f1"] if val["f1"] is not None else -1.0
-        if f1 > st["best_f1"]:
-            st.update(best_f1=f1, best_epoch=e + 1, bad=0)
+               "seconds": round(pg["epoch_s"] + val_s, 1), "val_seconds": round(val_s, 1),
+               "val_frames_ge_0_1": h.get("frames_ge_0_1"), "val_max_score": h.get("max_score"),
+               "val_nonfinite_values": h.get("nonfinite_values")}
+        closed = ball_loop.close_epoch(st, row, patience=patience)
+        if closed.improved:
             st_io.write_atomic(mdir / BEST, st_io.dump(state_to_numpy(eval_net), {"model": spec.name, "epoch": str(e + 1)}))
-        else:
-            st["bad"] += 1
         st["wall_s"] += time.monotonic() - t_start
         t_start = time.monotonic()
         save_checkpoint(ck, net, ema, opt, scaler, epoch_state(st))
         (mdir / MID).unlink(missing_ok=True)  # el `ckpt` ya cubre esta época
-        ml.metrics({"train_loss": row["train_loss"], "val_f1_8px": val["f1"], "val_precision": val["precision"],
-                    "val_recall": val["recall"], "vram_peak_mb": st["vram_peak_mb"]}, step=e + 1)
-        if st["bad"] >= patience:
-            return f"parada temprana: {patience} épocas sin mejorar la validación"
-        return None
+        metrics, tags = ball_loop.epoch_log_payload(row, st)
+        ml.metrics(metrics, step=e + 1)
+        if tags:
+            ml.tags(tags)
+            print(f"AVISO: {closed.stop_reason}", flush=True)
+        return closed.stop_reason
 
     res = ball_loop.run_loop(
         state, prog, max_epochs=max_epochs, n_batches=n_batches, n_val_batches=n_val_batches, batches=batches,
@@ -865,4 +874,6 @@ def cmd_train(a) -> int:
     last = doc["curves"][-1] if doc["curves"] else {}
     print(f"train {spec.name}: {doc['status']} épocas {doc['epochs_done']} mejor época {doc['epoch_chosen']} "
           f"val F1@8 {doc['best_val_f1']} (última {last.get('val_f1_8px')})")
-    return EXIT_PARTIAL if doc["status"] == "partial" else 0
+    if doc.get("val_collapse"):
+        print(f"train {spec.name}: {doc.get('stop_reason')}")
+    return ball_loop.train_exit_code(doc)

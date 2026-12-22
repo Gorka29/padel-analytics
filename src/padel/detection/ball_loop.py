@@ -169,3 +169,69 @@ def run_loop(
             return res
     res.status = "complete"
     return res
+
+
+# --- cierre de época puro (T-286): el colapso de validación se señala y para el entrenamiento -------------------------
+EXIT_PARTIAL, EXIT_COLLAPSE = 10, 3
+
+
+@dataclass
+class EpochClose:
+    improved: bool
+    stop_reason: str | None
+
+
+def _pos(v: Any) -> bool:
+    return v is not None and v > 0
+
+
+def close_epoch(state: dict[str, Any], row: dict[str, Any], *, patience: int) -> EpochClose:
+    """Añade `row` a `curves`, pone `epoch` y decide, en este orden: colapso de validación (F1@8 0 o `None` tras alguna
+    época con F1@8 > 0: se señala en `state["val_collapse"]`, no suma a `bad` y para), mejora o época sin mejora.
+    Un F1 0 antes de cualquier F1 > 0 no se señala. Sin torch: lo prueba el gate."""
+    curves = state.setdefault("curves", [])
+    prior = [r for r in curves if _pos(r.get("val_f1_8px"))]
+    curves.append(row)
+    state["epoch"] = int(row["epoch"])
+    f1 = row.get("val_f1_8px")
+    if prior and not _pos(f1):
+        ok = prior[-1]
+        kind = "sin_predicciones" if row.get("val_threshold") is None else "f1_cero"
+        what = "0 predicciones con cualquier umbral" if kind == "sin_predicciones" else "F1@8 0 con predicciones"
+        reason = (f"colapso de validación en la época {row['epoch']}: {what} tras F1@8 {ok['val_f1_8px']:.3f} en la "
+                  f"época {ok['epoch']}; se queda la mejor (época {state.get('best_epoch')})")
+        state["val_collapse"] = {"epoch": int(row["epoch"]), "last_ok_epoch": int(ok["epoch"]),
+                                 "last_ok_f1": float(ok["val_f1_8px"]), "kind": kind,
+                                 "nonfinite_values": row.get("val_nonfinite_values"), "reason": reason}
+        return EpochClose(False, reason)
+    if (-1.0 if f1 is None else f1) > state.get("best_f1", -1.0):
+        state.update(best_f1=f1, best_epoch=int(row["epoch"]), bad=0)
+        return EpochClose(True, None)
+    state["bad"] = state.get("bad", 0) + 1
+    if state["bad"] >= patience:
+        return EpochClose(False, f"parada temprana: {patience} épocas sin mejorar la validación")
+    return EpochClose(False, None)
+
+
+_HEALTH_KEYS = ("val_frames_ge_0_1", "val_max_score", "val_nonfinite_values")
+
+
+def epoch_log_payload(row: dict[str, Any], state: dict[str, Any]) -> tuple[dict[str, float], dict[str, str]]:
+    """Métricas y etiquetas de MLflow del cierre de una época (función pura). Con colapso: `val_collapse = 1` y las
+    etiquetas `val_collapse_epoch` y `stop_reason`."""
+    metrics = {k: row.get(k) for k in ("train_loss", "val_f1_8px", "val_precision", "val_recall", *_HEALTH_KEYS)
+               if k in row}
+    metrics["vram_peak_mb"] = state.get("vram_peak_mb")
+    tags: dict[str, str] = {}
+    col = state.get("val_collapse")
+    if col and int(col["epoch"]) == int(row["epoch"]):
+        metrics["val_collapse"] = 1
+        tags = {"val_collapse_epoch": str(col["epoch"]), "stop_reason": str(col["reason"])}
+    return metrics, tags
+
+
+def train_exit_code(doc: dict[str, Any]) -> int:
+    """10 si `partial`, 3 si el entrenamiento acabó con colapso de validación, 0 si no."""
+    if doc.get("status") == "partial":
+        return EXIT_PARTIAL
+    return EXIT_COLLAPSE if doc.get("val_collapse") else 0
