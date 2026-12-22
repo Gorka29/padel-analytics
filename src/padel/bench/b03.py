@@ -466,8 +466,12 @@ def health_summary(health: dict[str, Any]) -> dict[str, Any]:
             "nonfinite_frames": int(health.get("nonfinite_frames", 0))}
 
 
-def _empty(row: dict[str, Any] | None) -> bool:
-    return row is None or row.get("val_f1_8px") in (None, 0, 0.0)
+def _empty(row: dict[str, Any] | None, control: float = 0.0) -> bool:
+    """«Vacía»: F1 nulo o por debajo de la mitad del F1 de control (con control 0, F1 0)."""
+    if row is None or row.get("val_f1_8px") is None:
+        return True
+    f1 = float(row["val_f1_8px"])
+    return f1 == 0.0 or f1 < 0.5 * control
 
 
 def _find(rows: Sequence[dict[str, Any]], source: str, weights: str, precision: str) -> dict[str, Any] | None:
@@ -479,20 +483,23 @@ def diagnose_verdict(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Causa del colapso de validación según la regla fijada en el diseño T-286 (función pura, sólo mira la validación).
 
     Cada fila lleva `source` (`best`/`ckpt`), `weights` (`ema`/`model`), `precision` (`fp16`/`fp32`), `val_f1_8px`,
-    `nonfinite_values`, `frames_ge_0_1` y `frames_with_cand_ge_0_1`. «Vacía» = `val_f1_8px` 0 o `None`. Orden: D, A, B, C."""
+    `nonfinite_values`, `frames_ge_0_1` y `frames_with_cand_ge_0_1`. «Vacía» = `val_f1_8px` nulo, 0 o menor que la mitad del
+    de la fila de control `best`/EMA/FP16 (enmienda del 2026-12-22 tras G1). Orden: D, A, B, C."""
     e16 = _find(rows, "ckpt", "ema", "fp16")
     e32 = _find(rows, "ckpt", "ema", "fp32")
     m32 = _find(rows, "ckpt", "model", "fp32")
     if e16 is None or e32 is None:
         raise ValueError("faltan las combinaciones ckpt/EMA en FP16 y FP32")
-    if not _empty(e16):
+    ctl = _find(rows, "best", "ema", "fp16")
+    control = float(ctl["val_f1_8px"]) if ctl is not None and ctl.get("val_f1_8px") is not None else 0.0
+    if not _empty(e16, control):
         return {"case": "D", "cause": "El colapso no se reproduce fuera del entrenamiento"}
-    if not _empty(e32):
+    if not _empty(e32, control):
         sub = "A-desbordamiento" if (e16.get("nonfinite_values") or 0) > 0 else "A-precision"
         return {"case": sub, "cause": "Evaluación en FP16"}
     if (e32.get("frames_ge_0_1") or 0) > 0 and (e32.get("frames_with_cand_ge_0_1") or 0) == 0:
         return {"case": "B", "cause": "La cabeza da confianza >= 0,1 pero la decodificación (NMS, cajas) la pierde"}
-    sub = "C-ema" if (m32 is not None and not _empty(m32)) else "C-modelo"
+    sub = "C-ema" if (m32 is not None and not _empty(m32, control)) else "C-modelo"
     return {"case": sub, "cause": "El modelo de verdad se vacía"}
 
 

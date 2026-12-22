@@ -205,9 +205,32 @@ def test_sc_a2_diagnose_verdict_da_el_caso_de_la_tabla(rows, case):
     assert b03.diagnose_verdict(rows)["case"] == case
 
 
+# --- SC-A4: las seis filas reales de G1 (run 20261222T231259-a3f37a70) -----------------------------------------------
+G1_ROWS = [
+    _r("best", "ema", "fp16", 0.8752579253423373, ge=5391, cand=5391),
+    _r("best", "ema", "fp32", 0.8746951791408741, ge=5391, cand=5391),
+    _r("ckpt", "model", "fp16", 0.8753175872776889, ge=5356, cand=5356),
+    _r("ckpt", "model", "fp32", 0.8751058823529412, ge=5354, cand=5354),
+    _r("ckpt", "ema", "fp16", 0.01281091423342484, ge=6750, cand=6750),
+    _r("ckpt", "ema", "fp32", 0.011812661176274853, ge=6750, cand=6750),
+]
+
+
+def test_sc_a4_filas_reales_de_g1_dan_c_ema():
+    assert b03.diagnose_verdict(G1_ROWS)["case"] == "C-ema"
+
+
+def test_sc_a4_vacia_es_menos_de_la_mitad_del_control():
+    # justo en la mitad del control (0,4375) ya no es vacía; por debajo sí
+    sane = _rows(_r("ckpt", "ema", "fp16", 0.4375), _r("ckpt", "ema", "fp32", 0.4375))
+    assert b03.diagnose_verdict(sane)["case"] == "D"
+    low = _rows(_r("ckpt", "ema", "fp16", 0.4374), _r("ckpt", "ema", "fp32", 0.4374), m32=0.8)
+    assert b03.diagnose_verdict(low)["case"] == "C-ema"
+
+
 def test_sc_a2_el_orden_de_la_regla_se_respeta():
     # cumple D y A (E16 no vacía): gana D aunque haya no finitos
-    rows = _rows(_r("ckpt", "ema", "fp16", 0.4, nonfinite=3), _r("ckpt", "ema", "fp32", 0.8))
+    rows = _rows(_r("ckpt", "ema", "fp16", 0.5, nonfinite=3), _r("ckpt", "ema", "fp32", 0.8))
     assert b03.diagnose_verdict(rows)["case"] == "D"
     # cumple A y B (E32 no vacía con candidatos 0): gana A
     rows = _rows(_r("ckpt", "ema", "fp16", 0.0), _r("ckpt", "ema", "fp32", 0.8, ge=9, cand=0))
