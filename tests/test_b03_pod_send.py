@@ -211,6 +211,33 @@ def test_sc_rp9_conexion_caida_en_el_rsync_es_codigo_3_con_una_sola_llamada(pod,
     assert _kind(cmds[-1]) == "activity end" and not any(c.startswith("sha256sum") for c in cmds)
 
 
+def test_sc_rp9_h_destino_con_punto_punto_es_codigo_2_sin_ssh_ni_rsync(pod, monkeypatch, capsys):
+    monkeypatch.setattr(b03_pod, "POD_DATA", "/workspace/padel/../data")
+    rc, _, err = pod.run(capsys)
+    assert rc == 2 and ".." in err
+    assert pod.calls() == [] and not pod.data.exists()
+
+
+@pytest.mark.parametrize("rel", [("..", "labels.zip"), ("z17020011", "a/b.zip")])
+def test_sc_rp9_h_labels_zip_rel_no_simple_es_codigo_2_sin_ssh_ni_rsync(pod, monkeypatch, capsys, rel):
+    monkeypatch.setattr(b03_pod, "LABELS_ZIP_REL", rel)
+    rc, _, err = pod.run(capsys)
+    assert rc == 2 and err.strip()
+    assert pod.calls() == [] and not pod.data.exists()
+
+
+def test_sc_rp9_i_volumen_lleno_quita_el_part_y_devuelve_1(pod, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_RSYNC_MODE", "full")
+    rc, _, err = pod.run(capsys)
+    assert rc == 1 and err.strip()
+    assert not pod.final.exists() and not list(pod.data.rglob("*.part"))
+    assert len(pod.tools("rsync")) == 1
+    kinds = [_kind(c["argv"][-1]) if c["tool"] == "ssh" else "rsync" for c in pod.calls()]
+    assert kinds == ["activity start", "mkdir", "rsync", "rm", "activity end"]
+    cleanup = [shlex.split(c["argv"][-1]) for c in pod.tools("ssh") if shlex.split(c["argv"][-1])[0] == "rm"]
+    assert cleanup == [["rm", "-f", "--", f"{pod.final}.part"]]
+
+
 @pytest.mark.parametrize("version", ["rsync version 2.6.9 compatible", "openrsync: protocol version 29"])
 def test_sc_rp9_rsync_de_macos_es_codigo_4_sin_subir(pod, monkeypatch, capsys, version):
     monkeypatch.setenv("FAKE_RSYNC_VERSION", version)

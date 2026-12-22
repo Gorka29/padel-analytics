@@ -33,6 +33,7 @@ if os.environ.get("FAKE_RSYNC_MODE") == "down":
     print("rsync: connection unexpectedly closed", file=sys.stderr)
     sys.exit(255)
 
+full_mode = os.environ.get("FAKE_RSYNC_MODE") == "full"  # volumen lleno: copia la mitad y sale con 11
 pos, i = [], 0
 while i < len(argv):
     if argv[i] == "-e":
@@ -54,4 +55,10 @@ for src in srcs:
     else:
         d = Path(dst)
         d.mkdir(parents=True, exist_ok=True) if dst.endswith("/") else None
+        if full_mode:
+            raw = s.read_bytes()
+            d.parent.mkdir(parents=True, exist_ok=True)
+            d.write_bytes(raw[: len(raw) // 2])
+            print("rsync: write failed: No space left on device (28)", file=sys.stderr)
+            sys.exit(11)
         shutil.copy2(s, d / s.name if dst.endswith("/") else d)

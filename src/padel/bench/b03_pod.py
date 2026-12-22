@@ -370,6 +370,20 @@ def check_local_labels_zip(path: Path, entry: dict[str, Any]) -> str | None:
     return None
 
 
+def _pod_labels_dest() -> tuple[str, str] | str:
+    """Carpeta y fichero final de `labels.zip` en el pod, o el motivo (str) si el destino no es válido (absoluto, sin `..`)."""
+    from pathlib import PurePosixPath
+
+    base = PurePosixPath(POD_DATA)
+    if not base.is_absolute() or ".." in base.parts:
+        return f"destino {POD_DATA!r} no válido: debe ser absoluto y sin '..'"
+    for part in LABELS_ZIP_REL:
+        if part in ("", ".", "..") or "/" in part:
+            return f"destino no válido: la parte {part!r} de LABELS_ZIP_REL no es un nombre simple"
+    folder = f"{POD_DATA}/pt100/{LABELS_ZIP_REL[0]}"
+    return folder, f"{folder}/{LABELS_ZIP_REL[1]}"
+
+
 def pod_send_labels(zip_path: str | Path, *, datasets_json: str | Path = "research/inventory/datasets.json",
                     remote: Any = None, echo: Callable[[str], None] = print) -> int:
     """Sube `labels.zip` (17020011, bajado en el Mac) al volumen del pod (RP3c). Códigos: 0 bien; 2 comprobación local
@@ -381,6 +395,11 @@ def pod_send_labels(zip_path: str | Path, *, datasets_json: str | Path = "resear
     from padel.gpuq.spec import new_id
 
     path = Path(zip_path)
+    dest = _pod_labels_dest()
+    if isinstance(dest, str):
+        print(f"pod-send-labels: {dest}", file=sys.stderr)
+        return EXIT_BAD
+    folder, final = dest
     try:
         ds = next(d for d in json.loads(Path(datasets_json).read_text(encoding="utf-8"))["datasets"]
                   if d["id"] == "padeltracker100")
@@ -392,8 +411,6 @@ def pod_send_labels(zip_path: str | Path, *, datasets_json: str | Path = "resear
     if why:
         print(f"pod-send-labels: {why}", file=sys.stderr)
         return EXIT_BAD
-    folder = f"{POD_DATA}/pt100/{LABELS_ZIP_REL[0]}"
-    final = f"{folder}/{LABELS_ZIP_REL[1]}"
     part = final + ".part"
     upload_id = new_id()
     try:
@@ -407,7 +424,12 @@ def pod_send_labels(zip_path: str | Path, *, datasets_json: str | Path = "resear
             mk = r.ssh(shlex.join(["mkdir", "-p", "--", folder]))
             if mk.returncode != 0:
                 raise RemoteError(mk.stderr.decode("utf-8", "replace").strip() or "mkdir falló en el pod", 1)
-            r.rsync([str(path.resolve())], r._remote_path(part))
+            try:
+                r.rsync([str(path.resolve())], r._remote_path(part))
+            except RemoteError as e:
+                if e.code == 1:  # fallo de rsync que no es de conexión (p. ej. volumen lleno): no deja `.part`
+                    r.ssh(shlex.join(["rm", "-f", "--", part]))
+                raise
             sh = r.ssh(shlex.join(["sha256sum", "--", part]))
             got = sh.stdout.decode("utf-8", "replace").split()[:1] if sh.returncode == 0 else []
             if got != [entry["sha256"]]:
