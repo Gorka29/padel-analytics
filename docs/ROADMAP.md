@@ -1459,7 +1459,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (1) gate verde (`pytest -m "not gpu and not e2e"`, `ruff check src tests scripts/harness scripts/pipeline`) con los
   escenarios de CPU del diseño `docs/designs/T-140.md` en verde, cada uno con su test nombrado en el diario: SC-H1,
   SC-G2, SC-H2, SC-S1, SC-D1–SC-D3, SC-A1, SC-C2, SC-M1, SC-T1, SC-V1, SC-B1, SC-W1, SC-C1, SC-L1, SC-R1, SC-K1–SC-K6,
-  SC-X1–SC-X6, SC-Y1–SC-Y4, SC-RP1–SC-RP7 y SC-RP10–SC-RP13; tests nuevos < 30 s y sin cambios en
+  SC-X1–SC-X6, SC-Y1–SC-Y4, SC-RP1–SC-RP6 y SC-RP10–SC-RP13 (SC-RP7 pasa a T-289 con RP5, ver «Se descarta la
+  vuelta MF y reparto final»); tests nuevos < 30 s y sin cambios en
   `[project.dependencies]`. SC-RP10–SC-RP13 son de la **sexta enmienda** del diseño (decisión del usuario en el chat del
   2026-12-22, `HUMAN-DECISION` en #228 sobre ea75ca9: ampliar a 30 épocas `wasb@576x1024` en FM): RP8, tope de reloj por
   (pliegue, modelo) en la tabla `b03.WALL_CAP`, 26 h sólo para `("FM", "wasb@576x1024")` y `WALL_CAP_DEFAULT_H` = 12 h
@@ -1467,7 +1468,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `facts.training` de `score` con los campos del tope (SC-RP12); RP9, `benchmarks/b03/jobs/rp-train-end.json` con
   `max_gpu_minutes` 240, `--max-minutes` 230, `retries` 0 y el mismo plan y `--data` que `rp-train.json` (SC-RP13);
   (2) **tandas en el PC**: `padel bench b03 batch` con `run_step` y reloj falsos cumple SC-K1–SC-K6 y SC-X6, y los planes
-  versionados (`fm.json`, `mf.json`, `pv.json`, `fm-runpod.json`) pasan su validación (SC-K5, SC-RP1);
+  versionados que existen (`fm.json`, `mf.json`, `fm-runpod.json`, `fm-w576-eval.json` y `p0-checks.json`) pasan su
+  validación (SC-K5, SC-RP1). `pv.json` no se crea en T-140 (no hay GT de pelota de PadelVic; lo crea la tarea 14 en
+  T-289 si llega a haberla). `mf.json` se queda en el repo sin lanzarse (ver «Se descarta la vuelta MF y reparto final»);
   (3) **ruta RunPod**: `b03 pod-setup` (SC-RP5), los `job.json` de `gpuq` (SC-RP3, SC-RP4) y `train --host` (SC-RP2), con
   `ssh`, `rsync`, la API de RunPod y la descarga simulados; ningún test arranca un pod ni gasta;
   (4) **quinta enmienda**: `labels.zip` subido desde el Mac al volumen del pod en lugar de bajarlo de Zenodo (el pod
@@ -1482,16 +1485,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   «seguir»);
   (6) ningún número de benchmark se presenta como resultado: el diario `docs/progress/T-140.md` deja escrito qué cifras
   medidas existen hasta hoy (`fm-r2`, `selftest_20261220.json` con SC-GPU2 por debajo de 0,95) con su fuente y que su
-  cierre es de T-289; pasan a T-289 las tareas del diseño que ejecutan o informan: 12 (tanda `fm.json`), 12e, 13, 14
-  y 15, y RP6 y RP7 (uso del pod para `wasb@576x1024` y su evaluación en el PC; el envío de trabajos al pod después de
-  `rp-train.json` sigue las condiciones de T-289 (2b));
+  cierre es de T-289; pasan a T-289 las tareas del diseño que ejecutan o informan: 12 (tanda `fm.json`), 14 y 15,
+  RP5 (`pc3080.py send-data`, SC-RP7), y RP6 y RP7 (uso del pod para `wasb@576x1024` y su evaluación en el PC; el envío
+  de trabajos al pod después de `rp-train.json` sigue las condiciones de T-289 (2b)). La 12e (repuntuar con la regla
+  nueva las filas ya hechas, empezando por WASB 288×512 con los recuentos de SC-P2b, y la nota de
+  `docs/research/DATASET_INVENTORY.md` sobre el tramo sin etiquetar de `FinalM_1`) pasa a T-290 (d), no a T-289. La
+  tarea 13 (tanda `mf.json`) se descarta;
   (7) los tests que ya existen no se relajan, saltan ni marcan `xfail`.
-  **Lo decide el TL:** si las tareas 12a, 12b, 12c, 12d y 12g del diseño (rango etiquetado en `score`; `train` y
-  `predict --split val` con el rango y `labeled_range` en `train_status.json`; copia de ficheros en la carpeta del
-  modelo; `predict` reanudable; SC-E1–SC-E6, SC-K7, SC-X7 y SC-X8) se quedan en T-140 (entonces entran en (1)) o pasan
-  a T-289 (entonces son condición previa de su tanda MF y de `wasb@576x1024`).
-  Lo escribe en el diseño antes de la próxima entrega de #228. 12f (SC-GPU4 real) y el SC-GPU2 ≥ 0,95 pasan a T-289.
+  ~~**Lo decide el TL:** si 12a, 12b, 12c, 12d y 12g se quedan en T-140 o pasan a T-289~~: decidido por el TL el
+  2026-12-22 (diseño, «Alcance tras la división», commit `1d73522`): **las cinco salen de T-140** y SC-E1–SC-E6, SC-K7,
+  SC-X7 y SC-X8 no entran en (1); SC-X6 y SC-K1 se prueban en su forma actual. Reparto en «Se descarta la vuelta MF y
+  reparto final», abajo. 12f (SC-GPU4 real) y el SC-GPU2 ≥ 0,95 pasan a T-289.
   Etiquetas: `#gpu #data` no se tocan en este paso, aunque el criterio de arriba ya no las necesita.
+  **Se descarta la vuelta MF y reparto final (PO, 2026-12-22, decisión del usuario en el chat; necesita su
+  `HUMAN-DECISION` en el PR de docs que la introduce).** B-03 se cierra sólo con la vuelta FM (entrena `FinalF_1`,
+  prueba `FinalM_1`). Motivo: la GT de pelota de `FinalM_1` sólo cubre los fotogramas 0–21 472 (los 32 480 siguientes
+  no tienen ninguna caja), así que MF entrenaría con unos 12 minutos de juego. Cambios en el criterio de T-140: la
+  tarea 13 del diseño (tanda `mf.json`, SC-P4, C5) sale del alcance; `mf.json` y su generación en `make_plans.py` se
+  quedan en el repo (quitarlos obligaría a tocar tests que ya existen, y (7) no lo deja): `mf.json` no se toca y la
+  cabecera de `make_plans.py` lleva un comentario que dice que no se lanza. Reparto de las casillas que salen de T-140:
+  **12a y 12b** (regla `labeled-range/v1`: `pt100_ball.labeled_range` y la nota principal de `score` en el rango) →
+  **T-290**, que es la misma regla de «sin etiqueta»; **12e** (repuntuación con la regla nueva, recuentos de SC-P2b y
+  nota en `DATASET_INVENTORY.md`) → **T-290 (d)**; **12d** (copia de ficheros en la carpeta del modelo, SC-K7) y **12g** (`predict --split test` reanudable,
+  SC-X7, SC-X8) → **T-289**; **12c** (`train` y `predict --split val` con el rango) se descarta: sin MF no cambia ningún
+  índice, porque en FM se entrena y valida con `FinalF_1`, cuyo rango es el clip entero. **RP5** (`send-data`, SC-RP7)
+  → T-289. El resto del criterio de T-140 no cambia.
 - [ ] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
   Alta (PO, 2026-12-21, decisión del usuario en el chat; incidencia SCRUM-171 creada con su visto bueno). En el sprint
   25 detrás de T-140. Depende de T-140 porque el código de entrenamiento de B-03 sólo existe en la rama
@@ -1541,19 +1559,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de B-03 (el código de entrenamiento entra en `main` con ellas); no depende de T-289. Donde (d) dice «el informe de
   B-03», es el de T-289: si T-289 ya lo escribió, la fila de YOLO se sustituye allí; si no, T-289 toma la de T-286.
   Sin otros cambios en el criterio.
+  **Regla de la nota y pasada de test (PO, 2026-12-22, reparto final de T-140; entra en la `HUMAN-DECISION` del descarte
+  de MF):** `labeled-range/v1` ya no la trae T-140 sino T-290 (SCRUM-174). T-290 no entra en las deps de
+  T-286 a propósito: el arreglo de YOLO no espera a la regla. En (d), si T-290 está en `[x]` cuando se puntúe, la nota principal es la del rango; si no, T-286 da la
+  nota del clip entero de `FinalM_1`, rotulada «clip entero, sin `labeled-range/v1`», y guarda las predicciones de test
+  con su SHA-256 para que T-290 (d) o T-289 (3) la repuntúen sin volver a predecir. Sin 12g (de T-289), `predict --split
+  test` no se reanuda: si la pasada de YOLO@1280 no cabe en una tanda, el TL decide cómo hacerla entera (p. ej. con un
+  `--max-minutes` medido para esa pasada); si no se puede sin 12g, (d) queda `[~]` con el motivo hasta que 12g esté en
+  `main`.
   **Groom (PO, 2026-12-22, fila 22b): no se parte ni se toca.** T-286 sólo espera a que se mergee T-140 (PR #228,
   con los checks en marcha y QA pendiente), porque el código que arregla sólo está en esa rama. No espera a una
   persona. En cuanto T-140 esté `[x]` en `main`, es elegible con `--allow gpu,data`. (b) y (c) se prueban en el gate
   sin el PC; (a) y (d) necesitan `pc3080`. Partir (c) en otra tarea no adelanta nada: también toca código de esa rama
   y, además, necesitaría una clave de Jira.
-- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM y MF, PadelVic e informe (deps: T-140) #gpu #data
+- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
   hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
-  bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12, 12e, la
-  parte real de 12f, 13, 14 y 15, y RP6 y RP7: uso del pod, con las condiciones de envío de (2b), y evaluación de
-  `wasb@576x1024` en el PC con el tope de 26 h de la sexta enmienda; y 12a, 12b, 12c,
-  12d y 12g si el TL las pasa aquí). Criterio:
+  bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12, la
+  parte real de 12f, 14 y 15; 12g y 12d, que salen de T-140 y van primero (orden del diseño: 12g → 12d → (12a → 12b →
+  12e, o T-290) → RP5 → RP7; el tramo entre paréntesis es T-290, que es dependencia de T-289); RP5, `pc3080.py send-data` con SC-RP7, incluido el destino con `..`, absoluto o con letra de unidad rechazado
+  antes de conectar; y RP6 y RP7: uso del pod, con las condiciones de envío de (2b), y evaluación de `wasb@576x1024` en
+  el PC con el tope de 26 h de la sexta enmienda). 12a, 12b y 12e (repuntuación de las filas ya hechas, recuentos de
+  SC-P2b y nota en `DATASET_INVENTORY.md`) son de T-290; 12c y 13 se descartan con MF. Los escenarios
+  de CPU de 12g, 12d y RP5 (SC-X7, SC-X8, SC-K7, SC-RP7 y la parte de `predict` de SC-X6 y SC-K1) van en el gate con su
+  test nombrado en el diario. Criterio:
   (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
   GT elegida y su motivo; si no pasan, `[~]` sin entrenar.
   (2) **Autopruebas en el PC con el commit de `main` que se usa:** `padel bench b03 selftest` da en SC-GPU2
@@ -1576,9 +1606,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   rellenados a mano); las demás filas llevan `wall_cap_h` 12 y `wall_cap_reason` nulo (o `null` en los tres si su
   `train_status.json` es anterior a RP8). El informe (6) lleva, bajo la tabla por modelo, la frase fija «RTX 4090 con
   tope de 26 h, ampliado de 12 h por decisión del usuario» y, si algún modelo paró por tope, lo dice con sus épocas.
-  (4) **MF (SC-P4):** lo mismo con MF@v1, con `labeled_range` `[0, 21473)`, los 5 bloques de validación y 13 058 ventanas
-  de entrenamiento (13 114 ejemplos en YOLO) en `train_status.json`. No se lanza sin el rango etiquetado en `score`,
-  `train` y `predict` en `main` (12a–12c).
+  (4) ~~**MF (SC-P4)**~~: fuera del alcance desde el 2026-12-22 (ver «Se descarta la vuelta MF», abajo).
   (5) **PadelVic (SC-P5):** filas `B-03-PV-main` de los modelos de FM con τ normalizada a 1960 px si hay GT de pelota; si
   no, el diario dice «PadelVic: no medido (sin GT de pelota)» y la tarea queda `[~]` con la tarea de GT de pelota de
   PV-main (C2 del diseño de T-140) dada de alta.
@@ -1591,6 +1619,71 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de F1 que cumplir: el benchmark da lo que sale. Gate verde sin relajar tests.
   Tras la división, dependen de T-289 y no de T-140 las tareas que necesitan el resultado de B-03: T-288 (juez del
   saque en vídeo real), T-031 (adaptador del ganador), T-180 (ADR-011 definitiva) y T-043 (clasificador de golpes).
+  **Se descarta la vuelta MF (PO, 2026-12-22, decisión del usuario en el chat; necesita su `HUMAN-DECISION` en el PR
+  de docs que la introduce).** B-03 se cierra sólo con la vuelta FM (entrena `FinalF_1`, prueba `FinalM_1`). Motivo: la
+  GT de pelota de `FinalM_1` sólo cubre los fotogramas 0–21 472 (los 32 480 siguientes no tienen ninguna caja; ver
+  T-290), así que MF entrenaría con unos 12 minutos de juego. Salen del criterio (4) (SC-P4, tanda `mf.json`, tarea 13
+  del diseño) y cualquier fila MF del informe (6); `MODEL_COMPARISON.md` y `BASELINE_RESULTS.md` no llevan filas MF.
+  El resultado MF de `tracknetv2bg@288x512` del 2026-12-22 se entrenó con la GT que trata como «vacío» ese tramo: no
+  es válido, no se cita como resultado y el diario de T-289 lo
+  dice con la causa. PadelVic (5) usa los modelos de FM y sigue igual.
+  **Enmienda (PO, 2026-12-22, decisión del usuario en el chat): las notas de FM salen de T-290** (cobertura de la GT de
+  pelota de `FinalM_1`, SCRUM-174, justo debajo). En (3), las notas de los modelos ya entrenados son las
+  repuntuadas por T-290 (d) con `FM@v2`, y `wasb@576x1024` y cualquier candidato nuevo se puntúan con `FM@v2` y su regla
+  desde el principio; ninguna nota de B-03 sale de un resultado que trate como «vacío» el tramo de `FinalM_1` sin cajas.
+  Por eso T-289 depende de T-290 desde su alta (SCRUM-174).
+- [ ] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
+  Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-174 creada con su visto bueno). Fuera del
+  sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan por delante de T-289,
+  que depende de ella (y T-286 para la nota en el rango, ver su «Regla de la nota»). Depende de T-140
+  porque `bench/pt100_ball.py` y `bench/b03*.py` sólo existen en la rama `task/T-140-detector-pelota-b03` (PR #228).
+  Lleva las tareas **12a, 12b y 12e** del diseño de T-140, que salen de T-140 en el reparto del 2026-12-22 (12e es (d);
+  regla
+  `labeled-range/v1`: `pt100_ball.labeled_range` y la nota principal de `score` en el rango, con `clip_completo` al
+  lado; escenarios SC-E1–SC-E4 y SC-E6, más SC-E5 como comprobación de que en FM no cambia ningún índice de
+  entrenamiento ni de validación). 12c se descarta con MF. `#data`: usa las etiquetas de PT100 y las predicciones guardadas en
+  `pc3080`; no entrena ni necesita GPU. Sin vuelta MF (descartada por el usuario, ver T-289).
+  Hechos medidos (orquestador, 2026-12-22, datos reales): `2022_BCN_FinalM_1_ball.json` (Zenodo 17020011, sha256
+  `069bccb3…7f92`) declara imágenes para los fotogramas 0–53952 (53 888 imágenes) y sólo tiene cajas de pelota hasta el
+  21 472; de `frame_021473` a `frame_053952` (32 480 imágenes, ≈ 18 min a 30 fps) no hay ninguna. En los fotogramas
+  28 000, 40 000 y 48 000 del vídeo hay punto en juego (en el 48 000 la pelota se ve junto a la pala): es GT
+  incompleta, no pausas. En `FinalF_1` no pasa (82,5 % de imágenes con pelota, hueco máximo sin pelota de 100
+  fotogramas) ni en `FinalM_1` antes del 21 473 (huecos ≤ 100). `pt100_ball.py` clasifica una imagen presente sin cajas
+  como «vacío», así que esas 32 480 entran como negativos: en FM (entrena `FinalF_1`, prueba `FinalM_1`) el
+  entrenamiento vale, pero la nota de test cuenta como falso positivo cada pelota detectada en el tramo. La 3080 está
+  parada por decisión del usuario hasta que esto se arregle; el trabajo de RunPod sigue.
+  Criterio:
+  (a) **Tramo sin etiquetar con una regla general** que fija el TL en el diseño (la `labeled-range/v1` del diseño de
+  T-140 u otra versionada), que sólo lee las etiquetas y la longitud del clip, nunca predicciones, y no lleva números
+  de fotograma escritos a mano: los fotogramas que la regla excluye (como mínimo, los posteriores a la última caja de un
+  clip cuando el hueco final supera el umbral de la regla) son «sin etiqueta», ni vacío ni punto, fuera de
+  entrenamiento, validación y nota principal, y contados en el informe y en `gt_check`. Tests del gate sólo con COCO
+  sintético: hueco final justo por debajo y justo por encima del umbral, hueco al principio, hueco interior largo (el
+  TL decide error o exclusión y el test lo fija), fotogramas sin imagen, clip sin ninguna caja, y que dos juegos de
+  predicciones distintos dan el mismo rango. Con los ficheros reales, el diario cita lo que da la regla: en
+  `FinalM_1`, rango `[0, 21473)` y 32 480 fotogramas «sin etiqueta»; en `FinalF_1`, el clip entero y 0 excluidos.
+  Si la regla da otra cosa, la tarea no se cierra hasta que el TL lo explique en el diseño.
+  (b) **Manifiesto, plan y comprobaciones de FM versionados:** `PT100-z17020011-FM@v2` congelado con la herramienta de
+  T-131 (mismos clips y splits que FM@v1, más la regla, el rango etiquetado por clip y el SHA-256 de cada
+  `*_ball.json`); `gt_check_<clip>.json` nuevos con los recuentos por estado (punto, vacío, ambiguo, sin etiqueta); y
+  la especificación de la tanda FM (plan v2, nombre a elección del TL) apuntando a `FM@v2`. Los ficheros v1 y los
+  resultados v1 no se borran ni se reescriben (mismo SHA-256 antes y después). Tests del gate: `score` rechaza
+  (estado de error con motivo, sin nota) mezclar un manifiesto v1 con un `gt_check` o una regla v2, y cada fichero de
+  resultado nuevo lleva el id del manifiesto y la regla, de modo que una tabla no junta filas v1 y v2 sin decirlo.
+  (c) ~~Validación de MF dentro del rango~~: fuera del alcance, la vuelta MF se descarta (ver T-289).
+  (d) **Repuntuación de FM sin reentrenar:** para cada resultado FM que haya en `pc3080` el día de la entrega (al
+  menos `tracknetv2bg@288x512`, `tracknetv2@288x512` y `wasb@288x512`, `raw` y `tracker` si existen) y para
+  `wasb@576x1024` de RunPod y `yolo11s@1280` de T-286 si sus predicciones de test ya existen ese día, un fichero de resultado nuevo con `FM@v2`
+  calculado con las predicciones ya guardadas: el diario cita, por modelo, la ruta y el SHA-256 de las predicciones y
+  comprueba que son las mismas que usó el resultado v1 (ni `train` ni `predict` en esta tarea). Cada fila da la nota
+  principal en el rango (P, R, F1 a 8 px y a 4 px, FP/1000 vacíos) y la de todo el clip al lado, y el diario pone la
+  tabla v1 frente a v2 sin redondear a favor. Si la repuntuación de `wasb@288x512` tiene recuentos de referencia en
+  SC-P2b del diseño de T-140, salen exactos. Si `wasb@576x1024` no ha acabado al entregar, el diario lo dice y T-289
+  (3) la puntúa con `FM@v2` y la misma regla en cuanto acabe. Esta es la tarea 12e del diseño de T-140, y también lleva
+  su nota en `docs/research/DATASET_INVENTORY.md`: el tramo de `FinalM_1` sin cajas (rango etiquetado por la regla y
+  fotogramas «sin etiqueta») queda anotado allí; T-289 no repite ni la repuntuación ni la nota.
+  (e) ~~Repetir los entrenamientos MF~~: fuera del alcance (vuelta MF descartada). Gate verde sin relajar tests; ningún
+  fotograma, recorte ni etiqueta por fotograma en el repo.
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
@@ -3229,7 +3322,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   la pared, ver la reformulación de T-263): aquí sólo se mide la localización de botes y el juez del saque.
   Criterio (el PO puede afinarlo en el groom):
   1. **Conjunto etiquetado** en `FinalM_1` (el clip entero; el diario da cuántos de cada mínimo caen dentro y fuera
-     del tramo con GT de pelota, fotogramas [0, 21473), regla `labeled-range/v1` de T-140): ≥ 100 botes en el suelo con su fotograma y su píxel de contacto, ≥ 30 en
+     del tramo con GT de pelota, fotogramas [0, 21473), regla `labeled-range/v1`, que desde el reparto del 2026-12-22 implementa T-290 y no T-140): ≥ 100 botes en el suelo con su fotograma y su píxel de contacto, ≥ 30 en
      cada mitad (cercana y lejana a la cámara), y entre ellos ≥ 40 primeros botes de saque con la llamada «dentro» o
      «fuera» decidida por la persona mirando la línea en el fotograma (los que no se puedan decidir a ojo se cuentan
      aparte como «indecidible» y no entran en el porcentaje de error). La posición verdadera en pista es el píxel
