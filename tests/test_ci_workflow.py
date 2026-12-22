@@ -39,7 +39,7 @@ def _parse(ci_text: str) -> tuple[dict, list[dict]] | None:
         return None
     job: dict = {}
     steps: list[dict] = []
-    in_job = in_steps = False
+    in_job = in_steps = in_env = False
     cur: dict | None = None
     for ln in lines[i + 1 :]:
         if not ln.strip() or ln.lstrip().startswith("#"):
@@ -67,9 +67,17 @@ def _parse(ci_text: str) -> tuple[dict, list[dict]] | None:
                 steps.append(cur)
                 body, indent = body[2:], 8
             if indent == 8 and cur is not None:
+                in_env = False
+                m = _KEY.match(body)
+                if m and m["key"] == "env" and not (m["val"] or "").strip():
+                    cur["env"] = {}  # T-136: variables del paso (un nivel de anidado)
+                    in_env = True
+                elif m:
+                    cur[m["key"]] = _scalar(m["val"])
+            elif indent == 10 and in_env and cur is not None:
                 m = _KEY.match(body)
                 if m:
-                    cur[m["key"]] = _scalar(m["val"])
+                    cur["env"][m["key"]] = _scalar(m["val"])
         elif indent == 8 and body.startswith("python-version:"):
             job["python-version"] = _scalar(body.split(":", 1)[1])
     if not in_job or not steps:
@@ -130,6 +138,22 @@ def ci_violations(ci_text: str, harness_cfg: dict) -> list[str]:
     if "continue-on-error" in job:
         out.append("L3: el job no admite continue-on-error")
 
+    # T1-T2 (T-136): `.[bench]` instalado tras `.[dev]` y antes del gate de licencias y de pytest; el paso de pytest
+    # lleva PADEL_REQUIRE_TRACKEVAL=1 (en el CI los tests vivos de TrackEval nunca se saltan)
+    dev_at = [k for k, s in enumerate(steps) if tokens(s) == ["pip", "install", "-e", ".[dev]"]]
+    bench_at = [k for k, s in enumerate(steps) if tokens(s) == ["pip", "install", "-e", ".[bench]"]]
+    pytest_at = [k for k, s in enumerate(steps) if (t := tokens(s)) and Path(t[0]).name == "pytest"]
+    if len(bench_at) != 1 or len(dev_at) != 1 or len(pytest_at) != 1:
+        out.append('T1: debe haber un paso `pip install -e ".[dev]"`, uno `pip install -e ".[bench]"` y uno de pytest')
+    else:
+        if not dev_at[0] < bench_at[0] < pytest_at[0] or (lic and lic[0][0] < bench_at[0]):
+            out.append('T1: `.[bench]` va después de `.[dev]` y antes del gate de licencias y de pytest')
+        env = steps[pytest_at[0]].get("env")
+        if not isinstance(env, dict) or env.get("PADEL_REQUIRE_TRACKEVAL") != "1":
+            out.append('T2: el paso de pytest debe declarar `env: PADEL_REQUIRE_TRACKEVAL: "1"`')
+        if "continue-on-error" in steps[bench_at[0]] or "if" in steps[bench_at[0]]:
+            out.append("T1: el paso de `.[bench]` no admite continue-on-error ni if")
+
     # R1: lint con las rutas de commands.lint
     lint_cfg = harness_cfg.get("commands", {}).get("lint", [])
     ruff = [
@@ -174,6 +198,8 @@ def test_ci_real_cumple_el_contrato():
 
 GATE = "      - name: Licencias (gate T-151)\n        run: python scripts/harness/license_gate.py\n"
 LINT = "        run: ruff check src tests scripts/harness\n"
+BENCH = '      - name: Instalar TrackEval (extra bench, T-136)\n        run: pip install -e ".[bench]"\n'
+ENV = '        env:\n          PADEL_REQUIRE_TRACKEVAL: "1"\n'
 
 
 def _mut(old: str, new: str):
@@ -202,6 +228,13 @@ MUTATIONS = {
     "job_con_name": ("N1", _mut("  test:\n", "  test:\n    name: pruebas\n")),
     "lint_bloque": ("R1", _mut(LINT, "        run: |\n          ruff check src tests scripts/harness\n")),
     "vacio": ("estructura no reconocida", lambda t: ""),
+    "sin_paso_bench": ("T1", _mut(BENCH, "")),
+    "bench_con_if": ("T1", _mut(BENCH, BENCH + "        if: matrix.python-version == '3.13'\n")),
+    "bench_tras_licencias": ("T1", lambda t: _mut(BENCH, "")(t).replace(GATE, GATE + BENCH, 1)),
+    "bench_tras_pytest": ("T1", lambda t: _mut(BENCH, "")(t) + BENCH),
+    "sin_variable": ("T2", _mut(ENV, "")),
+    "variable_a_cero": ("T2", _mut(ENV, ENV.replace('"1"', '"0"'))),
+    "variable_en_otro_paso": ("T2", lambda t: _mut(ENV, "")(t).replace(LINT, LINT + ENV, 1)),
 }
 
 

@@ -131,11 +131,41 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho el 2026-11-29: `padel.bench` + `padel bench score`. HOTA/IDF1/CLEAR reimplementados (ADR-010),
   comparación con TrackEval en T-136; `bench run` con suites en T-137.
   Al integrar `auto/dev` en `main`: portado a `padel.detections_io` (rallies en `meta.rallies`).
-- [~] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
+- [x] T-136 — Comparación cruzada de `padel.bench.tracking` con TrackEval (deps: T-130)
+  **Hecho el 2026-12-21 (opción (a) del PO):** extra `[bench]` (TrackEval@12c8791b), oráculo con alias de numpy sólo en
+  `tests/`, referencia congelada `tests/data/trackeval_t136.json` y CI con `PADEL_REQUIRE_TRACKEVAL=1`. En S1, S2, S3 y
+  S3b (cajas) HOTA, DetA, AssA, LocA, IDF1, MOTA, IDSW y Frag coinciden con TrackEval con diferencia 0 (tolerancia
+  1e-6). Diferencia de un accidente nuestro (D4: umbral del IDF1 con eps) corregida; las deliberadas (sin GT, MOTP
+  sin TP) en ADR-010. La tabla completa, en `docs/progress/T-136.md`. El CI del PR confirma los tests vivos (SC10).
+  (Historia: bloqueada por la sonda el 2026-12-17.)
   **Bloqueada por la sonda (2026-12-17):** TrackEval@12c8791b303e0a0b50f753af204249e622d0281a (cabeza de `master`)
   no corre con numpy 2.5.5 / scipy 1.18.1: `HOTA.eval_sequence` falla con `AttributeError: module 'numpy' has no
   attribute 'float'` (hota.py:31) e `Identity.eval_sequence` usa `np.int` (identity.py:83-85). Decide el PO; ver
   opciones (a)(b)(c) en `docs/designs/T-136.md` y la traza en `docs/progress/T-136.md`.
+  **Decisión del PO (groom, 2026-12-21): opción (a), con (c) como salida fijada de antemano.** Vuelve a `[ ]`. La
+  decisión es del PO según el diseño («Si la sonda falla») y no toca nada del usuario: la fuente (repositorio oficial,
+  MIT, fijado por SHA) y el extra `[bench]` siguen siendo los de su decisión del 2026-12-12. (b) no existe: la cabeza de
+  `master` es el SHA de la sonda. Se sigue con las tareas 2–6 del diseño y este añadido al criterio:
+  - (a1) **Alias sólo en el oráculo de tests.** El adaptador de `tests/` restaura, antes de importar TrackEval, sólo
+    nombres que numpy 2 quitó y que eran **alias de un objeto que existe** (`np.float = float`, `np.int = int` y, si
+    la sonda ampliada encuentra más, otros del mismo tipo, p. ej. `np.NaN = np.nan`), con la lista completa y su
+    equivalente en el diario. Un nombre de la lista sólo se pone si `hasattr(np, nombre)` da `False` justo antes; los
+    que numpy 2 sí exporta no se tocan nunca (p. ej. `np.bool`, que en numpy 2 es `np.bool_` y no el `bool` de
+    Python). Nunca en `src/`, nunca se edita ni se copia código de TrackEval.
+  - (a2) **Sin fuga a otros tests.** Tras usar el oráculo, `numpy` queda como estaba: un test guarda, para cada nombre
+    de la lista de (a1) y para `bool`, `antes = getattr(np, nombre, MISSING)` (con `MISSING` un centinela propio) y,
+    tras llamar al oráculo en el mismo proceso, comprueba `getattr(np, nombre, MISSING) is antes` (identidad, no
+    `hasattr`). O el oráculo corre en un subproceso y el test comprueba lo mismo en el proceso de los tests; lo
+    decide el TL.
+  - (a3) **Sonda ampliada antes de seguir.** Con los alias puestos, `HOTA`, `CLEAR` e `Identity.eval_sequence` corren
+    sobre S1–S4 del diseño sin otra excepción; la salida va al diario. El criterio de 1e-6 (SC1–SC12) no cambia.
+  - (c) **Salida si (a) no basta.** Si con alias de (a1) sigue fallando algo que exige cambiar el comportamiento de
+    TrackEval (no un nombre), el desarrollador no parchea más: cierra la tarea `[x]` con ADR-010 actualizada
+    («aceptada provisionalmente», con la traza y la lista de lo que falla), el diario con la traza, **sin** tocar
+    `pyproject.toml` ni el CI, y en el invariante «Oráculo TrackEval sólo en tests» la nota de lo pendiente se
+    sustituye por una línea fechada que dice que la referencia congelada, el recálculo en el CI y el extra `[bench]`
+    no se implementan (salida (c) de T-136), para que nadie los cite como protección. Así la tarea no
+    vuelve a esperar a nadie. Es decisión del PO tomada aquí: QA comprueba que la traza del diario lo justifica.
   Instalar TrackEval (MIT) como extra opcional `[bench]` exige decisión humana y `license-auditor`: el
   paquete de PyPI `trackeval` lo publica un fork (`kovalp/TrackEval`) y arrastra OpenCV y pycocotools.
   **Decisión del usuario (2026-12-12):** opción A. Se instala desde el repositorio oficial
@@ -479,6 +509,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (7) Con P1 o P2 sin descriptor en `meet_and_stop` (0–19, 2 px): `origen` ≤ geometría en cada semilla (hoy la
     semilla 1 con P1 da 76 frente a 66), sin que la suma suba de 600 / 532.
     En todos, (SE), y el test de limitación conocida de cada punto que se arregle se invierte.
+    **Precisión de T-250 y T-251 (PO, groom del 2026-12-22, fila 22b).** Las cifras de arriba (los 78 de F4, los 76
+    frente a 66 de la semilla 1 y la suma 600 / 532) son de `main` del 2026-12-11. Desde entonces T-247, T-248, T-249 y
+    T-253 a T-255 han cambiado el tracker; T-259 dejó `swap_geo` apagada. Antes de tocar nada, el diario repite esas
+    medidas en `main` al partir con las mismas órdenes y da el SHA del commit. Los umbrales se aplican a esa medida:
+    «de 78 a 0» se lee como «a 0»; «≤ geometría» compara con la geometría de `main` al partir; y «sin que la suma suba»
+    también compara con `main` al partir. Si un punto ya no falla en `main` al partir, esa medida lo descarta: el diario
+    la cita y ese punto se da por cubierto sin arreglo. Lo mismo vale para el escenario de (a) de T-250.
 - [x] T-247 — Tracker con apariencia: neutralidad entre compañeros parados juntos (punto (13) de T-243) (deps: T-002)
   Alta (PO, 2026-12-11, SCRUM-141). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
@@ -1372,7 +1409,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
-- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-207, T-272) #gpu #data
+- [ ] T-140 — B-03: herramientas del benchmark del detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR): tandas en pc3080, ruta RunPod y previsión de costes (deps: T-105, T-131, T-207, T-272) #gpu #data
   Se mide en `pc3080` (ADR-032, 2026-12-17; lote ajustado a 10 GB de VRAM y anotado); antes dependía de T-162.
   Vídeos (2026-12-17, decisión del usuario): los de YouTube son privados; se usan los clips ya recortados de
   Zenodo 14653706 (`padel-data-labels.zip`), en `pc3080` en `C:\padel\datasets\pt100\`, con los mismos fotogramas
@@ -1408,6 +1445,152 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   avanzan en cuanto el usuario lance el bucle con `--allow gpu,data` (T-140 lleva `#gpu #data` y el bucle la aparta si
   falta cualquiera de las dos; las etiquetas siguen, porque el resto sí usa el PC y los datos de PT100). El
   visor T-273 sale de detrás de T-140 y entra en el sprint 25.
+  **Aclaración (PO, 2026-12-21, decisión del usuario en el chat): la fila de `yolo11s@1280` del informe de B-03 va
+  marcada como provisional.** Su validación se vino abajo en las épocas 10 y 11 (ver T-286, abajo), así que su F1 no se
+  compara de igual a igual con WASB y TrackNetV2 hasta que T-286 la repita. No cambia el resto del criterio de T-140.
+  **División (PO, 2026-12-22, decisión del usuario en el chat; sustituye al «no se parte» del groom del 2026-12-21).**
+  Motivo: QA-FAIL del PR #228 sobre `a16530b` por resultados que faltan (todos los modelos, pliegue MF, PadelVic,
+  SC-P0–SC-P6), SC-GPU2 por debajo de 0,95 de `f1@4px` y SC-GPU4 real fuera de la cabeza. Esas cifras necesitan días de
+  PC y, mientras no estén, el código de B-03 no llega a `main` y T-286 (YOLO) no puede empezar. Desde hoy **T-140 son las
+  herramientas del benchmark B-03** y los **resultados pasan a T-289** (SCRUM-173, abajo de T-286). Todo lo de arriba
+  que habla del informe (a)–(d), la nota del rango etiquetado, los recuentos de la GT, el suelo de ruido y la fila
+  provisional de YOLO pasa a ser criterio de T-289; los hechos de datos y licencia siguen valiendo para las dos.
+  **Criterio de T-140 desde el 2026-12-22**, comprobable por QA sin GPU, sin el PC, sin red y sin resultados reales:
+  (1) gate verde (`pytest -m "not gpu and not e2e"`, `ruff check src tests scripts/harness scripts/pipeline`) con los
+  escenarios de CPU del diseño `docs/designs/T-140.md` en verde, cada uno con su test nombrado en el diario: SC-H1,
+  SC-G2, SC-H2, SC-S1, SC-D1–SC-D3, SC-A1, SC-C2, SC-M1, SC-T1, SC-V1, SC-B1, SC-W1, SC-C1, SC-L1, SC-R1, SC-K1–SC-K6,
+  SC-X1–SC-X6, SC-Y1–SC-Y4, SC-RP1–SC-RP7 y SC-RP10–SC-RP13; tests nuevos < 30 s y sin cambios en
+  `[project.dependencies]`. SC-RP10–SC-RP13 son de la **sexta enmienda** del diseño (decisión del usuario en el chat del
+  2026-12-22, `HUMAN-DECISION` en #228 sobre ea75ca9: ampliar a 30 épocas `wasb@576x1024` en FM): RP8, tope de reloj por
+  (pliegue, modelo) en la tabla `b03.WALL_CAP`, 26 h sólo para `("FM", "wasb@576x1024")` y `WALL_CAP_DEFAULT_H` = 12 h
+  para todos los demás, sin `MAX_WALL_H` en `ball_train` (SC-RP10), `forecast` con el tope del modelo (SC-RP11) y
+  `facts.training` de `score` con los campos del tope (SC-RP12); RP9, `benchmarks/b03/jobs/rp-train-end.json` con
+  `max_gpu_minutes` 240, `--max-minutes` 230, `retries` 0 y el mismo plan y `--data` que `rp-train.json` (SC-RP13);
+  (2) **tandas en el PC**: `padel bench b03 batch` con `run_step` y reloj falsos cumple SC-K1–SC-K6 y SC-X6, y los planes
+  versionados (`fm.json`, `mf.json`, `pv.json`, `fm-runpod.json`) pasan su validación (SC-K5, SC-RP1);
+  (3) **ruta RunPod**: `b03 pod-setup` (SC-RP5), los `job.json` de `gpuq` (SC-RP3, SC-RP4) y `train --host` (SC-RP2), con
+  `ssh`, `rsync`, la API de RunPod y la descarga simulados; ningún test arranca un pod ni gasta;
+  (4) **quinta enmienda**: `labels.zip` subido desde el Mac al volumen del pod en lugar de bajarlo de Zenodo (el pod
+  recibe 403). Sus escenarios ya están en el diseño: SC-RP5b (`pod-setup` con el zip en el volumen, RP3b) y SC-RP9
+  (`b03 pod-send-labels` con `ssh` y `rsync` falsos, RP3c), y entran en (1) con su test nombrado en el diario. El TL los
+  amplía en el diseño con los dos casos que aún no cubren, destino con `..` y volumen lleno, cada uno con código
+  distinto de 0, sin fichero final ni `.part`; QA comprueba los de SC-RP5b y SC-RP9 más esos dos con transporte falso;
+  (5) **previsión de costes**: `b03.forecast` cumple SC-RP6 tal cual, con el tope por defecto de 12 h (umbrales 1 440 y
+  2 880 s; seguir, preguntar, parar y el tope de 35 €), y SC-RP11 con `cap_h` = 26 (`S` = 2 867,7 s tras 1 época y
+  1,61 € gastados: seguir, 30 épocas previstas, 19,64 € restantes y 21,25 € en total; `S` = 3 120 s seguir y 3 121 s
+  preguntar; gasto que lleva a 35,01 € parar; `b03 forecast --seconds 2867.7 --spent-eur 1.61` imprime «26 h» y
+  «seguir»);
+  (6) ningún número de benchmark se presenta como resultado: el diario `docs/progress/T-140.md` deja escrito qué cifras
+  medidas existen hasta hoy (`fm-r2`, `selftest_20261220.json` con SC-GPU2 por debajo de 0,95) con su fuente y que su
+  cierre es de T-289; pasan a T-289 las tareas del diseño que ejecutan o informan: 12 (tanda `fm.json`), 12e, 13, 14
+  y 15, y RP6 y RP7 (uso del pod para `wasb@576x1024` y su evaluación en el PC; el envío de trabajos al pod después de
+  `rp-train.json` sigue las condiciones de T-289 (2b));
+  (7) los tests que ya existen no se relajan, saltan ni marcan `xfail`.
+  **Lo decide el TL:** si las tareas 12a, 12b, 12c, 12d y 12g del diseño (rango etiquetado en `score`; `train` y
+  `predict --split val` con el rango y `labeled_range` en `train_status.json`; copia de ficheros en la carpeta del
+  modelo; `predict` reanudable; SC-E1–SC-E6, SC-K7, SC-X7 y SC-X8) se quedan en T-140 (entonces entran en (1)) o pasan
+  a T-289 (entonces son condición previa de su tanda MF y de `wasb@576x1024`).
+  Lo escribe en el diseño antes de la próxima entrega de #228. 12f (SC-GPU4 real) y el SC-GPU2 ≥ 0,95 pasan a T-289.
+  Etiquetas: `#gpu #data` no se tocan en este paso, aunque el criterio de arriba ya no las necesita.
+- [ ] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
+  Alta (PO, 2026-12-21, decisión del usuario en el chat; incidencia SCRUM-171 creada con su visto bueno). En el sprint
+  25 detrás de T-140. Depende de T-140 porque el código de entrenamiento de B-03 sólo existe en la rama
+  `task/T-140-detector-pelota-b03`, sin mergear, y una tarea nueva no puede tocarlo ahí. Se ejecuta en `pc3080`
+  (ADR-032), sin GPU en la nube.
+  Hechos medidos (usuario, 2026-12-21; run de MLflow `650bb807f5ef4ce79942a46774dddedc`, pliegue FM, `fm-r2`, código
+  del lote en `0bd611c`, checkpoint de `fm-yolo11s1280-s0` en el PC): lote 8, lote efectivo 16, AMP (escala del `GradScaler` 128). Épocas 1–9: `val_f1_8px` de 0,831 a 0,875 (mejor en la 8, umbral
+  0,1). Épocas 10 y 11: `val_f1_8px` 0,0 con umbral elegido 0,95 (en la 11, precisión `None`: ninguna predicción),
+  mientras `train_loss` baja con normalidad (47,19 → 46,14 → 45,28 → 44,39). La época 10 se rompió dentro de la
+  tanda `20261221T073852-6298c9dd` sin cambios de entorno en el PC. El checkpoint no tiene NaN ni inf, pero sí
+  `bn.running_var` muy grandes (máx. 26 372 en `m.model.9.cv2.bn.running_var`, 16 636 en su EMA, 21 253 en
+  `m.model.8.m.0.m.1.cv2.bn.running_var`). Hipótesis sin confirmar: desbordamiento en FP16 al evaluar con las
+  estadísticas de BN; alternativa: fallo de la decodificación o de la selección del umbral en validación. Con paciencia
+  5, la parada temprana cortaría en la época 13 con la 8, así que el 0,875 de YOLO probablemente queda por debajo de
+  lo que da el modelo frente a WASB 288×512 (0,905) y TrackNetV2 (0,909, época 29).
+  Corte a mano (decisión del usuario, 2026-12-21 hacia las 09:40): el entrenamiento se paró tras la época 11 para
+  pasar a `tracknetv2bg@288x512`. Para que las tandas no lo retomaran, en el `batch_state` de `fm-r2` del PC los pasos
+  1–4 de `fm-yolo11s1280-s0` (train, predict val, predict test y score) quedaron marcados como hechos, con un campo
+  `saltado` que lo explica, sin haberse ejecutado: no hay predicciones ni score de YOLO en FM.
+  Criterio:
+  (a) Causa con evidencia: sobre los fotogramas de validación de FM, se evalúan el checkpoint de la época 8 (o el
+  mejor guardado) y uno colapsado (10 u 11; si no se guardó, se reproduce reanudando o repitiendo el entrenamiento
+  con la misma semilla y configuración hasta la primera época que se vacíe), modelo y EMA, en FP16 y en FP32. Para
+  cada combinación, el diario da: fotogramas con alguna detección ≥ 0,1, confianza máxima, valores NaN o inf en las
+  salidas de la cabeza y `val_f1_8px`. La causa se declara con esas cifras. Si el colapso no se reproduce, se dice
+  así con las cifras, y (b) se limita a lo que esas cifras muestren, más (c);
+  (b) Arreglo con un test que falla antes y pasa después, en el gate si se puede hacer en CPU (caso sintético o
+  `padel.sim`; p. ej. una red o unas salidas que desbordan en FP16 o un barrido de umbrales sin ninguna predicción);
+  lo que necesite CUDA lleva `@pytest.mark.gpu` y su resultado se anota en el diario con la máquina;
+  (c) Una época de validación con 0 predicciones (o `val_f1_8px` = 0) después de alguna época con
+  `val_f1_8px` > 0 queda señalada: un campo en el estado del entrenamiento y una etiqueta o métrica en MLflow con la
+  época, y el registro lo nombra. No cuenta en silencio como «época sin mejora» para la paciencia: el TL decide si el
+  entrenamiento para con ese motivo o sigue, pero el estado final nunca dice sólo «parada temprana». Cuando ningún
+  umbral da predicciones, el umbral elegido sale `null`, no 0,95. Test del gate con una secuencia sintética de F1
+  por época (p. ej. 0,83, 0,87, 0,0, 0,0) que comprueba el campo, el motivo y el umbral `null`;
+  (d) Repetición de `yolo11s@1280` en el pliegue FM en `pc3080`, con el arreglo, hasta 30 épocas o una parada
+  temprana sin ninguna época señalada por (c). Antes de repetir, se borran del `batch_state` de `fm-r2` las cuatro
+  marcas `saltado` de los pasos 1–4 de `fm-yolo11s1280-s0` (el diario dice que se hizo y que tras borrarlas esos pasos
+  aparecen como pendientes); ninguna nota de YOLO en FM sale de un paso marcado como saltado. El diario anota, sin
+  inventar ni redondear a favor: id del run de MLflow, curva de `val_f1_8px` por época, mejor época y su umbral, y
+  F1@8px (y @4px como secundaria) en test con la misma regla que el resto de B-03 (`labeled-range/v1`, τ en px de 1080p), al lado de WASB 288×512 y TrackNetV2. La
+  fila de YOLO del informe de B-03 se sustituye por la nueva y deja de ser provisional. No hay umbral de F1 que
+  cumplir: el resultado se da tal cual sale. Si el colapso vuelve con el arreglo, la tarea queda `[~]` con las cifras;
+  (e) La ficha `.card.json` del modelo nuevo es `research_only` (fotogramas de PT100). Los tests que ya existen no
+  se relajan ni se saltan; gate verde.
+  **Deps tras la división de T-140 (PO, 2026-12-22):** T-286 depende sólo de T-140, que desde hoy son las herramientas
+  de B-03 (el código de entrenamiento entra en `main` con ellas); no depende de T-289. Donde (d) dice «el informe de
+  B-03», es el de T-289: si T-289 ya lo escribió, la fila de YOLO se sustituye allí; si no, T-289 toma la de T-286.
+  Sin otros cambios en el criterio.
+  **Groom (PO, 2026-12-22, fila 22b): no se parte ni se toca.** T-286 sólo espera a que se mergee T-140 (PR #228,
+  con los checks en marcha y QA pendiente), porque el código que arregla sólo está en esa rama. No espera a una
+  persona. En cuanto T-140 esté `[x]` en `main`, es elegible con `--allow gpu,data`. (b) y (c) se prueban en el gate
+  sin el PC; (a) y (d) necesitan `pc3080`. Partir (c) en otra tarea no adelanta nada: también toca código de esa rama
+  y, además, necesitaría una clave de Jira.
+- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM y MF, PadelVic e informe (deps: T-140) #gpu #data
+  Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
+  bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
+  hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
+  bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12, 12e, la
+  parte real de 12f, 13, 14 y 15, y RP6 y RP7: uso del pod, con las condiciones de envío de (2b), y evaluación de
+  `wasb@576x1024` en el PC con el tope de 26 h de la sexta enmienda; y 12a, 12b, 12c,
+  12d y 12g si el TL las pasa aquí). Criterio:
+  (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
+  GT elegida y su motivo; si no pasan, `[~]` sin entrenar.
+  (2) **Autopruebas en el PC con el commit de `main` que se usa:** `padel bench b03 selftest` da en SC-GPU2
+  `f1@4px` ≥ 0,95 en ≤ 500 pasos para cada candidato (heatmaps y YOLO), y SC-GPU4 (corte tras la época 2 y a mitad de la
+  3, reanudación hasta la 4) pasa con pesos iguales a 1e-6. El JSON del selftest se cita con su commit. Si SC-GPU2 no
+  llega a 0,95, el diario da la cifra por modelo y la tarea queda `[~]`: no se baja el umbral. Ninguna tanda sigue con el
+  código de cortes a mitad de época sin SC-GPU4 aprobado.
+  (2b) **Trabajos del pod tras `rp-train.json`** (sexta enmienda del diseño de T-140, 30 épocas de `wasb@576x1024` en FM):
+  el trabajo que sigue al `rp-train.json` en marcha (otro `rp-train.json` y luego `rp-train-end.json`) sólo se envía con
+  un commit que contenga RP8 (eea5389), comprobado con `git merge-base --is-ancestor eea5389 <commit del trabajo>`
+  (código 0); y antes de enviarlo, el `train_status.json` del pod del trabajo anterior tiene `status` `partial` y
+  `stop_reason` nulo, no `complete`. Si sale `complete` (p. ej. con «tope de 12 h»), no se envía nada y se pregunta al
+  TL. El diario cita, por trabajo enviado, su commit, la salida de la comprobación y el `status` leído.
+  (3) **FM (SC-P1–SC-P3, SC-P1b, SC-P2b):** un fichero de resultado por candidato del diseño («Candidatos») y selección
+  (`raw` y `tracker`), con `labeled_range`, IC95, filas estricta y laxa, latencia y VRAM; la repuntuación de WASB 288×512
+  da exactamente los recuentos de SC-P2b. Un candidato que no se pueda medir sin gasto aprobado sale como «no medido»
+  con su motivo, nunca con cifras estimadas. La fila de YOLO es la de T-286 si está hecha; si no, va marcada provisional
+  citando T-286. La fila de `wasb@576x1024` en FM declara en `facts.training` el tope ampliado: `wall_cap_h` 26,
+  `wall_cap_default_h` 12, `wall_cap_reason` no vacío, `host` `runpod` y `stop_reason` (de su `train_status.json`, nunca
+  rellenados a mano); las demás filas llevan `wall_cap_h` 12 y `wall_cap_reason` nulo (o `null` en los tres si su
+  `train_status.json` es anterior a RP8). El informe (6) lleva, bajo la tabla por modelo, la frase fija «RTX 4090 con
+  tope de 26 h, ampliado de 12 h por decisión del usuario» y, si algún modelo paró por tope, lo dice con sus épocas.
+  (4) **MF (SC-P4):** lo mismo con MF@v1, con `labeled_range` `[0, 21473)`, los 5 bloques de validación y 13 058 ventanas
+  de entrenamiento (13 114 ejemplos en YOLO) en `train_status.json`. No se lanza sin el rango etiquetado en `score`,
+  `train` y `predict` en `main` (12a–12c).
+  (5) **PadelVic (SC-P5):** filas `B-03-PV-main` de los modelos de FM con τ normalizada a 1960 px si hay GT de pelota; si
+  no, el diario dice «PadelVic: no medido (sin GT de pelota)» y la tarea queda `[~]` con la tarea de GT de pelota de
+  PV-main (C2 del diseño de T-140) dada de alta.
+  (6) **Informe (SC-P6)** en `docs/progress/T-289.md`, más `BASELINE_RESULTS.md` y `MODEL_COMPARISON.md`: (a)–(d) del
+  criterio original de T-140 (P/R/F1 con y sin pelota, FP/1000 vacíos, `ball_f1@8px` principal y `@4px` secundaria,
+  suelo de ruido de T-235 o «≈ 2 px, estimado, no medido», nota de sesgo a favor de YOLO, umbrales estricto y laxo), la
+  nota del rango etiquetado como principal y la de todo el clip al lado con su explicación y cuándo se decidió la regla.
+  Cada cifra sale de un fichero de resultado citado por ruta y SHA-256; sin cifras redondeadas a favor.
+  (7) Fichas `.card.json` `research_only`; ningún fotograma, recorte ni etiqueta por fotograma en el repo. No hay umbral
+  de F1 que cumplir: el benchmark da lo que sale. Gate verde sin relajar tests.
+  Tras la división, dependen de T-289 y no de T-140 las tareas que necesitan el resultado de B-03: T-288 (juez del
+  saque en vídeo real), T-031 (adaptador del ganador), T-180 (ADR-011 definitiva) y T-043 (clasificador de golpes).
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
@@ -1487,10 +1670,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   licencias (`LICENSE_AUDIT.md`). Diario: `docs/progress/T-141.md`.
   **Propuesta sin alta (B-05 visión):** necesita su incidencia Jira y su entrada en `docs/harness/jira_map.json`; se da
   de alta con el ID siguiente en el próximo plan. Título: «golpes por visión frente a audio y fusión» (deps: T-141,
-  T-272 y el detector que elija el TL entre T-134 y T-140) #gpu #data. Usa detecciones de un detector real sobre los
+  T-272 y el detector que elija el TL entre T-134 y T-289) #gpu #data. Usa detecciones de un detector real sobre los
   rallies de Decorte en `pc3080`, con el protocolo de (c), para visión sola y para audio + visión. La parte de nuestra
   cámara va detrás de T-120, con los instantes de golpe etiquetados por una persona.
-- [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-140) #human
+- [ ] T-180 — ADR-011 definitiva: elegir la base tecnológica con B-01..B-04 (deps: T-132, T-134, T-135, T-289) #human
+  **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. El resultado de B-03 que entra en la ADR es el
+  informe de T-289; T-140 sólo deja las herramientas del benchmark. Sin otros cambios.
 
 - [x] T-234 — PT100: convención de `location_m`, cobertura de la homografía y conteos frente al paper (deps: T-104)
   Alta (PO, 2026-12-08, SCRUM-128): sale de T-106; es dependencia de T-132 y T-039.
@@ -3024,6 +3209,52 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) fracción de botes «dudoso» ≤ 20 % con `noise_px` 1 (evita una banda que lo cubra todo), citada en el diario; (d) el informe da, por saque, la
   línea más cercana del cuadro (saque o central), la distancia firmada a ella en cm y la decisión; (e) sin bote o
   sin calibración, «sin datos» en vez de error. Un saque que no pasa la red no es llamada de línea (sale como «red»).
+- [ ] T-288 — Juez de línea del saque y localización de botes medidos en vídeo real con botes etiquetados (deps: T-263, T-022, T-289) #gpu #data
+  Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-172 creada con su visto bueno). Fuera del
+  sprint 25 (vence hoy y T-140 sigue sin mergear): con T-289 en `[x]`, entra en el siguiente plan.
+  Motivo: T-263 (juez del saque) y T-022 (fin de punto) sólo están medidos en `padel.sim`. Cerca de la línea unos
+  centímetros cambian la llamada, y el fondo lejano tiene pocos píxeles de pelota. Hay que saber cuánto se equivocan con
+  el detector real de B-03: el mejor modelo que dé T-289 (SCRUM-173; antes de la división de T-140 del 2026-12-22 se
+  decía T-140), con su commit y su run de MLflow citados en el diario.
+  Datos: `FinalM_1` de PadelTracker100, el pliegue de test de B-03 (el detector se entrenó en `FinalF_1`, que no se usa
+  aquí), con su `H` única por clip (T-234). PT100 no trae botes (`DATASET_INVENTORY.md`, hallazgo 1), así que la verdad
+  se etiqueta a mano sobre los fotogramas; el TL decide en el diseño si parte de candidatos derivados de la GT de pelota
+  (`*_ball.json`) para acelerar el etiquetado, pero cada bote lo confirma una persona. **Licencia
+  (`LICENSE_AUDIT.md`):** vídeos, fotogramas y etiquetas por fotograma derivadas son `research_only` y no se
+  redistribuyen: las etiquetas de botes viven fuera del repo (en `pc3080` o en un directorio de datos ignorado por git)
+  y en el repo sólo van el script, el formato, el SHA-256 del fichero de etiquetas y las cifras agregadas. Ningún
+  fotograma, recorte ni etiqueta por fotograma al repo, a un PR ni a nada publicado. `#gpu`: las predicciones del
+  detector sobre `FinalM_1` se hacen (o se reutilizan, si T-289 las dejó con su commit y SHA-256) en `pc3080`
+  (ADR-032), sin GPU en la nube. La llamada «pelota fuera» de T-022 no es llamada de línea (la pelota sale por encima de
+  la pared, ver la reformulación de T-263): aquí sólo se mide la localización de botes y el juez del saque.
+  Criterio (el PO puede afinarlo en el groom):
+  1. **Conjunto etiquetado** en `FinalM_1` (el clip entero; el diario da cuántos de cada mínimo caen dentro y fuera
+     del tramo con GT de pelota, fotogramas [0, 21473), regla `labeled-range/v1` de T-140): ≥ 100 botes en el suelo con su fotograma y su píxel de contacto, ≥ 30 en
+     cada mitad (cercana y lejana a la cámara), y entre ellos ≥ 40 primeros botes de saque con la llamada «dentro» o
+     «fuera» decidida por la persona mirando la línea en el fotograma (los que no se puedan decidir a ojo se cuentan
+     aparte como «indecidible» y no entran en el porcentaje de error). La posición verdadera en pista es el píxel
+     etiquetado proyectado con la `H` del clip. Un subconjunto de ≥ 20 botes se etiqueta dos veces (o por dos personas):
+     se da la diferencia entre etiquetados en cm (mediana y p90) como suelo de ruido de la verdad, y el error de la
+     `H` (reproyección de las líneas de la pista en px y en cm, en cada mitad).
+  2. **Localización de botes** (bote del detector real + `track_ball` + `H` frente al etiquetado): error de posición en
+     cm, mediana y p90, por separado en la mitad cercana y en la lejana; recall de botes (etiquetados con un bote
+     detectado a ≤ 0,2 s, el TL fija el emparejamiento en el diseño antes de medir) y botes falsos por minuto de juego.
+     Se anota también el mismo error usando la GT de pelota de PT100 en lugar del detector, para separar lo que pone el
+     detector de lo que pone el localizador: sólo sobre los botes etiquetados en [0, 21473), donde termina la GT de
+     pelota de `FinalM_1` (fotograma 21472, 11,93 min, `DATASET_INVENTORY.md`), con su denominador; fuera de ese
+     tramo no hay comparación con la GT. Las cifras del detector se dan en los dos tramos por separado ([0, 21473) y
+     el resto), cada una con su denominador, además del total.
+  3. **Juez del saque** (T-263, con sus bandas versionadas sin tocar) sobre los saques etiquetados: porcentaje de
+     llamadas firmes equivocadas sobre las firmes, porcentaje de «dudoso» y de «sin datos» sobre los saques que pasan
+     la red, cada cifra con su denominador y por mitad; cada firme equivocada con su fotograma (número, no imagen) y su
+     error en cm.
+  4. **Regla fijada antes de medir:** si las firmes equivocadas son ≤ 5 % de las firmes y «dudoso» ≤ 30 % de los
+     saques que pasan la red, el juez se considera usable en vídeo real con esa cámara; si no, la tarea se cierra igual
+     con las cifras (no se ajustan bandas, umbrales ni el conjunto para pasar) y el PO da de alta la recalibración de
+     las bandas con datos reales como tarea nueva.
+  5. Informe en `docs/progress/T-288.md` con las cifras de 1–4, el commit y el SHA-256 de etiquetas y predicciones, y
+     el límite de dominio declarado: cámara de TV lejana (7,6 m de alto, 15,5 m detrás), no una cámara fija de club; la
+     medida con nuestra cámara queda para cuando haya un partido propio etiquetado.
 - [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
@@ -3098,6 +3329,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (sus dependencias están en `[x]`). Lo único que les falta es la clave de Jira: con ella en `docs/harness/jira_map.json`
   (`jira_sync.py record T-XXX SCRUM-NN`), pasan a su línea con casilla y entran en la siguiente ampliación o plan, primero
   T-281 y después T-279.
+  **Groom (PO, 2026-12-22, fila 22b): sigue igual, y se suman T-250 y T-251.** En el backlog no queda ninguna tarea con
+  casilla que el equipo pueda empezar. En el sprint 25 sólo quedan abiertas T-140, con el PR #228 en vuelo, y T-286, que
+  va detrás de ella. Las demás `[ ]` esperan a una persona, a GPU o a una dependencia sin hacer (T-241, T-047 y T-052).
+  El trabajo de CPU con las dependencias en `[x]` y el criterio ya medible son cuatro tareas sin casilla. Sólo les falta
+  la clave de Jira, que crea el usuario. En este orden: **T-281** (clasificación semanal, deps T-265 y T-267),
+  **T-279** (gesto de brazos en V en `padel.sim`, deps T-020, T-022, T-026 y T-264), **T-250** y **T-251** (tracker con
+  apariencia, deps T-002, en las notas de T-243 con la precisión del 2026-12-22). Las cuatro van en ficheros distintos
+  y pueden ir en paralelo: T-281 en un módulo nuevo de `analytics`; T-279 en otro módulo nuevo y en `sim.py`; T-250
+  y T-251 en el tracker y sus tests, y el TL decide si esas dos van en serie. Con su clave, cada una pasa a su línea con casilla en
+  el mismo PR que la registre. Entran en el plan del sprint 26 o, si el sprint sigue abierto, en la siguiente ampliación.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
@@ -3248,8 +3489,70 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
 - [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu
-- [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-140) #gpu
-- [ ] T-033 — CLI `padel detect` (vídeo → detections.jsonl) y `padel analyze` (jsonl + calibración → informe) (deps: T-015, T-030, T-031, T-032)
+- [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-289) #gpu
+  **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. El ganador de B-03 sale del informe de T-289;
+  con T-140 sólo hay herramientas y ningún detector elegido. Sin otros cambios.
+- [x] T-033 — CLI `padel analyze`: `detections.jsonl` + `calib.json` → informe JSON y Markdown (deps: T-015, T-029, T-034, T-270)
+  **Reducida a `padel analyze` (PO, groom del 2026-12-21, fila 22b).** Antes: «CLI `padel detect` (vídeo →
+  detections.jsonl) y `padel analyze` (jsonl + calibración → informe)», con deps T-015, T-030, T-031 y T-032. La mitad
+  `detect` necesita los adaptadores de T-030 y T-031, que esperan a B-01 y B-03 (GPU y una persona); la mitad
+  `analyze` es la etapa CPU de la arquitectura (detect / analyze separadas) y ya tiene todas sus piezas en `main`
+  (lector columnar T-029, calibración T-034 con distorsión T-269/T-270, informe T-015 y lo que consume), pero hoy no
+  hay orden que las encadene: el informe sólo sale llamando a las funciones desde Python. `padel detect` pasa a la
+  tarea pendiente de alta T-287 (abajo). Entra en el sprint 25. CPU pura, sin dependencia de ejecución nueva y sin
+  OpenCV ni torch en el camino de `analyze`. Criterio:
+  (a) **Orden y salida.** `padel analyze <detections.jsonl[.gz]> --calib <calib.json> --out <dir>` lee con
+  `read_detection_columns` (T-029) y la calibración con `CourtCalibration.load`, y escribe `<dir>/report.json`
+  (pasa `validate_report`, esquema de T-015) y `<dir>/report.md` (`report_markdown`). **El esquema del informe no
+  cambia** (ni su versión ni `meta.params`, que es cerrado: `additionalProperties: False`), así que los informes
+  1.0/1.1 y `web/report_player/` siguen igual: `meta.params` lleva sólo lo que ya escribe `match_report`. La cadena
+  (tracker de jugadores, suavizado, pelota y eventos, `side_changes` del tracker como `sides`, `match_report`) queda
+  declarada en el diseño, y sus parámetros que el esquema no admite (tracker, suavizado, limpieza de pelota,
+  eventos, calibración usada) van a `<dir>/analyze_params.json`: JSON con claves ordenadas, la versión de `padel`,
+  los nombres de los ficheros de entrada y su SHA-256, y un test comprueba que cada parámetro de la cadena declarada
+  en el diseño aparece ahí con el valor usado. Dos ejecuciones con la misma entrada dan bytes idénticos en los tres
+  ficheros. Un test en el mismo proceso comprueba que `report.json` es idéntico byte a byte al que da esa cadena
+  declarada llamada desde Python con los parámetros de `analyze_params.json`.
+  (b) **Jugadores de punta a punta con `padel.sim`.** `tests/player_scenarios.py`, `rally(seconds=30, fps=25)` (750
+  fotogramas; claves A–D → P1–P4), pasado a `detections.jsonl` con `detections()` y `write_detections`, y la
+  calibración de la misma cámara guardada con `save`. Sin ruido: distancia y velocidad media de cada jugador a ±1 %
+  de la longitud de la polilínea de la verdad, % de tiempo por zona (red / transición / fondo) a ±2 puntos del que da
+  `player_occupancy` sobre la verdad, y 0 cambios de identidad. Con ruido de 2 px (semillas 0–4): distancia y
+  velocidad media a ±5 %, zonas a ±5 puntos. Las cifras por jugador y semilla van al diario `docs/progress/T-033.md`.
+  (c) **Pelota, rallies y puntos de punta a punta.** Partidos sintéticos 0–4 de T-020/T-026 (`build_match`, 25 fps)
+  pasados a `detections.jsonl` con jugadores y pelota: las secciones de golpes, rallies y puntos del informe no son
+  `null`. El diario anota, por partido, rallies detectados frente a la verdad, golpes por jugador frente a la verdad y
+  puntos con pareja ganadora correcta, **sin umbral**: la calidad del detector de eventos de T-003 no es de esta tarea
+  (en el sprint 25 se midió ~35 % de golpes en rallies). Un fichero sin ninguna pelota da el informe con esas secciones
+  `null` y su motivo, sin excepción (como T-015 (d)).
+  (d) **Calibración con distorsión.** La misma escena de (b) sin ruido con la cámara de los tests de T-269 con
+  `k1 = −0,45` y con `k1 = 0`: distancia de cada jugador a ±2 % entre las dos, y la orden no se limita a avisar por
+  stderr (usa el camino sin distorsión de T-270). `image_size` de la calibración distinto del de la cabecera de
+  `detections.jsonl` → error con causa.
+  (e) **Errores.** Fichero inexistente, `detections.jsonl` mal formado o cortado, calibración ilegible o el caso de
+  `image_size` de (d) → código de salida ≠ 0, mensaje que nombra el fichero y la causa, y ninguno de `report.json`,
+  `report.md` ni `analyze_params.json` escrito (tampoco a medias). Un test comprueba que ejecutar `padel analyze` no
+  importa `cv2` ni `torch`.
+  Tests nuevos < 20 s en el gate. Si el TL mide que un umbral de (b) o (d) no es alcanzable, lo dice con la medida y el
+  PO decide. Fuera: `padel detect` (T-287), audio, servir el reproductor web y el refinado por líneas.
+  **Escena de (b) y (d) (PO, groom del 2026-12-21, fila 5): `rally(seconds=30, fps=25)`, umbrales sin cambiar.** El
+  TL midió con `rally(fps=25)` (6 s, 150 fotogramas) zonas con ruido a 5,33 puntos, fuera de ±5 (P1, semilla 0:
+  8 fotogramas junto a una frontera; en 6 s un fotograma vale 0,67 puntos), y con 30 s: zonas con ruido 3,33 puntos,
+  distancia y velocidad con ruido 1,24 %, sin ruido 0,79 %, 0 cambios de identidad, (d) 0,000 % (diseño de T-033,
+  «Medida que bloquea»). Se elige la opción B y no la A (±6 puntos con 6 s): el % de tiempo por zona es una cifra de
+  partido entero y en 6 s mide sobre todo la cuantización de unos pocos fotogramas; con 30 s el fotograma vale 0,13
+  puntos y la vara (±1 %, ±2 puntos, ±5 %, ±5 puntos, ±2 %) no se afloja. Coste ≈ 2 s de gate, dentro de los < 20 s.
+  Las semillas de ruido siguen siendo 0–4 y la escena es una sola para (b) y (d): ni otra duración ni otras semillas
+  si alguna cifra queda justa. **El TL rehace el diseño** (SC4, SC5, SC9 y la escena común (b), que usan SC4–SC6,
+  SC9, SC10 y SC13; su «Medida que bloquea» decía SC2–SC4 y SC9, pero SC2 y SC3 usan la escena de SC1) y lo pasa a
+  `listo`; el desarrollador no empieza hasta entonces.
+  **Pendiente de alta (PO, 2026-12-21): T-287 — CLI `padel detect`: vídeo → `detections.jsonl` con los adaptadores de
+  T-030 y T-031** (deps: T-030, T-031, T-032) #gpu. Sin casilla hasta que tenga su clave de Jira en
+  `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`). Criterio propuesto, que se afina al darla de alta:
+  con un vídeo generado por ffmpeg (como T-032) y adaptadores falsos de jugadores y pelota inyectables, el fichero
+  escrito se relee con `read_detections` con la cabecera (fps, `image_size`) del vídeo y un registro por fotograma;
+  con los adaptadores reales, en la GPU, sólo se anota el tiempo por fotograma. T-052 y la T-280 propuesta necesitan
+  también esta tarea, no sólo T-033.
 - [x] T-034 — Herramienta de calibración: elegir puntos de referencia sobre un fotograma y guardar `calib.json` (deps: T-032)
   **Sprint 24 (PO, 2026-12-14):** entra por ampliación pedida por el usuario (el bucle no debe quedarse parado
   esperando decisiones). Es el primer paso para analizar un vídeo propio (sin `calib.json` no hay coordenadas de
@@ -3266,8 +3569,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   los avisos de calibración poco fiable se muestran; `calib.json` escrito se relee con `CourtCalibration.load`
   dando la misma homografía (1e-9).
 - [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
-- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-140, T-030) #gpu #data
+- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-289, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
+  **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. La trayectoria de entrada es la del detector
+  de pelota elegido en B-03 (T-289), igual que la pose es la del ganador de B-01 (T-030): un clasificador entrenado
+  sólo con la GT de pelota de PT100 no dice cómo rinde con el detector real. Las herramientas de T-140 no le dan
+  ninguna trayectoria. Sin otros cambios.
 - [x] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
   Medido en la revisión de T-005: 90 min con 4 jugadores y 17 keypoints → lectura ~58 s y ~1,9 GB
   de objetos Python con `read_detections`. Criterio: < 10 s y < 500 MB para 162.000 fotogramas, mismo
@@ -3306,9 +3613,64 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   grabar 1 partido con el móvil en la posición de la cámara y medir cuántos chasquidos de otras
   pistas se cuelan. Tests con audio sintético que incluya golpes de una pista vecina (más débiles y
   sin pelota cerca de un jugador): el audio nunca decide solo un golpe.
-- [ ] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-036)
+- [x] T-037 — Golpes por fusión de audio + trayectoria + turnos de pareja, comparado con solo trayectoria (deps: T-021, T-141)
   El audio solo confirma el instante; hace falta la pelota cerca de un jugador. Debe funcionar igual
   que T-021 si no hay audio. Criterio: mejora medida en precisión/recall de golpes en simulación.
+  **Dependencias y criterio medible (PO, groom del 2026-12-21, fila 22b).** Pasa de `deps: T-021, T-036` a `deps:
+  T-021, T-141`. T-036 (sacar los chasquidos del vídeo o del stream real) espera a la decisión del micrófono, pero
+  esta tarea se mide en simulación y lo que necesita ya está en `main` desde T-141: audio sintético de un rally
+  (`padel.sim_audio`, con botes, cristal, pasos y voz como señuelos) y el detector de onsets (`padel.audio.onsets`).
+  El uso con audio real sigue esperando a T-036. Entra en el sprint 25. CPU pura, sin descargas y sin Decorte. Criterio:
+  (a) **Sin audio, nada cambia.** Sin audio, los golpes y su jugador son exactamente los de la cadena de T-021 (test en
+  el mismo proceso). Con audio, la salida es del mismo tipo, así que `shot_stats` y el informe de T-015 la consumen
+  sin cambios.
+  (b) **Escenario.** `simulate_rally(seed, fps=30, noise_px=1.0, drop=0.1)` y su audio de `synth_rally_audio` con SNR
+  10 dB. Los 30 fps son los de `synth_rally_audio`, que llama a `simulate_rally(seed, detections=False)` con el `fps`
+  por defecto (`src/padel/sim_audio.py:141`; la verdad depende de `fps` y no de `noise_px`, `drop` ni `detections`):
+  así audio y trayectoria son el mismo rally. Un test lo comprueba en las semillas 0–39: los golpes de `rally.events`
+  del escenario son tantos como `hit_t` de `synth_rally_audio` y, restando a `hit_t` `PREAMBLE_S` y la propagación
+  hasta `rally.cam.C` a `SOUND_SPEED`, coinciden con sus `t` a 1e-9 s. No se añade `fps` a `synth_rally_audio`.
+  Semillas 0–19 para el desarrollador (cualquier umbral o peso se ajusta sólo aquí) y 20–39 como reserva de QA, que el
+  desarrollador no mide. Se añade a `padel.sim_audio` un señuelo de **pista vecina** (golpes de pala sin pelota
+  cerca de ningún jugador de nuestra pista, 6 dB más débiles, Poisson 0,5/s), apagado por defecto: sin él, la salida
+  de `synth_rally_audio` no cambia en ninguna semilla (test). En (c) va encendido.
+  (c) **Métrica y regla, fijadas antes de medir.** Golpe acertado = emparejado uno a uno con un golpe de la verdad a
+  ±2 fotogramas (`padel.bench.events`, como T-130); se informan precisión, exhaustividad, F1 y el % de golpes
+  acertados con el jugador correcto. «Sólo trayectoria» = la cadena de T-021 sobre las mismas detecciones de pelota.
+  En la reserva 20–39: la mejora de F1 (fusión − sólo trayectoria) tiene el límite inferior del IC95 > 0 (bootstrap
+  con el rally como bloque); la precisión de la fusión ≥ la de sólo trayectoria − 0,02; y el % de jugador correcto ≥
+  el de sólo trayectoria − 0,02. Las mismas cifras en 0–19 y con SNR 0 dB van al diario `docs/progress/T-037.md`, sin
+  umbral.
+  (d) **El audio nunca decide solo un golpe.** Con la pelota quitada de las detecciones en una ventana de 1 s alrededor
+  de un golpe real y su onset presente, la fusión no crea ningún golpe en esa ventana. En el escenario de (c), en las
+  semillas 0–19 y en la reserva 20–39: **0 golpes creados o movidos por la fusión** caen a ±2 fotogramas del instante
+  de emisión de un señuelo de pista vecina sin un golpe de la verdad también a ±2 fotogramas de ese golpe. Golpe
+  creado o movido = golpe de la salida que no es un golpe de entrada intacto (no es el mismo objeto que devolvió la
+  cadena de T-021). Se informa además, **sin umbral**, el recuento literal (todos los golpes de cada columna, también
+  los heredados de T-021) en las dos columnas, fusión y sólo trayectoria, y cuántos señuelos vecinos dan un onset con
+  `score ≥ min_score`, en 0–19 y en 20–39, en el diario `docs/progress/T-037.md`. La ventana en la que un onset cuenta
+  para un señuelo vecino la fija el TL en SC8 (por ejemplo, ≤ 5 ms de su llegada, como SC9).
+  (e) Salida determinista (dos ejecuciones iguales) y tests nuevos < 20 s en el gate. Si (c) o (d) no se cumplen en la
+  reserva, la tarea queda `[~]` con la tabla de las dos columnas por semilla y el PO decide. Si el TL mide que un
+  umbral no es alcanzable, lo dice con la medida y el PO decide.
+  **Alcance de (d) segunda parte (PO, groom del 2026-12-21, fila 5), fijado antes de medir la reserva 20–39.** El TL
+  midió que, leída al pie de la letra, (d) cuenta los golpes falsos que `track_ball` (T-021) ya da sin audio: 20
+  falsos en 20 rallies de 0–19 y, con el señuelo vecino a 0,5/s, 1,6 coincidencias esperadas a ±2 fotogramas
+  (P(≥ 1) = 0,68) sin que el audio intervenga (diseño de T-037, «Decisión que necesita el PO»). Se elige la opción A:
+  el umbral cero cuenta sólo lo que decide la fusión (en el script del diseño, `viol_audio`), porque (d) prueba que
+  «el audio nunca decide solo un golpe» y un golpe heredado no lo ha decidido el audio; su precisión ya la mide (c)
+  (precisión de la fusión ≥ la de sólo trayectoria − 0,02). Descartadas: B («≤ el recuento de sólo trayectoria»)
+  porque deja pasar un golpe falso creado por el audio si otro movido se aleja de un señuelo, y C (literal con
+  tolerancia cero) porque fallaría dos de cada tres veces por golpes ajenos a esta tarea. Este recuento con umbral
+  cero es también la condición de (d) en la regla de ajuste de 0–19. **El TL rehace el diseño** (SC8 y la regla de
+  ajuste) y lo pasa a `listo`; el desarrollador no empieza hasta entonces. QA mide la reserva una sola vez, como dice
+  (c).
+  **Desarrollador (2026-12-21):** implementado y medido en 0–19 (diario `docs/progress/T-037.md`): fusión F1 0,480 frente
+  a 0,358 (ΔF1 +0,122, IC95 [+0,072, +0,179]), P 0,733 frente a 0,655, jugador correcto 53/55 = 96,4 % frente a
+  97,4 %, 17 rescatados, `viol_audio` 0 (y 0 golpes en la ventana sin pelota). La reserva 20–39 (SC6, SC8) no la mide el desarrollador: es de QA; si falla,
+  la tarea pasa a `[~]` con la tabla por semilla (criterio (e)).
+  **QA (reserva 20–39, QA-PASS en fcbd642d):** F1 base 0,569 → fusión 0,615 (ΔF1 +0,046, IC95 [+0,011, +0,090]), P +0,010,
+  jugador −0,016, `viol_audio` 0/0.
 - [x] T-038 — Punto de apoyo con cuerpos y cámaras realistas: cuerpo volumétrico (profundidad ~0,3 m, brazo/pala extendidos) en `sim`, cámaras con roll y en esquina, altura real del tobillo variable (deps: T-007)
   Medido en la revisión de T-007, sin arreglar: cuerpo con 0,3 m de fondo → 15 cm de media (sesgo en y,
   la base del bbox es el pie más cercano a la cámara); pala extendida 0,6 m → 30 cm; roll de 5° → 7 cm
@@ -3465,6 +3827,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 ## F5 — Orquestación y tiempo real (en espera)
 
 - [ ] T-052 — Modo near-real-time: RTSP → segmentos de N s → estadísticas incrementales (deps: T-033, T-162)
+  Nota (PO, 2026-12-21): desde el groom de hoy T-033 es sólo `padel analyze`; la detección por segmentos necesita
+  también `padel detect`, que pasa a T-287 (pendiente de alta). Cuando T-287 tenga casilla, se añade a estas deps.
 - [x] T-053 — Reproductor web mínimo del informe + tests Playwright (deps: T-015)
   **Sprint 25, ampliación automática (PO, 2026-12-16, fila 22c):** criterio medible. Página web estática (HTML, JS y
   CSS propios, sin framework ni CDN) que se abre desde `file://` sin servidor, carga con selectores de fichero el

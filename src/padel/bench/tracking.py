@@ -2,7 +2,9 @@
 
 Reimplementación en numpy/scipy de las definiciones que usa TrackEval (Luiten et al., IJCV 2021;
 Ristani et al. 2016; Bernardin y Stiefelhagen 2008). No se copia código: TrackEval no es dependencia
-(la comparación cruzada con su implementación es T-136; decisión en ADR-010).
+de producto (decisión en ADR-010). La comparación cruzada vive en los tests (T-136): `tests/test_trackeval_crosscheck.py`
+compara estas métricas con TrackEval a 1e-6 (referencia congelada en `tests/data/trackeval_t136.json`; el extra
+opcional `[bench]` sólo lo usan los tests vivos y el CI). Diferencias deliberadas: sin GT, NaN donde TrackEval da 0.
 
 Entrada común: una secuencia de fotogramas, cada uno con los ids de GT, los ids predichos y una
 matriz de similitud S ∈ [0, 1] (GT × predicción). Dos constructores:
@@ -157,7 +159,7 @@ def identity(frames: list[TrackFrame], threshold: float = MATCH_THRESHOLD) -> di
     co = np.zeros((ng, npr))
     for f, (gi, pi) in zip(frames, idx, strict=True):
         if f.sim.size:
-            co[np.ix_(gi, pi)] += f.sim >= threshold - _EPS
+            co[np.ix_(gi, pi)] += f.sim >= threshold  # sin eps, como TrackEval (T-136, D4); CLEAR y HOTA sí lo llevan
     idtp = 0.0
     if co.size:
         r, c = linear_sum_assignment(-co)
@@ -368,7 +370,7 @@ def block_parts(frames: list[TrackFrame], blocks, threshold: float = MATCH_THRES
         if not f.sim.size:
             fp[b] += len(pi)
             continue
-        rr, cc = np.nonzero(f.sim >= threshold - _EPS)
+        rr, cc = np.nonzero(f.sim >= threshold)  # las mismas coocurrencias que `identity` (sin eps, T-136 D4)
         co_b.append(np.full(len(rr), b))
         co_g.append(gi[rr])
         co_p.append(pi[cc])

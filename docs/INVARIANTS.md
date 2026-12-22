@@ -235,6 +235,29 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   bote, una ventana en fotogramas, una banda a mano o medida en las semillas de evaluación, una excepción por falta de
   calibración, encender el arrastre del modelo desde el juez, o leer o ajustar algo con las semillas de reserva fuera
   de `reserve`.
+- **Golpes por fusión de audio y trayectoria** — `fuse_hits` toma los eventos de `track_ball` y un `OnsetTrack` que
+  sólo lleva números: instantes en tiempo de vídeo y una puntuación. Quien lo monta resta el preámbulo o aplica el
+  `start_time`. `tracking` no importa `padel.audio` ni `padel.sim*`. Con `onsets=None` devuelve `list(events)` con los
+  mismos objetos; si no hay ningún onset útil, la salida es idéntica. El audio nunca decide solo: todo golpe que la
+  fusión crea o mueve pasa, en su instante, las puertas visuales con detecciones reales (nunca interpoladas): al menos
+  `min_side` a cada lado en `side_s`, un cambio de velocidad con el máximo a ≤ `kink_tol_s` del onset alineado, y el
+  rayo de la pelota a ≤ `max_ray_m` de la columna vertical de un jugador de la misma mitad que la pelota
+  (`side_ok`: el corte del rayo a `hit_height_m` queda en la mitad del jugador elegido). Además, ningún golpe, bote o pared de entrada
+  puede quedar a menos de `contact_guard_s`, y la secuencia de parejas tiene que alternar. Esa secuencia se elige por
+  programación dinámica: un golpe sin pareja o un hueco mayor que `turn_reset_s` la reinicia.
+  `2·side_s` < 1 s, así que una ventana de 1 s sin pelota nunca recibe un golpe nuevo. La fusión nunca borra un evento
+  de entrada ni toca botes, paredes u `other`, y un movimiento no cruza otro evento. Con audio, todo evento de entrada
+  que no mueve sale como el mismo objeto: la identidad separa lo que decide la fusión (creado o movido) de lo heredado,
+  y es lo que cuenta el umbral cero de T-037 (d). No lee `BallEvent.player` de la
+  entrada ni compara el nivel de un onset con el de otros golpes: el simulador no atenúa con la distancia. El micrófono
+  se supone en el centro óptico y la propagación se calcula hasta el jugador a `hit_height_m`; son hipótesis internas
+  y no se publica nada en 3D. Ventanas y tolerancias van en segundos sobre `t` real. Las semillas 20–39 del escenario
+  de T-037 son la reserva de QA: sólo las lee `scripts/experiments/hit_fusion_eval.py reserve`, salvo las pruebas de
+  alineación y huella del audio, que no miden la fusión. —
+  `src/padel/tracking/hit_fusion.py`, `src/padel/sim_audio.py` (`neighbor`); T-037, ADR-038. — Violación: un golpe
+  creado o movido sin detecciones reales a los dos lados; rescatar o afinar sin comprobar la mitad del jugador; que `onsets=None` cambie un evento; borrar un golpe de
+  `track_ball`; copiar un evento de entrada que no se mueve (rompe la identidad); un umbral por nivel relativo; `import padel.audio` en `tracking`; parámetros ajustados con las
+  semillas 20–39; o `side_s ≥ 0,5`.
 
 ## Datos y etapas
 
@@ -243,6 +266,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   vídeo o importa el detector.
 - **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **Orden `padel analyze`** — la cadena es la declarada en `docs/designs/T-033.md` (lector columnar, `prepare` una
+  vez, tracker, suavizado, `track_ball` sólo si hay alguna pelota, `sides` del tracker, `match_report`) con los
+  defaults de cada módulo; todo parámetro de la cadena que el esquema del informe no admite está en
+  `analyze_params.json` (por introspección), sin hora, host, rutas ni `header.meta`; misma entrada, mismos bytes en
+  los tres ficheros; ante un error no queda ninguno. — `src/padel/analyze.py`, `cli.py`; T-033. — Violación: un
+  parámetro de un módulo que no sale en `analyze_params.json`, leer `header.meta`, una ruta absoluta en la salida,
+  quitar la distorsión dos veces, un `report.json` escrito con `analyze_params.json` ausente, o importar
+  `padel.video`/`padel.detection`/`padel.sim` desde `analyze.py`.
 - **Cortes de vídeo por rally** — los clips los hace una etapa de exportación (`padel.clips`) fuera de
   `analytics`/`tracking`, que lee rallies ya segmentados (JSON de `rallies_to_dict` o informe validado) y el vídeo;
   `analytics` nunca importa `padel.clips` ni `padel.video`. Fotograma de un instante = `floor(t·fps + ½)` con el fps
@@ -338,13 +369,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   CI corre en cada push/PR sin argumentos y sin tragar su código de salida (`tests/test_ci_workflow.py`, T-208);
   excepciones sólo en `research/inventory/license_exceptions.json`, con motivo y decididas por una persona. —
   Violación: una excepción añadida por un agente o un modo «sólo avisar» para producción.
-- **Oráculo TrackEval sólo en tests** — TrackEval (oficial, MIT), si entra, vive sólo en un extra opcional por URL
+- **Oráculo TrackEval sólo en tests** — TrackEval (oficial, MIT) vive sólo en el extra opcional `[bench]`, por URL
   git fijada a un SHA de 40 hex; nunca en `[project.dependencies]`, nunca el fork de PyPI, nunca importado desde
-  `src/`. — T-136, ADR-010. — Violación: `trackeval` en `[project.dependencies]`, el fork de PyPI, `import trackeval`
-  en `src/` o un pin que no sea un SHA de 40.
-  **Pendiente de T-136, bloqueada por la sonda (2026-12-17):** la referencia congelada
-  `tests/data/trackeval_t136.json`, su comparación a 1e-6 en el gate rápido, el recálculo en el CI con
-  `PADEL_REQUIRE_TRACKEVAL=1` y el extra `[bench]` no existen aún; no se pueden citar como protección vigente.
+  `src/` (`tests/test_trackeval_crosscheck.py`, SC7). Las métricas de `padel.bench.tracking` coinciden con él a 1e-6
+  (tolerancia fija, no se sube): el gate rápido las compara con la referencia congelada
+  `tests/data/trackeval_t136.json` y el CI, con `.[bench]` instalado y `PADEL_REQUIRE_TRACKEVAL=1`
+  (`tests/test_ci_workflow.py`, T1–T2), recalcula con TrackEval y no salta los tests vivos. Los alias de numpy que
+  TrackEval necesita (`np.float`, `np.int`) sólo se ponen en `tests/trackeval_oracle.py`, si faltan, y se quitan al
+  terminar. — T-136, ADR-010. — Violación: `trackeval` en `[project.dependencies]`, el fork de PyPI, `import trackeval`
+  en `src/`, un pin que no sea un SHA de 40, subir la tolerancia o saltar el test vivo en el CI.
 - **Un trabajo de GPU a la vez** — todo trabajo de GPU del host (pod de RunPod, ADR-015) pasa por `padel.gpuq`;
   sólo el worker con `flock` sobre `gpu.lock` mueve trabajos a o desde `running/`, y cada trabajo corre en su
   propio grupo de procesos para poder pararlo entero. Su comando no empieza hasta que `proc.json` está escrito con

@@ -1,0 +1,338 @@
+"""Cadena de `padel analyze` (T-033): `detections.jsonl` + `calib.json` → informe JSON, Markdown y parámetros.
+
+Une piezas que ya están en `main` sin tocarlas (diseño `docs/designs/T-033.md`, «Cadena declarada»):
+
+1. `read_detection_columns(allow_truncated=False, embeddings=False)` (T-029) y `CourtCalibration.load`;
+2. `prepare` (T-270, ADR-033): comprueba la resolución y, con `k1 ≠ 0`, quita la distorsión UNA sola vez; desde
+   ahí todo usa la vista y los fotogramas preparados;
+3. `track_players` → `smooth_tracks` → (si hay alguna pelota) `track_ball` → `sides_from_track` → `match_report`.
+
+Los parámetros de cada módulo son sus defaults, leídos por introspección (`default_params`): un parámetro nuevo de
+un módulo entra solo en la cadena y en `analyze_params.json`. El esquema del informe no cambia; lo que éste no
+admite (tracker, suavizado, limpieza de pelota, eventos, calibración usada) va a `analyze_params.json`: claves
+ordenadas, sin hora, host ni rutas (sólo nombres base) y sin leer `header.meta` (puede traer la verdad de la
+simulación). Misma entrada, mismos bytes. Este módulo no escribe nada: `analyze_files` devuelve los tres textos.
+
+Sólo importa núcleo ligero: nunca `padel.video`, `padel.sim`, `padel.detection`, `padel.calibration`,
+`padel.clips` ni `padel.audio`, ni OpenCV ni torch (separación detect / analyze).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import inspect
+import json
+import math
+import warnings
+from collections.abc import Mapping
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from padel.analytics.report import match_report, report_json
+from padel.analytics.report_md import report_markdown
+from padel.court import CourtCalibration
+from padel.detections_io import DetectionColumns, read_detection_columns
+from padel.tracking.ball import BallEvent, track_ball
+from padel.tracking.ball_events import EventParams
+from padel.tracking.lens_input import LensLosses, prepare
+from padel.tracking.players import PlayerTrack, PlayerTracker, track_players
+from padel.tracking.smoothing import SmoothedTrack, smooth_tracks, smooth_trajectory
+
+PARAMS_KIND = "padel.analyze_params"
+PARAMS_FORMAT_VERSION = 1
+_BALL_PARAMS = ("max_gap", "max_jump_px", "workers")
+
+
+class AnalyzeError(Exception):
+    """Error de entrada o de análisis con los ficheros culpables: `error: <ficheros>: <causa>`."""
+
+    def __init__(self, files: tuple[str, ...], cause: str):
+        super().__init__(f"{' y '.join(files)}: {cause}")
+        self.files = files
+        self.cause = cause
+
+
+class InputMismatchError(ValueError):
+    """La resolución de la calibración no es la de las detecciones (de `prepare`)."""
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Parámetros de la cadena
+# --------------------------------------------------------------------------------------------------------------
+
+def _defaults(fn, skip: tuple[str, ...], only: tuple[str, ...] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for name, p in inspect.signature(fn).parameters.items():
+        if name in skip or name == "self" or p.kind in (p.VAR_KEYWORD, p.VAR_POSITIONAL):
+            continue
+        if only is not None and name not in only:
+            continue
+        if p.default is inspect.Parameter.empty:
+            raise TypeError(f"{fn.__qualname__}: el parámetro {name!r} no tiene valor por defecto")
+        out[name] = p.default
+    return out
+
+
+def _json_value(v: Any) -> Any:
+    """Valor de parámetro como JSON (las tuplas salen como listas)."""
+    if isinstance(v, tuple):
+        return [_json_value(x) for x in v]
+    return v
+
+
+def default_params() -> dict[str, dict[str, Any]]:
+    """Parámetros de la cadena (los defaults de cada módulo, por introspección), como JSON puro."""
+    events = {f.name: _json_value(getattr(EventParams(), f.name)) for f in dataclasses.fields(EventParams)}
+    return {
+        "tracker": {k: _json_value(v) for k, v in _defaults(PlayerTracker.__init__, ("calib",)).items()},
+        "smoothing": {k: _json_value(v)
+                      for k, v in _defaults(smooth_trajectory, ("t", "xy", "calib")).items()},
+        "ball": _defaults(track_ball, (), _BALL_PARAMS),
+        "events": events,
+    }
+
+
+def _event_params(d: Mapping[str, Any]) -> EventParams:
+    """`EventParams` desde su JSON: los campos cuyo default es una tupla vuelven a tupla."""
+    kw = dict(d)
+    base = EventParams()
+    for f in dataclasses.fields(EventParams):
+        if f.name in kw and isinstance(getattr(base, f.name), tuple) and isinstance(kw[f.name], list):
+            kw[f.name] = tuple(kw[f.name])
+    return EventParams(**kw)
+
+
+def params_from_json(doc: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Parámetros de la cadena desde `analyze_params.json` (o desde `default_params()`).
+
+    Devuelve las cuatro secciones; en `events` los campos de tipo tupla vuelven a tupla."""
+    out = {k: dict(doc[k]) for k in ("tracker", "smoothing", "ball", "events")}
+    base = EventParams()
+    for f in dataclasses.fields(EventParams):
+        v = out["events"].get(f.name)
+        if isinstance(getattr(base, f.name), tuple) and isinstance(v, list):
+            out["events"][f.name] = tuple(v)
+    return out
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Cadena
+# --------------------------------------------------------------------------------------------------------------
+
+def sides_from_track(track: PlayerTrack) -> list[tuple[float, str]] | None:
+    """Qué pareja ocupa la mitad cercana desde cuándo, a partir de los cambios de lado del tracker.
+
+    `None` si ningún fotograma tiene posición de ningún jugador (el tracker no se inicializó). Si no, empieza con
+    `(t del primer fotograma con posición, "T1")` (el tracker pone T1 en la mitad cercana al inicializar) y añade,
+    en orden de `(t, frame, team)`, una entrada por cada cambio que mude la pareja cercana."""
+    finite = np.zeros(len(track.times), bool)
+    for xy in track.positions.values():
+        finite |= np.isfinite(np.asarray(xy, float)).all(axis=1)
+    if not finite.any():
+        return None
+    k0 = int(np.flatnonzero(finite)[0])
+    out: list[tuple[float, str]] = [(float(track.times[k0]), "T1")]
+    for sc in sorted(track.side_changes, key=lambda s: (s.t, s.frame, s.team)):
+        near = sc.team if sc.new_side == "near" else ("T2" if sc.team == "T1" else "T1")
+        if near != out[-1][1]:
+            out.append((float(sc.t), near))
+    return out
+
+
+@dataclass
+class ChainResult:
+    report: dict
+    track: PlayerTrack
+    sm: SmoothedTrack
+    events: list[BallEvent] | None
+    sides: list[tuple[float, str]] | None
+    losses: LensLosses
+    n_ball_frames: int
+
+
+def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[str, Any]) -> ChainResult:
+    """La cadena declarada (pasos 3–8 del diseño) con los parámetros `params` (ver `default_params`).
+
+    No captura excepciones: `ValueError` con la causa si hay < 2 fotogramas, `t` no creciente o un módulo
+    rechaza el dato; `InputMismatchError` si la resolución de la calibración no es la de las detecciones."""
+    params = params_from_json(params)
+    n = len(cols)
+    if n < 2:
+        raise ValueError(f"se necesitan al menos 2 fotogramas (hay {n})")
+    t = np.asarray(cols.t, float)
+    if not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+        raise ValueError("el tiempo de los fotogramas debe ser finito y estrictamente creciente")
+    try:
+        prep = prepare(cols.to_frames(), calib, cols.header.image_size)
+    except ValueError as e:
+        raise InputMismatchError(str(e)) from e
+    frames = list(prep.frames)
+    view = prep.calib
+    track = track_players(view, frames, **params["tracker"])
+    sm = smooth_tracks(track, view, **params["smoothing"])
+    uv = np.array([(fd.ball.u, fd.ball.v) if fd.ball is not None else (np.nan, np.nan) for fd in frames],
+                  dtype=float).reshape(-1, 2)
+    seen = ~np.isnan(uv[:, 0])
+    events: list[BallEvent] | None
+    if seen.any():
+        events = track_ball(track.times, uv, view, track.bboxes, sm.positions, **params["ball"],
+                            params=_event_params(params["events"])).events
+        ball_seen: np.ndarray | None = seen
+    else:
+        events, ball_seen = None, None
+    sides = sides_from_track(track)
+    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides)
+    return ChainResult(report=report, track=track, sm=sm, events=events, sides=sides, losses=prep.losses,
+                       n_ball_frames=int(seen.sum()))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# analyze_params.json
+# --------------------------------------------------------------------------------------------------------------
+
+def _padel_version() -> str | None:
+    try:
+        return metadata.version("padel-analytics")
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def params_document(
+    *, detections: Mapping[str, Any], calib_file: Mapping[str, Any], calib: CourtCalibration,
+    params: Mapping[str, Any], result: ChainResult,
+) -> dict[str, Any]:
+    """Documento de `analyze_params.json`. `detections` = `{name, sha256, fps, image_size, n_frames}` y
+    `calib_file` = `{name, sha256}`; `calib` es la calibración CARGADA (no la vista)."""
+    p = params_from_json(params)
+    loss = result.losses
+    return {
+        "kind": PARAMS_KIND,
+        "format_version": PARAMS_FORMAT_VERSION,
+        "padel_version": _padel_version(),
+        "inputs": {"detections": dict(detections), "calib": dict(calib_file)},
+        "read": {"allow_truncated": False, "embeddings": False},
+        "calibration": {
+            "H_img2court": np.asarray(calib.H_img2court, float).tolist(),
+            "image_size": [int(v) for v in calib.image_size],
+            "k1": float(calib.k1),
+            "reprojection_error_m": float(calib.reprojection_error_m),
+            "ground_error_1px_m": None if calib.ground_error_1px_m is None else float(calib.ground_error_1px_m),
+        },
+        "tracker": {k: _json_value(v) for k, v in p["tracker"].items()},
+        "smoothing": {k: _json_value(v) for k, v in p["smoothing"].items()},
+        "ball": dict(p["ball"]),
+        "events": {k: _json_value(v) for k, v in p["events"].items()},
+        "derived": {
+            "sides": None if result.sides is None else [[float(t), team] for t, team in result.sides],
+            "lens_losses": {"balls": loss.balls, "keypoints": loss.keypoints, "players": loss.players},
+            "n_ball_frames": result.n_ball_frames,
+        },
+    }
+
+
+def params_text(doc: Mapping[str, Any]) -> str:
+    return json.dumps(doc, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# De ficheros a textos
+# --------------------------------------------------------------------------------------------------------------
+
+@dataclass
+class AnalyzeOutput:
+    report_json: str
+    report_md: str
+    params_json: str
+    n_frames: int
+    n_ball_frames: int
+    warnings: list[str]
+    result: ChainResult
+
+
+def _sha256(path: str | Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _os_cause(e: OSError) -> str:
+    return e.strerror or str(e)
+
+
+def _check_calibration(calib: CourtCalibration) -> None:
+    """`analyze` exige `image_size` (resolución y cámara de `track_ball`), `H` finita y errores finitos."""
+    size = calib.image_size
+    if size is None or len(size) != 2 or not all(
+            isinstance(v, (int, np.integer)) and not isinstance(v, bool) and v > 0 for v in size):
+        raise ValueError("la calibración no trae image_size [ancho, alto] (enteros > 0): no se puede comprobar la "
+                         "resolución ni recuperar la cámara (`padel calib fit` siempre la escribe)")
+    H = np.asarray(calib.H_img2court, float)
+    if H.shape != (3, 3) or not np.isfinite(H).all():
+        raise ValueError("H_img2court debe ser una matriz 3×3 finita")
+    if not math.isfinite(float(calib.reprojection_error_m)):
+        raise ValueError("reprojection_error_m debe ser finito")
+    g = calib.ground_error_1px_m
+    if g is not None and not math.isfinite(float(g)):
+        raise ValueError("ground_error_1px_m debe ser finito o null")
+
+
+def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[str, Any] | None = None,
+                  ) -> AnalyzeOutput:
+    """Lee los dos ficheros, encadena y devuelve los tres textos (no escribe). `AnalyzeError` con el fichero
+    culpable y la causa en cualquier fallo de entrada o de análisis."""
+    det_name, calib_name = str(det_path), str(calib_path)
+    try:
+        det_sha = _sha256(det_path)
+        cols = read_detection_columns(det_path, allow_truncated=False, embeddings=False)
+    except OSError as e:
+        raise AnalyzeError((det_name,), f"no se puede leer: {_os_cause(e)}") from e
+    except ValueError as e:  # DetectionsFormatError incluida
+        raise AnalyzeError((det_name,), str(e)) from e
+    try:
+        calib_sha = _sha256(calib_path)
+        calib = CourtCalibration.load(calib_path)
+        _check_calibration(calib)
+    except OSError as e:
+        raise AnalyzeError((calib_name,), f"no se puede leer: {_os_cause(e)}") from e
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
+        cause = f"falta la clave {e}" if isinstance(e, KeyError) else str(e)
+        raise AnalyzeError((calib_name,), f"calibración no válida: {cause}") from e
+    p = params_from_json(params if params is not None else default_params())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            result = run_chain(cols, calib, p)
+        except InputMismatchError as e:
+            raise AnalyzeError((det_name, calib_name), str(e)) from e
+        except ValueError as e:
+            raise AnalyzeError((det_name,), f"el análisis falla: {e}") from e
+    msgs: list[str] = []
+    for w in caught:
+        m = str(w.message)
+        if m not in msgs:
+            msgs.append(m)
+    loss = result.losses
+    if loss.balls or loss.keypoints or loss.players:
+        msgs.append(f"la lente (k1={calib.k1!r}) dejó fuera del dominio {loss.balls} pelotas, "
+                    f"{loss.keypoints} puntos clave y {loss.players} jugadores")
+    header = cols.header
+    doc = params_document(
+        detections={"name": Path(det_name).name, "sha256": det_sha, "fps": float(header.fps),
+                    "image_size": [int(v) for v in header.image_size], "n_frames": len(cols)},
+        calib_file={"name": Path(calib_name).name, "sha256": calib_sha},
+        calib=calib, params=p, result=result)
+    try:
+        text_params = params_text(doc)
+        text_json = report_json(result.report)
+        text_md = report_markdown(result.report)
+    except ValueError as e:
+        raise AnalyzeError((det_name,), f"el análisis falla: {e}") from e
+    return AnalyzeOutput(report_json=text_json, report_md=text_md, params_json=text_params, n_frames=len(cols),
+                         n_ball_frames=result.n_ball_frames, warnings=msgs, result=result)
