@@ -334,7 +334,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   código de entrenamiento rechaza clips del split `test` antes de leer nada y el resultado guarda la huella (SHA-256)
   de los índices de entrenamiento y validación, que la puntuación vuelve a comprobar. Las constantes que no se
   aprenden (p. ej. las del tracker) se fijan antes de medir. — `padel.bench.b03`, `padel.detection.ball_train`;
-  T-140, ADR-038. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
+  T-140, ADR-039. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
   entrenamiento o validación.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la

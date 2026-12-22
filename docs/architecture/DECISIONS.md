@@ -898,40 +898,6 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   ellos.
 - **Evidencia:** escenarios SC1–SC16 de `docs/designs/T-141.md` y el diario `docs/progress/T-141.md`.
 
-## ADR-038 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
-
-- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
-  luego de ADR-036 al integrar `main`, que usa ADR-035 (T-141), ADR-036 (T-284) y ADR-037 (T-273).)
-- **Contexto:** B-03 entrena 5–6 detectores de pelota en el PC de la 3080, sólo alcanzable por el runner síncrono de
-  T-272 (un trabajo a la vez, cerrojo en el PC). Un paso del repartidor no pasa de `STEP_MAX` (4 h, ADR-023) y un
-  entrenamiento puede durar más. Sin dependencias nuevas y sin pickle (ADR-007, «Carga de pesos»). Los umbrales y el
-  tracker de la pelota se quieren iterar sin volver a la GPU.
-- **Decisión:**
-  - `padel bench b03 predict` (GPU) escribe hasta 5 candidatos `[u, v, score]` por fotograma; umbrales (fijados en la
-    validación), selección (cruda o con tracker en línea) y métricas los hace `b03 score` en CPU, sin abrir vídeo ni
-    importar torch.
-  - Pesos y checkpoints de reanudación (modelo, estado del optimizador, RNG) en un subconjunto de safetensors escrito y
-    leído por `padel.detection.st_io` (stdlib + numpy). Nunca `torch.load`/pickle, tampoco de checkpoints propios. YOLO
-    se entrena con un bucle propio sobre `DetectionModel` de Ultralytics, sin su `Trainer` (que reanuda y elige con
-    pickles y descarga pesos).
-  - Entrenamiento por tramos: cada orden dura como mucho `--max-minutes` (90 por defecto), guarda un checkpoint atómico
-    por época en el disco de datos del PC y se reanuda con `--resume`. Nunca un proceso desacoplado que suelte el
-    cerrojo del runner.
-  - Vídeo de PT100 decodificado con OpenCV dentro de `padel.detection` (el decodificador con el que los autores
-    extrajeron sus fotogramas), con SHA-256 y recuento por decodificación comprobados antes de usarlo.
-- **Alternativas descartadas:** elegir la pelota dentro de `predict` (cada cambio de umbral vuelve a la GPU); `bench run`
-  con adaptadores que leen vídeo (mezcla inferencia y puntuación); paquete `safetensors` (dependencia nueva);
-  `Trainer` de Ultralytics; un entrenamiento desacoplado en el PC; `padel.video` en el PC (exige ffmpeg en Windows y
-  otro decodificador que el de los autores).
-- **Consecuencias:** YOLO se entrena sin su receta por defecto (sin *mosaic*, sin preentrenar): se declara en cada
-  resultado. Con cuDNN no determinista, reanudar no es bit a bit igual a entrenar seguido (declarado). Las filas se
-  pueden repuntuar contra otro manifiesto (p. ej. un FM@v2 con la GT de pelota) sin reentrenar. Las filas de T-140
-  sobre `PT100-z17020011-FM@v1`/`MF@v1` salen `invalid_manifest` (la GT de pelota no está entre sus etiquetas,
-  ADR-019): es lo que pide su criterio («no congela otro»), y por ADR-021 y el protocolo no deciden nada.
-- **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
-  `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
-- **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.
-
 ## ADR-036 — Vistas gráficas en el reproductor web: excepción declarada a «lo presenta como `report_markdown`» (T-284)
 
 - **Estado:** aceptada (diseño T-284, 2026-12-21). (Si al integrar `main` el número está ocupado, se renumera.)
@@ -1022,3 +988,38 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** borrar `hit_fusion.py`, el señuelo `neighbor` de `sim_audio.py` y sus tests; nada más depende
   de ellos.
 - **Evidencia:** escenarios SC1–SC15 de `docs/designs/T-037.md` (con los tests r1–r3) y el diario `docs/progress/T-037.md`.
+
+## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
+
+- **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
+  luego de ADR-036 y de ADR-038 al integrar `main`, que usa ADR-035 (T-141), ADR-036 (T-284), ADR-037 (T-273) y
+  ADR-038 (T-037).)
+- **Contexto:** B-03 entrena 5–6 detectores de pelota en el PC de la 3080, sólo alcanzable por el runner síncrono de
+  T-272 (un trabajo a la vez, cerrojo en el PC). Un paso del repartidor no pasa de `STEP_MAX` (4 h, ADR-023) y un
+  entrenamiento puede durar más. Sin dependencias nuevas y sin pickle (ADR-007, «Carga de pesos»). Los umbrales y el
+  tracker de la pelota se quieren iterar sin volver a la GPU.
+- **Decisión:**
+  - `padel bench b03 predict` (GPU) escribe hasta 5 candidatos `[u, v, score]` por fotograma; umbrales (fijados en la
+    validación), selección (cruda o con tracker en línea) y métricas los hace `b03 score` en CPU, sin abrir vídeo ni
+    importar torch.
+  - Pesos y checkpoints de reanudación (modelo, estado del optimizador, RNG) en un subconjunto de safetensors escrito y
+    leído por `padel.detection.st_io` (stdlib + numpy). Nunca `torch.load`/pickle, tampoco de checkpoints propios. YOLO
+    se entrena con un bucle propio sobre `DetectionModel` de Ultralytics, sin su `Trainer` (que reanuda y elige con
+    pickles y descarga pesos).
+  - Entrenamiento por tramos: cada orden dura como mucho `--max-minutes` (90 por defecto), guarda un checkpoint atómico
+    por época en el disco de datos del PC y se reanuda con `--resume`. Nunca un proceso desacoplado que suelte el
+    cerrojo del runner.
+  - Vídeo de PT100 decodificado con OpenCV dentro de `padel.detection` (el decodificador con el que los autores
+    extrajeron sus fotogramas), con SHA-256 y recuento por decodificación comprobados antes de usarlo.
+- **Alternativas descartadas:** elegir la pelota dentro de `predict` (cada cambio de umbral vuelve a la GPU); `bench run`
+  con adaptadores que leen vídeo (mezcla inferencia y puntuación); paquete `safetensors` (dependencia nueva);
+  `Trainer` de Ultralytics; un entrenamiento desacoplado en el PC; `padel.video` en el PC (exige ffmpeg en Windows y
+  otro decodificador que el de los autores).
+- **Consecuencias:** YOLO se entrena sin su receta por defecto (sin *mosaic*, sin preentrenar): se declara en cada
+  resultado. Con cuDNN no determinista, reanudar no es bit a bit igual a entrenar seguido (declarado). Las filas se
+  pueden repuntuar contra otro manifiesto (p. ej. un FM@v2 con la GT de pelota) sin reentrenar. Las filas de T-140
+  sobre `PT100-z17020011-FM@v1`/`MF@v1` salen `invalid_manifest` (la GT de pelota no está entre sus etiquetas,
+  ADR-019): es lo que pide su criterio («no congela otro»), y por ADR-021 y el protocolo no deciden nada.
+- **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
+  `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
+- **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.

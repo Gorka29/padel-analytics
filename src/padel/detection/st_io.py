@@ -1,4 +1,4 @@
-"""Subconjunto de safetensors escrito y leído por nosotros: stdlib + numpy, sin pickle ni dependencia nueva (ADR-038).
+"""Subconjunto de safetensors escrito y leído por nosotros: stdlib + numpy, sin pickle ni dependencia nueva (ADR-039).
 
 Formato (el de safetensors): 8 bytes little-endian con la longitud `N` de la cabecera, `N` bytes de JSON
 `{nombre: {"dtype", "shape", "data_offsets": [ini, fin]}, "__metadata__": {str: str}}` y los tensores contiguos
