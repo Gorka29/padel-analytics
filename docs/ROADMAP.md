@@ -1633,10 +1633,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   desde el principio; ninguna nota de B-03 sale de un resultado que trate como «vacío» el tramo de `FinalM_1` sin cajas.
   Por eso T-289 depende de T-290 desde su alta (SCRUM-174).
 - [ ] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
-  Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-174 creada con su visto bueno). Fuera del
-  sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan por delante de T-289,
+  Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-174 creada con su visto bueno). Entra en el
+  sprint 25 por la ampliación automática del 2026-12-22 (fila 22c), con T-140 ya en `[x]`, y va por delante de T-289,
   que depende de ella (y T-286 para la nota en el rango, ver su «Regla de la nota»). Depende de T-140
-  porque `bench/pt100_ball.py` y `bench/b03*.py` sólo existen en la rama `task/T-140-detector-pelota-b03` (PR #228).
+  porque `bench/pt100_ball.py` y `bench/b03*.py` llegaron a `main` con ella (PR #228, mergeado el 2026-12-22).
   Lleva las tareas **12a, 12b y 12e** del diseño de T-140, que salen de T-140 en el reparto del 2026-12-22 (12e es (d);
   regla
   `labeled-range/v1`: `pt100_ball.labeled_range` y la nota principal de `score` en el rango, con `clip_completo` al
