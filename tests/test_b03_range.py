@@ -625,6 +625,44 @@ def test_sc_m5_los_ficheros_v1_no_cambian(rel):
     assert _sha(ROOT / rel) == SHA_V1[rel]
 
 
+# --- SC-D2: los ficheros versionados de FM@v2 ------------------------------------------------------------------------
+def _load(rel: str) -> dict:
+    return json.loads((ROOT / rel).read_text(encoding="utf-8"))
+
+
+def test_sc_d2_fm_v2_versionado_casa_con_v1_y_con_los_gt_check():
+    v1 = _load("benchmarks/manifests/PT100-z17020011-FM@v1.json")
+    path = ROOT / "benchmarks/manifests/PT100-z17020011-FM@v2.json"
+    v2 = json.loads(path.read_text(encoding="utf-8"))
+    assert (v2["set"], v2["version"], v2["phash"]) == (v1["set"], "v2", None)
+    assert v2["label_rule"] == {"name": "labeled-range/v1", "gap": 900}
+    ranges = {c["id"]: c["labeled_range"] for c in v2["clips"]}
+    assert ranges == {"FinalF_1": [0, 45934], "FinalM_1": [0, 21473]}
+    counts = {"FinalF_1": (37903, 8030, 1, 0, 0), "FinalM_1": (19259, 2088, 61, 65, 32480)}
+    for old, new in zip(v1["clips"], v2["clips"], strict=True):
+        for k in ("id", "unit", "split", "frames", "video"):
+            assert old[k] == new[k], k
+        cid = new["id"]
+        by_kind = {e["path"].rsplit("_", 1)[1]: e for e in new["labels"]}
+        assert sorted(e["path"] for e in new["labels"]) == [f"labels/2022_BCN_{cid}_{k}.json"
+                                                             for k in ("ball", "homography", "pose")]
+        for e in old["labels"]:
+            kind = e["path"].rsplit("_", 1)[1]
+            assert by_kind[kind]["sha256"] == e["sha256"] and by_kind[kind]["bytes"] == e["bytes"]
+        check = _load(f"benchmarks/b03/gt_check_{cid}_17020011.json")
+        check2 = _load(f"benchmarks/b03/gt_check_{cid}_17020011_v2.json")
+        assert by_kind["ball.json"]["sha256"] == check["gt_sha256"] == check2["gt_sha256"]
+        assert check2["measure"] == check["measure"] and check2["passed"]
+        assert check2["manifest"] == {"id": "PT100-z17020011-FM@v2", "sha256": _sha(path)}
+        assert check2["labeled_range"] == ranges[cid] and check2["label_rule"] == v2["label_rule"]
+        assert check2["derived_from"]["sha256"] == _sha(B03 / f"gt_check_{cid}_17020011.json")
+        point, empty, ambiguous, no_image, outside = counts[cid]
+        assert check2["counts_by_state"] == {
+            "point": point, "empty": empty, "ambiguous": ambiguous, "unlabeled": no_image + outside,
+            "unlabeled_breakdown": {"no_image": no_image, "outside_range": outside}}
+        assert point + empty + ambiguous + no_image + outside == new["frames"][1] + 1
+
+
 def test_sc_c2_candidatos_de_otros_pesos_salen_con_2(env, tmp_path, capsys):
     _write_cands(env.run / "candidates_test.jsonl.gz", "M", env.n_test, "b" * 64, env.test_cands,
                  weights_sha256="d" * 64)

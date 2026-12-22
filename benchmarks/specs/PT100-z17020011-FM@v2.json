@@ -1,0 +1,40 @@
+{
+ "clips": [
+  {
+   "frames": [
+    0,
+    45933
+   ],
+   "id": "FinalF_1",
+   "labels": [
+    "labels/2022_BCN_FinalF_1_ball.json",
+    "labels/2022_BCN_FinalF_1_homography.json",
+    "labels/2022_BCN_FinalF_1_pose.json"
+   ],
+   "split": "train",
+   "unit": "FinalF",
+   "video": null
+  },
+  {
+   "frames": [
+    0,
+    53952
+   ],
+   "id": "FinalM_1",
+   "labels": [
+    "labels/2022_BCN_FinalM_1_ball.json",
+    "labels/2022_BCN_FinalM_1_homography.json",
+    "labels/2022_BCN_FinalM_1_pose.json"
+   ],
+   "split": "test",
+   "unit": "FinalM",
+   "video": null
+  }
+ ],
+ "label_rule": "labeled-range/v1",
+ "phash_step": 10,
+ "schema": "padel-bench-spec/v1",
+ "set": "PT100-z17020011-FM",
+ "split_unit": "match",
+ "version": "v2"
+}
