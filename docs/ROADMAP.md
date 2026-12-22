@@ -1402,7 +1402,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-135 — B-04: runtime PyTorch FP32/FP16 vs ONNX vs TensorRT FP16 (clip fijo de 60 s) (deps: T-130, T-162, T-207) #gpu
   Aportado por T-105: fijar la versión de TensorRT (≥ 11 convierte todo el grafo de RF-DETR a FP16) y medir el Δ AP
   de FP16 frente a FP32 en la GPU de RunPod (RTX 4090, ADR-015; antes «en la 3080»).
-- [ ] T-140 — B-03: detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR), entrenado en PT100-F y evaluado en PT100-M y PadelVic (deps: T-105, T-131, T-207, T-272) #gpu #data
+- [ ] T-140 — B-03: herramientas del benchmark del detector de pelota (WASB vs TrackNetV2/V3 vs YOLO/RF-DETR): tandas en pc3080, ruta RunPod y previsión de costes (deps: T-105, T-131, T-207, T-272) #gpu #data
   Se mide en `pc3080` (ADR-032, 2026-12-17; lote ajustado a 10 GB de VRAM y anotado); antes dependía de T-162.
   Vídeos (2026-12-17, decisión del usuario): los de YouTube son privados; se usan los clips ya recortados de
   Zenodo 14653706 (`padel-data-labels.zip`), en `pc3080` en `C:\padel\datasets\pt100\`, con los mismos fotogramas
@@ -1441,6 +1441,35 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Aclaración (PO, 2026-12-21, decisión del usuario en el chat): la fila de `yolo11s@1280` del informe de B-03 va
   marcada como provisional.** Su validación se vino abajo en las épocas 10 y 11 (ver T-286, abajo), así que su F1 no se
   compara de igual a igual con WASB y TrackNetV2 hasta que T-286 la repita. No cambia el resto del criterio de T-140.
+  **División (PO, 2026-12-22, decisión del usuario en el chat; sustituye al «no se parte» del groom del 2026-12-21).**
+  Motivo: QA-FAIL del PR #228 sobre `a16530b` por resultados que faltan (todos los modelos, pliegue MF, PadelVic,
+  SC-P0–SC-P6), SC-GPU2 por debajo de 0,95 de `f1@4px` y SC-GPU4 real fuera de la cabeza. Esas cifras necesitan días de
+  PC y, mientras no estén, el código de B-03 no llega a `main` y T-286 (YOLO) no puede empezar. Desde hoy **T-140 son las
+  herramientas del benchmark B-03** y los **resultados pasan a T-289** (pendiente de alta, abajo). Todo lo de arriba
+  que habla del informe (a)–(d), la nota del rango etiquetado, los recuentos de la GT, el suelo de ruido y la fila
+  provisional de YOLO pasa a ser criterio de T-289; los hechos de datos y licencia siguen valiendo para las dos.
+  **Criterio de T-140 desde el 2026-12-22**, comprobable por QA sin GPU, sin el PC, sin red y sin resultados reales:
+  (1) gate verde (`pytest -m "not gpu and not e2e"`, `ruff check src tests scripts/harness scripts/pipeline`) con los
+  escenarios de CPU del diseño `docs/designs/T-140.md` en verde, cada uno con su test nombrado en el diario: SC-H1,
+  SC-G2, SC-H2, SC-S1, SC-D1–SC-D3, SC-A1, SC-C2, SC-M1, SC-T1, SC-V1, SC-B1, SC-W1, SC-C1, SC-L1, SC-R1, SC-K1–SC-K6,
+  SC-X1–SC-X6, SC-Y1–SC-Y4 y SC-RP1–SC-RP7; tests nuevos < 30 s y sin cambios en `[project.dependencies]`;
+  (2) **tandas en el PC**: `padel bench b03 batch` con `run_step` y reloj falsos cumple SC-K1–SC-K6 y SC-X6, y los planes
+  versionados (`fm.json`, `mf.json`, `pv.json`, `fm-runpod.json`) pasan su validación (SC-K5, SC-RP1);
+  (3) **ruta RunPod**: `b03 pod-setup` (SC-RP5), los `job.json` de `gpuq` (SC-RP3, SC-RP4) y `train --host` (SC-RP2), con
+  `ssh`, `rsync`, la API de RunPod y la descarga simulados; ningún test arranca un pod ni gasta;
+  (4) **quinta enmienda**: `labels.zip` subido desde el Mac al volumen del pod en lugar de bajarlo de Zenodo (el pod
+  recibe 403); el TL fija en el diseño sus escenarios (como mínimo: fichero bueno, SHA-256 distinto, destino con `..` y
+  volumen lleno, cada fallo con código distinto de 0 y sin fichero final) y QA los comprueba con transporte falso;
+  (5) **previsión de costes**: `b03.forecast` cumple SC-RP6 tal cual (seguir, preguntar, parar y el tope de 35 €);
+  (6) ningún número de benchmark se presenta como resultado: el diario `docs/progress/T-140.md` deja escrito qué cifras
+  medidas existen hasta hoy (`fm-r2`, `selftest_20261220.json` con SC-GPU2 por debajo de 0,95) con su fuente y que su
+  cierre es de T-289; las tareas 12e, 13, 14 y 15 del diseño pasan a T-289;
+  (7) los tests que ya existen no se relajan, saltan ni marcan `xfail`.
+  **Lo decide el TL:** si las tareas 12a, 12b, 12d y 12g del diseño (rango etiquetado en `score`, `train` y `predict`,
+  copia de ficheros en la carpeta del modelo, `predict` reanudable; SC-E1–SC-E6, SC-K7, SC-X7 y SC-X8) se quedan en
+  T-140 (entonces entran en (1)) o pasan a T-289 (entonces son condición previa de su tanda MF y de `wasb@576x1024`).
+  Lo escribe en el diseño antes de la próxima entrega de #228. 12f (SC-GPU4 real) y el SC-GPU2 ≥ 0,95 pasan a T-289.
+  Etiquetas: `#gpu #data` no se tocan en este paso, aunque el criterio de arriba ya no las necesita.
 - [ ] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
   Alta (PO, 2026-12-21, decisión del usuario en el chat; incidencia SCRUM-171 creada con su visto bueno). En el sprint
   25 detrás de T-140. Depende de T-140 porque el código de entrenamiento de B-03 sólo existe en la rama
@@ -1486,6 +1515,41 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cumplir: el resultado se da tal cual sale. Si el colapso vuelve con el arreglo, la tarea queda `[~]` con las cifras;
   (e) La ficha `.card.json` del modelo nuevo es `research_only` (fotogramas de PT100). Los tests que ya existen no
   se relajan ni se saltan; gate verde.
+  **Deps tras la división de T-140 (PO, 2026-12-22):** T-286 depende sólo de T-140, que desde hoy son las herramientas
+  de B-03 (el código de entrenamiento entra en `main` con ellas); no depende de T-289. Donde (d) dice «el informe de
+  B-03», es el de T-289: si T-289 ya lo escribió, la fila de YOLO se sustituye allí; si no, T-289 toma la de T-286.
+  Sin otros cambios en el criterio.
+  **Pendiente de alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat): T-289 — B-03: resultados
+  del detector de pelota, todos los candidatos en PT100 FM y MF, PadelVic e informe** (deps: T-140) #gpu #data. Sin
+  casilla ni sprint hasta que tenga su clave de Jira en `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`).
+  Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto
+  bueno del usuario y dentro del tope de `gpuq` (T-285). Escenarios y tareas de `docs/designs/T-140.md` (12e, 12f, 13,
+  14 y 15; y 12a, 12b, 12d y 12g si el TL las pasa aquí). Criterio:
+  (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
+  GT elegida y su motivo; si no pasan, `[~]` sin entrenar.
+  (2) **Autopruebas en el PC con el commit de `main` que se usa:** `padel bench b03 selftest` da en SC-GPU2
+  `f1@4px` ≥ 0,95 en ≤ 500 pasos para cada candidato (heatmaps y YOLO), y SC-GPU4 (corte tras la época 2 y a mitad de la
+  3, reanudación hasta la 4) pasa con pesos iguales a 1e-6. El JSON del selftest se cita con su commit. Si SC-GPU2 no
+  llega a 0,95, el diario da la cifra por modelo y la tarea queda `[~]`: no se baja el umbral. Ninguna tanda sigue con el
+  código de cortes a mitad de época sin SC-GPU4 aprobado.
+  (3) **FM (SC-P1–SC-P3, SC-P1b, SC-P2b):** un fichero de resultado por candidato del diseño («Candidatos») y selección
+  (`raw` y `tracker`), con `labeled_range`, IC95, filas estricta y laxa, latencia y VRAM; la repuntuación de WASB 288×512
+  da exactamente los recuentos de SC-P2b. Un candidato que no se pueda medir sin gasto aprobado sale como «no medido»
+  con su motivo, nunca con cifras estimadas. La fila de YOLO es la de T-286 si está hecha; si no, va marcada provisional
+  citando T-286.
+  (4) **MF (SC-P4):** lo mismo con MF@v1, con `labeled_range` `[0, 21473)`, los 5 bloques de validación y 13 058 ventanas
+  de entrenamiento (13 114 ejemplos en YOLO) en `train_status.json`. No se lanza sin el rango etiquetado en `score`,
+  `train` y `predict` en `main` (12a–12c).
+  (5) **PadelVic (SC-P5):** filas `B-03-PV-main` de los modelos de FM con τ normalizada a 1960 px si hay GT de pelota; si
+  no, el diario dice «PadelVic: no medido (sin GT de pelota)» y la tarea queda `[~]` con la de C2 dada de alta.
+  (6) **Informe (SC-P6)** en `docs/progress/T-289.md`, más `BASELINE_RESULTS.md` y `MODEL_COMPARISON.md`: (a)–(d) del
+  criterio original de T-140 (P/R/F1 con y sin pelota, FP/1000 vacíos, `ball_f1@8px` principal y `@4px` secundaria,
+  suelo de ruido de T-235 o «≈ 2 px, estimado, no medido», nota de sesgo a favor de YOLO, umbrales estricto y laxo), la
+  nota del rango etiquetado como principal y la de todo el clip al lado con su explicación y cuándo se decidió la regla.
+  Cada cifra sale de un fichero de resultado citado por ruta y SHA-256; sin cifras redondeadas a favor.
+  (7) Fichas `.card.json` `research_only`; ningún fotograma, recorte ni etiqueta por fotograma en el repo. No hay umbral
+  de F1 que cumplir: el benchmark da lo que sale. Gate verde sin relajar tests.
+  Cuando T-289 tenga casilla: T-288 cambia T-140 por T-289 en sus deps (necesita el mejor modelo, que da T-289).
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
@@ -3107,7 +3171,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sprint 25 (vence hoy y T-140 sigue sin mergear): con T-140 en `[x]`, entra en el siguiente plan.
   Motivo: T-263 (juez del saque) y T-022 (fin de punto) sólo están medidos en `padel.sim`. Cerca de la línea unos
   centímetros cambian la llamada, y el fondo lejano tiene pocos píxeles de pelota. Hay que saber cuánto se equivocan con
-  el detector real de B-03: el mejor modelo que deje T-140 cuando cierre (PR #228 sin mergear), con su commit y su
+  el detector real de B-03: el mejor modelo que deje T-140 cuando cierre (PR #228 sin mergear; tras la división del 2026-12-22, el que dé T-289, pendiente de alta), con su commit y su
   run de MLflow citados en el diario.
   Datos: `FinalM_1` de PadelTracker100, el pliegue de test de B-03 (el detector se entrenó en `FinalF_1`, que no se usa
   aquí), con su `H` única por clip (T-234). PT100 no trae botes (`DATASET_INVENTORY.md`, hallazgo 1), así que la verdad
