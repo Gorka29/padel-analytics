@@ -380,7 +380,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   configuración «para probar», un total que sólo suma una ventana o se reinicia, leer el gasto sin pasar por
   `Queue.spent` (y saltarse la comprobación del ledger perdido), un cierre que no anota el gasto o una excepción al
   parar el grupo (`EPERM` de `killpg`) que deja el trabajo en `running/` (T-239).
-- **Transporte remoto sin shell local** — `gpuq remote` llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
+- **Transporte remoto sin shell local** — `gpuq remote` (y `padel bench b03 pod-send-labels`, que usa su `Remote`) llama a `ssh`/`rsync` con argv en lista y `shell=False`; la
   orden remota se construye con `shlex.join`/`shlex.quote`, una llamada por orden y sin reintentos; ni la API key de
   RunPod ni `TS_AUTHKEY` aparecen en logs, URL, `repr` ni en el entorno de un trabajo o de un proceso que arranque
   `docker/runpod_start.sh` (a `autostop` le llega por stdin). El cliente de la API no sigue redirecciones y `fetch`

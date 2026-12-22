@@ -286,7 +286,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Enmienda (2026-12-20, T-140): un partido de PadelTracker100 en RunPod y otro tope de gasto. Propuesta: sin efecto
   hasta el `HUMAN-DECISION` del usuario en el PR.**
   - **Datos:** el volumen privado `padel-data` puede tener el partido F de PadelTracker100 (vídeo, GT de pelota y caché de
-    fotogramas), sólo para entrenar y evaluar, sin redistribuir. Lo descarga el pod de Zenodo. Se borra al terminar y
+    fotogramas), sólo para entrenar y evaluar, sin redistribuir. Lo descarga el pod de Zenodo; desde el 2026-12-22 (Zenodo
+    da 403 a la IP del pod), `labels.zip` de 17020011 también puede bajarse de Zenodo en el Mac y subirse al volumen
+    (`b03 pod-send-labels`), y `pod-setup` sólo lo acepta con el SHA-256 de `datasets.json` y lo borra al usarlo. Se borra al terminar y
     como tarde a los 30 días. No pasa por `data/own` ni por su retención de 7 días. Amplía la ubicación de ADR-032 (Mac y PC).
   - **Uso:** entrenar `wasb@576x1024` en el pliegue FM. Los demás modelos de B-03 y toda su evaluación siguen en `pc3080`.
   - **Gasto:** 15 €/día y 40 € en total, en lugar de 4 €/día, para este entrenamiento. `gpuq` se configura con 14 y 35,
