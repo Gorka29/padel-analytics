@@ -253,6 +253,9 @@ def pod_setup(
     """Devuelve 0 o 2. Orden: comprobaciones → descarga y extracción del vídeo de F → GT de F → borrado de los zip."""
     data = Path(data)
     urls = urls or URLS
+    if ".." in data.parts:  # destino con `..`: se rechaza antes de tocar nada (ni preflight, ni abridor)
+        echo(f"pod-setup: --data {str(data)!r} no es válido: lleva '..'")
+        return EXIT_BAD
     if clip != CLIP:
         echo(f"pod-setup: sólo se prepara {CLIP} (partido de entrenamiento de FM), no {clip!r}")
         return EXIT_BAD

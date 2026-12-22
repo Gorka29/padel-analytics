@@ -366,6 +366,61 @@ def test_sc_rp5b_viii_un_enlace_simbolico_no_se_sigue(env, tmp_path):
     assert not (env / "vol" / "data" / GT_F).exists() and real.read_bytes() == LAB
 
 
+def test_sc_rp5b_ix_volumen_lleno_antes_de_empezar_deja_el_zip_intacto(env):
+    _put_video(env)
+    z = _put_zip(env)
+    (env / "vol" / "relleno.bin").write_bytes(b"x" * 5000)
+    op = NoCall()
+    code, msgs = run(env, op, limit_bytes=5500, needed_bytes=1000)  # 5000 + zip + 1000 > 5500
+    assert code == 2 and op.calls == [] and any("volumen" in m for m in msgs), msgs
+    assert z.read_bytes() == LAB
+    assert not (env / "vol" / "data" / GT_F).exists() and not list((env / "vol").rglob("*.part"))
+
+
+def test_sc_rp5b_x_volumen_lleno_a_mitad_limpia_el_part_y_borra_el_zip(env, monkeypatch):
+    import errno
+
+    _put_video(env)
+    z = _put_zip(env)
+    real = b03_pod.extract_member
+
+    def lleno(zpath, basename, dest, **kw):
+        if basename == b03_pod.GT_NAME:  # escribe parte del `.part` y se queda sin sitio
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.with_name(dest.name + ".part").write_bytes(F_GT[:5])
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(zpath, basename, dest, **kw)
+
+    monkeypatch.setattr(b03_pod, "extract_member", lleno)
+    op = NoCall()
+    code, msgs = run(env, op)
+    assert code == 2 and op.calls == [], msgs
+    assert not (env / "vol" / "data" / GT_F).exists() and not list((env / "vol").rglob("*.part"))
+    assert not z.exists()
+
+
+def test_sc_rp5b_xi_data_con_punto_punto_es_codigo_2_sin_preflight_ni_cambios(env):
+    _put_video(env)
+    z = _put_zip(env)
+    before = files(env / "vol")
+    llamadas: list[int] = []
+
+    def import_check():
+        llamadas.append(1)
+        return []
+
+    op = NoCall()
+    msgs: list[str] = []
+    data = env / "vol" / ".." / "vol" / "data"  # resuelve a la misma carpeta, donde está el zip bueno
+    code = b03_pod.pod_setup(data, datasets_json=env / "datasets.json", gt_check=env / "gt_check.json",
+                             volume=env / "vol", opener=op, tmp_root=env / "tmp", shm=env, min_shm_bytes=1,
+                             limit_bytes=10**9, needed_bytes=1000, import_check=import_check, host_check=list,
+                             echo=msgs.append)
+    assert code == 2 and op.calls == [] and llamadas == [], msgs
+    assert any(".." in m for m in msgs)
+    assert z.read_bytes() == LAB and files(env / "vol") == before
+
+
 def test_sc_rp5b_pod_data_es_el_data_de_rp_setup():
     spec = json.loads((Path(__file__).parents[1] / "benchmarks" / "b03" / "jobs" / "rp-setup.json").read_text())
     cmd = spec["command"]
