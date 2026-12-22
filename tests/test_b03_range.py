@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import shutil
 import types
@@ -13,7 +14,7 @@ import pytest
 from helpers.ball_render import ball_uv_series, scaled_camera
 
 from padel import cli
-from padel.bench import b03, b03_result, pt100_ball
+from padel.bench import b03, b03_batch, b03_cli, b03_result, pt100_ball
 from padel.bench import manifest as manm
 from padel.sim import simulate_rally
 
@@ -558,6 +559,70 @@ def test_sc_c3_list_candidates(tmp_path):
     assert bad["job"] == "fm-y-s0" and bad["error"]
     assert str(tmp_path) not in text
     assert cli.main(["bench", "b03", "list-candidates", "--runs", str(tmp_path / "no"), "--out", str(tmp_path)]) == 2
+
+
+# --- SC-M4 y SC-M5 -------------------------------------------------------------------------------------------------
+ROOT = Path(__file__).resolve().parents[1]
+B03 = ROOT / "benchmarks/b03"
+
+
+def _make_plans():
+    spec = importlib.util.spec_from_file_location("make_plans_t290", B03 / "make_plans.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_sc_m4_los_planes_v2_solo_cambian_de_version(monkeypatch, tmp_path):
+    mod = _make_plans()
+    plans = mod.v2_plans()
+    assert {k: p["plan"] for k, p in plans.items()} == {"fm-v2": "fm-v2-r1", "fm-w576-eval-v2": "fm-w576-v2-r1"}
+    v1 = {j["id"]: j["steps"] for n in ("fm", "fm-w576-eval")
+          for j in json.loads((B03 / "plans" / f"{n}.json").read_text())["jobs"]}
+    seen = []
+    fake = type("M", (), {"cmd_predict": staticmethod(lambda a: seen.append(a) or 0)})
+    monkeypatch.setattr(importlib, "import_module", lambda *_a, **_k: fake)
+    monkeypatch.setattr(b03_cli, "score", lambda a: seen.append(a) or 0)
+    monkeypatch.chdir(ROOT)
+    jobs = {}
+    for name, doc in plans.items():
+        assert json.loads((B03 / "plans" / f"{name}.json").read_text()) == doc
+        assert b03_batch.load_plan(f"benchmarks/b03/plans/{name}.json")
+        assert not doc.get("shared")
+        for job in doc["jobs"]:
+            jobs[job["id"]] = job["steps"]
+            assert [s[0] for s in job["steps"]] == ["predict", "predict", "score"]
+            for old, new in zip(v1[job["id"]][-3:], job["steps"], strict=True):
+                changed = {(a, b) for a, b in zip(old, new, strict=True) if a != b}
+                assert changed, new
+                for a, b in changed:
+                    flag = new[new.index(b) - 1]
+                    assert flag in ("--manifest", "--spec", "--dataset", "--gt-check", "--gt-check-val",
+                                    "--gt-check-test", "--gt-rel"), (flag, a, b)
+                    assert b == a.replace("FM@v1", "FM@v2").replace("17020011.json", "17020011_v2.json") or (
+                        flag == "--gt-rel" and b == "labels/2022_BCN_FinalM_1_ball.json")
+                argv = [t.replace("{data}", str(tmp_path / "d")).replace("{out}", str(tmp_path / "o")) for t in new]
+                assert cli.main(["bench", "b03", *argv, "--max-minutes", "5"]) == 0, new
+    assert set(jobs) == set(v1) and len(seen) == 3 * len(jobs)
+
+
+SHA_V1 = {
+    "benchmarks/manifests/PT100-z17020011-FM@v1.json": "b335410c1b656139eddac7d5bcbe8a2320decbc62cfca00cad1b7a9b058e038a",
+    "benchmarks/specs/PT100-z17020011-FM@v1.json": "5bc9e3d1ef51c05631acc02261f7993f2e0ae4cf044c87229952c09da734b30f",
+    "benchmarks/b03/gt_check_FinalF_1_17020011.json": "68b98d6a852f3ea2f7b1b16472389ee7a66e0e7e17d65a69f726944d77505544",
+    "benchmarks/b03/gt_check_FinalM_1_17020011.json": "7a01bbf8ab4d2cfeb33f5e6e5ff302fdbe5ccd957d099b94df45cf2110e15820",
+    "benchmarks/b03/plans/fm.json": "e5268a88b6a6ec1c36058cddac30ce058ef69a9947e444ad54629ab09b3f8a18",
+    "benchmarks/b03/plans/fm-w576-eval.json": "9fd03e98ec9eab5421a15b2fe5e0b8b84b41a1e32fc4c798ca83320971465040",
+    "benchmarks/results/2026-12-20_B-03-PT100-M-FM_wasb-288x512-raw_pc3080.json":
+        "1f792906a3391bba5135347156e5b256e90e0be2b0e9d7b954e2a479acbc1b01",
+    "benchmarks/results/2026-12-20_B-03-PT100-M-FM_wasb-288x512-tracker_pc3080.json":
+        "cfd486d5cdddd0c723afa53e2c9d53c7ce459d5d0f44f2fee037bd94f2d01197",
+}
+
+
+@pytest.mark.parametrize("rel", sorted(SHA_V1))
+def test_sc_m5_los_ficheros_v1_no_cambian(rel):
+    assert _sha(ROOT / rel) == SHA_V1[rel]
 
 
 def test_sc_c2_candidatos_de_otros_pesos_salen_con_2(env, tmp_path, capsys):
