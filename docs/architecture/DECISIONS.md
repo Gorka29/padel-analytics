@@ -1020,6 +1020,13 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   pueden repuntuar contra otro manifiesto (p. ej. un FM@v2 con la GT de pelota) sin reentrenar. Las filas de T-140
   sobre `PT100-z17020011-FM@v1`/`MF@v1` salen `invalid_manifest` (la GT de pelota no está entre sus etiquetas,
   ADR-019): es lo que pide su criterio («no congela otro»), y por ADR-021 y el protocolo no deciden nada.
+- **Enmienda (T-290, 2026-12-23): rango etiquetado y `FM@v2`.** Las etiquetas de `FinalM_1` se acaban en el fotograma
+  21 472 y los 32 480 siguientes contaban como vacíos. La regla `labeled-range/v1` (extremo con ≥ 900 fotogramas sin
+  caja → «sin etiqueta»; sólo lee etiquetas) da la nota principal, con la del clip entero al lado. Una spec puede
+  declarar `label_rule`; `freeze` calcula el rango de cada clip y `verify` lo recalcula. Son campos opcionales: los
+  manifiestos sin regla no cambian ni un byte. `PT100-z17020011-FM@v2` lleva la regla y la GT de pelota, y los
+  candidatos guardados se repuntúan sin GPU. Sigue sin pHash: sus filas salen `incomplete` (ADR-021). La regla se fijó
+  después de ver una nota de test y cada fila lo declara. Cómo revertirla: puntuar con FM@v1, que da la nota anterior.
 - **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
   `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
 - **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.
