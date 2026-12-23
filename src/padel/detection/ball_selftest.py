@@ -122,18 +122,35 @@ def ideal_f1(spec: Spec, points: dict, idx, tol_px: float = 4.0) -> float:
     return _f1(points, idx, pred, tol_px)
 
 
-def offset_errors(pred: list, points: dict, idx) -> dict[str, float | None]:
-    """Error mediano de las predicciones al centro de `t−1`, `t` y `t+1`, sobre las mismas ventanas (las que tienen
-    predicción y verdad en los tres)."""
-    errs: dict[int, list[float]] = {-1: [], 0: [], 1: []}
+def offset_errors(pred: list, points: dict, idx) -> dict[str, Any]:
+    """Error de cada predicción al centro de `t−1`, `t` y `t+1`. `windows` lleva una fila `[t, u, v, e−1, e0, e+1]` por
+    ventana (`None` donde no hay predicción o verdad). Las medianas y las fracciones `closer_*` (ventanas más cerca de ese
+    vecino que de `t`) salen de las `offset_windows` que tienen los tres errores (R-a, T-289)."""
+    windows, full = [], []
     for t, p in zip(idx, pred, strict=True):
-        near = [points.get(int(t) + d) for d in errs]
-        if p is None or any(q is None for q in near):
-            continue
-        for d, q in zip(errs, near, strict=True):
-            errs[d].append(float(np.hypot(p[0] - q[0], p[1] - q[1])))
-    med = {d: float(np.median(v)) if v else None for d, v in errs.items()}
-    return {"err_prev_px": med[-1], "err_t_px": med[0], "err_next_px": med[1]}
+        errs: list[float | None] = []
+        for d in (-1, 0, 1):
+            q = points.get(int(t) + d)
+            errs.append(None if p is None or q is None else round(float(np.hypot(p[0] - q[0], p[1] - q[1])), 4))
+        u, v = (None, None) if p is None else (round(float(p[0]), 4), round(float(p[1]), 4))
+        windows.append([int(t), u, v, *errs])
+        if all(e is not None for e in errs):
+            full.append(errs)
+    e = np.array(full, dtype=np.float64).reshape(-1, 3)
+    out: dict[str, Any] = {"offset_windows": len(full), "windows": windows}
+    for i, name in enumerate(("prev", "t", "next")):
+        out[f"err_{name}_px"] = float(np.median(e[:, i])) if len(full) else None
+    for i, name in ((0, "prev"), (2, "next")):
+        out[f"closer_{name}"] = float(np.mean(e[:, i] < e[:, 1])) if len(full) else None
+    return out
+
+
+def error_summary(windows: list) -> dict[str, Any]:
+    """`n_pred`, mediana y percentil 90 del error a `t` de las ventanas de `offset_errors` (`None` sin predicciones)."""
+    err = [w[4] for w in windows if w[4] is not None]
+    return {"n_pred": sum(w[1] is not None for w in windows),
+            "median_px": float(np.median(err)) if err else None,
+            "p90_px": float(np.percentile(err, 90)) if err else None}
 
 
 def _predict(spec: Spec, net, cache, idx, device, batch: int, bn_train: bool = False) -> tuple[list, float]:
@@ -254,7 +271,8 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
                     pred, top = _predict(spec, model, cache, idx, device, micro)
                     f1 = _f1(points, idx, pred, 4.0)
                     net.train()
-                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3)))
+                    summary = error_summary(offset_errors(pred, points, idx)["windows"])
+                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3), summary))
                     if f1 >= b03.OVERFIT_F1 or step >= n_steps:
                         out = {"steps": step, "f1_4px": f1, "history": hist, "seconds": round(time.monotonic() - t0, 1)}
                         return out, model, pred
@@ -263,10 +281,10 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
     row = {"model": name, "spec": spec.name, "batch": batch, "micro_batch": micro, **run1,
            "ok": run1["f1_4px"] >= b03.OVERFIT_F1 and run1["steps"] <= steps}
     try:  # las medidas explican un suspenso: si una falla, la nota de la tirada no se pierde
+        row.update(offset_errors(pred, points, idx))  # primero: un `desfase` medido manda sobre un fallo posterior
         row.update(f1_8px=_f1(points, idx, pred, 8.0), f1_15px=_f1(points, idx, pred, 15.0),
-                   n_pred=sum(p is not None for p in pred), n_windows=len(idx),
-                   **offset_errors(pred, points, idx),
-                   f1_4px_ideal=None if spec.kind == "yolo" else ideal_f1(spec, points, idx))
+                   n_pred=sum(p is not None for p in pred), n_windows=len(idx))
+        row["f1_4px_ideal"] = None if spec.kind == "yolo" else ideal_f1(spec, points, idx)
         # la última: en modo entrenamiento BatchNorm cambia sus estadísticos acumulados
         row["f1_4px_bn_train"] = _f1(points, idx, _predict(spec, model, cache, idx, device, micro, bn_train=True)[0], 4.0)
     except Exception as e:  # noqa: BLE001

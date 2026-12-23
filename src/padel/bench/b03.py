@@ -571,6 +571,8 @@ def epochs_in_cap(epoch_s_median: float, fold: str, model: str) -> int:
 
 
 OVERFIT_F1 = 0.95  # umbral de SC-GPU2 (`f1@4px`); no se baja
+# `desfase` (R-a, T-289): con estas ventanas, y todo ello frente al mismo vecino
+OFFSET_MIN_WINDOWS, OFFSET_MAX_PX, OFFSET_MAX_RATIO, OFFSET_MIN_CLOSER = 8, 8.0, 0.5, 0.8
 
 
 def overfit_verdict(row: dict[str, Any]) -> str:
@@ -578,7 +580,8 @@ def overfit_verdict(row: dict[str, Any]) -> str:
     cambia `ok`.
 
     `f1_4px_ideal`: mapa ideal decodificado; `err_t_px`/`err_prev_px`/`err_next_px`: error mediano al centro de `t`, `t−1`
-    y `t+1`; `f1_4px_bn_train`: con BatchNorm en modo entrenamiento; `diagnose.f1_4px`: tirada de 2 000 pasos; `n_pred` y
+    y `t+1`, sobre `offset_windows` ventanas; `closer_prev`/`closer_next`: fracción de ellas más cerca de cada vecino que de
+    `t`; `measures_error`/`diagnose.error`: medidas que fallaron; `f1_4px_bn_train`: con BatchNorm en modo entrenamiento; `diagnose.f1_4px`: tirada de 2 000 pasos; `n_pred` y
     `n_windows`, `f1_8px`."""
     def reaches(v: Any) -> bool:
         return v is not None and v >= OVERFIT_F1
@@ -587,8 +590,14 @@ def overfit_verdict(row: dict[str, Any]) -> str:
     if ideal is not None and ideal < OVERFIT_F1:
         return "referencia"
     now = row.get("err_t_px")
-    if now is not None and any(e is not None and e < now for e in (row.get("err_prev_px"), row.get("err_next_px"))):
-        return "desfase"
+    if now is not None and (row.get("offset_windows") or 0) >= OFFSET_MIN_WINDOWS:
+        for side in ("prev", "next"):
+            err, closer = row.get(f"err_{side}_px"), row.get(f"closer_{side}")
+            if (err is not None and closer is not None and err <= OFFSET_MAX_PX and err <= OFFSET_MAX_RATIO * now
+                    and closer >= OFFSET_MIN_CLOSER):
+                return "desfase"
+    if row.get("measures_error") or (row.get("diagnose") or {}).get("error"):
+        return "no medida"
     if reaches(row.get("f1_4px_bn_train")):
         return "batchnorm"
     if reaches((row.get("diagnose") or {}).get("f1_4px")):

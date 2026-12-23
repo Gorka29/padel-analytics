@@ -113,26 +113,86 @@ def test_error_frente_a_los_vecinos_delata_un_desfase():
     assert b03.overfit_verdict({"f1_4px_ideal": 1.0, **late}) == "desfase"
 
 
-_BASE = {"f1_4px_ideal": 1.0, "err_t_px": 2.0, "err_prev_px": 9.0, "err_next_px": 9.0, "f1_4px_bn_train": 0.5,
-         "n_pred": 60, "n_windows": 64, "f1_8px": 0.9, "ok": False}
+# R-a: `desfase` pide, con ≥ 8 ventanas y el mismo vecino, error ≤ 8 px, ≤ 0,5 × el de `t` y ≥ 80 % más cerca.
+_BASE = {"f1_4px_ideal": 1.0, "err_t_px": 20.0, "err_prev_px": 30.0, "err_next_px": 30.0, "offset_windows": 64,
+         "closer_prev": 0.1, "closer_next": 0.1, "f1_4px_bn_train": 0.5, "n_pred": 60, "n_windows": 64, "f1_8px": 0.9,
+         "ok": False}
+_NEXT = {"err_next_px": 1.0, "closer_next": 0.9}
+_PREV = {"err_prev_px": 1.0, "closer_prev": 0.9}
 
 
 @pytest.mark.parametrize(("change", "cause"), [
     ({"f1_4px_ideal": 0.9}, "referencia"),
-    ({"err_next_px": 1.0}, "desfase"),
-    ({"err_prev_px": 1.0}, "desfase"),
+    (_NEXT, "desfase"),
+    (_PREV, "desfase"),
     ({"f1_4px_bn_train": 0.95}, "batchnorm"),
     ({"diagnose": {"f1_4px": 0.97}}, "convergencia"),
     ({"n_pred": 64, "f1_8px": 0.96}, "localización"),
     ({}, "sin explicar"),
     ({"n_pred": 63, "f1_8px": 0.99}, "sin explicar"),
-    ({"err_prev_px": 1.0, "f1_4px_bn_train": 1.0, "diagnose": {"f1_4px": 1.0}}, "desfase"),
-    ({"f1_4px_ideal": 0.5, "err_prev_px": 1.0, "n_pred": 64, "f1_8px": 1.0}, "referencia"),
+    ({**_PREV, "f1_4px_bn_train": 1.0, "diagnose": {"f1_4px": 1.0}}, "desfase"),
+    ({"f1_4px_ideal": 0.5, **_PREV, "n_pred": 64, "f1_8px": 1.0}, "referencia"),
     ({"f1_4px_bn_train": 1.0, "diagnose": {"f1_4px": 1.0}, "n_pred": 64, "f1_8px": 1.0}, "batchnorm"),
-    ({"f1_4px_ideal": None, "diagnose": {"error": "RuntimeError"}}, "sin explicar"),
+    ({"f1_4px_ideal": None, "diagnose": {"error": "RuntimeError"}}, "no medida"),
 ])
 def test_sc_j5_primera_causa_en_orden(change, cause):
     row = {**_BASE, **change}
     before = json.dumps(row, sort_keys=True)
     assert b03.overfit_verdict(row) == cause
     assert json.dumps(row, sort_keys=True) == before and row["ok"] is False  # la causa nunca aprueba
+
+
+# --- SC-J5b: con el clip de SC-GPU2, predicciones al azar no son `desfase` y las desfasadas sí ----------------------
+@pytest.mark.parametrize(("offset", "sigma", "share"), [
+    (None, None, 0.0), (0, 3, 0.0), (0, 10, 0.0), (0, 20, 0.0), (0, 40, 0.0),
+    (-1, 0, 1.0), (-1, 1, 1.0), (-1, 3, 1.0), (1, 0, 1.0), (1, 1, 1.0), (1, 3, 1.0),
+])
+def test_sc_j5b_desfase_solo_con_desfase(offset, sigma, share):
+    points = st.clip_points(96, seed=3)
+    idx = np.arange(1, 65)
+    rng = np.random.default_rng([2026, 0 if offset is None else offset + 2, sigma or 0])
+    hits = 0
+    for _ in range(200):
+        if offset is None:
+            pred = list(rng.uniform((0.0, 0.0), (1920.0, 1080.0), (len(idx), 2)))
+        else:
+            pred = list(np.array([points[int(t) + offset] for t in idx]) + rng.normal(0.0, sigma, (len(idx), 2)))
+        hits += b03.overfit_verdict(st.offset_errors(pred, points, idx)) == "desfase"
+    assert hits / 200 == share
+
+
+# --- SC-J5c: bordes ------------------------------------------------------------------------------------------------
+def _off(now, side="next", err=1.0, closer=1.0, n=64):
+    other = {"next": "prev", "prev": "next"}[side]
+    return {"err_t_px": now, f"err_{side}_px": err, f"closer_{side}": closer, f"err_{other}_px": 500.0,
+            f"closer_{other}": 0.0, "offset_windows": n}
+
+
+@pytest.mark.parametrize(("row", "cause"), [
+    ({"err_prev_px": 435.8189, "err_t_px": 435.8188, "err_next_px": 435.8187, "closer_prev": 0.5,
+      "closer_next": 0.5, "offset_windows": 64}, "sin explicar"),
+    (_off(100.0, err=8.0), "desfase"), (_off(100.0, err=8.01), "sin explicar"),
+    (_off(8.0, err=4.0), "desfase"), (_off(8.0, "prev", err=4.08), "sin explicar"),
+    (_off(20.0, closer=0.8), "desfase"), (_off(20.0, closer=0.79), "sin explicar"),
+    # cada condición en un vecino distinto: ninguno cumple las tres
+    ({"err_t_px": 20.0, "err_prev_px": 1.0, "closer_prev": 0.5, "err_next_px": 15.0, "closer_next": 1.0,
+      "offset_windows": 64}, "sin explicar"),
+    (_off(20.0, n=7), "sin explicar"), (_off(20.0, n=8), "desfase"),
+    ({"measures_error": "RuntimeError: x"}, "no medida"),
+    ({"measures_error": "RuntimeError: x", **_off(20.0)}, "desfase"),
+    ({"diagnose": {"error": "RuntimeError: x"}}, "no medida"),
+])
+def test_sc_j5c_bordes(row, cause):
+    assert b03.overfit_verdict(row) == cause
+
+
+def test_offset_errors_guarda_las_ventanas_y_la_fraccion_mas_cercana():
+    points = {t: (10.0 * t, 0.0) for t in range(5)}
+    del points[3]
+    res = st.offset_errors([(10.0, 0.0), None, (30.0, 0.0), (40.0, 0.0)], points, [1, 2, 3, 4])
+    assert res["windows"] == [[1, 10.0, 0.0, 10.0, 0.0, 10.0], [2, None, None, None, None, None],
+                              [3, 30.0, 0.0, 10.0, None, 10.0], [4, 40.0, 0.0, None, 0.0, None]]
+    assert res["offset_windows"] == 1 and res["closer_prev"] == 0.0 and res["closer_next"] == 0.0
+    assert st.error_summary(res["windows"]) == {"n_pred": 3, "median_px": 0.0, "p90_px": 0.0}
+    assert st.error_summary(st.offset_errors([None], points, [1])["windows"]) == {
+        "n_pred": 0, "median_px": None, "p90_px": None}
