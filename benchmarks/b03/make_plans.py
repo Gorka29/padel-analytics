@@ -107,6 +107,17 @@ def eval_plan(name: str, fold: str, model: str, seed: int) -> dict:
     return {"plan": name, "jobs": [{"id": job_id(fold, model, seed), "steps": steps(fold, model, seed)[2:]}]}
 
 
+def diag_plan(name: str, fold: str, model: str, seed: int) -> dict:
+    """T-286: un trabajo con el paso `diagnose` (sólo lee la carpeta del modelo ya entrenado y la caché del partido de
+    entrenamiento; del clip de test sólo `n_frames` de su índice)."""
+    f = FOLDS[fold]
+    tr, te = f["train"], f["test"]
+    jid = job_id(fold, model, seed)
+    return {"plan": name, "jobs": [{"id": jid, "steps": [
+        ["diagnose", "--model", model, "--fold", fold, "--data", "{data}", "--out", "{out}", "--seed", str(seed),
+         "--clip", tr, "--gt", GT % tr, "--gt-check", GTC % tr, "--test-clip", te, "--job", jid]]}]}
+
+
 def all_plans() -> dict[str, dict]:
     # `REV` forma parte del nombre del plan (y de los marcadores de reanudación del PC): se sube al corregir un paso que
     # ya salió `done` con un defecto (r2: la sonda dejaba pasar lotes que desbordaban a la memoria compartida)
@@ -115,6 +126,7 @@ def all_plans() -> dict[str, dict]:
         "mf": plan(f"mf-{REV}", "MF", pc_models("MF"), 0),
         "fm-runpod": runpod_plan("fm-rp1", "FM", 0),
         "fm-w576-eval": eval_plan("fm-w576-r1", "FM", "wasb@576x1024", 0),
+        "t286-diag": diag_plan("t286-diag", "FM", "yolo11s@1280", 0),
     }
 
 

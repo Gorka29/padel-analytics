@@ -367,6 +367,16 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   normalizar a 1080p, un recuento que no casa con `ball_counts`, una miniatura o un `data:image` en la salida o en la
   página, una salida escrita en una ruta seguida o no ignorada del repo, una ruta absoluta en el JSON, o dos lectores
   de `*_ball.json` en `main` tras mergear T-140.
+- **Colapso de validación en entrenamientos de benchmark** — una época cuya validación da `val_f1_8px` 0 o nulo después
+  de alguna con `val_f1_8px` > 0 es un colapso: se guarda en el estado y en `train_status.json` (`val_collapse`: época,
+  última buena, tipo), se etiqueta en MLflow (`val_collapse_epoch`) y se escribe en el registro; el entrenamiento para
+  con ese motivo (`stop_reason` «colapso de validación…», nunca sólo «parada temprana»), no suma a la paciencia, sale
+  con código 3 y la tanda no predice ni puntúa ese modelo. Si ningún umbral da predicciones, el umbral elegido es
+  `null` (con su motivo), nunca el más alto de la rejilla. Un marcador de tanda con `saltado` nunca cuenta como hecho
+  y sólo `b03 reset-job` lo borra (también en el PC: nada se borra a mano). — `padel.detection.ball_loop`
+  (`close_epoch`), `ball_train`, `padel.bench.b03` (`choose_thresholds`), `b03_batch`; T-286. — Violación: una época
+  vacía sumada a `bad`, un umbral 0,95 sin ninguna predicción, un `stop_reason` de parada temprana con un colapso en las
+  curvas, un paso `saltado` presentado como `already_done` o una nota de test de un entrenamiento colapsado.
 
 ## Dependencias y GPU
 

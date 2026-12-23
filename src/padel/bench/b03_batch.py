@@ -19,9 +19,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 EXIT_OK, EXIT_FAILED, EXIT_BAD_PLAN, EXIT_PARTIAL = 0, 1, 2, 10
-ALLOWED_STEPS = ("check-data", "check-gt", "cache", "probe", "train", "predict", "score")
+ALLOWED_STEPS = ("check-data", "check-gt", "cache", "probe", "train", "predict", "score", "diagnose")
 RESUMABLE = ("cache", "train")
-MIN_MINUTES = {"check-data": 15, "check-gt": 10, "cache": 10, "probe": 8, "train": 10, "predict": 10, "score": 2}
+PARTIAL_OK = ("cache", "train", "predict")  # un código 10 de estos es «pendiente»; `predict` lo da si la pasada no cabe (T-286)
+MIN_MINUTES = {"check-data": 15, "check-gt": 10, "cache": 10, "probe": 8, "train": 10, "predict": 10, "score": 2,
+               "diagnose": 45}
 SUMMARY_MARGIN_MIN = 2  # minutos que se reservan para escribir el resumen
 WATCHDOG_EXTRA_MIN = 5  # un paso no reanudable que pasa de `restante + 5` min se mata
 TAIL_LINES, TAIL_CHARS = 20, 200
@@ -128,6 +130,86 @@ def _marker_path(data: Path, plan: str, jid: str, k: int, step: str) -> Path:
     return data / "b03" / "batch_state" / plan / jid / f"{k}-{step}.json"
 
 
+def _read_marker(marker: Path) -> dict[str, Any] | None:
+    try:
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return saved if isinstance(saved, dict) else None
+
+
+def step_states(plan: dict[str, Any], data: str | Path) -> list[dict[str, Any]]:
+    """Estado de cada paso del plan según sus marcadores (función pura sobre ellos): `saltado` (marcador con esa clave: nunca
+    cuenta como hecho), `already_done` (hecho con el mismo argv) o `pending`. `plan`: el que devuelve `load_plan`."""
+    data = Path(data)
+    jobs = [{"id": "shared", "steps": plan["shared"]}] if plan["shared"] else []
+    jobs += plan["jobs"]
+    out = []
+    for job in jobs:
+        for k, step in enumerate(job["steps"]):
+            saved = _read_marker(_marker_path(data, plan["plan"], job["id"], k, step[0]))
+            if saved and "saltado" in saved:
+                status = "saltado"
+            elif saved and saved.get("status") == "done" and saved.get("argv") == step:
+                status = "already_done"
+            else:
+                status = "pending"
+            out.append({"id": job["id"], "k": k, "step": step[0], "status": status})
+    return out
+
+
+def _arg(argv: list[str], flag: str, default: str | None = None) -> str | None:
+    for i, t in enumerate(argv[:-1]):
+        if t == flag:
+            return argv[i + 1]
+    return default
+
+
+def reset_job(plan_path: str | Path, job_id: str, data: str | Path, out: str | Path, reason: str,
+              echo: Callable[[str], None] = print) -> int:
+    """`b03 reset-job` (T-286): aparta a `descartado-<n>/` lo que el trabajo entrenó (`ckpt`, `best`, `mid`, `weights` y su
+    ficha; `probe.json` se queda) y borra **sólo** los marcadores del trabajo con la clave `saltado`. Nunca borra un fichero
+    del modelo. Un trabajo sin paso `train` o un plan inválido → código 2 sin tocar nada."""
+    try:
+        plan = load_plan(plan_path)
+    except PlanError as e:
+        echo(f"b03 reset-job: plan inválido: {e}")
+        return EXIT_BAD_PLAN
+    job = next((j for j in plan["jobs"] if j["id"] == job_id), None)
+    train = None if job is None else next((s for s in job["steps"] if s[0] == "train"), None)
+    if train is None:
+        echo(f"b03 reset-job: el trabajo {job_id!r} no existe en el plan o no tiene paso `train`")
+        return EXIT_BAD_PLAN
+    from padel.detection import ball_train as bt  # sin torch al importarse
+    from padel.detection.ball_models import get_spec
+
+    data, out = Path(data), Path(out)
+    mdir = bt.model_dir(data, _arg(train, "--fold") or "", get_spec(_arg(train, "--model") or ""),
+                        int(_arg(train, "--seed", "0") or 0))
+    names = (bt.CKPT, bt.BEST, bt.MID, bt.WEIGHTS, bt.WEIGHTS + ".card.json")
+    moved_to = None
+    if any((mdir / n).is_file() for n in names):
+        state = bt.read_state(mdir / bt.CKPT) or {}
+        moved_to = bt._discard(mdir, state, reason)
+    removed = []
+    folder = data / "b03" / "batch_state" / plan["plan"] / job_id
+    for p in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        saved = _read_marker(p)
+        if saved and "saltado" in saved:
+            p.unlink()
+            removed.append(p.name)
+    doc = {"plan": plan["plan"], "job": job_id, "reason": reason,
+           "discarded_to": None if moved_to is None else moved_to.name,
+           "moved": json.loads((moved_to / "descartado.json").read_text(encoding="utf-8"))["moved"] if moved_to else [],
+           "removed_markers": removed,
+           "step_states": [r for r in step_states(plan, data) if r["id"] == job_id]}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"reset_{job_id}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                                              encoding="utf-8")
+    echo(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True))
+    return EXIT_OK
+
+
 def run_batch(
     plan_path: str | Path, data: str | Path, out: str | Path, max_minutes: float = 90.0, *,
     run_step: RunStep = default_run_step, clock: Callable[[], float] = time.monotonic,
@@ -170,10 +252,11 @@ def run_batch(
                 echo(f"b03 batch [{n}/{total}] {jid} {name}: skipped_dep")
                 continue
             marker = _marker_path(data, plan["plan"], jid, k, name)
-            try:
-                saved = json.loads(marker.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                saved = None
+            saved = _read_marker(marker)
+            if saved and "saltado" in saved:  # marcado a mano como saltado: nunca `already_done` ni se ejecuta (T-286)
+                row.update(status="saltado", saltado=saved["saltado"])
+                echo(f"b03 batch [{n}/{total}] {jid} {name}: saltado")
+                continue
             if saved and saved.get("status") == "done" and saved.get("argv") == step:
                 row.update(status="already_done", code=0, minutes=0.0, files=saved.get("files", {}),
                            commit=saved.get("commit"))
@@ -200,7 +283,7 @@ def run_batch(
                 row["status"] = "timeout"
             elif code == EXIT_OK:
                 row["status"] = "done"
-            elif code == EXIT_PARTIAL and name in RESUMABLE:
+            elif code == EXIT_PARTIAL and name in PARTIAL_OK:
                 row["status"] = "partial"
                 stop = True
             else:

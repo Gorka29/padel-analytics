@@ -1,0 +1,318 @@
+{
+ "batch": 8,
+ "ckpt_training": {
+  "curves": [
+   {
+    "epoch": 1,
+    "seconds": 634.8,
+    "train_loss": 129.6348824081907,
+    "val_f1_8px": 0.831255353573808,
+    "val_precision": 0.8340336134453782,
+    "val_recall": 0.828495541642952,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 2,
+    "seconds": 636.3,
+    "train_loss": 60.60434634538719,
+    "val_f1_8px": 0.8351648351648352,
+    "val_precision": 0.8413554100885637,
+    "val_recall": 0.8290646936065262,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 3,
+    "seconds": 640.4,
+    "train_loss": 57.439265159234374,
+    "val_f1_8px": 0.8579770201544547,
+    "val_precision": 0.8518795586310081,
+    "val_recall": 0.8641623980269398,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 4,
+    "seconds": 645.3,
+    "train_loss": 53.590384993178574,
+    "val_f1_8px": 0.8559733460257021,
+    "val_precision": 0.8589988536492167,
+    "val_recall": 0.8529690760766458,
+    "val_threshold": 0.15
+   },
+   {
+    "epoch": 5,
+    "seconds": 638.2,
+    "train_loss": 51.103700955303864,
+    "val_f1_8px": 0.8681907987581146,
+    "val_precision": 0.8611422172452408,
+    "val_recall": 0.8753557199772339,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 6,
+    "seconds": 638.9,
+    "train_loss": 49.47990860868158,
+    "val_f1_8px": 0.8711284807034685,
+    "val_precision": 0.8980660757453667,
+    "val_recall": 0.8457598178713717,
+    "val_threshold": 0.25
+   },
+   {
+    "epoch": 7,
+    "seconds": 638.8,
+    "train_loss": 48.22886915996576,
+    "val_f1_8px": 0.8712945590994371,
+    "val_precision": 0.8617554277231397,
+    "val_recall": 0.8810472396129767,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 8,
+    "seconds": 639.2,
+    "train_loss": 47.1909358054969,
+    "val_f1_8px": 0.8752579253423373,
+    "val_precision": 0.8655166017436469,
+    "val_recall": 0.8852210206791881,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 9,
+    "seconds": 638.9,
+    "train_loss": 46.13674451014039,
+    "val_f1_8px": 0.873957454783994,
+    "val_precision": 0.8635185185185185,
+    "val_recall": 0.8846518687156137,
+    "val_threshold": 0.1
+   },
+   {
+    "epoch": 10,
+    "seconds": 642.9,
+    "train_loss": 45.283394282638646,
+    "val_f1_8px": 0.0,
+    "val_precision": 0.0,
+    "val_recall": 0.0,
+    "val_threshold": 0.95
+   },
+   {
+    "epoch": 11,
+    "seconds": 640.4,
+    "train_loss": 44.39282979701988,
+    "val_f1_8px": 0.0,
+    "val_precision": null,
+    "val_recall": 0.0,
+    "val_threshold": 0.95
+   },
+   {
+    "epoch": 12,
+    "seconds": 645.0,
+    "train_loss": 43.69814842450897,
+    "val_f1_8px": 0.01281091423342484,
+    "val_precision": 0.011407407407407408,
+    "val_recall": 0.014608233731739707,
+    "val_threshold": 0.85
+   }
+  ],
+  "epoch": 12,
+  "epoch_s_median": 639.05,
+  "epochs_in_cap": 67,
+  "val_collapse": null,
+  "wall_s": 7697.672999999981
+ },
+ "clip": "FinalF_1",
+ "control": {
+  "curve_val_f1_8px": 0.8752579253423373,
+  "diagnose_val_f1_8px": 0.8752579253423373,
+  "epoch": 8,
+  "ok": true,
+  "tolerance": 0.01
+ },
+ "device": "cuda",
+ "fold": "FM",
+ "gpu": "NVIDIA GeForce RTX 3080",
+ "job": "fm-yolo11s1280-s0",
+ "model": "yolo11s@1280",
+ "n_val_windows": 6750,
+ "rows": [
+  {
+   "epoch": 8,
+   "frames": 6750,
+   "frames_ge_0_1": 5391,
+   "frames_with_cand_ge_0_1": 5391,
+   "max_score": 0.904296875,
+   "nonfinite_frames": 0,
+   "nonfinite_raw": null,
+   "nonfinite_values": 0,
+   "precision": "fp16",
+   "seconds": 80.2,
+   "source": "best",
+   "val_f1_8px": 0.8752579253423373,
+   "val_precision": 0.8655166017436469,
+   "val_recall": 0.8852210206791881,
+   "val_threshold": 0.1,
+   "weights": "ema"
+  },
+  {
+   "epoch": 8,
+   "frames": 6750,
+   "frames_ge_0_1": 5391,
+   "frames_with_cand_ge_0_1": 5391,
+   "max_score": 0.9041209816932678,
+   "nonfinite_frames": 0,
+   "nonfinite_raw": null,
+   "nonfinite_values": 0,
+   "precision": "fp32",
+   "seconds": 90.5,
+   "source": "best",
+   "val_f1_8px": 0.8746951791408741,
+   "val_precision": 0.8649601187163791,
+   "val_recall": 0.8846518687156137,
+   "val_threshold": 0.1,
+   "weights": "ema"
+  },
+  {
+   "epoch": 12,
+   "frames": 6750,
+   "frames_ge_0_1": 5356,
+   "frames_with_cand_ge_0_1": 5356,
+   "max_score": 0.9072265625,
+   "nonfinite_frames": 0,
+   "nonfinite_raw": null,
+   "nonfinite_values": 0,
+   "precision": "fp16",
+   "seconds": 80.3,
+   "source": "ckpt",
+   "val_f1_8px": 0.8753175872776889,
+   "val_precision": 0.8683719193427931,
+   "val_recall": 0.8823752608613167,
+   "val_threshold": 0.1,
+   "weights": "model"
+  },
+  {
+   "epoch": 12,
+   "frames": 6750,
+   "frames_ge_0_1": 5354,
+   "frames_with_cand_ge_0_1": 5354,
+   "max_score": 0.9068314433097839,
+   "nonfinite_frames": 0,
+   "nonfinite_raw": null,
+   "nonfinite_values": 0,
+   "precision": "fp32",
+   "seconds": 90.7,
+   "source": "ckpt",
+   "val_f1_8px": 0.8751058823529412,
+   "val_precision": 0.8683227493462832,
+   "val_recall": 0.8819958262189338,
+   "val_threshold": 0.1,
+   "weights": "model"
+  },
+  {
+   "epoch": 12,
+   "frames": 6750,
+   "frames_ge_0_1": 6750,
+   "frames_with_cand_ge_0_1": 6750,
+   "max_score": 0.9228515625,
+   "nonfinite_frames": 0,
+   "nonfinite_raw": null,
+   "nonfinite_values": 0,
+   "precision": "fp16",
+   "seconds": 86.2,
+   "source": "ckpt",
+   "val_f1_8px": 0.01281091423342484,
+   "val_precision": 0.011407407407407408,
+   "val_recall": 0.014608233731739707,
+   "val_threshold": 0.85,
+   "weights": "ema"
+  },
+  {
+   "epoch": 12,
+   "frames": 6750,
+   "frames_ge_0_1": 6750,
+   "frames_with_cand_ge_0_1": 6750,
+   "max_score": 0.9231460690498352,
+   "nonfinite_frames": 0,
+   "nonfinite_raw": null,
+   "nonfinite_values": 0,
+   "precision": "fp32",
+   "seconds": 96.4,
+   "source": "ckpt",
+   "val_f1_8px": 0.011812661176274853,
+   "val_precision": 0.010518518518518519,
+   "val_recall": 0.01346992980459116,
+   "val_threshold": 0.85,
+   "weights": "ema"
+  }
+ ],
+ "running_var": {
+  "best/ema": [
+   {
+    "max": 12904.2060546875,
+    "name": "model.9.cv2.bn.running_var"
+   },
+   {
+    "max": 3398.066162109375,
+    "name": "model.8.m.0.m.1.cv1.bn.running_var"
+   },
+   {
+    "max": 1494.9715576171875,
+    "name": "model.7.bn.running_var"
+   }
+  ],
+  "ckpt/ema": [
+   {
+    "max": 16636.140625,
+    "name": "model.9.cv2.bn.running_var"
+   },
+   {
+    "max": 8941.1044921875,
+    "name": "model.8.m.0.m.1.cv2.bn.running_var"
+   },
+   {
+    "max": 5982.330078125,
+    "name": "model.8.m.0.m.1.cv1.bn.running_var"
+   }
+  ],
+  "ckpt/model": [
+   {
+    "max": 26371.7734375,
+    "name": "model.9.cv2.bn.running_var"
+   },
+   {
+    "max": 21252.923828125,
+    "name": "model.8.m.0.m.1.cv2.bn.running_var"
+   },
+   {
+    "max": 9606.73828125,
+    "name": "model.8.m.0.m.1.cv1.bn.running_var"
+   }
+  ]
+ },
+ "schema": "padel-b03-diagnose/v1",
+ "seed": 0,
+ "status": "complete",
+ "test_clip": "FinalM_1",
+ "test_pass": {
+  "batch": 1,
+  "clip": "FinalF_1",
+  "fp16": {
+   "est_minutes": 15.982457114943657,
+   "frames": 3000,
+   "ms_mean": 17.773755433370145,
+   "ms_median": 17.406549999577692,
+   "seconds": 65.3
+  },
+  "fp32": {
+   "est_minutes": 14.40465312498608,
+   "frames": 3000,
+   "ms_mean": 16.019112699927064,
+   "ms_median": 15.89590000003227,
+   "seconds": 58.9
+  },
+  "n_frames_test_clip": 53953,
+  "test_clip": "FinalM_1"
+ },
+ "torch": "2.6.0+cu124",
+ "verdict": {
+  "case": "D",
+  "cause": "El colapso no se reproduce fuera del entrenamiento"
+ },
+ "workers": 8
+}

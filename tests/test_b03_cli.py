@@ -335,3 +335,16 @@ def test_sc_rp12_score_lleva_stop_reason_host_device_y_el_tope(score_env, tmp_pa
         tr = json.loads(f.read_text())["training"]
         assert tr["wall_cap_h"] is None and tr["wall_cap_default_h"] is None and tr["wall_cap_reason"] is None
         assert tr["stop_reason"] is None and tr["host"] is None and tr["device"] is None
+
+
+def test_sc_m2_score_copia_ema_de_train_status_y_es_null_si_no_esta(score_env, tmp_path):
+    (score_env.run / "train_status.json").write_text(json.dumps({**score_env.status, "ema": False}))
+    out = tmp_path / "con"
+    assert cli.main(_argv(score_env, out)) == 0
+    for f in out.glob("*.json"):
+        assert json.loads(f.read_text())["training"]["ema"] is False
+    (score_env.run / "train_status.json").write_text(json.dumps(score_env.status))  # anterior a T-286
+    out = tmp_path / "sin"
+    assert cli.main(_argv(score_env, out)) == 0
+    for f in out.glob("*.json"):
+        assert json.loads(f.read_text())["training"]["ema"] is None

@@ -1,0 +1,33 @@
+{
+ "plan": "t286-diag",
+ "jobs": [
+  {
+   "id": "fm-yolo11s1280-s0",
+   "steps": [
+    [
+     "diagnose",
+     "--model",
+     "yolo11s@1280",
+     "--fold",
+     "FM",
+     "--data",
+     "{data}",
+     "--out",
+     "{out}",
+     "--seed",
+     "0",
+     "--clip",
+     "FinalF_1",
+     "--gt",
+     "{data}/pt100/z17020011/labels/2022_BCN_FinalF_1_ball.json",
+     "--gt-check",
+     "benchmarks/b03/gt_check_FinalF_1_17020011.json",
+     "--test-clip",
+     "FinalM_1",
+     "--job",
+     "fm-yolo11s1280-s0"
+    ]
+   ]
+  }
+ ]
+}

@@ -10,7 +10,7 @@ import pytest
 from padel import cli
 from padel.bench import b03_batch
 
-MODULES = ("ball_models", "ball_train", "ball_predict", "ball_selftest")
+MODULES = ("ball_models", "ball_train", "ball_predict", "ball_selftest", "ball_diagnose")
 
 
 @pytest.mark.parametrize("module", MODULES)
@@ -23,7 +23,7 @@ def test_importar_el_modulo_no_importa_torch_ni_opencv_ni_ultralytics(module):
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
-@pytest.mark.parametrize("cmd", ["cache", "probe", "train", "predict", "selftest"])
+@pytest.mark.parametrize("cmd", ["cache", "probe", "train", "predict", "selftest", "diagnose"])
 def test_las_ordenes_de_gpu_estan_registradas(cmd, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["bench", "b03", cmd, "--help"])
