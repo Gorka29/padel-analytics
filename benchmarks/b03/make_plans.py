@@ -1,7 +1,7 @@
 """Genera los planes de tanda de B-03 (T-140) con los argv reales: `python benchmarks/b03/make_plans.py`.
 
-Escribe `benchmarks/b03/plans/{fm,mf,fm-runpod,fm-w576-eval}.json` (la tanda de semilla 1 se genera con `plan(...)` si aplica
-la regla). Cada paso es el argv de un subcomando de `padel bench b03` sin el prefijo; los comodines son sólo `{data}` y
+Escribe `benchmarks/b03/plans/{fm,mf,fm-runpod,fm-w576-eval}.json` y los de semilla 1 (`fm-seed1-{tnbg,wasb}.json`,
+T-289, `seed1_plans()`). Cada paso es el argv de un subcomando de `padel bench b03` sin el prefijo; los comodines son sólo `{data}` y
 `{out}` (la tanda pone `--max-minutes` y `--resume`).
 
 Un modelo, un host (`b03.TRAIN_HOST`): `fm.json` y `mf.json` llevan los modelos que se entrenan en la 3080; `fm-runpod.json`
@@ -56,7 +56,7 @@ def steps(fold: str, model: str, seed: int) -> list[list[str]]:
     probe = ["probe", *both]
     # 12h: la sonda `probe/v2` va en todas menos en la de WASB 288×512 de FM (hecha, no se repite ni se reentrena); su
     # marcador conserva el argv viejo y sale `already_done`. Los demás cambian de argv y por eso se repiten.
-    if not (fold == "FM" and model == WASB_DONE):
+    if not (fold == "FM" and model == WASB_DONE and seed == 0):
         probe += ["--rule", "v2"]
     if fold == "FM" and model == EXPECT_MODEL:
         probe += ["--expect", "8"]  # control barato de 8 frente a 16: si sale otro lote, su `train` se salta
@@ -151,10 +151,27 @@ def v2_plans() -> dict[str, dict]:
             "fm-w576-eval-v2": jobs("fm-w576-v2-r1", ["wasb@576x1024"])}
 
 
+def seed1_plans() -> dict[str, dict]:
+    """T-289: segunda semilla de FM, un plan por modelo (WASB puede tener que esperar). `probe` y `train` como la semilla 0
+    (FM@v1) con `--seed 1`; `predict` y `score` con FM@v2. `--expect` es el micro-lote de la semilla 0: con otro, BatchNorm
+    vería otros lotes y ya no se compararía sólo la semilla."""
+    f = FOLDS["FM"]
+
+    def one(name: str, model: str, expect: int) -> dict:
+        probe, train = steps("FM", model, 1)[:2]
+        if "--expect" not in probe:
+            probe = [*probe, "--expect", str(expect)]
+        return {"plan": f"{name}-r1", "shared": cache_steps([f["train"], f["test"]]),
+                "jobs": [{"id": job_id("FM", model, 1), "steps": [probe, train, *v2_steps("FM", model, 1)]}]}
+
+    return {name: one(name, model, expect) for name, model, expect in (
+        ("fm-seed1-tnbg", "tracknetv2bg@288x512", 8), ("fm-seed1-wasb", "wasb@288x512", 16))}
+
+
 def main() -> None:
     out = Path(__file__).parent / "plans"
     out.mkdir(exist_ok=True)
-    for name, p in {**all_plans(), **v2_plans()}.items():
+    for name, p in {**all_plans(), **v2_plans(), **seed1_plans()}.items():
         (out / f"{name}.json").write_text(json.dumps(p, indent=1) + "\n", encoding="utf-8")
 
 

@@ -211,6 +211,12 @@ def result_checks(
     return checks
 
 
+def model_name(model: str, selection: str, seed: int | None) -> str:
+    """`model.name` de una fila (y con él el nombre del fichero). Con semilla 0 (o sin declarar) es el de siempre; con otra
+    lleva `-s<semilla>` para no pisar el fichero de la semilla 0."""
+    return f"{model}-s{seed}-{selection}" if seed else f"{model}-{selection}"
+
+
 def require_gt_check(check: dict[str, Any], *, video_sha256: str, gt_sha256: str) -> None:
     """`cache`, `train`, `predict` y `score` exigen un `gt_check` aprobado para el mismo vídeo y la misma GT."""
     if not check.get("passed"):

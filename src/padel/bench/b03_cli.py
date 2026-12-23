@@ -261,7 +261,7 @@ def score(a: argparse.Namespace) -> int:
             trained_on=b03_result.trained_on_entries(status["train_manifest"], status["train_clips"]),
             weights_bad=weights_bad, weights_incomplete=weights_inc)
         res = b03_result.build_row(
-            conjunto=a.conjunto, fold=a.fold, selection=sel, model={"name": f"{a.model}-{sel}",
+            conjunto=a.conjunto, fold=a.fold, selection=sel, model={"name": b03_result.model_name(a.model, sel, status.get("seed")),
                                                                       "weights_sha256": status.get("weights_sha256")},
             scored=scored, dataset=a.dataset, manifest={"path": Path(a.manifest).name, "sha256": _sha(Path(a.manifest))},
             checks=checks, env=env, host=host, git=git, facts=facts)
