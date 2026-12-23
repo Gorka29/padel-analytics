@@ -16,6 +16,7 @@ from helpers.ball_render import ball_uv_series, scaled_camera
 from padel import cli
 from padel.bench import b03, b03_batch, b03_cli, b03_result, pt100_ball
 from padel.bench import manifest as manm
+from padel.bench import result as resm
 from padel.sim import simulate_rally
 
 CAM = scaled_camera(1920, 1080)
@@ -206,7 +207,7 @@ def _cands(rng, pts, frames):
 
 
 def _write_cands(path: Path, clip: str, n: int, video: str, cands, **extra):
-    head = {"image_size": [1920, 1080], "cuts": [], "clip": clip, "n_frames": n, "video_sha256": video, **extra}
+    head = {"image_size": [1920, 1080], "clip": clip, "n_frames": n, "video_sha256": video, "cuts": [], **extra}
     path.write_bytes(b03_result.dump_candidates(head, cands))
 
 
@@ -299,17 +300,73 @@ def rows(out: Path) -> dict[str, dict]:
 
 
 # --- SC-E3 ---------------------------------------------------------------------------------------------------------
-def test_sc_e3_el_rango_no_depende_de_las_predicciones_y_el_tracker_empieza_en_a(env, tmp_path):
-    assert cli.main(score_argv(env, tmp_path / "a")) == 0
-    # otro juego de candidatos: igual dentro del rango, y fuera con señales fuertes pegadas a la primera pelota
+def _with_missing_images(env, tmp_path: Path, missing: set[int]):
+    """Copia de los datos en la que la GT de test no tiene imagen en `missing`, con su FM@v2 y sus `gt_check`."""
+    e = types.SimpleNamespace(**vars(env))
+    e.root = tmp_path / "data_noimg"
+    shutil.copytree(env.root, e.root)
+    ball = e.root / "labels/M_ball.json"
+    doc = json.loads(ball.read_text())
+    drop = {f + 7 for f in missing}
+    doc["images"] = [i for i in doc["images"] if i["id"] not in drop]
+    doc["annotations"] = [x for x in doc["annotations"] if x["image_id"] not in drop]
+    ball.write_text(json.dumps(doc))
+    e.spec_v2 = e.root / "spec_v2.json"
+    e.man_v2 = manm.write_manifest(manm.freeze(manm.load_spec(e.spec_v2, e.root), e.root, phash=False),
+                                   tmp_path / "man_noimg")
+    for k in "FM":
+        gtc = tmp_path / f"noimg_{k}.json"
+        gtc.write_text(env.gtc[k].read_text())
+        if k == "M":
+            _mutated(gtc, gt_sha256=_sha(ball))
+        assert cli.main(["bench", "b03", "gt-check-range", "--gt-check", str(gtc), "--gt",
+                         str(e.root / f"labels/{k}_ball.json"), "--manifest", str(e.man_v2), "--clip", k,
+                         "--out", str(tmp_path / "gtc_noimg")]) == 0
+        e.gtc2 = {**e.gtc2, k: tmp_path / "gtc_noimg" / f"gt_check_{k}_1_v2.json"}
+    return e
+
+
+@pytest.mark.parametrize("cut_at_a", [False, True], ids=["pista_falsa", "corte_en_a"])
+def test_sc_e3_el_rango_no_depende_de_las_predicciones_y_el_tracker_empieza_en_a(env, tmp_path, cut_at_a):
     a, b = env.test_range
-    other = dict(env.test_cands)
-    first = env.test_pts[a]
-    for f in [*range(a), *range(b, env.n_test)]:
-        other[f] = [(first[0] + 3.0 * (a - f), first[1], 0.9)]
-    _write_cands(env.run / "candidates_test.jsonl.gz", "M", env.n_test, "b" * 64, other)
-    assert cli.main(score_argv(env, tmp_path / "b")) == 0
+    e = _with_missing_images(env, tmp_path, {a + 2, a + 200})
+    cuts = [a, a + 300] if cut_at_a else [a + 300]
+    inside = dict(env.test_cands)
+    for c in cuts:
+        inside[c - 1] = inside[c] = None  # sin ventana, como los deja `predict`
+    # otro juego: igual dentro del rango; fuera, una pista falsa lineal que al extrapolar a `a` cae a 400 px de la pelota
+    other = dict(inside)
+    x0, y0 = env.test_pts[a]
+    far = x0 - 400.0 if x0 > 960 else x0 + 400.0
+    for f in [*range(a - 8, a), *range(b, b + 8)]:
+        if other[f] is not None:
+            other[f] = [(far + 10.0 * (f - a), y0, 0.9)]
+    for name, cands in (("a", inside), ("b", other)):
+        _write_cands(e.run / "candidates_test.jsonl.gz", "M", e.n_test, "b" * 64, cands, cuts=cuts)
+        assert cli.main(score_argv(e, tmp_path / name)) == 0
     one, two = rows(tmp_path / "a"), rows(tmp_path / "b")
+
+    # control: el tracker sobre `[0, n)` recortado después elegiría otra cosa en `[a, a+5)` y contaría distinto
+    lst, usable = pt100_ball.load_ball(e.root / "labels/M_ball.json").to_list(e.n_test)
+    thr = two["tracker"]["thresholds"]["f1opt"]["threshold"]
+
+    def picks(segment):
+        split = b03_result.Split(lst, usable, other, [segment], 1080, cuts)
+        return b03_result.run_selection(split, "tracker", thr)
+
+    whole, ranged = picks((0, e.n_test)), picks((a, b))
+    differs = [f for f in range(a, a + 5) if whole[f] != ranged[f]]
+    if cut_at_a:  # el corte reinicia la historia en `a`: aquí el control no discrimina, lo hace el otro caso
+        assert not differs
+    else:
+        assert differs
+
+        def counts(sel):
+            pred = [None if sel[f] is None else sel[f][:2] for f in range(a, b)]
+            return b03.split_counts(lst[a:b], pred, 1080, 8.0, usable[a:b])["all"]
+
+        assert counts(whole) != counts(ranged)
+        assert two["tracker"]["counts"]["f1opt@8"]["all"] == counts(ranged)
     assert set(one) == set(two) == {"raw", "tracker"}
     for mode in one:
         r1, r2 = one[mode], two[mode]
@@ -327,7 +384,7 @@ def test_sc_e3_el_rango_no_depende_de_las_predicciones_y_el_tracker_empieza_en_a
         assert r1["thresholds"] == r2["thresholds"]
         assert r1["counts"] == r2["counts"]  # nada de fuera del rango (ni antes de `a`) llega a la nota principal
         assert r1["counts_full_clip"] != r2["counts_full_clip"]
-        assert r1["counts"]["f1opt@8"]["all"]["frames"] == b - a
+        assert r1["counts"]["f1opt@8"]["all"]["frames"] == b - a - 2  # los dos sin imagen no cuentan
 
 
 # --- SC-M2 ---------------------------------------------------------------------------------------------------------
@@ -390,6 +447,19 @@ def test_sc_m2_mezclar_versiones_sale_con_2_sin_escribir(env, tmp_path, capsys, 
         assert "mezcla de versiones" in err and V2_ID in err
         if case == "v2+v1":
             assert "v1, sin label_rule" in err
+
+
+@pytest.mark.parametrize("rule", [{"name": "labeled-range/v1", "gap": 901}, {"name": "labeled-range/v0", "gap": 900}])
+def test_sc_m2_regla_o_gap_distintos_de_los_del_codigo_salen_con_2(env, tmp_path, capsys, rule):
+    """Manifiesto y `gt_check` coherentes entre sí, pero de otra regla: el código no los puede recalcular."""
+    man = tmp_path / "man.json"
+    man.write_text(json.dumps({**json.loads(env.man_v2.read_text()), "label_rule": rule}))
+    for k in "FM":
+        _mutated(env.gtc2[k], label_rule=rule, manifest={"id": V2_ID, "sha256": _sha(man)})
+    assert cli.main(score_argv(env, tmp_path / "out", manifest=man)) == 2
+    assert not (tmp_path / "out").exists()
+    err = capsys.readouterr().err
+    assert rule["name"] in err and str(rule["gap"]) in err and "labeled-range/v1 (gap 900)" in err
 
 
 def test_sc_e6_score_sin_huella_en_train_status_sigue_saliendo_con_2(env, tmp_path):
@@ -497,7 +567,9 @@ def _compare(*pairs) -> int:
     return cli.main(argv)
 
 
-def test_sc_c1_compare_da_la_tabla_y_rechaza_lo_que_no_casa(env, tmp_path, capsys):
+def test_sc_c1_compare_da_la_tabla_y_rechaza_lo_que_no_casa(env, tmp_path, capsys, monkeypatch):
+    # sin depender de que el árbol del repo esté limpio: una v2 `invalid_environment` no se compara
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: {"sha": "a" * 40, "dirty": False})
     assert cli.main(score_argv(env, tmp_path / "v1", "v1")) == 0
     assert cli.main(score_argv(env, tmp_path / "v2")) == 0
     old, new = _files(tmp_path / "v1"), _files(tmp_path / "v2")
@@ -527,10 +599,26 @@ def test_sc_c1_compare_da_la_tabla_y_rechaza_lo_que_no_casa(env, tmp_path, capsy
     def count(d):
         d["counts_full_clip"]["lax@15"]["all"]["fp"] += 1
 
-    for change, want in ((sha, "candidates_sha256"), (thr, "umbral f1opt"), (count, "recuentos lax@15/all")):
-        assert _compare((old["raw"], variant(new["raw"], change))) == 1
+    def put(value, *keys):
+        def change(d):
+            for k in keys[:-1]:
+                d = d[k]
+            d[keys[-1]] = value
+
+        return change
+
+    bad = [(sha, "candidates_sha256"), (thr, "umbral f1opt"), (count, "recuentos lax@15/all"),
+           (put("0" * 64, "gt", "test_sha256"), "gt.test_sha256"), (put("0" * 64, "gt", "val_sha256"), "gt.val_sha256"),
+           (put("B-03-otra", "suite"), "suite"), (put([4.0, 8.0], "tolerances_px"), "tolerances_px"),
+           (put(9, "selection", "max_gap"), "max_gap"), (put(40.0, "selection", "gate_px"), "gate_px")]
+    bad += [(put(s, "status"), s) for s in ("invalid_leak", "invalid_manifest", "invalid_environment")]
+    for change, want in bad:
+        assert _compare((old["raw"], variant(new["raw"], change))) == 1, want
         out = capsys.readouterr().out
         assert want in out and "|---" not in out
+    # la fila v1 real es `invalid_manifest` y sigue valiendo como v1
+    assert _compare((variant(old["raw"], put("invalid_manifest", "status")), new["raw"])) == 0
+    capsys.readouterr()
     for pair in ((old["raw"], old["raw"]), (new["raw"], new["raw"])):
         assert _compare(pair) == 1
         out = capsys.readouterr().out

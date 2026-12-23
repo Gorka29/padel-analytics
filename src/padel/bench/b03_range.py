@@ -116,7 +116,11 @@ def ruled_range(man: dict[str, Any], header: dict[str, Any], gt: pt100_ball.Ball
     entry = _clip_entry(man, header["clip"])
     n = int(header["n_frames"])
     lr = pt100_ball.labeled_range(gt, n)
-    if n != entry["frames"][1] + 1 or [lr.start, lr.stop] != entry["labeled_range"]:
+    rule = man["label_rule"]
+    if lr.rule != rule["name"] or lr.gap != rule["gap"]:
+        raise ValueError(f"{manifest_id(man)} pide la regla {rule['name']} (gap {rule['gap']}) y el código aplica "
+                         f"{lr.rule} (gap {lr.gap})")
+    if n !=entry["frames"][1] + 1 or [lr.start, lr.stop] != entry["labeled_range"]:
         raise ValueError(f"{header['clip']}: la regla da [{lr.start}, {lr.stop}) sobre {n} fotogramas y el manifiesto "
                          f"{manifest_id(man)} dice {entry['labeled_range']} sobre {entry['frames'][1] + 1}")
     return lr
@@ -184,6 +188,12 @@ def _int_counts(counts: dict[str, Any]) -> dict[str, tuple]:
     return {f"{k}/{g}": tuple(v[g][c] for c in _COUNT_KEYS) for k, v in counts.items() for g in _GROUPS}
 
 
+def _dig(doc: dict[str, Any], keys: tuple[str, ...]):
+    for k in keys:
+        doc = (doc or {}).get(k)
+    return doc
+
+
 def _differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     diffs: list[str] = []
     if old.get("label_rule") is not None:
@@ -197,6 +207,17 @@ def _differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     pairs += [(f"umbral {v}", old["thresholds"][v].get("threshold"), new["thresholds"][v].get("threshold"))
               for v in b03_result.VARIANTS]
     diffs += [f"{name}: v1 {a!r} ≠ v2 {b!r}" for name, a, b in pairs if a != b]
+    # la v1 real es `invalid_manifest` y se compara igual; una v2 inválida no
+    if str(new.get("status")).startswith("invalid_"):
+        diffs.append(f"--new tiene estado {new.get('status')}: no se compara")
+    # condiciones de la evaluación: tienen que estar en las dos filas y ser iguales
+    same = [("suite", ("suite",)), ("gt.test_sha256", ("gt", "test_sha256")), ("gt.val_sha256", ("gt", "val_sha256")),
+            ("tolerances_px", ("tolerances_px",)), ("max_gap", ("selection", "max_gap")),
+            ("gate_px", ("selection", "gate_px"))]
+    for name, keys in same:
+        a, b = _dig(old, keys), _dig(new, keys)
+        if a is None or a != b:
+            diffs.append(f"{name}: v1 {a!r} ≠ v2 {b!r}")
     if not diffs:
         a, b = _int_counts(old["counts"]), _int_counts(new.get("counts_full_clip", {}))
         diffs += [f"recuentos {k} (tp, fp, fn, fotogramas): v1 {a.get(k)} ≠ v2 clip completo {b.get(k)}"
