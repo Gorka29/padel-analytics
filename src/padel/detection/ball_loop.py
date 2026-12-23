@@ -122,6 +122,11 @@ def run_loop(
         log(f"guardado mid: época {e + 1} lote {i}/{n_batches} ({per:.2f} s/lote)")
         last_save, unsaved = clock(), 0
 
+    col = state.get("val_collapse")
+    if col:  # reanudado tras un colapso: no se sigue entrenando
+        res.status, res.reason = "complete", str(col.get("reason", "colapso de validación"))
+        return res
+
     while state["epoch"] < max_epochs:
         if wall_exceeded is not None:
             why = wall_exceeded()

@@ -1576,9 +1576,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   validar, elegir y exportar YOLO sin EMA. Repetición en `pc3080` (commit `e96c013`, run de MLflow
   `1f95237e174b470fb8f73b2645d7f0ed`): 21 épocas, parada temprana, `val_collapse` `null`, mejor época 16 con F1@8 de
   validación 0,8839. Test (clip entero de `FinalM_1`, «clip entero, sin `labeled-range/v1`»): F1@8 raw 0,445 y con
-  pelota 0,808; tracker 0,391 y 0,664 (WASB 288×512 0,524, TrackNetV2 0,523, TNbg 0,530 raw). YOLO queda por debajo de
+  pelota 0,808; tracker 0,391 y 0,664 (WASB 288×512 0,524 raw, con JSON versionado; TrackNetV2 0,523 y TNbg 0,530 son cifras del encargo, sin JSON versionado en esta rama). YOLO queda por debajo de
   los mapas de calor por precisión, en valor puntual: las cifras son provisionales (hueco en el GT de `FinalM_1`, que
-  repuntúa T-290) y los IC95 se solapan con WASB ([0,335; 0,533] frente a [0,402; 0,621]). Cifras y SHA-256 en `docs/progress/T-286.md`.
+  repuntúa T-290) y la comparación con WASB no es concluyente (IC95 [0,335; 0,533] frente a [0,402; 0,621]). Cifras y SHA-256 en `docs/progress/T-286.md`.
   **Sprint 26 (PO, 2026-12-23): se arrastra del sprint 25.** T-140 ya está en `[x]`. Está en curso en la rama local
   `task/T-286-yolo-val-colapso` (leída en e96c013, sin PR): se sigue ahí, no se empieza otra. Su diseño pregunta al PO por
   un hueco de (c): una época con F1 casi nulo pero no 0 (0,0128 en la 12) no queda señalada. **Decisión: el criterio de

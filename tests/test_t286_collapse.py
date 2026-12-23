@@ -74,6 +74,23 @@ def test_sc_c1_el_bucle_para_en_la_epoca_del_colapso_con_motivo_y_umbral_null():
     assert state["bad"] == 0 and state["best_epoch"] == 2
 
 
+def test_sc_c1b_reanudar_tras_un_colapso_no_pide_lotes_ni_valida():
+    state = _fresh()
+    state.update(epoch=3, val_collapse={"epoch": 3, "last_ok_epoch": 2, "kind": "sin_predicciones",
+                                        "reason": "colapso de validación en la época 3"})
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(a)
+        raise AssertionError("no debe entrenar ni validar")
+
+    res = bl.run_loop(
+        state, None, max_epochs=10, n_batches=1, n_val_batches=1, batches=boom, step=boom, validate=boom,
+        save_mid=boom, end_epoch=boom, clock=lambda: 0.0, log=lambda m: None)
+    assert res.status == "complete" and res.reason.startswith("colapso de validación") and calls == []
+    assert res.batches_done == 0 and state["epoch"] == 3
+
+
 # --- SC-C2 ---------------------------------------------------------------------------------------------------------
 def _seq(f1s, patience=5):
     st = _fresh()
