@@ -69,6 +69,16 @@ def _report(paths) -> int:
     return cli.main(["bench", "b03", "report", *(x for p in paths for x in ("--result", str(p)))])
 
 
+def _assert_row(lines: list[str], base: str, doc: dict) -> None:
+    """Las celdas de la fila de `base` en la tabla principal (la primera) son las del JSON."""
+    head = f"| {base} | 0 | {doc['selection']['mode']} |"
+    row = next(line for line in lines if line.startswith(head))
+    for name in ("ball_precision@8px", "ball_recall@8px", "ball_f1@8px", "ball_f1@4px"):
+        assert f" {doc['metrics'][f'{name}[f1opt]']['value']:.4f} " in row, (head, name)
+    low, high = doc["metrics"]["ball_f1@8px[f1opt]"]["ci95"]
+    assert f"{low:.4f}–{high:.4f}" in row, head
+
+
 def test_sc_j7_cada_cifra_es_la_del_json_y_cada_fichero_lleva_su_sha(capsys):
     assert len(FILES) == 8  # cuatro modelos × `raw` y `tracker`
     assert _report(FILES) == 0
@@ -78,12 +88,7 @@ def test_sc_j7_cada_cifra_es_la_del_json_y_cada_fichero_lleva_su_sha(capsys):
         doc = json.loads(p.read_text(encoding="utf-8"))
         assert any(str(p) in line and hashlib.sha256(p.read_bytes()).hexdigest() in line for line in lines), p.name
         base = doc["model"]["name"].rsplit("-", 1)[0]
-        head = f"| {base} | 0 | {doc['selection']['mode']} |"
-        row = next(line for line in lines if line.startswith(head))  # la tabla principal es la primera
-        for name in ("ball_precision@8px", "ball_recall@8px", "ball_f1@8px", "ball_f1@4px"):
-            assert f" {doc['metrics'][f'{name}[f1opt]']['value']:.4f} " in row, (p.name, name)
-        low, high = doc["metrics"]["ball_f1@8px[f1opt]"]["ci95"]
-        assert f"{low:.4f}–{high:.4f}" in row
+        _assert_row(lines, base, doc)
     assert "sin etiqueta" in out and "32480" in out and "wasb@576x1024: no medido" in out
     assert f"sin ganador: falta {A} semilla 1 y {B} semilla 1" in out
     assert f"`{TN}` queda a 1,37 puntos del primero y sólo tiene una semilla: no está descartado." in out
@@ -102,8 +107,11 @@ def test_sc_j7_con_wasb_576_la_pareja_cambia_y_sale_la_frase_del_tope(capsys):
     out = capsys.readouterr().out
     assert f"sin ganador: falta {WASB576} semilla 1 y {BG} semilla 1" in out
     assert "RTX 4090 con tope de 26 h, ampliado de 12 h por decisión del usuario." in out
-    assert f"`{WASB}` queda a 1,31 puntos del primero" in out and f"`{WASB576}: no medido" not in out
-    doc = json.loads(next(p for p in ALL_FILES if "_wasb-576x1024-raw_" in p.name).read_text(encoding="utf-8"))
+    assert f"`{WASB}` queda a 1,31 puntos del primero" in out and f"{WASB576}: no medido" not in out
+    for p in (p for p in ALL_FILES if p not in FILES):
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        _assert_row(out.splitlines(), WASB576, doc)
+    doc =json.loads(next(p for p in ALL_FILES if "_wasb-576x1024-raw_" in p.name).read_text(encoding="utf-8"))
     want = {"wall_cap_h": 26.0, "wall_cap_default_h": 12.0, "host": "runpod", "stop_reason": "30 épocas"}
     assert {k: doc["training"][k] for k in want} == want and doc["training"]["wall_cap_reason"]
 

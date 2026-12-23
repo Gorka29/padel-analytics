@@ -356,6 +356,13 @@ clip entero, latencia y VRAM): `docs/progress/T-289.md`.
 | wasb@576x1024 | 0 | raw | incomplete | 0.5100 | 0.9494 | 0.8429 | 0.8930 | 0.8794–0.9066 | 0.8446 | 0.7498 | 0.7944 | 0.7751–0.8143 |
 | wasb@576x1024 | 0 | tracker | incomplete | 0.5300 | 0.9634 | 0.7938 | 0.8704 | 0.8559–0.8858 | 0.8636 | 0.7116 | 0.7803 | 0.7594–0.8019 |
 
+- Fila de `yolo11s@1280`: repetición de T-286, sin EMA.
+- `wasb@576x1024`: «RTX 4090 con tope de 26 h, ampliado de 12 h por decisión del usuario». Los demás, RTX 3080 y tope de 12 h
+  (en los JSON sólo consta el de `yolo11s@1280`; los otros tres no lo registran).
+- Los IC95 de F1@8 de los dos primeros (`wasb@576x1024` y `tracknetv2bg@288x512`, `raw`) se solapan: 0,57 puntos de
+  diferencia no es una mejora demostrada.
+- Los pesos son `research_only`.
+
 ### Ficheros
 
 | fichero | SHA-256 |
@@ -379,3 +386,4 @@ clip entero, latencia y VRAM): `docs/progress/T-289.md`.
 2. **B-01 detección de jugadores** en `PV-main`. Inferencia con pesos COCO oficiales en la 3080, sin entrenar.
 3. **B-04 runtime** con un clip fijo de 60 s: PyTorch FP32/FP16 frente a ONNX frente a TensorRT FP16.
 4. **B-03 pelota.** Requiere entrenamiento: va después de tener la cola GPU y los manifiestos.
+   *Parcial (T-289): cinco candidatos entrenados y puntuados en PT100 FM con semilla 0; sin semilla 1, PadelVic ni ganador; ver la sección anterior.*

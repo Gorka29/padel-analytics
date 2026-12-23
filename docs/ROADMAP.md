@@ -1588,7 +1588,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [~] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
   **`[~]` (desarrollador, 2026-12-23):** los cinco candidatos están puntuados con `FM@v2` y semilla 0. Falta: (a) SC-GPU2
   ≥ 0,95, que no pasan cuatro de los cinco; (b) la semilla 1 de los dos mejores, hoy `wasb@576x1024` (RunPod, con
-  confirmación y gasto) y `tracknetv2bg@288x512`, así que no hay ganador; (c) PadelVic, sin GT de pelota (T-291). Cifras e
+  confirmación y gasto) y `tracknetv2bg@288x512`, así que no hay ganador; (c) PadelVic, sin GT de pelota (T-291);
+  (d) (2b)/SC-W1: sin evidencia en el repo del gasto del pod ni del commit y `status` leídos antes de cada trabajo. Cifras e
   informe en `docs/progress/T-289.md`.
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
