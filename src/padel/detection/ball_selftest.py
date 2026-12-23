@@ -373,7 +373,8 @@ def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
     good = diff <= 1e-6 and not pts and card and set(ta) == set(tb) and ml_ok
     return {"ok": bool(good), "max_abs_diff": diff, "pt_files": [p.name for p in pts], "card": card,
-            "model": spec.name, "batch": batch, "effective_batch": kw["effective_batch"],"mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
+            "model": spec.name, "batch": batch, "effective_batch": kw["effective_batch"],
+            "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
 
 
 def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",), on_row: Callable | None = None) -> dict[str, Any]:

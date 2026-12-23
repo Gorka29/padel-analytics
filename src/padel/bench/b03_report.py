@@ -126,6 +126,17 @@ def _pair_limits(values: Values, docs: dict[tuple[str, int], dict]) -> list[str]
     return out
 
 
+def _status_limits(rows: list[dict[str, Any]]) -> list[str]:
+    """Las filas que no son `valid`, contadas por estado: el protocolo (§6) no deja decidir con ellas."""
+    bad = [str(r["doc"].get("status") or MISSING) for r in rows if r["doc"].get("status") != "valid"]
+    if not bad:
+        return []
+    counts = ", ".join(f"`{s}`: {bad.count(s)}" for s in sorted(set(bad)))
+    return [(f"{len(bad)} de {len(rows)} filas no son `valid` ({counts}): el protocolo de benchmarks (§6) no permite "
+             "decidir con ellas (un resultado con manifiesto no coincidente, entorno incompleto o fuga detectada se "
+             "guarda con `status` distinto de `valid` y no se usa para decidir).")]
+
+
 def _num(v: Any) -> str:
     if v is None:
         return MISSING
@@ -279,10 +290,11 @@ def render(paths: Sequence[str | Path]) -> str:
                   [[m, _num(values[m].get(0)), _num(values[m].get(1))] for m in dict.fromkeys(r["base"] for r in rows)
                    if m in values])
     out += [f"Veredicto (`{SEED_METRIC}`, `raw`): {problem or seed_verdict(values)}.", "", "#### Límites", ""]
-    out += [f"- {t}" for t in (*LIMITS[:2], *_pair_limits(values, docs), *notes, *LIMITS[2:])]
+    out += [f"- {t}" for t in (*_status_limits(rows), *LIMITS[:2], *_pair_limits(values, docs), *notes, *LIMITS[2:])]
     out += [f"- `{m}` semilla {seed}: `training.effective_batch` no consta (anterior a la sonda v2) y no se exige."
             for (m, seed), d in docs.items() if _get(d, "training", "effective_batch") is None]
-    out.append("- Commit de entrenamiento de cada semilla: " + "; ".join(
+    out.append("- Commit del último tramo de entrenamiento de cada semilla (`train_status.commit`; no el de todos los "
+               "tramos): " + "; ".join(
         f"`{m}` semilla {seed}: {_get(d, 'training', 'commit') or 'no consta en su fichero (va en el diario)'}"
         for (m, seed), d in docs.items()) + ".")
     out += ["", "#### Notas sobre la verdad de terreno", ""]

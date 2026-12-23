@@ -154,6 +154,16 @@ def test_sc_x7_sin_medida_propia_la_latencia_que_no_cabe_para_tras_el_primer_tro
     assert bench.t - t0 == 60.0 and len(bench.cands_calls) == N and bench.part.is_file()
 
 
+def test_sc_x7_con_pocos_fotogramas_al_reanudar_la_latencia_se_decide_tras_el_primer_trozo(tmp_path, monkeypatch):
+    bench = Bench(tmp_path, monkeypatch, n=3010)
+    assert bench.predict(11) == 10  # plazo 660 s: caben los 10 trozos enteros y quedan los 10 fotogramas de la cola
+    assert bench.cands_calls == list(range(3000))
+    # la cola cuesta un trozo entero (60 s) para 10 fotogramas: con sus s/fotograma la latencia «no cabría»; la latencia
+    # real son 33 trozos (1 980 s) y sobra plazo
+    assert bench.predict(200) == 0
+    assert bench.cands_calls == list(range(3010)) and [p[1] for p in bench.lat_passes] == [3010] * 3
+
+
 @pytest.mark.parametrize("case", ["otros_pesos", "otro_codigo", "otra_cache", "ilegible"])
 def test_sc_x7_part_de_otra_ejecucion_o_ilegible_empieza_de_cero(bench, tmp_path, monkeypatch, case):
     assert bench.predict(5) == 10

@@ -149,6 +149,30 @@ def _seeds(tmp_path: Path, change0=None, change1=None) -> list[Path]:
     return paths
 
 
+def _with_status(tmp_path: Path, statuses: list[str]) -> list[Path]:
+    """Copias de los ocho ficheros con el estado cambiado, en orden."""
+    out = []
+    for i, (src, status) in enumerate(zip(FILES, statuses, strict=True)):
+        doc = json.loads(src.read_text(encoding="utf-8"))
+        doc["status"] = status
+        out.append(tmp_path / f"{i}_{src.name}")
+        out[-1].write_text(json.dumps(doc), encoding="utf-8")
+    return out
+
+
+def test_sc_j7_las_filas_no_validas_salen_en_los_limites(tmp_path, capsys):
+    assert _report(_with_status(tmp_path, ["incomplete"] * 3 + ["valid"] * 5)) == 0
+    limits = capsys.readouterr().out.split("#### Límites")[1].split("####")[0]
+    assert "3 de 8 filas no son `valid` (`incomplete`: 3)" in limits
+    assert "no permite decidir con ellas" in limits and "§6" in limits
+
+
+def test_sc_j7_con_todas_validas_no_sale_ese_limite(tmp_path, capsys):
+    assert _report(_with_status(tmp_path, ["valid"] * 8)) == 0
+    out = capsys.readouterr().out
+    assert "no son `valid`" not in out and "no permite decidir con ellas" not in out
+
+
 def _verdict(capsys, paths) -> str:
     assert _report(paths) == 0
     out = capsys.readouterr().out
@@ -196,6 +220,7 @@ def test_sc_j7b_manifiesto_de_entrenamiento(tmp_path, capsys, m0, m1, ok):
 def test_sc_j7b_el_commit_no_impide_el_veredicto(tmp_path, capsys):
     out = _verdict(capsys, _seeds(tmp_path, change1=lambda d: d["training"].update(commit="abc1234")))
     assert WIN in out and f"`{WASB}` semilla 1: abc1234" in out
+    assert "Commit del último tramo de entrenamiento de cada semilla" in out
 
 
 def test_sc_j7b_score_lleva_el_manifiesto_y_el_commit_de_entrenamiento(score_env, tmp_path):  # noqa: F811

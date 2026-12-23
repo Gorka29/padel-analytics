@@ -459,12 +459,13 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any
     if deadline is not None:
         if time.monotonic() >= deadline - ball_loop.RESERVE_S:
             raise PassPartial("sin tiempo para la latencia; candidatos guardados, relanza el mismo plan")
-        if res.inferred:  # hay medida de este proceso: se decide antes de empezar
+        # con menos de un trozo (la cola del clip al reanudar) el coste fijo domina los s/fotograma: no sirve de medida
+        if res.inferred >= ball_loop.CHUNK:  # hay medida de este proceso: se decide antes de empezar
             require_fit(res.seconds, res.inferred, total)
             checked = True
 
     def first_chunk(done: int, elapsed_s: float) -> None:
-        """Si la pasada no midió nada (todo venía de `part`), se decide tras el primer trozo de la latencia."""
+        """Si la pasada midió menos de un trozo (venía de `part`), se decide tras el primer trozo de la latencia."""
         nonlocal checked
         if not checked:
             checked = True

@@ -15,7 +15,7 @@ from padel.detection import ball_selftest as st
 from padel.detection.ball_models import Spec
 
 N = 650  # tres trozos de 300
-CUTS = [325]
+CUTS = [300, 325, 600]  # dos en el borde de un trozo y uno dentro
 
 
 @pytest.fixture()
