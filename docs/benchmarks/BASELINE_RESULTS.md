@@ -1,13 +1,13 @@
 # Resultados de baseline
 
-Fecha: 2026-11-29 (sección B-02: 2026-12-10).
+Fecha: 2026-11-29 (sección B-02: 2026-12-10; sección B-03: 2026-12-23).
 
-## Estado: **sin resultados de percepción medidos todavía, salvo B-02 (tracking sobre detecciones simuladas)**
+## Estado: **sin resultados de percepción medidos todavía, salvo B-02 (tracking sobre detecciones simuladas) y B-03 (pelota, parcial)**
 
 B-02 se midió con T-132 y se rehízo con T-240 (identidad por tramos continuos de la GT): nuestro tracker y ByteTrack,
 sobre PadelTracker100. Con la identidad por tramos el control (c) **se cumple** (IDF1 por tramos `[excl15]` 0,9887 F y
 0,9866 M frente a ≥ 0,95); las cifras globales de T-132 (control (f)) no miden calidad de tracking y quedan sólo como
-referencia. No se ha ejecutado ningún benchmark de detección ni de rendimiento. Motivos:
+referencia. De detección de pelota sólo está B-03 en PT100 (T-289, parcial; sección más abajo); no hay benchmark de detección de jugadores ni de runtime. Lo que sigue describe el estado anterior a B-03:
 
 - El entorno de auditoría no tiene GPU. La RTX 3080 aún no está conectada al harness (T-160, T-161).
 - El harness `padel bench` (T-130) y la herramienta de manifiestos (T-131) ya existen; B-02 usa manifiestos
@@ -330,6 +330,46 @@ extras y sin el paquete del proyecto; `pip freeze` da las 31 distribuciones cuyo
 versionados en un commit y se genera con el árbol limpio a un directorio fuera de `benchmarks/results`; se copia después.
 Determinismo comprobado: dos `score` completos dan los 14 JSON idénticos byte a byte (SHA-256 en
 `docs/progress/T-240.md`).
+
+## B-03 pelota sobre PadelTracker100, vuelta FM (T-289, 2026-12-23): parcial, sin ganador
+
+**Lectura obligada de la tabla.** Las diez filas son `incomplete` (manifiesto sin control pHash y pesos no comprobados frente
+a su ficha): el protocolo (§6) no permite decidir con ellas. Sólo semilla 0; **no hay ganador** y nada de esto elige detector.
+Un solo partido de test, de retransmisión, no de nuestra cámara. La verdad de terreno es semiautomática (ruido de ≈ 2 px,
+estimado, no medido; sesgo a favor de YOLO). La nota es la del rango etiquetado (`labeled-range/v1`, regla fijada después de
+ver la primera nota de test); la del clip entero es más baja y está en el informe. Sin semilla 1 (SC-GPU2 no pasa), sin
+PadelVic (sin GT de pelota, T-291) y sin filas MF. Informe completo (umbrales estricto y laxo, con y sin pelota, FP/1000,
+clip entero, latencia y VRAM): `docs/progress/T-289.md`.
+
+### Nota principal: rango etiquetado, umbral f1opt (`ball_f1@8px` principal, `@4px` secundaria)
+
+| modelo | semilla | selección | estado | umbral | P@8 | R@8 | F1@8 | IC95 F1@8 | P@4 | R@4 | F1@4 | IC95 F1@4 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| wasb@288x512 | 0 | raw | incomplete | 0.4700 | 0.9350 | 0.8309 | 0.8799 | 0.8650–0.8953 | 0.8418 | 0.7480 | 0.7921 | 0.7737–0.8115 |
+| wasb@288x512 | 0 | tracker | incomplete | 0.4100 | 0.9465 | 0.7932 | 0.8631 | 0.8479–0.8793 | 0.8528 | 0.7147 | 0.7777 | 0.7582–0.7981 |
+| tracknetv2@288x512 | 0 | raw | incomplete | 0.5300 | 0.9404 | 0.8156 | 0.8736 | 0.8592–0.8889 | 0.8407 | 0.7291 | 0.7810 | 0.7616–0.8015 |
+| tracknetv2@288x512 | 0 | tracker | incomplete | 0.5000 | 0.9491 | 0.7733 | 0.8522 | 0.8359–0.8696 | 0.8523 | 0.6944 | 0.7653 | 0.7440–0.7877 |
+| yolo11s@1280 | 0 | raw | incomplete | 0.1800 | 0.7611 | 0.7977 | 0.7790 | 0.7513–0.8047 | 0.7427 | 0.7783 | 0.7601 | 0.7321–0.7862 |
+| yolo11s@1280 | 0 | tracker | incomplete | 0.2800 | 0.6917 | 0.6104 | 0.6485 | 0.5427–0.7404 | 0.6744 | 0.5950 | 0.6322 | 0.5290–0.7225 |
+| tracknetv2bg@288x512 | 0 | raw | incomplete | 0.5000 | 0.9393 | 0.8407 | 0.8873 | 0.8705–0.9040 | 0.8364 | 0.7486 | 0.7901 | 0.7690–0.8122 |
+| tracknetv2bg@288x512 | 0 | tracker | incomplete | 0.5100 | 0.9541 | 0.7936 | 0.8665 | 0.8478–0.8854 | 0.8545 | 0.7108 | 0.7761 | 0.7524–0.8005 |
+| wasb@576x1024 | 0 | raw | incomplete | 0.5100 | 0.9494 | 0.8429 | 0.8930 | 0.8794–0.9066 | 0.8446 | 0.7498 | 0.7944 | 0.7751–0.8143 |
+| wasb@576x1024 | 0 | tracker | incomplete | 0.5300 | 0.9634 | 0.7938 | 0.8704 | 0.8559–0.8858 | 0.8636 | 0.7116 | 0.7803 | 0.7594–0.8019 |
+
+### Ficheros
+
+| fichero | SHA-256 |
+|---|---|
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_wasb-288x512-raw_mac.json` | 1d97304997e9c59bfe25a2b72dbee81d779249621c36305c47644245138c289e |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_wasb-288x512-tracker_mac.json` | d9ff125fb42769496ef152c49fb7fcba42b76aeed0145abc90b01893875dae2a |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_tracknetv2-288x512-raw_mac.json` | 7712d9e311bcb002d2613256d34c92201822a2c33f4253ef7123f1df68db9d0c |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_tracknetv2-288x512-tracker_mac.json` | 13d1205b1f0e09df6189c631661e25b6442923b967c14fbc2853376587072dc5 |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_yolo11s-1280-raw_mac.json` | 44cb2afb1249d5bba86ddb518f238cad27d2aa5169fea45d3dde174adcbdfcc8 |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_yolo11s-1280-tracker_mac.json` | 60a745811dec8f79e7a2edc5156dded2d046db18bedc68a6c95945e1b8a3f9ce |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_tracknetv2bg-288x512-raw_mac.json` | 3c23af34ef6211511ff038412d5a42a9e2ec3af66cf25807d7a5bc20fce75d0d |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_tracknetv2bg-288x512-tracker_mac.json` | d5efb98012e1167a16b1f3ae7a189568ce11960a51ba5c5d1a2806f69a942c98 |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_wasb-576x1024-raw_mac.json` | 5cf07ea0223b034ce5d8d4899f92470d1d17f86924e24a6cf7c11b131637eaaf |
+| `benchmarks/results/2026-12-23_B-03-PT100-M-FM_wasb-576x1024-tracker_mac.json` | e498b73b6d1f6c2e80ce3096c4b0e2e52deca89f25f31c5f46c5e00c9bd1cdd7 |
 
 ## Primeros benchmarks a ejecutar (orden)
 

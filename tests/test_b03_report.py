@@ -15,7 +15,9 @@ from padel.bench import b03_result
 from padel.bench.b03_report import seed_pair, seed_verdict
 
 RESULTS = Path(__file__).resolve().parents[1] / "benchmarks/results"
-FILES = sorted(p for p in RESULTS.glob("2026-12-23_B-03-PT100-M-FM_*_mac.json"))
+ALL_FILES = sorted(p for p in RESULTS.glob("2026-12-23_B-03-PT100-M-FM_*_mac.json"))
+# SC-J7 es sobre los ocho ficheros de T-290; los de `wasb@576x1024` llegaron después y tienen su propio test
+FILES = [p for p in ALL_FILES if "_wasb-576x1024-" not in p.name]
 BG, WASB, WASB576 = "tracknetv2bg@288x512", "wasb@288x512", "wasb@576x1024"
 TN, YOLO = "tracknetv2@288x512", "yolo11s@1280"
 A, B = BG, WASB  # la pareja de las notas de semilla 0 versionadas
@@ -92,6 +94,18 @@ def test_sc_j7_cada_cifra_es_la_del_json_y_cada_fichero_lleva_su_sha(capsys):
     assert "tras descartar el calentamiento" in out
     seeds = out.split("#### Semillas")[1].split("Veredicto")[0]
     assert all(f"| {m} |" in seeds for m in (BG, WASB, TN, YOLO))  # todos los medidos, no sólo la pareja
+
+
+def test_sc_j7_con_wasb_576_la_pareja_cambia_y_sale_la_frase_del_tope(capsys):
+    assert len(ALL_FILES) == 10  # cinco modelos × `raw` y `tracker`
+    assert _report(ALL_FILES) == 0
+    out = capsys.readouterr().out
+    assert f"sin ganador: falta {WASB576} semilla 1 y {BG} semilla 1" in out
+    assert "RTX 4090 con tope de 26 h, ampliado de 12 h por decisión del usuario." in out
+    assert f"`{WASB}` queda a 1,31 puntos del primero" in out and f"`{WASB576}: no medido" not in out
+    doc = json.loads(next(p for p in ALL_FILES if "_wasb-576x1024-raw_" in p.name).read_text(encoding="utf-8"))
+    want = {"wall_cap_h": 26.0, "wall_cap_default_h": 12.0, "host": "runpod", "stop_reason": "30 épocas"}
+    assert {k: doc["training"][k] for k in want} == want and doc["training"]["wall_cap_reason"]
 
 
 def _edit(tmp_path: Path, src: Path, change) -> Path:
