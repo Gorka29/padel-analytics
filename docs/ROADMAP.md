@@ -1637,11 +1637,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   repuntuadas por T-290 (d) con `FM@v2`, y `wasb@576x1024` y cualquier candidato nuevo se puntúan con `FM@v2` y su regla
   desde el principio; ninguna nota de B-03 sale de un resultado que trate como «vacío» el tramo de `FinalM_1` sin cajas.
   Por eso T-289 depende de T-290 desde su alta (SCRUM-174).
-- [~] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
-  **Bloqueo (desarrollador, 2026-12-23): `pc3080` ocupado (código 75).** Hechos (a), (b), la regla en el código y la
-  repuntuación de `wasb@288x512`. **Falta en (d):** `tracknetv2@288x512` y `tracknetv2bg@288x512` (no repuntuados: sin
-  acceso a las predicciones), y comprobar si `wasb@576x1024` y `yolo11s@1280` tienen predicciones de test. Sólo CPU;
-  órdenes exactas en `docs/progress/T-290.md`.
+- [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
+  **Hecho (desarrollador, 2026-12-23):** repuntuados con `FM@v2`, `raw` y `tracker`, `wasb@288x512`,
+  `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` (la repetición de T-286). `wasb@576x1024` no tiene
+  predicciones en `pc3080` y queda para T-289 (3). Cifras y tabla v1 frente a v2 en `docs/progress/T-290.md`.
   Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-174 creada con su visto bueno). Entra en el
   sprint 25 por la ampliación automática del 2026-12-22 (fila 22c), con T-140 ya en `[x]`, y va por delante de T-289,
   que depende de ella (y T-286 para la nota en el rango, ver su «Regla de la nota»). Depende de T-140
