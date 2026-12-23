@@ -15,7 +15,12 @@ from typing import Any
 from padel.detection.ball_models import SPECS
 
 LABEL_RULE = "labeled-range/v1"
-PAIR = ("tracknetv2bg@288x512", "wasb@288x512")  # los dos con segunda semilla
+NOT_REQUIRED = "wasb@576x1024"  # se mide fuera de `pc3080`: sin su nota hay pareja (R-b, T-289)
+SEED_GAP = 3.0  # puntos de F1: a esta distancia o más, la precisión 7 no pide segunda semilla
+# lo que tiene que coincidir entre las dos semillas de cada modelo de la pareja (R-b)
+COMPARABLE = (("training", "batch"), ("training", "train_indices_sha256"), ("training", "cache_sha256"),
+              ("validation", "indices_sha256"))
+TRAIN_MANIFEST = ("training", "train_manifest")  # sólo si consta en las dos semillas
 SEED_METRIC = "ball_f1@8px[f1opt]"
 MISSING = "—"
 FIXED_576 = "RTX 4090 con tope de 26 h, ampliado de 12 h por decisión del usuario"
@@ -23,18 +28,49 @@ LIMITS = (
     ("Dos semillas no dan un intervalo entre semillas. El IC95 de cada fila es de los fotogramas del partido, no del "
      "entrenamiento."),
     "Un solo partido de test, misma sede y cámara de TV que el de entrenamiento; no es nuestra cámara.",
-    "`tracknetv2@288x512` queda a 1,37 puntos del primero y sólo tiene una semilla: no está descartado.",
     "Se publican las dos semillas de cada modelo; nunca sólo la mejor ni sólo la media. `tracker` es informativo.",
     "Ningún veredicto elige detector para T-031: el protocolo (§1) no deja decidir sólo con PT100.",
 )
 
 
-def seed_verdict(values: dict[str, dict[int, float | None]], pair: tuple[str, str] = PAIR) -> str:
-    """Veredicto de semillas sobre `ball_f1@8px[f1opt]`, `raw`, rango etiquetado. `values[modelo][semilla]`."""
-    missing = [f"{m} semilla {s}" for s in (0, 1) for m in pair if values.get(m, {}).get(s) is None]
-    if missing:
-        return "sin ganador: falta " + " y ".join(missing)
+Values = dict[str, dict[int, float | None]]  # `values[modelo][semilla]`
+
+
+def _missing_seed0(values: Values) -> list[str]:
+    return [m for m in SPECS if m != NOT_REQUIRED and values.get(m, {}).get(0) is None]
+
+
+def seed_pair(values: Values) -> tuple[str, str] | None:
+    """Los dos mejores en la nota de semilla 0 (empate: orden de `SPECS`). `None` si falta la nota de semilla 0 de algún
+    candidato de `pc3080`."""
+    if _missing_seed0(values):
+        return None
+    ranked = sorted((m for m in SPECS if values.get(m, {}).get(0) is not None), key=lambda m: -values[m][0])
+    return ranked[0], ranked[1]
+
+
+def _points(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
+
+
+def _gap(first: float, other: float) -> float:
+    """Distancia en puntos de F1, sin el ruido de la resta en coma flotante."""
+    return round((first - other) * 100.0, 9)
+
+
+def seed_verdict(values: Values) -> str:
+    """Veredicto de semillas sobre `ball_f1@8px[f1opt]`, `raw`, rango etiquetado, entre los dos modelos de `seed_pair`."""
+    pair = seed_pair(values)
+    if pair is None:
+        return "sin veredicto: falta la nota de semilla 0 de " + " y ".join(_missing_seed0(values))
     a, b = pair
+    missing = [f"{m} semilla 1" for m in pair if values[m].get(1) is None]
+    if missing:
+        gap = _gap(values[a][0], values[b][0])
+        if gap >= SEED_GAP:
+            return (f"{a} queda por delante de {b} con una sola semilla, a {_points(gap)} puntos (la regla de segunda "
+                    "semilla pide menos de 3), en este partido")
+        return "sin ganador: falta " + " y ".join(missing)
     diffs = [round(values[a][s] - values[b][s], 12) for s in (0, 1)]
     if diffs[0] * diffs[1] <= 0:  # cambia el orden, o hay empate en alguna semilla
         return "no hay ganador entre los dos"
@@ -43,6 +79,51 @@ def seed_verdict(values: dict[str, dict[int, float | None]], pair: tuple[str, st
         return "el orden se repite, pero no se distingue de la variación entre semillas"
     first, second = (a, b) if diffs[0] > 0 else (b, a)
     return f"{first} queda por delante de {second} en las dos semillas, en este partido"
+
+
+def comparability(docs: dict[tuple[str, int], dict], pair: tuple[str, str]) -> tuple[str | None, list[str]]:
+    """¿Se pueden comparar las dos semillas de cada modelo de la pareja? `(motivo de «sin veredicto» o None, notas de lo
+    que no consta y no se exige)`. `docs[(modelo, semilla)]` es el fichero de la fila `raw`."""
+    problem, notes = None, []
+    for m in pair:
+        if (m, 0) not in docs or (m, 1) not in docs:
+            continue
+        for path in (*COMPARABLE, TRAIN_MANIFEST):
+            a, b = (_get(docs[(m, s)], *path) for s in (0, 1))
+            if path == TRAIN_MANIFEST and (a is None or b is None):
+                notes.append(f"`{m}`: `{'.'.join(path)}` no consta en las dos semillas: no se comprueba.")
+            elif a is None or b is None or a != b:
+                problem = problem or f"sin veredicto: semillas no comparables ({m}: {'.'.join(path)})"
+    return problem, notes
+
+
+def _pair_limits(values: Values, docs: dict[tuple[str, int], dict]) -> list[str]:
+    """Los límites que dependen de las notas (R-b): quién no está descartado, solape de IC95 y elección sobre test."""
+    out: list[str] = []
+    pair = seed_pair(values)
+    if values.get(NOT_REQUIRED, {}).get(0) is None:
+        out.append(f"`{NOT_REQUIRED}` no entró en la elección de la pareja: no tiene nota de semilla 0.")
+    if pair is None:
+        return out
+    top = values[pair[0]][0]
+    for m in SPECS:
+        v = values.get(m, {})
+        if m not in pair and v.get(0) is not None and v.get(1) is None and _gap(top, v[0]) < SEED_GAP:
+            out.append(f"`{m}` queda a {_points(_gap(top, v[0]))} puntos del primero y sólo tiene una semilla: no está "
+                       "descartado.")
+    a, b = pair
+    lines = []
+    for s in (0, 1):
+        ci = [_get(docs.get((m, s)), "metrics", SEED_METRIC, "ci95") for m in pair]
+        if all(ci):
+            overlap = ci[0][0] <= ci[1][1] and ci[1][0] <= ci[0][1]
+            lines.append(f"Semilla {s}: los IC95 de F1@8 de `{a}` y `{b}` {'' if overlap else 'no '}se solapan.")
+        else:
+            lines.append(f"Semilla {s}: falta algún IC95 de F1@8 de la pareja.")
+    out.append("No hay prueba pareada entre modelos. " + " ".join(lines))
+    out.append("La pareja se eligió por su nota de **test** con semilla 0: esa nota puede ser optimista para los dos "
+               "elegidos.")
+    return out
 
 
 def _num(v: Any) -> str:
@@ -174,7 +255,8 @@ def render(paths: Sequence[str | Path]) -> str:
                      _num(d.get("latency_host")), _num(_get(d, "vram_inference", "peak_mb"))])
     out += _table([*key, "épocas", "época elegida", "micro-lote", "motivo de parada", "minutos", "tope (h)", "GPU",
                    "latencia p50 (ms)", "p95 (ms)", "muestras", "host de latencia", "VRAM pico (MB)"], cost)
-    out += ["La latencia va con su número de muestras (clip entero o 5 400 fotogramas): no se ordenan modelos con ella.", ""]
+    out += [("La latencia va con su número de muestras, que son las que quedan tras descartar el calentamiento (de una "
+             "pasada del clip entero o de 5 400 fotogramas): no se ordenan modelos con ella."), ""]
     if any(r["base"] == "wasb@576x1024" for r in rows):
         out += [f"{FIXED_576}.", ""]
     for r in rows:
@@ -186,15 +268,23 @@ def render(paths: Sequence[str | Path]) -> str:
         if all(r["base"] != m for r in rows):
             out.append(f"{m}: no medido (sin fichero de resultado en este informe).")
 
-    values: dict[str, dict[int, float | None]] = {}
-    for r in rows:
-        if r["mode"] == "raw":
-            values.setdefault(r["base"], {})[r["seed"]] = _get(r["doc"], "metrics", SEED_METRIC, "value")
+    docs = {(r["base"], r["seed"]): r["doc"] for r in rows if r["mode"] == "raw"}
+    values: Values = {}
+    for (m, seed), d in docs.items():
+        values.setdefault(m, {})[seed] = _get(d, "metrics", SEED_METRIC, "value")
+    pair = seed_pair(values)
+    problem, notes = comparability(docs, pair) if pair else (None, [])
     out += ["", "#### Semillas", ""]
     out += _table(["modelo", "semilla 0", "semilla 1"],
-                  [[m, _num(values.get(m, {}).get(0)), _num(values.get(m, {}).get(1))] for m in PAIR])
-    out += [f"Veredicto (`{SEED_METRIC}`, `raw`): {seed_verdict(values)}.", "", "#### Límites", ""]
-    out += [f"- {t}" for t in LIMITS]
+                  [[m, _num(values[m].get(0)), _num(values[m].get(1))] for m in dict.fromkeys(r["base"] for r in rows)
+                   if m in values])
+    out += [f"Veredicto (`{SEED_METRIC}`, `raw`): {problem or seed_verdict(values)}.", "", "#### Límites", ""]
+    out += [f"- {t}" for t in (*LIMITS[:2], *_pair_limits(values, docs), *notes, *LIMITS[2:])]
+    out += [f"- `{m}` semilla {seed}: `training.effective_batch` no consta (anterior a la sonda v2) y no se exige."
+            for (m, seed), d in docs.items() if _get(d, "training", "effective_batch") is None]
+    out.append("- Commit de entrenamiento de cada semilla: " + "; ".join(
+        f"`{m}` semilla {seed}: {_get(d, 'training', 'commit') or 'no consta en su fichero (va en el diario)'}"
+        for (m, seed), d in docs.items()) + ".")
     out += ["", "#### Notas sobre la verdad de terreno", ""]
     for field in ("gt_noise_floor", "gt_bias_note", "validation_note"):
         out += [f"- {t}" for t in sorted({str(r["doc"].get(field) or MISSING) for r in rows})]
