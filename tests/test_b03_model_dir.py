@@ -130,3 +130,10 @@ def test_sc_j8_list_cards_una_entrada_por_ficha_la_rota_con_su_error_y_sin_rutas
     assert str(tmp_path) not in text + capsys.readouterr().out
     assert sorted(p for p in data.rglob("*")) == before  # sólo lee
     assert cli.main(["bench", "b03", "list-cards", "--data", str(tmp_path / "no"), "--out", str(out)]) == 2
+
+
+def test_resume_sin_ckpt_no_hereda_copias_de_otro_entrenamiento(tmp_path):
+    for name in (bt.BEST, bt.WEIGHTS, "probe.json", *bp.COPIES):
+        (tmp_path / name).write_bytes(b"viejo")
+    assert bt.resume_source(tmp_path, resume=True, batch=8, train_fp="x", n_batches=1) == ("fresh", None)
+    assert sorted(q.name for q in tmp_path.iterdir()) == ["probe.json"]

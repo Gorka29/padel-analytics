@@ -544,8 +544,8 @@ def resume_source(mdir: Path, *, resume: bool, batch: int, train_fp: str, n_batc
         return "fresh", None
     ck_state = read_state(mdir / CKPT)
     if ck_state is None:  # sin `ckpt`, un `best` o unos pesos sueltos son de otro entrenamiento
-        (mdir / BEST).unlink(missing_ok=True)
-        (mdir / WEIGHTS).unlink(missing_ok=True)
+        for name in (BEST, WEIGHTS, *COPIES):
+            (mdir / name).unlink(missing_ok=True)
     elif ck_state.get("done"):
         return "ckpt", mdir / CKPT
     picked = ball_loop.pick_mid(None if ck_state is None else int(ck_state["epoch"]), read_state(mdir / MID),

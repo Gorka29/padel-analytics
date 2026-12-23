@@ -98,6 +98,7 @@ SMALL = {"wasb": Spec("wasb@96x160", "wasb", 96, 160), "tracknetv2": Spec("track
          "tracknetv2bg": Spec("tracknetv2bg@96x160", "tracknetv2", 96, 160, bg=True)}
 GPU4_KINDS = ("wasb", "tracknetv2", "yolo", "tracknetv2bg")
 VAL_KW = {"n_blocks": 2, "block": 60, "gap": 20}
+DIAGNOSE_STEPS = 2000  # tirada de `--diagnose`, que no cuenta
 
 
 # --- medidas de una fila de SC-GPU2 (no tocan el entrenamiento) ----------------------------------------------------
@@ -291,7 +292,7 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
         row["measures_error"] = f"{type(e).__name__}: {e}"[:300]
     if diagnose:
         try:
-            run2 = fit(2000)[0]
+            run2 = fit(DIAGNOSE_STEPS)[0]
             row["diagnose"] = {**run2, "counts": False}
         except Exception as e:  # noqa: BLE001
             row["diagnose"] = {"error": f"{type(e).__name__}: {e}"[:300], "counts": False}
@@ -337,14 +338,14 @@ def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     """Entrenamiento cortado tras la época 2 **y a mitad de la 3** (con `mid.safetensors` real) y reanudado hasta la 4 frente
     a 4 épocas seguidas (modo determinista): pesos finales iguales a 1e-6; ningún `.pt` descargado ni leído; pesos `st_io`
     y su ficha existen."""
-    import torch
-
     from padel.detection import ball_train as bt
 
     spec = SMALL[kind]
     clip = make_clip(tmp, "Rs_1", n=240, seed=5)
+    batch = 2 if spec.bg else 4  # con fondo se acumula (2 de 4), como su semilla 1 (8 de 16)
     kw = {"gt_path": clip["gt"], "gt_check": clip["check"], "manifest_path": clip["manifest"], "clip": "Rs_1",
-          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": 4, "effective_batch": 4,
+          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": batch,
+          "effective_batch": 4,
           "use_mlflow": importlib.util.find_spec("mlflow") is not None, "deterministic": True}
     runs = {}
     for name in ("seguido", "cortado"):
@@ -371,9 +372,8 @@ def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     run_id = json.loads((tmp / kind / "out_cortado" / "train_status.json").read_text())["mlflow_run_id"]
     ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
     good = diff <= 1e-6 and not pts and card and set(ta) == set(tb) and ml_ok
-    del torch
     return {"ok": bool(good), "max_abs_diff": diff, "pt_files": [p.name for p in pts], "card": card,
-            "model": spec.name, "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
+            "model": spec.name, "batch": batch, "effective_batch": kw["effective_batch"],"mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
 
 
 def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",), on_row: Callable | None = None) -> dict[str, Any]:

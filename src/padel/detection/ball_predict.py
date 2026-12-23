@@ -351,7 +351,7 @@ def timed_pass(
     for c0 in range(start, n, CHUNK):
         c1 = min(n, c0 + CHUNK)
         if on_chunk is not None and c0 > start:
-            on_chunk(c0, time.monotonic() - t_pass)  # bloques ya hechos (el primero da la estimación)
+            on_chunk(c0 - start, time.monotonic() - t_pass)  # hechos en esta pasada (el primer trozo da la estimación)
         lo, hi = max(0, c0 - 1), min(cache.n_frames, c1 + 1)
         mem = {i: cache.read(i) for i in range(lo, hi)}  # sin cronometrar
         prepped: dict[int, np.ndarray] = {}

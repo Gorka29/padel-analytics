@@ -46,8 +46,8 @@ TODAY = {BG: {0: 0.8873}, WASB: {0: 0.8799}, TN: {0: 0.8736}, YOLO: {0: 0.7790}}
     ({**TODAY, BG: {0: 0.9}, WASB576: {0: 0.8701}, WASB: {0: 0.86}, TN: {0: 0.85}}, (BG, WASB576),
      f"sin ganador: falta {BG} semilla 1 y {WASB576} semilla 1"),
     ({**TODAY, BG: {0: 0.9}, WASB576: {0: 0.87}, WASB: {0: 0.86}, TN: {0: 0.85}}, (BG, WASB576),
-     f"{BG} queda por delante de {WASB576} con una sola semilla, a 3,00 puntos (la regla de segunda semilla pide menos "
-     "de 3), en este partido"),
+     (f"{BG} queda por delante de {WASB576} con una sola semilla, a 3,00 puntos (la regla de segunda semilla pide menos "
+      "de 3), en este partido")),
     ({**TODAY, WASB576: {0: 0.87}}, (BG, WASB), f"sin ganador: falta {BG} semilla 1 y {WASB} semilla 1"),
     ({**TODAY, BG: {0: 0.9}, WASB: {0: 0.86, 1: 0.86}, TN: {0: 0.85}, YOLO: {}}, None,
      f"sin veredicto: falta la nota de semilla 0 de {YOLO}"),

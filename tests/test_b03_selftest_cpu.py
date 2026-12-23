@@ -196,3 +196,26 @@ def test_offset_errors_guarda_las_ventanas_y_la_fraccion_mas_cercana():
     assert st.error_summary(res["windows"]) == {"n_pred": 3, "median_px": 0.0, "p90_px": 0.0}
     assert st.error_summary(st.offset_errors([None], points, [1])["windows"]) == {
         "n_pred": 0, "median_px": None, "p90_px": None}
+
+
+@pytest.mark.parametrize(("kind", "batch", "effective"), [("tracknetv2bg", 2, 4), ("wasb", 4, 4)])
+def test_sc_gpu4_el_modelo_con_fondo_acumula_en_los_dos_entrenamientos(monkeypatch, tmp_path, kind, batch, effective):
+    calls: list[tuple[int, int]] = []
+
+    def fake_train(spec, *, data, out, batch, effective_batch, resume=False, **kw):
+        calls.append((batch, effective_batch))
+        mdir = bt.model_dir(data, "FM", spec, 0)
+        mdir.mkdir(parents=True, exist_ok=True)
+        (mdir / bt.WEIGHTS).write_bytes(st.st_io.dump({"w": np.zeros(1, np.float32)}, {}))
+        (mdir / (bt.WEIGHTS + ".card.json")).write_text("{}")
+        (out / "train_status.json").write_text(json.dumps({"mlflow_run_id": None}))
+        return {"status": "partial", "epochs_done": 2}
+
+    monkeypatch.setattr(st, "make_clip", lambda root, *a, **k: (root / "b03" / "cache").mkdir(parents=True)
+                        or {"gt": None, "check": None, "manifest": None})
+    monkeypatch.setattr(bt, "run_train", fake_train)
+    monkeypatch.setattr(bt, "read_state", lambda _p: {"epoch": 2, "mid": {"batch_in_epoch": 3}})
+    monkeypatch.setattr(st.importlib.util, "find_spec", lambda _n: None)
+    row = st._sc_gpu4_one(SimpleNamespace(type="cpu"), tmp_path, kind)
+    assert calls == [(batch, effective)] * 4  # el seguido y los tres tramos del cortado
+    assert row["batch"] == batch and row["effective_batch"] == effective and row["ok"] is True
