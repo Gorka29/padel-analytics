@@ -31,6 +31,8 @@ LATENCY_MARGIN = 1.25  # las repeticiones de latencia sólo empiezan si caben co
 EXIT_PARTIAL = 10
 CHUNK = ball_loop.CHUNK  # fotogramas que se cargan a memoria (sin cronometrar) antes de medir la latencia
 PART = "candidates_test.part.jsonl.gz"  # avance de `predict` en la carpeta del modelo (12g)
+# Lo que `train` y `predict` copian en la carpeta del modelo (12d) y `score` puede leer de ella; `_discard` lo aparta.
+COPIES = ("train_status.json", "candidates_val.jsonl.gz", "candidates_test.jsonl.gz", "latency.json", "vram.json", PART)
 
 
 # --- caché ---------------------------------------------------------------------------------------------------------
@@ -505,10 +507,13 @@ def cmd_predict(a) -> int:
         except PassPartial as e:
             print(f"predict test {spec.name}: {e}")
             return EXIT_PARTIAL
-        bt._write_json(out / "latency.json", info["latency"])
-        bt._write_json(out / "vram.json", info["vram"])
+        for folder in (out, mdir):
+            bt._write_json(folder / "latency.json", info["latency"])
+            bt._write_json(folder / "vram.json", info["vram"])
         name = "candidates_test.jsonl.gz"
-    st_io.write_atomic(out / name, r.dump_candidates(header, cands))
+    data = r.dump_candidates(header, cands)
+    for folder in (out, mdir):  # `candidates_test`, el último: su presencia en la carpeta del modelo cierra la copia
+        st_io.write_atomic(folder / name, data)
     if a.split == "test":
         (mdir / PART).unlink(missing_ok=True)
     print(f"predict {a.split} {spec.name}: {len(cands)} fotogramas → {name}")

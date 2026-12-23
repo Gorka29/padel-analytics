@@ -186,7 +186,7 @@ def reset_job(plan_path: str | Path, job_id: str, data: str | Path, out: str | P
     data, out = Path(data), Path(out)
     mdir = bt.model_dir(data, _arg(train, "--fold") or "", get_spec(_arg(train, "--model") or ""),
                         int(_arg(train, "--seed", "0") or 0))
-    names = (bt.CKPT, bt.BEST, bt.MID, bt.WEIGHTS, bt.WEIGHTS + ".card.json")
+    names = (bt.CKPT, bt.BEST, bt.MID, bt.WEIGHTS, bt.WEIGHTS + ".card.json", *bt.COPIES)
     moved_to = None
     if any((mdir / n).is_file() for n in names):
         state = bt.read_state(mdir / bt.CKPT) or {}

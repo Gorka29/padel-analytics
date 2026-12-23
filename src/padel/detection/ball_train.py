@@ -30,6 +30,7 @@ from padel.detection.ball_models import Spec, build_net, get_spec, wbce
 from padel.detection.ball_predict import (
     CACHE_H,
     CACHE_W,
+    COPIES,
     SRC_SIZE,
     Cache,
     best_f1,
@@ -442,14 +443,15 @@ MID = "mid.safetensors"
 def _discard(mdir: Path, state: dict[str, Any],
              reason: str = "checkpoint anterior a la enmienda del lote (sin `batch`): entrenado con otro lote, no se mezcla"
              ) -> Path:
-    """Aparta `ckpt`, `best`, `mid` y `weights` (y su ficha) de este modelo a `descartado-<n>/`. No borra nada."""
+    """Aparta `ckpt`, `best`, `mid`, `weights` (y su ficha) y las copias de resultados (`COPIES`) de este modelo a
+    `descartado-<n>/`. No borra nada."""
     n = 1
     while (mdir / f"descartado-{n}").exists():
         n += 1
     dest = mdir / f"descartado-{n}"
     dest.mkdir()
     moved = []
-    for name in (CKPT, BEST, MID, WEIGHTS, WEIGHTS + ".card.json"):
+    for name in (CKPT, BEST, MID, WEIGHTS, WEIGHTS + ".card.json", *COPIES):
         if (mdir / name).is_file():
             os.replace(mdir / name, dest / name)
             moved.append(name)
@@ -513,7 +515,7 @@ def epoch_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def clear_run(mdir: Path) -> None:
-    for name in (CKPT, MID, BEST, WEIGHTS):
+    for name in (CKPT, MID, BEST, WEIGHTS, *COPIES):  # un reentrenamiento no hereda predicciones viejas
         (mdir / name).unlink(missing_ok=True)
 
 
@@ -724,6 +726,7 @@ def run_train(
             (mdir / MID).unlink(missing_ok=True)
         doc = status_doc(status)
         _write_json(out / "train_status.json", doc)
+        _write_json(mdir / "train_status.json", doc)  # 12d: `score` de otra tanda lo lee de aquí
         ml.end("FINISHED" if status == "complete" else "KILLED")
         if status == "complete" and host == "runpod":  # `mlflow.db` ya con el run cerrado
             export_for_fetch(data, mdir, out)

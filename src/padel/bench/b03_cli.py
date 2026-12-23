@@ -142,11 +142,35 @@ def _split_from(gt: pt100_ball.BallGT, header: dict[str, Any], cands, segments) 
 
 def score(a: argparse.Namespace) -> int:
     runs = [Path(d) for d in a.run_dir]
-    status = json.loads(b03_range.find_in_runs(runs, "train_status.json").read_text(encoding="utf-8"))
-    val_h, val_c, val_sha = b03_result.read_candidates(b03_range.find_in_runs(runs, "candidates_val.jsonl.gz"))
-    test_path = b03_range.find_in_runs(runs, "candidates_test.jsonl.gz")
+    mdir = Path(a.weights).parent if a.weights else None  # 12d: la carpeta del modelo, sólo para lo que falte
+    from_model: list[str] = []
+
+    def find(name: str) -> Path:
+        if mdir is not None and not any((r / name).is_file() for r in runs) and (mdir / name).is_file():
+            from_model.append(name)
+            return mdir / name
+        return b03_range.find_in_runs(runs, name)
+
+    status = json.loads(find("train_status.json").read_text(encoding="utf-8"))
+    val_h, val_c, val_sha = b03_result.read_candidates(find("candidates_val.jsonl.gz"))
+    test_path = find("candidates_test.jsonl.gz")
     test_h, test_c, test_sha = b03_result.read_candidates(test_path)
-    run = test_path.parent  # latency.json y vram.json, sólo de la carpeta de los candidatos de test
+
+    def beside(name: str) -> Path | None:
+        """`latency.json` y `vram.json`: de la carpeta de los candidatos de test y, si falta, de la del modelo."""
+        if (test_path.parent / name).is_file():
+            return test_path.parent / name
+        if mdir is not None and (mdir / name).is_file():
+            from_model.append(name)
+            return mdir / name
+        return None
+
+    latency_path, vram_path = beside("latency.json"), beside("vram.json")
+    if from_model:
+        wsha = _sha(Path(a.weights))
+        if status.get("weights_sha256") != wsha:
+            raise ValueError(f"{', '.join(from_model)} salen de la carpeta de los pesos y train_status declara otros "
+                             f"({str(status.get('weights_sha256'))[:12]} ≠ {wsha[:12]}): no se puntúa")
     for h in (val_h, test_h):
         if h.get("weights_sha256") and h["weights_sha256"] != status.get("weights_sha256"):
             raise ValueError(f"los candidatos de {h.get('clip')} son de otros pesos ({h['weights_sha256'][:12]}) que "
@@ -199,13 +223,13 @@ def score(a: argparse.Namespace) -> int:
     else:
         weights_inc.append("pesos no comprobados frente a su ficha (sin --weights)")
     latency = latency_scope = vram = None
-    if (run / "latency.json").is_file():
+    if latency_path is not None:
         spec = ball_models.SPECS.get(a.model)
-        reps, latency_scope = b03.trim_latency(json.loads((run / "latency.json").read_text())["repetitions_ms"], n_test,
+        reps, latency_scope = b03.trim_latency(json.loads(latency_path.read_text())["repetitions_ms"], n_test,
                                                test_h.get("cuts", []), temporal=spec is None or spec.temporal)
         latency = statsm.latency_summary(reps)
-    if (run / "vram.json").is_file():
-        vram = json.loads((run / "vram.json").read_text())
+    if vram_path is not None:
+        vram = json.loads(vram_path.read_text())
     facts = {
         "fold": a.fold, "validation": {"blocks": status["val_blocks"], "indices_sha256": status["val_indices_sha256"]},
         "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",
@@ -279,6 +303,13 @@ def _gt_check_range_cmd(a):
 
 def _list_candidates_cmd(a):
     return b03_range.list_candidates(Path(a.runs), Path(a.out))
+
+
+def _list_cards_cmd(a):
+    out = resolve_out(a.out)
+    if out is None:
+        raise ValueError(f"falta --out y no hay {OUTPUT_ENV}")
+    return b03_range.list_cards(Path(a.data), Path(out))
 
 
 def _compare_cmd(a):
@@ -451,7 +482,11 @@ def register(bsub: argparse._SubParsersAction) -> None:
     lc.add_argument("--runs", required=True, help="carpeta con `<run_id>/out/<trabajo>/candidates_*.jsonl.gz`")
     lc.add_argument("--out", required=True)
     lc.set_defaults(func=_cmd(_list_candidates_cmd))
-    cp = sub.add_parser("compare", help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
+    ls = sub.add_parser("list-cards", help="fichas de los pesos de la carpeta de datos (CPU, sólo lee)")
+    ls.add_argument("--data", required=True)
+    ls.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
+    ls.set_defaults(func=_cmd(_list_cards_cmd))
+    cp = sub.add_parser("compare",help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
     cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
     cp.add_argument("--new", required=True, action="append", help="resultado v2")
     cp.set_defaults(func=_cmd(_compare_cmd))

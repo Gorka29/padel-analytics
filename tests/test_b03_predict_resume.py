@@ -182,13 +182,21 @@ def test_sc_x7_run_pass_guarda_cada_600_s_y_al_acabar():
     assert saved == [3000, 6000, 7500]
 
 
+def two_scores(path: Path) -> None:
+    """Deja los candidatos con dos valores de `score`: la rejilla de umbrales de `score` queda en dos (test rápido)."""
+    head, cands = b03_result.parse_candidates(path.read_bytes())
+    path.write_bytes(b03_result.dump_candidates(
+        head, {f: None if c is None else [(u, v, 0.9 if s > 0.5 else 0.3) for u, v, s in c] for f, c in cands.items()}))
+
+
 def test_sc_x8_latencia_de_clip_completo_y_de_5400_dan_lo_mismo(score_env, tmp_path):  # noqa: F811
     rng = np.random.default_rng(0)
     n = 5500
     cuts = [325, 360, 390]
     pts = truth(n)
     head = {"image_size": [1920, 1080], "cuts": cuts, "clip": "M", "n_frames": n, "video_sha256": "b" * 64}
-    cands = {f: ([] if p is None else [(p[0], p[1], 0.8 + 0.1 * rng.random())]) for f, p in enumerate(pts)}
+    cands = {f: ([] if p is None else [(p[0], p[1], 0.9)]) for f, p in enumerate(pts)}
+    two_scores(score_env.run / "candidates_val.jsonl.gz")
     window = b03.windows_ok(n, cuts)
     for f in np.flatnonzero(~window):
         cands[int(f)] = None

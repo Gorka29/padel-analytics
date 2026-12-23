@@ -13,11 +13,10 @@ T-290: `fm-v2.json` (`fm-v2-r1`, los modelos de la 3080) y `fm-w576-eval-v2.json
 `FM@v2` (rango etiquetado): sólo `predict` y `score`, el entrenamiento sigue en `fm.json` y `fm-runpod.json`. **No
 lanzar `fm-v2.json` para repuntuar lo ya predicho**: repetiría horas de `predict`; se puntúa con `b03 score` suelto.
 
-**Los planes de evaluación todavía no terminan solos (dependen de la 12d de `docs/designs/T-140.md`, T-289).** `score`
-exige `train_status.json`, que sólo escribe `train`, y `{out}/<trabajo>` es nuevo en cada tanda: en `fm-v2.json` y
-`fm-w576-eval-v2.json` (y en `fm-w576-eval.json`, que tiene los mismos pasos) el paso `score` sale con código 2
-después de las horas de `predict`. Hasta la 12d se puntúa con `b03 score` suelto y `--run-dir` repetido: la carpeta de
-las predicciones y la del entrenamiento (la que tiene `train_status.json`).
+12d (T-289): `train` y `predict` dejan en la carpeta del modelo copia de `train_status.json`, los candidatos, la latencia
+y la VRAM, y `score` los toma de ahí (la carpeta de `--weights`) si faltan en `--run-dir`, así que los planes de
+evaluación terminan solos. Un modelo entrenado antes de la 12d no tiene la copia: se puntúa con `b03 score` suelto y
+`--run-dir` repetido.
 """
 
 from __future__ import annotations
