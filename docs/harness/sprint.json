@@ -1,10 +1,9 @@
 {
-  "id": 26,
-  "goal": "Notas de B-03 en las que se pueda confiar, para poder elegir el detector de pelota en T-289. T-290 (#data, sin GPU): el tramo de FinalM_1 sin cajas de pelota cuenta como «sin etiqueta», manifiesto FM v2 y repuntuación de FM con las predicciones ya guardadas; va primero porque T-289 depende de ella. T-286 (#gpu #data): se arrastra del sprint 25 porque está en curso en su rama; sin --allow gpu no la toman los carriles. Las dos tocan bench/b03.py y bench/b03_cli.py: el TL de T-290 mira antes la rama de T-286. Sólo dos tareas porque no hay más elegibles: T-281, T-279, T-250 y T-251 (CPU) esperan su clave de Jira, que crea el usuario, y T-289 entra cuando T-290 esté hecha.",
+  "id": 27,
+  "goal": "Resultados de B-03: qué detector de pelota va mejor y qué falta para elegirlo. T-289 (#gpu #data): primero el diseño y la parte de CPU (12g, 12d y RP5), después las autopruebas y la GPU en pc3080, con la segunda semilla de los dos mejores (tracknetv2bg@288x512 y wasb@288x512, a menos de 3 puntos de F1), y al final el informe, con las notas de FM de semilla 0 ya repuntuadas por T-290. Otro trabajo en RunPod para wasb@576x1024 sólo se envía si el usuario lo confirma. Sólo una tarea porque no hay más elegibles: T-281, T-279, T-250 y T-251 (CPU) esperan su clave de Jira, que crea el usuario, y el resto espera a una persona o a otra tarea.",
   "start": "2026-12-23",
   "end": "2026-12-30",
   "tasks": [
-    "T-290",
-    "T-286"
+    "T-289"
   ]
 }
