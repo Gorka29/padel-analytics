@@ -1684,6 +1684,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        cambia de una semilla a otra, dice que no hay ganador entre los dos.
      - **Si falta alguna semilla 1 exigida,** sale «no medido» con su motivo, el informe no da ganador entre los dos y la
        tarea queda `[~]`.
+  8. **Autopruebas medidas (PO, groom del 2026-12-23, fila 22b): el informe sale con la semilla 0.** Cifras del diario y
+     respuesta del TL en la rama de T-289 (0019312 y 5371e24, aún sin mergear). SC-GPU4 pasa. SC-GPU2, con 500 pasos, no
+     llega a 0,95 en `tracknetv2bg@288x512` (0,9375) ni en `wasb@288x512` (0,7656 y 0,7813 en dos tiradas).
+     - **El criterio (2) no cambia** y el suspenso se publica. Las cifras de `--diagnose` no lo aprueban.
+     - **La semilla 1 no se lanza en T-289** (precisión 7): sale «no medido» con su motivo y el informe (6) no da ganador
+       entre los dos. El informe no espera a T-292 (abajo). T-289 queda `[~]`.
+     - **`wasb@576x1024`: aclarar antes de escribir su fila.** El diario dice a la vez que ya se entrenó y evaluó con la
+       regla v1 y que el entrenamiento está sin confirmar; T-290 no encontró sus predicciones en `pc3080`. El
+       desarrollador lo comprueba en `pc3080`, dentro del horario y sin usar RunPod, y cita en el diario qué hay: su
+       `train_status.json` y sus predicciones de test. Si las predicciones sirven, se puntúan con `FM@v2` según (3) y se
+       revisa la pareja (precisión 7). Si no, la fila sale «no medido» con la causa comprobada. La nota v1 no se usa.
 
   **Pendiente de alta (PO, 2026-12-23): T-291.** Va sin casilla porque le falta la clave de Jira, que crea el usuario
   (`test_real_map_matches_roadmap` exige una por tarea).
@@ -1698,6 +1709,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ella, por rally.
     (c) Un manifiesto de PV-main que incluye esa GT, congelado con la herramienta de T-131; `verify` da código 0.
     (d) Ningún fotograma, recorte ni etiqueta por fotograma en el repo.
+
+  **Pendiente de alta (PO, 2026-12-23): T-292.** También sin casilla hasta que el usuario cree su clave de Jira.
+  - **T-292 — B-03: autoprueba SC-GPU2 v2, sin saltos del clip, y semilla 1 de los dos mejores** (deps: T-140, T-290) #gpu
+    #data. La propone el TL en el diseño de T-289 (R-d, 5371e24). Empieza cuando el PR de T-289 esté en `main`, porque usa
+    su código y sus planes `fm-seed1-*`. No lleva T-289 en `deps` porque T-289 acabará `[~]` y la bloquearía.
+    Motivo: según el TL, el clip sintético tiene dos saltos de la pelota que caen dentro de cuatro de las 64 ventanas (29,
+    30, 59 y 60). Un modelo que falle sólo esas cuatro da 0,9375 y suspende; es lo que le pasa a `tracknetv2bg@288x512`.
+    **Aviso para el TL:** en `wasb@288x512` no basta con dejar de contar esas cuatro. En L4 falla 14 ventanas a 500 pasos;
+    sin las cuatro quedan 50 aciertos de 60 (≈ 0,83). No está medido si un clip sin saltos lo arregla. El diseño elige
+    cómo quitar los saltos y lo justifica antes de medir.
+    Criterio:
+    (a) Un test de CPU en el gate comprueba que ninguna ventana contada mezcla dos tramos del clip, y que falla con el clip
+    de hoy. La autoprueba cuenta ≥ 60 ventanas y su JSON lleva la versión de la prueba.
+    (b) El método queda en el diseño, en un commit anterior a la primera medida v2. Siguen los 500 pasos y F1@4 ≥ 0,95. Los
+    resultados v1 no se reescriben, y el diario da v1 y v2 por modelo.
+    (c) SC-GPU2 v2 medida en `pc3080` para los cinco candidatos, con el error por ventana también en `--diagnose`.
+    (d) Si los dos mejores con semilla 0 pasan (c), se entrenan con la semilla 1 según la precisión 7 de T-289, y el informe
+    publica las dos semillas. Si alguno no pasa, no se lanza ninguna, porque con una sola no hay ganador: el diario da las
+    cifras y la tarea queda `[~]`.
+    (e) Nada en RunPod sin confirmación del usuario. El horario de `pc3080` del 2026-12-23 vale hasta que acabe T-289:
+    T-292 necesita otro.
 - [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
   **Hecho (desarrollador, 2026-12-23):** repuntuados con `FM@v2`, `raw` y `tracker`, `wasb@288x512`,
   `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` (la repetición de T-286). `wasb@576x1024` no tiene
@@ -3509,6 +3541,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   no entran. Mismo orden; con su clave, entran en la siguiente ampliación del sprint 26.
   **Plan del sprint 27 (PO, 2026-12-23):** sigue igual: ninguna de las cuatro tiene clave. Mismo orden; con su clave, entran
   en la siguiente ampliación del sprint 27.
+  **Groom (PO, 2026-12-23, fila 22b):** siguen sin clave. T-292 (en las notas de T-289) también la necesita y va detrás de
+  las cuatro: hasta que se mergee el PR de T-289 no puede empezar.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
