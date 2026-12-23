@@ -1510,7 +1510,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC-X7, SC-X8) → **T-289**; **12c** (`train` y `predict --split val` con el rango) se descarta: sin MF no cambia ningún
   índice, porque en FM se entrena y valida con `FinalF_1`, cuyo rango es el clip entero. **RP5** (`send-data`, SC-RP7)
   → T-289. El resto del criterio de T-140 no cambia.
-- [~] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
+- [x] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
   Alta (PO, 2026-12-21, decisión del usuario en el chat; incidencia SCRUM-171 creada con su visto bueno). En el sprint
   25 detrás de T-140. Depende de T-140 porque el código de entrenamiento de B-03 sólo existe en la rama
   `task/T-140-detector-pelota-b03`, sin mergear, y una tarea nueva no puede tocarlo ahí. Se ejecuta en `pc3080`
@@ -1572,7 +1572,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   persona. En cuanto T-140 esté `[x]` en `main`, es elegible con `--allow gpu,data`. (b) y (c) se prueban en el gate
   sin el PC; (a) y (d) necesitan `pc3080`. Partir (c) en otra tarea no adelanta nada: también toca código de esa rama
   y, además, necesitaría una clave de Jira.
-  **Estado (dev, 2026-12-23): `[~]`, falta sólo (e).** Causa: la EMA de Ultralytics (caso `C-ema`); el usuario aprobó
+  **Estado (dev, 2026-12-23): `[x]`; (e) verificada: la ficha del PC dice `research_only`.** Causa: la EMA de Ultralytics (caso `C-ema`); el usuario aprobó
   validar, elegir y exportar YOLO sin EMA. Repetición en `pc3080` (commit `e96c013`, run de MLflow
   `1f95237e174b470fb8f73b2645d7f0ed`): 21 épocas, parada temprana, `val_collapse` `null`, mejor época 16 con F1@8 de
   validación 0,8839. Test (clip entero de `FinalM_1`, «clip entero, sin `labeled-range/v1`»): F1@8 raw 0,445 y con
