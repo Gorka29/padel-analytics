@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from padel.bench import b03, b03_range, b03_result, pt100_ball
+from padel.bench import b03, b03_range, b03_report, b03_result, pt100_ball
 from padel.bench import env as envm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
@@ -316,6 +316,10 @@ def _compare_cmd(a):
     return b03_range.compare([Path(p) for p in a.old], [Path(p) for p in a.new])
 
 
+def _report_cmd(a):
+    return b03_report.report(a.result)
+
+
 def _batch_cmd(a: argparse.Namespace) -> int:
     from padel.bench import (
         b03_batch,  # stdlib; el código de salida de la tanda se propaga tal cual (0, 1, 2 o 10)
@@ -492,6 +496,9 @@ def register(bsub: argparse._SubParsersAction) -> None:
     cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
     cp.add_argument("--new", required=True, action="append", help="resultado v2")
     cp.set_defaults(func=_cmd(_compare_cmd))
+    rp = sub.add_parser("report", help="tablas del informe en Markdown desde los ficheros de resultado (CPU, sólo lee)")
+    rp.add_argument("--result", required=True, action="append", help="fichero de resultado (repetible)")
+    rp.set_defaults(func=_cmd(_report_cmd))
     _register_gpu(sub)
     pod = sub.add_parser("pod-setup", help="prepara el volumen de RunPod: comprobaciones y datos de F desde Zenodo (RP3)")
     pod.add_argument("--data", required=True)
