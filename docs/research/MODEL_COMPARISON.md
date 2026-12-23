@@ -72,6 +72,8 @@ clip entero, latencia y VRAM): `docs/progress/T-289.md`.
   (en los JSON sólo consta el de `yolo11s@1280`; los otros tres no lo registran).
 - Los IC95 de F1@8 de los dos primeros (`wasb@576x1024` y `tracknetv2bg@288x512`, `raw`) se solapan: 0,57 puntos de
   diferencia no es una mejora demostrada.
+- IC95: bootstrap por bloques de 900 fotogramas contiguos (30 s a 30 fps). No es por fotograma, ni por rally como pide
+  [`BENCHMARK_PROTOCOL.md`](../benchmarks/BENCHMARK_PROTOCOL.md), porque PT100 no marca rallies (ADR-021 y diseño de T-140).
 - Los pesos son `research_only`.
 
 #### Ficheros
