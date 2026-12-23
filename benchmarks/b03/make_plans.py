@@ -12,6 +12,12 @@ Un modelo, un host (`b03.TRAIN_HOST`): `fm.json` y `mf.json` llevan los modelos 
 T-290: `fm-v2.json` (`fm-v2-r1`, los modelos de la 3080) y `fm-w576-eval-v2.json` (`fm-w576-v2-r1`) evalúan FM con
 `FM@v2` (rango etiquetado): sólo `predict` y `score`, el entrenamiento sigue en `fm.json` y `fm-runpod.json`. **No
 lanzar `fm-v2.json` para repuntuar lo ya predicho**: repetiría horas de `predict`; se puntúa con `b03 score` suelto.
+
+**Los planes de evaluación todavía no terminan solos (dependen de la 12d de `docs/designs/T-140.md`, T-289).** `score`
+exige `train_status.json`, que sólo escribe `train`, y `{out}/<trabajo>` es nuevo en cada tanda: en `fm-v2.json` y
+`fm-w576-eval-v2.json` (y en `fm-w576-eval.json`, que tiene los mismos pasos) el paso `score` sale con código 2
+después de las horas de `predict`. Hasta la 12d se puntúa con `b03 score` suelto y `--run-dir` repetido: la carpeta de
+las predicciones y la del entrenamiento (la que tiene `train_status.json`).
 """
 
 from __future__ import annotations

@@ -1583,7 +1583,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el PC con el tope de 26 h de la sexta enmienda). 12a, 12b y 12e (repuntuación de las filas ya hechas, recuentos de
   SC-P2b y nota en `DATASET_INVENTORY.md`) son de T-290; 12c y 13 se descartan con MF. Los escenarios
   de CPU de 12g, 12d y RP5 (SC-X7, SC-X8, SC-K7, SC-RP7 y la parte de `predict` de SC-X6 y SC-K1) van en el gate con su
-  test nombrado en el diario. Criterio:
+  test nombrado en el diario.
+  Aviso (T-290, 2026-12-23): los planes de evaluación `fm-v2.json`, `fm-w576-eval-v2.json` y `fm-w576-eval.json` dependen
+  de la 12d: `score --run-dir {out}` exige `train_status.json`, que sólo escribe `train`, y `{out}/<trabajo>` es nuevo en
+  cada tanda, así que saldrían con código 2 tras las horas de `predict`. Hasta la 12d se puntúa con `b03 score` suelto y
+  `--run-dir` repetido (predicciones y entrenamiento).
+  Criterio:
   (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
   GT elegida y su motivo; si no pasan, `[~]` sin entrenar.
   (2) **Autopruebas en el PC con el commit de `main` que se usa:** `padel bench b03 selftest` da en SC-GPU2
