@@ -30,7 +30,7 @@ Cifras de `docs/progress/T-290.md` y `docs/progress/T-286.md`.
 
 Cómo leerla:
 
-- **Los tres modelos de mapa de calor no se pueden ordenar:** sus intervalos se solapan.
+- **El orden de los tres modelos de mapa de calor no es concluyente** con una semilla y estos intervalos, que se solapan.
 - **YOLO queda por debajo de los tres** en el rango etiquetado, y su intervalo no se solapa con ninguno. Esto actualiza lo
   que dice T-286, que comparaba con la nota del clip entero y no era concluyente.
 - **El tracker baja el F1@8 de los cuatro:** 0,8665, 0,8631, 0,8522 y 0,6485, en el orden de la tabla.
@@ -60,11 +60,16 @@ criterio de T-290.
 - **Objetivo:** resultados de B-03: qué detector de pelota va mejor y qué falta para elegirlo.
 - **Tarea:** **T-289** (#gpu #data, permitidas). Es la única elegible. Orden: diseño, parte de CPU (12g, 12d y RP5),
   autopruebas y GPU en `pc3080`, e informe. Las precisiones están en el ROADMAP.
+- **Segunda semilla:** `tracknetv2bg@288x512` y `wasb@288x512` se llevan 0,74 puntos de F1@8. Por debajo de 3 puntos, el
+  protocolo (§4) pide entrenar los dos con otra semilla. Son dos entrenamientos en `pc3080`, en ese orden, cuando pasen las
+  autopruebas. Si `wasb@576x1024` se mide y entra entre los dos mejores, la pareja se revisa (precisión 7 del ROADMAP).
 - **Por qué sólo una, y no de 3 a 6:** no hay más tareas que puedan empezar, y no se rellena el sprint. Con una sola, dos de
   los tres carriles se quedan sin trabajo.
 - **Qué puede impedir que T-289 llegue a `[x]`:**
   - **PadelVic no tiene etiquetas de pelota.** Con el criterio actual, eso basta para que quede `[~]`.
   - **Una autoprueba no llega al umbral.** En la última medida, WASB da 0,78 y TrackNetV2 0,92, y se pide 0,95.
+    Faltan por medir TrackNetV2 con fondo y `wasb@576x1024`.
+  - **La segunda semilla no se llega a medir,** por las autopruebas o por falta de horas en `pc3080`.
   - Mientras T-289 no esté en `[x]`, siguen paradas T-031, T-288, T-043 y T-180.
 - **Lo que no entra y por qué:**
   - **T-281, T-279, T-250 y T-251** (CPU, criterio listo): siguen sin clave en `docs/harness/jira_map.json` y por eso no
@@ -80,11 +85,20 @@ criterio de T-290.
 ## Para el usuario
 
 1. **Crear la clave de Jira de T-281, T-279, T-250 y T-251**, en ese orden. Es lo que da trabajo a los carriles libres.
-2. **Etiquetas de pelota de PadelVic (T-291).** Hay dos caminos: etiquetar unos 2 000 fotogramas, y entonces T-291 también
-   necesita clave; o aceptar que T-289 se cierre sólo con PT100 y que el detector que se elija sea provisional.
-   Recomendación del PO: la segunda para no parar T-031, y etiquetar después, junto con los jugadores de T-134.
+2. **Etiquetas de pelota de PadelVic (T-291).** Hay dos caminos:
+   - **Etiquetar unos 2 000 fotogramas.** Entonces T-291 también necesita clave.
+   - **Elegir un detector provisional sólo con PT100.** No basta con relajar el criterio (5) de T-289: el protocolo lo
+     prohíbe hoy («nunca sólo con PT100», `docs/benchmarks/BENCHMARK_PROTOCOL.md` §1). Hace falta una decisión tuya por
+     escrito que cambie esa regla. El riesgo: PT100 es una retransmisión, no nuestra cámara, así que el modelo elegido puede
+     no ser el mejor en nuestros partidos y habría que rehacer parte de T-031.
+
+   Recomendación del PO: la segunda, si aceptas ese riesgo, para no parar T-031, y etiquetar después, junto con los jugadores
+   de T-134. Mientras no lo decidas, la regla sigue vigente y T-289 no elige detector para T-031.
 3. **`wasb@576x1024` en RunPod:** decir en qué estado está el entrenamiento y si se sigue. El gasto autorizado es de 15 €/día
-   y 40 € en total. Si no se sigue, su fila sale «no medido». Los datos del volumen se borran al terminar o, como tarde, a los
-   30 días.
+   y 40 € en total. Si no se sigue, su fila sale «no medido». Si se sigue y queda entre los dos mejores a menos de 3 puntos,
+   se te pedirá confirmar otro entrenamiento en RunPod con la segunda semilla. Los datos del volumen se borran al terminar o,
+   como tarde, a los 30 días.
 4. **Horario de `pc3080`:** la última autorización escrita acababa el 2026-12-23 a las 9:30. Decir cuándo puede usarlo T-289.
+   Además de las autopruebas, hay dos entrenamientos de segunda semilla, con un tope de 12 h cada uno. El de WASB con la
+   semilla 0 tardó 476,23 min; el de TrackNetV2 con fondo no tiene la duración versionada.
 5. **Grabar el partido de prueba (T-204).** Es lo que permite medir con vídeo propio.
