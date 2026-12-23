@@ -1,0 +1,48 @@
+{
+ "discarded_to": "descartado-1",
+ "job": "fm-yolo11s1280-s0",
+ "moved": [
+  "ckpt.safetensors",
+  "best.safetensors"
+ ],
+ "plan": "fm-r2",
+ "reason": "T-286: la EMA se vació en las épocas 10-12 (C-ema); se repite sin EMA",
+ "removed_markers": [
+  "1-train.json",
+  "2-predict.json",
+  "3-predict.json",
+  "4-score.json"
+ ],
+ "step_states": [
+  {
+   "id": "fm-yolo11s1280-s0",
+   "k": 0,
+   "status": "already_done",
+   "step": "probe"
+  },
+  {
+   "id": "fm-yolo11s1280-s0",
+   "k": 1,
+   "status": "pending",
+   "step": "train"
+  },
+  {
+   "id": "fm-yolo11s1280-s0",
+   "k": 2,
+   "status": "pending",
+   "step": "predict"
+  },
+  {
+   "id": "fm-yolo11s1280-s0",
+   "k": 3,
+   "status": "pending",
+   "step": "predict"
+  },
+  {
+   "id": "fm-yolo11s1280-s0",
+   "k": 4,
+   "status": "pending",
+   "step": "score"
+  }
+ ]
+}
