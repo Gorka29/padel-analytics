@@ -1695,6 +1695,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        desarrollador lo comprueba en `pc3080`, dentro del horario y sin usar RunPod, y cita en el diario qué hay: su
        `train_status.json` y sus predicciones de test. Si las predicciones sirven, se puntúan con `FM@v2` según (3) y se
        revisa la pareja (precisión 7). Si no, la fila sale «no medido» con la causa comprobada. La nota v1 no se usa.
+       **Resuelto en el PR #245** (a1b35e8, aún sin mergear; «Cierre» de `docs/progress/T-289.md`): se entrenó (30 épocas),
+       hay predicciones de test y está puntuado con `FM@v2`. La pareja cambia: `wasb@576x1024` (0,8930) y
+       `tracknetv2bg@288x512` (0,8873), a 0,57 puntos; `wasb@288x512` (0,8799) queda tercero. La SC-GPU2 de
+       `wasb@576x1024` tampoco llega a 0,95 (0,8594). Sigue sin haber ganador.
 
   **Pendiente de alta (PO, 2026-12-23): T-291.** Va sin casilla porque le falta la clave de Jira, que crea el usuario
   (`test_real_map_matches_roadmap` exige una por tarea).
@@ -1714,11 +1718,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **T-292 — B-03: autoprueba SC-GPU2 v2, sin saltos del clip, y semilla 1 de los dos mejores** (deps: T-140, T-290) #gpu
     #data. La propone el TL en el diseño de T-289 (R-d, 5371e24). Empieza cuando el PR de T-289 esté en `main`, porque usa
     su código y sus planes `fm-seed1-*`. No lleva T-289 en `deps` porque T-289 acabará `[~]` y la bloquearía.
+    **Pareja actual** (PR #245, a1b35e8, `FM@v2`, semilla 0, `raw`, F1@8): `wasb@576x1024` (0,8930) y
+    `tracknetv2bg@288x512` (0,8873). De los dos, sólo el segundo tiene plan de semilla 1 (`fm-seed1-tnbg.json`); el otro
+    plan que hay, `fm-seed1-wasb.json`, es de `wasb@288x512`, que ya es tercero. El de `wasb@576x1024` falta y se crea en
+    esta tarea. Su entrenamiento va en RunPod.
     Motivo: según el TL, el clip sintético tiene dos saltos de la pelota que caen dentro de cuatro de las 64 ventanas (29,
     30, 59 y 60). Un modelo que falle sólo esas cuatro da 0,9375 y suspende; es lo que le pasa a `tracknetv2bg@288x512`.
-    **Aviso para el TL:** en `wasb@288x512` no basta con dejar de contar esas cuatro. En L4 falla 14 ventanas a 500 pasos;
-    sin las cuatro quedan 50 aciertos de 60 (≈ 0,83). No está medido si un clip sin saltos lo arregla. El diseño elige
-    cómo quitar los saltos y lo justifica antes de medir.
+    **Aviso para el TL:** en los dos WASB no basta con dejar de contar esas cuatro. A 500 pasos, `wasb@576x1024` falla nueve
+    (28, 29, 30, 58 a 62 y 64, las mismas en L3 y L4): sin las cuatro quedan 55 aciertos de 60 (≈ 0,917). `wasb@288x512`
+    falla 15 en L2 y 14 en L4: quedan 49 y 50 de 60 (≈ 0,82 y 0,83). No está medido si un clip sin saltos lo arregla. El
+    diseño elige cómo quitar los saltos y lo justifica antes de medir.
     Criterio:
     (a) Un test de CPU en el gate comprueba que ninguna ventana contada mezcla dos tramos del clip, y que falla con el clip
     de hoy. La autoprueba cuenta ≥ 60 ventanas y su JSON lleva la versión de la prueba.
@@ -1728,6 +1737,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (d) Si los dos mejores con semilla 0 pasan (c), se entrenan con la semilla 1 según la precisión 7 de T-289, y el informe
     publica las dos semillas. Si alguno no pasa, no se lanza ninguna, porque con una sola no hay ganador: el diario da las
     cifras y la tarea queda `[~]`.
+    Con la pareja actual, (d) depende también de que el usuario confirme RunPod y su gasto para `wasb@576x1024`. Se le
+    pregunta antes de lanzar la primera semilla 1. Sin esa confirmación tampoco se lanza ninguna: las dos salen «no medido»
+    con su motivo, no hay ganador y la tarea queda `[~]` (precisión 7).
     (e) Nada en RunPod sin confirmación del usuario. El horario de `pc3080` del 2026-12-23 vale hasta que acabe T-289:
     T-292 necesita otro.
 - [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
