@@ -1589,7 +1589,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el PC con el tope de 26 h de la sexta enmienda). 12a, 12b y 12e (repuntuación de las filas ya hechas, recuentos de
   SC-P2b y nota en `DATASET_INVENTORY.md`) son de T-290; 12c y 13 se descartan con MF. Los escenarios
   de CPU de 12g, 12d y RP5 (SC-X7, SC-X8, SC-K7, SC-RP7 y la parte de `predict` de SC-X6 y SC-K1) van en el gate con su
-  test nombrado en el diario. Criterio:
+  test nombrado en el diario.
+  Aviso (T-290, 2026-12-23): los planes de evaluación `fm-v2.json`, `fm-w576-eval-v2.json` y `fm-w576-eval.json` dependen
+  de la 12d: `score --run-dir {out}` exige `train_status.json`, que sólo escribe `train`, y `{out}/<trabajo>` es nuevo en
+  cada tanda, así que saldrían con código 2 tras las horas de `predict`. Hasta la 12d se puntúa con `b03 score` suelto y
+  `--run-dir` repetido (predicciones y entrenamiento).
+  Criterio:
   (1) **Comprobaciones previas (SC-P0):** `benchmarks/b03/data_check.json` y `gt_check_<clip>.json` aprobados, con la
   GT elegida y su motivo; si no pasan, `[~]` sin entrenar.
   (2) **Autopruebas en el PC con el commit de `main` que se usa:** `padel bench b03 selftest` da en SC-GPU2
@@ -1638,7 +1643,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   repuntuadas por T-290 (d) con `FM@v2`, y `wasb@576x1024` y cualquier candidato nuevo se puntúan con `FM@v2` y su regla
   desde el principio; ninguna nota de B-03 sale de un resultado que trate como «vacío» el tramo de `FinalM_1` sin cajas.
   Por eso T-289 depende de T-290 desde su alta (SCRUM-174).
-- [ ] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
+- [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
+  **Hecho (desarrollador, 2026-12-23):** repuntuados con `FM@v2`, `raw` y `tracker`, `wasb@288x512`,
+  `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` (la repetición de T-286). `wasb@576x1024` no tiene
+  predicciones en `pc3080` y queda para T-289 (3). Cifras y tabla v1 frente a v2 en `docs/progress/T-290.md`.
   Alta (PO, 2026-12-22, decisión del usuario en el chat; incidencia SCRUM-174 creada con su visto bueno). Entra en el
   sprint 25 por la ampliación automática del 2026-12-22 (fila 22c), con T-140 ya en `[x]`, y va por delante de T-289,
   que depende de ella (y T-286 para la nota en el rango, ver su «Regla de la nota»). Depende de T-140

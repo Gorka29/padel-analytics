@@ -65,6 +65,7 @@ class Spec:
     split_unit: str
     phash_step: int
     clips: tuple[Clip, ...]
+    label_rule: str | None = None  # regla del tramo sin etiquetar de la GT de pelota (T-290)
 
     @property
     def name(self) -> str:
@@ -123,6 +124,12 @@ def parse_spec(data: Any, root: Path | None = None) -> Spec:
     step = data.get("phash_step", DEFAULT_STEP)
     if not _is_int(step) or step < 1:
         raise SpecError(f"spec: `phash_step` debe ser un entero ≥ 1, no {step!r}")
+    rule = data.get("label_rule")
+    if rule is not None:
+        from padel.bench import pt100_ball  # perezoso: sólo con regla
+
+        if rule != pt100_ball.LABEL_RULE:
+            raise SpecError(f"spec: `label_rule` desconocida: {rule!r} (se admite {pt100_ball.LABEL_RULE})")
     raw = data.get("clips")
     if not isinstance(raw, list) or not raw:
         raise SpecError("spec: `clips` debe ser una lista no vacía")
@@ -153,7 +160,7 @@ def parse_spec(data: Any, root: Path | None = None) -> Spec:
             for rel in [r for r in (c["video"], *lab) if r is not None]:
                 check_rel_path(rel, root, f"spec: clip {cid}")
         clips.append(Clip(cid, c["unit"], c["split"], (fr[0], fr[1]), c["video"], tuple(sorted(lab))))
-    return Spec(name, version, unit, step, tuple(sorted(clips, key=lambda x: x.id)))
+    return Spec(name, version, unit, step, tuple(sorted(clips, key=lambda x: x.id)), rule)
 
 
 def load_spec(path: str | Path, root: Path | None = None) -> Spec:
@@ -189,8 +196,37 @@ def build_manifest(spec: Spec, root: Path) -> dict[str, Any]:
             "video": _file_entry(c.video, root, c.id) if c.video is not None else None,
             "labels": [_file_entry(p, root, c.id) for p in c.labels],
         })
-    return {"schema": MANIFEST_SCHEMA, "set": spec.set, "version": spec.version,
-            "split_unit": spec.split_unit, "clips": clips, "phash": None}
+    manifest = {"schema": MANIFEST_SCHEMA, "set": spec.set, "version": spec.version,
+                "split_unit": spec.split_unit, "clips": clips, "phash": None}
+    if spec.label_rule is not None:  # sin regla no se añade ninguna clave (bytes de siempre)
+        manifest["label_rule"] = _rule_block()
+        for c, entry in zip(spec.clips, clips, strict=True):
+            entry["labeled_range"] = _labeled_range(c, root)
+    return manifest
+
+
+def _rule_block() -> dict[str, Any]:
+    from padel.bench import pt100_ball
+
+    return {"name": pt100_ball.LABEL_RULE, "gap": pt100_ball.LABEL_GAP}
+
+
+def _labeled_range(clip: Clip, root: Path) -> list[int]:
+    """`[a, b)` de `labeled-range/v1` para un clip: su única etiqueta `*_ball.json` y `frames[1] + 1` fotogramas."""
+    from padel.bench import pt100_ball
+
+    balls = [p for p in clip.labels if p.endswith("_ball.json")]
+    if len(balls) != 1:
+        raise SpecError(f"clip {clip.id}: con `label_rule` hace falta exactamente una etiqueta `*_ball.json` "
+                        f"(hay {len(balls)})")
+    if clip.frames[0] != 0:
+        raise SpecError(f"clip {clip.id}: con `label_rule`, `frames` debe empezar en 0 (empieza en {clip.frames[0]})")
+    try:
+        gt = pt100_ball.load_ball(check_rel_path(balls[0], root, f"clip {clip.id}"))
+        lr = pt100_ball.labeled_range(gt, clip.frames[1] + 1)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise SpecError(f"clip {clip.id}: {e}") from e
+    return [lr.start, lr.stop]
 
 
 def check_leaks(manifest: dict[str, Any]) -> list[str]:
@@ -402,6 +438,14 @@ def _validate_manifest(m: Any, path: str | Path) -> dict[str, Any]:
             _check_entry(c["video"], f"clip {cid} vídeo")
         for e in c["labels"]:
             _check_entry(e, f"clip {cid} etiquetas")
+    rule = m.get("label_rule")
+    if rule is not None:
+        if not (isinstance(rule, dict) and isinstance(rule.get("name"), str) and _is_int(rule.get("gap"))):
+            raise SpecError(f"manifiesto: `label_rule` malformada en {path}")
+        for c in m["clips"]:
+            r = c.get("labeled_range")
+            if not (isinstance(r, list) and len(r) == 2 and all(_is_int(x) for x in r) and 0 <= r[0] < r[1]):
+                raise SpecError(f"manifiesto: clip {c['id']}: `labeled_range` malformado")
     return m
 
 
@@ -474,6 +518,30 @@ def verify_loaded(man: dict[str, Any], spec_path: str | Path, root: str | Path) 
                 probs.append(f"clip {cid}: falta {rel}")
             elif expected is not None and hash_file(full)[0] != expected.get("sha256"):
                 probs.append(f"clip {cid}: SHA-256 de {rel} no coincide ({kind} modificado)")
+    return probs + _verify_rule(man, spec, mclips, root)
+
+
+def _verify_rule(man: dict[str, Any], spec: Spec, mclips: dict[str, Any], root: Path) -> list[str]:
+    """Regla, `gap` y rangos del manifiesto frente a lo que dan hoy la spec y las etiquetas."""
+    want = None if spec.label_rule is None else _rule_block()
+    probs: list[str] = []
+    if man.get("label_rule") != want:
+        probs.append(f"label_rule: manifiesto {man.get('label_rule')!r} ≠ spec {want!r}")
+    for c in spec.clips:
+        m = mclips.get(c.id)
+        if m is None:
+            continue
+        if want is None:
+            if "labeled_range" in m:
+                probs.append(f"clip {c.id}: `labeled_range` en un manifiesto sin regla en la spec")
+            continue
+        try:
+            got = _labeled_range(c, root)
+        except SpecError as e:
+            probs.append(str(e))
+            continue
+        if m.get("labeled_range") != got:
+            probs.append(f"clip {c.id}: labeled_range cambiado (manifiesto {m.get('labeled_range')!r}, ficheros {got!r})")
     return probs
 
 

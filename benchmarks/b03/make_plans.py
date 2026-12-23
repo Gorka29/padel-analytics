@@ -8,6 +8,16 @@ Un modelo, un host (`b03.TRAIN_HOST`): `fm.json` y `mf.json` llevan los modelos 
 (`fm-rp1`) entrena `wasb@576x1024` de FM en RunPod, y `fm-w576-eval.json` (`fm-w576-r1`) lo evalúa en la 3080.
 
 `mf.json`: pliegue MF descartado por el usuario el 2026-12-22; no se lanza.
+
+T-290: `fm-v2.json` (`fm-v2-r1`, los modelos de la 3080) y `fm-w576-eval-v2.json` (`fm-w576-v2-r1`) evalúan FM con
+`FM@v2` (rango etiquetado): sólo `predict` y `score`, el entrenamiento sigue en `fm.json` y `fm-runpod.json`. **No
+lanzar `fm-v2.json` para repuntuar lo ya predicho**: repetiría horas de `predict`; se puntúa con `b03 score` suelto.
+
+**Los planes de evaluación todavía no terminan solos (dependen de la 12d de `docs/designs/T-140.md`, T-289).** `score`
+exige `train_status.json`, que sólo escribe `train`, y `{out}/<trabajo>` es nuevo en cada tanda: en `fm-v2.json` y
+`fm-w576-eval-v2.json` (y en `fm-w576-eval.json`, que tiene los mismos pasos) el paso `score` sale con código 2
+después de las horas de `predict`. Hasta la 12d se puntúa con `b03 score` suelto y `--run-dir` repetido: la carpeta de
+las predicciones y la del entrenamiento (la que tiene `train_status.json`).
 """
 
 from __future__ import annotations
@@ -108,10 +118,32 @@ def all_plans() -> dict[str, dict]:
     }
 
 
+def v2_steps(fold: str, model: str, seed: int) -> list[list[str]]:
+    """`predict val → predict test → score` de v1 cambiando sólo manifiesto, spec, `--dataset`, `gt_check` y
+    `--gt-rel` (nombre de Zenodo)."""
+    f = FOLDS[fold]
+    man, man2 = f["manifest"], f["manifest"].replace("@v1", "@v2")
+    swap = {man: man2, f"benchmarks/manifests/{man}.json": f"benchmarks/manifests/{man2}.json",
+            f"benchmarks/specs/{man}.json": f"benchmarks/specs/{man2}.json",
+            f"labels/{f['test']}_ball.json": f"labels/2022_BCN_{f['test']}_ball.json"}
+    for clip in (f["train"], f["test"]):
+        swap[GTC % clip] = (GTC % clip).replace(".json", "_v2.json")
+    return [[swap.get(t, t) for t in s] for s in steps(fold, model, seed)[2:]]
+
+
+def v2_plans() -> dict[str, dict]:
+    """Planes de evaluación con `FM@v2` (T-290). Aparte de `all_plans()`: no entrenan nada."""
+    def jobs(name: str, models: list[str]) -> dict:
+        return {"plan": name, "jobs": [{"id": job_id("FM", m, 0), "steps": v2_steps("FM", m, 0)} for m in models]}
+
+    return {"fm-v2": jobs("fm-v2-r1", pc_models("FM")),
+            "fm-w576-eval-v2": jobs("fm-w576-v2-r1", ["wasb@576x1024"])}
+
+
 def main() -> None:
     out = Path(__file__).parent / "plans"
     out.mkdir(exist_ok=True)
-    for name, p in all_plans().items():
+    for name, p in {**all_plans(), **v2_plans()}.items():
         (out / f"{name}.json").write_text(json.dumps(p, indent=1) + "\n", encoding="utf-8")
 
 

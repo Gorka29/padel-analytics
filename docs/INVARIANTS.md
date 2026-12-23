@@ -336,6 +336,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   aprenden (p. ej. las del tracker) se fijan antes de medir. — `padel.bench.b03`, `padel.detection.ball_train`;
   T-140, ADR-039. — Violación: elegir época, umbral o constante mirando el test, o un índice de test en
   entrenamiento o validación.
+- **Tramo sin etiquetar de la GT de pelota** — en PT100, un extremo de clip con ≥ `LABEL_GAP` (900) fotogramas seguidos
+  sin caja es «sin etiqueta» (regla `labeled-range/v1`): ni vacío ni punto, fuera de entrenamiento, validación y nota
+  principal, y contado. El rango lo calcula sólo `labeled_range`, de las etiquetas y la longitud del clip; un hueco
+  interior así o un clip sin cajas es un error. La regla va en el manifiesto (`label_rule`, rango por clip), en los
+  `gt_check` y en cada resultado; `score` rechaza sin escribir nada una mezcla de versiones, y con un manifiesto sin
+  regla rotula la nota «clip entero, sin labeled-range/v1». `train` y `predict --split val` rechazan un clip cuyo
+  rango no es el clip entero. — `src/padel/bench/pt100_ball.py`, `manifest.py`, `b03_range.py`, `b03_cli.py`; T-290,
+  ADR-039. — Violación: un rango escrito a mano o que depende de las predicciones, contar esos fotogramas como vacíos
+  en la nota principal, una tabla con filas de dos reglas sin decirlo o reescribir un fichero v1.
 - **Entorno nunca inventado** — lo que no se puede medir del entorno (GPU, driver, CUDA, cuDNN, TensorRT, deps,
   pesos) se guarda como `null` explícito; sin GPU detectada no se consulta nada más; CUDA no se deduce de la
   cabecera de `nvidia-smi`. Torch sólo se importa (perezoso) en `src/padel/detection/runtime.py`. —

@@ -158,6 +158,13 @@ Fecha: 2026-11-29. Versión machine-readable: `research/inventory/datasets.json`
     no tienen ningún fotograma con pelota etiquetada en `t−2`, `t` y `t+2` y movimiento ≥ 12 px, así que la comprobación de M
     sólo cubre el primer 40 % del clip. Los dos clips pasan los umbrales (fijados antes de medir).
   Uso: sólo investigación (fotogramas de TV con derechos); nada al repo y modelos `research_only` (`LICENSE_AUDIT.md`).
+- **Tramo de la GT de pelota sin cajas (T-290, 2026-12-23).** Regla `labeled-range/v1` (un extremo de clip con ≥ 900
+  fotogramas seguidos sin caja es «sin etiqueta»; sólo mira las etiquetas y la longitud del clip), aplicada a los
+  `*_ball.json` de 17020011:
+  - `FinalM_1`: rango etiquetado `[0, 21473)`; **32 480** fotogramas fuera del rango (todos con imagen, ninguna caja),
+    que no son vacíos ni puntos; dentro, 19 259 con punto, 2 088 vacíos, 61 ambiguos y 65 sin imagen.
+  - `FinalF_1`: el clip entero `[0, 45934)`, 0 excluidos (37 903 con punto, 8 030 vacíos, 1 ambiguo).
+  - Versionado en `PT100-z17020011-FM@v2` (manifiesto y `gt_check_*_v2.json`). Las etiquetas no se tocan.
 - **Uso recomendado:**
   - preentrenamiento de pelota y pose;
   - **ground truth de posiciones para benchmark de tracking** (B-02);

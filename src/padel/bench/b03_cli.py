@@ -14,7 +14,9 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from padel.bench import b03, b03_result, pt100_ball
+import numpy as np
+
+from padel.bench import b03, b03_range, b03_result, pt100_ball
 from padel.bench import env as envm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
@@ -138,28 +140,55 @@ def _split_from(gt: pt100_ball.BallGT, header: dict[str, Any], cands, segments) 
 
 
 def score(a: argparse.Namespace) -> int:
-    run = Path(a.run_dir)
-    status = json.loads((run / "train_status.json").read_text(encoding="utf-8"))
-    val_h, val_c, val_sha = b03_result.read_candidates(run / "candidates_val.jsonl.gz")
-    test_h, test_c, test_sha = b03_result.read_candidates(run / "candidates_test.jsonl.gz")
+    runs = [Path(d) for d in a.run_dir]
+    status = json.loads(b03_range.find_in_runs(runs, "train_status.json").read_text(encoding="utf-8"))
+    val_h, val_c, val_sha = b03_result.read_candidates(b03_range.find_in_runs(runs, "candidates_val.jsonl.gz"))
+    test_path = b03_range.find_in_runs(runs, "candidates_test.jsonl.gz")
+    test_h, test_c, test_sha = b03_result.read_candidates(test_path)
+    run = test_path.parent  # latency.json y vram.json, sólo de la carpeta de los candidatos de test
+    for h in (val_h, test_h):
+        if h.get("weights_sha256") and h["weights_sha256"] != status.get("weights_sha256"):
+            raise ValueError(f"los candidatos de {h.get('clip')} son de otros pesos ({h['weights_sha256'][:12]}) que "
+                             f"train_status ({str(status.get('weights_sha256'))[:12]})")
     val_gt, test_gt = pt100_ball.load_ball(a.val_gt), pt100_ball.load_ball(a.test_gt)
     gtc_val, gtc_test = Path(a.gt_check_val), Path(a.gt_check_test)
-    b03_result.require_gt_check(json.loads(gtc_val.read_text(encoding="utf-8")), video_sha256=val_h["video_sha256"],
-                                gt_sha256=val_gt.sha256)
-    b03_result.require_gt_check(json.loads(gtc_test.read_text(encoding="utf-8")), video_sha256=test_h["video_sha256"],
-                                gt_sha256=test_gt.sha256)
-    n_train = int(status["n_frames_val_clip"])
-    _, val_idx = b03.split_indices(n_train)
-    if hashlib.sha256(val_idx.astype("<i8").tobytes()).hexdigest() != status["val_indices_sha256"]:
-        raise ValueError("los índices de validación de train_status no son los de `validation_blocks`")
+    check_val = json.loads(gtc_val.read_text(encoding="utf-8"))
+    check_test = json.loads(gtc_test.read_text(encoding="utf-8"))
+    man_bytes = Path(a.manifest).read_bytes()
+    man = manm.parse_manifest(man_bytes, a.manifest)
+    ruled = b03_range.check_versions(man, hashlib.sha256(man_bytes).hexdigest(),
+                                     {"val": (check_val, val_h.get("clip")), "test": (check_test, test_h.get("clip"))})
+    b03_result.require_gt_check(check_val, video_sha256=val_h["video_sha256"], gt_sha256=val_gt.sha256)
+    b03_result.require_gt_check(check_test, video_sha256=test_h["video_sha256"], gt_sha256=test_gt.sha256)
+    n_test = int(test_h["n_frames"])
+    full = None
+    if ruled:
+        if a.dataset != b03_range.manifest_id(man):
+            raise ValueError(f"--dataset {a.dataset!r} no es el manifiesto {b03_range.manifest_id(man)}")
+        lab_val = b03_range.ruled_range(man, val_h, val_gt)
+        lab_test = b03_range.ruled_range(man, test_h, test_gt)
+        n_train = lab_val.n_frames
+        ones = np.ones(n_train, dtype=bool)
+        val_blocks, _, val_idx = b03.train_val_indices(lab_val, window=ones, usable=ones, temporal=False)
+        saved = status.get("val_indices_sha256")
+        if saved is None:
+            raise ValueError("train_status sin `val_indices_sha256`")
+        b03.index_fingerprint_verdict(saved, hashlib.sha256(val_idx.astype("<i8").tobytes()).hexdigest(), lab_val)
+        test_segments = [(lab_test.start, lab_test.stop)]
+        full = _split_from(test_gt, test_h, test_c, [(0, n_test)])
+    else:
+        n_train = int(status["n_frames_val_clip"])
+        _, val_idx = b03.split_indices(n_train)
+        if hashlib.sha256(val_idx.astype("<i8").tobytes()).hexdigest() != status["val_indices_sha256"]:
+            raise ValueError("los índices de validación de train_status no son los de `validation_blocks`")
+        val_blocks, test_segments = status["val_blocks"], [(0, n_test)]
     if test_h["clip"] in {c["id"] for c in status["train_clips"]}:
         raise ValueError(f"el clip de test {test_h['clip']!r} está entre los de entrenamiento")
-    val = _split_from(val_gt, val_h, val_c, status["val_blocks"])
-    test = _split_from(test_gt, test_h, test_c, [(0, int(test_h["n_frames"]))])
+    val = _split_from(val_gt, val_h, val_c, val_blocks)
+    test = _split_from(test_gt, test_h, test_c, test_segments)
 
     git = resm.git_info()
     env, host, _git, missing = envm.capture(a.host, repo=Path.cwd(), probes=envm.DEFAULT_PROBES)
-    man = manm.parse_manifest(Path(a.manifest).read_bytes(), a.manifest)
     weights_bad: list[str] = []
     weights_inc: list[str] = []
     if a.weights:
@@ -188,9 +217,17 @@ def score(a: argparse.Namespace) -> int:
         "video_sha256": test_h["video_sha256"], "gt_check_sha256": _sha(gtc_test),
         "gt_check_val_sha256": _sha(gtc_val),
         "cache_losses": "reescalado a 1 280 px de ancho (720p) y JPEG de calidad 95",
+        "label_rule": man.get("label_rule"),
+        "score_scope": b03.SCOPE_RANGE if ruled else b03.SCOPE_FULL,
     }
+    if ruled:
+        facts["validation"]["blocks"] = [list(b) for b in val_blocks]
+        facts["labeled_range"] = {"val": {"clip": val_h["clip"], **lab_val.to_dict()},
+                                  "test": {"clip": test_h["clip"], **lab_test.to_dict()}}
+        facts["decision_note"] = b03.DECISION_NOTE
+        facts["latency_host"] = (vram or {}).get("host")
     for sel in b03_result.SELECTIONS:
-        scored = b03_result.score_selection(val, test, sel)
+        scored = b03_result.score_selection(val, test, sel, full=full)
         checks = b03_result.result_checks(
             man, a.spec, a.data_root, a.dataset, git, missing, gt_path=a.test_gt, gt_rel=a.gt_rel,
             trained_on=b03_result.trained_on_entries(status["train_manifest"], status["train_clips"]),
@@ -230,6 +267,18 @@ def _check_data_cmd(a):
         clips, Path(a.datasets_json), Path(a.labels_a), Path(a.labels_b),
         ball_a={"FinalF_1": Path(a.ball_a_f), "FinalM_1": Path(a.ball_a_m)},
         ball_b={"FinalF_1": Path(a.ball_b_f), "FinalM_1": Path(a.ball_b_m)}, out=Path(a.out), gt_checks=gts or None)
+
+
+def _gt_check_range_cmd(a):
+    return b03_range.gt_check_range(Path(a.gt_check), Path(a.gt), Path(a.manifest), a.clip, Path(a.out))
+
+
+def _list_candidates_cmd(a):
+    return b03_range.list_candidates(Path(a.runs), Path(a.out))
+
+
+def _compare_cmd(a):
+    return b03_range.compare([Path(p) for p in a.old], [Path(p) for p in a.new])
 
 
 def _batch_cmd(a: argparse.Namespace) -> int:
@@ -361,13 +410,30 @@ def register(bsub: argparse._SubParsersAction) -> None:
     d.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     d.set_defaults(func=_cmd(_check_data_cmd))
     s = sub.add_parser("score", help="puntúa los candidatos guardados por `predict` (CPU)")
-    for opt in ("run-dir", "fold", "conjunto", "model", "val-gt", "test-gt", "gt-check-val", "gt-check-test",
+    s.add_argument("--run-dir", required=True, action="append",
+                   help="carpeta con lo que dejaron `train` y `predict` (repetible si están en varias ejecuciones)")
+    for opt in ("fold", "conjunto", "model", "val-gt", "test-gt", "gt-check-val", "gt-check-test",
                 "manifest", "spec", "data-root", "dataset", "gt-version", "gt-rel", "host"):
         s.add_argument(f"--{opt}", required=True)
     s.add_argument("--weights")
     s.add_argument("--out", default="benchmarks/results")
     s.add_argument("--max-minutes", type=float, help="presupuesto que fija la tanda (esta orden dura menos)")
     s.set_defaults(func=_cmd(score))
+    gr = sub.add_parser("gt-check-range", help="deriva el gt_check v2 (con rango etiquetado) de uno v1, sin el vídeo")
+    gr.add_argument("--gt-check", required=True, help="gt_check v1 aprobado")
+    gr.add_argument("--gt", required=True, help="*_ball.json")
+    gr.add_argument("--manifest", required=True, help="manifiesto con `label_rule`")
+    gr.add_argument("--clip", required=True)
+    gr.add_argument("--out", required=True)
+    gr.set_defaults(func=_cmd(_gt_check_range_cmd))
+    lc = sub.add_parser("list-candidates", help="índice de los candidatos guardados en una carpeta de ejecuciones (CPU)")
+    lc.add_argument("--runs", required=True, help="carpeta con `<run_id>/out/<trabajo>/candidates_*.jsonl.gz`")
+    lc.add_argument("--out", required=True)
+    lc.set_defaults(func=_cmd(_list_candidates_cmd))
+    cp = sub.add_parser("compare", help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
+    cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
+    cp.add_argument("--new", required=True, action="append", help="resultado v2")
+    cp.set_defaults(func=_cmd(_compare_cmd))
     _register_gpu(sub)
     pod = sub.add_parser("pod-setup", help="prepara el volumen de RunPod: comprobaciones y datos de F desde Zenodo (RP3)")
     pod.add_argument("--data", required=True)
