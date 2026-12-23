@@ -1650,6 +1650,37 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   repuntuadas por T-290 (d) con `FM@v2`, y `wasb@576x1024` y cualquier candidato nuevo se puntúan con `FM@v2` y su regla
   desde el principio; ninguna nota de B-03 sale de un resultado que trate como «vacío» el tramo de `FinalM_1` sin cajas.
   Por eso T-289 depende de T-290 desde su alta (SCRUM-174).
+  **Sprint 27 (PO, 2026-12-23): entra, con T-140 y T-290 en `[x]`.** Ningún umbral cambia. Precisiones:
+  1. **Orden.** Primero el diseño del TL y lo que es sólo CPU: 12g, 12d y RP5, con sus tests en el gate. Después, las
+     autopruebas de (2) en `pc3080` y lo demás de GPU. La parte de CPU no espera ni al PC ni al pod.
+  2. **SC-GPU2, antes de gastar más GPU.** La última medida (`benchmarks/b03/selftest_20261220.json`) no llega a 0,95 en
+     `wasb@288x512` (0,78125) ni en `tracknetv2@288x512` (0,921875). El diseño dice qué se comprueba para explicarlo. El
+     umbral no baja: si sigue sin llegar, (2) manda y la tarea queda `[~]` con las cifras.
+  3. **Filas ya medidas de (3).** `wasb@288x512`, `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` se toman de
+     los ocho ficheros `benchmarks/results/2026-12-23_B-03-PT100-M-FM_*_mac.json` de T-290, sin volver a entrenar ni
+     predecir. La de YOLO se cita como «repetición de T-286, sin EMA». Las cifras de clip entero de T-286 no van como nota
+     principal. Los IC95 de v1 que no tienen fichero versionado no se usan.
+  4. **«Sin etiqueta» (pregunta de QA en el PR #240).** En el informe (6), los 32 480 fotogramas de `FinalM_1` fuera del
+     rango se cuentan como «sin etiqueta», nunca como vacíos, y todo recuento del clip entero lleva ese rótulo. Los JSON ya
+     versionados no se reescriben.
+  5. **`wasb@576x1024`.** El usuario autorizó hasta 15 €/día y 40 € en total (`HUMAN-DECISION` en el PR #228, 2026-12-22).
+     El repositorio no dice en qué estado está el entrenamiento del pod. Antes de enviar otro trabajo, el usuario confirma
+     que se sigue y se cumple (2b). Sin esa confirmación, la fila sale «no medido» con su motivo, como permite (3).
+  6. **PadelVic (5).** Sigue sin GT de pelota. La tarea que pide (5) queda escrita aquí debajo, como T-291.
+
+  **Pendiente de alta (PO, 2026-12-23): T-291.** Va sin casilla porque le falta la clave de Jira, que crea el usuario
+  (`test_real_map_matches_roadmap` exige una por tarea).
+  - **T-291 — GT de pelota de PadelVic main** (deps: T-131, T-272) #human #data. Sale de C2 y D4 de `docs/designs/T-140.md`.
+    Necesita a una persona que etiquete en CVAT. Sin ella, T-289 sólo puede cerrarse `[~]` y B-03 no elige detector para
+    T-031 (`BENCHMARK_PROTOCOL.md` §1). Conviene decidirla junto con las etiquetas de jugadores de T-134, que usan la misma
+    cámara y el mismo vídeo.
+    Criterio:
+    (a) ≥ 2 000 fotogramas de la cámara principal en ≥ 10 rallies completos, repartidos entre el primer, el segundo y el
+    tercer tercio del partido (≥ 2 por tercio), etiquetados según `docs/research/CVAT_LABELING_SPEC.md`.
+    (b) `padel bench cvat-gt` los convierte con código 0. El diario da los recuentos de fotogramas con pelota visible y sin
+    ella, por rally.
+    (c) Un manifiesto de PV-main que incluye esa GT, congelado con la herramienta de T-131; `verify` da código 0.
+    (d) Ningún fotograma, recorte ni etiqueta por fotograma en el repo.
 - [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
   **Hecho (desarrollador, 2026-12-23):** repuntuados con `FM@v2`, `raw` y `tracker`, `wasb@288x512`,
   `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` (la repetición de T-286). `wasb@576x1024` no tiene
@@ -3459,6 +3490,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el mismo PR que la registre. Entran en el plan del sprint 26 o, si el sprint sigue abierto, en la siguiente ampliación.
   **Plan del sprint 26 (PO, 2026-12-23):** ninguna de las cuatro tiene aún clave en `docs/harness/jira_map.json`, así que
   no entran. Mismo orden; con su clave, entran en la siguiente ampliación del sprint 26.
+  **Plan del sprint 27 (PO, 2026-12-23):** sigue igual: ninguna de las cuatro tiene clave. Mismo orden; con su clave, entran
+  en la siguiente ampliación del sprint 27.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
