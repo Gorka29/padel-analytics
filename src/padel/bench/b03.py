@@ -497,10 +497,14 @@ def diagnose_verdict(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     if not _empty(e32, control):
         sub = "A-desbordamiento" if (e16.get("nonfinite_values") or 0) > 0 else "A-precision"
         return {"case": sub, "cause": "Evaluación en FP16"}
-    if (e32.get("frames_ge_0_1") or 0) > 0 and (e32.get("frames_with_cand_ge_0_1") or 0) == 0:
+    cand = e32.get("frames_with_cand_ge_0_1")  # clave ausente o None: sin pruebas, no puede ser B
+    if (e32.get("frames_ge_0_1") or 0) > 0 and cand is not None and cand == 0:
         return {"case": "B", "cause": "La cabeza da confianza >= 0,1 pero la decodificación (NMS, cajas) la pierde"}
-    sub = "C-ema" if (m32 is not None and not _empty(m32, control)) else "C-modelo"
-    return {"case": sub, "cause": "El modelo de verdad se vacía"}
+    if m32 is None:  # sin la fila ckpt/modelo/FP32 no se distingue C-ema de C-modelo
+        return {"case": "C", "cause": "Se vacía el ckpt (EMA); sin la fila ckpt/modelo FP32 no se sabe si el modelo plano está sano"}
+    if not _empty(m32, control):
+        return {"case": "C-ema", "cause": "Se vacían los pesos EMA; el modelo plano está sano"}
+    return {"case": "C-modelo", "cause": "El modelo de verdad se vacía (también sin EMA)"}
 
 
 def test_pass_minutes(ms_mean: float, n_frames: int) -> float:

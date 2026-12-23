@@ -1577,8 +1577,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `1f95237e174b470fb8f73b2645d7f0ed`): 21 épocas, parada temprana, `val_collapse` `null`, mejor época 16 con F1@8 de
   validación 0,8839. Test (clip entero de `FinalM_1`, «clip entero, sin `labeled-range/v1`»): F1@8 raw 0,445 y con
   pelota 0,808; tracker 0,391 y 0,664 (WASB 288×512 0,524, TrackNetV2 0,523, TNbg 0,530 raw). YOLO queda por debajo de
-  los mapas de calor por precisión. Cifras y SHA-256 en `docs/progress/T-286.md`. Pendiente: leer la ficha
-  `weights.safetensors.card.json` en el PC y comprobar que `usage` es `research_only` (SC-E1); con eso, `[x]`.
+  los mapas de calor por precisión. Cifras y SHA-256 en `docs/progress/T-286.md`.
 - [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté

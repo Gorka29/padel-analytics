@@ -228,6 +228,19 @@ def test_sc_a4_vacia_es_menos_de_la_mitad_del_control():
     assert b03.diagnose_verdict(low)["case"] == "C-ema"
 
 
+def test_sc_a2_sin_prueba_de_candidatos_no_hay_b_ni_c_modelo_sin_fila():
+    e16 = _r("ckpt", "ema", "fp16", 0.0)
+    ausente = _r("ckpt", "ema", "fp32", 0.0, ge=40)
+    del ausente["frames_with_cand_ge_0_1"]
+    for e32 in (ausente, _r("ckpt", "ema", "fp32", 0.0, ge=40, cand=None)):
+        assert b03.diagnose_verdict(_rows(e16, e32, m32=0.6))["case"] == "C-ema"
+    v = b03.diagnose_verdict(_rows(e16, _r("ckpt", "ema", "fp32", 0.0, ge=40, cand=5), m32=0.6))
+    assert v["case"] == "C-ema" and "EMA" in v["cause"] and "sano" in v["cause"]
+    # fila ckpt/modelo FP32 ausente: ni C-ema ni C-modelo
+    sin_m32 = [r for r in _rows(e16, _r("ckpt", "ema", "fp32", 0.0, cand=5)) if (r["weights"], r["precision"]) != ("model", "fp32")]
+    assert b03.diagnose_verdict(sin_m32)["case"] == "C"
+
+
 def test_sc_a2_el_orden_de_la_regla_se_respeta():
     # cumple D y A (E16 no vacía): gana D aunque haya no finitos
     rows = _rows(_r("ckpt", "ema", "fp16", 0.5, nonfinite=3), _r("ckpt", "ema", "fp32", 0.8))
