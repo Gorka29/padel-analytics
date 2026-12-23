@@ -327,6 +327,98 @@ def test_remote_cmd_rejects_unsafe_tokens():
             runner.remote_cmd("mkdir", bad)
 
 
+# --- T-289 · SC-RP7: send-data --------------------------------------------------------------------------------------
+def _src(pc, body: bytes = b"pesos\x00\x01" * 1000) -> Path:
+    src = pc.tmp / "w.safetensors"
+    src.write_bytes(body)
+    return src
+
+
+def _send(pc, src: Path, dest: str = "b03/FM/wasb-576x1024/s0/weights.safetensors", **kw):
+    return pc.go("send-data", "--src", str(src), "--dest", dest, **kw)
+
+
+def _clean_output(pc, text: str) -> None:
+    for v in pc.values():
+        for variant in (v, v.replace("/", "\\"), v.upper(), v.lower()):
+            assert variant not in text, variant
+
+
+def _no_leftovers(pc) -> None:
+    assert not list(pc.data.rglob("*.part")) and not list(pc.dir.rglob("payload.bin"))
+    assert not any(pc.tmpdir.iterdir())
+
+
+def test_sc_rp7_send_data_bueno_llega_igual_byte_a_byte(pc):
+    src = _src(pc)
+    rc, out, err = _send(pc, src)
+    dest = pc.data / "b03/FM/wasb-576x1024/s0/weights.safetensors"
+    assert rc == 0, err
+    assert dest.read_bytes() == src.read_bytes()
+    assert [c["tool"] for c in pc.calls()] == ["ssh", "scp", "ssh"]
+    assert hashlib.sha256(src.read_bytes()).hexdigest() in out
+    _clean_output(pc, out + err)
+    _no_leftovers(pc)
+
+
+def test_sc_rp7_send_data_alterado_en_el_camino_sale_70_sin_dejar_nada(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_SCP_MODE", "corrupt")
+    rc, out, err = _send(pc, _src(pc))
+    assert rc == 70 and "alterado" in err
+    assert not list(pc.data.rglob("weights.safetensors*"))
+    _clean_output(pc, out + err)
+    _no_leftovers(pc)
+
+
+def test_sc_rp7_send_data_disco_lleno_sale_70_sin_dejar_nada(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_DISK_FULL", "1")
+    rc, out, err = _send(pc, _src(pc))
+    assert rc == 70 and "OSError" in err
+    assert not list(pc.data.rglob("weights.safetensors*"))
+    _clean_output(pc, out + err)
+    _no_leftovers(pc)
+
+
+@pytest.mark.parametrize("dest", ["../x", "a/../../x", "/etc/x", "C:\\x", "C:x", "\\\\srv\\x", ""])
+def test_sc_rp7_send_data_destino_malo_es_78_sin_ninguna_llamada(pc, dest):
+    rc, _, err = _send(pc, _src(pc), dest)
+    assert rc == 78 and "--dest" in err and pc.calls() == []
+
+
+@pytest.mark.parametrize("what", ["no_existe", "carpeta"])
+def test_sc_rp7_send_data_src_que_no_es_un_fichero_es_78_sin_ninguna_llamada(pc, what):
+    src = pc.tmp / "no" if what == "no_existe" else pc.tmp / "bin"
+    rc, _, err = _send(pc, src)
+    assert rc == 78 and "--src" in err and pc.calls() == []
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_sc_rp7_send_data_con_destino_que_ya_existe_nunca_sobrescribe(pc, same):
+    src = _src(pc)
+    dest = pc.data / "w.safetensors"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(src.read_bytes() if same else b"otro")
+    before = dest.stat().st_mtime_ns
+    rc, out, err = _send(pc, src, "w.safetensors")
+    assert dest.stat().st_mtime_ns == before and dest.read_bytes() == (src.read_bytes() if same else b"otro")
+    if same:
+        assert rc == 0 and "no se escribe" in out
+    else:
+        assert rc == 70 and "no se sobrescribe" in err
+    _clean_output(pc, out + err)
+    _no_leftovers(pc)
+
+
+def test_sc_rp7_send_data_con_el_cerrojo_tomado_es_75(pc):
+    pc.dir.mkdir()
+    with open(pc.dir / "agent.lock", "a+b") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rc, _, err = _send(pc, _src(pc))
+    assert rc == 75 and err.strip().splitlines()[-1] == "blocked: pc3080 ocupado con otro trabajo"
+    assert not (pc.data / "b03").exists()
+    _no_leftovers(pc)
+
+
 def test_scp_path_and_marker_nonce():
     assert runner.scp_path("C:\\a\\b") == "C:/a/b"
     n = "0123456789abcdef"
