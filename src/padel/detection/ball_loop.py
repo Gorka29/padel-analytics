@@ -72,6 +72,57 @@ def estimate_val_s(last_val_s: float | None, epoch_s: float, batches_done: int, 
     return n_val_batches * float(epoch_s) / batches_done
 
 
+CHUNK = 300  # fotogramas por trozo de la pasada de `predict` (12g)
+
+
+@dataclass
+class PassResult:
+    status: str  # "partial" | "complete"
+    cands: dict[int, Any] = field(default_factory=dict)
+    inferred: int = 0  # fotogramas inferidos en este proceso
+    seconds: float = 0.0  # tiempo de esos trozos
+
+
+def run_pass(
+    n: int, done: dict[int, Any], *, infer: Callable[[list[int]], dict[int, Any]],
+    save: Callable[[dict[int, Any]], None], clock: Callable[[], float] = time.monotonic, deadline: float | None = None,
+    chunk: int = CHUNK, save_every_s: float = SAVE_EVERY_S, reserve_s: float = RESERVE_S,
+    log: Callable[[str], None] | None = None,
+) -> PassResult:
+    """Una pasada por `n` fotogramas en trozos de `chunk`, saltando lo que ya trae `done` (12g).
+
+    `infer(frames)` devuelve `{fotograma: candidatos}` de los que faltan de un trozo. `save(cands)` escribe todo lo hecho:
+    se llama cada `save_every_s`, antes de salir por plazo (`ahora ≥ deadline − reserve_s`, código 10 del llamante) y al
+    acabar."""
+    res = PassResult("partial", dict(done))
+    last_save, unsaved = clock(), False
+
+    def flush() -> None:
+        nonlocal last_save, unsaved
+        if unsaved:
+            save(res.cands)
+            (log or _default_log)(f"guardado predict: {len(res.cands)}/{n} fotogramas")
+            last_save, unsaved = clock(), False
+
+    for c0 in range(0, n, chunk):
+        todo = [f for f in range(c0, min(n, c0 + chunk)) if f not in res.cands]
+        if not todo:
+            continue
+        if deadline is not None and clock() >= deadline - reserve_s:
+            flush()
+            return res
+        t0 = clock()
+        res.cands.update(infer(todo))
+        res.seconds += clock() - t0
+        res.inferred += len(todo)
+        unsaved = True
+        if clock() - last_save >= save_every_s:
+            flush()
+    flush()
+    res.status = "complete"
+    return res
+
+
 def fresh_progress() -> dict[str, Any]:
     return {"batch_in_epoch": 0, "losses": [], "epoch_s": 0.0}
 

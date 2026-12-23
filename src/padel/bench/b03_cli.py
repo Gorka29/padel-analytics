@@ -21,6 +21,7 @@ from padel.bench import env as envm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
 from padel.bench import stats as statsm
+from padel.detection import ball_models  # numpy; `torch` es perezoso dentro
 
 EXIT_BAD = 2
 OUTPUT_ENV = "GPUQ_OUTPUT_DIR"  # carpeta de salida que `gpuq` da a cada trabajo (RP2)
@@ -197,9 +198,12 @@ def score(a: argparse.Namespace) -> int:
             weights_bad.append(f"pesos: train_status declara {str(status.get('weights_sha256'))[:12]}, el fichero es {wsha[:12]}")
     else:
         weights_inc.append("pesos no comprobados frente a su ficha (sin --weights)")
-    latency = vram = None
+    latency = latency_scope = vram = None
     if (run / "latency.json").is_file():
-        latency = statsm.latency_summary(json.loads((run / "latency.json").read_text())["repetitions_ms"])
+        spec = ball_models.SPECS.get(a.model)
+        reps, latency_scope = b03.trim_latency(json.loads((run / "latency.json").read_text())["repetitions_ms"], n_test,
+                                               test_h.get("cuts", []), temporal=spec is None or spec.temporal)
+        latency = statsm.latency_summary(reps)
     if (run / "vram.json").is_file():
         vram = json.loads((run / "vram.json").read_text())
     facts = {
@@ -208,7 +212,7 @@ def score(a: argparse.Namespace) -> int:
                                                  "weights_sha256", "cache_sha256", "train_indices_sha256",
                                                  "mlflow_run_id", "seed", "wall_minutes", "status", "stop_reason", "host", "device",
                                                  "wall_cap_h", "wall_cap_default_h", "wall_cap_reason", "val_collapse", "ema")},
-        "latency_ms": latency, "vram_inference": vram,
+        "latency_ms": latency, "latency_scope": latency_scope, "vram_inference": vram,
         "gt": {"version": a.gt_version, "test_sha256": test_gt.sha256, "val_sha256": val_gt.sha256,
                "test_counts": test_gt.recount(int(test_h["n_frames"])), "val_counts": val_gt.recount(n_train)},
         "windows": {"test_without_window": int(sum(1 for f in range(int(test_h["n_frames"])) if test_c.get(f) is None)),

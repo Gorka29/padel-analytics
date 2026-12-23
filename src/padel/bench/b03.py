@@ -570,6 +570,20 @@ def epochs_in_cap(epoch_s_median: float, fold: str, model: str) -> int:
     return int(np.floor(wall_cap_h(fold, model) * 3600.0 / float(epoch_s_median) + 1e-9))
 
 
+LATENCY_FRAMES = 5400  # la latencia se mide siempre sobre los primeros 5 400 fotogramas (3 min a 30 fps; 12g)
+
+
+def trim_latency(repetitions: Sequence[Sequence[float]], n: int, cuts: Sequence[int] = (),
+                 temporal: bool = True) -> tuple[list[list[float]], str]:
+    """Recorta cada repetición a los fotogramas medidos de los primeros `LATENCY_FRAMES` (los que tienen ventana si el
+    modelo es `temporal`): así una latencia de clip completo (semilla 0) y una de 5 400 fotogramas se comparan igual.
+    Devuelve las repeticiones y el texto de `latency_scope`."""
+    first = min(int(n), LATENCY_FRAMES)
+    count = int(windows_ok(n, cuts)[:first].sum()) if temporal else first
+    return [list(r[:count]) for r in repetitions], (f"primeros {first} fotogramas, {count} medidos por repetición "
+                                                    "antes de descartar el calentamiento")
+
+
 def pass_fits(elapsed_s: float, frames_done: int, frames_total: int, remaining_s: float,
               margin: float = 1.10) -> tuple[bool, float]:
     """¿Cabe la pasada entera en `remaining_s`? Estimación `elapsed / hechos × total × margen` (función pura)."""
