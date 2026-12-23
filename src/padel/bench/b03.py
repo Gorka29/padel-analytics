@@ -570,6 +570,34 @@ def epochs_in_cap(epoch_s_median: float, fold: str, model: str) -> int:
     return int(np.floor(wall_cap_h(fold, model) * 3600.0 / float(epoch_s_median) + 1e-9))
 
 
+OVERFIT_F1 = 0.95  # umbral de SC-GPU2 (`f1@4px`); no se baja
+
+
+def overfit_verdict(row: dict[str, Any]) -> str:
+    """Primera causa que explica una fila de SC-GPU2 que no llega (tabla de T-289, en este orden). Sólo lee la fila; no
+    cambia `ok`.
+
+    `f1_4px_ideal`: mapa ideal decodificado; `err_t_px`/`err_prev_px`/`err_next_px`: error mediano al centro de `t`, `t−1`
+    y `t+1`; `f1_4px_bn_train`: con BatchNorm en modo entrenamiento; `diagnose.f1_4px`: tirada de 2 000 pasos; `n_pred` y
+    `n_windows`, `f1_8px`."""
+    def reaches(v: Any) -> bool:
+        return v is not None and v >= OVERFIT_F1
+
+    ideal = row.get("f1_4px_ideal")
+    if ideal is not None and ideal < OVERFIT_F1:
+        return "referencia"
+    now = row.get("err_t_px")
+    if now is not None and any(e is not None and e < now for e in (row.get("err_prev_px"), row.get("err_next_px"))):
+        return "desfase"
+    if reaches(row.get("f1_4px_bn_train")):
+        return "batchnorm"
+    if reaches((row.get("diagnose") or {}).get("f1_4px")):
+        return "convergencia"
+    if row.get("n_pred") is not None and row.get("n_pred") == row.get("n_windows") and reaches(row.get("f1_8px")):
+        return "localización"
+    return "sin explicar"
+
+
 LATENCY_FRAMES = 5400  # la latencia se mide siempre sobre los primeros 5 400 fotogramas (3 min a 30 fps; 12g)
 
 

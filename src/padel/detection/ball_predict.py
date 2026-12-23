@@ -231,7 +231,7 @@ def pick_device(want: str | None = None):
 
 def infer_indices(
     spec: Spec, net, cache: Cache, indices, *, batch: int = 8, device=None, workers: int = 0, amp: bool | None = None,
-    health: dict[str, Any] | None = None,
+    health: dict[str, Any] | None = None, bn_train: bool = False,
 ) -> dict[int, list[tuple[float, float, float]]]:
     """Candidatos de los fotogramas `indices` (ventana ya válida) con la red en modo evaluación, por lotes en orden.
     Con `health` (T-286) acumula por ventana los valores no finitos de la salida de la cabeza y su confianza máxima
@@ -245,6 +245,10 @@ def infer_indices(
                                      persistent_workers=False, collate_fn=_collate_infer)
     lb_orig = original_box(spec, cache.src_size)
     net.eval()
+    if bn_train:  # sólo para la autoprueba: estadísticos del lote en BatchNorm, el resto en evaluación
+        for m in net.modules():
+            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                m.train()
     out: dict[int, list] = {}
     for ts, x in dl:
         raw = forward_logits(spec, net, x.to(device, non_blocking=True), amp)

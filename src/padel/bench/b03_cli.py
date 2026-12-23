@@ -437,7 +437,9 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--data")
     s.add_argument("--device")
     s.add_argument("--only", action="append", help="escenario (SC-GPU1…4); repetible")
-    s.add_argument("--kind", action="append", choices=("wasb", "tracknetv2", "yolo"), help="modelos de SC-GPU2")
+    s.add_argument("--kind", action="append", choices=("wasb", "tracknetv2", "yolo"), help="familias de SC-GPU2 y SC-GPU4")
+    s.add_argument("--model", action="append", choices=list(ball_models.SPECS), help="candidatos de SC-GPU2; repetible")
+    s.add_argument("--diagnose", action="store_true", help="SC-GPU2: añade una tirada de 2 000 pasos que no cuenta")
     s.add_argument("--max-minutes", type=float)
     s.set_defaults(func=_gpu_cmd("ball_selftest", "cmd_selftest"))
 
