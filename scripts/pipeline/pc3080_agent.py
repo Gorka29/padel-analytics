@@ -282,9 +282,12 @@ def send_data(job: dict) -> None:
         raise Prepare("falta PC3080_DATA")
     data = Path(job["data"])
     rel = _safe_rel(job.get("dest", ""))
+    if str(job.get("dest", "")).replace("\\", "/").split("/")[-1] in ("", "."):
+        raise Prepare("dest tiene que ser el nombre de un fichero")
     target = data.joinpath(*rel.parts)
     want = job.get("sha256", "")
-    part = target.with_name(target.name + ".part")
+    # el temporal lleva el run_id: uno ajeno (de otra ejecución cortada) ni se toca ni bloquea este envío
+    part = target.with_name(f"{target.name}.{Path(job['run_dir']).name}.part")
     try:
         if target.exists():
             if target.is_file() and _hash_file(target)[0] == want:

@@ -367,6 +367,8 @@ def _data_rel(s: Session, dest: str) -> str:
 
 def _cmd_send_data(s: Session, a: argparse.Namespace) -> int:
     rel = _data_rel(s, a.dest)
+    if rel.split("/")[-1] in ("", "."):
+        raise Fail(EXIT_CONFIG, "--dest tiene que ser el nombre de un fichero")
     src = Path(a.src)
     if not src.is_file():
         raise Fail(EXIT_CONFIG, "--src tiene que ser un fichero que exista")

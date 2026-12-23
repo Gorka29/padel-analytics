@@ -409,6 +409,44 @@ def test_sc_rp7_send_data_con_destino_que_ya_existe_nunca_sobrescribe(pc, same):
     _no_leftovers(pc)
 
 
+@pytest.mark.parametrize("dest", [".", "x/", "a/.", "x\\"])
+def test_sc_rp7_send_data_destino_que_no_es_un_fichero_es_78_sin_ninguna_llamada(pc, dest):
+    rc, _, err = _send(pc, _src(pc), dest)
+    assert rc == 78 and "--dest" in err and pc.calls() == []
+
+
+@pytest.mark.parametrize("dest", ["../x", "a/../../x", "/etc/x", "C:\\x", ".", "x/", "a/.", "x\\"])
+def test_sc_rp7_send_data_del_agente_rechaza_el_destino_sin_escribir(tmp_path, dest):
+    spec_ = importlib.util.spec_from_file_location("pc3080_agent_t", REPO / "scripts" / "pipeline" / "pc3080_agent.py")
+    agent = importlib.util.module_from_spec(spec_)
+    spec_.loader.exec_module(agent)
+    run, data = tmp_path / "run", tmp_path / "data"
+    run.mkdir()
+    data.mkdir()
+    (run / agent.PAYLOAD).write_bytes(b"x")
+    job = {"data": str(data), "dest": dest, "run_dir": str(run), "sha256": hashlib.sha256(b"x").hexdigest()}
+    with pytest.raises(agent.Prepare):  # `main` lo convierte en código 70
+        agent.send_data(job)
+    assert list(data.iterdir()) == [] and sorted(p.name for p in tmp_path.iterdir()) == ["data", "run"]
+
+
+@pytest.mark.parametrize("mode", ["", "corrupt"])
+def test_sc_rp7_send_data_no_toca_un_part_ajeno(pc, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_SCP_MODE", mode)
+    pc.data.mkdir(parents=True)
+    other = pc.data / "w.safetensors.part"
+    other.write_bytes(b"de otra ejecucion")
+    src = _src(pc)
+    rc, _, err = _send(pc, src, "w.safetensors")
+    assert other.read_bytes() == b"de otra ejecucion"
+    assert list(pc.data.glob("*.part")) == [other]  # el propio se borra siempre
+    if mode:
+        assert rc == 70 and not (pc.data / "w.safetensors").exists()
+    else:
+        assert rc == 0, err
+        assert (pc.data / "w.safetensors").read_bytes() == src.read_bytes()
+
+
 def test_sc_rp7_send_data_con_el_cerrojo_tomado_es_75(pc):
     pc.dir.mkdir()
     with open(pc.dir / "agent.lock", "a+b") as held:
