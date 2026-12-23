@@ -1030,3 +1030,5 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
   `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
 - **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.
+
+> **Enmienda (T-286): YOLO se valida, se elige y se exporta sin EMA.** Con EMA, `yolo11s@1280` en FM se vació en las épocas 10 a 12 mientras los pesos del modelo seguían en 0,875 (`benchmarks/b03/diagnose_fm-yolo11s1280-s0.json`). Esto cambia la receta de YOLO de este ADR («su pérdida … y su EMA»); lo aprobó el usuario en el chat el 2026-12-22. `ball_loop.uses_ema(kind)` devuelve `False` para todos los tipos y `run_train` y el autotest sólo crean `ModelEMA` si devuelve `True`; el estado del entrenamiento, MLflow y la fila de `score` llevan `ema`. Cómo revertirla: que `uses_ema` devuelva `True` para YOLO.

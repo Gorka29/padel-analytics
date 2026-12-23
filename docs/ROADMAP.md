@@ -1510,7 +1510,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC-X7, SC-X8) → **T-289**; **12c** (`train` y `predict --split val` con el rango) se descarta: sin MF no cambia ningún
   índice, porque en FM se entrena y valida con `FinalF_1`, cuyo rango es el clip entero. **RP5** (`send-data`, SC-RP7)
   → T-289. El resto del criterio de T-140 no cambia.
-- [ ] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
+- [x] T-286 — B-03: la validación de `yolo11s@1280` se vacía tras épocas sanas; causa, arreglo y repetición en FM (deps: T-140) #gpu #data
   Alta (PO, 2026-12-21, decisión del usuario en el chat; incidencia SCRUM-171 creada con su visto bueno). En el sprint
   25 detrás de T-140. Depende de T-140 porque el código de entrenamiento de B-03 sólo existe en la rama
   `task/T-140-detector-pelota-b03`, sin mergear, y una tarea nueva no puede tocarlo ahí. Se ejecuta en `pc3080`
@@ -1572,6 +1572,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   persona. En cuanto T-140 esté `[x]` en `main`, es elegible con `--allow gpu,data`. (b) y (c) se prueban en el gate
   sin el PC; (a) y (d) necesitan `pc3080`. Partir (c) en otra tarea no adelanta nada: también toca código de esa rama
   y, además, necesitaría una clave de Jira.
+  **Estado (dev, 2026-12-23): `[x]`; (e) verificada: la ficha del PC dice `research_only`.** Causa: la EMA de Ultralytics (caso `C-ema`); el usuario aprobó
+  validar, elegir y exportar YOLO sin EMA. Repetición en `pc3080` (commit `e96c013`, run de MLflow
+  `1f95237e174b470fb8f73b2645d7f0ed`): 21 épocas, parada temprana, `val_collapse` `null`, mejor época 16 con F1@8 de
+  validación 0,8839. Test (clip entero de `FinalM_1`, «clip entero, sin `labeled-range/v1`»): F1@8 raw 0,445 y con
+  pelota 0,808; tracker 0,391 y 0,664 (WASB 288×512 0,524 raw, con JSON versionado; TrackNetV2 0,523 y TNbg 0,530 son cifras del encargo, sin JSON versionado en esta rama). YOLO queda por debajo de
+  los mapas de calor por precisión, en valor puntual: las cifras son provisionales (hueco en el GT de `FinalM_1`, que
+  repuntúa T-290) y la comparación con WASB no es concluyente (IC95 [0,335; 0,533] frente a [0,402; 0,621]). Cifras y SHA-256 en `docs/progress/T-286.md`.
+  **Sprint 26 (PO, 2026-12-23): se arrastra del sprint 25.** T-140 ya está en `[x]`. Está en curso en la rama local
+  `task/T-286-yolo-val-colapso` (leída en e96c013, sin PR): se sigue ahí, no se empieza otra. Su diseño pregunta al PO por
+  un hueco de (c): una época con F1 casi nulo pero no 0 (0,0128 en la 12) no queda señalada. **Decisión: el criterio de
+  (c) no cambia.** En la repetición de (d), el diario marca a mano, con su cifra, toda época con `val_f1_8px` menor que la
+  mitad del mejor valor anterior. Si aparece alguna, la nota de YOLO se da con ese aviso y el PO decide si se automatiza
+  en otra tarea.
 - [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
@@ -1692,6 +1705,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   fotogramas «sin etiqueta») queda anotado allí; T-289 no repite ni la repuntuación ni la nota.
   (e) ~~Repetir los entrenamientos MF~~: fuera del alcance (vuelta MF descartada). Gate verde sin relajar tests; ningún
   fotograma, recorte ni etiqueta por fotograma en el repo.
+  **Sprint 26 (PO, 2026-12-23): pasa del sprint 25, sin empezar, y va la primera.** El criterio no cambia. Dos avisos para
+  el TL: (1) T-286 está en curso en `task/T-286-yolo-val-colapso` y también toca `bench/b03.py` y `bench/b03_cli.py`: el
+  diseño dice cómo evitar el choque; T-290 no espera a T-286; (2) `pc3080` admite un trabajo a la vez: (a) y (b) no lo
+  necesitan, y si está ocupado (código 75) al traer las predicciones de (d), se espera, sin parar el trabajo en marcha.
 - [x] T-273 — Visor local de benchmark de detección: vídeo con la GT y la predicción fotograma a fotograma y lista de fallos (deps: T-053, T-137)
   Alta (PO, 2026-12-17, petición del usuario: prioridad a PT100; incidencia SCRUM-164 creada a petición del
   usuario). Sirve para mirar en qué falla el detector de T-140 y, con cajas, el de jugadores de B-01 (T-134). Se
@@ -3440,6 +3457,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y pueden ir en paralelo: T-281 en un módulo nuevo de `analytics`; T-279 en otro módulo nuevo y en `sim.py`; T-250
   y T-251 en el tracker y sus tests, y el TL decide si esas dos van en serie. Con su clave, cada una pasa a su línea con casilla en
   el mismo PR que la registre. Entran en el plan del sprint 26 o, si el sprint sigue abierto, en la siguiente ampliación.
+  **Plan del sprint 26 (PO, 2026-12-23):** ninguna de las cuatro tiene aún clave en `docs/harness/jira_map.json`, así que
+  no entran. Mismo orden; con su clave, entran en la siguiente ampliación del sprint 26.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de

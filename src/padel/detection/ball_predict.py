@@ -27,6 +27,7 @@ SRC_SIZE = (1920, 1080)
 YOLO_CONF = 0.05
 LATENCY_REPS = 3
 LATENCY_FRAMES_CUT = 5400  # 3 min a 30 fps
+EXIT_PARTIAL = 10
 CHUNK = 300  # fotogramas que se cargan a memoria (sin cronometrar) antes de medir la latencia
 
 
@@ -226,8 +227,11 @@ def pick_device(want: str | None = None):
 
 def infer_indices(
     spec: Spec, net, cache: Cache, indices, *, batch: int = 8, device=None, workers: int = 0, amp: bool | None = None,
+    health: dict[str, Any] | None = None,
 ) -> dict[int, list[tuple[float, float, float]]]:
-    """Candidatos de los fotogramas `indices` (ventana ya válida) con la red en modo evaluación, por lotes en orden."""
+    """Candidatos de los fotogramas `indices` (ventana ya válida) con la red en modo evaluación, por lotes en orden.
+    Con `health` (T-286) acumula por ventana los valores no finitos de la salida de la cabeza y su confianza máxima
+    (`b03.health_add`), más `frames_with_cand_ge_0_1` (ventanas con algún candidato decodificado de score ≥ 0,1)."""
     import torch
 
     device = device or pick_device()
@@ -239,9 +243,47 @@ def infer_indices(
     net.eval()
     out: dict[int, list] = {}
     for ts, x in dl:
-        res = decode_output(spec, forward_logits(spec, net, x.to(device, non_blocking=True), amp), lb_orig)
+        raw = forward_logits(spec, net, x.to(device, non_blocking=True), amp)
+        res = decode_output(spec, raw, lb_orig)
+        if health is not None:
+            _accumulate_health(health, spec, raw, res)
         out.update(zip(ts, res, strict=True))
     return out
+
+
+def head_health(spec: Spec, out) -> list[tuple[int, float | None, int | None]]:
+    """Por ventana del lote: `(no finitos en la salida decodificada, confianza máxima sobre finitos o None, no finitos en
+    las salidas crudas por nivel o None si el modelo no las devuelve)`. YOLO: canal de clase de `y`; mapas de calor:
+    sigmoide del mapa central."""
+    import torch
+
+    raw_nf = None
+    if spec.kind == "yolo":
+        y = out[0] if isinstance(out, (list, tuple)) else out
+        if isinstance(out, (list, tuple)) and len(out) > 1 and isinstance(out[1], (list, tuple)):
+            raw_nf = sum((~torch.isfinite(t.float())).flatten(1).sum(1) for t in out[1] if hasattr(t, "flatten"))
+        score = y.float()[:, 4]
+        nf = (~torch.isfinite(y.float())).flatten(1).sum(1)
+    else:
+        score = torch.sigmoid(out[:, 1].float())
+        nf = (~torch.isfinite(out.float())).flatten(1).sum(1)
+    fin = torch.isfinite(score)
+    top = torch.where(fin, score, torch.full_like(score, float("-inf"))).flatten(1).amax(1)
+    anyfin = fin.flatten(1).any(1)
+    res = []
+    for i in range(len(nf)):
+        res.append((int(nf[i]), float(top[i]) if bool(anyfin[i]) else None,
+                    None if raw_nf is None else int(raw_nf[i])))
+    return res
+
+
+def _accumulate_health(health: dict[str, Any], spec: Spec, raw, cands) -> None:
+    for (nf, top, raw_nf), c in zip(head_health(spec, raw), cands, strict=True):
+        b03.health_add(health, nf, top)
+        if raw_nf is not None:
+            health["nonfinite_raw"] = health.get("nonfinite_raw", 0) + raw_nf
+        if any(x[2] >= b03.HEALTH_SCORE for x in c):
+            health["frames_with_cand_ge_0_1"] = health.get("frames_with_cand_ge_0_1", 0) + 1
 
 
 def _collate_infer(items):
@@ -276,9 +318,17 @@ def best_f1(split: b03_result.Split, grid=VAL_GRID) -> dict[str, Any]:
 
 
 # --- latencia por fotograma real (paso 1, lote 1) --------------------------------------------------------------------
+class PassTooLong(Exception):
+    """La pasada de test no cabe en lo que queda de tanda (estimada tras el primer bloque; T-286)."""
+
+    def __init__(self, est_s: float, remaining_s: float):
+        super().__init__(f"estimada {est_s / 60:.0f} min, quedan {remaining_s / 60:.0f} min")
+        self.est_s, self.remaining_s = est_s, remaining_s
+
+
 def timed_pass(
     spec: Spec, net, cache: Cache, window: np.ndarray, *, device, amp: bool, limit: int | None = None,
-    deadline: float | None = None,
+    deadline: float | None = None, on_chunk=None,
 ) -> tuple[dict[int, list], list[float]]:
     """Un recorrido del clip con lote 1 y paso 1. Latencia por fotograma (ms): desde el fotograma ya en memoria hasta los
     candidatos (reescalado del que llega, normalización, forward, sincronización CUDA y decodificación); sin disco ni
@@ -294,8 +344,11 @@ def timed_pass(
     cands: dict[int, list] = {}
     lat: list[float] = []
     net.eval()
+    t_pass = time.monotonic()
     for c0 in range(0, n, CHUNK):
         c1 = min(n, c0 + CHUNK)
+        if on_chunk is not None and c0 > 0:
+            on_chunk(c0, time.monotonic() - t_pass)  # bloques ya hechos (el primero da la estimación)
         lo, hi = max(0, c0 - 1), min(cache.n_frames, c1 + 1)
         mem = {i: cache.read(i) for i in range(lo, hi)}  # sin cronometrar
         prepped: dict[int, np.ndarray] = {}
@@ -343,7 +396,20 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, deadline: float | Non
     if amp:
         torch.cuda.reset_peak_memory_stats()
     t0 = time.monotonic()
-    cands, lat0 = timed_pass(spec, net, cache, window, device=device, amp=amp, deadline=deadline)
+    checked = False
+
+    def early_check(done: int, elapsed_s: float) -> None:
+        """Con plazo, tras el primer bloque: si la pasada entera no cabe, falla pronto (`PassTooLong`, código 10)."""
+        nonlocal checked
+        if deadline is None or checked:
+            return
+        checked = True
+        remaining = deadline - time.monotonic()
+        fits, est = b03.pass_fits(elapsed_s, done, n, remaining)
+        if not fits:
+            raise PassTooLong(est, remaining)
+
+    cands, lat0 = timed_pass(spec, net, cache, window, device=device, amp=amp, deadline=deadline, on_chunk=early_check)
     t1 = time.monotonic() - t0
     budget = float("inf") if deadline is None else deadline - time.monotonic() - 60.0
     limit = None if budget > 2.1 * t1 else min(n, LATENCY_FRAMES_CUT)
@@ -397,7 +463,13 @@ def cmd_predict(a) -> int:
         cands = predict_val(spec, net, cache, device=device, workers=a.workers)
         name = "candidates_val.jsonl.gz"
     else:
-        cands, info = predict_test(spec, net, cache, device=device, deadline=deadline)
+        try:
+            cands, info = predict_test(spec, net, cache, device=device, deadline=deadline)
+        except PassTooLong as e:
+            need = int(np.ceil(e.est_s / 60.0)) + 15  # como `M_test` del diseño T-286: +15 min de arranque, caché y score
+            print(f"la pasada de test no cabe: estimada {e.est_s / 60:.0f} min, quedan {e.remaining_s / 60:.0f} min; "
+                  f"relanza en una tanda de >= {need} min")
+            return EXIT_PARTIAL
         bt._write_json(out / "latency.json", info["latency"])
         bt._write_json(out / "vram.json", info["vram"])
         name = "candidates_test.jsonl.gz"

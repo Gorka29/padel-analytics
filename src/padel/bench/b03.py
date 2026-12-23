@@ -297,8 +297,15 @@ def choose_thresholds(
 
     best = None
     for r in rows:  # ascendente: `>=` deja el más alto en empate
-        if r["f1"] is not None and (best is None or r["f1"] >= best["f1"]):
+        # Sólo cuentan umbrales con alguna predicción (`precision` None = tp + fp = 0): sin ellas el F1 es 0 en todos y
+        # el empate «el más alto» daba un 0,95 sin sentido (T-286).
+        if r["precision"] is not None and r["f1"] is not None and (best is None or r["f1"] >= best["f1"]):
             best = r
+    no_preds = None
+    if best is None and all(r["precision"] is None for r in rows):
+        any_row = rows[-1]  # sin predicciones todos los umbrales dan los mismos recuentos
+        no_preds = {"threshold": None, "reason": "ninguna predicción con ningún umbral", "best_precision": None,
+                    "precision": None, "recall": any_row["recall"], "f1": any_row["f1"]}
     best_precision = max((r["precision"] for r in rows if r["precision"] is not None), default=None)
 
     def unreachable():
@@ -312,7 +319,8 @@ def choose_thresholds(
         ):
             lax = r
     return {
-        "f1opt": pick(best) if best else {"threshold": None, "reason": "sin F1 medible", "best_precision": best_precision},
+        "f1opt": pick(best) if best else (no_preds or {"threshold": None, "reason": "sin F1 medible",
+                                                       "best_precision": best_precision}),
         "strict": pick(strict) if strict else unreachable(),
         "lax": pick(lax) if lax else unreachable(),
     }
@@ -483,3 +491,89 @@ def forecast(seconds_per_epoch: float | None, *, epochs_done: int = 0, spent_eur
             "epochs_predicted_with_overrun": over, "hours_remaining": round(hours, 4), "eur_remaining": cents / 100.0,
             "eur_total": total_cents / 100.0, "eur_total_with_overrun": total_over_cents / 100.0, "eur_if_max_epochs": full_cents / 100.0, "epochs_done": int(epochs_done),
             "spent_eur": float(spent_eur)}
+
+
+# --- T-286: salud de la cabeza, diagnóstico del colapso de validación y pasada de test ------------------------------
+HEALTH_SCORE = 0.1  # confianza mínima para contar un fotograma como «con algo»
+
+
+def health_add(health: dict[str, Any], nonfinite: int, max_score: float | None) -> None:
+    """Acumula una ventana: `nonfinite` valores no finitos en la salida de la cabeza y su confianza máxima. Un `max_score`
+    no finito (o `None`) no cuenta como máximo (`np.nan_to_num` prohibido: no se convierte en 0)."""
+    health["frames"] = health.get("frames", 0) + 1
+    health["nonfinite_values"] = health.get("nonfinite_values", 0) + int(nonfinite)
+    if nonfinite:
+        health["nonfinite_frames"] = health.get("nonfinite_frames", 0) + 1
+    if max_score is not None and np.isfinite(max_score):
+        m = float(max_score)
+        health["max_score"] = m if health.get("max_score") is None else max(health["max_score"], m)
+        if m >= HEALTH_SCORE:
+            health["frames_ge_0_1"] = health.get("frames_ge_0_1", 0) + 1
+
+
+def health_summary(health: dict[str, Any]) -> dict[str, Any]:
+    return {"frames": int(health.get("frames", 0)), "frames_ge_0_1": int(health.get("frames_ge_0_1", 0)),
+            "max_score": health.get("max_score"), "nonfinite_values": int(health.get("nonfinite_values", 0)),
+            "nonfinite_frames": int(health.get("nonfinite_frames", 0))}
+
+
+def _empty(row: dict[str, Any] | None, control: float = 0.0) -> bool:
+    """«Vacía»: F1 nulo o por debajo de la mitad del F1 de control (con control 0, F1 0)."""
+    if row is None or row.get("val_f1_8px") is None:
+        return True
+    f1 = float(row["val_f1_8px"])
+    return f1 == 0.0 or f1 < 0.5 * control
+
+
+def _find(rows: Sequence[dict[str, Any]], source: str, weights: str, precision: str) -> dict[str, Any] | None:
+    return next((r for r in rows if (r.get("source"), r.get("weights"), r.get("precision")) == (source, weights, precision)),
+                None)
+
+
+def diagnose_verdict(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Causa del colapso de validación según la regla fijada en el diseño T-286 (función pura, sólo mira la validación).
+
+    Cada fila lleva `source` (`best`/`ckpt`), `weights` (`ema`/`model`), `precision` (`fp16`/`fp32`), `val_f1_8px`,
+    `nonfinite_values`, `frames_ge_0_1` y `frames_with_cand_ge_0_1`. «Vacía» = `val_f1_8px` nulo, 0 o menor que la mitad del
+    de la fila de control `best`/EMA/FP16 (enmienda del 2026-12-22 tras G1). Orden: D, A, B, C."""
+    e16 = _find(rows, "ckpt", "ema", "fp16")
+    e32 = _find(rows, "ckpt", "ema", "fp32")
+    m32 = _find(rows, "ckpt", "model", "fp32")
+    if e16 is None or e32 is None:
+        raise ValueError("faltan las combinaciones ckpt/EMA en FP16 y FP32")
+    ctl = _find(rows, "best", "ema", "fp16")
+    control = float(ctl["val_f1_8px"]) if ctl is not None and ctl.get("val_f1_8px") is not None else 0.0
+    if not _empty(e16, control):
+        return {"case": "D", "cause": "El colapso no se reproduce fuera del entrenamiento"}
+    if not _empty(e32, control):
+        sub = "A-desbordamiento" if (e16.get("nonfinite_values") or 0) > 0 else "A-precision"
+        return {"case": sub, "cause": "Evaluación en FP16"}
+    cand = e32.get("frames_with_cand_ge_0_1")  # clave ausente o None: sin pruebas, no puede ser B
+    if (e32.get("frames_ge_0_1") or 0) > 0 and cand is not None and cand == 0:
+        return {"case": "B", "cause": "La cabeza da confianza >= 0,1 pero la decodificación (NMS, cajas) la pierde"}
+    if m32 is None:  # sin la fila ckpt/modelo/FP32 no se distingue C-ema de C-modelo
+        return {"case": "C", "cause": "Se vacía el ckpt (EMA); sin la fila ckpt/modelo FP32 no se sabe si el modelo plano está sano"}
+    if not _empty(m32, control):
+        return {"case": "C-ema", "cause": "Se vacían los pesos EMA; el modelo plano está sano"}
+    return {"case": "C-modelo", "cause": "El modelo de verdad se vacía (también sin EMA)"}
+
+
+def test_pass_minutes(ms_mean: float, n_frames: int) -> float:
+    """Minutos de una pasada de test con lote 1: `ms_mean × n_frames / 60 000`."""
+    return float(ms_mean) * int(n_frames) / 60000.0
+
+
+def epochs_in_cap(epoch_s_median: float, fold: str, model: str) -> int:
+    """Épocas enteras que caben en el tope de reloj de `(pliegue, modelo)`."""
+    if not (float(epoch_s_median) > 0.0 and np.isfinite(float(epoch_s_median))):
+        raise ValueError(f"segundos por época inválidos: {epoch_s_median!r}")
+    return int(np.floor(wall_cap_h(fold, model) * 3600.0 / float(epoch_s_median) + 1e-9))
+
+
+def pass_fits(elapsed_s: float, frames_done: int, frames_total: int, remaining_s: float,
+              margin: float = 1.10) -> tuple[bool, float]:
+    """¿Cabe la pasada entera en `remaining_s`? Estimación `elapsed / hechos × total × margen` (función pura)."""
+    if frames_done <= 0:
+        raise ValueError("sin fotogramas hechos no hay estimación")
+    est = float(elapsed_s) / frames_done * frames_total * margin
+    return est <= float(remaining_s), est

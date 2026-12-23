@@ -178,7 +178,7 @@ def test_los_planes_coinciden_con_make_plans():
     spec.loader.exec_module(mod)
     for name, doc in mod.all_plans().items():
         assert json.loads((PLANS / f"{name}.json").read_text(encoding="utf-8")) == doc, name
-    assert set(mod.all_plans()) == {"fm", "mf", "fm-runpod", "fm-w576-eval"}
+    assert set(mod.all_plans()) == {"fm", "mf", "fm-runpod", "fm-w576-eval", "t286-diag"}
 
 
 # --- SC-RP2 --------------------------------------------------------------------------------------------------------
