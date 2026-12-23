@@ -222,14 +222,24 @@ def score(a: argparse.Namespace) -> int:
             weights_bad.append(f"pesos: train_status declara {str(status.get('weights_sha256'))[:12]}, el fichero es {wsha[:12]}")
     else:
         weights_inc.append("pesos no comprobados frente a su ficha (sin --weights)")
+    def measured(path: Path) -> dict[str, Any]:
+        """`latency.json` o `vram.json`; si declara otros candidatos que los que se puntúan, no se puntúa (R-c). Sin el
+        campo es un fichero anterior."""
+        doc = json.loads(path.read_text())
+        other = doc.get("candidates_sha256")
+        if other is not None and other != test_sha:
+            raise ValueError(f"{path.name} se midió con otros candidatos de test ({str(other)[:12]} ≠ {test_sha[:12]}): "
+                             "no se puntúa")
+        return doc
+
     latency = latency_scope = vram = None
     if latency_path is not None:
         spec = ball_models.SPECS.get(a.model)
-        reps, latency_scope = b03.trim_latency(json.loads(latency_path.read_text())["repetitions_ms"], n_test,
+        reps, latency_scope = b03.trim_latency(measured(latency_path)["repetitions_ms"], n_test,
                                                test_h.get("cuts", []), temporal=spec is None or spec.temporal)
         latency = statsm.latency_summary(reps)
     if vram_path is not None:
-        vram = json.loads(vram_path.read_text())
+        vram = measured(vram_path)
     facts = {
         "fold": a.fold, "validation": {"blocks": status["val_blocks"], "indices_sha256": status["val_indices_sha256"]},
         "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",

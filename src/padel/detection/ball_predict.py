@@ -7,6 +7,7 @@ entrenamiento (caché, ventanas, entrada de la red) viven aquí: `ball_train` la
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import warnings
@@ -79,8 +80,6 @@ class Cache:
         return None if p is None else cv2.imread(str(p), cv2.IMREAD_COLOR)
 
     def sha256(self) -> str:
-        import hashlib
-
         return hashlib.sha256((self.dir / "index.json").read_bytes()).hexdigest()
 
 
@@ -389,6 +388,18 @@ def predict_val(spec: Spec, net, cache: Cache, *, batch: int = 16, device=None, 
     return {f: (done.get(f) if window[f] else None) for f in want}
 
 
+def code_sha256(root: Path | None = None) -> str:
+    """SHA-256 de los `*.py` del paquete `padel` instalado (ruta relativa y contenido, ordenados por ruta). Cambia con
+    cualquier cambio de código, también sin commit, y no con un diario (R-c, T-289)."""
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    h = hashlib.sha256()
+    for rel, path in sorted((p.relative_to(root).as_posix(), p) for p in root.rglob("*.py")):
+        data = path.read_bytes()
+        h.update(f"{rel}\0{len(data)}\0".encode())
+        h.update(data)
+    return h.hexdigest()
+
+
 def load_part(part: Path, header: dict[str, Any]) -> dict[int, list | None]:
     """Candidatos guardados por una pasada anterior. Otra cabecera (pesos, vídeo, clip, cortes…) o un fichero ilegible →
     `{}`: se empieza de cero."""
@@ -409,7 +420,12 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any
                  deadline: float | None = None) -> tuple[dict[int, list], dict]:
     """Candidatos del clip de test (lote 1, paso 1), reanudables por trozos desde `part`, y después la latencia: 3
     repeticiones de los primeros 5 400 fotogramas, seguidas y en este proceso, y la VRAM pico. Sin tiempo para acabar
-    → `PassPartial` con lo hecho ya guardado."""
+    → `PassPartial` con lo hecho ya guardado.
+
+    La cabecera de `part` es `header` más `code_sha256` y `cache_sha256`: otro código u otra caché empiezan de cero, otro
+    commit con el mismo código no (R-c). `info["stamp"]` lleva esas huellas y la de los pesos."""
+    stamp = {"weights_sha256": header["weights_sha256"], "code_sha256": code_sha256(), "cache_sha256": cache.sha256()}
+    part_header = {**header, "code_sha256": stamp["code_sha256"], "cache_sha256": stamp["cache_sha256"]}
     n = cache.n_frames
     amp = device.type == "cuda"
     window = b03.windows_ok(n, cache.cuts) if spec.temporal else np.ones(n, dtype=bool)
@@ -422,8 +438,8 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any
         return timed_pass(spec, net, cache, window, device=device, amp=amp, **kw)
 
     res = ball_loop.run_pass(
-        n, load_part(part, header), infer=lambda fr: pass_(start=fr[0], limit=fr[-1] + 1)[0],
-        save=lambda c: st_io.write_atomic(part, b03_result.dump_candidates(header, c)), clock=time.monotonic,
+        n, load_part(part, part_header), infer=lambda fr: pass_(start=fr[0], limit=fr[-1] + 1)[0],
+        save=lambda c: st_io.write_atomic(part, b03_result.dump_candidates(part_header, c)), clock=time.monotonic,
         deadline=deadline)
     if res.status != "complete":
         raise PassPartial(f"pasada de test a medias: {len(res.cands)}/{n} fotogramas guardados; relanza el mismo plan")
@@ -468,6 +484,7 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any
     if amp:
         peak = torch.cuda.max_memory_allocated() / 2**20
     info = {
+        "stamp": stamp,
         "latency": {"repetitions_ms": [[round(x, 4) for x in r] for r in reps], "scope": f"primeros {limit} fotogramas",
                     "unit": "ms por fotograma real, lote 1, paso 1, sin disco ni decodificación de vídeo",
                     "nondeterministic_frames": nondet, "frames_in_pass": len(reps[0])},
@@ -511,11 +528,13 @@ def cmd_predict(a) -> int:
         except PassPartial as e:
             print(f"predict test {spec.name}: {e}")
             return EXIT_PARTIAL
-        for folder in (out, mdir):
-            bt._write_json(folder / "latency.json", info["latency"])
-            bt._write_json(folder / "vram.json", info["vram"])
         name = "candidates_test.jsonl.gz"
     data = r.dump_candidates(header, cands)
+    if a.split == "test":  # `latency.json` y `vram.json` quedan atados a estos candidatos: `score` lo comprueba
+        stamp = {**info["stamp"], "candidates_sha256": hashlib.sha256(data).hexdigest()}
+        for folder in (out, mdir):
+            bt._write_json(folder / "latency.json", {**info["latency"], **stamp})
+            bt._write_json(folder / "vram.json", {**info["vram"], **stamp})
     for folder in (out, mdir):  # `candidates_test`, el último: su presencia en la carpeta del modelo cierra la copia
         st_io.write_atomic(folder / name, data)
     if a.split == "test":

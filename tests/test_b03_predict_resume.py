@@ -4,6 +4,7 @@ pelota sale de `padel.sim`."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import types
 from pathlib import Path
@@ -62,8 +63,6 @@ class Bench:
                 for k, (f, p) in enumerate((f, p) for f, p in enumerate(self.pts) if p is not None)]
         self.gt.write_text(json.dumps({"images": images, "annotations": anns, "categories": [{"id": 1, "name": "Ball"}]}))
         self.gtc = tmp / "gtc.json"
-        import hashlib
-
         self.gtc.write_text(json.dumps({"passed": True, "video_sha256": "b" * 64,
                                         "gt_sha256": hashlib.sha256(self.gt.read_bytes()).hexdigest()}))
         self.mdir = ball_train.model_dir(self.data, "FM", ball_models.get_spec(MODEL), 0)
@@ -155,11 +154,16 @@ def test_sc_x7_sin_medida_propia_la_latencia_que_no_cabe_para_tras_el_primer_tro
     assert bench.t - t0 == 60.0 and len(bench.cands_calls) == N and bench.part.is_file()
 
 
-@pytest.mark.parametrize("case", ["otros_pesos", "ilegible"])
-def test_sc_x7_part_de_otra_ejecucion_o_ilegible_empieza_de_cero(bench, tmp_path, case):
+@pytest.mark.parametrize("case", ["otros_pesos", "otro_codigo", "otra_cache", "ilegible"])
+def test_sc_x7_part_de_otra_ejecucion_o_ilegible_empieza_de_cero(bench, tmp_path, monkeypatch, case):
     assert bench.predict(5) == 10
     if case == "otros_pesos":
         bench.wsha = "2" * 64
+    elif case == "otro_codigo":
+        monkeypatch.setattr(bp, "code_sha256", lambda: "d" * 64)
+    elif case == "otra_cache":
+        idx = bench.data / "b03" / "cache" / "M" / "index.json"
+        idx.write_text(json.dumps({**json.loads(idx.read_text()), "bg_every": 9}))
     else:
         bench.part.write_bytes(b"no es gzip")
     bench.cands_calls.clear()
@@ -167,6 +171,45 @@ def test_sc_x7_part_de_otra_ejecucion_o_ilegible_empieza_de_cero(bench, tmp_path
     assert bench.cands_calls == list(range(N))
     head, cands = b03_result.parse_candidates(bench.final())
     assert head["weights_sha256"] == bench.wsha and len(cands) == N
+
+
+def test_sc_x7_con_solo_otro_commit_reanuda_y_el_fichero_final_no_lleva_las_claves_nuevas(bench, tmp_path, monkeypatch):
+    ref = _seguido(bench, tmp_path)
+    monkeypatch.setattr(ball_train, "git_commit", lambda: "a" * 40)
+    assert bench.predict(5) == 10
+    head = b03_result.read_candidates(bench.part)[0]
+    assert head["code_sha256"] == bp.code_sha256() and head["cache_sha256"] == bp.Cache.load(bench.data, "M").sha256()
+    monkeypatch.setattr(ball_train, "git_commit", lambda: "b" * 40)
+    bench.cands_calls.clear()
+    assert bench.predict(200) == 0
+    assert bench.cands_calls == list(range(1200, N))
+    assert bench.final() == ref
+    assert not {"code_sha256", "cache_sha256"} & set(b03_result.parse_candidates(ref)[0])
+
+
+def test_code_sha256_cambia_con_el_codigo_y_no_con_otros_ficheros(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "sub" / "b.py").write_text("y = 2\n")
+    one = bp.code_sha256(tmp_path)
+    (tmp_path / "diario.md").write_text("nada")
+    assert bp.code_sha256(tmp_path) == one
+    (tmp_path / "sub" / "b.py").write_text("y = 3\n")
+    two = bp.code_sha256(tmp_path)
+    assert two != one
+    (tmp_path / "sub" / "b.py").rename(tmp_path / "sub" / "c.py")
+    assert bp.code_sha256(tmp_path) != two
+
+
+def test_sc_x9_latency_y_vram_llevan_las_huellas_de_la_misma_ejecucion(bench):
+    assert bench.predict(None) == 0
+    want = {"weights_sha256": bench.wsha, "code_sha256": bp.code_sha256(),
+            "cache_sha256": bp.Cache.load(bench.data, "M").sha256(),
+            "candidates_sha256": hashlib.sha256(bench.final()).hexdigest()}
+    for folder in (bench.out, bench.mdir):
+        for name in ("latency.json", "vram.json"):
+            doc = json.loads((folder / name).read_text())
+            assert {k: doc[k] for k in want} == want, name
 
 
 def test_sc_x7_run_pass_guarda_cada_600_s_y_al_acabar():
@@ -206,8 +249,6 @@ def test_sc_x8_latencia_de_clip_completo_y_de_5400_dan_lo_mismo(score_env, tmp_p
     anns = [{"id": k + 1, "image_id": f + 1, "category_id": 1, "bbox": [p[0] - 5, p[1] - 5, 10, 10]}
             for k, (f, p) in enumerate((f, p) for f, p in enumerate(pts) if p is not None)]
     gt_path.write_text(json.dumps({"images": images, "annotations": anns, "categories": [{"id": 1, "name": "Ball"}]}))
-    import hashlib
-
     gtc = score_env.tmp / "gtc_M.json"
     gtc.write_text(json.dumps({**json.loads(gtc.read_text()),
                                "gt_sha256": hashlib.sha256(gt_path.read_bytes()).hexdigest()}))
@@ -240,3 +281,17 @@ def test_sc_x6_k1_predict_con_10_deja_la_tanda_pendiente_y_al_relanzar_termina(t
     code2, summary2, _ = run(tmp_path, again, plan)
     assert code2 == 0 and [r["status"] for r in summary2["steps"]] == ["done", "done", "done"]
     assert all("--resume" not in c["args"] for c in again.calls)
+
+
+@pytest.mark.parametrize("which", ["latency.json", "vram.json"])
+def test_sc_x9_score_compara_los_candidatos_de_latencia_y_vram(score_env, tmp_path, which):  # noqa: F811
+    two_scores(score_env.run / "candidates_val.jsonl.gz")
+    two_scores(score_env.run / "candidates_test.jsonl.gz")
+    good = hashlib.sha256((score_env.run / "candidates_test.jsonl.gz").read_bytes()).hexdigest()
+    body = {"latency.json": {"repetitions_ms": [[1000.0] * 300] * 3}, "vram.json": {"peak_mb": 1.0}}[which]
+    for case, extra, code in (("otro", {"candidates_sha256": "e" * 64}, 2), ("igual", {"candidates_sha256": good}, 0),
+                              ("sin", {}, 0)):
+        (score_env.run / which).write_text(json.dumps({**body, **extra}))
+        out = tmp_path / case
+        assert cli.main(_argv(score_env, out)) == code, case
+        assert bool(list(out.glob("*.json"))) is (code == 0), case
