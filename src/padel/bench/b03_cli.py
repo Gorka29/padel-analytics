@@ -440,6 +440,11 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--workers", type=int, default=4)
     r.set_defaults(func=_gpu_cmd("ball_predict", "cmd_predict"))
+    cr = sub.add_parser("check-resume", help="¿`predict` de test cortado y reanudado da lo mismo que seguido? (T-292 (g); "
+                                              "sólo lee la carpeta del modelo)")
+    common(cr, "model", "fold", "clip", "gt", "gt-check", "data", "out")
+    cr.add_argument("--seed", type=int, default=0)
+    cr.set_defaults(func=_gpu_cmd("ball_resume_check", "cmd_check_resume"))
     dg = sub.add_parser("diagnose", help="T-286: ¿por qué se vacía la validación? seis combinaciones modelo/EMA × FP16/FP32 "
                                          "sobre la validación del partido de entrenamiento (sólo lee)")
     common(dg, "model", "fold", "clip", "gt", "gt-check", "data", "out", "test-clip")

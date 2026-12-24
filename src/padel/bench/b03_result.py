@@ -11,6 +11,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,61 @@ def read_candidates(path: str | Path) -> tuple[dict[str, Any], dict[int, list | 
     raw = Path(path).read_bytes()
     header, cands = parse_candidates(raw)
     return header, cands, hashlib.sha256(raw).hexdigest()
+
+
+# --- comparar dos pasadas (T-292 (g)) -----------------------------------------------------------------------------
+TOL_UNITS = 10  # 1e-3 en unidades de 1e-4: los ficheros guardan 4 decimales y así 0,001 exacto pasa
+
+
+def _candidate_lines(data: bytes) -> tuple[dict[int, list | None], int]:
+    """`{fotograma: candidatos}` y las líneas repetidas (`parse_candidates` se queda con la última sin avisar)."""
+    lines = gzip.decompress(data).decode("utf-8").splitlines()
+    head = json.loads(lines[0]) if lines else {}
+    if head.get("schema") != CAND_SCHEMA:
+        raise ValueError(f"candidatos: schema desconocido {head.get('schema')!r}")
+    out: dict[int, list | None] = {}
+    repeated = 0
+    for ln in lines[1:]:
+        r = json.loads(ln)
+        frame = int(r["frame"])
+        repeated += frame in out
+        out[frame] = r["c"]
+    return out, repeated
+
+
+def compare_candidates(a: bytes, b: bytes, n: int) -> dict[str, Any]:
+    """¿Los dos ficheros de candidatos dicen lo mismo de los fotogramas `0…n−1`? Sólo recuentos: líneas repetidas,
+    ausentes y sobrantes (sumados los dos ficheros), `null` frente a lista, distinto número de candidatos, fotogramas
+    con valores no finitos, fotogramas por encima de 1e-3 y diferencia máxima en `u`, `v` y `score`."""
+    (ca, ra), (cb, rb) = _candidate_lines(a), _candidate_lines(b)
+    want = set(range(n))
+    out: dict[str, Any] = {
+        "frames": n, "tolerance": TOL_UNITS / 1e4, "repeated": ra + rb,
+        "missing": len(want - set(ca)) + len(want - set(cb)), "extra": len(set(ca) - want) + len(set(cb) - want),
+        "null_mismatch": 0, "count_mismatch": 0, "nonfinite": 0, "over_tol": 0}
+    worst = [0, 0, 0]
+    for f in sorted(set(ca) | set(cb)):
+        x, y = ca.get(f), cb.get(f)
+        finite = all(math.isfinite(v) for c in (x, y) for cand in c or [] for v in cand)
+        out["nonfinite"] += not finite
+        if f not in ca or f not in cb:
+            continue
+        if (x is None) != (y is None):
+            out["null_mismatch"] += 1
+        elif x is not None and len(x) != len(y):
+            out["count_mismatch"] += 1
+        elif x is not None and finite:
+            over = False
+            for p, q in zip(x, y, strict=True):
+                for k, (u, v) in enumerate(zip(p, q, strict=True)):
+                    d = abs(round(u * 1e4) - round(v * 1e4))
+                    worst[k] = max(worst[k], d)
+                    over |= d > TOL_UNITS
+            out["over_tol"] += over
+    out["max_abs_diff"] = dict(zip(("u", "v", "score"), (w / 1e4 for w in worst), strict=True))
+    out["ok"] = not any(out[k] for k in ("repeated", "missing", "extra", "null_mismatch", "count_mismatch", "nonfinite",
+                                         "over_tol"))
+    return out
 
 
 # --- puntuación ---------------------------------------------------------------------------------------------------

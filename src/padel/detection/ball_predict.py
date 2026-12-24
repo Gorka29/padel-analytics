@@ -438,7 +438,7 @@ def part_header_of(header: dict[str, Any], cache: Cache, device) -> dict[str, An
 
 def resumable_pass(
     spec: Spec, net, cache: Cache, window: np.ndarray, *, device, amp: bool, part_header: dict[str, Any], part: Path,
-    deadline: float | None = None, stop_after: int | None = None,
+    deadline: float | None = None, stop_after: int | None = None, chunk: int = ball_loop.CHUNK,
 ) -> ball_loop.PassResult:
     """El tramo reanudable de la pasada de test (lote 1, paso 1): sigue desde `part` si su cabecera es `part_header` y va
     guardando ahí. Lo usan `predict_test` y `check-resume`."""
@@ -446,7 +446,7 @@ def resumable_pass(
         cache.n_frames, load_part(part, part_header),
         infer=lambda fr: timed_pass(spec, net, cache, window, device=device, amp=amp, start=fr[0], limit=fr[-1] + 1)[0],
         save=lambda c: st_io.write_atomic(part, b03_result.dump_candidates(part_header, c)), clock=time.monotonic,
-        deadline=deadline, stop_after=stop_after)
+        deadline=deadline, stop_after=stop_after, chunk=chunk)
 
 
 def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any], part: Path,
