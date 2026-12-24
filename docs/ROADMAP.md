@@ -1762,10 +1762,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     - CPU, en el gate: la cabecera del `.part` lleva el dispositivo y las versiones de torch y CUDA. Con cualquiera de los
       tres distinto, `predict` avisa y empieza de cero, como ya hace con otros pesos.
     - GPU, en `pc3080`: una predicción cortada y reanudada da los mismos candidatos por fotograma que otra seguida, sin
-      fotogramas repetidos ni ausentes. Si no son iguales, el diario da la diferencia, y también la que hay entre dos
-      seguidas, y el TL lo devuelve al PO.
+      fotogramas repetidos ni ausentes. «Los mismos»: igual número de candidatos en cada fotograma y diferencia ≤ 1e-3 en
+      `u`, `v` y `score`, en todos los fotogramas. Es la tolerancia que ya usa `_same` en `ball_predict.py`; no se afloja.
+      Si no se cumple, el diario da la diferencia, y también la que hay entre dos seguidas, y el TL lo devuelve al PO.
+    - No es condición de (d) para entrenar: los pesos no dependen de `predict_test`. Si la prueba en GPU no pasa, la
+      semilla 1 se puede entrenar mientras decide el PO (con (c), (e) y (f) cumplidos), pero no se puntúa ni se publica su
+      nota hasta que el PO lo resuelva por escrito en esta ficha.
     (h) **Si L1 falla en (f), el diario dice qué notas de semilla 0 toca:** las de los modelos entrenados con reanudaciones.
-    Según la revisión del PR #245, `wasb@288x512` y, deducido de su duración, `wasb@576x1024`.
+    Según la revisión del PR #245, `wasb@288x512` y, deducido de su duración, `wasb@576x1024`. En `tracknetv2@288x512` y
+    `tracknetv2bg@288x512` no consta si las hubo (faltan resúmenes de tanda entre t4 y t5): el diario lo dice así y no los
+    da por no afectados, salvo que aparezca la evidencia. `yolo11s@1280` se entrenó en una sola tanda (t5).
     Las notas LOW están en los comentarios del PR #245 y, en parte, en el diario de T-289. El TL las reparte en el diseño;
     no cambian este criterio.
     **Orden:** primero la parte de CPU de (a), (f) y (g), que no espera ni a `pc3080` ni a RunPod; después (c), L1 y la GPU
