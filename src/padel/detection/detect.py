@@ -239,6 +239,9 @@ def detect_video(source: str | Path, out: str | Path, players: PlayerDetector,
         raise ValueError(f"la salida es el propio vídeo de origen: {out}")
     with VideoReader(source, pixel_format=players.pixel_format) as reader:
         info = reader.info
+        if not reader.end_checkable:  # antes de gastar GPU
+            raise VideoError(f"no se puede comprobar si el vídeo está completo ({info.source}): se "
+                             f"admiten MP4/MOV, Matroska y AVI con el índice cerrado")
         if info.avg_fps is not None and info.avg_fps != info.fps:
             warnings.warn(f"fps medio {float(info.avg_fps):.3f} distinto de {float(info.fps):.3f} "
                           f"({info.source}): el tiempo es nominal", stacklevel=2)

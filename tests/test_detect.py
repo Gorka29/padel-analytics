@@ -543,7 +543,7 @@ def fake_reader(monkeypatch, tmp_path, **env) -> Path:
     monkeypatch.setattr(dt, "VideoReader", functools.partial(
         VideoReader, ffmpeg=str(FAKES / "fake_ffmpeg.py"), ffprobe=str(FAKES / "fake_ffprobe.py")))
     source = tmp_path / "falso.mp4"
-    source.write_bytes(b"x")
+    source.write_bytes(b"\x00\x00\x00\x08ftyp")  # MP4 entero de una sola caja vacía
     return source
 
 
@@ -577,6 +577,124 @@ def test_sc7_fichero_cortado(tmp_path, suffix, options):
     assert f"cortado tras el fotograma {n - 1}" in str(error)
     assert cut.name in str(error)
     assert "partial file" in str(error) or "File ended prematurely" in str(error)
+
+
+# SC7b, SC7c, SC7d
+
+CONTAINERS = {
+    "faststart": ("mp4", ["-movflags", "+faststart"]),
+    "fragmentado": ("mp4", ["-movflags", "+frag_keyframe+empty_moov"]),
+    "avi": ("avi", []),
+}
+CUTS = (0.40, 0.55, 0.70, 0.85, "paquete")
+
+
+def gen_av_video(path: Path | str, options: list[str], stdout=None) -> None:
+    """`testsrc` 320x180 a 25 fps, 6 s, GOP de 25 y audio AAC."""
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         "testsrc=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=sample_rate=44100", "-t", "6",
+         "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac",
+         *options, str(path)],
+        check=True, stdout=stdout,
+    )
+
+
+def packet_end(path: Path, fraction: float) -> int:
+    """Final (`pos + size`) del paquete de vídeo que acaba más cerca de `fraction` del fichero."""
+    raw = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pos,size",
+         "-of", "json", str(path)], check=True, capture_output=True, text=True).stdout
+    target = fraction * path.stat().st_size
+    ends = [int(p["pos"]) + int(p["size"]) for p in json.loads(raw)["packets"]]
+    return min(ends, key=lambda end: abs(end - target))
+
+
+@pytest.fixture(scope="module")
+def av_videos(tmp_path_factory):
+    require_ffmpeg()
+    d = tmp_path_factory.mktemp("av")
+    videos = {}
+    for name, (suffix, options) in CONTAINERS.items():
+        videos[name] = d / f"{name}.{suffix}"
+        gen_av_video(videos[name], options)
+    return videos
+
+
+@pytest.mark.filterwarnings("ignore:fps medio")  # el MP4 fragmentado declara otro fps medio
+@pytest.mark.parametrize("name", CONTAINERS)
+def test_sc7b_fichero_entero(av_videos, tmp_path, name):
+    with VideoReader(av_videos[name]) as r:
+        assert r.end_checkable
+        assert len(list(r)) == 150
+        assert r.truncated is False
+    assert detect_video(av_videos[name], tmp_path / "d.jsonl", NoPlayers()) == 150
+
+
+@pytest.mark.filterwarnings("ignore:fps medio")
+@pytest.mark.parametrize("cut_at", CUTS)
+@pytest.mark.parametrize("name", CONTAINERS)
+def test_sc7b_fichero_cortado(av_videos, tmp_path, name, cut_at):
+    whole = av_videos[name]
+    data = whole.read_bytes()
+    size = packet_end(whole, 0.60) if cut_at == "paquete" else int(len(data) * cut_at)
+    cut = tmp_path / f"cortado{whole.suffix}"
+    cut.write_bytes(data[:size])
+    with VideoReader(cut) as r:
+        n = len(list(r))
+    assert 0 < n < 150
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(out, lambda: detect_video(cut, out, NoPlayers()), VideoError)
+    assert f"cortado tras el fotograma {n - 1} " in str(error)
+    assert cut.name in str(error)
+
+
+UNCHECKABLE = {
+    "flv": ("v.flv", ["-f", "flv"]),
+    "mpegts": ("v.ts", ["-f", "mpegts"]),
+    "avi-por-tuberia": ("v.avi", ["-f", "avi"]),
+    "mpegts-llamado-mp4": ("v.mp4", ["-f", "mpegts"]),
+}
+
+
+@pytest.mark.parametrize("name", UNCHECKABLE)
+def test_sc7c_final_no_comprobable(tmp_path, name):
+    require_ffmpeg()
+    filename, options = UNCHECKABLE[name]
+    video = tmp_path / filename
+    if name == "avi-por-tuberia":
+        with video.open("wb") as f:
+            gen_av_video("-", options, stdout=f)
+    else:
+        gen_av_video(video, options)
+    with VideoReader(video) as r:
+        assert r.end_checkable is False
+        assert len(list(r)) > 0
+
+    calls = []
+
+    class Counted(NoPlayers):
+        def detect(self, frames):
+            calls.append(len(frames))
+            return super().detect(frames)
+
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(out, lambda: detect_video(video, out, Counted()), VideoError)
+    assert "no se puede comprobar" in str(error)
+    assert filename in str(error)
+    assert calls == []
+
+
+def test_sc7d_lista_de_edicion_se_admite(av_videos, tmp_path):
+    trimmed = tmp_path / "recortado.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", "1.5", "-i",
+         str(av_videos["faststart"]), "-c", "copy", str(trimmed)], check=True)
+    with VideoReader(trimmed) as r:
+        assert r.end_checkable
+        n = len(list(r))
+        assert r.truncated is False
+    assert detect_video(trimmed, tmp_path / "d.jsonl", NoPlayers()) == n > 0
 
 
 # SC8
