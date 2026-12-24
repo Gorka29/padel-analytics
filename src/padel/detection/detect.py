@@ -25,14 +25,18 @@ from __future__ import annotations
 
 import math
 import numbers
+import os
+import warnings
 from collections import deque
-from collections.abc import Iterable, Iterator, Sequence, Sized
-from typing import Literal, Protocol
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Sized
+from pathlib import Path
+from typing import Any, Literal, Protocol
 
 import numpy as np
 
+from padel.detections_io import DetectionsHeader, DetectionsWriter
 from padel.types import BallDetection, FrameDetections, PlayerDetection
-from padel.video import Frame
+from padel.video import Frame, VideoError, VideoReader
 
 PixelFormat = Literal["rgb24", "bgr24"]
 _PIXEL_FORMATS = ("rgb24", "bgr24")
@@ -217,3 +221,43 @@ def detect_frames(frames: Iterable[Frame], players: PlayerDetector, ball: BallDe
     """
     _validate(players, ball, batch, source_format)
     return _detect(frames, players, ball, batch, source_format)
+
+
+def detect_video(source: str | Path, out: str | Path, players: PlayerDetector,
+                 ball: BallDetector | None = None, *, batch: int = 8,
+                 meta: Mapping[str, Any] | None = None) -> int:
+    """Vídeo -> `detections.jsonl[.gz]` en una sola decodificación; devuelve los fotogramas escritos.
+
+    La salida es atómica: se escribe en un temporal del mismo directorio y sólo al final se
+    renombra a `out`. Ante cualquier fallo (`DetectError`, `VideoError` de un vídeo cortado o sin
+    fotogramas, `OSError`, una interrupción) `out` no se crea ni se toca. `meta` va tal cual a la
+    cabecera: el paso no añade nada.
+    """
+    out = Path(out)
+    _validate(players, ball, batch, players.pixel_format)
+    if out.exists() and os.path.exists(source) and os.path.samefile(source, out):
+        raise ValueError(f"la salida es el propio vídeo de origen: {out}")
+    with VideoReader(source, pixel_format=players.pixel_format) as reader:
+        info = reader.info
+        if info.avg_fps is not None and info.avg_fps != info.fps:
+            warnings.warn(f"fps medio {float(info.avg_fps):.3f} distinto de {float(info.fps):.3f} "
+                          f"({info.source}): el tiempo es nominal", stacklevel=2)
+        header = DetectionsHeader(float(info.fps), (info.width, info.height), dict(meta or {}))
+        # el sufijo se conserva: el escritor decide gzip por `.gz`. Sin `mkstemp` (dejaría 0600)
+        tmp = out.with_name(f".tmp-{os.getpid()}-{out.name}")
+        try:
+            with DetectionsWriter(tmp, header) as writer:
+                for record in detect_frames(reader, players, ball, batch=batch,
+                                            source_format=players.pixel_format):
+                    writer.write(record)
+            cause = f": {reader.truncated_reason}" if reader.truncated else ""
+            if not writer.count:
+                raise VideoError(f"el vídeo no tiene fotogramas ({info.source}){cause}")
+            if reader.truncated:
+                raise VideoError(
+                    f"vídeo cortado tras el fotograma {writer.count - 1} ({info.source}){cause}")
+            os.replace(tmp, out)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    return writer.count

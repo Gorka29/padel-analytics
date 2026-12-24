@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import functools
+import subprocess
+import warnings
 import weakref
+from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
-from detect_scenarios import NoPlayers, one_player
+from detect_scenarios import NoPlayers, gen_color_video, one_player
+from video_fixtures import decode_number, gen_coded_video, require_ffmpeg
 
-from padel.detection.detect import DetectError, detect_frames
+from padel.detection import detect as dt
+from padel.detection.detect import DetectError, detect_frames, detect_video
+from padel.detections_io import read_detections
 from padel.types import BallDetection, PlayerDetection
-from padel.video import Frame
+from padel.video import Frame, VideoError, VideoReader
+
+FAKES = Path(__file__).parent / "fakes"
 
 # ------------------------------------------------------------------------------------------ ayudantes
 
@@ -241,3 +251,276 @@ def test_imagenes_de_solo_lectura_y_mismo_objeto():
 
     list(detect_frames(frames_of(5), Players(), Ball(3), batch=8))
     assert all(not f.image.flags.writeable for f in seen.values())
+
+
+# ------------------------------------------------------------------------------------------ detect_video
+
+SENTINEL = b"contenido anterior\n"
+
+
+@pytest.fixture(scope="module")
+def coded(tmp_path_factory):
+    """50 fotogramas a 25 fps; cada uno lleva su número en los píxeles."""
+    require_ffmpeg()
+    path = tmp_path_factory.mktemp("coded") / "coded.mp4"
+    gen_coded_video(path, "25", 2, audio=False)
+    return path
+
+
+def assert_nothing_written(out: Path, previous: bytes | None = None) -> None:
+    if previous is None:
+        assert not out.exists()
+    else:
+        assert out.read_bytes() == previous
+    assert list(out.parent.glob(".tmp-*")) == []
+
+
+def check_fails(out: Path, run, error: type[BaseException]) -> BaseException:
+    """`run()` falla con `error` sin escribir `out`; con un fichero previo, lo deja intacto."""
+    out.parent.mkdir(exist_ok=True)
+    with pytest.raises(error):
+        run()
+    assert_nothing_written(out)
+    out.write_bytes(SENTINEL)
+    with pytest.raises(error) as e:
+        run()
+    assert_nothing_written(out, SENTINEL)
+    return e.value
+
+
+# SC1
+
+class CodedBall:
+    """Lee el número de los píxeles de las tres imágenes: u = anterior, v = actual, conf = siguiente/100."""
+
+    window = 3
+    pixel_format = "rgb24"
+
+    def __init__(self) -> None:
+        self.read: list[tuple[int, ...]] = []
+        self.index: list[tuple[int, ...]] = []
+
+    def detect(self, windows):
+        out = []
+        for w in windows:
+            a, b, c = (decode_number(f.image) for f in w)
+            self.read.append((a, b, c))
+            self.index.append(tuple(f.index for f in w))
+            out.append(BallDetection(float(a), float(b), c / 100))
+        return out
+
+
+def test_sc1_ventana_centrada_y_bordes(coded, tmp_path):
+    expected = [(max(k - 1, 0), k, min(k + 1, 49)) for k in range(50)]
+    results = []
+    for batch in (1, 7, 64):
+        ball = CodedBall()
+        out = tmp_path / f"b{batch}.jsonl"
+        assert detect_video(coded, out, NoPlayers(), ball, batch=batch) == 50
+        assert ball.read == expected
+        assert ball.index == expected
+        _, records = read_detections(out)
+        assert [(round(r.ball.u), round(r.ball.v), round(r.ball.conf * 100)) for r in records] == expected
+        results.append(records)
+    assert results[0] == results[1] == results[2]
+
+
+def test_cabecera_meta_y_aviso_de_fps(coded, tmp_path, monkeypatch):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        detect_video(coded, tmp_path / "a.jsonl", NoPlayers())
+    header, _ = read_detections(tmp_path / "a.jsonl")
+    assert (header.fps, header.image_size, header.meta) == (25.0, (192, 16), {})
+
+    class Variable(VideoReader):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            object.__setattr__(self.info, "avg_fps", Fraction(24))
+
+    monkeypatch.setattr(dt, "VideoReader", Variable)
+    with pytest.warns(UserWarning, match="fps"):
+        detect_video(coded, tmp_path / "b.jsonl", NoPlayers(), meta={"detector": "falso"})
+    header, _ = read_detections(tmp_path / "b.jsonl")
+    assert header.meta == {"detector": "falso"}
+
+
+# SC4
+
+class ColorLog:
+    """Jugadores o pelota que apuntan la media por canal y los flags de cada imagen recibida."""
+
+    window = 3
+
+    def __init__(self, role: str, pixel_format: str) -> None:
+        self.role, self.pixel_format = role, pixel_format
+        self.seen: list[tuple[np.ndarray, bool, bool]] = []
+
+    def detect(self, items):
+        images = [f.image for it in items for f in (it if self.role == "pelota" else (it,))]
+        self.seen += [(im.mean(axis=(0, 1)), im.flags["C_CONTIGUOUS"], im.flags.writeable)
+                      for im in images]
+        return [None if self.role == "pelota" else [] for _ in items]
+
+
+@pytest.fixture(scope="module")
+def red(tmp_path_factory):
+    require_ffmpeg()
+    return gen_color_video(tmp_path_factory.mktemp("red") / "red.mp4", "red", "320x180", 1)
+
+
+@pytest.mark.parametrize("ball_format", ["rgb24", "bgr24"])
+@pytest.mark.parametrize("player_format", ["rgb24", "bgr24"])
+def test_sc4_orden_de_canales(red, tmp_path, player_format, ball_format):
+    players, ball = ColorLog("jugadores", player_format), ColorLog("pelota", ball_format)
+    assert detect_video(red, tmp_path / "d.jsonl", players, ball) == 25
+    for detector, n in ((players, 25), (ball, 75)):
+        assert len(detector.seen) == n
+        channel = 0 if detector.pixel_format == "rgb24" else 2
+        for mean, contiguous, writeable in detector.seen:
+            assert mean[channel] >= 200
+            assert max(mean[c] for c in range(3) if c != channel) <= 50
+            assert contiguous
+            assert not writeable
+
+
+# SC5
+
+@pytest.mark.parametrize("name", ["d.jsonl", "d.jsonl.gz"])
+def test_sc5_sin_pelota_y_sin_keypoints(coded, tmp_path, name):
+    boxes = [[] if k == 7 else [PlayerDetection(bbox=(1.0 + k, 2.0, 30.0 + k, 40.0), conf=0.75)]
+             for k in range(50)]
+
+    class Boxes(NoPlayers):
+        def detect(self, frames):
+            return [boxes[f.index] for f in frames]
+
+    out = tmp_path / name
+    assert detect_video(coded, out, Boxes()) == 50
+    assert (out.read_bytes()[:2] == b"\x1f\x8b") == name.endswith(".gz")
+    _, records = read_detections(out)
+    assert [r.players for r in records] == boxes
+    assert all(r.ball is None for r in records)
+    assert all(p.keypoints is None for r in records for p in r.players)
+    assert records[7].players == []
+    assert list(tmp_path.iterdir()) == [out]
+
+
+# SC6 (salida)
+
+@pytest.mark.parametrize("mode", FAULTS)
+@pytest.mark.parametrize("role", ROLES)
+def test_sc6_no_escribe_la_salida(coded, tmp_path, role, mode):
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(
+        out, lambda: detect_video(coded, out, *faulty_pair(role, mode), batch=8), DetectError)
+    assert_detect_error(error, role, mode)
+
+
+# SC7
+
+def fake_reader(monkeypatch, tmp_path, **env) -> Path:
+    """`detect_video` sobre los dobles de ffmpeg y ffprobe (320x180, 25 fps)."""
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(dt, "VideoReader", functools.partial(
+        VideoReader, ffmpeg=str(FAKES / "fake_ffmpeg.py"), ffprobe=str(FAKES / "fake_ffprobe.py")))
+    source = tmp_path / "falso.mp4"
+    source.write_bytes(b"x")
+    return source
+
+
+def test_sc7_tuberia_cortada(monkeypatch, tmp_path):
+    source = fake_reader(monkeypatch, tmp_path, FAKE_FFMPEG_FRAMES="3", FAKE_FFMPEG_PARTIAL="1")
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(out, lambda: detect_video(source, out, NoPlayers(), batch=2), VideoError)
+    assert "a mitad del fotograma 3" in str(error)
+
+
+@pytest.mark.parametrize(("suffix", "options"), [(".mp4", ["-movflags", "+faststart"]), (".mkv", [])])
+def test_sc7_fichero_cortado(tmp_path, suffix, options):
+    require_ffmpeg()
+    whole = tmp_path / f"entero{suffix}"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         "testsrc=size=640x360:rate=25", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast",
+         "-pix_fmt", "yuv420p", *options, str(whole)],
+        check=True,
+    )
+    assert detect_video(whole, tmp_path / "entero.jsonl", NoPlayers()) == 75
+    cut = tmp_path / f"cortado{suffix}"
+    data = whole.read_bytes()
+    cut.write_bytes(data[: len(data) // 2])
+    with VideoReader(cut) as r:
+        n = len(list(r))
+        assert r.truncated
+    assert 0 < n < 75
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(out, lambda: detect_video(cut, out, NoPlayers()), VideoError)
+    assert f"cortado tras el fotograma {n - 1}" in str(error)
+    assert cut.name in str(error)
+    assert "partial file" in str(error) or "File ended prematurely" in str(error)
+
+
+# SC8
+
+class Interrupted(NoPlayers):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def detect(self, frames):
+        self.calls += 1
+        if self.calls % 3 == 0:
+            raise KeyboardInterrupt
+        return super().detect(frames)
+
+
+def test_sc8_interrupcion(coded, tmp_path):
+    out = tmp_path / "out" / "d.jsonl"
+    check_fails(out, lambda: detect_video(coded, out, Interrupted()), KeyboardInterrupt)
+
+
+def test_sc8_video_sin_fotogramas(monkeypatch, tmp_path):
+    source = fake_reader(monkeypatch, tmp_path, FAKE_FFMPEG_FRAMES="0")
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(out, lambda: detect_video(source, out, NoPlayers()), VideoError)
+    assert "no tiene fotogramas" in str(error)
+
+
+def test_sc8_directorio_de_salida_inexistente(coded, tmp_path):
+    with pytest.raises(OSError):
+        detect_video(coded, tmp_path / "no" / "d.jsonl", NoPlayers())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_sc8_salida_igual_al_origen(coded, tmp_path):
+    source = tmp_path / "v.mp4"
+    source.write_bytes(coded.read_bytes())
+    link = tmp_path / "enlace.jsonl"
+    link.symlink_to(source)
+    for out in (source, link):
+        with pytest.raises(ValueError, match="origen"):
+            detect_video(source, out, NoPlayers())
+    assert source.read_bytes() == coded.read_bytes()
+    assert sorted(tmp_path.iterdir()) == sorted([source, link])
+
+
+class Gray(NoPlayers):
+    def __init__(self) -> None:
+        super().__init__("gray")
+
+
+@pytest.mark.parametrize(("players", "ball", "batch"), [
+    (NoPlayers(), None, 0),
+    (NoPlayers(), WindowLog(2), 8),
+    (NoPlayers(), WindowLog(0), 8),
+    (Gray(), None, 8),
+])
+def test_sc8_configuracion_no_valida_sin_abrir_el_video(monkeypatch, tmp_path, players, ball, batch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("se abrió el vídeo")
+
+    monkeypatch.setattr(dt, "VideoReader", forbidden)
+    with pytest.raises(ValueError):
+        detect_video(tmp_path / "v.mp4", tmp_path / "d.jsonl", players, ball, batch=batch)
+    assert list(tmp_path.iterdir()) == []
