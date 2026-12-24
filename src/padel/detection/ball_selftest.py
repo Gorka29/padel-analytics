@@ -41,30 +41,77 @@ def _trajectory(i: int, seed: int) -> tuple[float, float, bool]:
     return x, y, (seg % 5) != 4
 
 
-def clip_points(n: int, seed: int) -> dict[int, tuple[float, float]]:
+def _scene(i: int, seed: int, path: str) -> tuple[tuple[float, float], bool, tuple[float, float]]:
+    """`(pelota, visible, mancha)` del fotograma `i`, en píxeles de la caché: la única fuente del dibujo, de la verdad y de
+    las ventanas. `v1` (T-140): tramos de 30 fotogramas y una mancha que vuelve atrás cada 50. `v2` (T-292, sólo SC-GPU2):
+    arcos de 32 fotogramas encadenados sin saltos, pelota siempre visible."""
+    if path == "v1":
+        x, y, has = _trajectory(i, seed)
+        return (x, y), has, (300.0 + 12.0 * i % 600.0, 450.0)
+    if path == "v2":
+        p = (i % 32) / 32.0
+        return (200.0 + 9.0 * i, 380.0 - 640.0 * p * (1.0 - p)), True, (300.0 + 6.0 * i, 450.0)
+    raise ValueError(f"path desconocido: {path!r} (v1 o v2)")
+
+
+def scene_points(n: int, seed: int, path: str = "v1") -> tuple[dict, dict]:
+    """`(pelota, mancha)` por fotograma en píxeles originales; en la pelota faltan los fotogramas sin ella."""
+    ball, blob = {}, {}
+    for i in range(n):
+        (x, y), has, (mx, my) = _scene(i, seed, path)
+        if has:
+            ball[i] = (x * K, y * K)
+        blob[i] = (mx * K, my * K)
+    return ball, blob
+
+
+def clip_points(n: int, seed: int, path: str = "v1") -> dict[int, tuple[float, float]]:
     """Verdad del clip de `make_clip` en píxeles originales (sólo numpy). El píxel de centro `(j, i)` está en `(j, i)`: el
     disco se dibuja centrado en `(x, y)`."""
-    traj = ((i, _trajectory(i, seed)) for i in range(n))
-    return {i: (x * K, y * K) for i, (x, y, has) in traj if has}
+    return scene_points(n, seed, path)[0]
 
 
-def make_clip(root: Path, clip: str = "Syn_1", n: int = 480, seed: int = 0, jpeg: bool = True) -> dict[str, Any]:
+def mixed_windows(ball: dict, blob: dict | None, idx, max_step: float = 60.0) -> list[int]:
+    """Ventanas `t` de `idx` que mezclan tramos: la pelota o la mancha dan un paso de más de `max_step` px originales entre
+    `t−1`→`t` o `t`→`t+1`, o falta la pelota en alguno de los tres fotogramas. `blob=None`: sólo la pelota."""
+    bad = []
+    for t in (int(v) for v in idx):
+        for series in (ball, blob):
+            if series is None:
+                continue
+            pts = [series.get(t + d) for d in (-1, 0, 1)]
+            if any(p is None for p in pts) or np.hypot(*np.diff(np.array(pts), axis=0).T).max() > max_step:
+                bad.append(t)
+                break
+    return bad
+
+
+def overfit_windows(path: str = "v2") -> np.ndarray:
+    """Ventanas que cuenta SC-GPU2 con el clip `path`; `ValueError` si alguna mezcla dos tramos."""
+    bad = mixed_windows(*scene_points(OVERFIT_N, OVERFIT_SEED, path), OVERFIT_WINDOWS)
+    if bad:
+        raise ValueError(f"el clip {path} mezcla dos tramos en las ventanas {', '.join(map(str, bad))}")
+    return np.array(OVERFIT_WINDOWS)
+
+
+def make_clip(root: Path, clip: str = "Syn_1", n: int = 480, seed: int = 0, jpeg: bool = True,
+              path: str = "v1") -> dict[str, Any]:
     """Escribe en `root/b03/cache/<clip>/` un clip de `n` fotogramas 1280×720 (pelota blanca de 10 px de diámetro en
-    píxeles originales, con rebotes, sobre un fondo con ruido y una mancha oscura móvil) y devuelve `{gt, index, points}`.
-    Un 20 % de los fotogramas sin pelota. El fondo mediano es el fondo estático."""
+    píxeles originales, con rebotes, sobre un fondo con ruido y una mancha oscura móvil; trayectorias de `_scene`) y
+    devuelve `{gt, index, points}`. Con `v1`, un 20 % de los fotogramas sin pelota. El fondo mediano es el fondo
+    estático."""
     import cv2
 
     rng = np.random.default_rng(seed)
     base = cv2.resize(rng.integers(70, 150, (45, 80), dtype=np.uint8), CACHE, interpolation=cv2.INTER_CUBIC)
     d = root / "b03" / "cache" / clip
     (d / "frames").mkdir(parents=True, exist_ok=True)
-    pts = clip_points(n, seed)
+    pts = clip_points(n, seed, path)
     yy, xx = np.mgrid[0:CACHE[1], 0:CACHE[0]]
     for i in range(n):
-        x, y, has = _trajectory(i, seed)
+        (x, y), has, (bx, by) = _scene(i, seed, path)
         img = np.repeat(base[..., None], 3, axis=2).astype(np.float32)
-        bx = 300.0 + 12.0 * i % 600.0  # mancha oscura móvil (distractor)
-        img[np.hypot(xx - bx, yy - 450.0) < 38] *= 0.45
+        img[np.hypot(xx - bx, yy - by) < 38] *= 0.45  # mancha oscura móvil (distractor)
         if has:
             disc = np.clip(1.0 - (np.hypot(xx - x, yy - y) - 3.5), 0.0, 1.0)[..., None]
             img = img * (1.0 - disc) + 245.0 * disc
@@ -99,6 +146,9 @@ SMALL = {"wasb": Spec("wasb@96x160", "wasb", 96, 160), "tracknetv2": Spec("track
 GPU4_KINDS = ("wasb", "tracknetv2", "yolo", "tracknetv2bg")
 VAL_KW = {"n_blocks": 2, "block": 60, "gap": 20}
 DIAGNOSE_STEPS = 2000  # tirada de `--diagnose`, que no cuenta
+OVERFIT_N, OVERFIT_SEED = 96, 3  # clip de SC-GPU2
+OVERFIT_WINDOWS = tuple(range(1, 65))
+TEST_VERSIONS = {"SC-GPU2": "SC-GPU2/v2"}  # va en la sección y en cada fila medida
 
 
 # --- medidas de una fila de SC-GPU2 (no tocan el entrenamiento) ----------------------------------------------------
@@ -232,13 +282,13 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
     from padel.detection import ball_train as bt
 
     spec = SPECS[name] if real else SMALL["tracknetv2bg" if SPECS[name].bg else SPECS[name].kind]
-    if not (tmp / "b03" / "cache" / "Ov_1" / "index.json").is_file():
-        make_clip(tmp, "Ov_1", n=96, seed=3)
-    cache = bp.Cache.load(tmp, "Ov_1")
-    gt = pt100_ball.load_ball(tmp / "Ov_1_ball.json")
+    idx = overfit_windows("v2")  # antes de gastar nada: falla si el clip mezcla tramos
+    if not (tmp / "b03" / "cache" / "Ov_2" / "index.json").is_file():  # otra carpeta que v1: nunca lee su caché
+        make_clip(tmp, "Ov_2", n=OVERFIT_N, seed=OVERFIT_SEED, path="v2")
+    cache = bp.Cache.load(tmp, "Ov_2")
+    gt = pt100_ball.load_ball(tmp / "Ov_2_ball.json")
     lst, _ = gt.to_list(cache.n_frames)
     points = {i: p for i, p in enumerate(lst) if p is not None}
-    idx = np.arange(1, 65)
     batch = 8
     micro = 2 if spec.kind != "yolo" and spec.height >= 576 else batch  # a 576×1024 el lote 8 no cabe de una vez en 10 GB
 
@@ -264,6 +314,7 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
                     x, y = item[0].to(device), item[1].to(device)
                 for g in opt.param_groups:  # calentamiento de 20 pasos y coseno hasta 0 (sólo para sobreajustar)
                     g["lr"] = 2e-3 * min(1.0, (step + 1) / 20) * 0.5 * (1.0 + np.cos(np.pi * step / n_steps))
+                lr = opt.param_groups[0]["lr"]
                 loss = bt._step(spec, net, opt, scaler, x, y, amp, ema, micro=micro)
                 net.train()
                 step += 1
@@ -273,13 +324,14 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
                     f1 = _f1(points, idx, pred, 4.0)
                     net.train()
                     summary = error_summary(offset_errors(pred, points, idx)["windows"])
-                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3), summary))
+                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3), summary, lr))
                     if f1 >= b03.OVERFIT_F1 or step >= n_steps:
                         out = {"steps": step, "f1_4px": f1, "history": hist, "seconds": round(time.monotonic() - t0, 1)}
                         return out, model, pred
 
     run1, model, pred = fit(steps)
-    row = {"model": name, "spec": spec.name, "batch": batch, "micro_batch": micro, **run1,
+    row = {"model": name, "spec": spec.name, "test_version": TEST_VERSIONS["SC-GPU2"], "batch": batch,
+           "micro_batch": micro, **run1,
            "ok": run1["f1_4px"] >= b03.OVERFIT_F1 and run1["steps"] <= steps}
     try:  # las medidas explican un suspenso: si una falla, la nota de la tirada no se pierde
         row.update(offset_errors(pred, points, idx))  # primero: un `desfase` medido manda sobre un fallo posterior
@@ -292,8 +344,8 @@ def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real:
         row["measures_error"] = f"{type(e).__name__}: {e}"[:300]
     if diagnose:
         try:
-            run2 = fit(DIAGNOSE_STEPS)[0]
-            row["diagnose"] = {**run2, "counts": False}
+            run2, _model, pred2 = fit(DIAGNOSE_STEPS)
+            row["diagnose"] = {**run2, "windows": offset_errors(pred2, points, idx)["windows"], "counts": False}
         except Exception as e:  # noqa: BLE001
             row["diagnose"] = {"error": f"{type(e).__name__}: {e}"[:300], "counts": False}
     if not row["ok"]:
@@ -331,7 +383,7 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, models: list[str] | None = None
 
     rows = _rows(models or list(SPECS),
                  lambda name: _overfit_row(device, tmp, name, steps, diagnose, real, make_ema), on_row)
-    return {"ok": all(r["ok"] for r in rows), "rows": rows}
+    return {"ok": all(r["ok"] for r in rows), "rows": rows, "test_version": TEST_VERSIONS["SC-GPU2"]}
 
 
 def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
@@ -432,9 +484,12 @@ def run(out: str | Path, data: str | Path | None = None, device: str | None = No
     def write() -> None:
         st_io.write_atomic(Path(out) / "selftest.json", (json.dumps(res, indent=1, sort_keys=True) + "\n").encode("utf-8"))
 
+    def version(name: str) -> dict[str, str]:
+        return {"test_version": TEST_VERSIONS[name]} if name in TEST_VERSIONS else {}
+
     def partial(name: str, summary: Callable) -> Callable:
         def on_row(rows: list) -> None:
-            res[name] = {**summary(rows), "ok": False, "complete": False}  # a medias nunca cuenta como bien
+            res[name] = {**summary(rows), **version(name), "ok": False, "complete": False}  # a medias nunca cuenta como bien
             write()
         return on_row
 
@@ -453,7 +508,7 @@ def run(out: str | Path, data: str | Path | None = None, device: str | None = No
             try:
                 res[name] = {**fn(), "complete": True}
             except Exception as e:  # noqa: BLE001  (el fallo se mide y se escribe: nada se oculta)
-                res[name] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+                res[name] = {**version(name), "ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
             write()
             print(f"selftest {name}: {'OK' if res[name]['ok'] else 'FALLA'}", flush=True)
     finally:

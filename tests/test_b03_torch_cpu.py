@@ -107,6 +107,12 @@ def test_overfit_row_real_con_pocos_pasos(tmp_path, monkeypatch):
     monkeypatch.setattr(bp.Cache, "read", read_once)
     torch.manual_seed(0)
     row = st._overfit_row(torch.device("cpu"), tmp_path, "wasb@288x512", 2, True, False, lambda *_a: None)
+    # SC-V5 (T-292): versión de la prueba, clip v2 en su carpeta, ventanas también en el diagnóstico y tasa en `history`
+    assert row["test_version"] == "SC-GPU2/v2" and (tmp_path / "b03" / "cache" / "Ov_2" / "index.json").is_file()
+    assert len(row["diagnose"]["windows"]) == 64 == len({w[0] for w in row["diagnose"]["windows"]})
+    assert all(len(w) == 6 for w in row["diagnose"]["windows"])
+    for run in (row, row["diagnose"]):  # con 2 pasos y calentamiento de 20: 2e-3 · 2/20 · coseno del paso 1 de 2
+        assert len(run["history"][-1]) == 6 and run["history"][-1][5] == pytest.approx(2e-3 * 0.1 * 0.5)
     assert row["spec"] == st.SMALL["wasb"].name and row["steps"] == 2 and row["ok"] is False
     assert "measures_error" not in row, row.get("measures_error")
     assert seen == [False, True, False]  # la tirada que cuenta, BatchNorm en entrenamiento y la de diagnóstico
