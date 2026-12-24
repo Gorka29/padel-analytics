@@ -1718,9 +1718,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (c) Un manifiesto de PV-main que incluye esa GT, congelado con la herramienta de T-131; `verify` da código 0.
     (d) Ningún fotograma, recorte ni etiqueta por fotograma en el repo.
 
-  **Pendiente de alta (PO, 2026-12-23): T-292.** También sin casilla hasta que el usuario cree su clave de Jira.
-  - **T-292 — B-03: autoprueba SC-GPU2 v2, sin saltos del clip, y semilla 1 de los dos mejores** (deps: T-140, T-290) #gpu
-    #data. La propone el TL en el diseño de T-289 (R-d, 5371e24). Empieza cuando el PR de T-289 esté en `main`, porque usa
+- [ ] T-292 — B-03: autoprueba SC-GPU2 v2, sin saltos del clip, y semilla 1 de los dos mejores (deps: T-140, T-290) #gpu #data
+    Alta con clave SCRUM-175 (PO, 2026-12-24). La propone el TL en el diseño de T-289 (R-d, 5371e24). Empieza cuando el PR de T-289 esté en `main`, porque usa
     su código y sus planes `fm-seed1-*`. No lleva T-289 en `deps` porque T-289 acabará `[~]` y la bloquearía.
     **Pareja actual** (PR #245, a1b35e8, `FM@v2`, semilla 0, `raw`, F1@8): `wasb@576x1024` (0,8930) y
     `tracknetv2bg@288x512` (0,8873). De los dos, sólo el segundo tiene plan de semilla 1 (`fm-seed1-tnbg.json`); el otro
@@ -3589,7 +3588,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Plan del sprint 27 (PO, 2026-12-23):** sigue igual: ninguna de las cuatro tiene clave. Mismo orden; con su clave, entran
   en la siguiente ampliación del sprint 27.
   **Groom (PO, 2026-12-23, fila 22b):** siguen sin clave. T-292 (en las notas de T-289) también la necesita y va detrás de
-  las cuatro: hasta que se mergee el PR de T-289 no puede empezar.
+  las cuatro: hasta que se mergee el PR de T-289 no puede empezar. (PO, 2026-12-24: T-292 ya tiene clave, SCRUM-175, y su
+  casilla; sigue esperando al merge del PR de T-289 y a un horario nuevo de `pc3080`.)
   **Groom (PO, 2026-12-24, fila 22b): son cinco, no cuatro. Faltaba T-245** (en las notas de T-240: causas de los FP de
   B-02 y variación del IC con la semilla de `simdet`). Es CPU, su dependencia T-240 está en `[x]` y espera clave desde el
   sprint 20. No toca `src/padel/tracking/`, así que puede ir en paralelo con las demás. Orden: **T-281, T-279, T-245,
