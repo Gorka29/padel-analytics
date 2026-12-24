@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import io
+import itertools
 import json
 import subprocess
 import sys
@@ -645,6 +646,30 @@ def test_sc7b_fichero_cortado(av_videos, tmp_path, name, cut_at):
     size = packet_end(whole, 0.60) if cut_at == "paquete" else int(len(data) * cut_at)
     cut = tmp_path / f"cortado{whole.suffix}"
     cut.write_bytes(data[:size])
+    assert_cut_detected(cut, tmp_path)
+
+
+def audio_video_boundary(path: Path, fraction: float) -> int:
+    """Final del paquete de audio seguido de uno de vídeo más cercano a `fraction` del fichero."""
+    raw = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "packet=codec_type,pos,size", "-of", "json",
+         str(path)], check=True, capture_output=True, text=True).stdout
+    packets = sorted(json.loads(raw)["packets"], key=lambda p: int(p["pos"]))
+    target = fraction * path.stat().st_size
+    ends = [int(a["pos"]) + int(a["size"]) for a, b in itertools.pairwise(packets)
+            if (a["codec_type"], b["codec_type"]) == ("audio", "video")]
+    return min(ends, key=lambda end: abs(end - target))
+
+
+def test_sc7b_faststart_cortado_sin_mensaje(av_videos, tmp_path):
+    """Entre un paquete de audio y uno de vídeo ffmpeg 9.0.2 no avisa: lo ve sólo la estructura."""
+    whole = av_videos["faststart"]
+    cut = tmp_path / "cortado.mp4"
+    cut.write_bytes(whole.read_bytes()[:audio_video_boundary(whole, 0.60)])
+    assert_cut_detected(cut, tmp_path)
+
+
+def assert_cut_detected(cut: Path, tmp_path: Path) -> None:
     with VideoReader(cut) as r:
         n = len(list(r))
     assert 0 < n < 150
@@ -896,6 +921,12 @@ def test_sc14_detector_con_estado_entre_videos():
     assert first == again
     assert [r.ball.u for r in (first[0], other[0], again[0])] == [1.0, 1.0, 1.0]
     assert [r.ball.u for r in first] == [float(k + 1) for k in range(20)]
+    # una pasada que falla a mitad (la pelota ya ha visto 0..15) no contamina la siguiente
+    with pytest.raises(DetectError, match="fotogramas 16-23"):
+        list(detect_frames(frames_of(40), Faulty("jugadores", "lanza"), ball, batch=8))
+    assert (ball.last, ball.count) == (15, 16)  # se quedó con estado a medias
+    for batch in (1, 7):
+        assert list(detect_frames(frames_of(20), NoPlayers(), ball, batch=batch)) == first
 
 
 class Gray(NoPlayers):

@@ -8,15 +8,19 @@ Contrato de un detector:
 
 - Un resultado por elemento pedido, en el mismo orden. Cada fotograma se pide una sola vez, en
   orden creciente, en lotes de `batch` (el último puede ser menor); el resultado no puede depender
-  de cómo se agrupan los lotes.
+  de cómo se agrupan los lotes, salvo redondeo de la inferencia.
 - `pixel_format` (`rgb24` o `bgr24`) es el orden de canales de las imágenes que recibe.
 - La pelota recibe una ventana de `window` fotogramas (impar), en orden temporal y centrada: el
   resultado es del elemento `window // 2`. En los bordes del vídeo se repite el fotograma más
   cercano (con `window = 3`: `(0, 0, 1)` y `(n-2, n-1, n-1)`); el `index` repetido lo delata y,
   si el modelo no sirve ahí, el adaptador devuelve `None`.
-- Coordenadas en píxeles del fotograma recibido, `(u, v)`, con el centro del píxel en `(j, i)`: el
-  adaptador deshace su reescalado. Un keypoint que no se ve lleva confianza 0 y coordenadas
-  finitas; keypoints, descriptor y `track_id` son opcionales. Un valor no finito es un error.
+- Coordenadas en píxeles del fotograma recibido, `(u, v)`, con el centro del píxel en `(j, i)`:
+  pelota, keypoints y los cuatro bordes de `bbox`. Un modelo que da cajas en coordenadas de borde
+  (`[0, ancho]`) resta 0,5, como ya hace `ball_predict`. En los keypoints, que haya que restarlo o
+  no depende de la convención con que se entrenó el modelo, y lo comprueba el adaptador. El
+  adaptador deshace también su reescalado.
+- Un keypoint que no se ve lleva confianza 0 y coordenadas finitas; keypoints, descriptor y
+  `track_id` son opcionales. Un valor no finito es un error, nunca un registro.
 - Forma constante en cada pasada: todos los `keypoints` no nulos tienen el mismo número K y todos
   los `embedding` no nulos el mismo tamaño D (los fija el primero), y `track_id` cabe en int64.
   «Sin keypoints» es `None`, no `[]`.
