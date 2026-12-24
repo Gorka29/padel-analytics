@@ -508,7 +508,7 @@ def register(bsub: argparse._SubParsersAction) -> None:
     ls.add_argument("--data", required=True)
     ls.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
     ls.set_defaults(func=_cmd(_list_cards_cmd))
-    cp = sub.add_parser("compare",help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
+    cp = sub.add_parser("compare", help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
     cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
     cp.add_argument("--new", required=True, action="append", help="resultado v2")
     cp.set_defaults(func=_cmd(_compare_cmd))

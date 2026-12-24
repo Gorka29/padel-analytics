@@ -65,6 +65,12 @@ def test_sc_j2_los_planes_de_semilla_1():
 
 @pytest.mark.parametrize("name", list(SEED1))
 def test_sc_j2_cada_paso_se_parsea_con_la_orden_real(name, monkeypatch, tmp_path):
+    assert _parse_plan(name, monkeypatch, tmp_path) == [
+        "cmd_cache", "cmd_cache", "cmd_probe", "cmd_train", "cmd_predict", "cmd_predict", "score"]
+
+
+def _parse_plan(name: str, monkeypatch, tmp_path) -> list[str]:
+    """Cada paso del plan versionado, con la CLI real (sin ejecutar nada de GPU): las órdenes a las que llega."""
     seen = []
     fake = type("M", (), {n: staticmethod(lambda a, n=n: seen.append(n) or 0)
                           for n in ("cmd_cache", "cmd_probe", "cmd_train", "cmd_predict")})
@@ -77,10 +83,40 @@ def test_sc_j2_cada_paso_se_parsea_con_la_orden_real(name, monkeypatch, tmp_path
             argv = [t.replace("{data}", str(tmp_path / "d")).replace("{out}", str(tmp_path / "o")) for t in step]
             argv += ["--max-minutes", "5"] + (["--resume"] if step[0] in b03_batch.RESUMABLE else [])
             assert cli.main(["bench", "b03", *argv]) == 0, step
-    assert seen == ["cmd_cache", "cmd_cache", "cmd_probe", "cmd_train", "cmd_predict", "cmd_predict", "score"]
+    return seen
 
 
 def test_sc_j2_ningun_plan_anterior_cambia():
     mod = _make_plans()
-    for name, doc in {**mod.all_plans(), **mod.v2_plans()}.items():
+    for name, doc in {**mod.all_plans(), **mod.v2_plans(), **mod.seed1_plans(), **mod.seed1_w576_plans()}.items():
         assert (PLANS / f"{name}.json").read_text(encoding="utf-8") == json.dumps(doc, indent=1) + "\n", name
+
+
+# --- T-292 · SC-V11: semilla 1 de wasb@576x1024 ---------------------------------------------------------------------
+def test_sc_v11_planes_de_semilla_1_de_wasb_576(monkeypatch, tmp_path):
+    plans = _make_plans().seed1_w576_plans()
+    assert set(plans) == {"fm-seed1-w576", "fm-seed1-w576-eval"}
+    ref = json.loads((PLANS / "fm-runpod.json").read_text(encoding="utf-8"))
+    train_doc, eval_doc = (json.loads((PLANS / f"{n}.json").read_text(encoding="utf-8")) for n in plans)
+    assert [train_doc, eval_doc] == list(plans.values())
+    assert train_doc["shared"] == ref["shared"] and "shared" not in eval_doc
+    [job], [job0] = train_doc["jobs"], ref["jobs"]
+    probe, train = job["steps"]
+    train0 = job0["steps"][1]
+    assert [probe[0], train[0]] == ["probe", "train"]
+    for flag, value in (("--host", "runpod"), ("--expect", "8"), ("--seed", "1"), ("--rule", "v2")):
+        assert probe[probe.index(flag) + 1] == value, flag
+    assert [i for i, (a, b) in enumerate(zip(train, train0, strict=True)) if a != b] == [train.index("--seed") + 1]
+    [job] = eval_doc["jobs"]
+    val, test, score = job["steps"]
+    assert [val[0], test[0], score[0]] == ["predict", "predict", "score"]
+    for step in (val, test):
+        assert step[step.index("--seed") + 1] == "1" and step[step.index("--gt-check") + 1].endswith("_v2.json")
+        assert "--host" not in step
+    for flag in ("--manifest", "--spec"):
+        assert score[score.index(flag) + 1].endswith("FM@v2.json")
+    assert score[score.index("--host") + 1] == "pc3080"
+    assert score[score.index("--weights") + 1].endswith("wasb-576x1024/s1/weights.safetensors")
+    with monkeypatch.context() as m:
+        assert _parse_plan("fm-seed1-w576", m, tmp_path) == ["cmd_cache", "cmd_probe", "cmd_train"]
+    assert _parse_plan("fm-seed1-w576-eval", monkeypatch, tmp_path) == ["cmd_predict", "cmd_predict", "score"]
