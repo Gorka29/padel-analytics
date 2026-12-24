@@ -266,6 +266,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   vídeo o importa el detector.
 - **Formato de `detections.jsonl` compatible** — campos nuevos opcionales; nunca se renombra ni se quita uno sin
   migración y test. — `detections_io.py`, `tests/test_detections_io.py`.
+- **Contrato de detectores y paso detect** — jugadores y pelota se inyectan por separado (`PlayerDetector`,
+  `BallDetector`) y declaran `pixel_format`; el paso decodifica una sola vez y entrega imágenes de sólo lectura. Un
+  resultado por fotograma pedido, en orden, en píxeles del fotograma recibido y sin valores no finitos; no depende del
+  tamaño del lote. La ventana de la pelota es impar y centrada, y en los bordes del vídeo repite el fotograma más
+  cercano (el `index` repetido lo delata). El lector nunca va más de B + W fotogramas por delante. La salida es atómica:
+  ante un fallo del detector, un vídeo cortado (`VideoReader.truncated`) o una interrupción no se escribe ni se toca la
+  ruta de salida. — `src/padel/detection/detect.py`, `src/padel/video.py`; T-030, ADR-006. — Violación: un adaptador que
+  abre el vídeo para detectar por su cuenta, un resultado atribuido a otro fotograma de la ventana, cargar el vídeo
+  entero, un `detections.jsonl` corto de un vídeo cortado sin error, o filtrar detecciones en el paso.
 - **Orden `padel analyze`** — la cadena es la declarada en `docs/designs/T-033.md` (lector columnar, `prepare` una
   vez, tracker, suavizado, `track_ball` sólo si hay alguna pelota, `sides` del tracker, `match_report`) con los
   defaults de cada módulo; todo parámetro de la cadena que el esquema del informe no admite está en
