@@ -1685,8 +1685,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      - **Si falta alguna semilla 1 exigida,** sale «no medido» con su motivo, el informe no da ganador entre los dos y la
        tarea queda `[~]`.
   8. **Autopruebas medidas (PO, groom del 2026-12-23, fila 22b): el informe sale con la semilla 0.** Cifras del diario y
-     respuesta del TL en la rama de T-289 (0019312 y 5371e24, aún sin mergear). SC-GPU4 pasa. SC-GPU2, con 500 pasos, no
+     respuesta del TL en la rama de T-289 (0019312 y 5371e24, aún sin mergear). SC-GPU2, con 500 pasos, no
      llega a 0,95 en `tracknetv2bg@288x512` (0,9375) ni en `wasb@288x512` (0,7656 y 0,7813 en dos tiradas).
+     - **SC-GPU4: no acreditada (corrección del PO, 2026-12-24).** Aquí decía «SC-GPU4 pasa». La tirada L1 dio `ok`, pero la
+       prueba compara los pesos de la mejor época, que puede ser anterior a los cortes, y no el estado final. En CPU da `ok`
+       también con la reanudación rota a propósito (PR #245, 53c5572, repetido por QA). No hay indicio de que reanudar
+       falle: en GPU está sin medir. El arreglo y la repetición de L1 van en T-292 (f).
      - **El criterio (2) no cambia** y el suspenso se publica. Las cifras de `--diagnose` no lo aprueban.
      - **La semilla 1 no se lanza en T-289** (precisión 7): sale «no medido» con su motivo y el informe (6) no da ganador
        entre los dos. El informe no espera a T-292 (abajo). T-289 queda `[~]`.
@@ -1742,6 +1746,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     con su motivo, no hay ganador y la tarea queda `[~]` (precisión 7).
     (e) Nada en RunPod sin confirmación del usuario. El horario de `pc3080` del 2026-12-23 vale hasta que acabe T-289:
     T-292 necesita otro.
+    (f) **SC-GPU4 arreglada y L1 repetida, antes de cualquier semilla 1** (PO, 2026-12-24; motivo en la precisión 8 de
+    T-289). Es condición de (d), además de (c).
+    - CPU, en el gate: la prueba compara el estado final de la tirada seguida y de la cortada (modelo, optimizador y
+      escalador), además de los pesos exportados. Pasa con diferencia ≤ 1e-6 en modelo, optimizador y pesos, y escalador
+      igual. Cada fila guarda la época elegida.
+    - CPU, en el gate: estropear por separado el modelo, el optimizador y el escalador da `ok: false` en los tres casos, y
+      sin estropear nada da `ok: true`. Estos tests corren también en el CI, sin torch.
+    - GPU, en `pc3080`: L1 repetida en los cuatro modelos pequeños de la prueba, con otras dos tiradas seguidas comparadas
+      entre sí para saber cuánto varía la GPU sin cortes. El JSON es nuevo, no pisa el de L1 y se cita con su commit.
+    - Si L1 no pasa en algún modelo, no se lanza ninguna semilla 1, el diario da la cifra y la tarea queda `[~]`. El 1e-6 no
+      se afloja: si dos tiradas seguidas ya difieren más, el TL lo devuelve al PO con la medida.
+    **Orden:** primero la parte de CPU de (a) y (f), que no espera ni a `pc3080` ni a RunPod; después (c) y L1; al final (d).
+    El arreglo de (f) también espera al merge del PR #245, que reescribe el mismo fichero (`ball_selftest.py`).
 - [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
   **Hecho (desarrollador, 2026-12-23):** repuntuados con `FM@v2`, `raw` y `tracker`, `wasb@288x512`,
   `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` (la repetición de T-286). `wasb@576x1024` no tiene
