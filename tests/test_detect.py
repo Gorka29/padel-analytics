@@ -34,7 +34,12 @@ from video_fixtures import decode_number, gen_coded_video, require_ffmpeg
 from padel import cli
 from padel.detection import detect as dt
 from padel.detection.detect import DetectError, detect_frames, detect_video
-from padel.detections_io import DetectionsHeader, read_detections, write_detections
+from padel.detections_io import (
+    DetectionsHeader,
+    read_detection_columns,
+    read_detections,
+    write_detections,
+)
 from padel.types import BallDetection, PlayerDetection
 from padel.video import Frame, VideoError, VideoReader
 
@@ -739,6 +744,158 @@ def test_sc8_salida_igual_al_origen(coded, tmp_path):
             detect_video(source, out, NoPlayers())
     assert source.read_bytes() == coded.read_bytes()
     assert sorted(tmp_path.iterdir()) == sorted([source, link])
+
+
+def test_sc8_salida_que_es_un_directorio(monkeypatch, tmp_path):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("se abrió el vídeo")
+
+    monkeypatch.setattr(dt, "VideoReader", forbidden)
+    out = tmp_path / "d.jsonl"
+    out.mkdir()
+    with pytest.raises(ValueError, match="fichero normal"):
+        detect_video(tmp_path / "v.mp4", out, NoPlayers())
+    assert list(tmp_path.iterdir()) == [out]
+    assert list(out.iterdir()) == []
+
+
+# SC12
+
+def person(k: int | None = 17, d: int | None = 4, track_id: int | None = 1) -> PlayerDetection:
+    """Jugador con `k` keypoints y descriptor de `d` valores (`None`: sin ellos)."""
+    return PlayerDetection(
+        bbox=(10.0, 20.0, 30.0, 80.0), conf=0.9,
+        keypoints=None if k is None else [(1.0, 2.0, 0.5)] * k,
+        embedding=None if d is None else [0.5] * d, track_id=track_id)
+
+
+class Script:
+    """Jugadores dictados por fotograma: `rows(index)`."""
+
+    pixel_format = "rgb24"
+
+    def __init__(self, rows) -> None:
+        self.rows = rows
+
+    def detect(self, frames):
+        return [self.rows(f.index) for f in frames]
+
+
+def at_19(before: list, bad: list):
+    return Script(lambda k: bad if k == 19 else before)
+
+
+SHAPE_FAULTS = {
+    "16-tras-17": (at_19([person()], [person(k=16)]), ["16 keypoints", "17"]),
+    "vacio-tras-17": (at_19([person()], [person(k=0)]), ["0 keypoints", "17"]),
+    "17-tras-vacio": (at_19([person(k=0)], [person()]), ["17 keypoints", "eran 0"]),
+    "descriptor-3-tras-4": (at_19([person()], [person(d=3)]), ["descriptor de 3", "eran 4"]),
+    "k-distinto-en-el-fotograma": (at_19([person()], [person(), person(k=16)]), ["16 keypoints", "17"]),
+    "track-id-grande": (at_19([person()], [person(track_id=2**63)]), ["int64", str(2**63)]),
+    "track-id-pequeno": (at_19([person()], [person(track_id=-2**63 - 1)]), ["int64", str(-2**63 - 1)]),
+}
+
+
+@pytest.mark.parametrize("name", SHAPE_FAULTS)
+def test_sc12_forma_constante(monkeypatch, tmp_path, name):
+    players, texts = SHAPE_FAULTS[name]
+    source = fake_reader(monkeypatch, tmp_path, FAKE_FFMPEG_FRAMES="24")
+    out = tmp_path / "out" / "d.jsonl"
+    error = check_fails(out, lambda: detect_video(source, out, players, batch=8), DetectError)
+    assert "fotograma 19: " in str(error)
+    for text in texts:
+        assert text in str(error)
+
+
+def test_sc12_controles_que_si_se_escriben(monkeypatch, tmp_path):
+    source = fake_reader(monkeypatch, tmp_path, FAKE_FFMPEG_FRAMES="24")
+    extremes = [person(k=None, d=None, track_id=2**63 - 1), person(track_id=-2**63)]
+    passes = {
+        "mezcla": Script(lambda k: extremes if k % 2 else [person(), person(k=None, d=None)]),
+        "otro-k": Script(lambda k: [person(k=16, d=3)]),  # K y D son de la pasada
+    }
+    for name, players in passes.items():
+        out = tmp_path / f"{name}.jsonl"
+        assert detect_video(source, out, players, batch=8) == 24
+        columns = read_detection_columns(out)
+        assert columns.keypoints.shape[1:] == ((17, 3) if name == "mezcla" else (16, 3))
+        assert columns.embedding.shape[1] == (4 if name == "mezcla" else 3)
+
+
+# SC13
+
+def bad_value(target: str, value: float):
+    """(jugadores, pelota) con `value` en `target` sólo en el fotograma 19."""
+    def players(k):
+        bbox, conf = [10.0, 20.0, 30.0, 80.0], 0.9
+        if k == 19 and target.startswith("bbox"):
+            bbox[int(target[-1])] = value
+        elif k == 19 and target == "conf":
+            conf = value
+        return [PlayerDetection(bbox=tuple(bbox), conf=conf)]
+
+    class Ball(WindowLog):
+        def detect(self, windows):
+            out = []
+            for w in windows:
+                ball = {"u": 1.0, "v": 2.0, "conf": 0.5}
+                if w[1].index == 19 and target.startswith("ball."):
+                    ball[target[5:]] = value
+                out.append(BallDetection(**ball))
+            return out
+
+    return Script(players), Ball(3)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("target", ["bbox0", "bbox1", "bbox2", "bbox3", "conf",
+                                    "ball.u", "ball.v", "ball.conf"])
+def test_sc13_valor_no_finito(target, value):
+    with pytest.raises(DetectError, match="fotograma 19: "):
+        list(detect_frames(frames_of(24), *bad_value(target, value), batch=8))
+
+
+def test_sc13_formato_de_la_pelota_antes_de_leer():
+    def untouchable():
+        raise AssertionError("se leyó un fotograma")
+        yield
+
+    class GrayBall(WindowLog):
+        pixel_format = "gray"
+
+    with pytest.raises(ValueError, match="pelota"):
+        detect_frames(untouchable(), NoPlayers(), GrayBall(3))
+
+
+# SC14
+
+class CountingBall:
+    """Pelota con estado: `u` = centros seguidos vistos; se reinicia como manda el contrato."""
+
+    window = 3
+    pixel_format = "rgb24"
+
+    def __init__(self) -> None:
+        self.last, self.count = None, 0
+
+    def detect(self, windows):
+        out = []
+        for w in windows:
+            index = w[1].index
+            if self.last is None or index != self.last + 1:
+                self.count = 0
+            self.last, self.count = index, self.count + 1
+            out.append(BallDetection(float(self.count), 0.0, 1.0))
+        return out
+
+
+def test_sc14_detector_con_estado_entre_videos():
+    ball = CountingBall()
+    first, other, again = (list(detect_frames(frames_of(n), NoPlayers(), ball, batch=8))
+                           for n in (20, 11, 20))
+    assert first == again
+    assert [r.ball.u for r in (first[0], other[0], again[0])] == [1.0, 1.0, 1.0]
+    assert [r.ball.u for r in first] == [float(k + 1) for k in range(20)]
 
 
 class Gray(NoPlayers):

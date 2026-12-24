@@ -17,18 +17,25 @@ Contrato de un detector:
 - Coordenadas en píxeles del fotograma recibido, `(u, v)`, con el centro del píxel en `(j, i)`: el
   adaptador deshace su reescalado. Un keypoint que no se ve lleva confianza 0 y coordenadas
   finitas; keypoints, descriptor y `track_id` son opcionales. Un valor no finito es un error.
+- Forma constante en cada pasada: todos los `keypoints` no nulos tienen el mismo número K y todos
+  los `embedding` no nulos el mismo tamaño D (los fija el primero), y `track_id` cabe en int64.
+  «Sin keypoints» es `None`, no `[]`.
+- Un detector puede guardar estado entre llamadas y servir para varios vídeos: lo reinicia cuando
+  el centro recibido no es el siguiente al último que recibió. El paso no llama a ningún método
+  de reinicio.
 - Las imágenes son de sólo lectura (los detectores y las ventanas vecinas las comparten): quien
   quiera escribir, copia.
 """
 
 from __future__ import annotations
 
+import functools
 import math
 import numbers
 import os
 import warnings
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence, Sized
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Sized
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -89,7 +96,8 @@ def _finite(values: Iterable[object]) -> bool:
     return all(isinstance(x, numbers.Real) and math.isfinite(x) for x in values)
 
 
-def _check_player(p: object) -> str | None:
+def _check_player(p: object, shape: dict[str, int]) -> str | None:
+    """`shape` lleva K (`keypoints`) y D (`embedding`) de la pasada: los fija el primero."""
     if not isinstance(p, PlayerDetection):
         return f"se esperaba PlayerDetection, no {type(p).__name__}"
     if len(p.bbox) != 4 or not _finite(p.bbox) or not _finite((p.conf,)):
@@ -101,15 +109,27 @@ def _check_player(p: object) -> str | None:
         return "keypoints con un valor no finito o de tipo equivocado"
     if p.embedding is not None and not (isinstance(p.embedding, Sized) and _finite(p.embedding)):
         return "embedding con un valor no finito o de tipo equivocado"
-    if p.track_id is not None and not isinstance(p.track_id, numbers.Integral):
-        return f"track_id no entero: {p.track_id!r}"
+    if p.track_id is not None:
+        if not isinstance(p.track_id, numbers.Integral):
+            return f"track_id no entero: {p.track_id!r}"
+        if not -2**63 <= int(p.track_id) < 2**63:
+            return f"track_id fuera de int64: {p.track_id}"
+    # lo que exige `read_detection_columns`: un fichero que no puede leer tiraría la pasada entera
+    if p.keypoints is not None:
+        k = shape.setdefault("keypoints", len(p.keypoints))
+        if len(p.keypoints) != k:
+            return f"{len(p.keypoints)} keypoints y los anteriores de la pasada eran {k}"
+    if p.embedding is not None:
+        d = shape.setdefault("embedding", len(p.embedding))
+        if len(p.embedding) != d:
+            return f"descriptor de {len(p.embedding)} valores y los anteriores de la pasada eran {d}"
     return None
 
 
-def _check_players(item: object) -> str | None:
+def _check_players(item: object, shape: dict[str, int]) -> str | None:
     if not isinstance(item, list):
         return f"se esperaba una secuencia de PlayerDetection, no {type(item).__name__}"
-    return next((msg for msg in map(_check_player, item) if msg), None)
+    return next((msg for msg in (_check_player(p, shape) for p in item) if msg), None)
 
 
 def _check_ball(item: object) -> str | None:
@@ -122,7 +142,8 @@ def _check_ball(item: object) -> str | None:
     return None
 
 
-def _call(detector, role: str, inputs: list, indices: list[int]) -> list:
+def _call(detector, role: str, inputs: list, indices: list[int],
+          check: Callable[[object], str | None]) -> list:
     """Llama al detector y valida el resultado; todo fallo es un `DetectError` con su sitio."""
     who = f"detector de {role} ({type(detector).__name__})"
     span = f"fotogramas {indices[0]}-{indices[-1]}"
@@ -134,7 +155,6 @@ def _call(detector, role: str, inputs: list, indices: list[int]) -> list:
         else:
             if role == "jugadores":  # cada elemento puede ser un generador
                 results = [list(r) if isinstance(r, Iterable) else r for r in results]
-            check = _check_players if role == "jugadores" else _check_ball
             for index, item in zip(indices, results, strict=True):
                 try:
                     message = check(item)
@@ -161,11 +181,13 @@ def _convert(frame: Frame, target: str, source_format: str) -> Frame:
 
 
 def _run_batch(buffer: deque, base: int, start: int, end: int, n_read: int,
-               players: PlayerDetector, ball: BallDetector | None) -> list[FrameDetections]:
+               players: PlayerDetector, ball: BallDetector | None,
+               shape: dict[str, int]) -> list[FrameDetections]:
     """Detecta los centros `[start, end)`. Va aparte para que las ventanas no sobrevivan al lote."""
     centers = [buffer[k - base][0] for k in range(start, end)]
     indices = [f.index for f in centers]
-    people = _call(players, "jugadores", centers, indices)
+    people = _call(players, "jugadores", centers, indices,
+                   functools.partial(_check_players, shape=shape))
     balls = [None] * len(centers)
     if ball is not None:
         h = ball.window // 2
@@ -173,7 +195,7 @@ def _run_batch(buffer: deque, base: int, start: int, end: int, n_read: int,
             tuple(buffer[min(max(k + j, 0), n_read - 1) - base][1] for j in range(-h, h + 1))
             for k in range(start, end)
         ]
-        balls = _call(ball, "pelota", windows, indices)
+        balls = _call(ball, "pelota", windows, indices, _check_ball)
     return [FrameDetections(frame=f.index, t=f.timestamp, players=p, ball=b)
             for f, p, b in zip(centers, people, balls, strict=True)]
 
@@ -186,6 +208,7 @@ def _detect(frames: Iterable[Frame], players: PlayerDetector, ball: BallDetector
     # (fotograma para jugadores, fotograma para pelota) de las posiciones `base` en adelante
     buffer: deque[tuple[Frame, Frame]] = deque()
     base = start = n_read = 0
+    shape: dict[str, int] = {}  # K y D de esta pasada
     it = iter(frames)
     done = False
     while True:
@@ -204,7 +227,7 @@ def _detect(frames: Iterable[Frame], players: PlayerDetector, ball: BallDetector
         end = min(start + batch, n_read)
         if end <= start:
             return
-        yield from _run_batch(buffer, base, start, end, n_read, players, ball)
+        yield from _run_batch(buffer, base, start, end, n_read, players, ball, shape)
         start = end
         while buffer and base < start - h:
             buffer.popleft()
@@ -228,15 +251,22 @@ def detect_video(source: str | Path, out: str | Path, players: PlayerDetector,
                  meta: Mapping[str, Any] | None = None) -> int:
     """Vídeo -> `detections.jsonl[.gz]` en una sola decodificación; devuelve los fotogramas escritos.
 
+    Sólo admite ficheros cuyo final se puede comprobar (`VideoReader.end_checkable`: MP4/MOV,
+    Matroska y AVI cerrado); el resto (MPEG-TS, FLV, RTSP) es un `VideoError` antes de llamar a
+    ningún detector.
+
     La salida es atómica: se escribe en un temporal del mismo directorio y sólo al final se
     renombra a `out`. Ante cualquier fallo (`DetectError`, `VideoError` de un vídeo cortado o sin
-    fotogramas, `OSError`, una interrupción) `out` no se crea ni se toca. `meta` va tal cual a la
-    cabecera: el paso no añade nada.
+    fotogramas, `OSError`, una interrupción) `out` no se crea ni se toca. Si `out` existe tiene
+    que ser un fichero normal (`ValueError`); si es un enlace simbólico se sustituye el enlace y
+    su destino no se toca. `meta` va tal cual a la cabecera: el paso no añade nada.
     """
     out = Path(out)
     _validate(players, ball, batch, players.pixel_format)
     if out.exists() and os.path.exists(source) and os.path.samefile(source, out):
         raise ValueError(f"la salida es el propio vídeo de origen: {out}")
+    if out.exists() and not out.is_file():
+        raise ValueError(f"la salida existe y no es un fichero normal: {out}")
     with VideoReader(source, pixel_format=players.pixel_format) as reader:
         info = reader.info
         if not reader.end_checkable:  # antes de gastar GPU
