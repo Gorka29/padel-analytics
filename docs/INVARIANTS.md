@@ -414,7 +414,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (lista cerrada, comprobada en el Mac y en el PC). El código viaja como `git bundle` de `HEAD` y la orden sólo corre
   con el repo del PC en ese SHA y `status --porcelain` vacío; nunca se instala nada sin `--install`. Ningún valor de
   la configuración (host, usuario, rutas, clave) sale por la salida ni a un fichero del repo: se redacta. Un trabajo a
-  la vez por el cerrojo del agente. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
+  la vez por el cerrojo del agente. `send-data` (T-289) sube un solo fichero a una ruta relativa de `PC3080_DATA`,
+  comprobada en el Mac antes de conectar y otra vez en el PC; el agente verifica el SHA-256 antes de darle su nombre
+  final y nunca sobrescribe un fichero distinto. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
   citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto

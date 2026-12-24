@@ -31,6 +31,20 @@ class _Resp:
         return False
 
 
+if os.environ.get("FAKE_DISK_FULL"):  # T-289: el disco se llena a media escritura del `.part`
+    import builtins
+    import errno
+
+    def _open(path, mode="r", *a, **k):
+        fh = builtins.open(path, mode, *a, **k)  # noqa: SIM115 - lo cierra quien lo abre
+        if str(path).endswith(".part") and "w" in mode:
+            fh.write(b"x")
+            fh.close()
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return fh
+
+    mod.open = _open
+
 opener = None
 if os.environ.get("FAKE_DOWNLOAD_FILE"):
     def opener(url):

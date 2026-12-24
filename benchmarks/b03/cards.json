@@ -1,0 +1,65 @@
+{
+ "entries": [
+  {
+   "fold": "FM",
+   "model": "tracknetv2@288x512",
+   "name": "tracknetv2@288x512",
+   "path": "FM/tracknetv2-288x512/s0/weights.safetensors.card.json",
+   "seed": 0,
+   "training_commit": "0bd611c19eccbdd80ac30619405591e26b614c3e",
+   "usage": "research_only",
+   "weights_sha256": "ef1f834a51f4b4a61f801bf72504da21e554c13d82976388c334c5c42dee7711"
+  },
+  {
+   "fold": "FM",
+   "model": "tracknetv2bg@288x512",
+   "name": "tracknetv2bg@288x512",
+   "path": "FM/tracknetv2bg-288x512/s0/weights.safetensors.card.json",
+   "seed": 0,
+   "training_commit": "0bd611c19eccbdd80ac30619405591e26b614c3e",
+   "usage": "research_only",
+   "weights_sha256": "13beaf509a0218232960604df4c66b152fe41f7b9bebf148b9c6dc89fa38a6b4"
+  },
+  {
+   "fold": "FM",
+   "model": "wasb@288x512",
+   "name": "wasb@288x512",
+   "path": "FM/wasb-288x512/s0/weights.safetensors.card.json",
+   "seed": 0,
+   "training_commit": "0f745e62b431eab01be26ff50d2f19f9bbab270a",
+   "usage": "research_only",
+   "weights_sha256": "3223c3a9c6dd056e66a41877bfe84e72a8c3b5863b595fad527228f78674159f"
+  },
+  {
+   "fold": "FM",
+   "model": "wasb@576x1024",
+   "name": "wasb@576x1024",
+   "path": "FM/wasb-576x1024/s0/weights.safetensors.card.json",
+   "seed": 0,
+   "training_commit": "3aa7ec7408cb9705f573d60be3dfd3e1ce6ee4b2",
+   "usage": "research_only",
+   "weights_sha256": "4e60832857d6fe094ee5351147097d9e7ce0443156d0ae9329a60c617ef366d0"
+  },
+  {
+   "fold": "FM",
+   "model": "yolo11s@1280",
+   "name": "yolo11s@1280",
+   "path": "FM/yolo11s-1280/s0/weights.safetensors.card.json",
+   "seed": 0,
+   "training_commit": "e96c01369e51989ebafda193b15726435b9876d7",
+   "usage": "research_only",
+   "weights_sha256": "add769d437ab84a2b7e2906aae47bb1aa97eecac7d00346843674c802c05d0a4"
+  },
+  {
+   "fold": "MF",
+   "model": "tracknetv2bg@288x512",
+   "name": "tracknetv2bg@288x512",
+   "path": "MF/tracknetv2bg-288x512/s0/weights.safetensors.card.json",
+   "seed": 0,
+   "training_commit": "0bd611c19eccbdd80ac30619405591e26b614c3e",
+   "usage": "research_only",
+   "weights_sha256": "bd89cccd8ac4dcce318d4f59036cc8e8d3033eae4149f12bf57d73375014d144"
+  }
+ ],
+ "schema": "padel-b03-cards/v1"
+}

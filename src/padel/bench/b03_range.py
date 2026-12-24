@@ -163,6 +163,40 @@ def _candidate_entry(path: Path) -> dict[str, Any]:
     return entry
 
 
+CARDS_SCHEMA = "padel-b03-cards/v1"
+CARDS_NAME = "cards.json"
+
+
+def _card_entry(path: Path, root: Path) -> dict[str, Any]:
+    rel = path.relative_to(root)  # <pliegue>/<modelo>/s<semilla>[/descartado-<n>]/<pesos>.card.json
+    parts = rel.parts
+    entry: dict[str, Any] = {"path": rel.as_posix(), "fold": parts[0] if len(parts) > 1 else None,
+                             "model": parts[1].replace("-", "@", 1) if len(parts) > 2 else None,
+                             "seed": int(parts[2][1:]) if len(parts) > 3 and parts[2][1:].isdigit() else None}
+    try:
+        card = json.loads(path.read_text(encoding="utf-8"))
+        entry.update({k: card[k] for k in ("name", "usage", "weights_sha256", "training_commit")})
+    except Exception as e:  # noqa: BLE001 - una ficha rota se lista con su error, sin rutas
+        entry["error"] = type(e).__name__
+    return entry
+
+
+def list_cards(data: Path, out: Path) -> int:
+    """Escribe `{out}/cards.json` con cada ficha `*.card.json` de `data/b03` (T-289, SC-J8 y SC-C1). Sólo lee."""
+    root = Path(data) / "b03"
+    if not root.is_dir():
+        raise ValueError("--data no tiene carpeta b03")
+    entries = [_card_entry(p, root) for p in sorted(root.rglob("*.card.json"))]
+    Path(out).mkdir(parents=True, exist_ok=True)
+    doc = {"schema": CARDS_SCHEMA, "entries": entries}
+    (Path(out) / CARDS_NAME).write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                                        encoding="utf-8")
+    for e in entries:
+        print(f"{e['path']} {e.get('usage')} {str(e.get('weights_sha256'))[:12]} {e.get('error', '')}")
+    print(f"list-cards: {len(entries)} fichas en {CARDS_NAME}")
+    return 0
+
+
 def list_candidates(runs: Path, out: Path) -> int:
     """Escribe `{out}/candidates_index.json` con lo que hay en `runs/<run_id>/out/<trabajo>/`. Sólo lee."""
     runs = Path(runs)

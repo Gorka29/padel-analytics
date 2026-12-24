@@ -1585,7 +1585,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) no cambia.** En la repetición de (d), el diario marca a mano, con su cifra, toda época con `val_f1_8px` menor que la
   mitad del mejor valor anterior. Si aparece alguna, la nota de YOLO se da con ese aviso y el PO decide si se automatiza
   en otra tarea.
-- [ ] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
+- [~] T-289 — B-03: resultados del detector de pelota, todos los candidatos en PT100 FM, PadelVic e informe (deps: T-140, T-290) #gpu #data
+  **`[~]` (desarrollador, 2026-12-23):** los cinco candidatos están puntuados con `FM@v2` y semilla 0. Falta: (a) SC-GPU2
+  ≥ 0,95, que no pasan cuatro de los cinco; (b) la semilla 1 de los dos mejores, hoy `wasb@576x1024` (RunPod, con
+  confirmación y gasto) y `tracknetv2bg@288x512`, así que no hay ganador; (c) PadelVic, sin GT de pelota (T-291);
+  (d) (2b)/SC-W1: sin evidencia en el repo del gasto del pod ni del commit y `status` leídos antes de cada trabajo;
+  (e) SC-GPU4 **no acreditado** (revisión del PR #245, 2026-12-24): la prueba compara los pesos exportados desde la mejor
+  época, no el estado final, así que L1 no demuestra que reanudar dé el mismo resultado. Cifras e informe en
+  `docs/progress/T-289.md`.
   Alta (PO, 2026-12-22, división de T-140 decidida por el usuario en el chat; incidencia SCRUM-173 creada con su visto
   bueno). No entra en el sprint 25, que vence hoy y en el que T-140 sigue abierta: entra en un sprint cuando T-140 esté
   hecha. Se ejecuta en `pc3080` (ADR-032); lo que necesite el pod de RunPod (`wasb@576x1024`, ADR-015) sólo con el visto

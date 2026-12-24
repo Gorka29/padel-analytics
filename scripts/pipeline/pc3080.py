@@ -5,6 +5,7 @@ nativo desde el Mac, sin `ssh` ni `scp` a mano.
     .venv/bin/python scripts/pipeline/pc3080.py run [--install] [--fetch-to DIR] -- padel bench env --host pc3080 --json
     .venv/bin/python scripts/pipeline/pc3080.py fetch RUN_ID [--fetch-to DIR]
     .venv/bin/python scripts/pipeline/pc3080.py fetch-data --dest REL [--url URL [--unzip]]
+    .venv/bin/python scripts/pipeline/pc3080.py send-data --src FICHERO --dest REL
 
 Lee `configs/remote.env` (PC3080_HOST, PC3080_USER, PC3080_DIR, PC3080_PYTHON; opcionales PC3080_SSH_KEY,
 PC3080_DATA, PC3080_GIT) por su ruta por defecto (`PADEL_REMOTE_ENV` en los tests): nunca por argumento.
@@ -18,6 +19,7 @@ inaccesible u ocupado (`blocked:`); 70 fallo de preparación; 78 configuración.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -353,12 +355,54 @@ def _cmd_run(s: Session, a: argparse.Namespace, cmd: list[str]) -> int:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _cmd_fetch_data(s: Session, a: argparse.Namespace) -> int:
+def _data_rel(s: Session, dest: str) -> str:
+    """`--dest` de `fetch-data` y `send-data`: relativo a `PC3080_DATA`, comprobado antes de conectar."""
     if not s.cfg.data:
         raise Fail(EXIT_CONFIG, "falta PC3080_DATA en remote.env")
-    rel = a.dest.replace("\\", "/")
+    rel = dest.replace("\\", "/")
     if not rel or rel.startswith("/") or ".." in rel.split("/") or re.match(r"^[A-Za-z]:", rel):
         raise Fail(EXIT_CONFIG, "--dest tiene que ser relativo y sin `..`")
+    return rel
+
+
+def _cmd_send_data(s: Session, a: argparse.Namespace) -> int:
+    rel = _data_rel(s, a.dest)
+    if rel.split("/")[-1] in ("", "."):
+        raise Fail(EXIT_CONFIG, "--dest tiene que ser el nombre de un fichero")
+    src = Path(a.src)
+    if not src.is_file():
+        raise Fail(EXIT_CONFIG, "--src tiene que ser un fichero que exista")
+    for tool in ("ssh", "scp"):
+        if not shutil.which(tool):
+            raise Fail(EXIT_CONFIG, f"no se encuentra `{tool}` en el PATH")
+    run_id = new_run_id()
+    run, agent, jobf = _paths(s.cfg, run_id)
+    nonce = secrets.token_hex(8)
+    staging = Path(tempfile.mkdtemp(prefix="pc3080-"))
+    try:
+        payload = staging / "payload.bin"
+        try:
+            shutil.copyfile(src, payload)
+            h, size = hashlib.sha256(), 0
+            with open(payload, "rb") as fh:
+                while chunk := fh.read(1 << 20):
+                    h.update(chunk)
+                    size += len(chunk)
+        except OSError as e:
+            raise Fail(EXIT_PREPARE, f"pc3080: ERROR preparación: no se pudo copiar --src ({e.strerror})") from e
+        job = {"action": "send-data", "nonce": nonce, "run_dir": run, "base_dir": s.cfg.dir, "python": s.cfg.python,
+               "data": s.cfg.data, "git": s.cfg.git or "git", "dest": rel, "sha256": h.hexdigest(), "bytes": size}
+        (staging / "job.json").write_text(json.dumps(job), encoding="utf-8")
+        shutil.copyfile(HERE / "pc3080_agent.py", staging / "pc3080_agent.py")
+        s.say(f"pc3080: envío de {size} bytes, sha256={h.hexdigest()}, run_id={run_id}")
+        return _upload_and_run(s, job, [staging / "pc3080_agent.py", staging / "job.json", payload], run, agent,
+                               jobf, run_id, None)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _cmd_fetch_data(s: Session, a: argparse.Namespace) -> int:
+    rel = _data_rel(s, a.dest)
     if a.url and not a.url.startswith("https://"):
         raise Fail(EXIT_CONFIG, "--url tiene que ser https://")
     if a.unzip and not a.url and not rel.lower().endswith(".zip"):
@@ -421,6 +465,9 @@ def _parser() -> argparse.ArgumentParser:
     d.add_argument("--dest", required=True, help="ruta relativa a PC3080_DATA")
     d.add_argument("--url", help="https:// (si el destino ya existe sólo se hashea)")
     d.add_argument("--unzip", action="store_true")
+    u = sub.add_parser("send-data", help="sube un fichero del Mac a PC3080_DATA (nunca sobrescribe uno distinto)")
+    u.add_argument("--src", required=True, help="fichero local")
+    u.add_argument("--dest", required=True, help="ruta relativa a PC3080_DATA")
     return p
 
 
@@ -447,6 +494,8 @@ def main(argv: list[str] | None = None, *, root: Path | None = None, environ=os.
             return _cmd_check(s)
         if a.cmd == "fetch":
             return _cmd_fetch(s, a)
+        if a.cmd == "send-data":
+            return _cmd_send_data(s, a)
         return _cmd_fetch_data(s, a)
     except Fail as e:
         msg = Redactor(cfg)(e.message) if cfg else e.message

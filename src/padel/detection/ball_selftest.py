@@ -1,5 +1,6 @@
 """`padel bench b03 selftest`: los escenarios SC-GPU1–4 de T-140 sin `pytest` (el runner de `pc3080` sólo ejecuta `padel
-bench|detect …` y el extra instalado no incluye `pytest`). Escribe `{out}/selftest.json` con los números medidos.
+bench|detect …` y el extra instalado no incluye `pytest`). Escribe `{out}/selftest.json` con los números medidos, fila a
+fila en SC-GPU2 y SC-GPU4 (T-289): un corte sólo pierde la fila en curso.
 
 Los tests `@pytest.mark.gpu` (`tests/test_ball_models_gpu.py`) llaman a las mismas funciones. Los datos son sintéticos
 (un clip de pelota que rebota sobre un fondo con ruido) y se escriben en una carpeta temporal que se borra al terminar.
@@ -13,20 +14,40 @@ import shutil
 import tempfile
 import time
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from padel.detection import ball_loop, st_io
-from padel.detection.ball_models import Spec, build_net, n_params
+from padel.detection import ball_heatmap, ball_loop, st_io
+from padel.detection.ball_models import SPECS, Spec, build_net, n_params
 
 SRC = (1920, 1080)
 CACHE = (1280, 720)
 K = SRC[0] / CACHE[0]  # 1,5: de la caché a los píxeles originales
+KINDS = ("wasb", "tracknetv2", "yolo")
 
 
 # --- clip sintético -------------------------------------------------------------------------------------------------
+def _trajectory(i: int, seed: int) -> tuple[float, float, bool]:
+    """Centro (píxeles de la caché) de la pelota en el fotograma `i` y si la hay: tramos de 30 fotogramas, 1 de cada 5 sin."""
+    seg, ph = divmod(i, 30)
+    r2 = np.random.default_rng([seed, seg])
+    x0, x1 = r2.uniform(150, 1100), r2.uniform(150, 1100)
+    y0 = r2.uniform(200, 560)
+    x = x0 + (x1 - x0) * ph / 29.0
+    y = y0 - 140.0 * (1.0 - (2.0 * ph / 29.0 - 1.0) ** 2) + 40.0 * np.sin(seg)
+    return x, y, (seg % 5) != 4
+
+
+def clip_points(n: int, seed: int) -> dict[int, tuple[float, float]]:
+    """Verdad del clip de `make_clip` en píxeles originales (sólo numpy). El píxel de centro `(j, i)` está en `(j, i)`: el
+    disco se dibuja centrado en `(x, y)`."""
+    traj = ((i, _trajectory(i, seed)) for i in range(n))
+    return {i: (x * K, y * K) for i, (x, y, has) in traj if has}
+
+
 def make_clip(root: Path, clip: str = "Syn_1", n: int = 480, seed: int = 0, jpeg: bool = True) -> dict[str, Any]:
     """Escribe en `root/b03/cache/<clip>/` un clip de `n` fotogramas 1280×720 (pelota blanca de 10 px de diámetro en
     píxeles originales, con rebotes, sobre un fondo con ruido y una mancha oscura móvil) y devuelve `{gt, index, points}`.
@@ -37,23 +58,16 @@ def make_clip(root: Path, clip: str = "Syn_1", n: int = 480, seed: int = 0, jpeg
     base = cv2.resize(rng.integers(70, 150, (45, 80), dtype=np.uint8), CACHE, interpolation=cv2.INTER_CUBIC)
     d = root / "b03" / "cache" / clip
     (d / "frames").mkdir(parents=True, exist_ok=True)
-    pts: dict[int, tuple[float, float]] = {}
+    pts = clip_points(n, seed)
     yy, xx = np.mgrid[0:CACHE[1], 0:CACHE[0]]
     for i in range(n):
-        seg, ph = divmod(i, 30)
-        r2 = np.random.default_rng([seed, seg])
-        x0, x1 = r2.uniform(150, 1100), r2.uniform(150, 1100)
-        y0 = r2.uniform(200, 560)
-        x = x0 + (x1 - x0) * ph / 29.0
-        y = y0 - 140.0 * (1.0 - (2.0 * ph / 29.0 - 1.0) ** 2) + 40.0 * np.sin(seg)
-        has = (seg % 5) != 4
+        x, y, has = _trajectory(i, seed)
         img = np.repeat(base[..., None], 3, axis=2).astype(np.float32)
         bx = 300.0 + 12.0 * i % 600.0  # mancha oscura móvil (distractor)
         img[np.hypot(xx - bx, yy - 450.0) < 38] *= 0.45
         if has:
             disc = np.clip(1.0 - (np.hypot(xx - x, yy - y) - 3.5), 0.0, 1.0)[..., None]
             img = img * (1.0 - disc) + 245.0 * disc
-            pts[i] = (x * K, y * K)  # el píxel de centro (j, i) está en (j, i): el disco está centrado en (x, y)
         img = np.clip(img + rng.normal(0, 2.0, img.shape), 0, 255).astype(np.uint8)
         p = d / "frames" / f"{i:06d}.jpg"
         cv2.imwrite(str(p), img, [cv2.IMWRITE_JPEG_QUALITY, 95]) if jpeg else cv2.imwrite(str(p.with_suffix(".png")), img)
@@ -80,8 +94,77 @@ def make_clip(root: Path, clip: str = "Syn_1", n: int = 480, seed: int = 0, jpeg
 
 
 SMALL = {"wasb": Spec("wasb@96x160", "wasb", 96, 160), "tracknetv2": Spec("tracknetv2@96x160", "tracknetv2", 96, 160),
-         "yolo": Spec("yolo11s@160", "yolo", 192, 320)}
+         "yolo": Spec("yolo11s@160", "yolo", 192, 320),
+         "tracknetv2bg": Spec("tracknetv2bg@96x160", "tracknetv2", 96, 160, bg=True)}
+GPU4_KINDS = ("wasb", "tracknetv2", "yolo", "tracknetv2bg")
 VAL_KW = {"n_blocks": 2, "block": 60, "gap": 20}
+DIAGNOSE_STEPS = 2000  # tirada de `--diagnose`, que no cuenta
+
+
+# --- medidas de una fila de SC-GPU2 (no tocan el entrenamiento) ----------------------------------------------------
+def _f1(points: dict, idx, pred: list, tol_px: float) -> float:
+    """F1@tol_px de `pred` (una por ventana de `idx`, o `None`) contra los centros `points` en píxeles originales."""
+    from padel.bench import b03
+
+    return float(b03.split_counts([points.get(int(t)) for t in idx], pred, SRC[1], tol_px)["all"]["f1"] or 0.0)
+
+
+def ideal_f1(spec: Spec, points: dict, idx, tol_px: float = 4.0) -> float:
+    """F1 del mapa ideal (la diana gaussiana de la verdad) decodificado: lo más que la prueba puede dar. Sólo mapas de calor."""
+    from padel.detection import ball_predict as bp
+
+    box = bp.original_box(spec, SRC)
+    pred = []
+    for t in idx:
+        p = points.get(int(t))
+        found = [] if p is None else ball_heatmap.decode(
+            ball_heatmap.gaussian_target((spec.height, spec.width), box.to_input(np.array([p]))[0], spec.sigma), box)
+        pred.append(found[0][:2] if found else None)
+    return _f1(points, idx, pred, tol_px)
+
+
+def offset_errors(pred: list, points: dict, idx) -> dict[str, Any]:
+    """Error de cada predicción al centro de `t−1`, `t` y `t+1`. `windows` lleva una fila `[t, u, v, e−1, e0, e+1]` por
+    ventana (`None` donde no hay predicción o verdad). Las medianas y las fracciones `closer_*` (ventanas más cerca de ese
+    vecino que de `t`) salen de las `offset_windows` que tienen los tres errores (R-a, T-289)."""
+    windows, full = [], []
+    for t, p in zip(idx, pred, strict=True):
+        errs: list[float | None] = []
+        for d in (-1, 0, 1):
+            q = points.get(int(t) + d)
+            errs.append(None if p is None or q is None else round(float(np.hypot(p[0] - q[0], p[1] - q[1])), 4))
+        u, v = (None, None) if p is None else (round(float(p[0]), 4), round(float(p[1]), 4))
+        windows.append([int(t), u, v, *errs])
+        if all(e is not None for e in errs):
+            full.append(errs)
+    e = np.array(full, dtype=np.float64).reshape(-1, 3)
+    out: dict[str, Any] = {"offset_windows": len(full), "windows": windows}
+    for i, name in enumerate(("prev", "t", "next")):
+        out[f"err_{name}_px"] = float(np.median(e[:, i])) if len(full) else None
+    for i, name in ((0, "prev"), (2, "next")):
+        out[f"closer_{name}"] = float(np.mean(e[:, i] < e[:, 1])) if len(full) else None
+    return out
+
+
+def error_summary(windows: list) -> dict[str, Any]:
+    """`n_pred`, mediana y percentil 90 del error a `t` de las ventanas de `offset_errors` (`None` sin predicciones)."""
+    err = [w[4] for w in windows if w[4] is not None]
+    return {"n_pred": sum(w[1] is not None for w in windows),
+            "median_px": float(np.median(err)) if err else None,
+            "p90_px": float(np.percentile(err, 90)) if err else None}
+
+
+def _predict(spec: Spec, net, cache, idx, device, batch: int, bn_train: bool = False) -> tuple[list, float]:
+    """(predicción por ventana de `idx`, mayor `score` visto) con selección cruda y umbral 0,3 (heatmaps) o 0,25 (YOLO)."""
+    from padel.detection import ball_predict as bp
+
+    cands = bp.infer_indices(spec, net, cache, idx, batch=batch, device=device, workers=0, amp=False, bn_train=bn_train)
+    thr = 0.25 if spec.kind == "yolo" else 0.3
+    pred = []
+    for t in idx:
+        ok = [c for c in cands[int(t)] if c[2] >= thr]
+        pred.append(None if not ok else max(ok, key=lambda c: c[2])[:2])
+    return pred, max((c[2] for t in idx for c in cands[int(t)]), default=0.0)
 
 
 # --- escenarios -----------------------------------------------------------------------------------------------------
@@ -117,7 +200,8 @@ def sc_gpu3(device, tmp: Path) -> dict[str, Any]:
     from padel.detection import ball_predict as bp
 
     rows, ok = [], True
-    for key, spec in SMALL.items():
+    for key in KINDS:
+        spec = SMALL[key]
         torch.manual_seed(1)
         net = build_net(spec).to(device).eval()
         path = tmp / f"w_{key}.safetensors"
@@ -137,103 +221,131 @@ def sc_gpu3(device, tmp: Path) -> dict[str, Any]:
     return {"ok": bool(ok), "rows": rows}
 
 
-def _f1_at(spec: Spec, net, cache, gt, idx, device, tol_px: float = 4.0) -> tuple[float, float]:
-    """(F1@tol_px, mayor `score` visto) sobre las ventanas `idx` con selección cruda y umbral 0,3 (heatmaps) o 0,25 (YOLO)."""
-    from padel.bench import b03
-    from padel.detection import ball_predict as bp
-
-    cands = bp.infer_indices(spec, net, cache, idx, batch=8, device=device, workers=0, amp=False)
-    lst, _ = gt.to_list(cache.n_frames)
-    thr = 0.25 if spec.kind == "yolo" else 0.3
-    pred = []
-    for t in idx:
-        ok = [c for c in cands[int(t)] if c[2] >= thr]
-        pred.append(None if not ok else max(ok, key=lambda c: c[2])[:2])
-    f1 = float(b03.split_counts([lst[int(t)] for t in idx], pred, cache.src_size[1], tol_px)["all"]["f1"] or 0.0)
-    err = [float(np.hypot(p[0] - lst[int(t)][0], p[1] - lst[int(t)][1])) for t, p in zip(idx, pred, strict=True)
-           if p is not None and lst[int(t)] is not None]
-    _f1_at.last_error = {"n_pred": len(err), "median_px": float(np.median(err)) if err else None,
-                         "p90_px": float(np.percentile(err, 90)) if err else None}
-    return f1, max((c[2] for t in idx for c in cands[int(t)]), default=0.0)
-
-
-def sc_gpu2(device, tmp: Path, steps: int = 500, kinds=("wasb", "tracknetv2", "yolo"),
-            real: bool | None = None) -> dict[str, Any]:
-    """Sobreajuste de cada modelo a 64 ventanas del clip sintético: `f1@4px` ≥ 0,95 en ≤ 500 pasos.
-
-    En GPU con las resoluciones reales de la tabla (288×512, 1280); en CPU con tamaños pequeños (la pelota mide menos
-    de 1 px a 96×160: sólo comprueba que el bucle corre, no el umbral)."""
+def _overfit_row(device, tmp: Path, name: str, steps: int, diagnose: bool, real: bool,
+                 make_ema: Callable) -> dict[str, Any]:
+    """Fila de SC-GPU2 del candidato `name`: la tirada que cuenta (≤ `steps` pasos), sus medidas y, con `diagnose`, una
+    segunda de 2 000 pasos que no cuenta."""
     import torch
 
+    from padel.bench import b03, pt100_ball
     from padel.detection import ball_predict as bp
     from padel.detection import ball_train as bt
-    from padel.detection.ball_models import SPECS
 
-    real = (device.type == "cuda") if real is None else real
-    table = {"wasb": SPECS["wasb@288x512"], "tracknetv2": SPECS["tracknetv2@288x512"], "yolo": SPECS["yolo11s@1280"]}
-
-    clip = make_clip(tmp, "Ov_1", n=96, seed=3)
+    spec = SPECS[name] if real else SMALL["tracknetv2bg" if SPECS[name].bg else SPECS[name].kind]
+    if not (tmp / "b03" / "cache" / "Ov_1" / "index.json").is_file():
+        make_clip(tmp, "Ov_1", n=96, seed=3)
     cache = bp.Cache.load(tmp, "Ov_1")
-    gt = clip["gt_obj"]
+    gt = pt100_ball.load_ball(tmp / "Ov_1_ball.json")
+    lst, _ = gt.to_list(cache.n_frames)
+    points = {i: p for i, p in enumerate(lst) if p is not None}
     idx = np.arange(1, 65)
-    rows, ok_all = [], True
-    for kind in kinds:
-        spec = table[kind] if real else SMALL[kind]
+    batch = 8
+    micro = 2 if spec.kind != "yolo" and spec.height >= 576 else batch  # a 576×1024 el lote 8 no cabe de una vez en 10 GB
+
+    def fit(n_steps: int):
         torch.manual_seed(0)
         net = build_net(spec).to(device).train()
-        ema = None
-        if ball_loop.uses_ema(kind):
-            from ultralytics.utils.torch_utils import ModelEMA
-
-            ema = ModelEMA(net)
+        ema = make_ema(spec.kind, net)
         opt = torch.optim.AdamW(net.parameters(), lr=2e-3)
         amp = device.type == "cuda"  # como en el entrenamiento real (AMP FP16)
         scaler = torch.amp.GradScaler(device.type, enabled=amp)
         ds = bt.TrainSet(str(cache.dir), cache.index, idx, spec, gt.points, gt.sizes, augment=False)
-        dl = torch.utils.data.DataLoader(ds, batch_size=8, shuffle=True, num_workers=0,
-                                         collate_fn=bt.collate_yolo if kind == "yolo" else None,
+        dl = torch.utils.data.DataLoader(ds, batch_size=batch, shuffle=True, num_workers=0,
+                                         collate_fn=bt.collate_yolo if spec.kind == "yolo" else None,
                                          generator=torch.Generator().manual_seed(0))
         step, f1, hist = 0, 0.0, []
         t0 = time.monotonic()
-        stop = False
-        while not stop:
+        while True:
             for item in dl:
-                if kind == "yolo":
+                if spec.kind == "yolo":
                     y = {k: v.to(device) for k, v in item.items()}
                     x = y["img"]
                 else:
                     x, y = item[0].to(device), item[1].to(device)
                 for g in opt.param_groups:  # calentamiento de 20 pasos y coseno hasta 0 (sólo para sobreajustar)
-                    g["lr"] = 2e-3 * min(1.0, (step + 1) / 20) * 0.5 * (1.0 + np.cos(np.pi * step / steps))
-                loss = bt._step(spec, net, opt, scaler, x, y, amp, ema)
+                    g["lr"] = 2e-3 * min(1.0, (step + 1) / 20) * 0.5 * (1.0 + np.cos(np.pi * step / n_steps))
+                loss = bt._step(spec, net, opt, scaler, x, y, amp, ema, micro=micro)
                 net.train()
                 step += 1
-                if step % 50 == 0 or step >= steps:
-                    f1, top = _f1_at(spec, ema.ema if ema else net, cache, gt, idx, device)
+                if step % 50 == 0 or step >= n_steps:
+                    model = ema.ema if ema else net
+                    pred, top = _predict(spec, model, cache, idx, device, micro)
+                    f1 = _f1(points, idx, pred, 4.0)
                     net.train()
-                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3), dict(_f1_at.last_error)))
-                    if f1 >= 0.95 or step >= steps:
-                        stop = True
-                        break
-        good = f1 >= 0.95 and step <= steps
-        ok_all &= good
-        rows.append({"model": spec.name, "steps": step, "f1_4px": f1, "history": hist, "ok": good,
-                     "seconds": round(time.monotonic() - t0, 1)})
-    return {"ok": bool(ok_all), "rows": rows}
+                    summary = error_summary(offset_errors(pred, points, idx)["windows"])
+                    hist.append((step, round(f1, 3), round(loss, 4), round(top, 3), summary))
+                    if f1 >= b03.OVERFIT_F1 or step >= n_steps:
+                        out = {"steps": step, "f1_4px": f1, "history": hist, "seconds": round(time.monotonic() - t0, 1)}
+                        return out, model, pred
+
+    run1, model, pred = fit(steps)
+    row = {"model": name, "spec": spec.name, "batch": batch, "micro_batch": micro, **run1,
+           "ok": run1["f1_4px"] >= b03.OVERFIT_F1 and run1["steps"] <= steps}
+    try:  # las medidas explican un suspenso: si una falla, la nota de la tirada no se pierde
+        row.update(offset_errors(pred, points, idx))  # primero: un `desfase` medido manda sobre un fallo posterior
+        row.update(f1_8px=_f1(points, idx, pred, 8.0), f1_15px=_f1(points, idx, pred, 15.0),
+                   n_pred=sum(p is not None for p in pred), n_windows=len(idx))
+        row["f1_4px_ideal"] = None if spec.kind == "yolo" else ideal_f1(spec, points, idx)
+        # la última: en modo entrenamiento BatchNorm cambia sus estadísticos acumulados
+        row["f1_4px_bn_train"] = _f1(points, idx, _predict(spec, model, cache, idx, device, micro, bn_train=True)[0], 4.0)
+    except Exception as e:  # noqa: BLE001
+        row["measures_error"] = f"{type(e).__name__}: {e}"[:300]
+    if diagnose:
+        try:
+            run2 = fit(DIAGNOSE_STEPS)[0]
+            row["diagnose"] = {**run2, "counts": False}
+        except Exception as e:  # noqa: BLE001
+            row["diagnose"] = {"error": f"{type(e).__name__}: {e}"[:300], "counts": False}
+    if not row["ok"]:
+        row["cause"] = b03.overfit_verdict(row)
+    return row
+
+
+def _rows(names, one: Callable[[str], dict], on_row: Callable | None) -> list[dict[str, Any]]:
+    """Una fila por nombre; la que lanza una excepción queda con su error y `ok` falso. `on_row` recibe las hechas."""
+    rows: list[dict[str, Any]] = []
+    for name in names:
+        try:
+            rows.append(one(name))
+        except Exception as e:  # noqa: BLE001  (el fallo se mide y se escribe: nada se oculta)
+            rows.append({"model": name, "ok": False, "error": f"{type(e).__name__}: {e}"[:300]})
+        if on_row:
+            on_row(rows)
+    return rows
+
+
+def sc_gpu2(device, tmp: Path, steps: int = 500, models: list[str] | None = None, real: bool | None = None,
+            diagnose: bool = False, on_row: Callable | None = None) -> dict[str, Any]:
+    """Sobreajuste de cada candidato a 64 ventanas del clip sintético: `f1@4px` ≥ 0,95 en ≤ 500 pasos.
+
+    En GPU con las resoluciones reales de `SPECS`; en CPU con tamaños pequeños (la pelota mide menos de 1 px a 96×160:
+    sólo comprueba que el bucle corre, no el umbral)."""
+    real = (device.type == "cuda") if real is None else real
+
+    def make_ema(kind: str, net):
+        if not ball_loop.uses_ema(kind):
+            return None
+        from ultralytics.utils.torch_utils import ModelEMA
+
+        return ModelEMA(net)
+
+    rows = _rows(models or list(SPECS),
+                 lambda name: _overfit_row(device, tmp, name, steps, diagnose, real, make_ema), on_row)
+    return {"ok": all(r["ok"] for r in rows), "rows": rows}
 
 
 def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     """Entrenamiento cortado tras la época 2 **y a mitad de la 3** (con `mid.safetensors` real) y reanudado hasta la 4 frente
     a 4 épocas seguidas (modo determinista): pesos finales iguales a 1e-6; ningún `.pt` descargado ni leído; pesos `st_io`
     y su ficha existen."""
-    import torch
-
     from padel.detection import ball_train as bt
 
     spec = SMALL[kind]
     clip = make_clip(tmp, "Rs_1", n=240, seed=5)
+    batch = 2 if spec.bg else 4  # con fondo se acumula (2 de 4), como su semilla 1 (8 de 16)
     kw = {"gt_path": clip["gt"], "gt_check": clip["check"], "manifest_path": clip["manifest"], "clip": "Rs_1",
-          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": 4, "effective_batch": 4,
+          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": batch,
+          "effective_batch": 4,
           "use_mlflow": importlib.util.find_spec("mlflow") is not None, "deterministic": True}
     runs = {}
     for name in ("seguido", "cortado"):
@@ -260,17 +372,23 @@ def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     run_id = json.loads((tmp / kind / "out_cortado" / "train_status.json").read_text())["mlflow_run_id"]
     ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
     good = diff <= 1e-6 and not pts and card and set(ta) == set(tb) and ml_ok
-    del torch
     return {"ok": bool(good), "max_abs_diff": diff, "pt_files": [p.name for p in pts], "card": card,
-            "model": spec.name, "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
+            "model": spec.name, "batch": batch, "effective_batch": kw["effective_batch"],
+            "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
 
 
-def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",)) -> dict[str, Any]:
-    """SC-GPU4 de cada modelo de `kinds` (la orden `selftest` pasa los tres). `max_abs_diff` y `pt_files` de la raíz
-    resumen todas las filas."""
-    rows = [_sc_gpu4_one(device, tmp, k) for k in kinds]
-    return {"ok": all(r["ok"] for r in rows), "rows": rows, "max_abs_diff": max(r["max_abs_diff"] for r in rows),
-            "pt_files": sorted({f for r in rows for f in r["pt_files"]}), "model": [r["model"] for r in rows]}
+def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",), on_row: Callable | None = None) -> dict[str, Any]:
+    """SC-GPU4 de cada modelo de `kinds` (la orden `selftest` pasa los de `GPU4_KINDS`). `max_abs_diff` y `pt_files` de
+    la raíz resumen las filas que terminaron."""
+    rows = _rows(kinds, lambda k: _sc_gpu4_one(device, tmp, k), on_row)
+    return _sc_gpu4_summary(rows)
+
+
+def _sc_gpu4_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    done = [r for r in rows if "max_abs_diff" in r]
+    return {"ok": all(r["ok"] for r in rows), "rows": rows,
+            "max_abs_diff": max((r["max_abs_diff"] for r in done), default=None),
+            "pt_files": sorted({f for r in done for f in r["pt_files"]}), "model": [r["model"] for r in rows]}
 
 
 def cmd_selftest(a) -> int:
@@ -279,11 +397,25 @@ def cmd_selftest(a) -> int:
     out = resolve_out(a.out)
     if out is None:
         raise ValueError(f"falta --out y no hay {OUTPUT_ENV}")  # la CLI lo convierte en código 2, sin ejecutar nada
-    return run(out, a.data, a.device, a.only, tuple(a.kind) if a.kind else ("wasb", "tracknetv2", "yolo"))
+    return run(out, a.data, a.device, a.only, tuple(a.kind) if a.kind else KINDS, models=a.model, diagnose=a.diagnose)
+
+
+def _environment(device) -> dict[str, Any]:
+    """Commit, GPU y versión de torch con los que se midió (se citan con el JSON)."""
+    from padel.detection import ball_train as bt
+
+    env: dict[str, Any] = {"device": str(device), "commit": bt.git_commit(), "gpu": None, "torch": None}
+    if importlib.util.find_spec("torch") is not None:
+        import torch
+
+        env["torch"] = torch.__version__
+        if device.type == "cuda":
+            env["gpu"] = torch.cuda.get_device_name(0)
+    return env
 
 
 def run(out: str | Path, data: str | Path | None = None, device: str | None = None, only: list[str] | None = None,
-        kinds: tuple[str, ...] = ("wasb", "tracknetv2", "yolo")) -> int:
+        kinds: tuple[str, ...] = KINDS, models: list[str] | None = None, diagnose: bool = False) -> int:
     import os
 
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -293,22 +425,38 @@ def run(out: str | Path, data: str | Path | None = None, device: str | None = No
     base = Path(data) / "b03" if data else Path(tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="selftest-", dir=base))
-    res: dict[str, Any] = {"device": str(dev)}
+    res = _environment(dev)
+    models = models or [n for n, s in SPECS.items() if s.kind in kinds]
+    gpu4 = tuple(k for k in GPU4_KINDS if (SMALL[k].kind in kinds))
+
+    def write() -> None:
+        st_io.write_atomic(Path(out) / "selftest.json", (json.dumps(res, indent=1, sort_keys=True) + "\n").encode("utf-8"))
+
+    def partial(name: str, summary: Callable) -> Callable:
+        def on_row(rows: list) -> None:
+            res[name] = {**summary(rows), "ok": False, "complete": False}  # a medias nunca cuenta como bien
+            write()
+        return on_row
+
+    scenarios = (
+        ("SC-GPU1", lambda: sc_gpu1(dev)),
+        ("SC-GPU3", lambda: sc_gpu3(dev, tmp)),
+        ("SC-GPU2", lambda: sc_gpu2(dev, tmp, models=models, diagnose=diagnose,
+                                    on_row=partial("SC-GPU2", lambda rows: {"rows": rows}))),
+        ("SC-GPU4", lambda: sc_gpu4(dev, tmp, kinds=gpu4, on_row=partial("SC-GPU4", _sc_gpu4_summary))),
+    )
     try:
         warnings.simplefilter("ignore")
-        for name, fn in (("SC-GPU1", lambda: sc_gpu1(dev)), ("SC-GPU3", lambda: sc_gpu3(dev, tmp)),
-                         ("SC-GPU2", lambda: sc_gpu2(dev, tmp, kinds=kinds)), ("SC-GPU4", lambda: sc_gpu4(dev, tmp, kinds=kinds))):
+        for name, fn in scenarios:
             if only and name not in only:
                 continue
             try:
-                res[name] = fn()
+                res[name] = {**fn(), "complete": True}
             except Exception as e:  # noqa: BLE001  (el fallo se mide y se escribe: nada se oculta)
                 res[name] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+            write()
             print(f"selftest {name}: {'OK' if res[name]['ok'] else 'FALLA'}", flush=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    outp = Path(out)
-    outp.mkdir(parents=True, exist_ok=True)
-    (outp / "selftest.json").write_text(json.dumps(res, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    write()
     return 0 if all(v["ok"] for k, v in res.items() if k.startswith("SC-")) else 1
-

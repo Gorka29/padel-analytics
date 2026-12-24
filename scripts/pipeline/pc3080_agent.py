@@ -5,13 +5,14 @@ No importa `padel`: tiene que funcionar aunque la instalación editable esté ro
 que el del mismo `HEAD` es siempre el que corre.
 
 `job.json` (todo lo que no sea ficha segura de shell viaja aquí, nunca en la orden remota):
-  action    "run" | "fetch-data"
+  action    "run" | "fetch-data" | "send-data"
   nonce     16 hex por ejecución (la línea final lo lleva: la salida de la orden no puede falsificarla)
   run_dir   carpeta de esta ejecución (<DIR>/runs/<run_id>); `out/` cuelga de ella
   base_dir  PC3080_DIR (cerrojo `agent.lock`, `installed.json`, `repo/`)
   python    intérprete del venv; data = PC3080_DATA; git = ejecutable de git
   run:        sha, install (bool), cmd (lista; lista cerrada `padel bench|detect …`)
   fetch-data: dest (relativo a data), url (https, opcional), unzip (bool)
+  send-data:  dest (relativo a data), sha256 y bytes de `payload.bin` (en run_dir)
 
 Termina siempre con una línea `PC3080-AGENT <nonce> <json>`:
   {"phase": "done", "rc": N} | {"phase": "prepare", "reason": "…"} | {"phase": "busy"}
@@ -19,6 +20,7 @@ Termina siempre con una línea `PC3080-AGENT <nonce> <json>`:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -270,6 +272,47 @@ def fetch_data(job: dict, opener) -> None:
         print(f"{digest}  {size}  {p.relative_to(data).as_posix()}", flush=True)
 
 
+# --- send-data --------------------------------------------------------------------------------------------
+PAYLOAD = "payload.bin"  # lo que sube el runner junto al agente; se borra al acabar
+
+
+def send_data(job: dict) -> None:
+    """Deja `payload.bin` en `{data}/<dest>` comprobando su SHA-256. Nunca sobrescribe un fichero distinto."""
+    if not job.get("data"):
+        raise Prepare("falta PC3080_DATA")
+    data = Path(job["data"])
+    rel = _safe_rel(job.get("dest", ""))
+    if str(job.get("dest", "")).replace("\\", "/").split("/")[-1] in ("", "."):
+        raise Prepare("dest tiene que ser el nombre de un fichero")
+    target = data.joinpath(*rel.parts)
+    want = job.get("sha256", "")
+    # el temporal lleva el run_id: uno ajeno (de otra ejecución cortada) ni se toca ni bloquea este envío
+    part = target.with_name(f"{target.name}.{Path(job['run_dir']).name}.part")
+    try:
+        if target.exists():
+            if target.is_file() and _hash_file(target)[0] == want:
+                print(f"ya existe con el mismo SHA-256, no se escribe: {want}  {rel.as_posix()}", flush=True)
+                return
+            raise Prepare("el destino ya existe con otro contenido: no se sobrescribe")
+        part.parent.mkdir(parents=True, exist_ok=True)
+        h, n = hashlib.sha256(), 0
+        try:
+            with open(Path(job["run_dir"]) / PAYLOAD, "rb") as src, open(part, "wb") as out:
+                while chunk := src.read(CHUNK):
+                    out.write(chunk)
+                    h.update(chunk)
+                    n += len(chunk)
+            if h.hexdigest() != want:
+                raise Prepare("el fichero llegó alterado (SHA-256 distinto del enviado)")
+            part.replace(target)
+        finally:
+            with contextlib.suppress(OSError):
+                part.unlink()
+    except OSError as e:  # disco lleno, permisos, …: sin la ruta del PC
+        raise Prepare(f"no se pudo escribir el destino: {type(e).__name__}: {e.strerror}") from e
+    print(f"{want}  {n}  {rel.as_posix()}", flush=True)
+
+
 def main(argv: list[str], *, padel_cmd=None, pip_cmd=None, opener=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -285,12 +328,21 @@ def main(argv: list[str], *, padel_cmd=None, pip_cmd=None, opener=None) -> int:
     except OSError as e:
         _emit(nonce, {"phase": "prepare", "reason": f"no se pudo tomar el cerrojo: {e}"})
         return 0
+    payload = Path(job["run_dir"]) / PAYLOAD if job.get("action") == "send-data" else None
     if lock is None:
+        if payload is not None:
+            payload.unlink(missing_ok=True)  # es de esta ejecución: no se queda en el disco del PC
         _emit(nonce, {"phase": "busy"})
         return 0
     try:
         if job.get("action") == "fetch-data":
             fetch_data(job, opener)
+            rc = 0
+        elif payload is not None:
+            try:
+                send_data(job)
+            finally:
+                payload.unlink(missing_ok=True)
             rc = 0
         elif job.get("action") == "run":
             rc = run_job(job, padel_cmd, pip_cmd)

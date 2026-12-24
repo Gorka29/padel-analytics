@@ -570,6 +570,57 @@ def epochs_in_cap(epoch_s_median: float, fold: str, model: str) -> int:
     return int(np.floor(wall_cap_h(fold, model) * 3600.0 / float(epoch_s_median) + 1e-9))
 
 
+OVERFIT_F1 = 0.95  # umbral de SC-GPU2 (`f1@4px`); no se baja
+# `desfase` (R-a, T-289): con estas ventanas, y todo ello frente al mismo vecino
+OFFSET_MIN_WINDOWS, OFFSET_MAX_PX, OFFSET_MAX_RATIO, OFFSET_MIN_CLOSER = 8, 8.0, 0.5, 0.8
+
+
+def overfit_verdict(row: dict[str, Any]) -> str:
+    """Primera causa que explica una fila de SC-GPU2 que no llega (tabla de T-289, en este orden). Sólo lee la fila; no
+    cambia `ok`.
+
+    `f1_4px_ideal`: mapa ideal decodificado; `err_t_px`/`err_prev_px`/`err_next_px`: error mediano al centro de `t`, `t−1`
+    y `t+1`, sobre `offset_windows` ventanas; `closer_prev`/`closer_next`: fracción de ellas más cerca de cada vecino que de
+    `t`; `measures_error`/`diagnose.error`: medidas que fallaron; `f1_4px_bn_train`: con BatchNorm en modo entrenamiento; `diagnose.f1_4px`: tirada de 2 000 pasos; `n_pred` y
+    `n_windows`, `f1_8px`."""
+    def reaches(v: Any) -> bool:
+        return v is not None and v >= OVERFIT_F1
+
+    ideal = row.get("f1_4px_ideal")
+    if ideal is not None and ideal < OVERFIT_F1:
+        return "referencia"
+    now = row.get("err_t_px")
+    if now is not None and (row.get("offset_windows") or 0) >= OFFSET_MIN_WINDOWS:
+        for side in ("prev", "next"):
+            err, closer = row.get(f"err_{side}_px"), row.get(f"closer_{side}")
+            if (err is not None and closer is not None and err <= OFFSET_MAX_PX and err <= OFFSET_MAX_RATIO * now
+                    and closer >= OFFSET_MIN_CLOSER):
+                return "desfase"
+    if row.get("measures_error") or (row.get("diagnose") or {}).get("error"):
+        return "no medida"
+    if reaches(row.get("f1_4px_bn_train")):
+        return "batchnorm"
+    if reaches((row.get("diagnose") or {}).get("f1_4px")):
+        return "convergencia"
+    if row.get("n_pred") is not None and row.get("n_pred") == row.get("n_windows") and reaches(row.get("f1_8px")):
+        return "localización"
+    return "sin explicar"
+
+
+LATENCY_FRAMES = 5400  # la latencia se mide siempre sobre los primeros 5 400 fotogramas (3 min a 30 fps; 12g)
+
+
+def trim_latency(repetitions: Sequence[Sequence[float]], n: int, cuts: Sequence[int] = (),
+                 temporal: bool = True) -> tuple[list[list[float]], str]:
+    """Recorta cada repetición a los fotogramas medidos de los primeros `LATENCY_FRAMES` (los que tienen ventana si el
+    modelo es `temporal`): así una latencia de clip completo (semilla 0) y una de 5 400 fotogramas se comparan igual.
+    Devuelve las repeticiones y el texto de `latency_scope`."""
+    first = min(int(n), LATENCY_FRAMES)
+    count = int(windows_ok(n, cuts)[:first].sum()) if temporal else first
+    return [list(r[:count]) for r in repetitions], (f"primeros {first} fotogramas, {count} medidos por repetición "
+                                                    "antes de descartar el calentamiento")
+
+
 def pass_fits(elapsed_s: float, frames_done: int, frames_total: int, remaining_s: float,
               margin: float = 1.10) -> tuple[bool, float]:
     """¿Cabe la pasada entera en `remaining_s`? Estimación `elapsed / hechos × total × margen` (función pura)."""

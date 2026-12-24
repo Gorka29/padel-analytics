@@ -1,5 +1,5 @@
 """`scp` falso (T-272). Registra el argv en JSONL en `$FAKE_LOG`; copia `host:ruta` <-> local (con `-r`).
-Modo `$FAKE_SCP_MODE`: `down` (255), `fail` (1); si no, copia."""
+Modo `$FAKE_SCP_MODE`: `down` (255), `fail` (1), `corrupt` (altera `payload.bin` al copiarlo); si no, copia."""
 
 import json
 import os
@@ -54,3 +54,6 @@ for s in sources:
     else:
         d.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, d / src.name)
+        if mode == "corrupt" and src.name == "payload.bin":  # T-289: el fichero se altera en el camino
+            with open(d / src.name, "ab") as fh:
+                fh.write(b"!")

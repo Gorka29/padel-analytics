@@ -16,11 +16,12 @@ from typing import Any
 
 import numpy as np
 
-from padel.bench import b03, b03_range, b03_result, pt100_ball
+from padel.bench import b03, b03_range, b03_report, b03_result, pt100_ball
 from padel.bench import env as envm
 from padel.bench import manifest as manm
 from padel.bench import result as resm
 from padel.bench import stats as statsm
+from padel.detection import ball_models  # numpy; `torch` es perezoso dentro
 
 EXIT_BAD = 2
 OUTPUT_ENV = "GPUQ_OUTPUT_DIR"  # carpeta de salida que `gpuq` da a cada trabajo (RP2)
@@ -141,11 +142,35 @@ def _split_from(gt: pt100_ball.BallGT, header: dict[str, Any], cands, segments) 
 
 def score(a: argparse.Namespace) -> int:
     runs = [Path(d) for d in a.run_dir]
-    status = json.loads(b03_range.find_in_runs(runs, "train_status.json").read_text(encoding="utf-8"))
-    val_h, val_c, val_sha = b03_result.read_candidates(b03_range.find_in_runs(runs, "candidates_val.jsonl.gz"))
-    test_path = b03_range.find_in_runs(runs, "candidates_test.jsonl.gz")
+    mdir = Path(a.weights).parent if a.weights else None  # 12d: la carpeta del modelo, sólo para lo que falte
+    from_model: list[str] = []
+
+    def find(name: str) -> Path:
+        if mdir is not None and not any((r / name).is_file() for r in runs) and (mdir / name).is_file():
+            from_model.append(name)
+            return mdir / name
+        return b03_range.find_in_runs(runs, name)
+
+    status = json.loads(find("train_status.json").read_text(encoding="utf-8"))
+    val_h, val_c, val_sha = b03_result.read_candidates(find("candidates_val.jsonl.gz"))
+    test_path = find("candidates_test.jsonl.gz")
     test_h, test_c, test_sha = b03_result.read_candidates(test_path)
-    run = test_path.parent  # latency.json y vram.json, sólo de la carpeta de los candidatos de test
+
+    def beside(name: str) -> Path | None:
+        """`latency.json` y `vram.json`: de la carpeta de los candidatos de test y, si falta, de la del modelo."""
+        if (test_path.parent / name).is_file():
+            return test_path.parent / name
+        if mdir is not None and (mdir / name).is_file():
+            from_model.append(name)
+            return mdir / name
+        return None
+
+    latency_path, vram_path = beside("latency.json"), beside("vram.json")
+    if from_model:
+        wsha = _sha(Path(a.weights))
+        if status.get("weights_sha256") != wsha:
+            raise ValueError(f"{', '.join(from_model)} salen de la carpeta de los pesos y train_status declara otros "
+                             f"({str(status.get('weights_sha256'))[:12]} ≠ {wsha[:12]}): no se puntúa")
     for h in (val_h, test_h):
         if h.get("weights_sha256") and h["weights_sha256"] != status.get("weights_sha256"):
             raise ValueError(f"los candidatos de {h.get('clip')} son de otros pesos ({h['weights_sha256'][:12]}) que "
@@ -197,18 +222,32 @@ def score(a: argparse.Namespace) -> int:
             weights_bad.append(f"pesos: train_status declara {str(status.get('weights_sha256'))[:12]}, el fichero es {wsha[:12]}")
     else:
         weights_inc.append("pesos no comprobados frente a su ficha (sin --weights)")
-    latency = vram = None
-    if (run / "latency.json").is_file():
-        latency = statsm.latency_summary(json.loads((run / "latency.json").read_text())["repetitions_ms"])
-    if (run / "vram.json").is_file():
-        vram = json.loads((run / "vram.json").read_text())
+    def measured(path: Path) -> dict[str, Any]:
+        """`latency.json` o `vram.json`; si declara otros candidatos que los que se puntúan, no se puntúa (R-c). Sin el
+        campo es un fichero anterior."""
+        doc = json.loads(path.read_text())
+        other = doc.get("candidates_sha256")
+        if other is not None and other != test_sha:
+            raise ValueError(f"{path.name} se midió con otros candidatos de test ({str(other)[:12]} ≠ {test_sha[:12]}): "
+                             "no se puntúa")
+        return doc
+
+    latency = latency_scope = vram = None
+    if latency_path is not None:
+        spec = ball_models.SPECS.get(a.model)
+        reps, latency_scope = b03.trim_latency(measured(latency_path)["repetitions_ms"], n_test,
+                                               test_h.get("cuts", []), temporal=spec is None or spec.temporal)
+        latency = statsm.latency_summary(reps)
+    if vram_path is not None:
+        vram = measured(vram_path)
     facts = {
         "fold": a.fold, "validation": {"blocks": status["val_blocks"], "indices_sha256": status["val_indices_sha256"]},
         "training": {k: status.get(k) for k in ("epochs_done", "epoch_chosen", "curves", "batch", "effective_batch", "probe_rule", "vram_peak_mb",
                                                  "weights_sha256", "cache_sha256", "train_indices_sha256",
-                                                 "mlflow_run_id", "seed", "wall_minutes", "status", "stop_reason", "host", "device",
+                                                 "mlflow_run_id", "seed", "train_manifest", "commit",
+                                                 "wall_minutes", "status", "stop_reason", "host", "device",
                                                  "wall_cap_h", "wall_cap_default_h", "wall_cap_reason", "val_collapse", "ema")},
-        "latency_ms": latency, "vram_inference": vram,
+        "latency_ms": latency, "latency_scope": latency_scope, "vram_inference": vram,
         "gt": {"version": a.gt_version, "test_sha256": test_gt.sha256, "val_sha256": val_gt.sha256,
                "test_counts": test_gt.recount(int(test_h["n_frames"])), "val_counts": val_gt.recount(n_train)},
         "windows": {"test_without_window": int(sum(1 for f in range(int(test_h["n_frames"])) if test_c.get(f) is None)),
@@ -233,7 +272,7 @@ def score(a: argparse.Namespace) -> int:
             trained_on=b03_result.trained_on_entries(status["train_manifest"], status["train_clips"]),
             weights_bad=weights_bad, weights_incomplete=weights_inc)
         res = b03_result.build_row(
-            conjunto=a.conjunto, fold=a.fold, selection=sel, model={"name": f"{a.model}-{sel}",
+            conjunto=a.conjunto, fold=a.fold, selection=sel, model={"name": b03_result.model_name(a.model, sel, status.get("seed")),
                                                                       "weights_sha256": status.get("weights_sha256")},
             scored=scored, dataset=a.dataset, manifest={"path": Path(a.manifest).name, "sha256": _sha(Path(a.manifest))},
             checks=checks, env=env, host=host, git=git, facts=facts)
@@ -277,8 +316,19 @@ def _list_candidates_cmd(a):
     return b03_range.list_candidates(Path(a.runs), Path(a.out))
 
 
+def _list_cards_cmd(a):
+    out = resolve_out(a.out)
+    if out is None:
+        raise ValueError(f"falta --out y no hay {OUTPUT_ENV}")
+    return b03_range.list_cards(Path(a.data), Path(out))
+
+
 def _compare_cmd(a):
     return b03_range.compare([Path(p) for p in a.old], [Path(p) for p in a.new])
+
+
+def _report_cmd(a):
+    return b03_report.report(a.result)
 
 
 def _batch_cmd(a: argparse.Namespace) -> int:
@@ -402,7 +452,9 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--data")
     s.add_argument("--device")
     s.add_argument("--only", action="append", help="escenario (SC-GPU1…4); repetible")
-    s.add_argument("--kind", action="append", choices=("wasb", "tracknetv2", "yolo"), help="modelos de SC-GPU2")
+    s.add_argument("--kind", action="append", choices=("wasb", "tracknetv2", "yolo"), help="familias de SC-GPU2 y SC-GPU4")
+    s.add_argument("--model", action="append", choices=list(ball_models.SPECS), help="candidatos de SC-GPU2; repetible")
+    s.add_argument("--diagnose", action="store_true", help="SC-GPU2: añade una tirada de 2 000 pasos que no cuenta")
     s.add_argument("--max-minutes", type=float)
     s.set_defaults(func=_gpu_cmd("ball_selftest", "cmd_selftest"))
 
@@ -447,10 +499,17 @@ def register(bsub: argparse._SubParsersAction) -> None:
     lc.add_argument("--runs", required=True, help="carpeta con `<run_id>/out/<trabajo>/candidates_*.jsonl.gz`")
     lc.add_argument("--out", required=True)
     lc.set_defaults(func=_cmd(_list_candidates_cmd))
-    cp = sub.add_parser("compare", help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
+    ls = sub.add_parser("list-cards", help="fichas de los pesos de la carpeta de datos (CPU, sólo lee)")
+    ls.add_argument("--data", required=True)
+    ls.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
+    ls.set_defaults(func=_cmd(_list_cards_cmd))
+    cp = sub.add_parser("compare",help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
     cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
     cp.add_argument("--new", required=True, action="append", help="resultado v2")
     cp.set_defaults(func=_cmd(_compare_cmd))
+    rp = sub.add_parser("report", help="tablas del informe en Markdown desde los ficheros de resultado (CPU, sólo lee)")
+    rp.add_argument("--result", required=True, action="append", help="fichero de resultado (repetible)")
+    rp.set_defaults(func=_cmd(_report_cmd))
     _register_gpu(sub)
     pod = sub.add_parser("pod-setup", help="prepara el volumen de RunPod: comprobaciones y datos de F desde Zenodo (RP3)")
     pod.add_argument("--data", required=True)

@@ -7,6 +7,7 @@ entrenamiento (caché, ventanas, entrada de la red) viven aquí: `ball_train` la
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import warnings
@@ -17,7 +18,7 @@ from typing import Any
 import numpy as np
 
 from padel.bench import b03, b03_result, pt100_ball
-from padel.detection import ball_heatmap, st_io
+from padel.detection import ball_heatmap, ball_loop, st_io
 from padel.detection.ball_heatmap import MAX_CANDIDATES, Letterbox
 from padel.detection.ball_models import Spec
 
@@ -26,9 +27,13 @@ PAD = 114  # gris del relleno del letterbox (como Ultralytics)
 SRC_SIZE = (1920, 1080)
 YOLO_CONF = 0.05
 LATENCY_REPS = 3
-LATENCY_FRAMES_CUT = 5400  # 3 min a 30 fps
+LATENCY_FRAMES_CUT = b03.LATENCY_FRAMES
+LATENCY_MARGIN = 1.25  # las repeticiones de latencia sólo empiezan si caben con este margen
 EXIT_PARTIAL = 10
-CHUNK = 300  # fotogramas que se cargan a memoria (sin cronometrar) antes de medir la latencia
+CHUNK = ball_loop.CHUNK  # fotogramas que se cargan a memoria (sin cronometrar) antes de medir la latencia
+PART = "candidates_test.part.jsonl.gz"  # avance de `predict` en la carpeta del modelo (12g)
+# Lo que `train` y `predict` copian en la carpeta del modelo (12d) y `score` puede leer de ella; `_discard` lo aparta.
+COPIES = ("train_status.json", "candidates_val.jsonl.gz", "candidates_test.jsonl.gz", "latency.json", "vram.json", PART)
 
 
 # --- caché ---------------------------------------------------------------------------------------------------------
@@ -75,8 +80,6 @@ class Cache:
         return None if p is None else cv2.imread(str(p), cv2.IMREAD_COLOR)
 
     def sha256(self) -> str:
-        import hashlib
-
         return hashlib.sha256((self.dir / "index.json").read_bytes()).hexdigest()
 
 
@@ -227,7 +230,7 @@ def pick_device(want: str | None = None):
 
 def infer_indices(
     spec: Spec, net, cache: Cache, indices, *, batch: int = 8, device=None, workers: int = 0, amp: bool | None = None,
-    health: dict[str, Any] | None = None,
+    health: dict[str, Any] | None = None, bn_train: bool = False,
 ) -> dict[int, list[tuple[float, float, float]]]:
     """Candidatos de los fotogramas `indices` (ventana ya válida) con la red en modo evaluación, por lotes en orden.
     Con `health` (T-286) acumula por ventana los valores no finitos de la salida de la cabeza y su confianza máxima
@@ -241,6 +244,10 @@ def infer_indices(
                                      persistent_workers=False, collate_fn=_collate_infer)
     lb_orig = original_box(spec, cache.src_size)
     net.eval()
+    if bn_train:  # sólo para la autoprueba: estadísticos del lote en BatchNorm, el resto en evaluación
+        for m in net.modules():
+            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                m.train()
     out: dict[int, list] = {}
     for ts, x in dl:
         raw = forward_logits(spec, net, x.to(device, non_blocking=True), amp)
@@ -318,21 +325,17 @@ def best_f1(split: b03_result.Split, grid=VAL_GRID) -> dict[str, Any]:
 
 
 # --- latencia por fotograma real (paso 1, lote 1) --------------------------------------------------------------------
-class PassTooLong(Exception):
-    """La pasada de test no cabe en lo que queda de tanda (estimada tras el primer bloque; T-286)."""
-
-    def __init__(self, est_s: float, remaining_s: float):
-        super().__init__(f"estimada {est_s / 60:.0f} min, quedan {remaining_s / 60:.0f} min")
-        self.est_s, self.remaining_s = est_s, remaining_s
+class PassPartial(Exception):
+    """`predict --split test` no acaba en esta tanda: lo hecho queda en `PART` y la orden sale con 10 (12g)."""
 
 
 def timed_pass(
-    spec: Spec, net, cache: Cache, window: np.ndarray, *, device, amp: bool, limit: int | None = None,
+    spec: Spec, net, cache: Cache, window: np.ndarray, *, device, amp: bool, start: int = 0, limit: int | None = None,
     deadline: float | None = None, on_chunk=None,
 ) -> tuple[dict[int, list], list[float]]:
-    """Un recorrido del clip con lote 1 y paso 1. Latencia por fotograma (ms): desde el fotograma ya en memoria hasta los
-    candidatos (reescalado del que llega, normalización, forward, sincronización CUDA y decodificación); sin disco ni
-    decodificación de vídeo. Los fotogramas sin ventana no se miden. Devuelve candidatos y latencias de `limit` primeros."""
+    """Recorrido de los fotogramas `[start, limit)` del clip con lote 1 y paso 1. Latencia por fotograma (ms): desde el
+    fotograma ya en memoria hasta los candidatos (reescalado del que llega, normalización, forward, sincronización CUDA y
+    decodificación); sin disco ni decodificación de vídeo. Los fotogramas sin ventana no se miden."""
     import torch
 
     n = cache.n_frames if limit is None else min(limit, cache.n_frames)
@@ -345,10 +348,10 @@ def timed_pass(
     lat: list[float] = []
     net.eval()
     t_pass = time.monotonic()
-    for c0 in range(0, n, CHUNK):
+    for c0 in range(start, n, CHUNK):
         c1 = min(n, c0 + CHUNK)
-        if on_chunk is not None and c0 > 0:
-            on_chunk(c0, time.monotonic() - t_pass)  # bloques ya hechos (el primero da la estimación)
+        if on_chunk is not None and c0 > start:
+            on_chunk(c0 - start, time.monotonic() - t_pass)  # hechos en esta pasada (el primer trozo da la estimación)
         lo, hi = max(0, c0 - 1), min(cache.n_frames, c1 + 1)
         mem = {i: cache.read(i) for i in range(lo, hi)}  # sin cronometrar
         prepped: dict[int, np.ndarray] = {}
@@ -385,54 +388,110 @@ def predict_val(spec: Spec, net, cache: Cache, *, batch: int = 16, device=None, 
     return {f: (done.get(f) if window[f] else None) for f in want}
 
 
-def predict_test(spec: Spec, net, cache: Cache, *, device, deadline: float | None = None) -> tuple[dict[int, list], dict]:
-    """Candidatos del clip de test con lote 1 y paso 1 (primera repetición) + latencia (3 repeticiones del clip o de los
-    primeros 5 400 fotogramas, declarado) y VRAM pico de inferencia."""
-    import torch
+def code_sha256(root: Path | None = None) -> str:
+    """SHA-256 de los `*.py` del paquete `padel` instalado (ruta relativa y contenido, ordenados por ruta). Cambia con
+    cualquier cambio de código, también sin commit, y no con un diario (R-c, T-289)."""
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    h = hashlib.sha256()
+    for rel, path in sorted((p.relative_to(root).as_posix(), p) for p in root.rglob("*.py")):
+        data = path.read_bytes()
+        h.update(f"{rel}\0{len(data)}\0".encode())
+        h.update(data)
+    return h.hexdigest()
 
+
+def load_part(part: Path, header: dict[str, Any]) -> dict[int, list | None]:
+    """Candidatos guardados por una pasada anterior. Otra cabecera (pesos, vídeo, clip, cortes…) o un fichero ilegible →
+    `{}`: se empieza de cero."""
+    if not part.is_file():
+        return {}
+    try:
+        head, cands, _sha = b03_result.read_candidates(part)
+    except Exception as e:  # noqa: BLE001  (gzip, zlib, JSON o forma: da igual, no se usa)
+        print(f"predict: {part.name} ilegible ({type(e).__name__}), se empieza de cero")
+        return {}
+    if head != json.loads(json.dumps(header)):
+        print(f"predict: {part.name} es de otra ejecución (otra cabecera), se empieza de cero")
+        return {}
+    return cands
+
+
+def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any], part: Path,
+                 deadline: float | None = None) -> tuple[dict[int, list], dict]:
+    """Candidatos del clip de test (lote 1, paso 1), reanudables por trozos desde `part`, y después la latencia: 3
+    repeticiones de los primeros 5 400 fotogramas, seguidas y en este proceso, y la VRAM pico. Sin tiempo para acabar
+    → `PassPartial` con lo hecho ya guardado.
+
+    La cabecera de `part` es `header` más `code_sha256` y `cache_sha256`: otro código u otra caché empiezan de cero, otro
+    commit con el mismo código no (R-c). `info["stamp"]` lleva esas huellas y la de los pesos."""
+    stamp = {"weights_sha256": header["weights_sha256"], "code_sha256": code_sha256(), "cache_sha256": cache.sha256()}
+    part_header = {**header, "code_sha256": stamp["code_sha256"], "cache_sha256": stamp["cache_sha256"]}
     n = cache.n_frames
     amp = device.type == "cuda"
     window = b03.windows_ok(n, cache.cuts) if spec.temporal else np.ones(n, dtype=bool)
     if amp:
+        import torch
+
         torch.cuda.reset_peak_memory_stats()
-    t0 = time.monotonic()
-    checked = False
 
-    def early_check(done: int, elapsed_s: float) -> None:
-        """Con plazo, tras el primer bloque: si la pasada entera no cabe, falla pronto (`PassTooLong`, código 10)."""
-        nonlocal checked
-        if deadline is None or checked:
-            return
-        checked = True
+    def pass_(**kw):
+        return timed_pass(spec, net, cache, window, device=device, amp=amp, **kw)
+
+    res = ball_loop.run_pass(
+        n, load_part(part, part_header), infer=lambda fr: pass_(start=fr[0], limit=fr[-1] + 1)[0],
+        save=lambda c: st_io.write_atomic(part, b03_result.dump_candidates(part_header, c)), clock=time.monotonic,
+        deadline=deadline)
+    if res.status != "complete":
+        raise PassPartial(f"pasada de test a medias: {len(res.cands)}/{n} fotogramas guardados; relanza el mismo plan")
+
+    limit = min(n, LATENCY_FRAMES_CUT)
+    total = LATENCY_REPS * limit
+
+    def require_fit(elapsed_s: float, done: int, pending: int) -> None:
         remaining = deadline - time.monotonic()
-        fits, est = b03.pass_fits(elapsed_s, done, n, remaining)
+        fits, est = b03.pass_fits(elapsed_s, done, pending, remaining, LATENCY_MARGIN)
         if not fits:
-            raise PassTooLong(est, remaining)
+            need = int(np.ceil(est / 60.0)) + 15  # como `M_test` del diseño T-286: +15 min de arranque, caché y score
+            raise PassPartial(f"la latencia no cabe: estimada {est / 60:.0f} min, quedan {remaining / 60:.0f} min; "
+                              f"candidatos guardados, relanza en una tanda de >= {need} min")
 
-    cands, lat0 = timed_pass(spec, net, cache, window, device=device, amp=amp, deadline=deadline, on_chunk=early_check)
-    t1 = time.monotonic() - t0
-    budget = float("inf") if deadline is None else deadline - time.monotonic() - 60.0
-    limit = None if budget > 2.1 * t1 else min(n, LATENCY_FRAMES_CUT)
-    scope = "clip completo" if limit is None else f"primeros {limit} fotogramas"
-    est = 2 * t1 * (1.0 if limit is None else limit / n)
+    checked = deadline is None
+    if deadline is not None:
+        if time.monotonic() >= deadline - ball_loop.RESERVE_S:
+            raise PassPartial("sin tiempo para la latencia; candidatos guardados, relanza el mismo plan")
+        # con menos de un trozo (la cola del clip al reanudar) el coste fijo domina los s/fotograma: no sirve de medida
+        if res.inferred >= ball_loop.CHUNK:  # hay medida de este proceso: se decide antes de empezar
+            require_fit(res.seconds, res.inferred, total)
+            checked = True
+
+    def first_chunk(done: int, elapsed_s: float) -> None:
+        """Si la pasada midió menos de un trozo (venía de `part`), se decide tras el primer trozo de la latencia."""
+        nonlocal checked
+        if not checked:
+            checked = True
+            require_fit(elapsed_s, done, total - done)
+
+    ref = {f: c for f, c in res.cands.items() if f < limit}
+    reps: list[list[float]] = []
     nondet = 0
-    if limit is None or budget > 1.1 * est:
-        reps = [lat0 if limit is None else lat0[: int(window[:limit].sum())]]
-        ref = cands if limit is None else {f: c for f, c in cands.items() if f < limit}
-        for _ in range(LATENCY_REPS - 1):
-            c_i, l_i = timed_pass(spec, net, cache, window, device=device, amp=amp, limit=limit, deadline=deadline)
+    try:
+        for _ in range(LATENCY_REPS):
+            c_i, l_i = pass_(limit=limit, deadline=deadline, on_chunk=first_chunk)
             reps.append(l_i)
             nondet = max(nondet, _same(ref, c_i))
-    else:
-        reps, scope = [lat0[: int(window[:LATENCY_FRAMES_CUT].sum())]], f"primeros {LATENCY_FRAMES_CUT} fotogramas, 1 repetición"
+    except TimeoutError as e:
+        raise PassPartial(f"{e}; candidatos guardados, relanza el mismo plan") from e
+    peak = None
+    if amp:
+        peak = torch.cuda.max_memory_allocated() / 2**20
     info = {
-        "latency": {"repetitions_ms": [[round(x, 4) for x in r] for r in reps], "scope": scope,
+        "stamp": stamp,
+        "latency": {"repetitions_ms": [[round(x, 4) for x in r] for r in reps], "scope": f"primeros {limit} fotogramas",
                     "unit": "ms por fotograma real, lote 1, paso 1, sin disco ni decodificación de vídeo",
-                    "nondeterministic_frames": nondet, "frames_in_pass": len(lat0)},
-        "vram": {"peak_mb": torch.cuda.max_memory_allocated() / 2**20 if amp else None,
-                 "scope": "inferencia, lote 1", "host": "pc3080" if amp else "cpu"},
+                    "nondeterministic_frames": nondet, "frames_in_pass": len(reps[0])},
+        "vram": {"peak_mb": peak, "scope": "inferencia, lote 1", "host": "pc3080" if amp else "cpu"},
     }
-    return cands, info
+    return res.cands, info
 
 
 def cmd_predict(a) -> int:
@@ -452,7 +511,8 @@ def cmd_predict(a) -> int:
     from padel.detection.ball_models import build_net
 
     net = build_net(spec)
-    wsha = load_weights_into(net, bt.model_dir(a.data, a.fold, spec, a.seed) / bt.WEIGHTS)
+    mdir = bt.model_dir(a.data, a.fold, spec, a.seed)
+    wsha = load_weights_into(net, mdir / bt.WEIGHTS)
     net.to(device).eval()
     deadline = None if a.max_minutes is None else time.monotonic() + float(a.max_minutes) * 60.0
     out = Path(a.out)
@@ -464,16 +524,22 @@ def cmd_predict(a) -> int:
         name = "candidates_val.jsonl.gz"
     else:
         try:
-            cands, info = predict_test(spec, net, cache, device=device, deadline=deadline)
-        except PassTooLong as e:
-            need = int(np.ceil(e.est_s / 60.0)) + 15  # como `M_test` del diseño T-286: +15 min de arranque, caché y score
-            print(f"la pasada de test no cabe: estimada {e.est_s / 60:.0f} min, quedan {e.remaining_s / 60:.0f} min; "
-                  f"relanza en una tanda de >= {need} min")
+            cands, info = predict_test(spec, net, cache, device=device, header=header, part=mdir / PART,
+                                       deadline=deadline)
+        except PassPartial as e:
+            print(f"predict test {spec.name}: {e}")
             return EXIT_PARTIAL
-        bt._write_json(out / "latency.json", info["latency"])
-        bt._write_json(out / "vram.json", info["vram"])
         name = "candidates_test.jsonl.gz"
-    st_io.write_atomic(out / name, r.dump_candidates(header, cands))
+    data = r.dump_candidates(header, cands)
+    if a.split == "test":  # `latency.json` y `vram.json` quedan atados a estos candidatos: `score` lo comprueba
+        stamp = {**info["stamp"], "candidates_sha256": hashlib.sha256(data).hexdigest()}
+        for folder in (out, mdir):
+            bt._write_json(folder / "latency.json", {**info["latency"], **stamp})
+            bt._write_json(folder / "vram.json", {**info["vram"], **stamp})
+    for folder in (out, mdir):  # `candidates_test`, el último: su presencia en la carpeta del modelo cierra la copia
+        st_io.write_atomic(folder / name, data)
+    if a.split == "test":
+        (mdir / PART).unlink(missing_ok=True)
     print(f"predict {a.split} {spec.name}: {len(cands)} fotogramas → {name}")
     return 0
 

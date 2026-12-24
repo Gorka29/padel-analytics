@@ -1,0 +1,64 @@
+{
+ "SC-GPU4": {
+  "complete": true,
+  "max_abs_diff": 0.0,
+  "model": [
+   "wasb@96x160",
+   "tracknetv2@96x160",
+   "yolo11s@160",
+   "tracknetv2bg@96x160"
+  ],
+  "ok": true,
+  "pt_files": [],
+  "rows": [
+   {
+    "batch": 4,
+    "card": true,
+    "effective_batch": 4,
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "6a1dbcacb1684d03a7a563c8b8e09c6d",
+    "model": "wasb@96x160",
+    "ok": true,
+    "pt_files": []
+   },
+   {
+    "batch": 4,
+    "card": true,
+    "effective_batch": 4,
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "92effbc4ce0d4de3bbe55026a4723f20",
+    "model": "tracknetv2@96x160",
+    "ok": true,
+    "pt_files": []
+   },
+   {
+    "batch": 4,
+    "card": true,
+    "effective_batch": 4,
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "3a9e3ac39c724b6e80631d851812f68e",
+    "model": "yolo11s@160",
+    "ok": true,
+    "pt_files": []
+   },
+   {
+    "batch": 2,
+    "card": true,
+    "effective_batch": 4,
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "7c04c462eb68432a9419ed92b238074b",
+    "model": "tracknetv2bg@96x160",
+    "ok": true,
+    "pt_files": []
+   }
+  ]
+ },
+ "commit": "a7723d092e47f35cd0f3b74f9e23525220fe47ba",
+ "device": "cuda",
+ "gpu": "NVIDIA GeForce RTX 3080",
+ "torch": "2.6.0+cu124"
+}
