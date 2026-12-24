@@ -1,0 +1,648 @@
+{
+ "SC-GPU3": {
+  "complete": true,
+  "ok": true,
+  "rows": [
+   {
+    "max_abs_diff": 0.0,
+    "model": "wasb@96x160",
+    "ok": true,
+    "usage": "research_only"
+   },
+   {
+    "max_abs_diff": 0.0,
+    "model": "tracknetv2@96x160",
+    "ok": true,
+    "usage": "research_only"
+   },
+   {
+    "max_abs_diff": 0.0,
+    "model": "yolo11s@160",
+    "ok": true,
+    "usage": "research_only"
+   },
+   {
+    "max_abs_diff": 0.0,
+    "model": "tracknetv2bg@96x160",
+    "ok": true,
+    "usage": "research_only"
+   }
+  ]
+ },
+ "SC-GPU4": {
+  "complete": true,
+  "max_abs_diff": 0.0,
+  "model": [
+   "wasb@96x160",
+   "tracknetv2@96x160",
+   "yolo11s@160",
+   "tracknetv2bg@96x160"
+  ],
+  "ok": true,
+  "pt_files": [],
+  "repeat_ok": true,
+  "rows": [
+   {
+    "batch": 4,
+    "card": true,
+    "compare": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 404,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 609,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       36,
+       36
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 404,
+      "ok": true
+     }
+    },
+    "effective_batch": 4,
+    "epoch_chosen": {
+     "cortado": 1,
+     "repeat_b": 1,
+     "repeat_c": 1,
+     "seguido": 1
+    },
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "e794cc4a65bc47f99274f9657b3551b5",
+    "model": "wasb@96x160",
+    "model_max_abs_diff": 0.0,
+    "ok": true,
+    "optimizer_max_abs_diff": 0.0,
+    "pt_files": [],
+    "repeat": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 404,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 609,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       36,
+       36
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 404,
+      "ok": true
+     }
+    },
+    "resumed_from": [
+     "ckpt.safetensors",
+     "mid.safetensors"
+    ],
+    "test_version": "SC-GPU4/v2",
+    "weights_max_abs_diff": 0.0
+   },
+   {
+    "batch": 4,
+    "card": true,
+    "compare": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 159,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       36,
+       36
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     }
+    },
+    "effective_batch": 4,
+    "epoch_chosen": {
+     "cortado": 1,
+     "repeat_b": 1,
+     "repeat_c": 1,
+     "seguido": 1
+    },
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "f4148c2e4bfb46ab8608364e748b7d73",
+    "model": "tracknetv2@96x160",
+    "model_max_abs_diff": 0.0,
+    "ok": true,
+    "optimizer_max_abs_diff": 0.0,
+    "pt_files": [],
+    "repeat": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 159,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       36,
+       36
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     }
+    },
+    "resumed_from": [
+     "ckpt.safetensors",
+     "mid.safetensors"
+    ],
+    "test_version": "SC-GPU4/v2",
+    "weights_max_abs_diff": 0.0
+   },
+   {
+    "batch": 4,
+    "card": true,
+    "compare": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 499,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 765,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       40,
+       40
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 499,
+      "ok": true
+     }
+    },
+    "effective_batch": 4,
+    "epoch_chosen": {
+     "cortado": 1,
+     "repeat_b": 1,
+     "repeat_c": 1,
+     "seguido": 1
+    },
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "8703e5222aec4da6bb8afc448ebb6600",
+    "model": "yolo11s@160",
+    "model_max_abs_diff": 0.0,
+    "ok": true,
+    "optimizer_max_abs_diff": 0.0,
+    "pt_files": [],
+    "repeat": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 499,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 765,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       40,
+       40
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 499,
+      "ok": true
+     }
+    },
+    "resumed_from": [
+     "ckpt.safetensors",
+     "mid.safetensors"
+    ],
+    "test_version": "SC-GPU4/v2",
+    "weights_max_abs_diff": 0.0
+   },
+   {
+    "batch": 2,
+    "card": true,
+    "compare": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 159,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       36,
+       36
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     }
+    },
+    "effective_batch": 4,
+    "epoch_chosen": {
+     "cortado": 1,
+     "repeat_b": 1,
+     "repeat_c": 1,
+     "seguido": 1
+    },
+    "max_abs_diff": 0.0,
+    "mlflow": true,
+    "mlflow_run_id": "b9f776a61c9e42b3a8c6133954e40c7c",
+    "model": "tracknetv2bg@96x160",
+    "model_max_abs_diff": 0.0,
+    "ok": true,
+    "optimizer_max_abs_diff": 0.0,
+    "pt_files": [],
+    "repeat": {
+     "finite": true,
+     "model": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     },
+     "ok": true,
+     "optimizer": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 159,
+      "ok": true,
+      "param_groups_equal": true
+     },
+     "progress": {
+      "bad": [
+       3,
+       3
+      ],
+      "best_epoch": [
+       1,
+       1
+      ],
+      "best_f1": [
+       0.0,
+       0.0
+      ],
+      "ema_updates": [
+       null,
+       null
+      ],
+      "epoch": [
+       4,
+       4
+      ],
+      "ok": true,
+      "step": [
+       36,
+       36
+      ],
+      "val_collapse": [
+       null,
+       null
+      ]
+     },
+     "rng_equal": true,
+     "scaler": {
+      "ok": true,
+      "present": [
+       true,
+       true
+      ]
+     },
+     "weights": {
+      "max_abs_diff": 0.0,
+      "mismatch": [],
+      "n_tensors": 104,
+      "ok": true
+     }
+    },
+    "resumed_from": [
+     "ckpt.safetensors",
+     "mid.safetensors"
+    ],
+    "test_version": "SC-GPU4/v2",
+    "weights_max_abs_diff": 0.0
+   }
+  ],
+  "test_version": "SC-GPU4/v2"
+ },
+ "commit": "d2dd8483dbd9887a3104bcbe39b98da2fb9a1b4f",
+ "device": "cuda",
+ "gpu": "NVIDIA GeForce RTX 3080",
+ "torch": "2.6.0+cu124"
+}

@@ -87,13 +87,14 @@ def run_pass(
     n: int, done: dict[int, Any], *, infer: Callable[[list[int]], dict[int, Any]],
     save: Callable[[dict[int, Any]], None], clock: Callable[[], float] = time.monotonic, deadline: float | None = None,
     chunk: int = CHUNK, save_every_s: float = SAVE_EVERY_S, reserve_s: float = RESERVE_S,
-    log: Callable[[str], None] | None = None,
+    log: Callable[[str], None] | None = None, stop_after: int | None = None,
 ) -> PassResult:
     """Una pasada por `n` fotogramas en trozos de `chunk`, saltando lo que ya trae `done` (12g).
 
     `infer(frames)` devuelve `{fotograma: candidatos}` de los que faltan de un trozo. `save(cands)` escribe todo lo hecho:
     se llama cada `save_every_s`, antes de salir por plazo (`ahora ≥ deadline − reserve_s`, código 10 del llamante) y al
-    acabar."""
+    acabar. `stop_after` (pruebas de corte): sale por el mismo camino que el plazo cuando ya se han inferido en este
+    proceso al menos esos fotogramas y queda algo por hacer."""
     res = PassResult("partial", dict(done))
     last_save, unsaved = clock(), False
 
@@ -108,7 +109,8 @@ def run_pass(
         todo = [f for f in range(c0, min(n, c0 + chunk)) if f not in res.cands]
         if not todo:
             continue
-        if deadline is not None and clock() >= deadline - reserve_s:
+        if (deadline is not None and clock() >= deadline - reserve_s) or (
+                stop_after is not None and res.inferred >= stop_after):
             flush()
             return res
         t0 = clock()

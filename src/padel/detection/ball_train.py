@@ -675,8 +675,10 @@ def run_train(
     train_fp = _sha_idx(train_idx)
     kind, src = resume_source(mdir, resume=resume, batch=batch, train_fp=train_fp, n_batches=n_batches)
     prog: dict[str, Any] | None = None
+    resumed_from: str | None = None  # el fichero del que de verdad se cargó el estado (lo exige SC-GPU4)
     if src is not None:
         state = load_checkpoint(src, net, ema, opt, scaler)
+        resumed_from = src.name
         mid = state.pop("mid", None)
         if kind == "mid" and mid is not None:
             prog = {k: mid[k] for k in ("batch_in_epoch", "losses", "epoch_s")}
@@ -730,7 +732,7 @@ def run_train(
         ml.end("FINISHED" if status == "complete" else "KILLED")
         if status == "complete" and host == "runpod":  # `mlflow.db` ya con el run cerrado
             export_for_fetch(data, mdir, out)
-        return doc
+        return {**doc, "resumed_from": resumed_from}  # sólo en lo devuelto: `train_status.json` no cambia
 
     if state.get("done"):
         return finish("complete")

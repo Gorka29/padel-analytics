@@ -1,0 +1,93 @@
+{
+ "cache_sha256": "24c474e0e6cb220f5c03e68c56ce584713400a6b5c83b28a47afea98c1d2f929",
+ "clip": "FinalM_1",
+ "code_sha256": "a256f34010ae79bd8e711fecb8c50a42639b43590d40824d84c5750b590d6231",
+ "commit": "7489abe31a5646a22b90a7942b546c8b05e820d2",
+ "compare": {
+  "cut": {
+   "count_mismatch": 0,
+   "extra": 0,
+   "frames": 53953,
+   "max_abs_diff": {
+    "score": 0.0,
+    "u": 0.0,
+    "v": 0.0
+   },
+   "missing": 0,
+   "nonfinite": 0,
+   "null_mismatch": 0,
+   "ok": true,
+   "over_tol": 0,
+   "repeated": 0,
+   "tolerance": 0.001
+  },
+  "repeat": {
+   "count_mismatch": 0,
+   "extra": 0,
+   "frames": 53953,
+   "max_abs_diff": {
+    "score": 0.0,
+    "u": 0.0,
+    "v": 0.0
+   },
+   "missing": 0,
+   "nonfinite": 0,
+   "null_mismatch": 0,
+   "ok": true,
+   "over_tol": 0,
+   "repeated": 0,
+   "tolerance": 0.001
+  }
+ },
+ "cuts": [
+  300,
+  27000
+ ],
+ "environment": {
+  "cuda": "12.4",
+  "device": "NVIDIA GeForce RTX 3080",
+  "torch": "2.6.0+cu124"
+ },
+ "fold": "FM",
+ "min_with_candidates": 10000,
+ "model": "tracknetv2bg@288x512",
+ "n_frames": 53953,
+ "ok": true,
+ "passes": [
+  {
+   "inferred": 53953,
+   "loaded": 0,
+   "name": "seq1",
+   "status": "complete"
+  },
+  {
+   "inferred": 53953,
+   "loaded": 0,
+   "name": "seq2",
+   "status": "complete"
+  },
+  {
+   "inferred": 300,
+   "loaded": 0,
+   "name": "cut1",
+   "status": "partial"
+  },
+  {
+   "inferred": 26700,
+   "loaded": 300,
+   "name": "cut2",
+   "status": "partial"
+  },
+  {
+   "inferred": 26953,
+   "loaded": 27000,
+   "name": "cut3",
+   "status": "complete"
+  }
+ ],
+ "resumed": true,
+ "seed": 0,
+ "test": "check-resume/v1",
+ "weights_sha256": "13beaf509a0218232960604df4c66b152fe41f7b9bebf148b9c6dc89fa38a6b4",
+ "with_candidates": 47425
+}

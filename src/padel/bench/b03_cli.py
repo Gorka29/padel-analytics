@@ -440,6 +440,11 @@ def _register_gpu(sub: argparse._SubParsersAction) -> None:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--workers", type=int, default=4)
     r.set_defaults(func=_gpu_cmd("ball_predict", "cmd_predict"))
+    cr = sub.add_parser("check-resume", help="¿`predict` de test cortado y reanudado da lo mismo que seguido? (T-292 (g); "
+                                              "sólo lee la carpeta del modelo)")
+    common(cr, "model", "fold", "clip", "gt", "gt-check", "data", "out")
+    cr.add_argument("--seed", type=int, default=0)
+    cr.set_defaults(func=_gpu_cmd("ball_resume_check", "cmd_check_resume"))
     dg = sub.add_parser("diagnose", help="T-286: ¿por qué se vacía la validación? seis combinaciones modelo/EMA × FP16/FP32 "
                                          "sobre la validación del partido de entrenamiento (sólo lee)")
     common(dg, "model", "fold", "clip", "gt", "gt-check", "data", "out", "test-clip")
@@ -503,7 +508,7 @@ def register(bsub: argparse._SubParsersAction) -> None:
     ls.add_argument("--data", required=True)
     ls.add_argument("--out", help=f"carpeta de salida; sin ella, ${OUTPUT_ENV}; sin ninguna, código 2")
     ls.set_defaults(func=_cmd(_list_cards_cmd))
-    cp = sub.add_parser("compare",help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
+    cp = sub.add_parser("compare", help="tabla v1 frente a v2 de resultados sobre los mismos candidatos")
     cp.add_argument("--old", required=True, action="append", help="resultado v1 (repetible, por parejas con --new)")
     cp.add_argument("--new", required=True, action="append", help="resultado v2")
     cp.set_defaults(func=_cmd(_compare_cmd))

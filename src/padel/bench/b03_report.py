@@ -22,6 +22,9 @@ COMPARABLE = (("training", "batch"), ("training", "train_indices_sha256"), ("tra
               ("validation", "indices_sha256"))
 TRAIN_MANIFEST = ("training", "train_manifest")  # sólo si consta en las dos semillas
 SEED_METRIC = "ball_f1@8px[f1opt]"
+# lo que tiene que coincidir entre todas las filas para que sus cifras se puedan poner juntas
+SCORING = (("tolerances_px",), ("selection", "max_gap"), ("selection", "gate_px"))
+ADVISORY = "orientativo: hay filas que no son `valid` (§6 del protocolo)"
 MISSING = "—"
 FIXED_576 = "RTX 4090 con tope de 26 h, ampliado de 12 h por decisión del usuario"
 LIMITS = (
@@ -190,6 +193,9 @@ def _load(paths: Sequence[str | Path]) -> list[dict[str, Any]]:
             raise ValueError(f"{r['path']}: es de otra suite ({doc.get('suite')})")
         if any(_get(doc, "gt", k) != _get(first, "gt", k) for k in ("version", "test_sha256", "val_sha256")):
             raise ValueError(f"{r['path']}: es de otra GT")
+        for keys in SCORING:
+            if _get(doc, *keys) != _get(first, *keys):
+                raise ValueError(f"{r['path']}: puntuada con otro `{'.'.join(keys)}`")
         if r["name"] in seen:
             raise ValueError(f"{r['path']}: fila repetida ({r['name']})")
         seen.add(r["name"])
@@ -289,7 +295,11 @@ def render(paths: Sequence[str | Path]) -> str:
     out += _table(["modelo", "semilla 0", "semilla 1"],
                   [[m, _num(values[m].get(0)), _num(values[m].get(1))] for m in dict.fromkeys(r["base"] for r in rows)
                    if m in values])
-    out += [f"Veredicto (`{SEED_METRIC}`, `raw`): {problem or seed_verdict(values)}.", "", "#### Límites", ""]
+    out += [f"Veredicto (`{SEED_METRIC}`, `raw`): {problem or seed_verdict(values)}.", ""]
+    both = pair is not None and all((m, s) in docs for m in pair for s in (0, 1))
+    if both and any(r["doc"].get("status") != "valid" for r in rows):
+        out += [ADVISORY, ""]
+    out += ["#### Límites", ""]
     out += [f"- {t}" for t in (*_status_limits(rows), *LIMITS[:2], *_pair_limits(values, docs), *notes, *LIMITS[2:])]
     out += [f"- `{m}` semilla {seed}: `training.effective_batch` no consta (anterior a la sonda v2) y no se exige."
             for (m, seed), d in docs.items() if _get(d, "training", "effective_batch") is None]

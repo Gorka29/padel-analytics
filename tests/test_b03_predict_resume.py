@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 import types
 from pathlib import Path
 
@@ -181,6 +182,62 @@ def test_sc_x7_part_de_otra_ejecucion_o_ilegible_empieza_de_cero(bench, tmp_path
     assert bench.cands_calls == list(range(N))
     head, cands = b03_result.parse_candidates(bench.final())
     assert head["weights_sha256"] == bench.wsha and len(cands) == N
+
+
+@pytest.mark.parametrize("case", ["device", "torch", "cuda", "sin_los_tres"])
+def test_sc_v8_part_de_otro_entorno_empieza_de_cero_y_dice_que_campo(bench, tmp_path, capsys, case):
+    ref = _seguido(bench, tmp_path)
+    assert bench.predict(5) == 10
+    head, cands, _sha = b03_result.read_candidates(bench.part)
+    assert head["device"] == "cpu" and {"torch", "cuda"} <= set(head)
+    fields = ["device", "torch", "cuda"] if case == "sin_los_tres" else [case]
+    for f in fields:
+        if case == "sin_los_tres":  # un `.part` anterior a T-292
+            del head[f]
+        else:
+            head[f] = "otro"
+    bench.part.write_bytes(b03_result.dump_candidates(head, cands))
+    bench.cands_calls.clear()
+    capsys.readouterr()
+    assert bench.predict(200) == 0
+    out = capsys.readouterr().out
+    assert "otra cabecera: " + ", ".join(sorted(fields)) + ")" in out
+    assert bench.cands_calls == list(range(N)) and bench.final() == ref
+    assert not {"device", "torch", "cuda"} & set(b03_result.parse_candidates(ref)[0])
+
+
+def test_sc_v8_entorno_del_part_con_cuda_y_sin_torch(monkeypatch):
+    fake = types.SimpleNamespace(__version__="9.9", version=types.SimpleNamespace(cuda="12.1"),
+                                 cuda=types.SimpleNamespace(get_device_name=lambda i: f"RTX {i}"))
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    cuda = types.SimpleNamespace(type="cuda")
+    assert bp.part_environment(cuda) == {"device": "RTX 0", "torch": "9.9", "cuda": "12.1"}
+    assert bp.part_environment(types.SimpleNamespace(type="cpu")) == {"device": "cpu", "torch": "9.9", "cuda": "12.1"}
+    monkeypatch.setitem(sys.modules, "torch", None)  # sin torch: nada inventado
+    assert bp.part_environment(types.SimpleNamespace(type="cpu")) == {"device": "cpu", "torch": None, "cuda": None}
+
+
+def test_sc_v8_run_pass_para_tras_stop_after_fotogramas_inferidos_en_este_proceso():
+    saved: list[int] = []
+
+    def run(done, **kw):
+        return ball_loop.run_pass(1000, done, infer=lambda fr: {f: [] for f in fr},
+                                  save=lambda c: saved.append(len(c)), **kw)
+
+    first = run({}, stop_after=300)
+    assert (first.status, first.inferred, saved) == ("partial", 300, [300])
+    second = run(first.cands, stop_after=600)  # cuentan los de este proceso, no los que ya traía
+    assert (second.status, second.inferred, len(second.cands)) == ("partial", 600, 900)
+    third = run(second.cands, stop_after=50)
+    assert (third.status, third.inferred, len(third.cands)) == ("complete", 100, 1000)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_sc_v8_same_cuenta_un_valor_no_finito_como_diferencia(value):
+    good = {0: [(1.0, 2.0, 0.5)]}
+    assert bp._same(good, {0: [(1.0, 2.0005, 0.5)]}) == 0
+    assert bp._same(good, {0: [(value, 2.0, 0.5)]}) == 1
+    assert bp._same({0: [(1.0, 2.0, value)]}, {0: [(1.0, 2.0, value)]}) == 1
 
 
 def test_sc_x7_con_solo_otro_commit_reanuda_y_el_fichero_final_no_lleva_las_claves_nuevas(bench, tmp_path, monkeypatch):

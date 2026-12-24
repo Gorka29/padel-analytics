@@ -1,7 +1,8 @@
 """Genera los planes de tanda de B-03 (T-140) con los argv reales: `python benchmarks/b03/make_plans.py`.
 
-Escribe `benchmarks/b03/plans/{fm,mf,fm-runpod,fm-w576-eval}.json` y los de semilla 1 (`fm-seed1-{tnbg,wasb}.json`,
-T-289, `seed1_plans()`). Cada paso es el argv de un subcomando de `padel bench b03` sin el prefijo; los comodines son sólo `{data}` y
+Escribe `benchmarks/b03/plans/{fm,mf,fm-runpod,fm-w576-eval}.json` y los de semilla 1: `fm-seed1-{tnbg,wasb}.json`
+(T-289, `seed1_plans()`) y `fm-seed1-w576{,-eval}.json` (T-292, `seed1_w576_plans()`). `fm-seed1-wasb.json` es de
+`wasb@288x512`, que con FM@v2 quedó tercero: **no se lanza**. Cada paso es el argv de un subcomando de `padel bench b03` sin el prefijo; los comodines son sólo `{data}` y
 `{out}` (la tanda pone `--max-minutes` y `--resume`).
 
 Un modelo, un host (`b03.TRAIN_HOST`): `fm.json` y `mf.json` llevan los modelos que se entrenan en la 3080; `fm-runpod.json`
@@ -30,7 +31,7 @@ REV = "r2"
 MODELS = ["wasb@288x512", "tracknetv2@288x512", "yolo11s@1280", "tracknetv2bg@288x512", "wasb@576x1024"]
 WASB_DONE = "wasb@288x512"
 EXPECT_MODEL = "tracknetv2@288x512"
-VIDEO ="{data}/pt100/2022_BCN_%s.mp4"
+VIDEO = "{data}/pt100/2022_BCN_%s.mp4"
 GT = "{data}/pt100/z17020011/labels/2022_BCN_%s_ball.json"
 GTC = "benchmarks/b03/gt_check_%s_17020011.json"
 FOLDS = {
@@ -168,10 +169,25 @@ def seed1_plans() -> dict[str, dict]:
         ("fm-seed1-tnbg", "tracknetv2bg@288x512", 8), ("fm-seed1-wasb", "wasb@288x512", 16))}
 
 
+def seed1_w576_plans() -> dict[str, dict]:
+    """T-292: semilla 1 de `wasb@576x1024`, en dos planes: `probe → train` en RunPod (caché de F; micro-lote 8, el de su
+    semilla 0) y la evaluación con FM@v2 en la 3080. Aparte de `seed1_plans()`. Crear un plan no gasta nada: los trabajos
+    del pod (`jobs/`) sólo se crean con la confirmación del usuario."""
+    model = "wasb@576x1024"
+    probe, train = steps("FM", model, 1)[:2]
+    jid = job_id("FM", model, 1)
+    return {
+        "fm-seed1-w576": {"plan": "fm-seed1-w576-r1", "shared": cache_steps([FOLDS["FM"]["train"]]),
+                          "jobs": [{"id": jid, "steps": [[*probe, "--expect", "8"], train]}]},
+        "fm-seed1-w576-eval": {"plan": "fm-seed1-w576-eval-r1",
+                               "jobs": [{"id": jid, "steps": v2_steps("FM", model, 1)}]},
+    }
+
+
 def main() -> None:
     out = Path(__file__).parent / "plans"
     out.mkdir(exist_ok=True)
-    for name, p in {**all_plans(), **v2_plans(), **seed1_plans()}.items():
+    for name, p in {**all_plans(), **v2_plans(), **seed1_plans(), **seed1_w576_plans()}.items():
         (out / f"{name}.json").write_text(json.dumps(p, indent=1) + "\n", encoding="utf-8")
 
 

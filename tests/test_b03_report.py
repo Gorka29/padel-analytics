@@ -111,7 +111,7 @@ def test_sc_j7_con_wasb_576_la_pareja_cambia_y_sale_la_frase_del_tope(capsys):
     for p in (p for p in ALL_FILES if p not in FILES):
         doc = json.loads(p.read_text(encoding="utf-8"))
         _assert_row(out.splitlines(), WASB576, doc)
-    doc =json.loads(next(p for p in ALL_FILES if "_wasb-576x1024-raw_" in p.name).read_text(encoding="utf-8"))
+    doc = json.loads(next(p for p in ALL_FILES if "_wasb-576x1024-raw_" in p.name).read_text(encoding="utf-8"))
     want = {"wall_cap_h": 26.0, "wall_cap_default_h": 12.0, "host": "runpod", "stop_reason": "30 épocas"}
     assert {k: doc["training"][k] for k in want} == want and doc["training"]["wall_cap_reason"]
 
@@ -143,6 +143,45 @@ def test_sc_j7_un_campo_ausente_sale_como_raya(tmp_path, capsys):
     path = _edit(tmp_path, FILES[0], lambda d: (d.pop("latency_ms"), d.pop("vram_inference")))
     assert _report([path]) == 0
     assert "| — | — | — |" in capsys.readouterr().out
+
+
+# --- T-292 · SC-V12: notas LOW del PR #245 ---------------------------------------------------------------------------
+@pytest.mark.parametrize("change", [
+    lambda d: d.update(tolerances_px=[4.0, 8.0]),
+    lambda d: d["selection"].update(max_gap=6),
+    lambda d: d["selection"].update(gate_px=90.0),
+], ids=["tolerancias", "max_gap", "gate_px"])
+def test_sc_v12_filas_puntuadas_con_otros_parametros_salen_con_2_sin_tabla(tmp_path, capsys, change):
+    bad = _edit(tmp_path, FILES[2], change)
+    assert _report([FILES[0], bad]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "error:" in captured.err
+
+
+def test_sc_v12_los_diez_ficheros_versionados_dan_la_salida_del_diario(monkeypatch, capsys):
+    root = RESULTS.parents[1]
+    monkeypatch.chdir(root)  # el diario cita rutas relativas
+    assert _report([p.relative_to(root) for p in ALL_FILES]) == 0
+    diary = (root / "docs/progress/T-289.md").read_text(encoding="utf-8")
+    assert capsys.readouterr().out.rstrip("\n") + "\n" in diary
+
+
+NOTE = "orientativo: hay filas que no son `valid` (§6 del protocolo)"
+
+
+def test_sc_v12_con_dos_semillas_y_filas_no_validas_el_veredicto_es_orientativo(tmp_path, capsys):
+    paths = _seeds(tmp_path)  # los versionados son `incomplete`
+    lines = _verdict(capsys, paths).splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("Veredicto ("))
+    assert lines[at].endswith(f"{WIN}.") and lines[at + 1 : at + 3] == ["", NOTE]
+    valid = []
+    for p in paths:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        valid.append(tmp_path / f"v_{p.name}")
+        valid[-1].write_text(json.dumps({**doc, "status": "valid"}), encoding="utf-8")
+    out = _verdict(capsys, valid)
+    assert WIN in out and NOTE not in out
+    assert NOTE not in _verdict(capsys, FILES)  # con una sola semilla no hay veredicto de dos que matizar
 
 
 # --- SC-J7b: las dos semillas tienen que ser comparables -------------------------------------------------------------
