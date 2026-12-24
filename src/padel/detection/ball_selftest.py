@@ -150,6 +150,9 @@ OVERFIT_N, OVERFIT_SEED = 96, 3  # clip de SC-GPU2
 OVERFIT_WINDOWS = tuple(range(1, 65))
 TEST_VERSIONS = {"SC-GPU2": "SC-GPU2/v2", "SC-GPU4": "SC-GPU4/v2"}  # va en la sección y en cada fila medida
 GPU4_TOL = 1e-6  # no se afloja (T-292 (f))
+GPU4_EPOCHS = 4  # las dos tiradas tienen que llegar a la última
+# estado de la parada temprana y de la mejor época: igual en los dos `ckpt` (los segundos no se comparan)
+GPU4_STOP_KEYS = ("bad", "best_epoch", "best_f1", "val_collapse", "ema_updates")
 
 
 # --- medidas de una fila de SC-GPU2 (no tocan el entrenamiento) ----------------------------------------------------
@@ -390,10 +393,12 @@ def sc_gpu2(device, tmp: Path, steps: int = 500, models: list[str] | None = None
 # --- SC-GPU4: comparar el estado final --------------------------------------------------------------------------------
 def _compare_tensors(a: dict[str, np.ndarray], b: dict[str, np.ndarray], *, dtypes: bool = True) -> dict[str, Any]:
     """Mismas claves, formas (y tipos, con `dtypes`), enteros iguales, coma flotante ≤ `GPU4_TOL` y ningún valor no
-    finito en ninguno de los dos. `max_abs_diff`: máximo en coma flotante de lo comparable; `None` si hay un no finito."""
+    finito en ninguno de los dos. `max_abs_diff`: máximo en coma flotante de lo comparable; `None` si hay un no finito.
+    `n_tensors`: tensores presentes en los dos; sin ninguno no pasa (no hay nada comparado)."""
     mismatch = sorted(set(a) ^ set(b))
+    common = sorted(set(a) & set(b))
     worst, finite = 0.0, all(bool(np.isfinite(v).all()) for t in (a, b) for v in t.values() if v.dtype.kind == "f")
-    for k in sorted(set(a) & set(b)):
+    for k in common:
         x, y = a[k], b[k]
         if x.shape != y.shape or (dtypes and x.dtype != y.dtype):
             mismatch.append(k)
@@ -402,15 +407,16 @@ def _compare_tensors(a: dict[str, np.ndarray], b: dict[str, np.ndarray], *, dtyp
                 mismatch.append(k)
         elif finite and x.size:
             worst = max(worst, float(np.abs(x.astype(np.float64) - y.astype(np.float64)).max()))
-    return {"ok": finite and not mismatch and worst <= GPU4_TOL, "max_abs_diff": worst if finite else None,
-            "mismatch": mismatch[:10]}
+    return {"ok": bool(common) and finite and not mismatch and worst <= GPU4_TOL,
+            "max_abs_diff": worst if finite else None, "mismatch": mismatch[:10], "n_tensors": len(common)}
 
 
-def compare_checkpoints(a: bytes, b: bytes, *, need_scaler: bool) -> dict[str, Any]:
+def compare_checkpoints(a: bytes, b: bytes, *, need_scaler: bool, epochs: int | None = None) -> dict[str, Any]:
     """Estado final de dos `ckpt.safetensors` (sus bytes; `st_io`, sin torch): modelo (`m.*` y `ema.*`: parámetros y
-    BatchNorm), optimizador (`opt.*` y `param_groups`), escalador, época y paso. Con `need_scaler` (CUDA) un escalador
-    nulo es fallo. `rng.torch` se apunta (`rng_equal`) y no decide: todo el azar del entrenamiento es función de semilla,
-    época y fotograma."""
+    BatchNorm), optimizador (`opt.*` y `param_groups`), escalador, época, paso y `GPU4_STOP_KEYS`. Sin ningún `m.*` o
+    `opt.*` en común no pasa. Con `epochs`, los dos tienen que haber llegado a esa época. Con `need_scaler` (CUDA) un
+    escalador nulo es fallo. `rng.torch` se apunta (`rng_equal`) y no decide: todo el azar del entrenamiento es función
+    de semilla, época y fotograma."""
     (ta, ma), (tb, mb) = st_io.parse(a), st_io.parse(b)
     sa, sb = json.loads(ma["state"]), json.loads(mb["state"])
 
@@ -418,24 +424,28 @@ def compare_checkpoints(a: bytes, b: bytes, *, need_scaler: bool) -> dict[str, A
         return {k: v for k, v in t.items() if k.startswith(prefixes)}
 
     model = _compare_tensors(part(ta, ("m.", "ema.")), part(tb, ("m.", "ema.")))
+    model["ok"] = model["ok"] and bool(part(ta, ("m.",)))  # unos `ema.*` sueltos no son el modelo
     opt = _compare_tensors(part(ta, ("opt.",)), part(tb, ("opt.",)), dtypes=False)
     opt["param_groups_equal"] = sa.get("param_groups") == sb.get("param_groups")
     opt["ok"] = opt["ok"] and opt["param_groups_equal"]
     present = [s.get("scaler") is not None for s in (sa, sb)]
     scaler = {"ok": sa.get("scaler") == sb.get("scaler") and (all(present) or not need_scaler), "present": present}
-    progress = {k: [sa.get(k), sb.get(k)] for k in ("epoch", "step")}
-    progress["ok"] = all(x is not None and x == y for x, y in (progress["epoch"], progress["step"]))
+    progress = {k: [sa.get(k), sb.get(k)] for k in ("epoch", "step", *GPU4_STOP_KEYS)}
+    progress["ok"] = (all(x is not None and x == y for x, y in (progress["epoch"], progress["step"]))
+                      and (epochs is None or sa.get("epoch") == epochs)
+                      and all((k in sa) == (k in sb) and sa.get(k) == sb.get(k) for k in GPU4_STOP_KEYS))
     finite = all(bool(np.isfinite(v).all()) for t in (ta, tb) for v in t.values() if v.dtype.kind == "f")
     parts = {"model": model, "optimizer": opt, "scaler": scaler, "progress": progress}
     return {"ok": finite and all(p["ok"] for p in parts.values()), **parts, "finite": finite,
             "rng_equal": bool(np.array_equal(ta.get("rng.torch"), tb.get("rng.torch")))}
 
 
-def _compare_runs(da: Path, db: Path, *, need_scaler: bool) -> dict[str, Any]:
+def _compare_runs(da: Path, db: Path, *, need_scaler: bool, epochs: int) -> dict[str, Any]:
     """`compare_checkpoints` de las carpetas de modelo de dos tiradas más sus pesos exportados, con la misma regla."""
     from padel.detection import ball_train as bt
 
-    res = compare_checkpoints((da / bt.CKPT).read_bytes(), (db / bt.CKPT).read_bytes(), need_scaler=need_scaler)
+    res = compare_checkpoints((da / bt.CKPT).read_bytes(), (db / bt.CKPT).read_bytes(), need_scaler=need_scaler,
+                              epochs=epochs)
     res["weights"] = _compare_tensors(*(st_io.parse((d / bt.WEIGHTS).read_bytes())[0] for d in (da, db)))
     res["ok"] = res["ok"] and res["weights"]["ok"]
     return res
@@ -448,16 +458,18 @@ def _max_diff(values) -> float | None:
 
 def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     """Entrenamiento cortado tras la época 2 **y a mitad de la 3** (con `mid.safetensors` real) y reanudado hasta la 4 frente
-    a 4 épocas seguidas (modo determinista): el estado final del `ckpt` (modelo, optimizador, escalador, época y paso) y
-    los pesos exportados, iguales a 1e-6; ningún `.pt` descargado ni leído; pesos `st_io` y su ficha existen. Con CUDA,
-    otras dos tiradas seguidas comparadas entre sí (`repeat`) dicen cuánto varía la GPU sin cortes; no deciden `ok`."""
+    a 4 épocas seguidas (modo determinista): el estado final del `ckpt` (modelo, optimizador, escalador, avance, parada
+    temprana y mejor época) y los pesos exportados, iguales a 1e-6; las dos reanudaciones cargan de verdad `ckpt` y luego
+    `mid` (`resumed_from`: empezar de cero llega, por determinista, al mismo final); ningún `.pt` descargado ni leído;
+    pesos `st_io` y su ficha existen. Con CUDA, otras dos tiradas seguidas comparadas entre sí (`repeat`) dicen cuánto
+    varía la GPU sin cortes; no deciden `ok`."""
     from padel.detection import ball_train as bt
 
     spec = SMALL[kind]
     clip = make_clip(tmp, "Rs_1", n=240, seed=5)
     batch = 2 if spec.bg else 4  # con fondo se acumula (2 de 4), como su semilla 1 (8 de 16)
     kw = {"gt_path": clip["gt"], "gt_check": clip["check"], "manifest_path": clip["manifest"], "clip": "Rs_1",
-          "val_kw": VAL_KW, "max_epochs": 4, "patience": 99, "device": device, "workers": 0, "batch": batch,
+          "val_kw": VAL_KW, "max_epochs": GPU4_EPOCHS, "patience": 99, "device": device, "workers": 0, "batch": batch,
           "effective_batch": 4,
           "use_mlflow": importlib.util.find_spec("mlflow") is not None, "deterministic": True}
     runs, chosen = {}, {}
@@ -476,19 +488,22 @@ def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
             mid = bt.read_state(bt.model_dir(d, "FM", spec, 0) / bt.MID)
             assert second["status"] == "partial" and second["epochs_done"] == 2, second["status"]
             assert mid is not None and mid["epoch"] == 2 and mid["mid"]["batch_in_epoch"] == 3, mid
-            bt.run_train(spec, data=d, out=out, fold="FM", resume=True, **kw)
+            third = bt.run_train(spec, data=d, out=out, fold="FM", resume=True, **kw)
+            resumed_from = [second.get("resumed_from"), third.get("resumed_from")]
         runs[name] = bt.model_dir(d, "FM", spec, 0)
         status = json.loads((out / "train_status.json").read_text(encoding="utf-8"))
         chosen[name] = status["epoch_chosen"]
-    compare = _compare_runs(runs["seguido"], runs["cortado"], need_scaler=need_scaler)
-    repeat = _compare_runs(runs["repeat_b"], runs["repeat_c"], need_scaler=True) if need_scaler else None
+    compare = _compare_runs(runs["seguido"], runs["cortado"], need_scaler=need_scaler, epochs=GPU4_EPOCHS)
+    repeat = (_compare_runs(runs["repeat_b"], runs["repeat_c"], need_scaler=True, epochs=GPU4_EPOCHS)
+              if need_scaler else None)
     diffs = {f"{c}_max_abs_diff": compare[c]["max_abs_diff"] for c in ("weights", "model", "optimizer")}
     pts = [p for p in (tmp / kind).rglob("*.pt")]
     card = (runs["cortado"] / (bt.WEIGHTS + ".card.json")).is_file()
     run_id = json.loads((tmp / kind / "out_cortado" / "train_status.json").read_text())["mlflow_run_id"]
     ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
-    good = compare["ok"] and not pts and card and ml_ok
-    return {"ok": bool(good), "test_version": TEST_VERSIONS["SC-GPU4"], "max_abs_diff": _max_diff(diffs.values()),
+    good = compare["ok"] and resumed_from == [bt.CKPT, bt.MID] and not pts and card and ml_ok
+    return {"resumed_from": resumed_from,
+"ok": bool(good), "test_version": TEST_VERSIONS["SC-GPU4"], "max_abs_diff": _max_diff(diffs.values()),
             **diffs, "compare": compare, "repeat": repeat, "epoch_chosen": chosen, "pt_files": [p.name for p in pts],
             "card": card, "model": spec.name, "batch": batch, "effective_batch": kw["effective_batch"],
             "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
@@ -503,7 +518,11 @@ def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",), on_row: Calla
 
 def _sc_gpu4_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     done = [r for r in rows if "max_abs_diff" in r]
+    # B–C de todas las filas: falso si alguna varía; `None` si no se midió en todas (sin CUDA o fila con error)
+    repeats = [(r.get("repeat") or {}).get("ok") for r in rows]
+    repeat_ok = False if False in repeats else (True if repeats and None not in repeats else None)
     return {"ok": all(r["ok"] for r in rows), "rows": rows, "test_version": TEST_VERSIONS["SC-GPU4"],
+            "repeat_ok": repeat_ok,
             "max_abs_diff": _max_diff(r["max_abs_diff"] for r in done),
             "pt_files": sorted({f for r in done for f in r["pt_files"]}), "model": [r["model"] for r in rows]}
 
@@ -575,7 +594,8 @@ def run(out: str | Path, data: str | Path | None = None, device: str | None = No
             except Exception as e:  # noqa: BLE001  (el fallo se mide y se escribe: nada se oculta)
                 res[name] = {**version(name), "ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
             write()
-            print(f"selftest {name}: {'OK' if res[name]['ok'] else 'FALLA'}", flush=True)
+            repeat = f" (repeat_ok={json.dumps(res[name]['repeat_ok'])})" if "repeat_ok" in res[name] else ""
+            print(f"selftest {name}: {'OK' if res[name]['ok'] else 'FALLA'}{repeat}", flush=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     write()

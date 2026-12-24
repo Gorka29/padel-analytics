@@ -3,6 +3,7 @@ recorrido, la reanudación y las medidas, no la calidad del modelo."""
 
 from __future__ import annotations
 
+import shutil
 import time
 import types
 
@@ -114,11 +115,38 @@ def small_gpu4(monkeypatch):
     torch.set_num_threads(threads)
 
 
+def _fresh(real):
+    return lambda *a, **k: ("fresh", None)
+
+
+def _ignore_mid(real):
+    def resume_source(mdir, **k):
+        kind, src = real(mdir, **k)
+        return ("ckpt", mdir / bt.CKPT) if kind == "mid" else (kind, src)
+
+    return resume_source
+
+
 def test_sc_v7b_sc_gpu4_real_en_cpu_intacto_pasa_y_con_la_carga_estropeada_no(small_gpu4, monkeypatch, tmp_path):
     torch = small_gpu4
     device = torch.device("cpu")
+    run_train, straight = bt.run_train, {}
+
+    def reuse_straight(spec, *, data, out, **kw):
+        """La tirada seguida no carga nada y es determinista: se entrena una vez y las demás filas la copian."""
+        if data.name == "seguido" and straight:
+            shutil.copytree(straight["data"] / "b03", data / "b03", dirs_exist_ok=True)
+            shutil.copytree(straight["out"], out, dirs_exist_ok=True)
+            return None
+        doc = run_train(spec, data=data, out=out, **kw)
+        if data.name == "seguido":
+            straight.update(data=data, out=out)
+        return doc
+
+    monkeypatch.setattr(bt, "run_train", reuse_straight)
     row = st._sc_gpu4_one(device, tmp_path / "bien", "wasb")
     assert row["ok"] is True and row["compare"]["progress"]["epoch"] == [4, 4], row
+    assert row["resumed_from"] == ["ckpt.safetensors", "mid.safetensors"]
     assert row["compare"]["optimizer"]["mismatch"] == [] and row["compare"]["progress"]["step"][0] > 0
     real = bt.load_checkpoint
 
@@ -130,9 +158,19 @@ def test_sc_v7b_sc_gpu4_real_en_cpu_intacto_pasa_y_con_la_carga_estropeada_no(sm
         opt.state.clear()
         return state
 
-    monkeypatch.setattr(bt, "load_checkpoint", broken)
-    row = st._sc_gpu4_one(device, tmp_path / "mal", "wasb")
+    with monkeypatch.context() as m:
+        m.setattr(bt, "load_checkpoint", broken)
+        row = st._sc_gpu4_one(device, tmp_path / "mal", "wasb")
     assert row["ok"] is False and row["compare"]["model"]["ok"] is False and row["compare"]["optimizer"]["ok"] is False
+    # una reanudación que empieza de cero o ignora `mid` llega, por determinista, al mismo estado final que la seguida:
+    # sólo la delata de qué fichero cargó cada tramo
+    for name, spoil, loaded in (("de_cero", _fresh, [None, None]),
+                                ("sin_mid", _ignore_mid, ["ckpt.safetensors", "ckpt.safetensors"])):
+        with monkeypatch.context() as m:
+            m.setattr(bt, "resume_source", spoil(bt.resume_source))
+            row = st._sc_gpu4_one(device, tmp_path / name, "wasb")
+        assert row["compare"]["ok"] is True and row["max_abs_diff"] == 0.0, (name, row)
+        assert row["resumed_from"] == loaded and row["ok"] is False, name
 
 
 def test_sc_gpu3_recorre_los_cuatro_modelos_pequenos(tmp_path):
