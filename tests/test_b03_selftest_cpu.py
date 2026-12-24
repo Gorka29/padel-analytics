@@ -360,6 +360,23 @@ def test_sc_v7_repeat_ok_en_la_seccion_y_en_la_linea_impresa(monkeypatch, tmp_pa
     assert f"selftest SC-GPU4: OK (repeat_ok={shown})" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("first", "want"), [(True, None), (False, False)], ids=["bien_a_medias", "falso_se_queda"])
+def test_sc_v7_repeat_ok_a_medias_es_nulo_salvo_que_ya_haya_un_falso(monkeypatch, tmp_path, no_gpu, first, want):
+    left = [first, True]
+
+    def fake_one(device, tmp, kind):
+        if not left:
+            raise KeyboardInterrupt  # corte con dos modelos medidos de cuatro
+        return {"ok": True, "max_abs_diff": 0.0, "pt_files": [], "model": kind, "repeat": {"ok": left.pop(0)}}
+
+    monkeypatch.setattr(st, "_sc_gpu4_one", fake_one)
+    with pytest.raises(KeyboardInterrupt):
+        st.run(tmp_path / "o", data=tmp_path, only=["SC-GPU4"])
+    res = _read(tmp_path / "o")["SC-GPU4"]
+    assert res["complete"] is False and len(res["rows"]) == 2
+    assert res["repeat_ok"] is want
+
+
 def _loaded(kw):
     """Fichero que carga cada llamada de `run_train`: ninguno sin reanudar, `ckpt` en el segundo tramo y `mid` en el
     tercero."""

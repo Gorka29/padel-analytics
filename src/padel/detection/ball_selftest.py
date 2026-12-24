@@ -503,7 +503,7 @@ def _sc_gpu4_one(device, tmp: Path, kind: str) -> dict[str, Any]:
     ml_ok = (run_id is not None) == bool(kw["use_mlflow"])  # con MLflow, el tramo reanudado continúa el mismo run
     good = compare["ok"] and resumed_from == [bt.CKPT, bt.MID] and not pts and card and ml_ok
     return {"resumed_from": resumed_from,
-"ok": bool(good), "test_version": TEST_VERSIONS["SC-GPU4"], "max_abs_diff": _max_diff(diffs.values()),
+            "ok": bool(good), "test_version": TEST_VERSIONS["SC-GPU4"], "max_abs_diff": _max_diff(diffs.values()),
             **diffs, "compare": compare, "repeat": repeat, "epoch_chosen": chosen, "pt_files": [p.name for p in pts],
             "card": card, "model": spec.name, "batch": batch, "effective_batch": kw["effective_batch"],
             "mlflow": bool(kw["use_mlflow"]), "mlflow_run_id": run_id}
@@ -513,14 +513,15 @@ def sc_gpu4(device, tmp: Path, kinds: tuple[str, ...] = ("wasb",), on_row: Calla
     """SC-GPU4 de cada modelo de `kinds` (la orden `selftest` pasa los de `GPU4_KINDS`). `max_abs_diff` y `pt_files` de
     la raíz resumen las filas que terminaron."""
     rows = _rows(kinds, lambda k: _sc_gpu4_one(device, tmp, k), on_row)
-    return _sc_gpu4_summary(rows)
+    return _sc_gpu4_summary(rows, len(kinds))
 
 
-def _sc_gpu4_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _sc_gpu4_summary(rows: list[dict[str, Any]], total: int) -> dict[str, Any]:
     done = [r for r in rows if "max_abs_diff" in r]
-    # B–C de todas las filas: falso si alguna varía; `None` si no se midió en todas (sin CUDA o fila con error)
+    # B–C de los `total` modelos pedidos: falso si alguno varía; `None` si no se midió en todos (a medias, sin CUDA o
+    # fila con error)
     repeats = [(r.get("repeat") or {}).get("ok") for r in rows]
-    repeat_ok = False if False in repeats else (True if repeats and None not in repeats else None)
+    repeat_ok = False if False in repeats else (True if repeats and len(rows) == total and None not in repeats else None)
     return {"ok": all(r["ok"] for r in rows), "rows": rows, "test_version": TEST_VERSIONS["SC-GPU4"],
             "repeat_ok": repeat_ok,
             "max_abs_diff": _max_diff(r["max_abs_diff"] for r in done),
@@ -582,7 +583,8 @@ def run(out: str | Path, data: str | Path | None = None, device: str | None = No
         ("SC-GPU3", lambda: sc_gpu3(dev, tmp)),
         ("SC-GPU2", lambda: sc_gpu2(dev, tmp, models=models, diagnose=diagnose,
                                     on_row=partial("SC-GPU2", lambda rows: {"rows": rows}))),
-        ("SC-GPU4", lambda: sc_gpu4(dev, tmp, kinds=gpu4, on_row=partial("SC-GPU4", _sc_gpu4_summary))),
+        ("SC-GPU4", lambda: sc_gpu4(dev, tmp, kinds=gpu4,
+                                    on_row=partial("SC-GPU4", lambda rows: _sc_gpu4_summary(rows, len(gpu4))))),
     )
     try:
         warnings.simplefilter("ignore")
