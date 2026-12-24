@@ -410,10 +410,43 @@ def load_part(part: Path, header: dict[str, Any]) -> dict[int, list | None]:
     except Exception as e:  # noqa: BLE001  (gzip, zlib, JSON o forma: da igual, no se usa)
         print(f"predict: {part.name} ilegible ({type(e).__name__}), se empieza de cero")
         return {}
-    if head != json.loads(json.dumps(header)):
-        print(f"predict: {part.name} es de otra ejecución (otra cabecera), se empieza de cero")
+    want = json.loads(json.dumps(header))
+    if head != want:
+        absent = object()
+        fields = sorted(k for k in set(head) | set(want) if head.get(k, absent) != want.get(k, absent))
+        print(f"predict: {part.name} es de otra ejecución (otra cabecera: {', '.join(fields)}), se empieza de cero")
         return {}
     return cands
+
+
+def part_environment(device) -> dict[str, str | None]:
+    """Entorno que va en la cabecera del `.part`: nombre de la GPU (o `cpu`) y versiones de torch y CUDA (`None` si no las
+    hay). Con cualquiera distinto, la pasada empieza de cero (T-292)."""
+    try:
+        import torch
+    except ImportError:
+        torch = None
+    return {"device": torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
+            "torch": None if torch is None else str(torch.__version__),
+            "cuda": None if torch is None else torch.version.cuda}
+
+
+def part_header_of(header: dict[str, Any], cache: Cache, device) -> dict[str, Any]:
+    """Cabecera del `.part`: la de los candidatos más las huellas de código y caché y el entorno."""
+    return {**header, "code_sha256": code_sha256(), "cache_sha256": cache.sha256(), **part_environment(device)}
+
+
+def resumable_pass(
+    spec: Spec, net, cache: Cache, window: np.ndarray, *, device, amp: bool, part_header: dict[str, Any], part: Path,
+    deadline: float | None = None, stop_after: int | None = None,
+) -> ball_loop.PassResult:
+    """El tramo reanudable de la pasada de test (lote 1, paso 1): sigue desde `part` si su cabecera es `part_header` y va
+    guardando ahí. Lo usan `predict_test` y `check-resume`."""
+    return ball_loop.run_pass(
+        cache.n_frames, load_part(part, part_header),
+        infer=lambda fr: timed_pass(spec, net, cache, window, device=device, amp=amp, start=fr[0], limit=fr[-1] + 1)[0],
+        save=lambda c: st_io.write_atomic(part, b03_result.dump_candidates(part_header, c)), clock=time.monotonic,
+        deadline=deadline, stop_after=stop_after)
 
 
 def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any], part: Path,
@@ -422,10 +455,11 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any
     repeticiones de los primeros 5 400 fotogramas, seguidas y en este proceso, y la VRAM pico. Sin tiempo para acabar
     → `PassPartial` con lo hecho ya guardado.
 
-    La cabecera de `part` es `header` más `code_sha256` y `cache_sha256`: otro código u otra caché empiezan de cero, otro
-    commit con el mismo código no (R-c). `info["stamp"]` lleva esas huellas y la de los pesos."""
-    stamp = {"weights_sha256": header["weights_sha256"], "code_sha256": code_sha256(), "cache_sha256": cache.sha256()}
-    part_header = {**header, "code_sha256": stamp["code_sha256"], "cache_sha256": stamp["cache_sha256"]}
+    La cabecera de `part` es `header` más `code_sha256`, `cache_sha256`, `device`, `torch` y `cuda`: otro código, otra
+    caché u otro entorno empiezan de cero, otro commit con el mismo código no (R-c). `info["stamp"]` lleva las huellas de
+    código y caché y la de los pesos."""
+    part_header = part_header_of(header, cache, device)
+    stamp = {k: part_header[k] for k in ("weights_sha256", "code_sha256", "cache_sha256")}
     n = cache.n_frames
     amp = device.type == "cuda"
     window = b03.windows_ok(n, cache.cuts) if spec.temporal else np.ones(n, dtype=bool)
@@ -437,10 +471,8 @@ def predict_test(spec: Spec, net, cache: Cache, *, device, header: dict[str, Any
     def pass_(**kw):
         return timed_pass(spec, net, cache, window, device=device, amp=amp, **kw)
 
-    res = ball_loop.run_pass(
-        n, load_part(part, part_header), infer=lambda fr: pass_(start=fr[0], limit=fr[-1] + 1)[0],
-        save=lambda c: st_io.write_atomic(part, b03_result.dump_candidates(part_header, c)), clock=time.monotonic,
-        deadline=deadline)
+    res = resumable_pass(spec, net, cache, window, device=device, amp=amp, part_header=part_header, part=part,
+                         deadline=deadline)
     if res.status != "complete":
         raise PassPartial(f"pasada de test a medias: {len(res.cands)}/{n} fotogramas guardados; relanza el mismo plan")
 
@@ -545,13 +577,14 @@ def cmd_predict(a) -> int:
 
 
 def _same(a: dict[int, list], b: dict[int, list], tol: float = 1e-3) -> int:
-    """Fotogramas cuyos candidatos difieren entre dos pasadas (> `tol` px o de otro número)."""
+    """Fotogramas cuyos candidatos difieren entre dos pasadas (> `tol` px, un valor no finito o de otro número)."""
     bad = 0
     for f, ca in a.items():
         cb = b.get(f)
         if (ca is None) != (cb is None) or (ca is not None and len(ca) != len(cb)):
             bad += 1
             continue
-        if ca is not None and any(abs(x - y) > tol for p, q in zip(ca, cb, strict=True) for x, y in zip(p, q, strict=True)):
+        if ca is not None and any(not abs(x - y) <= tol  # así NaN también cuenta
+                                  for p, q in zip(ca, cb, strict=True) for x, y in zip(p, q, strict=True)):
             bad += 1
     return bad
