@@ -3520,6 +3520,70 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   5. Informe en `docs/progress/T-288.md` con las cifras de 1–4, el commit y el SHA-256 de etiquetas y predicciones, y
      el límite de dominio declarado: cámara de TV lejana (7,6 m de alto, 15,5 m detrás), no una cámara fija de club; la
      medida con nuestra cámara queda para cuando haya un partido propio etiquetado.
+
+  **Pendiente de alta (PO, 2026-12-25, decisión del usuario en el chat): T-294 y T-295.** Van sin casilla porque les
+  falta la clave de Jira, que crea el usuario (`test_real_map_matches_roadmap` exige una por tarea). Épica: F2 (SCRUM-8).
+  Motivo: la detección de puntos (T-022, T-026, T-023, T-264 y T-267) sólo está medida en `padel.sim`, y ninguna tarea la
+  mide en vídeo real. El usuario aprobó («Sí, pídeselo con un partido de PT100») pasar un partido entero de PT100 por la
+  cadena con el mejor detector de pelota de hoy como **provisional**, sin esperar al ganador de B-03 (T-289 y T-292 están
+  en `[~]`), y medir los puntos con su revisión corte a corte. **T-031 no cambia y estas tareas no la necesitan:** no
+  hay adaptador en `detection/ball.py`; las predicciones salen de las herramientas de B-03 (T-140). Repetir la medida
+  con el ganador de B-03, cuando exista T-031, será otra tarea. No llevan `#human` porque la persona no decide nada de
+  producto: revisa cortes, como la persona que etiqueta botes en T-288. T-295 no entra en un sprint hasta que el usuario
+  diga que ha terminado la revisión.
+  - **T-294 — Puntos en vídeo real (PT100 `FinalM_1`) con el detector de pelota provisional: cadena entera, un corte por
+    punto y hoja de revisión** (deps: T-022, T-030, T-033, T-140, T-264, T-290) #gpu #data.
+    Partido: `FinalM_1` entero (53 953 fotogramas, 30 fps, unos 30 min), el mismo que T-288. Es el pliegue de test de
+    B-03: el modelo provisional se entrenó con `FinalF_1`, y medir en su partido de entrenamiento inflaría las cifras.
+    Criterio:
+    (a) **Detector provisional:** `tracknetv2bg@288x512`, semilla 0, con los pesos puntuados en T-289 (`FM@v2`, `raw`,
+    F1@8 0,8873) y su umbral `f1opt`, u otro que fije el TL en el diseño, con su motivo, antes de ver ningún punto. Se
+    reutilizan las predicciones de T-289 sobre `FinalM_1` si constan su commit y su SHA-256; si no, se predice otra vez en
+    `pc3080`. El diario cita el commit, el SHA-256 de los pesos y de las predicciones y el run de MLflow. Toda cifra y todo
+    informe de esta tarea y de T-295 lleva «con detector provisional (`tracknetv2bg@288x512`, semilla 0; B-03 sin
+    ganador)».
+    (b) **Jugadores:** no hay detector de jugadores (B-01, T-134, está sin hacer). Los jugadores de `detections.jsonl`
+    salen de las etiquetas de pose de PT100 (`*_pose.json`) y el diario lo declara como límite: los jugadores son verdad,
+    no detección. Los 65 fotogramas sin etiqueta van sin jugadores.
+    (c) **Cadena:** `detections.jsonl` (pelota de (a), jugadores de (b) y cabecera con los fps y el `image_size` del vídeo)
+    escrito por la ruta de T-030 y releído con `read_detections`, con un registro por fotograma (53 953). Un `calib.json`
+    de la cámara de `FinalM_1`: el TL elige entre la `H` de PT100 con la conversión de T-234 o `padel calib` (T-034), y el
+    diario da el error de reproyección de las líneas de la pista en px y en cm, por mitad. `padel analyze` sale con código
+    0 y da un `report.json` válido con la sección de puntos no nula. Un corte de vídeo por punto de T-022, con
+    `plan_clips` de T-264 y el mismo margen para todos, fijado por el TL. Los parámetros de T-022 y T-026 son los de por
+    defecto: nada se ajusta a este partido.
+    (d) **Hoja de revisión:** su formato (CSV o JSON) y las tolerancias de inicio y fin las fija el TL en el diseño antes
+    de generar ningún corte. Por punto: id, fichero del corte, inicio y fin en el vídeo entero (mm:ss,s) y dentro del
+    corte, causa, regla y mitad ganadora (cercana o lejana a la cámara, o «desconocido»), más columnas vacías para el
+    usuario: veredicto (`bien`, `no_es_punto`, `inicio_desplazado`, `fin_desplazado`, `ganador_mal` o `varios_puntos`; se
+    pueden marcar varios), número de puntos reales dentro si marca `varios_puntos`, y nota. Aparte, una lista vacía para
+    los puntos que el sistema no detectó (inicio aproximado, mm:ss en el vídeo entero). Las tolerancias van escritas en
+    la cabecera de la hoja, para que el usuario juzgue contra ellas.
+    (e) **Puntuación** (CPU, en el gate, probada con hojas sintéticas de resultado conocido): TP = corte con al menos un
+    punto real (sin `no_es_punto`); FP = `no_es_punto`; FN = puntos no detectados + (n − 1) por cada `varios_puntos` con n
+    puntos. Precisión («acierta») = TP / (TP + FP), recall («encuentra») = TP / (TP + FN) y F1. Variante estricta: TP sólo
+    si no lleva `inicio_desplazado` ni `fin_desplazado`. Ganador, sobre los TP: % «desconocido», precisión = correctos /
+    emitidos, recall = correctos / (TP + FN), y F1. Precisión y recall con su denominador e IC95 (Wilson). Si la hoja está
+    incompleta (algún veredicto vacío), da error con la fila y ninguna cifra.
+    (f) **Licencia:** PT100 es `research_only`. El vídeo, los fotogramas, los cortes, `detections.jsonl` y la hoja de
+    revisión no van al repo, a un PR ni a nada publicado o en la nube. Viven en `runs/` (ignorado por git) del Mac del
+    usuario o en `pc3080`, sólo para que el usuario los vea en local. En el repo van el código, el formato, los SHA-256 y
+    las cifras agregadas.
+    (g) `pc3080` sólo en el horario que el usuario dé para esta tarea (el de T-292 no vale); nada en RunPod ni en la nube.
+    El diario `docs/progress/T-294.md` da el número de puntos y de cortes, el tiempo de cada etapa, y la ruta y el SHA-256
+    de los cortes y de la hoja, y avisa al usuario de que puede empezar la revisión. No hay umbral: el sistema da lo que
+    da.
+  - **T-295 — Puntos en vídeo real: F1, precisión y recall con la revisión del usuario, con detector provisional** (deps:
+    T-294) #data. Empieza sólo cuando el usuario diga que ha terminado la hoja de T-294 (ver los unos 30 min de partido,
+    marcar cada corte y apuntar los puntos que faltan). Criterio:
+    (a) La puntuación de T-294 (e) sobre la hoja del usuario, sin tocar sus marcas ni las tolerancias del diseño de T-294.
+    El diario cita el SHA-256 de la hoja y el commit.
+    (b) Informe en `docs/progress/T-295.md`: puntos (F1, precisión y recall, normal y estricta) y ganador (% «desconocido»,
+    precisión, recall y F1), con denominadores e IC95; FP y FN desglosados por causa del fin y por mitad, y la etiqueta
+    «con detector provisional». Límites declarados: cámara de TV y no de club, jugadores de las etiquetas, y una sola
+    persona revisa.
+    (c) Sin umbral de aprobado. Si la precisión o el recall de puntos quedan por debajo de 0,8, el PO da de alta una tarea
+    con las causas medidas. En esta tarea no se tocan parámetros de T-022 ni de T-026.
 - [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
