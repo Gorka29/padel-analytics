@@ -1725,7 +1725,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (c) Un manifiesto de PV-main que incluye esa GT, congelado con la herramienta de T-131; `verify` da código 0.
     (d) Ningún fotograma, recorte ni etiqueta por fotograma en el repo.
 
-- [ ] T-292 — B-03: autoprueba SC-GPU2 v2, sin saltos del clip, y semilla 1 de los dos mejores (deps: T-140, T-290) #gpu #data
+- [~] T-292 — B-03: autoprueba SC-GPU2 v2, sin saltos del clip, y semilla 1 de los dos mejores (deps: T-140, T-290) #gpu #data
+  **Estado (desarrollador, 2026-12-24; cifras en `docs/progress/T-292.md`):** medidos en `pc3080` SC-GPU4 v2 (pasa en los
+  cuatro, B–C 0,0), `predict_test` cortado y reanudado (pasa) y SC-GPU2 v2 de los cinco. **Suspenden `wasb@288x512`
+  (F1@4 0,578) y `wasb@576x1024` (0,906)**, así que las dos semillas 1 quedan «no medido», sin ganador, y no se ha
+  preguntado ni usado RunPod. Espera a que el PO decida sobre los WASB; retomarla pide otro horario de `pc3080`.
     Alta con clave SCRUM-175 (PO, 2026-12-24). La propone el TL en el diseño de T-289 (R-d, 5371e24). Empieza cuando el PR de T-289 esté en `main`, porque usa
     su código y sus planes `fm-seed1-*`. No lleva T-289 en `deps` porque T-289 acabará `[~]` y la bloquearía.
     **Pareja actual** (PR #245, a1b35e8, `FM@v2`, semilla 0, `raw`, F1@8): `wasb@576x1024` (0,8930) y
