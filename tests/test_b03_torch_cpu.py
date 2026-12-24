@@ -12,6 +12,7 @@ import pytest
 from padel.bench import b03, b03_result
 from padel.detection import ball_predict as bp
 from padel.detection import ball_selftest as st
+from padel.detection import ball_train as bt
 from padel.detection.ball_models import Spec
 
 N = 650  # tres trozos de 300
@@ -82,6 +83,64 @@ def test_predict_test_cortado_y_reanudado_desde_el_part_da_los_mismos_bytes(clip
     resumed, info2 = predict(part, None)
     assert b03_result.dump_candidates(header, resumed) == b03_result.dump_candidates(header, whole)
     assert info2["latency"]["nondeterministic_frames"] == 0 == info["latency"]["nondeterministic_frames"]
+
+
+@pytest.fixture()
+def small_gpu4(monkeypatch):
+    """`_sc_gpu4_one` real con una red y un clip más pequeños (mismo recorrido: 4 épocas, dos cortes, `mid` real) y sin
+    MLflow. Deja el modo determinista de torch como estaba."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    det, bench = torch.are_deterministic_algorithms_enabled(), torch.backends.cudnn.benchmark
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)  # con xdist, varios hilos por proceso sólo se estorban
+    monkeypatch.setitem(st.SMALL, "wasb", Spec("wasb@32x48", "wasb", 32, 48))
+    monkeypatch.setattr(st, "VAL_KW", {"n_blocks": 2, "block": 12, "gap": 4})
+    make = st.make_clip
+    monkeypatch.setattr(st, "make_clip", lambda root, clip, n, seed: make(root, clip, n=64, seed=seed))
+    real = st.importlib.util.find_spec
+    monkeypatch.setattr(st.importlib.util, "find_spec", lambda n, *a: None if n == "mlflow" else real(n, *a))
+    read, frames = bp.Cache.read, {}  # todas las tiradas usan copias de la misma caché: cada JPEG se decodifica una vez
+
+    def read_once(self, i):
+        if (self.dir.name, i) not in frames:
+            frames[self.dir.name, i] = read(self, i)
+        return frames[self.dir.name, i]
+
+    monkeypatch.setattr(bp.Cache, "read", read_once)
+    yield torch
+    torch.use_deterministic_algorithms(det)
+    torch.backends.cudnn.benchmark = bench
+    torch.set_num_threads(threads)
+
+
+def test_sc_v7b_sc_gpu4_real_en_cpu_intacto_pasa_y_con_la_carga_estropeada_no(small_gpu4, monkeypatch, tmp_path):
+    torch = small_gpu4
+    device = torch.device("cpu")
+    row = st._sc_gpu4_one(device, tmp_path / "bien", "wasb")
+    assert row["ok"] is True and row["compare"]["progress"]["epoch"] == [4, 4], row
+    assert row["compare"]["optimizer"]["mismatch"] == [] and row["compare"]["progress"]["step"][0] > 0
+    real = bt.load_checkpoint
+
+    def broken(path, net, ema, opt, scaler):
+        state = real(path, net, ema, opt, scaler)
+        with torch.no_grad():
+            for p in net.parameters():
+                p.add_(0.5)
+        opt.state.clear()
+        return state
+
+    monkeypatch.setattr(bt, "load_checkpoint", broken)
+    row = st._sc_gpu4_one(device, tmp_path / "mal", "wasb")
+    assert row["ok"] is False and row["compare"]["model"]["ok"] is False and row["compare"]["optimizer"]["ok"] is False
+
+
+def test_sc_gpu3_recorre_los_cuatro_modelos_pequenos(tmp_path):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("ultralytics")
+    res = st.sc_gpu3(torch.device("cpu"), tmp_path)
+    assert [r["model"] for r in res["rows"]] == [st.SMALL[k].name for k in st.GPU4_KINDS]
+    assert res["ok"] is True, res
 
 
 def test_overfit_row_real_con_pocos_pasos(tmp_path, monkeypatch):
