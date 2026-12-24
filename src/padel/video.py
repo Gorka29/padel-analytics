@@ -183,19 +183,26 @@ def _mp4_end(f: BinaryIO, total: int) -> tuple[str, str]:
         if len(head) < 8:
             return "cut", f"cabecera de caja a medias en el byte {pos}"
         kind = head[4:8]
-        if pos and kind not in _MP4_BOXES:
-            break  # basura al final
+        # la primera la reconoció `_container_end`; después, un tipo fuera de la lista sólo se salta
+        # si parece una caja (tipo imprimible, tamaño válido y cabe entera): si no, es basura al final
+        known = kind in _MP4_BOXES
+        if not known and not all(0x20 <= c <= 0x7E for c in kind):
+            break
         size, minimum = int.from_bytes(head[:4], "big"), 8
         if size == 0:  # la caja llega hasta el final del fichero
             break
         if size == 1:  # tamaño de 64 bits
             if len(head) < 16:
+                if not known:
+                    break
                 return "cut", f"cabecera de caja a medias en el byte {pos}"
             size, minimum = int.from_bytes(head[8:16], "big"), 16
         if size < minimum:
             break  # tamaño imposible: basura al final
         if pos + size > total:
-            name = kind.decode("ascii", "replace")
+            if not known:
+                break
+            name =kind.decode("ascii", "replace")
             return "cut", f"la caja {name!r} del byte {pos} termina más allá del fichero"
         pos += size
     return "ok", ""
