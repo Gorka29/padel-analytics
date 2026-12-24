@@ -71,7 +71,9 @@ clip entero, latencia y VRAM): `docs/progress/T-289.md`.
 - `wasb@576x1024`: «RTX 4090 con tope de 26 h, ampliado de 12 h por decisión del usuario». Los demás, RTX 3080 y tope de 12 h
   (en los JSON sólo consta el de `yolo11s@1280`; los otros tres no lo registran).
 - Los IC95 de F1@8 de los dos primeros (`wasb@576x1024` y `tracknetv2bg@288x512`, `raw`) se solapan: 0,57 puntos de
-  diferencia no es una mejora demostrada.
+  diferencia no es una mejora demostrada. También se solapan con el IC95 del primero (0,8794–0,9066) los de `wasb@288x512`
+  (0,8650–0,8953) y `tracknetv2@288x512` (0,8592–0,8889); el único que no se solapa es el de `yolo11s@1280` (0,7513–0,8047).
+  Que dos IC95 se solapen no demuestra que los modelos sean iguales.
 - IC95: bootstrap por bloques de 900 fotogramas contiguos (30 s a 30 fps). No es por fotograma, ni por rally como pide
   [`BENCHMARK_PROTOCOL.md`](../benchmarks/BENCHMARK_PROTOCOL.md), porque PT100 no marca rallies (ADR-021 y diseño de T-140).
 - Los pesos son `research_only`.
