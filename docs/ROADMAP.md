@@ -1757,8 +1757,26 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       entre sí para saber cuánto varía la GPU sin cortes. El JSON es nuevo, no pisa el de L1 y se cita con su commit.
     - Si L1 no pasa en algún modelo, no se lanza ninguna semilla 1, el diario da la cifra y la tarea queda `[~]`. El 1e-6 no
       se afloja: si dos tiradas seguidas ya difieren más, el TL lo devuelve al PO con la medida.
-    **Orden:** primero la parte de CPU de (a) y (f), que no espera ni a `pc3080` ni a RunPod; después (c) y L1; al final (d).
-    El arreglo de (f) también espera al merge del PR #245, que reescribe el mismo fichero (`ball_selftest.py`).
+    (g) **Corte y reanudación de `predict_test`, antes de puntuar la semilla 1** (PO, 2026-12-24; lo piden dos rondas de
+    revisión del PR #245 y «Siguientes pasos para T-292» de su diario).
+    - CPU, en el gate: la cabecera del `.part` lleva el dispositivo y las versiones de torch y CUDA. Con cualquiera de los
+      tres distinto, `predict` avisa y empieza de cero, como ya hace con otros pesos.
+    - GPU, en `pc3080`: una predicción cortada y reanudada da los mismos candidatos por fotograma que otra seguida, sin
+      fotogramas repetidos ni ausentes. «Los mismos»: igual número de candidatos en cada fotograma y diferencia ≤ 1e-3 en
+      `u`, `v` y `score`, en todos los fotogramas. Es la tolerancia que ya usa `_same` en `ball_predict.py`; no se afloja.
+      Si no se cumple, el diario da la diferencia, y también la que hay entre dos seguidas, y el TL lo devuelve al PO.
+    - No es condición de (d) para entrenar: los pesos no dependen de `predict_test`. Si la prueba en GPU no pasa, la
+      semilla 1 se puede entrenar mientras decide el PO (con (c), (e) y (f) cumplidos), pero no se puntúa ni se publica su
+      nota hasta que el PO lo resuelva por escrito en esta ficha.
+    (h) **Si L1 falla en (f), el diario dice qué notas de semilla 0 toca:** las de los modelos entrenados con reanudaciones.
+    Según la revisión del PR #245, `wasb@288x512` y, deducido de su duración, `wasb@576x1024`. En `tracknetv2@288x512` y
+    `tracknetv2bg@288x512` no consta si las hubo (faltan resúmenes de tanda entre t4 y t5): el diario lo dice así y no los
+    da por no afectados, salvo que aparezca la evidencia. `yolo11s@1280` se entrenó en una sola tanda (t5).
+    Las notas LOW están en los comentarios del PR #245 y, en parte, en el diario de T-289. El TL las reparte en el diseño;
+    no cambian este criterio.
+    **Orden:** primero la parte de CPU de (a), (f) y (g), que no espera ni a `pc3080` ni a RunPod; después (c), L1 y la GPU
+    de (g); al final (d). Todo espera al merge del PR #245, que trae el código que se cambia (`ball_selftest.py` y
+    `ball_predict.py`).
 - [x] T-290 — B-03: el tramo de `FinalM_1` sin cajas de pelota cuenta como «sin etiqueta»; manifiesto FM v2 y repuntuación de FM sin reentrenar (deps: T-140) #data
   **Hecho (desarrollador, 2026-12-23):** repuntuados con `FM@v2`, `raw` y `tracker`, `wasb@288x512`,
   `tracknetv2@288x512`, `tracknetv2bg@288x512` y `yolo11s@1280` (la repetición de T-286). `wasb@576x1024` no tiene
@@ -3572,6 +3590,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   en la siguiente ampliación del sprint 27.
   **Groom (PO, 2026-12-23, fila 22b):** siguen sin clave. T-292 (en las notas de T-289) también la necesita y va detrás de
   las cuatro: hasta que se mergee el PR de T-289 no puede empezar.
+  **Groom (PO, 2026-12-24, fila 22b): son cinco, no cuatro. Faltaba T-245** (en las notas de T-240: causas de los FP de
+  B-02 y variación del IC con la semilla de `simdet`). Es CPU, su dependencia T-240 está en `[x]` y espera clave desde el
+  sprint 20. No toca `src/padel/tracking/`, así que puede ir en paralelo con las demás. Orden: **T-281, T-279, T-245,
+  T-250 y T-251**. T-245 va delante de las dos últimas porque mide un resultado que entra en la ADR-011 (T-180), y ellas
+  mejoran una función apagada por defecto. Ninguna tiene clave hoy; con ella, entran en la siguiente ampliación.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
