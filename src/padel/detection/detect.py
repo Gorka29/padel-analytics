@@ -257,7 +257,8 @@ def detect_video(source: str | Path, out: str | Path, players: PlayerDetector,
 
     Sólo admite ficheros cuyo final se puede comprobar (`VideoReader.end_checkable`: MP4/MOV,
     Matroska y AVI cerrado); el resto (MPEG-TS, FLV, RTSP) es un `VideoError` antes de llamar a
-    ningún detector.
+    ningún detector. Tampoco se detecta un fichero de tamaño completo dañado por dentro (zonas a
+    cero): pueden salir menos registros y, tras el hueco, `frame` y `t` quedan adelantados.
 
     La salida es atómica: se escribe en un temporal del mismo directorio y sólo al final se
     renombra a `out`. Ante cualquier fallo (`DetectError`, `VideoError` de un vídeo cortado o sin

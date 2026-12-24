@@ -202,7 +202,7 @@ def _mp4_end(f: BinaryIO, total: int) -> tuple[str, str]:
         if pos + size > total:
             if not known:
                 break
-            name =kind.decode("ascii", "replace")
+            name = kind.decode("ascii", "replace")
             return "cut", f"la caja {name!r} del byte {pos} termina más allá del fichero"
         pos += size
     return "ok", ""
@@ -265,7 +265,9 @@ class VideoReader:
     de cajas MP4/MOV o `RIFF` de AVI acaba antes de tiempo, o porque ffmpeg lo avisa (MP4/MOV y
     Matroska). El lector no lanza: decide quien llama. Límite: un corte exacto entre fragmentos de
     un MP4 fragmentado, entre `RIFF` de un AVI o entre clusters de un MKV sin tamaño de segmento
-    deja un fichero bien formado y no se detecta.
+    deja un fichero bien formado y no se detecta. Tampoco se detecta un fichero de tamaño completo
+    dañado por dentro (zonas a cero): pueden salir menos fotogramas y, tras el hueco, `index` y
+    `timestamp` quedan adelantados.
     """
 
     def __init__(

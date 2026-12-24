@@ -276,7 +276,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   ante un fallo del detector, un vídeo cortado (`VideoReader.truncated`) o una interrupción no se escribe ni se toca la
   ruta de salida. Sólo se admiten vídeos cuyo final se puede comprobar (`VideoReader.end_checkable`: MP4/MOV, Matroska y
   AVI cerrado); el resto (MPEG-TS, FLV, RTSP) se rechaza antes de detectar. Límite: un corte exacto entre fragmentos
-  deja un fichero bien formado y no se detecta. — `src/padel/detection/detect.py`, `src/padel/video.py`; T-030,
+  deja un fichero bien formado y no se detecta. Tampoco se detecta un fichero de tamaño completo dañado por dentro
+  (zonas a cero): pueden salir menos registros y, tras el hueco, `frame` y `t` quedan adelantados. —
+  `src/padel/detection/detect.py`, `src/padel/video.py`; T-030,
   ADR-006. — Violación: un adaptador que abre el vídeo para detectar por su cuenta, un resultado atribuido a otro fotograma de la ventana, cargar el vídeo
   entero, un `detections.jsonl` corto de un vídeo cortado sin error, o filtrar detecciones en el paso.
 - **Orden `padel analyze`** — la cadena es la declarada en `docs/designs/T-033.md` (lector columnar, `prepare` una
