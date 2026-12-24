@@ -77,6 +77,9 @@ clip entero, latencia y VRAM): `docs/progress/T-289.md`.
 - IC95: bootstrap por bloques de 900 fotogramas contiguos (30 s a 30 fps). No es por fotograma, ni por rally como pide
   [`BENCHMARK_PROTOCOL.md`](../benchmarks/BENCHMARK_PROTOCOL.md), porque PT100 no marca rallies (ADR-021 y diseño de T-140).
 - Los pesos son `research_only`.
+- **Reanudaciones:** `wasb@288x512` y `wasb@576x1024` (éste, deducido de su duración) se entrenaron con reanudaciones; de
+  los dos TrackNetV2 no consta. Que en GPU equivalgan a un entrenamiento seguido no está acreditado (SC-GPU4, diario de
+  T-289).
 
 #### Ficheros
 
