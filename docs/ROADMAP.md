@@ -1752,11 +1752,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     con su motivo, no hay ganador y la tarea queda `[~]` (precisión 7).
     (e) Nada en RunPod sin confirmación del usuario. El horario de `pc3080` del 2026-12-23 vale hasta que acabe T-289:
     T-292 necesita otro.
-    **Horario de `pc3080` para T-292 (decisión del usuario, 2026-12-24, en el chat):** «Mete T-292 en el sprint, el
-    horario es que se puede en toda la madrugada incluso». Se lee así: `pc3080` disponible para T-292 a cualquier hora,
-    también de madrugada (sin la franja 9:30–23:00 de T-289), desde el 2026-12-24 hasta que T-292 termine. Este es el
-    horario escrito que pide (e). No autoriza RunPod: la semilla 1 de `wasb@576x1024` y cualquier otro trabajo en RunPod
-    siguen necesitando que el usuario lo confirme expresamente, con su coste, antes de lanzarlo.
+    **Horario de `pc3080` para T-292 (cita del usuario en el chat, 2026-12-24, transcrita por el PO):** «Mete T-292 en
+    el sprint, el horario es que se puede en toda la madrugada incluso». Lectura del PO: `pc3080` disponible para T-292 a
+    cualquier hora, también de madrugada (sin la franja 9:30–23:00 de T-289), desde el 2026-12-24 hasta que T-292 quede
+    en `[x]` o en `[~]` en `main`, lo que llegue antes. **El plazo lo pone el PO, no el usuario:** la cita no dice hasta
+    cuándo. Si T-292 queda en `[~]` y se retoma, hace falta otro horario. Este es el horario que pide (e) sólo si el
+    usuario lo confirma con un `HUMAN-DECISION` en el PR #251; si allí fija otro plazo, manda el suyo. No autoriza
+    RunPod: la semilla 1 de `wasb@576x1024` y cualquier otro trabajo en RunPod siguen necesitando que el usuario lo
+    confirme expresamente, con su coste, antes de lanzarlo.
     (f) **SC-GPU4 arreglada y L1 repetida, antes de cualquier semilla 1** (PO, 2026-12-24; motivo en la precisión 8 de
     T-289). Es condición de (d), además de (c).
     - CPU, en el gate: la prueba compara el estado final de la tirada seguida y de la cortada (modelo, optimizador y
@@ -3602,7 +3605,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Groom (PO, 2026-12-23, fila 22b):** siguen sin clave. T-292 (en las notas de T-289) también la necesita y va detrás de
   las cuatro: hasta que se mergee el PR de T-289 no puede empezar. (PO, 2026-12-24: T-292 ya tiene clave, SCRUM-175, y su
   casilla; sigue esperando al merge del PR de T-289 y a un horario nuevo de `pc3080`.) (PO, 2026-12-24, ampliación: el
-  PR de T-289 ya está en `main` y el usuario dio el horario de `pc3080` en el chat; T-292 entra en el sprint 27.)
+  PR de T-289 ya está en `main`; T-292 entra en el sprint 27, con el horario de `pc3080` y la condición de su (e).)
   **Groom (PO, 2026-12-24, fila 22b): son cinco, no cuatro. Faltaba T-245** (en las notas de T-240: causas de los FP de
   B-02 y variación del IC con la semilla de `simdet`). Es CPU, su dependencia T-240 está en `[x]` y espera clave desde el
   sprint 20. No toca `src/padel/tracking/`, así que puede ir en paralelo con las demás. Orden: **T-281, T-279, T-245,
