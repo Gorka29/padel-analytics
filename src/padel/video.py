@@ -30,7 +30,8 @@ import numpy as np
 _MAX_FPS = 240
 _PIXEL_FORMATS = ("rgb24", "bgr24")
 _STREAM_SCHEMES = {"rtsp", "rtsps"}
-# ffmpeg acaba con código 0 ante un fichero cortado; sólo lo dice en la salida de error (T-030)
+# ffmpeg acaba con código 0 ante un fichero cortado y sólo a veces lo dice en la salida de error;
+# por eso se mira además la estructura del contenedor (`_container_end`, T-030)
 _TRUNCATED_MESSAGES = ("partial file", "File ended prematurely")  # MP4/MOV, Matroska
 _STDERR_SCAN_BYTES = 64 * 1024
 # tipos de la primera caja por los que se reconoce un MP4/MOV (nunca por la extensión)
@@ -249,9 +250,15 @@ class VideoReader:
     Los errores de apertura (`probe`) se lanzan en el constructor; el proceso de
     decodificación arranca al iterar. `close()` es idempotente y nunca deja procesos.
 
-    Tras leerlo entero, `truncated` es True si ffmpeg avisa de que al fichero le falta el final
-    (MP4/MOV y Matroska; el lector no lanza: decide quien llama). Límite: un MPEG-TS cortado no se
-    detecta, porque ffmpeg no dice que falte vídeo.
+    `end_checkable` (desde el constructor) dice si se puede saber que el fichero está completo:
+    MP4/MOV, Matroska y AVI cerrado, reconocidos por sus primeros bytes. Es False en el resto
+    (MPEG-TS, FLV, AVI escrito por tubería) y en un stream, donde un corte pasaría en silencio.
+
+    Tras leerlo entero, `truncated` es True si al fichero le falta el final: porque la estructura
+    de cajas MP4/MOV o `RIFF` de AVI acaba antes de tiempo, o porque ffmpeg lo avisa (MP4/MOV y
+    Matroska). El lector no lanza: decide quien llama. Límite: un corte exacto entre fragmentos de
+    un MP4 fragmentado, entre `RIFF` de un AVI o entre clusters de un MKV sin tamaño de segmento
+    deja un fichero bien formado y no se detecta.
     """
 
     def __init__(
