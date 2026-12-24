@@ -3778,13 +3778,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (ADR-013) y, en la GPU, sobre los fotogramas de prueba de B-01, da el mismo mAP@0,5 que el resultado publicado, a
   ±0,001. T-035, T-043 y T-283 necesitan este adaptador: mientras no tenga casilla llevan T-134 en `deps`, y al darla
   de alta el PO cambia ahí T-134 por T-293.
-- [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-289) #gpu
+- [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-289, T-030) #gpu
   **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. El ganador de B-03 sale del informe de T-289;
   con T-140 sólo hay herramientas y ningún detector elegido. Sin otros cambios.
+  **Dep. T-030 (PO, 2026-12-24):** T-030 fija el contrato del detector de pelota (canales, ventana de fotogramas y
+  bordes), y este adaptador lo cumple.
 - [x] T-033 — CLI `padel analyze`: `detections.jsonl` + `calib.json` → informe JSON y Markdown (deps: T-015, T-029, T-034, T-270)
   **Reducida a `padel analyze` (PO, groom del 2026-12-21, fila 22b).** Antes: «CLI `padel detect` (vídeo →
   detections.jsonl) y `padel analyze` (jsonl + calibración → informe)», con deps T-015, T-030, T-031 y T-032. La mitad
-  `detect` necesita los adaptadores de T-030 y T-031, que esperan a B-01 y B-03 (GPU y una persona); la mitad
+  `detect` necesita los adaptadores de T-030 (desde el 2026-12-24, T-293) y T-031, que esperan a B-01 y B-03 (GPU y una persona); la mitad
   `analyze` es la etapa CPU de la arquitectura (detect / analyze separadas) y ya tiene todas sus piezas en `main`
   (lector columnar T-029, calibración T-034 con distorsión T-269/T-270, informe T-015 y lo que consume), pero hoy no
   hay orden que las encadene: el informe sólo sale llamando a las funciones desde Python. `padel detect` pasa a la
@@ -3862,7 +3864,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-289, T-134, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
   **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. La trayectoria de entrada es la del detector
-  de pelota elegido en B-03 (T-289), igual que la pose es la del ganador de B-01 (T-030): un clasificador entrenado
+  de pelota elegido en B-03 (T-289), igual que la pose es la del ganador de B-01 (T-293): un clasificador entrenado
   sólo con la GT de pelota de PT100 no dice cómo rinde con el detector real. Las herramientas de T-140 no le dan
   ninguna trayectoria. Sin otros cambios.
 - [x] T-029 — Lectura columnar de `detections.jsonl` a arrays numpy (pelota (N,2), jugadores con índice por fotograma) para analizar un partido entero (deps: T-005)
