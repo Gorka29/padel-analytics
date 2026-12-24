@@ -3,20 +3,38 @@
 from __future__ import annotations
 
 import functools
+import io
+import json
 import subprocess
+import sys
 import warnings
 import weakref
+from contextlib import redirect_stdout
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from detect_scenarios import NoPlayers, gen_color_video, one_player
+from detect_scenarios import (
+    CAM,
+    FPS,
+    N_FRAMES,
+    SECONDS,
+    NoPlayers,
+    SceneBall,
+    ScenePlayers,
+    gen_color_video,
+    one_player,
+    scene,
+    write_calib,
+)
 from video_fixtures import decode_number, gen_coded_video, require_ffmpeg
 
+from padel import cli
 from padel.detection import detect as dt
 from padel.detection.detect import DetectError, detect_frames, detect_video
-from padel.detections_io import read_detections
+from padel.detections_io import DetectionsHeader, read_detections, write_detections
 from padel.types import BallDetection, PlayerDetection
 from padel.video import Frame, VideoError, VideoReader
 
@@ -256,6 +274,106 @@ def test_imagenes_de_solo_lectura_y_mismo_objeto():
 # ------------------------------------------------------------------------------------------ detect_video
 
 SENTINEL = b"contenido anterior\n"
+
+
+@pytest.fixture(scope="module")
+def whole_match(tmp_path_factory):
+    """La pasada de (b): 750 fotogramas, B = 8, W = 3, contando lo leído por delante (SC2, SC3, SC10)."""
+    require_ffmpeg()
+    d = tmp_path_factory.mktemp("partido")
+    video = gen_color_video(d / "partido.mp4", "black", "1280x720", SECONDS)
+    frames = scene()
+    players, ball = ScenePlayers(frames), SceneBall(frames, window=3)
+    lags: list[int] = []
+
+    class CountingReader(VideoReader):
+        def __iter__(self):
+            for read, frame in enumerate(super().__iter__(), start=1):
+                lags.append(read - players.delivered)
+                yield frame
+
+    detected = d / "detectado.jsonl"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(dt, "VideoReader", CountingReader)
+        written = detect_video(video, detected, players, ball, batch=8)
+    reference = d / "referencia.jsonl"
+    write_detections(reference, DetectionsHeader(fps=FPS, image_size=(CAM.width, CAM.height)), frames)
+    calib = write_calib(d / "calib.json")
+    return SimpleNamespace(dir=d, video=video, detected=detected, reference=reference, calib=calib,
+                           written=written, lags=lags)
+
+
+def analyze(detections: Path, calib: Path, out: Path) -> bytes:
+    with redirect_stdout(io.StringIO()):
+        code = cli.main(["analyze", str(detections), "--calib", str(calib), "--out", str(out)])
+    assert code == 0
+    return (out / "report.json").read_bytes()
+
+
+@pytest.fixture(scope="module")
+def reports(whole_match):
+    m = whole_match
+    return {name: analyze(path, m.calib, m.dir / f"out_{name}")
+            for name, path in (("detectado", m.detected), ("referencia", m.reference))}
+
+
+# SC2, SC3, SC10
+
+def test_sc2_de_punta_a_punta(whole_match):
+    assert whole_match.written == N_FRAMES == 750
+    header, records = read_detections(whole_match.detected)
+    ref_header, ref_records = read_detections(whole_match.reference)
+    assert header == ref_header
+    assert (header.fps, header.image_size) == (25.0, (1280, 720))
+    assert [r.frame for r in records] == list(range(750))
+    assert records == ref_records
+    assert sum(r.ball is None for r in records) == 75
+    assert all(len(r.players) == 4 for r in records)
+
+
+def test_sc3_mismo_informe(reports):
+    assert reports["detectado"] == reports["referencia"]
+
+
+def test_sc10_lector_acotado(whole_match):
+    assert len(whole_match.lags) == 750
+    assert 0 < max(whole_match.lags) <= 8 + 3
+
+
+# SC11
+
+SC11_SCRIPT = """
+import json, sys
+BAD = ("cv2", "torch", "ultralytics")
+seen = []
+class Block:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in BAD:
+            seen.append(name)
+            raise ImportError(name)
+sys.meta_path.insert(0, Block())
+tests, video, calib, out = sys.argv[1:5]
+sys.path.insert(0, tests)
+from padel.detection.detect import detect_video
+from detect_scenarios import SceneBall, ScenePlayers, scene
+import padel.cli as cli
+frames = scene()
+written = detect_video(video, out + "/d.jsonl", ScenePlayers(frames), SceneBall(frames), batch=8)
+code = cli.main(["analyze", out + "/d.jsonl", "--calib", calib, "--out", out + "/informe"])
+loaded = sorted(m for m in sys.modules if m.split(".")[0] in BAD)
+print(json.dumps({"written": written, "code": code, "seen": seen, "loaded": loaded}))
+"""
+
+
+def test_sc11_sin_torch_ni_cv2(whole_match, reports, tmp_path):
+    proc = subprocess.run(
+        [sys.executable, "-c", SC11_SCRIPT, str(Path(__file__).parent), str(whole_match.video),
+         str(whole_match.calib), str(tmp_path)],
+        check=False, capture_output=True, text=True, cwd=tmp_path, timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got == {"written": 750, "code": 0, "seen": [], "loaded": []}
+    assert (tmp_path / "informe" / "report.json").read_bytes() == reports["detectado"]
 
 
 @pytest.fixture(scope="module")

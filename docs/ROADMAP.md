@@ -3744,7 +3744,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
-- [ ] T-030 — Interfaz `Detector` y paso de vídeo a `detections.jsonl` con detectores inyectables, sin modelo real (deps: T-005, T-032, T-033)
+- [x] T-030 — Interfaz `Detector` y paso de vídeo a `detections.jsonl` con detectores inyectables, sin modelo real (deps: T-005, T-032, T-033)
   **Reducida a la parte de CPU (PO, groom del 2026-12-24, fila 22b).** Antes: «`detection/players.py`: interfaz
   `Detector` + adaptadores según el ganador de B-01», con deps T-134 y #gpu. La interfaz ya está decidida (ADR-006) y
   no depende de quién gane B-01 ni B-03. El adaptador del ganador sí: pasa a T-293 (abajo, sin casilla), con su #gpu y
