@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from video_fixtures import require_ffmpeg
 
-from padel.video import VideoError, VideoReader, probe
+from padel.video import VideoError, VideoReader, _container_end, probe
 
 W, H = 640, 360
 
@@ -177,6 +177,86 @@ def test_sc5_truncado(videos, tmp_path, faststart):
     for f in frames:
         ref = ref_frames[f.index].image.astype(np.int16)
         assert np.abs(f.image.astype(np.int16) - ref).mean() <= 1.0
+
+
+def _cut(src: Path, dst: Path, fraction: float = 0.5) -> Path:
+    data = src.read_bytes()
+    dst.write_bytes(data[: int(len(data) * fraction)])
+    return dst
+
+
+@pytest.mark.parametrize(("suffix", "options"), [(".mp4", ["-movflags", "+faststart"]), (".mkv", [])])
+def test_t030_truncated_marca_el_fichero_cortado(tmp_path, suffix, options):
+    """T-030 SC7: el lector acaba sin error, pero `truncated` delata el fichero cortado."""
+    require_ffmpeg()
+    src = tmp_path / f"entero{suffix}"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         f"testsrc=size={W}x{H}:rate=25", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast",
+         "-pix_fmt", "yuv420p", *options, str(src)],
+        check=True,
+    )
+    with VideoReader(src) as r:
+        assert r.truncated is False
+        assert len(list(r)) == 75
+        assert r.truncated is False
+    with VideoReader(_cut(src, tmp_path / f"cortado{suffix}")) as r:
+        n = len(list(r))
+        assert 0 < n < 75
+        assert r.truncated is True
+
+
+def _box(kind: bytes, payload: bytes = b"") -> bytes:
+    return (8 + len(payload)).to_bytes(4, "big") + kind + payload
+
+
+def _box64(kind: bytes, payload: bytes) -> bytes:
+    return (1).to_bytes(4, "big") + kind + (16 + len(payload)).to_bytes(8, "big") + payload
+
+
+def _riff(payload: bytes, size: int | None = None) -> bytes:
+    size = len(payload) + 4 if size is None else size
+    return b"RIFF" + size.to_bytes(4, "little") + b"AVI " + payload
+
+
+_FTYP = _box(b"ftyp", b"isom")
+_LARGE = _FTYP + _box64(b"mdat", bytes(100))
+_AVI = _riff(bytes(100))
+_AVIX = _riff(bytes(50))
+
+
+@pytest.mark.parametrize(("data", "state"), [
+    pytest.param(_LARGE, "ok", id="caja-64-bits"),
+    pytest.param(_LARGE[:-1], "cut", id="caja-64-bits-cortada"),
+    pytest.param(_FTYP + _box64(b"mdat", b"")[:12], "cut", id="cabecera-64-bits-a-medias"),
+    pytest.param(_FTYP + bytes(4) + b"mdat" + bytes(30), "ok", id="tamano-0"),
+    pytest.param(_FTYP + bytes(5000), "ok", id="cola-de-ceros"),
+    pytest.param(_FTYP + b"esto es basura al final", "ok", id="cola-de-texto"),
+    pytest.param(_FTYP + bytes(5), "cut", id="5-bytes-sueltos"),
+    pytest.param(_FTYP + (3).to_bytes(4, "big") + b"free", "ok", id="tamano-imposible"),
+    pytest.param(_FTYP + _box(b"pdin", bytes(8)) + _box(b"mdat", bytes(100))[:-1], "cut",
+                 id="caja-desconocida-y-mdat-cortado"),
+    pytest.param(_FTYP + _box64(b"ssix", bytes(8)) + _box(b"mdat", bytes(100))[:-1], "cut",
+                 id="caja-desconocida-64-bits-y-mdat-cortado"),
+    pytest.param(_FTYP + _box(b"ssix", bytes(8)) + _box(b"mdat", bytes(100)), "ok",
+                 id="caja-desconocida-y-cajas-enteras"),
+    pytest.param(_AVI + _AVIX, "ok", id="dos-riff"),
+    pytest.param(_AVI + _AVIX[:-1], "cut", id="segundo-riff-cortado"),
+    pytest.param(_AVI + _AVIX[:6], "cut", id="segundo-riff-cabecera-a-medias"),
+    pytest.param(_AVI + bytes(20), "ok", id="basura-tras-riff"),
+    pytest.param(_riff(bytes(100), 0), "unknown", id="riff-tamano-0"),
+    pytest.param(_riff(bytes(100), 0xFFFFFFFF), "unknown", id="riff-tamano-ffffffff"),
+    pytest.param(bytes.fromhex("1a45dfa3") + bytes(20), "ok", id="matroska"),
+    pytest.param(b"", "unknown", id="vacio"),
+    pytest.param(b"FLV\x01" + bytes(20), "unknown", id="flv"),
+])
+def test_t030_container_end(tmp_path, data, state):
+    """T-030 SC7d: el estado sale de los bytes, no de la extensión."""
+    path = tmp_path / "v.bin"
+    path.write_bytes(data)
+    got, reason = _container_end(path)
+    assert got == state
+    assert bool(reason) == (state != "ok")
 
 
 def test_doble_iter_error(videos):
