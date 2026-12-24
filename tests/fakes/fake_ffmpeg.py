@@ -14,4 +14,6 @@ if os.environ.get("FAKE_FFMPEG_FAIL"):
     sys.exit(1)
 for k in range(int(os.environ.get("FAKE_FFMPEG_FRAMES", "10"))):
     sys.stdout.buffer.write(bytes([k]) * (320 * 180 * 3))
+if os.environ.get("FAKE_FFMPEG_PARTIAL"):  # medio fotograma más tras los N (T-030)
+    sys.stdout.buffer.write(bytes(320 * 180 * 3 // 2))
 sys.stdout.buffer.flush()

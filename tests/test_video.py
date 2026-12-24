@@ -179,6 +179,33 @@ def test_sc5_truncado(videos, tmp_path, faststart):
         assert np.abs(f.image.astype(np.int16) - ref).mean() <= 1.0
 
 
+def _cut(src: Path, dst: Path, fraction: float = 0.5) -> Path:
+    data = src.read_bytes()
+    dst.write_bytes(data[: int(len(data) * fraction)])
+    return dst
+
+
+@pytest.mark.parametrize(("suffix", "options"), [(".mp4", ["-movflags", "+faststart"]), (".mkv", [])])
+def test_t030_truncated_marca_el_fichero_cortado(tmp_path, suffix, options):
+    """T-030 SC7: el lector acaba sin error, pero `truncated` delata el fichero cortado."""
+    require_ffmpeg()
+    src = tmp_path / f"entero{suffix}"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         f"testsrc=size={W}x{H}:rate=25", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast",
+         "-pix_fmt", "yuv420p", *options, str(src)],
+        check=True,
+    )
+    with VideoReader(src) as r:
+        assert r.truncated is False
+        assert len(list(r)) == 75
+        assert r.truncated is False
+    with VideoReader(_cut(src, tmp_path / f"cortado{suffix}")) as r:
+        n = len(list(r))
+        assert 0 < n < 75
+        assert r.truncated is True
+
+
 def test_doble_iter_error(videos):
     r = VideoReader(videos["A"])
     it = iter(r)
