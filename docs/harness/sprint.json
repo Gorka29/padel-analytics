@@ -1,9 +1,10 @@
 {
   "id": 27,
-  "goal": "Resultados de B-03: qué detector de pelota va mejor y qué falta para elegirlo. T-289 (#gpu #data): primero el diseño y la parte de CPU (12g, 12d y RP5), después las autopruebas y la GPU en pc3080, con la segunda semilla de los dos mejores (tracknetv2bg@288x512 y wasb@288x512, a menos de 3 puntos de F1), y al final el informe, con las notas de FM de semilla 0 ya repuntuadas por T-290. Otro trabajo en RunPod para wasb@576x1024 sólo se envía si el usuario lo confirma. Sólo una tarea porque no hay más elegibles: T-281, T-279, T-250 y T-251 (CPU) esperan su clave de Jira, que crea el usuario, y el resto espera a una persona o a otra tarea.",
+  "goal": "Resultados de B-03: qué detector de pelota va mejor y qué falta para elegirlo. T-289 (#gpu #data): primero el diseño y la parte de CPU (12g, 12d y RP5), después las autopruebas y la GPU en pc3080, con la segunda semilla de los dos mejores (tracknetv2bg@288x512 y wasb@288x512, a menos de 3 puntos de F1), y al final el informe, con las notas de FM de semilla 0 ya repuntuadas por T-290. Otro trabajo en RunPod para wasb@576x1024 sólo se envía si el usuario lo confirma. Sólo una tarea porque no hay más elegibles: T-281, T-279, T-250 y T-251 (CPU) esperan su clave de Jira, que crea el usuario, y el resto espera a una persona o a otra tarea. Groom del 2026-12-24 (fila 22b): T-289 espera a una persona y entra T-030, reducida a su parte de CPU (interfaz Detector y paso de vídeo a detections.jsonl con detectores falsos).",
   "start": "2026-12-23",
   "end": "2026-12-30",
   "tasks": [
-    "T-289"
+    "T-289",
+    "T-030"
   ]
 }

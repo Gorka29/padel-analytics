@@ -3555,8 +3555,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
     perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
     ajusta el escenario.
-  - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-030, T-033) #gpu #data #human. La
-    simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-030 exigen hoy keypoints: si
+  - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-293, T-033) #gpu #data #human. La
+    simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-293 exigen hoy keypoints: si
     gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
     Necesita a una persona: grabar dos sesiones con permiso de los jugadores, pidiéndoles el gesto, y anotar el inicio y
     fin de cada gesto y su rally. Una sesión sirve para ajustar y la otra sólo para medir; la de medir tiene ≥ 60 min de
@@ -3744,7 +3744,40 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
 ## F3 — Detección real e ingesta (sustituida en parte por la Fase 0)
 
-- [ ] T-030 — `detection/players.py`: interfaz `Detector` + adaptadores según el ganador de B-01 (deps: T-134) #gpu
+- [ ] T-030 — Interfaz `Detector` y paso de vídeo a `detections.jsonl` con detectores inyectables, sin modelo real (deps: T-005, T-032, T-033)
+  **Reducida a la parte de CPU (PO, groom del 2026-12-24, fila 22b).** Antes: «`detection/players.py`: interfaz
+  `Detector` + adaptadores según el ganador de B-01», con deps T-134 y #gpu. La interfaz ya está decidida (ADR-006) y
+  no depende de quién gane B-01 ni B-03. El adaptador del ganador sí: pasa a T-293 (abajo, sin casilla), con su #gpu y
+  su espera a T-134. Es la misma división que se hizo con T-033. Entra en el sprint 27. CPU pura, sin dependencia nueva
+  y sin descargas. Criterio:
+  (a) **Contrato.** Un detector de jugadores y uno de pelota se inyectan por separado, y cada uno declara su orden de
+  canales (`rgb24` o `bgr24`). Los keypoints son opcionales. El de pelota puede necesitar fotogramas vecinos: un
+  detector falso que use la ventana de 3 (anterior, actual y siguiente) da su resultado en el fotograma central, también
+  en el primero y el último del vídeo. El TL fija en el diseño qué recibe en esos bordes.
+  (b) **De punta a punta.** Escena `rally(seconds=30, fps=25)` de `tests/player_scenarios.py`, sin ruido, y un vídeo
+  generado por ffmpeg con los mismos fps, `image_size` y 750 fotogramas (el contenido da igual). Con detectores falsos
+  que devuelven las detecciones de la escena por índice de fotograma, más una pelota inventada (la escena no trae) que
+  falta en uno de cada diez fotogramas, el fichero escrito, releído con `read_detections`,
+  tiene la cabecera del vídeo, 750 registros en orden y los mismos valores que el que escribe `write_detections` con esas
+  detecciones. `padel analyze` da un `report.json` idéntico byte a byte con los dos ficheros.
+  (c) **Canales.** Con un vídeo rojo liso, el detector que pide `rgb24` recibe el rojo en el canal 0 y el que pide
+  `bgr24`, en el 2, también cuando los dos van juntos en la misma pasada.
+  (d) **Casos parciales.** Sin detector de pelota, `ball` es nulo en todos los registros; con cajas sin keypoints, el
+  fichero se escribe y se relee igual.
+  (e) **Errores.** Si un detector lanza una excepción, si devuelve un número de resultados distinto del pedido o si el
+  vídeo se corta a mitad de un fotograma, el error dice la causa y el fotograma o lote. La ruta de salida no queda
+  escrita y, si ya había un fichero, sigue intacto.
+  (f) **Memoria.** Con lote B y ventana W, el lector nunca va más de B + W fotogramas por delante del último entregado a
+  los detectores (test que los cuenta). No se carga el vídeo entero.
+  (g) Importar el módulo y ejecutar (b) no importa `torch`, `cv2` ni `ultralytics`. Tests nuevos < 20 s en el gate.
+  Fuera: la orden `padel detect` (T-287), los adaptadores reales (T-293 y T-031) y los ficheros `detection/ball_*.py`,
+  que cambia el PR #245. Si el TL mide que un criterio no es alcanzable, lo devuelve al PO con la medida.
+  **Pendiente de alta (PO, 2026-12-24): T-293 — Adaptador del detector de jugadores ganador de B-01** (deps: T-030,
+  T-134) #gpu. Es la otra mitad de la T-030 original. Sin casilla hasta que tenga su clave de Jira. Criterio propuesto,
+  que se afina al darla de alta: cumple el contrato de T-030, carga los pesos con `padel.model_card.load_weights`
+  (ADR-013) y, en la GPU, sobre los fotogramas de prueba de B-01, da el mismo mAP@0,5 que el resultado publicado, a
+  ±0,001. T-035, T-043 y T-283 necesitan este adaptador: mientras no tenga casilla llevan T-134 en `deps`, y al darla
+  de alta el PO cambia ahí T-134 por T-293.
 - [ ] T-031 — `detection/ball.py`: adaptador del ganador de B-03 (deps: T-289) #gpu
   **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. El ganador de B-03 sale del informe de T-289;
   con T-140 sólo hay herramientas y ningún detector elegido. Sin otros cambios.
@@ -3803,7 +3836,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC9, SC10 y SC13; su «Medida que bloquea» decía SC2–SC4 y SC9, pero SC2 y SC3 usan la escena de SC1) y lo pasa a
   `listo`; el desarrollador no empieza hasta entonces.
   **Pendiente de alta (PO, 2026-12-21): T-287 — CLI `padel detect`: vídeo → `detections.jsonl` con los adaptadores de
-  T-030 y T-031** (deps: T-030, T-031, T-032) #gpu. Sin casilla hasta que tenga su clave de Jira en
+  T-293 y T-031** (deps: T-030, T-293, T-031, T-032) #gpu. (Desde el 2026-12-24 el paso de vídeo a fichero con
+  detectores falsos es de T-030; aquí quedan la orden y los adaptadores reales.) Sin casilla hasta que tenga su clave de Jira en
   `docs/harness/jira_map.json` (`test_real_map_matches_roadmap`). Criterio propuesto, que se afina al darla de alta:
   con un vídeo generado por ffmpeg (como T-032) y adaptadores falsos de jugadores y pelota inyectables, el fichero
   escrito se relee con `read_detections` con la cabecera (fps, `image_size`) del vídeo y un registro por fotograma;
@@ -3824,8 +3858,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) puntos desconocidos, degenerados (alineados) o menos de 4 → error con causa y sin escribir `calib.json`;
   los avisos de calibración poco fiable se muestran; `calib.json` escrito se relee con `CourtCalibration.load`
   dando la misma homografía (1e-9).
-- [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-135, T-030, T-031) #gpu
-- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-289, T-030) #gpu #data
+- [ ] T-035 — Exportación TensorRT FP16 del pipeline elegido según B-04 (deps: T-134, T-135, T-030, T-031) #gpu
+- [ ] T-043 — Clasificador temporal de tipos de golpe (TCN/LSTM sobre pose + trayectoria) con PT100 y datos propios (deps: T-289, T-134, T-030) #gpu #data
   Clases iniciales de PT100: derecha, revés, remate, saque, dejada, otro. Split por partido.
   **Deps tras la división de T-140 (PO, 2026-12-22):** T-140 por T-289. La trayectoria de entrada es la del detector
   de pelota elegido en B-03 (T-289), igual que la pose es la del ganador de B-01 (T-030): un clasificador entrenado
@@ -4034,7 +4068,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ADR que enmienda ADR-031 («`k1` se ajusta en `from_points`») y el invariante. Criterio añadido, medible en el
   escenario de (a): (d) en cada semilla 0–4, `|k1 devuelto + 0,45| ≤ 0,01`, y `H` y `k1` de la entrada iguales a una
   copia previa; con una cámara de `k1 = −0,97` y los clics de la semilla 0, nunca `ok` con `|k1| ≥ 0,9`.
-- [ ] T-283 — Pixelar en el vídeo exportado las caras de quien no quiere salir (deps: T-030, T-264) #gpu #data #human
+- [ ] T-283 — Pixelar en el vídeo exportado las caras de quien no quiere salir (deps: T-030, T-134, T-264) #gpu #data #human
   Alta (usuario, 2026-12-20; clave de Jira SCRUM-168). Para más adelante: fuera del sprint 25. Idea vista en un
   competidor que el usuario llama «Padelmi», probablemente Padmi (el de T-279 y T-281); que Padmi lo haga **no está
   verificado**.
