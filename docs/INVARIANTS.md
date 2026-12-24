@@ -392,6 +392,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (`close_epoch`), `ball_train`, `padel.bench.b03` (`choose_thresholds`), `b03_batch`; T-286. — Violación: una época
   vacía sumada a `bad`, un umbral 0,95 sin ninguna predicción, un `stop_reason` de parada temprana con un colapso en las
   curvas, un paso `saltado` presentado como `already_done` o una nota de test de un entrenamiento colapsado.
+- **Reanudar se prueba con el estado final** — una prueba de que un proceso cortado y reanudado equivale a uno seguido
+  compara lo que queda **después** de reanudar (en un entrenamiento: modelo con BatchNorm, optimizador, escalador, época
+  y paso del `ckpt` final, además de los pesos exportados, que pueden ser de una época anterior al corte), exige valores
+  finitos y las mismas claves, y tiene un test en el CI que estropea cada componente y exige que falle. El avance de
+  `predict` (`.part`) lleva en su cabecera pesos, código, caché, dispositivo y versiones de torch y CUDA; con cualquiera
+  distinto avisa y empieza de cero. — `padel.detection.ball_selftest` (`compare_checkpoints`), `ball_predict`
+  (`predict_test`, `load_part`); T-292, ADR-039. — Violación: comparar sólo los pesos de la mejor época, un NaN o un
+  fotograma repetido que pasa la comparación, aflojar 1e-6 o mezclar en un `.part` dos entornos.
 
 ## Dependencias y GPU
 
