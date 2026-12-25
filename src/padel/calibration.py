@@ -18,7 +18,13 @@ from pathlib import Path
 
 import numpy as np
 
-from padel.court import COURT_LINES, REFERENCE_POINTS, CourtCalibration, distort_points
+from padel.court import (
+    COURT_LINES,
+    HEIGHT_POINTS,
+    REFERENCE_POINTS,
+    CourtCalibration,
+    distort_points,
+)
 from padel.video import VideoReader
 
 GREEN = (0, 255, 0)
@@ -27,6 +33,11 @@ MAGENTA = (255, 0, 255)
 LINE_STEP_M = 0.005
 HELP = ("rellena [u, v] en píxeles (u hacia la derecha, v hacia abajo) de los puntos que veas; "
         "deja null los que no; izquierda/derecha vistas desde la cámara; near = fondo más cercano a la cámara")
+HELP_HEIGHT = (
+    "opcional: [u, v] de puntos de altura conocida, para ajustar el punto principal y la focal de la cámara. "
+    "*_top del fondo = parte alta de la pared (4 m); step_* = escalón lateral a 2 m del fondo (3 y 4 m); "
+    "net_post_* = parte alta del poste (0,92 m). Las alturas y posiciones son nominales, no verificadas contra el "
+    "reglamento: comprueba en tu pista antes de anotarlas")
 
 
 class CalibrationInputError(ValueError):
@@ -75,30 +86,58 @@ def extract_frame(video: str | Path, t: float) -> tuple[int, float, np.ndarray]:
 
 
 def points_template(frame_name: str, image_size: tuple[int, int]) -> dict:
-    """Plantilla JSON con todos los puntos de referencia a `null`, en el orden de `REFERENCE_POINTS`."""
+    """Plantilla JSON con todos los puntos de referencia a `null`, en el orden de `REFERENCE_POINTS`, y los de
+    altura (opcionales, `HEIGHT_POINTS`) en una clave aparte."""
     return {"_help": HELP, "frame": frame_name, "image_size": [int(image_size[0]), int(image_size[1])],
-            "points": dict.fromkeys(REFERENCE_POINTS)}
+            "points": dict.fromkeys(REFERENCE_POINTS), "_help_height": HELP_HEIGHT,
+            "height_points": dict.fromkeys(HEIGHT_POINTS)}
 
 
-def load_points(path: str | Path, image_size: tuple[int, int]) -> dict[str, tuple[float, float]]:
-    """Lee y valida los puntos de un JSON (ver módulo). Descarta los `null`. Lanza `CalibrationInputError`."""
+def _read_points_json(path: str | Path, image_size: tuple[int, int]) -> dict:
+    """JSON de puntos ya comprobado como objeto y contra el tamaño del fotograma."""
     w, h = image_size
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise CalibrationInputError(f"no se pudo leer {path}: {e}") from e
-    if not isinstance(data, dict) or not isinstance(data.get("points"), dict):
+    if not isinstance(data, dict):
         raise CalibrationInputError(f"{path} no tiene un objeto 'points'")
     declared = data.get("image_size")
     if declared is not None and (not isinstance(declared, list) or list(declared) != [w, h]):
         raise CalibrationInputError(
             f"image_size de los puntos {declared} distinto del fotograma [{w}, {h}]: "
             "¿puntos tomados sobre otra resolución?")
-    raw = data["points"]
-    unknown = sorted(set(raw) - set(REFERENCE_POINTS))
+    return data
+
+
+def load_points(path: str | Path, image_size: tuple[int, int]) -> dict[str, tuple[float, float]]:
+    """Lee y valida los puntos de un JSON (ver módulo). Descarta los `null`. Lanza `CalibrationInputError`."""
+    data = _read_points_json(path, image_size)
+    if not isinstance(data.get("points"), dict):
+        raise CalibrationInputError(f"{path} no tiene un objeto 'points'")
+    points = _validate_points(data["points"], REFERENCE_POINTS, image_size)
+    if len(points) < 4:
+        raise CalibrationInputError(f"se necesitan ≥ 4 puntos, hay {len(points)}: {sorted(points)}")
+    return points
+
+
+def load_height_points(path: str | Path, image_size: tuple[int, int]) -> dict[str, tuple[float, float]]:
+    """Puntos de altura (`height_points`, T-047) del mismo JSON, validados como los del suelo y sin mínimo. Sin la
+    clave o con todo a `null`, `{}`."""
+    data = _read_points_json(path, image_size)
+    raw = data.get("height_points", {})
+    if not isinstance(raw, dict):
+        raise CalibrationInputError(f"{path}: 'height_points' debe ser un objeto")
+    return _validate_points(raw, HEIGHT_POINTS, image_size)
+
+
+def _validate_points(raw: dict, names: dict, image_size: tuple[int, int]) -> dict[str, tuple[float, float]]:
+    """Nombres de `names` y `[u, v]` finitos dentro de la imagen; descarta los `null`."""
+    w, h = image_size
+    unknown = sorted(set(raw) - set(names))
     if unknown:
         raise CalibrationInputError(
-            f"puntos desconocidos: {unknown}; válidos: {list(REFERENCE_POINTS)}")
+            f"puntos desconocidos: {unknown}; válidos: {list(names)}")
     points: dict[str, tuple[float, float]] = {}
     for name, val in raw.items():
         if val is None:
@@ -113,19 +152,20 @@ def load_points(path: str | Path, image_size: tuple[int, int]) -> dict[str, tupl
                 f"punto {name!r} = [{u:g}, {v:g}] fuera de la imagen {w}x{h} "
                 "(¿(v, u) cambiado o resolución equivocada?)")
         points[name] = (u, v)
-    if len(points) < 4:
-        raise CalibrationInputError(f"se necesitan ≥ 4 puntos, hay {len(points)}: {sorted(points)}")
     return points
 
 
-def fit_points(points: dict[str, tuple[float, float]], image_size: tuple[int, int], distortion: bool = False
+def fit_points(points: dict[str, tuple[float, float]], image_size: tuple[int, int], distortion: bool = False,
+               height_points: dict[str, tuple[float, float]] | None = None
                ) -> tuple[CourtCalibration, list[str]]:
     """`CourtCalibration.from_points` capturando los avisos. `ValueError` → `CalibrationInputError`.
-    Con `distortion=True` ajusta también el coeficiente radial `k1` (T-269)."""
+    Con `distortion=True` ajusta también el coeficiente radial `k1` (T-269); con `height_points` (T-047), la
+    cámara. Las dos cosas a la vez son un error."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            calib = CourtCalibration.from_points(points, image_size=image_size, distortion=distortion)
+            calib = CourtCalibration.from_points(points, image_size=image_size, distortion=distortion,
+                                                 height_points=height_points)
         except ValueError as e:
             raise CalibrationInputError(str(e)) from e
     check_orientation(calib, points)

@@ -30,7 +30,9 @@ from camera_fit_scenarios import (
     true_camera,
 )
 
-from padel.court import HEIGHT_POINTS, CourtCalibration, LensView
+from padel.calibration import CalibrationInputError, load_height_points, points_template, write_png
+from padel.cli import main
+from padel.court import HEIGHT_POINTS, REFERENCE_POINTS, CourtCalibration, LensView
 from padel.court_lines import refine_calibration
 from padel.sim import player_bbox, player_keypoints, wall_height
 from padel.tracking.players import ground_position
@@ -313,6 +315,98 @@ def test_sc11_refine_rejects_a_fitted_camera_and_returns_the_same_object():
     refined, report = refine_calibration(np.zeros((720, 1280)), calib)
     assert refined is calib and report.ok is False
     assert "altura" in report.reason and report.passes == 0
+
+
+# ---------- herramienta `padel calib` ----------
+
+def _calib_cli(tmp_path, capsys, ground, height, *extra):
+    frame = tmp_path / "f.png"
+    write_png(frame, np.zeros((720, 1280, 3), np.uint8))
+    data = {"points": {k: list(v) for k, v in ground.items()}}
+    if height is not None:
+        data["height_points"] = {k: (None if v is None else list(v)) for k, v in height.items()}
+    pj = tmp_path / "p.json"
+    pj.write_text(json.dumps(data))
+    code = main(["calib", "fit", str(pj), "--frame", str(frame), "--out", str(tmp_path / "calib.json"), *extra])
+    cap = capsys.readouterr()
+    return code, dict(line.split("=", 1) for line in cap.out.splitlines() if "=" in line), cap.err
+
+
+def test_template_has_the_height_points_apart(tmp_path):
+    data = points_template("f.png", SIZE)
+    assert list(data["points"]) == list(REFERENCE_POINTS)
+    assert list(data["height_points"]) == list(HEIGHT_POINTS) and set(data["height_points"].values()) == {None}
+    assert "nominales" in data["_help_height"] and "comprueba" in data["_help_height"]
+    p = tmp_path / "p.json"
+    p.write_text(json.dumps(data))
+    assert load_height_points(p, SIZE) == {}
+
+
+@pytest.mark.parametrize(("value", "match"), [
+    ({"farola": [1, 2]}, "desconocidos"), ({"net_post_left_top": [1]}, "2 números"),
+    ({"net_post_left_top": [True, 2]}, "2 números"), ({"net_post_left_top": [2000, 2]}, "fuera de la imagen"),
+    ([1, 2], "objeto"),
+])
+def test_load_height_points_validates_like_load_points(value, match, tmp_path):
+    p = tmp_path / "p.json"
+    p.write_text(json.dumps({"points": {}, "height_points": value}))
+    with pytest.raises(CalibrationInputError, match=match):
+        load_height_points(p, SIZE)
+
+
+def test_load_height_points_checks_the_image_size_and_has_no_minimum(tmp_path):
+    p = tmp_path / "p.json"
+    p.write_text(json.dumps({"image_size": [640, 360], "height_points": {"net_post_left_top": [1, 2]}}))
+    with pytest.raises(CalibrationInputError, match="resolución"):
+        load_height_points(p, SIZE)
+    p.write_text(json.dumps({"height_points": {"net_post_left_top": [1, 2], "net_post_right_top": None}}))
+    assert load_height_points(p, SIZE) == {"net_post_left_top": (1.0, 2.0)}
+
+
+def test_calib_fit_with_height_points_saves_and_prints_the_camera(tmp_path, capsys):
+    cam = true_camera("default", "plus")
+    ground, height = ground_clicks(cam, 0), height_clicks(cam, 0)
+    code, out, err = _calib_cli(tmp_path, capsys, ground, height)
+    assert code == 0 and "AVISO" not in err
+    assert out["camera_fit"] == "ok" and out["height_points_used"] == str(len(height))
+    assert float(out["pp_sigma_px"]) <= 5.0 and float(out["camera_rms_px"]) <= 2.5
+    cx, cy = (float(v) for v in out["principal_point"].split(","))
+    assert np.hypot(cx - cam.K[0, 2], cy - cam.K[1, 2]) <= 10.0
+    calib = CourtCalibration.load(tmp_path / "calib.json")
+    assert calib.pinhole.K[0, 2] == cx and calib.pinhole.K[1, 2] == cy
+    assert calib.pinhole.K[0, 0] == float(out["focal_px"])
+
+
+def test_calib_fit_with_only_the_posts_warns_and_saves_no_camera(tmp_path, capsys):
+    cam = true_camera("default", "plus")
+    code, out, err = _calib_cli(tmp_path, capsys, ground_clicks(cam, 0), height_clicks(cam, 0, POSTS))
+    assert code == 0 and "AVISO" in err and "weak" in err
+    assert out["camera_fit"] == "weak" and out["height_points_used"] == "2"
+    assert "principal_point" not in out and "focal_px" not in out
+    assert "camera" not in json.loads((tmp_path / "calib.json").read_text())
+
+
+def test_sc8_template_with_null_height_points_is_identical_to_no_key(tmp_path, capsys):
+    cam = true_camera("default", "zero")
+    ground = ground_clicks(cam, 0)
+    outs = []
+    for i, height in enumerate((None, dict.fromkeys(HEIGHT_POINTS))):
+        d = tmp_path / str(i)
+        d.mkdir()
+        code, out, _ = _calib_cli(d, capsys, ground, height)
+        assert code == 0 and "camera_fit" not in out
+        outs.append((d / "calib.json").read_bytes())
+    assert outs[0] == outs[1]
+    ref = CourtCalibration.from_points(ground, image_size=SIZE)
+    ref.save(tmp_path / "ref.json")
+    assert outs[0] == (tmp_path / "ref.json").read_bytes()
+
+
+def test_sc10_cli_height_points_with_distortion_exits_2_without_outputs(tmp_path, capsys):
+    cam = true_camera("default", "zero")
+    code, _, err = _calib_cli(tmp_path, capsys, ground_clicks(cam, 0), height_clicks(cam, 0), "--distortion")
+    assert code == 2 and "distorsión" in err
+    assert not (tmp_path / "calib.json").exists() and not (tmp_path / "calib_control.png").exists()
 
 
 # ---------- SC12: punto de apoyo de los jugadores ----------
