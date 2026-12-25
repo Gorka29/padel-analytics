@@ -3610,9 +3610,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (a) La puntuación de T-294 (e) sobre la hoja del usuario, sin tocar sus marcas ni las tolerancias del diseño de T-294.
     El diario cita el SHA-256 de la hoja y el commit.
     (b) Informe en `docs/progress/T-295.md`: puntos (F1, precisión y recall, normal y estricta) y ganador (% «desconocido»,
-    precisión, recall y F1), con denominadores e IC95; FP y FN desglosados por causa del fin y por mitad, y la etiqueta
-    «con detector provisional». Límites declarados: cámara de TV y no de club, jugadores de las etiquetas, y una sola
-    persona revisa.
+    precisión, recall y F1), con denominadores e IC95, y la etiqueta «con detector provisional». Desglose de los fallos,
+    en la variante normal y en la estricta: FP por veredicto (o combinación de veredictos), por causa del fin y por mitad
+    ganadora, las dos tal como las emitió el sistema (la mitad puede ser «desconocido»); FN por tipo: no detectado, dentro
+    de un `varios_puntos` (con o sin desplazamiento) o, sólo en la estricta, en un corte desplazado de un solo punto. Cada
+    desglose suma el total de FP o de FN de su variante. Los FN no se desglosan por causa ni por mitad: la hoja no las
+    tiene. Límites declarados: eso mismo, cámara de TV y no de club, jugadores de las etiquetas, y una sola persona revisa.
     (c) Sin umbral de aprobado. Si la precisión o el recall de puntos quedan por debajo de 0,8, el PO da de alta una tarea
     con las causas medidas. En esta tarea no se tocan parámetros de T-022 ni de T-026.
 - [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
