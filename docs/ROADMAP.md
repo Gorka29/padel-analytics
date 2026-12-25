@@ -831,8 +831,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   IDF1 ni intercambios, con `b_y` = 20 y estimado).
 - [x] T-047 — Punto principal y focal de la cámara con puntos de altura conocida, medido en `padel.sim` (deps: T-007, T-034)
   **Hecho (desarrollador, 2026-12-25; cifras en `docs/progress/T-047.md`):** ajuste C. Semillas 0–4: ninguna celda de
-  (a)–(c) incumple; semillas 100–159 a (+20, −15) px: 0 de 60 en cada cámara. Con las alturas a ±5 cm se rechaza 1 de 5
-  en `corner`. Sólo medido en simulación; la reserva 20–24 queda para QA y las alturas siguen sin verificar.
+  (a)–(c) incumple; semillas 100–159 a (+20, −15) px: 0 de 60 en cada cámara. Con las alturas a ±5 cm se rechaza 3 de 5
+  en `corner` y 1 de 5 en `default` a (+20, −15); a ±10 cm en el mismo sentido, lo que se acepta incumple (a). Sólo
+  medido en simulación; las reservas 20–24 y 9000–9004 quedan para QA y las alturas siguen sin verificar.
   **División (PO, groom del 2026-12-25, fila 22b).** Antes: «Intrínsecos de la cámara del club», `deps: T-007, T-100`.
   Como en T-037, se separa lo que se mide en simulación de lo que espera a la cámara. T-047 se queda con el método, en
   CPU y sin datos. El error con la cámara real pasa a T-296, al final de esta tarea. El criterio de abajo sustituye al
