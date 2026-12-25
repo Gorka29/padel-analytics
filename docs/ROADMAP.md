@@ -3625,7 +3625,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   las herramientas de B-03 (T-140). Repetir la medida con el ganador de B-03, cuando exista T-031, será otra tarea.
   **Etiquetas:** T-295 lleva `#human` porque depende de una acción del usuario (revisar los cortes), aunque no decida
   nada de producto; no entra en un sprint hasta que diga que ha terminado. T-294 no la lleva: acaba al entregar la hoja.
-- [ ] T-294 — Puntos en vídeo real (PT100 `FinalM_1`) con el detector de pelota provisional: cadena entera, un corte por punto y hoja de revisión (deps: T-022, T-030, T-033, T-140, T-264, T-290) #gpu #data
+- [x] T-294 — Puntos en vídeo real (PT100 `FinalM_1`) con el detector de pelota provisional: cadena entera, un corte por punto y hoja de revisión (deps: T-022, T-030, T-033, T-140, T-264, T-290) #gpu #data
     Partido: `FinalM_1` entero (53 953 fotogramas, 30 fps, unos 30 min), el mismo que T-288. Es el pliegue de test de
     B-03: el modelo provisional se entrenó con `FinalF_1`, y medir en su partido de entrenamiento inflaría las cifras.
     Criterio:
