@@ -3523,14 +3523,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
   **Pendiente de alta (PO, 2026-12-25, decisión del usuario en el chat): T-294 y T-295.** Van sin casilla porque les
   falta la clave de Jira, que crea el usuario (`test_real_map_matches_roadmap` exige una por tarea). Épica: F2 (SCRUM-8).
-  Motivo: la detección de puntos (T-022, T-026, T-023, T-264 y T-267) sólo está medida en `padel.sim`, y ninguna tarea la
-  mide en vídeo real. El usuario aprobó («Sí, pídeselo con un partido de PT100») pasar un partido entero de PT100 por la
-  cadena con el mejor detector de pelota de hoy como **provisional**, sin esperar al ganador de B-03 (T-289 y T-292 están
-  en `[~]`), y medir los puntos con su revisión corte a corte. **T-031 no cambia y estas tareas no la necesitan:** no
-  hay adaptador en `detection/ball.py`; las predicciones salen de las herramientas de B-03 (T-140). Repetir la medida
-  con el ganador de B-03, cuando exista T-031, será otra tarea. No llevan `#human` porque la persona no decide nada de
-  producto: revisa cortes, como la persona que etiqueta botes en T-288. T-295 no entra en un sprint hasta que el usuario
-  diga que ha terminado la revisión.
+  Motivo: la detección de puntos y lo que sale de ella (T-022, T-026, T-023 y T-267) sólo está medida en `padel.sim`, y
+  ninguna tarea la mide en vídeo real. (T-264 no detecta puntos: corta el vídeo, y se midió con vídeo sintético de
+  ffmpeg.) El usuario aprobó («Sí, pídeselo con un partido de PT100») pasar un partido entero de PT100 por la cadena con
+  un detector de pelota **provisional**, sin esperar al ganador de B-03 (T-289 y T-292 están en `[~]`), y medir los
+  puntos con su revisión corte a corte. **Qué detector (elección del PO, no del usuario):** `tracknetv2bg@288x512`, que
+  **no es el primero sino el segundo** de T-289 (`FM@v2`, `raw`, semilla 0, F1@8): 0,8873 frente a 0,8930 de
+  `wasb@576x1024`, a 0,57 puntos, con los IC95 solapados y sin ganador. Se elige porque aprueba la autoprueba SC-GPU2 v2
+  de T-292 (F1@4 0,969, umbral 0,95) y `wasb@576x1024` la suspende (0,906). Límite de ese motivo: v2 también la aprueba
+  un predictor que promedia fotogramas vecinos (`docs/progress/T-292.md`), así que no acredita que sea mejor detector.
+  La primera versión de esta alta decía «el mejor detector de hoy», y no era exacto. El usuario puede cambiar la elección
+  antes de que empiece T-294.
+  **T-031 no cambia y estas tareas no la necesitan:** no hay adaptador en `detection/ball.py`; las predicciones salen de
+  las herramientas de B-03 (T-140). Repetir la medida con el ganador de B-03, cuando exista T-031, será otra tarea.
+  **Etiquetas:** T-295 lleva `#human` porque depende de una acción del usuario (revisar los cortes), aunque no decida
+  nada de producto; no entra en un sprint hasta que diga que ha terminado. T-294 no la lleva: acaba al entregar la hoja.
   - **T-294 — Puntos en vídeo real (PT100 `FinalM_1`) con el detector de pelota provisional: cadena entera, un corte por
     punto y hoja de revisión** (deps: T-022, T-030, T-033, T-140, T-264, T-290) #gpu #data.
     Partido: `FinalM_1` entero (53 953 fotogramas, 30 fps, unos 30 min), el mismo que T-288. Es el pliegue de test de
@@ -3540,8 +3547,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     F1@8 0,8873) y su umbral `f1opt`, u otro que fije el TL en el diseño, con su motivo, antes de ver ningún punto. Se
     reutilizan las predicciones de T-289 sobre `FinalM_1` si constan su commit y su SHA-256; si no, se predice otra vez en
     `pc3080`. El diario cita el commit, el SHA-256 de los pesos y de las predicciones y el run de MLflow. Toda cifra y todo
-    informe de esta tarea y de T-295 lleva «con detector provisional (`tracknetv2bg@288x512`, semilla 0; B-03 sin
-    ganador)».
+    informe de esta tarea y de T-295 lleva «con detector provisional (<modelo>, semilla <n>; B-03 sin ganador)», con el
+    modelo y la semilla que se hayan usado de verdad (`tracknetv2bg@288x512`, semilla 0, si el TL no fija otro).
     (b) **Jugadores:** no hay detector de jugadores (B-01, T-134, está sin hacer). Los jugadores de `detections.jsonl`
     salen de las etiquetas de pose de PT100 (`*_pose.json`) y el diario lo declara como límite: los jugadores son verdad,
     no detección. Los 65 fotogramas sin etiqueta van sin jugadores.
@@ -3555,16 +3562,40 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (d) **Hoja de revisión:** su formato (CSV o JSON) y las tolerancias de inicio y fin las fija el TL en el diseño antes
     de generar ningún corte. Por punto: id, fichero del corte, inicio y fin en el vídeo entero (mm:ss,s) y dentro del
     corte, causa, regla y mitad ganadora (cercana o lejana a la cámara, o «desconocido»), más columnas vacías para el
-    usuario: veredicto (`bien`, `no_es_punto`, `inicio_desplazado`, `fin_desplazado`, `ganador_mal` o `varios_puntos`; se
-    pueden marcar varios), número de puntos reales dentro si marca `varios_puntos`, y nota. Aparte, una lista vacía para
-    los puntos que el sistema no detectó (inicio aproximado, mm:ss en el vídeo entero). Las tolerancias van escritas en
-    la cabecera de la hoja, para que el usuario juzgue contra ellas.
-    (e) **Puntuación** (CPU, en el gate, probada con hojas sintéticas de resultado conocido): TP = corte con al menos un
-    punto real (sin `no_es_punto`); FP = `no_es_punto`; FN = puntos no detectados + (n − 1) por cada `varios_puntos` con n
-    puntos. Precisión («acierta») = TP / (TP + FP), recall («encuentra») = TP / (TP + FN) y F1. Variante estricta: TP sólo
-    si no lleva `inicio_desplazado` ni `fin_desplazado`. Ganador, sobre los TP: % «desconocido», precisión = correctos /
-    emitidos, recall = correctos / (TP + FN), y F1. Precisión y recall con su denominador e IC95 (Wilson). Si la hoja está
-    incompleta (algún veredicto vacío), da error con la fila y ninguna cifra.
+    usuario: veredicto (`bien`, `no_es_punto`, `repetido`, `inicio_desplazado`, `fin_desplazado`, `ganador_mal` o
+    `varios_puntos`; combinaciones, abajo), número n de puntos si marca `varios_puntos`, id del otro corte si marca
+    `repetido`, y nota. Aparte, una lista vacía para los puntos que no están en ningún corte, ni en parte (inicio
+    aproximado, mm:ss en el vídeo entero). Las tolerancias y estas reglas van escritas en la cabecera de la hoja, para que
+    el usuario juzgue contra ellas:
+    - **Cada punto real cuenta en un solo corte:** el que contiene su mayor parte y, si empatan, el primero (el criterio
+      de mayor solape de T-023). Se mira entre el inicio y el fin del corte, sin el margen añadido al vídeo.
+    - `varios_puntos`: en el corte cuentan n ≥ 2 puntos. `repetido`: el corte sólo contiene parte de puntos que ya cuentan
+      en otro corte, cuyo id se apunta (si son varios, uno de ellos). `no_es_punto`: no contiene parte de ningún punto.
+    - `bien`, `no_es_punto` y `repetido` van solos. `inicio_desplazado` y `fin_desplazado` se combinan entre sí y con
+      `ganador_mal` o `varios_puntos` (inicio del primer punto y fin del último). `ganador_mal` no va con `varios_puntos`
+      (el ganador ya cuenta como fallo, ver (e)) ni con un ganador «desconocido».
+    (e) **Puntuación** (CPU, en el gate, probada con hojas sintéticas de resultado conocido).
+    - **Puntos:** TP = cortes en los que cuenta al menos un punto (ni `no_es_punto` ni `repetido`); FP = `no_es_punto` +
+      `repetido`; FN = puntos de la lista de no detectados + (n − 1) por cada `varios_puntos`. Precisión («acierta») =
+      TP / (TP + FP), recall («encuentra») = TP / (TP + FN) y F1.
+    - **Variante estricta:** TP sólo si el corte no lleva `inicio_desplazado`, `fin_desplazado` ni `varios_puntos`. Un
+      corte que por eso deja de ser TP pasa a FP, y todos los puntos que cuentan en él (1 o n) pasan a FN.
+    - **Invariante de las dos variantes, comprobada en el código:** TP + FP = cortes emitidos y TP + FN = puntos reales, y
+      los dos totales son los mismos en la normal y en la estricta.
+    - **Ganador**, sólo en la variante normal y sobre sus TP: emitidos + «desconocido» = TP. Con un ganador emitido, es
+      correcto si el corte no lleva `ganador_mal` ni `varios_puntos`: con n puntos y un solo ganador cuenta siempre como
+      emitido y fallado. % «desconocido» = desconocidos / TP, precisión = correctos / emitidos, recall = correctos /
+      (TP + FN), y F1. Excepción expresa a la invariante: el ganador emitido en un corte FP no entra en su precisión,
+      porque ese corte ya cuenta como fallo en los puntos.
+    - Precisión, recall y % «desconocido» con su denominador e IC95 (Wilson); con denominador 0, «no medible».
+    - **Hoja no válida:** error con la fila y ninguna cifra si hay un veredicto vacío o desconocido, una combinación que (d)
+      no permite, `varios_puntos` sin n entero ≥ 2, n sin `varios_puntos`, `repetido` sin id, un id sin `repetido`, un id
+      que no existe, es el del propio corte o es de un corte `no_es_punto` o `repetido`, o un punto no detectado sin un
+      inicio válido. Un test por caso.
+    - **Hoja sintética obligatoria**, con ganador emitido en los 6 cortes y 6 puntos reales: c1 `bien`; c2 `varios_puntos`
+      con n = 2; c3 `fin_desplazado` y c4 `repetido` de c3 (un punto partido en dos); c5 `no_es_punto`; c6 `ganador_mal`; y
+      un punto no detectado. Normal: TP 4, FP 2, FN 2 (precisión, recall y F1 4/6). Estricta: TP 2, FP 4, FN 4 (2/6).
+      Ganador: 4 emitidos, 2 correctos, precisión 2/4, recall 2/6 y F1 0,4. Otra hoja cubre «desconocido».
     (f) **Licencia:** PT100 es `research_only`. El vídeo, los fotogramas, los cortes, `detections.jsonl` y la hoja de
     revisión no van al repo, a un PR ni a nada publicado o en la nube. Viven en `runs/` (ignorado por git) del Mac del
     usuario o en `pc3080`, sólo para que el usuario los vea en local. En el repo van el código, el formato, los SHA-256 y
@@ -3574,7 +3605,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     de los cortes y de la hoja, y avisa al usuario de que puede empezar la revisión. No hay umbral: el sistema da lo que
     da.
   - **T-295 — Puntos en vídeo real: F1, precisión y recall con la revisión del usuario, con detector provisional** (deps:
-    T-294) #data. Empieza sólo cuando el usuario diga que ha terminado la hoja de T-294 (ver los unos 30 min de partido,
+    T-294) #data #human. Empieza sólo cuando el usuario diga que ha terminado la hoja de T-294 (ver los unos 30 min de partido,
     marcar cada corte y apuntar los puntos que faltan). Criterio:
     (a) La puntuación de T-294 (e) sobre la hoja del usuario, sin tocar sus marcas ni las tolerancias del diseño de T-294.
     El diario cita el SHA-256 de la hoja y el commit.
