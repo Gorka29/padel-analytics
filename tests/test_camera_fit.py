@@ -6,11 +6,15 @@ Las semillas de clics 20–24 son la reserva de QA: aquí no aparecen. La medida
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
+from ball_scenarios import shots
 from camera_fit_scenarios import (
     CAMERAS,
     POSTS,
@@ -35,6 +39,7 @@ from padel.cli import main
 from padel.court import HEIGHT_POINTS, REFERENCE_POINTS, CourtCalibration, LensView
 from padel.court_lines import refine_calibration
 from padel.sim import player_bbox, player_keypoints, wall_height
+from padel.tracking.ball import track_ball
 from padel.tracking.players import ground_position
 from padel.types import PlayerDetection
 
@@ -96,9 +101,9 @@ def test_from_points_uses_the_fit_and_keeps_the_ground_homography():
 
 # ---------- SC1 / SC2: eventos ----------
 
-def _events(cam_name: str, shift: str, seed: int, shot_seeds, heights: bool = True):
+def _events(cam_name: str, shift: str, seed: int, shot_seeds):
     cam = true_camera(cam_name, shift)
-    calib, _ = calibrate(cam, seed, heights=heights)
+    calib, _ = calibrate(cam, seed)
     m = event_metrics([p for s in shot_seeds for p in shot_events((cam, calib, s))])
     return calib, cam, m
 
@@ -116,8 +121,16 @@ def test_sc1_events_default_shifted():
 
 
 def test_sc2_negative_control_without_height_points():
-    _, _, m = _events("default", "plus", 0, (0,), heights=False)
-    assert m["false_pos"] > 4, m
+    """FP > 4 en los 20 golpes de la semilla 0. Los falsos positivos se suman golpe a golpe (`evaluate`), así que se
+    para en cuanto pasan de 4: el total de los 20 no puede ser menor. Con la cámara mala cada golpe cuesta mucho."""
+    cam = true_camera("default", "plus")
+    calib, _ = calibrate(cam, 0, heights=False)
+    pairs = []
+    for s in shots(20, seed=0, cam=cam):
+        pairs.append((s, track_ball(s.t, s.uv, calib).events))
+        if event_metrics(pairs)["false_pos"] > 4:
+            break
+    assert event_metrics(pairs)["false_pos"] > 4, event_metrics(pairs)
 
 
 # ---------- SC5: sólo postes ----------
@@ -407,6 +420,25 @@ def test_sc10_cli_height_points_with_distortion_exits_2_without_outputs(tmp_path
     code, _, err = _calib_cli(tmp_path, capsys, ground_clicks(cam, 0), height_clicks(cam, 0), "--distortion")
     assert code == 2 and "distorsión" in err
     assert not (tmp_path / "calib.json").exists() and not (tmp_path / "calib_control.png").exists()
+
+
+# ---------- script de la medida ----------
+
+@pytest.mark.parametrize("argv", [["dev", "--seeds", "20-24"], ["robust", "--seeds", "24-30"],
+                                  ["heights", "--seeds", "0-20"], ["dev", "--reserve", "--seeds", "0-4"]])
+def test_the_eval_script_refuses_the_qa_reserve_seeds(argv, capsys):
+    path = Path(__file__).parents[1] / "scripts" / "experiments" / "camera_fit_eval.py"
+    spec = importlib.util.spec_from_file_location("camera_fit_eval", path)
+    module = importlib.util.module_from_spec(spec)
+    env = dict(os.environ)
+    try:
+        spec.loader.exec_module(module)
+        with pytest.raises(SystemExit) as e:
+            module.main(argv)
+    finally:  # el script fija los hilos de BLAS al importarse
+        os.environ.clear()
+        os.environ.update(env)
+    assert e.value.code == 2 and "reserva" in capsys.readouterr().err
 
 
 # ---------- SC12: punto de apoyo de los jugadores ----------
