@@ -3608,7 +3608,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 
   **Alta (PO, 2026-12-25, decisión del usuario en el chat): T-294 y T-295.** Claves de Jira: T-294 = SCRUM-176 y
   T-295 = SCRUM-177 (PO, 2026-12-25: ya tienen casilla; ninguna entra en el sprint todavía; T-294 ya tiene horario de
-  `pc3080`, ver su (g), y T-295 espera la revisión del usuario). Épica: F2 (SCRUM-8).
+  `pc3080`, ver su (g), y T-295 espera la revisión del usuario). (PO, 2026-12-25, ampliación por decisión del usuario
+  en el chat, «Sí, métela»: T-294 entra en el sprint 28; T-295 no.) Épica: F2 (SCRUM-8).
   Motivo: la detección de puntos y lo que sale de ella (T-022, T-026, T-023 y T-267) sólo está medida en `padel.sim`, y
   ninguna tarea la mide en vídeo real. (T-264 no detecta puntos: corta el vídeo, y se midió con vídeo sintético de
   ffmpeg.) El usuario aprobó («Sí, pídeselo con un partido de PT100») pasar un partido entero de PT100 por la cadena con
@@ -3807,7 +3808,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Orden nuevo: **T-294** primero (aprobada por el usuario; además de la clave necesita horario de `pc3080` y permitir
   `#gpu`), y después las cinco en el orden de arriba. Con su clave, entran por ampliación del sprint 28.
   **Groom (PO, 2026-12-25, fila 22b):** las seis siguen sin clave (PO, 2026-12-25: T-294 ya tiene clave, SCRUM-176, y
-  su casilla, y el usuario ya dio su horario de `pc3080`, ver su (g); sigue fuera del sprint). T-047 sí la tiene: se separa de la cámara del club y entra
+  su casilla, y el usuario ya dio su horario de `pc3080`, ver su (g); entra en el sprint 28 por decisión del usuario en el chat). T-047 sí la tiene: se separa de la cámara del club y entra
   en el sprint 28. T-052 también tiene clave y su parte de estadísticas por segmentos se podría medir en CPU, pero no se
   adelanta: hasta que haya un detector real conectado no daría nada útil.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
