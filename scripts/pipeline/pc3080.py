@@ -6,6 +6,10 @@ nativo desde el Mac, sin `ssh` ni `scp` a mano.
     .venv/bin/python scripts/pipeline/pc3080.py fetch RUN_ID [--fetch-to DIR]
     .venv/bin/python scripts/pipeline/pc3080.py fetch-data --dest REL [--url URL [--unzip]]
     .venv/bin/python scripts/pipeline/pc3080.py send-data --src FICHERO --dest REL
+    .venv/bin/python scripts/pipeline/pc3080.py get-data --src REL --dest runs/… --sha256 HEX [--timeout-s N]
+
+`get-data` (T-294) trae un fichero de PC3080_DATA con un solo `scp`: sólo lee del PC (no ejecuta nada allí), escribe
+en `<dest>.part`, comprueba el SHA-256 y renombra; nunca sobrescribe un fichero distinto.
 
 Lee `configs/remote.env` (PC3080_HOST, PC3080_USER, PC3080_DIR, PC3080_PYTHON; opcionales PC3080_SSH_KEY,
 PC3080_DATA, PC3080_GIT) por su ruta por defecto (`PADEL_REMOTE_ENV` en los tests): nunca por argumento.
@@ -43,6 +47,10 @@ LOGICAL_HOST = "pc3080"
 EXIT_BLOCKED, EXIT_PREPARE, EXIT_CONFIG = 75, 70, 78
 EXIT_OUT_OF_RANGE = 1  # rc remoto fuera de 0-255 (nunca 0); la última línea dice el real
 CONTROL_TIMEOUT_S, TRANSFER_TIMEOUT_S = 60.0, 1800.0
+GET_DATA_TIMEOUT_S, GET_DATA_MAX_TIMEOUT_S = 1800, 7200
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+# ruta que `get-data` le da a `scp` (por SFTP el espacio es literal): sin comillas, comodines ni metacaracteres
+SCP_SOURCE = re.compile(r"[\w.:/=+@ -]+")
 SCAN_SUFFIXES = {".json", ".jsonl", ".txt", ".md", ".csv", ".log"}
 SCAN_MAX_BYTES = 50 * 1024 * 1024
 HERE = Path(__file__).resolve().parent
@@ -355,14 +363,64 @@ def _cmd_run(s: Session, a: argparse.Namespace, cmd: list[str]) -> int:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _data_rel(s: Session, dest: str) -> str:
-    """`--dest` de `fetch-data` y `send-data`: relativo a `PC3080_DATA`, comprobado antes de conectar."""
+def _data_rel(s: Session, dest: str, option: str = "--dest") -> str:
+    """Ruta relativa a `PC3080_DATA` (`fetch-data`, `send-data` y `get-data`), comprobada antes de conectar."""
     if not s.cfg.data:
         raise Fail(EXIT_CONFIG, "falta PC3080_DATA en remote.env")
     rel = dest.replace("\\", "/")
     if not rel or rel.startswith("/") or ".." in rel.split("/") or re.match(r"^[A-Za-z]:", rel):
-        raise Fail(EXIT_CONFIG, "--dest tiene que ser relativo y sin `..`")
+        raise Fail(EXIT_CONFIG, f"{option} tiene que ser relativo y sin `..`")
     return rel
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _cmd_get_data(s: Session, a: argparse.Namespace) -> int:
+    rel = _data_rel(s, a.src, "--src")
+    if rel.split("/")[-1] in ("", "."):
+        raise Fail(EXIT_CONFIG, "--src tiene que ser el nombre de un fichero")
+    if not SHA256_HEX.fullmatch(a.sha256):
+        raise Fail(EXIT_CONFIG, "--sha256 tiene que ser de 64 dígitos hexadecimales en minúscula")
+    if not 1 <= a.timeout_s <= GET_DATA_MAX_TIMEOUT_S:
+        raise Fail(EXIT_CONFIG, f"--timeout-s tiene que estar entre 1 y {GET_DATA_MAX_TIMEOUT_S}")
+    remote = f"{scp_path(s.cfg.data).rstrip('/')}/{rel}"
+    if not SCP_SOURCE.fullmatch(remote):
+        raise Fail(EXIT_CONFIG, "PC3080_DATA y --src no pueden llevar comillas, comodines ni metacaracteres")
+    runs = (s.root / "runs").resolve()
+    dest = (s.root / a.dest).resolve()  # una ruta absoluta sustituye a la raíz
+    if runs not in dest.parents or a.dest.endswith(("/", "\\")):
+        raise Fail(EXIT_CONFIG, "--dest tiene que ser un fichero bajo runs/")
+    shown = dest.relative_to(runs.parent).as_posix()
+    if dest.exists():
+        if dest.is_file() and _sha256(dest) == a.sha256:
+            s.say(f"pc3080: {shown} ya está (sha256={a.sha256})")
+            return 0
+        raise Fail(EXIT_PREPARE, f"pc3080: ERROR preparación: {shown} ya existe y es distinto; no se toca")
+    if not shutil.which("scp"):
+        raise Fail(EXIT_CONFIG, "no se encuentra `scp` en el PATH")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    part.unlink(missing_ok=True)  # de una copia cortada: no se reanuda
+    try:
+        rc, out = s.call(scp_argv(s.cfg, [f"{s.cfg.host}:{remote}"], str(part)), a.timeout_s)
+        if rc == 255:
+            raise s.blocked(f"pc3080 no responde ({s.red(out.splitlines()[-1] if out else 'scp')})")
+        if rc != 0 or not part.is_file():
+            raise Fail(EXIT_PREPARE, f"pc3080: ERROR preparación: scp de bajada falló: {s.red(out)[:300]}")
+        got = _sha256(part)
+        if got != a.sha256:
+            raise Fail(EXIT_PREPARE, f"pc3080: ERROR preparación: SHA-256 distinto del esperado ({got})")
+        os.link(part, dest)  # falla si `dest` ha aparecido entretanto: nunca sobrescribe
+    finally:
+        part.unlink(missing_ok=True)
+    s.say(f"pc3080: {shown} traído ({dest.stat().st_size} bytes, sha256={a.sha256})")
+    return 0
 
 
 def _cmd_send_data(s: Session, a: argparse.Namespace) -> int:
@@ -468,6 +526,12 @@ def _parser() -> argparse.ArgumentParser:
     u = sub.add_parser("send-data", help="sube un fichero del Mac a PC3080_DATA (nunca sobrescribe uno distinto)")
     u.add_argument("--src", required=True, help="fichero local")
     u.add_argument("--dest", required=True, help="ruta relativa a PC3080_DATA")
+    g = sub.add_parser("get-data", help="trae un fichero de PC3080_DATA a runs/ comprobando su SHA-256")
+    g.add_argument("--src", required=True, help="ruta relativa a PC3080_DATA")
+    g.add_argument("--dest", required=True, help="fichero local bajo runs/")
+    g.add_argument("--sha256", required=True, help="SHA-256 esperado")
+    g.add_argument("--timeout-s", type=int, default=GET_DATA_TIMEOUT_S,
+                   help=f"plazo de la copia (máximo {GET_DATA_MAX_TIMEOUT_S})")
     return p
 
 
@@ -496,6 +560,8 @@ def main(argv: list[str] | None = None, *, root: Path | None = None, environ=os.
             return _cmd_fetch(s, a)
         if a.cmd == "send-data":
             return _cmd_send_data(s, a)
+        if a.cmd == "get-data":
+            return _cmd_get_data(s, a)
         return _cmd_fetch_data(s, a)
     except Fail as e:
         msg = Redactor(cfg)(e.message) if cfg else e.message
