@@ -246,6 +246,21 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   bote, una ventana en fotogramas, una banda a mano o medida en las semillas de evaluación, una excepción por falta de
   calibración, encender el arrastre del modelo desde el juez, o leer o ajustar algo con las semillas de reserva fuera
   de `reserve`.
+- **Detector de saques** — un saque sale de la colocación y el movimiento de los jugadores, leídos como un conjunto de
+  pies en metros por fotograma, sin identidad (`ground_position`, nunca P1–P4 ni `sim_truth`): formación, quietud y
+  ruptura con ≥ 2 jugadores. La pelota sólo fecha y confirma (golpe a ≤ `hit_max_dist_m` del sacador armado, bote
+  previo, pelota vista); sola emite (evidencia `ball`) únicamente si faltan jugadores en la ventana. Umbrales y
+  ventanas en segundos sobre `t`; salida determinista (instante, fotograma, mitad, lado, `first`/`first_fault`/
+  `second`, punto, evidencia, confianza) e independiente del orden de los pies; sin jugadores ni eventos, o sin
+  duración, `no_data` con motivo de `NO_DATA_REASONS`, nunca «0 saques». No entra en `padel analyze`, T-022 ni T-026
+  hasta que una tarea lo decida (T-301). Valores por defecto ajustados sólo con los partidos 10–19 de la fase previa
+  al saque (`build_match(preserve=True)`, apagada por defecto y sin cambiar nada con `preserve=False`); el perfil real
+  sólo con marcas de antes del corte, versionado antes de medir, y la medida real se escribe una vez. —
+  `src/padel/analytics/serves.py`, `src/padel/sim_serve_phase.py`, `src/padel/bench/serves_real.py`,
+  `serve_marks.py`; T-300. — Violación: leer `player` de un evento o una identidad de jugador, un umbral en
+  fotogramas, emitir sólo con pelota con jugadores presentes, `ok` con 0 saques sin datos, un parámetro elegido con
+  los partidos 0–9 o con el tramo de medir, `build_match` distinto con `preserve=False`, o un tiempo de marca de PT100
+  en la salida.
 - **Golpes por fusión de audio y trayectoria** — `fuse_hits` toma los eventos de `track_ball` y un `OnsetTrack` que
   sólo lleva números: instantes en tiempo de vídeo y una puntuación. Quien lo monta resta el preámbulo o aplica el
   `start_time`. `tracking` no importa `padel.audio` ni `padel.sim*`. Con `onsets=None` devuelve `list(events)` con los
