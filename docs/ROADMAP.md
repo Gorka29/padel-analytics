@@ -829,7 +829,85 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cada celda) con detecciones de un detector real (cajas independientes de los keypoints) sobre vídeo con GT del pie.
   Si pasa en todas, siguen las tareas 6 y 7 del diseño de T-039 (keyword del tracker, `fuse_verdict` y B-02 sin empeorar
   IDF1 ni intercambios, con `b_y` = 20 y estimado).
-- [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
+- [ ] T-047 — Punto principal y focal de la cámara con puntos de altura conocida, medido en `padel.sim` (deps: T-007, T-034)
+  **División (PO, groom del 2026-12-25, fila 22b).** Antes: «Intrínsecos de la cámara del club», `deps: T-007, T-100`.
+  Como en T-037, se separa lo que se mide en simulación de lo que espera a la cámara. T-047 se queda con el método, en
+  CPU y sin datos. El error con la cámara real pasa a T-296, al final de esta tarea. El criterio de abajo sustituye al
+  histórico, y la cifra de ~0,14 m del histórico no vale para `main`: es del modelo de `auto/dev`, que se descartó.
+  **El fallo sigue en `main`** (sonda del PO sobre 7dfc47e, script sin versionar; `shots(20, seed=s)`, semillas 0–3, 80
+  golpes, 1 px, 10 % de pérdidas, calibración con los puntos del suelo sin ruido, punto principal real a (+20, −15) px):
+  
+  | Cámara | Punto principal usado | Botes | Error de bote | Paredes | FP |
+  |---|---|---|---|---|---|
+  | `default` | centro de la imagen (hoy) | 83,1 % | 0,133 m | 58,5 % | 73 |
+  | `default` | el verdadero | 100 % | 0,019 m | 100 % | 0 |
+  | `corner` | centro de la imagen (hoy) | 82,5 % | 0,161 m | 48,1 % | 83 |
+  | `corner` | el verdadero | 100 % | 0,023 m | 98,1 % | 0 |
+  
+  Alcance: `padel calib fit` admite, además de los puntos del suelo, puntos opcionales de altura conocida (parte alta de
+  las paredes, con los escalones de las laterales, y postes de la red). Con ellos se estiman el punto principal y la focal
+  (y la pose, si el método la ajusta), `calib.json` los guarda y `camera()` los usa. La homografía del suelo no cambia. El
+  TL cita la fuente de cada altura (reglamento FIP) y decide el método. CPU pura, sin OpenCV en el núcleo y sin
+  dependencias nuevas.
+  Criterio. Los golpes son los de la tabla, y cada caso se mide en `Camera.default()` y en `Camera.corner()`. **Puntos con
+  altura:** los que caen dentro de la imagen, de estos 14: las 4 esquinas de los fondos a 4 m y los escalones de las paredes
+  laterales (y = 2 e y = 18, a 3 y a 4 m), con las alturas que modela el simulador (`wall_height`), y los 2 postes de la red a
+  0,92 m. Esa altura es un supuesto: el simulador no modela postes, sólo la red a 0,88 m (`NET_HEIGHT`). En `corner`
+  se ven los 14. En `default` se ven 8 con la cámara centrada o a (−20, +15) px, y 6 a (+20, −15). Clics con 1 px de ruido
+  gaussiano en todos los puntos, los del suelo también; el diseño fija el orden del sorteo. Semillas de clics 0–4 para el
+  desarrollador y **20–24 como reserva de QA**, que el desarrollador no mide (las 0–19 ya las usaron el PO o el revisor):
+  (a) **Arregla el fallo.** Las dos cámaras, con el punto principal a (+20, −15) y a (−20, +15) px. En cada semilla: botes
+  ≥ 95 %, error medio de bote ≤ 0,10 m, paredes ≥ 90 % y FP ≤ 4 en los 80 golpes, y punto principal a ≤ 10 px del
+  verdadero. Control negativo: los mismos clics sin los puntos con altura no cumplen (FP > 4; el PO midió 61–94).
+  Además, porque 5 semillas no bastan para ver un método que falla a veces: con las semillas de clics 100–159, a (+20, −15)
+  px, incumplen algún umbral como mucho 2 de 60 en cada cámara. Lo mide el script versionado, fuera del gate, y el diario da
+  la cifra.
+  (b) **No estropea una cámara centrada.** Las dos cámaras sin desplazar: los puntos se usan, sin el aviso de (c), y se
+  cumplen los mismos umbrales de eventos en cada semilla.
+  (c) **Si los puntos no bastan, lo dice y no los usa.** `Camera.default()` sólo con los dos postes, centrada y con los dos
+  desplazamientos: el ajuste avisa con el motivo, conserva el centro de la imagen y `camera()` es idéntica a la de hoy en las
+  10 semillas. Con sólo los postes, el punto principal sale con un error mediano de 15 px y máximo de 55 (20 semillas). La
+  regla que lo decide se fija en el diseño antes de medir, y no usa la verdad del simulador.
+  **Punto de partida para el TL: el ajuste conjunto que conserva su focal y su pose (ajuste C).** Es el único de los tres medidos que
+  no falla en 60 semillas. Los tres dejan la homografía del suelo como sale de los clics:
+  - **A:** sólo busca el punto principal que mejor reproyecta los puntos con altura; la focal y la pose salen de la homografía
+    (`camera_from_homography`).
+  - **B:** ajusta a la vez focal, punto principal y pose con todos los clics, pero sólo usa el punto principal; la focal y la
+    pose vuelven a salir de la homografía.
+  - **C:** el mismo ajuste que B, y `camera()` usa también su focal y su pose.
+  
+  Semillas que incumplen algún umbral de (a), con el punto principal a (+20, −15) px. Son dos sondas sin versionar con
+  distinto sorteo: la del PO (semillas de clics 2000–2059) y la del revisor del PR 255 (1000–1059):
+  
+  | Cámara | Ajuste | Fallan (PO) | Fallan (revisor) | Peor FP (PO / revisor) |
+  |---|---|---|---|---|
+  | `corner` | A | 8 de 60 | 8 de 60 | 10 / 5 |
+  | `corner` | B | 17 de 60 | 16 de 60 | 38 / 19 |
+  | `corner` | C | **0 de 60** | **0 de 60** | 3 / 2 |
+  | `default` | A | 4 de 60 | 1 de 60 | 12 / 11 |
+  | `default` | B | 4 de 60 | 2 de 60 | 12 / 11 |
+  | `default` | C | **0 de 60** | **0 de 60** | 2 / 2 |
+  
+  Los ajustes A y C cumplen (a) y (b) en las semillas 0–4 de las dos cámaras, así que esas semillas no los distinguen: en
+  `corner`, A falla en 8 de 60, por FP o por dejar el punto principal a más de 10 px. El PO también midió el ajuste C a
+  (−20, +15) px y con la cámara centrada: 0 de 60 en las dos cámaras. Su coste es que `camera()` y la homografía se separan
+  más en el suelo. En el peor punto de la pista y la peor semilla, el PO midió 0,21 m (0,11 m con A) en sus semillas, y el
+  revisor 0,234 m con C en `corner` a (+20, −15) px, semillas 100–159. El TL comprueba en el diseño qué código mezcla las
+  dos. Puede elegir otro método si cumple los umbrales.
+  (d) **Sin puntos con altura, nada cambia:** `calib.json` antiguos y calibraciones sin esos puntos dan salidas idénticas bit a
+  bit, y los tests existentes de calibración, jugadores y pelota siguen en verde sin tocarlos.
+  (e) Guardar y volver a cargar conserva el punto principal, la focal, la pose si se ajusta y la salida de `camera()`.
+  Con `k1 ≠ 0` (T-269), pedir puntos con altura da un error con causa: combinarlos queda fuera.
+  (f) El diario da, sin umbral, la tabla de (a) con un error de 2 y de 5 cm en las alturas, porque las de una pista real
+  pueden no ser las nominales. Tests nuevos < 20 s en el gate; la medida completa va en un script versionado.
+  Límite declarado: si en la imagen no caben bastantes puntos con altura (por ejemplo, sólo los postes) y el punto principal
+  está desplazado, el fallo sigue, y el aviso de (c) lo dice. Los escalones a 2 m del fondo son los del simulador: en una pista
+  real el TL comprueba dónde están. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se ajusta el
+  escenario.
+  **Pendiente de alta: T-296 — Punto principal y focal con la cámara real** (deps: T-047, T-100) #human #data. Sin casilla:
+  le falta la clave de Jira. Conserva el criterio original: error del pie con la cámara real < 0,05 m de mediana en puntos
+  medidos sobre la pista. No corre prisa, porque el club aún no tiene cámara.
+  **Histórico (antes de la división):**
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
   calibración (parte alta de los cristales del fondo, postes de la red). Criterio: error del pie con la
@@ -3725,6 +3803,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Plan del sprint 28 (PO, 2026-12-25):** ninguna de las cinco tiene clave, y no queda ninguna tarea elegible con casilla.
   Orden nuevo: **T-294** primero (aprobada por el usuario; además de la clave necesita horario de `pc3080` y permitir
   `#gpu`), y después las cinco en el orden de arriba. Con su clave, entran por ampliación del sprint 28.
+  **Groom (PO, 2026-12-25, fila 22b):** las seis siguen sin clave. T-047 sí la tiene: se separa de la cámara del club y entra
+  en el sprint 28. T-052 también tiene clave y su parte de estadísticas por segmentos se podría medir en CPU, pero no se
+  adelanta: hasta que haya un detector real conectado no daría nada útil.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
