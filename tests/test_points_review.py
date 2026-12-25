@@ -321,7 +321,7 @@ def test_sc4_invariant_on_random_sheets(tmp_path):
             other = rng.choice(targets) if chosen[pid] == ("repetido",) else ""
             verdict = "+".join(rng.sample(chosen[pid], len(chosen[pid])))
             marks[pid] = (verdict, str(n_points[pid]) if several else "", other)
-        missed = [("0:30", "")] * rng.randint(0, 3)
+        missed = [(f"0:{30 + k}", "") for k in range(rng.randint(0, 3))]
         score = pr.score_sheet(pr.read_sheet(sheet(tmp_path / str(case), winners, marks, missed)))
 
         # recuento independiente
@@ -346,3 +346,88 @@ def test_sc4_injected_error_in_the_totals_raises(tmp_path, monkeypatch, delta):
     monkeypatch.setattr(pr, "_tally", lambda *a: tuple(x + d for x, d in zip(real(*a), delta, strict=True)))
     with pytest.raises(pr.InvariantError):
         pr.score_sheet(read)
+
+
+# ------------------------------------------------------------------------------------------ revisión adversarial
+def set_missed(folder: Path, *rows: str) -> None:
+    (folder / pr.MISSED_NAME).write_text("inicio;nota\n" + "".join(f"{r}\n" for r in rows), encoding="utf-8")
+
+
+@pytest.mark.parametrize("rows, row", [
+    (['1:00;"globo', "2:00;otra", "3:00;mas"], 2),  # comilla sin cerrar: se tragaba dos puntos
+    (['1:00;"globo', '2:00;otra"', "3:00;mas"], 2),  # cerrada más abajo: salto dentro de la celda
+    (['"1:00', '";x'], 2),  # el salto queda al final de la celda: recortarla lo escondería
+])
+def test_unclosed_quote_in_the_missed_list_is_an_error(tmp_path, rows, row):
+    folder = sheet(tmp_path, WIN4, OK)
+    set_missed(folder, *rows)
+    errors = errors_of(folder)
+    assert [(f, r) for f, r, _ in errors] == [(pr.MISSED_NAME, row)]
+    assert "globo" not in str(errors)
+
+
+@pytest.mark.parametrize("note", ['"sin cerrar', '"dos\nlineas"'])
+def test_unclosed_quote_in_the_sheet_is_an_error(tmp_path, note):
+    folder = sheet(tmp_path, WIN4, OK)
+    rewrite(folder, pr.SHEET_NAME, lambda ls: [ln + note if ln.startswith("p002;") else ln for ln in ls])
+    errors = errors_of(folder)
+    assert errors[0][:2] == (pr.SHEET_NAME, row_of(folder, pr.SHEET_NAME, "p002;"))
+
+
+def test_a_quote_inside_a_cell_is_text(tmp_path):
+    folder = sheet(tmp_path, WIN4, OK)
+    set_missed(folder, '1:00;globo de 12" del fondo', '2:00;"con ; y ""comillas"""')
+    assert pr.read_sheet(folder).undetected == 2
+
+
+@pytest.mark.parametrize("row", [";;12:34", "1:00;nota;2:00", ",;x;12:34"])
+def test_content_outside_the_missed_columns_is_an_error(tmp_path, row):
+    folder = sheet(tmp_path, WIN4, OK)
+    set_missed(folder, row)
+    assert [(f, r) for f, r, _ in errors_of(folder)] == [(pr.MISSED_NAME, 2)]
+
+
+def test_repeated_missed_start_is_an_error(tmp_path):
+    folder = sheet(tmp_path, WIN4, OK)
+    set_missed(folder, "1:00;a", "1:00,1;otro punto", "01:00,0;b")
+    errors = errors_of(folder)
+    assert [(f, r) for f, r, _ in errors] == [(pr.MISSED_NAME, 4)] and "fila 2" in errors[0][2]
+
+
+def test_missed_rows_read_are_reported(tmp_path):
+    folder = sheet(tmp_path, WINNERS_E, MARKS_E, [("1:00", ""), ("2:00", ""), ("", "")])
+    score = pr.score_sheet(pr.read_sheet(folder))
+    assert score["n_missed_rows"] == 2
+    assert "filas de no detectados leídas: 2" in pr.format_score(score)
+
+
+@pytest.mark.parametrize("cut_at", [0, 1])
+def test_a_cut_while_writing_leaves_no_half_sheet(tmp_path, monkeypatch, cut_at):
+    real_link, calls = pr.os.link, []
+
+    def link(src, dst):
+        if len(calls) == cut_at:
+            raise KeyboardInterrupt
+        calls.append(dst)
+        real_link(src, dst)
+
+    monkeypatch.setattr(pr.os, "link", link)
+    with pytest.raises(KeyboardInterrupt):
+        pr.write_sheet(tmp_path, doc_of(["cercana"]))
+    assert not [p for p in tmp_path.iterdir() if p.suffix != ".json"]
+    pr.refuse_existing(tmp_path)  # no bloquea la siguiente pasada
+
+
+def test_a_sheet_that_appears_while_writing_is_kept(tmp_path, monkeypatch):
+    real_link = pr.os.link
+
+    def link(src, dst):
+        if Path(dst).name == pr.MISSED_NAME:
+            Path(dst).write_bytes(b"trabajo del usuario")
+        real_link(src, dst)
+
+    monkeypatch.setattr(pr.os, "link", link)
+    with pytest.raises(pr.SheetExistsError):
+        pr.write_sheet(tmp_path, doc_of(["cercana"]))
+    assert (tmp_path / pr.MISSED_NAME).read_bytes() == b"trabajo del usuario"
+    assert not (tmp_path / pr.SHEET_NAME).exists()

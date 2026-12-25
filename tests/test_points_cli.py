@@ -58,6 +58,7 @@ def cut_setup(tmp_path: Path, video: Path, report: dict) -> list[str]:
     cfg["video"] = {"file": "v.mp4", "sha256": fx.sha(video), "frames": 450, "fps": 30, "image_size": [192, 16]}
     cfg["clips"]["min_free_gb"] = 0.0
     path = fx.write_json(tmp_path / "config.json", cfg)
+    fx.write_chain(work, cfg)
     return ["bench", "points", "cut", "--config", str(path), "--work", str(work)]
 
 
@@ -132,13 +133,15 @@ def test_cut_needs_free_disk(tmp_path, video, capsys):
     assert "libres" in capsys.readouterr().err and not (tmp_path / "work" / "review").exists()
 
 
-def test_detections_and_its_wrong_sha(tmp_path, capsys):
+def test_detections_and_its_wrong_sha(tmp_path, capsys, monkeypatch):
     require_ffmpeg()
+    fx.stub_alignment(monkeypatch)
     scene = fx.scene(tmp_path)
     argv = ["bench", "points", "detections", "--config", str(scene.path), "--work", str(scene.work)]
     assert main(argv) == 0
     out = capsys.readouterr().out
     assert "registros: 60" in out and "jugadores: 236" in out and sha(scene.work / "detections.jsonl") in out
+    assert fx.BASE_CONFIG["label"] in out
     (scene.work / "detections.jsonl").unlink()
     scene.config["video"]["sha256"] = "0" * 64
     scene.save()

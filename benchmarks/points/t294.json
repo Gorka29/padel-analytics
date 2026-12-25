@@ -48,7 +48,16 @@
     "min_segment_fraction": 0.5,
     "tolerance_m": 0.1,
     "scale_range": [0.95, 1.05],
-    "thirds_tolerance_m": 0.1
+    "thirds_tolerance_m": 0.1,
+    "corner_tolerance_m": 0.15
+  },
+  "pose_align": {
+    "n_frames": 144,
+    "first_frame": 390,
+    "max_lag": 30,
+    "tolerance_frames": 2,
+    "diff_cap": 50,
+    "min_used_fraction": 0.5
   },
   "clips": {
     "before_s": 2.0,

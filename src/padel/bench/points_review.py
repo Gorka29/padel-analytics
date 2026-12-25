@@ -13,8 +13,10 @@ import csv
 import io
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -121,16 +123,39 @@ def _csv_text(comments: list[str], columns: tuple[str, ...], rows: list[dict[str
 
 
 def write_sheet(folder: str | Path, doc: dict[str, Any]) -> None:
-    """Escribe `points.json`, `revision.csv` y `no_detectados.csv`. `SheetExistsError` si ya hay alguna hoja."""
+    """Escribe `points.json`, `revision.csv` y `no_detectados.csv`. `SheetExistsError` si ya hay alguna hoja.
+
+    Cada fichero se escribe aparte y entra de golpe; los CSV con un enlace, que nunca sustituye a uno que exista. Ante
+    un fallo se quitan los CSV que esta llamada haya puesto."""
     folder = Path(folder)
     refuse_existing(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / POINTS_NAME).write_text(
-        json.dumps(doc, allow_nan=False, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     missed = [f"Puntos que no están en ningún corte, ni en parte {doc['label']}",
               "Una fila por punto: inicio aproximado en el vídeo entero (mm:ss) y, si se quiere, una nota."]
-    (folder / SHEET_NAME).write_text(_csv_text(rules_text(doc), SHEET_COLUMNS, sheet_rows(doc)), encoding="utf-8-sig")
-    (folder / MISSED_NAME).write_text(_csv_text(missed, MISSED_COLUMNS, []), encoding="utf-8-sig")
+    texts = {
+        POINTS_NAME: (json.dumps(doc, allow_nan=False, ensure_ascii=False, indent=2) + "\n", "utf-8"),
+        SHEET_NAME: (_csv_text(rules_text(doc), SHEET_COLUMNS, sheet_rows(doc)), "utf-8-sig"),
+        MISSED_NAME: (_csv_text(missed, MISSED_COLUMNS, []), "utf-8-sig"),
+    }
+    temps = {name: folder / f".{name}.tmp" for name in texts}
+    placed: list[Path] = []
+    try:
+        for name, (text, encoding) in texts.items():
+            temps[name].write_text(text, encoding=encoding)
+        os.replace(temps[POINTS_NAME], folder / POINTS_NAME)
+        for name in (SHEET_NAME, MISSED_NAME):
+            try:
+                os.link(temps[name], folder / name)
+            except FileExistsError as e:
+                raise SheetExistsError(f"ya existe {name}: no se pisa la hoja del usuario") from e
+            placed.append(folder / name)
+    except BaseException:
+        for path in placed:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for path in temps.values():
+            path.unlink(missing_ok=True)
 
 
 def refuse_existing(folder: str | Path) -> None:
@@ -140,9 +165,12 @@ def refuse_existing(folder: str | Path) -> None:
 
 
 # ------------------------------------------------------------------------------------------ lectura
-def _table(folder: Path, name: str, columns: tuple[str, ...],
-           errors: list[tuple[str, int, str]]) -> list[tuple[int, dict[str, str]]]:
-    """Filas `(fila del fichero, {columna: texto})` sin comentarios ni filas vacías."""
+def _table(folder: Path, name: str, columns: tuple[str, ...], errors: list[tuple[str, int, str]],
+           *, only: bool = False) -> list[tuple[int, dict[str, str]]]:
+    """Filas `(fila del fichero, {columna: texto})` sin comentarios ni filas vacías.
+
+    Unas comillas sin cerrar o un salto de línea dentro de una celda son error: se tragarían filas. Con `only`, también
+    lo es el contenido fuera de `columns`."""
     try:
         text = (folder / name).read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -154,13 +182,16 @@ def _table(folder: Path, name: str, columns: tuple[str, ...],
     header = next((ln for ln in text.splitlines()
                    if ln.strip(' ;,"\t') and not ln.lstrip(' "').startswith("#")), "")
     delimiter = ";" if header.count(";") >= header.count(",") else ","
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
     names: list[str] | None = None
     rows: list[tuple[int, dict[str, str]]] = []
     last = 0
     try:
         for cells in reader:
             row, last = last + 1, reader.line_num
+            if any("\n" in c or "\r" in c for c in cells):
+                errors.append((name, row, "salto de línea dentro de una celda (¿unas comillas sin cerrar?)"))
+                continue
             cells = [c.strip() for c in cells]
             if not any(cells) or cells[0].startswith("#"):
                 continue
@@ -170,6 +201,9 @@ def _table(folder: Path, name: str, columns: tuple[str, ...],
                 if lacking:
                     errors.append((name, row, f"falta la columna {', '.join(lacking)}"))
                     return []
+                continue
+            if only and any(v and k not in columns for k, v in zip_longest(names, cells, fillvalue="")):
+                errors.append((name, row, f"hay contenido fuera de las columnas {', '.join(columns)}"))
                 continue
             values = dict.fromkeys(columns, "")
             values.update((k, v) for k, v in zip(names, cells, strict=False) if k in values)
@@ -253,16 +287,20 @@ def _read_marks(folder: Path, doc: dict[str, Any], errors: list[tuple[str, int, 
 
 
 def _read_missed(folder: Path, duration_s: float, errors: list[tuple[str, int, str]]) -> int:
-    count = 0
-    for row, values in _table(folder, MISSED_NAME, MISSED_COLUMNS, errors):
+    seen: dict[int, int] = {}  # inicio en décimas → fila
+    for row, values in _table(folder, MISSED_NAME, MISSED_COLUMNS, errors, only=True):
         if not values["inicio"] and not values["nota"]:
             continue
         m = _START.fullmatch(values["inicio"])
         if not m or int(m[2]) >= 60 or int(m[1]) * 60 + int(m[2]) + int(m[3] or 0) / 10 > duration_s:
             errors.append((MISSED_NAME, row, "inicio no válido (m:ss o mm:ss, dentro del vídeo)"))
             continue
-        count += 1
-    return count
+        tenths = int(m[1]) * 600 + int(m[2]) * 10 + int(m[3] or 0)
+        if tenths in seen:
+            errors.append((MISSED_NAME, row, f"inicio repetido (ya está en la fila {seen[tenths]})"))
+            continue
+        seen[tenths] = row
+    return len(seen)
 
 
 def read_sheet(folder: str | Path) -> Sheet:
@@ -348,7 +386,8 @@ def score_sheet(sheet: Sheet) -> dict[str, Any]:
     marks = [sheet.marks[p["id"]] for p in points]
     n_clips = len(points)
     n_real = sheet.undetected + sum(_points_in(m) for m in marks)
-    out: dict[str, Any] = {"label": sheet.doc["label"], "n_clips": n_clips, "n_real": n_real}
+    out: dict[str, Any] = {"label": sheet.doc["label"], "n_clips": n_clips, "n_real": n_real,
+                           "n_missed_rows": sheet.undetected}
     for key, strict in (("normal", False), ("strict", True)):
         tp, fp, fn = _tally(marks, sheet.undetected, strict)
         if tp + fp != n_clips or tp + fn != n_real:
@@ -390,7 +429,8 @@ def _fmt_f1(f1: float | None) -> str:
 
 def format_score(score: dict[str, Any]) -> list[str]:
     """Líneas con la etiqueta y las cifras agregadas (sin nada por punto)."""
-    lines = [score["label"], f"cortes: {score['n_clips']}; puntos reales: {score['n_real']}"]
+    lines = [score["label"], f"cortes: {score['n_clips']}; puntos reales: {score['n_real']}",
+             f"filas de no detectados leídas: {score['n_missed_rows']}"]
     for key, name in (("normal", "puntos"), ("strict", "puntos (estricta)")):
         v = score[key]
         lines.append(f"{name}: TP {v['tp']}, FP {v['fp']}, FN {v['fn']}; acierta {_fmt_metric(v['precision'])}; "

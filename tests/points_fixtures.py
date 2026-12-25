@@ -9,10 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import points_calib_scene as cs
 from video_fixtures import gen_coded_video
 
+from padel.analyze import analyze_files
+from padel.bench import points_real as real
 from padel.bench.b03_result import dump_candidates
+from padel.detections_io import DetectionsHeader, write_detections
 from padel.sim import Camera, player_bbox, player_keypoints, simulate_rally
+from padel.types import BallDetection, FrameDetections, PlayerDetection
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_CONFIG = json.loads((ROOT / "benchmarks" / "points" / "t294.json").read_text(encoding="utf-8"))
@@ -39,6 +44,39 @@ class Scene:
 
     def save(self) -> Path:
         return write_json(self.path, self.config)
+
+
+def candidates_header(config: dict) -> dict:
+    return {"model": config["detector"]["model"], "weights_sha256": config["detector"]["weights_sha256"],
+            "video_sha256": config["video"]["sha256"]}
+
+
+def stub_alignment(monkeypatch) -> None:
+    """Para los vídeos de 192×16 con el número de fotograma, donde no cabe ninguna caja: la alineación de pose se
+    mide de verdad en `test_points_checks.py` (SC16)."""
+    monkeypatch.setattr(real, "run_pose_align", lambda *a: {"thirds": [{"lag": 0}] * 3})
+
+
+def write_chain(work: Path, config: dict) -> None:
+    """Detecciones, calibración (con su informe) y `analyze_params.json` de una misma cadena sintética en `work`."""
+    cam = Camera.default()
+    rally = simulate_rally(3, cam=cam, detections=False)
+    frames = []
+    for f in range(N_FRAMES):
+        players = [PlayerDetection(tuple(float(v) for v in player_bbox(cam, xy[f])), 1.0,
+                                   [tuple(float(v) for v in k) for k in player_keypoints(cam, xy[f])])
+                   for xy in rally.players_xy.values()]
+        u, v = (float(x) for x in cam.project(rally.ball_xyz[f])[0])
+        frames.append(FrameDetections(f, f / 30, players, BallDetection(u, v, 0.9)))
+    header = DetectionsHeader(30.0, (1280, 720), real.expected_meta(config))
+    write_detections(work / "detections.jsonl", header, frames)
+    cs.true_calibration().save(work / "calib.json")
+    doc = json.loads((work / "calib.json").read_text(encoding="utf-8"))
+    write_json(work / "calib.json", {**doc, "source": "pt100"})
+    write_json(work / "calib_report.json", {"decision": "pt100"})
+    (work / "analysis").mkdir(exist_ok=True)
+    params = analyze_files(work / "detections.jsonl", work / "calib.json").params_json
+    (work / "analysis" / "analyze_params.json").write_text(params, encoding="utf-8")
 
 
 def scene(tmp: Path, *, no_label: int = 7, no_window: int = 11, weak: int = 13, n_video: int = N_FRAMES,
@@ -81,11 +119,11 @@ def scene(tmp: Path, *, no_label: int = 7, no_window: int = 11, weak: int = 13, 
             cands[f] = [(u + 40.0, v - 25.0, THRESHOLD - 0.1 if f == 0 else 0.6), (u, v, score)]
             ball[f] = (u, v, score)
     pose = write_json(tmp / "pose.json", {"images": images, "annotations": anns})
-    cpath = tmp / "cands.jsonl.gz"
-    cpath.write_bytes(dump_candidates({}, cands))
     config = copy.deepcopy(BASE_CONFIG)
     config["video"] = {"file": "v.mp4", "sha256": sha(video), "frames": N_FRAMES, "fps": 30, "image_size": [192, 16]}
     config["pose"] = {"path": str(pose), "sha256": sha(pose)}
+    cpath = tmp / "cands.jsonl.gz"
+    cpath.write_bytes(dump_candidates(candidates_header(config), cands))
     config["detector"] |= {"candidates": str(cpath), "candidates_sha256": sha(cpath)}
     out = Scene(config, tmp / "config.json", work, players, ball)
     out.save()

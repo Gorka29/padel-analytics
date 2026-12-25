@@ -1,23 +1,35 @@
 """`padel bench points {detections,calib,cut,score}` (T-294).
 
 Con datos `research_only` estas órdenes imprimen sólo recuentos, SHA-256 y errores agregados: nada por punto ni por
-fotograma. Códigos: 0 bien; 2 entrada u hoja no válida (no se escribe nada); 3 calibración rechazada.
+fotograma. Códigos: 0 bien; 2 entrada u hoja no válida (no se escribe nada); 3 pose sin alinear o calibración
+rechazada.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 DEFAULT_CONFIG = "benchmarks/points/t294.json"
+SCORE_SCHEMA, CLASSES_SCHEMA = "padel.points_score/1", "padel.points_classes/1"
+CLASSES_NAME = "classes.json"
 
 
 def _detections(a: argparse.Namespace) -> int:
     from padel.bench import points_real as real
 
-    stats = real.run_detections(real.load_config(a.config), a.work)
+    cfg = real.load_config(a.config)
+    try:
+        stats = real.run_detections(cfg, a.work)
+    except real.PoseMisaligned as e:
+        print(f"error: pose sin alinear con el vídeo: {e}. No se escribe {real.DETECTIONS_NAME}; detalle en "
+              f"{Path(a.work) / real.ALIGN_NAME}", file=sys.stderr)
+        return 3
+    print(cfg["label"])
+    print(f"desfase de pose por tercio (fotogramas): {', '.join(str(k) for k in stats['pose_lags'])}")
     out = Path(a.work) / real.DETECTIONS_NAME
     print(f"registros: {stats['records']}; jugadores: {stats['players']}; fotogramas sin jugadores: "
           f"{stats['frames_without_players']}; fotogramas con pelota: {stats['frames_with_ball']}")
@@ -35,6 +47,9 @@ def _print_calib(report: dict) -> None:
                          f"{s['median_cm']:.1f}/{s['p90_cm']:.1f}/{s['max_cm']:.1f} cm = "
                          f"{s['median_px']:.2f}/{s['p90_px']:.2f}/{s['max_px']:.2f} px")
             print(line)
+    for when, value in report["extrapolated_m"].items():
+        if value is not None:
+            print(f"{when} error extrapolado a las esquinas: {100 * value:.1f} cm (ancho no comprobado)")
     for group, medians in (report["thirds"] or {}).items():
         print(f"tercios {group} (cm): " + ", ".join("-" if m is None else f"{100 * m:+.1f}" for m in medians))
     if report["correction"]:
@@ -62,7 +77,7 @@ def _cut(a: argparse.Namespace) -> int:
     from padel.bench import points_real as real
 
     cfg = real.load_config(a.config)
-    res = real.run_cut(cfg, a.work)
+    res = real.run_cut(cfg, a.work, config_path=a.config)
     print(cfg["label"])
     print(f"puntos: {res['points']}; cortes: {res['clips']}")
     for name, digest in res["sha256"].items():
@@ -70,14 +85,50 @@ def _cut(a: argparse.Namespace) -> int:
     return 0
 
 
-def _score(a: argparse.Namespace) -> int:
-    from padel.bench import points_review
+def _check_out(out: Path, classes: Path) -> None:
+    """`--out` sólo puede pisar una salida anterior de `score`: nunca la hoja ni otro fichero."""
+    from padel.bench.points_real import InputError
 
-    score = points_review.score_sheet(points_review.read_sheet(Path(a.work) / "review"))
-    print("\n".join(points_review.format_score(score)))
+    if out.resolve() == classes.resolve():
+        raise InputError(f"--out no puede ser {CLASSES_NAME}")
+    if not out.exists():
+        return
+    try:
+        doc = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = None
+    if not isinstance(doc, dict) or doc.get("schema") != SCORE_SCHEMA:
+        raise InputError(f"--out {out} ya existe y no es una salida de `points score`: no se pisa")
+
+
+def _write_json(path: Path, doc: dict) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(doc, allow_nan=False, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _score(a: argparse.Namespace) -> int:
+    from padel.bench import points_real as real
+    from padel.bench import points_review
+    from padel.bench.result import git_info
+
+    review = Path(a.work) / real.REVIEW_DIR
+    sheet = points_review.read_sheet(review)
+    score = points_review.score_sheet(sheet)
     if a.out:
-        Path(a.out).write_text(json.dumps(score, allow_nan=False, ensure_ascii=False, indent=2) + "\n",
-                               encoding="utf-8")
+        _check_out(Path(a.out), review / CLASSES_NAME)
+    git = git_info(Path(__file__).resolve().parent)
+    common = {
+        "label": score["label"], "provenance": sheet.doc.get("provenance"),
+        "sheet_sha256": {n: real.sha256_file(review / n) for n in
+                         (points_review.POINTS_NAME, points_review.SHEET_NAME, points_review.MISSED_NAME)},
+        "git": {"commit": git["sha"], "dirty": git["dirty"]},
+    }
+    classes = score.pop("classes")
+    _write_json(review / CLASSES_NAME, {"schema": CLASSES_SCHEMA, **common, "classes": classes})
+    if a.out:
+        _write_json(Path(a.out), {"schema": SCORE_SCHEMA, **common, **score})
+    print("\n".join(points_review.format_score(score)))
     return 0
 
 

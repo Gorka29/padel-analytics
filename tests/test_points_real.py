@@ -9,13 +9,15 @@ import pytest
 from video_fixtures import decode_number, require_ffmpeg
 
 from padel.bench import points_real as real
+from padel.bench.b03_result import dump_candidates, read_candidates
 from padel.court import CourtCalibration
 from padel.detections_io import read_detections
 
 
 @pytest.fixture
-def scene(tmp_path):
+def scene(tmp_path, monkeypatch):
     require_ffmpeg()
+    fx.stub_alignment(monkeypatch)
     return fx.scene(tmp_path)
 
 
@@ -41,7 +43,8 @@ def test_sc7_detections_equal_the_truth(scene):
             assert np.allclose((fd.ball.u, fd.ball.v, fd.ball.conf), want, atol=1e-6, rtol=0)
     assert [f.frame for f in frames if not f.players] == [7]
     assert [f.frame for f in frames if f.ball is None] == [11, 13]
-    assert stats == {"records": 60, "players": 236, "frames_without_players": 1, "frames_with_ball": 58}
+    assert stats == {"records": 60, "players": 236, "frames_without_players": 1, "frames_with_ball": 58,
+                     "pose_lags": [0, 0, 0]}
 
 
 @pytest.mark.parametrize("what", ["video", "pose", "candidates"])
@@ -60,6 +63,29 @@ def test_sc7_video_with_another_frame_count_writes_nothing(tmp_path):
     scene = fx.scene(tmp_path, n_video=90)  # el vídeo trae 90 y las predicciones son de 60
     with pytest.raises(real.InputError, match="90"):
         real.run_detections(real.load_config(scene.path), scene.work)
+    assert sorted(p.name for p in scene.work.iterdir()) == ["v.mp4"]
+
+
+def test_sc7_decoded_frame_count_is_checked_too(tmp_path, monkeypatch):
+    require_ffmpeg()
+    fx.stub_alignment(monkeypatch)
+    monkeypatch.setattr(real, "check_pts", lambda *a: None)  # ffprobe de acuerdo, ffmpeg no
+    scene = fx.scene(tmp_path, n_video=90)
+    with pytest.raises(real.InputError, match="90 fotogramas y las predicciones son de 60"):
+        real.run_detections(real.load_config(scene.path), scene.work)
+    assert sorted(p.name for p in scene.work.iterdir()) == ["v.mp4"]
+
+
+@pytest.mark.parametrize("key, value", [("model", "tracknetv2@288x512"), ("weights_sha256", "0" * 64),
+                                        ("video_sha256", None)])
+def test_predictions_header_must_match_the_config(scene, key, value):
+    path = scene.config["detector"]["candidates"]
+    header, cands, _ = read_candidates(path)
+    header = {k: v for k, v in {**header, key: value}.items() if v is not None}
+    fx.Path(path).write_bytes(dump_candidates(header, cands))
+    scene.config["detector"]["candidates_sha256"] = fx.sha(fx.Path(path))
+    with pytest.raises(real.InputError, match="cabecera de las predicciones"):
+        real.run_detections(real.load_config(scene.save()), scene.work)
     assert sorted(p.name for p in scene.work.iterdir()) == ["v.mp4"]
 
 
@@ -110,6 +136,16 @@ def test_sc8_iv_camera_moved_in_the_last_third():
     got, report = real.calibrate(cs.images(moved_tilt=0.5), cs.true_calibration(), CALIB_CFG)
     assert got is None and report["decision"] == "rejected"
     assert "tercios" in report["reason"]
+
+
+@pytest.mark.parametrize("tx", [0.3, -0.5])
+def test_sc8_displaced_in_x_is_aligned(tx):
+    start = cs.shifted(cs.true_calibration(), tx)
+    assert cs.ground_error(start) == pytest.approx(abs(tx), abs=0.01)
+    got, report = real.calibrate(cs.images(), start, CALIB_CFG)
+    assert report["decision"] == "pt100_aligned", report["reason"]
+    assert report["correction"]["tx"] == pytest.approx(-tx, abs=0.02)
+    assert cs.ground_error(got) <= 0.05
 
 
 def test_sc8_a_scale_out_of_range_is_rejected():
