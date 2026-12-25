@@ -34,12 +34,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   la lente convertido en posición.
 - **Cámara ajustada con puntos de altura** — `camera()` supone el punto principal en el centro salvo que la calibración
   traiga `pinhole`, ajustada con los clics del suelo y los de altura conocida (T-047, ADR-040). La homografía nunca
-  cambia por esos puntos. Si la regla de aceptación falla (rango, pose, rms o incertidumbre del punto principal), se
+  cambia por esos puntos. Si la regla de aceptación falla (rango, pose, rms, incertidumbre del punto principal o
+  dependencia de un solo clic: quitar cualquiera no puede dejarlo indeterminado ni moverlo más de 6 px), se
   avisa con el motivo y `camera()` es la de siempre; la regla no lee la verdad del simulador. Sin puntos de altura todo
   es bit a bit igual, también el `calib.json`. `pinhole` y `H_img2court` salen de los mismos clics: quien cambie la
   homografía no conserva la cámara (`refine_calibration` la rechaza con `ok=False`). No se combina con `k1 ≠ 0`. —
   `src/padel/court.py`, `src/padel/court_lines.py`. — Violación: usar una cámara rechazada, un rechazo sin aviso, una `H`
-  nueva con la `pinhole` vieja, comprobar la incertidumbre con una pseudoinversa sin mirar antes el rango, o citar el
+  nueva con la `pinhole` vieja, comprobar la incertidumbre con una pseudoinversa sin mirar antes el rango,
+  dar por bueno un ajuste sin redundancia porque su rms es bajo, o citar el
   reglamento como fuente de unas alturas sin haberlo comprobado.
 - **Unidades explícitas** — distancias en m, tiempos en s, velocidades en m/s internamente (km/h sólo al
   presentar); fotograma ≠ tiempo: la conversión usa el `timestamp` o el fps real del vídeo. — Violación: dividir
