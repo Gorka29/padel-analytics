@@ -3606,8 +3606,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      el límite de dominio declarado: cámara de TV lejana (7,6 m de alto, 15,5 m detrás), no una cámara fija de club; la
      medida con nuestra cámara queda para cuando haya un partido propio etiquetado.
 
-  **Pendiente de alta (PO, 2026-12-25, decisión del usuario en el chat): T-294 y T-295.** Van sin casilla porque les
-  falta la clave de Jira, que crea el usuario (`test_real_map_matches_roadmap` exige una por tarea). Épica: F2 (SCRUM-8).
+  **Alta (PO, 2026-12-25, decisión del usuario en el chat): T-294 y T-295.** Claves de Jira: T-294 = SCRUM-176 y
+  T-295 = SCRUM-177 (PO, 2026-12-25: ya tienen casilla; ninguna entra en el sprint todavía; T-294 ya tiene horario de
+  `pc3080`, ver su (g), y T-295 espera la revisión del usuario). (PO, 2026-12-25, ampliación por decisión del usuario
+  en el chat, «Sí, métela»: T-294 entra en el sprint 28; T-295 no.) Épica: F2 (SCRUM-8).
   Motivo: la detección de puntos y lo que sale de ella (T-022, T-026, T-023 y T-267) sólo está medida en `padel.sim`, y
   ninguna tarea la mide en vídeo real. (T-264 no detecta puntos: corta el vídeo, y se midió con vídeo sintético de
   ffmpeg.) El usuario aprobó («Sí, pídeselo con un partido de PT100») pasar un partido entero de PT100 por la cadena con
@@ -3623,8 +3625,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   las herramientas de B-03 (T-140). Repetir la medida con el ganador de B-03, cuando exista T-031, será otra tarea.
   **Etiquetas:** T-295 lleva `#human` porque depende de una acción del usuario (revisar los cortes), aunque no decida
   nada de producto; no entra en un sprint hasta que diga que ha terminado. T-294 no la lleva: acaba al entregar la hoja.
-  - **T-294 — Puntos en vídeo real (PT100 `FinalM_1`) con el detector de pelota provisional: cadena entera, un corte por
-    punto y hoja de revisión** (deps: T-022, T-030, T-033, T-140, T-264, T-290) #gpu #data.
+- [ ] T-294 — Puntos en vídeo real (PT100 `FinalM_1`) con el detector de pelota provisional: cadena entera, un corte por punto y hoja de revisión (deps: T-022, T-030, T-033, T-140, T-264, T-290) #gpu #data
     Partido: `FinalM_1` entero (53 953 fotogramas, 30 fps, unos 30 min), el mismo que T-288. Es el pliegue de test de
     B-03: el modelo provisional se entrenó con `FinalF_1`, y medir en su partido de entrenamiento inflaría las cifras.
     Criterio:
@@ -3686,11 +3687,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     usuario o en `pc3080`, sólo para que el usuario los vea en local. En el repo van el código, el formato, los SHA-256 y
     las cifras agregadas.
     (g) `pc3080` sólo en el horario que el usuario dé para esta tarea (el de T-292 no vale); nada en RunPod ni en la nube.
+    **Horario (decisión del usuario en el chat, 2026-12-25):** «la 3080 se puede usar a cualquier hora para T-294».
+    `pc3080` queda disponible para T-294 a cualquier hora, también de madrugada, desde el 2026-12-25 hasta que T-294
+    termine. RunPod sigue sin autorizar.
     El diario `docs/progress/T-294.md` da el número de puntos y de cortes, el tiempo de cada etapa, y la ruta y el SHA-256
     de los cortes y de la hoja, y avisa al usuario de que puede empezar la revisión. No hay umbral: el sistema da lo que
     da.
-  - **T-295 — Puntos en vídeo real: F1, precisión y recall con la revisión del usuario, con detector provisional** (deps:
-    T-294) #data #human. Empieza sólo cuando el usuario diga que ha terminado la hoja de T-294 (ver los unos 30 min de partido,
+- [ ] T-295 — Puntos en vídeo real: F1, precisión y recall con la revisión del usuario, con detector provisional (deps: T-294) #data #human
+    Empieza sólo cuando el usuario diga que ha terminado la hoja de T-294 (ver los unos 30 min de partido,
     marcar cada corte y apuntar los puntos que faltan). Criterio:
     (a) La puntuación de T-294 (e) sobre la hoja del usuario, sin tocar sus marcas ni las tolerancias del diseño de T-294.
     El diario cita el SHA-256 de la hoja y el commit.
@@ -3803,7 +3807,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Plan del sprint 28 (PO, 2026-12-25):** ninguna de las cinco tiene clave, y no queda ninguna tarea elegible con casilla.
   Orden nuevo: **T-294** primero (aprobada por el usuario; además de la clave necesita horario de `pc3080` y permitir
   `#gpu`), y después las cinco en el orden de arriba. Con su clave, entran por ampliación del sprint 28.
-  **Groom (PO, 2026-12-25, fila 22b):** las seis siguen sin clave. T-047 sí la tiene: se separa de la cámara del club y entra
+  **Groom (PO, 2026-12-25, fila 22b):** las seis siguen sin clave (PO, 2026-12-25: T-294 ya tiene clave, SCRUM-176, y
+  su casilla, y el usuario ya dio su horario de `pc3080`, ver su (g); entra en el sprint 28 por decisión del usuario en el chat). T-047 sí la tiene: se separa de la cámara del club y entra
   en el sprint 28. T-052 también tiene clave y su parte de estadísticas por segmentos se podría medir en CPU, pero no se
   adelanta: hasta que haya un detector real conectado no daría nada útil.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
