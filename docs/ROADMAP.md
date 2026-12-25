@@ -3729,6 +3729,87 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     tiene. Límites declarados: eso mismo, cámara de TV y no de club, jugadores de las etiquetas, y una sola persona revisa.
     (c) Sin umbral de aprobado. Si la precisión o el recall de puntos quedan por debajo de 0,8, el PO da de alta una tarea
     con las causas medidas. En esta tarea no se tocan parámetros de T-022 ni de T-026.
+  **Pendientes de alta (PO, 2026-12-25, decisión del usuario en el chat): T-300 y T-301.** Textual: «Si, prioriza el
+  detector de saques que va a servir para detectar los puntos»; antes aceptó detectar el inicio y el fin de cada punto a
+  partir de los saques. Sin casilla: les falta la clave de Jira, que crea el usuario; con ella en
+  `docs/harness/jira_map.json` (`jira_sync.py record T-XXX SCRUM-NN`), cada una pasa a su línea con casilla en F2.
+  T-300 ya figura en el sprint 28 como prioritaria (ampliación del 2026-12-25) y el equipo la empieza en cuanto tenga
+  casilla; T-301 va detrás (depende de ella) y entra en el siguiente plan o ampliación. Épica: F2 (SCRUM-8).
+  **Motivo (medida provisional del orquestador, 2026-12-25, n pequeño):** 35 puntos reales marcados a mano por el usuario
+  (minutos 0:00–10:37 de `FinalM_1`) frente a los puntos de T-294: encuentra 24/35 = 69 % (IC95 52–81 %), acierta 24/35 =
+  69 % (IC95 52–81 %); de los 11 FP, 10 son trozos de un punto real partido en dos. Inicio del sistema: mediana +6,5 s
+  tarde; fin: mediana −6,4 s antes; 0/35 con inicio y fin a ±1 s. Ganador «desconocido» en 18/24; con ganador emitido,
+  2/6 correctos. Causa en el código: `src/padel/analytics/rallies.py` abre el rally en el primer golpe válido detectado,
+  sin saque ni jugadores; si el detector de pelota pierde el saque, el inicio salta al siguiente golpe visto, y si pierde
+  la pelota a mitad, la regla de cierre parte el punto.
+  **Marcas del usuario (datos de las dos):** `runs/T-294/revision_usuario/puntos_reales.csv` de la copia donde corrió
+  T-294 (`runs/` está ignorado por git). Formato: líneas `#` con reglas, cabecera `n;inicio;fin;ganador;motivo;golpe;nota`,
+  tiempos `m:ss,ss` sobre el vídeo entero, `ganador` `cercana|lejana` (mitad de la pareja que gana), `motivo` opcional
+  (`winner`, `doble_bote`, `red`, `fuera`, `pared_directa`, `doble_falta`, `otro`), `golpe` opcional. Las escribe una
+  herramienta local del usuario, fuera del repo. Hoy hay 35 puntos completos y el usuario seguirá hasta el final (~100):
+  cada medida usa las que haya y da su número, su tramo y el SHA-256 del fichero. Los «inicio» son saques reales.
+  **Licencia (como T-294 (f)):** PT100 es `research_only`. Ni el vídeo, ni fotogramas, ni cortes, ni `detections.jsonl`,
+  ni el fichero de marcas van al repo, a un PR ni a nada en la nube, y ningún agente los abre ni vuelca: los lee el
+  código y en el repo sólo quedan código, formato, SHA-256 y cifras agregadas. En `FinalM_1` los jugadores salen de las
+  etiquetas de pose de PT100, como en T-294 (b): toda cifra real de las dos tareas se presenta como «jugadores de las
+  etiquetas, no del detector» y no como la del sistema completo. CPU pura: ni `pc3080` ni RunPod.
+  - **T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo,
+    medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario** (deps: T-022, T-026, T-263, T-294) #data.
+    Saque = instante del impacto que pone la pelota en juego. Evidencia principal, los jugadores: el que saca detrás de
+    su línea de fondo, su compañero cerca de la red, los rivales esperando en su mitad, quietud previa; apoyo opcional,
+    la pelota (bote previo y golpe). Módulo nuevo en `src/padel/analytics/`; no cambia la salida por defecto de
+    `padel analyze`, de T-022 ni de T-026 (eso es T-301). T-294 es dependencia por la parte real (su `detections.jsonl`,
+    su `calib.json` y su procedencia en `docs/progress/T-294.md`); la de simulación no la necesita, y el TL puede diseñar
+    mientras el PR #258 sigue abierto.
+    Escenario de simulación (`padel.sim`, verdad exacta): partidos 0–9 de T-026 (`build_match`, 25 fps, 100 rallies)
+    con una fase previa al saque nueva, apagada por defecto (sin ella, `simulate_rally`, `make_frames` y `build_match`
+    no cambian en ninguna semilla): jugadores presentes también en las pausas (se mueven entre puntos, van a por la
+    pelota), colocación de saque y quietud antes del impacto, bote previo del sacador, y en ≥ 20 % de los puntos un
+    primer saque fallado (red o fuera) seguido del segundo. Distractores en las pausas, ≥ 20 en total: el sacador bota
+    la pelota y no saca, un jugador quieto tras el fondo sin sacar, y cambios de lado. Ruido de jugadores fijado por el
+    TL (al menos σ = 2 px en el pie y un 10 % de fotogramas sin un jugador). Umbrales del detector ajustados sólo con
+    los partidos 10–19. El TL fija en el diseño, antes de medir, la tolerancia de emparejado (no más de ±0,5 s en
+    simulación y ±1,0 s en real) y el criterio (uno a uno, el más cercano).
+    Criterio (umbrales fijados por el PO sin haber medido):
+    (a) Sólo jugadores (sin pelota): recall y precisión de saques (todos, primeros y segundos) ≥ 95 % cada uno.
+    (b) Jugadores y eventos de pelota degradados de T-026 (b) (`rep` 0–4, media de las 5): recall y precisión ≥ 97 %, y
+    ≥ 90 % de los saques emparejados a ≤ 0,2 s del impacto verdadero.
+    (c) Primer y segundo saque: con (b), ≥ 90 % de los primeros saques fallados salen como «primer saque, fallado» y su
+    segundo como «segundo saque» del mismo punto; ningún punto se cuenta dos veces por llevar dos saques.
+    (d) Cada saque sale con instante y fotograma, mitad y lado del sacador, primero o segundo, y su evidencia
+    (`jugadores`, `pelota` o las dos) con una confianza; sin jugadores ni pelota, «sin datos» con motivo, nunca «0
+    saques». Salida determinista y serializable a JSON. Tests nuevos < 20 s en el gate.
+    (e) Lector del formato de marcas de arriba, probado con ficheros sintéticos (tiempos mal escritos, columnas que
+    faltan, filas incompletas, ganador desconocido): error con la fila, nunca una cifra a medias. Ningún fichero real al
+    repo.
+    (f) Medida real en `FinalM_1` (jugadores de las etiquetas; con y sin la pelota del detector provisional de T-294,
+    con su etiqueta «con detector provisional»): el TL fija en el diseño qué tramo de marcas sirve para ajustar y cuál
+    sólo para medir (p. ej. por minutos del partido), y si la marca de «inicio» de un punto con dos saques es el primero o
+    el segundo, según las reglas de la cabecera del fichero. En el tramo de medir: recall y precisión de saques con
+    denominador e IC95 (Wilson), mediana y p90 del desfase con la marca, y % de saques a ±1 s; al lado, la misma cifra
+    del inicio de los puntos de T-294 en ese tramo. **Regla fijada antes de medir:** con ≥ 30 marcas en el tramo de
+    medir, el detector se da por usable en vídeo real si recall y precisión son ≥ 90 % y ≥ 80 % de los saques caen a
+    ±1 s; si no, se cierra igual con las cifras (no se ajusta con el tramo de medir) y el PO da de alta lo que siga. Con
+    menos de 30 marcas en ese tramo, se dan las cifras como provisionales y no se aplica la regla.
+    Informe en `docs/progress/T-300.md` con las cifras de (a)–(f), el número de marcas usadas y el SHA-256 del fichero.
+  - **T-301 — Puntos a partir de los saques: un punto entre dos saques consecutivos, con su fin buscado dentro del tramo,
+    y cortes nuevos medidos contra las marcas del usuario** (deps: T-300, T-022, T-026, T-264, T-294) #data.
+    Cada saque de T-300 (el primero de cada punto) abre un punto; el fin se busca entre ese saque y el siguiente con los
+    eventos de pelota y la parada de los jugadores, y la mitad ganadora sale de T-022 cuando haya evidencia. Se regeneran
+    puntos y cortes de `FinalM_1` con `plan_clips` de T-264 y el margen de T-294.
+    Criterio (umbrales fijados por el PO sin haber medido):
+    (a) `padel.sim`, escenario de T-300 con eventos degradados de T-026 (b): recall y precisión de puntos ≥ 97 %, ≥ 95 %
+    de los inicios a ≤ 0,5 s del saque verdadero, y ningún punto con primer saque fallado partido en dos. T-022 (a) y (b)
+    y T-026 (a) y (b) siguen en verde con sus umbrales.
+    (b) Real, en el mismo tramo de medir de T-300 y con las mismas reglas de licencia: encuentra y acierta (definiciones
+    de T-294 (e), un punto real cuenta en un solo punto emitido por mayor solape), con denominador e IC95; desfase de
+    inicio y de fin (mediana y p90) y % de puntos con inicio y fin a ±1 s; ganador (% «desconocido» y, con ganador
+    emitido, % correcto). Al lado, las mismas cifras de T-294 en ese tramo.
+    (c) **Regla fijada antes de medir:** con ≥ 30 puntos reales en el tramo de medir, la segmentación nueva pasa a ser
+    la de por defecto si encuentra y acierta son ≥ 85 %, ≥ 80 % de los inicios caen a ±1 s y la mediana del desfase
+    absoluto del fin es ≤ 2 s; si no, queda tras una opción y el diario da las cifras. Sin umbral para el ganador: si
+    sigue con más de la mitad «desconocido», el PO da de alta una tarea con las causas medidas.
+    Informe en `docs/progress/T-301.md`, con la ruta y el SHA-256 de los cortes nuevos (en `runs/`, fuera del repo).
 - [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
