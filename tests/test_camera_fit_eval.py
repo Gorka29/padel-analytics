@@ -51,6 +51,16 @@ def eval_module(monkeypatch):
     ["heights", "--reserve-b"], ["serve", "--reserve-b"], ["ground", "--reserve-b"],
 ])
 def test_sc18_the_eval_script_refuses_reserve_b(argv, capsys, eval_module, monkeypatch):
+    _assert_refused(argv, capsys, eval_module, monkeypatch)
+
+
+@pytest.mark.parametrize("argv", [["dev", "--seeds", "20-24"], ["robust", "--seeds", "24-30"],
+                                  ["heights", "--seeds", "0-20"], ["dev", "--reserve", "--seeds", "0-4"]])
+def test_the_eval_script_refuses_the_qa_reserve_seeds(argv, capsys, eval_module, monkeypatch):
+    _assert_refused(argv, capsys, eval_module, monkeypatch)
+
+
+def _assert_refused(argv, capsys, eval_module, monkeypatch):
     def forbidden(seeds, pool):  # ni siquiera se calibra: un rechazo que falle no llega a tocar la reserva
         raise AssertionError(f"se habrían ejecutado las semillas {seeds}")
 

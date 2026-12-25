@@ -526,7 +526,10 @@ def _load_camera(data) -> PinholeCamera:
     if not (isinstance(R, list) and len(R) == 3 and all(vector(row) for row in R)):
         raise bad("`R` debe ser una matriz 3×3 de números finitos")
     Ra = np.array(R, dtype=float)
-    if np.abs(Ra @ Ra.T - np.eye(3)).max() > ROTATION_TOL or abs(np.linalg.det(Ra) - 1.0) > ROTATION_TOL:
+    with np.errstate(all="ignore"):
+        ortho_err = np.abs(Ra @ Ra.T - np.eye(3)).max()
+        det_err = abs(np.linalg.det(Ra) - 1.0)
+    if not (ortho_err <= ROTATION_TOL and det_err <= ROTATION_TOL):  # así un error NaN también se rechaza
         raise bad("`R` no es una rotación (ortonormal con det = +1)")
     if not vector(C) or not C[2] > 0:
         raise bad("`C` debe ser [x, y, z] finito con z > 0")

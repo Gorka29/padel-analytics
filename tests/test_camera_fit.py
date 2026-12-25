@@ -6,11 +6,8 @@ Las semillas de clics 20–24 son la reserva de QA: aquí no aparecen. La medida
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import os
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -430,23 +427,62 @@ def test_sc10_cli_height_points_with_distortion_exits_2_without_outputs(tmp_path
     assert not (tmp_path / "calib.json").exists() and not (tmp_path / "calib_control.png").exists()
 
 
-# ---------- script de la medida ----------
+# ---------- `rms` y el `max(1, rms)` de `fragile`, cada uno solo ----------
 
-@pytest.mark.parametrize("argv", [["dev", "--seeds", "20-24"], ["robust", "--seeds", "24-30"],
-                                  ["heights", "--seeds", "0-20"], ["dev", "--reserve", "--seeds", "0-4"]])
-def test_the_eval_script_refuses_the_qa_reserve_seeds(argv, capsys):
-    path = Path(__file__).parents[1] / "scripts" / "experiments" / "camera_fit_eval.py"
-    spec = importlib.util.spec_from_file_location("camera_fit_eval", path)
-    module = importlib.util.module_from_spec(spec)
-    env = dict(os.environ)
-    try:
-        spec.loader.exec_module(module)
-        with pytest.raises(SystemExit) as e:
-            module.main(argv)
-    finally:  # el script fija los hilos de BLAS al importarse
-        os.environ.clear()
-        os.environ.update(env)
-    assert e.value.code == 2 and "reserva" in capsys.readouterr().err
+def test_clicks_that_do_not_fit_a_camera_are_rms():
+    """Todos los clics con el ruido × 2,8 (rms 2,69): las demás condiciones aceptarían (σ 1,4, quitar un clic lo
+    mueve 1,5 px y σ 1,8, por debajo de 5 / rms), así que sólo `rms` lo rechaza."""
+    cam = true_camera("default", "zero")
+    clicks = []
+    for noisy, exact in ((ground_clicks(cam, 0), ground_clicks(cam, None)),
+                         (height_clicks(cam, 0), height_clicks(cam, None))):
+        clicks.append({n: tuple(np.array(exact[n]) + 2.8 * (np.array(noisy[n]) - exact[n])) for n in noisy})
+    pinhole, fit = direct_fit(*clicks)
+    assert pinhole is None and fit.reason == "rms", fit
+    assert fit.rms_px == pytest.approx(2.69, abs=0.05) and np.isnan(fit.pp_sigma_px)
+
+
+def test_fragile_scales_the_leave_one_out_uncertainty_by_the_rms():
+    """Un clic a 15 px con 2 alturas: sin cada clic σ ≤ 5 y el punto principal se mueve ≤ 6 px; rechaza sólo
+    `σ(−i) · max(1, rms) > 5`."""
+    cam = true_camera("default", "plus")
+    label = "k=2 suelo=12 step_near_right_high dir 90"
+    [(ground, height)] = [(g, h) for name, g, h in few_point_cases(cam, 100, ks=(2,), offset_px=15.0)
+                          if name == label]
+    pinhole, fit = direct_fit(ground, height)
+    assert pinhole is None and fit.reason == "fragile", fit
+    assert fit.pp_loo_sigma_px <= 5.0 and fit.pp_shift_px <= 6.0, fit
+    assert fit.pp_loo_sigma_px * fit.rms_px > 5.0, fit
+    assert fit.pp_loo_sigma_px == pytest.approx(2.65, abs=0.05) and fit.rms_px == pytest.approx(2.22, abs=0.05)
+
+
+# ---------- un entero enorme en los puntos, y una `R` que da NaN ----------
+
+@pytest.mark.parametrize("key", ["points", "height_points"])
+def test_calib_fit_with_a_huge_integer_click_exits_2(key, tmp_path, capsys):
+    cam = true_camera("default", "zero")
+    ground, height = ground_clicks(cam, 0), height_clicks(cam, 0)
+    target = ground if key == "points" else height
+    target[next(iter(target))] = (10 ** 400, 5)
+    code, _, err = _calib_cli(tmp_path, capsys, ground, height)
+    assert code == 2 and "2 números finitos" in err
+    assert not (tmp_path / "calib.json").exists()
+
+
+def test_sc9_a_rotation_whose_error_is_nan_is_a_value_error(tmp_path):
+    """Entradas finitas que hacen `R·Rᵀ` = inf − inf = NaN con `det(R)` = 1: la comprobación falla cerrada."""
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    p = tmp_path / "calib.json"
+    calib.save(p)
+    data = json.loads(p.read_text())
+    a = 1.5e154
+    data["camera"]["R"] = [[a, a, 0.0], [a, -a, 0.0], [0.0, 0.0, -0.5 / a / a]]
+    with np.errstate(all="ignore"):
+        R = np.array(data["camera"]["R"])
+        assert np.isnan(np.abs(R @ R.T - np.eye(3)).max()) and np.linalg.det(R) == pytest.approx(1.0, abs=1e-9)
+    p.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="rotación"):
+        CourtCalibration.load(p)
 
 
 # ---------- SC15: un clic malo con pocos puntos ----------

@@ -131,6 +131,15 @@ def load_height_points(path: str | Path, image_size: tuple[int, int]) -> dict[st
     return _validate_points(raw, HEIGHT_POINTS, image_size)
 
 
+def _is_finite_number(c) -> bool:
+    if isinstance(c, bool) or not isinstance(c, (int, float)):
+        return False
+    try:
+        return math.isfinite(c)
+    except OverflowError:  # un entero que no cabe en un float
+        return False
+
+
 def _validate_points(raw: dict, names: dict, image_size: tuple[int, int]) -> dict[str, tuple[float, float]]:
     """Nombres de `names` y `[u, v]` finitos dentro de la imagen; descarta los `null`."""
     w, h = image_size
@@ -142,8 +151,7 @@ def _validate_points(raw: dict, names: dict, image_size: tuple[int, int]) -> dic
     for name, val in raw.items():
         if val is None:
             continue
-        ok = (isinstance(val, list) and len(val) == 2
-              and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) for c in val))
+        ok = isinstance(val, list) and len(val) == 2 and all(_is_finite_number(c) for c in val)
         if not ok:
             raise CalibrationInputError(f"punto {name!r}: se espera [u, v] con 2 números finitos, no {val!r}")
         u, v = float(val[0]), float(val[1])

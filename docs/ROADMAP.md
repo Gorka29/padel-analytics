@@ -911,16 +911,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Pendiente de alta: T-296 — Punto principal y focal con la cámara real** (deps: T-047, T-100) #human #data. Sin casilla:
   le falta la clave de Jira. Conserva el criterio original: error del pie con la cámara real < 0,05 m de mediana en puntos
   medidos sobre la pista. No corre prisa, porque el club aún no tiene cámara.
-  **Pendiente de alta (desarrollador, 2026-12-25; ID y prioridad los confirma el PO): T-297 y T-298**, propuestas por el
-  diseño de T-047. Sin casilla: les falta la clave de Jira.
+  **Pendiente de alta (desarrollador, 2026-12-25; ID y prioridad los confirma el PO): T-297, T-298 y T-299**, propuestas
+  por el diseño de T-047 (T-297 y T-298) y su revisión (T-299 y la coherencia al cargar de T-297). Sin casilla: les falta
+  la clave de Jira.
   - **T-297 — Refinar por líneas una calibración con cámara ajustada** (deps: T-047, T-111). Hoy `refine_calibration` la
     rechaza y hay que elegir entre refinar y usar puntos de altura. Reajustar a la vez homografía y cámara, o la pose con
     la focal y el punto principal fijos. Criterio: en `padel.sim`, `Camera.default()` y `Camera.corner()` con el punto
     principal a (+20, −15) px, el refinado devuelve `ok=True`, el error en el suelo no empeora frente a la calibración de
     entrada y los eventos siguen cumpliendo los umbrales de T-047 (a); sin `pinhole`, salida bit a bit la de hoy.
+    Además, `CourtCalibration.load` comprueba que `camera` y `H_img2court` son coherentes (hoy se cargan sin contrastar;
+    según la revisión de T-047, mezclar las de dos calibraciones deja huecos de hasta 9,6 m en el suelo): un `calib.json`
+    mezclado da `ValueError` con la causa y los que escribe `calib fit` cargan igual.
   - **T-298 — Alturas de la pista verificadas** (deps: T-047). Antes de T-296; puede ir dentro de ella. Criterio: cada
     altura y posición de `HEIGHT_POINTS` (paredes, escalones, red y postes) queda con su fuente comprobada (reglamento FIP
     o medida en la pista) o marcada como no verificada, y decidido si la herramienta admite alturas medidas por el usuario.
+  - **T-299 — `analyze_params.json` registra la cámara usada** (deps: T-047, T-033). Hoy no dice si el análisis usó la
+    cámara ajustada o la de la homografía con el punto principal en el centro. Criterio: tras `padel analyze`, el fichero
+    indica cuál de las dos fue y su focal, punto principal y pose, y coinciden con `calib.camera()`, con y sin `pinhole`;
+    `report.json` no cambia y dos ejecuciones iguales siguen dando bytes idénticos.
   **Histórico (antes de la división):**
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
