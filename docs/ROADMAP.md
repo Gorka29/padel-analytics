@@ -836,14 +836,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   histórico, y la cifra de ~0,14 m del histórico no vale para `main`: es del modelo de `auto/dev`, que se descartó.
   **El fallo sigue en `main`** (sonda del PO sobre 7dfc47e, script sin versionar; `shots(20, seed=s)`, semillas 0–3, 80
   golpes, 1 px, 10 % de pérdidas, calibración con los puntos del suelo sin ruido, punto principal real a (+20, −15) px):
-
+  
   | Cámara | Punto principal usado | Botes | Error de bote | Paredes | FP |
   |---|---|---|---|---|---|
   | `default` | centro de la imagen (hoy) | 83,1 % | 0,133 m | 58,5 % | 73 |
   | `default` | el verdadero | 100 % | 0,019 m | 100 % | 0 |
   | `corner` | centro de la imagen (hoy) | 82,5 % | 0,161 m | 48,1 % | 83 |
   | `corner` | el verdadero | 100 % | 0,023 m | 98,1 % | 0 |
-
+  
   Alcance: `padel calib fit` admite, además de los puntos del suelo, puntos opcionales de altura conocida (parte alta de
   las paredes, con los escalones de las laterales, y postes de la red). Con ellos se estiman el punto principal y la focal
   (y la pose, si el método la ajusta), `calib.json` los guarda y `camera()` los usa. La homografía del suelo no cambia. El
@@ -875,10 +875,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **B:** ajusta a la vez focal, punto principal y pose con todos los clics, pero sólo usa el punto principal; la focal y la
     pose vuelven a salir de la homografía.
   - **C:** el mismo ajuste que B, y `camera()` usa también su focal y su pose.
-
+  
   Semillas que incumplen algún umbral de (a), con el punto principal a (+20, −15) px. Son dos sondas sin versionar con
   distinto sorteo: la del PO (semillas de clics 2000–2059) y la del revisor del PR 255 (1000–1059):
-
+  
   | Cámara | Ajuste | Fallan (PO) | Fallan (revisor) | Peor FP (PO / revisor) |
   |---|---|---|---|---|
   | `corner` | A | 8 de 60 | 8 de 60 | 10 / 5 |
@@ -887,12 +887,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   | `default` | A | 4 de 60 | 1 de 60 | 12 / 11 |
   | `default` | B | 4 de 60 | 2 de 60 | 12 / 11 |
   | `default` | C | **0 de 60** | **0 de 60** | 2 / 2 |
-
+  
   Los ajustes A y C cumplen (a) y (b) en las semillas 0–4 de las dos cámaras, así que esas semillas no los distinguen: en
   `corner`, A falla en 8 de 60, por FP o por dejar el punto principal a más de 10 px. El PO también midió el ajuste C a
   (−20, +15) px y con la cámara centrada: 0 de 60 en las dos cámaras. Su coste es que `camera()` y la homografía se separan
-  algo más en el suelo: hasta 0,21 m en el peor punto de la pista y la peor semilla, frente a 0,11 m con A. El TL comprueba
-  en el diseño qué código mezcla las dos. Puede elegir otro método si cumple los umbrales.
+  más en el suelo. En el peor punto de la pista y la peor semilla, el PO midió 0,21 m (0,11 m con A) en sus semillas, y el
+  revisor 0,234 m con C en `corner` a (+20, −15) px, semillas 100–159. El TL comprueba en el diseño qué código mezcla las
+  dos. Puede elegir otro método si cumple los umbrales.
   (d) **Sin puntos con altura, nada cambia:** `calib.json` antiguos y calibraciones sin esos puntos dan salidas idénticas bit a
   bit, y los tests existentes de calibración, jugadores y pelota siguen en verde sin tocarlos.
   (e) Guardar y volver a cargar conserva el punto principal, la focal, la pose si se ajusta y la salida de `camera()`.
