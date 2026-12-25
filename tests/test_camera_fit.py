@@ -176,22 +176,50 @@ def test_sc7_a_40px_click_or_mirrored_heights_are_never_accepted(cam_name, shift
 
 # ---------- SC8: sin puntos de altura, idéntico a main ----------
 
+def _assert_close_json(got, want, path: str) -> None:
+    """JSON contra JSON: los números, a 1e-9; todo lo demás (`null`, textos, booleanos, claves y largos), exacto."""
+    if isinstance(want, dict):
+        assert isinstance(got, dict) and list(got) == list(want), path
+        for key in want:
+            _assert_close_json(got[key], want[key], f"{path}.{key}")
+    elif isinstance(want, list):
+        assert isinstance(got, list) and len(got) == len(want), path
+        for i, (g, w) in enumerate(zip(got, want, strict=True)):
+            _assert_close_json(g, w, f"{path}[{i}]")
+    elif type(want) in (int, float):  # `bool` no: va por la rama exacta
+        assert type(got) in (int, float), (path, got, want)
+        np.testing.assert_allclose(got, want, rtol=1e-9, atol=1e-12, err_msg=path)
+    else:
+        assert type(got) is type(want) and got == want, (path, got, want)
+
+
 def _assert_same(got: dict, want: dict, exact: bool) -> None:
     """Bit a bit en la plataforma que generó la referencia; en otra (CI), a 1e-9 (el SVD cambia el último bit)."""
     if exact:
         assert got == want
         return
-    a, b = json.loads(got["saved"]), json.loads(want["saved"])
-    assert list(a) == list(b)
-    for key in a:
-        np.testing.assert_allclose(a[key], b[key], rtol=1e-9, atol=1e-12)
+    _assert_close_json(json.loads(got["saved"]), json.loads(want["saved"]), "saved")
     for key in ("H", "K", "R", "t", "C"):
         np.testing.assert_allclose(got[key], want[key], rtol=1e-9, atol=1e-9)
 
 
-def test_sc8_without_height_points_is_identical_to_main():
+@pytest.mark.parametrize(("got", "want"), [
+    (1.0, None), (None, 1.0), (None, 0), ("1", 1.0), (True, 1), (1, True), ([1.0], [1.0, 1.0]), (1.0, [1.0]),
+    ({"a": 1, "b": 2}, {"b": 2, "a": 1}), (1.0 + 1e-8, 1.0),
+])
+def test_sc8_the_off_platform_comparison_is_strict(got, want):
+    with pytest.raises(AssertionError):
+        _assert_close_json({"k": got}, {"k": want}, "saved")
+
+
+# La rama a 1e-9 se recorre también en la plataforma de la referencia: si no, sólo la ejecuta el CI.
+BRANCHES = pytest.mark.parametrize("off_platform", [False, True], ids=["esta", "otra"])
+
+
+@BRANCHES
+def test_sc8_without_height_points_is_identical_to_main(off_platform):
     ref = json.loads(REFERENCE_PATH.read_text())
-    exact = ref["platform"] == platform_id()
+    exact = ref["platform"] == platform_id() and not off_platform
     for name, case in ref["cases"].items():
         clicks = {k: tuple(v) for k, v in case["clicks"].items()}
         outs = []
@@ -206,9 +234,10 @@ def test_sc8_without_height_points_is_identical_to_main():
         _assert_same(outs[0], case["out"], exact)
 
 
-def test_sc8_old_calib_json_loads_as_in_main(tmp_path):
+@BRANCHES
+def test_sc8_old_calib_json_loads_as_in_main(off_platform, tmp_path):
     ref = json.loads(REFERENCE_PATH.read_text())
-    exact = ref["platform"] == platform_id()
+    exact = ref["platform"] == platform_id() and not off_platform
     for key, case in ref["old"].items():
         p = tmp_path / f"{key}.json"
         p.write_text(json.dumps(case["file"]))
@@ -469,8 +498,9 @@ def test_calib_fit_with_a_huge_integer_click_exits_2(key, tmp_path, capsys):
     assert not (tmp_path / "calib.json").exists()
 
 
-def test_sc9_a_rotation_whose_error_is_nan_is_a_value_error(tmp_path):
-    """Entradas finitas que hacen `R·Rᵀ` = inf − inf = NaN con `det(R)` = 1: la comprobación falla cerrada."""
+def test_sc9_a_rotation_whose_error_overflows_is_a_value_error(tmp_path):
+    """Entradas finitas que desbordan `R·Rᵀ` con `det(R)` = 1. El error sale NaN (inf − inf) o `inf` según el BLAS
+    (con FMA no hay dos infinitos que restar): los dos se rechazan."""
     calib, _ = calibrate(true_camera("default", "plus"), 0)
     p = tmp_path / "calib.json"
     calib.save(p)
@@ -479,8 +509,26 @@ def test_sc9_a_rotation_whose_error_is_nan_is_a_value_error(tmp_path):
     data["camera"]["R"] = [[a, a, 0.0], [a, -a, 0.0], [0.0, 0.0, -0.5 / a / a]]
     with np.errstate(all="ignore"):
         R = np.array(data["camera"]["R"])
-        assert np.isnan(np.abs(R @ R.T - np.eye(3)).max()) and np.linalg.det(R) == pytest.approx(1.0, abs=1e-9)
+        assert not np.isfinite(np.abs(R @ R.T - np.eye(3)).max())
+        assert np.linalg.det(R) == pytest.approx(1.0, abs=1e-9)
     p.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="rotación"):
+        CourtCalibration.load(p)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize("term", ["ortonormalidad", "det"])
+def test_sc9_a_nan_or_inf_rotation_error_fails_closed(term, bad, tmp_path, monkeypatch):
+    """Cada error, por separado, en NaN e `inf` con una `R` válida. Se inyecta porque ninguna `R` finita da NaN en
+    todos los BLAS; con NaN, un `error > tolerancia` la aceptaría."""
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    p = tmp_path / "calib.json"
+    calib.save(p)
+    CourtCalibration.load(p)  # control: sin inyectar, carga
+    if term == "det":
+        monkeypatch.setattr(np.linalg, "det", lambda a: bad)
+    else:
+        monkeypatch.setattr(np, "eye", lambda n: np.full((n, n), bad))
     with pytest.raises(ValueError, match="rotación"):
         CourtCalibration.load(p)
 
