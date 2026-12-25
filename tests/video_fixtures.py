@@ -37,6 +37,22 @@ def gen_coded_video(path, rate: str, seconds: int, audio: bool) -> None:
     subprocess.run(cmd, check=True)
 
 
+def add_pts_jump(src, dst, at: int, seconds: float = 1.0) -> None:
+    """Copia recodificada de `src` con los PTS desde el fotograma `at` retrasados `seconds`; mismos fotogramas."""
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-an",
+                    "-vf", f"setpts=PTS+gte(N\\,{at})*{seconds}/TB", "-fps_mode", "passthrough",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(dst)], check=True)
+
+
+def gen_gray_video(path, frames: list[np.ndarray], fps: int = 30) -> None:
+    """Vídeo con los fotogramas en gris dados (alto y ancho pares)."""
+    h, w = frames[0].shape
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray",
+                    "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-crf", "10", "-pix_fmt", "yuv420p", str(path)],
+                   input=b"".join(f.astype(np.uint8).tobytes() for f in frames), check=True)
+
+
 def decode_number(image: np.ndarray) -> int:
     """Número de fotograma codificado en `image` (H, W, 3), por umbral en el centro de cada barra."""
     y = image[..., 0].astype(int)

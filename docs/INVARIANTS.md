@@ -312,6 +312,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — `src/padel/clips.py`, `video.py` (`count_frames`), `docs/architecture/rally_clips.md`; T-264, ADR-030. —
   Violación: `-c copy`, un fps a fuego o tomado del informe, un clip cuyo número de fotogramas no casa con su índice,
   `cut: true` sin todos los clips, la ruta de salida o la hora en el índice, o `analytics` que abre vídeo.
+- **Revisión humana de puntos en vídeo real** — detector, umbral, calibración, márgenes, tolerancias y reglas de la hoja
+  se fijan y versionan antes de generar los puntos, y los parámetros del análisis son los de por defecto. La puntuación
+  (`padel.bench.points_review`, CPU, sin vídeo) toma los datos del sistema de `points.json` y del CSV sólo el id y las
+  columnas de la persona; una hoja no válida da error con la fila y ninguna cifra. En las dos variantes TP + FP = cortes
+  y TP + FN = puntos reales, con los mismos totales, comprobado en el código. Toda cifra lleva la etiqueta del detector
+  usado. Una hoja existente nunca se sobrescribe. Los cortes sólo salen de un informe cuyas detecciones, calibración y
+  parámetros se han comprobado (SHA-256 y valores por defecto), con etiquetas alineadas con el vídeo y fps constante; la
+  procedencia va en `points.json` y en la puntuación. Las clases por corte nunca van en el JSON agregado. Con datos `research_only`, vídeo, fotogramas, cortes, detecciones,
+  informe y hoja viven en `runs/` y ningún agente los abre ni los vuelca en su salida. — `benchmarks/points/`,
+  `src/padel/bench/points_review.py`, `points_real.py`; T-294. — Violación: cambiar una tolerancia o un parámetro tras
+  ver los puntos, una cifra de una hoja con filas sin marcar, regenerar la hoja sobre la del usuario, cortar con un
+  informe de otras detecciones u otra calibración, o un tiempo o una clase por punto de PT100 en el diario o en el repo.
 - **Golpes por audio** — `padel.audio` es del lado detect aunque corra en CPU: decodifica con el binario `ffmpeg`
   (ADR-014, argv en lista) y `analytics`/`tracking` nunca lo importan. Tiempo del audio = tiempo del vídeo (0 = primer
   fotograma, con el `start_time` de los streams aplicado); STFT, refractarios y ventanas en segundos, convertidos con la
@@ -450,7 +462,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   la configuración (host, usuario, rutas, clave) sale por la salida ni a un fichero del repo: se redacta. Un trabajo a
   la vez por el cerrojo del agente. `send-data` (T-289) sube un solo fichero a una ruta relativa de `PC3080_DATA`,
   comprobada en el Mac antes de conectar y otra vez en el PC; el agente verifica el SHA-256 antes de darle su nombre
-  final y nunca sobrescribe un fichero distinto. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
+  final y nunca sobrescribe un fichero distinto. `get-data` (T-294) trae un solo fichero de una ruta relativa de
+  `PC3080_DATA` a `runs/` del Mac: sólo lee del PC, exige el SHA-256 esperado antes de darle su nombre final y tampoco
+  sobrescribe. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
   citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto

@@ -578,3 +578,96 @@ def test_t272_root_drive_dir_keeps_its_separator():
     assert runner._paths(cfg, "20261217T101010-0123abcd")[0] == "C:\\runs\\20261217T101010-0123abcd"
     cfg2 = runner.load_config({**base, "PC3080_DIR": "D:\\padel\\"})
     assert runner._paths(cfg2, "20261217T101010-0123abcd")[0] == "D:\\padel\\runs\\20261217T101010-0123abcd"
+
+
+# --- T-294 SC9 (ii): get-data ---------------------------------------------------------------------------------------
+BLOB = bytes(range(256)) * 64
+BLOB_SHA = hashlib.sha256(BLOB).hexdigest()
+
+
+def get_data(pc, src="pt100/v.mp4", dest="runs/T-294/v.mp4", sha=BLOB_SHA, extra=(), data="datos"):
+    folder = pc.tmp / data
+    (folder / "pt100").mkdir(parents=True, exist_ok=True)
+    (folder / "pt100" / "v.mp4").write_bytes(BLOB)
+    pc.write_env(PC3080_DATA=str(folder))
+    return pc.go("get-data", "--src", src, "--dest", dest, "--sha256", sha, *extra)
+
+
+def leftovers(pc) -> list[str]:
+    return sorted(p.name for p in (pc.root / "runs").rglob("*") if p.is_file())
+
+
+def test_t294_get_data_brings_the_file_with_one_scp(pc):
+    rc, out, err = get_data(pc)
+    assert rc == 0, err
+    assert (pc.root / "runs/T-294/v.mp4").read_bytes() == BLOB and leftovers(pc) == ["v.mp4"]
+    call, = pc.calls()
+    assert call["tool"] == "scp" and _user_opts(call["argv"]) == [f'User="{USER}"']
+    assert call["argv"][-2].startswith(f"{HOST}:") and call["argv"][-1].endswith("v.mp4.part")
+    assert BLOB_SHA in out + err and not any(v in out + err for v in pc.values())
+
+
+def test_t294_get_data_with_a_good_destination_does_not_connect(pc):
+    (pc.root / "runs/T-294").mkdir(parents=True)
+    (pc.root / "runs/T-294/v.mp4").write_bytes(BLOB)
+    rc, _, err = get_data(pc)
+    assert rc == 0, err
+    assert pc.calls() == []
+
+
+def test_t294_get_data_never_overwrites_another_file(pc):
+    (pc.root / "runs/T-294").mkdir(parents=True)
+    (pc.root / "runs/T-294/v.mp4").write_bytes(b"otro")
+    rc, _, err = get_data(pc)
+    assert rc == 70 and pc.calls() == [], err
+    assert (pc.root / "runs/T-294/v.mp4").read_bytes() == b"otro"
+
+
+@pytest.mark.parametrize("mode, code", [("corrupt", 70), ("fail", 70), ("down", 75)])
+def test_t294_get_data_bad_copy_leaves_nothing(pc, monkeypatch, mode, code):
+    monkeypatch.setenv("FAKE_SCP_MODE", mode)
+    rc, _, err = get_data(pc)
+    assert rc == code, err
+    assert leftovers(pc) == [] and len(pc.calls()) == 1
+
+
+def test_t294_get_data_wrong_sha_leaves_nothing(pc):
+    rc, _, err = get_data(pc, sha="0" * 64)
+    assert rc == 70 and "SHA-256" in err and leftovers(pc) == []
+
+
+def test_t294_get_data_deadline_is_75(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_SCP_MODE", "hang")
+    rc, _, err = get_data(pc, extra=("--timeout-s", "1"))
+    assert rc == 75 and err.strip().splitlines()[-1].startswith("blocked:")
+    assert leftovers(pc) == [] and len(pc.calls()) == 1
+
+
+def test_t294_get_data_default_deadline_is_1800_s(pc, monkeypatch):
+    seen = []
+
+    def call(self, argv, timeout):
+        seen.append(timeout)
+        return 1, ""
+
+    monkeypatch.setattr(runner.Session, "call", call)
+    get_data(pc)
+    get_data(pc, extra=("--timeout-s", "7200"))
+    assert seen == [1800, 7200]
+
+
+@pytest.mark.parametrize("kw", [
+    {"src": "../v.mp4"}, {"src": "pt100/../../v.mp4"}, {"src": "/etc/passwd"}, {"src": "C:/v.mp4"},
+    {"src": "pt100/*.mp4"}, {"src": "pt100/"}, {"dest": "datasets/v.mp4"}, {"dest": "runs/../v.mp4"},
+    {"dest": "runs"}, {"sha": "abc"}, {"extra": ("--timeout-s", "7201")}, {"extra": ("--timeout-s", "0")},
+    {"data": "datos;otro"}, {"data": "datos'del"}])
+def test_t294_get_data_bad_arguments_are_78_without_any_call(pc, kw):
+    rc, _, err = get_data(pc, **kw)
+    assert rc == 78 and pc.calls() == [], err
+
+
+def test_t294_get_data_folder_with_spaces_and_accents(pc):
+    rc, out, err = get_data(pc, data="datos del pc de María")
+    assert rc == 0, err
+    assert (pc.root / "runs/T-294/v.mp4").read_bytes() == BLOB
+    assert not any(v in out + err for v in pc.values())
