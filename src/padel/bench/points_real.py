@@ -7,19 +7,24 @@ que se imprime son sólo recuentos, SHA-256 y errores agregados.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 from collections.abc import Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from scipy.ndimage import map_coordinates, median_filter
 
-from padel.bench import pt100
+from padel.analytics.report import validate_report
+from padel.bench import points_review, pt100
 from padel.bench.b03_range import sha256_file
 from padel.bench.b03_result import read_candidates
 from padel.bench.pt100 import N_KEYPOINTS, frame_index
+from padel.clips import INDEX_NAME, ClipError, cut_clips, plan_clips, video_facts
 from padel.court import SERVICE_Y_FAR, SERVICE_Y_NEAR, CourtCalibration
 from padel.detection.ball_select import select_raw
 from padel.detection.detect import detect_video
@@ -30,6 +35,8 @@ from padel.video import VideoReader
 CONFIG_SCHEMA = "padel.points_config/1"
 DETECTIONS_NAME = "detections.jsonl"
 CALIB_NAME, CALIB_REPORT_NAME = "calib.json", "calib_report.json"
+REPORT_PATH = "analysis/report.json"  # `padel analyze --out <work>/analysis`
+REVIEW_DIR, CLIPS_DIR, HASHES_NAME = "review", "clips", "clips.sha256"
 PLAYERS_NOTE = "etiquetas de pose de PT100 (verdad, no detección)"
 GROUPS = ("service_near", "service_far", "center_near", "center_far")
 ALONG_STEP_M = 0.02  # muestreo a lo largo de cada tramo para su perfil medio
@@ -326,3 +333,82 @@ def run_calib(cfg: dict[str, Any], work: str | Path, start_path: str | Path | No
     tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, out)
     return report
+
+
+# ------------------------------------------------------------------------------------------ cortes y hoja (D5, D6)
+def report_points(raw: bytes) -> list[dict]:
+    """`start`, `end`, causa, regla y ganador de `report["points"]["points"]` (no de `ball.rallies`)."""
+    try:
+        report = json.loads(raw.decode("utf-8"))
+        validate_report(report)
+    except ValueError as e:  # sólo el puntero: el resto del mensaje puede llevar valores del informe
+        raise InputError(f"report.json no válido en {str(e).split(':')[0][:80]}") from e
+    section = report.get("points")
+    if section is None:
+        raise InputError("report.json no tiene la sección de puntos (es nula)")
+    if not section["points"]:
+        raise InputError("report.json no tiene ningún punto")
+    return [entry["point"] for entry in section["points"]]
+
+
+def _winner_half(point: dict) -> str:
+    """La mitad ganadora es la contraria a la que pierde."""
+    if point["winner"] == "unknown" or point["loser_half"] is None:
+        return points_review.UNKNOWN
+    return points_review.FAR if point["loser_half"] == "near" else points_review.NEAR
+
+
+def run_cut(cfg: dict[str, Any], work: str | Path, *, ffmpeg: str = "ffmpeg",
+            ffprobe: str = "ffprobe") -> dict[str, Any]:
+    """Corta un clip por punto en `work/review/` y escribe la hoja. Con una hoja ya escrita no toca nada."""
+    work = Path(work)
+    review = work / REVIEW_DIR
+    points_review.refuse_existing(review)
+    video = cfg["video"]
+    report_path = work / REPORT_PATH
+    if not report_path.is_file():
+        raise InputError(f"falta {report_path}: ejecuta antes `padel analyze`")
+    raw = report_path.read_bytes()
+    points = report_points(raw)
+    source = work / video["file"]
+    check_sha(source, video["sha256"], "el vídeo")
+    fps, n_frames, avg_fps, _ = video_facts(source, None, ffprobe=ffprobe)
+    if fps != video["fps"] or n_frames != video["frames"]:
+        raise InputError(f"el vídeo tiene {n_frames} fotogramas a {fps} fps y se esperaban {video['frames']} a "
+                         f"{video['fps']}")
+    margins = cfg["clips"]
+    free = shutil.disk_usage(work).free / 1e9
+    if free < margins["min_free_gb"]:
+        raise InputError(f"hay {free:.1f} GB libres y hacen falta {margins['min_free_gb']:g}")
+    try:
+        plan = plan_clips(points, fps, n_frames, margins["before_s"], margins["after_s"], source, avg_fps=avg_fps)
+    except ValueError as e:
+        raise InputError("plan de cortes no válido: algún punto queda fuera del vídeo o sin tiempos") from e
+    clips_dir = review / CLIPS_DIR
+    for stale in (*clips_dir.glob("rally_*.mp4"), clips_dir / INDEX_NAME):  # de una pasada cortada
+        stale.unlink(missing_ok=True)
+    review.mkdir(parents=True, exist_ok=True)
+    try:
+        cut_clips(plan, clips_dir, ffmpeg=ffmpeg, ffprobe=ffprobe)
+    except ClipError as e:
+        (review / "cut_error.txt").write_text(f"{e}\n", encoding="utf-8")
+        raise InputError(f"no se pudo cortar el {str(e).split(':')[0]}; detalle en {review / 'cut_error.txt'}") from e
+    (review / HASHES_NAME).write_text(
+        "".join(f"{sha256_file(clips_dir / c['file'])}  {CLIPS_DIR}/{c['file']}\n" for c in plan["clips"]),
+        encoding="utf-8")
+    sheet = cfg["sheet"]
+    width = max(3, len(str(len(plan["clips"]))))
+    doc = {
+        "schema": points_review.POINTS_SCHEMA, "label": cfg["label"],
+        "video": {"duration_s": float(Fraction(n_frames) / fps)},
+        "tolerances": {"start_s": sheet["tolerance_start_s"], "end_s": sheet["tolerance_end_s"]},
+        "margins": {"before_s": margins["before_s"], "after_s": margins["after_s"]},
+        "report_sha256": hashlib.sha256(raw).hexdigest(),
+        "points": [{"id": f"p{c['clip']:0{width}d}", "clip": c["file"], "start_s": c["rally"]["start"],
+                    "end_s": c["rally"]["end"], "clip_t_first_s": c["t_first_s"], "cause": c["rally"]["cause"],
+                    "rule": c["rally"]["rule"], "winner_half": _winner_half(c["rally"])} for c in plan["clips"]],
+    }
+    points_review.write_sheet(review, doc)
+    names = (HASHES_NAME, points_review.POINTS_NAME, points_review.SHEET_NAME, points_review.MISSED_NAME)
+    return {"points": len(points), "clips": len(plan["clips"]),
+            "sha256": {name: sha256_file(review / name) for name in names}}

@@ -33,6 +33,12 @@
     escribe `benchmarks/results/<fecha>_<suite>_<modelo>_<host>.json`. Código: 0 `valid`; 1 resultado no
     `valid`; 2 error de entrada (suite, ref, manifiesto ilegible, datos incoherentes), sin resultado.
 
+    padel bench points {detections,calib,cut} --work DIR [--config C] [calib: --start calib.json]    (T-294)
+    padel bench points score --work DIR [--out cifras.json]
+    Puntos en vídeo real con detector provisional: detecciones, calibración comprobada con las líneas, un corte por
+    punto, hoja de revisión y su puntuación. Imprime sólo recuentos, SHA-256 y errores agregados. Código: 0 bien;
+    2 entrada u hoja no válida (no escribe nada); 3 calibración rechazada.
+
     padel profile MANIFEST --json OUT --md OUT                                         (T-265)
     Perfil acumulado por jugador a partir de varios informes. Código: 0 bien; 2 error de entrada o
     rutas `--json` y `--md` iguales (no escribe nada).
@@ -65,6 +71,7 @@ from padel.bench import b03_cli as b03m
 from padel.bench import cvat as cvatm
 from padel.bench import env as envm
 from padel.bench import manifest as manm
+from padel.bench import points_cli as pointsm
 from padel.bench import result as resm
 from padel.bench import run as runm
 from padel.bench import score as scorem
@@ -444,6 +451,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     e.add_argument("--json", action="store_true")
     e.set_defaults(func=_bench_env)
     b03m.register(bsub)
+    pointsm.register(bsub)
     c = bsub.add_parser("cvat-gt", help="convierte una exportación de CVAT (video 1.1) en GT")
     c.add_argument("--cvat", required=True, help="ZIP de exportación o annotations.xml")
     c.add_argument("--fps", required=True, type=float, help="fps del clip (el XML no lo guarda)")
