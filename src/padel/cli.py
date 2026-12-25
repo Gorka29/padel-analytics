@@ -262,6 +262,8 @@ def _calib_fit(a: argparse.Namespace) -> int:
         print(f"height_points_used={cf.n_height}")
         print(f"pp_sigma_px={cf.pp_sigma_px!r}")
         print(f"camera_rms_px={cf.rms_px!r}")
+        print(f"pp_loo_sigma_px={cf.pp_loo_sigma_px!r}")
+        print(f"pp_shift_px={cf.pp_shift_px!r}")
         if calib.pinhole is not None:
             K = calib.pinhole.K
             print(f"principal_point={float(K[0, 2])!r},{float(K[1, 2])!r}")

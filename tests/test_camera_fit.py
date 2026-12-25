@@ -26,7 +26,9 @@ from camera_fit_scenarios import (
     direct_fit,
     event_metrics,
     failures,
+    few_point_cases,
     ground_clicks,
+    ground_position_delta,
     height_clicks,
     platform_id,
     pp_error,
@@ -36,12 +38,17 @@ from camera_fit_scenarios import (
 
 from padel.calibration import CalibrationInputError, load_height_points, points_template, write_png
 from padel.cli import main
-from padel.court import HEIGHT_POINTS, REFERENCE_POINTS, CourtCalibration, LensView
+from padel.court import (
+    HEIGHT_POINTS,
+    REFERENCE_POINTS,
+    CourtCalibration,
+    LensView,
+    _fit_camera,
+    fit_homography,
+)
 from padel.court_lines import refine_calibration
-from padel.sim import player_bbox, player_keypoints, wall_height
+from padel.sim import wall_height
 from padel.tracking.ball import track_ball
-from padel.tracking.players import ground_position
-from padel.types import PlayerDetection
 
 DEV_SEEDS = range(5)
 ROBUST_SEEDS = range(100, 160)
@@ -383,6 +390,7 @@ def test_calib_fit_with_height_points_saves_and_prints_the_camera(tmp_path, caps
     assert code == 0 and "AVISO" not in err
     assert out["camera_fit"] == "ok" and out["height_points_used"] == str(len(height))
     assert float(out["pp_sigma_px"]) <= 5.0 and float(out["camera_rms_px"]) <= 2.5
+    assert float(out["pp_loo_sigma_px"]) <= 5.0 and float(out["pp_shift_px"]) <= 6.0
     cx, cy = (float(v) for v in out["principal_point"].split(","))
     assert np.hypot(cx - cam.K[0, 2], cy - cam.K[1, 2]) <= 10.0
     calib = CourtCalibration.load(tmp_path / "calib.json")
@@ -441,6 +449,118 @@ def test_the_eval_script_refuses_the_qa_reserve_seeds(argv, capsys):
     assert e.value.code == 2 and "reserva" in capsys.readouterr().err
 
 
+# ---------- SC15: un clic malo con pocos puntos ----------
+
+def test_sc15_a_40px_click_with_few_points_is_never_accepted():
+    cam = true_camera("default", "zero")
+    cases = list(few_point_cases(cam, 0, ks=(1, 2, 4)))
+    assert len(cases) == 496
+    accepted = [(label, pinhole.K[:2, 2] - cam.K[:2, 2]) for label, g, h in cases
+                for pinhole, _ in [direct_fit(g, h)] if pinhole is not None]
+    assert accepted == []
+
+
+# ---------- SC16: las tres partes de `fragile` ----------
+
+def _click_off(clicks: dict, name: str, px: float, deg: float) -> dict:
+    a = np.radians(deg)
+    u, v = clicks[name]
+    return clicks | {name: (u + px * np.cos(a), v + px * np.sin(a))}
+
+
+@pytest.mark.parametrize("part", ["sin rango", "incertidumbre", "desplazamiento"])
+def test_sc16_each_part_of_fragile_rejects_on_its_own(part):
+    cam = true_camera("default", "zero")
+    ground, height = ground_clicks(cam, 0), height_clicks(cam, 0)
+    assert len(ground) == 12
+    if part == "sin rango":
+        height = _click_off({"net_post_left_top": height["net_post_left_top"]}, "net_post_left_top", 40, 225)
+    elif part == "incertidumbre":
+        height = {n: height[n] for n in ("step_near_right_low", "step_far_left_low")}
+    else:
+        ground = _click_off(ground, "near_left", 20, 135)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        calib = CourtCalibration.from_points(ground, image_size=SIZE, height_points=height)
+    fit = calib.camera_fit
+    assert fit.ok is False and fit.reason == "fragile" and calib.pinhole is None, fit
+    notes = [str(w.message) for w in caught]
+    assert len(notes) == 1 and "fragile" in notes[0] and "un solo clic" in notes[0], notes
+    today = CourtCalibration.from_points(ground, image_size=SIZE)
+    for attr in ("K", "R", "t", "C"):
+        assert np.array_equal(getattr(calib.camera(), attr), getattr(today.camera(), attr)), attr
+    if part == "sin rango":
+        assert np.isinf(fit.pp_loo_sigma_px) and np.isinf(fit.pp_shift_px)
+    elif part == "incertidumbre":
+        assert fit.pp_loo_sigma_px * max(1.0, fit.rms_px) > 5.0 and fit.pp_shift_px <= 6.0, fit
+        assert fit.pp_loo_sigma_px == pytest.approx(9.7, abs=0.3) and fit.pp_shift_px == pytest.approx(2.1, abs=0.3)
+    else:
+        assert fit.pp_loo_sigma_px * max(1.0, fit.rms_px) <= 5.0 and fit.pp_shift_px > 6.0, fit
+        assert fit.pp_loo_sigma_px == pytest.approx(1.8, abs=0.3) and fit.pp_shift_px == pytest.approx(14.1, abs=0.5)
+
+
+def test_sc16_an_accepted_fit_reports_both_maxima():
+    cam = true_camera("default", "plus")
+    fit = calibrate(cam, 0)[0].camera_fit
+    assert fit.ok and 0.0 < fit.pp_loo_sigma_px * max(1.0, fit.rms_px) <= 5.0 and 0.0 < fit.pp_shift_px <= 6.0
+
+
+# ---------- SC17: `init`, `pose` y `max(1, rms)` ----------
+
+def test_sc17_a_zenithal_image_is_init():
+    def pixel(x, y):
+        return (640.0 + 30.0 * (x - 5.0), 360.0 - 30.0 * (y - 10.0))
+
+    ground = {n: pixel(*xy) for n, xy in REFERENCE_POINTS.items()}
+    pinhole, fit = direct_fit(ground, {"net_post_left_top": pixel(0.0, 10.0)})
+    assert pinhole is None and fit.reason == "init", fit
+
+
+def test_sc17_a_point_behind_the_camera_is_pose():
+    cam = true_camera("default", "zero")
+    court = np.array([[*xy, 0.0] for xy in REFERENCE_POINTS.values()] + [list(p) for p in HEIGHT_POINTS.values()])
+    behind = np.array([0.0, 0.0, 12.0])
+    assert (behind - cam.C) @ cam.R[2] < 0  # queda detrás de la cámara
+    court = np.vstack([court, behind])
+    uv = cam.project(court)
+    keep = [i for i in range(len(court) - 1) if 0 <= uv[i, 0] < 1280 and 0 <= uv[i, 1] < 720] + [len(court) - 1]
+    H = fit_homography(uv[:len(REFERENCE_POINTS)], court[:len(REFERENCE_POINTS), :2])
+    pinhole, fit = _fit_camera(np.linalg.inv(H), court[keep], uv[keep], SIZE)
+    assert pinhole is None and fit.reason == "pose", fit
+
+
+def test_sc17_the_uncertainty_is_scaled_by_the_rms():
+    cam = true_camera("corner", "zero")
+    clicks = []
+    for noisy, exact in ((ground_clicks(cam, 0), ground_clicks(cam, None)),
+                         (height_clicks(cam, 0), height_clicks(cam, None))):
+        clicks.append({n: tuple(np.array(exact[n]) + 2.2 * (np.array(noisy[n]) - exact[n])) for n in noisy})
+    pinhole, fit = direct_fit(*clicks)
+    assert pinhole is None and fit.reason == "weak", fit
+    assert fit.pp_sigma_px <= 5.0 and fit.rms_px <= 2.5 and fit.pp_sigma_px * fit.rms_px > 5.0
+    assert fit.pp_sigma_px == pytest.approx(2.60, abs=0.05) and fit.rms_px == pytest.approx(2.11, abs=0.05)
+
+
+# ---------- SC9: un entero enorme ----------
+
+@pytest.mark.parametrize("key", ["f", "cx", "cy", "R", "C"])
+def test_sc9_a_huge_integer_in_the_camera_is_a_value_error(key, tmp_path):
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    p = tmp_path / "calib.json"
+    calib.save(p)
+    data = json.loads(p.read_text())
+    huge = 10 ** 400
+    if key == "R":
+        data["camera"]["R"][0][0] = huge
+    elif key == "C":
+        data["camera"]["C"][2] = huge
+    else:
+        data["camera"][key] = huge
+    p.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="camera"):
+        CourtCalibration.load(p)
+
+
 # ---------- SC12: punto de apoyo de los jugadores ----------
 
 _GRID = [(x, y) for x in np.linspace(0.5, 9.5, 7) for y in np.linspace(0.5, 19.5, 13)]
@@ -448,23 +568,7 @@ _GRID = [(x, y) for x in np.linspace(0.5, 9.5, 7) for y in np.linspace(0.5, 19.5
 
 @pytest.mark.parametrize(("cam_name", "shift"), CASES)
 def test_sc12_ground_position_is_not_worse(cam_name, shift):
-    cam = true_camera(cam_name, shift)
-    dets = {ankles: [(xy, PlayerDetection(bbox=player_bbox(cam, xy), conf=0.9,
-                                          keypoints=player_keypoints(cam, xy) if ankles else None))
-                     for xy in _GRID] for ankles in (True, False)}
-    delta = {ankles: [] for ankles in dets}
-    for seed in DEV_SEEDS:
-        fitted, _ = calibrate(cam, seed)
-        today, _ = calibrate(cam, seed, heights=False)
-        assert fitted.camera_fit.ok
-        for ankles, cases in dets.items():
-            means = []
-            for calib in (fitted, today):
-                pc = calib.camera()
-                got = [(xy, ground_position(det, calib, pc)) for xy, det in cases]
-                errs = [np.linalg.norm(g - np.array(xy)) for xy, g in got if g is not None]
-                assert len(errs) > 50
-                means.append(float(np.mean(errs)))
-            delta[ankles].append(means[0] - means[1])
-    for ankles, d in delta.items():  # la métrica del diseño: media de las semillas 0–4
-        assert float(np.mean(d)) <= 0.005, (ankles, d)
+    delta = ground_position_delta(true_camera(cam_name, shift), DEV_SEEDS, _GRID)
+    for ankles, rows in delta.items():  # la métrica del diseño: media de las semillas 0–4
+        assert all(r["n"] > 50 for r in rows)
+        assert float(np.mean([r["mean"] for r in rows])) <= 0.005, (ankles, rows)

@@ -365,19 +365,54 @@ def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float
 FIT_MIN_SV_RATIO = 1e-6  # σ_min/σ_max del jacobiano normalizado: por debajo, el ajuste de cámara no tiene rango
 FIT_MAX_RMS_PX = 2.5  # rms de reproyección de todos los clics
 FIT_MAX_PP_SIGMA_PX = 5.0  # incertidumbre (eje mayor) del punto principal; 2σ ≤ 10 px
+FIT_MAX_PP_SHIFT_PX = 6.0  # lo que puede moverse el punto principal al quitar un clic cualquiera
 
 
 @dataclass(frozen=True)
 class CameraFit:
     """Diagnóstico del ajuste de cámara con puntos de altura (T-047): no se persiste. `reason` es `""` si se acepta
-    o el de la primera comprobación que falla (`init`, `rank`, `pose`, `rms`, `weak`); `rms_px` y `pp_sigma_px` son
-    `nan` si no se llegan a calcular."""
+    o el de la primera comprobación que falla (`init`, `rank`, `pose`, `rms`, `weak`, `fragile`); `rms_px` y
+    `pp_sigma_px` son `nan` si no se llegan a calcular. `pp_loo_sigma_px` y `pp_shift_px` son los máximos, al quitar
+    cada clic, de la incertidumbre del punto principal y de lo que se mueve (`nan` si no se calculan, `inf` si al
+    quitar algún clic falta rango)."""
 
     ok: bool
     reason: str
     n_height: int
     rms_px: float = math.nan
     pp_sigma_px: float = math.nan
+    pp_loo_sigma_px: float = math.nan
+    pp_shift_px: float = math.nan
+
+
+def _has_rank(Jn: np.ndarray) -> bool:
+    """¿El jacobiano (columnas normalizadas) determina todos los parámetros?"""
+    sv = np.linalg.svd(Jn, compute_uv=False)
+    return len(sv) == Jn.shape[1] and bool(sv[-1] / sv[0] > FIT_MIN_SV_RATIO)
+
+
+def _pp_sigma(Jn: np.ndarray, norms: np.ndarray) -> float:
+    """Eje mayor de la incertidumbre del punto principal (px) con 1 px de ruido en los clics. `Jn` es el jacobiano
+    con las columnas divididas por `norms`. `inv`, nunca pseudoinversa: sólo vale tras comprobar el rango."""
+    cov = np.linalg.inv(Jn.T @ Jn) / np.outer(norms, norms)
+    return math.sqrt(max(float(np.linalg.eigvalsh(cov[1:3, 1:3])[-1]), 0.0))
+
+
+def _leave_one_out(Jn: np.ndarray, norms: np.ndarray, r: np.ndarray) -> tuple[float, float]:
+    """Máximos, al quitar cada clic (sus dos filas), de la incertidumbre del punto principal y de lo que se mueve
+    (px), con un paso lineal desde la solución, sin volver a llamar al solver. `(inf, inf)` si sin algún clic falta
+    rango."""
+    sigma = shift = 0.0
+    for i in range(len(r) // 2):
+        keep = np.ones(len(r), dtype=bool)
+        keep[2 * i:2 * i + 2] = False
+        A = Jn[keep]
+        if not _has_rank(A):
+            return math.inf, math.inf
+        step = -np.linalg.solve(A.T @ A, A.T @ r[keep]) / norms
+        sigma = max(sigma, _pp_sigma(A, norms))
+        shift = max(shift, float(np.linalg.norm(step[1:3])))
+    return sigma, shift
 
 
 def _pinhole(f: float, cx: float, cy: float, R, C) -> PinholeCamera:
@@ -392,7 +427,7 @@ def _fit_camera(H_court2img: np.ndarray, court_xyz: np.ndarray, image_uv: np.nda
                 image_size: tuple[int, int]) -> tuple[PinholeCamera | None, CameraFit]:
     """Ajusta a la vez focal, punto principal y pose (9 parámetros) con todos los clics, los del suelo y los de
     altura, por mínimos cuadrados en píxeles (T-047, ADR-040). Devuelve la cámara sólo si pasa la regla de
-    aceptación, en este orden: `init`, `rank`, `pose`, `rms`, `weak`."""
+    aceptación, en este orden: `init`, `rank`, `pose`, `rms`, `weak`, `fragile`."""
     from scipy.optimize import least_squares  # perezoso: court.py lo importa todo el análisis
     from scipy.spatial.transform import Rotation
 
@@ -428,22 +463,24 @@ def _fit_camera(H_court2img: np.ndarray, court_xyz: np.ndarray, image_uv: np.nda
     if not (np.isfinite(res.x).all() and np.isfinite(J).all() and (norms > 0).all()):
         return reject("rank")
     Jn = J / norms
-    sv = np.linalg.svd(Jn, compute_uv=False)
-    if len(sv) < len(p0) or not sv[-1] / sv[0] > FIT_MIN_SV_RATIO:
+    if not _has_rank(Jn):
         return reject("rank")
     f, cx, cy, R, C = unpack(res.x)
     if not (f > 0 and C[2] > 0 and (((X - C) @ R[2]) > 0).all()):
         return reject("pose")
-    ssr = float((residuals(res.x) ** 2).sum())
-    rms = math.sqrt(ssr / (2 * len(X) - len(p0)))
+    r = residuals(res.x)
+    rms = math.sqrt(float((r ** 2).sum()) / (2 * len(X) - len(p0)))
     if not rms <= FIT_MAX_RMS_PX:
         return reject("rms", rms_px=rms)
-    # covarianza con 1 px de ruido; `inv` (nunca pseudoinversa) y sólo tras comprobar el rango
-    cov = np.linalg.inv(Jn.T @ Jn) / np.outer(norms, norms)
-    sigma = math.sqrt(max(float(np.linalg.eigvalsh(cov[1:3, 1:3])[-1]), 0.0))
+    sigma = _pp_sigma(Jn, norms)
     if not sigma * max(1.0, rms) <= FIT_MAX_PP_SIGMA_PX:
         return reject("weak", rms_px=rms, pp_sigma_px=sigma)
-    return _pinhole(float(f), float(cx), float(cy), R, C), CameraFit(True, "", n_height, rms, sigma)
+    # sin redundancia el ajuste absorbe un clic malo y rms y σ salen bajos: hay que probar quitando cada clic
+    loo_sigma, shift = _leave_one_out(Jn, norms, r)
+    diag = {"rms_px": rms, "pp_sigma_px": sigma, "pp_loo_sigma_px": loo_sigma, "pp_shift_px": shift}
+    if not (loo_sigma * max(1.0, rms) <= FIT_MAX_PP_SIGMA_PX and shift <= FIT_MAX_PP_SHIFT_PX):
+        return reject("fragile", **diag)
+    return _pinhole(float(f), float(cx), float(cy), R, C), CameraFit(True, "", n_height, **diag)
 
 
 _CAMERA_FIT_REASONS = {
@@ -452,6 +489,8 @@ _CAMERA_FIT_REASONS = {
     "pose": "la cámara ajustada no es coherente (focal, altura o puntos detrás de ella)",
     "rms": f"los clics no encajan con una cámara (rms > {FIT_MAX_RMS_PX:g} px; ¿algún punto mal anotado?)",
     "weak": f"los puntos dejan el punto principal poco determinado (incertidumbre > {FIT_MAX_PP_SIGMA_PX:g} px)",
+    "fragile": "el resultado depende demasiado de un solo clic; revisa los clics o marca más puntos de altura "
+               "repartidos",
 }
 
 
@@ -466,7 +505,12 @@ def _load_camera(data) -> PinholeCamera:
         return ValueError(f"`camera` del calib.json no válida: {why}")
 
     def number(v) -> bool:
-        return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return False
+        try:
+            return math.isfinite(v)
+        except OverflowError:  # un entero que no cabe en un float
+            return False
 
     def vector(v) -> bool:
         return isinstance(v, list) and len(v) == 3 and all(number(c) for c in v)
@@ -658,7 +702,7 @@ class CourtCalibration:
                                  "calibra sin --distortion o sin puntos con altura")
             if image_size is None:
                 raise ValueError("Los puntos con altura necesitan image_size (centro de partida del ajuste)")
-        names =[n for n in image_points if n in REFERENCE_POINTS]
+        names = [n for n in image_points if n in REFERENCE_POINTS]
         unknown = set(image_points) - set(REFERENCE_POINTS)
         if unknown:
             raise ValueError(f"Puntos de referencia desconocidos: {sorted(unknown)}")

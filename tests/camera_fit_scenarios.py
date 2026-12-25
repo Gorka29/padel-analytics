@@ -26,8 +26,10 @@ from padel.court import (
     _fit_camera,
     fit_homography,
 )
-from padel.sim import Camera
+from padel.sim import Camera, player_bbox, player_keypoints
 from padel.tracking.ball import track_ball
+from padel.tracking.players import ground_position
+from padel.types import PlayerDetection
 
 REFERENCE_PATH = Path(__file__).parent / "data" / "camera_fit_main_ref.json"
 CAMERAS = {"default": Camera.default, "corner": Camera.corner}
@@ -37,8 +39,10 @@ N_GROUND = len(REFERENCE_POINTS)  # 12
 N_DRAW = 26  # 12 del suelo + 14 de altura
 
 
-def click_noise(seed: int) -> np.ndarray:
-    """Ruido de clics (px, sigma 1) de una semilla: siempre los 26, se vean o no."""
+def click_noise(seed: int | None) -> np.ndarray:
+    """Ruido de clics (px, sigma 1) de una semilla: siempre los 26, se vean o no. `None`: clics exactos."""
+    if seed is None:
+        return np.zeros((N_DRAW, 2))
     return np.random.default_rng(seed).normal(0.0, 1.0, (N_DRAW, 2))
 
 
@@ -68,9 +72,11 @@ def true_camera(name: str, shift: str) -> Camera:
     return shifted(CAMERAS[name](), *SHIFTS[shift])
 
 
-def height_clicks(cam: Camera, seed: int, names=None, dz: float = 0.0) -> dict[str, tuple[float, float]]:
+def height_clicks(cam: Camera, seed: int, names=None, dz: float = 0.0,
+                  bias: float = 0.0) -> dict[str, tuple[float, float]]:
     """Clics de los puntos de altura visibles (`names` restringe; el sorteo no cambia). Con `dz` la altura REAL de
-    cada punto es la nominal ± `dz` m (`default_rng([semilla, 47])`); la calibración sigue usando la nominal."""
+    cada punto es la nominal ± `dz` m (`default_rng([semilla, 47])`) y con `bias`, la nominal + `bias` m en todos; la
+    calibración sigue usando la nominal."""
     noise = click_noise(seed)
     delta = np.random.default_rng([seed, 47]).choice([-dz, dz], len(HEIGHT_POINTS)) if dz else None
     out = {}
@@ -78,6 +84,7 @@ def height_clicks(cam: Camera, seed: int, names=None, dz: float = 0.0) -> dict[s
         if names is not None and name not in names:
             continue
         x, y, z = xyz
+        z += bias
         if delta is not None:
             z += float(delta[i])
         uv = cam.project(np.array([x, y, z]))[0]
@@ -87,9 +94,9 @@ def height_clicks(cam: Camera, seed: int, names=None, dz: float = 0.0) -> dict[s
     return out
 
 
-def calibrate(cam: Camera, seed: int, heights: bool = True, names=None, dz: float = 0.0):
+def calibrate(cam: Camera, seed: int, heights: bool = True, names=None, dz: float = 0.0, bias: float = 0.0):
     """`(calibración, avisos)` con los clics de la semilla `seed`."""
-    hp = height_clicks(cam, seed, names, dz) if heights else None
+    hp = height_clicks(cam, seed, names, dz, bias) if heights else None
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         calib = CourtCalibration.from_points(ground_clicks(cam, seed), image_size=(cam.width, cam.height),
@@ -145,6 +152,29 @@ def bad_clicks(cam: Camera, seed: int, offset_px: float = 40.0):
     yield "izquierda-derecha", ground, {mirrored(n): uv for n, uv in height.items()}
 
 
+CORNERS = ("near_left", "near_right", "far_left", "far_right")
+
+
+def few_point_cases(cam: Camera, seed: int, ks=None, offset_px: float = 40.0):
+    """SC15: `(etiqueta, suelo, altura)` con pocos puntos y un solo clic desplazado `offset_px` (cada punto usado, 8
+    direcciones). Alturas: las `k` primeras de `default_rng([semilla, 48]).permutation(nº visibles)` sobre las
+    visibles (`ks` restringe `k`; por defecto de 1 a todas); suelo: las 4 esquinas o los 12."""
+    all_ground, all_height = ground_clicks(cam, seed), height_clicks(cam, seed)
+    visible_names = list(all_height)
+    order = np.random.default_rng([seed, 48]).permutation(len(visible_names))
+    for k in ks or range(1, len(visible_names) + 1):
+        chosen = {visible_names[i] for i in order[:k]}
+        height = {n: uv for n, uv in all_height.items() if n in chosen}
+        for ground in ({n: uv for n, uv in all_ground.items() if n in CORNERS}, all_ground):
+            for name in [*ground, *height]:
+                for d in range(8):
+                    a = d * np.pi / 4
+                    g, h = dict(ground), dict(height)
+                    target = g if name in g else h
+                    target[name] = (target[name][0] + offset_px * np.cos(a), target[name][1] + offset_px * np.sin(a))
+                    yield f"k={k} suelo={len(ground)} {name} dir {45 * d}", g, h
+
+
 def mirrored(name: str) -> str:
     return name.replace("left", "\0").replace("right", "left").replace("\0", "right")
 
@@ -158,6 +188,29 @@ def direct_fit(ground: dict, height: dict, size=(1280, 720)):
                      np.array([HEIGHT_POINTS[n] for n in height], float).reshape(-1, 3)])
     img = np.vstack([g_img, np.array(list(height.values()), float).reshape(-1, 2)])
     return _fit_camera(np.linalg.inv(H), xyz, img, size)
+
+
+def ground_position_delta(cam: Camera, seeds, grid) -> dict[bool, list[dict]]:
+    """SC12: punto de apoyo (`ground_position`) con la cámara ajustada frente a la de hoy, mismos clics, en los puntos
+    `grid`. Por `tobillos` (con o sin), una fila por semilla: `mean` y `max` = error de la ajustada − error de hoy (m),
+    `n` = puntos con posición en la ajustada."""
+    dets = {ankles: [(xy, PlayerDetection(bbox=player_bbox(cam, xy), conf=0.9,
+                                          keypoints=player_keypoints(cam, xy) if ankles else None))
+                     for xy in grid] for ankles in (True, False)}
+    out = {ankles: [] for ankles in dets}
+    for seed in seeds:
+        fitted, _ = calibrate(cam, seed)
+        today, _ = calibrate(cam, seed, heights=False)
+        assert fitted.camera_fit.ok, (seed, fitted.camera_fit)
+        for ankles, cases in dets.items():
+            errs = []
+            for calib in (fitted, today):
+                pc = calib.camera()
+                got = [(xy, ground_position(det, calib, pc)) for xy, det in cases]
+                errs.append([np.linalg.norm(g - np.array(xy)) for xy, g in got if g is not None])
+            out[ankles].append({"seed": seed, "n": len(errs[0]), "mean": float(np.mean(errs[0]) - np.mean(errs[1])),
+                                "max": float(np.max(errs[0]) - np.max(errs[1]))})
+    return out
 
 
 def platform_id() -> list[str]:
