@@ -829,7 +829,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cada celda) con detecciones de un detector real (cajas independientes de los keypoints) sobre vídeo con GT del pie.
   Si pasa en todas, siguen las tareas 6 y 7 del diseño de T-039 (keyword del tracker, `fuse_verdict` y B-02 sin empeorar
   IDF1 ni intercambios, con `b_y` = 20 y estimado).
-- [ ] T-047 — Punto principal y focal de la cámara con puntos de altura conocida, medido en `padel.sim` (deps: T-007, T-034)
+- [x] T-047 — Punto principal y focal de la cámara con puntos de altura conocida, medido en `padel.sim` (deps: T-007, T-034)
+  **Hecho (desarrollador, 2026-12-25; cifras en `docs/progress/T-047.md`):** ajuste C. Semillas 0–4: ninguna celda de
+  (a)–(c) incumple; semillas 100–159 a (+20, −15) px: 0 de 60 en cada cámara. Con las alturas a ±5 cm se rechaza 1 de 5
+  en `corner`. Sólo medido en simulación; la reserva 20–24 queda para QA y las alturas siguen sin verificar.
   **División (PO, groom del 2026-12-25, fila 22b).** Antes: «Intrínsecos de la cámara del club», `deps: T-007, T-100`.
   Como en T-037, se separa lo que se mide en simulación de lo que espera a la cámara. T-047 se queda con el método, en
   CPU y sin datos. El error con la cámara real pasa a T-296, al final de esta tarea. El criterio de abajo sustituye al
@@ -907,6 +910,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Pendiente de alta: T-296 — Punto principal y focal con la cámara real** (deps: T-047, T-100) #human #data. Sin casilla:
   le falta la clave de Jira. Conserva el criterio original: error del pie con la cámara real < 0,05 m de mediana en puntos
   medidos sobre la pista. No corre prisa, porque el club aún no tiene cámara.
+  **Pendiente de alta (desarrollador, 2026-12-25; ID y prioridad los confirma el PO): T-297 y T-298**, propuestas por el
+  diseño de T-047. Sin casilla: les falta la clave de Jira.
+  - **T-297 — Refinar por líneas una calibración con cámara ajustada** (deps: T-047, T-111). Hoy `refine_calibration` la
+    rechaza y hay que elegir entre refinar y usar puntos de altura. Reajustar a la vez homografía y cámara, o la pose con
+    la focal y el punto principal fijos. Criterio: en `padel.sim`, `Camera.default()` y `Camera.corner()` con el punto
+    principal a (+20, −15) px, el refinado devuelve `ok=True`, el error en el suelo no empeora frente a la calibración de
+    entrada y los eventos siguen cumpliendo los umbrales de T-047 (a); sin `pinhole`, salida bit a bit la de hoy.
+  - **T-298 — Alturas de la pista verificadas** (deps: T-047). Antes de T-296; puede ir dentro de ella. Criterio: cada
+    altura y posición de `HEIGHT_POINTS` (paredes, escalones, red y postes) queda con su fuente comprobada (reglamento FIP
+    o medida en la pista) o marcada como no verificada, y decidido si la herramienta admite alturas medidas por el usuario.
   **Histórico (antes de la división):**
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
