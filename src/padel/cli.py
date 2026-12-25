@@ -39,7 +39,7 @@
     padel bench points score --work DIR [--out cifras.json]
     Puntos en vídeo real con detector provisional: detecciones, calibración comprobada con las líneas, un corte por
     punto, hoja de revisión y su puntuación. Imprime sólo recuentos, SHA-256 y errores agregados. Código: 0 bien;
-    2 entrada u hoja no válida (no escribe nada); 3 calibración rechazada.
+    2 entrada u hoja no válida (no escribe nada); 3 pose sin alinear o calibración rechazada.
 
     padel profile MANIFEST --json OUT --md OUT                                         (T-265)
     Perfil acumulado por jugador a partir de varios informes. Código: 0 bien; 2 error de entrada o

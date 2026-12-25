@@ -14,6 +14,7 @@ import pytest
 from report_scenarios import recompute_attribution, report_text
 from video_fixtures import gen_coded_video, read_numbers, require_ffmpeg
 
+import padel.cli
 from padel.analytics.report import validate_report
 from padel.analytics.winners import UNATTRIBUTED_REASONS
 from padel.bench import points_real as real
@@ -161,6 +162,12 @@ def test_calib_exit_codes(tmp_path, monkeypatch, capsys, names, code):
     assert "service_near" in cap.out
     if code:
         assert "service_far" in cap.err
+
+
+def test_cli_help_names_both_causes_of_exit_3():
+    """`detections` (pose sin alinear) y `calib` (calibración rechazada) salen con 3: la ayuda nombra los dos."""
+    block = padel.cli.__doc__.split("padel bench points score", 1)[1].split("padel profile", 1)[0]
+    assert "3 pose sin alinear o calibración rechazada" in " ".join(block.split())
 
 
 def test_score_cli(tmp_path, capsys):
