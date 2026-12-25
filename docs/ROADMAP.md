@@ -1403,6 +1403,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (i) etiquetar un tramo de la cámara principal en CVAT según `CVAT_LABELING_SPEC.md`; (ii) derivarlas del mocap BVH
   proyectado con la calibración de la cámara. Sin etiquetas, T-134 no congela `PV-main@v1` ni mide en PadelVic. El
   vídeo ya está en `pc3080` con SHA-256 verificado (#209).
+  **Sprint 28 (PO, 2026-12-25): figura en el sprint esperando al usuario, y conserva `#human`.** Falta que elija (i) o (ii).
+  El PO recomienda (i), porque el mocap sólo cubre a un jugador, y etiquetar en la misma sesión la pelota (T-291). Nadie la
+  diseña ni la empieza antes: con la decisión escrita aquí, el PO completa el criterio medible y el usuario quita `#human`.
   Primer paso original (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
@@ -1732,6 +1735,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   preguntado ni usado RunPod. Espera a que el PO decida sobre los WASB; retomarla pide otro horario de `pc3080`.
   **Límite (revisión del PR #252, 2026-12-24):** v2 aprueba también a un predictor que promedia fotogramas vecinos (falla
   sólo `t=32` y `t=64`, 62/64); queda en el diario una PROPUESTA al PO de una versión de la prueba que lo rechace en CPU.
+  **Decisión del PO sobre los WASB (cierre del sprint 27, 2026-12-25): se queda en `[~]`.** No cambian el umbral (0,95) ni
+  los 500 pasos: las tiradas largas usan otro horizonte de la tasa y no miden un tope mayor. La v3 propuesta no se da de
+  alta ahora: haría más fiable un aprobado, pero no da ganador por sí sola. Primero se miden los puntos en vídeo real con el
+  detector provisional (T-294 y T-295); si el límite es la pelota, se retoman la v3 y la semilla 1.
     Alta con clave SCRUM-175 (PO, 2026-12-24). La propone el TL en el diseño de T-289 (R-d, 5371e24). Empieza cuando el PR de T-289 esté en `main`, porque usa
     su código y sus planes `fm-seed1-*`. No lleva T-289 en `deps` porque T-289 acabará `[~]` y la bloquearía.
     **Pareja actual** (PR #245, a1b35e8, `FM@v2`, semilla 0, `raw`, F1@8): `wasb@576x1024` (0,8930) y
@@ -3715,6 +3722,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sprint 20. No toca `src/padel/tracking/`, así que puede ir en paralelo con las demás. Orden: **T-281, T-279, T-245,
   T-250 y T-251**. T-245 va delante de las dos últimas porque mide un resultado que entra en la ADR-011 (T-180), y ellas
   mejoran una función apagada por defecto. Ninguna tiene clave hoy; con ella, entran en la siguiente ampliación.
+  **Plan del sprint 28 (PO, 2026-12-25):** ninguna de las cinco tiene clave, y no queda ninguna tarea elegible con casilla.
+  Orden nuevo: **T-294** primero (aprobada por el usuario; además de la clave necesita horario de `pc3080` y permitir
+  `#gpu`), y después las cinco en el orden de arriba. Con su clave, entran por ampliación del sprint 28.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de

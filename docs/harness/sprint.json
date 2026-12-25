@@ -1,11 +1,9 @@
 {
-  "id": 27,
-  "goal": "Resultados de B-03: qué detector de pelota va mejor y qué falta para elegirlo. T-289 (#gpu #data): primero el diseño y la parte de CPU (12g, 12d y RP5), después las autopruebas y la GPU en pc3080, con la segunda semilla de los dos mejores (tracknetv2bg@288x512 y wasb@288x512, a menos de 3 puntos de F1), y al final el informe, con las notas de FM de semilla 0 ya repuntuadas por T-290. Otro trabajo en RunPod para wasb@576x1024 sólo se envía si el usuario lo confirma. Al planificar (2026-12-23) entró sólo T-289 porque no había más elegibles: T-281, T-279, T-250 y T-251 (CPU) esperan su clave de Jira, que crea el usuario, y el resto esperaba a una persona o a otra tarea. Groom del 2026-12-24 (fila 22b): T-289 espera a una persona y entra T-030, reducida a su parte de CPU (interfaz Detector y paso de vídeo a detections.jsonl con detectores falsos). Ampliación del 2026-12-24, pedida por el usuario en el chat según el PO y sujeta a su HUMAN-DECISION en el PR #251: entra T-292 (autoprueba SC-GPU2 v2 sin saltos del clip, SC-GPU4 y semilla 1 de la pareja actual, wasb@576x1024 y tracknetv2bg@288x512, que sustituye a la nombrada arriba), con pc3080 a cualquier hora, también de madrugada, en el plazo de su criterio (e); RunPod sigue necesitando su confirmación con coste.",
-  "start": "2026-12-23",
-  "end": "2026-12-30",
+  "id": 28,
+  "goal": "Conseguir lo que falta del usuario para volver a tener trabajo. Al planificar (2026-12-25) no hay ninguna tarea elegible: todas las que tienen casilla abierta son #human o dependen de otra sin hacer. T-134 figura como tarea que espera a una persona, no como trabajo que se pueda empezar: conserva #human hasta que el usuario decida de dónde salen las etiquetas de jugadores de PadelVic. Está aquí para que el harness pida un groom y se aparque con aviso, en vez de cerrar sprints vacíos uno tras otro. Con su clave de Jira, que crea el usuario, entran por ampliación y en este orden: T-294 (puntos en un partido real de PT100 con detector provisional; necesita además horario de pc3080 y permitir #gpu), T-281, T-279 y T-245 (CPU, en paralelo) y T-250 y T-251 (CPU).",
+  "start": "2026-12-25",
+  "end": "2027-01-01",
   "tasks": [
-    "T-289",
-    "T-030",
-    "T-292"
+    "T-134"
   ]
 }
