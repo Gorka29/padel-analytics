@@ -989,6 +989,29 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   de ellos.
 - **Evidencia:** escenarios SC1–SC15 de `docs/designs/T-037.md` (con los tests r1–r3) y el diario `docs/progress/T-037.md`.
 
+## ADR-040 — Punto principal, focal y pose ajustados con puntos de altura conocida, opcionales y con rechazo (T-047)
+
+- **Estado:** aceptada (diseño T-047, 2026-12-25). Amplía ADR-005. (Si al integrar `main` el número está ocupado, se
+  renumera.)
+- **Contexto:** ADR-005 supone el punto principal en el centro de la imagen. Con (+20, −15) px de desplazamiento los botes
+  bajan a ~80 % y aparecen 61–94 falsos positivos en 80 golpes simulados. El suelo solo, un único plano, no permite
+  estimar a la vez focal y punto principal.
+- **Decisión:** `CourtCalibration.from_points` admite clics opcionales de altura conocida (parte alta de las paredes,
+  escalones y postes) y ajusta a la vez focal, punto principal y pose con todos los clics (9 parámetros, mínimos
+  cuadrados en píxeles). `camera()` usa los tres. La homografía del suelo no cambia. Una regla fija (rango, pose, rms ≤
+  2,5 px, incertidumbre del punto principal ≤ 5 px y, al quitar cualquier clic, incertidumbre ≤ 5 px y desplazamiento del
+  punto principal ≤ 6 px) decide si se usa; si no, aviso y cámara de ADR-005. La última condición se añadió en la revisión:
+  sin redundancia, el ajuste absorbía un clic a 40 px con rms bajo y dejaba el punto principal a más de 250 px.
+- **Alternativas descartadas:** ajustar sólo el punto principal, o tomar del ajuste sólo el punto principal (fallan en 1–8
+  y 2–17 de 60 semillas según la cámara y la sonda); contar puntos en vez de medir la incertidumbre; tablero de
+  calibración (exige acceso a la cámara); descartar la cámara al refinar por líneas (devuelve el fallo en silencio).
+- **Consecuencias:** `camera()` y la homografía se separan en el suelo hasta 0,14 m (`default`) y 0,21 m (`corner`) en el
+  peor punto. Una calibración con cámara ajustada no se refina por líneas todavía ni se combina con `k1 ≠ 0`. Las alturas
+  son las del simulador: el reglamento FIP está sin verificar. La regla protege de un clic malo, no de un error común a
+  todos: con las alturas 10 cm mal en el mismo sentido, o con una lente sin declarar, puede aceptar una cámara con 14–21 px de error.
+- **Cómo revertirla:** calibrar sin puntos de altura o quitar `camera` del `calib.json`: salidas idénticas a las de antes.
+- **Evidencia:** medidas y escenarios SC1–SC18 de `docs/designs/T-047.md`; sólo simulación. La cámara real, en T-296.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y

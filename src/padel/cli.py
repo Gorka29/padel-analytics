@@ -15,7 +15,9 @@
     Calibración sin pantalla: `frame` saca un fotograma y una plantilla con los puntos de referencia;
     se anotan sus píxeles (u, v) y `fit` escribe `calib.json` y una imagen de control. Con `--distortion`
     (≥ 6 puntos, cámaras gran angular) ajusta además el coeficiente radial `k1` y dibuja las líneas como
-    curvas (T-269). Código: 0 bien (con o sin avisos); 2 error de entrada (nada escrito).
+    curvas (T-269). Los puntos opcionales `height_points` (altura conocida, T-047) ajustan además el punto
+    principal, la focal y la pose de la cámara; si no bastan se avisa y no se usan. No se combinan con
+    `--distortion`. Código: 0 bien (con o sin avisos); 2 error de entrada (nada escrito).
 
     padel bench score --gt gt.jsonl --pred pred.jsonl --suite ball@v1 --dataset S0-synthetic@v1 \\
         --model mi-modelo --host pc3080 [--events-gt e.json --events-pred e.json] \\
@@ -225,7 +227,8 @@ def _calib_fit(a: argparse.Namespace) -> int:
         image = calibm.read_frame_png(a.frame)
         h, w, _ = image.shape
         points = calibm.load_points(a.points, (w, h))
-        calib, notes = calibm.fit_points(points, (w, h), distortion=a.distortion)
+        height_points = calibm.load_height_points(a.points, (w, h))
+        calib, notes = calibm.fit_points(points, (w, h), distortion=a.distortion, height_points=height_points)
         rendered = calibm.render_control(image, calib, points)
         corners = calibm.control_corners(calib)
         tmp_control = control.with_name(control.name + ".tmp")
@@ -260,6 +263,18 @@ def _calib_fit(a: argparse.Namespace) -> int:
         print(f"loo_error_px_plain={rf.loo_px_plain!r}")
         print(f"distorsión: con corrección {calib.reprojection_error_m * 100:.1f} cm / "
               f"sin corrección {rf.reproj_m_plain * 100:.1f} cm de error de reproyección")
+    cf = calib.camera_fit
+    if cf is not None:  # sólo si hubo puntos de altura (T-047)
+        print(f"camera_fit={'ok' if cf.ok else cf.reason}")
+        print(f"height_points_used={cf.n_height}")
+        print(f"pp_sigma_px={cf.pp_sigma_px!r}")
+        print(f"camera_rms_px={cf.rms_px!r}")
+        print(f"pp_loo_sigma_px={cf.pp_loo_sigma_px!r}")
+        print(f"pp_shift_px={cf.pp_shift_px!r}")
+        if calib.pinhole is not None:
+            K = calib.pinhole.K
+            print(f"principal_point={float(K[0, 2])!r},{float(K[1, 2])!r}")
+            print(f"focal_px={float(K[0, 0])!r}")
     for name, (u, v) in corners.items():
         print(f"corner {name} u={u!r} v={v!r}")
     print(f"≈ {calib.ground_error_1px_m * 100:.1f} cm con 1 px de error en los clics")
@@ -487,7 +502,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ct.add_argument("--control", help="imagen de control (por defecto <out>_control.png)")
     ct.add_argument("--distortion", action="store_true",
                     help="ajusta también la distorsión radial de la lente (k1; ≥ 6 puntos) y la guarda "
-                         "sólo si la validación dejando uno fuera mejora (T-269)")
+                         "sólo si la validación dejando uno fuera mejora (T-269); no se combina con puntos de altura")
     ct.set_defaults(func=_calib_fit)
     pf = sub.add_parser("profile", help="perfil acumulado por jugador a partir de varios informes (T-265)")
     pf.add_argument("manifest", help='JSON {"matches": [{"label", "report", "players"}]} (rutas relativas a él)')
