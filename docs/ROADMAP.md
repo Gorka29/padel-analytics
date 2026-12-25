@@ -845,43 +845,58 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   | `corner` | el verdadero | 100 % | 0,023 m | 98,1 % | 0 |
 
   Alcance: `padel calib fit` admite, además de los puntos del suelo, puntos opcionales de altura conocida (parte alta de
-  las paredes, con los escalones de las laterales, y postes de la red). Con ellos se estiman el punto principal y la focal, `calib.json` los guarda y
-  `camera()` los usa. La homografía del suelo no cambia. El TL cita la fuente de cada altura (reglamento FIP) y decide el
-  método. CPU pura, sin OpenCV en el núcleo y sin dependencias nuevas.
+  las paredes, con los escalones de las laterales, y postes de la red). Con ellos se estiman el punto principal y la focal
+  (y la pose, si el método la ajusta), `calib.json` los guarda y `camera()` los usa. La homografía del suelo no cambia. El
+  TL cita la fuente de cada altura (reglamento FIP) y decide el método. CPU pura, sin OpenCV en el núcleo y sin
+  dependencias nuevas.
   Criterio. Los golpes son los de la tabla, y cada caso se mide en `Camera.default()` y en `Camera.corner()`. **Puntos con
-  altura:** los que modela el simulador (`wall_height`) y caen dentro de la imagen, de estos 14: las 4 esquinas de los fondos
-  a 4 m; los escalones de las paredes laterales (y = 2 e y = 18, a 3 y a 4 m), y los 2 postes de la red (0,92 m). En `corner`
+  altura:** los que caen dentro de la imagen, de estos 14: las 4 esquinas de los fondos a 4 m y los escalones de las paredes
+  laterales (y = 2 e y = 18, a 3 y a 4 m), con las alturas que modela el simulador (`wall_height`), y los 2 postes de la red a
+  0,92 m. Esa altura es un supuesto: el simulador no modela postes, sólo la red a 0,88 m (`NET_HEIGHT`). En `corner`
   se ven los 14. En `default` se ven 8 con la cámara centrada o a (−20, +15) px, y 6 a (+20, −15). Clics con 1 px de ruido
   gaussiano en todos los puntos, los del suelo también; el diseño fija el orden del sorteo. Semillas de clics 0–4 para el
   desarrollador y **20–24 como reserva de QA**, que el desarrollador no mide (las 0–19 ya las usaron el PO o el revisor):
   (a) **Arregla el fallo.** Las dos cámaras, con el punto principal a (+20, −15) y a (−20, +15) px. En cada semilla: botes
   ≥ 95 %, error medio de bote ≤ 0,10 m, paredes ≥ 90 % y FP ≤ 4 en los 80 golpes, y punto principal a ≤ 10 px del
   verdadero. Control negativo: los mismos clics sin los puntos con altura no cumplen (FP > 4; el PO midió 61–94).
+  Además, porque 5 semillas no bastan para ver un método que falla a veces: con las semillas de clics 100–159, a (+20, −15)
+  px, incumplen algún umbral como mucho 2 de 60 en cada cámara. Lo mide el script versionado, fuera del gate, y el diario da
+  la cifra.
   (b) **No estropea una cámara centrada.** Las dos cámaras sin desplazar: los puntos se usan, sin el aviso de (c), y se
   cumplen los mismos umbrales de eventos en cada semilla.
   (c) **Si los puntos no bastan, lo dice y no los usa.** `Camera.default()` sólo con los dos postes, centrada y con los dos
   desplazamientos: el ajuste avisa con el motivo, conserva el centro de la imagen y `camera()` es idéntica a la de hoy en las
   10 semillas. Con sólo los postes, el punto principal sale con un error mediano de 15 px y máximo de 55 (20 semillas). La
   regla que lo decide se fija en el diseño antes de medir, y no usa la verdad del simulador.
-  **Punto de partida para el TL: el resultado depende del ajuste.** Sondas del PO sin versionar, semillas de clics 0–4, los
-  dos desplazamientos y los puntos de arriba. Con el **ajuste A** la homografía de los clics del suelo queda fija, sólo se
-  busca el punto principal que mejor reproyecta los puntos con altura, y la focal sale de la homografía en cada paso
-  (`camera_from_homography`). Con el **ajuste B** se ajustan a la vez focal, punto principal y pose con todos los clics; de
-  ahí sólo se toma el punto principal, y la focal vuelve a salir de la homografía:
+  **Punto de partida para el TL: el ajuste conjunto que conserva su focal y su pose (ajuste C).** Es el único de los tres medidos que
+  no falla en 60 semillas. Los tres dejan la homografía del suelo como sale de los clics:
+  - **A:** sólo busca el punto principal que mejor reproyecta los puntos con altura; la focal y la pose salen de la homografía
+    (`camera_from_homography`).
+  - **B:** ajusta a la vez focal, punto principal y pose con todos los clics, pero sólo usa el punto principal; la focal y la
+    pose vuelven a salir de la homografía.
+  - **C:** el mismo ajuste que B, y `camera()` usa también su focal y su pose.
 
-  | Cámara | Ajuste | Botes | Error de bote | Paredes | FP por semilla | Error del punto principal |
-  |---|---|---|---|---|---|---|
-  | `default` | A | ≥ 99,4 % | ≤ 0,034 m | ≥ 98,1 % | ≤ 2 | 1,8–4,7 px |
-  | `default` | B | ≥ 99,4 % | ≤ 0,035 m | ≥ 98,1 % | ≤ 3 | 0,4–2,9 px |
-  | `corner` | A | ≥ 98,8 % | ≤ 0,050 m | ≥ 96,2 % | ≤ 2 | 1,3–7,4 px |
-  | `corner` | B | ≥ 98,1 % | ≤ 0,052 m | ≥ 93,4 % | **6** en la semilla 3; 0 en el resto | 1,9–4,4 px |
+  Semillas que incumplen algún umbral de (a), con el punto principal a (+20, −15) px. Son dos sondas sin versionar con
+  distinto sorteo: la del PO (semillas de clics 2000–2059) y la del revisor del PR 255 (1000–1059):
 
-  A cumple (a) y B no, aunque B acierta más el punto principal: el revisor del PR 255 vio lo mismo con otro sorteo (7 FP en la
-  semilla 3). Con la cámara centrada, A también cumple (b). El TL puede elegir otro método si cumple los umbrales.
+  | Cámara | Ajuste | Fallan (PO) | Fallan (revisor) | Peor FP (PO / revisor) |
+  |---|---|---|---|---|
+  | `corner` | A | 8 de 60 | 8 de 60 | 10 / 5 |
+  | `corner` | B | 17 de 60 | 16 de 60 | 38 / 19 |
+  | `corner` | C | **0 de 60** | **0 de 60** | 3 / 2 |
+  | `default` | A | 4 de 60 | 1 de 60 | 12 / 11 |
+  | `default` | B | 4 de 60 | 2 de 60 | 12 / 11 |
+  | `default` | C | **0 de 60** | **0 de 60** | 2 / 2 |
+
+  Los ajustes A y C cumplen (a) y (b) en las semillas 0–4 de las dos cámaras, así que esas semillas no los distinguen: en
+  `corner`, A falla en 8 de 60, por FP o por dejar el punto principal a más de 10 px. El PO también midió el ajuste C a
+  (−20, +15) px y con la cámara centrada: 0 de 60 en las dos cámaras. Su coste es que `camera()` y la homografía se separan
+  algo más en el suelo: hasta 0,21 m en el peor punto de la pista y la peor semilla, frente a 0,11 m con A. El TL comprueba
+  en el diseño qué código mezcla las dos. Puede elegir otro método si cumple los umbrales.
   (d) **Sin puntos con altura, nada cambia:** `calib.json` antiguos y calibraciones sin esos puntos dan salidas idénticas bit a
   bit, y los tests existentes de calibración, jugadores y pelota siguen en verde sin tocarlos.
-  (e) Guardar y volver a cargar conserva el punto principal, la focal y la salida de `camera()`. Con `k1 ≠ 0` (T-269), pedir
-  puntos con altura da un error con causa: combinarlos queda fuera.
+  (e) Guardar y volver a cargar conserva el punto principal, la focal, la pose si se ajusta y la salida de `camera()`.
+  Con `k1 ≠ 0` (T-269), pedir puntos con altura da un error con causa: combinarlos queda fuera.
   (f) El diario da, sin umbral, la tabla de (a) con un error de 2 y de 5 cm en las alturas, porque las de una pista real
   pueden no ser las nominales. Tests nuevos < 20 s en el gate; la medida completa va en un script versionado.
   Límite declarado: si en la imagen no caben bastantes puntos con altura (por ejemplo, sólo los postes) y el punto principal
