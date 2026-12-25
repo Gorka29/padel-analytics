@@ -3737,7 +3737,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del sprint, detrás de T-300 (depende de ella), y entra en el siguiente plan o ampliación. Épica: F2 (SCRUM-8).
   **Prioridad máxima (PO, 2026-12-25, decisión del usuario en el chat):** textual: «Quiero que se le de maxima prioridad
   al detector de saques». T-300 es la prioridad máxima del sprint 28: va la primera en `sprint.tasks` y es la primera
-  que coge el bucle (con `--allow data`), por delante de T-047 y T-294. No cambia ningún criterio ni umbral.
+  que coge el bucle (con `--allow data`). Es también la única tarea abierta del sprint que el equipo puede empezar: T-134
+  espera a una persona, y T-047 y T-294 ya están hechas. No cambia ningún criterio ni umbral.
   **Motivo (cualitativo, de una comparación provisional del orquestador):** frente a las primeras marcas del usuario
   (minutos 0:00–10:37 de `FinalM_1`), los puntos de T-294 (con detector provisional, `tracknetv2bg@288x512`, semilla 0;
   B-03 sin ganador; jugadores de las etiquetas, no del detector) dejan puntos sin encontrar, parten otros en dos, abren
@@ -3767,6 +3768,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   etiquetas de pose de PT100, como en T-294 (b): toda cifra real de las dos tareas se presenta como «jugadores de las
   etiquetas, no del detector» y no como la del sistema completo. CPU pura: ni `pc3080` ni RunPod.
 - [ ] T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo, medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario (deps: T-022, T-026, T-263, T-294) #data
+    **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
+    «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-300` no los
+    enseña). Obligan a esta tarea y mandan sobre este resumen:
+    - Tramos: las marcas con «inicio» hasta 10:37 sirven sólo para ajustar, nunca para medir; se mide con las posteriores
+      y nada se ajusta con el tramo de medir.
+    - Licencia: ni el vídeo, ni fotogramas, ni cortes, ni `detections.jsonl`, ni el fichero de marcas van al repo, a un PR
+      ni a la nube, y ningún agente los abre ni vuelca: los lee el código, y al repo sólo van código, formato, SHA-256 y
+      cifras agregadas. CPU pura: ni `pc3080` ni RunPod.
+    - Cifras reales: siempre como «jugadores de las etiquetas, no del detector», nunca como las del sistema completo.
     Saque = instante del impacto que pone la pelota en juego. Evidencia principal, los jugadores: el que saca detrás de
     su línea de fondo, su compañero cerca de la red, los rivales esperando en su mitad, quietud previa; apoyo opcional,
     la pelota (bote previo y golpe). Módulo nuevo en `src/padel/analytics/`; no cambia la salida por defecto de
@@ -3808,6 +3818,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     regla.
     Informe en `docs/progress/T-300.md` con las cifras de (a)–(f), el número de marcas usadas y el SHA-256 del fichero.
 - [ ] T-301 — Puntos a partir de los saques: un punto entre dos saques consecutivos, con su fin buscado dentro del tramo, y cortes nuevos medidos contra las marcas del usuario (deps: T-300, T-022, T-026, T-264, T-294) #data
+    **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
+    «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-301` no los
+    enseña). Obligan a esta tarea y mandan sobre este resumen:
+    - Tramos: las marcas con «inicio» hasta 10:37 sirven sólo para ajustar, nunca para medir; se mide con las posteriores
+      y nada se ajusta con el tramo de medir.
+    - Licencia: ni el vídeo, ni fotogramas, ni cortes, ni `detections.jsonl`, ni el fichero de marcas van al repo, a un PR
+      ni a la nube, y ningún agente los abre ni vuelca: los lee el código, y al repo sólo van código, formato, SHA-256 y
+      cifras agregadas. CPU pura: ni `pc3080` ni RunPod.
+    - Cifras reales: siempre como «jugadores de las etiquetas, no del detector», nunca como las del sistema completo.
     Cada saque de T-300 (el primero de cada punto) abre un punto; el fin se busca entre ese saque y el siguiente con los
     eventos de pelota y la parada de los jugadores, y la mitad ganadora sale de T-022 cuando haya evidencia. Se regeneran
     puntos y cortes de `FinalM_1` con `plan_clips` de T-264 y el margen de T-294.
