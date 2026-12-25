@@ -13,21 +13,34 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+from scipy.ndimage import map_coordinates, median_filter
+
+from padel.bench import pt100
 from padel.bench.b03_range import sha256_file
 from padel.bench.b03_result import read_candidates
 from padel.bench.pt100 import N_KEYPOINTS, frame_index
+from padel.court import SERVICE_Y_FAR, SERVICE_Y_NEAR, CourtCalibration
 from padel.detection.ball_select import select_raw
 from padel.detection.detect import detect_video
 from padel.detections_io import read_detections
 from padel.types import BallDetection, PlayerDetection
+from padel.video import VideoReader
 
 CONFIG_SCHEMA = "padel.points_config/1"
 DETECTIONS_NAME = "detections.jsonl"
+CALIB_NAME, CALIB_REPORT_NAME = "calib.json", "calib_report.json"
 PLAYERS_NOTE = "etiquetas de pose de PT100 (verdad, no detección)"
+GROUPS = ("service_near", "service_far", "center_near", "center_far")
+ALONG_STEP_M = 0.02  # muestreo a lo largo de cada tramo para su perfil medio
 
 
 class InputError(RuntimeError):
     """Una entrada no es la fijada o la salida no la cumple: código 2 y no se escribe nada."""
+
+
+class CalibRejected(RuntimeError):
+    """La calibración no cumple la regla de D4: código 3 y no se escribe `calib.json`."""
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -123,3 +136,193 @@ def run_detections(cfg: dict[str, Any], work: str | Path) -> dict[str, int]:
     return {"records": len(frames), "players": sum(len(f.players) for f in frames),
             "frames_without_players": sum(not f.players for f in frames),
             "frames_with_ball": sum(f.ball is not None for f in frames)}
+
+
+# ------------------------------------------------------------------------------------------ calibración (D4)
+def painted_segments(c: dict[str, Any]) -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray, float]]:
+    """`(grupo, p0, p1, normal, alcance)` en metros: las dos líneas de saque y la central, en tramos."""
+    step = c["segment_m"]
+
+    def cut(lo: float, hi: float) -> list[tuple[float, float]]:
+        return [(lo + k * step, lo + (k + 1) * step) for k in range(round((hi - lo) / step))]
+
+    out = []
+    for group, y in (("service_near", SERVICE_Y_NEAR), ("service_far", SERVICE_Y_FAR)):
+        for lo, hi in c["service_x_ranges"]:
+            out += [(group, np.array([a, y]), np.array([b, y]), np.array([0.0, 1.0]), c["service_reach_m"])
+                    for a, b in cut(lo, hi)]
+    for group in ("center_near", "center_far"):
+        lo, hi = c[f"{group}_y_range"]
+        out += [(group, np.array([5.0, a]), np.array([5.0, b]), np.array([1.0, 0.0]), c["center_reach_m"])
+                for a, b in cut(lo, hi)]
+    return out
+
+
+def _measure_segment(gray: np.ndarray, calib: CourtCalibration, p0: np.ndarray, p1: np.ndarray, normal: np.ndarray,
+                     reach: float, c: dict[str, Any]) -> tuple[float, float] | None:
+    """`(error con signo en m, error en px)` del tramo, o `None` si su perfil no da una línea clara."""
+    step = c["profile_step_m"]
+    k = round(reach / step)
+    offsets = np.arange(-k, k + 1) * step
+    length = float(np.linalg.norm(p1 - p0))
+    n_along = max(round(length / ALONG_STEP_M), 1)
+    along = p0 + ((np.arange(n_along) + 0.5) / n_along)[:, None] * (p1 - p0)
+    uv = calib.to_image((along[None] + offsets[:, None, None] * normal).reshape(-1, 2))
+    h, w = gray.shape
+    if not (np.isfinite(uv).all() and (uv >= 0).all() and (uv <= [w - 1, h - 1]).all()):
+        return None
+    values = map_coordinates(gray, [uv[:, 1], uv[:, 0]], order=1, output=np.float64)
+    profile = values.reshape(len(offsets), n_along).mean(axis=1)
+    size = 2 * round(c["background_window_m"] / step / 2) + 1
+    rest = profile - median_filter(profile, size=size)
+    mad = float(np.median(np.abs(rest - np.median(rest))))
+    peak = int(np.argmax(rest))
+    if rest[peak] <= max(c["min_contrast"], c["mad_factor"] * 1.4826 * mad):
+        return None
+    away = np.abs(offsets - offsets[peak]) > c["second_peak_dist_m"]
+    if (rest[away] > c["second_peak_ratio"] * rest[peak]).any():
+        return None
+    mid = (p0 + p1) / 2.0
+    at_peak = calib.to_image(np.array([mid + offsets[peak] * normal, mid + (offsets[peak] + step) * normal]))
+    px_per_m = float(np.linalg.norm(at_peak[1] - at_peak[0])) / step
+    near = np.abs(offsets - offsets[peak]) <= max(c["centroid_window_m"], c["centroid_window_px"] / px_per_m)
+    weights = np.clip(rest[near], 0.0, None)
+    error = float((weights * offsets[near]).sum() / weights.sum())
+    ends = calib.to_image(np.array([mid, mid + error * normal]))
+    return error, float(np.linalg.norm(ends[1] - ends[0]))
+
+
+def measure_painted_lines(gray: np.ndarray, calib: CourtCalibration, c: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Por grupo (mitad y línea): tramos, mediana con signo y mediana, p90 y máximo del error en cm y en px."""
+    segments = painted_segments(c)
+    found: dict[str, list[tuple[float, float]]] = {g: [] for g in GROUPS}
+    total = dict.fromkeys(GROUPS, 0)
+    for group, p0, p1, normal, reach in segments:
+        total[group] += 1
+        got = _measure_segment(gray, calib, p0, p1, normal, reach, c)
+        if got is not None:
+            found[group].append(got)
+    out = {}
+    for group in GROUPS:
+        errors = np.array(found[group]).reshape(-1, 2)
+        stats: dict[str, Any] = {"n_segments": total[group], "n_measured": len(errors),
+                                 "valid": len(errors) >= c["min_segment_fraction"] * total[group]}
+        for unit, values in (("cm", 100.0 * np.abs(errors[:, 0])), ("px", errors[:, 1])):
+            for name, fn in (("median", np.median), ("p90", lambda v: np.percentile(v, 90)), ("max", np.max)):
+                stats[f"{name}_{unit}"] = float(fn(values)) if len(values) else None
+        stats["signed_median_m"] = float(np.median(errors[:, 0])) if len(errors) else None
+        out[group] = stats
+    return out
+
+
+def _median_image(images: Sequence[np.ndarray]) -> np.ndarray:
+    return np.median(np.stack(images), axis=0).astype(np.float32)
+
+
+def _failing(stats: dict[str, dict], tolerance: float) -> list[str]:
+    """Grupos sin medida válida o con |mediana| sobre la tolerancia."""
+    return [g for g in GROUPS if not stats[g]["valid"] or abs(stats[g]["signed_median_m"]) > tolerance]
+
+
+def _align(start: CourtCalibration, fit: dict[str, dict]) -> tuple[CourtCalibration, dict[str, float]]:
+    """`x' = x + tx`, `y' = s·y + b` para que las dos líneas de saque medidas caigan en su sitio."""
+    near, far = (fit[g]["signed_median_m"] for g in ("service_near", "service_far"))
+    s = (SERVICE_Y_FAR - SERVICE_Y_NEAR) / (SERVICE_Y_FAR - SERVICE_Y_NEAR + far - near)
+    b = SERVICE_Y_NEAR - s * (SERVICE_Y_NEAR + near)
+    tx = -(fit["center_near"]["signed_median_m"] + fit["center_far"]["signed_median_m"]) / 2.0
+    A = np.array([[1.0, 0.0, tx], [0.0, s, b], [0.0, 0.0, 1.0]])
+    aligned = CourtCalibration(A @ start.H_img2court, image_size=start.image_size, k1=start.k1)
+    return aligned, {"s": s, "b": b, "tx": tx}
+
+
+def calibrate(images: Sequence[np.ndarray], start: CourtCalibration, c: dict[str, Any],
+              *, align: bool = True) -> tuple[CourtCalibration | None, dict[str, Any]]:
+    """Regla de D4 sobre los fotogramas en gris (en orden): los pares ajustan y los impares comprueban.
+
+    Devuelve `(calibración, informe)`; `None` si se rechaza, con el motivo en `informe["reason"]`. Con `align=False`
+    (clics de `padel calib`) la de entrada sólo se mide."""
+    tol = c["tolerance_m"]
+    fit_images, check_images = images[0::2], images[1::2]
+    check = _median_image(check_images)
+    before = measure_painted_lines(check, start, c)
+    report: dict[str, Any] = {"decision": "rejected", "reason": None, "tolerance_m": tol, "before": before,
+                              "after": None, "thirds": None, "correction": None}
+
+    def reject(reason: str) -> tuple[None, dict[str, Any]]:
+        report["reason"] = reason
+        return None, report
+
+    invalid = [g for g in GROUPS if not before[g]["valid"]]
+    if invalid:
+        return reject(f"menos tramos medidos de los necesarios en {', '.join(invalid)}")
+    final, decision, after = start, "pt100" if align else "padel_calib", before
+    if _failing(before, tol):
+        if not align:
+            return reject(f"sobre {tol} m en {', '.join(_failing(before, tol))}")
+        fit = measure_painted_lines(_median_image(fit_images), start, c)
+        invalid = [g for g in GROUPS if not fit[g]["valid"]]
+        if invalid:
+            return reject(f"menos tramos medidos de los necesarios al ajustar en {', '.join(invalid)}")
+        final, report["correction"] = _align(start, fit)
+        lo, hi = c["scale_range"]
+        if not lo <= report["correction"]["s"] <= hi:
+            return reject(f"escala {report['correction']['s']:.4f} fuera de [{lo}, {hi}]")
+        decision, after = "pt100_aligned", measure_painted_lines(check, final, c)
+        report["after"] = after
+        if _failing(after, tol):
+            return reject(f"tras corregir siguen sobre {tol} m: {', '.join(_failing(after, tol))}")
+    report["after"] = after
+    thirds = [measure_painted_lines(_median_image([check_images[i] for i in part]), final, c)
+              for part in np.array_split(np.arange(len(check_images)), 3)]
+    report["thirds"] = {g: [t[g]["signed_median_m"] for t in thirds] for g in GROUPS}
+    moved = [g for g in GROUPS
+             if not all(t[g]["valid"] for t in thirds) or np.ptp(report["thirds"][g]) > c["thirds_tolerance_m"]]
+    if moved:
+        return reject(f"la medida cambia entre tercios del partido (¿la cámara se movió?): {', '.join(moved)}")
+    report["decision"] = decision
+    return final, report
+
+
+def read_gray_frames(video: str | Path, indices: Sequence[int]) -> list[np.ndarray]:
+    """Los fotogramas `indices` (crecientes) en gris uint8, en una sola pasada."""
+    wanted = set(indices)
+    out: list[np.ndarray] = []
+    with VideoReader(video) as reader:
+        for frame in reader:
+            if frame.index in wanted:
+                rgb = frame.image.astype(np.float32)
+                out.append(np.rint(rgb @ np.array([0.299, 0.587, 0.114], np.float32)).astype(np.uint8))
+                if len(out) == len(wanted):
+                    break
+    if len(out) != len(wanted):
+        raise InputError(f"el vídeo no tiene todos los fotogramas pedidos ({len(out)} de {len(wanted)})")
+    return out
+
+
+def run_calib(cfg: dict[str, Any], work: str | Path, start_path: str | Path | None = None) -> dict[str, Any]:
+    """Escribe `work/calib_report.json` siempre y `work/calib.json` sólo si cumple D4 (`CalibRejected` si no)."""
+    work = Path(work)
+    c, video = cfg["calib"], cfg["video"]
+    check_sha(work / video["file"], video["sha256"], "el vídeo")
+    if start_path is None:
+        for key, what in (("homography", "la homografía"), ("pose", "las etiquetas de pose")):
+            check_sha(cfg[key]["path"], cfg[key]["sha256"], what)
+        clip = pt100.load_clip(cfg["homography"]["path"], cfg["pose"]["path"], cfg["video"]["file"])
+        start = pt100.calibration(clip, b_y=c["b_y"])
+    else:
+        start = CourtCalibration.load(start_path)
+    if list(start.image_size or ()) != video["image_size"]:
+        raise InputError(f"la calibración es de {start.image_size} y el vídeo de {video['image_size']}")
+    indices = [int(i) for i in np.rint(np.linspace(c["first_frame"], video["frames"] - 1, c["n_frames"]))]
+    final, report = calibrate(read_gray_frames(work / video["file"], indices), start, c, align=start_path is None)
+    (work / CALIB_REPORT_NAME).write_text(json.dumps(report, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+    out = work / CALIB_NAME
+    out.unlink(missing_ok=True)
+    if final is None:
+        raise CalibRejected(report["reason"])
+    tmp = out.with_suffix(".tmp")
+    final.save(tmp)
+    doc = {**json.loads(tmp.read_text()), "source": report["decision"]}
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
+    return report
