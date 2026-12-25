@@ -284,3 +284,119 @@ def read_sheet(folder: str | Path) -> Sheet:
     if errors:
         raise SheetError(errors)
     return Sheet(doc, marks, undetected)
+
+
+# ------------------------------------------------------------------------------------------ puntuación
+Z95 = 1.959963984540054
+
+
+class InvariantError(RuntimeError):
+    """Los totales no casan: TP + FP ≠ cortes o TP + FN ≠ puntos reales (error del código, no de la hoja)."""
+
+
+def wilson(k: int, n: int) -> tuple[float, float] | None:
+    """IC95 de Wilson de `k` éxitos en `n`; `None` con `n = 0`."""
+    if n == 0:
+        return None
+    p, z2 = k / n, Z95 * Z95
+    denom = 1 + z2 / n
+    centre = (p + z2 / (2 * n)) / denom
+    half = Z95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denom
+    return max(centre - half, 0.0), min(centre + half, 1.0)
+
+
+def _metric(k: int, n: int) -> dict[str, Any]:
+    ci = wilson(k, n)
+    return {"num": k, "den": n, "value": k / n if n else None, "ci95": None if ci is None else list(ci)}
+
+
+def _f1(precision: dict[str, Any], recall: dict[str, Any]) -> float | None:
+    p, r = precision["value"], recall["value"]
+    if p is None or r is None:
+        return None
+    return 2 * p * r / (p + r) if p + r else 0.0
+
+
+def _points_in(mark: Mark) -> int:
+    """Puntos reales que cuentan en el corte."""
+    if mark.verdicts & {"no_es_punto", "repetido"}:
+        return 0
+    return mark.n if mark.n is not None else 1
+
+
+def _tally(marks: list[Mark], undetected: int, strict: bool) -> tuple[int, int, int]:
+    """`(TP, FP, FN)`. En la estricta, un corte con los bordes mal o varios puntos es FP y sus puntos, FN."""
+    tp = fp = 0
+    fn = undetected
+    for mark in marks:
+        n = _points_in(mark)
+        demoted = strict and bool(mark.verdicts & {"inicio_desplazado", "fin_desplazado", "varios_puntos"})
+        if n == 0:
+            fp += 1
+        elif demoted:
+            fp += 1
+            fn += n
+        else:
+            tp += 1
+            fn += n - 1
+    return tp, fp, fn
+
+
+def score_sheet(sheet: Sheet) -> dict[str, Any]:
+    """Cifras de (e) de una hoja ya validada por `read_sheet`. `classes` da la clase de cada corte (para T-295)."""
+    points = sheet.doc["points"]
+    marks = [sheet.marks[p["id"]] for p in points]
+    n_clips = len(points)
+    n_real = sheet.undetected + sum(_points_in(m) for m in marks)
+    out: dict[str, Any] = {"label": sheet.doc["label"], "n_clips": n_clips, "n_real": n_real}
+    for key, strict in (("normal", False), ("strict", True)):
+        tp, fp, fn = _tally(marks, sheet.undetected, strict)
+        if tp + fp != n_clips or tp + fn != n_real:
+            raise InvariantError(f"{key}: TP {tp} + FP {fp} frente a {n_clips} cortes; TP + FN {fn} frente a "
+                                 f"{n_real} puntos")
+        precision, recall = _metric(tp, tp + fp), _metric(tp, tp + fn)
+        out[key] = {"tp": tp, "fp": fp, "fn": fn, "precision": precision, "recall": recall,
+                    "f1": _f1(precision, recall)}
+
+    out["classes"] = {
+        p["id"]: {key: "tp" if _tally([m], 0, strict)[0] else "fp"
+                  for key, strict in (("normal", False), ("strict", True))}
+        for p, m in zip(points, marks, strict=True)}
+
+    hits = [(p, m) for p, m in zip(points, marks, strict=True) if _points_in(m)]
+    emitted = [m for p, m in hits if p["winner_half"] != UNKNOWN]
+    correct = sum(not m.verdicts & {"ganador_mal", "varios_puntos"} for m in emitted)
+    tp = out["normal"]["tp"]
+    precision, recall = _metric(correct, len(emitted)), _metric(correct, tp + out["normal"]["fn"])
+    out["winner"] = {"tp": tp, "emitted": len(emitted), "correct": correct, "unknown": tp - len(emitted),
+                     "unknown_pct": _metric(tp - len(emitted), tp), "precision": precision, "recall": recall,
+                     "f1": _f1(precision, recall)}
+    return out
+
+
+def _fmt(x: float) -> str:
+    return f"{x:.4f}".replace(".", ",")
+
+
+def _fmt_metric(m: dict[str, Any]) -> str:
+    if m["value"] is None:
+        return f"no medible ({m['num']}/{m['den']})"
+    return f"{_fmt(m['value'])} ({m['num']}/{m['den']}, IC95 {_fmt(m['ci95'][0])}-{_fmt(m['ci95'][1])})"
+
+
+def _fmt_f1(f1: float | None) -> str:
+    return "no medible" if f1 is None else _fmt(f1)
+
+
+def format_score(score: dict[str, Any]) -> list[str]:
+    """Líneas con la etiqueta y las cifras agregadas (sin nada por punto)."""
+    lines = [score["label"], f"cortes: {score['n_clips']}; puntos reales: {score['n_real']}"]
+    for key, name in (("normal", "puntos"), ("strict", "puntos (estricta)")):
+        v = score[key]
+        lines.append(f"{name}: TP {v['tp']}, FP {v['fp']}, FN {v['fn']}; acierta {_fmt_metric(v['precision'])}; "
+                     f"encuentra {_fmt_metric(v['recall'])}; F1 {_fmt_f1(v['f1'])}")
+    w = score["winner"]
+    lines.append(f"ganador: emitidos {w['emitted']}, correctos {w['correct']}; desconocido "
+                 f"{_fmt_metric(w['unknown_pct'])}; acierta {_fmt_metric(w['precision'])}; encuentra "
+                 f"{_fmt_metric(w['recall'])}; F1 {_fmt_f1(w['f1'])}")
+    return lines

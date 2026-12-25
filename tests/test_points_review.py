@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
+import random
 from pathlib import Path
 
 import pytest
@@ -201,3 +203,146 @@ def test_sc3_not_utf8(tmp_path):
     folder = sheet(tmp_path, WIN4, OK)
     (folder / pr.MISSED_NAME).write_bytes("inicio;nota\n1:00;acción\n".encode("latin-1"))
     assert [f for f, _, _ in errors_of(folder)] == [pr.MISSED_NAME]
+
+
+# ------------------------------------------------------------------------------------------ SC1, SC2, SC5, SC6
+def counts(v: dict) -> tuple[int, int, int]:
+    return v["tp"], v["fp"], v["fn"]
+
+
+def ratio(m: dict) -> tuple[int, int]:
+    return m["num"], m["den"]
+
+
+def check_sheet_e(score: dict) -> None:
+    """Las cifras de la hoja obligatoria de (e), exactas."""
+    normal, strict, win = score["normal"], score["strict"], score["winner"]
+    assert counts(normal) == (4, 2, 2) and counts(strict) == (2, 4, 4)
+    for key in ("precision", "recall"):
+        assert ratio(normal[key]) == (4, 6) and ratio(strict[key]) == (2, 6)
+    assert normal["f1"] == pytest.approx(4 / 6) and strict["f1"] == pytest.approx(2 / 6)
+    assert (win["emitted"], win["correct"], win["unknown"], win["tp"]) == (4, 2, 0, 4)
+    assert ratio(win["precision"]) == (2, 4) and ratio(win["recall"]) == (2, 6)
+    assert win["f1"] == pytest.approx(0.4)
+    assert (score["n_clips"], score["n_real"], score["label"]) == (6, 6, LABEL)
+
+
+def test_sc1_mandatory_sheet(tmp_path):
+    score = pr.score_sheet(pr.read_sheet(sheet(tmp_path, WINNERS_E, MARKS_E, MISSED_E)))
+    check_sheet_e(score)
+    assert score["classes"]["p003"] == {"normal": "tp", "strict": "fp"}
+    assert score["classes"]["p006"] == {"normal": "tp", "strict": "tp"}
+    assert score["classes"]["p004"] == {"normal": "fp", "strict": "fp"}
+
+
+def test_sc2_unknown_winner(tmp_path):
+    marks = {"p001": ("bien",), "p002": ("bien",), "p003": ("bien",), "p004": ("no_es_punto",)}
+    winners = ["cercana", "lejana", "desconocido", "desconocido"]
+    win = pr.score_sheet(pr.read_sheet(sheet(tmp_path, winners, marks)))["winner"]
+    assert (win["tp"], win["emitted"], win["unknown"]) == (3, 2, 1)
+    assert ratio(win["unknown_pct"]) == (1, 3)
+    assert ratio(win["precision"]) == (2, 2) and ratio(win["recall"]) == (2, 3)
+    assert win["f1"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("k, n, lo, hi", [(4, 6, 0.3000, 0.9032), (0, 5, 0.0, 0.4345), (5, 5, 0.5655, 1.0)])
+def test_sc5_wilson(k, n, lo, hi):
+    got = pr.wilson(k, n)
+    assert got == pytest.approx((lo, hi), abs=1e-4)
+    assert 0.0 <= got[0] <= got[1] <= 1.0
+
+
+def test_sc5_no_denominator(tmp_path):
+    assert pr.wilson(0, 0) is None
+    marks = {"p001": ("no_es_punto",), "p002": ("no_es_punto",)}
+    score = pr.score_sheet(pr.read_sheet(sheet(tmp_path, ["cercana", "lejana"], marks)))
+    normal, win = score["normal"], score["winner"]
+    assert counts(normal) == (0, 2, 0)
+    assert normal["precision"]["value"] == 0.0
+    assert normal["recall"] == {"num": 0, "den": 0, "value": None, "ci95": None} and normal["f1"] is None
+    assert win["unknown_pct"]["value"] is None and win["precision"]["value"] is None and win["f1"] is None
+    text = "\n".join(pr.format_score(score))
+    assert "no medible" in text and LABEL in text and "nan" not in text.lower()
+
+
+def test_sc5_f1_zero_when_both_are_zero(tmp_path):
+    marks = {"p001": ("no_es_punto",)}
+    score = pr.score_sheet(pr.read_sheet(sheet(tmp_path, ["cercana"], marks, [("1:00", "")])))
+    assert score["normal"]["f1"] == 0.0
+
+
+def test_sc6_tolerant_form_same_figures(tmp_path):
+    folder = sheet(tmp_path, WINNERS_E, MARKS_E, MISSED_E)
+    lines = (folder / pr.SHEET_NAME).read_text(encoding="utf-8-sig").splitlines()
+    rows = list(csv.reader([ln for ln in lines if not ln.startswith("#")], delimiter=";"))
+    out = io.StringIO()
+    w = csv.writer(out, delimiter=",", lineterminator="\r\n")
+    for ln in lines:
+        if ln.startswith("#"):
+            w.writerow([ln, "", ""])  # así la reescribe una hoja de cálculo
+    w.writerow([f" {c.upper()} " for c in rows[0]] + [""])
+    for row in rows[1:]:
+        row[1:9] = ["otra cosa", "0:00:20", "26.3", "", "1", "x", "y", "z"]  # columnas del sistema alteradas
+        row[0], row[9] = f" {row[0].upper()} ", " " + row[9].upper().replace("+", " + ") + " "
+        row[11] = row[11].upper()
+        w.writerow([*row, ""])
+        w.writerow([""] * 14)
+    (folder / pr.SHEET_NAME).write_bytes(out.getvalue().encode("utf-8"))  # sin BOM
+    missed = (folder / pr.MISSED_NAME).read_text(encoding="utf-8-sig").replace(";", " , ").replace("\n", "\r\n")
+    (folder / pr.MISSED_NAME).write_bytes(b"\xef\xbb\xbf" + missed.encode("utf-8"))
+    check_sheet_e(pr.score_sheet(pr.read_sheet(folder)))
+
+
+# ------------------------------------------------------------------------------------------ SC4: invariante
+EDGE = ("inicio_desplazado", "fin_desplazado")
+COMBOS = [("bien",), ("no_es_punto",), ("repetido",)] + [
+    c for r in range(1, 5) for c in itertools.combinations((*EDGE, "ganador_mal", "varios_puntos"), r)
+    if not {"ganador_mal", "varios_puntos"} <= set(c)]
+
+
+def test_sc4_invariant_on_random_sheets(tmp_path):
+    assert len(COMBOS) == 14
+    rng = random.Random(294)
+    seen: set = set()
+    for case in range(200):
+        n_clips = rng.randint(1, 8)
+        ids = [f"p{k:03d}" for k in range(1, n_clips + 1)]
+        winners = [rng.choice(["cercana", "lejana", "desconocido"]) for _ in ids]
+        chosen = {pid: rng.choice([c for c in COMBOS if not (win == "desconocido" and "ganador_mal" in c)])
+                  for pid, win in zip(ids, winners, strict=True)}
+        targets = [p for p in ids if chosen[p][0] not in ("no_es_punto", "repetido")]
+        marks, n_points = {}, {}
+        for pid in ids:
+            if chosen[pid] == ("repetido",) and not targets:
+                chosen[pid] = ("no_es_punto",)
+            seen.add(chosen[pid])
+            several = "varios_puntos" in chosen[pid]
+            n_points[pid] = rng.randint(2, 4) if several else 1
+            other = rng.choice(targets) if chosen[pid] == ("repetido",) else ""
+            verdict = "+".join(rng.sample(chosen[pid], len(chosen[pid])))
+            marks[pid] = (verdict, str(n_points[pid]) if several else "", other)
+        missed = [("0:30", "")] * rng.randint(0, 3)
+        score = pr.score_sheet(pr.read_sheet(sheet(tmp_path / str(case), winners, marks, missed)))
+
+        # recuento independiente
+        tp = [p for p in ids if chosen[p][0] not in ("no_es_punto", "repetido")]
+        real = len(missed) + sum(n_points[p] for p in tp)
+        strict = [p for p in tp if not set(chosen[p]) & {*EDGE, "varios_puntos"}]
+        for key, hits in (("normal", tp), ("strict", strict)):
+            v = score[key]
+            assert counts(v) == (len(hits), n_clips - len(hits), real - len(hits)), (case, key)
+            assert v["tp"] + v["fp"] == n_clips and v["tp"] + v["fn"] == real
+        emitted = [p for p in tp if winners[ids.index(p)] != "desconocido"]
+        good = [p for p in emitted if not set(chosen[p]) & {"ganador_mal", "varios_puntos"}]
+        win = score["winner"]
+        assert (win["emitted"], win["correct"], win["emitted"] + win["unknown"]) == (len(emitted), len(good), len(tp))
+    assert len(seen) == 14
+
+
+@pytest.mark.parametrize("delta", [(1, 0, 0), (0, 1, 0), (0, 0, 1)])
+def test_sc4_injected_error_in_the_totals_raises(tmp_path, monkeypatch, delta):
+    read = pr.read_sheet(sheet(tmp_path, WINNERS_E, MARKS_E, MISSED_E))
+    real = pr._tally
+    monkeypatch.setattr(pr, "_tally", lambda *a: tuple(x + d for x, d in zip(real(*a), delta, strict=True)))
+    with pytest.raises(pr.InvariantError):
+        pr.score_sheet(read)
