@@ -413,6 +413,9 @@ def refine_calibration(
     resultado ≤ `max_shift_m` (cota de producto: clics a más de ~1 m de error se rechazan aunque el ajuste
     converja). Si falla una devuelve `calib` (el mismo objeto, sin tocar) y `ok=False`.
 
+    Una calibración con cámara ajustada con puntos de altura (`calib.pinhole`, T-047) se rechaza igual, antes de
+    medir líneas.
+
     Con `calib.k1 ≠ 0` (T-271, ADR-034): muestras y medida sobre las líneas curvas en píxeles reales, ajuste en el
     espacio sin distorsión con el residuo en píxeles reales, y `k1` se reajusta junto con la homografía (9
     parámetros, `k1` acotado a `|k1| < K1_BOUND`). Fallan cerradas, además: `|k1|` de entrada o reajustado
@@ -438,6 +441,11 @@ def refine_calibration(
 
     def fail(reason: str) -> tuple[CourtCalibration, RefineReport]:
         return calib, RefineReport(False, reason, per_line, accept_fraction, rms, shift, n_pass)
+
+    if calib.pinhole is not None:
+        # la cámara y la homografía salen de los mismos clics: una `H` nueva no conserva la cámara (T-047)
+        return fail("cámara ajustada con puntos de altura: el refinado por líneas no la reajusta todavía; calibra "
+                    "sin puntos de altura para refinar")
 
     lens = calib.k1 != 0.0
     kcur = float(calib.k1)

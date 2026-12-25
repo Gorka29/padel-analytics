@@ -455,6 +455,40 @@ _CAMERA_FIT_REASONS = {
 }
 
 
+ROTATION_TOL = 1e-6  # tolerancia de ortonormalidad y det = +1 de la `R` cargada de un calib.json
+
+
+def _load_camera(data) -> PinholeCamera:
+    """Cámara ajustada del `calib.json` (`camera`). Cualquier defecto es `ValueError`: nunca se vuelve en silencio
+    a la cámara con el punto principal en el centro."""
+
+    def bad(why: str) -> ValueError:
+        return ValueError(f"`camera` del calib.json no válida: {why}")
+
+    def number(v) -> bool:
+        return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+    def vector(v) -> bool:
+        return isinstance(v, list) and len(v) == 3 and all(number(c) for c in v)
+
+    if not isinstance(data, dict):
+        raise bad(f"debe ser un objeto, no {data!r}")
+    for key in ("f", "cx", "cy"):
+        if not number(data.get(key)):
+            raise bad(f"`{key}` debe ser un número finito (recibido {data.get(key)!r})")
+    if not data["f"] > 0:
+        raise bad(f"`f` debe ser > 0 (recibido {data['f']!r})")
+    R, C = data.get("R"), data.get("C")
+    if not (isinstance(R, list) and len(R) == 3 and all(vector(row) for row in R)):
+        raise bad("`R` debe ser una matriz 3×3 de números finitos")
+    Ra = np.array(R, dtype=float)
+    if np.abs(Ra @ Ra.T - np.eye(3)).max() > ROTATION_TOL or abs(np.linalg.det(Ra) - 1.0) > ROTATION_TOL:
+        raise bad("`R` no es una rotación (ortonormal con det = +1)")
+    if not vector(C) or not C[2] > 0:
+        raise bad("`C` debe ser [x, y, z] finito con z > 0")
+    return _pinhole(float(data["f"]), float(data["cx"]), float(data["cy"]), Ra, C)
+
+
 K1_BOUND = 0.9  # cota del ajuste escalar de k1 (el modelo exige |k1| < 1)
 MIN_POINTS_DISTORTION = 6  # con 4 el coste es idénticamente 0; con 5 la validación deja pliegues de 4
 WARN_MAX_R_D = 0.5  # aviso si el clic más alejado del centro queda por debajo de este radio normalizado
@@ -577,6 +611,13 @@ class CourtCalibration:
             raise ValueError("k1 ≠ 0 necesita image_size (centro y escala de la distorsión)")
         if self.lens is not None and (k != 0.0 or self.image_size is None or self.lens.k1 == 0.0):
             raise ValueError("lens exige k1 == 0, image_size y lens.k1 ≠ 0 (es una vista sin distorsión)")
+        if self.pinhole is not None:  # así `undistorted()` no puede perder una cámara en silencio
+            if k != 0.0:
+                raise ValueError("la cámara ajustada con puntos de altura no se combina con k1 ≠ 0")
+            if self.lens is not None:
+                raise ValueError("la cámara ajustada con puntos de altura no se combina con una vista sin distorsión")
+            if self.image_size is None:
+                raise ValueError("la cámara ajustada con puntos de altura necesita image_size")
         self.k1 = k
 
     def undistorted(self) -> CourtCalibration:
@@ -731,8 +772,12 @@ class CourtCalibration:
         if isinstance(k1, bool) or not isinstance(k1, (int, float)) or not math.isfinite(k1):
             raise ValueError(f"k1 del calib.json debe ser un número finito (recibido {k1!r})")
         if "H_img2court" in data:
+            pinhole = _load_camera(data["camera"]) if "camera" in data else None
             return cls(np.array(data["H_img2court"]), data.get("reprojection_error_m", 0.0), size,
-                       data.get("ground_error_1px_m"), k1=float(k1))
+                       data.get("ground_error_1px_m"), k1=float(k1), pinhole=pinhole)
+        if "camera" in data:
+            raise ValueError("calib.json con image_points y `camera`: la cámara ajustada sólo acompaña a "
+                             "`H_img2court`; usa `padel calib fit`")
         if k1 != 0.0:
             raise ValueError("calib.json con image_points y k1 ≠ 0: la distorsión no se ajusta al cargar; "
                              "usa `padel calib fit --distortion`")
@@ -741,18 +786,18 @@ class CourtCalibration:
     def save(self, path: str | Path) -> None:
         if self.lens is not None:
             raise ValueError("una vista sin distorsión no se guarda: guarda la calibración original")
-        Path(path).write_text(
-            json.dumps(
-                {
-                    "H_img2court": self.H_img2court.tolist(),
-                    "reprojection_error_m": self.reprojection_error_m,
-                    "image_size": list(self.image_size) if self.image_size else None,
-                    "ground_error_1px_m": self.ground_error_1px_m,
-                    "k1": float(self.k1),
-                },
-                indent=2,
-            )
-        )
+        data = {
+            "H_img2court": self.H_img2court.tolist(),
+            "reprojection_error_m": self.reprojection_error_m,
+            "image_size": list(self.image_size) if self.image_size else None,
+            "ground_error_1px_m": self.ground_error_1px_m,
+            "k1": float(self.k1),
+        }
+        cam = self.pinhole
+        if cam is not None:  # sin ella, el fichero es byte a byte el de antes de T-047
+            data["camera"] = {"f": float(cam.K[0, 0]), "cx": float(cam.K[0, 2]), "cy": float(cam.K[1, 2]),
+                              "R": cam.R.tolist(), "C": cam.C.tolist()}
+        Path(path).write_text(json.dumps(data, indent=2))
 
     def to_court(self, uv) -> np.ndarray:
         """Píxel real → pista (m). Con `k1 ≠ 0` quita la distorsión antes de la homografía (`NaN` fuera de la

@@ -30,7 +30,8 @@ from camera_fit_scenarios import (
     true_camera,
 )
 
-from padel.court import HEIGHT_POINTS, CourtCalibration
+from padel.court import HEIGHT_POINTS, CourtCalibration, LensView
+from padel.court_lines import refine_calibration
 from padel.sim import player_bbox, player_keypoints, wall_height
 from padel.tracking.players import ground_position
 from padel.types import PlayerDetection
@@ -195,6 +196,123 @@ def test_sc8_old_calib_json_loads_as_in_main(tmp_path):
         calib = CourtCalibration.load(p)
         assert calib.pinhole is None
         _assert_same(calib_snapshot(calib), case["out"], exact)
+
+
+# ---------- SC9: guardar y cargar ----------
+
+@pytest.mark.parametrize(("cam_name", "shift"), CASES)
+def test_sc9_save_and_load_keep_the_camera_exactly(cam_name, shift, tmp_path):
+    cam = true_camera(cam_name, shift)
+    calib, _ = calibrate(cam, 0)
+    calib.save(tmp_path / "calib.json")
+    data = json.loads((tmp_path / "calib.json").read_text())
+    assert list(data["camera"]) == ["f", "cx", "cy", "R", "C"]
+    loaded = CourtCalibration.load(tmp_path / "calib.json")
+    a, b = calib.camera(), loaded.camera()
+    for attr in ("K", "R", "t", "C"):
+        assert np.array_equal(getattr(a, attr), getattr(b, attr)), attr
+    assert np.array_equal(a.project(np.array(list(HEIGHT_POINTS.values()))),
+                          b.project(np.array(list(HEIGHT_POINTS.values()))))
+    loaded.save(tmp_path / "again.json")
+    assert (tmp_path / "again.json").read_bytes() == (tmp_path / "calib.json").read_bytes()
+
+
+def _corrupt(cam_data: dict, key: str, value):
+    out = json.loads(json.dumps(cam_data))
+    if value is None:
+        del out[key]
+    else:
+        out[key] = value
+    return out
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("f", 0.0), ("f", -600.0), ("f", float("nan")), ("f", "600"), ("f", True), ("f", None), ("cx", float("inf")),
+    ("cy", [1.0]), ("cy", None), ("R", [[1, 0, 0], [0, 1, 0]]), ("R", [[1, 0, 0], [0, 1, 0], [0, 0, 2]]),
+    ("R", [[1, 0, 0], [0, 1, 0], [0, 0, -1]]), ("R", "no"), ("R", None), ("C", [5.0, -3.0]),
+    ("C", [5.0, -3.0, -6.0]), ("C", [5.0, float("nan"), 6.0]), ("C", None),
+])
+def test_sc9_a_corrupt_camera_is_an_error_never_a_silent_fallback(key, value, tmp_path):
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    p = tmp_path / "calib.json"
+    calib.save(p)
+    data = json.loads(p.read_text())
+    data["camera"] = _corrupt(data["camera"], key, value)
+    p.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="camera"):
+        CourtCalibration.load(p)
+
+
+@pytest.mark.parametrize("camera", [None, [], "x", 3])
+def test_sc9_a_camera_that_is_not_an_object_is_an_error(camera, tmp_path):
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    p = tmp_path / "calib.json"
+    calib.save(p)
+    data = json.loads(p.read_text())
+    data["camera"] = camera
+    p.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="camera"):
+        CourtCalibration.load(p)
+
+
+def test_sc9_camera_in_an_image_points_file_is_an_error(tmp_path):
+    cam = true_camera("default", "plus")
+    calib, _ = calibrate(cam, 0)
+    calib.save(tmp_path / "calib.json")
+    camera = json.loads((tmp_path / "calib.json").read_text())["camera"]
+    p = tmp_path / "old.json"
+    p.write_text(json.dumps({"image_points": ground_clicks(cam, 0), "image_size": list(SIZE), "camera": camera}))
+    with pytest.raises(ValueError, match="camera"):
+        CourtCalibration.load(p)
+
+
+# ---------- SC10: combinaciones que fallan con causa ----------
+
+def test_sc10_height_points_with_distortion_is_an_error_before_fitting():
+    cam = true_camera("default", "zero")
+    kw = {"image_size": SIZE, "height_points": height_clicks(cam, 0)}
+    with pytest.raises(ValueError, match="distorsión"):
+        CourtCalibration.from_points(ground_clicks(cam, 0), distortion=True, **kw)  # k1 saldría 0
+    with pytest.raises(ValueError, match="distorsión"):
+        CourtCalibration.from_points({}, distortion=True, **kw)  # antes de ajustar nada
+
+
+def test_sc10_height_points_need_image_size_and_known_names():
+    cam = true_camera("default", "zero")
+    ground, height = ground_clicks(cam, 0), height_clicks(cam, 0)
+    with pytest.raises(ValueError, match="image_size"):
+        CourtCalibration.from_points(ground, height_points=height)
+    with pytest.raises(ValueError, match="desconocidos"):
+        CourtCalibration.from_points(ground, image_size=SIZE, height_points={"farola": (1.0, 2.0)})
+    with pytest.raises(ValueError, match="finitos"):
+        CourtCalibration.from_points(ground, image_size=SIZE,
+                                     height_points={"net_post_left_top": (float("nan"), 2.0)})
+
+
+def test_sc10_a_pinhole_cannot_be_combined_with_a_lens(tmp_path):
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    H, pinhole = calib.H_img2court, calib.pinhole
+    with pytest.raises(ValueError, match="k1"):
+        CourtCalibration(H, image_size=SIZE, k1=-0.1, pinhole=pinhole)
+    with pytest.raises(ValueError, match="image_size"):
+        CourtCalibration(H, pinhole=pinhole)
+    with pytest.raises(ValueError, match="vista"):
+        CourtCalibration(H, image_size=SIZE, lens=LensView(-0.1, (0.0, 0.0, 1280.0, 720.0)), pinhole=pinhole)
+    p = tmp_path / "calib.json"
+    calib.save(p)
+    data = json.loads(p.read_text()) | {"k1": -0.1}
+    p.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="k1"):
+        CourtCalibration.load(p)
+
+
+# ---------- SC11: refinado por líneas ----------
+
+def test_sc11_refine_rejects_a_fitted_camera_and_returns_the_same_object():
+    calib, _ = calibrate(true_camera("default", "plus"), 0)
+    refined, report = refine_calibration(np.zeros((720, 1280)), calib)
+    assert refined is calib and report.ok is False
+    assert "altura" in report.reason and report.passes == 0
 
 
 # ---------- SC12: punto de apoyo de los jugadores ----------
