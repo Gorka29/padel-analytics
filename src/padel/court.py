@@ -62,6 +62,27 @@ REFERENCE_POINTS: dict[str, tuple[float, float]] = {
     "service_far_right": (COURT_WIDTH, SERVICE_Y_FAR),
 }
 
+# Puntos de altura conocida, opcionales, para ajustar el punto principal y la focal (T-047, ADR-040): (x, y, z) en m.
+# Este orden es también el del sorteo de clics de los escenarios. Las alturas y la posición de los escalones son las
+# del simulador (`sim.wall_height`) y los 0,92 m de los postes son un supuesto: NO están verificadas contra el
+# reglamento, que aquí no se cita como fuente. Son nominales: en una pista real hay que comprobarlas.
+HEIGHT_POINTS: dict[str, tuple[float, float, float]] = {
+    "back_near_left_top": (0.0, 0.0, 4.0),
+    "back_near_right_top": (COURT_WIDTH, 0.0, 4.0),
+    "back_far_left_top": (0.0, COURT_LENGTH, 4.0),
+    "back_far_right_top": (COURT_WIDTH, COURT_LENGTH, 4.0),
+    "step_near_left_low": (0.0, 2.0, 3.0),
+    "step_near_left_high": (0.0, 2.0, 4.0),
+    "step_near_right_low": (COURT_WIDTH, 2.0, 3.0),
+    "step_near_right_high": (COURT_WIDTH, 2.0, 4.0),
+    "step_far_left_low": (0.0, 18.0, 3.0),
+    "step_far_left_high": (0.0, 18.0, 4.0),
+    "step_far_right_low": (COURT_WIDTH, 18.0, 3.0),
+    "step_far_right_high": (COURT_WIDTH, 18.0, 4.0),
+    "net_post_left_top": (0.0, NET_Y, 0.92),
+    "net_post_right_top": (COURT_WIDTH, NET_Y, 0.92),
+}
+
 # Líneas pintadas de la pista (segmentos en coordenadas de pista, m): perímetro, red, líneas de saque y
 # línea central de saque. Sirven para dibujar la imagen de control de la calibración.
 COURT_LINES: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = (
@@ -266,9 +287,10 @@ class PinholeCamera:
 
     Se usa DENTRO de los modelos: hipótesis balísticas de la pelota (T-003) y punto de apoyo de
     los jugadores (punto de fuga de las verticales y centro óptico, T-007). Nunca se publican
-    alturas ni velocidades 3D de la pelota a partir de ella (ver ADR-005). Supone el punto
-    principal en el centro de la imagen: donde importa, se usa la homografía (exacta en el
-    suelo) y de la cámara sólo lo menos sensible a ese supuesto.
+    alturas ni velocidades 3D de la pelota a partir de ella (ver ADR-005). Sin puntos de altura
+    supone el punto principal en el centro de la imagen; con ellos (T-047, ADR-040) lo ajusta
+    junto con la focal y la pose. Donde importa, se usa la homografía (exacta en el suelo) y de
+    la cámara sólo lo menos sensible a ese supuesto.
     """
 
     K: np.ndarray
@@ -338,6 +360,99 @@ def camera_from_homography(H_court2img: np.ndarray, principal_point: tuple[float
     if C[2] <= 0:
         raise ValueError("Cámara recuperada por debajo del suelo: calibración incoherente")
     return PinholeCamera(K=K, R=R, t=t, C=C)
+
+
+FIT_MIN_SV_RATIO = 1e-6  # σ_min/σ_max del jacobiano normalizado: por debajo, el ajuste de cámara no tiene rango
+FIT_MAX_RMS_PX = 2.5  # rms de reproyección de todos los clics
+FIT_MAX_PP_SIGMA_PX = 5.0  # incertidumbre (eje mayor) del punto principal; 2σ ≤ 10 px
+
+
+@dataclass(frozen=True)
+class CameraFit:
+    """Diagnóstico del ajuste de cámara con puntos de altura (T-047): no se persiste. `reason` es `""` si se acepta
+    o el de la primera comprobación que falla (`init`, `rank`, `pose`, `rms`, `weak`); `rms_px` y `pp_sigma_px` son
+    `nan` si no se llegan a calcular."""
+
+    ok: bool
+    reason: str
+    n_height: int
+    rms_px: float = math.nan
+    pp_sigma_px: float = math.nan
+
+
+def _pinhole(f: float, cx: float, cy: float, R, C) -> PinholeCamera:
+    """Construye la cámara ajustada, igual al ajustar que al cargar: así la ida y vuelta por JSON es exacta."""
+    R = np.array(R, dtype=float)
+    C = np.array(C, dtype=float)
+    K = np.array([[f, 0.0, cx], [0.0, f, cy], [0.0, 0.0, 1.0]])
+    return PinholeCamera(K=K, R=R, t=-R @ C, C=C)
+
+
+def _fit_camera(H_court2img: np.ndarray, court_xyz: np.ndarray, image_uv: np.ndarray,
+                image_size: tuple[int, int]) -> tuple[PinholeCamera | None, CameraFit]:
+    """Ajusta a la vez focal, punto principal y pose (9 parámetros) con todos los clics, los del suelo y los de
+    altura, por mínimos cuadrados en píxeles (T-047, ADR-040). Devuelve la cámara sólo si pasa la regla de
+    aceptación, en este orden: `init`, `rank`, `pose`, `rms`, `weak`."""
+    from scipy.optimize import least_squares  # perezoso: court.py lo importa todo el análisis
+    from scipy.spatial.transform import Rotation
+
+    X = np.asarray(court_xyz, dtype=float)
+    uv = np.asarray(image_uv, dtype=float)
+    n_height = int(np.count_nonzero(X[:, 2]))
+
+    def reject(reason: str, **diag) -> tuple[None, CameraFit]:
+        return None, CameraFit(False, reason, n_height, **diag)
+
+    w, h = image_size
+    try:
+        cam0 = camera_from_homography(H_court2img, (w / 2.0, h / 2.0))
+    except (ValueError, np.linalg.LinAlgError):
+        return reject("init")
+
+    def unpack(p):
+        return p[0], p[1], p[2], Rotation.from_rotvec(p[3:6]).as_matrix() @ cam0.R, p[6:9]
+
+    def residuals(p):
+        f, cx, cy, R, C = unpack(p)
+        pc = (X - C) @ R.T
+        return (f * pc[:, :2] / pc[:, 2:3] + (cx, cy) - uv).ravel()
+
+    p0 = np.r_[cam0.K[0, 0], w / 2.0, h / 2.0, np.zeros(3), cam0.C]
+    try:
+        with np.errstate(all="ignore"):
+            res = least_squares(residuals, p0, x_scale="jac")
+    except (ValueError, np.linalg.LinAlgError):
+        return reject("init")
+    J = res.jac
+    norms = np.linalg.norm(J, axis=0)
+    if not (np.isfinite(res.x).all() and np.isfinite(J).all() and (norms > 0).all()):
+        return reject("rank")
+    Jn = J / norms
+    sv = np.linalg.svd(Jn, compute_uv=False)
+    if len(sv) < len(p0) or not sv[-1] / sv[0] > FIT_MIN_SV_RATIO:
+        return reject("rank")
+    f, cx, cy, R, C = unpack(res.x)
+    if not (f > 0 and C[2] > 0 and (((X - C) @ R[2]) > 0).all()):
+        return reject("pose")
+    ssr = float((residuals(res.x) ** 2).sum())
+    rms = math.sqrt(ssr / (2 * len(X) - len(p0)))
+    if not rms <= FIT_MAX_RMS_PX:
+        return reject("rms", rms_px=rms)
+    # covarianza con 1 px de ruido; `inv` (nunca pseudoinversa) y sólo tras comprobar el rango
+    cov = np.linalg.inv(Jn.T @ Jn) / np.outer(norms, norms)
+    sigma = math.sqrt(max(float(np.linalg.eigvalsh(cov[1:3, 1:3])[-1]), 0.0))
+    if not sigma * max(1.0, rms) <= FIT_MAX_PP_SIGMA_PX:
+        return reject("weak", rms_px=rms, pp_sigma_px=sigma)
+    return _pinhole(float(f), float(cx), float(cy), R, C), CameraFit(True, "", n_height, rms, sigma)
+
+
+_CAMERA_FIT_REASONS = {
+    "init": "no se puede partir de la homografía de los clics del suelo",
+    "rank": "los puntos no determinan el punto principal y la focal",
+    "pose": "la cámara ajustada no es coherente (focal, altura o puntos detrás de ella)",
+    "rms": f"los clics no encajan con una cámara (rms > {FIT_MAX_RMS_PX:g} px; ¿algún punto mal anotado?)",
+    "weak": f"los puntos dejan el punto principal poco determinado (incertidumbre > {FIT_MAX_PP_SIGMA_PX:g} px)",
+}
 
 
 K1_BOUND = 0.9  # cota del ajuste escalar de k1 (el modelo exige |k1| < 1)
@@ -450,6 +565,9 @@ class CourtCalibration:
     radial_fit: RadialFit | None = field(default=None, compare=False, repr=False)  # diagnóstico, no se persiste
     # vista sin distorsión (T-270): `k1 == 0` sobre píxeles sin distorsión, con la lente original; no se persiste
     lens: LensView | None = field(default=None, compare=False, repr=False)
+    # cámara ajustada con puntos de altura (T-047), se persiste; `None` = punto principal en el centro
+    pinhole: PinholeCamera | None = None
+    camera_fit: CameraFit | None = field(default=None, compare=False, repr=False)  # diagnóstico, no se persiste
 
     def __post_init__(self) -> None:
         k = float(self.k1)
@@ -480,12 +598,26 @@ class CourtCalibration:
     @classmethod
     def from_points(
         cls, image_points: dict[str, tuple[float, float]], image_size: tuple[int, int] | None = None,
-        distortion: bool = False,
+        distortion: bool = False, height_points: dict[str, tuple[float, float]] | None = None,
     ) -> CourtCalibration:
         """Calibra con clics sobre puntos de referencia. Con `distortion=True` (T-269, ADR-031) ajusta además
         `k1` (≥ 6 puntos e `image_size`) y lo conserva sólo si la validación dejando uno fuera mejora; si no,
-        `k1 = 0` y el resultado es el mismo que con `distortion=False`. `radial_fit` guarda el diagnóstico."""
-        names = [n for n in image_points if n in REFERENCE_POINTS]
+        `k1 = 0` y el resultado es el mismo que con `distortion=False`. `radial_fit` guarda el diagnóstico.
+
+        `height_points` (T-047, ADR-040): clics opcionales de `HEIGHT_POINTS`. Con ellos se ajustan focal, punto
+        principal y pose de la cámara (`pinhole`, lo que devuelve `camera()`); la homografía del suelo no cambia.
+        Si la regla de aceptación falla se avisa con el motivo y la cámara es la de siempre (`camera_fit`). Exigen
+        `image_size` y no se combinan con `distortion=True`. `None` o `{}`: todo igual que sin ellos."""
+        if height_points:
+            unknown_h = set(height_points) - set(HEIGHT_POINTS)
+            if unknown_h:
+                raise ValueError(f"Puntos con altura desconocidos: {sorted(unknown_h)}")
+            if distortion:
+                raise ValueError("Los puntos con altura no se combinan con la distorsión de la lente (k1 ≠ 0): "
+                                 "calibra sin --distortion o sin puntos con altura")
+            if image_size is None:
+                raise ValueError("Los puntos con altura necesitan image_size (centro de partida del ajuste)")
+        names =[n for n in image_points if n in REFERENCE_POINTS]
         unknown = set(image_points) - set(REFERENCE_POINTS)
         if unknown:
             raise ValueError(f"Puntos de referencia desconocidos: {sorted(unknown)}")
@@ -521,8 +653,21 @@ class CourtCalibration:
                 f"Calibración poco fiable: 1 px de error en los clics da {sens * 100:.0f} cm de error medio "
                 f"en el suelo (> {WARN_GROUND_ERROR_M * 100:.0f} cm). Usa puntos repartidos por toda la "
                 f"pista (las 4 esquinas y los de la red/saque).", stacklevel=2)
+        pinhole = camera_fit = None
+        if height_points:
+            hnames = [n for n in HEIGHT_POINTS if n in height_points]
+            xyz = np.vstack([np.c_[court, np.zeros(len(court))], [HEIGHT_POINTS[n] for n in hnames]])
+            uv = np.vstack([img, [height_points[n] for n in hnames]]).astype(float)
+            if not np.isfinite(uv).all():
+                raise ValueError("Los puntos con altura necesitan píxeles (u, v) finitos")
+            pinhole, camera_fit = _fit_camera(np.linalg.inv(H), xyz, uv, image_size)
+            if pinhole is None:
+                warnings.warn(
+                    f"No se usan los puntos con altura ({camera_fit.reason}: "
+                    f"{_CAMERA_FIT_REASONS[camera_fit.reason]}): se supone el punto principal en el centro de la "
+                    "imagen y, si el real está desplazado, los botes y las paredes seguirán mal.", stacklevel=2)
         return cls(H_img2court=H, reprojection_error_m=err, image_size=image_size, ground_error_1px_m=sens,
-                   radial_fit=radial)
+                   radial_fit=radial, pinhole=pinhole, camera_fit=camera_fit)
 
     @staticmethod
     def _select_radial(img: np.ndarray, court: np.ndarray, image_size: tuple[int, int]) -> RadialFit:
@@ -623,8 +768,11 @@ class CourtCalibration:
         return distort_points(apply_homography(self.H_court2img, xy), self.k1, self.image_size)
 
     def camera(self) -> PinholeCamera:
-        """Cámara completa suponiendo el punto principal en el centro de la imagen. Con `k1 ≠ 0` es la cámara
-        del espacio SIN distorsión: sus rayos no valen para píxeles reales (quítales la distorsión antes)."""
+        """Cámara completa: la ajustada con los puntos de altura (`pinhole`, T-047) si la hay; si no, la que sale
+        de la homografía suponiendo el punto principal en el centro de la imagen. Con `k1 ≠ 0` es la cámara del
+        espacio SIN distorsión: sus rayos no valen para píxeles reales (quítales la distorsión antes)."""
+        if self.pinhole is not None:
+            return self.pinhole
         if self.image_size is None:
             raise ValueError("La calibración no tiene image_size: no se puede recuperar la cámara")
         w, h = self.image_size
