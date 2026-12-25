@@ -113,6 +113,16 @@ def test_existing_sheet_is_never_overwritten(tmp_path, name):
     assert sorted(p.name for p in tmp_path.iterdir()) == [name]
 
 
+def test_both_headers_warn_of_line_breaks_and_repeated_starts(tmp_path):
+    """Las dos cosas son error al puntuar: quien rellena la hoja tiene que saberlo antes."""
+    folder = tmp_path / "review"
+    pr.write_sheet(folder, doc_of(["cercana"]))
+    for name in (pr.SHEET_NAME, pr.MISSED_NAME):
+        lines = (folder / name).read_text(encoding="utf-8-sig").splitlines()
+        text = " ".join(ln for ln in lines if ln.startswith("#"))
+        assert "saltos de línea" in text and "no se repite un inicio" in text and '"' not in text
+
+
 # ------------------------------------------------------------------------------------------ lectura
 def test_read_back(tmp_path):
     got = pr.read_sheet(sheet(tmp_path, WINNERS_E, MARKS_E, MISSED_E))

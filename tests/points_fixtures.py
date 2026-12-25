@@ -58,7 +58,9 @@ def stub_alignment(monkeypatch) -> None:
 
 
 def write_chain(work: Path, config: dict) -> None:
-    """Detecciones, calibración (con su informe) y `analyze_params.json` de una misma cadena sintética en `work`."""
+    """Detecciones (con su informe de alineación), calibración (con el suyo) y `analyze_params.json` de una misma
+    cadena sintética en `work`."""
+    write_json(work / "align_report.json", {"ok": True})
     cam = Camera.default()
     rally = simulate_rally(3, cam=cam, detections=False)
     frames = []

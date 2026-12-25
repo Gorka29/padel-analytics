@@ -529,12 +529,14 @@ def _winner_half(point: dict) -> str:
 
 
 def check_chain(cfg: dict[str, Any], work: Path, report_raw: bytes) -> tuple[str, dict[str, str]]:
-    """Informe, detecciones y calibración son de la misma cadena y con los parámetros por defecto (D5).
+    """Informe, detecciones y calibración son de la misma cadena y con los parámetros por defecto (D5), y la pose de
+    las detecciones pasó la alineación (D2).
 
     Devuelve `(source de la calibración, SHA-256 de cada fichero de la cadena)`."""
     paths = {"detections": work / DETECTIONS_NAME, "calib": work / CALIB_NAME, "analyze_params": work / PARAMS_PATH}
     calib_report = work / CALIB_REPORT_NAME
-    for path in (*paths.values(), calib_report):
+    align_report = work / ALIGN_NAME
+    for path in (*paths.values(), calib_report, align_report):
         if not path.is_file():
             raise InputError(f"falta {path}: la cadena no está completa")
     shas = {name: sha256_file(path) for name, path in paths.items()}
@@ -547,6 +549,8 @@ def check_chain(cfg: dict[str, Any], work: Path, report_raw: bytes) -> tuple[str
     def load(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
 
+    if get(load(align_report), "ok") is not True:
+        raise InputError(f"{ALIGN_NAME} no dice `ok`: la pose no está comprobada, repite `points detections`")
     params = load(paths["analyze_params"])
     for name in ("detections", "calib"):
         if get(params, "inputs", name, "sha256") != shas[name]:

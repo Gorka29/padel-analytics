@@ -31,6 +31,9 @@ ALONE = ("bien", "no_es_punto", "repetido")
 VERDICTS = (*ALONE, "inicio_desplazado", "fin_desplazado", "ganador_mal", "varios_puntos")
 NEAR, FAR, UNKNOWN = "cercana", "lejana", "desconocido"
 _START = re.compile(r"(\d{1,2}):(\d{2})(?:[,.](\d))?")
+# lo que da error al puntuar y quien rellena no puede adivinar: va en la cabecera de los dos CSV
+ENTRY_RULES = ("Una nota no puede llevar saltos de línea (escríbela en una sola línea).",
+               "En no_detectados.csv no se repite un inicio: una sola fila por punto.")
 
 
 class SheetError(ValueError):
@@ -110,6 +113,7 @@ def rules_text(doc: dict[str, Any]) -> list[str]:
         "Un primer saque fallado suelto no es un punto. Una doble falta sí lo es: empieza en el segundo saque.",
         "La mitad ganadora es la de la pareja que gana el punto: cercana o lejana a la cámara.",
         "El comienzo del partido (cortes de plano hasta el segundo 13) se juzga igual que el resto.",
+        *ENTRY_RULES,
     ]
 
 
@@ -131,7 +135,8 @@ def write_sheet(folder: str | Path, doc: dict[str, Any]) -> None:
     refuse_existing(folder)
     folder.mkdir(parents=True, exist_ok=True)
     missed = [f"Puntos que no están en ningún corte, ni en parte {doc['label']}",
-              "Una fila por punto: inicio aproximado en el vídeo entero (mm:ss) y, si se quiere, una nota."]
+              "Una fila por punto: inicio aproximado en el vídeo entero (mm:ss) y, si se quiere, una nota.",
+              *ENTRY_RULES]
     texts = {
         POINTS_NAME: (json.dumps(doc, allow_nan=False, ensure_ascii=False, indent=2) + "\n", "utf-8"),
         SHEET_NAME: (_csv_text(rules_text(doc), SHEET_COLUMNS, sheet_rows(doc)), "utf-8-sig"),

@@ -86,11 +86,14 @@ def _cut(a: argparse.Namespace) -> int:
 
 
 def _check_out(out: Path, classes: Path) -> None:
-    """`--out` sólo puede pisar una salida anterior de `score`: nunca la hoja ni otro fichero."""
+    """`--out` sólo puede pisar una salida anterior de `score`: nunca la hoja ni otro fichero. Su carpeta tiene que
+    existir: se mira antes de escribir nada."""
     from padel.bench.points_real import InputError
 
     if out.resolve() == classes.resolve():
         raise InputError(f"--out no puede ser {CLASSES_NAME}")
+    if not out.parent.is_dir():
+        raise InputError(f"la carpeta de --out no existe: {out.parent}")
     if not out.exists():
         return
     try:

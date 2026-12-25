@@ -325,6 +325,9 @@ CHAIN_BREAKS = {
     "source distinto de la decisión": (
         lambda w: edit_json(w / "calib_report.json", lambda d: d.update(decision="rejected")), "source"),
     "analyze_params ausente": (lambda w: (w / "analysis" / "analyze_params.json").unlink(), "analyze_params.json"),
+    "align_report ausente": (lambda w: (w / "align_report.json").unlink(), "align_report.json"),
+    "align_report sin ok": (lambda w: edit_json(w / "align_report.json", lambda d: d.update(ok=False)),
+                            "align_report.json"),
     "parámetro del tracker": (lambda w: edit_json(
         w / "analysis" / "analyze_params.json",
         lambda d: d["tracker"].__setitem__(next(iter(d["tracker"])), 12345)), "sección tracker"),
@@ -397,6 +400,17 @@ def test_score_out_never_overwrites_other_files(tmp_path, capsys, target):
     assert main(["bench", "points", "score", "--work", str(tmp_path), "--out", str(tmp_path / target)]) == 2
     assert capsys.readouterr().out == ""
     assert {p: p.read_bytes() for p in [*review.iterdir(), tmp_path / "notas.txt"]} == before
+
+
+def test_score_out_in_a_missing_folder_writes_nothing(tmp_path, capsys):
+    from test_points_review import MARKS_E, WINNERS_E, sheet
+
+    review = sheet(tmp_path, WINNERS_E, MARKS_E)
+    argv = ["bench", "points", "score", "--work", str(tmp_path), "--out", str(tmp_path / "no_existe" / "score.json")]
+    assert main(argv) == 2
+    cap = capsys.readouterr()
+    assert cap.out == "" and "no_existe" in cap.err
+    assert not (review / "classes.json").exists() and not (tmp_path / "no_existe").exists()
 
 
 # ------------------------------------------------------------------------------------------ review/ entera o nada
