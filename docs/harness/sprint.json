@@ -1,9 +1,10 @@
 {
   "id": 28,
-  "goal": "Conseguir lo que falta del usuario para volver a tener trabajo. Al planificar (2026-12-25) no hay ninguna tarea elegible: todas las que tienen casilla abierta son #human o dependen de otra sin hacer. T-134 figura como tarea que espera a una persona, no como trabajo que se pueda empezar: conserva #human hasta que el usuario decida de dónde salen las etiquetas de jugadores de PadelVic. Está aquí para que el harness pida un groom y se aparque con aviso, en vez de cerrar sprints vacíos uno tras otro. Con su clave de Jira, que crea el usuario, entran por ampliación y en este orden: T-294 (puntos en un partido real de PT100 con detector provisional; necesita además horario de pc3080 y permitir #gpu), T-281, T-279 y T-245 (CPU, en paralelo) y T-250 y T-251 (CPU).",
+  "goal": "Conseguir lo que falta del usuario para volver a tener trabajo y, mientras tanto, arreglar los eventos de pelota cuando el punto principal de la cámara no está en el centro de la imagen (T-047). Groom del 2026-12-25 (fila 22b): T-047 se separa de la cámara del club y es la única tarea que el equipo puede empezar. T-134 figura como tarea que espera a una persona: conserva #human hasta que el usuario decida de dónde salen las etiquetas de jugadores de PadelVic. Con su clave de Jira, que crea el usuario, entran por ampliación y en este orden: T-294 (puntos en un partido real de PT100 con detector provisional; necesita además horario de pc3080 y permitir #gpu), T-281, T-279 y T-245 (CPU, en paralelo) y T-250 y T-251 (CPU).",
   "start": "2026-12-25",
   "end": "2027-01-01",
   "tasks": [
-    "T-134"
+    "T-134",
+    "T-047"
   ]
 }

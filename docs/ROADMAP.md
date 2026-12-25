@@ -829,7 +829,49 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   cada celda) con detecciones de un detector real (cajas independientes de los keypoints) sobre vídeo con GT del pie.
   Si pasa en todas, siguen las tareas 6 y 7 del diseño de T-039 (keyword del tracker, `fuse_verdict` y B-02 sin empeorar
   IDF1 ni intercambios, con `b_y` = 20 y estimado).
-- [ ] T-047 — Intrínsecos de la cámara del club: punto principal y focal (deps: T-007, T-100)
+- [ ] T-047 — Punto principal y focal de la cámara con puntos de altura conocida, medido en `padel.sim` (deps: T-007, T-034)
+  **División (PO, groom del 2026-12-25, fila 22b).** Antes: «Intrínsecos de la cámara del club», `deps: T-007, T-100`.
+  Como en T-037, se separa lo que se mide en simulación de lo que espera a la cámara. T-047 se queda con el método, en
+  CPU y sin datos. El error con la cámara real pasa a T-296, al final de esta tarea. El criterio de abajo sustituye al
+  histórico, y la cifra de ~0,14 m del histórico no vale para `main`: es del modelo de `auto/dev`, que se descartó.
+  **El fallo sigue en `main`** (sonda del PO sobre 7dfc47e, script sin versionar; `shots(20, seed=s)`, semillas 0–3, 80
+  golpes, 1 px, 10 % de pérdidas, calibración con los puntos del suelo sin ruido, punto principal real a (+20, −15) px):
+
+  | Cámara | Punto principal usado | Botes | Error de bote | Paredes | FP |
+  |---|---|---|---|---|---|
+  | `default` | centro de la imagen (hoy) | 83,1 % | 0,133 m | 58,5 % | 73 |
+  | `default` | el verdadero | 100 % | 0,019 m | 100 % | 0 |
+  | `corner` | centro de la imagen (hoy) | 82,5 % | 0,161 m | 48,1 % | 83 |
+  | `corner` | el verdadero | 100 % | 0,023 m | 98,1 % | 0 |
+
+  Alcance: `padel calib fit` admite, además de los puntos del suelo, puntos opcionales de altura conocida (parte alta de
+  las paredes y postes de la red). Con ellos se estiman el punto principal y la focal, `calib.json` los guarda y
+  `camera()` los usa. La homografía del suelo no cambia. El TL cita la fuente de cada altura (reglamento FIP) y decide el
+  método. CPU pura, sin OpenCV en el núcleo y sin dependencias nuevas.
+  Criterio. Los golpes son los de la tabla. Clics con 1 px de ruido gaussiano en todos los puntos, semillas de clics 0–4
+  para el desarrollador y 5–9 como reserva de QA, que el desarrollador no mide:
+  (a) **Arregla el fallo.** `Camera.corner()` con el punto principal a (+20, −15) y a (−20, +15) px, usando los puntos con
+  altura que caen dentro de la imagen. En cada semilla de clics: botes ≥ 95 %, error medio de bote ≤ 0,10 m, paredes
+  ≥ 90 % y FP ≤ 4 en los 80 golpes, y punto principal a ≤ 10 px del verdadero. Control negativo: los mismos clics sin los
+  puntos con altura no cumplen (FP > 4). La sonda, con un ajuste simple y (+20, −15), dio en 0–4: botes 100 %, paredes
+  ≥ 98,1 %, 0 FP y punto principal a 1,2–4,8 px.
+  (b) **No estropea una cámara centrada.** `Camera.corner()` sin desplazar: los mismos umbrales de eventos en cada semilla.
+  (c) **Si los puntos no bastan, lo dice y no los usa.** En `Camera.default()` sólo caben en la imagen los dos postes de la
+  red, y la sonda dio un error mediano de 15 px y máximo de 55 (20 semillas). En ese caso el ajuste avisa con el motivo,
+  conserva el centro de la imagen y `camera()` es idéntica a la de hoy en las 10 semillas. La regla que lo decide se fija en
+  el diseño antes de medir, y no usa la verdad del simulador.
+  (d) **Sin puntos con altura, nada cambia:** `calib.json` antiguos y calibraciones sin esos puntos dan salidas idénticas bit a
+  bit, y los tests existentes de calibración, jugadores y pelota siguen en verde sin tocarlos.
+  (e) Guardar y volver a cargar conserva el punto principal, la focal y la salida de `camera()`. Con `k1 ≠ 0` (T-269), pedir
+  puntos con altura da un error con causa: combinarlos queda fuera.
+  (f) El diario da, sin umbral, la tabla de (a) con un error de 2 y de 5 cm en las alturas, porque las de una pista real
+  pueden no ser las nominales. Tests nuevos < 20 s en el gate; la medida completa va en un script versionado.
+  Límite declarado: una cámara que encuadre como `default` y tenga el punto principal desplazado sigue fallando, y el aviso
+  de (c) lo dice. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se ajusta el escenario.
+  **Pendiente de alta: T-296 — Punto principal y focal con la cámara real** (deps: T-047, T-100) #human #data. Sin casilla:
+  le falta la clave de Jira. Conserva el criterio original: error del pie con la cámara real < 0,05 m de mediana en puntos
+  medidos sobre la pista. No corre prisa, porque el club aún no tiene cámara.
+  **Histórico (antes de la división):**
   Hoy se asume el punto principal en el centro; un desplazamiento de (+20, −15) px sube la mediana a ~0,14 m.
   Opciones: calibración intrínseca con tablero (una vez por cámara) o referencias verticales en la
   calibración (parte alta de los cristales del fondo, postes de la red). Criterio: error del pie con la
@@ -3725,6 +3767,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Plan del sprint 28 (PO, 2026-12-25):** ninguna de las cinco tiene clave, y no queda ninguna tarea elegible con casilla.
   Orden nuevo: **T-294** primero (aprobada por el usuario; además de la clave necesita horario de `pc3080` y permitir
   `#gpu`), y después las cinco en el orden de arriba. Con su clave, entran por ampliación del sprint 28.
+  **Groom (PO, 2026-12-25, fila 22b):** las seis siguen sin clave. T-047 sí la tiene: se separa de la cámara del club y entra
+  en el sprint 28. T-052 también tiene clave y su parte de estadísticas por segmentos se podría medir en CPU, pero no se
+  adelanta: hasta que haya un detector real conectado no daría nada útil.
   - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
