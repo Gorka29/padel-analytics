@@ -12,7 +12,8 @@ eventos de pelota. Reglas, no un modelo aprendido:
    mueven casi a la vez, o el sacador sale y vuelve; si no, se aborta.
 5. La pelota fecha y confirma; un golpe junto al sacador en formación basta aunque no se vea la quietud; sola emite
    (`evidence = "ball"`) únicamente si faltan los jugadores.
-6. Un segundo saque sale del mismo sitio, poco después y sin intercambio de por medio.
+6. Un segundo saque sale del mismo sitio, poco después y sin intercambio de por medio; de tres enlazados entre sí
+   sobra el de evidencia más débil.
 
 `confidence` es una puntuación ordinal (0–1) de cuánta evidencia hay, NO una probabilidad calibrada. No importa
 `padel.sim` ni lee la verdad del simulador. Los valores por defecto están ajustados en simulación (partidos 10–19,
@@ -41,6 +42,11 @@ _MAX_K_FORMATION = 6
 _ROW_START = ((2.5, 2.0), (7.5, 2.0), (2.5, 18.0), (7.5, 18.0))  # última posición inicial de cada fila local
 _PERMS = tuple(permutations(range(4)))
 _EPS = 1e-9
+# clase de evidencia de un saque según la regla de D5 que lo emitió (mayor = más fuerte); no se publica
+_RANK_FORMED_HIT = 0  # D5.2, golpe con formación
+_RANK_BALL = _RANK_FORMED_HIT  # sólo pelota
+_RANK_PLAYERS = 1  # D5.3, sólo jugadores
+_RANK_PLAYERS_HIT = 2  # D5.1, jugadores con golpe
 
 
 @dataclass(frozen=True)
@@ -124,7 +130,7 @@ class ServeResult:
     reason: str | None
     serves: list[Serve] = field(default_factory=list)
     no_data_intervals: list[tuple[float, float]] = field(default_factory=list)
-    rejected: int = 0  # candidatos de jugadores descartados por golpes lejanos o por no verse la pelota después
+    rejected: int = 0  # descartados por golpes lejanos, por no verse la pelota después o por sobrar en un trío
     params: ServeParams = field(default_factory=ServeParams)
 
     def to_dict(self) -> dict[str, Any]:
@@ -502,14 +508,18 @@ def _taken(serves: list[Serve], t0: float, p: ServeParams) -> bool:
     return any(abs(s.t - t0) < p.refractory_s for s in serves)
 
 
-def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: ServeParams) -> tuple[list[Serve], int]:
-    """Saques con jugadores: candidatos con golpe, golpes con formación y candidatos sin golpe, en ese orden."""
+def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen,
+                  p: ServeParams) -> tuple[list[Serve], list[int], int]:
+    """Saques con jugadores: candidatos con golpe, golpes con formación y candidatos sin golpe, en ese orden.
+
+    Devuelve también la clase de evidencia de cada saque (interna, para los tríos de D6) y los rechazados."""
     hits = [e for e in events or [] if e.kind == "hit"]
     bounces = [e for e in events or [] if e.kind == "bounce"]
     out: list[Serve] = []
+    ranks: list[int] = []
     rejected = 0
 
-    def emit(t0: float, half: int, xy: np.ndarray, hit: bool, n_moved: int, share: float) -> None:
+    def emit(t0: float, half: int, xy: np.ndarray, hit: bool, n_moved: int, share: float, rank: int) -> None:
         t0 = min(max(t0, float(t[0])), float(t[-1]))
         s_p = 0.6 + 0.2 * (n_moved >= 3) + 0.2 * (share >= 0.9)
         s_b = 0.0
@@ -518,6 +528,7 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: Serve
             s_b = 0.6 * hit + 0.2 * _pre_bounce(bounces, t0, xy, p) + 0.2 * (seen is not None and seen >= 0.5)
         out.append(_raw_serve(t0, "near" if half == 0 else "far", "both" if hit else "players",
                               _confidence(s_p, s_b), xy))
+        ranks.append(rank)
 
     rest = []
     for c in cands:  # 1) jugadores con golpe junto al sacador
@@ -529,7 +540,7 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: Serve
         if _far_hits(hits, hit.t, c.server, p) >= p.far_hit_veto:
             rejected += 1
         elif not _taken(out, hit.t, p):
-            emit(hit.t, c.half, c.server, True, c.n_moved, c.formation_frac)
+            emit(hit.t, c.half, c.server, True, c.n_moved, c.formation_frac, _RANK_PLAYERS_HIT)
 
     calm = None if tr is None or not hits else _calm(t, tr, p)
     for e in hits if tr is not None else []:  # 2) golpe con formación, sin mirar quietud ni ruptura
@@ -547,7 +558,10 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: Serve
         if (not _near(e, server, p.hit_max_dist_m) or not calm[k] or _far_hits(hits, e.t, server, p)
                 or _taken(out, e.t, p)):
             continue
-        emit(e.t, h, server, True, 0, _formation_share(t, tr, h, e.t, int(b) - 1))
+        if ball_seen is not None and _seen_frac(t, ball_seen, e.t, p) < p.seen_min:
+            rejected += 1
+            continue
+        emit(e.t, h, server, True, 0, _formation_share(t, tr, h, e.t, int(b) - 1), _RANK_FORMED_HIT)
 
     for c in rest:  # 3) sólo jugadores
         if _taken(out, c.t, p):
@@ -557,8 +571,8 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: Serve
                 or (ball_seen is not None and _seen_frac(t, ball_seen, t0, p) < p.seen_min)):
             rejected += 1
             continue
-        emit(c.t, c.half, c.server, False, c.n_moved, c.formation_frac)
-    return out, rejected
+        emit(c.t, c.half, c.server, False, c.n_moved, c.formation_frac, _RANK_PLAYERS)
+    return out, ranks, rejected
 
 
 def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve], p: ServeParams) -> list[Serve]:
@@ -584,11 +598,13 @@ def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve]
 
 
 # -------------------------------------------------------------------------------------------- primero y segundo
-def _number(serves: list[Serve], events, p: ServeParams) -> list[Serve]:
-    """Marca primeros fallados y segundos saques y numera los puntos (D6).
+def _number(serves: list[Serve], ranks: list[int], events, p: ServeParams) -> tuple[list[Serve], int]:
+    """Marca primeros fallados y segundos saques y numera los puntos (D6). Devuelve también cuántos descarta.
 
     Se empareja del último saque al primero: un punto tiene como mucho dos saques y el último de una tanda es el que
-    se juega, así que lo que sobra (un bote sin saque, un *let*) queda delante, como punto propio."""
+    se juega, así que lo que sobra (un bote sin saque, un *let*) queda delante, como punto propio. De tres saques
+    enlazados entre sí sobra el de evidencia más débil (`ranks`; empate, el primero); si es el de en medio, se
+    descarta."""
     hits = [e for e in events or [] if e.kind == "hit" and e.court_xy is not None]
 
     def linked(a: Serve, b: Serve) -> bool:
@@ -599,19 +615,31 @@ def _number(serves: list[Serve], events, p: ServeParams) -> list[Serve]:
                 and sum(a.t + p.rest_margin_s < e.t < b.t - p.rest_margin_s and side_of(e.court_xy[1]) != b.half
                         for e in hits) < p.rest_min_hits)
 
-    kinds = ["first"] * len(serves)
+    kinds: list[str | None] = ["first"] * len(serves)  # None: descartado
     j = len(serves) - 1
     while j > 0:
-        if linked(serves[j - 1], serves[j]):
-            kinds[j - 1], kinds[j] = "first_fault", "second"
+        first = j - 1  # con quién se empareja j
+        if not linked(serves[first], serves[j]):
             j -= 1
-        j -= 1
+            continue
+        if j > 1 and linked(serves[j - 2], serves[j - 1]) and linked(serves[j - 2], serves[j]):
+            trio = ranks[j - 2 : j + 1]
+            weakest = trio.index(min(trio))
+            if weakest == 2:  # j sobra: queda suelto
+                j -= 1
+                continue
+            if weakest == 1:  # el de en medio se descarta
+                kinds[j - 1], first = None, j - 2
+        kinds[first], kinds[j] = "first_fault", "second"
+        j = first - 1
     out: list[Serve] = []
     point = -1
     for s, kind in zip(serves, kinds):
+        if kind is None:
+            continue
         point += kind != "second"
         out.append(replace(s, kind=kind, point=point))
-    return out
+    return out, len(serves) - len(out)
 
 
 def _gaps(t: np.ndarray, has_players: np.ndarray, events, p: ServeParams) -> list[tuple[float, float]]:
@@ -663,9 +691,11 @@ def serves_from_tracks(t: np.ndarray, tracks: PlayerTracks | None, events: Seque
     if not has_players.any() and not events:
         return ServeResult("no_data", "no_players_no_ball", params=params)
     cands = [] if tracks is None else _player_candidates(t, tracks, params)
-    serves, rejected = _from_players(cands, t, tracks, events, ball_seen, params)
-    serves += _from_ball(t, has_players, events, ball_seen, serves, params)
-    serves = _number(sorted(serves, key=lambda s: s.t), events, params)
+    serves, ranks, rejected = _from_players(cands, t, tracks, events, ball_seen, params)
+    alone = _from_ball(t, has_players, events, ball_seen, serves, params)
+    ordered = sorted(zip(serves + alone, ranks + [_RANK_BALL] * len(alone)), key=lambda sr: sr[0].t)
+    serves, dropped = _number([s for s, _ in ordered], [r for _, r in ordered], events, params)
+    rejected += dropped
     idx = np.arange(n) if frame_idx is None else np.asarray(frame_idx)
     serves = [replace(s, frame=int(idx[np.argmin(np.abs(t - s.t))])) for s in serves]
     return ServeResult("ok", None, serves, _gaps(t, has_players, events, params), rejected, params)

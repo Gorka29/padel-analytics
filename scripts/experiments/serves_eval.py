@@ -65,12 +65,19 @@ def _show(rates: dict[str, float]) -> str:
     return " ".join(f"{k}={100 * rates[k]:.1f}" for k in _SHOWN)
 
 
+def stage_c_score(rates: dict[str, float], per_rep: list[dict[str, int]]) -> tuple[float, float, int, float]:
+    """Orden de la etapa C (mayor es mejor): min(recall, precisión), % a ≤ 0,2 s, menos puntos dobles y más
+    fallados bien; a igualdad, decide el orden de la rejilla."""
+    doubles = sum(c["double"] for c in per_rep)
+    return min(rates["recall"], rates["precision"]), rates["close"], -doubles, rates["faults"]
+
+
 def _best(pool, params: ServeParams, grid: dict, ball: bool) -> tuple[ServeParams, int]:
     combos = [dict(zip(grid, v)) for v in product(*grid.values())]
     res = figures(pool, TUNE, [(replace(params, **c), ball, False) for c in combos])
     rates = [sc.mean_rates(r) for r in res]
     if ball:
-        score = [(min(r["recall"], r["precision"]), r["close"]) for r in rates]
+        score = [stage_c_score(r, per_rep) for r, per_rep in zip(rates, res)]
         passing = sum(s[0] >= 0.97 for s in score)
     else:
         score = [(min(r[k] for k in sc.SIX),) for r in rates]

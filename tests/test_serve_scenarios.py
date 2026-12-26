@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from rally_scenarios import build_match
 from serve_detect_scenarios import (
+    detect,
     evaluate_both,
     evaluate_serves,
     failures,
@@ -82,6 +83,14 @@ def test_umbrales_de_sc1_a_sc4():
     assert set(failures([bad], [good], ("recall", "precision"), 0.90)) == set()
 
 
+def test_el_desempate_de_la_etapa_c_mira_los_puntos_dobles_y_los_fallados():
+    r = {"recall": 1.0, "precision": 1.0, "close": 1.0, "faults": 0.9}
+    clean, dirty = [{"double": 0}], [{"double": 1}]
+    assert serves_eval.stage_c_score(r, clean) > serves_eval.stage_c_score(r | {"faults": 1.0}, dirty)
+    assert serves_eval.stage_c_score(r | {"faults": 1.0}, clean) > serves_eval.stage_c_score(r, clean)
+    assert serves_eval.stage_c_score(r, dirty) > serves_eval.stage_c_score(r | {"close": 0.9}, clean)
+
+
 def test_sc18_confirm_se_niega_si_el_detector_tiene_cambios_sin_commit(tmp_path):
     def git(*args):
         subprocess.run(("git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args), check=True,
@@ -134,6 +143,12 @@ def test_sc10_sin_jugadores_la_pelota_sola_da_el_saque():
     for s in chosen:
         got = [d for d in res.serves if abs(d.t - s.t) <= 0.5]
         assert [(d.evidence, d.half, d.side) for d in got] == [("ball", s.half, s.side)]
+
+
+def test_sc20_partido_8_el_golpe_falso_entre_los_dos_saques_no_parte_el_punto():
+    """R13: en el punto 9 un golpe falso junto al sacador cae entre el fallado y el segundo."""
+    c = evaluate_serves(match(8), detect(8, 1, True))
+    assert (c["double"], c["faults_ok"]) == (0, c["faults"])
 
 
 def test_partidos_0_a_9_con_fase_previa():

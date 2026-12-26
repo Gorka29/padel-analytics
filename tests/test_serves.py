@@ -9,8 +9,10 @@ import pytest
 
 from padel.analytics.serves import (
     NO_DATA_REASONS,
+    Serve,
     ServeParams,
     ServeResult,
+    _number,
     detect_serves,
     feet_from_frames,
 )
@@ -172,6 +174,45 @@ def test_sc19_se_empareja_desde_el_ultimo_saque(hits, kinds, points):
     assert [s.t for s in serves] == list(hits)
     assert [s.kind for s in serves] == kinds
     assert [s.point for s in serves] == points
+
+
+def test_sc20_golpe_con_formacion_sin_pelota_vista_despues_no_emite():
+    t, feet = scene(movers=())
+    feet[:, :, 0] += (0.6 * t - 2.4)[:, None]  # nunca quietos: sólo queda el golpe con formación
+    hit = ev(4.0, "hit", (7.1, 1.6))
+    res = detect_serves(t, feet, events=[hit], ball_seen=np.zeros(len(t), bool))
+    assert res.serves == [] and res.rejected == 1
+    (s,) = detect_serves(t, feet, events=[hit], ball_seen=np.ones(len(t), bool)).serves
+    assert (s.t, s.evidence) == (4.0, "both")
+
+
+# ------------------------------------------------------------------------------------------------ SC20 (tríos)
+_FORMED, _PLAYERS_ONLY, _WITH_HIT = 0, 1, 2  # de menor a mayor evidencia: reglas 2, 3 y 1 de D5
+
+
+def _emitted(*times: float) -> list[Serve]:
+    return [Serve(t=t, frame=0, half="near", side="right", kind="first", point=0, evidence="both", confidence=0.9,
+                  server_xy=(7.0, 1.5)) for t in times]
+
+
+@pytest.mark.parametrize(("ranks", "times", "kinds", "points", "dropped"), [
+    # el débil en medio: se descarta y los otros dos son un punto
+    ((_WITH_HIT, _FORMED, _WITH_HIT), (10.0, 14.0, 17.0), ["first_fault", "second"], [0, 0], 1),
+    # el débil delante o detrás: queda suelto y los otros dos son un punto
+    ((_FORMED, _WITH_HIT, _WITH_HIT), (10.0, 14.0, 17.0), ["first", "first_fault", "second"], [0, 1, 1], 0),
+    ((_WITH_HIT, _WITH_HIT, _FORMED), (10.0, 14.0, 17.0), ["first_fault", "second", "first"], [0, 0, 1], 0),
+    ((_WITH_HIT, _PLAYERS_ONLY, _WITH_HIT), (10.0, 14.0, 17.0), ["first_fault", "second"], [0, 0], 1),
+    ((_PLAYERS_ONLY, _FORMED, _PLAYERS_ONLY), (10.0, 14.0, 17.0), ["first_fault", "second"], [0, 0], 1),
+    # iguales: el primero suelto
+    ((_WITH_HIT,) * 3, (10.0, 14.0, 17.0), ["first", "first_fault", "second"], [0, 1, 1], 0),
+    # sin enlace directo entre el primero y el tercero no hay trío
+    ((_WITH_HIT, _FORMED, _WITH_HIT), (10.0, 17.0, 24.0), ["first", "first_fault", "second"], [0, 1, 1], 0),
+])
+def test_sc20_de_tres_enlazados_sobra_el_de_evidencia_mas_debil(ranks, times, kinds, points, dropped):
+    out, n_dropped = _number(_emitted(*times), list(ranks), None, ServeParams())
+    assert [s.kind for s in out] == kinds
+    assert [s.point for s in out] == points
+    assert n_dropped == dropped
 
 
 def test_sin_pelota_vista_despues_el_candidato_de_jugadores_se_descarta():
