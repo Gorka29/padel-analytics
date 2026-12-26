@@ -204,34 +204,47 @@ def run_pose_align(cfg: dict[str, Any], work: Path, players: dict[int, list[Play
 
 
 def expected_meta(cfg: dict[str, Any]) -> dict[str, Any]:
-    """`meta` de `detections.jsonl` que corresponde a la configuración."""
-    det = cfg["detector"]
+    """`meta` de `detections.jsonl` que corresponde a la configuración (sin `detector`, sin pelota: T-303)."""
+    det = cfg.get("detector")
+    shas = {"video": cfg["video"]["sha256"], "pose": cfg["pose"]["sha256"]}
+    if det is not None:
+        shas = {"video": shas["video"], "candidates": det["candidates_sha256"], "pose": shas["pose"],
+                "weights": det["weights_sha256"]}
     return {
-        "label": cfg["label"], "players": PLAYERS_NOTE,
-        "sha256": {"video": cfg["video"]["sha256"], "candidates": det["candidates_sha256"],
-                   "pose": cfg["pose"]["sha256"], "weights": det["weights_sha256"]},
-        "detector": {k: det[k] for k in ("model", "seed", "selection", "threshold", "commit", "mlflow_run")},
+        "label": cfg["label"], "players": PLAYERS_NOTE, "sha256": shas,
+        "detector": None if det is None else {k: det[k] for k in ("model", "seed", "selection", "threshold", "commit",
+                                                                   "mlflow_run")},
     }
 
 
-def run_detections(cfg: dict[str, Any], work: str | Path, *, ffprobe: str = "ffprobe") -> dict[str, Any]:
-    """Escribe `work/detections.jsonl` por la ruta de T-030, lo relee y exige la forma fijada."""
-    work = Path(work)
-    video, det = cfg["video"], cfg["detector"]
-    if det["selection"] != "raw":
-        raise InputError(f"selección no admitida: {det['selection']!r} (sólo raw)")
-    check_sha(work / video["file"], video["sha256"], "el vídeo")
-    check_sha(det["candidates"], det["candidates_sha256"], "las predicciones")
-    check_sha(cfg["pose"]["path"], cfg["pose"]["sha256"], "las etiquetas de pose")
-    n = video["frames"]
+def _read_ball(det: dict[str, Any], video: dict[str, Any]) -> CandidateBall:
+    """Detector de pelota a partir de las predicciones guardadas, comprobadas contra la configuración."""
     header, cands, _ = read_candidates(det["candidates"])
     for key, want, what in (("model", det["model"], "el modelo"),
                             ("weights_sha256", det["weights_sha256"], "el SHA-256 de los pesos"),
                             ("video_sha256", video["sha256"], "el SHA-256 del vídeo")):
         if header.get(key) != want:
             raise InputError(f"la cabecera de las predicciones no casa con la configuración en {what}")
-    if set(cands) != set(range(n)):
-        raise InputError(f"las predicciones no cubren los {n} fotogramas del vídeo ({len(cands)})")
+    if set(cands) != set(range(video["frames"])):
+        raise InputError(f"las predicciones no cubren los {video['frames']} fotogramas del vídeo ({len(cands)})")
+    return CandidateBall(cands, det["threshold"])
+
+
+def run_detections(cfg: dict[str, Any], work: str | Path, *, ffprobe: str = "ffprobe") -> dict[str, Any]:
+    """Escribe `work/detections.jsonl` por la ruta de T-030, lo relee y exige la forma fijada.
+
+    Sin `cfg["detector"]` (T-303) no se lee ningún candidato, no hay pelota y el fichero sólo vale si tiene los
+    recuentos de `cfg["expected"]`."""
+    work = Path(work)
+    video, det = cfg["video"], cfg.get("detector")
+    if det is not None and det["selection"] != "raw":
+        raise InputError(f"selección no admitida: {det['selection']!r} (sólo raw)")
+    check_sha(work / video["file"], video["sha256"], "el vídeo")
+    if det is not None:
+        check_sha(det["candidates"], det["candidates_sha256"], "las predicciones")
+    check_sha(cfg["pose"]["path"], cfg["pose"]["sha256"], "las etiquetas de pose")
+    n = video["frames"]
+    ball = None if det is None else _read_ball(det, video)
     check_pts(work / video["file"], n, video["fps"], ffprobe)
     players = load_pose_players(cfg["pose"]["path"])
     try:
@@ -242,22 +255,28 @@ def run_detections(cfg: dict[str, Any], work: str | Path, *, ffprobe: str = "ffp
     meta = expected_meta(cfg)
     out, tmp = work / DETECTIONS_NAME, work / f".checking-{DETECTIONS_NAME}"
     try:
-        detect_video(work / video["file"], tmp, LabelPlayers(players),
-                     CandidateBall(cands, det["threshold"]), meta=meta)
+        detect_video(work / video["file"], tmp, LabelPlayers(players), ball, meta=meta)
         header, frames = read_detections(tmp)
         if len(frames) != n or any(f.frame != i for i, f in enumerate(frames)):
-            raise InputError(f"el vídeo da {len(frames)} fotogramas y las predicciones son de {n}: ffmpeg y OpenCV "
-                             f"no numeran igual (no se desplazan índices)")
+            wanted = f"se esperaban {n}" if det is None else f"las predicciones son de {n}"
+            raise InputError(f"el vídeo da {len(frames)} fotogramas y {wanted}: ffmpeg y OpenCV no numeran igual (no "
+                             f"se desplazan índices)")
         if header.fps != video["fps"] or list(header.image_size) != video["image_size"]:
             raise InputError(f"vídeo a {header.fps} fps y {list(header.image_size)}: se esperaba {video['fps']} fps y "
                              f"{video['image_size']}")
+        stats = {"records": len(frames), "players": sum(len(f.players) for f in frames),
+                 "frames_without_players": sum(not f.players for f in frames),
+                 "frames_with_ball": sum(f.ball is not None for f in frames),
+                 "pose_lags": [t["lag"] for t in align["thirds"]]}
+        if det is None:
+            got = {k: stats[k] for k in ("records", "players", "frames_with_ball")}
+            want = {**cfg["expected"], "frames_with_ball": 0}
+            if got != want:
+                raise InputError(f"recuentos distintos de los esperados: {got} en vez de {want}")
         os.replace(tmp, out)
     finally:
         tmp.unlink(missing_ok=True)
-    return {"records": len(frames), "players": sum(len(f.players) for f in frames),
-            "frames_without_players": sum(not f.players for f in frames),
-            "frames_with_ball": sum(f.ball is not None for f in frames),
-            "pose_lags": [t["lag"] for t in align["thirds"]]}
+    return stats
 
 
 # ------------------------------------------------------------------------------------------ calibración (D4)
@@ -585,6 +604,8 @@ def run_cut(cfg: dict[str, Any], work: str | Path, *, config_path: str | Path, f
     """Corta un clip por punto en `work/review/` y escribe la hoja. Con una hoja ya escrita no toca nada.
 
     Todo se prepara en `work/.review.partial/` y se renombra al final: `review/` sale entera o no sale."""
+    if cfg.get("detector") is None:  # T-303: la configuración sin pelota no tiene informe ni hoja
+        raise InputError("la configuración no tiene `detector`: no hay puntos que cortar")
     work = Path(work)
     review = work / REVIEW_DIR
     points_review.refuse_existing(review)

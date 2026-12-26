@@ -8,6 +8,7 @@ import points_fixtures as fx
 import pytest
 from video_fixtures import decode_number, require_ffmpeg
 
+from padel import cli
 from padel.bench import points_real as real
 from padel.bench.b03_result import dump_candidates, read_candidates
 from padel.court import CourtCalibration
@@ -94,6 +95,56 @@ def test_sc7_candidates_that_do_not_cover_the_video(scene):
     with pytest.raises(real.InputError, match="cubren"):
         real.run_detections(real.load_config(scene.save()), scene.work)
     assert sorted(p.name for p in scene.work.iterdir()) == ["v.mp4"]
+
+
+# ------------------------------------------------------------------------- T-303 SC14 y SC15: detecciones sin pelota
+def _without_detector(scene, records: int = 60, players: int = 236):
+    del scene.config["detector"]
+    scene.config["label"] = "jugadores de las etiquetas, no del detector; sin pelota"
+    scene.config["expected"] = {"records": records, "players": players}
+    return scene.save()
+
+
+def test_t303_sc15_sin_detector_las_detecciones_llevan_solo_jugadores(scene):
+    cfg = real.load_config(_without_detector(scene))
+    stats = real.run_detections(cfg, scene.work)
+    header, frames = read_detections(scene.work / "detections.jsonl")
+    assert stats == {"records": 60, "players": 236, "frames_without_players": 1, "frames_with_ball": 0,
+                     "pose_lags": [0, 0, 0]}
+    assert header.meta["detector"] is None and header.meta["label"] == cfg["label"]
+    assert header.meta["sha256"] == {"video": cfg["video"]["sha256"], "pose": cfg["pose"]["sha256"]}
+    assert [f.frame for f in frames] == list(range(fx.N_FRAMES)) and all(f.ball is None for f in frames)
+    for fd in frames:
+        truth = scene.players[fd.frame]
+        assert len(fd.players) == len(truth)
+        for got, want in zip(fd.players, truth, strict=True):
+            assert np.allclose(got.bbox, want["bbox"], atol=1e-6, rtol=0)
+            assert np.allclose(got.keypoints, want["keypoints"], atol=1e-6, rtol=0)
+
+
+@pytest.mark.parametrize(("records", "players"), [(60, 235), (59, 236)])
+def test_t303_sc15_con_otro_recuento_es_codigo_2_y_no_queda_fichero(scene, records, players, capsys):
+    path = _without_detector(scene, records, players)
+    assert cli.main(["bench", "points", "detections", "--config", str(path), "--work", str(scene.work)]) == 2
+    assert "recuentos" in capsys.readouterr().err
+    assert sorted(p.name for p in scene.work.iterdir()) == ["v.mp4"]
+
+
+def test_t303_sc15_sin_detector_no_se_corta(scene):
+    with pytest.raises(real.InputError, match="detector"):
+        real.run_cut(real.load_config(_without_detector(scene)), scene.work, config_path=scene.path)
+
+
+def test_t303_sc14_la_configuracion_de_finalf_no_cambia_ningun_umbral():
+    t294 = fx.BASE_CONFIG
+    cfg = real.load_config(fx.ROOT / "benchmarks" / "points" / "t303.json")
+    for section in ("calib", "pose_align"):
+        assert cfg[section] == {**t294[section], "first_frame": 0}
+    assert not set(cfg) & {"detector", "clips", "sheet"}
+    assert cfg["video"] == {"file": "runs/marcas_FinalF_1/2022_BCN_FinalF_1.mp4",
+                            "sha256": "ae0df5e0c3852d087f2972087198d1170f63b48edd3f2e92e5c917d9b66b93ad",
+                            "frames": 45934, "fps": 30, "image_size": [1920, 1080]}
+    assert cfg["expected"] == {"records": 45934, "players": 183744}
 
 
 # ------------------------------------------------------------------------------------------ SC8: calibración
