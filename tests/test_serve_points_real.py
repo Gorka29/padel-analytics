@@ -10,11 +10,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from padel.analyze import default_params, run_chain
 from padel.bench import serve_points_real as spr
 from padel.bench import serves_real as sr
 from padel.bench.b03_range import sha256_file
 from padel.bench.points_review import wilson
 from padel.bench.serve_marks import PointMark
+from padel.court import CourtCalibration
+from padel.detections_io import DetectionsHeader, read_detection_columns, write_detections
+from padel.sim import simulate_rally
 from padel.tracking.ball import BallEvent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -237,6 +241,17 @@ def test_sc14_fit_measure_y_cut(tmp_path, monkeypatch, capsys):
     assert done["points_sha256"] == out["sha256"]["measured_points"]
     assert plans[0]["margins"] == {"before_s": 2.0, "after_s": 2.0}
     refused(spr.cut, "ya existe")
+
+
+def test_sc14_las_mitades_son_las_de_padel_analyze(tmp_path):
+    r = simulate_rally(3, FPS, keypoints=True)
+    write_detections(tmp_path / "d.jsonl", DetectionsHeader(fps=FPS, image_size=(r.cam.width, r.cam.height)), r.frames)
+    calib = CourtCalibration.from_points(r.cam.reference_image_points(), image_size=(r.cam.width, r.cam.height))
+    calib.save(tmp_path / "c.json")
+    cfg = {"inputs": {name: {"path": f, "sha256": sha256_file(tmp_path / f)}
+                      for name, f in (("detections", "d.jsonl"), ("calib", "c.json"))}}
+    chain = run_chain(read_detection_columns(tmp_path / "d.jsonl", embeddings=False), calib, default_params())
+    assert chain.sides and spr._sides(cfg, tmp_path) == chain.sides
 
 
 def test_sc14_la_configuracion_es_la_del_diseno():
