@@ -3767,7 +3767,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   código y en el repo sólo quedan código, formato, SHA-256 y cifras agregadas. En `FinalM_1` los jugadores salen de las
   etiquetas de pose de PT100, como en T-294 (b): toda cifra real de las dos tareas se presenta como «jugadores de las
   etiquetas, no del detector» y no como la del sistema completo. CPU pura: ni `pc3080` ni RunPod.
-- [ ] T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo, medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario (deps: T-022, T-026, T-263, T-294) #data
+- [~] T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo, medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario (deps: T-022, T-026, T-263, T-294) #data
+    **Bloqueo (desarrollo, 2026-12-26):** las reglas del diseño no alcanzan (a)–(c) en simulación (mejor en los partidos
+    10–19: (a) recall 74,5 % y precisión 74,6 %; (b) 74,5 % y 88,4 %). Espera decisión del Tech Lead; `fit` y `measure`
+    reales sin ejecutar. Detalle en `docs/progress/T-300.md`.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
     «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-300` no los
     enseña). Obligan a esta tarea y mandan sobre este resumen:

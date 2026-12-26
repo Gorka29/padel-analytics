@@ -17,12 +17,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
-import serve_detect_scenarios as sc  # noqa: E402
+import serve_detect_scenarios as sc
 
-from padel.analytics.serves import ServeParams  # noqa: E402
+from padel.analytics.serves import ServeParams
 
 REPS = range(5)
-TUNE, EVAL = range(10, 20), range(0, 10)
+TUNE, EVAL = range(10, 20), range(10)
 STAGE_A = {"still_min_s": (0.5, 0.8, 1.0), "still_radius_m": (0.3, 0.45, 0.6, 0.8), "set_s": (0.6, 1.2, 2.0),
            "set_frac": (0.7, 0.8, 0.9), "break_disp_m": (0.4, 0.5, 0.65, 0.8), "refractory_s": (2.0, 3.5),
            "break_delay_s": (0.1,)}
