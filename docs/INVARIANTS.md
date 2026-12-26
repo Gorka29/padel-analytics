@@ -273,8 +273,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   haya entre ellos una parada de los jugadores; un hueco sin jugadores conocidos no es una parada ni permite unir, y se
   declara. Causa y mitad que pierde salen sólo de `detect_points`; la parada fecha un fin sin evidencia de pelota
   (`end_source = "players_stop"`), nunca da un ganador. Sin datos de saques, «sin datos» con motivo: nunca se cae a los
-  puntos de T-026. Valores por defecto ajustados sólo con los partidos 10–19; el perfil real, sólo con marcas de antes del
-  corte, versionado antes de medir, y la medida real se escribe una vez. Hacerla la de por defecto exige la regla (c) de
+  puntos de T-026. Valores por defecto ajustados con los partidos 10–19 entre las combinaciones que no reparten ningún punto
+  con primer saque fallado entre dos emitidos en 10–19 y 30–149; el perfil real, sólo con marcas de antes del corte, versionado antes de medir, y la medida real se escribe una vez. Hacerla la de por defecto exige la regla (c) de
   T-301. — `src/padel/analytics/serve_points.py`, `src/padel/bench/serve_points_real.py`; T-301. — Violación: la rapidez 0
   de un hueco leída como parada, un ganador deducido de la parada, puntos de T-026 rellenando un tramo sin saques, una
   salida por defecto distinta, o un valor elegido con los partidos 0–9 o con el tramo de medir.
