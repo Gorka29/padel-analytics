@@ -96,6 +96,25 @@ def _t302_marks(mt) -> list[PointMark]:
     return [PointMark(k + 1, starts[k], mt.truth[k].t_end, "cercana", "", "", "") for k in sorted(starts)]
 
 
+# ----------------------------------------------------------------------------------- T-303 SC10 (casos fijados)
+# SHA-256 de los casos de `classify` (decimales a 6 cifras) con las reglas apagadas, calculados antes de tocar
+# `serves.py` en T-303
+T303_CASES_SHA = {
+    ("sim", True): "df7282a59ea0ad77a44e95268c525473a957922dacb2986e8cd0857a573c282e",
+    ("sim", False): "7e8bac94a797495c60215299d452f6dc6e8dbc8e6b8cba6e7af84c7fc8808c69",
+    ("perfil", True): "244f4b6ab245a955d00f208ed9cdc6f58f8fe04e778d10de1c93655a94dcd45f",
+    ("perfil", False): "dc6921f78abc5765f6017446803168d37963204cdf5afa6d843473785f575dd8",
+}
+
+
+def _rounded(value):
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_rounded(v) for v in value]
+    return round(float(value), 6) if isinstance(value, float) else value
+
+
 def _t302_check_study(mt, tracks, events, params, marks, result):
     """SC11: las causas suman los FN de `score_points` y regla × contexto los FP, con una causa por caso."""
     data = Inputs(mt.t, np.arange(len(mt.t)), None, events, mt.seen if events is not None else None)
@@ -105,13 +124,14 @@ def _t302_check_study(mt, tracks, events, params, marks, result):
     out = summarize(cases)
     assert out["unexplained"]["fn_otra"] == 0 and sum(v["num"] for v in out["fn_causes"].values()) == score["fn"]
     assert sum(c["num"] for row in out["fp_rule_context"].values() for c in row.values()) == score["fp"]
-    return score["fn"], score["fp"]
+    return cases, (score["fn"], score["fp"])
 
 
 def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
     """SC1, SC2 y SC11 comparten partidos: una sola función, o cada proceso los genera otra vez."""
     combos = _t302_combos()
     digests = {key: hashlib.sha256() for key in combos}
+    case_digests = {key: hashlib.sha256() for key in combos}
     total = np.zeros(2, int)
     for mt, _, tracks, events in _t302_runs():
         marks = _t302_marks(mt)
@@ -124,8 +144,11 @@ def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
             traced = serves_from_tracks(*args, trace=trace)
             assert json.dumps(traced.to_dict(), sort_keys=True) == json.dumps(result.to_dict(), sort_keys=True)
             _t302_check_trace(mt.t, tracks, traced, trace, params)
-            total += _t302_check_study(mt, tracks, events if ball else None, params, marks, result)
+            cases, counts = _t302_check_study(mt, tracks, events if ball else None, params, marks, result)
+            case_digests[key].update(json.dumps(_rounded(cases), sort_keys=True).encode())
+            total += counts
     assert {key: d.hexdigest() for key, d in digests.items()} == T302_SHA
+    assert {key: d.hexdigest() for key, d in case_digests.items()} == T303_CASES_SHA
     assert total.min() > 0  # el escenario no está vacío: el perfil, sin calibrar para la simulación, da FN y FP
 
 
