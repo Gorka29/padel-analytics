@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from test_serves import FPS, P0, ev, scene
 from test_serves_diagnose import _stage_scene
-from test_serves_real import _SERVE_T, _clock, _git, _real_setup, mark
+from test_serves_real import _SERVE_T, _clock, _git, _real_setup, _write_marks, mark
 
 from padel.analytics.serves import ServeParams
 from padel.bench import serves_real as sr
@@ -178,7 +178,7 @@ def test_sc4_d6_trio_y_otra_marca():
     t, feet, events = _trio()
     case = _fn(t, feet, 7.6, others=(4.2, 12.9), events=events)
     _check(case, "d6", "trio")
-    assert case["attrs"]["evidencia"] == 2
+    assert case["attrs"]["evidencia"] == 2  # es la regla D5 que lo emitió, no la clase de evidencia de D6
     case = _fn(*scene(), 4.9, others=(4.2,))  # dos marcas y una sola emisión
     _check(case, "d6", "otra_marca")
     assert case["attrs"]["otro_saque"] is False
@@ -319,6 +319,89 @@ def test_sc10_la_condicion_mas_justa_es_el_companero_y_no_form_frac():
     assert _fp(*scene())["condition"] != "form_frac"  # form_frac = 1 es la mejor posible: nunca la más justa
 
 
+def test_sc6_refractario_en_la_via_del_golpe():
+    # el golpe de 3,0 emite por D5.2; el de 4,5, a 1,5 s, queda en refractario (los jugadores, en quietud)
+    events = [ev(3.0, "hit", (6.4, 1.6)), ev(4.5, "hit", (7.3, 1.6))]
+    _check(_fn(*_walking(), 4.5, events=events), "refractario", "d5", 1.5, 2.0)
+
+
+# ---------------------------------------------------------------- SC10: valor, umbral y holgura de cada condición
+def _conditions(monkeypatch, t, feet, **kwargs) -> dict[str, tuple[float, float, float]]:
+    seen = []
+    original = st._fp_conditions
+    monkeypatch.setattr(st, "_fp_conditions", lambda *a: seen.append(original(*a)) or seen[-1])
+    _fp(t, feet, **kwargs)
+    (conditions,) = seen
+    return {c["condition"]: (c["value"], c["threshold"], c["slack"]) for c in conditions}
+
+
+def _assert_conditions(got, want):
+    assert set(got) == set(want)
+    for name, expected in want.items():
+        assert got[name] == pytest.approx(expected, abs=1e-6), name
+
+
+# formación de `P0`: sacador a 8,5 m de la red, restador a 8 y compañero a 3
+_FORMATION = {"sacador": (8.5, 6.45, 2.05 / 4.05), "restador": (8.0, 6.0, 2.0 / 4.5), "companero": (3.0, 5.0, 0.4)}
+_ARMING = {**_FORMATION, "form_frac": (1.0, 0.8, 1.0), "quietud": (0.0, 0.4, 1.0), "calma": (0.0, 5.0, 1.0)}
+_HIT_DIST = float(np.hypot(0.1, 0.1))  # el golpe en (7,1, 1,6), el sacador en (7,0, 1,5)
+
+
+def _stepped():
+    """Quietos en `P0` y, a 4,2 s, los cuatro dan un paso de 1 m en x: el arranque se fecha en 4,04 s."""
+    t, feet = _still()
+    _step(t, 4.2, slice(None), 1.0, feet)
+    return t, feet
+
+
+def test_sc10_condiciones_de_las_reglas_1_y_3(monkeypatch):
+    t, feet = _stepped()
+    broke = {"desplazamiento": (1.0, 0.55, 0.45 / 0.55), "retraso": (0.0, 0.6, 1.0)}
+    got = _conditions(monkeypatch, t, feet, events=[ev(4.1, "hit", (7.1, 1.6))])
+    _assert_conditions(got, {**_ARMING, **broke, "hit_dist": (_HIT_DIST, 1.0, 1.0 - _HIT_DIST),
+                             "hit_dt": (0.06, 0.8, 1.0 - 0.06 / 0.8)})
+    got = _conditions(monkeypatch, t, feet, events=[], ball_seen=np.ones(len(t), bool))
+    _assert_conditions(got, {**_ARMING, **broke, "seen_min": (1.0, 0.2, 1.0)})
+
+
+def test_sc10_condiciones_del_sacador_que_sale_y_vuelve(monkeypatch):
+    t, feet = _still()
+    # sale 0,9 m de golpe a los 5,0 s y a los 5,8 s vuelve hasta 0,1 m de donde estaba
+    feet[t >= 5.0, 0, 0] -= 0.9
+    feet[t >= 5.8, 0, 0] += 0.8
+    got = _conditions(monkeypatch, t, feet)
+    _assert_conditions(got, {**_ARMING, "desplazamiento": (0.9, 0.55, 0.35 / 0.55),
+                             "return_disp": (0.9, 0.6, 0.3 / 0.6), "return_to": (0.1, 0.3, 0.2 / 0.3)})
+
+
+def test_sc10_condiciones_de_las_reglas_2_y_4(monkeypatch):
+    t, feet = _walking()
+    got = _conditions(monkeypatch, t, feet, events=[ev(4.0, "hit", (7.1, 1.6))], ball_seen=np.ones(len(t), bool))
+    _assert_conditions(got, {**_FORMATION, "hit_form_frac": (1.0, 0.5, 1.0), "seen_min": (1.0, 0.2, 1.0),
+                             "calma": (0.6, 5.0, 0.88), "hit_dist": (_HIT_DIST, 1.0, 1.0 - _HIT_DIST),
+                             "franja": (8.4, 6.45, 1.95 / 4.05)})
+    events = [ev(3.3, "bounce", (7.3, 1.8)), ev(4.0, "hit", (7.0, 1.5))]
+    got = _conditions(monkeypatch, np.arange(round(8 * FPS)) / FPS, None, events=events)
+    dist = float(np.hypot(0.3, 0.3))
+    _assert_conditions(got, {"franja": (8.5, 6.45, 2.05 / 4.05), "sin_jugadores": (1.0, 0.5, 1.0),
+                             "hueco_golpe": (6.0, 3.0, 1.0), "bote_dist": (dist, 1.0, 1.0 - dist),
+                             "bote_tiempo": (0.7, 0.2, 0.5 / 0.65)})
+
+
+def test_sc14_cuartiles_del_margen_a_mano():
+    def case(name, value, threshold):
+        return {"param": name, "value": value, "threshold": threshold}
+
+    cases = [case("a", 0.5, 0.4), case("a", 0.7, 0.4), case("a", -1.2, 0.4), case("a", None, None),
+             case("b", 0.5, 0.4), case("b", 0.7, 0.4)]
+    out = st._margins(cases, "param", ["a", "b", "c"])
+    # incumplimientos de «a»: 0,1, 0,3 y 0,8 (el desfase negativo cuenta por su módulo): 25 %, 75 % y 200 % del umbral
+    assert out["b"] == {"n": 2} and set(out) == {"a", "b"}
+    assert (out["a"]["n"], out["a"]["sin_margen"]) == (4, 1)
+    assert out["a"]["units"] == pytest.approx({"q1": 0.2, "median": 0.3, "q3": 0.55})
+    assert out["a"]["pct"] == pytest.approx({"q1": 50.0, "median": 75.0, "q3": 137.5})
+
+
 # -------------------------------------------------------------------------------- SC12: loss_stages y bordes
 def test_sc12_el_contraste_con_loss_stages_coincide():
     data, marks = _stage_scene()
@@ -392,12 +475,14 @@ def test_sc14_el_agregado_versionado_no_lleva_tiempos_ni_recall():
 
 
 # ------------------------------------------------------------------------------------------------- SC13: study
-def _study_setup(tmp_path, monkeypatch):
+def _study_setup(tmp_path, monkeypatch, starts=None):
     """Datos en `data/` (con su perfil y su medida) y el código con su configuración en otro repo, `code/`."""
     monkeypatch.setattr(sr, "report_points", lambda raw: [{"start": s + 0.3} for s in _SERVE_T])
     root, code = tmp_path / "data", tmp_path / "code"
     root.mkdir()
     cfg = _real_setup(root)
+    if starts:
+        _write_marks(root / "runs/marks.csv", starts)
     sr.fit(cfg, root, workers=1)
     _git(root, "add", "t300.json")
     _git(root, "commit", "-q", "-m", "perfil")
@@ -429,6 +514,7 @@ def test_sc13_study_se_niega_y_no_escribe(tmp_path, monkeypatch):
     refused("sin commit")
     (code / "suelto.py").unlink()
     for path, name in (("runs/T-294/calib.json", "calib"), ("runs/marks.csv", "marks"),
+                       ("runs/T-294/detections.jsonl", "detections"), ("runs/T-294/report.json", "report"),
                        ("runs/T-300/inputs.npz", "cache")):
         original = (root / path).read_bytes()
         (root / path).write_bytes(original + b"\n")
@@ -458,7 +544,8 @@ def test_sc13_study_se_niega_y_no_escribe(tmp_path, monkeypatch):
 
 
 def test_sc13_study_escribe_solo_agregados_con_el_commit_del_codigo(tmp_path, monkeypatch, capsys):
-    cfg, root, code = _study_setup(tmp_path, monkeypatch)
+    # una marca de cada tramo, lejos de su saque: hay FN y FP que clasificar y, por tanto, instantes que filtrar
+    cfg, root, code = _study_setup(tmp_path, monkeypatch, starts=(4.0, 14.73, 27.37, 36.0))
     spec = importlib.util.spec_from_file_location("serves_study_cli", ROOT / "scripts/experiments/serves_study.py")
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
@@ -470,9 +557,25 @@ def test_sc13_study_escribe_solo_agregados_con_el_commit_del_codigo(tmp_path, mo
     assert json.loads(stdout) == doc and (root / "runs/T-302/cases.json").is_file()
     assert doc["commit"] == sr.git_info(code)["sha"] != sr.git_info(root)["sha"]
     assert set(doc["rows"]) == {"i_medir", "ii_medir", "ii_ajuste"}  # la fila (i) de ajuste no se calcula
-    for s in _SERVE_T:
-        assert _clock(s) not in stdout and f": {s}," not in stdout and f"[{s}" not in stdout
+    cases = json.loads((root / "runs/T-302/cases.json").read_text(encoding="utf-8"))["rows"]
+    assert all(row["fn"] and row["fp"] for row in cases.values())
+    instants = {c["inicio"] for row in cases.values() for c in row["fn"]} | {c["t"] for row in cases.values()
+                                                                             for c in row["fp"]}
+    assert {14.73, 27.37} <= instants
+
+    def numbers(node):
+        if isinstance(node, dict):
+            node = list(node.values())
+        if isinstance(node, list):
+            return [x for v in node for x in numbers(v)]
+        return [node] if isinstance(node, float) else []
+
+    text = (root / "runs/T-302/summary.json").read_text(encoding="utf-8")
+    assert not [s for s in instants for x in numbers(doc) if abs(x - s) < 1e-3]
+    for s in instants | set(_SERVE_T):
+        for out in (stdout, text):
+            assert _clock(s) not in out and f": {s}," not in out and f"[{s}" not in out
     for key in ('"t":', '"inicio":', '"mark":', '"recall":', '"precision":'):
-        assert key not in stdout
+        assert key not in stdout and key not in text
     assert cli.main(["--root", str(root), "--config", str(cfg)]) == 1
     assert "ya existe" in capsys.readouterr().err

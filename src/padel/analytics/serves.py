@@ -458,7 +458,7 @@ class ServeTrace:
 def _break(t: np.ndarray, tr: PlayerTracks, i: int, anchor: np.ndarray, p: ServeParams,
            run: TraceRun | None = None) -> tuple[float, int] | None:
     """Ruptura del armado que acaba en `i`: (instante de arranque, movidos) o `None` si se aborta."""
-    a0 =int(np.searchsorted(t, t[i] - p.break_pre_s - _EPS))
+    a0 = int(np.searchsorted(t, t[i] - p.break_pre_s - _EPS))
     b0 = int(np.searchsorted(t, t[i] + p.break_reach_s + p.break_window_s + _EPS, side="right"))
     d = tr.s[a0:b0] - anchor
     dist = np.sqrt((d**2).sum(axis=2))
