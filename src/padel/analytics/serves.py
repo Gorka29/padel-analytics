@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from itertools import combinations, permutations
+from math import isnan, sqrt
 from typing import Any
 
 import numpy as np
@@ -38,7 +39,7 @@ NO_DATA_REASONS = ("no_players_no_ball", "too_short")
 _PARTNER_TYPICAL_M = 3.0  # distancia a la red del compañero del sacador (sólo para elegir entre > 4 personas)
 _MAX_K_FORMATION = 6
 _ROW_START = ((2.5, 2.0), (7.5, 2.0), (2.5, 18.0), (7.5, 18.0))  # última posición inicial de cada fila local
-_PERMS = np.array(list(permutations(range(4))))
+_PERMS = tuple(permutations(range(4)))
 _EPS = 1e-9
 
 
@@ -222,30 +223,46 @@ def _four_feet(clean: np.ndarray, count: np.ndarray, p: ServeParams) -> np.ndarr
 
 
 def _local_rows(t: np.ndarray, feet: np.ndarray, p: ServeParams) -> np.ndarray:
-    """Une los pies entre fotogramas en 4 filas por coste mínimo contra la última posición de cada una."""
-    out = np.full((len(t), 4, 2), np.nan)
-    last = np.array(_ROW_START)
-    seen = np.full(4, t[0])
-    rows = np.arange(4)
-    for i in range(len(t)):
-        f = feet[i]
-        d = np.sqrt(((last[:, None] - f[None]) ** 2).sum(axis=2))
-        # fuera de las líneas y lejos de todas las filas: no es un jugador (un poste junto a la red ocuparía la fila
-        # del que falta en ese fotograma)
-        off = (f[:, 0] < 0) | (f[:, 0] > COURT_WIDTH) | (f[:, 1] < 0) | (f[:, 1] > 2 * NET_Y)
-        stray = off & ~(d <= p.stray_gate_m).any(axis=0)
-        if stray.any():
-            f = np.where(stray[:, None], np.nan, f)
-            d[:, stray] = np.nan
-        d = np.where(np.isnan(d), p.row_missing_cost_m, np.minimum(d, p.row_dist_cap_m))
-        g = f[_PERMS[np.argmin(d[rows, _PERMS].sum(axis=1))]]
-        ok = ~np.isnan(g[:, 0])
-        out[i, ok] = g[ok]
-        jump = np.sqrt(((g - last) ** 2).sum(axis=1)) > p.row_reset_m
-        weight = np.where(jump | (t[i] - seen > p.row_reset_s), 1.0, 0.5)[:, None]
-        last = np.where(ok[:, None], last + weight * (g - last), last)
-        seen[ok] = t[i]
-    return out
+    """Une los pies entre fotogramas en 4 filas por coste mínimo contra la última posición de cada una.
+
+    Con floats de Python y no con `numpy` por fotograma: con 4 × 4 distancias es unas tres veces más rápido."""
+    ts, frames = t.tolist(), feet.tolist()
+    last = [list(xy) for xy in _ROW_START]
+    seen = [ts[0]] * 4
+    out = []
+    nan2 = [float("nan")] * 2
+    for ti, f in zip(ts, frames):
+        cost = []  # cost[pie][fila]
+        for j, (x, y) in enumerate(f):
+            if isnan(x):
+                cost.append((p.row_missing_cost_m,) * 4)
+                continue
+            d = [sqrt((lx - x) * (lx - x) + (ly - y) * (ly - y)) for lx, ly in last]
+            # fuera de las líneas y lejos de todas las filas: no es un jugador (un poste junto a la red ocuparía la
+            # fila del que falta en ese fotograma)
+            if (x < 0 or x > COURT_WIDTH or y < 0 or y > 2 * NET_Y) and min(d) > p.stray_gate_m:
+                f[j] = nan2
+                cost.append((p.row_missing_cost_m,) * 4)
+            else:
+                cost.append([min(v, p.row_dist_cap_m) for v in d])
+        c0, c1, c2, c3 = zip(*cost)  # c_r[pie]: coste de ese pie en la fila r
+        best, assign = float("inf"), _PERMS[0]
+        for perm in _PERMS:  # empate: la primera permutación
+            a, b, c, d = perm
+            total = c0[a] + c1[b] + c2[c] + c3[d]
+            if total < best:
+                best, assign = total, perm
+        row = [f[j] for j in assign]
+        out.append(row)
+        for r, (x, y) in enumerate(row):
+            if isnan(x):
+                continue
+            lx, ly = last[r]
+            jump = sqrt((x - lx) * (x - lx) + (y - ly) * (y - ly)) > p.row_reset_m
+            w = 1.0 if jump or ti - seen[r] > p.row_reset_s else 0.5
+            last[r] = [lx + w * (x - lx), ly + w * (y - ly)]
+            seen[r] = ti
+    return np.array(out)
 
 
 def _interpolate(t: np.ndarray, rows: np.ndarray, p: ServeParams) -> np.ndarray:
@@ -536,7 +553,7 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: Serve
         if _taken(out, c.t, p):
             continue
         t0 = min(max(c.t, float(t[0])), float(t[-1]))
-        if (_far_hits(hits, c.t, c.server, p)
+        if (_far_hits(hits, c.t, c.server, p) >= p.far_hit_veto
                 or (ball_seen is not None and _seen_frac(t, ball_seen, t0, p) < p.seen_min)):
             rejected += 1
             continue
@@ -568,24 +585,32 @@ def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve]
 
 # -------------------------------------------------------------------------------------------- primero y segundo
 def _number(serves: list[Serve], events, p: ServeParams) -> list[Serve]:
-    """Marca primeros fallados y segundos saques y numera los puntos (D6)."""
+    """Marca primeros fallados y segundos saques y numera los puntos (D6).
+
+    Se empareja del último saque al primero: un punto tiene como mucho dos saques y el último de una tanda es el que
+    se juega, así que lo que sobra (un bote sin saque, un *let*) queda delante, como punto propio."""
     hits = [e for e in events or [] if e.kind == "hit" and e.court_xy is not None]
+
+    def linked(a: Serve, b: Serve) -> bool:
+        return (a.half == b.half
+                and float(np.hypot(a.server_xy[0] - b.server_xy[0], a.server_xy[1] - b.server_xy[1]))
+                <= p.second_max_dist_m
+                and b.t - a.t <= p.second_max_gap_s
+                and sum(a.t + p.rest_margin_s < e.t < b.t - p.rest_margin_s and side_of(e.court_xy[1]) != b.half
+                        for e in hits) < p.rest_min_hits)
+
+    kinds = ["first"] * len(serves)
+    j = len(serves) - 1
+    while j > 0:
+        if linked(serves[j - 1], serves[j]):
+            kinds[j - 1], kinds[j] = "first_fault", "second"
+            j -= 1
+        j -= 1
     out: list[Serve] = []
     point = -1
-    for s in serves:
-        prev = out[-1] if out else None
-        second = (prev is not None and prev.kind != "second" and prev.half == s.half
-                  and float(np.hypot(prev.server_xy[0] - s.server_xy[0], prev.server_xy[1] - s.server_xy[1]))
-                  <= p.second_max_dist_m
-                  and s.t - prev.t <= p.second_max_gap_s
-                  and sum(prev.t + p.rest_margin_s < e.t < s.t - p.rest_margin_s
-                          and side_of(e.court_xy[1]) != s.half for e in hits) < p.rest_min_hits)
-        if second:
-            out[-1] = replace(prev, kind="first_fault")
-            out.append(replace(s, kind="second", point=point))
-        else:
-            point += 1
-            out.append(replace(s, kind="first", point=point))
+    for s, kind in zip(serves, kinds):
+        point += kind != "second"
+        out.append(replace(s, kind=kind, point=point))
     return out
 
 

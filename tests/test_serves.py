@@ -151,9 +151,27 @@ def test_un_golpe_lejano_suelto_no_veta_y_dos_si():
     serve_hit = ev(3.9, "hit", (7.1, 1.6))
     one = [ev(2.0, "hit", (3.0, 17.0))]
     assert [s.evidence for s in detect_serves(t, feet, events=[*one, serve_hit]).serves] == ["both"]
-    for events in (one, [ev(1.0, "hit", (3.0, 17.0)), *one, serve_hit]):  # sin golpe basta uno; con golpe, dos
+    assert [s.evidence for s in detect_serves(t, feet, events=one).serves] == ["players"]  # ni sin golpe (SC19)
+    two = [ev(1.0, "hit", (3.0, 17.0)), *one]
+    for events in (two, [*two, serve_hit]):  # dos sí, con y sin golpe del saque
         res = detect_serves(t, feet, events=events)
         assert res.serves == [] and res.rejected == 1
+
+
+# ------------------------------------------------------------------------------------- SC19 (primero y segundo)
+@pytest.mark.parametrize(("hits", "kinds", "points"), [
+    # un saque suelto delante (bote sin saque, let) sale como punto propio y no parte el fallado y su segundo
+    ((3.0, 10.0, 17.0), ["first", "first_fault", "second"], [0, 1, 1]),
+    ((3.0, 10.0, 17.0, 24.0), ["first_fault", "second", "first_fault", "second"], [0, 0, 1, 1]),
+    ((3.0, 15.0), ["first", "first"], [0, 1]),  # sin enlace (hueco > 9 s)
+])
+def test_sc19_se_empareja_desde_el_ultimo_saque(hits, kinds, points):
+    t = np.arange(round(30 * FPS)) / FPS
+    events = [e for h in hits for e in (ev(h - 0.7, "bounce", (7.3, 1.8)), ev(h, "hit", (7.0, 1.5)))]
+    serves = detect_serves(t, None, events=events).serves
+    assert [s.t for s in serves] == list(hits)
+    assert [s.kind for s in serves] == kinds
+    assert [s.point for s in serves] == points
 
 
 def test_sin_pelota_vista_despues_el_candidato_de_jugadores_se_descarta():
