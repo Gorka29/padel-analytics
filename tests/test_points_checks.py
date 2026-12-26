@@ -353,16 +353,11 @@ def test_sc18_broken_chain_writes_nothing(tmp_path, videos, capsys, case):
     assert not (work / "review").exists() and not (work / ".review.partial").exists()
 
 
-def test_sc18_un_points_from_rallies_explicito_es_el_de_por_defecto(tmp_path, videos):
-    argv = cut_setup(tmp_path, videos / "v.mp4", report_with(POINTS))
-    edit_json(tmp_path / "work" / "analysis" / "analyze_params.json",
-              lambda d: d.__setitem__("points_from", "rallies"))
-    assert main(argv) == 0
-
-
 def test_sc18_provenance_and_score_outputs(tmp_path, videos, capsys):
     argv = cut_setup(tmp_path, videos / "v.mp4", report_with(POINTS))
     work, cfg_path = tmp_path / "work", tmp_path / "config.json"
+    edit_json(work / "analysis" / "analyze_params.json",  # T-301: `rallies` explícito es el de por defecto
+              lambda d: d.__setitem__("points_from", "rallies"))
     assert main(argv) == 0
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     review = work / "review"
