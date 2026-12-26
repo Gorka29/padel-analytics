@@ -251,9 +251,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   previa, quietud y ruptura (≥ 2 jugadores, o el sacador que sale y vuelve). Las filas que unen pies entre fotogramas
   sólo sirven para promediar: no son P1–P4 ni se publican. La pelota sólo fecha y confirma: un golpe vale junto al
   sacador en formación, y un golpe lejano suelto no veta un saque visto en los jugadores (quietud y ruptura), con o
-  sin golpe propio; sí descarta al que sólo tiene golpe y formación. Sola emite (evidencia `ball`) únicamente si
+  sin golpe propio; sí descarta al que sólo tiene golpe y formación, que además exige
+  pelota vista después. Sola emite (evidencia `ball`) únicamente si
   faltan jugadores en la ventana. Primero y segundo se emparejan desde el último saque de la tanda: una emisión falsa
-  delante no parte el punto. Umbrales y
+  delante no parte el punto; de tres enlazados entre sí sobra el de evidencia más débil, y si es el de en medio se
+  descarta. Umbrales y
   ventanas en segundos sobre `t`; salida determinista (instante, fotograma, mitad, lado, `first`/`first_fault`/
   `second`, punto, evidencia, confianza) e independiente del orden de los pies; sin jugadores ni eventos, o sin
   duración, `no_data` con motivo de `NO_DATA_REASONS`, nunca «0 saques». No entra en `padel analyze`, T-022 ni T-026
