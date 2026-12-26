@@ -3759,6 +3759,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Pendiente de confirmar por el usuario:** si, en un punto con dos saques, «inicio» es el primero o el segundo. La hoja
   de T-294 dice que el segundo (`docs/designs/T-294.md`, D6), pero es otro fichero y nadie ha confirmado que esa regla
   valga aquí. Nadie la deduce del fichero. No bloquea: T-300 (f) y T-301 (b) se puntúan igual con las dos respuestas.
+  **Instante «inicio» (PO, 2026-12-26, dicho por el usuario en el chat):** a la pregunta de qué instante marcó como inicio
+  del punto (el golpe del saque, el bote o el gesto de sacar) y si es el mismo que en la final masculina, respondió «el
+  gesto de sacare»: «inicio» = el gesto de sacar. No hay otra confirmación explícita de que sea igual en `FinalM_1` más
+  allá de esa respuesta. El detector de T-300 fecha desde el arranque de la ruptura, así que todo desfase de inicio (y la
+  causa `emitido_lejos` de T-302) se lee frente al gesto, no frente al impacto. No cambia ningún criterio ni umbral.
   Estas marcas no sustituyen a la hoja de T-294: T-295 sigue pidiendo `revision.csv` y `no_detectados.csv`.
   **Tramos (para las dos tareas):** las marcas con «inicio» hasta 10:37 ya se han mirado y motivan estas tareas: sirven
   sólo para ajustar, nunca para medir. Se mide con marcas posteriores a 10:37; el TL puede poner el corte más tarde, en
@@ -3943,10 +3948,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     tramo de medir son ≥ 10 (de 70 FN + FP), el PO da de alta una tarea `#human` con una hoja en `runs/` (instante y tipo
     de esos casos) para que el usuario los revise en su herramienta local con una lista cerrada de causas (jugador tapado
     o fuera de cuadro, pose mal detectada, saque sin quietud previa, *let* o repetición, no era saque, otra con nota).
-    Con la lista priorizada, el TL propone los cambios en otra tarea. Sigue pendiente que el usuario confirme qué instante
-    marca como «inicio» (impacto, bote o gesto): no bloquea, y el diario lo declara junto a todo desfase.
-    **`FinalF_1` se reserva para medir a ciegas los cambios; T-302 no lo usa.** Hace falta que el usuario marque sus
-    saques. Diagnosticar ahí lo gastaría, como pasó con las 57 marcas de `FinalM_1`: si algún día se quiere un segundo
+    Con la lista priorizada, el TL propone los cambios en otra tarea. Qué instante marca el usuario como «inicio»: **respondido (usuario en el chat, 2026-12-26): «inicio» = el gesto de sacar** (detalle
+    en el párrafo «Marcas del usuario» de encima de T-300). No cambia el criterio; el diario lo declara junto a todo
+    desfase y a la causa `emitido_lejos`.
+    **`FinalF_1` se reserva para medir a ciegas los cambios; T-302 no lo usa.** El usuario ya marcó sus saques
+    (2026-12-26; ruta en T-303). Diagnosticar ahí lo gastaría, como pasó con las 57 marcas de `FinalM_1`: si algún día se quiere un segundo
     diagnóstico, va en otro partido. Sólo la fila sin pelota vale en él: el detector provisional de pelota se entrenó con
     `FinalF_1` y las cifras con pelota estarían infladas.
 - [ ] T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte la de los restadores, medido a ciegas en `FinalF_1` (deps: T-302) #data
@@ -3976,14 +3982,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     antes de la primera ejecución sobre el tramo de medir de `FinalM_1` o sobre `FinalF_1`; el diario cita ese commit.
     Cada medida real se lanza una vez, con el árbol limpio. Si después de ver una cifra se cambia una regla o un valor,
     el diario lo dice, la medida de `FinalF_1` deja de contar como ciega y no se repite en ese partido.
-    **Bloqueo de (e) y (f) (2026-12-26): el usuario debe completar y confirmar las marcas de `FinalF_1`.** Hay un fichero
-    de marcas suyo empezado en `runs/` de una de las copias, probablemente incompleto; ningún agente lo abre ni lo lee.
-    El usuario tiene que completar el partido entero (45 934 fotogramas a 30 fps, unos 25 min) con su herramienta local,
-    en el formato de «Marcas del usuario» (`n;inicio;fin;ganador;motivo;golpe;nota`), dejarlas en `runs/` de la copia
-    donde se mida y decir en el chat que están completas y con qué ruta. Para marcarlo necesita el vídeo
-    `2022_BCN_FinalF_1.mp4` en local. Conviene que antes confirme qué instante marca como «inicio» (impacto, bote o
-    gesto) y que marque el mismo que en `FinalM_1`. Si al llegar a (e) no ha confirmado que están completas, la tarea
-    queda `[~]` con ese motivo y se entrega lo hecho; un fichero sin esa confirmación no se usa.
+    **Marcas de `FinalF_1`: completas y confirmadas (usuario en el chat, 2026-12-26: «ya he terminado»).** El bloqueo de
+    (e) y (f) queda resuelto. Fichero: `runs/marcas_FinalF_1/revision_usuario/puntos_reales.csv` de la copia del carril 1
+    (`runs/` está ignorado por git), en el formato de «Marcas del usuario» (`n;inicio;fin;ganador;motivo;golpe;nota`),
+    escrito con su herramienta local. Tiene 82 líneas contando la cabecera, unos 81 puntos; el número exacto de marcas y el
+    SHA-256 los da la medida de (e). Ningún agente lo abre ni lo lee: lo consume el código y sólo salen agregados (g).
+    **Instante «inicio» = el gesto de sacar** (usuario en el chat, 2026-12-26, a la pregunta de qué instante marcó y si es
+    el mismo que en `FinalM_1`; textual: «el gesto de sacare»). Más allá de esa respuesta, no hay una confirmación
+    explícita aparte de que en `FinalM_1` marcara lo mismo. Lo que implica aquí, sin cambiar el criterio:
+    - El detector fecha el saque desde el arranque de la ruptura (D4 de `docs/designs/T-300.md`: `t_b` hacia atrás desde
+      el primer movido, `t_p = t_b − break_delay_s`), no desde el gesto. Entre la marca y la emisión hay, previsiblemente,
+      un desfase sistemático (gesto → impacto → ruptura). Su signo y su tamaño no se han medido (el agregado de T-302 no
+      da el signo); el diario declara que la marca es el gesto junto a todo desfase y al % a ±1 s de (d) y (e).
+    - Los FN con causa `emitido_lejos` del clasificador de T-302 (saque emitido, sin casar, a > 1,0 s de la marca) pueden
+      deberse en parte a ese desfase y no a la quietud. Las reglas de esta tarea no tocan el fechado (cambio 7 de T-302,
+      fuera de alcance), así que `emitido_lejos` no tiene por qué bajar; el diario lo dice al comparar antes y después.
+    - El movimiento propio del sacador que admite la regla (1) coincide en el tiempo con el instante marcado. El TL lo
+      tiene en cuenta al escribir la regla, que sigue eligiéndose sólo con la simulación y el tramo de ajuste de `FinalM_1`.
+    Sigue pendiente, como en «Marcas del usuario», qué saque marca como «inicio» en un punto con dos saques.
     Criterio (umbrales fijados por el PO sin haber medido):
     (a) **Tests con `padel.sim`** (verdad exacta, deterministas, < 20 s en el gate). Por cada regla nueva, un caso
     construido que con las reglas de hoy sale FN, con causa «quietud» del sacador (regla 1) o de un restador (regla 2)
