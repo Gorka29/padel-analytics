@@ -3,24 +3,27 @@
 Entrada: los pies de las personas en metros de pista, fotograma a fotograma y SIN identidad, y opcionalmente los
 eventos de pelota. Reglas, no un modelo aprendido:
 
-1. Limpieza: sólo pies dentro de la pista con margen; con más de cuatro, el subconjunto con mejor formación.
-2. Formación de saque: dos por mitad; en la mitad que saca uno detrás de la línea y el otro cerca de la red, y en la
+1. Limpieza: sólo pies dentro de la pista con margen; con más de cuatro, el cuarteto con mejor formación.
+2. Filas locales: los pies se unen entre fotogramas en cuatro filas SÓLO para promediar en el tiempo (no son P1–P4,
+   no se publican y un cruce puede intercambiarlas); los huecos cortos se interpolan y la posición se suaviza.
+3. Formación de saque: dos por mitad; en la mitad que saca uno detrás de la línea y el otro cerca de la red, y en la
    otra mitad al menos uno al fondo.
-3. Armado: formación válida y los cuatro quietos. Ruptura: al menos dos se mueven casi a la vez (uno solo aborta).
-4. La pelota sólo fecha y confirma; sola emite (`evidence = "ball"`) únicamente si faltan los jugadores.
-5. Un segundo saque sale del mismo sitio, poco después y sin resto de por medio.
+4. Armado: formación, los cuatro quietos (pendiente de la posición) y calma previa (nadie corriendo). Ruptura: dos se
+   mueven casi a la vez, o el sacador sale y vuelve; si no, se aborta.
+5. La pelota fecha y confirma; un golpe junto al sacador en formación basta aunque no se vea la quietud; sola emite
+   (`evidence = "ball"`) únicamente si faltan los jugadores.
+6. Un segundo saque sale del mismo sitio, poco después y sin intercambio de por medio.
 
 `confidence` es una puntuación ordinal (0–1) de cuánta evidencia hay, NO una probabilidad calibrada. No importa
-`padel.sim` ni lee la verdad del simulador. Los parámetros por defecto son los de partida del diseño, SIN ajustar:
-con ellos (y con cualquier combinación probada) no se llega a los umbrales de T-300 (a) y (b); ver
-`docs/progress/T-300.md`.
+`padel.sim` ni lee la verdad del simulador. Los valores por defecto están ajustados en simulación (partidos 10–19,
+ver `docs/progress/T-300.md`); la calma previa se apoya en la velocidad de los rallies simulados.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
-from itertools import combinations
+from itertools import combinations, permutations
 from typing import Any
 
 import numpy as np
@@ -34,38 +37,70 @@ SCHEMA = "padel.serves/1"
 NO_DATA_REASONS = ("no_players_no_ball", "too_short")
 _PARTNER_TYPICAL_M = 3.0  # distancia a la red del compañero del sacador (sólo para elegir entre > 4 personas)
 _MAX_K_FORMATION = 6
+_ROW_START = ((2.5, 2.0), (7.5, 2.0), (2.5, 18.0), (7.5, 18.0))  # última posición inicial de cada fila local
+_PERMS = np.array(list(permutations(range(4))))
+_EPS = 1e-9
 
 
 @dataclass(frozen=True)
 class ServeParams:
-    """Umbrales: distancias en m, tiempos en s."""
+    """Umbrales: distancias en m, tiempos en s, velocidades en m/s."""
 
+    # limpieza y formación
     court_margin_m: float = 0.5
     server_min_net_m: float = 6.45
     partner_max_net_m: float = 5.0
     receiver_min_net_m: float = 6.0
-    set_s: float = 0.6
-    set_frac: float = 0.8
-    still_min_s: float = 0.5
-    still_radius_m: float = 0.3
-    break_disp_m: float = 0.5
+    # filas locales y suavizado
+    row_dist_cap_m: float = 6.0
+    row_missing_cost_m: float = 2.0
+    row_reset_m: float = 2.0
+    row_reset_s: float = 0.4
+    stray_gate_m: float = 1.0
+    gap_max_s: float = 1.2
+    smooth_half_s: float = 0.16
+    # armado
+    form_frac: float = 0.8
+    still_s: float = 0.6
+    still_speed_ms: float = 0.4
+    calm_s: float = 3.0
+    calm_speed_ms: float = 5.0
+    calm_half_s: float = 0.2
+    arm_gap_s: float = 0.3
+    anchor_lag_s: float = 0.1
+    # ruptura
+    break_disp_m: float = 0.55
     break_min_players: int = 2
-    break_window_s: float = 1.0
-    break_delay_s: float = 0.4
+    break_window_s: float = 0.6
+    break_pre_s: float = 0.4
+    break_reach_s: float = 0.6
+    return_s: float = 2.0
+    return_disp_m: float = 0.6
+    return_to_m: float = 0.3
+    break_onset_frac: float = 0.4
+    break_delay_s: float = 0.0
     refractory_s: float = 2.0
-    max_armed_s: float = 30.0
-    track_max_m: float = 2.5
+    # pelota
     hit_window_s: float = 0.6
     hit_max_dist_m: float = 1.5
+    hit_form_s: float = 0.6
+    hit_form_frac: float = 0.5
+    hit_calm_lag_s: float = 0.3
+    far_hit_s: float = 4.0
+    far_hit_before_s: float = 0.15
+    far_hit_dist_m: float = 2.0
+    far_hit_veto: int = 2
     seen_window_s: float = 1.5
     seen_min: float = 0.2
     bounce_max_dist_m: float = 1.0
     bounce_before_s: tuple[float, float] = (0.2, 1.5)
     ball_no_hit_s: float = 3.0
     ball_lookback_s: float = 2.0
+    # primer y segundo saque
     second_max_dist_m: float = 1.5
     second_max_gap_s: float = 9.0
     rest_margin_s: float = 0.3
+    rest_min_hits: int = 2
     gap_report_s: float = 5.0
 
 
@@ -88,7 +123,7 @@ class ServeResult:
     reason: str | None
     serves: list[Serve] = field(default_factory=list)
     no_data_intervals: list[tuple[float, float]] = field(default_factory=list)
-    rejected: int = 0  # candidatos de jugadores descartados por no verse la pelota después
+    rejected: int = 0  # candidatos de jugadores descartados por golpes lejanos o por no verse la pelota después
     params: ServeParams = field(default_factory=ServeParams)
 
     def to_dict(self) -> dict[str, Any]:
@@ -167,84 +202,175 @@ def _quad(q: np.ndarray, p: ServeParams) -> tuple[np.ndarray, np.ndarray, np.nda
     return half, roles, key
 
 
-def _formation(feet: np.ndarray, count: np.ndarray, p: ServeParams) -> tuple[np.ndarray, np.ndarray]:
-    """Mitad de saque de cada fotograma y sus roles (NaN donde no hay formación)."""
-    n = len(feet)
-    half = np.full(n, -1)
-    roles = np.full((n, 4, 2), np.nan)
-    for c in range(4, _MAX_K_FORMATION + 1):
+# ------------------------------------------------------------------------------------- filas locales y suavizado
+def _four_feet(clean: np.ndarray, count: np.ndarray, p: ServeParams) -> np.ndarray:
+    """(n, 4, 2): los pies de cada fotograma; con 5 o 6 personas, el cuarteto con mejor formación; con más, ninguno."""
+    out = clean[:, :4].copy()
+    out[count > _MAX_K_FORMATION] = np.nan
+    for c in range(5, _MAX_K_FORMATION + 1):
         idx = np.flatnonzero(count == c)
         if not len(idx):
             continue
         best = np.full(len(idx), -np.inf)
         for sub in combinations(range(c), 4):
-            h, r, key = _quad(feet[idx][:, sub], p)
+            q = clean[idx][:, sub]
+            key = _quad(q, p)[2]
             better = key > best
             best = np.where(better, key, best)
-            half[idx[better]] = h[better]
-            roles[idx[better]] = r[better]
-    return half, roles
+            out[idx[better]] = q[better]
+    return out
+
+
+def _local_rows(t: np.ndarray, feet: np.ndarray, p: ServeParams) -> np.ndarray:
+    """Une los pies entre fotogramas en 4 filas por coste mínimo contra la última posición de cada una."""
+    out = np.full((len(t), 4, 2), np.nan)
+    last = np.array(_ROW_START)
+    seen = np.full(4, t[0])
+    rows = np.arange(4)
+    for i in range(len(t)):
+        f = feet[i]
+        d = np.sqrt(((last[:, None] - f[None]) ** 2).sum(axis=2))
+        # fuera de las líneas y lejos de todas las filas: no es un jugador (un poste junto a la red ocuparía la fila
+        # del que falta en ese fotograma)
+        off = (f[:, 0] < 0) | (f[:, 0] > COURT_WIDTH) | (f[:, 1] < 0) | (f[:, 1] > 2 * NET_Y)
+        stray = off & ~(d <= p.stray_gate_m).any(axis=0)
+        if stray.any():
+            f = np.where(stray[:, None], np.nan, f)
+            d[:, stray] = np.nan
+        d = np.where(np.isnan(d), p.row_missing_cost_m, np.minimum(d, p.row_dist_cap_m))
+        g = f[_PERMS[np.argmin(d[rows, _PERMS].sum(axis=1))]]
+        ok = ~np.isnan(g[:, 0])
+        out[i, ok] = g[ok]
+        jump = np.sqrt(((g - last) ** 2).sum(axis=1)) > p.row_reset_m
+        weight = np.where(jump | (t[i] - seen > p.row_reset_s), 1.0, 0.5)[:, None]
+        last = np.where(ok[:, None], last + weight * (g - last), last)
+        seen[ok] = t[i]
+    return out
+
+
+def _interpolate(t: np.ndarray, rows: np.ndarray, p: ServeParams) -> np.ndarray:
+    """Interpolación lineal de los huecos; los de más de `gap_max_s` quedan NaN."""
+    out = rows.copy()
+    for r in range(4):
+        bad = np.isnan(rows[:, r, 0])
+        if bad.all():
+            continue
+        for axis in range(2):
+            out[:, r, axis] = np.interp(t, t[~bad], rows[~bad, r, axis])
+        edges = np.flatnonzero(np.diff(np.r_[False, bad, False].astype(int)))
+        for a, b in zip(edges[::2], edges[1::2]):
+            if t[b - 1] - t[a] >= p.gap_max_s - _EPS:
+                out[a:b, r] = np.nan
+    return out
+
+
+def _smooth(t: np.ndarray, xy: np.ndarray, p: ServeParams) -> np.ndarray:
+    """Media móvil centrada de ± `smooth_half_s` sin contar NaN (NaN donde la posición lo es)."""
+    lo = np.searchsorted(t, t - p.smooth_half_s - _EPS)
+    hi = np.searchsorted(t, t + p.smooth_half_s + _EPS, side="right")
+    valid = ~np.isnan(xy)
+    total = np.concatenate([np.zeros((1, 4, 2)), np.cumsum(np.where(valid, xy, 0.0), axis=0)])
+    count = np.concatenate([np.zeros((1, 4, 2)), np.cumsum(valid, axis=0)])
+    with np.errstate(invalid="ignore"):
+        mean = (total[hi] - total[lo]) / (count[hi] - count[lo])
+    return np.where(valid, mean, np.nan)
+
+
+def _speed(t: np.ndarray, s: np.ndarray, p: ServeParams) -> np.ndarray:
+    """(n,) rapidez de la fila más rápida entre `t − calm_half_s` y `t + calm_half_s` (0 sin datos o en los bordes)."""
+    h = p.calm_half_s
+    inside = (t - h >= t[0] - _EPS) & (t + h <= t[-1] + _EPS)
+    ends = np.empty((2, len(t), 4, 2))
+    for k, shift in enumerate((-h, h)):
+        for r in range(4):
+            for axis in range(2):
+                ends[k, :, r, axis] = np.interp(t + shift, t, s[:, r, axis])
+    v = np.sqrt(((ends[1] - ends[0]) ** 2).sum(axis=2)) / (2 * h)
+    return np.where(inside, np.where(np.isnan(v), 0.0, v).max(axis=1), 0.0)
+
+
+def _track_key(p: ServeParams) -> tuple:
+    """Parámetros de los que depende `PlayerTracks`."""
+    return (p.court_margin_m, p.server_min_net_m, p.partner_max_net_m, p.receiver_min_net_m, p.row_dist_cap_m,
+            p.row_missing_cost_m, p.row_reset_m, p.row_reset_s, p.stray_gate_m, p.gap_max_s, p.smooth_half_s,
+            p.calm_half_s)
+
+
+@dataclass
+class PlayerTracks:
+    """Lo que se calcula de los jugadores sin mirar los umbrales de armado y ruptura (se puede reutilizar)."""
+
+    key: tuple
+    count: np.ndarray  # (n,) pies válidos por fotograma
+    xy: np.ndarray  # (n, 4, 2) filas locales con los huecos cortos interpolados
+    s: np.ndarray  # (n, 4, 2) filas suavizadas
+    half: np.ndarray  # (n,) mitad que saca según la formación (−1 ninguna)
+    server_row: np.ndarray  # (n,) fila del sacador
+    speed: np.ndarray  # (n,) rapidez de la fila más rápida
+    cache: dict = field(default_factory=dict)
+
+
+def player_tracks(t: np.ndarray, feet: np.ndarray, params: ServeParams = ServeParams()) -> PlayerTracks:
+    """Filas locales, suavizado, formación y rapidez de una secuencia (D2 y D3)."""
+    clean, count = _clean_feet(feet, params)
+    xy = _interpolate(t, _local_rows(t, _four_feet(clean, count, params), params), params)
+    s = _smooth(t, xy, params)
+    order = np.lexsort((s[..., 0], s[..., 1]), axis=-1)
+    half = _quad(np.take_along_axis(s, order[..., None], axis=1), params)[0]
+    server_row = np.where(half == 1, order[:, 3], order[:, 0])
+    return PlayerTracks(_track_key(params), count, xy, s, half, server_row, _speed(t, s, params))
 
 
 # ------------------------------------------------------------------------------------------- armado y ruptura
 def _windows(t: np.ndarray, length_s: float) -> tuple[np.ndarray, np.ndarray]:
     """Índices (n, w) de la ventana `[t_k − length_s, t_k]` de cada fotograma y su máscara."""
     k = np.arange(len(t))
-    start = np.searchsorted(t, t - length_s - 1e-9)
+    start = np.searchsorted(t, t - length_s - _EPS)
     w = int((k - start).max()) + 1
     idx = k[:, None] - np.arange(w)[None, :]
     return np.maximum(idx, 0), idx >= start[:, None]
 
 
-def _median(a: np.ndarray) -> np.ndarray:
-    """Mediana a lo largo del eje 1 sin contar NaN (NaN si no queda ninguno)."""
-    s = np.sort(a, axis=1)  # los NaN quedan al final
-    c = np.sum(~np.isnan(s), axis=1)
-    lo = np.take_along_axis(s, np.maximum((c - 1) // 2, 0)[:, None], axis=1)[:, 0]
-    hi = np.take_along_axis(s, (c // 2)[:, None] if s.shape[1] > 1 else np.zeros_like(c)[:, None], axis=1)[:, 0]
-    return np.where(c > 0, (lo + hi) / 2, np.nan)
+def _quiet_window(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> tuple[np.ndarray, np.ndarray]:
+    """(n, 4) módulo de la pendiente de cada fila en la ventana de quietud y (n, 2) fracción con cada mitad."""
+    key = ("still", p.still_s)
+    if key not in tr.cache:
+        idx, mask = _windows(t, p.still_s)
+        size = mask.sum(axis=1)
+        tau = np.where(mask, t[idx], 0.0)
+        tau = np.where(mask, tau - (tau.sum(axis=1) / size)[:, None], 0.0)
+        win = np.where(mask[:, :, None, None], tr.xy[idx], 0.0)
+        den = (tau**2).sum(axis=1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            slope = np.einsum("nw,nwra->nra", tau, win) / den[:, None, None]
+        speed = np.sqrt((slope**2).sum(axis=2))
+        frac = np.stack([((tr.half[idx] == h) & mask).sum(axis=1) / size for h in (0, 1)], axis=1)
+        tr.cache[key] = (speed, frac)
+    return tr.cache[key]
 
 
-def _median3(a: np.ndarray) -> np.ndarray:
-    """Mediana móvil de 3 fotogramas centrada (eje 0), sin contar NaN."""
-    pad = np.full((1, *a.shape[1:]), np.nan)
-    return _median(np.stack([np.concatenate([pad, a[:-1]]), a, np.concatenate([a[1:], pad])], axis=1))
+def _calm(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
+    """(n,) nadie ha pasado de `calm_speed_ms` en `[t_k − calm_s, t_k]`."""
+    key = ("calm", p.calm_s)
+    if key not in tr.cache:
+        idx, mask = _windows(t, p.calm_s)
+        tr.cache[key] = np.where(mask, tr.speed[idx], 0.0).max(axis=1)
+    return tr.cache[key] <= p.calm_speed_ms
 
 
-@dataclass
-class _Half:
-    """Series de una mitad: fotogramas armables, posiciones armadas vigentes, desplazamientos y movidos."""
-
-    valid: np.ndarray  # (n,) formación válida con esta mitad
-    quiet: np.ndarray  # (n,) armable
-    armed: np.ndarray  # (n, 4, 2) posiciones armadas vigentes (de la última armable)
-    moved: np.ndarray  # (n, 4) desplazado más de `break_disp_m`
-
-
-def _distances(feet: np.ndarray, anchor: np.ndarray, p: ServeParams) -> np.ndarray:
-    """Distancia (L, 4) de cada posición armada al pie válido más cercano; NaN si no hay ninguno a `track_max_m`."""
-    d = np.sqrt(((feet[:, None, :, :] - anchor[:, :, None, :]) ** 2).sum(axis=3))
-    d = np.where(np.isnan(d), np.inf, d).min(axis=2)
-    return np.where(d <= p.track_max_m, d, np.nan)
+def _armed(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
+    speed, frac = _quiet_window(t, tr, p)
+    with np.errstate(invalid="ignore"):
+        still = (speed <= p.still_speed_ms).all(axis=1)
+    share = frac[np.arange(len(t)), np.maximum(tr.half, 0)]
+    return ((tr.half >= 0) & (share >= p.form_frac - _EPS) & still & (t - t[0] >= p.still_s - _EPS)
+            & _calm(t, tr, p))
 
 
-def _half_series(t, feet, half, roles, h: int, set_win, still_win, p: ServeParams) -> _Half:
-    n = len(t)
-    valid = half == h
-    idx, mask = set_win
-    frac = (valid[idx] & mask).sum(axis=1) / mask.sum(axis=1)
-    enough = (frac >= p.set_frac - 1e-9) & (t - t[0] >= p.set_s - 1e-9)
-    r = _median3(np.where(valid[:, None, None], roles, np.nan))
-    idx, mask = still_win
-    win = np.where(mask[:, :, None, None], r[idx], np.nan)
-    med = _median(win)
-    dev = np.sqrt(((win - med[:, None]) ** 2).sum(axis=3))
-    still = (np.where(np.isnan(dev), 0.0, dev).max(axis=1) <= p.still_radius_m).all(axis=1)
-    quiet = enough & still & np.isfinite(med).all(axis=(1, 2))
-    last = np.maximum.accumulate(np.where(quiet, np.arange(n), 0))
-    armed = med[last]
-    moved = _median3(_distances(feet, armed, p)) > p.break_disp_m
-    return _Half(valid, quiet, armed, moved)
+def _formation_share(t: np.ndarray, tr: PlayerTracks, h: int, t0: float, i: int) -> float:
+    """Fracción de fotogramas con la formación de la mitad `h` en los 2 s anteriores a `t0` (hasta `i`)."""
+    a = int(np.searchsorted(t, t0 - 2.0 - _EPS))
+    return float((tr.half[a : i + 1] == h).mean()) if i >= a else 0.0
 
 
 @dataclass
@@ -256,45 +382,67 @@ class _Candidate:
     formation_frac: float
 
 
-def _player_candidates(t: np.ndarray, feet: np.ndarray, p: ServeParams) -> list[_Candidate]:
-    """Máquina de estados armado → ruptura | aborto, saltando de tramo en tramo."""
-    half, roles = _formation(*_clean_feet(feet, p), p)
-    if not (half >= 0).any():
-        return []
-    clean, _ = _clean_feet(feet, p)
-    set_win, still_win = _windows(t, p.set_s), _windows(t, p.still_min_s)
-    halves = [_half_series(t, clean, half, roles, h, set_win, still_win, p) for h in (0, 1)]
-    armable = np.flatnonzero(halves[0].quiet | halves[1].quiet)
-    movers = [np.flatnonzero(x.moved.any(axis=1)) for x in halves]
+def _break(t: np.ndarray, tr: PlayerTracks, i: int, anchor: np.ndarray, p: ServeParams) -> tuple[float, int] | None:
+    """Ruptura del armado que acaba en `i`: (instante de arranque, movidos) o `None` si se aborta."""
+    a0 = int(np.searchsorted(t, t[i] - p.break_pre_s - _EPS))
+    b0 = int(np.searchsorted(t, t[i] + p.break_reach_s + p.break_window_s + _EPS, side="right"))
+    d = tr.s[a0:b0] - anchor
+    dist = np.sqrt((d**2).sum(axis=2))
+    with np.errstate(invalid="ignore"):
+        over = dist > p.break_disp_m
+    pad = np.zeros((1, 4), bool)
+    moved = over & (np.concatenate([pad, over[:-1]]) | np.concatenate([over[1:], pad]))
+    size = len(dist)
+    first = np.where(moved.any(axis=0), moved.argmax(axis=0), size)
+    order = np.sort(first)
+    k = p.break_min_players - 1
+    if order[k] < size and t[a0 + order[k]] - t[a0 + order[0]] <= p.break_window_s + _EPS:
+        row = int(first.argmin())
+        start = int(first[row])
+        n_moved = int(((first < size) & (t[a0 + np.minimum(first, size - 1)] - t[a0 + start]
+                                           <= p.break_window_s + _EPS)).sum())
+    else:  # salida y vuelta del sacador (primer saque fallado que nadie resta)
+        row = int(tr.server_row[i])
+        start, n_moved = int(first[row]), 1
+        if start == size:
+            return None
+        c = a0 + start
+        e = int(np.searchsorted(t, t[c] + p.return_s - _EPS))
+        away = np.sqrt(((tr.s[c:e, row] - anchor[row]) ** 2).sum(axis=1))
+        peak = int(np.where(np.isnan(away), -np.inf, away).argmax())
+        if not (away[peak] >= p.return_disp_m and (away[peak:] <= p.return_to_m).any()):
+            return None
+    while start > 0 and dist[start, row] > p.break_onset_frac * p.break_disp_m:
+        start -= 1
+    return float(t[a0 + start]), n_moved
+
+
+def _player_candidates(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> list[_Candidate]:
+    """Tramos armados → ruptura | aborto."""
+    armed = np.flatnonzero(_armed(t, tr, p))
     out: list[_Candidate] = []
     pos = 0
     while True:
-        a = np.searchsorted(armable, pos)
-        if a == len(armable):
+        a = int(np.searchsorted(armed, pos))
+        if a == len(armed):
             return out
-        k = int(armable[a])
-        h = 0 if halves[0].quiet[k] else 1
-        s = halves[h]
-        b = np.searchsorted(movers[h], k, side="right")
-        limit = int(np.searchsorted(t, t[k] + p.max_armed_s, side="right"))
-        if b == len(movers[h]) or movers[h][b] >= limit:
-            pos = limit  # armado demasiado largo (o nadie se mueve más): se vuelve a armar
+        i0 = i = int(armed[a])
+        h = int(tr.half[i0])
+        for nx in armed[a + 1 :]:
+            if t[nx] - t[i] > p.arm_gap_s + _EPS or tr.half[nx] != h:
+                break
+            i = int(nx)
+        pos = i + 1
+        g = int(np.searchsorted(t, max(t[i] - p.anchor_lag_s, t[i0]) + _EPS, side="right")) - 1
+        g0 = int(np.searchsorted(t, t[g] - p.still_s - _EPS))
+        anchor = tr.xy[g0 : g + 1].mean(axis=0)
+        broke = _break(t, tr, i, anchor, p)
+        if broke is None:
             continue
-        j = int(movers[h][b])
-        t_b = float(t[j])
-        end = int(np.searchsorted(t, t_b + p.break_window_s + 1e-9, side="right"))
-        anchor = s.armed[j]
-        d = _distances(clean[max(j - 1, 0) : min(end + 1, len(t))], np.repeat(anchor[None], min(end + 1, len(t))
-                                                                             - max(j - 1, 0), axis=0), p)
-        inner = _median3(d)[j - max(j - 1, 0) : end - max(j - 1, 0)]
-        n_moved = int((inner > p.break_disp_m).any(axis=0).sum())
-        if n_moved >= p.break_min_players:
-            back = int(np.searchsorted(t, t[k] - 2.0 - 1e-9))
-            out.append(_Candidate(t=t_b - p.break_delay_s, server=anchor[0].copy(), half=h, n_moved=n_moved,
-                                  formation_frac=float(s.valid[back : k + 1].mean())))
-            pos = int(np.searchsorted(t, max(t_b - p.break_delay_s + p.refractory_s, t_b), side="right"))
-        else:
-            pos = end
+        t_p = broke[0] - p.break_delay_s
+        out.append(_Candidate(t=t_p, server=anchor[tr.server_row[i]].copy(), half=h, n_moved=broke[1],
+                              formation_frac=_formation_share(t, tr, h, float(t[i]), i)))
+        pos = max(pos, int(np.searchsorted(t, t_p + p.refractory_s)))
 
 
 # ------------------------------------------------------------------------------------------------------ pelota
@@ -327,27 +475,72 @@ def _raw_serve(t: float, half: str, evidence: str, confidence: float, xy: np.nda
                  confidence=confidence, server_xy=(round(float(xy[0]), 4), round(float(xy[1]), 4)))
 
 
-def _from_players(cands, t, events, ball_seen, p: ServeParams) -> tuple[list[Serve], int]:
+def _far_hits(hits: list[BallEvent], t0: float, xy: np.ndarray, p: ServeParams) -> int:
+    """Golpes antes de `t0` lejos del sacador: hay un intercambio en marcha."""
+    return sum(t0 - p.far_hit_s - _EPS <= e.t < t0 - p.far_hit_before_s and e.court_xy is not None
+               and not _near(e, xy, p.far_hit_dist_m) for e in hits)
+
+
+def _taken(serves: list[Serve], t0: float, p: ServeParams) -> bool:
+    return any(abs(s.t - t0) < p.refractory_s for s in serves)
+
+
+def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: ServeParams) -> tuple[list[Serve], int]:
+    """Saques con jugadores: candidatos con golpe, golpes con formación y candidatos sin golpe, en ese orden."""
     hits = [e for e in events or [] if e.kind == "hit"]
     bounces = [e for e in events or [] if e.kind == "bounce"]
     out: list[Serve] = []
     rejected = 0
-    for c in cands:
-        near = [e for e in hits if abs(e.t - c.t) <= p.hit_window_s and _near(e, c.server, p.hit_max_dist_m)]
-        hit = min(near, key=lambda e: (abs(e.t - c.t), e.t), default=None)
-        t0 = c.t if hit is None else hit.t
+
+    def emit(t0: float, half: int, xy: np.ndarray, hit: bool, n_moved: int, share: float) -> None:
         t0 = min(max(t0, float(t[0])), float(t[-1]))
-        seen = None if ball_seen is None else _seen_frac(t, ball_seen, t0, p)
-        if hit is None and seen is not None and seen < p.seen_min:
-            rejected += 1
-            continue
-        s_p = 0.6 + 0.2 * (c.n_moved >= 3) + 0.2 * (c.formation_frac >= 0.9)
+        s_p = 0.6 + 0.2 * (n_moved >= 3) + 0.2 * (share >= 0.9)
         s_b = 0.0
         if events is not None:
-            s_b = (0.6 * (hit is not None) + 0.2 * _pre_bounce(bounces, t0, c.server, p)
-                   + 0.2 * (seen is not None and seen >= 0.5))
-        out.append(_raw_serve(t0, "near" if c.half == 0 else "far", "players" if hit is None else "both",
-                              _confidence(s_p, s_b), c.server))
+            seen = None if ball_seen is None else _seen_frac(t, ball_seen, t0, p)
+            s_b = 0.6 * hit + 0.2 * _pre_bounce(bounces, t0, xy, p) + 0.2 * (seen is not None and seen >= 0.5)
+        out.append(_raw_serve(t0, "near" if half == 0 else "far", "both" if hit else "players",
+                              _confidence(s_p, s_b), xy))
+
+    rest = []
+    for c in cands:  # 1) jugadores con golpe junto al sacador
+        near = [e for e in hits if abs(e.t - c.t) <= p.hit_window_s and _near(e, c.server, p.hit_max_dist_m)]
+        if not near:
+            rest.append(c)
+            continue
+        hit = min(near, key=lambda e: (abs(e.t - c.t), e.t))
+        if _far_hits(hits, hit.t, c.server, p) >= p.far_hit_veto:
+            rejected += 1
+        elif not _taken(out, hit.t, p):
+            emit(hit.t, c.half, c.server, True, c.n_moved, c.formation_frac)
+
+    calm = None if tr is None or not hits else _calm(t, tr, p)
+    for e in hits if tr is not None else []:  # 2) golpe con formación, sin mirar quietud ni ruptura
+        xy = _xy(e)
+        if xy is None or abs(xy[1] - NET_Y) < p.server_min_net_m:
+            continue
+        h = 0 if xy[1] < NET_Y else 1
+        a, b = np.searchsorted(t, [e.t - p.hit_form_s - _EPS, e.t + _EPS])
+        formed = np.flatnonzero(tr.half[a:b] == h)
+        if not len(formed) or len(formed) / (b - a) < p.hit_form_frac - _EPS:
+            continue
+        j = a + int(formed[-1])
+        server = tr.s[j, tr.server_row[j]]
+        k = max(int(np.searchsorted(t, e.t - p.hit_calm_lag_s + _EPS, side="right")) - 1, 0)
+        if (not _near(e, server, p.hit_max_dist_m) or not calm[k] or _far_hits(hits, e.t, server, p)
+                or _taken(out, e.t, p)):
+            continue
+        emit(e.t, h, server, True, 0, _formation_share(t, tr, h, e.t, int(b) - 1))
+
+    for c in rest:  # 3) sólo jugadores
+        if _taken(out, c.t, p):
+            continue
+        t0 = min(max(c.t, float(t[0])), float(t[-1]))
+        if (_far_hits(hits, c.t, c.server, p)
+                or (ball_seen is not None and _seen_frac(t, ball_seen, t0, p) < p.seen_min)):
+            rejected += 1
+            continue
+        emit(c.t, c.half, c.server, False, c.n_moved, c.formation_frac)
     return out, rejected
 
 
@@ -365,7 +558,7 @@ def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve]
         a, b = np.searchsorted(t, [hit.t - p.ball_lookback_s - 1e-9, hit.t + 1e-9])
         if b > a and (~has_players[a:b]).mean() <= 0.5:
             continue
-        if any(abs(s.t - hit.t) < p.refractory_s for s in taken) or not _pre_bounce(bounces, hit.t, xy, p):
+        if _taken(taken + out, hit.t, p) or not _pre_bounce(bounces, hit.t, xy, p):
             continue
         seen = None if ball_seen is None else _seen_frac(t, ball_seen, hit.t, p)
         s_b = 0.8 + 0.2 * (seen is not None and seen >= 0.5)
@@ -385,8 +578,8 @@ def _number(serves: list[Serve], events, p: ServeParams) -> list[Serve]:
                   and float(np.hypot(prev.server_xy[0] - s.server_xy[0], prev.server_xy[1] - s.server_xy[1]))
                   <= p.second_max_dist_m
                   and s.t - prev.t <= p.second_max_gap_s
-                  and not any(prev.t + p.rest_margin_s < e.t < s.t - p.rest_margin_s
-                              and side_of(e.court_xy[1]) != s.half for e in hits))
+                  and sum(prev.t + p.rest_margin_s < e.t < s.t - p.rest_margin_s
+                          and side_of(e.court_xy[1]) != s.half for e in hits) < p.rest_min_hits)
         if second:
             out[-1] = replace(prev, kind="first_fault")
             out.append(replace(s, kind="second", point=point))
@@ -424,16 +617,28 @@ def detect_serves(t: np.ndarray, feet: np.ndarray | None, events: Sequence[BallE
         feet = np.asarray(feet, float)
         if feet.ndim != 3 or feet.shape[0] != n or feet.shape[1] < 4 or feet.shape[2] != 2:
             raise ValueError(f"feet debe ser (n, K >= 4, 2), no {feet.shape}")
+    if n < 2 or t[-1] - t[0] < params.still_s - _EPS:
+        return ServeResult("no_data", "too_short", params=params)
+    tracks = None if feet is None else player_tracks(t, feet, params)
+    return serves_from_tracks(t, tracks, events, ball_seen, params, frame_idx)
+
+
+def serves_from_tracks(t: np.ndarray, tracks: PlayerTracks | None, events: Sequence[BallEvent] | None = None,
+                       ball_seen: np.ndarray | None = None, params: ServeParams = ServeParams(),
+                       frame_idx: np.ndarray | None = None) -> ServeResult:
+    """Lo mismo que `detect_serves` con los jugadores ya preparados por `player_tracks` (para probar muchos umbrales
+    sobre la misma secuencia). `t` es el de la preparación y dura al menos `still_s`."""
+    if tracks is not None and tracks.key != _track_key(params):
+        raise ValueError("los jugadores se prepararon con otros parámetros de limpieza, filas o suavizado")
+    n = len(t)
     events = None if events is None else sorted(events, key=lambda e: e.t)
     if ball_seen is not None:
         ball_seen = np.asarray(ball_seen, bool)
-    if n < 2 or t[-1] - t[0] < params.still_min_s:
-        return ServeResult("no_data", "too_short", params=params)
-    has_players = np.zeros(n, bool) if feet is None else _clean_feet(feet, params)[1] >= 3
+    has_players = np.zeros(n, bool) if tracks is None else tracks.count >= 3
     if not has_players.any() and not events:
         return ServeResult("no_data", "no_players_no_ball", params=params)
-    cands = [] if feet is None else _player_candidates(t, feet, params)
-    serves, rejected = _from_players(cands, t, events, ball_seen, params)
+    cands = [] if tracks is None else _player_candidates(t, tracks, params)
+    serves, rejected = _from_players(cands, t, tracks, events, ball_seen, params)
     serves += _from_ball(t, has_players, events, ball_seen, serves, params)
     serves = _number(sorted(serves, key=lambda s: s.t), events, params)
     idx = np.arange(n) if frame_idx is None else np.asarray(frame_idx)

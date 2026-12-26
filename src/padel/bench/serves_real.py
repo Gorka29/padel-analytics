@@ -16,7 +16,15 @@ from typing import Any
 
 import numpy as np
 
-from padel.analytics.serves import ServeParams, ServeResult, detect_serves, feet_from_frames
+from padel.analytics.serves import (
+    PlayerTracks,
+    ServeParams,
+    ServeResult,
+    detect_serves,
+    feet_from_frames,
+    player_tracks,
+    serves_from_tracks,
+)
 from padel.analyze import default_params, run_chain
 from padel.bench.b03_range import sha256_file
 from padel.bench.points_real import report_points
@@ -190,8 +198,8 @@ def verdict(row: dict[str, Any], rule: dict[str, float], min_marks: int) -> str:
 def _params_for(values: dict[str, float]) -> ServeParams:
     base = ServeParams()
     return replace(base, break_delay_s=values["break_delay_s"],
-                   still_radius_m=base.still_radius_m * values["still_scale"],
-                   still_min_s=base.still_min_s * values["still_scale"],
+                   still_speed_ms=base.still_speed_ms * values["still_scale"],
+                   calm_speed_ms=values["calm_speed_ms"],
                    second_max_gap_s=values["second_max_gap_s"])
 
 
@@ -204,17 +212,19 @@ def _detect(data: Inputs, params: ServeParams, ball: bool) -> ServeResult:
                          ball_seen=data.ball_seen if ball else None, params=params, frame_idx=data.frame_idx)
 
 
-_FIT: tuple[dict, list, Inputs] | None = None
+_FIT: tuple[dict, list, Inputs, PlayerTracks] | None = None
 
 
 def _fit_init(cfg: dict, marks: list, cache: str) -> None:
     global _FIT
-    _FIT = (cfg, marks, load_inputs(cache))
+    data = load_inputs(cache)
+    _FIT = (cfg, marks, data, player_tracks(data.t, data.feet))  # la rejilla no cambia limpieza, filas ni suavizado
 
 
 def _fit_one(values: dict[str, float]) -> dict[str, Any]:
-    cfg, marks, data = _FIT
-    return _score(cfg, marks, emissions_of(_detect(data, _params_for(values), ball=False)), "fit")
+    cfg, marks, data, tracks = _FIT
+    result = serves_from_tracks(data.t, tracks, params=_params_for(values), frame_idx=data.frame_idx)
+    return _score(cfg, marks, emissions_of(result), "fit")
 
 
 def _marks(cfg: dict[str, Any], root: Path) -> tuple[list[PointMark], str]:
@@ -237,7 +247,7 @@ def fit(config_path: str | Path, root: str | Path, workers: int | None = None) -
         raise RealError(f"falta {cfg['cache']}: ejecuta prepare")
     marks, marks_sha = _marks(cfg, root)
     grid = [dict(zip(cfg["grid"], values)) for values in product(*cfg["grid"].values())]
-    workers = workers or os.cpu_count() or 1
+    workers = workers or min(os.cpu_count() or 1, 9)  # con el padre, no más de 10 procesos
     if workers == 1:
         _fit_init(cfg, marks, str(cache))
         scores = [_fit_one(v) for v in grid]

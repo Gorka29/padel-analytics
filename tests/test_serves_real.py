@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from padel.analytics.serves import ServeParams
 from padel.bench import serves_real as sr
 from padel.bench.b03_range import sha256_file
 from padel.bench.points_review import wilson
@@ -141,7 +142,8 @@ def _real_setup(root):
              "report": "runs/T-294/report.json"}
     cfg = json.loads((ROOT / "benchmarks/serves/t300.json").read_text(encoding="utf-8"))
     cfg.update(cut_s=_CUT, min_marks_rule=2, profile=None,
-               grid={"break_delay_s": [0.0, 0.2], "still_scale": [1.0], "second_max_gap_s": [6.0]},
+               grid={"break_delay_s": [0.0, 0.2], "still_scale": [1.0], "calm_speed_ms": [5.0],
+                     "second_max_gap_s": [6.0]},
                inputs={**{k: {"path": v, "sha256": sha256_file(root / v)} for k, v in files.items()},
                        "marks": {"path": "runs/marks.csv"}})
     path = root / "t300.json"
@@ -204,6 +206,17 @@ def test_sc15_fit_solo_usa_el_tramo_de_ajuste_y_measure_se_mide_una_vez(tmp_path
     text = measure_path.read_text(encoding="utf-8") + capsys.readouterr().out + json.dumps([fitted, out])
     for s in _SERVE_T:
         assert _clock(s) not in text and f": {s}," not in text and f"[{s}" not in text
+
+
+def test_la_rejilla_real_es_la_del_diseno():
+    cfg = json.loads((ROOT / "benchmarks/serves/t300.json").read_text(encoding="utf-8"))
+    assert cfg["grid"] == {"break_delay_s": [-0.2, 0.0, 0.2, 0.4, 0.6, 0.8], "still_scale": [1.0, 1.5, 2.0, 3.0],
+                           "calm_speed_ms": [2.0, 3.0, 4.0, 5.0, 99.0], "second_max_gap_s": [9.0, 15.0, 20.0]}
+    assert cfg["cut_s"] == 640.0
+    p = sr._params_for({"break_delay_s": 0.4, "still_scale": 2.0, "calm_speed_ms": 3.0, "second_max_gap_s": 15.0})
+    base = ServeParams()
+    assert (p.break_delay_s, p.still_speed_ms, p.calm_speed_ms, p.second_max_gap_s) == (
+        0.4, 2.0 * base.still_speed_ms, 3.0, 15.0)
 
 
 def test_prepare_se_niega_con_otro_sha(tmp_path):

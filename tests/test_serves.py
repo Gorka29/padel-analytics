@@ -90,6 +90,50 @@ def test_sin_formacion_no_se_arma():
     assert detect_serves(t, feet).serves == []
 
 
+def test_ruido_de_pie_no_impide_la_quietud():
+    t, feet = scene()
+    feet = feet + np.random.default_rng(1).normal(0.0, [0.08, 0.22], feet.shape)
+    (s,) = detect_serves(t, feet).serves
+    assert abs(s.t - 4.0) <= 0.5
+
+
+def test_pasear_en_formacion_no_es_quietud():
+    t, feet = scene()
+    feet[:, :, 0] += (0.6 * np.minimum(t, 6.0) - 2.4)[:, None]  # 0,6 m/s de paseo
+    assert detect_serves(t, feet).serves == []
+    assert len(detect_serves(t, feet, params=ServeParams(still_speed_ms=1.0)).serves) == 1
+
+
+def test_sin_calma_previa_no_se_arma():
+    t, feet = scene(t_hit=3.5)
+    run = np.where((t >= 0.2) & (t < 1.0), np.sin((t - 0.2) / 0.8 * np.pi) * 2.5, 0.0)  # carrera de ~10 m/s
+    feet[:, 2, 0] += run
+    feet[:, 3, 0] -= run
+    assert detect_serves(t, feet).serves == []
+    assert len(detect_serves(t, feet, params=ServeParams(calm_speed_ms=99.0)).serves) == 1
+
+
+def test_el_sacador_que_sale_y_vuelve_es_un_saque():
+    t, feet = scene(movers=())
+    out = 1.2 * np.clip(1.0 - np.abs(t - 5.0) / 0.8, 0.0, 1.0)  # sale 1,2 m y vuelve; los demás no se mueven
+    feet[:, 0, 1] += out
+    (s,) = detect_serves(t, feet).serves
+    assert abs(s.t - 4.2) <= 0.5
+    feet[:, 0, 1] += np.where(t > 5.0, 1.2 - out, 0.0)  # sale y no vuelve: bota y se va
+    assert detect_serves(t, feet).serves == []
+
+
+def test_golpe_con_formacion_recupera_el_saque_sin_quietud():
+    t, feet = scene(movers=())
+    feet[:, :, 0] += (0.6 * t - 2.4)[:, None]  # nunca quietos
+    assert detect_serves(t, feet).serves == []
+    hit = ev(4.0, "hit", (7.1, 1.6))
+    (s,) = detect_serves(t, feet, events=[hit]).serves
+    assert (s.t, s.evidence, s.half) == (4.0, "both", "near")
+    assert detect_serves(t, feet, events=[ev(4.0, "hit", (2.0, 1.6))]).serves == []  # lejos del sacador
+    assert detect_serves(t, feet, events=[ev(3.0, "hit", (3.0, 17.0)), hit]).serves == []  # hay rally
+
+
 # ------------------------------------------------------------------------------------------------- pelota
 def test_el_golpe_junto_al_sacador_fecha_el_saque():
     t, feet = scene()
@@ -97,8 +141,18 @@ def test_el_golpe_junto_al_sacador_fecha_el_saque():
     (s,) = res.serves
     assert (s.t, s.evidence) == (3.9, "both")
     assert s.confidence > detect_serves(t, feet).serves[0].confidence
-    far = detect_serves(t, feet, events=[ev(3.9, "hit", (2.0, 1.6))])  # golpe lejos del sacador
+    far = detect_serves(t, feet, events=[ev(4.1, "hit", (2.0, 1.6))])  # golpe lejos del sacador
     assert far.serves[0].evidence == "players"
+
+
+def test_un_golpe_lejano_suelto_no_veta_y_dos_si():
+    t, feet = scene()
+    serve_hit = ev(3.9, "hit", (7.1, 1.6))
+    one = [ev(2.0, "hit", (3.0, 17.0))]
+    assert [s.evidence for s in detect_serves(t, feet, events=[*one, serve_hit]).serves] == ["both"]
+    for events in (one, [ev(1.0, "hit", (3.0, 17.0)), *one, serve_hit]):  # sin golpe basta uno; con golpe, dos
+        res = detect_serves(t, feet, events=events)
+        assert res.serves == [] and res.rejected == 1
 
 
 def test_sin_pelota_vista_despues_el_candidato_de_jugadores_se_descarta():
@@ -126,7 +180,11 @@ def test_segundo_saque_por_posicion_hueco_y_sin_resto():
               ev(10.0, "hit", (7.0, 1.5))]
     a, b = detect_serves(t, None, events=events).serves
     assert (a.kind, b.kind, a.point, b.point) == ("first_fault", "second", 0, 0)
-    rest = events[:2] + [ev(4.0, "hit", (3.0, 17.0))] + events[2:]  # hubo resto: punto nuevo
+    one = events[:2] + [ev(4.0, "hit", (3.0, 17.0))] + events[2:]  # un golpe suelto puede ser falso
+    a, b = detect_serves(t, None, events=one).serves
+    assert (a.kind, b.kind, b.point) == ("first_fault", "second", 0)
+    rest = events[:2] + [ev(4.0, "hit", (3.0, 17.0)), ev(5.0, "hit", (7.0, 3.0)), ev(5.8, "hit", (3.0, 17.0))]
+    rest += events[2:]  # hubo resto e intercambio: punto nuevo
     a, b = detect_serves(t, None, events=rest).serves
     assert (a.kind, b.kind, a.point, b.point) == ("first", "first", 0, 1)
     a, b = detect_serves(t, None, events=events, params=ServeParams(second_max_gap_s=6.0)).serves
