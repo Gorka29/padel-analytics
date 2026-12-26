@@ -2,9 +2,8 @@
 
 `tune` recorre la rejilla declarada en `docs/progress/T-300.md` y sólo imprime: no escribe parámetros. `eval` mide
 (a), (b), (c), SC4 y SC5 con los parámetros por defecto de `ServeParams`. `confirm` (SC18) se ejecuta una sola vez,
-después de que `eval` cumpla, y se niega si `serves.py` tiene cambios sin commit. El trabajo se reparte por partido y
-Al acabar deja `CONFIRM_RECORD` (se versiona) y con él presente se niega a repetirse. El trabajo se reparte por partido y
-`rep`; lo que no depende de los umbrales (partido, observación y `player_tracks`) se calcula una vez por reparto. La
+después de que `eval` cumpla, y se niega si `serves.py` tiene cambios sin commit. Al acabar deja `CONFIRM_RECORD` (se
+versiona) y con él presente se niega a repetirse. El trabajo se reparte por partido y `rep`; lo que no depende de los umbrales (partido, observación y `player_tracks`) se calcula una vez por reparto. La
 salida estándar no depende de `--jobs` (el tiempo va por la de error).
 """
 

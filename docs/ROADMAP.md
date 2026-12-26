@@ -3772,8 +3772,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     marcas, «jugadores de las etiquetas, no del detector»: con pelota («con detector provisional») recall 47,4 % y
     precisión 40,3 %; sólo jugadores, 56,1 % y 47,8 %. El desfase de 0,2 s de los que casan está condicionado a haber
     casado a ≤ 1,0 s y a un retardo de 0,8 s ajustado a las marcas (borde de la rejilla). Diagnóstico en el tramo de
-    ajuste: el movimiento de los jugadores está alineado con las marcas, no por azar, pero la ruptura llega 0,9 s de
-    mediana después (sin explicar); la alineación de los golpes de pelota y de T-294 no se distingue del azar. **Falta que el usuario confirme qué instante
+    ajuste: no se ve un desfase global grande entre las marcas y el movimiento de los jugadores, pero la ruptura llega
+    0,9 s de mediana después (sin explicar), 16 de 36 marcas no tienen ningún arranque en ±5 s y `p < 1/621` está
+    sesgada (el perfil se eligió con esas marcas); la alineación de los golpes junto a un posible sacador y de T-294 no
+    se distingue del azar. **Falta que el usuario confirme qué instante
     marca como «inicio»** (impacto, bote o gesto). Las 57 marcas de medir ya no son tramo ciego: una mejora se mide a
     ciegas en otro partido. Pendiente de que el PO dé de alta lo que siga. Detalle en `docs/progress/T-300.md`.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),

@@ -291,6 +291,15 @@ def test_con_mas_de_seis_personas_no_hay_datos_y_nunca_cero_saques():
     np.testing.assert_allclose(res.no_data_intervals, [(8.0, 14.96)], atol=1e-9)
 
 
+def test_con_mas_de_seis_personas_un_golpe_con_bote_previo_sale_solo_por_pelota():
+    t, feet = scene()
+    crowd = np.concatenate([feet, np.tile([(1.0, 5.0), (9.0, 5.0), (5.0, 15.0)], (len(t), 1, 1))], axis=1)
+    events = [ev(3.3, "bounce", (7.3, 1.8)), ev(4.0, "hit", (7.0, 1.5))]
+    res = detect_serves(t, crowd, events=events)  # sin fotogramas con jugadores, la pelota sola emite (D2, D5.4)
+    assert res.status == "ok"
+    assert [(s.t, s.evidence, s.half) for s in res.serves] == [(4.0, "ball", "near")]
+
+
 def test_longitud_de_ball_seen_y_frame_idx():
     t, feet = scene()
     for kwargs in ({"ball_seen": np.ones(len(t) - 1, bool)}, {"ball_seen": np.ones(len(t) + 1, bool)},
