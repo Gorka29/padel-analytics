@@ -177,8 +177,37 @@ def _points_value(key: str, value: Any, default: Any) -> Any:
     raise ValueError(f"{key}: valor no válido")
 
 
+# rangos de `--points-params`: lo no listado es >= 0 (distancias, tiempos, velocidades y fracciones)
+_ANY_SIGN = ("break_delay_s",)  # la rejilla de T-300 tiene un retardo negativo
+_POSITIVE = ("still_s", "calm_half_s", "return_s", "stop_s")
+_FRACTIONS = ("form_frac", "hit_form_frac", "seen_min", "break_onset_frac")
+_INT_RANGES = {"break_min_players": (1, 4), "far_hit_veto": (1, math.inf), "rest_min_hits": (1, math.inf)}
+
+
+def _check_points_range(key: str, name: str, value: Any) -> None:
+    """`ValueError` si `value` (ya con su tipo) está fuera del rango del parámetro `name`."""
+    if name in _ANY_SIGN:
+        ok = True
+    elif name in _INT_RANGES:
+        lo, hi = _INT_RANGES[name]
+        ok = lo <= value <= hi
+    elif name == "bounce_before_s":
+        ok = 0 <= value[0] <= value[1]
+    elif name == "known_frac":
+        ok = value == ServePointParams().known_frac  # fijo (D3): no se ajusta
+    elif name in _POSITIVE:
+        ok = value > 0
+    elif name in _FRACTIONS:
+        ok = 0 <= value <= 1
+    else:
+        ok = value >= 0
+    if not ok:
+        raise ValueError(f"{key}: fuera de rango")
+
+
 def points_params_from_json(doc: Any) -> PointsParams:
-    """`{"serve_params": {...}, "serve_point_params": {...}}` (las dos opcionales). Una clave desconocida es error."""
+    """`{"serve_params": {...}, "serve_point_params": {...}}` (las dos opcionales). Una clave desconocida, un tipo
+    que no es el del parámetro o un valor fuera de rango es error."""
     sections = {"serve_params": ServeParams(), "serve_point_params": ServePointParams()}
     if not isinstance(doc, Mapping):
         raise TypeError("se esperaba un objeto JSON")
@@ -194,8 +223,10 @@ def points_params_from_json(doc: Any) -> PointsParams:
         unknown = sorted(set(values) - known)
         if unknown:
             raise ValueError(f"{name}: clave desconocida: {', '.join(unknown)}")
-        built.append(dataclasses.replace(base, **{k: _points_value(f"{name}.{k}", v, getattr(base, k))
-                                                  for k, v in values.items()}))
+        given = {k: _points_value(f"{name}.{k}", v, getattr(base, k)) for k, v in values.items()}
+        for k, v in given.items():
+            _check_points_range(f"{name}.{k}", k, v)
+        built.append(dataclasses.replace(base, **given))
     return PointsParams(*built)
 
 

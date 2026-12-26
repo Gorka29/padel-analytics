@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from padel.bench import serve_points_real as spr
+from padel.bench.points_real import InputError
+from padel.bench.serve_marks import MarksError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,7 +26,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         out = {"fit": spr.fit, "measure": spr.measure, "cut": spr.cut}[a.order](a.config, a.root)
-    except spr.RealError as e:
+    except (spr.RealError, InputError, MarksError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(json.dumps(out, indent=2, ensure_ascii=False))

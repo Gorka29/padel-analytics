@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,6 +16,7 @@ from padel.analyze import default_params, run_chain
 from padel.bench import serve_points_real as spr
 from padel.bench import serves_real as sr
 from padel.bench.b03_range import sha256_file
+from padel.bench.points_real import InputError
 from padel.bench.points_review import wilson
 from padel.bench.serve_marks import PointMark
 from padel.court import CourtCalibration
@@ -210,6 +213,9 @@ def test_sc14_fit_measure_y_cut(tmp_path, monkeypatch, capsys):
         assert "jugadores de las etiquetas, no del detector" in row["label"] and "provisional" in row["label"]
     assert out["rows"]["iii"]["start_offset"]["median_s"] == pytest.approx(0.3)
     assert out["rows"]["iv"]["marks"] == 2 and out["rows"]["iv"]["end_offset"]["n"] == 2
+    # (i) fecha el saque con el golpe (marca + 0,1 s) y (ii) con el arranque de los jugadores: no son intercambiables
+    assert out["rows"]["i"]["start_offset"]["median_s"] == pytest.approx(0.1)
+    assert out["rows"]["ii"]["start_offset"]["median_s"] == pytest.approx(0.08)  # dos fotogramas tras la marca
     assert "verdict" in out["rows"]["i"] and "verdict" not in out["rows"]["ii"]
     text = measure_path.read_text(encoding="utf-8") + capsys.readouterr().out + json.dumps([fitted, out])
     for s in _SERVE_T:
@@ -234,6 +240,36 @@ def test_sc14_fit_measure_y_cut(tmp_path, monkeypatch, capsys):
     refused(spr.cut, "no se pudo cortar")
     assert sorted(p.name for p in (tmp_path / "runs/T-301").iterdir()) == ["measure.json", spr.POINTS_FILE]
     monkeypatch.setattr(spr, "cut_clips", fake_cut)
+
+    # las negativas de D7, cada una sin cortar nada
+    fitted_cfg = cfg.read_text(encoding="utf-8")
+
+    def refused_cut(match):
+        refused(spr.cut, match)
+        assert sorted(p.name for p in (tmp_path / "runs/T-301").iterdir()) == ["measure.json", spr.POINTS_FILE]
+        cfg.write_text(fitted_cfg, encoding="utf-8")
+
+    def edit_cfg(change):
+        doc = json.loads(fitted_cfg)
+        change(doc)
+        cfg.write_text(json.dumps(doc), encoding="utf-8")
+
+    edit_cfg(lambda d: d["profile"]["params"].update(stop_s=d["profile"]["params"]["stop_s"] + 0.5))
+    refused_cut("perfil medido")
+    for path, match in ((tmp_path / "runs/T-301" / spr.POINTS_FILE, "SHA-256 de los puntos"),
+                        (tmp_path / "runs/T-294/video.mp4", "SHA-256 de video")):
+        kept = path.read_bytes()
+        path.write_bytes(kept + b" ")
+        refused_cut(match)
+        path.write_bytes(kept)
+    edit_cfg(lambda d: d["clips"].update(min_free_gb=1e9))
+    refused_cut("GB libres")
+    for facts in ((Fraction(25), 1599), (Fraction(30), 1600)):
+        with monkeypatch.context() as m:
+            m.setattr(spr, "video_facts", lambda *a, facts=facts, **k: (*facts, facts[0], []))
+            refused_cut("se esperaban")
+    assert not plans
+
     done = spr.cut(cfg, tmp_path)
     work = tmp_path / "runs/T-301"
     assert done["clips"] == out["emitted_total"] == len(plans[0]["clips"]) == len(list((work / "clips").iterdir()))
@@ -241,6 +277,44 @@ def test_sc14_fit_measure_y_cut(tmp_path, monkeypatch, capsys):
     assert done["points_sha256"] == out["sha256"]["measured_points"]
     assert plans[0]["margins"] == {"before_s": 2.0, "after_s": 2.0}
     refused(spr.cut, "ya existe")
+
+
+def test_sc14_fila_iv_ganador_por_mitades():
+    """La mitad ganadora es la contraria de `loser_half`: 2 de 3 con ganador (invertirlas daría 1 de 3)."""
+    cases = [("cercana", "far"), ("lejana", "near"), ("cercana", "near"), ("lejana", None)]
+    marks = [mark(i + 1, 10.0 * i + 10.0, 10.0 * i + 15.0, winner) for i, (winner, _) in enumerate(cases)]
+    points = [SimpleNamespace(point=SimpleNamespace(end=m.fin + 0.5, loser_half=loser))
+              for m, (_, loser) in zip(marks, cases)]
+    row = spr._mark_row(marks, points, cut_s=0.0, tol_s=1.0)
+    assert (row["marks"], row["end_offset"]["median_s"]) == (4, pytest.approx(0.5))
+    assert (row["winner"]["correct"]["num"], row["winner"]["correct"]["den"]) == (2, 3)
+    assert (row["winner"]["unknown"]["num"], row["winner"]["unknown"]["den"]) == (1, 4)
+
+
+def _script():
+    spec = importlib.util.spec_from_file_location("serve_points_real_script",
+                                                  ROOT / "scripts/experiments/serve_points_real.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_sc14_el_script_da_codigo_2_y_no_traceback(tmp_path, monkeypatch, capsys):
+    cfg = _real_setup(tmp_path)
+    (tmp_path / "runs/marks.csv").write_text("no;son;marcas\n", encoding="utf-8")
+    _pin(cfg, tmp_path, "marks")
+    before = cfg.read_text(encoding="utf-8")
+    args = ["--config", str(cfg), "--root", str(tmp_path)]
+    script = _script()
+    assert script.main(["fit", *args]) == 2
+    assert capsys.readouterr().err.startswith("error: marcas:") and cfg.read_text(encoding="utf-8") == before
+
+    def bad_report(*_):
+        raise InputError("report.json no tiene ningún punto")
+
+    monkeypatch.setattr(spr, "measure", bad_report)
+    assert script.main(["measure", *args]) == 2
+    assert "error: report.json no tiene ningún punto" in capsys.readouterr().err
 
 
 def test_sc14_las_mitades_son_las_de_padel_analyze(tmp_path):

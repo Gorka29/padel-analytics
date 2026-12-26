@@ -577,6 +577,111 @@ def test_sc12_un_fallo_al_escribir_es_codigo_1_y_no_deja_nada(tiny, tmp_path, mo
 
 # --------------------------------------------------------------------------- T-301: opción --points-from (SC11, SC12)
 
+def _with_stale(out: Path) -> dict[str, bytes]:
+    """`out` con el `serve_points.json` de una ejecución anterior y ficheros del usuario que no se tocan."""
+    out.mkdir()
+    for name in ("serve_points.json", "serve_points.json.bak", "notas.txt"):
+        (out / name).write_text(f"viejo {name}", encoding="utf-8")
+    return _files(out)
+
+
+def test_t301_sin_la_opcion_se_retira_el_serve_points_obsoleto(tiny, tmp_path):
+    out = tmp_path / "out"
+    before = _with_stale(out)
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out)
+    assert code == 0, err
+    after = _files(out)
+    assert set(after) == {*OUT_FILES, "serve_points.json.bak", "notas.txt"}
+    assert all(after[n] == before[n] for n in ("serve_points.json.bak", "notas.txt"))
+    assert "serve_points.json" in err  # se avisa de que se ha retirado
+    (out / "serve_points.json").mkdir()  # una carpeta del usuario con ese nombre no es la salida de `analyze`
+    assert run_cli(tiny.det, "--calib", tiny.calib, "--out", out)[0] == 0
+    assert (out / "serve_points.json").is_dir()
+
+
+@pytest.mark.parametrize("what", ["replace", "unlink"])
+def test_t301_si_falla_la_escritura_el_serve_points_anterior_sigue(tiny, tmp_path, monkeypatch, what):
+    out = tmp_path / "out"
+    before = _with_stale(out)
+    if what == "replace":
+        real, calls = cli.os.replace, []
+
+        def flaky(src, dst):
+            calls.append(dst)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            return real(src, dst)
+
+        monkeypatch.setattr(cli.os, "replace", flaky)
+    else:
+        unlink = Path.unlink
+
+        def locked(self, *a, **k):
+            if self.name == "serve_points.json":
+                raise OSError(28, "No space left on device")
+            return unlink(self, *a, **k)
+
+        monkeypatch.setattr(Path, "unlink", locked)
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out)
+    assert code == 1 and "No space left" in err
+    assert _files(out) == before
+
+
+@pytest.mark.parametrize(("section", "key", "value"), [
+    ("serve_params", "break_min_players", 9), ("serve_params", "break_min_players", 0),
+    ("serve_params", "calm_half_s", 0), ("serve_params", "still_s", -1), ("serve_params", "still_s", 0),
+    ("serve_params", "smooth_half_s", -1), ("serve_params", "court_margin_m", -100),
+    ("serve_params", "return_s", 0), ("serve_params", "form_frac", 1.5), ("serve_params", "far_hit_veto", 0),
+    ("serve_params", "bounce_before_s", [1.5, 0.2]), ("serve_params", "bounce_before_s", [-0.2, 1.5]),
+    ("serve_point_params", "stop_s", -1), ("serve_point_params", "stop_s", 0),
+    ("serve_point_params", "stop_speed_ms", -1), ("serve_point_params", "known_frac", 0.4),
+])
+def test_t301_points_params_fuera_de_rango_no_escribe_nada(tiny, tmp_path, section, key, value):
+    cfg = tmp_path / "p.json"
+    cfg.write_text(json.dumps({section: {key: value}}), encoding="utf-8")
+    out = tmp_path / "out"
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out, "--points-from", "serves",
+                           "--points-params", cfg)
+    assert code == 2 and f"{section}.{key}" in err and not out.exists()
+
+
+def test_t301_points_params_admite_los_valores_por_defecto_y_el_perfil_real():
+    root = Path(__file__).resolve().parents[1] / "benchmarks" / "serves"
+    default = az.PointsParams()
+    defaults = json.loads(json.dumps({"serve_params": dataclasses.asdict(default.serves),
+                                      "serve_point_params": dataclasses.asdict(default.serve_points)}))
+    assert az.points_params_from_json(defaults) == default
+    t300 = json.loads((root / "t300.json").read_text(encoding="utf-8"))
+    t301 = json.loads((root / "t301.json").read_text(encoding="utf-8"))
+    real = az.points_params_from_json({"serve_params": t300["profile"]["serve_params"],
+                                       "serve_point_params": t301["profile"]["params"]})
+    assert (real.serves.break_delay_s, real.serve_points.stop_s) == (0.8, 2.0)
+    for delay in t300["grid"]["break_delay_s"]:  # la rejilla de T-300 tiene un retardo negativo: es válido
+        assert az.points_params_from_json({"serve_params": {"break_delay_s": delay}}).serves.break_delay_s == delay
+
+
+@pytest.mark.parametrize("missing", ["ball", "sides"])
+def test_t301_d4_sin_pelota_o_sin_lados_los_puntos_van_en_serve_points(serve_scene, tmp_path, monkeypatch, missing):
+    det = serve_scene.det
+    if missing == "ball":
+        lines = [json.loads(line) for line in det.read_text(encoding="utf-8").splitlines()]
+        for row in lines[1:]:
+            row["ball"] = None
+        det = tmp_path / "match.jsonl"
+        det.write_text("".join(json.dumps(row) + "\n" for row in lines), encoding="utf-8")
+    else:
+        monkeypatch.setattr(az, "sides_from_track", lambda track: None)
+    out = tmp_path / "out"
+    code, _, err = run_cli(det, "--calib", serve_scene.calib, "--points-from", "serves", "--out", out)
+    assert code == 0, err
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    validate_report(report)
+    assert report["points"] is None and "/points" in json.dumps(report["missing"])
+    extra = json.loads((out / "serve_points.json").read_text(encoding="utf-8"))["serve_points"]
+    assert extra["status"] == "ok" and extra["points"]
+    assert all(p["point"]["winner"] == "unknown" for p in extra["points"])
+
+
 @pytest.fixture(scope="module")
 def serve_scene(tmp_path_factory):
     """El arranque del partido 0 de T-300 (falta, segundo saque y principio del punto), con jugadores y pelota.

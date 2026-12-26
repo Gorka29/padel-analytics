@@ -373,9 +373,13 @@ def _clips(a: argparse.Namespace) -> int:
     return 0
 
 
-def _write_analysis(out: Path, texts: dict[str, str]) -> None:
+def _write_analysis(out: Path, texts: dict[str, str], retire: str | None = None) -> bool:
     """Escribe los ficheros de `texts` en `out` de forma atómica (`*.tmp` y `os.replace`). Si algo falla borra los
-    temporales, los ficheros de esta ejecución que no existían antes y el directorio si lo creó; relanza `OSError`."""
+    temporales, los ficheros de esta ejecución que no existían antes y el directorio si lo creó; relanza `OSError`.
+
+    `retire` es el nombre exacto de un fichero de una ejecución anterior que ya no corresponde al informe nuevo: se
+    borra lo último, así que ante un fallo sigue en su sitio. Devuelve si se ha borrado."""
+    retired = False
     missing_dirs = [d for d in (out, *out.parents) if not d.exists()]
     existed = {name: (out / name).exists() for name in texts}
     tmps = {name: out / (name + ".tmp") for name in texts}
@@ -387,6 +391,10 @@ def _write_analysis(out: Path, texts: dict[str, str]) -> None:
         for name in texts:
             os.replace(tmps[name], out / name)
             replaced.append(name)
+        # por nombre listado (no por `exists`, que en un disco sin mayúsculas casaría otro) y nunca una carpeta
+        if retire is not None and retire in os.listdir(out) and not (out / retire).is_dir():
+            (out / retire).unlink()
+            retired = True
     except OSError:
         for tmp in tmps.values():
             tmp.unlink(missing_ok=True)
@@ -399,6 +407,7 @@ def _write_analysis(out: Path, texts: dict[str, str]) -> None:
             except OSError:
                 break
         raise
+    return retired
 
 
 def _analyze(a: argparse.Namespace) -> int:
@@ -419,10 +428,13 @@ def _analyze(a: argparse.Namespace) -> int:
     if res.serve_points_json is not None:
         texts["serve_points.json"] = res.serve_points_json
     try:
-        _write_analysis(out, texts)
+        retired = _write_analysis(out, texts, "serve_points.json" if res.serve_points_json is None else None)
     except OSError as e:
         print(f"error: {out}: no se pudo escribir ({e.strerror or e})", file=sys.stderr)
         return 1
+    if retired:
+        print(f"AVISO: borrado {out / 'serve_points.json'}: era de una ejecución con --points-from serves y no "
+              "corresponde a este informe", file=sys.stderr)
     extra = "" if res.serve_points_json is None else f" serve_points={out / 'serve_points.json'}"
     print(f"frames={res.n_frames} ball_frames={res.n_ball_frames} report={out / 'report.json'} "
           f"md={out / 'report.md'} params={out / 'analyze_params.json'}{extra}")

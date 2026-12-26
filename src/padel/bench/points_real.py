@@ -552,6 +552,9 @@ def check_chain(cfg: dict[str, Any], work: Path, report_raw: bytes) -> tuple[str
     if get(load(align_report), "ok") is not True:
         raise InputError(f"{ALIGN_NAME} no dice `ok`: la pose no está comprobada, repite `points detections`")
     params = load(paths["analyze_params"])
+    if isinstance(params, dict) and params.get("points_from", "rallies") != "rallies":  # T-301
+        raise InputError("analyze_params.json: points_from no es `rallies` (el informe no es el de por defecto): "
+                         "repite `padel analyze` sin --points-from")
     for name in ("detections", "calib"):
         if get(params, "inputs", name, "sha256") != shas[name]:
             raise InputError(f"analyze_params.json es de otro {paths[name].name}: repite `padel analyze`")
