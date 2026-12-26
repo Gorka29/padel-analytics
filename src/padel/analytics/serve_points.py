@@ -39,8 +39,8 @@ _EPS = 1e-9
 class ServePointParams:
     """Umbrales de la parada (m/s, s) y fracción mínima de fotogramas conocidos en un hueco (fija)."""
 
-    stop_speed_ms: float = 4.0
-    stop_s: float = 3.0
+    stop_speed_ms: float = 5.0
+    stop_s: float = 4.0
     known_frac: float = 0.5
 
 
