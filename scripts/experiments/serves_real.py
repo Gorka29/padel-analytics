@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from padel.bench import serves_real as sr
+from padel.bench.serve_marks import MarksError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     try:
         out = getattr(sr, args.command)(args.config, ROOT)
-    except sr.RealError as e:
+    except (sr.RealError, MarksError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(json.dumps(out, sort_keys=True, ensure_ascii=False, indent=2))
