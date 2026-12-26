@@ -3961,8 +3961,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     Épica: F2 (SCRUM-8). Sale del estudio de T-302 (PR #265, sin mergear el día del alta; cifras en su diario,
     «jugadores de las etiquetas, no del detector»): la quietud (D4, `still_speed_ms`) es la primera causa de los saques
     perdidos, con 12 de 30 FN en la fila (i) del tramo de medir de `FinalM_1` (7 del sacador, 4 de un restador y 1 del
-    compañero) y 6 de 18 en la fila (ii) del tramo de ajuste. A esos FN les faltó una mediana de 0,39 m/s (33 % del
-    umbral). Son los cambios 2 y 4 de su lista priorizada.
+    compañero) y 6 de 18 en la fila (ii) del tramo de ajuste (5 del sacador, 0 de un restador y 1 del compañero). Lo que
+    les faltó para pasar, en mediana («Margen de los FN» de ese diario): 0,12 m/s (10 % del umbral) a los 6 del tramo de
+    ajuste y 0,39 m/s (33 %) a los 12 del de medir. La cifra del de medir es sólo contexto: no sirve para elegir valores.
+    Son los cambios 2 y 4 de su lista priorizada. El FN por quietud del compañero (1 en cada tramo) queda fuera.
     **Prioridad alta:** entra en el sprint 28 por ampliación, detrás de T-302 y sin pasar por delante de nada en curso.
     Depende de T-302, que aún no está mergeada: el diseño se empieza cuando T-302 esté en `[x]`, porque necesita su
     diario y su clasificador de causas. Las partes (a)–(d) no necesitan las marcas de `FinalF_1`; sólo (e) y (f).
@@ -3978,10 +3980,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     valores que las apagan, la salida es idéntica a la de hoy.
     **Regla escrita antes de mirar.** El TL escribe en el diseño las dos reglas y sus valores. Los valores se eligen sólo
     con los partidos 10–19 de la simulación y, en real, con el tramo de ajuste de `FinalM_1` (marcas con «inicio»
-    ≤ 640,0 s). Nunca con el tramo de medir de `FinalM_1` ni con `FinalF_1`. El desarrollador las implementa y hace commit
+    ≤ 640,0 s). Nunca con el tramo de medir de `FinalM_1` ni con `FinalF_1`. En el tramo de ajuste no hay ningún FN por
+    quietud de un restador (T-302): no tiene casos que la regla (2) deba recuperar, así que sus valores saldrán en la
+    práctica de la simulación. El desarrollador las implementa y hace commit
     antes de la primera ejecución sobre el tramo de medir de `FinalM_1` o sobre `FinalF_1`; el diario cita ese commit.
-    Cada medida real se lanza una vez, con el árbol limpio. Si después de ver una cifra se cambia una regla o un valor,
-    el diario lo dice, la medida de `FinalF_1` deja de contar como ciega y no se repite en ese partido.
+    Cada medida real se lanza una vez, con el árbol limpio. Si después de ver una cifra del tramo de medir de `FinalM_1` o
+    de `FinalF_1` se cambia una regla o un valor, el diario lo dice, la medida de `FinalF_1` deja de contar como ciega y
+    no se repite en ese partido.
     **Marcas de `FinalF_1`: completas y confirmadas (usuario en el chat, 2026-12-26: «ya he terminado»).** El bloqueo de
     (e) y (f) queda resuelto. Fichero: `runs/marcas_FinalF_1/revision_usuario/puntos_reales.csv` de la copia del carril 1
     (`runs/` está ignorado por git), en el formato de «Marcas del usuario» (`n;inicio;fin;ganador;motivo;golpe;nota`),
@@ -4016,6 +4021,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     sin pelota. Un `calib.json` de su cámara por el método de T-294 (c), con el error de reproyección de las líneas en px
     y en cm, por mitad. Hoy ningún diario del repo registra estos dos ficheros. Viven en `runs/`, con sus SHA-256 en el
     diario. La fila con pelota no se calcula en `FinalF_1`: el detector provisional se entrenó con ese partido.
+    **Necesita el vídeo de `FinalF_1`, que lee sólo el código:** ese método comprueba con él la alineación de las
+    etiquetas de pose y mide las líneas pintadas (`docs/designs/T-294.md`, D2 y D4). Sale de la copia local del usuario en
+    el carril 1, `runs/marcas_FinalF_1/2022_BCN_FinalF_1.mp4` (el original, no el `.movil.mp4` de al lado). Antes de leerlo,
+    el código comprueba su SHA-256, `ae0df5e0c3852d087f2972087198d1170f63b48edd3f2e92e5c917d9b66b93ad`
+    (`docs/research/DATASET_INVENTORY.md`); si no casa, se para. Todo es CPU en el Mac y no se trae nada de `pc3080`. Los
+    umbrales de alineación y de calibración de T-294 no se cambian; lo propio de `FinalM_1` (primer fotograma tras los
+    cortes de plano, recuentos) lo fija el TL para `FinalF_1` (45 934 fotogramas) en el diseño, antes de medir.
+    **Si falta el vídeo, no casa su SHA-256 o se rechazan la alineación o la calibración** (código 3 de T-294), (c), (e) y
+    (f) no se hacen, las reglas quedan apagadas y la tarea queda `[~]` con el motivo; (a), (b) y (d) no dependen de ello y
+    se hacen igual. La alineación rechazada vuelve al TL; el vídeo o la calibración (clics con `padel calib`, T-034), al
+    usuario. No se relaja ningún umbral para seguir.
     (d) **`FinalM_1`, no ciego.** Antes (perfil de T-300 tal cual, `benchmarks/serves/t300.json`) y después (el mismo
     perfil con las reglas nuevas), en las filas (i) («con detector provisional») y (ii) del tramo de medir y en la (ii)
     del de ajuste: TP, FP y FN; recall y precisión con su IC95 (Wilson); FN por causa y FP por regla × contexto con el
@@ -4027,11 +4043,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     con su IC95; % de saques a ±1 s; FN por causa y FP por regla × contexto con el clasificador de T-302. Aparte, cuántos
     FN del «antes» casan en el «después» y cuántos FP nuevos aparecen, por contexto. Se da el número de marcas y el
     SHA-256 de su fichero. Con menos de 30 marcas, las cifras son provisionales y no se aplica (f).
-    (f) **Regla fijada antes de medir.** Las reglas nuevas pasan a estar encendidas por defecto si en (e) el recall sube
-    al menos 5 puntos porcentuales y la precisión no baja más de 2. Si no, quedan tras su parámetro, apagadas, y la tarea
-    se cierra igual con sus cifras: ese «no» no es un fallo de QA. Si se encienden por defecto, T-300 (a)–(c) y T-301 (a)
-    siguen en verde con sus umbrales. Como dato, se dice si en (e) se cumpliría la regla de usable de T-300 (f) (recall y
-    precisión ≥ 90 % y ≥ 80 % a ±1 s).
+    (f) **Regla fijada antes de medir.** Las reglas nuevas se encienden **sólo en el perfil de vídeo real** si en (e) el
+    recall sube al menos 5 puntos porcentuales y la precisión no baja más de 2. Encenderlas es versionar un perfil nuevo,
+    `benchmarks/serves/t303.json`: los `serve_params` de `t300.json` más los parámetros de las dos reglas con los valores
+    del diseño, los mismos que se midieron en (e). Si no se cumple, no se crea ese perfil, las reglas quedan apagadas tras
+    su parámetro y la tarea se cierra igual con sus cifras: ese «no» no es un fallo de QA.
+    En los dos casos `ServeParams()` se queda con las reglas apagadas, así que `padel analyze --points-from serves` sin
+    `--points-params` no cambia. Motivo (PO): (e) mide el perfil real, con otros umbrales (`still_speed_ms` 1,2 m/s), y no
+    dice nada de `ServeParams()`; (b) sólo comprueba que en simulación no empeora. Encenderlas también ahí sería otra
+    tarea, con su medida. `t300.json` tampoco se toca: es el «antes» de (d) y (e), y `t301.json` lo fija por SHA-256.
+    T-300 (a)–(c) y T-301 (a) siguen en verde con sus umbrales. Como dato, se dice si en (e) se cumpliría la regla de
+    usable de T-300 (f) (recall y precisión ≥ 90 % y ≥ 80 % a ±1 s).
     (g) **Licencia e informe**, como en T-300 y T-302: PT100 es `research_only`. Ni el vídeo, ni fotogramas, ni cortes,
     ni `detections.jsonl`, ni las marcas, ni instantes o casos sueltos van al repo, a un PR o a la nube, y ningún agente
     los abre ni vuelca: los lee el código. El detalle por caso vive sólo en `runs/T-303/`. En el repo, sólo código, tests,
