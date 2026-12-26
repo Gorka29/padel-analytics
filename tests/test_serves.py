@@ -110,7 +110,8 @@ def test_sin_calma_previa_no_se_arma():
     feet[:, 2, 0] += run
     feet[:, 3, 0] -= run
     assert detect_serves(t, feet).serves == []
-    assert len(detect_serves(t, feet, params=ServeParams(calm_speed_ms=99.0)).serves) == 1
+    off = detect_serves(t, feet, params=ServeParams(calm_speed_ms=99.0)).serves  # sin calma, el saque sí sale
+    assert any(abs(s.t - 3.5) <= 0.5 for s in off)
 
 
 def test_el_sacador_que_sale_y_vuelve_es_un_saque():

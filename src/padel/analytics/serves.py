@@ -61,7 +61,7 @@ class ServeParams:
     smooth_half_s: float = 0.16
     # armado
     form_frac: float = 0.8
-    still_s: float = 0.6
+    still_s: float = 0.8
     still_speed_ms: float = 0.4
     calm_s: float = 3.0
     calm_speed_ms: float = 5.0
@@ -81,8 +81,8 @@ class ServeParams:
     break_delay_s: float = 0.0
     refractory_s: float = 2.0
     # pelota
-    hit_window_s: float = 0.6
-    hit_max_dist_m: float = 1.5
+    hit_window_s: float = 0.8
+    hit_max_dist_m: float = 1.0
     hit_form_s: float = 0.6
     hit_form_frac: float = 0.5
     hit_calm_lag_s: float = 0.3
