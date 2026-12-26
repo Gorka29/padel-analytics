@@ -46,7 +46,7 @@ from padel.analytics.heatmap import SIDES, player_occupancy
 from padel.analytics.movement import MovementStats, player_movement
 from padel.analytics.pairs import AREA_BIAS, partner_stats
 from padel.analytics.points import _EVIDENCE as _POINT_RULES
-from padel.analytics.points import PointRules, Sides, detect_points, points_to_dict
+from padel.analytics.points import Point, PointRules, Sides, detect_points, points_to_dict
 from padel.analytics.positioning import MIN_DWELL_S, STATES, pair_positioning
 from padel.analytics.rallies import RallyRules, rallies_to_dict, segment_rallies
 from padel.analytics.shots import LATERALS, SPEED_KIND, shot_stats
@@ -630,12 +630,15 @@ def match_report(
     rally_rules: RallyRules | None = None,
     sides: Sides | None = None,
     point_rules: PointRules | None = None,
+    points: Sequence[Point] | None = None,
 ) -> dict:
     """Informe del partido (dict de tipos JSON puros, ya validado). Ver el docstring del módulo.
 
     `events`: eventos de pelota ordenados por `t` (`None` = no se pasaron). `ball_seen`: `(N,)` bool, presencia de
     pelota en `sm.times[k]` (requiere `events`). `sides`: qué pareja ocupa la mitad cercana desde cuándo (el de
-    `detect_points`; `None` = no se pasó: sin puntos ni winners/errores, motivo `no_sides`). `ValueError` si `sm`
+    `detect_points`; `None` = no se pasó: sin puntos ni winners/errores, motivo `no_sides`). `points` (T-301): puntos
+    ya detectados de los mismos eventos; sustituyen sólo a la llamada a `detect_points` (sin eventos, pelota o `sides`
+    la sección sigue nula con su motivo). `ValueError` si `sm`
     tiene menos de 2 fotogramas, una clave de `sm.positions` fuera de `PLAYER_IDS`, `ball_seen` sin `events` o que no
     es bool de forma `(N,)`; los errores de los módulos (eventos desordenados, NaN dentro de un tramo) se
     propagan."""
@@ -669,7 +672,7 @@ def match_report(
     pts_reason = no_seen or (None if sides is not None else "no_sides")
     we = None
     if pts_reason is None:
-        pts = detect_points(rl, events, times, seen, sides, pr, rules)  # type: ignore[arg-type]
+        pts = list(points) if points is not None else detect_points(rl, events, times, seen, sides, pr, rules)  # type: ignore[arg-type]
         we = attribute_points(pts, sh)  # type: ignore[arg-type]
     we_d = we.to_dict() if we is not None else None
 

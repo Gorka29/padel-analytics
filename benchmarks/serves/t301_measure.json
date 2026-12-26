@@ -1,0 +1,332 @@
+{
+  "schema": "padel.serve_points_measure/1",
+  "commit": "51d4b02498adf10e739c99dc4886037a9af7d424",
+  "cut_s": 640.0,
+  "tol_s": 1.0,
+  "fp_margin_s": 1.0,
+  "marks_total": 93,
+  "params": {
+    "stop_speed_ms": 1.6,
+    "stop_s": 2.0,
+    "known_frac": 0.5
+  },
+  "emitted_total": 97,
+  "rows": {
+    "i": {
+      "label": "saques con jugadores y pelota; jugadores de las etiquetas, no del detector; con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador)",
+      "marks": 57,
+      "emitted": 68,
+      "tp": 43,
+      "fp": 25,
+      "fn": 14,
+      "recall": {
+        "num": 43,
+        "den": 57,
+        "value": 0.7543859649122807,
+        "ci95": [
+          0.628977037672441,
+          0.847671625297096
+        ]
+      },
+      "precision": {
+        "num": 43,
+        "den": 68,
+        "value": 0.6323529411764706,
+        "ci95": [
+          0.5135563563911616,
+          0.7369953486476433
+        ]
+      },
+      "start_offset": {
+        "n": 43,
+        "median_s": 0.10329999999999018,
+        "abs_median_s": 0.5766999999998461,
+        "abs_p90_s": 16.890020000000014
+      },
+      "end_offset": {
+        "n": 43,
+        "median_s": -4.846700000000055,
+        "abs_median_s": 4.976999952198867,
+        "abs_p90_s": 16.70275191204858
+      },
+      "within_tol": {
+        "start": {
+          "num": 22,
+          "den": 57,
+          "value": 0.38596491228070173,
+          "ci95": [
+            0.2706272388614066,
+            0.5157026708419042
+          ]
+        },
+        "end": {
+          "num": 3,
+          "den": 57,
+          "value": 0.05263157894736842,
+          "ci95": [
+            0.01806029563366167,
+            0.14369550397163527
+          ]
+        },
+        "both": {
+          "num": 2,
+          "den": 57,
+          "value": 0.03508771929824561,
+          "ci95": [
+            0.009675664344932881,
+            0.11920781367625805
+          ]
+        }
+      },
+      "winner": {
+        "unknown": {
+          "num": 30,
+          "den": 43,
+          "value": 0.6976744186046512,
+          "ci95": [
+            0.5489463582227039,
+            0.8139799986415182
+          ]
+        },
+        "correct": {
+          "num": 6,
+          "den": 13,
+          "value": 0.46153846153846156,
+          "ci95": [
+            0.23206067809538303,
+            0.7085620428549398
+          ]
+        }
+      },
+      "emitted_two_serves": 6,
+      "verdict": "no se cumple"
+    },
+    "ii": {
+      "label": "saques sólo con jugadores; fin con pelota y parada; jugadores de las etiquetas, no del detector; con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador)",
+      "marks": 57,
+      "emitted": 68,
+      "tp": 43,
+      "fp": 25,
+      "fn": 14,
+      "recall": {
+        "num": 43,
+        "den": 57,
+        "value": 0.7543859649122807,
+        "ci95": [
+          0.628977037672441,
+          0.847671625297096
+        ]
+      },
+      "precision": {
+        "num": 43,
+        "den": 68,
+        "value": 0.6323529411764706,
+        "ci95": [
+          0.5135563563911616,
+          0.7369953486476433
+        ]
+      },
+      "start_offset": {
+        "n": 43,
+        "median_s": 0.05999999999994543,
+        "abs_median_s": 0.4700000000000273,
+        "abs_p90_s": 16.986700000000027
+      },
+      "end_offset": {
+        "n": 43,
+        "median_s": -4.846700000000055,
+        "abs_median_s": 4.976999952198867,
+        "abs_p90_s": 16.70275191204858
+      },
+      "within_tol": {
+        "start": {
+          "num": 24,
+          "den": 57,
+          "value": 0.42105263157894735,
+          "ci95": [
+            0.3018759668275172,
+            0.5501985860440057
+          ]
+        },
+        "end": {
+          "num": 5,
+          "den": 57,
+          "value": 0.08771929824561403,
+          "ci95": [
+            0.03805167177792225,
+            0.18944877099558666
+          ]
+        },
+        "both": {
+          "num": 2,
+          "den": 57,
+          "value": 0.03508771929824561,
+          "ci95": [
+            0.009675664344932881,
+            0.11920781367625805
+          ]
+        }
+      },
+      "winner": {
+        "unknown": {
+          "num": 31,
+          "den": 43,
+          "value": 0.7209302325581395,
+          "ci95": [
+            0.5730897131812113,
+            0.8325338621376251
+          ]
+        },
+        "correct": {
+          "num": 5,
+          "den": 12,
+          "value": 0.4166666666666667,
+          "ci95": [
+            0.19326031365875665,
+            0.6804886874504503
+          ]
+        }
+      },
+      "emitted_two_serves": 9
+    },
+    "iii": {
+      "label": "puntos de T-294; jugadores de las etiquetas, no del detector; con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador)",
+      "marks": 57,
+      "emitted": 71,
+      "tp": 36,
+      "fp": 35,
+      "fn": 21,
+      "recall": {
+        "num": 36,
+        "den": 57,
+        "value": 0.631578947368421,
+        "ci95": [
+          0.501777982224952,
+          0.7447644296558429
+        ]
+      },
+      "precision": {
+        "num": 36,
+        "den": 71,
+        "value": 0.5070422535211268,
+        "ci95": [
+          0.39341308325020075,
+          0.6199484948878713
+        ]
+      },
+      "start_offset": {
+        "n": 36,
+        "median_s": 5.4357126692464135,
+        "abs_median_s": 5.4357126692464135,
+        "abs_p90_s": 26.530065003628238
+      },
+      "end_offset": {
+        "n": 36,
+        "median_s": -5.987769482719614,
+        "abs_median_s": 5.987769482719614,
+        "abs_p90_s": 21.44659132482161
+      },
+      "within_tol": {
+        "start": {
+          "num": 0,
+          "den": 57,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.06313883485297894
+          ]
+        },
+        "end": {
+          "num": 3,
+          "den": 57,
+          "value": 0.05263157894736842,
+          "ci95": [
+            0.01806029563366167,
+            0.14369550397163527
+          ]
+        },
+        "both": {
+          "num": 0,
+          "den": 57,
+          "value": 0.0,
+          "ci95": [
+            0.0,
+            0.06313883485297894
+          ]
+        }
+      },
+      "winner": {
+        "unknown": {
+          "num": 26,
+          "den": 36,
+          "value": 0.7222222222222222,
+          "ci95": [
+            0.5600751000260289,
+            0.841516620598654
+          ]
+        },
+        "correct": {
+          "num": 3,
+          "den": 10,
+          "value": 0.3,
+          "ci95": [
+            0.10779126740630099,
+            0.6032218525388546
+          ]
+        }
+      },
+      "emitted_two_serves": 0
+    },
+    "iv": {
+      "label": "informativa: saques = cada marca (no es una cifra del sistema); jugadores de las etiquetas, no del detector; con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador)",
+      "marks": 57,
+      "end_offset": {
+        "n": 57,
+        "median_s": -4.174946606102594,
+        "abs_median_s": 4.174946606102594,
+        "abs_p90_s": 14.796000000000047
+      },
+      "within_tol": {
+        "end": {
+          "num": 10,
+          "den": 57,
+          "value": 0.17543859649122806,
+          "ci95": [
+            0.0981885223970996,
+            0.29367352829693927
+          ]
+        }
+      },
+      "winner": {
+        "unknown": {
+          "num": 37,
+          "den": 57,
+          "value": 0.6491228070175439,
+          "ci95": [
+            0.519418953556502,
+            0.7599957799083991
+          ]
+        },
+        "correct": {
+          "num": 12,
+          "den": 20,
+          "value": 0.6,
+          "ci95": [
+            0.3865815007622531,
+            0.781193467627183
+          ]
+        }
+      }
+    }
+  },
+  "sha256": {
+    "cache": "96fd009b03b97e494d984af25d816a18d83d3b1a7b53dfc950e4a79a89b38b4f",
+    "marks": "63f70fb53cb3090fd77a260b60098e9ad7f73b15ef9a1011b3ced6492ae014f7",
+    "report": "e68f6f8ad9b48d04ce85b6bfd68d31a30a4fc9914a4a9f56dd33de0c02a35735",
+    "detections": "06f2c67c80b571f610371ba838f1ce67d6a4e3a08a4838260c2cc9b956430fc4",
+    "calib": "94b3bfd9a8a2e729b2a9f44af08a8d6909729f40e92181b7c391abe88c20e3c5",
+    "video": "1ec35c94ce13ad7f1a53fb75e303973500bb86a3c515b35c31d142590f096caa",
+    "serves_config": "02ace212c82576bc4cf3bfcda49e892b493fff15240f43994579f340a2bdd6e5",
+    "measured_points": "bcf929a8b5ca93edd08f02d0d3003782f738bfc6b936f4351fdc64d523b14eaf"
+  }
+}

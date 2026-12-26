@@ -35,6 +35,14 @@ import numpy as np
 
 from padel.analytics.report import match_report, report_json
 from padel.analytics.report_md import report_markdown
+from padel.analytics.serve_points import ServePointParams, ServePointsResult, points_from_serves
+from padel.analytics.serves import (
+    ServeParams,
+    ServeResult,
+    feet_from_frames,
+    player_tracks,
+    serves_from_tracks,
+)
 from padel.court import CourtCalibration
 from padel.detections_io import DetectionColumns, read_detection_columns
 from padel.tracking.ball import BallEvent, track_ball
@@ -46,6 +54,7 @@ from padel.tracking.smoothing import SmoothedTrack, smooth_tracks, smooth_trajec
 PARAMS_KIND = "padel.analyze_params"
 PARAMS_FORMAT_VERSION = 1
 _BALL_PARAMS = ("max_gap", "max_jump_px", "workers")
+POINTS_FROM = ("rallies", "serves")
 
 
 class AnalyzeError(Exception):
@@ -144,6 +153,83 @@ def sides_from_track(track: PlayerTrack) -> list[tuple[float, str]] | None:
     return out
 
 
+@dataclass(frozen=True)
+class PointsParams:
+    """Parámetros de `--points-from serves` (los de simulación salvo que `--points-params` diga otra cosa)."""
+
+    serves: ServeParams = dataclasses.field(default_factory=ServeParams)
+    serve_points: ServePointParams = dataclasses.field(default_factory=ServePointParams)
+
+
+def _points_value(key: str, value: Any, default: Any) -> Any:
+    """`value` con el tipo del parámetro por defecto, o `ValueError`."""
+    def number(v: Any) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    if isinstance(default, tuple):
+        if isinstance(value, list) and len(value) == len(default) and all(number(v) for v in value):
+            return tuple(value)
+    elif isinstance(default, int):
+        if number(value) and isinstance(value, int):
+            return value
+    elif number(value):
+        return float(value)
+    raise ValueError(f"{key}: valor no válido")
+
+
+# rangos de `--points-params`: lo no listado es >= 0 (distancias, tiempos, velocidades y fracciones)
+_ANY_SIGN = ("break_delay_s",)  # la rejilla de T-300 tiene un retardo negativo
+_POSITIVE = ("still_s", "calm_half_s", "return_s", "stop_s")
+_FRACTIONS = ("form_frac", "hit_form_frac", "seen_min", "break_onset_frac")
+_INT_RANGES = {"break_min_players": (1, 4), "far_hit_veto": (1, math.inf), "rest_min_hits": (1, math.inf)}
+
+
+def _check_points_range(key: str, name: str, value: Any) -> None:
+    """`ValueError` si `value` (ya con su tipo) está fuera del rango del parámetro `name`."""
+    if name in _ANY_SIGN:
+        ok = True
+    elif name in _INT_RANGES:
+        lo, hi = _INT_RANGES[name]
+        ok = lo <= value <= hi
+    elif name == "bounce_before_s":
+        ok = 0 <= value[0] <= value[1]
+    elif name == "known_frac":
+        ok = value == ServePointParams().known_frac  # fijo (D3): no se ajusta
+    elif name in _POSITIVE:
+        ok = value > 0
+    elif name in _FRACTIONS:
+        ok = 0 <= value <= 1
+    else:
+        ok = value >= 0
+    if not ok:
+        raise ValueError(f"{key}: fuera de rango")
+
+
+def points_params_from_json(doc: Any) -> PointsParams:
+    """`{"serve_params": {...}, "serve_point_params": {...}}` (las dos opcionales). Una clave desconocida, un tipo
+    que no es el del parámetro o un valor fuera de rango es error."""
+    sections = {"serve_params": ServeParams(), "serve_point_params": ServePointParams()}
+    if not isinstance(doc, Mapping):
+        raise TypeError("se esperaba un objeto JSON")
+    unknown = sorted(set(doc) - set(sections))
+    if unknown:
+        raise ValueError(f"clave desconocida: {', '.join(unknown)}")
+    built = []
+    for name, base in sections.items():
+        values = doc.get(name, {})
+        if not isinstance(values, Mapping):
+            raise TypeError(f"{name}: se esperaba un objeto")
+        known = {f.name for f in dataclasses.fields(base)}
+        unknown = sorted(set(values) - known)
+        if unknown:
+            raise ValueError(f"{name}: clave desconocida: {', '.join(unknown)}")
+        given = {k: _points_value(f"{name}.{k}", v, getattr(base, k)) for k, v in values.items()}
+        for k, v in given.items():
+            _check_points_range(f"{name}.{k}", k, v)
+        built.append(dataclasses.replace(base, **given))
+    return PointsParams(*built)
+
+
 @dataclass
 class ChainResult:
     report: dict
@@ -153,13 +239,22 @@ class ChainResult:
     sides: list[tuple[float, str]] | None
     losses: LensLosses
     n_ball_frames: int
+    serves: ServeResult | None = None  # sólo con `points_from="serves"`
+    serve_points: ServePointsResult | None = None
 
 
-def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[str, Any]) -> ChainResult:
+def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[str, Any],
+              points_from: str = "rallies", points_params: PointsParams | None = None) -> ChainResult:
     """La cadena declarada (pasos 3–8 del diseño) con los parámetros `params` (ver `default_params`).
 
-    No captura excepciones: `ValueError` con la causa si hay < 2 fotogramas, `t` no creciente o un módulo
-    rechaza el dato; `InputMismatchError` si la resolución de la calibración no es la de las detecciones."""
+    Con `points_from="serves"` (T-301) los puntos del informe salen de los saques (`points_from_serves`) y no de
+    T-026; todo lo demás es igual.
+
+    No captura excepciones: `ValueError` con la causa si hay < 2 fotogramas, `t` no creciente, un módulo rechaza el
+    dato o no hay datos de saques; `InputMismatchError` si la resolución de la calibración no es la de las
+    detecciones."""
+    if points_from not in POINTS_FROM:
+        raise ValueError(f"points_from debe ser uno de {POINTS_FROM}, no {points_from!r}")
     params = params_from_json(params)
     n = len(cols)
     if n < 2:
@@ -186,9 +281,21 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
     else:
         events, ball_seen = None, None
     sides = sides_from_track(track)
-    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides)
+    serves = serve_points = None
+    points = None
+    if points_from == "serves":
+        pp = points_params or PointsParams()
+        if t[-1] - t[0] < pp.serves.still_s - 1e-9:
+            raise ValueError("sin datos de saques (too_short)")
+        tracks = player_tracks(t, feet_from_frames(frames, view), pp.serves)
+        serves = serves_from_tracks(t, tracks, events, ball_seen, pp.serves, np.asarray(cols.frames, np.int64))
+        if serves.status != "ok":
+            raise ValueError(f"sin datos de saques ({serves.reason})")
+        serve_points = points_from_serves(serves, t, tracks, events, ball_seen, sides, pp.serve_points)
+        points = [p.point for p in serve_points.points]
+    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points)
     return ChainResult(report=report, track=track, sm=sm, events=events, sides=sides, losses=prep.losses,
-                       n_ball_frames=int(seen.sum()))
+                       n_ball_frames=int(seen.sum()), serves=serves, serve_points=serve_points)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -204,13 +311,20 @@ def _padel_version() -> str | None:
 
 def params_document(
     *, detections: Mapping[str, Any], calib_file: Mapping[str, Any], calib: CourtCalibration,
-    params: Mapping[str, Any], result: ChainResult,
+    params: Mapping[str, Any], result: ChainResult, points_params: PointsParams | None = None,
 ) -> dict[str, Any]:
     """Documento de `analyze_params.json`. `detections` = `{name, sha256, fps, image_size, n_frames}` y
-    `calib_file` = `{name, sha256}`; `calib` es la calibración CARGADA (no la vista)."""
+    `calib_file` = `{name, sha256}`; `calib` es la calibración CARGADA (no la vista). Con `points_params` (sólo con
+    `--points-from serves`) gana `points_from`, `serves` y `serve_points`."""
     p = params_from_json(params)
     loss = result.losses
+    extra: dict[str, Any] = {}
+    if points_params is not None:
+        extra = {"points_from": "serves",
+                 "serves": {k: _json_value(v) for k, v in dataclasses.asdict(points_params.serves).items()},
+                 "serve_points": dataclasses.asdict(points_params.serve_points)}
     return {
+        **extra,
         "kind": PARAMS_KIND,
         "format_version": PARAMS_FORMAT_VERSION,
         "padel_version": _padel_version(),
@@ -252,6 +366,7 @@ class AnalyzeOutput:
     n_ball_frames: int
     warnings: list[str]
     result: ChainResult
+    serve_points_json: str | None = None  # sólo con `--points-from serves`
 
 
 def _sha256(path: str | Path) -> str:
@@ -283,11 +398,26 @@ def _check_calibration(calib: CourtCalibration) -> None:
         raise ValueError("ground_error_1px_m debe ser finito o null")
 
 
+def _load_points_params(path: str | Path) -> PointsParams:
+    try:
+        return points_params_from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+    except OSError as e:
+        raise AnalyzeError((str(path),), f"no se puede leer: {_os_cause(e)}") from e
+    except (TypeError, ValueError) as e:
+        raise AnalyzeError((str(path),), f"parámetros de puntos no válidos: {e}") from e
+
+
 def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[str, Any] | None = None,
-                  ) -> AnalyzeOutput:
-    """Lee los dos ficheros, encadena y devuelve los tres textos (no escribe). `AnalyzeError` con el fichero
-    culpable y la causa en cualquier fallo de entrada o de análisis."""
+                  points_from: str = "rallies", points_params: str | Path | None = None) -> AnalyzeOutput:
+    """Lee los dos ficheros, encadena y devuelve los textos (no escribe): los tres de siempre y, con
+    `points_from="serves"`, `serve_points.json`. `points_params` es la ruta del JSON de `--points-params`.
+    `AnalyzeError` con el fichero culpable y la causa en cualquier fallo de entrada o de análisis."""
     det_name, calib_name = str(det_path), str(calib_path)
+    pp = None
+    if points_from == "serves":
+        pp = PointsParams() if points_params is None else _load_points_params(points_params)
+    elif points_params is not None:
+        raise AnalyzeError((str(points_params),), "--points-params sólo se admite con --points-from serves")
     try:
         det_sha = _sha256(det_path)
         cols = read_detection_columns(det_path, allow_truncated=False, embeddings=False)
@@ -308,7 +438,7 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            result = run_chain(cols, calib, p)
+            result = run_chain(cols, calib, p, points_from, pp)
         except InputMismatchError as e:
             raise AnalyzeError((det_name, calib_name), str(e)) from e
         except ValueError as e:
@@ -327,12 +457,15 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
         detections={"name": Path(det_name).name, "sha256": det_sha, "fps": float(header.fps),
                     "image_size": [int(v) for v in header.image_size], "n_frames": len(cols)},
         calib_file={"name": Path(calib_name).name, "sha256": calib_sha},
-        calib=calib, params=p, result=result)
+        calib=calib, params=p, result=result, points_params=pp)
     try:
         text_params = params_text(doc)
         text_json = report_json(result.report)
         text_md = report_markdown(result.report)
+        text_points = None if result.serve_points is None else params_text(
+            {"serves": result.serves.to_dict(), "serve_points": result.serve_points.to_dict()})
     except ValueError as e:
         raise AnalyzeError((det_name,), f"el análisis falla: {e}") from e
     return AnalyzeOutput(report_json=text_json, report_md=text_md, params_json=text_params, n_frames=len(cols),
-                         n_ball_frames=result.n_ball_frames, warnings=msgs, result=result)
+                         n_ball_frames=result.n_ball_frames, warnings=msgs, result=result,
+                         serve_points_json=text_points)
