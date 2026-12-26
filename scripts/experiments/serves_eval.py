@@ -3,6 +3,7 @@
 `tune` recorre la rejilla declarada en `docs/progress/T-300.md` y sólo imprime: no escribe parámetros. `eval` mide
 (a), (b), (c), SC4 y SC5 con los parámetros por defecto de `ServeParams`. `confirm` (SC18) se ejecuta una sola vez,
 después de que `eval` cumpla, y se niega si `serves.py` tiene cambios sin commit. El trabajo se reparte por partido y
+Al acabar deja `CONFIRM_RECORD` (se versiona) y con él presente se niega a repetirse. El trabajo se reparte por partido y
 `rep`; lo que no depende de los umbrales (partido, observación y `player_tracks`) se calcula una vez por reparto. La
 salida estándar no depende de `--jobs` (el tiempo va por la de error).
 """
@@ -10,6 +11,7 @@ salida estándar no depende de `--jobs` (el tiempo va por la de error).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -31,6 +33,7 @@ REPS = range(5)
 TUNE, EVAL = range(10, 20), range(10)
 CONFIRM = (*range(20, 30), *range(270, 300))
 DETECTOR = "src/padel/analytics/serves.py"
+CONFIRM_RECORD = ROOT / "benchmarks/serves/t300_confirm.json"
 STAGE_A = {"still_s": (0.5, 0.6, 0.8), "still_speed_ms": (0.3, 0.4, 0.5, 0.6), "break_disp_m": (0.5, 0.55, 0.6),
            "break_window_s": (0.6, 1.0), "return_disp_m": (0.6, 0.7), "calm_s": (3.0, 4.0),
            "calm_speed_ms": (4.5, 5.0, 6.0)}
@@ -149,12 +152,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("command", choices=("tune", "eval", "confirm"))
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 9))
     args = ap.parse_args(argv)
+    if args.command == "confirm" and CONFIRM_RECORD.exists():
+        print(f"confirm: ya se ejecutó (consta en {CONFIRM_RECORD.name}); no se repite", file=sys.stderr)
+        return 2
     if args.command == "confirm" and uncommitted(ROOT, DETECTOR):
         print(f"confirm: {DETECTOR} tiene cambios sin commit", file=sys.stderr)
         return 2
     t0 = time.perf_counter()
     with ProcessPoolExecutor(args.jobs) as pool:
         ok = {"tune": tune, "eval": evaluate, "confirm": confirm}[args.command](pool)
+    if args.command == "confirm":
+        CONFIRM_RECORD.write_text(json.dumps({"schema": "padel.serves_confirm/1", "passed": bool(ok)}) + "\n",
+                                  encoding="utf-8")
     print(f"{args.command}: {time.perf_counter() - t0:.1f} s", file=sys.stderr)
     return 1 if ok is False else 0
 

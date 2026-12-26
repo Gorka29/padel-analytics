@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -104,6 +105,21 @@ def test_sc18_confirm_se_niega_si_el_detector_tiene_cambios_sin_commit(tmp_path)
     assert not serves_eval.uncommitted(tmp_path, "serves.py")
     (tmp_path / "serves.py").write_text("a = 2\n")
     assert serves_eval.uncommitted(tmp_path, "serves.py")
+
+
+def test_sc18_confirm_no_se_repite(tmp_path, monkeypatch):
+    record = tmp_path / "confirm.json"
+    ran = []
+    monkeypatch.setattr(serves_eval, "CONFIRM_RECORD", record)
+    monkeypatch.setattr(serves_eval, "uncommitted", lambda root, path: False)
+    monkeypatch.setattr(serves_eval, "ProcessPoolExecutor", lambda jobs: contextlib.nullcontext())
+    monkeypatch.setattr(serves_eval, "confirm", lambda pool: ran.append(1) is None)
+    assert serves_eval.main(["confirm"]) == 0 and record.is_file()
+    assert serves_eval.main(["confirm"]) == 2 and ran == [1]
+
+
+def test_sc18_la_confirmacion_ya_hecha_consta_versionada():
+    assert (Path(__file__).resolve().parents[1] / "benchmarks/serves/t300_confirm.json").is_file()
 
 
 def test_sc8_tramo_sin_jugadores_en_una_pausa_queda_declarado():
