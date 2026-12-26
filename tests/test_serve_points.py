@@ -7,6 +7,8 @@ import pytest
 
 from padel.analytics import serve_points as sp
 from padel.analytics.serves import Serve, ServeResult, player_tracks
+from padel.bench.serve_marks import PointMark
+from padel.bench.serve_points_real import EmittedPoint, score_points
 from padel.tracking.ball import BallEvent
 
 FPS = 25.0
@@ -129,6 +131,9 @@ def test_sc9_saque_falso_en_una_pausa_y_a_mitad_de_rally():
     assert (pause[1].n_fragments, pause[1].end_source) == (0, "players_stop")
     mid = run(t, feet, serves_at([2.0], [3.6]), events, seen).points
     assert len(mid) == 2 and mid[0].point.closed_at < 3.6 and mid[1].point.start == 3.6
+    emitted = [EmittedPoint(p.point.start, p.point.end, p.serve_times, p.point.loser_half) for p in mid]
+    s = score_points([PointMark(1, 2.0, 5.0, "cercana", "", "", "")], emitted, cut_s=0.0, tol_s=1.0, fp_margin_s=1.0)
+    assert (s["tp"], s["fp"], s["fn"]) == (1, 1, 0)
 
 
 def test_sc9_no_data_es_nulo_y_sin_saques_es_lista_vacia():
