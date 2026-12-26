@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -130,7 +131,9 @@ def _real_setup(root):
     for t_hit in _SERVE_T:
         go = np.clip(t - t_hit - 0.2, 0.0, 1.5) * 3.0 * (t < t_hit + 3.0)
         feet[:, :, 1] += go[:, None] * np.where(_P0[:, 1] < 10, 1.0, -1.0)
-    events = [BallEvent(frame_idx=0, t=s, kind="hit", uv=(np.nan, np.nan), court_xy=(7.0, 1.5)) for s in _SERVE_T]
+    # el golpe, 0,1 s después de la marca: la fila (i), que fecha con él, se distingue de las demás
+    events = [BallEvent(frame_idx=0, t=s + 0.1, kind="hit", uv=(np.nan, np.nan), court_xy=(7.0, 1.5))
+              for s in _SERVE_T]
     (root / "runs/T-294").mkdir(parents=True)
     sr.save_inputs(root / "runs/T-300/inputs.npz", sr.Inputs(t, np.arange(len(t)), feet, events,
                                                             np.ones(len(t), bool)))
@@ -191,7 +194,23 @@ def test_sc15_fit_solo_usa_el_tramo_de_ajuste_y_measure_se_mide_una_vez(tmp_path
     refused("calib")
     calib.write_text("calib.json", encoding="utf-8")
 
+    cache = tmp_path / "runs/T-300/inputs.npz"
+    fixed = cache.read_bytes()
+    data = sr.load_inputs(cache)
+    sr.save_inputs(cache, replace(data, feet=data.feet + 0.01))
+    refused("caché")
+    cache.write_bytes(fixed)
+
     out = sr.measure(cfg, tmp_path)
+    # cada fila se calcula con lo suyo: (i) fecha con el golpe, (ii) con el perfil, (iii) con el informe y (iv) con
+    # los parámetros de simulación (sin el retardo ajustado)
+    off = {k: row["offset_median_s"] for k, row in out["rows"].items()}
+    assert fitted["params"]["break_delay_s"] == 0.2
+    assert off["i"] == pytest.approx(0.1) and off["iii"] == pytest.approx(0.3)
+    assert off["iv"] - off["ii"] == pytest.approx(0.2)
+    assert len({round(v, 3) for v in off.values()}) == 4, off
+    with pytest.raises(sr.RealError, match="después de medir"):
+        sr.fit(cfg, tmp_path, workers=1)
     saved = json.loads(measure_path.read_text(encoding="utf-8"))
     assert saved == out and set(out["rows"]) == {"i", "ii", "iii", "iv"}
     for key, row in out["rows"].items():

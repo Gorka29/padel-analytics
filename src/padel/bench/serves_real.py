@@ -1,4 +1,4 @@
-"""Medida del detector de saques en vídeo real (T-300 (f), diseño D9): `prepare`, `fit` y `measure`.
+"""Medida del detector de saques en vídeo real (T-300 (f), diseño D9): `prepare`, `fit`, `measure` y `diagnose`.
 
 Los datos (PT100, `research_only`) y todo lo derivado viven en `runs/`; lo que se imprime y lo que se escribe en
 `measure.json` son sólo recuentos, cifras agregadas y SHA-256, nunca un tiempo por punto ni por saque.
@@ -17,9 +17,14 @@ from typing import Any
 import numpy as np
 
 from padel.analytics.serves import (
+    _MAX_K_FORMATION,
     PlayerTracks,
     ServeParams,
     ServeResult,
+    _calm,
+    _clean_feet,
+    _player_candidates,
+    _quiet_window,
     detect_serves,
     feet_from_frames,
     player_tracks,
@@ -31,7 +36,7 @@ from padel.bench.points_real import report_points
 from padel.bench.points_review import wilson
 from padel.bench.result import git_info
 from padel.bench.serve_marks import PointMark, read_marks
-from padel.court import CourtCalibration
+from padel.court import NET_Y, CourtCalibration
 from padel.detections_io import read_detection_columns
 from padel.tracking.ball import BallEvent
 from padel.tracking.lens_input import prepare as prepare_lens
@@ -131,6 +136,20 @@ def _ratio(num: int, den: int) -> dict[str, Any]:
     return {"num": num, "den": den, "value": num / den if den else None, "ci95": None if ci is None else list(ci)}
 
 
+def _match(marks: list[PointMark], emissions: list[list[float]], tol_s: float) -> dict[int, int]:
+    """Emparejado uno a uno marca → emisión, el saque más cercano primero y a ≤ `tol_s`."""
+    pairs = sorted((min(abs(t - m.inicio) for t in e), i, j)
+                   for i, m in enumerate(marks) for j, e in enumerate(emissions)
+                   if min(abs(t - m.inicio) for t in e) <= tol_s)
+    match: dict[int, int] = {}
+    used: set[int] = set()
+    for _, i, j in pairs:
+        if i not in match and j not in used:
+            match[i] = j
+            used.add(j)
+    return match
+
+
 def score_points(marks: list[PointMark], emissions: list[list[float]], cut_s: float, tol_s: float,
                  tol_info_s: float, fp_margin_s: float, tramo: str) -> dict[str, Any]:
     """Puntuación por punto (D9): una marca por punto, una emisión por punto, uno a uno el saque más cercano a
@@ -144,15 +163,8 @@ def score_points(marks: list[PointMark], emissions: list[list[float]], cut_s: fl
         emissions = [e for e in emissions if max(e) <= cut_s]
     elif tramo != "measure":
         raise ValueError(f"tramo desconocido: {tramo!r}")
-    pairs = sorted((min(abs(t - m.inicio) for t in e), i, j)
-                   for i, m in enumerate(marks) for j, e in enumerate(emissions)
-                   if min(abs(t - m.inicio) for t in e) <= tol_s)
-    match: dict[int, int] = {}
-    used: set[int] = set()
-    for _, i, j in pairs:
-        if i not in match and j not in used:
-            match[i] = j
-            used.add(j)
+    match = _match(marks, emissions, tol_s)
+    used = set(match.values())
     counted = [i for i, m in enumerate(marks) if tramo == "fit" or m.inicio > cut_s]
     if tramo == "fit":
         false_pos = [j for j in range(len(emissions)) if j not in used]
@@ -201,6 +213,12 @@ def _params_for(values: dict[str, float]) -> ServeParams:
                    still_speed_ms=base.still_speed_ms * values["still_scale"],
                    calm_speed_ms=values["calm_speed_ms"],
                    second_max_gap_s=values["second_max_gap_s"])
+
+
+def profile_params(cfg: dict[str, Any]) -> ServeParams:
+    """Parámetros del perfil ajustado y fijado en la configuración."""
+    values = cfg["profile"]["serve_params"]
+    return ServeParams(**{**values, "bounce_before_s": tuple(values["bounce_before_s"])})
 
 
 def _score(cfg: dict[str, Any], marks, emissions, tramo: str) -> dict[str, Any]:
@@ -292,8 +310,7 @@ def measure(config_path: str | Path, root: str | Path) -> dict[str, Any]:
         raise RealError("SHA-256 de la caché de entradas distinto del fijado en el perfil")
     marks, marks_sha = _marks(cfg, root)
     data = load_inputs(cache)
-    tuned = ServeParams(**{**profile["serve_params"],
-                           "bounce_before_s": tuple(profile["serve_params"]["bounce_before_s"])})
+    tuned = profile_params(cfg)
     players, ball = cfg["labels"]["players"], cfg["labels"]["ball"]
     t294 = [[float(p["start"])] for p in report_points((root / cfg["inputs"]["report"]["path"]).read_bytes())]
     variants = {
@@ -315,3 +332,149 @@ def measure(config_path: str | Path, root: str | Path) -> dict[str, Any]:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(doc, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
     return doc
+
+
+# --------------------------------------------------------------------- diagnóstico (sólo tramo de ajuste, sin ajuste)
+ALIGN_WINDOW_S = 5.0
+_SHIFT_STEP_S = 1.0
+STAGES = ("pies", "formacion", "quietud", "calma", "ruptura", "emparejado")
+
+
+def server_hits(data: Inputs, params: ServeParams) -> np.ndarray:
+    """Instantes de los golpes junto a un posible sacador: a ≤ `hit_max_dist_m` de unos pies detrás de
+    `server_min_net_m`. No mira formación, quietud ni calma."""
+    out = []
+    for e in data.events or []:
+        if e.kind != "hit" or e.court_xy is None:
+            continue
+        feet = data.feet[int(np.argmin(np.abs(data.t - e.t)))]
+        behind = np.abs(feet[:, 1] - NET_Y) >= params.server_min_net_m
+        near = np.hypot(*(feet - np.asarray(e.court_xy, float)).T) <= params.hit_max_dist_m
+        if np.any(behind & near):
+            out.append(e.t)
+    return np.array(sorted(out), float)
+
+
+def _offsets(starts: np.ndarray, times: np.ndarray, window_s: float) -> np.ndarray:
+    """Desfase con signo (suceso − marca) del suceso más cercano a cada marca; sin ninguno en ±`window_s`, fuera."""
+    if not len(starts) or not len(times):
+        return np.array([])
+    d = times[None, :] - starts[:, None]
+    near = d[np.arange(len(starts)), np.abs(d).argmin(axis=1)]
+    return near[np.abs(near) <= window_s]
+
+
+def alignment(starts: np.ndarray, times: np.ndarray, cut_s: float, window_s: float = ALIGN_WINDOW_S,
+              tol_s: float = 1.0) -> dict[str, Any]:
+    """Cómo caen los sucesos `times` alrededor de las marcas `starts`, y lo que daría el azar.
+
+    Azar: las mismas marcas desplazadas en bloque y en círculo dentro de `[0, cut_s)`, un desplazamiento por segundo
+    (sin RNG; los de menos de 2 · `window_s` no cuentan). `p_*` es la fracción de desplazamientos que iguala o supera lo
+    observado; `max_bin` es el intervalo más alto, comparado con el más alto de cada desplazamiento."""
+    starts, times = np.asarray(starts, float), np.asarray(times, float)
+    edges = np.arange(-window_s, window_s + 1.0)
+
+    def count(s: np.ndarray) -> tuple[np.ndarray, int, np.ndarray]:
+        off = _offsets(s, times, window_s)
+        return np.histogram(off, bins=edges)[0], int(np.sum(np.abs(off) <= tol_s)), off
+
+    hist, within, off = count(starts)
+    q25, q50, q75 = np.percentile(off, (25, 50, 75)) if len(off) else (None, None, None)
+    out = {"counts": hist.tolist(), "none": len(starts) - len(off), "within_tol": within,
+           "median_s": None if q50 is None else round(float(q50), 2),
+           "q25_s": None if q25 is None else round(float(q25), 2),
+           "q75_s": None if q75 is None else round(float(q75), 2),
+           "iqr_s": None if q75 is None else round(float(q75 - q25), 2), "chance": None}
+    shifts = np.arange(2 * window_s, cut_s - 2 * window_s + 1e-9, _SHIFT_STEP_S)
+    if len(starts) and len(shifts):
+        sims = [count(np.mod(starts + s, cut_s)) for s in shifts]
+        hists = np.array([h for h, _, _ in sims])
+        withins = np.array([w for _, w, _ in sims])
+        nones = np.array([len(starts) - len(o) for _, _, o in sims])
+        out["chance"] = {
+            "shifts": len(shifts), "mean_counts": np.round(hists.mean(axis=0), 1).tolist(),
+            "p95_counts": np.percentile(hists, 95, axis=0).tolist(), "mean_none": round(float(nones.mean()), 1),
+            "mean_within_tol": round(float(withins.mean()), 1),
+            "p95_within_tol": float(np.percentile(withins, 95)),
+            "p_within_tol": round(float(np.mean(withins >= within)), 4), "max_bin": int(hist.max()),
+            "p_max_bin": round(float(np.mean(hists.max(axis=1) >= hist.max())), 4)}
+    return out
+
+
+def loss_stages(data: Inputs, params: ServeParams, marks: list[PointMark], cut_s: float,
+                tol_s: float) -> dict[str, Any]:
+    """Primera etapa en la que se pierde el saque de cada marca de ajuste con el detector de sólo jugadores.
+
+    Se miran los fotogramas cuyo armado podría dar una emisión a ≤ `tol_s` de la marca. Cada etapa exige las
+    anteriores en el mismo fotograma: cuatro filas con posición, formación, quietud y calma. Si las cuatro se cumplen,
+    `ruptura` = ningún candidato a ≤ `tol_s` (abortado o fechado en otro instante) y `emparejado` = hay candidato pero
+    el saque no queda casado con esa marca."""
+    marks = [m for m in marks if m.inicio <= cut_s]
+    emissions = [e for e in emissions_of(_detect(data, params, False)) if max(e) <= cut_s]
+    match = _match(marks, emissions, tol_s)
+    tracks = player_tracks(data.t, data.feet, params)
+    speed, frac = _quiet_window(data.t, tracks, params)
+    rows = ~np.isnan(tracks.xy).any(axis=(1, 2))
+    formed = rows & (tracks.half >= 0)
+    share = frac[np.arange(len(data.t)), np.maximum(tracks.half, 0)]
+    with np.errstate(invalid="ignore"):
+        still = (formed & (share >= params.form_frac - 1e-9) & (speed <= params.still_speed_ms).all(axis=1)
+                 & (data.t - data.t[0] >= params.still_s - 1e-9))
+    conditions = (rows, formed, still, still & _calm(data.t, tracks, params))
+    cands = np.array([c.t for c in _player_candidates(data.t, tracks, params)], float)
+    counts = dict.fromkeys(("encontrado", *STAGES), 0)
+    elsewhere = 0
+    for i, m in enumerate(marks):
+        if i in match:
+            counts["encontrado"] += 1
+            continue
+        lo = m.inicio + params.break_delay_s - tol_s - params.break_reach_s - params.break_window_s
+        hi = m.inicio + params.break_delay_s + tol_s + params.break_pre_s
+        window = (data.t >= lo) & (data.t <= hi)
+        stage = next((name for name, ok in zip(STAGES, conditions) if not np.any(ok & window)), None)
+        if stage is None:
+            stage = "emparejado" if np.any(np.abs(cands - m.inicio) <= tol_s) else "ruptura"
+            elsewhere += stage == "ruptura" and bool(np.any(np.abs(cands - m.inicio) <= ALIGN_WINDOW_S))
+        counts[stage] += 1
+    return {"counts": counts, "ruptura_con_candidato_a_5s": int(elsewhere)}
+
+
+def diagnose_marks(cfg: dict[str, Any], marks: list[PointMark], data: Inputs, params: ServeParams,
+                   t294_starts: list[float]) -> dict[str, Any]:
+    """Agregados del diagnóstico. Las marcas posteriores al corte se descartan aquí y no influyen en nada."""
+    cut, tol = cfg["cut_s"], cfg["tol_s"]
+    marks = [m for m in marks if m.inicio <= cut]
+    starts = np.array([m.inicio for m in marks], float)
+
+    def block(times: np.ndarray) -> dict[str, Any]:
+        return {"events_to_cut": int(np.sum(times <= cut)), **alignment(starts, times, cut, tol_s=tol)}
+
+    # arranques de ruptura de los candidatos del perfil, sin restar el retardo ajustado
+    cands = _player_candidates(data.t, player_tracks(data.t, data.feet, params), params)
+    breaks = np.array([c.t + params.break_delay_s for c in cands], float)
+
+    return {"schema": "padel.serves_diagnose/1", "cut_s": cut, "tol_s": tol,
+            "bins_s": np.arange(-ALIGN_WINDOW_S, ALIGN_WINDOW_S + 1.0).tolist(), "marks_fit": len(marks),
+            "frames": len(data.t),
+            "frames_over_6_people": int(np.sum(_clean_feet(data.feet, params)[1] > _MAX_K_FORMATION)),
+            "alignment": {"hits": block(server_hits(data, params)), "t294": block(np.sort(t294_starts)),
+                          "ruptura": block(breaks)},
+            "stages": loss_stages(data, params, marks, cut, tol)}
+
+
+def diagnose(config_path: str | Path, root: str | Path) -> dict[str, Any]:
+    """Diagnóstico de la alineación y de dónde se pierden los saques, sólo con el tramo de ajuste y el perfil ya
+    fijado. No escribe nada ni ajusta; se niega si alguna entrada no es la de la medida."""
+    cfg, root = load_config(config_path), Path(root)
+    profile = cfg.get("profile")
+    if not profile:
+        raise RealError("la configuración no tiene el perfil ajustado: ejecuta fit y haz commit")
+    for name in ("detections", "calib", "report"):
+        check_input(cfg, root, name)
+    for name, path, sha in (("marks", cfg["inputs"]["marks"]["path"], profile["marks_sha256"]),
+                            ("la caché de entradas", cfg["cache"], profile["cache_sha256"])):
+        if not (root / path).is_file() or sha256_file(root / path) != sha:
+            raise RealError(f"SHA-256 de {name} distinto del fijado en el perfil")
+    marks, _ = _marks(cfg, root)
+    t294 = [float(p["start"]) for p in report_points((root / cfg["inputs"]["report"]["path"]).read_bytes())]
+    return diagnose_marks(cfg, marks, load_inputs(root / cfg["cache"]), profile_params(cfg), t294)

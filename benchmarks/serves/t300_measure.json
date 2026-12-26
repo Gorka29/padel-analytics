@@ -1,0 +1,221 @@
+{
+  "schema": "padel.serves_measure/1",
+  "note": "copia del agregado de runs/T-300/measure.json, sin alterar cifras; no es un padel-bench-result/v1 (no lleva entorno ni manifiesto)",
+  "commit": "fd078969e9f540edecf0c805f62b977ded57354a",
+  "cut_s": 640.0,
+  "tol_s": 1.0,
+  "tol_info_s": 0.5,
+  "marks_total": 93,
+  "rows": {
+    "i": {
+      "label": "jugadores + pelota, con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador); jugadores de las etiquetas, no del detector",
+      "marks": 57,
+      "emissions": 67,
+      "tp": 27,
+      "fp": 40,
+      "fn": 30,
+      "recall": {
+        "num": 27,
+        "den": 57,
+        "value": 0.47368421052631576,
+        "ci95": [
+          0.3498716798112528,
+          0.6008198378125881
+        ]
+      },
+      "precision": {
+        "num": 27,
+        "den": 67,
+        "value": 0.40298507462686567,
+        "ci95": [
+          0.2939049277975166,
+          0.5225867111888554
+        ]
+      },
+      "f1": 0.43548387096774194,
+      "offset_median_s": -0.16999999999995907,
+      "abs_offset_median_s": 0.2033000000001266,
+      "abs_offset_p90_s": 0.4926800000000186,
+      "within_tol": {
+        "num": 27,
+        "den": 57,
+        "value": 0.47368421052631576,
+        "ci95": [
+          0.3498716798112528,
+          0.6008198378125881
+        ]
+      },
+      "tp_within_info": {
+        "num": 24,
+        "den": 27,
+        "value": 0.8888888888888888,
+        "ci95": [
+          0.7194219918172017,
+          0.9614796517169016
+        ]
+      },
+      "emissions_two_serves": 6,
+      "matched_by_first": 1,
+      "matched_by_second": 1,
+      "verdict": "no usable"
+    },
+    "ii": {
+      "label": "sólo jugadores; jugadores de las etiquetas, no del detector",
+      "marks": 57,
+      "emissions": 67,
+      "tp": 32,
+      "fp": 35,
+      "fn": 25,
+      "recall": {
+        "num": 32,
+        "den": 57,
+        "value": 0.5614035087719298,
+        "ci95": [
+          0.43278009454231503,
+          0.6822730310020559
+        ]
+      },
+      "precision": {
+        "num": 32,
+        "den": 67,
+        "value": 0.47761194029850745,
+        "ci95": [
+          0.3625038659495962,
+          0.5951480507395663
+        ]
+      },
+      "f1": 0.5161290322580645,
+      "offset_median_s": -0.1500000000000341,
+      "abs_offset_median_s": 0.193300000000022,
+      "abs_offset_p90_s": 0.43502999999998343,
+      "within_tol": {
+        "num": 32,
+        "den": 57,
+        "value": 0.5614035087719298,
+        "ci95": [
+          0.43278009454231503,
+          0.6822730310020559
+        ]
+      },
+      "tp_within_info": {
+        "num": 30,
+        "den": 32,
+        "value": 0.9375,
+        "ci95": [
+          0.7985287685584542,
+          0.982689432968359
+        ]
+      },
+      "emissions_two_serves": 9,
+      "matched_by_first": 3,
+      "matched_by_second": 3,
+      "verdict": "no usable"
+    },
+    "iii": {
+      "label": "inicios de los puntos de T-294, con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador); jugadores de las etiquetas, no del detector",
+      "marks": 57,
+      "emissions": 72,
+      "tp": 2,
+      "fp": 70,
+      "fn": 55,
+      "recall": {
+        "num": 2,
+        "den": 57,
+        "value": 0.03508771929824561,
+        "ci95": [
+          0.009675664344932881,
+          0.11920781367625805
+        ]
+      },
+      "precision": {
+        "num": 2,
+        "den": 72,
+        "value": 0.027777777777777776,
+        "ci95": [
+          0.007651021904494577,
+          0.09574175221438225
+        ]
+      },
+      "f1": 0.031007751937984496,
+      "offset_median_s": 0.2294737678202523,
+      "abs_offset_median_s": 0.2294737678202523,
+      "abs_offset_p90_s": 0.3585647570328433,
+      "within_tol": {
+        "num": 2,
+        "den": 57,
+        "value": 0.03508771929824561,
+        "ci95": [
+          0.009675664344932881,
+          0.11920781367625805
+        ]
+      },
+      "tp_within_info": {
+        "num": 2,
+        "den": 2,
+        "value": 1.0,
+        "ci95": [
+          0.34238022750665303,
+          1.0
+        ]
+      },
+      "emissions_two_serves": 0,
+      "matched_by_first": 0,
+      "matched_by_second": 0
+    },
+    "iv": {
+      "label": "informativa: sólo jugadores con los parámetros de simulación; jugadores de las etiquetas, no del detector",
+      "marks": 57,
+      "emissions": 1,
+      "tp": 0,
+      "fp": 1,
+      "fn": 57,
+      "recall": {
+        "num": 0,
+        "den": 57,
+        "value": 0.0,
+        "ci95": [
+          0.0,
+          0.06313883485297894
+        ]
+      },
+      "precision": {
+        "num": 0,
+        "den": 1,
+        "value": 0.0,
+        "ci95": [
+          0.0,
+          0.7934506856227626
+        ]
+      },
+      "f1": 0.0,
+      "offset_median_s": null,
+      "abs_offset_median_s": null,
+      "abs_offset_p90_s": null,
+      "within_tol": {
+        "num": 0,
+        "den": 57,
+        "value": 0.0,
+        "ci95": [
+          0.0,
+          0.06313883485297894
+        ]
+      },
+      "tp_within_info": {
+        "num": 0,
+        "den": 0,
+        "value": null,
+        "ci95": null
+      },
+      "emissions_two_serves": 0,
+      "matched_by_first": 0,
+      "matched_by_second": 0
+    }
+  },
+  "sha256": {
+    "marks": "63f70fb53cb3090fd77a260b60098e9ad7f73b15ef9a1011b3ced6492ae014f7",
+    "cache": "96fd009b03b97e494d984af25d816a18d83d3b1a7b53dfc950e4a79a89b38b4f",
+    "detections": "06f2c67c80b571f610371ba838f1ce67d6a4e3a08a4838260c2cc9b956430fc4",
+    "calib": "94b3bfd9a8a2e729b2a9f44af08a8d6909729f40e92181b7c391abe88c20e3c5",
+    "report": "e68f6f8ad9b48d04ce85b6bfd68d31a30a4fc9914a4a9f56dd33de0c02a35735"
+  }
+}
