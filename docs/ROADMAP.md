@@ -3210,6 +3210,48 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
   **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
   `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
+  **Pendiente de alta (PO, 2026-12-26, decisión del usuario en el chat): T-304 — Infra: `test (3.13)` de CI se corta a
+  los 40 min sin ningún test fallido** (deps: —). Sin etiquetas: no necesita GPU, datos reales ni decisión humana. Rol:
+  `infra-engineer`; rutas de CI (`.github/workflows/`, configuración de pytest en `pyproject.toml`, `tests/conftest.py`).
+  A la pregunta «¿Le pido al PO una tarea de infraestructura para que el test de Python 3.13 del CI deje de cortarse
+  por tiempo?», el usuario respondió «si, dile». **Sin casilla:** le falta la clave de Jira, que crea el usuario
+  (`test_real_map_matches_roadmap` exige una por tarea). Con su clave en `docs/harness/jira_map.json`
+  (`jira_sync.py record T-304 SCRUM-NN`) pasa a su línea con casilla justo aquí, debajo de T-257, con este título,
+  `(deps: —)`, sin etiquetas y con este criterio sangrado.
+  **Prioridad alta:** con su casilla entra en el sprint 28 por ampliación. Sólo toca CI, así que va en paralelo con
+  T-301, T-302 y T-303 y no pasa por delante de nada en curso. Cada corte para el carril unos 40 min.
+  Origen (hechos observados, 2026-12-26, `.harness/lanes.log` de la copia principal): `test (3.13)` llegó al tope de
+  `timeout-minutes: 40` tres veces sin ningún test fallido: PR #264 hacia las 13:27, PR #265 hacia las 16:00 y PR #266
+  hacia las 21:33. Cada vez el carril relanzó el job y pasó. Los cancelados por un push nuevo (concurrencia) no cuentan.
+  En los jobs que pasaron en el PR #266, `test (3.11)` tardó 13 m 20 s y 16 m 51 s, y `test (3.13)` 16 m 15 s y
+  24 m 27 s: hay mucha variación y 3.13 es más lento. El gate local cuenta 5882 passed y 12 skipped. Desde T-257,
+  `pyproject.toml` ya pasa `-n auto --dist worksteal --durations=30` en `addopts`, así que el paso de CI ya corre con
+  `pytest-xdist`; cuántos trabajadores salen en el runner no está medido. Hipótesis sin verificar: un test colgado o
+  muy lento según el reparto, la instalación sin caché, pocos trabajadores en el runner o la variabilidad de los runners.
+  El enfoque lo decide el TL en `docs/designs/T-304.md`. Criterio:
+  (a) **Diagnóstico** en `docs/progress/T-304.md`, con evidencia: duración de cada paso del job (instalación, tests y
+  demás) en los 3 cortes y en al menos 3 runs que pasaron de `test (3.13)` y de `test (3.11)`, con su número de run; los
+  30 tests más lentos de CI en 3.13 (`--durations`); el número de trabajadores de xdist en el runner, y si alguno de los
+  cortes fue un cuelgue. Para destapar cuelgues, un tope por test (p. ej. `pytest-timeout`) que nombre el test colgado
+  en vez de dejar correr el job hasta los 40 min. La causa se declara como medida o como hipótesis.
+  (b) **Tope fiable.** En al menos 10 runs de CI seguidos con la cabeza final, por job (`test (3.11)` y `test (3.13)`,
+  contando los del PR y, si hace falta, relanzamientos con `gh run rerun`): ninguno cancelado por tiempo ni fallido; el
+  peor job completo (de inicio a fin, no sólo el paso de tests) ≤ 20 min, y la mediana ≤ 12 min. Con 10 runs, el peor es
+  la cota del p95 de cada job. La tabla con los 20 tiempos y sus números de run va en el diario.
+  `timeout-minutes` deja al menos 1,5× de margen sobre ese peor caso (con 40, sobra).
+  (c) **El mismo gate.** Mismo recuento en la recogida
+  (`pytest --collect-only -q -m "not gpu and not e2e"` antes y después, en 3.11 y 3.13), ningún `skip`, `xfail` ni marca
+  nueva que saque tests del gate, ninguna aserción relajada y la versión 3.13 sigue en la matriz. Si un test se abarata
+  (menos fotogramas o semillas), el diario explica por qué sigue probando lo mismo. Un tope por test que corte un test no
+  lo quita del gate: si un test lo supera, el job falla, no se salta.
+  (d) **El gate local no empeora:** `ship_pr.py` y el hook `Stop` siguen en ≤ 6 min (T-257 (c)), medido 3 veces.
+  (e) **Dependencias.** Si se añade una (p. ej. `pytest-timeout`), va al extra `[dev]` con su licencia revisada en
+  `docs/research/LICENSE_AUDIT.md` y el gate de licencias en verde.
+  (f) **Cambios de configuración.** No se cambian los nombres de los checks ni `ci.requiredChecks` de
+  `.claude/harness.json` sin decirlo. Si el arreglo los cambia (p. ej. repartir el job en trozos con otros nombres), el
+  diario y la descripción del PR llevan una sección «Cambios de configuración» con el antes y el después, y
+  `ci.requiredChecks` se actualiza en el mismo PR. Lo mismo si se toca otra clave de `.claude/harness.json`.
+  `.claude/settings.json` y `scripts/harness/hooks/` no se tocan.
 - [x] T-260 — Harness: el repartidor no se aparca con el sprint bloqueado por personas (ampliación automática y reinicio del tope de QA tras decisión humana) (deps: —)
   Alta (usuario, 2026-12-14, SCRUM-152).
   **Estado del desarrollador (2026-12-14):** código, tests y METHODOLOGY hechos; `[~]` porque la sesión del desarrollador
