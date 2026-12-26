@@ -3767,11 +3767,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   código y en el repo sólo quedan código, formato, SHA-256 y cifras agregadas. En `FinalM_1` los jugadores salen de las
   etiquetas de pose de PT100, como en T-294 (b): toda cifra real de las dos tareas se presenta como «jugadores de las
   etiquetas, no del detector» y no como la del sistema completo. CPU pura: ni `pc3080` ni RunPod.
-- [~] T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo, medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario (deps: T-022, T-026, T-263, T-294) #data
-    **Bloqueo (desarrollo, 2026-12-26, segunda medida en 0–9):** (a) y (b) cumplen (recall y precisión: (a) 97,8 % y
-    99,2 %; (b) 99,7 % y 99,8 %; a 30 fps sobre 0–9, (a) 98,5 % y 97,9 %), pero (c) sigue contando un punto dos veces en
-    una de las 5 `rep` de (b) a 25 fps (umbral: 0). Espera decisión del Tech Lead; la confirmación en partidos sin usar
-    (SC18), `fit` y `measure` reales no se han ejecutado, así que (f) sigue sin medir. Detalle en
+- [x] T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo, medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario (deps: T-022, T-026, T-263, T-294) #data
+    **Resultado (desarrollo, 2026-12-26):** cumple en simulación; en vídeo real **no es usable**. Tramo de medir, 57
+    marcas, «jugadores de las etiquetas, no del detector»: con pelota («con detector provisional») recall 47,4 % y
+    precisión 40,3 %; sólo jugadores, 56,1 % y 47,8 %. Pendiente de que el PO dé de alta lo que siga. Detalle en
     `docs/progress/T-300.md`.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
     «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-300` no los
