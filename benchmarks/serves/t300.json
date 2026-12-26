@@ -5,12 +5,38 @@
   "tol_info_s": 0.5,
   "fp_margin_s": 1.0,
   "min_marks_rule": 30,
-  "rule": {"recall": 0.9, "precision": 0.9, "within_tol": 0.8},
+  "rule": {
+    "recall": 0.9,
+    "precision": 0.9,
+    "within_tol": 0.8
+  },
   "grid": {
-    "break_delay_s": [-0.2, 0.0, 0.2, 0.4, 0.6, 0.8],
-    "still_scale": [1.0, 1.5, 2.0, 3.0],
-    "calm_speed_ms": [2.0, 3.0, 4.0, 5.0, 99.0],
-    "second_max_gap_s": [9.0, 15.0, 20.0]
+    "break_delay_s": [
+      -0.2,
+      0.0,
+      0.2,
+      0.4,
+      0.6,
+      0.8
+    ],
+    "still_scale": [
+      1.0,
+      1.5,
+      2.0,
+      3.0
+    ],
+    "calm_speed_ms": [
+      2.0,
+      3.0,
+      4.0,
+      5.0,
+      99.0
+    ],
+    "second_max_gap_s": [
+      9.0,
+      15.0,
+      20.0
+    ]
   },
   "labels": {
     "players": "jugadores de las etiquetas, no del detector",
@@ -29,9 +55,126 @@
       "path": "runs/T-294/analysis/report.json",
       "sha256": "e68f6f8ad9b48d04ce85b6bfd68d31a30a4fc9914a4a9f56dd33de0c02a35735"
     },
-    "marks": {"path": "runs/T-294/revision_usuario/puntos_reales.csv"}
+    "marks": {
+      "path": "runs/T-294/revision_usuario/puntos_reales.csv"
+    }
   },
   "cache": "runs/T-300/inputs.npz",
   "measure": "runs/T-300/measure.json",
-  "profile": null
+  "profile": {
+    "params": {
+      "break_delay_s": 0.8,
+      "still_scale": 3.0,
+      "calm_speed_ms": 99.0,
+      "second_max_gap_s": 9.0
+    },
+    "serve_params": {
+      "court_margin_m": 0.5,
+      "server_min_net_m": 6.45,
+      "partner_max_net_m": 5.0,
+      "receiver_min_net_m": 6.0,
+      "row_dist_cap_m": 6.0,
+      "row_missing_cost_m": 2.0,
+      "row_reset_m": 2.0,
+      "row_reset_s": 0.4,
+      "stray_gate_m": 1.0,
+      "gap_max_s": 1.2,
+      "smooth_half_s": 0.16,
+      "form_frac": 0.8,
+      "still_s": 0.8,
+      "still_speed_ms": 1.2000000000000002,
+      "calm_s": 3.0,
+      "calm_speed_ms": 99.0,
+      "calm_half_s": 0.2,
+      "arm_gap_s": 0.3,
+      "anchor_lag_s": 0.1,
+      "break_disp_m": 0.55,
+      "break_min_players": 2,
+      "break_window_s": 0.6,
+      "break_pre_s": 0.4,
+      "break_reach_s": 0.6,
+      "return_s": 2.0,
+      "return_disp_m": 0.6,
+      "return_to_m": 0.3,
+      "break_onset_frac": 0.4,
+      "break_delay_s": 0.8,
+      "refractory_s": 2.0,
+      "hit_window_s": 0.8,
+      "hit_max_dist_m": 1.0,
+      "hit_form_s": 0.6,
+      "hit_form_frac": 0.5,
+      "hit_calm_lag_s": 0.3,
+      "far_hit_s": 4.0,
+      "far_hit_before_s": 0.15,
+      "far_hit_dist_m": 2.0,
+      "far_hit_veto": 2,
+      "seen_window_s": 1.5,
+      "seen_min": 0.2,
+      "bounce_max_dist_m": 1.0,
+      "bounce_before_s": [
+        0.2,
+        1.5
+      ],
+      "ball_no_hit_s": 3.0,
+      "ball_lookback_s": 2.0,
+      "second_max_dist_m": 1.5,
+      "second_max_gap_s": 9.0,
+      "rest_margin_s": 0.3,
+      "rest_min_hits": 2,
+      "gap_report_s": 5.0
+    },
+    "fit": {
+      "marks": 36,
+      "emissions": 29,
+      "tp": 18,
+      "fp": 11,
+      "fn": 18,
+      "recall": {
+        "num": 18,
+        "den": 36,
+        "value": 0.5,
+        "ci95": [
+          0.34474325409626827,
+          0.6552567459037317
+        ]
+      },
+      "precision": {
+        "num": 18,
+        "den": 29,
+        "value": 0.6206896551724138,
+        "ci95": [
+          0.4400254420598852,
+          0.7731197789919015
+        ]
+      },
+      "f1": 0.5538461538461539,
+      "offset_median_s": 0.023350000000000648,
+      "abs_offset_median_s": 0.30164999999998976,
+      "abs_offset_p90_s": 0.7080000000000101,
+      "within_tol": {
+        "num": 18,
+        "den": 36,
+        "value": 0.5,
+        "ci95": [
+          0.34474325409626827,
+          0.6552567459037317
+        ]
+      },
+      "tp_within_info": {
+        "num": 13,
+        "den": 18,
+        "value": 0.7222222222222222,
+        "ci95": [
+          0.4912734343970254,
+          0.8750024662044601
+        ]
+      },
+      "emissions_two_serves": 1,
+      "matched_by_first": 0,
+      "matched_by_second": 0
+    },
+    "n_grid": 360,
+    "marks_sha256": "63f70fb53cb3090fd77a260b60098e9ad7f73b15ef9a1011b3ced6492ae014f7",
+    "cache_sha256": "96fd009b03b97e494d984af25d816a18d83d3b1a7b53dfc950e4a79a89b38b4f"
+  }
 }
