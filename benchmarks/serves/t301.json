@@ -11,8 +11,20 @@
     "end_abs_median_s": 2.0
   },
   "grid": {
-    "stop_speed_ms": [0.8, 1.2, 1.6, 2.0, 3.0],
-    "stop_s": [1.5, 2.0, 3.0, 4.0, 99.0]
+    "stop_speed_ms": [
+      0.8,
+      1.2,
+      1.6,
+      2.0,
+      3.0
+    ],
+    "stop_s": [
+      1.5,
+      2.0,
+      3.0,
+      4.0,
+      99.0
+    ]
   },
   "labels": {
     "players": "jugadores de las etiquetas, no del detector",
@@ -58,5 +70,18 @@
     "after_s": 2.0,
     "min_free_gb": 5.0
   },
-  "profile": null
+  "profile": {
+    "params": {
+      "stop_speed_ms": 1.6,
+      "stop_s": 2.0
+    },
+    "fit": {
+      "evaluations": 69,
+      "within_tol": 12,
+      "abs_median_s": 7.319999999999993
+    },
+    "n_grid": 25,
+    "marks_fit": 36,
+    "on_edge": []
+  }
 }
