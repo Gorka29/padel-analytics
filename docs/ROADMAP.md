@@ -3735,6 +3735,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   T-301 = SCRUM-179 (PO, 2026-12-25: ya tienen casilla). T-300 ya figura en el sprint 28 como prioritaria (ampliación
   del 2026-12-25) y el equipo la empieza en cuanto el bucle corra con `--allow data` (lleva `#data`); T-301 sigue fuera
   del sprint, detrás de T-300 (depende de ella), y entra en el siguiente plan o ampliación. Épica: F2 (SCRUM-8).
+  **Actualización (PO, 2026-12-26):** T-300 está hecha y T-301 entra en el sprint 28 (fila 22c); el motivo, en su casilla.
   **Prioridad máxima (PO, 2026-12-25, decisión del usuario en el chat):** textual: «Quiero que se le de maxima prioridad
   al detector de saques». T-300 es la prioridad máxima del sprint 28: va la primera en `sprint.tasks` y es la primera
   que coge el bucle (con `--allow data`). Es también la única tarea abierta del sprint que el equipo puede empezar: T-134
@@ -3837,6 +3838,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       ni a la nube, y ningún agente los abre ni vuelca: los lee el código, y al repo sólo van código, formato, SHA-256 y
       cifras agregadas. CPU pura: ni `pc3080` ni RunPod.
     - Cifras reales: siempre como «jugadores de las etiquetas, no del detector», nunca como las del sistema completo.
+    **Entra en el sprint 28 (PO, 2026-12-26, ampliación, fila 22c) sabiendo que T-300 no es usable en vídeo real**
+    (`docs/progress/T-300.md`; tramo de medir, 57 marcas, las dos parejas de cifras con «jugadores de las etiquetas, no
+    del detector»: sólo jugadores, recall 56,1 % y precisión 47,8 %; con la pelota, además «con detector provisional»,
+    recall 47,4 % y precisión 40,3 %). El TL debe saber:
+    - Lo que se espera de la tarea es la segmentación por saques probada en `padel.sim` (a) y la comparación real con
+      T-294 (b). Con los saques de T-300 tal cual es previsible que (c) no se cumpla: la segmentación queda entonces
+      tras una opción y la tarea se cierra igual con sus cifras. Ese «no» no es un bloqueo ni un fallo de QA.
+    - Mejorar el detector de saques queda fuera: ni sus reglas ni el perfil fijado se tocan aquí. Las 57 marcas de medir
+      ya no son tramo ciego, y una mejora se mide a ciegas en otro partido.
+    - Falta que el usuario confirme qué instante marca como «inicio» (impacto, bote o gesto). No bloquea, pero el diario
+      lo declara junto a todo desfase de inicio, y nadie lo deduce de los datos.
+    - Denominador, para que (b) y (c) sean medibles: el % de puntos con inicio y fin a ±1 s de (b) y el % de inicios a
+      ±1 s de (c) se dan sobre todas las marcas del tramo de medir, como el % a ±1 s de T-300
+      (`docs/designs/T-300.md`), no sobre los puntos encontrados. Los umbrales no cambian.
     Cada saque de T-300 (el primero de cada punto) abre un punto; el fin se busca entre ese saque y el siguiente con los
     eventos de pelota y la parada de los jugadores, y la mitad ganadora sale de T-022 cuando haya evidencia. Se regeneran
     puntos y cortes de `FinalM_1` con `plan_clips` de T-264 y el margen de T-294.
