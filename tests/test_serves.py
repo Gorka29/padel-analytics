@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
+import serve_detect_scenarios as sc
 
 from padel.analytics.serves import (
     NO_DATA_REASONS,
@@ -15,7 +18,10 @@ from padel.analytics.serves import (
     _number,
     detect_serves,
     feet_from_frames,
+    player_tracks,
+    serves_from_tracks,
 )
+from padel.bench.serves_real import load_config, profile_params
 from padel.court import CourtCalibration
 from padel.sim import Camera, make_frames
 from padel.tracking.ball import BallEvent
@@ -39,6 +45,42 @@ def scene(dur_s: float = 8.0, t_hit: float = 4.0, movers=(0, 1, 2, 3), speed: fl
 
 def ev(t: float, kind: str, xy) -> BallEvent:
     return BallEvent(frame_idx=round(t * FPS), t=t, kind=kind, uv=(np.nan, np.nan), court_xy=tuple(xy))
+
+
+# ----------------------------------------------------------------------------------- T-302 SC1 (salida fijada)
+ROOT = Path(__file__).resolve().parents[1]
+# SHA-256 de los `to_dict()` de los partidos 0–9 × `rep` 0–4, calculados con el código anterior a T-302
+T302_SHA = {
+    ("sim", True): "b60c1b37f4da03886bf31d0ace45cb972a26cee0400aa88b2d0e99d0ab0302fb",
+    ("sim", False): "e8c56c7aa3756e32c121a62b1c0b4bf4f0c0483047ab2abe8e89c8cf85c86a4a",
+    ("perfil", True): "4c017acd6d274a3783fd81a03bfa8dd14b261021fc17ebb55c0719b06d21ddf2",
+    ("perfil", False): "51e7ba1f3b16f26336ea03cd2c697f9364ceb071ab4841e0679322d4fb9e3c7e",
+}
+
+
+def _t302_combos() -> dict:
+    profile = profile_params(load_config(ROOT / "benchmarks/serves/t300.json"))
+    return {(name, ball): p for name, p in (("sim", ServeParams()), ("perfil", profile)) for ball in (True, False)}
+
+
+def _t302_runs():
+    """(partido, rep, tracks, eventos) del escenario de T-300, con los jugadores preparados una sola vez."""
+    for m in range(10):
+        mt = sc.match(m, 25.0)
+        for rep in range(5):
+            tracks = player_tracks(mt.t, sc.observe_players(m, 25.0, rep))  # la limpieza es la misma en ambos perfiles
+            yield mt, rep, tracks, sc.degraded(m, 25.0, rep)
+
+
+def test_t302_sc1_la_salida_del_detector_no_cambia():
+    combos = _t302_combos()
+    digests = {key: hashlib.sha256() for key in combos}
+    for mt, _, tracks, events in _t302_runs():
+        for key, params in combos.items():
+            ball = key[1]
+            result = serves_from_tracks(mt.t, tracks, events if ball else None, mt.seen if ball else None, params)
+            digests[key].update(json.dumps(result.to_dict(), sort_keys=True).encode())
+    assert {key: d.hexdigest() for key, d in digests.items()} == T302_SHA
 
 
 # ------------------------------------------------------------------------------------------------- entrada
