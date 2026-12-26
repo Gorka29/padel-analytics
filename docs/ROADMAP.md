@@ -3870,15 +3870,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     absoluto del fin es ≤ 2 s; si no, queda tras una opción y el diario da las cifras. Sin umbral para el ganador: si
     sigue con más de la mitad «desconocido», el PO da de alta una tarea con las causas medidas.
     Informe en `docs/progress/T-301.md`, con la ruta y el SHA-256 de los cortes nuevos (en `runs/`, fuera del repo).
-  **Pendientes de alta (PO, 2026-12-26, decisión del usuario en el chat): T-302, estudio de los fallos reales del
-  detector de saques.** Textual: «Si» a estudiar por qué falla en el vídeo real, y después «Pero deberías de poder mirar
-  tú a ver porque falla»: el diagnóstico lo hace el sistema con datos numéricos, no el usuario. Es lo que «el PO da de
-  alta» tras el «no usable» de T-300 (f). Va sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira
-  por tarea y este paso no la crea: con su clave en `docs/harness/jira_map.json` pasa a su línea con casilla, en este
-  mismo sitio, con el texto de abajo. Épica: F2 (SCRUM-8). **Prioridad alta:** entra en el sprint 28 por ampliación en
-  cuanto tenga clave, detrás de T-301. Hasta entonces queda la primera del backlog para el siguiente plan.
-  - **T-302 — Estudio de los fallos reales del detector de saques: por qué se pierde cada saque y qué dispara cada falso,
-    con datos numéricos y sin abrir el vídeo** (deps: T-300) `#data`. CPU pura. Mismas reglas de «Tramos» y «Licencia»
+- [ ] T-302 — Estudio de los fallos reales del detector de saques: por qué se pierde cada saque y qué dispara cada falso, con datos numéricos y sin abrir el vídeo (deps: T-300) #data
+    **Alta (PO, 2026-12-26, decisión del usuario en el chat).** Textual: «Si» a estudiar por qué falla en el vídeo real,
+    y después «Pero deberías de poder mirar tú a ver porque falla»: el diagnóstico lo hace el sistema con datos
+    numéricos, no el usuario. Es lo que «el PO da de alta» tras el «no usable» de T-300 (f). Clave de Jira: SCRUM-180
+    (creada con autorización del usuario en el chat, 2026-12-26: «Sí, crea la incidencia de Jira de T-302»). Épica: F2
+    (SCRUM-8). **Prioridad alta:** entra en el sprint 28 por ampliación, detrás de T-301.
+    CPU pura. Mismas reglas de «Tramos» y «Licencia»
     que T-300 (justo encima de su casilla): ningún fotograma, corte ni imagen, y ningún agente abre ni vuelca el vídeo,
     `detections.jsonl` ni las marcas; los lee el código. Toda cifra, «jugadores de las etiquetas, no del detector» (y la
     fila con pelota, además, «con detector provisional»). Partida: la medida de T-300 (f) (`runs/T-300/measure.json`,
