@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from test_serves import FPS, P0, ev, scene
+from test_serves import FPS, ON, P0, drift_scene, ev, scene
 from test_serves_diagnose import _stage_scene
 from test_serves_real import _SERVE_T, _clock, _git, _real_setup, _write_marks, mark
 
@@ -427,6 +427,55 @@ def test_sc12b_un_desfase_justo_por_encima_de_la_tolerancia_es_emitido_lejos(sid
         _check(_fn(t, feet, inicio), "emitido_lejos", None, -side, 1.0)
         seen += 1
     assert seen
+
+
+# ----------------------------------------------------------------- T-303: el clasificador con las reglas encendidas
+@pytest.mark.parametrize(("drift", "role", "value", "threshold"), [
+    ({0: 0.55}, "sacador", 0.55, 0.5),  # SC3: el sacador se juzga contra su límite de la regla 1
+    ({2: 0.48}, "restador", 0.48, 0.44),  # SC3: el restador, contra el de la regla 2
+    ({1: 0.42}, "companero", 0.42, 0.4),  # el compañero no tiene margen
+])
+def test_t303_sc3_causa_y_umbral_del_modo_que_menos_incumple(drift, role, value, threshold):
+    case = _fn(*drift_scene(drift), 4.0, params=ServeParams(**ON))
+    _check(case, "quietud", role, value, threshold, atol=0.01)  # el fotograma elegido es el de menor exceso
+    assert case["param"] == "still_speed_ms"
+
+
+@pytest.mark.parametrize(("drift", "role"), [({0: 0.48}, "sacador"), ({2: 0.42}, "restador")])
+def test_t303_sc1_sc2_apagadas_la_causa_es_la_de_t302(drift, role):
+    _check(_fn(*drift_scene(drift), 4.0), "quietud", role, max(drift.values()), 0.4, atol=0.005)
+
+
+@pytest.mark.parametrize(("drift", "armed", "value", "threshold"), [
+    ({}, "estricto", None, None),
+    ({0: 0.48}, "sacador", 0.48, 0.5),
+    ({2: 0.42}, "restadores", 0.42, 0.44),
+])
+def test_t303_sc12_el_fp_dice_como_armo_y_su_margen(drift, armed, value, threshold):
+    fp = _fp(*drift_scene(drift), params=ServeParams(**ON))
+    assert (fp["rule"], fp["attrs"]["armado"]) == (3, armed)
+    if value is not None:  # la condición más justa es la quietud contra el límite del modo que armó
+        assert (fp["condition"], fp["value"], fp["threshold"]) == pytest.approx(("quietud", value, threshold), abs=0.005)
+
+
+def test_t303_sc12_sin_reglas_no_hay_atributo_y_el_golpe_con_formacion_tampoco():
+    assert "armado" not in _fp(*scene())["attrs"]
+    fp = _fp(*_walking(), events=[ev(4.0, "hit", (7.1, 1.6))], params=ServeParams(**ON))
+    assert fp["rule"] == 2 and "armado" not in fp["attrs"]  # la regla 2 no arma
+    fp = _fp(*drift_scene({0: 0.48}), events=[ev(4.1, "hit", (7.1, 1.6))], params=ServeParams(**ON))
+    assert (fp["rule"], fp["attrs"]["armado"]) == (1, "sacador")
+
+
+def test_t303_sc13_el_contraste_con_loss_stages_coincide_encendidas():
+    data, marks = _stage_scene()
+    params = ServeParams(**ON)
+    fn = st.classify(data, params, marks, False, 140.0, 1.0, 1.0, "fit")["fn"]
+    stages = sr.loss_stages(data, params, marks, cut_s=140.0, tol_s=1.0)["counts"]
+    st.stage_contrast(fn, stages)
+    t, feet = drift_scene({0: 0.48})
+    one = sr.Inputs(t, np.arange(len(t)), feet, None, None)
+    for p, quiet in ((ServeParams(), 1), (params, 0)):
+        assert sr.loss_stages(one, p, [mark(1, 4.0, 5.0)], cut_s=8.0, tol_s=1.0)["counts"]["quietud"] == quiet
 
 
 # ------------------------------------------------------------------------------- SC14: el agregado versionado

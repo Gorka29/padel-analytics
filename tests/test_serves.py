@@ -176,6 +176,7 @@ def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
     total = np.zeros(2, int)
     counts_b = {(mode, ball): [[] for _ in range(5)] for mode in ("off", "on") for ball in (False, True)}
     new_armed = 0
+    armed_modes: set = set()
     for mt, rep, tracks, events in _t302_runs():
         marks = _t302_marks(mt)
         for name, ball in combos:
@@ -193,14 +194,21 @@ def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
             cases, counts = _t302_check_study(mt, tracks, events if ball else None, params, marks, result)
             case_digests[key].update(json.dumps(_rounded(cases), sort_keys=True).encode())
             total += counts
+            # T-303 SC12: encendidas, las causas y regla × contexto siguen cuadrando con `score_points`
+            on_params = replace(params, **ON)
+            on = serves_from_tracks(*args[:-1], on_params)
+            on_cases, _ = _t302_check_study(mt, tracks, events if ball else None, on_params, marks, on)
+            for case in on_cases["fp"]:
+                assert ("armado" in case["attrs"]) == (case["rule"] in (1, 3))
+                armed_modes.add(case["attrs"].get("armado"))
             if key[0] == "sim":  # T-303 SC11: apagadas y encendidas con `ServeParams()`
                 counts_b["off", ball][rep].append(sc.evaluate_serves(mt, result))
-                on = serves_from_tracks(*args[:-1], replace(params, **ON))
                 counts_b["on", ball][rep].append(sc.evaluate_serves(mt, on))
     assert {key: d.hexdigest() for key, d in digests.items()} == T302_SHA
     assert {key: d.hexdigest() for key, d in case_digests.items()} == T303_CASES_SHA
     assert total.min() > 0  # el escenario no está vacío: el perfil, sin calibrar para la simulación, da FN y FP
     assert new_armed > 0  # las reglas arman algo en este escenario
+    assert "estricto" in armed_modes and armed_modes <= {None, "estricto", "sacador", "restadores"}
     _t303_check_b(counts_b)
 
 

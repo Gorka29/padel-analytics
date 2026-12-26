@@ -408,9 +408,9 @@ def _still_modes(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> tuple[np.nd
     available = np.zeros((n, 3), bool)
     available[:, 0] = True
     limits = np.full((n, 3, 4), p.still_speed_ms)
-    server, receiver = p.server_still_scale > 1, p.receiver_still_scale > 1
-    if not (server or receiver):
+    if not _rules_on(p):
         return available, limits
+    server, receiver = p.server_still_scale > 1, p.receiver_still_scale > 1
     with np.errstate(invalid="ignore"):
         strict = _common(t, tr, p) & (_quiet_window(t, tr, p)[0] <= p.still_speed_ms).all(axis=1)
     isolated = _isolated(t, strict, p.break_reach_s + p.break_window_s)
@@ -423,14 +423,23 @@ def _still_modes(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> tuple[np.nd
     return available, limits
 
 
+def _passing(speed: np.ndarray, available: np.ndarray, limits: np.ndarray) -> np.ndarray:
+    """(n, 3) modos de `_still_modes` disponibles cuyas cuatro filas cumplen su límite (con NaN, ninguno)."""
+    with np.errstate(invalid="ignore"):
+        return available & (speed[:, None, :] <= limits).all(axis=2)
+
+
+def _rules_on(p: ServeParams) -> bool:
+    return p.server_still_scale > 1 or p.receiver_still_scale > 1
+
+
 def _armed(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
     speed = _quiet_window(t, tr, p)[0]
     with np.errstate(invalid="ignore"):
-        if p.server_still_scale <= 1 and p.receiver_still_scale <= 1:
+        if not _rules_on(p):
             still = (speed <= p.still_speed_ms).all(axis=1)
         else:
-            available, limits = _still_modes(t, tr, p)
-            still = (available & (speed[:, None, :] <= limits).all(axis=2)).any(axis=1)
+            still = _passing(speed, *_still_modes(t, tr, p)).any(axis=1)
     return _common(t, tr, p) & still
 
 
