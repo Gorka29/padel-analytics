@@ -3770,8 +3770,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [x] T-300 — Detector de saques a partir de la colocación y el movimiento de los jugadores, con la pelota como apoyo, medido en `padel.sim` y en `FinalM_1` contra las marcas del usuario (deps: T-022, T-026, T-263, T-294) #data
     **Resultado (desarrollo, 2026-12-26):** cumple en simulación; en vídeo real **no es usable**. Tramo de medir, 57
     marcas, «jugadores de las etiquetas, no del detector»: con pelota («con detector provisional») recall 47,4 % y
-    precisión 40,3 %; sólo jugadores, 56,1 % y 47,8 %. Pendiente de que el PO dé de alta lo que siga. Detalle en
-    `docs/progress/T-300.md`.
+    precisión 40,3 %; sólo jugadores, 56,1 % y 47,8 %. El desfase de 0,2 s de los que casan está condicionado a haber
+    casado a ≤ 1,0 s y a un retardo de 0,8 s ajustado a las marcas (borde de la rejilla). Diagnóstico en el tramo de
+    ajuste: el movimiento de los jugadores está alineado con las marcas, no por azar, pero la ruptura llega 0,9 s de
+    mediana después (sin explicar); la alineación de los golpes de pelota y de T-294 no se distingue del azar. **Falta que el usuario confirme qué instante
+    marca como «inicio»** (impacto, bote o gesto). Las 57 marcas de medir ya no son tramo ciego: una mejora se mide a
+    ciegas en otro partido. Pendiente de que el PO dé de alta lo que siga. Detalle en `docs/progress/T-300.md`.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
     «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-300` no los
     enseña). Obligan a esta tarea y mandan sobre este resumen:
