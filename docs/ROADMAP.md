@@ -3839,8 +3839,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       cifras agregadas. CPU pura: ni `pc3080` ni RunPod.
     - Cifras reales: siempre como «jugadores de las etiquetas, no del detector», nunca como las del sistema completo.
     **Entra en el sprint 28 (PO, 2026-12-26, ampliación, fila 22c) sabiendo que T-300 no es usable en vídeo real**
-    (`docs/progress/T-300.md`; tramo de medir, 57 marcas: sólo jugadores, recall 56,1 % y precisión 47,8 %; con pelota
-    provisional, 47,4 % y 40,3 %). El TL debe saber:
+    (`docs/progress/T-300.md`; tramo de medir, 57 marcas, las dos parejas de cifras con «jugadores de las etiquetas, no
+    del detector»: sólo jugadores, recall 56,1 % y precisión 47,8 %; con la pelota, además «con detector provisional»,
+    recall 47,4 % y precisión 40,3 %). El TL debe saber:
     - Lo que se espera de la tarea es la segmentación por saques probada en `padel.sim` (a) y la comparación real con
       T-294 (b). Con los saques de T-300 tal cual es previsible que (c) no se cumpla: la segmentación queda entonces
       tras una opción y la tarea se cierra igual con sus cifras. Ese «no» no es un bloqueo ni un fallo de QA.
@@ -3848,8 +3849,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       ya no son tramo ciego, y una mejora se mide a ciegas en otro partido.
     - Falta que el usuario confirme qué instante marca como «inicio» (impacto, bote o gesto). No bloquea, pero el diario
       lo declara junto a todo desfase de inicio, y nadie lo deduce de los datos.
-    - Denominador, para que (b) y (c) sean medibles: el % de inicios a ±1 s se da sobre todas las marcas del tramo de
-      medir, como en T-300 (`docs/designs/T-300.md`), no sobre los puntos encontrados. Los umbrales no cambian.
+    - Denominador, para que (b) y (c) sean medibles: el % de puntos con inicio y fin a ±1 s de (b) y el % de inicios a
+      ±1 s de (c) se dan sobre todas las marcas del tramo de medir, como el % a ±1 s de T-300
+      (`docs/designs/T-300.md`), no sobre los puntos encontrados. Los umbrales no cambian.
     Cada saque de T-300 (el primero de cada punto) abre un punto; el fin se busca entre ese saque y el siguiente con los
     eventos de pelota y la parada de los jugadores, y la mitad ganadora sale de T-022 cuando haya evidencia. Se regeneran
     puntos y cortes de `FinalM_1` con `plan_clips` de T-264 y el margen de T-294.
