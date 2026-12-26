@@ -1,0 +1,36 @@
+{
+  "schema": "padel.serves_real/1",
+  "cut_s": 640.0,
+  "tol_s": 1.0,
+  "tol_info_s": 0.5,
+  "fp_margin_s": 1.0,
+  "min_marks_rule": 30,
+  "rule": {"recall": 0.9, "precision": 0.9, "within_tol": 0.8},
+  "grid": {
+    "break_delay_s": [-0.2, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    "still_scale": [0.5, 1.0, 1.5, 2.0],
+    "second_max_gap_s": [6.0, 9.0, 12.0, 15.0, 20.0]
+  },
+  "labels": {
+    "players": "jugadores de las etiquetas, no del detector",
+    "ball": "con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador)"
+  },
+  "inputs": {
+    "detections": {
+      "path": "runs/T-294/detections.jsonl",
+      "sha256": "06f2c67c80b571f610371ba838f1ce67d6a4e3a08a4838260c2cc9b956430fc4"
+    },
+    "calib": {
+      "path": "runs/T-294/calib.json",
+      "sha256": "94b3bfd9a8a2e729b2a9f44af08a8d6909729f40e92181b7c391abe88c20e3c5"
+    },
+    "report": {
+      "path": "runs/T-294/analysis/report.json",
+      "sha256": "e68f6f8ad9b48d04ce85b6bfd68d31a30a4fc9914a4a9f56dd33de0c02a35735"
+    },
+    "marks": {"path": "runs/T-294/revision_usuario/puntos_reales.csv"}
+  },
+  "cache": "runs/T-300/inputs.npz",
+  "measure": "runs/T-300/measure.json",
+  "profile": null
+}
