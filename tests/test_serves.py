@@ -15,7 +15,9 @@ from padel.analytics.serves import (
     Serve,
     ServeParams,
     ServeResult,
+    ServeTrace,
     _number,
+    _player_candidates,
     detect_serves,
     feet_from_frames,
     player_tracks,
@@ -72,14 +74,32 @@ def _t302_runs():
             yield mt, rep, tracks, sc.degraded(m, 25.0, rep)
 
 
-def test_t302_sc1_la_salida_del_detector_no_cambia():
+def _t302_check_trace(t, tracks, result, trace, params):
+    """SC2: la traza cuadra con la salida."""
+    kept = [(e.t, e.role) for e in trace.emitted if e.role is not None]
+    assert kept == [(s.t, s.kind) for s in result.serves]
+    assert [r.t_p for r in trace.runs if r.t_p is not None] == [c.t for c in _player_candidates(t, tracks, params)]
+    # el código no cuenta como rechazados los golpes lejanos de D5.2
+    vetoes = sum(a.stop == "vista" or (a.stop == "golpes" and a.rule != 2) for a in trace.attempts)
+    assert vetoes + sum(e.role is None for e in trace.emitted) == result.rejected
+    assert sum(a.stop == "emitido" for a in trace.attempts) == sum(e.attempt is not None for e in trace.emitted)
+    assert trace.armed.shape == t.shape and all(trace.armed[r.i0] and trace.armed[r.i] for r in trace.runs)
+
+
+def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
+    """SC1, SC2 y SC11 comparten partidos: una sola función, o cada proceso los genera otra vez."""
     combos = _t302_combos()
     digests = {key: hashlib.sha256() for key in combos}
     for mt, _, tracks, events in _t302_runs():
         for key, params in combos.items():
             ball = key[1]
-            result = serves_from_tracks(mt.t, tracks, events if ball else None, mt.seen if ball else None, params)
+            args = (mt.t, tracks, events if ball else None, mt.seen if ball else None, params)
+            result = serves_from_tracks(*args)
             digests[key].update(json.dumps(result.to_dict(), sort_keys=True).encode())
+            trace = ServeTrace()
+            traced = serves_from_tracks(*args, trace=trace)
+            assert json.dumps(traced.to_dict(), sort_keys=True) == json.dumps(result.to_dict(), sort_keys=True)
+            _t302_check_trace(mt.t, tracks, traced, trace, params)
     assert {key: d.hexdigest() for key, d in digests.items()} == T302_SHA
 
 

@@ -403,11 +403,62 @@ class _Candidate:
     half: int
     n_moved: int
     formation_frac: float
+    run: int = -1  # índice del tramo armado en la traza
 
 
-def _break(t: np.ndarray, tr: PlayerTracks, i: int, anchor: np.ndarray, p: ServeParams) -> tuple[float, int] | None:
+# ------------------------------------------------------------------------------------------------------- traza
+# Constancia opcional de lo que decide el detector (T-302, D1). Guarda hechos y no clasifica; sin traza no se
+# calcula nada de más.
+@dataclass
+class TraceRun:
+    """Un tramo armado y lo que pasó en su ruptura."""
+
+    i0: int
+    i: int
+    half: int
+    server_row: int
+    next_frame: int = 0  # primer fotograma que se vuelve a mirar
+    branch: str = "aborto"  # "dos" | "vuelta" | "aborto"
+    t_p: float | None = None
+    disp: np.ndarray | None = None  # (4,) desplazamiento persistente de cada fila
+    moved_t: np.ndarray | None = None  # (4,) instante de movido de cada fila o NaN
+    away_max: float = float("nan")  # máximo alejamiento del sacador (NaN si no llegó a salir)
+    closest_after: float = float("nan")  # menor distancia al ancla después de ese máximo
+
+
+@dataclass
+class TraceAttempt:
+    """Un candidato de D5.1 o D5.3 (`index` = tramo) o un golpe en D5.2 (`index` = golpe, en orden de tiempo)."""
+
+    rule: int
+    index: int
+    t: float  # instante que se emitiría
+    stop: str  # comprobación en la que se paró, o "emitido"
+    values: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class TraceEmit:
+    """Un saque que llega a D6, en orden de tiempo."""
+
+    t: float
+    attempt: int | None  # índice en `attempts`; `None` = sólo pelota (regla 4)
+    role: str | None = None  # "first" | "first_fault" | "second"; `None` si se descarta en un trío
+    values: dict[str, Any] = field(default_factory=dict)  # sólo pelota: lo que pasó D5.4
+
+
+@dataclass
+class ServeTrace:
+    armed: np.ndarray | None = None  # (n,) máscara de `_armed`
+    runs: list[TraceRun] = field(default_factory=list)
+    attempts: list[TraceAttempt] = field(default_factory=list)
+    emitted: list[TraceEmit] = field(default_factory=list)
+
+
+def _break(t: np.ndarray, tr: PlayerTracks, i: int, anchor: np.ndarray, p: ServeParams,
+           run: TraceRun | None = None) -> tuple[float, int] | None:
     """Ruptura del armado que acaba en `i`: (instante de arranque, movidos) o `None` si se aborta."""
-    a0 = int(np.searchsorted(t, t[i] - p.break_pre_s - _EPS))
+    a0 =int(np.searchsorted(t, t[i] - p.break_pre_s - _EPS))
     b0 = int(np.searchsorted(t, t[i] + p.break_reach_s + p.break_window_s + _EPS, side="right"))
     d = tr.s[a0:b0] - anchor
     dist = np.sqrt((d**2).sum(axis=2))
@@ -419,7 +470,13 @@ def _break(t: np.ndarray, tr: PlayerTracks, i: int, anchor: np.ndarray, p: Serve
     first = np.where(moved.any(axis=0), moved.argmax(axis=0), size)
     order = np.sort(first)
     k = p.break_min_players - 1
+    if run is not None:
+        pairs = np.minimum(dist[:-1], dist[1:])
+        run.disp = np.where(np.isnan(pairs), 0.0, pairs).max(axis=0, initial=0.0)
+        run.moved_t = np.where(first < size, t[a0 + np.minimum(first, size - 1)], np.nan)
     if order[k] < size and t[a0 + order[k]] - t[a0 + order[0]] <= p.break_window_s + _EPS:
+        if run is not None:
+            run.branch = "dos"
         row = int(first.argmin())
         start = int(first[row])
         n_moved = int(((first < size) & (t[a0 + np.minimum(first, size - 1)] - t[a0 + start]
@@ -433,16 +490,25 @@ def _break(t: np.ndarray, tr: PlayerTracks, i: int, anchor: np.ndarray, p: Serve
         e = int(np.searchsorted(t, t[c] + p.return_s - _EPS))
         away = np.sqrt(((tr.s[c:e, row] - anchor[row]) ** 2).sum(axis=1))
         peak = int(np.where(np.isnan(away), -np.inf, away).argmax())
+        if run is not None and np.isfinite(away[peak]):
+            run.away_max = float(away[peak])
+            run.closest_after = float(np.nanmin(away[peak:]))
         if not (away[peak] >= p.return_disp_m and (away[peak:] <= p.return_to_m).any()):
             return None
+        if run is not None:
+            run.branch = "vuelta"
     while start > 0 and dist[start, row] > p.break_onset_frac * p.break_disp_m:
         start -= 1
     return float(t[a0 + start]), n_moved
 
 
-def _player_candidates(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> list[_Candidate]:
+def _player_candidates(t: np.ndarray, tr: PlayerTracks, p: ServeParams,
+                       trace: ServeTrace | None = None) -> list[_Candidate]:
     """Tramos armados → ruptura | aborto."""
-    armed = np.flatnonzero(_armed(t, tr, p))
+    mask = _armed(t, tr, p)
+    if trace is not None:
+        trace.armed = mask
+    armed = np.flatnonzero(mask)
     out: list[_Candidate] = []
     pos = 0
     while True:
@@ -459,13 +525,20 @@ def _player_candidates(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> list[
         g = int(np.searchsorted(t, max(t[i] - p.anchor_lag_s, t[i0]) + _EPS, side="right")) - 1
         g0 = int(np.searchsorted(t, t[g] - p.still_s - _EPS))
         anchor = tr.xy[g0 : g + 1].mean(axis=0)
-        broke = _break(t, tr, i, anchor, p)
+        run = None
+        if trace is not None:
+            run = TraceRun(i0=i0, i=i, half=h, server_row=int(tr.server_row[i]), next_frame=pos)
+            trace.runs.append(run)
+        broke = _break(t, tr, i, anchor, p, run)
         if broke is None:
             continue
         t_p = broke[0] - p.break_delay_s
         out.append(_Candidate(t=t_p, server=anchor[tr.server_row[i]].copy(), half=h, n_moved=broke[1],
-                              formation_frac=_formation_share(t, tr, h, float(t[i]), i)))
+                              formation_frac=_formation_share(t, tr, h, float(t[i]), i),
+                              run=-1 if trace is None else len(trace.runs) - 1))
         pos = max(pos, int(np.searchsorted(t, t_p + p.refractory_s)))
+        if run is not None:
+            run.t_p, run.next_frame = t_p, pos
 
 
 # ------------------------------------------------------------------------------------------------------ pelota
@@ -512,11 +585,12 @@ def _taken(serves: list[Serve], t0: float, p: ServeParams) -> bool:
     return any(abs(s.t - t0) < p.refractory_s for s in serves)
 
 
-def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen,
-                  p: ServeParams) -> tuple[list[Serve], list[int], int]:
+def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen, p: ServeParams,
+                  trace: ServeTrace | None = None) -> tuple[list[Serve], list[int], int]:
     """Saques con jugadores: candidatos con golpe, golpes con formación y candidatos sin golpe, en ese orden.
 
-    Devuelve también la clase de evidencia de cada saque (interna, para los tríos de D6) y los rechazados."""
+    Devuelve también la clase de evidencia de cada saque (interna, para los tríos de D6) y los rechazados.
+    Con `trace`, cada saque de la lista devuelta queda en `trace.emitted` en el mismo orden."""
     hits = [e for e in events or [] if e.kind == "hit"]
     bounces = [e for e in events or [] if e.kind == "bounce"]
     out: list[Serve] = []
@@ -534,6 +608,15 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen,
                               _confidence(s_p, s_b), xy))
         ranks.append(rank)
 
+    def log(rule: int, index: int, t0: float, stop: str, **values: Any) -> None:
+        if trace is None:
+            return
+        if stop == "refractario":
+            values["taken_dt"] = min(abs(s.t - t0) for s in out)
+        trace.attempts.append(TraceAttempt(rule, index, float(t0), stop, values))
+        if stop == "emitido":
+            trace.emitted.append(TraceEmit(t=out[-1].t, attempt=len(trace.attempts) - 1))
+
     rest = []
     for c in cands:  # 1) jugadores con golpe junto al sacador
         near = [e for e in hits if abs(e.t - c.t) <= p.hit_window_s and _near(e, c.server, p.hit_max_dist_m)]
@@ -541,45 +624,83 @@ def _from_players(cands, t, tr: PlayerTracks | None, events, ball_seen,
             rest.append(c)
             continue
         hit = min(near, key=lambda e: (abs(e.t - c.t), e.t))
-        if _far_hits(hits, hit.t, c.server, p) >= p.far_hit_veto:
+        far = _far_hits(hits, hit.t, c.server, p)
+        if far >= p.far_hit_veto:
             rejected += 1
-        elif not _taken(out, hit.t, p):
+            stop = "golpes"
+        elif _taken(out, hit.t, p):
+            stop = "refractario"
+        else:
             emit(hit.t, c.half, c.server, True, c.n_moved, c.formation_frac, _RANK_PLAYERS_HIT)
+            stop = "emitido"
+        if trace is not None:
+            log(1, c.run, hit.t, stop, far_hits=far, t_p=c.t, hit_dist=float(np.hypot(*(_xy(hit) - c.server))))
 
     calm = None if tr is None or not hits else _calm(t, tr, p)
-    for e in hits if tr is not None else []:  # 2) golpe con formación, sin mirar quietud ni ruptura
+    for n_hit, e in enumerate(hits if tr is not None else []):  # 2) golpe con formación, sin quietud ni ruptura
         xy = _xy(e)
-        if xy is None or abs(xy[1] - NET_Y) < p.server_min_net_m:
+        if xy is None:
+            log(2, n_hit, e.t, "sin_posicion")
+            continue
+        band = abs(float(xy[1]) - NET_Y)
+        if band < p.server_min_net_m:
+            log(2, n_hit, e.t, "franja", band=band)
             continue
         h = 0 if xy[1] < NET_Y else 1
         a, b = np.searchsorted(t, [e.t - p.hit_form_s - _EPS, e.t + _EPS])
         formed = np.flatnonzero(tr.half[a:b] == h)
         if not len(formed) or len(formed) / (b - a) < p.hit_form_frac - _EPS:
+            log(2, n_hit, e.t, "formacion", band=band)
             continue
         j = a + int(formed[-1])
         server = tr.s[j, tr.server_row[j]]
         k = max(int(np.searchsorted(t, e.t - p.hit_calm_lag_s + _EPS, side="right")) - 1, 0)
-        if (not _near(e, server, p.hit_max_dist_m) or not calm[k] or _far_hits(hits, e.t, server, p)
-                or _taken(out, e.t, p)):
-            continue
-        if ball_seen is not None and _seen_frac(t, ball_seen, e.t, p) < p.seen_min:
-            rejected += 1
-            continue
-        emit(e.t, h, server, True, 0, _formation_share(t, tr, h, e.t, int(b) - 1), _RANK_FORMED_HIT)
+        seen = None
+        far = 0
+        if not _near(e, server, p.hit_max_dist_m):
+            stop = "distancia"
+        elif not calm[k]:
+            stop = "calma"
+        else:
+            far = _far_hits(hits, e.t, server, p)
+            if far:
+                stop = "golpes"
+            elif _taken(out, e.t, p):
+                stop = "refractario"
+            else:
+                if ball_seen is not None:
+                    seen = _seen_frac(t, ball_seen, e.t, p)
+                if seen is not None and seen < p.seen_min:
+                    rejected += 1
+                    stop = "vista"
+                else:
+                    emit(e.t, h, server, True, 0, _formation_share(t, tr, h, e.t, int(b) - 1), _RANK_FORMED_HIT)
+                    stop = "emitido"
+        if trace is not None:
+            log(2, n_hit, e.t, stop, band=band, half=h, a=int(a), b=int(b),
+                form_frac=float(len(formed) / (b - a)), hit_dist=float(np.hypot(*(xy - server))),
+                calm_speed=float(tr.cache[("calm", p.calm_s)][k]), far_hits=far, seen=seen)
 
     for c in rest:  # 3) sólo jugadores
         if _taken(out, c.t, p):
+            log(3, c.run, c.t, "refractario")
             continue
         t0 = min(max(c.t, float(t[0])), float(t[-1]))
-        if (_far_hits(hits, c.t, c.server, p) >= p.far_hit_veto
-                or (ball_seen is not None and _seen_frac(t, ball_seen, t0, p) < p.seen_min)):
+        far = _far_hits(hits, c.t, c.server, p)
+        seen = None
+        if far < p.far_hit_veto and ball_seen is not None:
+            seen = _seen_frac(t, ball_seen, t0, p)
+        if far >= p.far_hit_veto or (seen is not None and seen < p.seen_min):
             rejected += 1
+            log(3, c.run, c.t, "golpes" if far >= p.far_hit_veto else "vista", far_hits=far, seen=seen)
             continue
         emit(c.t, c.half, c.server, False, c.n_moved, c.formation_frac, _RANK_PLAYERS)
+        log(3, c.run, c.t, "emitido", far_hits=far, seen=seen)
     return out, ranks, rejected
 
 
-def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve], p: ServeParams) -> list[Serve]:
+def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve], p: ServeParams,
+               trace: ServeTrace | None = None) -> list[Serve]:
     """Golpes con bote previo en la franja de saque, sin golpes antes y sin jugadores: `evidence = "ball"`."""
     hits = sorted((e for e in events or [] if e.kind == "hit"), key=lambda e: e.t)
     bounces = [e for e in events or [] if e.kind == "bounce"]
@@ -598,11 +719,20 @@ def _from_ball(t, has_players: np.ndarray, events, ball_seen, taken: list[Serve]
         seen = None if ball_seen is None else _seen_frac(t, ball_seen, hit.t, p)
         s_b = 0.8 + 0.2 * (seen is not None and seen >= 0.5)
         out.append(_raw_serve(hit.t, side_of(xy[1]), "ball", _confidence(0.0, s_b), xy))
+        if trace is not None:
+            lo, hi = p.bounce_before_s
+            trace.emitted.append(TraceEmit(t=out[-1].t, attempt=None, values={
+                "band": abs(float(xy[1]) - NET_Y),
+                "without_players": float((~has_players[a:b]).mean()) if b > a else None,
+                "since_hit": hit.t - hits[i - 1].t if i else None,
+                "bounces": [(hit.t - e.t, float(np.hypot(*(_xy(e) - xy)))) for e in bounces
+                            if lo - 1e-9 <= hit.t - e.t <= hi + 1e-9 and _near(e, xy, p.bounce_max_dist_m)]}))
     return out
 
 
 # -------------------------------------------------------------------------------------------- primero y segundo
-def _number(serves: list[Serve], ranks: list[int], events, p: ServeParams) -> tuple[list[Serve], int]:
+def _number(serves: list[Serve], ranks: list[int], events, p: ServeParams,
+            trace: ServeTrace | None = None) -> tuple[list[Serve], int]:
     """Marca primeros fallados y segundos saques y numera los puntos (D6). Devuelve también cuántos descarta.
 
     Se empareja del último saque al primero: un punto tiene como mucho dos saques y el último de una tanda es el que
@@ -636,6 +766,9 @@ def _number(serves: list[Serve], ranks: list[int], events, p: ServeParams) -> tu
                 kinds[j - 1], first = None, j - 2
         kinds[first], kinds[j] = "first_fault", "second"
         j = first - 1
+    if trace is not None:
+        for record, kind in zip(trace.emitted, kinds):
+            record.role = kind
     out: list[Serve] = []
     point = -1
     for s, kind in zip(serves, kinds):
@@ -682,9 +815,10 @@ def detect_serves(t: np.ndarray, feet: np.ndarray | None, events: Sequence[BallE
 
 def serves_from_tracks(t: np.ndarray, tracks: PlayerTracks | None, events: Sequence[BallEvent] | None = None,
                        ball_seen: np.ndarray | None = None, params: ServeParams = ServeParams(),
-                       frame_idx: np.ndarray | None = None) -> ServeResult:
+                       frame_idx: np.ndarray | None = None, trace: ServeTrace | None = None) -> ServeResult:
     """Lo mismo que `detect_serves` con los jugadores ya preparados por `player_tracks` (para probar muchos umbrales
-    sobre la misma secuencia). `t` es el de la preparación y dura al menos `still_s`."""
+    sobre la misma secuencia). `t` es el de la preparación y dura al menos `still_s`. Con `trace` (una traza vacía)
+    queda constancia de lo que se decidió; el resultado es el mismo."""
     if tracks is not None and tracks.key != _track_key(params):
         raise ValueError("los jugadores se prepararon con otros parámetros de limpieza, filas o suavizado")
     n = len(t)
@@ -700,11 +834,13 @@ def serves_from_tracks(t: np.ndarray, tracks: PlayerTracks | None, events: Seque
                    else (tracks.count >= 3) & (tracks.count <= _MAX_K_FORMATION))
     if not has_players.any() and not events:
         return ServeResult("no_data", "no_players_no_ball", params=params)
-    cands = [] if tracks is None else _player_candidates(t, tracks, params)
-    serves, ranks, rejected = _from_players(cands, t, tracks, events, ball_seen, params)
-    alone = _from_ball(t, has_players, events, ball_seen, serves, params)
+    cands = [] if tracks is None else _player_candidates(t, tracks, params, trace)
+    serves, ranks, rejected = _from_players(cands, t, tracks, events, ball_seen, params, trace)
+    alone = _from_ball(t, has_players, events, ball_seen, serves, params, trace)
     ordered = sorted(zip(serves + alone, ranks + [_RANK_BALL] * len(alone)), key=lambda sr: sr[0].t)
-    serves, dropped = _number([s for s, _ in ordered], [r for _, r in ordered], events, params)
+    if trace is not None:  # el mismo orden estable por `t` que recibe `_number`
+        trace.emitted.sort(key=lambda e: e.t)
+    serves, dropped = _number([s for s, _ in ordered], [r for _, r in ordered], events, params, trace)
     rejected += dropped
     idx = np.arange(n) if frame_idx is None else np.asarray(frame_idx)
     serves = [replace(s, frame=int(idx[np.argmin(np.abs(t - s.t))])) for s in serves]
