@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import serve_points_scenarios as sc
 
 from padel.analytics import serve_points as sp
 from padel.analytics.serves import Serve, ServeResult, player_tracks
@@ -65,6 +66,12 @@ def serves_at(*groups):
 def run(t, feet, serves, events, seen, sides=SIDES):
     tracks = None if feet is None else player_tracks(t, feet)
     return sp.points_from_serves(serves, t, tracks, events, seen, sides)
+
+
+def test_sc1_sc2_y_sc4_a_sc7_en_los_partidos_0_a_9():
+    """En una sola función: los cinco comparten partidos, jugadores preparados y saques."""
+    figures = sc.figures(sc.evaluate(range(10), sc.REQUESTS))
+    assert sc.failures(figures) == {}, figures
 
 
 def test_sc9_dos_puntos_y_el_ultimo_llega_al_final():
