@@ -48,7 +48,10 @@ def degraded(m: int, fps: float, rep: int, drop_serves: bool = False):
     return degrade(match(m, fps), rep, drop_serves=drop_serves)[0]
 
 
-def detect(m: int, rep: int, ball: bool, fps: float = 25.0, params: ServeParams = ServeParams(),
+DEFAULT = ServeParams()
+
+
+def detect(m: int, rep: int, ball: bool, fps: float = 25.0, params: ServeParams = DEFAULT,
            drop_serves: bool = False) -> ServeResult:
     mt = match(m, fps)
     feet = observe_players(m, fps, rep)
@@ -122,7 +125,7 @@ def rates(c: dict[str, int]) -> dict[str, float]:
             "faults": div(c["faults_ok"], c["faults"]), "merged": div(c["merged"], c["points"])}
 
 
-def evaluate_set(matches: range, rep: int, ball: bool, fps: float = 25.0, params: ServeParams = ServeParams(),
+def evaluate_set(matches: range, rep: int, ball: bool, fps: float = 25.0, params: ServeParams = DEFAULT,
                  drop_serves: bool = False) -> dict[str, int]:
     """Recuentos sumados de varios partidos para una `rep`."""
     return total([evaluate_serves(match(m, fps), detect(m, rep, ball, fps, params, drop_serves)) for m in matches])

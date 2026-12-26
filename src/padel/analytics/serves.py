@@ -11,8 +11,9 @@ eventos de pelota. Reglas, no un modelo aprendido:
 5. Un segundo saque sale del mismo sitio, poco después y sin resto de por medio.
 
 `confidence` es una puntuación ordinal (0–1) de cuánta evidencia hay, NO una probabilidad calibrada. No importa
-`padel.sim` ni lee la verdad del simulador. Los parámetros por defecto se ajustaron con los partidos 10–19 de la
-simulación con fase previa al saque.
+`padel.sim` ni lee la verdad del simulador. Los parámetros por defecto son los de partida del diseño, SIN ajustar:
+con ellos (y con cualquier combinación probada) no se llega a los umbrales de T-300 (a) y (b); ver
+`docs/progress/T-300.md`.
 """
 
 from __future__ import annotations
@@ -160,7 +161,9 @@ def _quad(q: np.ndarray, p: ServeParams) -> tuple[np.ndarray, np.ndarray, np.nda
     depth = np.where(half == 0, nb + fb - np.abs(nf - _PARTNER_TYPICAL_M),
                      fb + nb - np.abs(ff - _PARTNER_TYPICAL_M))
     inside = ((q[..., 0] >= 0) & (q[..., 0] <= COURT_WIDTH) & (y >= 0) & (y <= 2 * NET_Y)).sum(axis=1)
-    key = np.where(half >= 0, 1000.0 * inside + depth, -np.inf)
+    # primero cuántos están dentro de las líneas (cuatro jugadores dentro ganan a tres y un poste junto a la red,
+    # aunque sólo con el poste haya formación); a igualdad, la formación válida de mayor puntuación
+    key = 1000.0 * inside + np.where(half >= 0, depth, -500.0)
     return half, roles, key
 
 

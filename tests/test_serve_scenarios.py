@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from rally_scenarios import build_match
-from serve_scenarios import evaluate_serves, match, pair_up
+from serve_scenarios import detect, evaluate_serves, match, observe_players, pair_up
 from sim_hashes import all_digests
 
-from padel.analytics.serves import Serve
+from padel.analytics.serves import Serve, detect_serves
 from padel.court import NET_Y
 from padel.sim_serve_phase import ServeTruth, calendar
 
@@ -56,16 +56,61 @@ def test_evaluate_serves_cuenta_clases_puntos_y_fallados():
     assert (c["faults_ok"], c["double"], c["merged"]) == (0, 1, 1)
 
 
-@pytest.fixture(scope="module")
-def matches():
-    return [match(m) for m in range(10)]
+def test_sc8_tramo_sin_jugadores_en_una_pausa_queda_declarado():
+    mt = match(0)
+    feet = observe_players(0, 25.0, 0).copy()
+    a, b = max(mt.pauses, key=lambda p: p[1] - p[0])
+    t0 = float(mt.t[a]) - 10.0
+    gap = (mt.t >= t0) & (mt.t < t0 + 30.0)
+    assert t0 >= 0 and gap[a:b].sum() > 0
+    feet[gap] = np.nan
+    res = detect_serves(mt.t, feet)
+    assert any(x <= t0 + 0.1 and y >= t0 + 30.0 - 0.1 for x, y in res.no_data_intervals)
+
+
+def test_sc9_una_quinta_persona_fija_no_cambia_los_saques():
+    mt = match(0)
+    feet = observe_players(0, 25.0, 0)
+    base = detect_serves(mt.t, feet).serves
+    assert base
+    for extra in ((-1.0, 6.0), (10.3, 10.0)):
+        more = np.concatenate([feet, np.broadcast_to(extra, (len(feet), 1, 2))], axis=1)
+        got = detect_serves(mt.t, more).serves
+        assert [(s.t, s.half, s.side, s.kind, s.point) for s in got] == [
+            (s.t, s.half, s.side, s.kind, s.point) for s in base]
+
+
+def test_sc10_sin_jugadores_la_pelota_sola_da_el_saque():
+    mt = match(0)
+    feet = observe_players(0, 25.0, 0).copy()
+    # los tres primeros saques de rally con golpe y bote previo en los eventos de la verdad
+    chosen = [s for s in mt.serves if s.kind != "first_fault" and any(
+        e.kind == "bounce" and 0.2 <= s.t - e.t <= 1.5 for e in mt.events)][:3]
+    assert len(chosen) == 3
+    for s in chosen:
+        feet[(mt.t >= s.t - 3.0) & (mt.t <= s.t + 3.0)] = np.nan
+    res = detect_serves(mt.t, feet, events=mt.events, ball_seen=mt.seen)
+    for s in chosen:
+        got = [d for d in res.serves if abs(d.t - s.t) <= 0.5]
+        assert [(d.evidence, d.half, d.side) for d in got] == [("ball", s.half, s.side)]
+
+
+def test_partidos_0_a_9_con_fase_previa():
+    """SC12 y la segunda parte de SC10. En una sola prueba para generar los partidos una vez (SC16)."""
+    matches = [match(m) for m in range(10)]
+    _sc12_fallos_y_distractores(matches)
+    _sc12_verdad_de_saques_calendario_y_lado_alterno(matches)
+    _sc12_cambios_de_lado_p0_y_eventos_reflejados(matches)
+    _sc12_un_rally_sin_reflejo_es_el_de_siempre(matches)
+    for m in range(10):  # SC10: con jugadores presentes la pelota sola nunca emite
+        assert all(d.evidence != "ball" for d in detect(m, 0, True).serves)
 
 
 def _players(match) -> np.ndarray:
     return np.stack([match.players_xy[p] for p in ("P1", "P2", "P3", "P4")], axis=1)
 
 
-def test_sc12_fallos_y_distractores(matches):
+def _sc12_fallos_y_distractores(matches):
     serves = [s for m in matches for s in m.serves]
     points = sum(len(m.truth) for m in matches)
     assert points == 100
@@ -77,7 +122,7 @@ def test_sc12_fallos_y_distractores(matches):
     assert min(n.values()) >= 5 and sum(n.values()) >= 20, n
 
 
-def test_sc12_verdad_de_saques_calendario_y_lado_alterno(matches):
+def _sc12_verdad_de_saques_calendario_y_lado_alterno(matches):
     for m in matches:
         slots = calendar(len(m.truth), np.random.default_rng([26, m.m, 299]))
         for k, (slot, tr) in enumerate(zip(slots, m.truth)):
@@ -95,7 +140,7 @@ def test_sc12_verdad_de_saques_calendario_y_lado_alterno(matches):
             assert right == (slot.point % 2 == 0)
 
 
-def test_sc12_cambios_de_lado_p0_y_eventos_reflejados(matches):
+def _sc12_cambios_de_lado_p0_y_eventos_reflejados(matches):
     walls = {"left": (0, 0.0), "right": (0, 10.0), "back_near": (1, 0.0), "back_far": (1, 20.0)}
     seen_flips = set()
     for m in matches:
@@ -121,7 +166,7 @@ def test_sc12_cambios_de_lado_p0_y_eventos_reflejados(matches):
     assert len(seen_flips) == 4  # las cuatro combinaciones de reflejo aparecen
 
 
-def test_sc12_un_rally_sin_reflejo_es_el_de_siempre(matches):
+def _sc12_un_rally_sin_reflejo_es_el_de_siempre(matches):
     for m in matches[:3]:
         base = build_match(m.m)
         for k, (fx, fy) in enumerate(m.transforms):

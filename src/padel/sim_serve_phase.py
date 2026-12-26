@@ -195,7 +195,7 @@ def _bounces(rng, plan: PausePlan, fps: float, cam_xy: np.ndarray, t_from: float
         times.append(tb)
         tb -= rng.uniform(0.6, 1.0)
     n = len(plan.players)
-    stop = int(round(t_to * fps))
+    stop = round(t_to * fps)
     for tb in times:  # del último al primero: cada uno se corta al soltar el siguiente
         h = rng.uniform(1.0, 1.2)
         r = max(int(np.floor((tb - np.sqrt(2 * h / G)) * fps)), 0)
@@ -298,7 +298,7 @@ def plan_pause(rng: np.random.Generator, fps: float, n: int, start: np.ndarray, 
 
     def schedule(blocks, fault, q1, q2, g, v):
         """(t_fault, t_quiet, [(t0, t1) por bloque], t_libre) o None si no cabe."""
-        k_fault = int(round((t_serve - g) * fps)) if fault else None
+        k_fault = round((t_serve - g) * fps) if fault else None
         t_quiet = k_fault / fps - q1 if fault else t_serve - q2
         deadline, goal = t_quiet, p0
         spans = []

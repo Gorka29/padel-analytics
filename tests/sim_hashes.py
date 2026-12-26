@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 
 from ball_hashes import _rnd, rounded_bytes, sha
-from padel.sim import simulate_rally
 from rally_scenarios import build_match, degrade
+
+from padel.sim import simulate_rally
 
 
 def _event(e) -> list:

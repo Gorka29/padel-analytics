@@ -156,7 +156,7 @@ _NAMES = ("P1", "P2", "P3", "P4")
 
 def _add_serve_phase(match: Match, rallies: list[Rally], drop: float, noise_px: float) -> None:
     """Refleja cada rally según el calendario y rellena las pausas (en el sitio)."""
-    m, fps, cam = match.m, match.fps, match.cam
+    m, fps = match.m, match.fps
     slots = phase.calendar(len(rallies), np.random.default_rng([26, m, 299]))
     xy = np.stack([match.players_xy[p] for p in _NAMES], axis=1)
     events: list[BallEvent] = []
