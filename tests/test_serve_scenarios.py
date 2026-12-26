@@ -152,13 +152,14 @@ def test_sc20_partido_8_el_golpe_falso_entre_los_dos_saques_no_parte_el_punto():
 
 
 def test_partidos_0_a_9_con_fase_previa():
-    """SC12 y la segunda parte de SC10. En una sola prueba para generar los partidos una vez (SC16)."""
+    """SC1–SC4, la segunda parte de SC10 y SC12. En una sola prueba para generar los partidos una vez (SC16)."""
     matches = [match(m) for m in range(10)]
     _sc12_fallos_y_distractores(matches)
     _sc12_verdad_de_saques_calendario_y_lado_alterno(matches)
     _sc12_cambios_de_lado_p0_y_eventos_reflejados(matches)
     _sc12_un_rally_sin_reflejo_es_el_de_siempre(matches)
-    _, b = evaluate_both(range(10))
+    a, b = evaluate_both(range(10))
+    assert failures(a, b) == {}
     assert [c["ball"] for c in b] == [0] * 5  # SC10: con jugadores presentes la pelota sola nunca emite
 
 
