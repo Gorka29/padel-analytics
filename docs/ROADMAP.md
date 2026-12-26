@@ -3828,7 +3828,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     da de alta lo que siga. Con menos de 30 marcas en ese tramo, se dan las cifras como provisionales y no se aplica la
     regla.
     Informe en `docs/progress/T-300.md` con las cifras de (a)–(f), el número de marcas usadas y el SHA-256 del fichero.
-- [ ] T-301 — Puntos a partir de los saques: un punto entre dos saques consecutivos, con su fin buscado dentro del tramo, y cortes nuevos medidos contra las marcas del usuario (deps: T-300, T-022, T-026, T-264, T-294) #data
+- [x] T-301 — Puntos a partir de los saques: un punto entre dos saques consecutivos, con su fin buscado dentro del tramo, y cortes nuevos medidos contra las marcas del usuario (deps: T-300, T-022, T-026, T-264, T-294) #data
+    **Resultado (desarrollo, 2026-12-26):** cumple (a) en simulación; (c) **no se cumple** y la segmentación queda tras
+    `--points-from serves`. Tramo de medir, 57 marcas, «jugadores de las etiquetas, no del detector», «con detector
+    provisional»: encuentra 75,4 %, acierta 63,2 %, inicio a ±1 s 38,6 %, fin |desfase| mediana 4,98 s (T-294: 63,2 %,
+    50,7 %, 0 %, 5,99 s). Sólo el inicio a ±1 s mejora fuera del IC95 (22/57 [27,1–51,6] frente a 0/57 [0–6,3]);
+    encuentra, acierta, fin y ganador se solapan: no hay mejora demostrada. El instante que el usuario marca como
+    «inicio» está sin confirmar y se mide con el saque del punto más cercano a la marca. **Pendiente de que el PO dé de
+    alta:** (1) ganador desconocido en 30 de 43 TP; (2) fin temprano (sale pronto también con el saque puesto a mano;
+    sin diagnosticar; dos límites conocidos en el diario). Ajuste sólo con las marcas hasta 640 s; validar pide marcas
+    nuevas. Detalle en `docs/progress/T-301.md`.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
     «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-301` no los
     enseña). Obligan a esta tarea y mandan sobre este resumen:

@@ -195,9 +195,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (decisión del PO). — `src/padel/tracking/ball_events.py`, `_chain_kernel.py`; T-027, ADR-028. — Violación: cambiar
   la salida con `EventParams()`, leer k de `padel.sim` o de `sim_truth`, publicar ŝ o c, encenderlo por defecto sin
   esa medida, o tocar `fit_chain_kernel` para el arrastre.
-- **Detección de puntos** — un punto es un segmento de `segment_rallies` (mismo inicio, cierre y recuento; los puntos no
-  cambian la segmentación); su fin, causa y mitad que pierde salen sólo de los eventos de `[start, closed_at]` con la
-  regla de la lista cerrada que lo decide y su evidencia (`observed` / `extrapolated` / `inferred` / `none`). Pierde la
+- **Detección de puntos** — por defecto un punto es un segmento de `segment_rallies` (mismo inicio, cierre y recuento; los
+  puntos no cambian la segmentación; única excepción, la opción de «Puntos desde saques»); su fin, causa y
+  mitad que pierde salen sólo de los eventos de `[start, closed_at]` con la regla de la lista cerrada que lo decide y su evidencia (`observed` / `extrapolated` / `inferred` / `none`). Pierde la
   mitad de los dos botes (doble bote), la mitad donde cae la pelota junto a la red (red), la contraria a la pared
   (pared directa) o la del último golpe (fuera); la pareja sale de la entrada «qué pareja ocupa cada mitad», nunca de
   `player`. Con una ambigüedad declarada (un solo bote del receptor, fin sin eventos ni pelota, `no_hit_long` sin
@@ -258,15 +258,26 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   descarta. Umbrales y
   ventanas en segundos sobre `t`; salida determinista (instante, fotograma, mitad, lado, `first`/`first_fault`/
   `second`, punto, evidencia, confianza) e independiente del orden de los pies; sin jugadores ni eventos, o sin
-  duración, `no_data` con motivo de `NO_DATA_REASONS`, nunca «0 saques». No entra en `padel analyze`, T-022 ni T-026
-  hasta que una tarea lo decida (T-301). Valores por defecto ajustados sólo con los partidos 10–19 de la fase previa
-  al saque (`build_match(preserve=True)`, apagada por defecto y sin cambiar nada con `preserve=False`); el perfil real
+  duración, `no_data` con motivo de `NO_DATA_REASONS`, nunca «0 saques». No cambia T-022 ni T-026, y en
+  `padel analyze` sólo entra con `--points-from serves` (T-301), apagada por defecto. Valores por
+  defecto ajustados sólo con los partidos 10–19 de la fase previa al saque (`build_match(preserve=True)`, apagada por defecto y sin cambiar nada con `preserve=False`); el perfil real
   sólo con marcas de antes del corte, versionado antes de medir, y la medida real se escribe una vez. —
   `src/padel/analytics/serves.py`, `src/padel/sim_serve_phase.py`, `src/padel/bench/serves_real.py`,
   `serve_marks.py`; T-300. — Violación: leer `player` de un evento o una identidad de jugador, un umbral en
   fotogramas, emitir sólo con pelota con jugadores presentes, `ok` con 0 saques sin datos, un parámetro elegido con
   los partidos 0–9 o con el tramo de medir, `build_match` distinto con `preserve=False`, o un tiempo de marca de PT100
   en la salida.
+- **Puntos desde saques** — opción apagada por defecto (`padel analyze --points-from serves`); sin ella los tres ficheros
+  son idénticos byte a byte. Un punto por `Serve.point`: empieza en su primer saque y su fin y su ganador se buscan entre
+  el último y el primer saque del punto siguiente. Los fragmentos de `segment_rallies` de esa ventana se unen mientras no
+  haya entre ellos una parada de los jugadores; un hueco sin jugadores conocidos no es una parada ni permite unir, y se
+  declara. Causa y mitad que pierde salen sólo de `detect_points`; la parada fecha un fin sin evidencia de pelota
+  (`end_source = "players_stop"`), nunca da un ganador. Sin datos de saques, «sin datos» con motivo: nunca se cae a los
+  puntos de T-026. Valores por defecto ajustados con los partidos 10–19 entre las combinaciones que no reparten ningún punto
+  con primer saque fallado entre dos emitidos en 10–19 y 30–149; el perfil real, sólo con marcas de antes del corte, versionado antes de medir, y la medida real se escribe una vez. Hacerla la de por defecto exige la regla (c) de
+  T-301. — `src/padel/analytics/serve_points.py`, `src/padel/bench/serve_points_real.py`; T-301. — Violación: la rapidez 0
+  de un hueco leída como parada, un ganador deducido de la parada, puntos de T-026 rellenando un tramo sin saques, una
+  salida por defecto distinta, o un valor elegido con los partidos 0–9 o con el tramo de medir.
 - **Golpes por fusión de audio y trayectoria** — `fuse_hits` toma los eventos de `track_ball` y un `OnsetTrack` que
   sólo lleva números: instantes en tiempo de vídeo y una puntuación. Quien lo monta resta el preámbulo o aplica el
   `start_time`. `tracking` no importa `padel.audio` ni `padel.sim*`. Con `onsets=None` devuelve `list(events)` con los

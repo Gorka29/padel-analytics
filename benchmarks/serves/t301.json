@@ -1,0 +1,87 @@
+{
+  "schema": "padel.serve_points_real/1",
+  "cut_s": 640.0,
+  "tol_s": 1.0,
+  "fp_margin_s": 1.0,
+  "min_marks_rule": 30,
+  "rule": {
+    "recall": 0.85,
+    "precision": 0.85,
+    "start_within_tol": 0.8,
+    "end_abs_median_s": 2.0
+  },
+  "grid": {
+    "stop_speed_ms": [
+      0.8,
+      1.2,
+      1.6,
+      2.0,
+      3.0
+    ],
+    "stop_s": [
+      1.5,
+      2.0,
+      3.0,
+      4.0,
+      99.0
+    ]
+  },
+  "labels": {
+    "players": "jugadores de las etiquetas, no del detector",
+    "ball": "con detector provisional (tracknetv2bg@288x512, semilla 0; B-03 sin ganador)"
+  },
+  "inputs": {
+    "cache": {
+      "path": "runs/T-300/inputs.npz",
+      "sha256": "96fd009b03b97e494d984af25d816a18d83d3b1a7b53dfc950e4a79a89b38b4f"
+    },
+    "marks": {
+      "path": "runs/T-294/revision_usuario/puntos_reales.csv",
+      "sha256": "63f70fb53cb3090fd77a260b60098e9ad7f73b15ef9a1011b3ced6492ae014f7"
+    },
+    "report": {
+      "path": "runs/T-294/analysis/report.json",
+      "sha256": "e68f6f8ad9b48d04ce85b6bfd68d31a30a4fc9914a4a9f56dd33de0c02a35735"
+    },
+    "detections": {
+      "path": "runs/T-294/detections.jsonl",
+      "sha256": "06f2c67c80b571f610371ba838f1ce67d6a4e3a08a4838260c2cc9b956430fc4"
+    },
+    "calib": {
+      "path": "runs/T-294/calib.json",
+      "sha256": "94b3bfd9a8a2e729b2a9f44af08a8d6909729f40e92181b7c391abe88c20e3c5"
+    },
+    "video": {
+      "path": "runs/T-294/2022_BCN_FinalM_1.mp4",
+      "sha256": "1ec35c94ce13ad7f1a53fb75e303973500bb86a3c515b35c31d142590f096caa",
+      "frames": 53953,
+      "fps": 30
+    },
+    "serves_config": {
+      "path": "benchmarks/serves/t300.json",
+      "sha256": "02ace212c82576bc4cf3bfcda49e892b493fff15240f43994579f340a2bdd6e5"
+    }
+  },
+  "work": "runs/T-301",
+  "measure": "runs/T-301/measure.json",
+  "aggregate": "benchmarks/serves/t301_measure.json",
+  "clips": {
+    "before_s": 2.0,
+    "after_s": 2.0,
+    "min_free_gb": 5.0
+  },
+  "profile": {
+    "params": {
+      "stop_speed_ms": 1.6,
+      "stop_s": 2.0
+    },
+    "fit": {
+      "evaluations": 69,
+      "within_tol": 12,
+      "abs_median_s": 7.319999999999993
+    },
+    "n_grid": 25,
+    "marks_fit": 36,
+    "on_edge": []
+  }
+}

@@ -2,6 +2,7 @@
 `padel calib` (T-034).
 
     padel analyze DETECTIONS.jsonl[.gz] --calib calib.json --out DIR                              (T-033)
+                  [--points-from {rallies,serves} [--points-params params.json]]                  (T-301)
     Etapa analyze (CPU, sin vídeo, sin OpenCV ni torch): lee `detections.jsonl` (T-029) y `calib.json` y escribe
     `DIR/report.json` (esquema de T-015), `DIR/report.md` y `DIR/analyze_params.json` (los parámetros de la cadena
     que el esquema no admite, con el SHA-256 de las entradas). La cadena (docs/designs/T-033.md): tracker de
@@ -9,6 +10,11 @@
     con `k1 != 0` quita la distorsión una sola vez (T-270). Misma entrada, mismos bytes. Código: 0 bien (con o sin
     avisos en stderr); 2 error de entrada o del análisis (fichero inexistente, mal formado o cortado, calibración
     ilegible o de otra resolución; no se escribe nada); 1 fallo al escribir (no queda nada de esta ejecución).
+    `--points-from` elige de dónde salen los puntos del informe: `rallies` (por defecto) o `serves` (desde los
+    saques, T-301), que escribe además `DIR/serve_points.json`. `--points-params` (JSON con `serve_params` y
+    `serve_point_params`, las dos opcionales) sólo se admite con `serves`; si no, código 2. Una ejecución sin
+    `--points-from serves` que acaba bien BORRA, con aviso, el `serve_points.json` que hubiera en `DIR`, porque no
+    corresponde al informe nuevo; si la entrada o el análisis fallan (código 2), sigue ahí.
 
     padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
     padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png] [--distortion]
@@ -373,9 +379,13 @@ def _clips(a: argparse.Namespace) -> int:
     return 0
 
 
-def _write_analysis(out: Path, texts: dict[str, str]) -> None:
+def _write_analysis(out: Path, texts: dict[str, str], retire: str | None = None) -> bool:
     """Escribe los ficheros de `texts` en `out` de forma atómica (`*.tmp` y `os.replace`). Si algo falla borra los
-    temporales, los ficheros de esta ejecución que no existían antes y el directorio si lo creó; relanza `OSError`."""
+    temporales, los ficheros de esta ejecución que no existían antes y el directorio si lo creó; relanza `OSError`.
+
+    `retire` es el nombre exacto de un fichero de una ejecución anterior que ya no corresponde al informe nuevo: se
+    borra lo último, así que ante un fallo sigue en su sitio. Devuelve si se ha borrado."""
+    retired = False
     missing_dirs = [d for d in (out, *out.parents) if not d.exists()]
     existed = {name: (out / name).exists() for name in texts}
     tmps = {name: out / (name + ".tmp") for name in texts}
@@ -387,6 +397,10 @@ def _write_analysis(out: Path, texts: dict[str, str]) -> None:
         for name in texts:
             os.replace(tmps[name], out / name)
             replaced.append(name)
+        # por nombre listado (no por `exists`, que en un disco sin mayúsculas casaría otro) y nunca una carpeta
+        if retire is not None and retire in os.listdir(out) and not (out / retire).is_dir():
+            (out / retire).unlink()
+            retired = True
     except OSError:
         for tmp in tmps.values():
             tmp.unlink(missing_ok=True)
@@ -399,6 +413,7 @@ def _write_analysis(out: Path, texts: dict[str, str]) -> None:
             except OSError:
                 break
         raise
+    return retired
 
 
 def _analyze(a: argparse.Namespace) -> int:
@@ -409,20 +424,26 @@ def _analyze(a: argparse.Namespace) -> int:
         print(f"error: {out}: --out existe y no es un directorio", file=sys.stderr)
         return 2
     try:
-        res = analyzem.analyze_files(a.detections, a.calib)
+        res = analyzem.analyze_files(a.detections, a.calib, points_from=a.points_from, points_params=a.points_params)
     except analyzem.AnalyzeError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     for w in res.warnings:
         print(f"AVISO: {w}", file=sys.stderr)
+    texts = {"report.json": res.report_json, "report.md": res.report_md, "analyze_params.json": res.params_json}
+    if res.serve_points_json is not None:
+        texts["serve_points.json"] = res.serve_points_json
     try:
-        _write_analysis(out, {"report.json": res.report_json, "report.md": res.report_md,
-                              "analyze_params.json": res.params_json})
+        retired = _write_analysis(out, texts, "serve_points.json" if res.serve_points_json is None else None)
     except OSError as e:
         print(f"error: {out}: no se pudo escribir ({e.strerror or e})", file=sys.stderr)
         return 1
+    if retired:
+        print(f"AVISO: borrado {out / 'serve_points.json'}: era de una ejecución con --points-from serves y no "
+              "corresponde a este informe", file=sys.stderr)
+    extra = "" if res.serve_points_json is None else f" serve_points={out / 'serve_points.json'}"
     print(f"frames={res.n_frames} ball_frames={res.n_ball_frames} report={out / 'report.json'} "
-          f"md={out / 'report.md'} params={out / 'analyze_params.json'}")
+          f"md={out / 'report.md'} params={out / 'analyze_params.json'}{extra}")
     return 0
 
 
@@ -527,6 +548,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     an.add_argument("detections", help="detections.jsonl[.gz] (salida de la etapa detect)")
     an.add_argument("--calib", required=True, help="calib.json (padel calib fit)")
     an.add_argument("--out", required=True, help="directorio de salida (se crea si falta)")
+    an.add_argument("--points-from", choices=("rallies", "serves"), default="rallies",
+                    help="puntos desde los rallies (por defecto) o desde los saques (T-301; añade serve_points.json). "
+                         "Sin serves, borra el serve_points.json que hubiera en --out")
+    an.add_argument("--points-params", help='sólo con serves: JSON {"serve_params": …, "serve_point_params": …}')
     an.set_defaults(func=_analyze)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):

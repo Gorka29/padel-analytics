@@ -331,6 +331,9 @@ CHAIN_BREAKS = {
     "parámetro del tracker": (lambda w: edit_json(
         w / "analysis" / "analyze_params.json",
         lambda d: d["tracker"].__setitem__(next(iter(d["tracker"])), 12345)), "sección tracker"),
+    "puntos desde saques": (  # T-301: un informe de `--points-from serves` no es el de por defecto
+        lambda w: edit_json(w / "analysis" / "analyze_params.json",
+                            lambda d: d.__setitem__("points_from", "serves")), "points_from"),
     "regla de puntos": (rules("points", "net_band_m"), "reglas de points"),
     "regla de rallies": (rules("rallies", None), "reglas de rallies"),
 }
@@ -353,6 +356,8 @@ def test_sc18_broken_chain_writes_nothing(tmp_path, videos, capsys, case):
 def test_sc18_provenance_and_score_outputs(tmp_path, videos, capsys):
     argv = cut_setup(tmp_path, videos / "v.mp4", report_with(POINTS))
     work, cfg_path = tmp_path / "work", tmp_path / "config.json"
+    edit_json(work / "analysis" / "analyze_params.json",  # T-301: `rallies` explícito es el de por defecto
+              lambda d: d.__setitem__("points_from", "rallies"))
     assert main(argv) == 0
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     review = work / "review"
