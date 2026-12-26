@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -343,6 +344,51 @@ def test_sc12b_un_desfase_justo_por_encima_de_la_tolerancia_es_emitido_lejos(sid
         _check(_fn(t, feet, inicio), "emitido_lejos", None, -side, 1.0)
         seen += 1
     assert seen
+
+
+# ------------------------------------------------------------------------------- SC14: el agregado versionado
+_TOP = {"schema", "commit", "sha256", "stage_contrast", "rows"}
+_ROW = {"tramo", "label", "tp", "fp", "fn", "emissions_two_serves", "fn_causes", "fn_details", "fn_thresholds",
+        "fn_sin_margen", "fn_attrs", "fp_rule_context", "fp_rule", "fp_context", "fp_role", "fp_margins", "fp_attrs",
+        "fp_two_serves", "unexplained"}
+_RATIO = {"num", "den", "value", "ci95"}
+_FN_ATTR = r"(d52|fp_a_5s|otro_saque|bloqueante_emitido|evidencia)=\w+"
+_FP_ATTR = r"(dos_saques|marca_cercana|golpes_lejanos)=\w+"
+_THRESHOLDS = {"pies_min", "pies_max", "gap_max_s", "jugadores_por_mitad", "server_min_net_m", "partner_max_net_m",
+               "receiver_min_net_m", "form_frac", "still_speed_ms", "calm_speed_ms", "refractory_s", "break_disp_m",
+               "break_window_s", "return_disp_m", "return_to_m", "far_hit_veto", "seen_min", "tol_s"}
+
+
+def test_sc14_el_agregado_versionado_no_lleva_tiempos_ni_recall():
+    text = (ROOT / "benchmarks/serves/t302_study.json").read_text(encoding="utf-8")
+    doc = json.loads(text)
+    assert set(doc) == _TOP and doc["schema"] == st.SCHEMA and not re.search(r"\d:\d\d", text)
+    cfg = sr.load_config(ROOT / "benchmarks/serves/t300.json")
+    measure = json.loads((ROOT / "benchmarks/serves/t300_measure.json").read_text(encoding="utf-8"))
+    assert doc["sha256"] == {"marks": cfg["profile"]["marks_sha256"], "cache": cfg["profile"]["cache_sha256"],
+                             **{n: cfg["inputs"][n]["sha256"] for n in ("detections", "calib", "report")}}
+    assert doc["stage_contrast"] == st._T300_STAGES and set(doc["rows"]) == set(st.ROWS)
+    expected = {"i_medir": measure["rows"]["i"], "ii_medir": measure["rows"]["ii"], "ii_ajuste": cfg["profile"]["fit"]}
+    for name, row in doc["rows"].items():
+        assert set(row) == _ROW, name
+        for key in ("tp", "fp", "fn", "emissions_two_serves"):
+            assert row[key] == expected[name][key], (name, key)
+        cross = [row["fp_rule_context"][str(r)][str(c)] for r in st.RULES for c in st.CONTEXTS]
+        assert sum(v["num"] for v in row["fn_causes"].values()) == row["fn"]
+        assert sum(v["num"] for v in cross) == row["fp"] == sum(v["num"] for v in row["fp_context"].values())
+        assert set(row["fn_causes"]) == set(st.CAUSES)
+        assert set(row["fn_details"]) <= {f"{c}/{d}" for c, ds in st.CAUSES.items() for d in ds}
+        for section in ("fn_causes", "fn_details", "fp_rule", "fp_context", "fp_role"):
+            assert all(set(v) == _RATIO for v in row[section].values()), section
+        assert all(set(v) == _RATIO for v in cross)
+        assert set(row["fn_thresholds"]) <= _THRESHOLDS and set(row["fp_margins"]) <= set(st.CONDITIONS)
+        for entry in (*row["fn_thresholds"].values(), *row["fp_margins"].values()):
+            assert set(entry) <= {"n", "sin_margen", "units", "pct"} and (entry["n"] >= 3 or set(entry) == {"n"})
+            assert all(set(entry[k]) == {"q1", "median", "q3"} for k in ("units", "pct") if k in entry)
+        assert all(re.fullmatch(_FN_ATTR, k) for k in row["fn_attrs"])
+        assert all(re.fullmatch(_FP_ATTR, k) for k in row["fp_attrs"])
+        assert set(row["fp_two_serves"]) == {"num", "other"} and set(row["unexplained"]) == {"fn_otra", "fp_context_3"}
+        assert all(re.fullmatch(r"r[1-4]_(primero|primero_fallado|segundo)", k) for k in row["fp_two_serves"]["other"])
 
 
 # ------------------------------------------------------------------------------------------------- SC13: study

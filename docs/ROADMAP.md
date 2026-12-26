@@ -3870,10 +3870,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     absoluto del fin es ≤ 2 s; si no, queda tras una opción y el diario da las cifras. Sin umbral para el ganador: si
     sigue con más de la mitad «desconocido», el PO da de alta una tarea con las causas medidas.
     Informe en `docs/progress/T-301.md`, con la ruta y el SHA-256 de los cortes nuevos (en `runs/`, fuera del repo).
-- [~] T-302 — Estudio de los fallos reales del detector de saques: por qué se pierde cada saque y qué dispara cada falso, con datos numéricos y sin abrir el vídeo (deps: T-300) #data
-    **Bloqueada (desarrollo, 2026-12-26): faltan los datos.** Código y tests en simulación hechos; la ejecución real se negó
-    sin escribir nada (`falta la entrada detections: runs/T-294/detections.jsonl`) con la copia principal como `--root`. La
-    lanza quien tenga `runs/T-294` y `runs/T-300`; detalle en `docs/progress/T-302.md`.
+- [x] T-302 — Estudio de los fallos reales del detector de saques: por qué se pierde cada saque y qué dispara cada falso, con datos numéricos y sin abrir el vídeo (deps: T-300) #data
     **Alta (PO, 2026-12-26, decisión del usuario en el chat).** Textual: «Si» a estudiar por qué falla en el vídeo real,
     y después «Pero deberías de poder mirar tú a ver porque falla»: el diagnóstico lo hace el sistema con datos
     numéricos, no el usuario. Es lo que «el PO da de alta» tras el «no usable» de T-300 (f). Clave de Jira: SCRUM-180
