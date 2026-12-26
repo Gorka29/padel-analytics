@@ -470,7 +470,11 @@ def _player_candidates(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> list[
 
 # ------------------------------------------------------------------------------------------------------ pelota
 def _xy(e: BallEvent) -> np.ndarray | None:
-    return None if e.court_xy is None else np.asarray(e.court_xy, float)
+    """Posición del evento; `None` si no la trae o no es finita (ni veta ni cuenta como resto)."""
+    if e.court_xy is None:
+        return None
+    q = np.asarray(e.court_xy, float)
+    return q if np.isfinite(q).all() else None
 
 
 def _near(e: BallEvent, xy: np.ndarray, dist: float) -> bool:
@@ -500,7 +504,7 @@ def _raw_serve(t: float, half: str, evidence: str, confidence: float, xy: np.nda
 
 def _far_hits(hits: list[BallEvent], t0: float, xy: np.ndarray, p: ServeParams) -> int:
     """Golpes antes de `t0` lejos del sacador: hay un intercambio en marcha."""
-    return sum(t0 - p.far_hit_s - _EPS <= e.t < t0 - p.far_hit_before_s and e.court_xy is not None
+    return sum(t0 - p.far_hit_s - _EPS <= e.t < t0 - p.far_hit_before_s and _xy(e) is not None
                and not _near(e, xy, p.far_hit_dist_m) for e in hits)
 
 
@@ -605,7 +609,7 @@ def _number(serves: list[Serve], ranks: list[int], events, p: ServeParams) -> tu
     se juega, así que lo que sobra (un bote sin saque, un *let*) queda delante, como punto propio. De tres saques
     enlazados entre sí sobra el de evidencia más débil (`ranks`; empate, el primero); si es el de en medio, se
     descarta."""
-    hits = [e for e in events or [] if e.kind == "hit" and e.court_xy is not None]
+    hits = [e for e in events or [] if e.kind == "hit" and _xy(e) is not None]
 
     def linked(a: Serve, b: Serve) -> bool:
         return (a.half == b.half
@@ -687,7 +691,13 @@ def serves_from_tracks(t: np.ndarray, tracks: PlayerTracks | None, events: Seque
     events = None if events is None else sorted(events, key=lambda e: e.t)
     if ball_seen is not None:
         ball_seen = np.asarray(ball_seen, bool)
-    has_players = np.zeros(n, bool) if tracks is None else tracks.count >= 3
+        if ball_seen.shape != (n,):
+            raise ValueError(f"ball_seen debe ser (n,) = ({n},), no {ball_seen.shape}")
+    if frame_idx is not None and np.shape(frame_idx) != (n,):
+        raise ValueError(f"frame_idx debe ser (n,) = ({n},), no {np.shape(frame_idx)}")
+    # con más de `_MAX_K_FORMATION` personas el fotograma no da pies (D2): tampoco cuenta como fotograma con jugadores
+    has_players = (np.zeros(n, bool) if tracks is None
+                   else (tracks.count >= 3) & (tracks.count <= _MAX_K_FORMATION))
     if not has_players.any() and not events:
         return ServeResult("no_data", "no_players_no_ball", params=params)
     cands = [] if tracks is None else _player_candidates(t, tracks, params)

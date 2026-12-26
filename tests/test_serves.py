@@ -279,6 +279,37 @@ def test_sc7_sin_datos_con_motivo_y_nunca_cero_saques():
         assert reason in NO_DATA_REASONS
 
 
+def test_con_mas_de_seis_personas_no_hay_datos_y_nunca_cero_saques():
+    t, feet = scene(dur_s=20.0)
+    crowd = np.concatenate([feet, np.tile([(1.0, 5.0), (9.0, 5.0), (5.0, 15.0)], (len(t), 1, 1))], axis=1)
+    res = detect_serves(t, crowd)  # 7 personas en todos los fotogramas: ninguno da pies (D2)
+    assert (res.status, res.reason, res.serves) == ("no_data", "no_players_no_ball", [])
+    part = crowd.copy()
+    part[(t < 8.0) | (t >= 15.0), 4:] = np.nan  # sólo sobran personas entre 8 y 15 s
+    res = detect_serves(t, part)
+    assert res.status == "ok" and len(res.serves) == 1
+    np.testing.assert_allclose(res.no_data_intervals, [(8.0, 14.96)], atol=1e-9)
+
+
+def test_longitud_de_ball_seen_y_frame_idx():
+    t, feet = scene()
+    for kwargs in ({"ball_seen": np.ones(len(t) - 1, bool)}, {"ball_seen": np.ones(len(t) + 1, bool)},
+                   {"frame_idx": np.arange(len(t) - 1)}, {"frame_idx": np.arange(len(t) + 1)}):
+        with pytest.raises(ValueError, match=next(iter(kwargs))):
+            detect_serves(t, feet, events=[], **kwargs)
+
+
+def test_un_golpe_sin_posicion_no_veta_ni_cuenta_como_resto():
+    t, feet = scene()
+    nan = (np.nan, np.nan)
+    res = detect_serves(t, feet, events=[ev(1.0, "hit", nan), ev(2.0, "hit", nan), ev(3.9, "hit", (7.1, 1.6))])
+    assert [s.evidence for s in res.serves] == ["both"] and res.rejected == 0
+    t = np.arange(round(20 * FPS)) / FPS
+    events = [ev(2.3, "bounce", (7.3, 1.8)), ev(3.0, "hit", (7.0, 1.5)), ev(4.0, "hit", nan), ev(5.0, "hit", nan),
+              ev(9.3, "bounce", (7.3, 1.8)), ev(10.0, "hit", (7.0, 1.5))]
+    assert [s.kind for s in detect_serves(t, None, events=events).serves] == ["first_fault", "second"]
+
+
 def test_tramos_sin_datos_declarados():
     t, feet = scene(dur_s=20.0)
     feet[(t >= 8.0) & (t < 15.0)] = np.nan
