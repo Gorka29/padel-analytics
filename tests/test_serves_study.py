@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from test_serves import FPS, P0, ev, scene
+from test_serves_diagnose import _stage_scene
 from test_serves_real import _SERVE_T, _clock, _git, _real_setup, mark
 
 from padel.analytics.serves import ServeParams
@@ -315,6 +316,33 @@ def test_sc10_la_condicion_mas_justa_es_el_companero_y_no_form_frac():
     assert (fp["rule"], fp["condition"]) == (3, "companero")
     assert (fp["value"], fp["threshold"], fp["slack"]) == pytest.approx((4.9, 5.0, 0.02))
     assert _fp(*scene())["condition"] != "form_frac"  # form_frac = 1 es la mejor posible: nunca la más justa
+
+
+# -------------------------------------------------------------------------------- SC12: loss_stages y bordes
+def test_sc12_el_contraste_con_loss_stages_coincide():
+    data, marks = _stage_scene()
+    fn = st.classify(data, ServeParams(), marks, False, 140.0, 1.0, 1.0, "fit")["fn"]
+    stages = sr.loss_stages(data, ServeParams(), marks, cut_s=140.0, tol_s=1.0)["counts"]
+    got = st.stage_contrast(fn, stages)
+    assert got == {"pies": 1, "formacion": 1, "quietud": 1, "calma": 1, "ruptura_o_emparejado": 2}
+    assert [c["cause"] for c in fn] == ["hueco", "formacion", "quietud", "calma", "ruptura", "d6"]
+    assert fn[3]["inicio"] == pytest.approx(90.2)  # un fotograma armado cae justo en el borde de su ventana
+    with pytest.raises(sr.RealError, match="loss_stages"):
+        st.stage_contrast(fn, {**stages, "calma": 0})
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_sc12b_un_desfase_justo_por_encima_de_la_tolerancia_es_emitido_lejos(side):
+    t, feet = scene()
+    (serve,) = sr._detect(sr.Inputs(t, np.arange(len(t)), feet, None, None), ServeParams(), False).serves
+    inicio, seen = serve.t + side, 0
+    for _ in range(4):
+        inicio = float(np.nextafter(inicio, side * np.inf))
+        if abs(serve.t - inicio) <= 1.0:
+            continue  # todavía casa
+        _check(_fn(t, feet, inicio), "emitido_lejos", None, -side, 1.0)
+        seen += 1
+    assert seen
 
 
 # ------------------------------------------------------------------------------------------------- SC13: study

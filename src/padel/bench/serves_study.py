@@ -122,8 +122,8 @@ def _window(run: _Run, mark: PointMark, ball: bool) -> np.ndarray:
             spans.append((at - p.hit_window_s - p.break_reach_s - p.break_window_s,
                           at + p.hit_window_s + p.break_pre_s))
     out = np.zeros(len(t), bool)
-    for lo, hi in spans:
-        out |= (t >= lo - _EPS) & (t <= hi + _EPS)
+    for lo, hi in spans:  # sin tolerancia, como `loss_stages` (R1)
+        out |= (t >= lo) & (t <= hi)
     return out
 
 
@@ -229,7 +229,7 @@ def _emitted_outcome(run: _Run, record: TraceEmit, rule: int, mark: PointMark) -
         by = min(times, key=lambda x: abs(x - run.marks[other].inicio))
         return 4, _case("d6", "otra_marca", otro_saque=by != serve.t)
     offset = serve.t - mark.inicio
-    if abs(offset) <= run.tol_s + _EPS:
+    if abs(offset) <= run.tol_s:  # la misma comparación que `_match` (R2)
         raise sr.RealError("un saque dentro de la tolerancia sin casar con su marca sin casar: emparejado imposible")
     return 5, _case("emitido_lejos", None, "tol_s", offset, run.tol_s)
 
