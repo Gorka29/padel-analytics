@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from padel.bench import serve_points_real as spr
+from padel.bench import serves_real as sr
+from padel.bench.b03_range import sha256_file
 from padel.bench.points_review import wilson
 from padel.bench.serve_marks import PointMark
+from padel.tracking.ball import BallEvent
+
+ROOT = Path(__file__).resolve().parents[1]
 
 RULE = {"recall": 0.85, "precision": 0.85, "start_within_tol": 0.8, "end_abs_median_s": 2.0}
 
@@ -81,6 +91,159 @@ def test_sc13_sin_nada_no_es_medible():
     assert s["recall"]["value"] is None and s["precision"]["value"] is None and s["precision"]["ci95"] is None
     assert s["start_offset"] == {"n": 0, "median_s": None, "abs_median_s": None, "abs_p90_s": None}
     assert spr.verdict(s, RULE, 0) == "no se cumple"
+
+
+# ------------------------------------------------------------------------------------ SC14: fit, measure y cut
+FPS = 25.0
+_P0 = np.array([[7.0, 1.5], [2.5, 7.0], [2.5, 18.0], [7.5, 18.0]])
+_SERVE_T = (5.24, 17.24, 29.24, 41.24, 53.24)  # los tres primeros, de ajuste; no coinciden con ningún parámetro
+_CUT = 35.0
+
+
+def _clock(s: float) -> str:
+    return f"{int(s // 60)}:{s % 60:05.2f}".replace(".", ",")
+
+
+def _write_marks(path, starts, length=3.0):
+    rows = ["n;inicio;fin;ganador;motivo;golpe;nota"]
+    rows += [f"{i + 1};{_clock(s)};{_clock(s + length)};cercana;;;" for i, s in enumerate(starts)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c",
+                    "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args], check=True,
+                   capture_output=True)
+
+
+def _pin(cfg_path, root, name):
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["inputs"][name]["sha256"] = sha256_file(root / cfg["inputs"][name]["path"])
+    cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+
+def _real_setup(root):
+    """Cinco saques sintéticos en la caché, marcas, informe, «vídeo» y la configuración en un repo git."""
+    t = np.arange(round(64 * FPS)) / FPS
+    feet = np.repeat(_P0[None], len(t), axis=0)
+    for t_hit in _SERVE_T:
+        go = np.clip(t - t_hit - 0.2, 0.0, 1.5) * 3.0 * (t < t_hit + 3.0)
+        feet[:, :, 1] += go[:, None] * np.where(_P0[:, 1] < 10, 1.0, -1.0)
+    events = [BallEvent(frame_idx=0, t=s + 0.1, kind="hit", uv=(np.nan, np.nan), court_xy=(7.0, 1.5))
+              for s in _SERVE_T]
+    (root / "runs/T-294").mkdir(parents=True)
+    sr.save_inputs(root / "runs/T-300/inputs.npz", sr.Inputs(t, np.arange(len(t)), feet, events,
+                                                            np.ones(len(t), bool)))
+    for name in ("detections.jsonl", "calib.json", "video.mp4", "report.json"):
+        (root / "runs/T-294" / name).write_text(name, encoding="utf-8")
+    _write_marks(root / "runs/marks.csv", _SERVE_T)
+    serves = json.loads((ROOT / "benchmarks/serves/t300.json").read_text(encoding="utf-8"))
+    serves["profile"]["serve_params"].update(break_delay_s=0.2, calm_speed_ms=5.0, second_max_gap_s=6.0)
+    (root / "serves.json").write_text(json.dumps(serves), encoding="utf-8")
+    cfg = json.loads((ROOT / "benchmarks/serves/t301.json").read_text(encoding="utf-8"))
+    files = {"cache": "runs/T-300/inputs.npz", "marks": "runs/marks.csv", "report": "runs/T-294/report.json",
+             "detections": "runs/T-294/detections.jsonl", "calib": "runs/T-294/calib.json",
+             "video": "runs/T-294/video.mp4", "serves_config": "serves.json"}
+    cfg.update(cut_s=_CUT, min_marks_rule=2, profile=None,
+               inputs={k: {"path": v, "sha256": sha256_file(root / v)} for k, v in files.items()},
+               clips={"before_s": 2.0, "after_s": 2.0, "min_free_gb": 0.0})
+    cfg["inputs"]["video"].update(frames=1600, fps=25)
+    path = root / "t301.json"
+    path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    (root / ".gitignore").write_text("runs/\n", encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "t301.json", "serves.json", ".gitignore")
+    _git(root, "commit", "-q", "-m", "x")
+    return path
+
+
+def test_sc14_fit_measure_y_cut(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(spr, "_sides", lambda cfg, root: [(0.0, "T1")])
+    monkeypatch.setattr(spr, "report_points", lambda raw: [
+        {"start": s + 0.3, "end": s + 3.3, "loser_half": None} for s in _SERVE_T])
+    cfg = _real_setup(tmp_path)
+    original = cfg.read_text(encoding="utf-8")
+    measure_path = tmp_path / "runs/T-301/measure.json"
+    aggregate = tmp_path / "benchmarks/serves/t301_measure.json"
+
+    def refused(order, match):
+        with pytest.raises(spr.RealError, match=match):
+            order(cfg, tmp_path)
+
+    refused(spr.measure, "perfil")
+    refused(spr.cut, "después de medir")
+    fitted = spr.fit(cfg, tmp_path)
+    assert fitted["marks_fit"] == 3 and fitted["fit"]["evaluations"] == 3  # 2 a la siguiente y 1 a la de dos después
+    assert len(fitted["grid"]) == 25 and fitted["params"] == json.loads(cfg.read_text())["profile"]["params"]
+
+    # otras marcas después del corte: mismo perfil y mismas cifras
+    cfg.write_text(original, encoding="utf-8")
+    _write_marks(tmp_path / "runs/marks.csv", [*_SERVE_T[:3], 44.0, 58.0])
+    _pin(cfg, tmp_path, "marks")
+    again = spr.fit(cfg, tmp_path)
+    assert again == fitted
+    _write_marks(tmp_path / "runs/marks.csv", _SERVE_T)
+    cfg.write_text(original, encoding="utf-8")
+    spr.fit(cfg, tmp_path)
+
+    refused(spr.measure, "sin commit")
+    _git(tmp_path, "add", "t301.json")
+    _git(tmp_path, "commit", "-q", "-m", "perfil")
+    calib = tmp_path / "runs/T-294/calib.json"
+    calib.write_text("otro", encoding="utf-8")
+    refused(spr.measure, "calib")
+    calib.write_text("calib.json", encoding="utf-8")
+    assert not measure_path.exists() and not aggregate.exists() and not (tmp_path / "runs/T-301").exists()
+
+    out = spr.measure(cfg, tmp_path)
+    assert json.loads(measure_path.read_text(encoding="utf-8")) == out
+    assert aggregate.read_bytes() == measure_path.read_bytes()
+    assert set(out["rows"]) == {"i", "ii", "iii", "iv"} and out["marks_total"] == 5
+    for key in ("i", "ii", "iii"):
+        row = out["rows"][key]
+        assert (row["marks"], row["tp"], row["fp"], row["fn"]) == (2, 2, 0, 0), key
+        assert "jugadores de las etiquetas, no del detector" in row["label"] and "provisional" in row["label"]
+    assert out["rows"]["iii"]["start_offset"]["median_s"] == pytest.approx(0.3)
+    assert out["rows"]["iv"]["marks"] == 2 and out["rows"]["iv"]["end_offset"]["n"] == 2
+    assert "verdict" in out["rows"]["i"] and "verdict" not in out["rows"]["ii"]
+    text = measure_path.read_text(encoding="utf-8") + capsys.readouterr().out + json.dumps([fitted, out])
+    for s in _SERVE_T:
+        assert _clock(s) not in text and f": {s}," not in text and f"[{s}" not in text
+    before = measure_path.read_bytes()
+    refused(spr.measure, "ya existe")
+    refused(spr.fit, "después de medir")
+    assert measure_path.read_bytes() == before
+
+    # cortes: ffmpeg no interviene (lo prueban los tests de `clips`)
+    plans = []
+
+    def fake_cut(plan, out_dir, **_):
+        plans.append(plan)
+        Path(out_dir).mkdir(parents=True)
+        for c in plan["clips"]:
+            (Path(out_dir) / c["file"]).write_bytes(c["file"].encode())
+
+    monkeypatch.setattr(spr, "check_pts", lambda *a: None)
+    monkeypatch.setattr(spr, "video_facts", lambda *a, **k: (Fraction(25), 1600, Fraction(25), []))
+    monkeypatch.setattr(spr, "cut_clips", lambda *a, **k: (_ for _ in ()).throw(spr.ClipError("clip 1: x")))
+    refused(spr.cut, "no se pudo cortar")
+    assert sorted(p.name for p in (tmp_path / "runs/T-301").iterdir()) == ["measure.json", spr.POINTS_FILE]
+    monkeypatch.setattr(spr, "cut_clips", fake_cut)
+    done = spr.cut(cfg, tmp_path)
+    work = tmp_path / "runs/T-301"
+    assert done["clips"] == out["emitted_total"] == len(plans[0]["clips"]) == len(list((work / "clips").iterdir()))
+    assert len((work / "clips.sha256").read_text().splitlines()) == done["clips"]
+    assert done["points_sha256"] == out["sha256"]["measured_points"]
+    assert plans[0]["margins"] == {"before_s": 2.0, "after_s": 2.0}
+    refused(spr.cut, "ya existe")
+
+
+def test_sc14_la_configuracion_es_la_del_diseno():
+    cfg = spr.load_config(ROOT / "benchmarks/serves/t301.json")
+    assert cfg["grid"] == {"stop_speed_ms": [0.8, 1.2, 1.6, 2.0, 3.0], "stop_s": [1.5, 2.0, 3.0, 4.0, 99.0]}
+    assert (cfg["cut_s"], cfg["tol_s"], cfg["min_marks_rule"], cfg["rule"]) == (640.0, 1.0, 30, RULE)
+    assert cfg["inputs"]["serves_config"]["sha256"] == sha256_file(ROOT / "benchmarks/serves/t300.json")
 
 
 def test_sc13_las_identidades_en_200_casos_al_azar():
