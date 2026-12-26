@@ -1,0 +1,19 @@
+{
+  "schema": "padel.serves_still/1",
+  "server_still_scale": 1.25,
+  "receiver_still_scale": 1.1,
+  "t300": {
+    "path": "t300.json",
+    "sha256": "02ace212c82576bc4cf3bfcda49e892b493fff15240f43994579f340a2bdd6e5"
+  },
+  "reference": "t302_study.json",
+  "points": "../points/t303.json",
+  "marks": "runs/marcas_FinalF_1/revision_usuario/puntos_reales.csv",
+  "work": "runs/T-303",
+  "rule": {
+    "recall_gain": 0.05,
+    "precision_drop": 0.02,
+    "min_marks": 30
+  },
+  "sha256": {}
+}
