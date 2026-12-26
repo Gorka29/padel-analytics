@@ -2,17 +2,32 @@
 
 from __future__ import annotations
 
+import importlib.util
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from rally_scenarios import build_match
-from serve_detect_scenarios import detect, evaluate_serves, match, observe_players, pair_up
+from serve_detect_scenarios import (
+    evaluate_both,
+    evaluate_serves,
+    failures,
+    match,
+    observe_players,
+    pair_up,
+)
 from sim_hashes import all_digests
 
 from padel.analytics.serves import Serve, detect_serves
 from padel.court import NET_Y
 from padel.sim_serve_phase import ServeTruth, calendar
+
+_SPEC = importlib.util.spec_from_file_location(
+    "serves_eval", Path(__file__).resolve().parents[1] / "scripts" / "experiments" / "serves_eval.py")
+serves_eval = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(serves_eval)
 
 # SC11: calculadas en `origin/main` (merge fec5df4) ANTES de tocar la simulación, con `tests/sim_hashes.py`.
 _DIGESTS_MAIN = {
@@ -54,6 +69,32 @@ def test_evaluate_serves_cuenta_clases_puntos_y_fallados():
                                     det(70.0, "second", 2)])
     c = evaluate_serves(mt, split)
     assert (c["faults_ok"], c["double"], c["merged"]) == (0, 1, 1)
+
+
+def test_umbrales_de_sc1_a_sc4():
+    good = {k: 100 for k in ("n", "n_first", "n_second", "ok", "ok_first", "ok_second", "det", "det_first",
+                             "det_second", "det_ok_first", "det_ok_second", "close", "half_ok", "side_ok", "faults",
+                             "faults_ok", "points")} | {"double": 0, "merged": 2}
+    assert failures([good], [good]) == {}
+    bad = good | {"ok": 96, "det": 103, "double": 1, "merged": 3, "faults_ok": 89}
+    assert set(failures([bad], [bad])) == {"SC1 precision", "SC2 recall", "SC2 precision", "SC3 faults", "SC3 dobles",
+                                          "SC3m fusiones"}
+    assert set(failures([bad], [good], ("recall", "precision"), 0.90)) == set()
+
+
+def test_sc18_confirm_se_niega_si_el_detector_tiene_cambios_sin_commit(tmp_path):
+    def git(*args):
+        subprocess.run(("git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args), check=True,
+                       capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / "serves.py").write_text("a = 1\n")
+    assert serves_eval.uncommitted(tmp_path, "serves.py")  # sin versionar
+    git("add", "serves.py")
+    git("commit", "-q", "-m", "x")
+    assert not serves_eval.uncommitted(tmp_path, "serves.py")
+    (tmp_path / "serves.py").write_text("a = 2\n")
+    assert serves_eval.uncommitted(tmp_path, "serves.py")
 
 
 def test_sc8_tramo_sin_jugadores_en_una_pausa_queda_declarado():
@@ -102,8 +143,15 @@ def test_partidos_0_a_9_con_fase_previa():
     _sc12_verdad_de_saques_calendario_y_lado_alterno(matches)
     _sc12_cambios_de_lado_p0_y_eventos_reflejados(matches)
     _sc12_un_rally_sin_reflejo_es_el_de_siempre(matches)
-    for m in range(10):  # SC10: con jugadores presentes la pelota sola nunca emite
-        assert all(d.evidence != "ball" for d in detect(m, 0, True).serves)
+    _, b = evaluate_both(range(10))
+    assert [c["ball"] for c in b] == [0] * 5  # SC10: con jugadores presentes la pelota sola nunca emite
+
+
+def test_sc5g_centinela_a_30_fps():
+    """(b) con los umbrales de SC2 y SC3; (a) recall y precisión ≥ 90 %: centinela de regresión, no es criterio."""
+    a, b = evaluate_both(range(3), fps=30.0)
+    found = failures(a, b, ("recall", "precision"), 0.90)
+    assert {k: v for k, v in found.items() if k.startswith(("SC1", "SC2", "SC3 "))} == {}
 
 
 def _players(match) -> np.ndarray:

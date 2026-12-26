@@ -7,12 +7,19 @@ import functools
 import numpy as np
 from rally_scenarios import Match, build_match, degrade
 
-from padel.analytics.serves import ServeParams, ServeResult, detect_serves
+from padel.analytics.serves import (
+    ServeParams,
+    ServeResult,
+    detect_serves,
+    player_tracks,
+    serves_from_tracks,
+)
 from padel.court import CourtCalibration
 
 TOL_S = 0.5
 CLOSE_S = 0.2
 _NAMES = ("P1", "P2", "P3", "P4")
+SIX = ("recall", "recall_first", "recall_second", "precision", "precision_first", "precision_second")
 
 
 @functools.cache
@@ -90,7 +97,8 @@ def evaluate_serves(mt: Match, result: ServeResult, tol_s: float = TOL_S) -> dic
          "close": sum(abs(truth[i].t - det[j].t) <= CLOSE_S for i, j in pairs.items()),
          "half_ok": sum(truth[i].half == det[j].half for i, j in pairs.items()),
          "side_ok": sum(truth[i].side == det[j].side for i, j in pairs.items()),
-         "faults": 0, "faults_ok": 0, "points": len({s.point for s in truth})}
+         "faults": 0, "faults_ok": 0, "points": len({s.point for s in truth}),
+         "ball": sum(s.evidence == "ball" for s in det)}
     second_of = {s.point: i for i, s in enumerate(truth) if s.kind == "second"}
     for i, s in enumerate(truth):
         if s.kind != "first_fault":
@@ -135,3 +143,37 @@ def mean_rates(per_rep: list[dict[str, int]]) -> dict[str, float]:
     """«Media»: media de las cifras agregadas de cada `rep`."""
     r = [rates(c) for c in per_rep]
     return {k: float(np.mean([x[k] for x in r])) for k in r[0]}
+
+
+def evaluate_both(matches: range, reps: range = range(5), fps: float = 25.0) -> tuple[list[dict], list[dict]]:
+    """(a) sólo jugadores y (b) con pelota: recuentos sumados por `rep`, preparando los jugadores una sola vez."""
+    per_rep: tuple[list[dict], list[dict]] = ([], [])
+    for rep in reps:
+        counts: tuple[list[dict], list[dict]] = ([], [])
+        for m in matches:
+            mt = match(m, fps)
+            tracks = player_tracks(mt.t, observe_players(m, fps, rep))
+            counts[0].append(evaluate_serves(mt, serves_from_tracks(mt.t, tracks)))
+            counts[1].append(evaluate_serves(mt, serves_from_tracks(mt.t, tracks, degraded(m, fps, rep), mt.seen)))
+        for k in (0, 1):
+            per_rep[k].append(total(counts[k]))
+    return per_rep
+
+
+def failures(a: list[dict[str, int]], b: list[dict[str, int]], a_keys: tuple[str, ...] = SIX,
+             a_min: float = 0.95) -> dict[str, object]:
+    """Umbrales de SC1–SC4 incumplidos («SCn cifra» → valor) con los recuentos por `rep` de (a) y (b).
+
+    `a_keys` y `a_min` sólo cambian para el centinela SC5g."""
+    ra, rb = mean_rates(a), mean_rates(b)
+    out: dict[str, object] = {f"SC1 {k}": ra[k] for k in a_keys if ra[k] < a_min}
+    out.update({f"SC2 {k}": rb[k] for k, v in (("recall", 0.97), ("precision", 0.97), ("close", 0.90)) if rb[k] < v})
+    if rb["faults"] < 0.90:
+        out["SC3 faults"] = rb["faults"]
+    if any(c["double"] for c in b):
+        out["SC3 dobles"] = [c["double"] for c in b]
+    if any(c["merged"] > 0.02 * c["points"] for c in b):
+        out["SC3m fusiones"] = [c["merged"] for c in b]
+    for name, r in (("a", ra), ("b", rb)):
+        out.update({f"SC4 {k} ({name})": r[k] for k, v in (("half", 0.99), ("side", 0.95)) if r[k] < v})
+    return out
