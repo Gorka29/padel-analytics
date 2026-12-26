@@ -180,6 +180,7 @@ def _points_value(key: str, value: Any, default: Any) -> Any:
 # rangos de `--points-params`: lo no listado es >= 0 (distancias, tiempos, velocidades y fracciones)
 _ANY_SIGN = ("break_delay_s",)  # la rejilla de T-300 tiene un retardo negativo
 _POSITIVE = ("still_s", "calm_half_s", "return_s", "stop_s")
+_AT_LEAST_ONE = ("server_still_scale", "receiver_still_scale")  # T-303: 1,0 = apagada
 _FRACTIONS = ("form_frac", "hit_form_frac", "seen_min", "break_onset_frac")
 _INT_RANGES = {"break_min_players": (1, 4), "far_hit_veto": (1, math.inf), "rest_min_hits": (1, math.inf)}
 
@@ -197,6 +198,8 @@ def _check_points_range(key: str, name: str, value: Any) -> None:
         ok = value == ServePointParams().known_frac  # fijo (D3): no se ajusta
     elif name in _POSITIVE:
         ok = value > 0
+    elif name in _AT_LEAST_ONE:
+        ok = value >= 1
     elif name in _FRACTIONS:
         ok = 0 <= value <= 1
     else:
