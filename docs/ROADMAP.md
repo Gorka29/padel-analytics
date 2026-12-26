@@ -3763,8 +3763,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Instante «inicio» (PO, 2026-12-26, dicho por el usuario en el chat):** a la pregunta de qué instante marcó como inicio
   del punto (el golpe del saque, el bote o el gesto de sacar) y si es el mismo que en la final masculina, respondió «el
   gesto de sacare»: «inicio» = el gesto de sacar. No hay otra confirmación explícita de que sea igual en `FinalM_1` más
-  allá de esa respuesta. El detector de T-300 fecha desde el arranque de la ruptura, así que todo desfase de inicio (y la
-  causa `emitido_lejos` de T-302) se lee frente al gesto, no frente al impacto. No cambia ningún criterio ni umbral.
+  allá de esa respuesta. Con ella queda respondido lo que las casillas y los diarios de T-300 y T-301 dan por pendiente de
+  confirmar. El detector de T-300 fecha en el golpe de pelota o, sin golpe, desde el arranque de la ruptura menos
+  `break_delay_s`; nunca en el gesto. Todo desfase de inicio (y la causa `emitido_lejos` de T-302) se lee frente al gesto,
+  no frente al impacto. No cambia ningún criterio ni umbral.
   Estas marcas no sustituyen a la hoja de T-294: T-295 sigue pidiendo `revision.csv` y `no_detectados.csv`.
   **Tramos (para las dos tareas):** las marcas con «inicio» hasta 10:37 ya se han mirado y motivan estas tareas: sirven
   sólo para ajustar, nunca para medir. Se mide con marcas posteriores a 10:37; el TL puede poner el corte más tarde, en
@@ -3959,7 +3961,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte la de los restadores, medido a ciegas en `FinalF_1` (deps: T-302) #data
     **Alta (PO, 2026-12-26, decisión del usuario en el chat).** Textual: «Pide al PO una tarea para arreglar la
     quietud». Clave de Jira: SCRUM-181 (creada con autorización del usuario en el chat, 2026-12-26: «Si, créala»).
-    Épica: F2 (SCRUM-8). Sale del estudio de T-302 (PR #265, sin mergear el día del alta; cifras en su diario,
+    Épica: F2 (SCRUM-8). Sale del estudio de T-302 (PR #265; cifras en su diario,
     «jugadores de las etiquetas, no del detector»): la quietud (D4, `still_speed_ms`) es la primera causa de los saques
     perdidos, con 12 de 30 FN en la fila (i) del tramo de medir de `FinalM_1` (7 del sacador, 4 de un restador y 1 del
     compañero) y 6 de 18 en la fila (ii) del tramo de ajuste (5 del sacador, 0 de un restador y 1 del compañero). Lo que
@@ -3967,8 +3969,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ajuste y 0,39 m/s (33 %) a los 12 del de medir. La cifra del de medir es sólo contexto: no sirve para elegir valores.
     Son los cambios 2 y 4 de su lista priorizada. El FN por quietud del compañero (1 en cada tramo) queda fuera.
     **Prioridad alta:** entra en el sprint 28 por ampliación, detrás de T-302 y sin pasar por delante de nada en curso.
-    Depende de T-302, que aún no está mergeada: el diseño se empieza cuando T-302 esté en `[x]`, porque necesita su
-    diario y su clasificador de causas. Las partes (a)–(d) no necesitan las marcas de `FinalF_1`; sólo (e) y (f).
+    Depende de T-302 por su diario y su clasificador de causas; ya está mergeada (PR #265, 2026-12-26), así que el diseño
+    puede empezar. Las partes (a)–(d) no necesitan las marcas de `FinalF_1`; sólo (e) y (f).
     CPU pura: ni `pc3080` ni RunPod.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario», «Tramos» y «Licencia» de justo encima de la casilla de
     T-300 y, en `docs/progress/T-302.md`, «Cambios propuestos al detector, por prioridad» y «Cómo medirlos a ciegas».
@@ -3978,7 +3980,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (2) la quietud de los restadores se juzga aparte de la del sacador, con su propia regla (cambio 4 de T-302).
     Las dos son hipótesis de T-302, no mecanismos vistos. No se tocan D5, D6, la ruptura, la formación, la calma ni el
     fechado, ni ningún parámetro que no introduzcan estas dos reglas. Las reglas van tras parámetros nuevos: con los
-    valores que las apagan, la salida es idéntica a la de hoy.
+    valores que las apagan, la salida es idéntica a la de hoy, salvo que `params` lleva además las claves nuevas.
     **Regla escrita antes de mirar.** El TL escribe en el diseño las dos reglas y sus valores. Los valores se eligen sólo
     con los partidos 10–19 de la simulación y, en real, con el tramo de ajuste de `FinalM_1` (marcas con «inicio»
     ≤ 640,0 s). Nunca con el tramo de medir de `FinalM_1` ni con `FinalF_1`. En el tramo de ajuste no hay ningún FN por
@@ -3996,15 +3998,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     **Instante «inicio» = el gesto de sacar** (usuario en el chat, 2026-12-26, a la pregunta de qué instante marcó y si es
     el mismo que en `FinalM_1`; textual: «el gesto de sacare»). Más allá de esa respuesta, no hay una confirmación
     explícita aparte de que en `FinalM_1` marcara lo mismo. Lo que implica aquí, sin cambiar el criterio:
-    - El detector fecha el saque desde el arranque de la ruptura (D4 de `docs/designs/T-300.md`: `t_b` hacia atrás desde
-      el primer movido, `t_p = t_b − break_delay_s`), no desde el gesto. Entre la marca y la emisión hay, previsiblemente,
-      un desfase sistemático (gesto → impacto → ruptura). Su signo y su tamaño no se han medido (el agregado de T-302 no
-      da el signo); el diario declara que la marca es el gesto junto a todo desfase y al % a ±1 s de (d) y (e).
+    - El detector no fecha en el gesto. En la fila (ii), sin pelota, fecha desde el arranque de la ruptura (D4 de
+      `docs/designs/T-300.md`: `t_b` hacia atrás desde el primer movido, `t_p = t_b − break_delay_s`); en la (i), las
+      emisiones con golpe se fechan en el golpe. El perfil de T-300 resta 0,8 s, ajustados con marcas del usuario, y eso ya
+      compensa gran parte del desfase marca → ruptura en `FinalM_1`. Medido allí (`docs/progress/T-300.md`; desfase =
+      suceso − marca, positivo si llega después):
+        - marca → arranque de la ruptura, tramo de ajuste, sin restar el retardo: mediana +0,88 s [Q1 0,62; Q3 1,33], sólo
+          en las 20 de 36 marcas con algún arranque a ±5 s y con el perfil elegido con esas mismas marcas;
+        - marca → emisión, tramo de medir: mediana −0,17 s en (i) y −0,15 s en (ii), sólo en las que casan (nunca a
+          más de 1,0 s de la marca) y con un retardo que quedó en el borde de su rejilla.
+      No se ha medido el desfase en `FinalF_1`, ni cuánto toca a cada tramo (gesto → impacto → ruptura). El diario declara
+      que la marca es el gesto junto a todo desfase y al % a ±1 s de (d) y (e).
     - Los FN con causa `emitido_lejos` del clasificador de T-302 (saque emitido, sin casar, a > 1,0 s de la marca) pueden
-      deberse en parte a ese desfase y no a la quietud. Las reglas de esta tarea no tocan el fechado (cambio 7 de T-302,
-      fuera de alcance), así que `emitido_lejos` no tiene por qué bajar; el diario lo dice al comparar antes y después.
-    - El movimiento propio del sacador que admite la regla (1) coincide en el tiempo con el instante marcado. El TL lo
-      tiene en cuenta al escribir la regla, que sigue eligiéndose sólo con la simulación y el tramo de ajuste de `FinalM_1`.
+      deberse en parte a lo que quede de ese desfase y no a la quietud; el agregado de T-302 no da su signo. Las reglas
+      de esta tarea no tocan el fechado (cambio 7 de T-302, fuera de alcance), así que `emitido_lejos` no tiene por qué
+      bajar; el diario lo dice al comparar antes y después.
+    - El movimiento propio del sacador que admite la regla (1) puede coincidir en el tiempo con el instante marcado (no se
+      ha medido). El TL lo tiene en cuenta al escribir la regla, que sigue eligiéndose sólo con la simulación y el
+      tramo de ajuste de `FinalM_1`.
     **En un punto con dos saques, «inicio» es el primero** (usuario en el chat, 2026-12-26: «El primero»; detalle en
     «Marcas del usuario»). No cambia la puntuación de (e): una emisión casa por su saque más cercano a la marca (D9 de
     `docs/designs/T-300.md`). Al leerla: si el detector sólo emite el segundo saque y cae a > 1,0 s de la marca, sale un
@@ -4015,7 +4026,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     según el clasificador de T-302, y con la regla nueva sale el saque a ≤ 0,5 s del impacto verdadero. Por cada regla,
     además, un caso límite en el que el movimiento supera lo que la regla admite y el saque sigue sin salir. Otro test fija
     que con las reglas apagadas la salida no cambia: los SHA-256 de SC1 de T-302 (partidos 0–9 × 5 `rep`, con y sin
-    pelota, con `ServeParams()` y con el perfil de T-300) siguen iguales.
+    pelota, con `ServeParams()` y con el perfil de T-300) siguen iguales, sin regenerar los valores fijados en
+    `tests/test_serves.py`. Se calculan sobre `to_dict()` entero, que incluye todos los `params`; por eso, antes de
+    calcularlos, el test quita de `params` las claves de los parámetros nuevos, y sólo ésas. La salida real sí las lleva.
     (b) **La simulación de T-300 no empeora.** En los partidos 0–9 del escenario de T-300, con las reglas encendidas y
     los valores del diseño: sólo jugadores (T-300 (a)) y con eventos degradados de T-026 (b) (`rep` 0–4, media de las 5;
     T-300 (b) y (c)) siguen cumpliendo los umbrales de T-300. Además, ni el recall ni la precisión (todos, primeros y
@@ -4042,6 +4055,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     clasificador de T-302. El «antes» reproduce exactamente T-302 (a) y (d) (27/40/30, 32/35/25 y 18/11/18); si no, la
     tarea se para con `[~]` y la diferencia. Estas cifras se presentan como «no ciegas»: el tramo de medir ya se miró en
     T-300 y en T-302. Nada se ajusta con ellas.
+    El clasificador (`src/padel/bench/serves_study.py`) juzga hoy la quietud de los cuatro con un solo `still_speed_ms`.
+    Para el «después» de (d) y (e) aplica las reglas nuevas en la causa «quietud» y en el margen de los FP, con las mismas
+    listas de causas y contextos; con las reglas apagadas da lo mismo que en T-302.
     (e) **`FinalF_1`, a ciegas**, sólo con la fila (ii). Se usan todas las marcas del partido, sin tramos, con la
     puntuación de T-300 (f) (emisiones, uno a uno, ±1,0 s). Antes y después, como en (d): TP, FP y FN; recall y precisión
     con su IC95; % de saques a ±1 s; FN por causa y FP por regla × contexto con el clasificador de T-302. Aparte, cuántos
@@ -4053,8 +4069,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     del diseño, los mismos que se midieron en (e). Si no se cumple, no se crea ese perfil, las reglas quedan apagadas tras
     su parámetro y la tarea se cierra igual con sus cifras: ese «no» no es un fallo de QA.
     En los dos casos `ServeParams()` se queda con las reglas apagadas, así que `padel analyze --points-from serves` sin
-    `--points-params` no cambia. Motivo (PO): (e) mide el perfil real, con otros umbrales (`still_speed_ms` 1,2 m/s), y no
-    dice nada de `ServeParams()`; (b) sólo comprueba que en simulación no empeora. Encenderlas también ahí sería otra
+    `--points-params` da los mismos saques, puntos e informe; `analyze_params.json` y `serve_points.json` sólo ganan las
+    claves de los parámetros nuevos, con los valores que las apagan. Motivo (PO): (e) mide el perfil real, con otros
+    umbrales (`still_speed_ms` 1,2 m/s), y no dice nada de `ServeParams()`; (b) sólo comprueba que en simulación no empeora. Encenderlas también ahí sería otra
     tarea, con su medida. `t300.json` tampoco se toca: es el «antes» de (d) y (e), y `t301.json` lo fija por SHA-256.
     T-300 (a)–(c) y T-301 (a) siguen en verde con sus umbrales. Como dato, se dice si en (e) se cumpliría la regla de
     usable de T-300 (f) (recall y precisión ≥ 90 % y ≥ 80 % a ±1 s).
