@@ -3828,6 +3828,62 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     da de alta lo que siga. Con menos de 30 marcas en ese tramo, se dan las cifras como provisionales y no se aplica la
     regla.
     Informe en `docs/progress/T-300.md` con las cifras de (a)–(f), el número de marcas usadas y el SHA-256 del fichero.
+  **Pendientes de alta (PO, 2026-12-26, decisión del usuario en el chat): T-302, estudio de los fallos reales del
+  detector de saques.** Textual: «Si» a estudiar por qué falla en el vídeo real, y después «Pero deberías de poder mirar
+  tú a ver porque falla»: el diagnóstico lo hace el sistema con datos numéricos, no el usuario. Es lo que «el PO da de
+  alta» tras el «no usable» de T-300 (f). Va sin casilla porque `test_real_map_matches_roadmap` exige una clave de Jira
+  por tarea y este paso no la crea: con su clave en `docs/harness/jira_map.json` pasa a su línea con casilla, justo
+  debajo de esta, con el texto de abajo. Épica: F2 (SCRUM-8). **Prioridad alta:** es la primera de este bloque que entra
+  en el sprint 28 por ampliación en cuanto tenga clave, detrás de T-301 (en curso; no pasa por delante ni la toca). Hasta
+  entonces queda la primera del backlog para el siguiente plan.
+  - **T-302 — Estudio de los fallos reales del detector de saques: por qué se pierde cada saque y qué dispara cada falso,
+    con datos numéricos y sin abrir el vídeo** (deps: T-300) `#data`. CPU pura. Mismas reglas de «Tramos» y «Licencia»
+    de arriba: ningún fotograma, corte ni imagen, y ningún agente abre ni vuelca el vídeo, `detections.jsonl` ni las
+    marcas; los lee el código. Toda cifra, «jugadores de las etiquetas, no del detector» (y la fila con pelota, además,
+    «con detector provisional»). Partida: la medida de T-300 (f) (`runs/T-300/measure.json`, perfil y ficheros fijados en
+    `benchmarks/serves/t300.json`) y el recuento por etapa de su diario (sólo FN del tramo de ajuste; nada de FP ni del
+    tramo de medir). **No es una re-medida:** no se cambia ni ajusta ningún parámetro ni regla del detector y no sale
+    ninguna cifra nueva de recall o precisión; cualquier cambio va en otra tarea y se mide a ciegas en otro partido.
+    Criterio (umbrales fijados por el PO sin haber medido):
+    (a) **Reproducción:** con el perfil y los ficheros de T-300 (SHA-256 iguales a los de su diario), las filas (i)
+    (jugadores y pelota) y (ii) (sólo jugadores) del tramo de medir dan exactamente los TP, FP y FN de T-300 (i: 27, 40,
+    30; ii: 32, 35, 25). Si no, la tarea se para con `[~]` y la diferencia, sin diagnosticar nada.
+    (b) **Cada FN, una causa de una lista cerrada** (la primera condición que falla, en el orden del detector, mirando los
+    fotogramas que podrían dar una emisión a ≤ 1,0 s de la marca), con la regla y el valor medido frente al umbral:
+    sin pies válidos o más de 6 personas (D2.1); hueco mayor que `gap_max_s` (D2.3); formación (D3), diciendo qué rol
+    falla: sacador (`server_min_net_m`), compañero (`partner_max_net_m`), restador (`receiver_min_net_m`) o mitad
+    cambiada; formación en menos de `form_frac` de la ventana (D4); quietud (D4, `still_speed_ms`, con la fila que la
+    rompe: sacador, compañero o restador); calma (D4, si el perfil la usa); ruptura (D4: ningún movido, un solo movido,
+    segundo movido fuera de `break_window_s`, o sale y no vuelve); refractario tras otra emisión (D4/D5); veto de pelota
+    (D5: golpes lejanos ≥ `far_hit_veto` o fracción vista < `seen_min`); D6 (descartado en un trío o casado con otra
+    marca); emitido pero a más de 1,0 s (con el desfase); y «otra» con nota, que cuenta como sin explicar.
+    (c) **Cada FP, qué lo disparó y dónde:** regla de D5 que lo emitió (1, 2, 3 o 4), papel de D6 (primero, primero
+    fallado, segundo), y contexto respecto a las marcas del usuario: a 1–5 s de una marca (mal fechado), dentro de un
+    punto marcado (entre su inicio y su fin), en una pausa entre puntos a más de 5 s de toda marca, o fuera de los
+    puntos marcados. En cada uno, el margen de la condición que más justa pasó (valor frente a umbral).
+    (d) **Cuadre:** en (i) y en (ii) las causas suman exactamente los FN y los FP de (a). Lo mismo, aparte y como
+    informativo, para los FN y FP del tramo de ajuste (36 marcas), sin mezclar los dos tramos.
+    (e) **Tests con `padel.sim`** (verdad exacta, < 20 s en el gate, deterministas): al menos un caso construido por cada
+    causa de (b) y por cada contexto de (c) en el que el clasificador da la causa esperada; y en los partidos 0–9 del
+    escenario de T-300 (b) las causas suman exactamente los FN y FP del detector, como en (d). El código no cambia la
+    salida de `serves.py` ni de `serves_real.py measure` en ninguna semilla.
+    (f) **Informe en `docs/progress/T-302.md`, sólo agregados:** por fila y tramo, recuento y % de cada causa de (b) y de
+    cada combinación regla × contexto de (c), con denominador e IC95 (Wilson); para cada umbral que sea causa de ≥ 3 casos,
+    mediana, Q1 y Q3 del margen al umbral (en las unidades del parámetro y en % del umbral); el número de casos «sin
+    explicar» (FN «otra» y FP en pausa a más de 5 s de toda marca). Termina con una **lista priorizada de cambios
+    propuestos al detector**: cada uno con la regla D afectada, cuántos FN de (b) y FP de (c) apunta a resolver, qué
+    riesgo tiene (qué otra causa podría empeorar) y cómo se mediría a ciegas. No aplica ninguno. Los SHA-256 de los
+    ficheros leídos y la ruta del detalle por caso, que vive sólo en `runs/T-302/` (fuera del repo); en el repo no van
+    instantes de casos sueltos.
+    **Siguientes pasos, para el PO (no son parte del criterio):** si los casos sin explicar de (f) son ≥ 10 o ≥ 20 % de
+    FN + FP en (i), el PO da de alta una tarea `#human` con una hoja en `runs/` (instante y tipo de esos casos) para que
+    el usuario los revise en su herramienta local con una lista cerrada de causas (jugador tapado o fuera de cuadro,
+    pose mal detectada, saque sin quietud previa, *let* o repetición, no era saque, otra con nota). Con la lista
+    priorizada, el TL propone los cambios en otra tarea. Sigue pendiente que el usuario confirme qué instante marca como
+    «inicio» (impacto, bote o gesto): no bloquea, y el diario lo declara junto a todo desfase.
+    **Opción, no exigida: `FinalF_1`.** Si el usuario marca sus saques, el mismo diagnóstico ahí da un segundo partido,
+    pero sólo la fila sin pelota es comparable: el detector provisional de pelota se entrenó con `FinalF_1` y las cifras
+    con pelota estarían infladas. Ese partido sería también el candidato para medir a ciegas los cambios.
 - [ ] T-301 — Puntos a partir de los saques: un punto entre dos saques consecutivos, con su fin buscado dentro del tramo, y cortes nuevos medidos contra las marcas del usuario (deps: T-300, T-022, T-026, T-264, T-294) #data
     **Leer antes de diseñar:** los párrafos «Marcas del usuario» (con su «Actualización» y su «Pendiente de confirmar»),
     «Tramos» y «Licencia» de `docs/ROADMAP.md`, justo encima de la casilla de T-300 (`backlog.py show T-301` no los
