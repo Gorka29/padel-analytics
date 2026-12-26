@@ -409,20 +409,23 @@ def _analyze(a: argparse.Namespace) -> int:
         print(f"error: {out}: --out existe y no es un directorio", file=sys.stderr)
         return 2
     try:
-        res = analyzem.analyze_files(a.detections, a.calib)
+        res = analyzem.analyze_files(a.detections, a.calib, points_from=a.points_from, points_params=a.points_params)
     except analyzem.AnalyzeError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     for w in res.warnings:
         print(f"AVISO: {w}", file=sys.stderr)
+    texts = {"report.json": res.report_json, "report.md": res.report_md, "analyze_params.json": res.params_json}
+    if res.serve_points_json is not None:
+        texts["serve_points.json"] = res.serve_points_json
     try:
-        _write_analysis(out, {"report.json": res.report_json, "report.md": res.report_md,
-                              "analyze_params.json": res.params_json})
+        _write_analysis(out, texts)
     except OSError as e:
         print(f"error: {out}: no se pudo escribir ({e.strerror or e})", file=sys.stderr)
         return 1
+    extra = "" if res.serve_points_json is None else f" serve_points={out / 'serve_points.json'}"
     print(f"frames={res.n_frames} ball_frames={res.n_ball_frames} report={out / 'report.json'} "
-          f"md={out / 'report.md'} params={out / 'analyze_params.json'}")
+          f"md={out / 'report.md'} params={out / 'analyze_params.json'}{extra}")
     return 0
 
 
@@ -527,6 +530,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     an.add_argument("detections", help="detections.jsonl[.gz] (salida de la etapa detect)")
     an.add_argument("--calib", required=True, help="calib.json (padel calib fit)")
     an.add_argument("--out", required=True, help="directorio de salida (se crea si falta)")
+    an.add_argument("--points-from", choices=("rallies", "serves"), default="rallies",
+                    help="puntos desde los rallies (por defecto) o desde los saques (T-301; añade serve_points.json)")
+    an.add_argument("--points-params", help='sólo con serves: JSON {"serve_params": …, "serve_point_params": …}')
     an.set_defaults(func=_analyze)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):

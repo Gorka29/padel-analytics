@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from player_scenarios import add_ankle_noise, detections, identity_report, rally
+from rally_scenarios import build_match
 
 from padel import analyze as az
 from padel import cli
@@ -572,3 +573,102 @@ def test_sc12_un_fallo_al_escribir_es_codigo_1_y_no_deja_nada(tiny, tmp_path, mo
     code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out)
     assert code == 1 and "No space left" in err
     assert not out.exists() and not out.parent.exists()
+
+
+# --------------------------------------------------------------------------- T-301: opción --points-from (SC11, SC12)
+
+@pytest.fixture(scope="module")
+def serve_scene(tmp_path_factory):
+    """El arranque del partido 0 de T-300 (falta, segundo saque y principio del punto), con jugadores y pelota.
+
+    La pelota sólo llega hasta 18 s: el ajuste de eventos de T-021 sobre el punto entero tarda diez veces más
+    y aquí no se mide el final del punto (SC15).
+    """
+    d = tmp_path_factory.mktemp("serve_scene")
+    mt = build_match(0, FPS, preserve=True, n_rallies=2)
+    first, n = int(8.0 * FPS), int(24.0 * FPS)
+    frames = detections(mt.cam, mt.t[:n], {p: xy[:n] for p, xy in mt.players_xy.items()})
+    for fd, seen, uv in zip(frames, mt.seen[:n], mt.uv[:n]):
+        fd.ball = BallDetection(float(uv[0]), float(uv[1]), 1.0) if seen and fd.t <= 18.0 else None
+    det, cp = write_scene(d, frames[first:], cam=mt.cam, name="match")
+    return SimpleNamespace(dir=d, match=mt, det=det, calib=cp)
+
+
+def _files(out: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(out.iterdir())}
+
+
+def test_t301_sc11_por_defecto_son_los_mismos_bytes_y_no_se_llama_a_nada_nuevo(serve_scene, tmp_path, monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("la salida por defecto no puede pasar por los saques")
+
+    for name in ("feet_from_frames", "player_tracks", "serves_from_tracks", "points_from_serves"):
+        monkeypatch.setattr(az, name, forbidden)
+    args = (serve_scene.det, "--calib", serve_scene.calib, "--out")
+    assert run_cli(*args, tmp_path / "a")[0] == 0
+    assert run_cli(*args, tmp_path / "b", "--points-from", "rallies")[0] == 0
+    assert set(_files(tmp_path / "a")) == set(OUT_FILES) and _files(tmp_path / "a") == _files(tmp_path / "b")
+    assert "points_from" not in json.loads((tmp_path / "a" / "analyze_params.json").read_text())
+
+
+def test_t301_sc12_puntos_desde_saques(serve_scene, tmp_path):
+    args = (serve_scene.det, "--calib", serve_scene.calib, "--points-from", "serves", "--out")
+    for name in ("a", "b"):
+        code, _, err = run_cli(*args, tmp_path / name)
+        assert code == 0, err
+    files = _files(tmp_path / "a")
+    assert set(files) == {*OUT_FILES, "serve_points.json"} and files == _files(tmp_path / "b")
+    report = json.loads(files["report.json"])
+    validate_report(report)
+    assert report["schema_version"] == "1.1"
+    extra = json.loads(files["serve_points.json"])
+    assert extra["serves"]["schema"] == "padel.serves/1"
+    assert extra["serve_points"]["schema"] == "padel.serve_points/1"
+    points = extra["serve_points"]["points"]
+    assert points and [e["point"] for e in report["points"]["points"]] == [p["point"] for p in points]
+    assert points[0]["point"]["start"] == pytest.approx(serve_scene.match.serves[0].t, abs=0.5)
+    params = json.loads(files["analyze_params.json"])
+    assert params["points_from"] == "serves"
+    assert params["serves"]["still_s"] == 0.8 and params["serve_points"]["stop_s"] == 3.0
+
+
+def test_t301_sc12_points_params(serve_scene, tmp_path):
+    cfg = tmp_path / "p.json"
+    cfg.write_text(json.dumps({"serve_params": {"still_speed_ms": 1.2, "bounce_before_s": [0.2, 1.5]},
+                               "serve_point_params": {"stop_speed_ms": 1.6, "stop_s": 2.0}}), encoding="utf-8")
+    code, _, err = run_cli(serve_scene.det, "--calib", serve_scene.calib, "--out", tmp_path / "out",
+                           "--points-from", "serves", "--points-params", cfg)
+    assert code == 0, err
+    params = json.loads((tmp_path / "out" / "analyze_params.json").read_text())
+    assert (params["serves"]["still_speed_ms"], params["serve_points"]["stop_speed_ms"],
+            params["serve_points"]["stop_s"]) == (1.2, 1.6, 2.0)
+
+
+@pytest.mark.parametrize(("body", "needle"), [
+    ({"serve_params": {"nope": 1}}, "nope"), ({"otra": {}}, "otra"),
+    ({"serve_point_params": {"stop_s": "3"}}, "stop_s"), ({"serve_params": {"far_hit_veto": 1.5}}, "far_hit_veto"),
+])
+def test_t301_sc12_points_params_mal_escrito_no_escribe_nada(tiny, tmp_path, body, needle):
+    cfg = tmp_path / "p.json"
+    cfg.write_text(json.dumps(body), encoding="utf-8")
+    out = tmp_path / "out"
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out, "--points-from", "serves",
+                           "--points-params", cfg)
+    assert code == 2 and needle in err and not out.exists()
+
+
+def test_t301_sc12_points_params_sin_serves_es_error(tiny, tmp_path):
+    cfg = tmp_path / "p.json"
+    cfg.write_text("{}", encoding="utf-8")
+    out = tmp_path / "out"
+    code, _, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out, "--points-params", cfg)
+    assert code == 2 and "--points-from serves" in err and not out.exists()
+
+
+@pytest.mark.parametrize(("n", "reason"), [(100, "no_players_no_ball"), (10, "too_short")])
+def test_t301_sc12_sin_datos_de_saques_es_codigo_2_y_nada_escrito(tmp_path, n, reason):
+    frames = [FrameDetections(frame=i, t=i / FPS, players=[], ball=None) for i in range(n)]
+    det, cp = write_scene(tmp_path, frames, name="empty")
+    out = tmp_path / "out"
+    code, _, err = run_cli(det, "--calib", cp, "--out", out, "--points-from", "serves")
+    assert code == 2 and reason in err and not out.exists()
