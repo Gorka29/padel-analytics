@@ -3210,16 +3210,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
   **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
   `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
-  **Pendiente de alta (PO, 2026-12-26, decisión del usuario en el chat): T-304 — Infra: `test (3.13)` de CI se corta a
-  los 40 min sin ningún test fallido** (deps: —). Sin etiquetas: no necesita GPU, datos reales ni decisión humana. Rol:
-  `infra-engineer`; rutas de CI (`.github/workflows/`, configuración de pytest en `pyproject.toml`, `tests/conftest.py`).
-  A la pregunta «¿Le pido al PO una tarea de infraestructura para que el test de Python 3.13 del CI deje de cortarse
-  por tiempo?», el usuario respondió «si, dile». **Sin casilla:** le falta la clave de Jira, que crea el usuario
-  (`test_real_map_matches_roadmap` exige una por tarea). Con su clave en `docs/harness/jira_map.json`
-  (`jira_sync.py record T-304 SCRUM-NN`) pasa a su línea con casilla justo aquí, debajo de T-257, con este título,
-  `(deps: —)`, sin etiquetas y con este criterio sangrado.
-  **Prioridad alta:** con su casilla entra en el sprint 28 por ampliación. Sólo toca CI, así que va en paralelo con
-  T-301, T-302 y T-303 y no pasa por delante de nada en curso. Cada corte para el carril unos 40 min.
+- [ ] T-304 — Infra: `test (3.13)` de CI se corta a los 40 min sin ningún test fallido (deps: —)
+  **Alta (PO, 2026-12-26, decisión del usuario en el chat).** A la pregunta «¿Le pido al PO una tarea de
+  infraestructura para que el test de Python 3.13 del CI deje de cortarse por tiempo?», el usuario respondió «si,
+  dile». Clave de Jira: SCRUM-182 (creada con autorización del usuario en el chat, 2026-12-26: «Si» a «¿Creo la
+  incidencia de Jira de T-304 para que entre en el sprint?»), sin épica padre, como T-257 (SCRUM-149). Sin etiquetas:
+  no necesita GPU, datos reales ni decisión humana. Rol: `infra-engineer`; rutas de CI (`.github/workflows/`,
+  configuración de pytest en `pyproject.toml`, `tests/conftest.py`).
+  **Sprint 28 (PO, 2026-12-26): prioridad alta**, entra por ampliación. Sólo toca CI, así que va en paralelo con
+  T-303 (y con lo que siga abierto del sprint) y no pasa por delante de nada en curso. Cada corte para el carril unos
+  40 min.
   Origen (hechos observados, 2026-12-26, `.harness/lanes.log` de la copia principal): `test (3.13)` llegó al tope de
   `timeout-minutes: 40` tres veces sin ningún test fallido: PR #264 hacia las 13:27, PR #265 hacia las 16:00 y PR #266
   hacia las 21:33. Cada vez el carril relanzó el job y pasó. Los cancelados por un push nuevo (concurrencia) no cuentan.
