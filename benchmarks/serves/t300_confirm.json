@@ -1,0 +1,1 @@
+{"schema": "padel.serves_confirm/1", "passed": true, "detector_commit": "01c7a0e", "note": "Escrito a mano a partir del diario (docs/progress/T-300.md), no es salida de `confirm`: SC18 se ejecutó una vez antes de que la orden dejara constancia; las cifras están en el diario"}

@@ -18,11 +18,13 @@ y con la pelota ausente salvo detecciones falsas en el 1 % de los fotogramas de 
 from __future__ import annotations
 
 import functools
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from padel import sim_serve_phase as phase
 from padel.sim import Camera, Rally, simulate_rally
+from padel.sim_serve_phase import ServeTruth
 from padel.tracking.ball import BallEvent
 
 N_RALLIES = 10
@@ -58,6 +60,12 @@ class Match:
     events: list[BallEvent]  # golpe / bote / pared de la verdad (cola incluida)
     truth: list[RallyTruth]
     pauses: list[tuple[int, int]]  # [f0, f1) de cada pausa
+    # Sólo con la fase previa al saque (T-300, `preserve=True`):
+    serves: list[ServeTruth] = field(default_factory=list)
+    distractors: list[tuple[str, float, float]] = field(default_factory=list)  # (D1 | D2 | D3, t0, t1)
+    transforms: list[tuple[bool, bool]] = field(default_factory=list)  # (flip_x, flip_y) por rally
+    skipped: dict[str, int] = field(default_factory=dict)  # lo que no cupo en su pausa
+    serve_events: list[int] = field(default_factory=list)  # índices en `events` de los golpes de saque
 
 
 @functools.cache
@@ -80,7 +88,9 @@ def _end_event(r: Rally, kinds: list[tuple[int, object]]) -> int | None:
 
 
 def build_match(m: int, fps: float = 25.0, drop: float = 0.1, noise_px: float = 1.0,
-                n_rallies: int = N_RALLIES) -> Match:
+                n_rallies: int = N_RALLIES, preserve: bool = False) -> Match:
+    """Con `preserve=True` (T-300) las pausas llevan jugadores, saques fallados y distractores y cada rally se
+    refleja según el calendario (`padel.sim_serve_phase`); con False no se consume ningún flujo nuevo."""
     rng = np.random.default_rng([26, m])
     rng_uv = np.random.default_rng([26, m, 7])  # posiciones de las detecciones falsas (aparte: no mueve `rng`)
     cam = Camera.default()
@@ -133,17 +143,118 @@ def build_match(m: int, fps: float = 25.0, drop: float = 0.1, noise_px: float = 
         pause()
     t = np.arange(f0) / fps
     players = {p: np.concatenate([d[p] for d in pl_parts]) for p in ("P1", "P2", "P3", "P4")}
-    return Match(m=m, fps=fps, cam=cam, t=t, seen=np.concatenate(seen_parts), uv=np.concatenate(uv_parts),
-                 players_xy=players, events=events, truth=truth, pauses=pauses)
+    match = Match(m=m, fps=fps, cam=cam, t=t, seen=np.concatenate(seen_parts), uv=np.concatenate(uv_parts),
+                  players_xy=players, events=events, truth=truth, pauses=pauses)
+    if preserve:
+        rallies = [_rally(10 * m + j, fps, drop, noise_px) for j in range(n_rallies)]
+        _add_serve_phase(match, rallies, drop, noise_px)
+    return match
 
 
-def degrade(match: Match, rep: int) -> tuple[list[BallEvent], np.ndarray]:
+_NAMES = ("P1", "P2", "P3", "P4")
+
+
+def _add_serve_phase(match: Match, rallies: list[Rally], drop: float, noise_px: float) -> None:
+    """Refleja cada rally según el calendario y rellena las pausas (en el sitio)."""
+    m, fps = match.m, match.fps
+    slots = phase.calendar(len(rallies), np.random.default_rng([26, m, 299]))
+    xy = np.stack([match.players_xy[p] for p in _NAMES], axis=1)
+    events: list[BallEvent] = []
+    truth: list[RallyTruth] = []
+    end_xy: np.ndarray | None = None
+    for k, (a, b) in enumerate(match.pauses):
+        rng = np.random.default_rng([26, m, 300 + k])
+        slot = slots[k] if k < len(rallies) else None
+        if slot is not None:
+            r, tr = rallies[k], match.truth[k]
+            end = match.pauses[k + 1][0]
+            first = match.events[tr.first_ev]
+            flip_y = ("near" if first.court_xy[1] < 10.0 else "far") != slot.half
+            flip_x = ("left" if first.court_xy[0] < 5.0 else "right") != slot.side
+            match.transforms.append((flip_x, flip_y))
+            if flip_x or flip_y:
+                xy[b:end] = phase.reflect_xy(xy[b:end], flip_x, flip_y)
+                _reproject(match, r, slice(b, end), flip_x, flip_y)
+            p0, server = xy[b].copy(), _NAMES.index(first.player)
+        else:
+            p0 = server = None
+        if end_xy is None:
+            start = np.array([phase._random_in(rng, y) for y in p0[:, 1]])
+        else:
+            start = end_xy if p0 is None else phase.match_ends(end_xy, p0, slot.change)
+        fault = slot is not None and rng.random() < phase.P_FAULT
+        d1 = slot is not None and rng.random() < phase.P_D1
+        d2 = slot is not None and rng.random() < phase.P_D2
+        plan = phase.plan_pause(rng, fps, b - a, start, p0, server, fault, d1, d2)
+        xy[a:b] = plan.players
+        _pause_ball(match, rng, plan, a, drop, noise_px)
+        base = a / fps
+        for kind in plan.skipped:
+            match.skipped[kind] = match.skipped.get(kind, 0) + 1
+        match.distractors += [(kind, base + t0, base + t1) for kind, t0, t1 in plan.distractors]
+        if slot is not None and slot.change:
+            match.distractors.append(("D3", base, b / fps))
+        fault_t = None if plan.fault_t is None else base + plan.fault_t
+        for t_rel, kind, pxy in sorted(plan.events):
+            t_abs = base + t_rel
+            if kind == "hit":
+                match.serve_events.append(len(events))
+            events.append(BallEvent(frame_idx=round(t_abs * fps), t=t_abs, kind=kind, uv=(float("nan"),) * 2,
+                                    court_xy=pxy, player=_NAMES[server] if kind == "hit" else None))
+        if slot is None:
+            break
+        offset = len(events) - tr.first_ev
+        for e in match.events[tr.first_ev : tr.last_ev + 1]:
+            cxy = tuple(float(c) for c in phase.reflect_xy(e.court_xy, flip_x, flip_y))
+            events.append(replace(e, court_xy=cxy, wall=phase.reflect_wall(e.wall, flip_x, flip_y)))
+        truth.append(replace(tr, last_hit=tr.last_hit + offset, first_ev=tr.first_ev + offset,
+                             end_ev=None if tr.end_ev is None else tr.end_ev + offset,
+                             last_ev=tr.last_ev + offset))
+        server_xy = events[truth[-1].first_ev].court_xy
+        side = "left" if server_xy[0] < 5.0 else "right"
+        if fault_t is not None:
+            match.serves.append(phase.ServeTruth(fault_t, round(fault_t * fps), slot.half, side, "first_fault",
+                                                 k, server_xy))
+        match.serve_events.append(truth[-1].first_ev)
+        match.serves.append(phase.ServeTruth(tr.t0, round(tr.t0 * fps), slot.half, side,
+                                             "first" if fault_t is None else "second", k, server_xy))
+        end_xy = xy[end - 1].copy()
+    match.events, match.truth = events, truth
+    match.players_xy = {p: xy[:, i].copy() for i, p in enumerate(_NAMES)}
+
+
+def _reproject(match: Match, r: Rally, frames: slice, flip_x: bool, flip_y: bool) -> None:
+    """Pelota de imagen del rally reflejado: nueva proyección más el mismo residuo de ruido de cada fotograma."""
+    old, _ = phase.project_ball(match.cam, r.ball_xyz)
+    new, visible = phase.project_ball(match.cam, phase.reflect_xy(r.ball_xyz, flip_x, flip_y))
+    uv = new + (match.uv[frames] - old)
+    seen = match.seen[frames] & visible
+    seen &= (uv[:, 0] >= 0) & (uv[:, 0] < match.cam.width) & (uv[:, 1] >= 0) & (uv[:, 1] < match.cam.height)
+    match.seen[frames] = seen
+    match.uv[frames] = np.where(seen[:, None], uv, np.nan)
+
+
+def _pause_ball(match: Match, rng: np.random.Generator, plan, a: int, drop: float, noise_px: float) -> None:
+    """Pone en `seen`/`uv` la pelota de botes previos y saques fallados de una pausa."""
+    if not plan.ball:
+        return
+    idx = np.array(sorted(plan.ball))
+    uv, visible = phase.project_ball(match.cam, np.array([plan.ball[i] for i in idx]))
+    uv = uv + rng.normal(0.0, noise_px, uv.shape)
+    ok = visible & (rng.random(len(idx)) >= drop)
+    ok &= (uv[:, 0] >= 0) & (uv[:, 0] < match.cam.width) & (uv[:, 1] >= 0) & (uv[:, 1] < match.cam.height)
+    match.seen[a + idx] = ok
+    match.uv[a + idx] = np.where(ok[:, None], uv, np.nan)
+
+
+def degrade(match: Match, rep: int, drop_serves: bool = False) -> tuple[list[BallEvent], np.ndarray]:
     """Eventos degradados como los de un detector real y máscara (por índice de `match.events`) de los
     conservados. Golpes (salvo el saque) quitados con p = 0,1; botes y paredes con p = 0,2; el resto
     desplazado ±2 fotogramas; un golpe falso por partido en una pausa."""
     rng = np.random.default_rng([26, match.m, 1000 + rep])
     n = len(match.events)
-    serves = {tr.first_ev for tr in match.truth}
+    # con la fase previa al saque (T-300) también los golpes fallados; `drop_serves=True` los quita como a otro golpe
+    serves = set() if drop_serves else {tr.first_ev for tr in match.truth} | set(match.serve_events)
     p_drop = np.array([0.0 if i in serves else (P_DROP_HIT if e.kind == "hit" else P_DROP_OTHER)
                        for i, e in enumerate(match.events)])
     kept = rng.random(n) >= p_drop
