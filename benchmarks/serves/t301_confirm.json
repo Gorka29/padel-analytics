@@ -1,0 +1,48 @@
+{
+  "schema": "padel.serve_points_confirm/1",
+  "passed": true,
+  "figures": {
+    "25": {
+      "SC1 recall": 0.9984999999999999,
+      "SC1 precision": 0.9995,
+      "SC1 inicio": 0.9964999999999999,
+      "SC2 partidos": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "SC4 fin": 0.9040000000000001,
+      "SC4 ganador ok": 0.8705,
+      "SC4 ganador mal": 0.034,
+      "SC4 ganador desconocido": 0.0955,
+      "SC5 fin con hueco": 0.8374685581560476,
+      "SC6 fin sin saque siguiente": 0.9025435111091177,
+      "SC7 unir todo en SC6": 0.0,
+      "SC7 primer fragmento en SC5": 0.0,
+      "fin sin pelota": 0.6335
+    },
+    "30": {
+      "SC1 recall": 0.9975000000000002,
+      "SC1 precision": 0.9994987468671679,
+      "SC1 inicio": 0.9964999999999999,
+      "SC2 partidos": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "SC4 fin": 0.9105000000000001,
+      "SC4 ganador ok": 0.8724999999999999,
+      "SC4 ganador mal": 0.0385,
+      "SC4 ganador desconocido": 0.089,
+      "SC5 fin con hueco": 0.8364650903136546,
+      "SC6 fin sin saque siguiente": 0.9185471968690404,
+      "SC7 unir todo en SC6": 0.001142857142857143,
+      "SC7 primer fragmento en SC5": 0.0,
+      "fin sin pelota": 0.658
+    }
+  }
+}
