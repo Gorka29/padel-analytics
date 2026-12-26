@@ -150,14 +150,10 @@ def _match(marks: list[PointMark], emissions: list[list[float]], tol_s: float) -
     return match
 
 
-def score_points(marks: list[PointMark], emissions: list[list[float]], cut_s: float, tol_s: float,
-                 tol_info_s: float, fp_margin_s: float, tramo: str) -> dict[str, Any]:
-    """Puntuación por punto (D9): una marca por punto, una emisión por punto, uno a uno el saque más cercano a
-    ≤ `tol_s`.
-
-    `tramo="fit"`: marcas con `inicio ≤ cut_s` contra las emisiones con todos sus saques ≤ `cut_s` (lo posterior al
-    corte no interviene). `tramo="measure"`: el emparejado es sobre todo el vídeo y se cuentan las marcas con
-    `inicio > cut_s`; FP = emisiones sin marca con algún saque en `(cut_s, T_fin + fp_margin_s]`."""
+def _split(marks: list[PointMark], emissions: list[list[float]], cut_s: float, tol_s: float, fp_margin_s: float,
+           tramo: str) -> tuple[list[PointMark], list[list[float]], dict[int, int], list[int], list[int]]:
+    """Selección de la puntuación (ver `score_points`): marcas y emisiones que intervienen, emparejado marca →
+    emisión, índices de las marcas que cuentan e índices de las emisiones FP."""
     if tramo == "fit":
         marks = [m for m in marks if m.inicio <= cut_s]
         emissions = [e for e in emissions if max(e) <= cut_s]
@@ -171,6 +167,18 @@ def score_points(marks: list[PointMark], emissions: list[list[float]], cut_s: fl
     else:
         end = max((m.fin for m in marks), default=cut_s) + fp_margin_s
         false_pos = [j for j, e in enumerate(emissions) if j not in used and any(cut_s < t <= end for t in e)]
+    return marks, emissions, match, counted, false_pos
+
+
+def score_points(marks: list[PointMark], emissions: list[list[float]], cut_s: float, tol_s: float,
+                 tol_info_s: float, fp_margin_s: float, tramo: str) -> dict[str, Any]:
+    """Puntuación por punto (D9): una marca por punto, una emisión por punto, uno a uno el saque más cercano a
+    ≤ `tol_s`.
+
+    `tramo="fit"`: marcas con `inicio ≤ cut_s` contra las emisiones con todos sus saques ≤ `cut_s` (lo posterior al
+    corte no interviene). `tramo="measure"`: el emparejado es sobre todo el vídeo y se cuentan las marcas con
+    `inicio > cut_s`; FP = emisiones sin marca con algún saque en `(cut_s, T_fin + fp_margin_s]`."""
+    marks, emissions, match, counted, false_pos = _split(marks, emissions, cut_s, tol_s, fp_margin_s, tramo)
     offsets, by_order = [], [0, 0]
     for i in counted:
         if i not in match:

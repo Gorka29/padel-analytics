@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
+import serve_detect_scenarios as sc
 
 from padel.analytics.serves import (
     NO_DATA_REASONS,
     Serve,
     ServeParams,
     ServeResult,
+    ServeTrace,
     _number,
+    _player_candidates,
     detect_serves,
     feet_from_frames,
+    player_tracks,
+    serves_from_tracks,
 )
+from padel.bench.serve_marks import PointMark
+from padel.bench.serves_real import Inputs, emissions_of, load_config, profile_params, score_points
+from padel.bench.serves_study import classify, summarize
 from padel.court import CourtCalibration
 from padel.sim import Camera, make_frames
 from padel.tracking.ball import BallEvent
@@ -39,6 +49,84 @@ def scene(dur_s: float = 8.0, t_hit: float = 4.0, movers=(0, 1, 2, 3), speed: fl
 
 def ev(t: float, kind: str, xy) -> BallEvent:
     return BallEvent(frame_idx=round(t * FPS), t=t, kind=kind, uv=(np.nan, np.nan), court_xy=tuple(xy))
+
+
+# ----------------------------------------------------------------------------------- T-302 SC1 (salida fijada)
+ROOT = Path(__file__).resolve().parents[1]
+# SHA-256 de los `to_dict()` de los partidos 0–9 × `rep` 0–4, calculados con el código anterior a T-302
+T302_SHA = {
+    ("sim", True): "b60c1b37f4da03886bf31d0ace45cb972a26cee0400aa88b2d0e99d0ab0302fb",
+    ("sim", False): "e8c56c7aa3756e32c121a62b1c0b4bf4f0c0483047ab2abe8e89c8cf85c86a4a",
+    ("perfil", True): "4c017acd6d274a3783fd81a03bfa8dd14b261021fc17ebb55c0719b06d21ddf2",
+    ("perfil", False): "51e7ba1f3b16f26336ea03cd2c697f9364ceb071ab4841e0679322d4fb9e3c7e",
+}
+
+
+def _t302_combos() -> dict:
+    profile = profile_params(load_config(ROOT / "benchmarks/serves/t300.json"))
+    return {(name, ball): p for name, p in (("sim", ServeParams()), ("perfil", profile)) for ball in (True, False)}
+
+
+def _t302_runs():
+    """(partido, rep, tracks, eventos) del escenario de T-300, con los jugadores preparados una sola vez."""
+    for m in range(10):
+        mt = sc.match(m, 25.0)
+        for rep in range(5):
+            tracks = player_tracks(mt.t, sc.observe_players(m, 25.0, rep))  # la limpieza es la misma en ambos perfiles
+            yield mt, rep, tracks, sc.degraded(m, 25.0, rep)
+
+
+def _t302_check_trace(t, tracks, result, trace, params):
+    """SC2: la traza cuadra con la salida."""
+    kept = [(e.t, e.role) for e in trace.emitted if e.role is not None]
+    assert kept == [(s.t, s.kind) for s in result.serves]
+    assert [r.t_p for r in trace.runs if r.t_p is not None] == [c.t for c in _player_candidates(t, tracks, params)]
+    # el código no cuenta como rechazados los golpes lejanos de D5.2
+    vetoes = sum(a.stop == "vista" or (a.stop == "golpes" and a.rule != 2) for a in trace.attempts)
+    assert vetoes + sum(e.role is None for e in trace.emitted) == result.rejected
+    assert sum(a.stop == "emitido" for a in trace.attempts) == sum(e.attempt is not None for e in trace.emitted)
+    assert trace.armed.shape == t.shape and all(trace.armed[r.i0] and trace.armed[r.i] for r in trace.runs)
+
+
+def _t302_marks(mt) -> list[PointMark]:
+    """Marcas de simulación: una por punto, `inicio` = su primer saque y `fin` = el final del rally."""
+    starts: dict[int, float] = {}
+    for s in mt.serves:
+        starts.setdefault(s.point, s.t)
+    return [PointMark(k + 1, starts[k], mt.truth[k].t_end, "cercana", "", "", "") for k in sorted(starts)]
+
+
+def _t302_check_study(mt, tracks, events, params, marks, result):
+    """SC11: las causas suman los FN de `score_points` y regla × contexto los FP, con una causa por caso."""
+    data = Inputs(mt.t, np.arange(len(mt.t)), None, events, mt.seen if events is not None else None)
+    cases = classify(data, params, marks, events is not None, -1.0, 1.0, 1.0, "measure", tracks)
+    score = score_points(marks, emissions_of(result), -1.0, 1.0, 0.5, 1.0, "measure")
+    assert (len(cases["fn"]), len(cases["fp"])) == (score["fn"], score["fp"])
+    out = summarize(cases)
+    assert out["unexplained"]["fn_otra"] == 0 and sum(v["num"] for v in out["fn_causes"].values()) == score["fn"]
+    assert sum(c["num"] for row in out["fp_rule_context"].values() for c in row.values()) == score["fp"]
+    return score["fn"], score["fp"]
+
+
+def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
+    """SC1, SC2 y SC11 comparten partidos: una sola función, o cada proceso los genera otra vez."""
+    combos = _t302_combos()
+    digests = {key: hashlib.sha256() for key in combos}
+    total = np.zeros(2, int)
+    for mt, _, tracks, events in _t302_runs():
+        marks = _t302_marks(mt)
+        for key, params in combos.items():
+            ball = key[1]
+            args = (mt.t, tracks, events if ball else None, mt.seen if ball else None, params)
+            result = serves_from_tracks(*args)
+            digests[key].update(json.dumps(result.to_dict(), sort_keys=True).encode())
+            trace = ServeTrace()
+            traced = serves_from_tracks(*args, trace=trace)
+            assert json.dumps(traced.to_dict(), sort_keys=True) == json.dumps(result.to_dict(), sort_keys=True)
+            _t302_check_trace(mt.t, tracks, traced, trace, params)
+            total += _t302_check_study(mt, tracks, events if ball else None, params, marks, result)
+    assert {key: d.hexdigest() for key, d in digests.items()} == T302_SHA
+    assert total.min() > 0  # el escenario no está vacío: el perfil, sin calibrar para la simulación, da FN y FP
 
 
 # ------------------------------------------------------------------------------------------------- entrada
