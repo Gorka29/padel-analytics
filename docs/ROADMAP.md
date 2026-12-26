@@ -3756,9 +3756,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Actualización (PO, 2026-12-25, dicho por el usuario en el chat):** el usuario terminó de marcar el partido entero; el
   fichero tiene 92 puntos completos, de 0:00 a 29:56. No cambia ningún criterio ni umbral: cada medida sigue dando el
   número de marcas que usa, su tramo y el SHA-256 del fichero que lea.
-  **Pendiente de confirmar por el usuario:** si, en un punto con dos saques, «inicio» es el primero o el segundo. La hoja
-  de T-294 dice que el segundo (`docs/designs/T-294.md`, D6), pero es otro fichero y nadie ha confirmado que esa regla
-  valga aquí. Nadie la deduce del fichero. No bloquea: T-300 (f) y T-301 (b) se puntúan igual con las dos respuestas.
+  **Pendiente de confirmar: respondido (usuario en el chat, 2026-12-26).** A la pregunta de si, en un punto con primer y
+  segundo saque, marca como inicio el primero o el segundo, respondió «El primero». La hoja de T-294 dice lo contrario, el
+  segundo (`docs/designs/T-294.md`, D6), pero es otro fichero y esa regla no vale aquí. T-300 (f) y T-301 (b) no cambian:
+  se puntúan igual con las dos respuestas.
   **Instante «inicio» (PO, 2026-12-26, dicho por el usuario en el chat):** a la pregunta de qué instante marcó como inicio
   del punto (el golpe del saque, el bote o el gesto de sacar) y si es el mismo que en la final masculina, respondió «el
   gesto de sacare»: «inicio» = el gesto de sacar. No hay otra confirmación explícita de que sea igual en `FinalM_1` más
@@ -4004,7 +4005,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       fuera de alcance), así que `emitido_lejos` no tiene por qué bajar; el diario lo dice al comparar antes y después.
     - El movimiento propio del sacador que admite la regla (1) coincide en el tiempo con el instante marcado. El TL lo
       tiene en cuenta al escribir la regla, que sigue eligiéndose sólo con la simulación y el tramo de ajuste de `FinalM_1`.
-    Sigue pendiente, como en «Marcas del usuario», qué saque marca como «inicio» en un punto con dos saques.
+    **En un punto con dos saques, «inicio» es el primero** (usuario en el chat, 2026-12-26: «El primero»; detalle en
+    «Marcas del usuario»). No cambia la puntuación de (e): una emisión casa por su saque más cercano a la marca (D9 de
+    `docs/designs/T-300.md`). Al leerla: si el detector sólo emite el segundo saque y cae a > 1,0 s de la marca, sale un
+    FN y, si no casa con otra marca, también un FP, aunque ese segundo saque sea real.
     Criterio (umbrales fijados por el PO sin haber medido):
     (a) **Tests con `padel.sim`** (verdad exacta, deterministas, < 20 s en el gate). Por cada regla nueva, un caso
     construido que con las reglas de hoy sale FN, con causa «quietud» del sacador (regla 1) o de un restador (regla 2)
