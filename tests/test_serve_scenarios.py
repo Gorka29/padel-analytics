@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from rally_scenarios import build_match
-from serve_scenarios import detect, evaluate_serves, match, observe_players, pair_up
+from serve_detect_scenarios import detect, evaluate_serves, match, observe_players, pair_up
 from sim_hashes import all_digests
 
 from padel.analytics.serves import Serve, detect_serves
