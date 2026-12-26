@@ -15,7 +15,7 @@ from concurrent.futures import Executor
 from dataclasses import replace
 
 import numpy as np
-from rally_scenarios import SIDES_SIM, Match
+from rally_scenarios import SIDES_SIM, Match, _rally
 from serve_detect_scenarios import degraded, match, observe_players
 
 from padel.analytics.serve_points import ServePointParams, points_from_serves
@@ -97,19 +97,43 @@ def case(m: int, fps: float, rep: int, variants: tuple[str, ...]) -> tuple:
     return mt, tracks, out
 
 
+def split_faults(mt: Match, truth: list[PointMark], emitted: list[EmittedPoint]) -> int:
+    """SC2: puntos con primer saque fallado que solapan con dos o más emitidos."""
+    faulted = {x.point for x in mt.serves if x.kind == "first_fault"}
+    return sum(sum(min(m.fin, p.end) > max(m.inicio, p.start) for p in emitted) >= 2
+               for k, m in enumerate(truth) if k in faulted)
+
+
+def _emitted(mt: Match, tracks, data: tuple, params: ServePointParams) -> list[EmittedPoint]:
+    serves, events, seen, _ = data
+    result = points_from_serves(serves, mt.t, tracks, events, seen, SIDES_SIM, params)
+    return [EmittedPoint(p.point.start, p.point.end, p.serve_times, p.point.loser_half) for p in result.points]
+
+
+def split_job(args: tuple[int, float, list[ServePointParams]]) -> list[list[int]]:
+    """SC2 de un partido: `[por parámetros][por rep]`. Vacía las cachés al acabar (son 130 partidos a dos fps)."""
+    m, fps, params = args
+    out: list[list[int]] = [[] for _ in params]
+    for rep in REPS:
+        mt, tracks, data = case(m, fps, rep, ("clean",))
+        truth = truth_points(mt)
+        for row, p in zip(out, params):
+            row.append(split_faults(mt, truth, _emitted(mt, tracks, data["clean"], p)))
+    for cached in (match, observe_players, degraded, _rally):
+        cached.cache_clear()
+    return out
+
+
 def evaluate_case(mt: Match, tracks, data: tuple, params: ServePointParams) -> dict[str, int]:
     """Recuentos de un partido y una `rep` para una variante."""
-    serves, events, seen, affected = data
-    result = points_from_serves(serves, mt.t, tracks, events, seen, SIDES_SIM, params)
-    emitted = [EmittedPoint(p.point.start, p.point.end, p.serve_times, p.point.loser_half) for p in result.points]
+    affected = data[3]
+    emitted = _emitted(mt, tracks, data, params)
     truth = truth_points(mt)
     s = score_points(truth, emitted, cut_s=-np.inf, tol_s=1.0, fp_margin_s=np.inf)
     assign = assign_points([(m.inicio, m.fin) for m in truth], [(p.start, p.end) for p in emitted])
-    faulted = {x.point for x in mt.serves if x.kind == "first_fault"}
     c = {"n": len(truth), "emitted": s["emitted"], "tp": s["tp"], "fp": s["fp"], "affected": len(affected),
          "end_ok": 0, "start_ok": 0, "winner_ok": 0, "winner_wrong": 0, "winner_unknown": 0,
-         "split": sum(sum(min(m.fin, p.end) > max(m.inicio, p.start) for p in emitted) >= 2
-                      for k, m in enumerate(truth) if k in faulted)}
+         "split": split_faults(mt, truth, emitted)}
     seen_points: set[int] = set()
     for k, (m, j) in enumerate(zip(truth, assign)):
         point = None if j is None else emitted[j]
