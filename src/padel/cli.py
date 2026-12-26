@@ -2,6 +2,7 @@
 `padel calib` (T-034).
 
     padel analyze DETECTIONS.jsonl[.gz] --calib calib.json --out DIR                              (T-033)
+                  [--points-from {rallies,serves} [--points-params params.json]]                  (T-301)
     Etapa analyze (CPU, sin vídeo, sin OpenCV ni torch): lee `detections.jsonl` (T-029) y `calib.json` y escribe
     `DIR/report.json` (esquema de T-015), `DIR/report.md` y `DIR/analyze_params.json` (los parámetros de la cadena
     que el esquema no admite, con el SHA-256 de las entradas). La cadena (docs/designs/T-033.md): tracker de
@@ -9,6 +10,11 @@
     con `k1 != 0` quita la distorsión una sola vez (T-270). Misma entrada, mismos bytes. Código: 0 bien (con o sin
     avisos en stderr); 2 error de entrada o del análisis (fichero inexistente, mal formado o cortado, calibración
     ilegible o de otra resolución; no se escribe nada); 1 fallo al escribir (no queda nada de esta ejecución).
+    `--points-from` elige de dónde salen los puntos del informe: `rallies` (por defecto) o `serves` (desde los
+    saques, T-301), que escribe además `DIR/serve_points.json`. `--points-params` (JSON con `serve_params` y
+    `serve_point_params`, las dos opcionales) sólo se admite con `serves`; si no, código 2. Una ejecución sin
+    `--points-from serves` que acaba bien BORRA, con aviso, el `serve_points.json` que hubiera en `DIR`, porque no
+    corresponde al informe nuevo; si la entrada o el análisis fallan (código 2), sigue ahí.
 
     padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
     padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png] [--distortion]
@@ -543,7 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     an.add_argument("--calib", required=True, help="calib.json (padel calib fit)")
     an.add_argument("--out", required=True, help="directorio de salida (se crea si falta)")
     an.add_argument("--points-from", choices=("rallies", "serves"), default="rallies",
-                    help="puntos desde los rallies (por defecto) o desde los saques (T-301; añade serve_points.json)")
+                    help="puntos desde los rallies (por defecto) o desde los saques (T-301; añade serve_points.json). "
+                         "Sin serves, borra el serve_points.json que hubiera en --out")
     an.add_argument("--points-params", help='sólo con serves: JSON {"serve_params": …, "serve_point_params": …}')
     an.set_defaults(func=_analyze)
     a = p.parse_args(argv)
