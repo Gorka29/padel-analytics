@@ -2,16 +2,44 @@
 
 from __future__ import annotations
 
-import numpy as np
+import json
 
-from padel.analytics.serves import feet_from_frames
+import numpy as np
+import pytest
+
+from padel.analytics.serves import (
+    NO_DATA_REASONS,
+    ServeParams,
+    ServeResult,
+    detect_serves,
+    feet_from_frames,
+)
 from padel.court import CourtCalibration
 from padel.sim import Camera, make_frames
+from padel.tracking.ball import BallEvent
 
 CAM = Camera.default()
 CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
+FPS = 25.0
+# sacador, compañero y restadores: saca la mitad cercana
+P0 = np.array([[7.0, 1.5], [2.5, 7.0], [2.5, 18.0], [7.5, 18.0]])
 
 
+def scene(dur_s: float = 8.0, t_hit: float = 4.0, movers=(0, 1, 2, 3), speed: float = 3.0):
+    """Quietos en `P0` y, desde `t_hit` + 0,2 s, los de `movers` se desplazan `speed` m/s hacia la red."""
+    t = np.arange(round(dur_s * FPS)) / FPS
+    feet = np.repeat(P0[None], len(t), axis=0)
+    go = np.clip(t - t_hit - 0.2, 0.0, 1.5) * speed
+    for i in movers:
+        feet[:, i, 1] += go * (1.0 if P0[i, 1] < 10 else -1.0)
+    return t, feet
+
+
+def ev(t: float, kind: str, xy) -> BallEvent:
+    return BallEvent(frame_idx=round(t * FPS), t=t, kind=kind, uv=(np.nan, np.nan), court_xy=tuple(xy))
+
+
+# ------------------------------------------------------------------------------------------------- entrada
 def test_feet_from_frames_da_los_pies_en_pista_con_huecos_nan():
     xy = {"P1": np.array([[2.0, 1.5], [2.0, 1.5]]), "P2": np.array([[7.5, 7.0], [np.nan, np.nan]]),
           "P3": np.array([[2.5, 18.0], [2.5, 18.0]]), "P4": np.array([[7.5, 18.0], [7.5, 18.0]])}
@@ -28,3 +56,115 @@ def test_feet_from_frames_con_quinta_persona_amplia_k():
     xy = {f"P{i}": np.array([[2.0 + i, 3.0 * i]]) for i in range(1, 5)}
     frames = make_frames(CAM, np.array([0.0]), xy, extra_people=[(9.0, 12.0)])
     assert feet_from_frames(frames, CALIB).shape == (1, 5, 2)
+
+
+def test_entradas_no_validas():
+    t, feet = scene()
+    with pytest.raises(ValueError, match="creciente"):
+        detect_serves(t[::-1], feet)
+    with pytest.raises(ValueError, match="feet"):
+        detect_serves(t, feet[:, :3])
+
+
+# ------------------------------------------------------------------------------------------------- jugadores
+def test_formacion_quietud_y_ruptura_dan_un_saque():
+    t, feet = scene()
+    res = detect_serves(t, feet, frame_idx=np.arange(len(t)) + 100)
+    assert res.status == "ok" and res.reason is None and len(res.serves) == 1
+    s = res.serves[0]
+    assert abs(s.t - 4.0) <= 0.5 and s.frame == 100 + int(np.argmin(np.abs(t - s.t)))
+    assert (s.half, s.side, s.kind, s.point, s.evidence) == ("near", "right", "first", 0, "players")
+    assert 0.0 <= s.confidence <= 1.0
+    np.testing.assert_allclose(s.server_xy, P0[0], atol=0.05)
+
+
+def test_un_solo_jugador_que_se_va_no_es_saque():
+    t, feet = scene(movers=(0,))
+    res = detect_serves(t, feet)
+    assert res.status == "ok" and res.serves == []
+
+
+def test_sin_formacion_no_se_arma():
+    t, feet = scene()
+    feet[:, 1] += [0.0, -5.5]  # el compañero también al fondo
+    assert detect_serves(t, feet).serves == []
+
+
+# ------------------------------------------------------------------------------------------------- pelota
+def test_el_golpe_junto_al_sacador_fecha_el_saque():
+    t, feet = scene()
+    res = detect_serves(t, feet, events=[ev(3.9, "hit", (7.1, 1.6))], ball_seen=np.ones(len(t), bool))
+    (s,) = res.serves
+    assert (s.t, s.evidence) == (3.9, "both")
+    assert s.confidence > detect_serves(t, feet).serves[0].confidence
+    far = detect_serves(t, feet, events=[ev(3.9, "hit", (2.0, 1.6))])  # golpe lejos del sacador
+    assert far.serves[0].evidence == "players"
+
+
+def test_sin_pelota_vista_despues_el_candidato_de_jugadores_se_descarta():
+    t, feet = scene()
+    res = detect_serves(t, feet, events=[], ball_seen=np.zeros(len(t), bool))
+    assert res.serves == [] and res.rejected == 1
+
+
+def test_solo_pelota_emite_unicamente_sin_jugadores():
+    t, feet = scene()
+    events = [ev(3.3, "bounce", (7.3, 1.8)), ev(4.0, "hit", (7.0, 1.5))]
+    lost = feet.copy()
+    lost[(t >= 1.0) & (t <= 6.0)] = np.nan
+    (s,) = detect_serves(t, lost, events=events).serves
+    assert (s.t, s.evidence, s.half, s.side) == (4.0, "ball", "near", "right")
+    (s,) = detect_serves(t, None, events=events).serves
+    assert s.evidence == "ball"
+    feet[:, 1] += [0.0, -5.5]  # con jugadores (sin formación) la pelota sola no emite
+    assert detect_serves(t, feet, events=events).serves == []
+
+
+def test_segundo_saque_por_posicion_hueco_y_sin_resto():
+    t = np.arange(round(20 * FPS)) / FPS
+    events = [ev(2.3, "bounce", (7.3, 1.8)), ev(3.0, "hit", (7.0, 1.5)), ev(9.3, "bounce", (7.3, 1.8)),
+              ev(10.0, "hit", (7.0, 1.5))]
+    a, b = detect_serves(t, None, events=events).serves
+    assert (a.kind, b.kind, a.point, b.point) == ("first_fault", "second", 0, 0)
+    rest = events[:2] + [ev(4.0, "hit", (3.0, 17.0))] + events[2:]  # hubo resto: punto nuevo
+    a, b = detect_serves(t, None, events=rest).serves
+    assert (a.kind, b.kind, a.point, b.point) == ("first", "first", 0, 1)
+    a, b = detect_serves(t, None, events=events, params=ServeParams(second_max_gap_s=6.0)).serves
+    assert (a.kind, b.kind, b.point) == ("first", "first", 1)
+
+
+# ------------------------------------------------------------------------------------- SC6 y SC7 (salida)
+def test_sc6_salida_determinista_serializable_e_independiente_del_orden():
+    t, feet = scene()
+    events = [ev(3.9, "hit", (7.1, 1.6))]
+    a = detect_serves(t, feet, events=events)
+    text = json.dumps(a.to_dict(), sort_keys=True)
+    assert a.to_dict()["schema"] == "padel.serves/1"
+    assert text == json.dumps(detect_serves(t, feet, events=events).to_dict(), sort_keys=True)
+    assert text == json.dumps(ServeResult.from_dict(json.loads(text)).to_dict(), sort_keys=True)
+    rng = np.random.default_rng(0)
+    shuffled = np.stack([f[rng.permutation(4)] for f in feet])
+    assert text == json.dumps(detect_serves(t, shuffled, events=events).to_dict(), sort_keys=True)
+
+
+def test_sc7_sin_datos_con_motivo_y_nunca_cero_saques():
+    t = np.arange(100) / FPS
+    empty = np.full((100, 4, 2), np.nan)
+    for res, reason in (
+        (detect_serves(t, empty), "no_players_no_ball"),
+        (detect_serves(t, None, events=[]), "no_players_no_ball"),
+        (detect_serves(t[:25], empty[:25]), "no_players_no_ball"),
+        (detect_serves(t[:1], scene()[1][:1]), "too_short"),
+        (detect_serves(t[:10], scene()[1][:10]), "too_short"),
+    ):
+        assert (res.status, res.reason, res.serves) == ("no_data", reason, [])
+        assert reason in NO_DATA_REASONS
+
+
+def test_tramos_sin_datos_declarados():
+    t, feet = scene(dur_s=20.0)
+    feet[(t >= 8.0) & (t < 15.0)] = np.nan
+    res = detect_serves(t, feet)
+    assert len(res.no_data_intervals) == 1
+    np.testing.assert_allclose(res.no_data_intervals[0], (8.0, 14.96), atol=1e-9)
+    assert detect_serves(t, feet, events=[ev(11.0, "bounce", (5, 5))]).no_data_intervals == []

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from rally_scenarios import build_match
+from serve_scenarios import evaluate_serves, match, pair_up
 from sim_hashes import all_digests
 
+from padel.analytics.serves import Serve
 from padel.court import NET_Y
-from padel.sim_serve_phase import calendar
+from padel.sim_serve_phase import ServeTruth, calendar
 
 # SC11: calculadas en `origin/main` (merge fec5df4) ANTES de tocar la simulación, con `tests/sim_hashes.py`.
 _DIGESTS_MAIN = {
@@ -25,9 +29,36 @@ def test_sc11_sin_preserve_la_simulacion_no_cambia():
     assert all_digests() == _DIGESTS_MAIN
 
 
+def test_emparejado_uno_a_uno_el_mas_cercano():
+    # 10,3 está más cerca de 10,4 que de 10,0: la verdad 10,0 se queda con la otra detección a ≤ 0,5 s
+    assert pair_up([10.0, 10.4], [9.7, 10.3], 0.5) == {1: 1, 0: 0}
+    assert pair_up([10.0], [10.6], 0.5) == {}
+    assert pair_up([10.0, 11.0], [10.5], 0.5) == {0: 0}  # empate de |Δt|: la verdad más temprana
+
+
+def test_evaluate_serves_cuenta_clases_puntos_y_fallados():
+    def truth(t, kind, point):
+        return ServeTruth(t, round(t * 25), "near", "left", kind, point, (2.0, 1.0))
+
+    def det(t, kind, point, side="left"):
+        return Serve(t, round(t * 25), "near", side, kind, point, "players", 0.5, (2.0, 1.0))
+
+    mt = SimpleNamespace(serves=[truth(10, "first_fault", 0), truth(16, "second", 0), truth(40, "first", 1),
+                                 truth(70, "first", 2)])
+    res = SimpleNamespace(serves=[det(10.1, "first_fault", 0), det(16.3, "second", 0), det(40.0, "first", 1, "right"),
+                                  det(55.0, "first", 2)])
+    c = evaluate_serves(mt, res)
+    assert (c["ok"], c["det"], c["n"], c["ok_second"], c["det_ok_first"]) == (3, 4, 4, 1, 2)
+    assert (c["faults"], c["faults_ok"], c["double"], c["merged"], c["close"], c["side_ok"]) == (1, 1, 0, 0, 2, 2)
+    split = SimpleNamespace(serves=[det(10.0, "first", 0), det(16.0, "first", 1), det(40.0, "first_fault", 2),
+                                    det(70.0, "second", 2)])
+    c = evaluate_serves(mt, split)
+    assert (c["faults_ok"], c["double"], c["merged"]) == (0, 1, 1)
+
+
 @pytest.fixture(scope="module")
 def matches():
-    return [build_match(m, preserve=True) for m in range(10)]
+    return [match(m) for m in range(10)]
 
 
 def _players(match) -> np.ndarray:
