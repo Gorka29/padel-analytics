@@ -3949,18 +3949,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     saques. Diagnosticar ahí lo gastaría, como pasó con las 57 marcas de `FinalM_1`: si algún día se quiere un segundo
     diagnóstico, va en otro partido. Sólo la fila sin pelota vale en él: el detector provisional de pelota se entrenó con
     `FinalF_1` y las cifras con pelota estarían infladas.
-  **Pendientes de alta (PO, 2026-12-26, decisión del usuario en el chat): arreglar la quietud del detector de saques.**
-  Textual: «Pide al PO una tarea para arreglar la quietud». Sale del estudio de T-302 (PR #265, sin mergear el día del
-  alta; cifras en su diario, «jugadores de las etiquetas, no del detector»): la quietud (D4, `still_speed_ms`) es la
-  primera causa de los saques perdidos, con 12 de 30 FN en la fila (i) del tramo de medir de `FinalM_1` (7 del sacador,
-  4 de un restador y 1 del compañero) y 6 de 18 en la fila (ii) del tramo de ajuste. A esos FN les faltó una mediana de
-  0,39 m/s (33 % del umbral). Son los cambios 2 y 4 de su lista priorizada. Va sin casilla por la misma razón que T-279:
-  le falta la clave de Jira, y este paso no la crea. **Prioridad alta, fuera del sprint 28.** Además de la clave, depende
-  de T-302, que no está mergeada, y su medida a ciegas espera unas marcas del usuario que hoy no existen (ver «Bloqueo»).
-  Cuando tenga clave y T-302 esté en `[x]`, pasa a su línea con casilla y entra la primera del trabajo de CPU en la
-  siguiente ampliación o plan, aunque falten las marcas: (a)–(d) no las necesitan.
-  - **T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte
-    la de los restadores, medido a ciegas en `FinalF_1`** (deps: T-302) #data. CPU pura: ni `pc3080` ni RunPod.
+- [ ] T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte la de los restadores, medido a ciegas en `FinalF_1` (deps: T-302) #data
+    **Alta (PO, 2026-12-26, decisión del usuario en el chat).** Textual: «Pide al PO una tarea para arreglar la
+    quietud». Clave de Jira: SCRUM-181 (creada con autorización del usuario en el chat, 2026-12-26: «Si, créala»).
+    Épica: F2 (SCRUM-8). Sale del estudio de T-302 (PR #265, sin mergear el día del alta; cifras en su diario,
+    «jugadores de las etiquetas, no del detector»): la quietud (D4, `still_speed_ms`) es la primera causa de los saques
+    perdidos, con 12 de 30 FN en la fila (i) del tramo de medir de `FinalM_1` (7 del sacador, 4 de un restador y 1 del
+    compañero) y 6 de 18 en la fila (ii) del tramo de ajuste. A esos FN les faltó una mediana de 0,39 m/s (33 % del
+    umbral). Son los cambios 2 y 4 de su lista priorizada.
+    **Prioridad alta:** entra en el sprint 28 por ampliación, detrás de T-302 y sin pasar por delante de nada en curso.
+    Depende de T-302, que aún no está mergeada: el diseño se empieza cuando T-302 esté en `[x]`, porque necesita su
+    diario y su clasificador de causas. Las partes (a)–(d) no necesitan las marcas de `FinalF_1`; sólo (e) y (f).
+    CPU pura: ni `pc3080` ni RunPod.
     **Leer antes de diseñar:** los párrafos «Marcas del usuario», «Tramos» y «Licencia» de justo encima de la casilla de
     T-300 y, en `docs/progress/T-302.md`, «Cambios propuestos al detector, por prioridad» y «Cómo medirlos a ciegas».
     Obligan a esta tarea y mandan sobre este resumen.
@@ -3976,12 +3976,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     antes de la primera ejecución sobre el tramo de medir de `FinalM_1` o sobre `FinalF_1`; el diario cita ese commit.
     Cada medida real se lanza una vez, con el árbol limpio. Si después de ver una cifra se cambia una regla o un valor,
     el diario lo dice, la medida de `FinalF_1` deja de contar como ciega y no se repite en ese partido.
-    **Bloqueo (2026-12-26): faltan las marcas del usuario de `FinalF_1`.** Hoy no existen. El usuario tiene que marcar el
-    partido entero (45 934 fotogramas a 30 fps, unos 25 min) con su herramienta local, en el formato de «Marcas del
-    usuario» (`n;inicio;fin;ganador;motivo;golpe;nota`), dejarlas en `runs/` de la copia donde se mida y decir en el chat
-    que ha terminado. Para marcarlo necesita el vídeo `2022_BCN_FinalF_1.mp4` en local. Conviene que antes confirme qué
-    instante marca como «inicio» (impacto, bote o gesto) y que marque el mismo que en `FinalM_1`. Si al llegar a (e) no
-    están, la tarea queda `[~]` con ese motivo y se entrega lo hecho.
+    **Bloqueo de (e) y (f) (2026-12-26): el usuario debe completar y confirmar las marcas de `FinalF_1`.** Hay un fichero
+    de marcas suyo empezado en `runs/` de una de las copias, probablemente incompleto; ningún agente lo abre ni lo lee.
+    El usuario tiene que completar el partido entero (45 934 fotogramas a 30 fps, unos 25 min) con su herramienta local,
+    en el formato de «Marcas del usuario» (`n;inicio;fin;ganador;motivo;golpe;nota`), dejarlas en `runs/` de la copia
+    donde se mida y decir en el chat que están completas y con qué ruta. Para marcarlo necesita el vídeo
+    `2022_BCN_FinalF_1.mp4` en local. Conviene que antes confirme qué instante marca como «inicio» (impacto, bote o
+    gesto) y que marque el mismo que en `FinalM_1`. Si al llegar a (e) no ha confirmado que están completas, la tarea
+    queda `[~]` con ese motivo y se entrega lo hecho; un fichero sin esa confirmación no se usa.
     Criterio (umbrales fijados por el PO sin haber medido):
     (a) **Tests con `padel.sim`** (verdad exacta, deterministas, < 20 s en el gate). Por cada regla nueva, un caso
     construido que con las reglas de hoy sale FN, con causa «quietud» del sacador (regla 1) o de un restador (regla 2)
