@@ -3949,6 +3949,76 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     saques. Diagnosticar ahí lo gastaría, como pasó con las 57 marcas de `FinalM_1`: si algún día se quiere un segundo
     diagnóstico, va en otro partido. Sólo la fila sin pelota vale en él: el detector provisional de pelota se entrenó con
     `FinalF_1` y las cifras con pelota estarían infladas.
+  **Pendientes de alta (PO, 2026-12-26, decisión del usuario en el chat): arreglar la quietud del detector de saques.**
+  Textual: «Pide al PO una tarea para arreglar la quietud». Sale del estudio de T-302 (PR #265, sin mergear el día del
+  alta; cifras en su diario, «jugadores de las etiquetas, no del detector»): la quietud (D4, `still_speed_ms`) es la
+  primera causa de los saques perdidos, con 12 de 30 FN en la fila (i) del tramo de medir de `FinalM_1` (7 del sacador,
+  4 de un restador y 1 del compañero) y 6 de 18 en la fila (ii) del tramo de ajuste. A esos FN les faltó una mediana de
+  0,39 m/s (33 % del umbral). Son los cambios 2 y 4 de su lista priorizada. Va sin casilla por la misma razón que T-279:
+  le falta la clave de Jira, y este paso no la crea. **Prioridad alta, fuera del sprint 28.** Además de la clave, depende
+  de T-302, que no está mergeada, y su medida a ciegas espera unas marcas del usuario que hoy no existen (ver «Bloqueo»).
+  Cuando tenga clave y T-302 esté en `[x]`, pasa a su línea con casilla y entra la primera del trabajo de CPU en la
+  siguiente ampliación o plan, aunque falten las marcas: (a)–(d) no las necesitan.
+  - **T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte
+    la de los restadores, medido a ciegas en `FinalF_1`** (deps: T-302) #data. CPU pura: ni `pc3080` ni RunPod.
+    **Leer antes de diseñar:** los párrafos «Marcas del usuario», «Tramos» y «Licencia» de justo encima de la casilla de
+    T-300 y, en `docs/progress/T-302.md`, «Cambios propuestos al detector, por prioridad» y «Cómo medirlos a ciegas».
+    Obligan a esta tarea y mandan sobre este resumen.
+    **Alcance.** Se cambia sólo la quietud de D4 en `src/padel/analytics/serves.py`, con dos reglas nuevas:
+    (1) la quietud del sacador admite su movimiento propio antes de sacar (cambio 2 de T-302);
+    (2) la quietud de los restadores se juzga aparte de la del sacador, con su propia regla (cambio 4 de T-302).
+    Las dos son hipótesis de T-302, no mecanismos vistos. No se tocan D5, D6, la ruptura, la formación, la calma ni el
+    fechado, ni ningún parámetro que no introduzcan estas dos reglas. Las reglas van tras parámetros nuevos: con los
+    valores que las apagan, la salida es idéntica a la de hoy.
+    **Regla escrita antes de mirar.** El TL escribe en el diseño las dos reglas y sus valores. Los valores se eligen sólo
+    con los partidos 10–19 de la simulación y, en real, con el tramo de ajuste de `FinalM_1` (marcas con «inicio»
+    ≤ 640,0 s). Nunca con el tramo de medir de `FinalM_1` ni con `FinalF_1`. El desarrollador las implementa y hace commit
+    antes de la primera ejecución sobre el tramo de medir de `FinalM_1` o sobre `FinalF_1`; el diario cita ese commit.
+    Cada medida real se lanza una vez, con el árbol limpio. Si después de ver una cifra se cambia una regla o un valor,
+    el diario lo dice, la medida de `FinalF_1` deja de contar como ciega y no se repite en ese partido.
+    **Bloqueo (2026-12-26): faltan las marcas del usuario de `FinalF_1`.** Hoy no existen. El usuario tiene que marcar el
+    partido entero (45 934 fotogramas a 30 fps, unos 25 min) con su herramienta local, en el formato de «Marcas del
+    usuario» (`n;inicio;fin;ganador;motivo;golpe;nota`), dejarlas en `runs/` de la copia donde se mida y decir en el chat
+    que ha terminado. Para marcarlo necesita el vídeo `2022_BCN_FinalF_1.mp4` en local. Conviene que antes confirme qué
+    instante marca como «inicio» (impacto, bote o gesto) y que marque el mismo que en `FinalM_1`. Si al llegar a (e) no
+    están, la tarea queda `[~]` con ese motivo y se entrega lo hecho.
+    Criterio (umbrales fijados por el PO sin haber medido):
+    (a) **Tests con `padel.sim`** (verdad exacta, deterministas, < 20 s en el gate). Por cada regla nueva, un caso
+    construido que con las reglas de hoy sale FN, con causa «quietud» del sacador (regla 1) o de un restador (regla 2)
+    según el clasificador de T-302, y con la regla nueva sale el saque a ≤ 0,5 s del impacto verdadero. Por cada regla,
+    además, un caso límite en el que el movimiento supera lo que la regla admite y el saque sigue sin salir. Otro test fija
+    que con las reglas apagadas la salida no cambia: los SHA-256 de SC1 de T-302 (partidos 0–9 × 5 `rep`, con y sin
+    pelota, con `ServeParams()` y con el perfil de T-300) siguen iguales.
+    (b) **La simulación de T-300 no empeora.** En los partidos 0–9 del escenario de T-300, con las reglas encendidas y
+    los valores del diseño: sólo jugadores (T-300 (a)) y con eventos degradados de T-026 (b) (`rep` 0–4, media de las 5;
+    T-300 (b) y (c)) siguen cumpliendo los umbrales de T-300. Además, ni el recall ni la precisión (todos, primeros y
+    segundos), ni el % de saques a ≤ 0,2 s, ni el % de (c) bajan más de 1 punto porcentual frente a las reglas apagadas.
+    (c) **Datos de `FinalF_1`, sin pelota.** Un `detections.jsonl` con los jugadores de las etiquetas de pose de PT100
+    (`FinalF_1_pose.json`, SHA-256 `8739b17e…dfbef` en `docs/progress/T-132.md`) por la misma ruta que T-294 (b) y (c),
+    sin pelota. Un `calib.json` de su cámara por el método de T-294 (c), con el error de reproyección de las líneas en px
+    y en cm, por mitad. Hoy ningún diario del repo registra estos dos ficheros. Viven en `runs/`, con sus SHA-256 en el
+    diario. La fila con pelota no se calcula en `FinalF_1`: el detector provisional se entrenó con ese partido.
+    (d) **`FinalM_1`, no ciego.** Antes (perfil de T-300 tal cual, `benchmarks/serves/t300.json`) y después (el mismo
+    perfil con las reglas nuevas), en las filas (i) («con detector provisional») y (ii) del tramo de medir y en la (ii)
+    del de ajuste: TP, FP y FN; recall y precisión con su IC95 (Wilson); FN por causa y FP por regla × contexto con el
+    clasificador de T-302. El «antes» reproduce exactamente T-302 (a) y (d) (27/40/30, 32/35/25 y 18/11/18); si no, la
+    tarea se para con `[~]` y la diferencia. Estas cifras se presentan como «no ciegas»: el tramo de medir ya se miró en
+    T-300 y en T-302. Nada se ajusta con ellas.
+    (e) **`FinalF_1`, a ciegas**, sólo con la fila (ii). Se usan todas las marcas del partido, sin tramos, con la
+    puntuación de T-300 (f) (emisiones, uno a uno, ±1,0 s). Antes y después, como en (d): TP, FP y FN; recall y precisión
+    con su IC95; % de saques a ±1 s; FN por causa y FP por regla × contexto con el clasificador de T-302. Aparte, cuántos
+    FN del «antes» casan en el «después» y cuántos FP nuevos aparecen, por contexto. Se da el número de marcas y el
+    SHA-256 de su fichero. Con menos de 30 marcas, las cifras son provisionales y no se aplica (f).
+    (f) **Regla fijada antes de medir.** Las reglas nuevas pasan a estar encendidas por defecto si en (e) el recall sube
+    al menos 5 puntos porcentuales y la precisión no baja más de 2. Si no, quedan tras su parámetro, apagadas, y la tarea
+    se cierra igual con sus cifras: ese «no» no es un fallo de QA. Si se encienden por defecto, T-300 (a)–(c) y T-301 (a)
+    siguen en verde con sus umbrales. Como dato, se dice si en (e) se cumpliría la regla de usable de T-300 (f) (recall y
+    precisión ≥ 90 % y ≥ 80 % a ±1 s).
+    (g) **Licencia e informe**, como en T-300 y T-302: PT100 es `research_only`. Ni el vídeo, ni fotogramas, ni cortes,
+    ni `detections.jsonl`, ni las marcas, ni instantes o casos sueltos van al repo, a un PR o a la nube, y ningún agente
+    los abre ni vuelca: los lee el código. El detalle por caso vive sólo en `runs/T-303/`. En el repo, sólo código, tests,
+    SHA-256 y cifras agregadas, en `docs/progress/T-303.md`. Toda cifra real se presenta con «jugadores de las etiquetas,
+    no del detector».
 - [x] T-264 — Informe rally a rally con un corte de vídeo por rally (ffmpeg) (deps: T-026, T-032)
   **Alta (usuario, 2026-12-16):** idea del competidor Padlab que encaja con una sola cámara fija; CPU pura,
   medible con un vídeo sintético generado con ffmpeg (no con `padel.sim`). El PO puede afinar el criterio en el groom.
