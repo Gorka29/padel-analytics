@@ -3220,24 +3220,38 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Sprint 28 (PO, 2026-12-26): prioridad alta**, entra por ampliación. Sólo toca CI, así que va en paralelo con
   T-303 (y con lo que siga abierto del sprint) y no pasa por delante de nada en curso. Cada corte para el carril unos
   40 min.
-  Origen (hechos observados, 2026-12-26, `.harness/lanes.log` de la copia principal): `test (3.13)` llegó al tope de
-  `timeout-minutes: 40` tres veces sin ningún test fallido: PR #264 hacia las 13:27, PR #265 hacia las 16:00 y PR #266
-  hacia las 21:33. Cada vez el carril relanzó el job y pasó. Los cancelados por un push nuevo (concurrencia) no cuentan.
-  En los jobs que pasaron en el PR #266, `test (3.11)` tardó 13 m 20 s y 16 m 51 s, y `test (3.13)` 16 m 15 s y
-  24 m 27 s: hay mucha variación y 3.13 es más lento. El gate local cuenta 5882 passed y 12 skipped. Desde T-257,
+  Origen (medido en Actions el 2026-12-27 sobre los runs creados desde el 2026-12-24; antes no se ha mirado; horas
+  UTC de creación del run): `test (3.13)` llegó al tope de `timeout-minutes: 40` en el intento 1 de 14 runs, con la
+  anotación «exceeded the maximum execution time» y sin ningún test fallido en el log. Los cancelados por un push nuevo
+  (concurrencia) no cuentan.
+  - **2026-12-26, 10 cortes:** PR #262, 51895829453 (04:19) y 51903151978 (05:29); PR #264, 51927303453 (09:19) y
+    51943186177 (11:46); PR #265, 51960183786 (14:19); PR #266, 51968924422 y 51968930898 (15:34), 51997156256 y
+    51997160392 (19:28); PR #267, 52010775642 (21:24). El tiempo se fue en el paso de tests (unos 39,5 min), que se
+    cortó con el progreso entre el 98 % y el 100 %. Se relanzaron 8: 7 pasaron (uno, 51927303453, en 39 m 43 s) y el de
+    #267 lo canceló un push nuevo. Los dos de las 15:34 no se relanzaron.
+  - **2026-12-24, 4 cortes con otro perfil:** 51499776958 (PR #246), 51515649292 (PR #247), 51577546963 (PR #250) y
+    51657912522 (PR #252). «Instalar ffmpeg» tardó 2 m 43 s, 13 m 19 s, 8 m 25 s y 12 m 47 s (y el paso de tests, de
+    26 a 37 min). Los 4 pasaron al relanzarlos.
+  `test (3.11)` también se acerca al tope: el 2026-12-26 pasó de 36 min en 10 runs, de 36 m 28 s a 37 m 55 s
+  (51903151978, 51924849145, 51927303453, 51936961562, 51943181765, 51993342391, 52010769225, 52010775642, 52014902309
+  y 52021296534), y en 7 de ellos `test (3.13)` pasó en 18-26 min. En otros runs es al revés: en el PR #266, 3.11 tardó
+  13 m 20 s y 16 m 51 s, y 3.13 (relanzado) 16 m 15 s y 24 m 27 s. Hay mucha variación y el problema no es sólo de 3.13.
+  El gate local cuenta 5882 passed y 12 skipped. Desde T-257,
   `pyproject.toml` ya pasa `-n auto --dist worksteal --durations=30` en `addopts`, así que el paso de CI ya corre con
   `pytest-xdist`; cuántos trabajadores salen en el runner no está medido. Hipótesis sin verificar: un test colgado o
-  muy lento según el reparto, la instalación sin caché, pocos trabajadores en el runner o la variabilidad de los runners.
+  muy lento según el reparto, pocos trabajadores en el runner o la variabilidad de los runners. Descartada: la
+  instalación de paquetes de Python sin caché (`ci.yml` usa `cache: pip` e «Instalar» tardó 15-18 s en los 14 cortes).
   El enfoque lo decide el TL en `docs/designs/T-304.md`. Criterio:
   (a) **Diagnóstico** en `docs/progress/T-304.md`, con evidencia: duración de cada paso del job (instalación, tests y
-  demás) en los 3 cortes y en al menos 3 runs que pasaron de `test (3.13)` y de `test (3.11)`, con su número de run; los
+  demás) en todos los cortes listados, en los 10 runs lentos de `test (3.11)` listados y en al menos 3 runs que pasaron
+  de `test (3.13)` y de `test (3.11)`, con su número de run; los
   30 tests más lentos de CI en 3.13 (`--durations`); el número de trabajadores de xdist en el runner, y si alguno de los
   cortes fue un cuelgue. Para destapar cuelgues, un tope por test (p. ej. `pytest-timeout`) que nombre el test colgado
   en vez de dejar correr el job hasta los 40 min. La causa se declara como medida o como hipótesis.
   (b) **Tope fiable.** En al menos 10 runs de CI seguidos con la cabeza final, por job (`test (3.11)` y `test (3.13)`,
   contando los del PR y, si hace falta, relanzamientos con `gh run rerun`): ninguno cancelado por tiempo ni fallido; el
-  peor job completo (de inicio a fin, no sólo el paso de tests) ≤ 20 min, y la mediana ≤ 12 min. Con 10 runs, el peor es
-  la cota del p95 de cada job. La tabla con los 20 tiempos y sus números de run va en el diario.
+  peor job completo (de inicio a fin, no sólo el paso de tests) ≤ 20 min, y la mediana ≤ 12 min. El umbral se
+  aplica al peor de los 10 de cada job, que no es una cota del p95. La tabla con los 20 tiempos y sus números de run va en el diario.
   `timeout-minutes` deja al menos 1,5× de margen sobre ese peor caso (con 40, sobra).
   (c) **El mismo gate.** Mismo recuento en la recogida
   (`pytest --collect-only -q -m "not gpu and not e2e"` antes y después, en 3.11 y 3.13), ningún `skip`, `xfail` ni marca
