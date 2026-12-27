@@ -3958,7 +3958,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (2026-12-26; ruta en T-303). Diagnosticar ahí lo gastaría, como pasó con las 57 marcas de `FinalM_1`: si algún día se quiere un segundo
     diagnóstico, va en otro partido. Sólo la fila sin pelota vale en él: el detector provisional de pelota se entrenó con
     `FinalF_1` y las cifras con pelota estarían infladas.
-- [ ] T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte la de los restadores, medido a ciegas en `FinalF_1` (deps: T-302) #data
+- [x] T-303 — Quietud del detector de saques: admitir el movimiento propio del sacador antes de sacar y juzgar aparte la de los restadores, medido a ciegas en `FinalF_1` (deps: T-302) #data
+    **Hecha (2026-12-27): (f) dice «no».** En `FinalF_1` a ciegas (76 marcas, jugadores de las etiquetas, no del
+    detector; sin pelota) el recall no sube (60,5 → 60,5 %) y la precisión baja 3,3 puntos (45,5 → 42,2 %). Las reglas
+    quedan apagadas y no se crea `benchmarks/serves/t303.json`. Cifras en `docs/progress/T-303.md`.
     **Alta (PO, 2026-12-26, decisión del usuario en el chat).** Textual: «Pide al PO una tarea para arreglar la
     quietud». Clave de Jira: SCRUM-181 (creada con autorización del usuario en el chat, 2026-12-26: «Si, créala»).
     Épica: F2 (SCRUM-8). Sale del estudio de T-302 (PR #265; cifras en su diario,
