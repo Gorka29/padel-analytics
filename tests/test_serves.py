@@ -57,11 +57,14 @@ def ev(t: float, kind: str, xy) -> BallEvent:
 ON = {"server_still_scale": 1.25, "receiver_still_scale": 1.1}  # T-303 D2: los valores del diseño
 
 
-def drift_scene(drift: dict[int, float], movers=(0, 1, 2, 3)):
-    """`scene()` con una deriva lateral constante (m/s) de los jugadores de `drift` hasta 4,2 s (T-303)."""
+def drift_scene(drift: dict[int, float], movers=(0, 1, 2, 3), half: str = "near"):
+    """`scene()` con una deriva lateral constante (m/s) de los jugadores de `drift` hasta 4,2 s (T-303). Con
+    `half="far"`, la escena reflejada en la red: saca la mitad lejana y los papeles no cambian."""
     t, feet = scene(movers=movers)
     for player, speed in drift.items():
         feet[:, player, 0] += speed * np.minimum(t - 4.2, 0.0)
+    if half == "far":
+        feet[:, :, 1] = 20.0 - feet[:, :, 1]
     return t, feet
 
 
@@ -321,19 +324,24 @@ def _off_quiet_case(t, feet) -> tuple[str, str]:
     return case["cause"], case["detail"]
 
 
+HALVES = ("near", "far")  # mitad que saca
+
+
+@pytest.mark.parametrize("half", HALVES)
 @pytest.mark.parametrize(("drift", "role"), [
     ({0: 0.48}, "sacador"),  # SC1: la regla 1 admite hasta 0,50 m/s
     ({2: 0.42}, "restador"),  # SC2: la regla 2 admite hasta 0,44 m/s
     ({2: 0.42, 3: 0.42}, "restador"),
 ])
-def test_t303_sc1_sc2_la_regla_recupera_un_fn_por_quietud(drift, role):
-    t, feet = drift_scene(drift)
+def test_t303_sc1_sc2_la_regla_recupera_un_fn_por_quietud(drift, role, half):
+    t, feet = drift_scene(drift, half=half)
     assert _serve_times(t, feet) == []
     assert _off_quiet_case(t, feet) == ("quietud", role)
-    (serve,) = _serve_times(t, feet, **ON)
-    assert abs(serve - 4.0) <= 0.5
+    (serve,) = detect_serves(t, feet, params=ServeParams(**ON)).serves
+    assert serve.half == half and abs(serve.t - 4.0) <= 0.5
 
 
+@pytest.mark.parametrize("half", HALVES)
 @pytest.mark.parametrize(("drift", "movers"), [
     ({0: 0.55}, (0, 1, 2, 3)),  # SC3: el sacador pasa de 0,50
     ({2: 0.48}, (0, 1, 2, 3)),  # SC3: el restador pasa de 0,44
@@ -341,16 +349,17 @@ def test_t303_sc1_sc2_la_regla_recupera_un_fn_por_quietud(drift, role):
     ({1: 0.42}, (0, 1, 2, 3)),  # SC4: el compañero no tiene margen
     ({0: 0.48}, ()),  # SC4: armar no basta, sin ruptura no hay saque
 ])
-def test_t303_sc3_sc4_mas_de_lo_que_admite_la_regla_no_sale(drift, movers):
-    assert _serve_times(*drift_scene(drift, movers), **ON) == []
+def test_t303_sc3_sc4_mas_de_lo_que_admite_la_regla_no_sale(drift, movers, half):
+    assert _serve_times(*drift_scene(drift, movers, half), **ON) == []
 
 
+@pytest.mark.parametrize("half", HALVES)
 @pytest.mark.parametrize(("rule", "own", "other"), [("server_still_scale", {0: 0.42}, {2: 0.42}),
                                                     ("receiver_still_scale", {2: 0.42}, {0: 0.42})])
-def test_t303_sc5_cada_regla_solo_afecta_a_su_rol(rule, own, other):
+def test_t303_sc5_cada_regla_solo_afecta_a_su_rol(rule, own, other, half):
     params = {rule: ON[rule]}
-    assert len(_serve_times(*drift_scene(own), **params)) == 1
-    assert _serve_times(*drift_scene(other), **params) == []
+    assert len(_serve_times(*drift_scene(own, half=half), **params)) == 1
+    assert _serve_times(*drift_scene(other, half=half), **params) == []
 
 
 def test_t303_sc6_aislado_se_mide_en_segundos():
