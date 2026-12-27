@@ -629,6 +629,19 @@ def test_t304_sc14_doctor_fails_when_venv_lacks_pytest_timeout(tmp_path):
     assert res["venv-timeout"]["status"] == "PASS"
 
 
+def test_t304_sc15_run_gate_drops_padel_shard_and_keeps_the_rest(tmp_path, monkeypatch):
+    """SC15 (T-304): con `PADEL_SHARD` heredado, el gate de entrega corre la suite entera, no un trozo."""
+    def script(code):
+        return [sys.executable, "-c", f"import os, sys; sys.exit({code})"]
+
+    check = "'PADEL_SHARD' in os.environ or os.environ.get('T304_OTRA') != 'sí'"
+    monkeypatch.setenv("PADEL_SHARD", "1/5")
+    monkeypatch.setenv("T304_OTRA", "sí")
+    ship_pr.run_gate({"commands": {"unitTest": script(check), "lint": script(check)}}, tmp_path)
+    with pytest.raises(hl.Refusal):  # control: la orden simulada sí puede negar
+        ship_pr.run_gate({"commands": {"unitTest": script("1"), "lint": script("0")}}, tmp_path)
+
+
 def test_doctor_finds_stale_paths_in_claude_md(tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/A.md").write_text("x")

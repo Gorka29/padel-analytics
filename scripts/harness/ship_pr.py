@@ -16,6 +16,7 @@ sube si ya hay uno abierto. La última línea de la salida es la URL del PR. Sal
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -40,9 +41,11 @@ def check_branch(branch: str | None, task: str | None, cfg: dict) -> None:
 
 
 def run_gate(cfg: dict, root: Path) -> None:
+    # T-304: con `PADEL_SHARD` heredado el gate correría sólo un trozo; la entrega exige la suite entera
+    env = {k: v for k, v in os.environ.items() if k != "PADEL_SHARD"}
     for key in ("unitTest", "lint"):
         cmd = cfg["commands"][key]
-        r = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)
+        r = subprocess.run(cmd, cwd=root, env=env, text=True, capture_output=True, check=False)
         if r.returncode not in (0, 5 if key == "unitTest" else 0):
             tail = (r.stdout + r.stderr).strip().splitlines()[-15:]
             raise hl.Refusal("gate", f"{' '.join(cmd)} en rojo:\n" + "\n".join(tail))
