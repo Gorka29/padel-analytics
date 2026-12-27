@@ -689,18 +689,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. La
   tabla de tiempos por mitad y zona (T-284, dentro de «Jugadores») copia `occupancy.zones_s` tal cual («—» con
   `occupancy` `null`), sin sumar mitades ni zonas, rotulada como partido entero con pausas. El **mapa de juego** (T-305,
-  esquema 1.2: `/play`, `/players/P/play`) es de media pista: el tiempo de la mitad lejana pasa a la cercana girado 180°
-  por celda, `(ix, iy) → (19 − ix, 39 − iy)`, y sólo cuentan, con todo su peso y una sola vez, los fotogramas cuyo `t` está
-  en `[start, end]` de algún punto. El informe declara la fuente (`rallies`, `serves` o `marks`), los puntos y los segundos
-  dentro y fuera; con puntos automáticos, Markdown y página avisan. Sin puntos o sin posición dentro de ellos el mapa es
-  `null` con motivo, nunca ceros ni el del partido entero. No sustituye a `occupancy` ni a `zone_pct`, que siguen siendo
-  del partido entero, y las marcas del usuario no cambian `points` ni los winners ni dejan sus tiempos en la salida. —
-  `src/padel/analytics/report.py`, `report_md.py`, `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284,
-  T-305. — Violación: un espejo simple en vez del giro, tiempo de pausa en el mapa de juego, una fuente de puntos sin
-  declarar o supuesta, una cifra
-  recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
-  donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
-  versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
+  esquema 1.2: `/play`, `/players/P/play`) va plegado en una mitad (20 × 20 celdas): el tiempo de la mitad lejana pasa
+  a la cercana girado 180° por celda, `(ix, iy) → (19 − ix, 39 − iy)`, y sólo cuentan, con todo su peso y una sola
+  vez, los fotogramas cuyo `t` está en `[start, end]` de algún punto. El informe declara la fuente (`rallies`,
+  `serves` o `marks`), los puntos y los segundos dentro y fuera; con puntos automáticos, Markdown y página avisan. Sin
+  puntos o sin posición dentro de ellos el mapa es `null` con motivo, nunca ceros ni el del partido entero. No
+  sustituye a `occupancy` ni a `zone_pct`, que siguen siendo del partido entero, y las marcas del usuario no cambian
+  `points` ni los winners ni dejan sus tiempos en la salida. — `src/padel/analytics/report.py`, `report_md.py`,
+  `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284, T-305. — Violación: un espejo simple en vez
+  del giro, tiempo de pausa en el mapa de juego, una fuente de puntos sin declarar o supuesta, una cifra recalculada o
+  redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0 donde no hay dato,
+  la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una versión soportada
+  que deja de validar, o un Markdown que lee los módulos en vez del JSON.
 - **Perfil acumulado de jugador** — el perfil sólo lee informes de partido JSON que pasan `validate_report` (nunca
   los módulos de estadística) y una correspondencia completa P1–P4 → nombre por partido (falta, sobra o se repite
   un id o un nombre: error, nunca se adivina ni se normaliza un nombre). Copia cada valor del informe tal cual a la
@@ -734,19 +734,23 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
   errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
   nunca se saltan si falta Chromium. **Excepción declarada: vistas gráficas** (T-284, T-305, ADR-036; hoy sólo el mapa
-  de calor de `players.P.play.map.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada valor
-  dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una hoja
-  del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página (`<map-constants>`);
-  un extremo de escala se **elige** entre los valores (comparando), nunca se calcula (suma, media, percentil); JS sólo
-  calcula posiciones de dibujo y colores, que no se enseñan como cifras, con una rampa en la que a más valor el color
-  nunca es más claro; una celda con 0 no se pinta y un `null` sale «No disponibles» con su motivo de `missing`, nunca
-  como un dibujo vacío; el mapa de calor es la media pista que trae el informe (red arriba, fondo abajo, `x = 0` a la
-  izquierda), con una nota que dice que las dos mitades van juntas y giradas, que sólo cuenta el juego y de dónde salen
-  los puntos: el giro y el filtro los hace Python, la página nunca pliega, gira ni refleja. Un informe 1.0 o 1.1 enseña sus
-  tablas y, en lugar del mapa, el aviso de volver a generarlo. — `web/report_player/`, `tests/test_report_player_static.py`,
-  `tests/test_report_player_e2e.py`; T-053, T-284, T-305, ADR-029, ADR-036. — Violación: una cifra calculada en JS, `toFixed`
-  a secas, una URL http(s) o un CDN (también la URI del espacio de nombres SVG), una tabla a medias o de un informe
-  anterior junto a un error, un `console.error` ante un informe malo, `playwright` en `dependencies`; en una vista
-  gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda que no es un valor del JSON, un color que aclara
-  con más tiempo, una pista vacía para un jugador sin datos, una mitad plegada o girada en JS, o el mapa del partido
-  entero (`occupancy.grid_s`) dibujado en lugar del de juego.
+  de calor de `players.P.play.map.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada
+  valor dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una
+  hoja del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página
+  (`<map-constants>`); un extremo de escala se **elige** entre los valores (comparando), nunca se calcula (suma,
+  media, percentil); JS sólo calcula posiciones de dibujo y colores, que no se enseñan como cifras, con una rampa en
+  la que a más valor el color nunca es más claro; una celda con 0 no se pinta y un `null` sale «No disponibles» con su
+  motivo de `missing`, nunca como un dibujo vacío; el mapa de calor dibuja la pista entera (10 × 20 m, `x = 0` a la
+  izquierda) con las 8 líneas de `COURT_LINES` (un test del gate compara las coordenadas), el calor ya plegado del
+  informe en la mitad de abajo y ninguna celda en la de arriba. Las líneas van por encima, contrastan ≥ 3:1 con
+  cualquier color de la escala en tema claro y oscuro y no tapan los segundos de una celda. Una nota dice que las dos
+  mitades van juntas y giradas en la de abajo, que la de arriba vacía no es «0 s», que sólo cuenta el juego y de dónde
+  salen los puntos. El giro y el filtro los hace Python, la página nunca pliega, gira ni refleja. Un informe 1.0 o 1.1
+  enseña sus tablas y, en lugar del mapa, el aviso de volver a generarlo. — `web/report_player/`,
+  `tests/test_report_player_static.py`, `tests/test_report_player_e2e.py`; T-053, T-284, T-305, ADR-029, ADR-036. —
+  Violación: una cifra calculada en JS, `toFixed` a secas, una URL http(s) o un CDN (también la URI del espacio de
+  nombres SVG), una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un informe malo,
+  `playwright` en `dependencies`; en una vista gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda
+  que no es un valor del JSON, un color que aclara con más tiempo, una pista vacía para un jugador sin datos, una
+  mitad plegada o girada en JS, celdas en la mitad de arriba, una línea que no está en `COURT_LINES` o que se pierde
+  sobre el calor, o el mapa del partido entero (`occupancy.grid_s`) dibujado en lugar del de juego.
