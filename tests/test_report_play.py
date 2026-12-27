@@ -24,6 +24,16 @@ from padel.analytics.match_summary import summary_text
 from padel.analytics.play_map import PlayPoints
 from padel.analytics.profile import MatchInput, player_profiles
 from padel.analytics.report import REASONS, SCHEMA, check_schema, match_report, validate_report
+from padel.analytics.report_md import (
+    PLAY_AUTO,
+    PLAY_CAPTION,
+    PLAY_HEADER,
+    PLAY_OLD_SCHEMA,
+    PLAY_SOURCE_LABELS,
+    PLAY_UNAVAILABLE,
+    ZONES_CAPTION,
+    report_markdown,
+)
 
 NAMES = {"P1": "Ana", "P2": "Bea", "P3": "Carla", "P4": "Dani"}
 
@@ -206,3 +216,74 @@ def test_sc8_new_fields_are_tied_to_1_2():
         rep["missing"] = [{"path": "/x", "reason": "no_points"}]
         with pytest.raises(ValueError, match="/missing/0/reason"):
             validate_report(rep)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Markdown del tiempo de juego (SC6, SC8b)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def players_section(name: str) -> list[str]:
+    lines = report_markdown(json.loads(report_text(name))).split("\n")
+    return lines[lines.index(ZONES_CAPTION):lines.index("## Parejas")]
+
+
+def play_rows(lines: list[str]) -> dict[str, list[str]]:
+    i = lines.index("| " + " | ".join(PLAY_HEADER) + " |")
+    rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in lines[i + 2:i + 6]]
+    return {r[0]: r[1:] for r in rows}
+
+
+def f1(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
+@pytest.mark.parametrize(("name", "source"), [("J0", "marks"), ("W0", "rallies"), ("J0P2", "marks")])
+def test_markdown_play_note_and_table_copy_the_json(name, source):
+    rep = json.loads(report_text(name))
+    lines = players_section(name)
+    note = next(ln for ln in lines if ln.startswith(PLAY_CAPTION))
+    assert PLAY_SOURCE_LABELS[source] in note and (PLAY_AUTO in note) == (source != "marks")
+    play = rep["play"]
+    assert f"Puntos: {play['n_points']};" in note
+    assert f"dentro de los puntos: {f1(play['inside_s'])}; fuera: {f1(play['outside_s'])}." in note
+    for pid, row in play_rows(lines).items():
+        p = rep["players"][pid]["play"]
+        zones = ["—"] * 3 if p["map"] is None else [f1(p["map"]["zones_s"][z]) for z in ("net", "transition", "defense")]
+        assert row == [*zones, f1(p["inside_s"]), f1(p["outside_s"])], pid
+    missing = [ln for ln in lines if ": No disponible: " in ln]
+    assert missing == (["P2: " + PLAY_UNAVAILABLE["no_play_position"]] if name == "J0P2" else [])
+
+
+@pytest.mark.parametrize(("name", "reason"), [("R1", "no_sides"), ("R2", "no_ball_events"), ("R5", "no_ball_presence")])
+def test_sc6_markdown_without_points_is_one_sentence_and_no_table(name, reason):
+    lines = players_section(name)
+    assert lines[-2] == f"{PLAY_UNAVAILABLE[reason]} Origen de los puntos: rallies detectados. {PLAY_AUTO}"
+    assert not any("Juego en red" in ln for ln in lines)
+
+
+def test_sc6_markdown_zero_points_and_absent_player_are_dashes():
+    lines = players_section("W0E")
+    rows = play_rows(lines)
+    assert all(r[:3] == ["—"] * 3 and r[3] == "0,0" for r in rows.values())
+    assert [ln for ln in lines if ": No disponible" in ln] == [
+        f"{p}: {PLAY_UNAVAILABLE['no_points']}" for p in PIDS]
+    lines = players_section("W0P2")
+    assert play_rows(lines)["P2"] == ["—"] * 5
+    assert "P2: " + PLAY_UNAVAILABLE["player_absent"] in lines
+
+
+@pytest.mark.parametrize("name", ["W10", "W11"])
+def test_markdown_of_old_schemas_asks_to_generate_again(name):
+    lines = players_section(name)
+    assert lines[-2] == PLAY_OLD_SCHEMA
+    assert not any("Juego en red" in ln for ln in lines)
+
+
+def test_markdown_reason_without_phrase_is_an_error():
+    rep = json.loads(report_text("R1"))
+    for e in rep["missing"]:
+        if e["path"] == "/play/n_points":
+            e["reason"] = "no_time"
+    with pytest.raises(ValueError, match="no_time"):
+        report_markdown(rep)

@@ -44,7 +44,7 @@ def truth_player(xy: np.ndarray, playing: list[bool], fps: float = FPS) -> dict:
     zones = dict.fromkeys(ZONE_NAMES, 0)
     inside = outside = 0
     for (x, y), on in zip(xy.tolist(), playing, strict=True):
-        if x != x or y != y:  # NaN
+        if np.isnan(x) or np.isnan(y):
             continue
         if not on:
             outside += 1

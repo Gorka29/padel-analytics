@@ -24,7 +24,8 @@
       "fps": 2,
       "gate_speed": 2,
       "min_dwell_s": 2,
-      "zones_s": 1
+      "zones_s": 1,
+      "play_s": 1
     },
     "PLAYER_HEADER": ["Jugador", "Pareja", "Distancia (m)", "Vel. media en el suelo (m/s)",
       "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
@@ -37,6 +38,25 @@
       "Mitad lejana: fondo (s)"],
     "ZONES_KEYS": [["near", "net"], ["near", "transition"], ["near", "defense"], ["far", "net"],
       ["far", "transition"], ["far", "defense"]],
+    "ZONES_CAPTION": "Tiempo por mitad y zona del partido entero, con las pausas incluidas.",
+    "PLAY_CAPTION": "Tiempo de juego por zona: sólo cuenta lo que pasa dentro de los puntos, con las dos mitades juntas.",
+    "PLAY_SOURCE_LABELS": {
+      "rallies": "rallies detectados",
+      "serves": "saques detectados",
+      "marks": "marcas del usuario"
+    },
+    "PLAY_AUTO": "Los puntos son automáticos y pueden faltar o sobrar.",
+    "PLAY_UNAVAILABLE": {
+      "player_absent": "No disponible: el jugador no tiene ningún fotograma con posición en el partido.",
+      "no_ball_events": "No disponible: sin eventos de pelota.",
+      "no_ball_presence": "No disponible: falta la presencia de pelota por fotograma.",
+      "no_sides": "No disponible: no se indicó qué pareja ocupa cada mitad de la pista.",
+      "no_points": "No disponible: no hay ningún punto.",
+      "no_play_position": "No disponible: el jugador no tiene ninguna posición dentro de los puntos."
+    },
+    "PLAY_HEADER": ["Jugador", "Juego en red (s)", "Juego en transición (s)", "Juego en fondo (s)",
+      "Dentro de los puntos (s)", "Fuera de los puntos (s)"],
+    "PLAY_OLD_SCHEMA": "Mapa de juego no disponible: este informe no trae el tiempo de juego; vuelve a generarlo con padel analyze.",
     "NO_EVENTS": "Sin eventos de pelota: golpes y rallies no disponibles.",
     "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma.",
     "WE_TITLE": "Winners y errores",

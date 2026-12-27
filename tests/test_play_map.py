@@ -7,7 +7,16 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from play_scenarios import AUTO_SOURCES, FPS, PIDS, auto_points, deviation, sm_of, truth_marks, truth_play
+from play_scenarios import (
+    AUTO_SOURCES,
+    FPS,
+    PIDS,
+    auto_points,
+    deviation,
+    sm_of,
+    truth_marks,
+    truth_play,
+)
 from report_scenarios import smoothed_of
 from serve_detect_scenarios import match
 

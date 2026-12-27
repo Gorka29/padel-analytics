@@ -13,7 +13,7 @@ from pathlib import Path
 from report_scenarios import report_text
 from webm import write_webm
 
-from padel.analytics import report, report_md
+from padel.analytics import play_map, report, report_md
 from padel.analytics.report_md import report_markdown
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -249,6 +249,14 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["SHOT_HEADER"] == list(report_md.SHOT_HEADER)
     assert md["ZONES_HEADER"] == list(report_md.ZONES_HEADER)
     assert md["ZONES_KEYS"] == [list(k) for k in report_md.ZONES_KEYS]
+    assert md["ZONES_CAPTION"] == report_md.ZONES_CAPTION
+    assert md["PLAY_CAPTION"] == report_md.PLAY_CAPTION
+    assert md["PLAY_SOURCE_LABELS"] == report_md.PLAY_SOURCE_LABELS
+    assert tuple(md["PLAY_SOURCE_LABELS"]) == play_map.PLAY_SOURCES
+    assert md["PLAY_AUTO"] == report_md.PLAY_AUTO
+    assert md["PLAY_UNAVAILABLE"] == report_md.PLAY_UNAVAILABLE
+    assert md["PLAY_HEADER"] == list(report_md.PLAY_HEADER)
+    assert md["PLAY_OLD_SCHEMA"] == report_md.PLAY_OLD_SCHEMA
     r2 = report_markdown(json.loads(report_text("R2"))).splitlines()
     r5 = report_markdown(json.loads(report_text("R5"))).splitlines()
     assert md["WE_TITLE"] == report_md.WE_TITLE

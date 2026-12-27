@@ -29,6 +29,7 @@ DECIMALS: dict[str, int] = {
     "gate_speed": 2,
     "min_dwell_s": 2,
     "zones_s": 1,
+    "play_s": 1,
 }
 
 PLAYER_HEADER = (
@@ -56,6 +57,32 @@ ZONES_HEADER = (
     "Jugador", "Mitad cercana: red (s)", "Mitad cercana: transición (s)", "Mitad cercana: fondo (s)",
     "Mitad lejana: red (s)", "Mitad lejana: transición (s)", "Mitad lejana: fondo (s)",
 )  # fmt: skip
+
+# Mapa de juego (T-305): tiempo sólo de los puntos, plegado en una mitad. Las copia el bloque `<md-constants>` de
+# web/report_player/player.js (lo fija un test).
+ZONES_CAPTION = "Tiempo por mitad y zona del partido entero, con las pausas incluidas."
+PLAY_CAPTION = "Tiempo de juego por zona: sólo cuenta lo que pasa dentro de los puntos, con las dos mitades juntas."
+PLAY_SOURCE_LABELS: dict[str, str] = {  # mismas claves que `play_map.PLAY_SOURCES` (lo fija un test)
+    "rallies": "rallies detectados",
+    "serves": "saques detectados",
+    "marks": "marcas del usuario",
+}
+PLAY_AUTO = "Los puntos son automáticos y pueden faltar o sobrar."
+PLAY_UNAVAILABLE: dict[str, str] = {  # motivo de `missing` de las rutas de juego -> frase completa
+    "player_absent": "No disponible: el jugador no tiene ningún fotograma con posición en el partido.",
+    "no_ball_events": "No disponible: sin eventos de pelota.",
+    "no_ball_presence": "No disponible: falta la presencia de pelota por fotograma.",
+    "no_sides": "No disponible: no se indicó qué pareja ocupa cada mitad de la pista.",
+    "no_points": "No disponible: no hay ningún punto.",
+    "no_play_position": "No disponible: el jugador no tiene ninguna posición dentro de los puntos.",
+}
+PLAY_HEADER = (
+    "Jugador", "Juego en red (s)", "Juego en transición (s)", "Juego en fondo (s)", "Dentro de los puntos (s)",
+    "Fuera de los puntos (s)",
+)  # fmt: skip
+PLAY_OLD_SCHEMA = (
+    "Mapa de juego no disponible: este informe no trae el tiempo de juego; vuelve a generarlo con padel analyze."
+)
 
 # Winners y errores (T-276). Las copia el bloque `<md-constants>` de web/report_player/player.js (lo fija un test).
 WE_TITLE = "Winners y errores"
@@ -233,16 +260,61 @@ def _zones_table(report: dict) -> list[str]:
     return _table(ZONES_HEADER, rows)
 
 
-def _with_zones(base: str, table: list[str]) -> str:
-    """Inserta la tabla (y una línea vacía) justo antes de la línea `## Parejas` de `base`."""
+def _missing_reason(report: dict, path: str) -> str | None:
+    return next((e["reason"] for e in report["missing"] if e["path"] == path), None)
+
+
+def _play_phrase(reason: str) -> str:
+    if reason not in PLAY_UNAVAILABLE:
+        raise ValueError(f"mapa de juego: motivo {reason!r} sin frase")
+    return PLAY_UNAVAILABLE[reason]
+
+
+def play_note(report: dict) -> str:
+    """Párrafo que encabeza el tiempo de juego (T-305): de dónde salen los puntos y cuánto vídeo cubren, o por qué
+    no hay; en un informe 1.0 o 1.1, que hay que volver a generarlo."""
+    if report["schema_version"] in ("1.0", "1.1"):
+        return PLAY_OLD_SCHEMA
+    play = report["play"]
+    origin = f"Origen de los puntos: {PLAY_SOURCE_LABELS[play['source']]}."
+    auto = [] if play["source"] == "marks" else [PLAY_AUTO]
+    if play["n_points"] is None:
+        return " ".join([_play_phrase(_missing_reason(report, "/play/n_points")), origin, *auto])
+    figures = (f"Puntos: {play['n_points']}; segundos de vídeo dentro de los puntos: "
+               f"{_fmt(play['inside_s'], 'play_s')}; fuera: {_fmt(play['outside_s'], 'play_s')}.")
+    return " ".join([PLAY_CAPTION, origin, figures, *auto])
+
+
+def _play_block(report: dict) -> list[str]:
+    """Nota de juego, tabla por jugador y una línea por jugador sin mapa (sólo la nota si no hay puntos)."""
+    out = [play_note(report)]
+    if report["schema_version"] in ("1.0", "1.1") or report["play"]["n_points"] is None:
+        return out
+    rows, lines = [], []
+    for pid, p in report["players"].items():
+        play = p["play"]
+        zones = _get(play, "map", "zones_s")
+        rows.append([pid]
+                    + [_fmt(_get(zones, z), "play_s") for z in ("net", "transition", "defense")]
+                    + [_fmt(_get(play, k), "play_s") for k in ("inside_s", "outside_s")])
+        if zones is None:
+            path = f"/players/{pid}/play" + ("" if play is None else "/map")
+            lines.append(f"{pid}: {_play_phrase(_missing_reason(report, path))}")
+    out += ["", *_table(PLAY_HEADER, rows)]
+    return out + (["", *lines] if lines else [])
+
+
+def _with_zones(base: str, block: list[str]) -> str:
+    """Inserta `block` (y una línea vacía) justo antes de la línea `## Parejas` de `base`."""
     lines = base.split("\n")
     idx = [i for i, ln in enumerate(lines) if ln == "## Parejas"]
     if len(idx) != 1:
         raise ValueError(f"se esperaba una sola línea '## Parejas' y hay {len(idx)}")
-    return "\n".join(lines[:idx[0]] + table + [""] + lines[idx[0]:])
+    return "\n".join(lines[:idx[0]] + block + [""] + lines[idx[0]:])
 
 
 def report_markdown(report: dict) -> str:
     """Markdown del informe (valida antes de generar). Estructura y columnas: docs/architecture/match_report.md."""
     validate_report(report)
-    return _with_zones(_t015_markdown(report), _zones_table(report)) + _we_section(report)
+    block = [ZONES_CAPTION, "", *_zones_table(report), "", *_play_block(report)]
+    return _with_zones(_t015_markdown(report), block) + _we_section(report)
