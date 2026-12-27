@@ -582,8 +582,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Los trozos del CI suman la suite entera** — el CI reparte los tests con `PADEL_SHARD=k/n`: cada test cae en un
   trozo exacto, la matriz lleva los `n` trozos, un valor mal escrito es un error y sin la variable corre todo. Los
   checks requeridos `test (3.x)` sólo pasan si todos los trozos acaban en `success`, y hay un solo run por cabeza de
-  PR (`push` sólo en `main`). — `.github/workflows/ci.yml`, `tests/conftest.py`, `tests/test_ci_workflow.py`; T-304,
-  ADR-041. — Violación: quitar un trozo de la matriz, `test` sin `if: always()` (un trozo rojo lo deja en `skipped`),
+  PR (`push` sólo en `main`). La orden y el entorno de los trozos son exactos (nada de `-k`, `|| true` ni
+  `PYTEST_ADDOPTS`), y `ship_pr.py` ignora un `PADEL_SHARD` heredado. — `.github/workflows/ci.yml`,
+  `tests/conftest.py`, `tests/test_ci_workflow.py`, `scripts/harness/ship_pr.py`; T-304, ADR-041. — Violación: quitar un
+  trozo de la matriz, `test` sin `if: always()` (un trozo rojo lo deja en `skipped`),
   o volver a lanzar `push` en las ramas (su verde taparía al `pull_request` en curso).
 - **Fotos simuladas coherentes con los pasos recogidos** — en los tests del repartidor (`fake_snapshot.py`), mientras
   un carril sigue en curso la foto simulada refleja los pasos ya recogidos: con varios carriles en paralelo, la foto
