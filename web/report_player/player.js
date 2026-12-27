@@ -79,7 +79,7 @@
   };
   // </md-constants>
 
-  // Mapa de calor (T-284, ADR-036): textos y colores de la vista gráfica. Los lee `tests/test_report_player_static.py`.
+  // Mapa de calor (T-284, T-305, ADR-036): textos, colores y líneas de la pista de la vista gráfica. Los lee `tests/test_report_player_static.py`.
   // <map-constants>
   const MAP = {
     "TITLE": "Mapa de calor",
@@ -88,13 +88,25 @@
     "COLOR_LOW": [255, 237, 160],
     "COLOR_HIGH": [128, 0, 38],
     "EMPTY": "Escala: ninguna celda tiene tiempo; no hay nada que pintar.",
-    "NOTE": "Cada mapa acumula el partido entero sobre la pista real: abajo la mitad cercana a la cámara, arriba la lejana, x = 0 a la izquierda y la línea central es la red. Si el jugador cambia de lado tiene tiempo en las dos mitades: se pintan tal cual, sin reflejar una sobre otra, y la tabla de arriba da sus segundos por mitad y zona. El informe no permite separarlo por sets.",
-    "UNAVAILABLE": {
-      "player_absent": "No disponibles: el jugador no tiene ningún fotograma con posición en el partido."
+    "NOTE": "Lo jugado en las dos mitades de la pista va junto en la mitad de abajo, con la mitad lejana girada 180° (la derecha del jugador sigue siendo su derecha). La mitad de arriba sólo lleva las líneas: que esté vacía no significa 0 s. Sólo cuenta el tiempo de juego, el de dentro de los puntos.",
+    "COURT": {
+      "WIDTH": 10,
+      "LENGTH": 20,
+      "LINES": [
+        [[0, 0], [10, 0]],
+        [[10, 0], [10, 20]],
+        [[10, 20], [0, 20]],
+        [[0, 20], [0, 0]],
+        [[0, 10], [10, 10]],
+        [[0, 3.05], [10, 3.05]],
+        [[0, 16.95], [10, 16.95]],
+        [[5, 3.05], [5, 16.95]]
+      ]
     }
   };
   // </map-constants>
 
+  const ZONES = ["net", "transition", "defense"];
   const RALLY_HEADER = ["#", "Inicio (s)", "Fin (s)", "Golpes"];
   const VERSION_RE = /^1\.(0|[1-9][0-9]*)$/;
   const MAX_ABS = 1e21;
@@ -312,17 +324,15 @@
     }
     const missing = need(report, "", "missing", "array");
 
-    // Mapa de calor (T-284): un jugador sin `occupancy` lleva su motivo en `missing` y el motivo tiene frase.
+    // Tiempos por zona (T-284): un jugador sin `occupancy` lleva su motivo en `missing` y el motivo tiene frase.
     noOccupancy.forEach(function (pid) {
-      const path = "/players/" + pid + "/occupancy";
-      const reason = missingReason(missing, path);
-      if (reason === null) {
-        throw new ReportError("Falta el motivo de " + path + " en missing.");
-      }
-      if (!Object.prototype.hasOwnProperty.call(MAP.UNAVAILABLE, reason)) {
-        throw new ReportError("Motivo de " + path + " sin frase: " + reason + ".");
-      }
+      needPlayReason(missing, "/players/" + pid + "/occupancy");
     });
+
+    // Mapa de juego (T-305): desde el esquema 1.2 es obligatorio.
+    if (!isWithoutPlay(sv)) {
+      validatePlay(report, missing);
+    }
 
     // Winners y errores (T-276): el esquema 1.0 no los tiene; en 1.x se lee sólo lo que se enseña.
     if (sv !== "1.0") {
@@ -355,12 +365,16 @@
     const zs = need(occ, ptr, "zones_s", "object");
     for (const s of ["near", "far"]) {
       const side = need(zs, ptr + "/zones_s", s, "object");
-      for (const z of ["net", "transition", "defense"]) {
+      for (const z of ZONES) {
         need(side, ptr + "/zones_s/" + s, z, "number");
       }
     }
+    validateGrid(occ, ptr, nx, ny);
+  }
+
+  function validateGrid(node, ptr, nx, ny) {
     const gp = ptr + "/grid_s";
-    const grid = need(occ, ptr, "grid_s", "array");
+    const grid = need(node, ptr, "grid_s", "array");
     const shape = "La rejilla " + gp + " no mide ny × nx (" + String(ny) + " × " + String(nx) + ").";
     if (grid.length !== ny) {
       throw new ReportError(shape);
@@ -376,6 +390,75 @@
         }
       });
     });
+  }
+
+  function isWithoutPlay(sv) {
+    return sv === "1.0" || sv === "1.1";
+  }
+
+  // Un nodo null de juego (o de `occupancy`) lleva su motivo en `missing` y el motivo tiene frase.
+  function needPlayReason(missing, path) {
+    const reason = missingReason(missing, path);
+    if (reason === null) {
+      throw new ReportError("Falta el motivo de " + path + " en missing.");
+    }
+    if (!Object.prototype.hasOwnProperty.call(MD.PLAY_UNAVAILABLE, reason)) {
+      throw new ReportError("Motivo de " + path + " sin frase: " + reason + ".");
+    }
+    return reason;
+  }
+
+  // Número >= 0 (o null con motivo, si `missing` se da).
+  function needSeconds(node, ptr, key, missing, type) {
+    const v = need(node, ptr, key, (type || "number") + (missing ? "|null" : ""));
+    if (v === null) {
+      needPlayReason(missing, ptr + "/" + key);
+    } else if (v < 0) {
+      throw new ReportError("Valor fuera de rango en " + ptr + "/" + key + ".");
+    }
+    return v;
+  }
+
+  function validatePlay(report, missing) {
+    const pp = "/meta/params/play";
+    const prm = need(report.meta.params, "/meta/params", "play", "object");
+    const cell = need(prm, pp, "cell_m", "number");
+    const nx = need(prm, pp, "nx", "integer");
+    const ny = need(prm, pp, "ny", "integer");
+    // La rejilla tiene que cubrir justo media pista: si no, las líneas quedarían descolocadas respecto al calor.
+    if (nx < 1 || ny < 1 || Math.abs(nx * cell - MAP.COURT.WIDTH) > 1e-9 ||
+        Math.abs(ny * cell - MAP.COURT.LENGTH / 2) > 1e-9) {
+      throw new ReportError("La rejilla de " + pp + " no cubre media pista (" + String(MAP.COURT.WIDTH) + " × " +
+        String(MAP.COURT.LENGTH / 2) + " m).");
+    }
+    const play = need(report, "", "play", "object");
+    const source = need(play, "/play", "source", "string");
+    if (!Object.prototype.hasOwnProperty.call(MD.PLAY_SOURCE_LABELS, source)) {
+      throw new ReportError("Fuente desconocida en /play/source: " + source + ".");
+    }
+    needSeconds(play, "/play", "n_points", missing, "integer");
+    needSeconds(play, "/play", "inside_s", missing);
+    needSeconds(play, "/play", "outside_s", missing);
+    for (const pid of ["P1", "P2", "P3", "P4"]) {
+      const base = "/players/" + pid;
+      const pl = need(report.players[pid], base, "play", "object|null");
+      if (pl === null) {
+        needPlayReason(missing, base + "/play");
+        continue;
+      }
+      needSeconds(pl, base + "/play", "inside_s");
+      needSeconds(pl, base + "/play", "outside_s");
+      const map = need(pl, base + "/play", "map", "object|null");
+      if (map === null) {
+        needPlayReason(missing, base + "/play/map");
+        continue;
+      }
+      validateGrid(map, base + "/play/map", nx, ny);
+      const zones = need(map, base + "/play/map", "zones_s", "object");
+      for (const z of ZONES) {
+        needSeconds(zones, base + "/play/map/zones_s", z);
+      }
+    }
   }
 
   function validateWinnersErrors(node, ptr) {
@@ -458,9 +541,11 @@
   }
 
   // ------------------------------------------------------------------------------------------------------------
-  // Mapa de calor (T-284, ADR-036): dibuja `occupancy.grid_s` tal cual viene, sin calcular ninguna cifra. Rejilla CSS
-  // de <div> (sin SVG ni canvas): cada celda expone su valor en el DOM. Celda (ix, iy) -> columna ix + 1, fila
-  // ny - iy: la mitad cercana (y < 10, iy bajo) abajo y x = 0 a la izquierda, sin reflejar.
+  // Mapa de calor (T-284, T-305, ADR-036): dibuja `play.map.grid_s` tal cual viene (ya plegado en una mitad por
+  // Python), sin calcular ninguna cifra, sobre la pista entera. Rejilla CSS de <div> (sin SVG ni canvas) de `nx`
+  // columnas x `2·ny` filas: cada celda expone su valor en el DOM. Celda (ix, iy) -> columna ix + 1, fila 2·ny - iy:
+  // el calor queda en la mitad de abajo (fila 0 = fondo, abajo) y en la de arriba no se crea ninguna celda. Las líneas
+  // de la pista son <div> posicionados en porcentaje, por encima del calor y sin capturar el puntero.
   // ------------------------------------------------------------------------------------------------------------
 
   // Color de una celda con `v` segundos en una escala que acaba en `vmax`. Cada canal de COLOR_HIGH es <= el de
@@ -488,20 +573,121 @@
     return span;
   }
 
-  function buildHeatmaps(report, frag) {
+  function courtLine(line, i) {
+    const x0 = Math.min(line[0][0], line[1][0]);
+    const x1 = Math.max(line[0][0], line[1][0]);
+    const y0 = Math.min(line[0][1], line[1][1]);
+    const y1 = Math.max(line[0][1], line[1][1]);
+    const horizontal = y0 === y1;
+    const e = el("div");
+    e.className = "court-line " + (horizontal ? "court-line-h" : "court-line-v");
+    e.dataset.line = String(i);
+    e.style.left = String(100 * x0 / MAP.COURT.WIDTH) + "%";
+    e.style.top = String(100 * (1 - y1 / MAP.COURT.LENGTH)) + "%";
+    if (horizontal) {
+      e.style.width = String(100 * (x1 - x0) / MAP.COURT.WIDTH) + "%";
+    } else {
+      e.style.height = String(100 * (y1 - y0) / MAP.COURT.LENGTH) + "%";
+    }
+    return e;
+  }
+
+  function buildCourt(grid, pid, nx, ny, vmax) {
+    const court = el("div");
+    court.className = "court";
+    court.setAttribute("role", "img");
+    court.setAttribute("aria-label", "Mapa de calor de juego de " + pid);
+    court.style.gridTemplateColumns = "repeat(" + String(nx) + ", var(--cell))";
+    court.style.gridTemplateRows = "repeat(" + String(2 * ny) + ", var(--cell))";
+    grid.forEach(function (row, iy) {
+      row.forEach(function (v, ix) {
+        const c = el("div");
+        c.className = "heatmap-cell";
+        c.dataset.ix = String(ix);
+        c.dataset.iy = String(iy);
+        c.dataset.s = String(v);
+        c.title = secondsText(v);
+        c.style.gridColumn = String(ix + 1);
+        c.style.gridRow = String(2 * ny - iy);
+        if (v > 0) {
+          c.style.backgroundColor = cellColor(v, vmax);
+        }
+        court.appendChild(c);
+      });
+    });
+    MAP.COURT.LINES.forEach(function (line, i) { court.appendChild(courtLine(line, i)); });
+    return court;
+  }
+
+  // Párrafo de cabecera del tiempo de juego: el mismo texto que `report_md.play_note`.
+  function playNote(report) {
+    if (isWithoutPlay(report.schema_version)) {
+      return MD.PLAY_OLD_SCHEMA;
+    }
+    const play = report.play;
+    const origin = "Origen de los puntos: " + MD.PLAY_SOURCE_LABELS[play.source] + ".";
+    const auto = play.source === "marks" ? [] : [MD.PLAY_AUTO];
+    if (play.n_points === null) {
+      const why = MD.PLAY_UNAVAILABLE[missingReason(report.missing, "/play/n_points")];
+      return [why, origin].concat(auto).join(" ");
+    }
+    const figures = "Puntos: " + String(play.n_points) + "; segundos de vídeo dentro de los puntos: " +
+      fmt(play.inside_s, "play_s") + "; fuera: " + fmt(play.outside_s, "play_s") + ".";
+    return [MD.PLAY_CAPTION, origin, figures].concat(auto).join(" ");
+  }
+
+  // Motivo (con su frase) de un jugador sin mapa de juego; null si tiene mapa.
+  function playUnavailable(report, pid) {
+    const play = report.players[pid].play;
+    if (play !== null && play.map !== null) {
+      return null;
+    }
+    const path = "/players/" + pid + "/play" + (play === null ? "" : "/map");
+    return MD.PLAY_UNAVAILABLE[missingReason(report.missing, path)];
+  }
+
+  function buildPlayTable(report, frag) {
     const ids = Object.keys(report.players);
-    const nx = report.meta.params.occupancy.nx;
-    const ny = report.meta.params.occupancy.ny;
+    const rows = ids.map(function (pid) {
+      const play = report.players[pid].play;
+      return [pid]
+        .concat(ZONES.map(function (z) { return fmt(dig(play, "map", "zones_s", z), "play_s"); }))
+        .concat([fmt(dig(play, "inside_s"), "play_s"), fmt(dig(play, "outside_s"), "play_s")]);
+    });
+    frag.appendChild(buildTable("play-table", MD.PLAY_HEADER, rows));
+    const lines = ids.filter(function (pid) { return playUnavailable(report, pid) !== null; })
+      .map(function (pid) { return pid + ": " + playUnavailable(report, pid); });
+    if (lines.length > 0) {
+      const box = el("div", null, "play-missing");
+      lines.forEach(function (text) { box.appendChild(el("p", text)); });
+      frag.appendChild(box);
+    }
+  }
+
+  function buildHeatmaps(report, frag) {
+    frag.appendChild(el("h3", MAP.TITLE));
+    if (isWithoutPlay(report.schema_version)) {
+      frag.appendChild(el("p", playNote(report), "play-old"));
+      return;
+    }
+    frag.appendChild(el("p", playNote(report), "play-note"));
+    if (report.play.n_points !== null) {
+      buildPlayTable(report, frag);
+    }
+
+    const ids = Object.keys(report.players);
+    const nx = report.meta.params.play.nx;
+    const ny = report.meta.params.play.ny;
 
     // Extremos de la escala común: se eligen (menor > 0 y mayor) entre las celdas, sin sumas ni medias.
     let vmin = null;
     let vmax = null;
     ids.forEach(function (pid) {
-      const occ = report.players[pid].occupancy;
-      if (occ === null) {
+      const grid = dig(report.players[pid].play, "map", "grid_s");
+      if (grid === null) {
         return;
       }
-      occ.grid_s.forEach(function (row) {
+      grid.forEach(function (row) {
         row.forEach(function (v) {
           if (v > 0) {
             vmin = (vmin === null || v < vmin) ? v : vmin;
@@ -511,7 +697,6 @@
       });
     });
 
-    frag.appendChild(el("h3", MAP.TITLE));
     const legend = el("p", null, "heatmap-legend");
     if (vmax === null) {
       legend.textContent = MAP.EMPTY;
@@ -520,11 +705,12 @@
       legend.appendChild(legendEnd("heatmap-min", vmin, vmax));
       legend.appendChild(document.createTextNode(" (menos tiempo, color más claro) a "));
       legend.appendChild(legendEnd("heatmap-max", vmax, vmax));
-      legend.appendChild(document.createTextNode(" (más tiempo, color más oscuro). Celda sin color: 0 s. " +
-        "Cada celda enseña sus segundos al pasar el puntero."));
+      legend.appendChild(document.createTextNode(" (más tiempo, color más oscuro). Celda sin color de la mitad de " +
+        "abajo: 0 s. Cada celda enseña sus segundos al pasar el puntero."));
     }
     frag.appendChild(legend);
-    frag.appendChild(el("p", MAP.NOTE, "heatmap-note"));
+    frag.appendChild(el("p", MAP.NOTE + " Origen de los puntos: " + MD.PLAY_SOURCE_LABELS[report.play.source] + ".",
+      "heatmap-note"));
 
     const box = el("div", null, "heatmaps");
     ids.forEach(function (pid) {
@@ -532,37 +718,13 @@
       const fig = el("figure", null, "heatmap-" + pid);
       fig.className = "heatmap";
       fig.appendChild(el("figcaption", pid + " · " + p.team));
-      if (p.occupancy === null) {
-        const why = el("p", MAP.UNAVAILABLE[missingReason(report.missing, "/players/" + pid + "/occupancy")]);
-        why.className = "heatmap-unavailable";
-        fig.appendChild(why);
+      const why = playUnavailable(report, pid);
+      if (why !== null) {
+        const msg = el("p", why);
+        msg.className = "heatmap-unavailable";
+        fig.appendChild(msg);
       } else {
-        const court = el("div");
-        court.className = "court";
-        court.setAttribute("role", "img");
-        court.setAttribute("aria-label", "Mapa de calor de " + pid);
-        court.style.gridTemplateColumns = "repeat(" + String(nx) + ", var(--cell))";
-        court.style.gridTemplateRows = "repeat(" + String(ny) + ", var(--cell))";
-        p.occupancy.grid_s.forEach(function (row, iy) {
-          row.forEach(function (v, ix) {
-            const c = el("div");
-            c.className = "heatmap-cell";
-            c.dataset.ix = String(ix);
-            c.dataset.iy = String(iy);
-            c.dataset.s = String(v);
-            c.title = secondsText(v);
-            c.style.gridColumn = String(ix + 1);
-            c.style.gridRow = String(ny - iy);
-            if (v > 0) {
-              c.style.backgroundColor = cellColor(v, vmax);
-            }
-            court.appendChild(c);
-          });
-        });
-        const net = el("div");
-        net.className = "net";
-        court.appendChild(net);
-        fig.appendChild(court);
+        fig.appendChild(buildCourt(p.play.map.grid_s, pid, nx, ny, vmax));
       }
       box.appendChild(fig);
     });
@@ -603,6 +765,7 @@
         return fmt(dig(occ, "zones_s", k[0], k[1]), "zones_s");
       }));
     });
+    frag.appendChild(el("p", MD.ZONES_CAPTION, "zones-caption"));
     frag.appendChild(buildTable("zones-table", MD.ZONES_HEADER, zrow));
     buildHeatmaps(report, frag);
 

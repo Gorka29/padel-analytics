@@ -16,21 +16,29 @@ import itertools
 import json
 import re
 import time
+import zlib
 from pathlib import Path
 
 import pytest
-from report_scenarios import REPORT_NAMES, WE_REPORT_NAMES, report_text
+from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text
 from test_report_player_static import map_constants
 from webm import write_webm
 
 from padel.analytics.report_md import (
+    PLAY_AUTO,
+    PLAY_HEADER,
+    PLAY_OLD_SCHEMA,
+    PLAY_SOURCE_LABELS,
+    PLAY_UNAVAILABLE,
     WE_SCHEMA_10,
     WE_TITLE,
     WE_UNAVAILABLE,
+    ZONES_CAPTION,
     ZONES_HEADER,
     ZONES_KEYS,
     report_markdown,
 )
+from padel.court import COURT_LENGTH, COURT_LINES, COURT_WIDTH
 
 pytestmark = pytest.mark.e2e
 
@@ -104,10 +112,10 @@ def browser():
 
 @pytest.fixture(scope="session")
 def report_files(tmp_path_factory) -> dict[str, Path]:
-    """R1…R6 y W* escritos con `report_json` (ver `tests/report_scenarios.py`)."""
+    """R1…R6, W* y J* escritos con `report_json` (ver `tests/report_scenarios.py`)."""
     base = tmp_path_factory.mktemp("reports")
     out = {}
-    for name in (*REPORT_NAMES, *WE_REPORT_NAMES):
+    for name in (*REPORT_NAMES, *WE_REPORT_NAMES, *PLAY_REPORT_NAMES):
         out[name] = base / f"{name}.json"
         out[name].write_text(report_text(name), encoding="utf-8")
     return out
@@ -443,8 +451,12 @@ def test_sc_a2_notes_equal_markdown(probe, report_files, name):
     sec = oracle(name)
     players_note = md_paragraphs(sec["Jugadores"])
     teams_note = md_paragraphs(sec["Parejas"])
-    assert len(players_note) == 1 and len(teams_note) == 1
+    assert len(teams_note) == 1
     assert probe.text("#players-note") == players_note[0]
+    assert probe.text("#zones-caption") == players_note[1]
+    assert probe.text("#play-note") == players_note[2]
+    lines = probe.page.evaluate('[...document.querySelectorAll("#play-missing p")].map(p => p.textContent)')
+    assert lines == players_note[3:]
     assert probe.text("#teams-note") == teams_note[0]
     assert "en el suelo" in players_note[0] and "sobrestima" in teams_note[0]
     assert "aproximada" in teams_note[0]
@@ -685,6 +697,7 @@ MISSING_POINTERS = [
     "/players", "/players/P3", "/players/P1/movement", "/players/P4/shots", "/teams", "/teams/T2",
     "/teams/T1/positioning", "/ball", "/ball/shots", "/ball/rallies", "/ball/rallies/rallies/0/start", "/missing",
     "/points", "/players/P2/winners_errors", "/teams/T1/winners_errors",
+    "/play", "/play/source", "/play/n_points", "/players/P1/play", "/meta/params/play", "/meta/params/play/ny",
 ]
 
 
@@ -745,11 +758,13 @@ def test_sc_c4_error_clears_previous_report_and_recovers(probe, report_files, vi
 
 
 # --------------------------------------------------------------------------------------------------------------
-# T-284: tiempos por mitad y zona y mapa de calor de cada jugador
+# T-284 y T-305: tiempos por mitad y zona, tiempo de juego y mapa de calor plegado sobre la pista entera
 # --------------------------------------------------------------------------------------------------------------
 
 PIDS = ("P1", "P2", "P3", "P4")
-NX, NY = 20, 40
+NX, NY = 20, 40  # rejilla de `occupancy` (pista entera)
+HNY = 20  # filas del mapa de juego (media pista)
+NET_LINE = 4  # índice de la red en COURT_LINES
 
 
 def f1(v: float) -> str:
@@ -764,6 +779,7 @@ def test_sc1b_zones_table_equals_markdown_and_json(probe, report_files, name):
     got_head, got_rows = probe.table("#zones-table")
     assert head == list(ZONES_HEADER) and got_head == head
     assert got_rows == rows and len(rows) == 4
+    assert probe.text("#zones-caption") == ZONES_CAPTION
     rep = json.loads(report_text(name))
     for pid, row in zip(PIDS, got_rows, strict=True):
         occ = rep["players"][pid]["occupancy"]
@@ -819,8 +835,42 @@ def _occ_cases() -> list[tuple[str, object, list[str]]]:
     ]
 
 
-@pytest.mark.parametrize("case", _occ_cases(), ids=lambda c: c[0])
-def test_sc6b_invalid_occupancy_is_an_error(probe, report_files, tmp_path, case):
+def _play_cases() -> list[tuple[str, object, list[str]]]:
+    """SC15: `W0` con la parte de juego rota."""
+    grid = "/players/P1/play/map/grid_s"
+
+    def drop_row(doc):
+        doc["players"]["P1"]["play"]["map"]["grid_s"].pop()
+
+    def null_map(reason):
+        def mutate(doc):
+            doc["players"]["P1"]["play"]["map"] = None
+            if reason:
+                doc["missing"].append({"path": "/players/P1/play/map", "reason": reason})
+
+        return mutate
+
+    return [
+        ("sin play", lambda d: delete_pointer(d, "/play"), ["/play"]),
+        ("sin play del jugador", lambda d: delete_pointer(d, "/players/P2/play"), ["/players/P2/play"]),
+        ("sin params play", lambda d: delete_pointer(d, "/meta/params/play"), ["/meta/params/play"]),
+        ("rejilla 19 filas", drop_row, [grid, "20 × 20"]),
+        ("negativo", lambda d: _set(d, grid + "/0/0", -1.0), [grid + "/0/0"]),
+        ("dentro negativo", lambda d: _set(d, "/players/P1/play/inside_s", -1.0), ["/players/P1/play/inside_s"]),
+        ("zona negativa", lambda d: _set(d, "/players/P1/play/map/zones_s/net", -1.0),
+         ["/players/P1/play/map/zones_s/net"]),
+        ("fuente desconocida", lambda d: _set(d, "/play/source", "otra"), ["/play/source", "otra"]),
+        ("null sin motivo", null_map(None), ["Falta el motivo de /players/P1/play/map en missing."]),
+        ("motivo sin frase", null_map("no_time"), ["Motivo de /players/P1/play/map sin frase: no_time."]),
+        ("n_points null sin motivo", lambda d: _set(d, "/play/n_points", None),
+         ["Falta el motivo de /play/n_points en missing."]),
+        ("celdas que no cubren media pista", lambda d: _set(d, "/meta/params/play/cell_m", 0.25),
+         ["/meta/params/play", "media pista"]),
+    ]
+
+
+@pytest.mark.parametrize("case", [*_occ_cases(), *_play_cases()], ids=lambda c: c[0])
+def test_sc15_invalid_report_is_an_error(probe, report_files, tmp_path, case):
     _, mutate, needles = case
     probe.load_report(report_files["W0"])
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
@@ -828,13 +878,13 @@ def test_sc6b_invalid_occupancy_is_an_error(probe, report_files, tmp_path, case)
     mutate(doc)
     probe.load_report(write_text(tmp_path, "bad.json", json.dumps(doc)))
     assert_error_state(probe, *needles)
-    assert probe.count(".heatmap-cell") == 0
+    assert probe.count(".heatmap-cell") == 0 and probe.count(".court") == 0
     probe.load_report(report_files["W0"])
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     probe.assert_clean()
 
 
-@pytest.mark.parametrize("name", [*REPORT_NAMES, *WE_REPORT_NAMES])
+@pytest.mark.parametrize("name", [*REPORT_NAMES, *WE_REPORT_NAMES, *PLAY_REPORT_NAMES])
 def test_sc6c_every_valid_report_still_opens(probe, report_files, name):
     probe.load_report(report_files[name])
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready", name
@@ -846,18 +896,20 @@ def f2s(v: float) -> str:
     return f"{v:.2f}".replace(".", ",") + " s"
 
 
-def grid_of(rep: dict, pid: str) -> list[list[float]]:
-    return rep["players"][pid]["occupancy"]["grid_s"]
+def play_grid(rep: dict, pid: str) -> list[list[float]]:
+    return rep["players"][pid]["play"]["map"]["grid_s"]
 
 
-def hand_report(cells: dict[str, dict[tuple[int, int], float]], zones: dict[str, dict] | None = None) -> dict:
-    """`W0` con las rejillas a 0 salvo las celdas `{pid: {(ix, iy): segundos}}` (y `zones_s` si se da)."""
+def hand_report(cells: dict[str, dict[tuple[int, int], float]], zones: dict[str, dict] | None = None,
+                fill: dict[str, float] | None = None) -> dict:
+    """`W0` con los mapas de juego a 0 (o a `fill[pid]` en todas las celdas) salvo `{pid: {(ix, iy): segundos}}`;
+    `zones` cambia `occupancy.zones_s`."""
     doc = json.loads(report_text("W0"))
     for pid in PIDS:
-        g = [[0.0] * NX for _ in range(NY)]
+        g = [[(fill or {}).get(pid, 0.0)] * NX for _ in range(HNY)]
         for (ix, iy), v in cells.get(pid, {}).items():
             g[iy][ix] = v
-        doc["players"][pid]["occupancy"]["grid_s"] = g
+        doc["players"][pid]["play"]["map"]["grid_s"] = g
         if zones and pid in zones:
             doc["players"][pid]["occupancy"]["zones_s"] = zones[pid]
     return doc
@@ -880,84 +932,92 @@ def is_painted(bg: str) -> bool:
     return bg != "rgba(0, 0, 0, 0)"
 
 
-@pytest.mark.parametrize("name", ["W0", "R1", "W10"])
-def test_sc1_cells_equal_grid(probe, report_files, name):
-    probe.load_report(report_files[name])
-    rep = json.loads(report_text(name))
-    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
-    for pid in PIDS:
-        cells = read_cells(probe, pid)
-        grid = grid_of(rep, pid)
-        assert len(cells) == NX * NY == 800, (name, pid)
-        assert {(c["ix"], c["iy"]) for c in cells} == {(x, y) for x in range(NX) for y in range(NY)}
-        bad_value = [c for c in cells if float(c["s"]) != grid[c["iy"]][c["ix"]]]
-        bad_paint = [c for c in cells if is_painted(c["bg"]) != (grid[c["iy"]][c["ix"]] > 0)]
-        bad_title = [c for c in cells if c["title"] != f2s(grid[c["iy"]][c["ix"]])]
-        assert not bad_value and not bad_paint and not bad_title, (name, pid, bad_value[:2], bad_paint[:2])
-        assert any(is_painted(c["bg"]) for c in cells), (name, pid)  # no es un mapa vacío
-    probe.assert_clean()
-
-
 def boxes(probe: Probe, pid: str) -> dict:
+    """Cajas de la pista, de todas las celdas y de las 8 líneas de la figura de `pid`."""
     return probe.page.evaluate(
         """pid => {
              const rect = e => { const r = e.getBoundingClientRect();
                                  return {left: r.left, top: r.top, width: r.width, height: r.height}; };
              const fig = document.getElementById("heatmap-" + pid);
-             const painted = [...fig.querySelectorAll(".heatmap-cell")]
-               .filter(c => getComputedStyle(c).backgroundColor !== "rgba(0, 0, 0, 0)")
-               .map(c => ({ix: Number(c.dataset.ix), iy: Number(c.dataset.iy), ...rect(c)}));
-             return {court: rect(fig.querySelector(".court")), net: rect(fig.querySelector(".court .net")),
-                     painted};
+             const cells = [...fig.querySelectorAll(".heatmap-cell")].map(c => ({
+                 ix: Number(c.dataset.ix), iy: Number(c.dataset.iy),
+                 painted: getComputedStyle(c).backgroundColor !== "rgba(0, 0, 0, 0)", ...rect(c)}));
+             const lines = [...fig.querySelectorAll(".court .court-line")].map(l => ({
+                 i: Number(l.dataset.line), ...rect(l)}));
+             return {court: rect(fig.querySelector(".court")), cells, lines};
            }""",
         pid,
     )
 
 
-def assert_orientation(probe: Probe, cells: dict[tuple[int, int], float]):
+def net_centre(b: dict) -> float:
+    net = next(x for x in b["lines"] if x["i"] == NET_LINE)
+    return net["top"] + net["height"] / 2
+
+
+@pytest.mark.parametrize("name", ["W0", "J0"])
+def test_sc10_cells_equal_play_grid_below_the_net(probe, report_files, name):
+    probe.load_report(report_files[name])
+    rep = json.loads(report_text(name))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    total = 0
+    for pid in PIDS:
+        cells = read_cells(probe, pid)
+        grid = play_grid(rep, pid)
+        assert len(cells) == NX * HNY == 400, (name, pid)
+        assert {(c["ix"], c["iy"]) for c in cells} == {(x, y) for x in range(NX) for y in range(HNY)}
+        total += sum(float(c["s"]) == grid[c["iy"]][c["ix"]] for c in cells)
+        bad_paint = [c for c in cells if is_painted(c["bg"]) != (grid[c["iy"]][c["ix"]] > 0)]
+        bad_title = [c for c in cells if c["title"] != f2s(grid[c["iy"]][c["ix"]])]
+        assert not bad_paint and not bad_title, (name, pid, bad_paint[:2], bad_title[:2])
+        assert any(is_painted(c["bg"]) for c in cells), (name, pid)  # no es un mapa vacío
+        b = boxes(probe, pid)
+        net = net_centre(b)
+        assert len(b["cells"]) == 400
+        assert all(c["top"] + c["height"] / 2 > net for c in b["cells"]), (name, pid)  # 0 celdas sobre la red
+    assert total == 1600
+    probe.assert_clean()
+
+
+def assert_orientation(probe: Probe, cells: dict[tuple[int, int], float]) -> dict:
     b = boxes(probe, "P1")
-    court, net = b["court"], b["net"]
+    court = b["court"]
     w, h = court["width"], court["height"]
-    assert abs(w - NX * 8) <= 1 and abs(h - NY * 8) <= 1, court
-    assert abs((net["top"] + net["height"] / 2) - (court["top"] + h / 2)) <= 1, (net, court)
-    assert len(b["painted"]) == len(cells)
-    by = {(c["ix"], c["iy"]): c for c in b["painted"]}
+    assert abs(w - NX * 8) <= 1 and abs(h - NY * 8) <= 1, court  # pista entera de 20 x 40 celdas
+    assert abs(net_centre(b) - (court["top"] + h / 2)) <= 1
+    by = {(c["ix"], c["iy"]): c for c in b["cells"] if c["painted"]}
     assert set(by) == set(cells)
     for (ix, iy), c in by.items():
         want_left = court["left"] + ix * w / NX
         want_top = court["top"] + (NY - 1 - iy) * h / NY
         assert abs(c["left"] - want_left) <= 1 and abs(c["top"] - want_top) <= 1, ((ix, iy), c, want_left, want_top)
         assert abs(c["width"] - w / NX) <= 1 and abs(c["height"] - h / NY) <= 1
-        centre = c["top"] + c["height"] / 2
-        net_c = net["top"] + net["height"] / 2
-        assert (centre > net_c) == (iy < NY // 2), ((ix, iy), centre, net_c)  # mitad cercana (y < 10) abajo
+        assert c["top"] + c["height"] / 2 > net_centre(b)
     return by
 
 
-def test_sc3_orientation_one_cell_per_quadrant(probe, tmp_path):
-    cells = {(1, 2): 10.0, (18, 5): 20.0, (2, 37): 30.0, (17, 30): 40.0}
+def test_sc11_orientation_one_cell_per_quadrant(probe, tmp_path):
+    cells = {(1, 2): 10.0, (18, 5): 20.0, (2, 17): 30.0, (17, 12): 40.0}
     probe.load_report(write_text(tmp_path, "quad.json", json.dumps(hand_report({"P1": cells}))))
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     by = assert_orientation(probe, cells)
-    assert by[(1, 2)]["left"] < by[(18, 5)]["left"] and by[(2, 37)]["left"] < by[(17, 30)]["left"]
-    assert by[(1, 2)]["top"] > by[(2, 37)]["top"] and by[(18, 5)]["top"] > by[(17, 30)]["top"]
+    assert by[(1, 2)]["left"] < by[(18, 5)]["left"] and by[(2, 17)]["left"] < by[(17, 12)]["left"]
+    assert by[(1, 2)]["top"] > by[(2, 17)]["top"] and by[(18, 5)]["top"] > by[(17, 12)]["top"]
     probe.assert_clean()
 
 
-def test_sc4_side_change_shows_both_halves_and_the_note(probe, tmp_path):
+def test_sc4_side_change_is_folded_below_and_the_table_keeps_both_halves(probe, tmp_path):
     zero = {s: {z: 0.0 for z in ("net", "transition", "defense")} for s in ("near", "far")}
     zones = {"P1": {"near": {**zero["near"], "defense": 60.0}, "far": {**zero["far"], "defense": 40.0}}}
-    cells = {(5, 2): 60.0, (5, 37): 40.0}
+    cells = {(5, 2): 100.0}
     probe.load_report(write_text(tmp_path, "side.json", json.dumps(hand_report({"P1": cells}, zones))))
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     b = boxes(probe, "P1")
-    assert len(b["painted"]) == 2
-    net_c = b["net"]["top"] + b["net"]["height"] / 2
-    by = {(c["ix"], c["iy"]): c for c in b["painted"]}
-    assert by[(5, 2)]["top"] > net_c and by[(5, 37)]["top"] + by[(5, 37)]["height"] < net_c
+    painted = [c for c in b["cells"] if c["painted"]]
+    assert len(painted) == 1 and painted[0]["top"] > net_centre(b)
     _, rows = probe.table("#zones-table")
     assert rows[0] == ["P1", "0,0", "0,0", "60,0", "0,0", "0,0", "40,0"]
-    assert probe.text("#heatmap-note") == map_constants()["NOTE"]
+    assert probe.text("#heatmap-note") == map_constants()["NOTE"] + " Origen de los puntos: rallies detectados."
     probe.assert_clean()
 
 
@@ -971,18 +1031,25 @@ def parse_legend(probe: Probe) -> dict:
     )
 
 
+def check_legend_extremes(probe: Probe, rep: dict) -> tuple[float, float]:
+    values = [v for pid in PIDS if rep["players"][pid]["play"] and rep["players"][pid]["play"]["map"]
+              for row in play_grid(rep, pid) for v in row]
+    lo, hi = min(v for v in values if v > 0), max(values)
+    leg = parse_legend(probe)
+    assert float(leg["min"]["s"]) == lo and float(leg["max"]["s"]) == hi
+    assert leg["min"]["text"].endswith(f2s(lo)) and leg["max"]["text"].endswith(f2s(hi))
+    assert map_constants()["SCOPE"] in leg["text"]
+    return lo, hi
+
+
 def test_sc5_scale_legend_and_monotone_colours(probe, report_files):
     probe.load_report(report_files["W0"])
     rep = json.loads(report_text("W0"))
-    values = [v for pid in PIDS for row in grid_of(rep, pid) for v in row]
-    pos = [v for v in values if v > 0]
-    leg = parse_legend(probe)
-    assert float(leg["min"]["s"]) == min(pos) and float(leg["max"]["s"]) == max(values)
-    assert leg["min"]["text"].endswith(f2s(min(pos))) and leg["max"]["text"].endswith(f2s(max(values)))
-    assert map_constants()["SCOPE"] in leg["text"]
+    lo, hi = check_legend_extremes(probe, rep)
+    pos = [v for pid in PIDS for row in play_grid(rep, pid) for v in row if v > 0]
     pairs = []
     for pid in PIDS:
-        grid = grid_of(rep, pid)
+        grid = play_grid(rep, pid)
         pairs += [(grid[c["iy"]][c["ix"]], rgb(c["bg"])) for c in read_cells(probe, pid) if is_painted(c["bg"])]
     assert len(pairs) == len(pos)
     by_value: dict[float, set] = {}
@@ -992,8 +1059,9 @@ def test_sc5_scale_legend_and_monotone_colours(probe, report_files):
     ordered = [next(iter(by_value[v])) for v in sorted(by_value)]
     for a, b in itertools.pairwise(ordered):
         assert all(x >= y for x, y in zip(a, b, strict=True)), (a, b)  # más segundos, nunca más claro
-    assert rgb(leg["min"]["bg"]) == next(iter(by_value[min(pos)]))
-    assert rgb(leg["max"]["bg"]) == next(iter(by_value[max(values)]))
+    leg = parse_legend(probe)
+    assert rgb(leg["min"]["bg"]) == next(iter(by_value[lo]))
+    assert rgb(leg["max"]["bg"]) == next(iter(by_value[hi]))
     probe.assert_clean()
 
 
@@ -1005,7 +1073,7 @@ def test_sc5b_common_scale_between_players(probe, tmp_path):
     assert col["P2"] == col["P3"]
     p1, p2 = col["P1"][0], col["P2"][0]
     assert all(b >= a for a, b in zip(p1, p2, strict=True)) and p1 != p2  # P2 más claro que P1
-    assert len(read_cells(probe, "P4")) == 800
+    assert len(read_cells(probe, "P4")) == 400
     leg = parse_legend(probe)
     assert float(leg["min"]["s"]) == 10.0 and float(leg["max"]["s"]) == 40.0
     probe.assert_clean()
@@ -1021,15 +1089,260 @@ def test_sc5c_all_zero_has_no_scale(probe, tmp_path):
     probe.assert_clean()
 
 
-@pytest.mark.parametrize("name", ["W0P2", "R3", "R4"])
-def test_sc6_absent_player_has_no_court(probe, report_files, name):
+def play_oracle(rep: dict) -> tuple[str, list, list[str]]:
+    """Del Markdown del mismo informe: nota de juego, filas de la tabla y líneas de jugadores sin mapa."""
+    sec = md_sections(report_markdown(rep))["Jugadores"]
+    after = sec[sec.index(ZONES_CAPTION) + 1:]
+    paragraphs = md_paragraphs(after)
+    rows = md_table(after, 1)[1] if sum(ln.startswith("| Jugador ") for ln in after) > 1 else []
+    return paragraphs[0], rows, paragraphs[1:]
+
+
+def check_play_texts(probe: Probe, rep: dict):
+    note, rows, missing = play_oracle(rep)
+    assert probe.text("#zones-caption") == ZONES_CAPTION
+    assert probe.text("#play-note") == note
+    if rows:
+        head, got = probe.table("#play-table")
+        assert head == list(PLAY_HEADER) and got == rows and len(got) == 4
+    else:
+        assert probe.count("#play-table") == 0
+    lines = probe.page.evaluate('[...document.querySelectorAll("#play-missing p")].map(p => p.textContent)')
+    assert lines == missing
+    return note
+
+
+@pytest.mark.parametrize(("name", "source"), [("J0", "marks"), ("W0", "rallies"), ("W0", "serves")])
+def test_sc12_play_texts_and_legend_equal_markdown(probe, report_files, tmp_path, name, source):
+    rep = json.loads(report_text(name))
+    path = report_files[name]
+    if rep["play"]["source"] != source:
+        rep["play"]["source"] = source
+        path = write_text(tmp_path, "serves.json", json.dumps(rep))
+    probe.load_report(path)
+    note = check_play_texts(probe, rep)
+    assert PLAY_SOURCE_LABELS[source] in note and (PLAY_AUTO in note) == (source != "marks")
+    check_legend_extremes(probe, rep)
+    order = probe.page.evaluate(
+        """[...document.querySelectorAll(
+             "#zones-caption, #zones-table, #play-note, #play-table, #heatmap-legend, #heatmap-note, #heatmaps")]
+             .map(e => e.id)""")
+    assert order == ["zones-caption", "zones-table", "play-note", "play-table", "heatmap-legend", "heatmap-note",
+                     "heatmaps"]
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ["R1", "R2", "R3", "R4", "W0E", "J0P2", "W0P2"])
+def test_sc13_players_without_map_have_no_court(probe, report_files, name):
     probe.load_report(report_files[name])
+    rep = json.loads(report_text(name))
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
-    assert probe.text("#heatmap-P2 .heatmap-unavailable") == map_constants()["UNAVAILABLE"]["player_absent"]
-    assert probe.count("#heatmap-P2 .court") == 0 and probe.count("#heatmap-P2 .heatmap-cell") == 0
-    for pid in ("P1", "P3", "P4"):
-        assert len(read_cells(probe, pid)) == 800
-    _, rows = probe.table("#zones-table")
-    assert rows[1] == ["P2"] + ["—"] * 6
-    assert md_table(oracle(name)["Jugadores"], 1)[1][1] == rows[1]
+    check_play_texts(probe, rep)
+    missing = {e["path"]: e["reason"] for e in rep["missing"]}
+    without = 0
+    for pid in PIDS:
+        play = rep["players"][pid]["play"]
+        if play is not None and play["map"] is not None:
+            assert probe.count(f"#heatmap-{pid} .court") == 1
+            assert probe.count(f"#heatmap-{pid} .heatmap-cell") == 400
+            continue
+        without += 1
+        reason = missing[f"/players/{pid}/play" + ("" if play is None else "/map")]
+        assert probe.text(f"#heatmap-{pid} .heatmap-unavailable") == PLAY_UNAVAILABLE[reason]
+        assert probe.count(f"#heatmap-{pid} .court") == 0 and probe.count(f"#heatmap-{pid} .heatmap-cell") == 0
+    assert without >= 1
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ["W10", "W11"])
+def test_sc14_old_schemas_keep_their_tables_and_ask_to_generate_again(probe, report_files, name):
+    probe.load_report(report_files[name])
+    assert probe.text("#play-old") == PLAY_OLD_SCHEMA
+    assert probe.count(".heatmap-cell") == 0 and probe.count(".court") == 0 and probe.count(".heatmap") == 0
+    assert probe.count("#heatmap-legend") == 0 and probe.count("#play-note") == 0
+    assert probe.count("#play-table") == 0
+    sec = oracle(name)
+    assert PLAY_OLD_SCHEMA in md_paragraphs(sec["Jugadores"])
+    for title, selector, k in (("Jugadores", "#players-table", 0), ("Jugadores", "#zones-table", 1),
+                               ("Parejas", "#teams-table", 0), ("Golpes", "#shots-table", 0)):
+        head, rows = md_table(sec[title], k)
+        assert probe.table(selector) == (head, rows), (name, selector)
+    probe.assert_clean()
+
+
+def test_sc22_note_and_no_controls(probe, report_files):
+    probe.load_report(report_files["J0"])
+    want = map_constants()["NOTE"] + " Origen de los puntos: " + PLAY_SOURCE_LABELS["marks"] + "."
+    assert probe.text("#heatmap-note") == want
+    for word in ("girada 180°", "no significa 0 s", "juego"):
+        assert word in want
+    assert probe.count("#report button, #report input, #report select") == 0
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-305 (h): líneas de la pista
+# --------------------------------------------------------------------------------------------------------------
+
+
+def line_ends(box: dict) -> list[tuple[float, float]]:
+    """Extremos de una línea sobre el eje de su caja (arriba-izquierda primero)."""
+    if box["width"] >= box["height"]:
+        y = box["top"] + box["height"] / 2
+        return [(box["left"], y), (box["left"] + box["width"], y)]
+    x = box["left"] + box["width"] / 2
+    return [(x, box["top"]), (x, box["top"] + box["height"])]
+
+
+def to_px(court: dict, x: float, y: float) -> tuple[float, float]:
+    """(0, 0) abajo a la izquierda de la caja de `.court` y (10, 20) arriba a la derecha."""
+    return (court["left"] + x / COURT_WIDTH * court["width"],
+            court["top"] + court["height"] - y / COURT_LENGTH * court["height"])
+
+
+def test_sc19_the_eight_lines_are_in_place(probe, report_files):
+    probe.load_report(report_files["W0"])
+    assert probe.count(".court") == 4
+    for pid in PIDS:
+        b = boxes(probe, pid)
+        court = b["court"]
+        assert abs(court["width"] / COURT_WIDTH - court["height"] / COURT_LENGTH) <= 0.05, court  # misma escala
+        assert [x["i"] for x in b["lines"]] == list(range(8)), pid
+        for box, segment in zip(b["lines"], COURT_LINES, strict=True):
+            want = sorted((to_px(court, *p) for p in segment), key=lambda p: (p[1], p[0]))
+            for (gx, gy), (wx, wy) in zip(line_ends(box), want, strict=True):
+                assert abs(gx - wx) <= 1 and abs(gy - wy) <= 1, (pid, box["i"], (gx, gy), (wx, wy))
+    probe.assert_clean()
+
+
+def decode_png(data: bytes) -> tuple[int, int, list[bytes]]:
+    """`(ancho, alto, filas RGB)` de un PNG de 8 bits RGB o RGBA sin entrelazar (lo que devuelve Chromium)."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, idat, header = 8, bytearray(), None
+    while pos < len(data):
+        size = int.from_bytes(data[pos:pos + 4], "big")
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + size]
+        if kind == b"IHDR":
+            header = body
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + size
+    w, h = int.from_bytes(header[:4], "big"), int.from_bytes(header[4:8], "big")
+    assert header[8] == 8 and header[9] in (2, 6) and header[12] == 0
+    bpp = 3 if header[9] == 2 else 4
+    raw, stride = zlib.decompress(bytes(idat)), w * bpp
+    rows, prev = [], bytearray(stride)
+    for y in range(h):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if kind == 1:
+                line[i] = (line[i] + a) & 255
+            elif kind == 2:
+                line[i] = (line[i] + b) & 255
+            elif kind == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prev = line
+        rows.append(bytes(line) if bpp == 3 else bytes(v for i, v in enumerate(line) if i % 4 != 3))
+    return w, h, rows
+
+
+def luminance(colour: tuple[int, ...]) -> float:
+    def channel(v: int) -> float:
+        c = v / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(v) for v in colour)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a: tuple[int, ...], b: tuple[int, ...]) -> float:
+    lo, hi = sorted((luminance(a), luminance(b)))
+    return (hi + 0.05) / (lo + 0.05)
+
+
+FILL = {"P1": 0.0001, "P2": 50.0, "P3": 100.0, "P4": 0.0}
+# (línea, punto de la línea en metros lejos de los cruces): las que cruzan las dos mitades se miden en las dos
+PROBES = ((0, (2.25, 0.0)), (1, (10.0, 7.25)), (1, (10.0, 13.25)), (2, (2.25, 20.0)), (3, (0.0, 7.25)),
+          (3, (0.0, 13.25)), (4, (2.25, 10.0)), (5, (2.25, 3.05)), (6, (2.25, 16.95)), (7, (5.0, 7.25)),
+          (7, (5.0, 13.25)))
+
+
+def expected_colour(v: float) -> tuple[int, ...]:
+    m = map_constants()
+    t = v / max(FILL.values())
+    return tuple(int(lo + (hi - lo) * t + 0.5) for lo, hi in zip(m["COLOR_LOW"], m["COLOR_HIGH"], strict=True))
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_sc20_lines_contrast_with_every_colour_of_the_scale(probe, tmp_path, scheme):
+    probe.page.emulate_media(color_scheme=scheme)
+    probe.load_report(write_text(tmp_path, "fill.json", json.dumps(hand_report({}, fill=FILL))))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    clip = probe.page.evaluate(
+        """() => { const r = document.getElementById("heatmaps").getBoundingClientRect();
+                   return {x: Math.floor(r.left + scrollX) - 10, y: Math.floor(r.top + scrollY) - 10,
+                           width: Math.ceil(r.width) + 20, height: Math.ceil(r.height) + 20}; }""")
+    scroll = probe.page.evaluate("[scrollX, scrollY]")
+    png = probe.page.screenshot(full_page=True, clip=clip, scale="css")
+    width, height, rows = decode_png(png)
+    assert (width, height) == (clip["width"], clip["height"])
+
+    def pixel(x: int, y: int) -> tuple[int, ...]:
+        return tuple(rows[y][3 * x:3 * x + 3])
+
+    background = pixel(1, 1)
+    assert (luminance(background) < 0.1) == (scheme == "dark"), background
+    worst: dict[tuple[str, int], float] = {}
+    for pid in PIDS:
+        court = boxes(probe, pid)["court"]
+        court = {**court, "left": court["left"] + scroll[0] - clip["x"], "top": court["top"] + scroll[1] - clip["y"]}
+        for line, (x, y) in PROBES:
+            (ax, ay), (_bx, by) = COURT_LINES[line]
+            horizontal = ay == by
+            assert (y == ay) if horizontal else (x == ax)
+            px, py = to_px(court, x, y)
+            centre = py if horizontal else px
+            for side in (-1, 1):
+                far = int(centre + side * 5)
+                path = range(min(far, int(centre)), max(far, int(centre)) + 1)
+                sample = [pixel(int(px), i) if horizontal else pixel(i, int(py)) for i in path]
+                neighbour = pixel(int(px), far) if horizontal else pixel(far, int(py))
+                # qué debe haber al lado: el calor dentro de la pista y bajo la red; el fondo de la página si no
+                mx = x + (0 if horizontal else side * 0.3)
+                my = y + (-side * 0.3 if horizontal else 0)
+                inside = 0 < mx < COURT_WIDTH and 0 < my < COURT_LENGTH / 2 and FILL[pid] > 0
+                want = expected_colour(FILL[pid]) if inside else background
+                assert max(abs(a - b) for a, b in zip(neighbour, want, strict=True)) <= 2, (
+                    pid, line, side, neighbour, want)
+                best = max(contrast(neighbour, p) for p in sample)
+                worst[pid, line] = min(best, worst.get((pid, line), best))
+    bad = {k: round(v, 2) for k, v in worst.items() if v < 3.0}
+    assert not bad, bad
+    assert len(worst) == 4 * 8
+    print(f"SC20 {scheme}: contraste mínimo {min(worst.values()):.2f}")
+    probe.assert_clean()
+
+
+def test_sc21_lines_do_not_capture_the_pointer(probe, tmp_path):
+    probe.load_report(write_text(tmp_path, "fill.json", json.dumps(hand_report({}, fill=FILL))))
+    probe.page.locator("#heatmap-P2 .court").scroll_into_view_if_needed()
+    court = boxes(probe, "P2")["court"]
+    one_px = COURT_WIDTH / court["width"]
+    # sobre la línea de saque (cruza la fila iy = 6) y a 1 px de la central, sobre la celda de su izquierda
+    for (x, y), (ix, iy) in (((2.25, 3.05), (4, 6)), ((5.0 - one_px, 7.25), (9, 14))):
+        px, py = to_px(court, x, y)
+        got = probe.page.evaluate(
+            """([x, y]) => { const e = document.elementFromPoint(x, y);
+                             return {cls: e.className, ix: e.dataset.ix, iy: e.dataset.iy, s: e.dataset.s,
+                                     title: e.title, fig: e.closest("figure").id}; }""", [px, py])
+        assert got == {"cls": "heatmap-cell", "ix": str(ix), "iy": str(iy), "s": "50", "title": f2s(50.0),
+                       "fig": "heatmap-P2"}, got
     probe.assert_clean()

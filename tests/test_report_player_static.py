@@ -13,6 +13,7 @@ from pathlib import Path
 from report_scenarios import report_text
 from webm import write_webm
 
+from padel import court
 from padel.analytics import play_map, report, report_md
 from padel.analytics.report_md import report_markdown
 
@@ -225,8 +226,10 @@ def map_constants() -> dict:
 
 def test_sc9_map_constants():
     m = map_constants()
-    assert "player_absent" in m["UNAVAILABLE"]
-    assert set(m["UNAVAILABLE"]) <= set(report.REASONS)
+    # T-305: la frase de un jugador sin mapa sale de `PLAY_UNAVAILABLE` (constantes del Markdown)
+    assert "UNAVAILABLE" not in m
+    assert "player_absent" in report_md.PLAY_UNAVAILABLE
+    assert set(report_md.PLAY_UNAVAILABLE) <= set(report.REASONS)
     # el único motivo que `match_report` pone en /players/P/occupancy
     miss = {e["path"]: e["reason"] for e in json.loads(report_text("R3"))["missing"]}
     assert miss["/players/P2/occupancy"] == "player_absent"
@@ -238,6 +241,15 @@ def test_sc9_map_constants():
     assert isinstance(m["GRID_DECIMALS"], int) and not isinstance(m["GRID_DECIMALS"], bool)
     assert m["GRID_DECIMALS"] >= 0
     assert m["SCOPE"] and m["NOTE"] and m["EMPTY"] and m["TITLE"]
+
+
+def test_sc18_page_court_lines_are_court_lines():
+    page = map_constants()["COURT"]
+    assert abs(page["WIDTH"] - court.COURT_WIDTH) <= 1e-9 and abs(page["LENGTH"] - court.COURT_LENGTH) <= 1e-9
+    assert len(page["LINES"]) == len(court.COURT_LINES) == 8
+    for got, want in zip(page["LINES"], court.COURT_LINES, strict=True):
+        worst = max(abs(g - w) for gp, wp in zip(got, want, strict=True) for g, w in zip(gp, wp, strict=True))
+        assert worst <= 1e-9, (got, want)
 
 
 def test_sc_g3_md_constants_equal_report_md():
