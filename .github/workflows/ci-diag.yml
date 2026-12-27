@@ -28,21 +28,34 @@ jobs:
       - name: Instalar TrackEval (extra bench, T-136)
         run: pip install -e ".[bench]"
       - name: Identificadores de la base frente a los de la cabeza
+        env:
+          # sin bytecode no queda ningún `__pycache__` de un árbol que valga para el otro
+          PYTHONDONTWRITEBYTECODE: "1"
+        # las dos listas se recogen en este directorio: hay ids parametrizados con la raíz del repo, y pytest cambia
+        # los de más de 100 caracteres por nombre e índice; con dos raíces distintas salían perdidos falsos
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP"
-          base="$out/base"
           git rev-parse --verify -q HEAD^2 >/dev/null  # tiene que ser el commit de fusión
-          git worktree add --detach "$base" HEAD^1
-          echo "DIAG base=$(git rev-parse HEAD^1) cabeza=$(git rev-parse HEAD) pr=$(git rev-parse HEAD^2)"
+          base="$(git rev-parse HEAD^1)"
+          cabeza="$(git rev-parse HEAD)"
+          echo "DIAG base=$base cabeza=$cabeza pr=$(git rev-parse HEAD^2)"
+          arbol() {
+            test "$(git rev-parse HEAD)" = "$1"
+            local sucio
+            sucio="$(git status --porcelain -- src tests scripts pyproject.toml)"
+            test -z "$sucio" || { echo "DIAG árbol sucio en $1:"; echo "$sucio"; return 1; }
+          }
           recoge() {
             pytest --collect-only -m "not gpu and not e2e" -n 0 > "$out/$1.log" || { cat "$out/$1.log"; return 1; }
-            # hay ids parametrizados con la raíz del repo, distinta en la base y en la cabeza
-            grep '^tests/.*::' "$out/$1.log" | sed "s|$(pwd -P)|<repo>|g" | LC_ALL=C sort -u > "$out/$1.ids"
+            grep '^tests/.*::' "$out/$1.log" | LC_ALL=C sort -u > "$out/$1.ids"
             test -s "$out/$1.ids"
           }
-          (cd "$base" && export PYTHONPATH="$base/src" && recoge base)
+          arbol "$cabeza"
           recoge cabeza
+          git checkout --quiet --detach "$base"
+          arbol "$base"
+          recoge base
           LC_ALL=C comm -23 "$out/base.ids" "$out/cabeza.ids" > "$out/perdidos"
           LC_ALL=C comm -13 "$out/base.ids" "$out/cabeza.ids" > "$out/anadidos"
           echo "DIAG total base=$(wc -l < "$out/base.ids") cabeza=$(wc -l < "$out/cabeza.ids") perdidos=$(wc -l < "$out/perdidos") anadidos=$(wc -l < "$out/anadidos")"
