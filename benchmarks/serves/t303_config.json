@@ -15,5 +15,9 @@
     "precision_drop": 0.02,
     "min_marks": 30
   },
-  "sha256": {}
+  "sha256": {
+    "detections": "c2b3704134c2f1b7c16d598fd8a48ce41838c3fe61daa4a63f954de0ada74e23",
+    "calib": "94b3bfd9a8a2e729b2a9f44af08a8d6909729f40e92181b7c391abe88c20e3c5",
+    "cache": "7b11f917107480ed26ef461d7caf535ff2fe22e07746047077797293528d29b0"
+  }
 }
