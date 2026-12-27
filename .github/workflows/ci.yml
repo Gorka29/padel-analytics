@@ -54,11 +54,27 @@ jobs:
           set -euo pipefail
           debs="$HOME/ffmpeg-debs"
           if ! command -v ffmpeg >/dev/null; then
-            if ! { compgen -G "$debs/*.deb" >/dev/null && sudo apt-get install -y --no-install-recommends "$debs"/*.deb; }; then
+            # desde la caché sólo con `dpkg`, que no descarga nada: con `apt-get install` de esos .deb se han
+            # vuelto a bajar los 66 MB (20 min a 54 kB/s)
+            if ! { compgen -G "$debs/*.deb" >/dev/null && sudo dpkg -i "$debs"/*.deb; }; then
               sudo rm -rf "$debs"
               mkdir -p "$debs/partial"
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true ffmpeg
+              apt=(apt-get -y --no-install-recommends --fix-broken -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true)
+              # sólo la descarga lleva tope (3 × 210 s como mucho): cortar una instalación dejaría dpkg a medias
+              ok=""
+              for attempt in 1 2 3; do
+                if sudo timeout -k 10 60 apt-get update && sudo timeout -k 10 150 "${apt[@]}" --download-only install ffmpeg; then
+                  ok=1
+                  break
+                fi
+                echo "::warning::intento $attempt de descargar ffmpeg fallido o cortado"
+              done
+              if [ -z "$ok" ]; then
+                sudo rm -rf "$debs"
+                echo "::error::no se pudo descargar ffmpeg"
+                exit 1
+              fi
+              sudo "${apt[@]}" --no-download install ffmpeg
               sudo rm -rf "$debs/partial" "$debs/lock"
             fi
           fi

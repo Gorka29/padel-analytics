@@ -10,6 +10,8 @@ import copy
 import json
 import re
 import shlex
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -464,3 +466,145 @@ def test_borrar_el_paso_en_copia_temporal_falla(tmp_path):
     copia = tmp_path / "ci.yml"
     copia.write_text(ci.replace(GATE, ""), encoding="utf-8")
     assert any("L1" in v for v in ci_violations(copia.read_text(encoding="utf-8"), cfg))
+
+
+# ---------------------------------------------------------------- T-304: el paso de ffmpeg, ejecutado con dobles
+
+# El script real de «Instalar ffmpeg» corre con `sudo`, `timeout`, `apt-get` y `dpkg` falsos en un PATH cerrado.
+# Puede usar la red todo `apt-get` sin `--no-download` (así bajó 66,4 MB en 20 min teniendo los .deb); `dpkg` nunca.
+_FAKES = {
+    "sudo": 'exec "$@"',
+    # timeout [-k N] SEGUNDOS orden…
+    "timeout": '[ "$1" = "-k" ] && shift 2\n'
+    'secs="$1"; shift\n'
+    'echo "timeout $secs" >>"$FAKE_LOG"\n'
+    'case " $* " in *" --download-only "*)\n'
+    '  if [ "$(grep -c "^cut$" "$FAKE_LOG")" -lt "$CUTS" ]; then\n'
+    '    echo cut >>"$FAKE_LOG"; : >"$HOME/ffmpeg-debs/partial/half.deb"; exit 124\n'
+    "  fi ;;\n"
+    "esac\n"
+    'LIMIT="$secs" exec "$@"',
+    "apt-get": 'echo "apt-get limit=${LIMIT:-none} $*" >>"$FAKE_LOG"\n'
+    'case " $* " in\n'
+    '  *" update "*) ;;\n'
+    '  *" --download-only "*) : >"$HOME/ffmpeg-debs/ffmpeg.deb"; : >"$HOME/ffmpeg-debs/lock" ;;\n'
+    "  *) install_ffmpeg ;;\n"
+    "esac",
+    "dpkg": 'echo "dpkg limit=${LIMIT:-none} $*" >>"$FAKE_LOG"\n[ "$DPKG_RC" = 0 ] || exit "$DPKG_RC"\ninstall_ffmpeg',
+    "install_ffmpeg": '[ "$NO_BINARY" = 1 ] && exit 0\n'
+    'printf "#!/bin/sh\\nexit 0\\n" >"$FAKE_BIN/ffmpeg"; chmod +x "$FAKE_BIN/ffmpeg"',
+}
+
+
+def _ffmpeg_script(ci_text: str) -> str:
+    lines = ci_text.splitlines()
+    i = lines.index("      - name: Instalar ffmpeg")
+    assert lines[i + 1] == "        run: |"
+    body = []
+    for line in lines[i + 2 :]:
+        if line.strip() and _indent(line) < 10:
+            break
+        body.append(line[10:])
+    return "\n".join(body) + "\n"
+
+
+def _run_ffmpeg_step(script: str, root: Path, *, cached: bool, dpkg_rc: int = 0, cuts: int = 0, no_binary: int = 0):
+    """(código de salida, llamadas registradas, carpeta de la caché)."""
+    bin_dir, home, log = root / "bin", root / "home", root / "log"
+    bin_dir.mkdir(parents=True)
+    home.mkdir()
+    log.touch()
+    for name, body in _FAKES.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    for tool in ("chmod", "grep", "mkdir", "rm"):
+        (bin_dir / tool).symlink_to(shutil.which(tool))
+    debs = home / "ffmpeg-debs"
+    if cached:
+        debs.mkdir()
+        (debs / "ffmpeg.deb").touch()
+    env = {"PATH": str(bin_dir), "HOME": str(home), "FAKE_BIN": str(bin_dir), "FAKE_LOG": str(log)}
+    env |= {"DPKG_RC": str(dpkg_rc), "CUTS": str(cuts), "NO_BINARY": str(no_binary)}
+    done = subprocess.run(
+        [shutil.which("bash"), "-e", "-c", script], env=env, cwd=root, capture_output=True, timeout=60, check=False
+    )
+    return done.returncode, log.read_text(encoding="utf-8").splitlines(), debs
+
+
+def _network(calls: list[str]) -> list[str]:
+    return [c for c in calls if c.startswith("apt-get ") and "--no-download" not in c]
+
+
+def _leftovers(debs: Path) -> list[str]:
+    return [n for n in ("partial", "lock") if (debs / n).exists()]
+
+
+def ffmpeg_step_violations(script: str, root: Path) -> list[str]:
+    """F1-F6: caché sin red, reserva acotada y reintentada, sin caché a medias y sin ffmpeg el job falla."""
+    out: list[str] = []
+    code, calls, _ = _run_ffmpeg_step(script, root / "hit", cached=True)
+    if code != 0 or _network(calls) or not any(c.startswith("dpkg ") for c in calls):
+        out.append(f"F1: con la caché restaurada se instala de los .deb sin poder tocar la red: {code} {calls}")
+
+    for name, kwargs in (("miss", {"cached": False}), ("broken", {"cached": True, "dpkg_rc": 1})):
+        code, calls, debs = _run_ffmpeg_step(script, root / name, **kwargs)
+        if code != 0 or not any("--download-only" in c for c in calls) or not (debs / "ffmpeg.deb").exists():
+            out.append(f"F2: sin caché útil ({name}) se descarga, se instala y se llena la caché: {code} {calls}")
+        if _leftovers(debs):
+            out.append(f"F5: la caché ({name}) se guarda sin restos de la descarga: {_leftovers(debs)}")
+        if any("limit=none" in c for c in _network(calls)):
+            out.append(f"F3: toda orden que use la red va bajo `timeout`: {calls}")
+        if any("limit=" in c and "limit=none" not in c and "--download-only" not in c and " update" not in c
+               for c in calls):
+            out.append(f"F3: la instalación no se corta a medias (sin `timeout`): {calls}")
+
+    code, calls, _ = _run_ffmpeg_step(script, root / "retry", cached=False, cuts=2)
+    if code != 0:
+        out.append(f"F4: dos descargas cortadas se reintentan: {code} {calls}")
+
+    code, calls, debs = _run_ffmpeg_step(script, root / "down", cached=False, cuts=99)
+    spent = sum(int(c.split()[1]) for c in calls if c.startswith("timeout "))
+    if code == 0:
+        out.append("F6: sin descarga no hay ffmpeg y el paso debe fallar")
+    if spent > 660:
+        out.append(f"F4: los topes de la descarga suman {spent} s; el paso no puede pasar de 660 s")
+    if debs.exists():
+        out.append("F5: una descarga cortada no deja caché que guardar")
+
+    code, _, _ = _run_ffmpeg_step(script, root / "nobin", cached=True, no_binary=1)
+    if code == 0:
+        out.append("F6: sin `ffmpeg` tras instalar, el paso debe fallar")
+    return out
+
+
+def test_t304_ffmpeg_paso_real(tmp_path):
+    assert ffmpeg_step_violations(_ffmpeg_script(_real()[0]), tmp_path) == []
+
+
+_DPKG = 'sudo dpkg -i "$debs"/*.deb'
+_GET = 'sudo timeout -k 10 150 "${apt[@]}"'
+FFMPEG_MUTATIONS = {
+    # la línea que tenía el paso
+    "cache_con_apt": ("F1", _mut(_DPKG, 'sudo apt-get install -y --no-install-recommends "$debs"/*.deb')),
+    "sin_reserva": ("F2", _mut(_DPKG, _DPKG + " || true")),
+    "descarga_sin_tope": ("F3", _mut(_GET, 'sudo "${apt[@]}"')),
+    "update_sin_tope": ("F3", _mut("sudo timeout -k 10 60 apt-get update", "sudo apt-get update")),
+    "instalacion_con_tope": ("F3", _mut('sudo "${apt[@]}" --no-download', 'sudo timeout 150 "${apt[@]}" --no-download')),
+    "instalacion_con_red": ("F3", _mut(" --no-download install", " install")),
+    "sin_reintentos": ("F4", _mut("for attempt in 1 2 3; do", "for attempt in 1; do")),
+    "tope_enorme": ("F4", _mut("timeout -k 10 150", "timeout -k 10 1500")),
+    "deja_restos": ("F5", _mut('sudo rm -rf "$debs/partial" "$debs/lock"', "true")),
+    "cache_a_medias": (
+        "F5",
+        _mut('sudo rm -rf "$debs"\n      echo "::error::', 'true\n      echo "::error::'),
+    ),
+    "sigue_sin_descarga": ("F6", lambda t: _mut("    exit 1\n", "")(t).replace("--no-download install ffmpeg", "--no-download install ffmpeg || true").replace("ffmpeg -version", "true")),
+    "sin_comprobar_ffmpeg": ("F6", _mut("ffmpeg -version", "true")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(FFMPEG_MUTATIONS))
+def test_t304_ffmpeg_mutaciones_se_detectan(tmp_path, name):
+    rule, mutate = FFMPEG_MUTATIONS[name]
+    violations = ffmpeg_step_violations(mutate(_ffmpeg_script(_real()[0])), tmp_path)
+    assert any(v.startswith(rule) for v in violations), (name, violations)
