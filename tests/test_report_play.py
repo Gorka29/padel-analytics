@@ -6,6 +6,7 @@ Oráculo: `play_scenarios` (verdad por fotograma que no importa `play_map` ni `h
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 
 import numpy as np
@@ -192,12 +193,16 @@ def test_sc8_profile_and_summary_of_old_versions_are_the_same():
     for n, prof in profiles.items():
         assert prof["matches"][0]["report_schema_version"] == reps[n]["schema_version"]
         del prof["matches"]
-    assert profiles["W11"] == profiles["W0"]
-    # 1.0 no tiene winners/errores: el resto de cifras son las mismas
-    assert profiles["W10"]["players"].keys() == profiles["W0"]["players"].keys()
+    assert profiles["W10"] == profiles["W11"] == profiles["W0"]  # todas las cifras
     assert summary_text(reps["W11"]) == summary_text(reps["W0"])
-    ten = summary_text(reps["W10"])
-    assert ten and all(line in summary_text(reps["W0"]) for line in ten.split(". ")[1:2])
+    # 1.0 no tiene puntos ni winners/errores: sin esas frases y cláusulas, el texto es el mismo línea a línea
+    without_points = [
+        re.sub(r"ganó \d+ puntos? \([^)]*\); ", "", line)
+        for line in summary_text(reps["W0"]).splitlines()
+        if not line.startswith(("Resultado por puntos:", "Ningún jugador tiene winners"))
+    ]
+    assert len(without_points) >= 5
+    assert summary_text(reps["W10"]).splitlines() == without_points
 
 
 def test_sc8_new_fields_are_tied_to_1_2():

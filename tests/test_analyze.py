@@ -840,6 +840,12 @@ def test_t305_sc7_marcas_por_la_linea_de_ordenes(serve_scene, tmp_path, points_f
     assert any(t["inside"] > 1 and t["outside"] > 1 for t in truth["players"].values())
 
     assert report["points"] == without["points"] and without["play"]["source"] == points_from
+    if points_from == "serves":  # (c): sin marcas, el juego son los puntos de saques emitidos
+        emitted = [(p["point"]["start"], p["point"]["end"]) for p in without["points"]["points"]]
+        assert emitted and without["play"]["n_points"] == len(emitted)
+        got = {"inside_s": without["play"]["inside_s"], "outside_s": without["play"]["outside_s"],
+               "players": {p: without["players"][p]["play"] for p in PLAYER_IDS}}
+        assert deviation(got, truth_play(chain.sm.times, chain.sm.positions, emitted)) <= 1e-6
     for section in ("players", "teams"):
         for key in report[section]:
             assert report[section][key]["winners_errors"] == without[section][key]["winners_errors"]
