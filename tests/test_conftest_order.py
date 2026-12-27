@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import ast
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,16 +23,34 @@ TESTS = Path(__file__).parent
 HEAVY_IDS = [f"tests/{name}" for name, _ in HEAVY]
 
 
+def _collect_ids(nodeids):
+    """Recoge esos identificadores en un pytest aparte (0,6 s); con uno que no existe sale con 4."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PADEL_SHARD", "PYTEST_ADDOPTS")}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-n", "0", "-p", "no:cacheprovider", *nodeids],
+        cwd=TESTS.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
 def test_run_first_entries_are_real_tests():
-    """Cada entrada de `HEAVY` es una función `test_*` que existe en su fichero (un renombrado la mataría)."""
+    """Cada entrada de `HEAVY` se recoge tal cual, con sus parámetros (un renombrado la mataría)."""
     assert HEAVY
     assert len({name for name, _ in HEAVY}) == len(HEAVY)
-    for entry, seconds in HEAVY:
-        fname, func = entry.split("[", 1)[0].split("::")
-        tree = ast.parse((TESTS / fname).read_text(encoding="utf-8"))
-        names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-        assert func in names, entry
-        assert seconds > 0, entry
+    assert all(seconds > 0 for _, seconds in HEAVY)
+    got = _collect_ids(HEAVY_IDS)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert set(HEAVY_IDS) <= set(got.stdout.splitlines())
+
+
+def test_t304_heavy_entry_with_a_missing_parameter_is_detected():
+    """La función existe pero el parámetro no: mirar sólo el nombre no lo veía."""
+    got = _collect_ids(["tests/test_heatmap.py::test_sc3_parado_en_una_celda[rows99-cols99]"])
+    assert got.returncode == 4, got.stdout + got.stderr
 
 
 class _Item:
