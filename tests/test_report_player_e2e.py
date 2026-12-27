@@ -771,7 +771,7 @@ def f1(v: float) -> str:
     return f"{v:.1f}".replace(".", ",")
 
 
-@pytest.mark.parametrize("name", ["W0", "R1", "W10", "R3", "W0P2"])
+@pytest.mark.parametrize("name", ["W0", "R1", "W10", "R3", "R4", "W0P2"])
 def test_sc1b_zones_table_equals_markdown_and_json(probe, report_files, name):
     probe.load_report(report_files[name])
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
@@ -1212,6 +1212,26 @@ def test_sc19_the_eight_lines_are_in_place(probe, report_files):
             want = sorted((to_px(court, *p) for p in segment), key=lambda p: (p[1], p[0]))
             for (gx, gy), (wx, wy) in zip(line_ends(box), want, strict=True):
                 assert abs(gx - wx) <= 1 and abs(gy - wy) <= 1, (pid, box["i"], (gx, gy), (wx, wy))
+    probe.assert_clean()
+
+
+def test_sc19_wide_caption_does_not_stretch_the_court(probe, report_files):
+    """Un pie de figura más ancho que la pista (letra grande, texto largo) no estira `.court` ni descoloca las líneas."""
+    probe.load_report(report_files["W0"])
+    probe.page.evaluate(
+        """() => document.querySelectorAll(".heatmap figcaption").forEach((e) => {
+               e.style.fontSize = "32px"; e.style.whiteSpace = "nowrap"; e.textContent = "Jugador con un nombre largo"; })""")
+    for pid in PIDS:
+        b = boxes(probe, pid)
+        court = b["court"]
+        assert probe.page.locator(f"#heatmap-{pid} figcaption").bounding_box()["width"] > NX * 8 + 20
+        assert abs(court["width"] - NX * 8) <= 1 and abs(court["height"] - NY * 8) <= 1, (pid, court)
+        for box, segment in zip(b["lines"], COURT_LINES, strict=True):
+            want = sorted((to_px(court, *p) for p in segment), key=lambda p: (p[1], p[0]))
+            for (gx, gy), (wx, wy) in zip(line_ends(box), want, strict=True):
+                assert abs(gx - wx) <= 1 and abs(gy - wy) <= 1, (pid, box["i"], (gx, gy), (wx, wy))
+        right = max(c["left"] + c["width"] for c in b["cells"])
+        assert abs(right - (court["left"] + court["width"])) <= 1, (pid, right, court)
     probe.assert_clean()
 
 

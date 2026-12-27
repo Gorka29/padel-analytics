@@ -76,6 +76,7 @@ td:first-child {
 .court {
   --cell: 8px;
   display: grid;
+  width: max-content; /* un pie más ancho que la pista no la estira: las líneas van en % de su caja */
   position: relative;
   margin: 0;
   padding: 0;
