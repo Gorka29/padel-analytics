@@ -1,0 +1,208 @@
+"""T-305: mapa de juego en el informe 1.2 (escenarios SC5b, SC6, SC6b y SC8 del diseño).
+
+Oráculo: `play_scenarios` (verdad por fotograma que no importa `play_map` ni `heatmap`).
+"""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+
+import numpy as np
+import pytest
+from play_scenarios import PIDS, auto_points, deviation, sm_of, truth_marks, truth_play
+from rally_scenarios import SIDES_SIM
+from report_scenarios import (
+    PLAY_REPORT_NAMES,
+    REPORT_NAMES,
+    report_text,
+    smoothed_of,
+)
+from serve_detect_scenarios import match
+
+from padel.analytics.match_summary import summary_text
+from padel.analytics.play_map import PlayPoints
+from padel.analytics.profile import MatchInput, player_profiles
+from padel.analytics.report import REASONS, SCHEMA, check_schema, match_report, validate_report
+
+NAMES = {"P1": "Ana", "P2": "Bea", "P3": "Carla", "P4": "Dani"}
+
+
+def play_of(rep: dict) -> dict:
+    """La parte de juego del informe con la forma de `PlayOccupancyReport.to_dict()`."""
+    return {"inside_s": rep["play"]["inside_s"], "outside_s": rep["play"]["outside_s"],
+            "players": {pid: rep["players"][pid]["play"] for pid in PIDS}}
+
+
+def missing_of(rep: dict) -> dict[str, str]:
+    return {e["path"]: e["reason"] for e in rep["missing"]}
+
+
+def play_missing(rep: dict) -> dict[str, str]:
+    return {p: r for p, r in missing_of(rep).items() if p.startswith("/play/") or "play" in p.split("/")}
+
+
+@cache
+def base():
+    mt = match(0)
+    return mt, smoothed_of(mt), tuple(truth_marks(mt))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC5, SC5b (partido 0; los 100 casos, en `play_map_eval.py eval`)
+# --------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("source", ["rallies", "serves"])
+@pytest.mark.parametrize("rep_n", range(5))
+def test_sc5_report_of_match_0(rep_n, source):
+    mt, events, points = auto_points(0, rep_n, source)
+    sm = smoothed_of(mt)
+    intervals = tuple((p.start, p.end) for p in points)
+    extra = {} if source == "rallies" else {"points": points, "play": PlayPoints("serves", intervals)}
+    rep = match_report(sm, events=events, ball_seen=mt.seen, sides=SIDES_SIM, **extra)
+    assert rep["schema_version"] == "1.2" and rep["play"]["source"] == source
+    assert rep["play"]["n_points"] == len(points) == rep["points"]["n_points"]
+    assert [p["point"]["start"] for p in rep["points"]["points"]] == [a for a, _ in intervals]
+    assert deviation(play_of(rep), truth_play(mt.t, mt.players_xy, intervals)) <= 1e-6
+    assert play_missing(rep) == {}
+    assert rep["meta"]["params"]["play"] == {"cell_m": 0.5, "nx": 20, "ny": 20}
+
+
+def test_play_marks_change_nothing_else_of_the_report():
+    mt, sm, marks = base()
+    kw = {"events": mt.events, "ball_seen": mt.seen, "sides": SIDES_SIM}
+    plain = match_report(sm, **kw)
+    marked = match_report(sm, play=PlayPoints("marks", marks), **kw)
+    assert plain["play"]["source"] == "rallies" and marked["play"]["source"] == "marks"
+    assert plain["play"]["inside_s"] != marked["play"]["inside_s"]
+    for rep in (plain, marked):
+        del rep["play"]
+        for p in rep["players"].values():
+            del p["play"]
+    assert plain == marked
+
+
+def test_points_without_play_and_rallies_as_play_are_errors():
+    mt, sm, marks = base()
+    with pytest.raises(ValueError, match="play"):
+        match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM, points=[])
+    with pytest.raises(ValueError, match="serves"):
+        match_report(sm, play=PlayPoints("rallies", marks))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC6, SC6b: sin puntos no hay mapa
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _null_play(reason: str) -> dict[str, str]:
+    return {**{f"/play/{k}": reason for k in ("n_points", "inside_s", "outside_s")},
+            **{f"/players/{p}/play": reason for p in PIDS}}
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        pytest.param({}, "no_ball_events", id="sin pelota"),
+        pytest.param({"events": True}, "no_ball_presence", id="sin presencia"),
+        pytest.param({"events": True, "ball_seen": True}, "no_sides", id="sin sides"),
+    ],
+)
+def test_sc6_points_not_computable(kw, reason):
+    mt, sm, _ = base()
+    args = {}
+    if "events" in kw:
+        args["events"] = mt.events
+    if "ball_seen" in kw:
+        args["ball_seen"] = mt.seen
+    rep = match_report(sm, **args)
+    assert rep["play"] == {"source": "rallies", "n_points": None, "inside_s": None, "outside_s": None}
+    assert all(rep["players"][p]["play"] is None for p in PIDS)
+    assert play_missing(rep) == _null_play(reason)
+
+
+def test_sc6_zero_points_has_no_map_but_outside_is_data():
+    mt, sm, _ = base()
+    rep = match_report(sm, events=[], ball_seen=mt.seen, sides=SIDES_SIM)
+    assert rep["play"]["n_points"] == 0 and rep["play"]["inside_s"] == 0.0
+    assert abs(rep["play"]["outside_s"] - len(mt.t) / mt.fps) <= 1e-6
+    assert play_missing(rep) == {f"/players/{p}/play/map": "no_points" for p in PIDS}
+    for p in PIDS:
+        play = rep["players"][p]["play"]
+        assert play["map"] is None and play["inside_s"] == 0.0 and play["outside_s"] > 60
+
+
+def test_sc6_player_seen_only_in_pauses():
+    rep = json.loads(report_text("J0P2"))
+    validate_report(rep)
+    assert play_missing(rep) == {"/players/P2/play/map": "no_play_position"}
+    p2 = rep["players"]["P2"]["play"]
+    assert p2["map"] is None and p2["inside_s"] == 0.0 and p2["outside_s"] > 60
+    assert all(rep["players"][p]["play"]["map"] is not None for p in ("P1", "P3", "P4"))
+    assert rep["play"]["n_points"] == 10 and rep["players"]["P2"]["occupancy"] is not None
+
+
+def test_sc6_absent_player_reason_wins():
+    mt, _, marks = base()
+    players = {p: mt.players_xy[p].copy() for p in PIDS}
+    players["P2"][:] = np.nan
+    sm = sm_of(mt.t, players)
+    rep = match_report(sm, play=PlayPoints("marks", marks))
+    assert rep["players"]["P2"]["play"] is None and play_missing(rep) == {"/players/P2/play": "player_absent"}
+    assert play_missing(match_report(sm)) == {**_null_play("no_ball_events"), "/players/P2/play": "player_absent"}
+    zero = match_report(sm, play=PlayPoints("marks", ()))
+    assert play_missing(zero)["/players/P2/play"] == "player_absent"
+    assert play_missing(zero)["/players/P1/play/map"] == "no_points" and zero["play"]["n_points"] == 0
+
+
+@pytest.mark.parametrize("source", ["marks", "serves"])
+def test_sc6b_with_marks_or_serves_there_is_a_map_without_ball(source):
+    mt, sm, marks = base()
+    rep = match_report(sm, play=PlayPoints(source, marks))
+    assert rep["points"] is None and missing_of(rep)["/points"] == "no_ball_events"
+    assert rep["play"]["source"] == source and play_missing(rep) == {}
+    assert deviation(play_of(rep), truth_play(mt.t, mt.players_xy, marks)) <= 1e-6
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC8: las versiones anteriores siguen valiendo
+# --------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", [*REPORT_NAMES, "W0", "W10", *PLAY_REPORT_NAMES])
+def test_sc8_every_version_validates(name):
+    validate_report(json.loads(report_text(name)))
+
+
+def test_sc8_profile_and_summary_of_old_versions_are_the_same():
+    reps = {n: json.loads(report_text(n)) for n in ("W10", "W11", "W0")}
+    assert [r["schema_version"] for r in reps.values()] == ["1.0", "1.1", "1.2"]
+    profiles = {n: player_profiles([MatchInput("m0", report_text(n).encode(), NAMES)]) for n in reps}
+    for n, prof in profiles.items():
+        assert prof["matches"][0]["report_schema_version"] == reps[n]["schema_version"]
+        del prof["matches"]
+    assert profiles["W11"] == profiles["W0"]
+    # 1.0 no tiene winners/errores: el resto de cifras son las mismas
+    assert profiles["W10"]["players"].keys() == profiles["W0"]["players"].keys()
+    assert summary_text(reps["W11"]) == summary_text(reps["W0"])
+    ten = summary_text(reps["W10"])
+    assert ten and all(line in summary_text(reps["W0"]) for line in ten.split(". ")[1:2])
+
+
+def test_sc8_new_fields_are_tied_to_1_2():
+    old = json.loads(report_text("W11"))
+    old["play"] = json.loads(report_text("W0"))["play"]
+    with pytest.raises(ValueError, match="/play"):
+        validate_report(old)
+    new = json.loads(report_text("W0"))
+    del new["play"]
+    with pytest.raises(ValueError, match="/play"):
+        validate_report(new)
+    assert {"no_points", "no_play_position"} <= set(REASONS)
+    check_schema(SCHEMA)
+    for version in ("1.0", "1.1"):
+        rep = json.loads(report_text("W10" if version == "1.0" else "W11"))
+        rep["missing"] = [{"path": "/x", "reason": "no_points"}]
+        with pytest.raises(ValueError, match="/missing/0/reason"):
+            validate_report(rep)

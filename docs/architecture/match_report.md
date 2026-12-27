@@ -1,4 +1,4 @@
-# Informe de partido (esquema v1.1)
+# Informe de partido (esquema v1.2)
 
 Implementación: `src/padel/analytics/report.py` (`match_report`, `validate_report`, `report_json`, `SCHEMA`,
 `REASONS`) y `src/padel/analytics/report_md.py` (`report_markdown`). Tarea T-015; diseño en `docs/designs/T-015.md`.
@@ -13,21 +13,23 @@ Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes (`report_j
 
 ## Versión del esquema
 
-`SCHEMA_VERSION = "1.1"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
+`SCHEMA_VERSION = "1.2"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
 sube la menor; quitar o renombrar un campo, o cambiar su significado o su unidad, sube la mayor. La procedencia
 (fichero de detecciones, calibración, suavizado, commit) la añadirá T-033 como bloque nuevo con versión menor.
 
 **1.1 (T-267)** añade `points`, `players.P.winners_errors`, `teams.T.winners_errors`, `meta.params.points` y el motivo
-`no_sides`. `SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1")`: `validate_report` valida cada informe contra el esquema de
-**su** versión (el de 1.0 es el de 1.1 sin esas claves ni `no_sides`), así que los informes 1.0 ya escritos siguen
-siendo válidos y entran en el perfil acumulado (T-265); `match_report` siempre escribe 1.1. Un informe que dice 1.1
-sin `points` es inválido; una versión no soportada (p. ej. «2.0») falla en `/schema_version`.
+`no_sides`. **1.2 (T-305)** añade `play`, `players.P.play`, `meta.params.play` y los motivos `no_points` y
+`no_play_position`. `SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")`: `validate_report` valida cada informe contra
+el esquema de **su** versión (cada anterior es el siguiente sin sus claves ni sus motivos), así que los informes 1.0 y
+1.1 ya escritos siguen siendo válidos y entran en el perfil acumulado (T-265) y en el resumen en texto;
+`match_report` siempre escribe 1.2. Un informe que dice 1.1 sin `points`, o 1.2 sin `play`, es inválido; una versión no
+soportada (p. ej. «2.0») falla en `/schema_version`.
 
 ## Estructura
 
 | Ruta | Contenido | Origen |
 |---|---|---|
-| `schema_version`, `kind` | `"1.1"`, `"padel.match_report"` | constantes |
+| `schema_version`, `kind` | `"1.2"`, `"padel.match_report"` | constantes |
 | `meta` | `n_frames`, `frame_first`, `frame_last`, `t_start_s`, `t_end_s`, `period_s` (mediana de `diff(t)`), `fps` (= 1/`period_s`, derivado de `t`), `duration_s` (= `t_end_s - t_start_s + period_s`) | `SmoothedTrack` |
 | `meta.params` | parámetros usados, tal como los declara cada módulo: `movement`, `occupancy`, `partners`, `positioning`, `shots`, `rallies` y `points` (`{"rules": PointRules}`; `null` sin eventos, presencia o `sides`) | salida de cada módulo |
 | `players.P1`…`P4` | `team`, `presence.n_frames`, `movement`, `occupancy`, `zone_pct`, `shots`, `winners_errors` (`{winners, errors}`) | T-011, T-012, T-021, T-267 |
@@ -35,6 +37,9 @@ sin `points` es inválido; una versión no soportada (p. ej. «2.0») falla en `
 | `ball.shots` | `n_hits`, `n_unassigned`, `shots` (registros de golpe) | T-021 |
 | `ball.rallies` | `rallies` | T-026 |
 | `points` | `points` (un registro por punto: `point` = `Point.to_dict()` con `last_hit_t`/`last_hit_half`, `player`, `kind` = `winner`\|`error`, `reason`), `n_points`, `n_attributed`, `unattributed` (motivo → n, todas las claves con ceros); `n_points = n_attributed + Σ unattributed` | T-022, T-267 |
+| `play` | `source` (`rallies`, `serves` o `marks`), `n_points`, `inside_s`, `outside_s` (segundos de vídeo dentro y fuera de los puntos; los tres `null` si no hay puntos calculables) | T-305 |
+| `players.P.play` | `inside_s`, `outside_s` (segundos con posición del jugador) y `map` (`grid_s` 20 × 20 y `zones_s` `{net, transition, defense}`) o `null` | T-305 |
+| `meta.params.play` | `cell_m`, `nx`, `ny` (siempre) | T-305 |
 | `missing` | lista `{path, reason}` ordenada por `path` | informe |
 
 Unidades: metros, segundos, m/s (internos); km/h sólo los de golpes (T-021). Las velocidades de jugador son
@@ -50,6 +55,27 @@ obligatorias) con `additionalProperties: false`, `items`, `enum`, `const` y `des
 clave. `number` = `float` de Python finito (no `int`, no `bool`); `integer` = `int` que no es `bool`.
 `validate_report` lo recorre y comprueba además las reglas de `missing`.
 
+## Mapa de juego (T-305)
+
+`padel.analytics.play_map` cuenta sólo el tiempo de los puntos: el fotograma `k` entra, con todo su peso (el de T-012)
+y una sola vez, si `start <= t[k] <= end` en algún punto. La rejilla se pliega en una mitad: la celda `(ix, iy)` de la
+mitad lejana (`iy >= 20`) pasa a `(19 - ix, 39 - iy)`, un giro de 180° (la derecha del jugador sigue siendo su
+derecha), y queda en 20 × 20 celdas de 0,5 m con la fila 0 en el fondo y la 19 pegada a la red. `n_points` cuenta los
+puntos con al menos un fotograma.
+
+Fuentes (`play.source`): `rallies` (por defecto: los puntos de la sección `points`; si no se puede calcular, el mapa
+tampoco, con su mismo motivo), `serves` (`padel analyze --points-from serves`) y `marks` (`--play-marks FICHERO`, el
+formato de `padel.bench.serve_marks.read_marks`, con los tiempos sobre el `t` de las detecciones). Las marcas mandan sólo
+en el tiempo de juego: no cambian `points` ni los winners, y ni sus tiempos ni su ruta salen en la salida
+(`analyze_params.json` guarda la fuente y el SHA-256 del fichero). Con `serves` o `marks` hay mapa aunque falte la
+pelota.
+
+`occupancy` y `zone_pct` no cambian: siguen siendo del partido entero, pausas incluidas, y por mitad real.
+
+**Lo que vale el mapa es lo que valgan los puntos.** Un punto perdido quita juego y uno falso mete pausa. Referencia
+medida en vídeo real para `serves` (T-301, tramo de medir de `FinalM_1`, con los jugadores de las etiquetas y no del
+detector, y un detector de pelota provisional): precisión 63,2 % y recall 75,4 %. No va en el informe de cada partido.
+
 ## Datos que faltan: `null` con motivo
 
 Todo `null` del informe tiene una entrada en `missing` con `path` = JSON Pointer (RFC 6901) y un `reason` de la
@@ -64,11 +90,17 @@ lista cerrada siguiente. Excepción: los registros de golpe (`/ball/shots/shots/
 | `no_ball_events` | `/ball/shots`, `/ball/rallies`, `/points`, `/meta/params/{shots,rallies,points}`, `/players/P/{shots,winners_errors}`, `/teams/T/winners_errors` | `events is None` |
 | `no_ball_presence` | `/ball/rallies`, `/points`, `/meta/params/{rallies,points}`, `/players/P/winners_errors`, `/teams/T/winners_errors` | hay `events` pero no `ball_seen` |
 | `no_sides` | `/points`, `/meta/params/points`, `/players/P/winners_errors`, `/teams/T/winners_errors` | hay `events` y `ball_seen` pero no `sides` (qué pareja ocupa la mitad cercana). Sólo en 1.1 |
+| `no_points` | `/players/P/play/map` | hay puntos calculables pero son 0 (`inside_s` 0,0 medido y `outside_s` con su valor) |
+| `no_play_position` | `/players/P/play/map` | el jugador no tiene ningún fotograma con posición dentro de los puntos |
 | `no_time` | `/players/P/movement/mean_speed`, `/players/P/zone_pct/*` | tiempo igual a 0 |
 | `no_moving_samples` | `/players/P/movement/{max_speed,p95_speed}` | `n_speed_samples == 0` |
 | `no_common_frames` | `/teams/T/partners/separation/{mean_m,median_m,min_m,max_m}` | ningún fotograma con los dos |
 | `no_pair_data` | `/teams/T/positioning/pct/*` | `data_s == 0` |
 | `no_shot_speed` | `/players/P/shots/{mean,max}_speed_{ms,kmh}` | `n_with_speed == 0` |
+
+En `/play/{n_points,inside_s,outside_s}` y `/players/P/play`, con fuente `rallies` y sin puntos calculables, el motivo
+es el de `/points` (`no_ball_events`, `no_ball_presence` o `no_sides`); `player_absent` tiene prioridad en
+`/players/P/play`.
 
 `events=[]` no es «sin eventos»: las secciones existen con 0 golpes y 0 rallies. Un jugador visto sólo una parte no es
 ausente: sus cifras son las del módulo. Un NaN o infinito de un módulo hace fallar `match_report` con `ValueError`;
@@ -120,7 +152,7 @@ errores.» para un informe 1.0. El resto del Markdown es el de antes, byte a byt
 ## Resumen en texto (`match_summary`)
 
 `padel.analytics.match_summary` (T-268) escribe el partido en español con plantillas fijas (sin LLM ni red). Sólo lee
-el dict del informe validado (1.0 o 1.1) y recorre jugadores en `PLAYER_IDS` y parejas en `TEAMS`, así que el texto de
+el dict del informe validado (1.0, 1.1 o 1.2) y recorre jugadores en `PLAYER_IDS` y parejas en `TEAMS`, así que el texto de
 `json.loads(report_json(r))` es idéntico al de `r`. API: `summary_sentences(r)` (`Sentence(key, text, values)`, con el
 origen `Value(source, decimals)` de cada número en orden de aparición) y `summary_text(r)` (una frase por línea).
 

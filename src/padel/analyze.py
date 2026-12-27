@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from padel.analytics.play_map import PlayPoints
 from padel.analytics.report import match_report, report_json
 from padel.analytics.report_md import report_markdown
 from padel.analytics.serve_points import ServePointParams, ServePointsResult, points_from_serves
@@ -285,7 +286,7 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
         events, ball_seen = None, None
     sides = sides_from_track(track)
     serves = serve_points = None
-    points = None
+    points = play = None
     if points_from == "serves":
         pp = points_params or PointsParams()
         if t[-1] - t[0] < pp.serves.still_s - 1e-9:
@@ -296,7 +297,8 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
             raise ValueError(f"sin datos de saques ({serves.reason})")
         serve_points = points_from_serves(serves, t, tracks, events, ball_seen, sides, pp.serve_points)
         points = [p.point for p in serve_points.points]
-    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points)
+        play = PlayPoints("serves", tuple((p.start, p.end) for p in points))
+    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points, play=play)
     return ChainResult(report=report, track=track, sm=sm, events=events, sides=sides, losses=prep.losses,
                        n_ball_frames=int(seen.sum()), serves=serves, serve_points=serve_points)
 
