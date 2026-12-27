@@ -93,6 +93,20 @@ def _flow(raw) -> list[str] | None:
     return [_scalar(v) for v in raw[1:-1].split(",") if v.strip()]
 
 
+def _exact_pytest_step(step: dict) -> bool:
+    try:
+        words = shlex.split(step.get("run", ""))
+    except ValueError:
+        return False
+    env = step.get("env")
+    return (
+        words == ["pytest", "-m", "not gpu and not e2e"]
+        and set(step) == {"name", "run", "env"}
+        and isinstance(env, dict)
+        and set(env) == {"PADEL_SHARD", "PADEL_REQUIRE_TRACKEVAL"}
+    )
+
+
 def workflow_violations(doc: dict) -> list[str]:
     """T-304: trozos (S), job agregador (G), eventos (E) y topes (M)."""
     out: list[str] = []
@@ -122,11 +136,21 @@ def workflow_violations(doc: dict) -> list[str]:
     steps = test["steps"]
     if not (
         len(steps) == 1
-        and steps[0].get("run") == 'test "$SUITE" = "success"'
-        and steps[0].get("env") == {"SUITE": "${{ needs.suite.result }}"}
-        and "if" not in steps[0]
+        and set(steps[0]) == {"name", "run", "env"}
+        and steps[0]["run"] == 'test "$SUITE" = "success"'
+        and steps[0]["env"] == {"SUITE": "${{ needs.suite.result }}"}
     ):
         out.append('G3: `test` debe tener un único paso que compare `needs.suite.result` con "success"')
+
+    # S4 (D4): la orden de los trozos es exacta y nada de fuera del paso puede cambiar lo que hace
+    if len(runs_pytest) != 1 or not _exact_pytest_step(runs_pytest[0]):
+        out.append(
+            'S4: un solo paso `pytest -m "not gpu and not e2e"`, sólo con `name`, `run` y `env` '
+            "(`PADEL_SHARD` y `PADEL_REQUIRE_TRACKEVAL`)"
+        )
+    for where, node in (("el workflow", doc), *((f"`{n}`", j) for n, j in doc["jobs"].items())):
+        if "env" in node or "defaults" in node:
+            out.append(f"S4: {where} no puede llevar `env` ni `defaults`")
 
     for name, job in doc["jobs"].items():
         if any("continue-on-error" in x for x in (job, *job.get("steps", []))):
@@ -149,6 +173,9 @@ def ci_violations(ci_text: str, harness_cfg: dict) -> list[str]:
     job, test = doc["jobs"]["suite"], doc["jobs"]["test"]
     steps = job["steps"]
     out: list[str] = workflow_violations(doc)
+    # S4: un paso anterior podría meter `PYTEST_ADDOPTS` por `GITHUB_ENV`, y el lector no mira dentro de los bloques
+    if any("GITHUB_ENV" in ln for ln in ci_text.splitlines() if not ln.lstrip().startswith("#")):
+        out.append("S4: ningún paso puede escribir en `GITHUB_ENV`")
 
     def tokens(step: dict) -> list[str] | None:
         run = step.get("run", "")
@@ -315,6 +342,39 @@ def test_mutaciones_del_ci_se_detectan(name):
     ci, cfg = _real()
     violations = ci_violations(mutate(ci), cfg)
     assert any(rule in v for v in violations), (name, violations)
+
+
+RUN = '        run: pytest -m "not gpu and not e2e"\n'
+TEST_RUN = '        run: test "$SUITE" = "success"\n'
+STEPS = "    steps:\n"
+BASH = "defaults:\n  run:\n    shell: bash {0} || true\n"
+
+# T-304 (D4): la orden de los trozos y el agregador son exactos; nada de fuera puede cambiar lo que hacen
+STRICT_MUTATIONS = {
+    "orden_or_true": ("S4", _mut(RUN, RUN.replace('e2e"', 'e2e" || true'))),
+    "orden_con_k": ("S4", _mut(RUN, RUN.replace('e2e"', 'e2e" -k ball'))),
+    "orden_solo_recoge": ("S4", _mut(RUN, RUN.replace('e2e"', 'e2e" --co'))),
+    "addopts_en_el_paso": ("S4", _mut(SHARD, SHARD + "          PYTEST_ADDOPTS: --co\n")),
+    "shell_en_el_paso": ("S4", _mut(RUN, RUN + "        shell: bash {0} || true\n")),
+    "otro_directorio": ("S4", _mut(RUN, RUN + "        working-directory: docs\n")),
+    "env_en_el_workflow": ("S4", _mut("jobs:\n", "env:\n  PYTEST_ADDOPTS: --co\njobs:\n")),
+    "env_en_el_job": ("S4", _mut(STEPS, "    env:\n      PYTEST_ADDOPTS: --co\n" + STEPS)),
+    "defaults_en_el_workflow": ("S4", _mut("jobs:\n", BASH + "jobs:\n")),
+    "defaults_en_el_job": ("S4", _mut(STEPS, "    " + BASH.replace("\n  ", "\n      ") + STEPS)),
+    "github_env_en_un_bloque": (
+        "S4",
+        _mut("          ffmpeg -version\n", '          echo "PYTEST_ADDOPTS=--co" >> "$GITHUB_ENV"\n'),
+    ),
+    "shell_en_el_agregador": ("G3", _mut(TEST_RUN, TEST_RUN + "        shell: bash {0} || true\n")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(STRICT_MUTATIONS))
+def test_t304_sc6_orden_y_agregador_exactos(name):
+    rule, mutate = STRICT_MUTATIONS[name]
+    ci, cfg = _real()
+    violations = ci_violations(mutate(ci), cfg)
+    assert any(v.startswith(rule) for v in violations), (name, violations)
 
 
 def test_mutacion_de_harness_json_se_detecta():
