@@ -586,7 +586,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `PYTEST_ADDOPTS`), y `ship_pr.py` ignora un `PADEL_SHARD` heredado. — `.github/workflows/ci.yml`,
   `tests/conftest.py`, `tests/test_ci_workflow.py`, `scripts/harness/ship_pr.py`; T-304, ADR-041. — Violación: quitar un
   trozo de la matriz, `test` sin `if: always()` (un trozo rojo lo deja en `skipped`),
-  o volver a lanzar `push` en las ramas (su verde taparía al `pull_request` en curso).
+  o volver a lanzar `push` en las ramas (su verde taparía al `pull_request` en curso). Límite conocido: el contrato no
+  ve un `GITHUB_ENV` con el nombre construido, `GITHUB_PATH`, un `pytest.ini` escrito por un paso ni un `--co` en
+  `addopts`; eso lo tiene que ver quien revise el PR.
 - **Fotos simuladas coherentes con los pasos recogidos** — en los tests del repartidor (`fake_snapshot.py`), mientras
   un carril sigue en curso la foto simulada refleja los pasos ya recogidos: con varios carriles en paralelo, la foto
   siguiente llega con el primer paso recogido (`after_steps` del primero), y un elemento cuyo paso ya se recogió sólo
