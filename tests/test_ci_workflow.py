@@ -478,18 +478,38 @@ _FAKES = {
     "timeout": '[ "$1" = "-k" ] && shift 2\n'
     'secs="$1"; shift\n'
     'echo "timeout $secs" >>"$FAKE_LOG"\n'
-    'case " $* " in *" --download-only "*)\n'
+    # corta la orden que lleve el argumento $CUT_ON (`--download-only` o `update`), las primeras $CUTS veces
+    'case " $* " in *" $CUT_ON "*)\n'
     '  if [ "$(grep -c "^cut$" "$FAKE_LOG")" -lt "$CUTS" ]; then\n'
-    '    echo cut >>"$FAKE_LOG"; : >"$HOME/ffmpeg-debs/partial/half.deb"; exit 124\n'
+    '    echo cut >>"$FAKE_LOG"\n'
+    '    [ "$CUT_ON" = update ] || : >"$HOME/ffmpeg-debs/partial/half.deb"\n'
+    "    exit 124\n"
     "  fi ;;\n"
     "esac\n"
     'LIMIT="$secs" exec "$@"',
+    # como apt: sin `-y` o sin paquete no hace nada, sólo escribe en la carpeta que le den y sin red necesita los .deb
     "apt-get": 'echo "apt-get limit=${LIMIT:-none} $*" >>"$FAKE_LOG"\n'
-    'case " $* " in\n'
-    '  *" update "*) ;;\n'
-    '  *" --download-only "*) : >"$HOME/ffmpeg-debs/ffmpeg.deb"; : >"$HOME/ffmpeg-debs/lock" ;;\n'
-    "  *) install_ffmpeg ;;\n"
-    "esac",
+    'dir=""; yes=""; pkg=""; download=""; offline=""\n'
+    'for a in "$@"; do\n'
+    '  case "$a" in\n'
+    "    update) exit 0 ;;\n"
+    '    Dir::Cache::archives=*) dir="${a#*=}" ;;\n'
+    "    -y) yes=1 ;;\n"
+    "    --download-only) download=1 ;;\n"
+    "    --no-download) offline=1 ;;\n"
+    "    ffmpeg|*.deb) pkg=1 ;;\n"
+    "  esac\n"
+    "done\n"
+    '[ -n "$yes" ] && [ -n "$pkg" ] || exit 100\n'
+    'if [ -n "$download" ]; then\n'
+    '  if [ -n "$dir" ]; then : >"$dir/ffmpeg.deb"; : >"$dir/lock"; fi\n'
+    "  exit 0\n"
+    "fi\n"
+    'if [ -n "$offline" ]; then\n'
+    '  [ -n "$dir" ] || exit 100\n'
+    '  set -- "$dir"/*.deb; [ -e "$1" ] || exit 100\n'
+    "fi\n"
+    "install_ffmpeg",
     "dpkg": 'echo "dpkg limit=${LIMIT:-none} $*" >>"$FAKE_LOG"\n[ "$DPKG_RC" = 0 ] || exit "$DPKG_RC"\ninstall_ffmpeg',
     "install_ffmpeg": '[ "$NO_BINARY" = 1 ] && exit 0\n'
     'printf "#!/bin/sh\\nexit 0\\n" >"$FAKE_BIN/ffmpeg"; chmod +x "$FAKE_BIN/ffmpeg"',
@@ -508,7 +528,16 @@ def _ffmpeg_script(ci_text: str) -> str:
     return "\n".join(body) + "\n"
 
 
-def _run_ffmpeg_step(script: str, root: Path, *, cached: bool, dpkg_rc: int = 0, cuts: int = 0, no_binary: int = 0):
+def _run_ffmpeg_step(
+    script: str,
+    root: Path,
+    *,
+    cached: bool,
+    dpkg_rc: int = 0,
+    cuts: int = 0,
+    cut_on: str = "--download-only",
+    no_binary: int = 0,
+):
     """(código de salida, llamadas registradas, carpeta de la caché)."""
     bin_dir, home, log = root / "bin", root / "home", root / "log"
     bin_dir.mkdir(parents=True)
@@ -524,7 +553,7 @@ def _run_ffmpeg_step(script: str, root: Path, *, cached: bool, dpkg_rc: int = 0,
         debs.mkdir()
         (debs / "ffmpeg.deb").touch()
     env = {"PATH": str(bin_dir), "HOME": str(home), "FAKE_BIN": str(bin_dir), "FAKE_LOG": str(log)}
-    env |= {"DPKG_RC": str(dpkg_rc), "CUTS": str(cuts), "NO_BINARY": str(no_binary)}
+    env |= {"DPKG_RC": str(dpkg_rc), "CUTS": str(cuts), "CUT_ON": cut_on, "NO_BINARY": str(no_binary)}
     done = subprocess.run(
         [shutil.which("bash"), "-e", "-c", script], env=env, cwd=root, capture_output=True, timeout=60, check=False
     )
@@ -558,18 +587,21 @@ def ffmpeg_step_violations(script: str, root: Path) -> list[str]:
                for c in calls):
             out.append(f"F3: la instalación no se corta a medias (sin `timeout`): {calls}")
 
-    code, calls, _ = _run_ffmpeg_step(script, root / "retry", cached=False, cuts=2)
-    if code != 0:
-        out.append(f"F4: dos descargas cortadas se reintentan: {code} {calls}")
+    for name, cut_on in (("download", "--download-only"), ("update", "update")):
+        code, calls, _ = _run_ffmpeg_step(script, root / f"retry_{name}", cached=False, cuts=2, cut_on=cut_on)
+        if code != 0:
+            out.append(f"F4: dos cortes de {name} se reintentan: {code} {calls}")
 
-    code, calls, debs = _run_ffmpeg_step(script, root / "down", cached=False, cuts=99)
-    spent = sum(int(c.split()[1]) for c in calls if c.startswith("timeout "))
-    if code == 0:
-        out.append("F6: sin descarga no hay ffmpeg y el paso debe fallar")
-    if spent > 660:
-        out.append(f"F4: los topes de la descarga suman {spent} s; el paso no puede pasar de 660 s")
-    if debs.exists():
-        out.append("F5: una descarga cortada no deja caché que guardar")
+        code, calls, debs = _run_ffmpeg_step(script, root / f"down_{name}", cached=False, cuts=99, cut_on=cut_on)
+        spent = sum(int(c.split()[1]) for c in calls if c.startswith("timeout "))
+        if code == 0:
+            out.append(f"F6: con {name} siempre cortado no hay ffmpeg y el paso debe fallar")
+        if any("--no-download" in c for c in calls):
+            out.append(f"F6: con {name} siempre cortado el paso acaba ahí, sin intentar instalar: {calls}")
+        if spent > 660:
+            out.append(f"F4: los topes con {name} cortado suman {spent} s; el paso no puede pasar de 660 s")
+        if debs.exists():
+            out.append(f"F5: con {name} siempre cortado no queda caché que guardar")
 
     code, _, _ = _run_ffmpeg_step(script, root / "nobin", cached=True, no_binary=1)
     if code == 0:
@@ -598,8 +630,19 @@ FFMPEG_MUTATIONS = {
         "F5",
         _mut('sudo rm -rf "$debs"\n      echo "::error::', 'true\n      echo "::error::'),
     ),
-    "sigue_sin_descarga": ("F6", lambda t: _mut("    exit 1\n", "")(t).replace("--no-download install ffmpeg", "--no-download install ffmpeg || true").replace("ffmpeg -version", "true")),
+    "sigue_sin_descarga": ("F6", _mut("    exit 1\n", "")),
     "sin_comprobar_ffmpeg": ("F6", _mut("ffmpeg -version", "true")),
+    "sin_carpeta_de_cache": ("F2", _mut(' -o Dir::Cache::archives="$debs"', "")),
+    "sin_y": ("F2", _mut("apt=(apt-get -y ", "apt=(apt-get ")),
+    "paquete_mal_escrito": ("F2", _mut("--download-only install ffmpeg", "--download-only install ffmpg")),
+    "update_fuera_del_reintento": (
+        "F4",
+        _mut(
+            'if sudo timeout -k 10 60 apt-get update && sudo',
+            'sudo timeout -k 10 60 apt-get update\n    if sudo',
+        ),
+    ),
+    "tope_de_update_enorme": ("F4", _mut("timeout -k 10 60", "timeout -k 10 6000")),
 }
 
 
