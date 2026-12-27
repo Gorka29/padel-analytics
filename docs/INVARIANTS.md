@@ -570,12 +570,21 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tests/test_gpuq_*.py`, `tests/gpuq_helpers.py` (`minute_s=0.1`). — Un gate que falla al azar enseña a
   reintentar (T-209). — Violación: `job("--sleep", "0.05", minutes=1)` con `minute_s=0.1` esperando `done/`, o
   `job("--sleep", "0.1", minutes=2)` (tope 0,2 s) en un test de presupuesto que espera `done/` (T-232).
+  Excepción: el tope general por test (`timeout` de `pyproject.toml`, T-304) no llega a 10×, porque debe saltar antes
+  que el del job para nombrar el test colgado; se mantiene ≥ 1,5× el test más lento medido en CI. Un test que lo
+  supera falla: ni se salta ni se le sube el tope sin pasar por el TL.
 - **Tests aislados entre procesos** — el gate corre en paralelo (`pytest-xdist`, ADR-024): un test escribe sólo en
   `tmp_path` o en nombres únicos, no abre puertos fijos, no depende del orden ni de que otro test haya corrido en el
   mismo proceso, y un pool propio se dimensiona con los núcleos que le tocan (`PYTEST_XDIST_WORKER_COUNT`). —
   `tests/`, `pyproject.toml` (`addopts`); T-257. — Violación: escribir en `ROOT` o en `/tmp/<nombre fijo>`, un
   `ProcessPoolExecutor(os.cpu_count())` en un test, o `-n 0`/`-p no:xdist` en una orden del gate para esquivar un
   fallo en paralelo.
+- **Los trozos del CI suman la suite entera** — el CI reparte los tests con `PADEL_SHARD=k/n`: cada test cae en un
+  trozo exacto, la matriz lleva los `n` trozos, un valor mal escrito es un error y sin la variable corre todo. Los
+  checks requeridos `test (3.x)` sólo pasan si todos los trozos acaban en `success`, y hay un solo run por cabeza de
+  PR (`push` sólo en `main`). — `.github/workflows/ci.yml`, `tests/conftest.py`, `tests/test_ci_workflow.py`; T-304,
+  ADR-041. — Violación: quitar un trozo de la matriz, `test` sin `if: always()` (un trozo rojo lo deja en `skipped`),
+  o volver a lanzar `push` en las ramas (su verde taparía al `pull_request` en curso).
 - **Fotos simuladas coherentes con los pasos recogidos** — en los tests del repartidor (`fake_snapshot.py`), mientras
   un carril sigue en curso la foto simulada refleja los pasos ya recogidos: con varios carriles en paralelo, la foto
   siguiente llega con el primer paso recogido (`after_steps` del primero), y un elemento cuyo paso ya se recogió sólo

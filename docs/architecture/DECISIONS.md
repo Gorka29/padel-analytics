@@ -1012,6 +1012,25 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** calibrar sin puntos de altura o quitar `camera` del `calib.json`: salidas idénticas a las de antes.
 - **Evidencia:** medidas y escenarios SC1–SC18 de `docs/designs/T-047.md`; sólo simulación. La cámara real, en T-296.
 
+## ADR-041 — El CI reparte la suite en 5 trozos por versión y conserva los nombres de los checks (T-304)
+
+- **Estado:** aceptada (diseño T-304, 2026-12-27). Amplía ADR-024 y revisa su alternativa descartada «partir el job».
+- **Contexto:** la misma suite, con los mismos 4 trabajadores, tarda unos 15, 24 o 38 min según el runner que toque, y
+  `test (3.13)` llegaba al tope de 40 min sin ningún test fallido. ADR-024 descartó partir el job porque cambiaba los
+  nombres de los checks requeridos.
+- **Decisión:** el job `suite` corre la suite en 5 trozos por versión (`PADEL_SHARD=k/5`, reparto en
+  `tests/conftest.py`) y el job `test (3.x)` sólo comprueba que todos acaben en `success`. Los checks requeridos no
+  cambian. `push` lanza el CI sólo en `main`, así que cada cabeza de PR tiene un único run. Un tope de 600 s por test
+  (`pytest-timeout`, extra `dev`) nombra un test colgado antes de que se corte el job.
+- **Alternativas descartadas:** subir el tope del job (no acorta nada); runners más grandes (coste); 3 o 4 trozos (no
+  aseguran la mediana de 12 min); trozos como checks requeridos (deja en `pending` a los PR abiertos); `pytest-split`
+  (otra dependencia para poco código).
+- **Consecuencias:** 10 jobs de tests por run, con la preparación repetida (~0,8 min cada uno) y posible cola con varios
+  PR a la vez; un trozo rojo de una versión pone en rojo los dos checks; se pierde el run de la cabeza sin fusionar.
+  En local no cambia nada: sin `PADEL_SHARD` corre la suite entera.
+- **Cómo revertirla:** devolver los pasos de `suite` al job `test`, quitar `PADEL_SHARD` y restaurar `push` sin filtro.
+- **Evidencia:** medidas y escenarios SC1–SC13 de `docs/designs/T-304.md`.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
