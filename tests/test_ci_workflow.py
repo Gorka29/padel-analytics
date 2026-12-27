@@ -341,8 +341,8 @@ def parallel_violations(pyproject: str, lanes: str, ci: str, cfg: dict) -> list[
     if not any(re.match(r"pytest-xdist\b", d) for d in data["project"]["optional-dependencies"].get("dev", [])):
         out.append("P2: `pytest-xdist` debe estar en el extra `dev`")
     probe = re.search(r'^_VENV_PROBE\s*=\s*("[^"\n]*")', lanes, re.MULTILINE)  # sólo el literal, no el comentario
-    if not probe or "xdist" not in probe[1]:
-        out.append("P3: `_VENV_PROBE` de lanes.py debe importar `xdist`")
+    if not probe or "xdist" not in probe[1] or "pytest_timeout" not in probe[1]:
+        out.append("P3: `_VENV_PROBE` de lanes.py debe importar `xdist` y `pytest_timeout`")
     unit = " ".join(cfg.get("commands", {}).get("unitTest", []))
     ci_run = " ".join(ln for ln in ci.splitlines() if "pytest" in ln)
     for where, text in (("ci.yml", ci_run), ("commands.unitTest", unit)):
@@ -375,7 +375,7 @@ PARALLEL_MUTATIONS = {
     "sin_n_auto": ("P1", 0, _mut("-q -n auto --dist worksteal --durations=30", "-q")),
     "n_cero_en_addopts": ("P1", 0, _mut("-n auto", "-n 0")),
     "xdist_fuera_de_dev": ("P2", 0, _mut('"pytest-xdist>=3.6,<4", ', "")),
-    "probe_sin_xdist": ("P3", 1, _mut("import padel, pytest, xdist;", "import padel, pytest;")),
+    "probe_sin_xdist": ("P3", 1, _mut("import padel, pytest, xdist, ", "import padel, pytest, ")),
     "ci_n_cero": ("P4", 2, _mut('pytest -m "not gpu', 'pytest -n 0 -m "not gpu')),
     "ci_n0": ("P4", 2, _mut('pytest -m "not gpu', 'pytest -n0 -m "not gpu')),
     "ci_sin_xdist": ("P4", 2, _mut('pytest -m "not gpu', 'pytest -p no:xdist -m "not gpu')),
@@ -391,6 +391,12 @@ def test_t257_sc6_mutaciones_se_detectan(name):
     srcs[idx] = mutate(srcs[idx])
     violations = parallel_violations(*srcs)
     assert any(v.startswith(rule) for v in violations), (name, violations)
+
+
+def test_t304_sc14_probe_sin_pytest_timeout_se_detecta():
+    srcs = list(_parallel_real())
+    srcs[1] = _mut(", pytest_timeout;", ";")(srcs[1])
+    assert any(v.startswith("P3") for v in parallel_violations(*srcs))
 
 
 def test_borrar_el_paso_en_copia_temporal_falla(tmp_path):
