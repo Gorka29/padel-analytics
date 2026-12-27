@@ -45,7 +45,7 @@ def test_sc8_los_workflows_reales_estan_fijados_por_sha():
         text = f.read_text(encoding="utf-8")
         assert pin_violations(text) == [], f.name
         counts[f.name] = sum(1 for ln in text.splitlines() if _ANY_USES.search(ln) and not ln.lstrip().startswith("#"))
-    assert counts["ci.yml"] == 2 and counts["gpu-image.yml"] == 3
+    assert counts["ci.yml"] == 3 and counts["gpu-image.yml"] == 3  # T-304: + actions/cache
 
 
 def test_sc8_la_buena_pasa():

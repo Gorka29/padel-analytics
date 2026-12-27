@@ -3210,7 +3210,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   SC3 en 3 runs de CI tras el push; si siguen > 10 min, decisión del PO/usuario (`docs/progress/T-257.md`).
   **Decisión del usuario (2026-12-14):** se enmienda (b) (arriba) y `timeout-minutes` pasa de 30 a 40 en
   `.github/workflows/ci.yml`; QA mide el criterio enmendado en 3 runs seguidos de la nueva cabeza.
-- [ ] T-304 — Infra: `test (3.13)` de CI se corta a los 40 min sin ningún test fallido (deps: —)
+- [x] T-304 — Infra: `test (3.13)` de CI se corta a los 40 min sin ningún test fallido (deps: —)
+  **Hecho (2026-12-27):** 10 runs seguidos en verde; peor job 10:07 y mediana 9:49 (3.13), 9:22 y 9:00 (3.11).
+  Evidencia y desviaciones en `docs/progress/T-304.md`.
   **Alta (PO, 2026-12-26, decisión del usuario en el chat).** A la pregunta «¿Le pido al PO una tarea de
   infraestructura para que el test de Python 3.13 del CI deje de cortarse por tiempo?», el usuario respondió «si,
   dile». Clave de Jira: SCRUM-182 (creada con autorización del usuario en el chat, 2026-12-26: «Si» a «¿Creo la

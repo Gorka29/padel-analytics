@@ -3,7 +3,7 @@
 
   doctor.py [--offline] [--json]
 
-Comprueba: configuración `.claude/harness.json` válida; `.venv` con pytest, ruff y xdist; ROADMAP legible y sprint
+Comprueba: configuración `.claude/harness.json` válida; `.venv` con pytest, ruff, xdist y pytest-timeout; ROADMAP legible y sprint
 válido (si existe); agentes y comandos que nombra la metodología; especialistas configurados; que las rutas
 que cita `CLAUDE.md` existen; hooks PreToolUse/Stop registrados en `.claude/settings.json`; guard propuesto
 pendiente de aplicar; `.harness/` ignorado por git; y, sin --offline, gh autenticado, el repo accesible y
@@ -75,6 +75,10 @@ def run_checks(root: Path, offline: bool, run: hl.Runner | None = None) -> list[
     if py.exists():
         ok = _imports(py, "xdist")
         r("PASS" if ok else "FAIL", "venv-xdist", "" if ok else "falta pytest-xdist en .venv: "
+          ".venv/bin/pip install -e \".[dev]\"")
+        # T-304: sin pytest-timeout el tope por test es un aviso de ini y SC5 falla
+        ok = _imports(py, "pytest_timeout")
+        r("PASS" if ok else "FAIL", "venv-timeout", "" if ok else "falta pytest-timeout en .venv: "
           ".venv/bin/pip install -e \".[dev]\"")
 
     roadmap = root / hl.ROADMAP_REL

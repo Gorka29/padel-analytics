@@ -50,11 +50,13 @@ def venv_commands(lane: Path) -> list[list[str]]:
     ]
 
 
-_VENV_PROBE = "import padel, pytest, xdist; print(padel.__file__)"  # xdist: el gate corre con `-n auto` (T-257)
+# xdist: el gate corre con `-n auto` (T-257); pytest_timeout: sin él no hay tope por test (T-304)
+_VENV_PROBE = "import padel, pytest, xdist, pytest_timeout; print(padel.__file__)"
 
 
 def venv_ok(lane: Path) -> bool:
-    """El venv del carril vale: su python importa `padel`, `pytest` y `xdist`, y `padel` sale de `<carril>/src`.
+    """El venv del carril vale: su python importa `padel`, `pytest`, `xdist` y `pytest_timeout`, y `padel` sale de
+    `<carril>/src`.
 
     Se ejecuta sin `PYTHONPATH`/`PYTHONHOME`/`VIRTUAL_ENV` heredados, para medir sólo la instalación del carril.
     """
@@ -105,8 +107,8 @@ def _install_venv(lane: Path, commands: list[list[str]] | None) -> None:
         except OSError as e:
             raise hl.Refusal("venv", f"{cmd[0]}: {e}") from None
     if not venv_ok(lane):
-        raise hl.Refusal("venv", f"tras instalar, {lane}/.venv/bin/python no importa padel, pytest y xdist desde "
-                                 f"{lane}/src")
+        raise hl.Refusal("venv", f"tras instalar, {lane}/.venv/bin/python no importa padel, pytest, xdist y "
+                                 f"pytest_timeout desde {lane}/src")
 
 
 def ensure_lane(root: Path, lane: Path, install: bool, fetch: bool = True,

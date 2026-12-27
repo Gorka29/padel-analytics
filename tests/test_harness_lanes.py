@@ -193,6 +193,20 @@ def test_t257_sc7_venv_without_xdist_is_not_ok(tmp_path):
     assert lanes.venv_ok(lane)
 
 
+def test_t304_sc14_venv_without_pytest_timeout_is_not_ok(tmp_path):
+    """SC14 (T-304): sin `pytest-timeout` el tope por test no corta (SC5 falla); ese venv no vale."""
+    lane = tmp_path / "lane-1"
+    py = lane / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    ok_out = f'echo "{lane / "src"}/padel/__init__.py"'
+    py.write_text(f'#!/bin/sh\ncase "$2" in *pytest_timeout*) exit 1;; esac\n{ok_out}\n')
+    py.chmod(0o755)
+    assert not lanes.venv_ok(lane)
+    py.write_text(f"#!/bin/sh\n{ok_out}\n")
+    py.chmod(0o755)
+    assert lanes.venv_ok(lane)
+
+
 def test_invalid_venv_is_reinstalled(tmp_path, monkeypatch):
     """Un venv con `pip` pero que no importa `padel` desde el carril se reinstala; uno válido no se toca."""
     repo, env = _clone_with_origin(tmp_path)
