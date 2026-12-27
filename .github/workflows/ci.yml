@@ -1,7 +1,11 @@
 name: ci
 # Gate rápido del proyecto (el mismo que el hook Stop del harness): ruff + licencias + pytest sin gpu/e2e.
+# T-304 (ADR-041): la suite se reparte en 5 trozos por versión (job `suite`); `test (3.x)`, los checks requeridos,
+# sólo comprueban que todos los trozos han salido en verde.
 on:
+  # sólo en main: con un run por `push` y otro por PR, el verde del primero taparía a `test` aún sin crear
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -14,16 +18,16 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
+  suite:
     runs-on: ubuntu-latest
-    # 30: con 20 los runs push + pull_request simultáneos agotaban el tope (PR #113, 2026-12-11)
-    # 40 (T-257, decisión del usuario 2026-12-14): peor paso de tests admitido 16 min, margen ≥ 2×
-    timeout-minutes: 40
+    # T-304: por encima del tope por test (600 s) y con margen sobre el trozo más largo en el runner lento
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # 3.11 = mínima declarada en pyproject.toml; 3.13 = la del entorno de desarrollo
         python-version: ["3.11", "3.13"]
+        shard: ["1/5", "2/5", "3/5", "4/5", "5/5"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -37,12 +41,49 @@ jobs:
         run: pip install -e ".[bench]"
       - name: Licencias (gate T-151)
         run: python scripts/harness/license_gate.py
+      # T-304: la descarga de ffmpeg ha llegado a tardar 12 min; los .deb se guardan por imagen del runner
+      - name: Clave de la caché de ffmpeg
+        id: ffmpeg-key
+        run: echo "key=ffmpeg-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
       - name: Instalar ffmpeg
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+        run: |
+          set -euo pipefail
+          debs="$HOME/ffmpeg-debs"
+          if ! command -v ffmpeg >/dev/null; then
+            if ! { compgen -G "$debs/*.deb" >/dev/null && sudo apt-get install -y --no-install-recommends "$debs"/*.deb; }; then
+              sudo rm -rf "$debs"
+              mkdir -p "$debs/partial"
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true ffmpeg
+              sudo rm -rf "$debs/partial" "$debs/lock"
+            fi
+          fi
+          ffmpeg -version
       - name: Lint
         run: ruff check src tests scripts/harness
       - name: Tests (sin gpu ni e2e)
         run: pytest -m "not gpu and not e2e"
         # los tests vivos de TrackEval (T-136) no se saltan en el CI: sin el extra fallan
         env:
+          PADEL_SHARD: ${{ matrix.shard }}
           PADEL_REQUIRE_TRACKEVAL: "1"
+
+  test:
+    runs-on: ubuntu-latest
+    needs: suite
+    # sin `always()`, un trozo rojo deja este job en `skipped`, que GitHub da por bueno en un check requerido
+    if: always()
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - name: Todos los trozos en verde
+        run: test "$SUITE" = "success"
+        env:
+          SUITE: ${{ needs.suite.result }}

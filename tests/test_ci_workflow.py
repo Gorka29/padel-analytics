@@ -20,7 +20,8 @@ CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 HARNESS_JSON = ROOT / ".claude" / "harness.json"
 
 _KEY = re.compile(r"^(?P<key>[A-Za-z_][\w-]*):(?:\s+(?P<val>.*))?$")
-_NOT_RECOGNIZED = "estructura no reconocida: no se pudo leer el job `test` de ci.yml"
+_NOT_RECOGNIZED = "estructura no reconocida: no se pudieron leer los jobs `suite` y `test` de ci.yml"
+_BLOCK = ("|", ">", "|-", ">-", "|+", ">+")
 
 
 def _scalar(val: str | None) -> str:
@@ -30,74 +31,124 @@ def _scalar(val: str | None) -> str:
     return val
 
 
-def _parse(ci_text: str) -> tuple[dict, list[dict]] | None:
-    """Devuelve (claves del job `test`, pasos) o None si la estructura no se reconoce."""
-    lines = [ln.rstrip() for ln in ci_text.splitlines()]
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _node(lines: list[str], i: int, indent: int):
+    """Mapa o lista que empieza en `lines[i]` con sangría `indent`; devuelve (nodo, línea siguiente).
+
+    De un bloque (`run: |`) sólo se guarda la marca. Lo que no se reconoce lanza `ValueError`."""
+    is_list = lines[i].strip().startswith("- ")
+    out: list | dict = [] if is_list else {}
+    while i < len(lines) and _indent(lines[i]) >= indent:
+        body = lines[i].strip()
+        if _indent(lines[i]) > indent or body.startswith("- ") != is_list:
+            raise ValueError(lines[i])
+        if is_list:
+            lines[i] = " " * (indent + 2) + body[2:]
+            item, i = _node(lines, i, indent + 2)
+            out.append(item)
+            continue
+        m = _KEY.match(body)
+        if not m or m["key"] in out:
+            raise ValueError(lines[i])
+        value = (m["val"] or "").strip()
+        i += 1
+        if value in _BLOCK:
+            while i < len(lines) and _indent(lines[i]) > indent:
+                i += 1
+        elif not value and i < len(lines) and _indent(lines[i]) > indent:
+            value, i = _node(lines, i, _indent(lines[i]))
+        else:
+            value = _scalar(value)
+        out[m["key"]] = value
+    return out, i
+
+
+def _parse(ci_text: str) -> dict | None:
+    """El workflow como mapas y listas, o None si no tiene la forma esperada (falla cerrado)."""
+    lines = [
+        ln.rstrip() for ln in ci_text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+    ]
     try:
-        i = lines.index("jobs:")
-    except ValueError:
+        doc, _ = _node(lines, 0, 0)
+        for name in ("suite", "test"):
+            job = doc["jobs"][name]
+            if not job["steps"] or not all(isinstance(s, dict) for s in job["steps"]):
+                return None
+            if not isinstance(job["strategy"]["matrix"], dict):
+                return None
+        if not isinstance(doc["on"], dict):
+            return None
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         return None
-    job: dict = {}
-    steps: list[dict] = []
-    in_job = in_steps = in_env = False
-    cur: dict | None = None
-    for ln in lines[i + 1 :]:
-        if not ln.strip() or ln.lstrip().startswith("#"):
-            continue
-        indent = len(ln) - len(ln.lstrip())
-        body = ln.strip()
-        if indent == 0:
-            break
-        if indent == 2:
-            if in_job:
-                break
-            in_job = body == "test:"
-            continue
-        if not in_job:
-            continue
-        if indent == 4:
-            in_steps = body == "steps:"
-            m = _KEY.match(body)
-            if m and not in_steps:
-                job[m["key"]] = _scalar(m["val"])
-            continue
-        if in_steps:
-            if indent == 6 and body.startswith("- "):
-                cur = {}
-                steps.append(cur)
-                body, indent = body[2:], 8
-            if indent == 8 and cur is not None:
-                in_env = False
-                m = _KEY.match(body)
-                if m and m["key"] == "env" and not (m["val"] or "").strip():
-                    cur["env"] = {}  # T-136: variables del paso (un nivel de anidado)
-                    in_env = True
-                elif m:
-                    cur[m["key"]] = _scalar(m["val"])
-            elif indent == 10 and in_env and cur is not None:
-                m = _KEY.match(body)
-                if m:
-                    cur["env"][m["key"]] = _scalar(m["val"])
-        elif indent == 8 and body.startswith("python-version:"):
-            job["python-version"] = _scalar(body.split(":", 1)[1])
-    if not in_job or not steps:
-        return None
-    return job, steps
+    return doc
 
 
-def _matrix(job: dict) -> set[str] | None:
-    raw = job.get("python-version", "")
-    if not (raw.startswith("[") and raw.endswith("]")):
+def _flow(raw) -> list[str] | None:
+    """`["a", "b"]` en línea."""
+    if not (isinstance(raw, str) and raw.startswith("[") and raw.endswith("]")):
         return None
-    return {_scalar(v) for v in raw[1:-1].split(",") if v.strip()}
+    return [_scalar(v) for v in raw[1:-1].split(",") if v.strip()]
+
+
+def workflow_violations(doc: dict) -> list[str]:
+    """T-304: trozos (S), job agregador (G), eventos (E) y topes (M)."""
+    out: list[str] = []
+    suite, test = doc["jobs"]["suite"], doc["jobs"]["test"]
+
+    matrix = suite["strategy"]["matrix"]
+    shards = _flow(matrix.get("shard")) or []
+    n = len(shards)
+    if n < 2 or set(shards) != {f"{k}/{n}" for k in range(1, n + 1)}:
+        out.append(f"S1: `suite` debe tener los trozos 1/n…n/n, cada uno una vez: {shards}")
+    if set(matrix) != {"python-version", "shard"}:
+        out.append("S1: la matriz de `suite` sólo lleva `python-version` y `shard` (sin include ni exclude)")
+    runs_pytest = [s for s in suite["steps"] if str(s.get("run", "")).startswith("pytest ")]
+    for step in runs_pytest:
+        env = step.get("env")
+        if not isinstance(env, dict) or env.get("PADEL_SHARD") != "${{ matrix.shard }}":
+            out.append("S2: el paso de pytest debe declarar `PADEL_SHARD: ${{ matrix.shard }}`")
+        if "if" in step or "continue-on-error" in step:
+            out.append("S2: el paso de pytest no admite continue-on-error ni if")
+    if _flow(matrix.get("python-version")) != _flow(test["strategy"]["matrix"].get("python-version")):
+        out.append("S3: `suite` y `test` deben tener las mismas versiones")
+
+    if test.get("needs") != "suite":
+        out.append("G1: `test` debe declarar `needs: suite`")
+    if test.get("if") != "always()":
+        out.append("G2: `test` debe llevar `if: always()` (un `skipped` pasa por verde)")
+    steps = test["steps"]
+    if not (
+        len(steps) == 1
+        and steps[0].get("run") == 'test "$SUITE" = "success"'
+        and steps[0].get("env") == {"SUITE": "${{ needs.suite.result }}"}
+        and "if" not in steps[0]
+    ):
+        out.append('G3: `test` debe tener un único paso que compare `needs.suite.result` con "success"')
+
+    for name, job in doc["jobs"].items():
+        if any("continue-on-error" in x for x in (job, *job.get("steps", []))):
+            out.append(f"L3: `{name}` no admite continue-on-error")
+        if not str(job.get("timeout-minutes", "")).isdigit():
+            out.append(f"M1: `{name}` debe declarar `timeout-minutes`")
+
+    on = doc["on"]
+    if on.get("push") != {"branches": "[main]"}:
+        out.append("E1: `push` debe limitarse a `branches: [main]`")
+    if on.get("pull_request") != "":
+        out.append("E2: `pull_request` debe estar y sin filtros")
+    return out
 
 
 def ci_violations(ci_text: str, harness_cfg: dict) -> list[str]:
-    parsed = _parse(ci_text)
-    if parsed is None:
+    doc = _parse(ci_text)
+    if doc is None:
         return [_NOT_RECOGNIZED]
-    job, steps = parsed
-    out: list[str] = []
+    job, test = doc["jobs"]["suite"], doc["jobs"]["test"]
+    steps = job["steps"]
+    out: list[str] = workflow_violations(doc)
 
     def tokens(step: dict) -> list[str] | None:
         run = step.get("run", "")
@@ -135,8 +186,6 @@ def ci_violations(ci_text: str, harness_cfg: dict) -> list[str]:
             out.append("L3: el gate de licencias no puede tragar su código de salida (|, ||, ;, &&, exit)")
         if "continue-on-error" in s or "if" in s:
             out.append("L3: el gate de licencias no admite continue-on-error ni if")
-    if "continue-on-error" in job:
-        out.append("L3: el job no admite continue-on-error")
 
     # T1-T2 (T-136): `.[bench]` instalado tras `.[dev]` y antes del gate de licencias y de pytest; el paso de pytest
     # lleva PADEL_REQUIRE_TRACKEVAL=1 (en el CI los tests vivos de TrackEval nunca se saltan)
@@ -178,10 +227,10 @@ def ci_violations(ci_text: str, harness_cfg: dict) -> list[str]:
             out.append("R1: el lint no admite continue-on-error ni if")
 
     # N1: nombres de los checks
-    matrix = _matrix(job)
+    matrix = _flow(test["strategy"]["matrix"].get("python-version"))
     required = set(harness_cfg.get("ci", {}).get("requiredChecks", []))
-    if "name" in job:
-        out.append("N1: el job `test` no puede tener `name:` propio (cambiaría el nombre del check)")
+    if "name" in test or set(test["strategy"]["matrix"]) != {"python-version"}:
+        out.append("N1: `test` no puede tener `name:` ni otra dimensión de matriz (cambiaría el nombre del check)")
     elif matrix is None or {f"test ({v})" for v in matrix} != required:
         out.append(f"N1: los checks del job {sorted(matrix or [])} no coinciden con ci.requiredChecks {sorted(required)}")
     return out
@@ -199,7 +248,10 @@ def test_ci_real_cumple_el_contrato():
 GATE = "      - name: Licencias (gate T-151)\n        run: python scripts/harness/license_gate.py\n"
 LINT = "        run: ruff check src tests scripts/harness\n"
 BENCH = '      - name: Instalar TrackEval (extra bench, T-136)\n        run: pip install -e ".[bench]"\n'
-ENV = '        env:\n          PADEL_REQUIRE_TRACKEVAL: "1"\n'
+ENV = '          PADEL_REQUIRE_TRACKEVAL: "1"\n'
+SHARD = "          PADEL_SHARD: ${{ matrix.shard }}\n"
+SHARDS = '["1/5", "2/5", "3/5", "4/5", "5/5"]'
+VERSIONS = '["3.11", "3.13"]'
 
 
 def _mut(old: str, new: str):
@@ -223,18 +275,37 @@ MUTATIONS = {
     "lint_sin_harness": ("R1", _mut(LINT, "        run: ruff check src tests\n")),
     "lint_ruta_extra": ("R1", _mut(LINT, "        run: ruff check src tests scripts/harness docs\n")),
     "lint_reordenado": ("R1", _mut(LINT, "        run: ruff check tests src scripts/harness\n")),
-    "job_continue_on_error": ("L3", _mut("    timeout-minutes: 40\n", "    timeout-minutes: 40\n    continue-on-error: true\n")),
-    "sin_py313": ("N1", _mut('["3.11", "3.13"]', '["3.11"]')),
+    "job_continue_on_error": ("L3", _mut("    timeout-minutes: 30\n", "    timeout-minutes: 30\n    continue-on-error: true\n")),
+    "test_continue_on_error": ("L3", _mut("    timeout-minutes: 5\n", "    timeout-minutes: 5\n    continue-on-error: true\n")),
+    "sin_py313": ("N1", lambda t: _mut(VERSIONS, '["3.11"]')(t).replace(VERSIONS, '["3.11"]')),
     "job_con_name": ("N1", _mut("  test:\n", "  test:\n    name: pruebas\n")),
+    "falta_un_trozo": ("S1", _mut(SHARDS, '["1/5", "2/5", "4/5", "5/5"]')),
+    "falta_el_ultimo_trozo": ("S1", _mut(SHARDS, '["1/5", "2/5", "3/5", "4/5"]')),
+    "trozo_repetido": ("S1", _mut(SHARDS, '["1/5", "2/5", "3/5", "4/5", "4/5"]')),
+    "trozo_de_mas": ("S1", _mut(SHARDS, '["1/5", "2/5", "3/5", "4/5", "5/5", "5/5"]')),
+    "matriz_con_exclude": ("S1", _mut("        shard: ", '        exclude: [{shard: "5/5"}]\n        shard: ')),
+    "sin_shard": ("S2", _mut(SHARD, "")),
+    "shard_fijo": ("S2", _mut(SHARD, '          PADEL_SHARD: "1/5"\n')),
+    "versiones_distintas": ("S3", _mut(VERSIONS, '["3.13"]')),
+    "sin_needs": ("G1", _mut("    needs: suite\n", "")),
+    "sin_if_always": ("G2", _mut("    if: always()\n", "")),
+    "sin_comparar_con_success": ("G3", _mut('test "$SUITE" = "success"', "true")),
+    "distinto_de_failure": ("G3", _mut('test "$SUITE" = "success"', 'test "$SUITE" != "failure"')),
+    "push_sin_limitar": ("E1", _mut("    branches: [main]\n", "")),
+    "push_otra_rama": ("E1", _mut("branches: [main]", 'branches: [main, "task/**"]')),
+    "sin_pull_request": ("E2", _mut("  pull_request:\n", "")),
+    "pull_request_filtrado": ("E2", _mut("  pull_request:\n", "  pull_request:\n    paths: [src/**]\n")),
+    "suite_sin_timeout": ("M1", _mut("    timeout-minutes: 30\n", "")),
+    "test_sin_timeout": ("M1", _mut("    timeout-minutes: 5\n", "")),
     "lint_bloque": ("R1", _mut(LINT, "        run: |\n          ruff check src tests scripts/harness\n")),
     "vacio": ("estructura no reconocida", lambda t: ""),
     "sin_paso_bench": ("T1", _mut(BENCH, "")),
     "bench_con_if": ("T1", _mut(BENCH, BENCH + "        if: matrix.python-version == '3.13'\n")),
     "bench_tras_licencias": ("T1", lambda t: _mut(BENCH, "")(t).replace(GATE, GATE + BENCH, 1)),
-    "bench_tras_pytest": ("T1", lambda t: _mut(BENCH, "")(t) + BENCH),
+    "bench_tras_pytest": ("T1", lambda t: _mut("\n  test:\n", BENCH + "\n  test:\n")(_mut(BENCH, "")(t))),
     "sin_variable": ("T2", _mut(ENV, "")),
     "variable_a_cero": ("T2", _mut(ENV, ENV.replace('"1"', '"0"'))),
-    "variable_en_otro_paso": ("T2", lambda t: _mut(ENV, "")(t).replace(LINT, LINT + ENV, 1)),
+    "variable_en_otro_paso": ("T2", lambda t: _mut(ENV, "")(t).replace(LINT, LINT + "        env:\n" + ENV, 1)),
 }
 
 

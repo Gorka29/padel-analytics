@@ -108,7 +108,7 @@ Todos fallan cerrados (un dato que falta es un fallo) y cada fallo se imprime co
 | `same-repo` | No viene de un fork | Omitir |
 | `mergeable` | `MERGEABLE` (UNKNOWN se reintenta 4 veces) | `/dev` (merge) o `/po pr-fix` |
 | `head-sha` | SHA de 40 caracteres | Omitir |
-| `verify` | Cada check de `ci.requiredChecks` en verde en ese SHA (si corre por push y por PR, ninguno en rojo) | infra o dev según la causa; esperar si está pendiente |
+| `verify` | Cada check de `ci.requiredChecks` en verde en ese SHA (un run por cabeza de PR: `push` sólo corre en `main`; `test (3.x)` aparece cuando acaban los trozos de `suite` y, mientras falte, cuenta como pendiente) | infra o dev según la causa; esperar si está pendiente |
 | `pr-review` | El último PR-REVIEW es `APPROVED` para ese SHA y de esta cuenta | `/pr-review` |
 | `qa` | `QA-PASS <sha>` de esta cuenta, o todos los ficheros en `repo.qaExemptPaths` | `/qa recheck` |
 | `labels` | Ninguna de `merge.blockingLabels` | La fila de esa etiqueta, o esperar al usuario |
