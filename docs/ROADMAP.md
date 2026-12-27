@@ -3228,26 +3228,35 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     51943186177 (11:46); PR #265, 51960183786 (14:19); PR #266, 51968924422 y 51968930898 (15:34), 51997156256 y
     51997160392 (19:28); PR #267, 52010775642 (21:24). El tiempo se fue en el paso de tests (unos 39,5 min), que se
     cortó con el progreso entre el 98 % y el 100 %. Se relanzaron 8: 7 pasaron (uno, 51927303453, en 39 m 43 s) y el de
-    #267 lo canceló un push nuevo. Los dos de las 15:34 no se relanzaron.
+    #267 lo canceló un push nuevo. Los dos de las 15:34 no se relanzaron. Otros 3 runs pasaron a la primera rozando el
+    tope: 51932005929 (39 m 47 s), 51932009955 (39 m 26 s) y 52027240340 (39 m 23 s).
   - **2026-12-24, 4 cortes con otro perfil:** 51499776958 (PR #246), 51515649292 (PR #247), 51577546963 (PR #250) y
     51657912522 (PR #252). «Instalar ffmpeg» tardó 2 m 43 s, 13 m 19 s, 8 m 25 s y 12 m 47 s (y el paso de tests, de
     26 a 37 min). Los 4 pasaron al relanzarlos.
+  - **En 4 de los 14 la suite ya había terminado en verde** al saltar el tope (resumen de pytest en el log del intento
+    1), así que no fueron un cuelgue: 51499776958 (5020 passed en 36 m 56 s), 51895829453 (5793 en 39 m 31 s),
+    51903151978 (5793 en 39 m 25 s) y 51968930898 (5845 en 39 m 27 s). En los otros 10 el log se corta sin resumen y no
+    se sabe si hubo cuelgue. Para leer un corte ya relanzado hace falta `gh run view <run> --attempt 1 --log`: con
+    `--job <id>`, `gh` puede devolver el log del relanzamiento.
   `test (3.11)` también se acerca al tope: el 2026-12-26 pasó de 36 min en 10 runs, de 36 m 28 s a 37 m 55 s
   (51903151978, 51924849145, 51927303453, 51936961562, 51943181765, 51993342391, 52010769225, 52010775642, 52014902309
   y 52021296534), y en 7 de ellos `test (3.13)` pasó en 18-26 min. En otros runs es al revés: en el PR #266, 3.11 tardó
   13 m 20 s y 16 m 51 s, y 3.13 (relanzado) 16 m 15 s y 24 m 27 s. Hay mucha variación y el problema no es sólo de 3.13.
   El gate local cuenta 5882 passed y 12 skipped. Desde T-257,
   `pyproject.toml` ya pasa `-n auto --dist worksteal --durations=30` en `addopts`, así que el paso de CI ya corre con
-  `pytest-xdist`; cuántos trabajadores salen en el runner no está medido. Hipótesis sin verificar: un test colgado o
-  muy lento según el reparto, pocos trabajadores en el runner o la variabilidad de los runners. Descartada: la
-  instalación de paquetes de Python sin caché (`ci.yml` usa `cache: pip` e «Instalar» tardó 15-18 s en los 14 cortes).
+  `pytest-xdist`, con 4 trabajadores en 4 CPU (línea `[T-257] xdist numprocesses=4 cpu_count=4 affinity=4` del log;
+  sale igual en runs rápidos y lentos). Con los mismos 4 trabajadores y sólo cambios de documentación entre medias, la
+  suite de 3.13 tardó 18 m 9 s (52021296534) y 38 m 44 s (52027240340). Hipótesis sin verificar: la variabilidad de los
+  runners, un test muy lento según el reparto o, en los 10 cortes sin resumen, un test colgado. Descartadas: el número
+  de trabajadores como diferencia entre los runs rápidos y los lentos mirados, y la instalación de paquetes de Python
+  sin caché (`ci.yml` usa `cache: pip` e «Instalar» tardó 15-18 s en los 14 cortes).
   El enfoque lo decide el TL en `docs/designs/T-304.md`. Criterio:
   (a) **Diagnóstico** en `docs/progress/T-304.md`, con evidencia: duración de cada paso del job (instalación, tests y
   demás) en todos los cortes listados, en los 10 runs lentos de `test (3.11)` listados y en al menos 3 runs que pasaron
-  de `test (3.13)` y de `test (3.11)`, con su número de run; los
+  de `test (3.13)` (alguno de los que rozaron el tope) y de `test (3.11)`, con su número de run; los
   30 tests más lentos de CI en 3.13 (`--durations`); el número de trabajadores de xdist en el runner, y si alguno de los
-  cortes fue un cuelgue. Para destapar cuelgues, un tope por test (p. ej. `pytest-timeout`) que nombre el test colgado
-  en vez de dejar correr el job hasta los 40 min. La causa se declara como medida o como hipótesis.
+  10 cortes sin resumen de pytest fue un cuelgue. Para destapar cuelgues, un tope por test (p. ej. `pytest-timeout`)
+  que nombre el test colgado en vez de dejar correr el job hasta los 40 min. La causa se declara como medida o como hipótesis.
   (b) **Tope fiable.** En al menos 10 runs de CI seguidos con la cabeza final, por job (`test (3.11)` y `test (3.13)`,
   contando los del PR y, si hace falta, relanzamientos con `gh run rerun`): ninguno cancelado por tiempo ni fallido; el
   peor job completo (de inicio a fin, no sólo el paso de tests) ≤ 20 min, y la mediana ≤ 12 min. El umbral se
