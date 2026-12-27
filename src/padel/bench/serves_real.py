@@ -23,8 +23,10 @@ from padel.analytics.serves import (
     ServeResult,
     _calm,
     _clean_feet,
+    _passing,
     _player_candidates,
     _quiet_window,
+    _still_modes,
     detect_serves,
     feet_from_frames,
     player_tracks,
@@ -425,9 +427,8 @@ def loss_stages(data: Inputs, params: ServeParams, marks: list[PointMark], cut_s
     rows = ~np.isnan(tracks.xy).any(axis=(1, 2))
     formed = rows & (tracks.half >= 0)
     share = frac[np.arange(len(data.t)), np.maximum(tracks.half, 0)]
-    with np.errstate(invalid="ignore"):
-        still = (formed & (share >= params.form_frac - 1e-9) & (speed <= params.still_speed_ms).all(axis=1)
-                 & (data.t - data.t[0] >= params.still_s - 1e-9))
+    quiet = _passing(speed, *_still_modes(data.t, tracks, params)).any(axis=1)
+    still = formed & (share >= params.form_frac - 1e-9) & quiet & (data.t - data.t[0] >= params.still_s - 1e-9)
     conditions = (rows, formed, still, still & _calm(data.t, tracks, params))
     cands = np.array([c.t for c in _player_candidates(data.t, tracks, params)], float)
     counts = dict.fromkeys(("encontrado", *STAGES), 0)

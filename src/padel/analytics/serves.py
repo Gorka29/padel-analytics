@@ -9,7 +9,9 @@ eventos de pelota. Reglas, no un modelo aprendido:
 3. Formación de saque: dos por mitad; en la mitad que saca uno detrás de la línea y el otro cerca de la red, y en la
    otra mitad al menos uno al fondo.
 4. Armado: formación, los cuatro quietos (pendiente de la posición) y calma previa (nadie corriendo). Ruptura: dos se
-   mueven casi a la vez, o el sacador sale y vuelve; si no, se aborta.
+   mueven casi a la vez, o el sacador sale y vuelve; si no, se aborta. Con `server_still_scale` o
+   `receiver_still_scale` > 1 (T-303, apagadas por defecto) el sacador o los restadores tienen más margen de quietud
+   donde no hay ningún armado normal cerca.
 5. La pelota fecha y confirma; un golpe junto al sacador en formación basta aunque no se vea la quietud; sola emite
    (`evidence = "ball"`) únicamente si faltan los jugadores.
 6. Un segundo saque sale del mismo sitio, poco después y sin intercambio de por medio; de tres enlazados entre sí
@@ -70,6 +72,8 @@ class ServeParams:
     form_frac: float = 0.8
     still_s: float = 0.8
     still_speed_ms: float = 0.4
+    server_still_scale: float = 1.0  # T-303: margen de quietud del sacador; 1,0 = apagada
+    receiver_still_scale: float = 1.0  # T-303: margen de quietud de los restadores; 1,0 = apagada
     calm_s: float = 3.0
     calm_speed_ms: float = 5.0
     calm_half_s: float = 0.2
@@ -381,13 +385,62 @@ def _calm(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
     return tr.cache[key] <= p.calm_speed_ms
 
 
-def _armed(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
-    speed, frac = _quiet_window(t, tr, p)
+def _common(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
+    """(n,) todo lo que exige el armado salvo la quietud: formación, `form_frac`, `still_s` de vídeo y calma."""
+    share = _quiet_window(t, tr, p)[1][np.arange(len(t)), np.maximum(tr.half, 0)]
+    return (tr.half >= 0) & (share >= p.form_frac - _EPS) & (t - t[0] >= p.still_s - _EPS) & _calm(t, tr, p)
+
+
+def _isolated(t: np.ndarray, strict: np.ndarray, w: float) -> np.ndarray:
+    """(n,) ningún fotograma de `strict` a ≤ `w` s, antes o después; lo que cae fuera del vídeo no existe."""
+    count = np.concatenate([[0], np.cumsum(strict)])
+    return count[np.searchsorted(t, t + w + _EPS, side="right")] == count[np.searchsorted(t, t - w - _EPS)]
+
+
+def _still_modes(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> tuple[np.ndarray, np.ndarray]:
+    """Modos de quietud de cada fotograma (T-303, D1): `(disponible (n, 3), límite (n, 3, 4))`.
+
+    Los modos son estricto, sacador y restadores, en ese orden. El estricto es el de siempre; los dos relajados dan
+    más margen a la fila del sacador o a las dos de la mitad que no saca, nunca a la vez, y sólo existen donde no hay
+    ningún armado estricto al alcance de una ruptura (`break_reach_s + break_window_s`). Lo usan el detector y el
+    clasificador de T-302: ninguno repite la regla."""
+    n = len(t)
+    available = np.zeros((n, 3), bool)
+    available[:, 0] = True
+    limits = np.full((n, 3, 4), p.still_speed_ms)
+    if not _rules_on(p):
+        return available, limits
+    server, receiver = p.server_still_scale > 1, p.receiver_still_scale > 1
     with np.errstate(invalid="ignore"):
-        still = (speed <= p.still_speed_ms).all(axis=1)
-    share = frac[np.arange(len(t)), np.maximum(tr.half, 0)]
-    return ((tr.half >= 0) & (share >= p.form_frac - _EPS) & still & (t - t[0] >= p.still_s - _EPS)
-            & _calm(t, tr, p))
+        strict = _common(t, tr, p) & (_quiet_window(t, tr, p)[0] <= p.still_speed_ms).all(axis=1)
+    isolated = _isolated(t, strict, p.break_reach_s + p.break_window_s)
+    available[:, 1], available[:, 2] = isolated & server, isolated & receiver
+    k = np.arange(n)
+    order = np.lexsort((tr.s[..., 0], tr.s[..., 1]), axis=-1)
+    receivers = np.where((tr.half == 1)[:, None], order[:, :2], order[:, 2:])
+    limits[k, 1, tr.server_row] *= p.server_still_scale
+    limits[k[:, None], 2, receivers] *= p.receiver_still_scale
+    return available, limits
+
+
+def _passing(speed: np.ndarray, available: np.ndarray, limits: np.ndarray) -> np.ndarray:
+    """(n, 3) modos de `_still_modes` disponibles cuyas cuatro filas cumplen su límite (con NaN, ninguno)."""
+    with np.errstate(invalid="ignore"):
+        return available & (speed[:, None, :] <= limits).all(axis=2)
+
+
+def _rules_on(p: ServeParams) -> bool:
+    return p.server_still_scale > 1 or p.receiver_still_scale > 1
+
+
+def _armed(t: np.ndarray, tr: PlayerTracks, p: ServeParams) -> np.ndarray:
+    speed = _quiet_window(t, tr, p)[0]
+    with np.errstate(invalid="ignore"):
+        if not _rules_on(p):
+            still = (speed <= p.still_speed_ms).all(axis=1)
+        else:
+            still = _passing(speed, *_still_modes(t, tr, p)).any(axis=1)
+    return _common(t, tr, p) & still
 
 
 def _formation_share(t: np.ndarray, tr: PlayerTracks, h: int, t0: float, i: int) -> float:

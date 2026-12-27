@@ -633,6 +633,7 @@ def test_t301_si_falla_la_escritura_el_serve_points_anterior_sigue(tiny, tmp_pat
     ("serve_params", "smooth_half_s", -1), ("serve_params", "court_margin_m", -100),
     ("serve_params", "return_s", 0), ("serve_params", "form_frac", 1.5), ("serve_params", "far_hit_veto", 0),
     ("serve_params", "bounce_before_s", [1.5, 0.2]), ("serve_params", "bounce_before_s", [-0.2, 1.5]),
+    ("serve_params", "server_still_scale", 0.9), ("serve_params", "receiver_still_scale", 0.9),
     ("serve_point_params", "stop_s", -1), ("serve_point_params", "stop_s", 0),
     ("serve_point_params", "stop_speed_ms", -1), ("serve_point_params", "known_frac", 0.4),
 ])
@@ -739,7 +740,8 @@ def test_t301_sc12_puntos_desde_saques(serve_scene, tmp_path):
 
 def test_t301_sc12_points_params(serve_scene, tmp_path):
     cfg = tmp_path / "p.json"
-    cfg.write_text(json.dumps({"serve_params": {"still_speed_ms": 1.2, "bounce_before_s": [0.2, 1.5]},
+    cfg.write_text(json.dumps({"serve_params": {"still_speed_ms": 1.2, "bounce_before_s": [0.2, 1.5],
+                                                "server_still_scale": 1.25},
                                "serve_point_params": {"stop_speed_ms": 1.6, "stop_s": 2.0}}), encoding="utf-8")
     code, _, err = run_cli(serve_scene.det, "--calib", serve_scene.calib, "--out", tmp_path / "out",
                            "--points-from", "serves", "--points-params", cfg)
@@ -747,6 +749,7 @@ def test_t301_sc12_points_params(serve_scene, tmp_path):
     params = json.loads((tmp_path / "out" / "analyze_params.json").read_text())
     assert (params["serves"]["still_speed_ms"], params["serve_points"]["stop_speed_ms"],
             params["serve_points"]["stop_s"]) == (1.2, 1.6, 2.0)
+    assert (params["serves"]["server_still_scale"], params["serves"]["receiver_still_scale"]) == (1.25, 1.0)
 
 
 @pytest.mark.parametrize(("body", "needle"), [

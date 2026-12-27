@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,8 @@ from padel.analytics.serves import (
     ServeParams,
     ServeResult,
     ServeTrace,
+    _armed,
+    _isolated,
     _number,
     _player_candidates,
     detect_serves,
@@ -49,6 +52,20 @@ def scene(dur_s: float = 8.0, t_hit: float = 4.0, movers=(0, 1, 2, 3), speed: fl
 
 def ev(t: float, kind: str, xy) -> BallEvent:
     return BallEvent(frame_idx=round(t * FPS), t=t, kind=kind, uv=(np.nan, np.nan), court_xy=tuple(xy))
+
+
+ON = {"server_still_scale": 1.25, "receiver_still_scale": 1.1}  # T-303 D2: los valores del diseño
+
+
+def drift_scene(drift: dict[int, float], movers=(0, 1, 2, 3), half: str = "near"):
+    """`scene()` con una deriva lateral constante (m/s) de los jugadores de `drift` hasta 4,2 s (T-303). Con
+    `half="far"`, la escena reflejada en la red: saca la mitad lejana y los papeles no cambian."""
+    t, feet = scene(movers=movers)
+    for player, speed in drift.items():
+        feet[:, player, 0] += speed * np.minimum(t - 4.2, 0.0)
+    if half == "far":
+        feet[:, :, 1] = 20.0 - feet[:, :, 1]
+    return t, feet
 
 
 # ----------------------------------------------------------------------------------- T-302 SC1 (salida fijada)
@@ -96,6 +113,25 @@ def _t302_marks(mt) -> list[PointMark]:
     return [PointMark(k + 1, starts[k], mt.truth[k].t_end, "cercana", "", "", "") for k in sorted(starts)]
 
 
+# ----------------------------------------------------------------------------------- T-303 SC10 (casos fijados)
+# SHA-256 de los casos de `classify` (decimales a 6 cifras) con las reglas apagadas, calculados antes de tocar
+# `serves.py` en T-303
+T303_CASES_SHA = {
+    ("sim", True): "df7282a59ea0ad77a44e95268c525473a957922dacb2986e8cd0857a573c282e",
+    ("sim", False): "7e8bac94a797495c60215299d452f6dc6e8dbc8e6b8cba6e7af84c7fc8808c69",
+    ("perfil", True): "244f4b6ab245a955d00f208ed9cdc6f58f8fe04e778d10de1c93655a94dcd45f",
+    ("perfil", False): "dc6921f78abc5765f6017446803168d37963204cdf5afa6d843473785f575dd8",
+}
+
+
+def _rounded(value):
+    if isinstance(value, dict):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_rounded(v) for v in value]
+    return round(float(value), 6) if isinstance(value, float) else value
+
+
 def _t302_check_study(mt, tracks, events, params, marks, result):
     """SC11: las causas suman los FN de `score_points` y regla × contexto los FP, con una causa por caso."""
     data = Inputs(mt.t, np.arange(len(mt.t)), None, events, mt.seen if events is not None else None)
@@ -105,28 +141,78 @@ def _t302_check_study(mt, tracks, events, params, marks, result):
     out = summarize(cases)
     assert out["unexplained"]["fn_otra"] == 0 and sum(v["num"] for v in out["fn_causes"].values()) == score["fn"]
     assert sum(c["num"] for row in out["fp_rule_context"].values() for c in row.values()) == score["fp"]
-    return score["fn"], score["fp"]
+    return cases, (score["fn"], score["fp"])
+
+
+def _t303_without_new_params(doc: dict) -> dict:
+    """T-303 D4: las huellas de T-302 se calculan sin las dos claves nuevas, que apagadas valen 1,0."""
+    assert doc["params"].pop("server_still_scale") == 1.0 and doc["params"].pop("receiver_still_scale") == 1.0
+    return doc
+
+
+def _t303_check_isolation(t, tracks, params) -> int:
+    """SC7: todo armado estricto sigue y cada armado nuevo está a más de 1,2 s de todo estricto."""
+    strict, relaxed = _armed(t, tracks, params), _armed(t, tracks, replace(params, **ON))
+    assert relaxed[strict].all()
+    new = t[relaxed & ~strict]
+    if len(new) and strict.any():
+        assert np.abs(new[:, None] - t[strict][None, :]).min() > 1.2 + 1e-9
+    return len(new)
+
+
+def _t303_check_b(counts: dict) -> None:
+    """SC11 (b): los umbrales de T-300 siguen y ninguna de las ocho cifras baja más de 1 punto."""
+    per_rep = {key: [sc.total(by_rep[rep]) for rep in range(5)] for key, by_rep in counts.items()}
+    assert sc.failures(per_rep["on", False], per_rep["on", True]) == {}
+    for ball in (False, True):
+        off, on = sc.mean_rates(per_rep["off", ball]), sc.mean_rates(per_rep["on", ball])
+        drops = {k: off[k] - on[k] for k in (*sc.SIX, "close", "faults") if off[k] - on[k] > 0.01 + 1e-12}
+        assert drops == {}, (ball, drops)
 
 
 def test_t302_sc1_sc2_sc11_salida_fijada_traza_y_cuadre():
-    """SC1, SC2 y SC11 comparten partidos: una sola función, o cada proceso los genera otra vez."""
+    """SC1, SC2 y SC11 de T-302 y SC7, SC9, SC10 y SC11 de T-303 comparten partidos: una sola función, o cada proceso
+    los genera otra vez."""
     combos = _t302_combos()
     digests = {key: hashlib.sha256() for key in combos}
+    case_digests = {key: hashlib.sha256() for key in combos}
     total = np.zeros(2, int)
-    for mt, _, tracks, events in _t302_runs():
+    counts_b = {(mode, ball): [[] for _ in range(5)] for mode in ("off", "on") for ball in (False, True)}
+    new_armed = 0
+    armed_modes: set = set()
+    for mt, rep, tracks, events in _t302_runs():
         marks = _t302_marks(mt)
+        for name, ball in combos:
+            if ball:
+                new_armed += _t303_check_isolation(mt.t, tracks, combos[name, ball])
         for key, params in combos.items():
             ball = key[1]
             args = (mt.t, tracks, events if ball else None, mt.seen if ball else None, params)
             result = serves_from_tracks(*args)
-            digests[key].update(json.dumps(result.to_dict(), sort_keys=True).encode())
+            digests[key].update(json.dumps(_t303_without_new_params(result.to_dict()), sort_keys=True).encode())
             trace = ServeTrace()
             traced = serves_from_tracks(*args, trace=trace)
             assert json.dumps(traced.to_dict(), sort_keys=True) == json.dumps(result.to_dict(), sort_keys=True)
             _t302_check_trace(mt.t, tracks, traced, trace, params)
-            total += _t302_check_study(mt, tracks, events if ball else None, params, marks, result)
+            cases, counts = _t302_check_study(mt, tracks, events if ball else None, params, marks, result)
+            case_digests[key].update(json.dumps(_rounded(cases), sort_keys=True).encode())
+            total += counts
+            # T-303 SC12: encendidas, las causas y regla × contexto siguen cuadrando con `score_points`
+            on_params = replace(params, **ON)
+            on = serves_from_tracks(*args[:-1], on_params)
+            on_cases, _ = _t302_check_study(mt, tracks, events if ball else None, on_params, marks, on)
+            for case in on_cases["fp"]:
+                assert ("armado" in case["attrs"]) == (case["rule"] in (1, 3))
+                armed_modes.add(case["attrs"].get("armado"))
+            if key[0] == "sim":  # T-303 SC11: apagadas y encendidas con `ServeParams()`
+                counts_b["off", ball][rep].append(sc.evaluate_serves(mt, result))
+                counts_b["on", ball][rep].append(sc.evaluate_serves(mt, on))
     assert {key: d.hexdigest() for key, d in digests.items()} == T302_SHA
+    assert {key: d.hexdigest() for key, d in case_digests.items()} == T303_CASES_SHA
     assert total.min() > 0  # el escenario no está vacío: el perfil, sin calibrar para la simulación, da FN y FP
+    assert new_armed > 0  # las reglas arman algo en este escenario
+    assert "estricto" in armed_modes and armed_modes <= {None, "estricto", "sacador", "restadores"}
+    _t303_check_b(counts_b)
 
 
 # ------------------------------------------------------------------------------------------------- entrada
@@ -223,6 +309,90 @@ def test_golpe_con_formacion_recupera_el_saque_sin_quietud():
     assert (s.t, s.evidence, s.half) == (4.0, "both", "near")
     assert detect_serves(t, feet, events=[ev(4.0, "hit", (2.0, 1.6))]).serves == []  # lejos del sacador
     assert detect_serves(t, feet, events=[ev(3.0, "hit", (3.0, 17.0)), hit]).serves == []  # hay rally
+
+
+# ------------------------------------------------------------------------------------------ T-303: la quietud
+def _serve_times(t, feet, **params) -> list[float]:
+    return [s.t for s in detect_serves(t, feet, params=ServeParams(**params)).serves]
+
+
+def _off_quiet_case(t, feet) -> tuple[str, str]:
+    """Con las reglas apagadas: sin saque, y la causa del FN según el clasificador de T-302."""
+    data = Inputs(t, np.arange(len(t)), feet, None, None)
+    (case,) = classify(data, ServeParams(), [PointMark(1, 4.0, 5.0, "cercana", "", "", "")], False, -1.0, 1.0, 1.0,
+                       "measure")["fn"]
+    return case["cause"], case["detail"]
+
+
+HALVES = ("near", "far")  # mitad que saca
+
+
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize(("drift", "role"), [
+    ({0: 0.48}, "sacador"),  # SC1: la regla 1 admite hasta 0,50 m/s
+    ({2: 0.42}, "restador"),  # SC2: la regla 2 admite hasta 0,44 m/s
+    ({2: 0.42, 3: 0.42}, "restador"),
+])
+def test_t303_sc1_sc2_la_regla_recupera_un_fn_por_quietud(drift, role, half):
+    t, feet = drift_scene(drift, half=half)
+    assert _serve_times(t, feet) == []
+    assert _off_quiet_case(t, feet) == ("quietud", role)
+    (serve,) = detect_serves(t, feet, params=ServeParams(**ON)).serves
+    assert serve.half == half and abs(serve.t - 4.0) <= 0.5
+
+
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize(("drift", "movers"), [
+    ({0: 0.55}, (0, 1, 2, 3)),  # SC3: el sacador pasa de 0,50
+    ({2: 0.48}, (0, 1, 2, 3)),  # SC3: el restador pasa de 0,44
+    ({0: 0.42, 2: 0.42}, (0, 1, 2, 3)),  # SC4: las dos reglas no se suman
+    ({1: 0.42}, (0, 1, 2, 3)),  # SC4: el compañero no tiene margen
+    ({0: 0.48}, ()),  # SC4: armar no basta, sin ruptura no hay saque
+])
+def test_t303_sc3_sc4_mas_de_lo_que_admite_la_regla_no_sale(drift, movers, half):
+    assert _serve_times(*drift_scene(drift, movers, half), **ON) == []
+
+
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize(("rule", "own", "other"), [("server_still_scale", {0: 0.42}, {2: 0.42}),
+                                                    ("receiver_still_scale", {2: 0.42}, {0: 0.42})])
+def test_t303_sc5_cada_regla_solo_afecta_a_su_rol(rule, own, other, half):
+    params = {rule: ON[rule]}
+    assert len(_serve_times(*drift_scene(own, half=half), **params)) == 1
+    assert _serve_times(*drift_scene(other, half=half), **params) == []
+
+
+def test_t303_sc6_aislado_se_mide_en_segundos():
+    t = np.arange(100) / FPS
+    k = 50
+    for offset, want in ((29, False), (30, False), (31, True)):  # 1,16, 1,20 y 1,24 s
+        for j in (k - offset, k + offset):
+            strict = np.zeros(len(t), bool)
+            strict[j] = True
+            assert bool(_isolated(t, strict, 1.2)[k]) is want, (offset, j)
+    assert _isolated(t, np.zeros(len(t), bool), 1.2).all()  # un borde del vídeo no bloquea
+    gap = np.r_[np.arange(10) / FPS, 1.5 + np.arange(10) / FPS]  # hueco: faltan fotogramas, no segundos
+    strict = np.zeros(len(gap), bool)
+    strict[9] = True  # t = 0,36
+    got = _isolated(gap, strict, 1.2)
+    assert not got[10] and got[12]  # 1,50 (a 1,14 s) y 1,58 (a 1,22 s)
+
+
+@pytest.mark.parametrize("drift", [{0: 0.48}, {2: 0.42}])
+def test_t303_sc8_no_depende_del_orden_de_los_pies(drift):
+    t, feet = drift_scene(drift)
+    rng = np.random.default_rng(0)
+    shuffled = np.stack([f[rng.permutation(4)] for f in feet])
+    params = ServeParams(**ON)
+    a, b = (detect_serves(t, x, params=params).to_dict() for x in (feet, shuffled))
+    assert a == b and len(a["serves"]) == 1
+
+
+def test_t303_sc21_apagadas_por_defecto_y_salidas_antiguas_legibles():
+    params = ServeParams()
+    assert (params.server_still_scale, params.receiver_still_scale) == (1.0, 1.0)
+    old = _t303_without_new_params(detect_serves(*scene()).to_dict())
+    assert ServeResult.from_dict(old).params == params
 
 
 # ------------------------------------------------------------------------------------------------- pelota

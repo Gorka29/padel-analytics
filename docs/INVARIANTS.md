@@ -249,7 +249,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Detector de saques** — un saque sale de la colocación y el movimiento de los jugadores, leídos como un conjunto de
   pies en metros por fotograma, sin identidad (`ground_position`, nunca P1–P4 ni `sim_truth`): formación, calma
   previa, quietud y ruptura (≥ 2 jugadores, o el sacador que sale y vuelve). Las filas que unen pies entre fotogramas
-  sólo sirven para promediar: no son P1–P4 ni se publican. La pelota sólo fecha y confirma: un golpe vale junto al
+  sólo sirven para promediar: no son P1–P4 ni se publican. Los cuatro están quietos bajo un mismo umbral; dos reglas
+  apagadas por defecto (escalas a 1,0) dan más margen al sacador o a los restadores, nunca a los dos en un mismo
+  fotograma ni al compañero, y sólo donde no hay ningún armado normal al alcance de una ruptura: no alargan ni
+  sustituyen a un armado normal. Con los saques no pasa lo mismo: un candidato relajado puede dejar en refractario a un
+  saque estricto posterior, así que encenderlas no sólo añade saques. Apagadas la salida es la de siempre (T-303). Un
+  perfil real sólo las enciende si una medida ciega en otro partido cumple la regla fijada antes de medir. La pelota sólo fecha y confirma: un golpe vale junto al
   sacador en formación, y un golpe lejano suelto no veta un saque visto en los jugadores (quietud y ruptura), con o
   sin golpe propio; sí descarta al que sólo tiene golpe y formación, que además exige
   pelota vista después. Sola emite (evidencia `ball`) únicamente si

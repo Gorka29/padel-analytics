@@ -27,7 +27,10 @@ from padel.analytics.serves import (
     TraceRun,
     _armed,
     _calm,
+    _passing,
     _quiet_window,
+    _rules_on,
+    _still_modes,
     player_tracks,
     serves_from_tracks,
 )
@@ -171,8 +174,8 @@ def _stage_failure(run: _Run, window: np.ndarray, ref: float) -> dict[str, Any] 
     enough = share >= p.form_frac - _EPS
     s4 = s3 & enough & (t - t[0] >= p.still_s - _EPS)
     s5a = s4 & np.isfinite(speed).all(axis=1)
-    with np.errstate(invalid="ignore"):
-        s5b = s5a & (speed <= p.still_speed_ms).all(axis=1)
+    available, limits = _still_modes(t, tr, p)
+    s5b = s5a & _passing(speed, available, limits).any(axis=1)
     if not np.any(s1 & window):
         count = tr.count.astype(float)
         violation = np.where(count < 1, 1.0 - count, count - _MAX_K_FORMATION)
@@ -200,13 +203,17 @@ def _stage_failure(run: _Run, window: np.ndarray, ref: float) -> dict[str, Any] 
         k = _pick(run, s4 & window, np.abs(longest - p.gap_max_s), ref)
         return _case("hueco", "quietud", "gap_max_s", longest[k], p.gap_max_s)
     if not np.any(s5b & window):
-        fastest = speed.max(axis=1)
-        k = _pick(run, s5a & window, fastest - p.still_speed_ms, ref)
+        # el modo disponible con menor exceso máximo (empate: estricto, sacador, restadores); apagadas las reglas sólo
+        # existe el estricto y es lo de T-302
+        excess = np.where(available, (speed[:, None, :] - limits).max(axis=2), np.inf)
+        mode = excess.argmin(axis=1)
+        k = _pick(run, s5a & window, excess[np.arange(len(t)), mode], ref)
         order = np.lexsort((tr.s[k, :, 0], tr.s[k, :, 1]))
-        row = int(speed[k].argmax())
+        limit = limits[k, mode[k]]
+        row = int((speed[k] - limit).argmax())
         partner = int(order[1] if tr.half[k] == 0 else order[2])
         role = "sacador" if row == tr.server_row[k] else "companero" if row == partner else "restador"
-        return _case("quietud", role, "still_speed_ms", fastest[k], p.still_speed_ms)
+        return _case("quietud", role, "still_speed_ms", speed[k, row], limit[row])
     if not np.any(s5b & calm & window):
         top = tr.cache[("calm", p.calm_s)]
         k = _pick(run, s5b & window, top - p.calm_speed_ms, ref)
@@ -374,11 +381,29 @@ def _arming_conditions(run: _Run, r: TraceRun) -> list[dict[str, Any]]:
     speed, frac = _quiet_window(t, tr, p)
     _calm(t, tr, p)
     top = tr.cache[("calm", p.calm_s)]
+    available, limits = _still_modes(t, tr, p)
+    passing = _passing(speed, available, limits)
     frames = []
     for k in r.i0 + np.flatnonzero(run.armed[r.i0 : r.i + 1]):
         frames.append([*_distances(run, k, r.half), _cond("form_frac", frac[k, r.half], p.form_frac, 1.0),
-                       _cond("quietud", speed[k].max(), p.still_speed_ms, 0.0), *_calm_cond(p, top[k])])
+                       _quiet_cond(speed[k], limits[k], passing[k]), *_calm_cond(p, top[k])])
     return _most_comfortable(frames)
+
+
+def _quiet_cond(speed: np.ndarray, limits: np.ndarray, passing: np.ndarray) -> dict[str, Any]:
+    """Margen de quietud de un fotograma armado: en el modo que armó, la fila con menor holgura contra su límite. Si
+    armaron los dos relajados (nunca a la vez que el estricto), el de mayor holgura mínima."""
+    modes = [0] if passing[0] else np.flatnonzero(passing)
+    per_mode = [min((_cond("quietud", speed[r], limits[m, r], 0.0) for r in range(4)), key=lambda c: c["slack"])
+                for m in modes]
+    return max(per_mode, key=lambda c: c["slack"])
+
+
+def _armed_mode(run: _Run, r: TraceRun) -> str:
+    """Cómo armó el último fotograma del tramo (T-303): `estricto`, `sacador` o `restadores` (con los dos, sacador)."""
+    speed = _quiet_window(run.t, run.tracks, run.p)[0]
+    passing = _passing(speed, *_still_modes(run.t, run.tracks, run.p))[r.i]
+    return ("estricto", "sacador", "restadores")[int(passing.argmax())]
 
 
 def _break_conditions(run: _Run, r: TraceRun) -> list[dict[str, Any]]:
@@ -458,7 +483,10 @@ def _classify_fp(run: _Run, j: int) -> dict[str, Any]:
         attrs["marca_cercana"] = ("otro_tramo" if near not in run.counted
                                   else "tp" if near in run.match else "fn")
     if record.attempt is not None:
-        attrs["golpes_lejanos"] = int(run.trace.attempts[record.attempt].values.get("far_hits") or 0)
+        att = run.trace.attempts[record.attempt]
+        attrs["golpes_lejanos"] = int(att.values.get("far_hits") or 0)
+        if att.rule != 2 and _rules_on(run.p):
+            attrs["armado"] = _armed_mode(run, run.trace.runs[att.index])
     if len(idx) > 1:
         attrs["otro_regla"] = _rule(run, run.kept[idx[1]])
         attrs["otro_papel"] = ROLES[run.serves[idx[1]].kind]
