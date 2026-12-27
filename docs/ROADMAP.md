@@ -684,6 +684,98 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   detecciones con su SHA-256, sólo cambia `swap_geo`), siempre que el diario lo declare y no se publique como línea
   base. La regla de (b) no cambia. Si se enciende por defecto, toca `players.py`: ninguna otra tarea del sprint 25 lo
   toca.
+- [ ] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
+  **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-189. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: el criterio se mide con `padel.sim` y B-02. A «¿Creo la tarea para arreglar la mezcla de jugadores, con
+  su incidencia en Jira, y se la paso al PO para que la meta en el sprint?» el usuario respondió «Si». Aprobó dos partes:
+  (1) si los compañeros quedan separados por la red más de unos segundos, el programa revisa el último cruce y lo
+  corrige; (2) usar la ropa para saber quién es quién tras un cambio de lado.
+  **Reparto (PO):** T-306 es la parte (1). La parte (2) va aparte, en T-307 (nota de abajo, sin casilla hasta que tenga
+  su clave de Jira): hoy ningún programa del repo saca la ropa del vídeo, y (1) no la necesita para volver a juntar a los
+  compañeros. **La parte (2) no está hecha ni descartada.**
+  **Prioridad: alta.** Entra en el sprint 28 por ampliación, detrás de T-305, sin interrumpirla. Puede ir en paralelo:
+  el alcance de T-305 no incluye `tracking/players.py`. Todo dato por jugador, también el
+  mapa de T-305, sale mal si las parejas se mezclan.
+  **Evidencia** (2026-12-27, sólo agregados; partido real completo de prueba, 5080 s a 30 fps, detector RF-DETR M, tracker
+  con los parámetros por defecto, sin descriptores). Tramos de ≥ 15 s según la mitad de cada identidad, arrastrando la
+  última vista. De 4709 s clasificables: 2354 s con los compañeros juntos, 2274 s (48 %) con las dos parejas partidas por
+  la red (reparto 2-2 mezclado) y 81 s con reparto 3-1.
+  - 7 roturas, de parejas bien a mezcladas. 3 con los cuatro en la puerta derecha de la red en el cambio de lado (12:28,
+    41:08, 60:29). 2 sin nadie en la puerta, con dos identidades de parejas distintas que saltan más de 10 m tras 3–5 s
+    sin verse (18:33: 14,1 y 10,8 m; 74:19: 17,0 y 17,8 m). 2 con jugadores junto a la red en los laterales y saltos de
+    más de 10 m (57:41, 65:04). Sólo la de 12:28 se miró en el vídeo: un jugador sale por detrás de la valla y dos se
+    cruzan en la puerta.
+  - Límite: «compañeros juntos» no prueba que la identidad sea correcta. No ve el intercambio de las dos parejas enteras
+    ni el de dos compañeros. Ese partido no tiene verdad de identidades.
+  **Causa leída en `update` (`src/padel/tracking/players.py`), sin confirmar con un cambio:** la puerta crece como
+  `gate_m + max_speed·dt`, con `dt` hasta 10 s tras `max_missing_s`; cruzar la red sólo suma `net_cross_penalty`; fuera
+  de las líneas el track sólo sigue `outside_max_gap_s`; y nada revisa después que los compañeros estén en la misma
+  mitad (`_check_side_change` sólo registra el cambio de lado).
+  **Alcance.** El método, los umbrales y los nombres los decide el TL.
+  1. Cuando cada mitad tiene a un jugador de cada pareja (2-2 mezclado) de forma sostenida, se revisa el último cruce
+     dudoso (hueco, salto, salida de las líneas o cercanía entre rivales) y se cambian las identidades desde ahí. El
+     plazo va en segundos, no pasa de 10 s y se fija antes de medir la reserva.
+  2. La corrección es hacia atrás y vale para `result()`: posiciones, cajas y `side_changes` salen coherentes entre sí.
+     Lo que devuelve `update` sigue siendo provisional.
+  3. Cada corrección queda anotada: fotograma, identidades cambiadas y si la geometría asegura qué pareja es cuál o sólo
+     lo supone. Si sólo lo supone, los compañeros se juntan igual y se dice.
+  4. Encendida por defecto si se cumple todo el criterio; es lo que aprobó el usuario. Si no, `[~]` con la tabla y
+     vuelve al PO. `swap_geo` y `appearance` siguen apagadas. El TL enmienda en el diseño los invariantes «Identidades
+     estables», «Apariencia opcional en el tracker» (hoy la llama único corrector) y «Corrección geométrica».
+  **Criterio.** Verdad exacta de identidades por el origen de la detección (`origin_report`), escenarios versionados,
+  30 fps, 0 y 2 px de ruido, semillas 0–19 para desarrollar y **20–39 de reserva, que sólo mide QA**, con los mismos
+  umbrales. Ningún jugador supera 8 m/s. «`main`» = `main` al partir, con su SHA en el diario.
+  (a) **Cambio de lado por la misma puerta.** Los cuatro pasan por la puerta derecha con salidas escalonadas, al menos uno
+  sin verse por detrás de la valla (más allá de `court_margin`), y dos rivales se cruzan en ella; después, ≥ 20 s de
+  juego. Dos variantes:
+  - (a1) un jugador se ve todo el rato mientras cruza: desde 1 s después de que el último vuelva a verse dentro hasta el
+    final, 0 fotogramas con una identidad en alguien de la otra pareja, en 20/20 semillas y con cada ruido;
+  - (a2) los cuatro dejan de verse: en ese mismo tramo, los compañeros están juntos en 20/20. Cuántas semillas aciertan
+    qué pareja es cuál, y cuántas a los dos compañeros, va al diario sin umbral: sin ropa puede no saberse (T-307).
+  (b) **Pérdida de dos rivales.** Uno de cada pareja deja de verse 3–5 s, sin cambio de lado, y reaparece dentro de las
+  líneas en su mitad, a la vez o escalonado; los otros dos se ven siempre. Desde 1 s después de reaparecer el segundo
+  hasta el final (≥ 20 s), 0 fotogramas con cualquier identidad equivocada en 20/20 semillas y con cada ruido.
+  (c) **Los escenarios prueban el fallo.** En `main`, (a1), (a2) y (b) acaban con las parejas mezcladas en ≥ 5 de las 20
+  semillas a 2 px. Si no, se endurecen antes de tocar el tracker y el diario lo dice. Hacia atrás: antes del último cruce
+  dudoso, posiciones y cajas idénticas a las de `main`.
+  (d) **Jugadas legítimas.** Con todos a la vista y a ≥ 1 m entre sí, pasan a la otra mitad y vuelven: un jugador 3 s y
+  8 s; dos rivales a la vez 3 s y 8 s; una pareja entera 4 s. Semillas 0–19: 0 correcciones y salida idéntica a la de
+  `main`. También en los cambios de lado que `main` ya sigue bien (`test_both_teams_change_sides`).
+  (e) **Sin regresión.** Los ficheros de tests del tracker en verde sin tocar aserciones; `sweep_player_tracker.py
+  --seeds 0-19` con `diff` vacío frente a `main`; y B-02 en F y M, niveles cero, medio y fuerte, con las mismas
+  detecciones: en ninguna de las 6 celdas baja el IDF1 `[tramos,excl15]` ni suben las IDsw. El diario da las correcciones
+  por celda. PT100 no prueba que esto ayude, sólo que no estorba.
+  (f) **Salida y coste.** En (a1), `side_changes` trae un cambio por pareja, con su mitad correcta. (a1) y (b) se cumplen
+  también a 15 y 25 fps en las semillas 0–4. Dos ejecuciones dan la misma salida. CPU de `track_players` en el rally de
+  60 s ≤ 1,2× la de `main` (mediana de 5).
+  (g) **Partido real completo de prueba, sin umbral y sin bloquear el cierre.** Con los parámetros ya congelados, una
+  sola pasada con la misma clasificación de la evidencia: segundos con los compañeros juntos, mezclados y 3-1, y número
+  de roturas, antes y después. El «antes» tiene que dar las cifras de arriba; si no, se dice y no se compara. Las
+  detecciones no se versionan y sólo están en la copia principal: si el carril no las tiene, el diario lo dice y queda
+  como paso siguiente.
+  **Reserva del partido real.** Es la prueba a ciegas del detector de saques: no se ajusta nada con él ni se usan las
+  marcas de puntos del usuario. No entran en el repo vídeo, fotogramas, recortes, detecciones, rutas ni el nombre o el
+  enlace del vídeo.
+  **Límites que se declaran:** no corrige el intercambio de las dos parejas enteras, ni el de dos compañeros, ni el
+  reparto 3-1. Si el TL mide que un umbral de (a) o (b) no es alcanzable sólo con geometría, vuelve al PO con la cifra;
+  no se ablanda el escenario.
+  **Pendiente de alta (PO, 2026-12-27): T-307 — Ropa para saber quién es quién tras un cambio de lado** (deps: T-306).
+  Es la parte (2) que aprobó el usuario. Sin casilla y fuera del sprint porque le falta la clave de Jira, que se crea con
+  el visto bueno del usuario. El ID es provisional hasta entonces.
+  - **Por qué aparte.** El tracker admite descriptores (T-009, apagados), pero ningún detector del repo los escribe y
+    `padel analyze` los lee con `embeddings=False`: hay que sacarlos del vídeo en `detect`, guardarlos y usarlos en la
+    revisión de T-306. Son más piezas y otra forma de medir.
+  - **Solape.** T-009 y T-243 usan la apariencia para desempatar y para corregir a compañeros que se juntan, no para decidir
+    entre parejas tras un cambio de lado (T-243 (3) quedó descartado sólo en los escenarios que midió). T-241 mide la
+    mejora de IDF1 de un descriptor real en un B-02 con imágenes y espera a T-134, que espera a una persona. T-307 no
+    espera a T-134: hace el descriptor de color y la decisión, y T-241 conserva su medida de IDF1 con verdad real y
+    OSNet, que además pide decidir su licencia.
+  - **Criterio propuesto,** a cerrar en el alta: (a) en (a2) de T-306 con descriptores `contaminado` (T-244), pareja correcta
+    en 20/20 semillas y los cuatro jugadores correctos en ≥ 18/20, con reserva 20–39; (b) con descriptores no informativos
+    o sin ellos, salida idéntica a la de T-306; (c) descriptor de color del torso sin pesos ni licencias nuevas, probado con
+    imágenes sintéticas de colores conocidos y cambio de luz entre las dos mitades; (d) dos compañeros vestidos igual: no
+    se cambian y se dice que no se sabe; (e) `appearance` sigue apagada. La medida en vídeo real pide verdad de
+    identidades, que hoy no hay.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
