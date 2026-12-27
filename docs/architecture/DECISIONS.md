@@ -922,6 +922,14 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar el mapa de `player.js`/`player.css` y sus tests e2e; la tabla de tiempos del Markdown
   y de la página no depende de él.
 - **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-284.md`.
+- **Enmienda (T-305, 2026-12-27, decisión del usuario):** el mapa de calor deja de dibujar la pista entera del partido
+  entero. Dibuja media pista (red arriba, fondo abajo, `x = 0` a la izquierda) con el mapa de juego del informe 1.2
+  (`players.P.play.map.grid_s`): sólo el tiempo dentro de los puntos y con la mitad lejana girada 180° sobre la cercana, para
+  que la derecha del jugador siga siendo su derecha. Sustituye a «mitad cercana abajo, red en el centro, sin reflejar». El
+  giro y el filtro se calculan en `padel.analytics.play_map`, nunca en JS; las demás reglas de esta ADR siguen igual, con la
+  escala común sobre los mapas de juego. Se descarta la opción de ver la pista entera (el usuario eligió una sola mitad); sus
+  tiempos siguen en la tabla por mitad y zona y en `occupancy`. Un informe 1.0 o 1.1 no trae el dato y enseña un aviso, no el
+  mapa antiguo. Para revertirla: volver a dibujar `occupancy.grid_s`, que no cambia. Evidencia: `docs/designs/T-305.md`.
 
 ## ADR-037 — Visor de benchmark de detección: clasificación en Python, página estática que sólo presenta y salida fuera del árbol versionado (T-273)
 
