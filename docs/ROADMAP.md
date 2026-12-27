@@ -476,7 +476,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     T-249 y T-248. T-250 y T-251 no bloquean el encendido y esperan.
   **Tareas nuevas (PO, cierre del sprint 22, 2026-12-11).** T-247 (SCRUM-141), T-248 (SCRUM-142) y T-249 (SCRUM-143)
   ya tienen clave de Jira y están dadas de alta (PO, 2026-12-11) en su propia línea con casilla debajo de T-243; T-250
-  y T-251 siguen pendientes de su clave, sin casilla. Salen de `docs/progress/T-243.md`. Cuando tengan clave, cada una va en su propia línea con casilla debajo de T-243 y con
+  (SCRUM-186) y T-251 (SCRUM-187) también, desde el 2026-12-27. Salen de `docs/progress/T-243.md`. Todas llevan
   `deps: T-002`, por el mismo motivo que T-243 y T-244. En todas, «con apariencia» y «geometría» son las órdenes de la
   precisión del sprint 21 de arriba, «`main`» es `main` al partir, y todo es CPU.
   Comprobaciones comunes de «sin empeorar», a las que el criterio de cada tarea se remite como **(SE)**:
@@ -490,15 +490,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     invertirlo cuando la tarea lo arregla.
   - `appearance` sigue en `False` por defecto (test).
   - T-247, T-248 y T-249 ya tienen clave y su propia línea con casilla debajo de T-243 (ver más abajo).
-  - **T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de
-    T-243).** Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
+- [ ] T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de T-243) (deps: T-002)
+    Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
+    demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
+    leer «Precisión de T-250 y T-251», al final de T-251.
+    Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
     jugador aprenda de una caja que tiene a dos personas. Criterio:
     (a) Un escenario de `padel.sim` versionado (rival ocluido ≥ 3,5 s detrás de un jugador a < 1 m de la red,
     descriptores `contaminado`, semillas 0–19) da el coseno del prototipo del jugador con su latente al empezar y al
     acabar la oclusión. El escenario falla si baja más de 0,05 en alguna semilla. Si no baja, es la medida que lo
     descarta, y el diario la cita.
     (b) Si falla: con la corrección, baja ≤ 0,05 en las 20 semillas, y además (SE).
-  - **T-251 — Tracker con apariencia: segunda variante para (4), (6) y (11) de T-243, y la semilla 1 de (7).** Los tres
+- [ ] T-251 — Tracker con apariencia: segunda variante para (4), (6) y (11) de T-243, y la semilla 1 de (7) (deps: T-002)
+    Alta (PO, 2026-12-27, SCRUM-187): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
+    demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Los tres
     arreglos declarados se revirtieron porque rompían algún control. Criterio, por punto (vale `[~]` con tabla por punto
     si alguno no sale):
     (4) F4 (CROSS9 con P1 = P2): `origen` de 78 a 0, con el control (d) de T-244 (`no_informativos_ruido`) ≤ geometría
@@ -1057,8 +1062,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (sin PT100).
   - **Cierre de T-132.** El PR de T-240 marca también T-132 `[x]`, con una línea que cite el (c) medido. Así las dos
     casillas cuentan en el mismo merge.
-  **Tarea nueva T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de
-  `simdet`** (PO, cierre del sprint 20, 2026-12-10; alta pendiente de su clave de Jira, sin casilla; deps: T-240). Sale
+- [ ] T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de `simdet` (deps: T-240)
+  Alta (PO, 2026-12-27, SCRUM-185): el usuario autorizó en el chat crear la incidencia y dar la casilla. Propuesta en el
+  cierre del sprint 20 (2026-12-10). Sale
   del «siguiente paso» de `docs/progress/T-240.md`. A nivel cero no hay FP simulados, y aun así salen 210 F / 273 M
   (nuestro tracker) y 308 / 446 (ByteTrack) sin la causa desglosada. Además, el IC95 sólo recoge la variación por
   bloques, no la de la semilla de `simdet`. Todo en CPU, sin vídeo, con `labels.zip` y el venv aislado de T-240, y sin
@@ -4169,8 +4175,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   clave en `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2. Prioridad media-baja, detrás de
   T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-279
   deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-280.
-  - **T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
-    T-026, T-264). CPU pura. Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
+  **Alta (PO, 2026-12-27):** T-279 ya tiene clave y casilla, justo debajo. T-280 sigue sin ellas: espera al usuario.
+- [ ] T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo (deps: T-020, T-022, T-026, T-264)
+    Alta (PO, 2026-12-27, SCRUM-184): el usuario autorizó en el chat crear la incidencia y dar la casilla. Origen y
+    prioridad: nota «marcar la jugada con un gesto», al final de T-264. CPU pura.
+    Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
     (hombros 5–6, codos 7–8, muñecas 9–10), pero `padel.sim` sólo genera un cuerpo de pie con los brazos abajo y
     `PlayerTrack` guarda las cajas, no los keypoints. Alcance:
     1. Simulador: pose de brazos por jugador y fotograma, apagada por defecto (sin ella, la salida de
@@ -4180,7 +4189,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        Un gesto con un rally en curso o fuera de plazo no marca nada y sale con su motivo. Varios gestos tras el mismo
        punto dan una sola marca. El jugador es informativo: `null` si no se sabe; lo que se marca es la jugada.
     4. JSON de destacados con el rally original y sus cortes, reutilizando `plan_clips` de T-264.
-
     Escenario de medida: partidos 0–9 de T-026 (`build_match`, 25 fps, 100 rallies), con los cuatro jugadores presentes
     también en las pausas y keypoints con ruido σ = 2 px y un 10 % perdido (`conf` 0). Los umbrales del detector se
     ajustan sólo con los partidos 10–19. Tras 60 rallies hay un gesto (15 por jugador, 30 por mitad): empieza 0,5–4 s
@@ -4203,6 +4211,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
     perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
     ajusta el escenario.
+
   - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-293, T-033) #gpu #data #human. La
     simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-293 exigen hoy keypoints: si
     gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
@@ -4252,7 +4261,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   su casilla, y el usuario ya dio su horario de `pc3080`, ver su (g); entra en el sprint 28 por decisión del usuario en el chat). T-047 sí la tiene: se separa de la cámara del club y entra
   en el sprint 28. T-052 también tiene clave y su parte de estadísticas por segmentos se podría medir en CPU, pero no se
   adelanta: hasta que haya un detector real conectado no daría nada útil.
-  - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
+  **Alta (PO, 2026-12-27):** las cinco tienen ya clave y casilla: T-281 (SCRUM-183), T-279 (SCRUM-184), T-245
+  (SCRUM-185), T-250 (SCRUM-186) y T-251 (SCRUM-187). Mismo orden. T-280 y T-282 siguen sin clave ni casilla porque
+  esperan al usuario. Este PR no cambia las tareas del sprint 28: las cinco entran por la ampliación de la fila 22c.
+- [ ] T-281 — Clasificación semanal de jugadores en local a partir de informes de partido (deps: T-265, T-267)
+    Alta (PO, 2026-12-27, SCRUM-183): el usuario autorizó en el chat crear la incidencia y dar la casilla. Origen y
+    prioridad: nota «rankings semanales del club», justo encima. CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
     T-265 tampoco y rechaza claves nuevas, y su perfil agrega distancia pero no winners. Por eso la fecha la da el
@@ -4273,7 +4287,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        debajo del mínimo»; nunca con 0.
     6. **Identidad:** el nombre exacto que da el usuario por partido, como en T-265; no se reconoce a nadie por la
        imagen. Dos grafías son dos personas, y el Markdown lista los nombres para que se vea.
-
     Criterio. Verdad = cálculo independiente del test a partir de los JSON y del manifiesto; informes de `match_report`
     de los partidos sintéticos 0–4 de T-026, con eventos de la verdad y `sides`, repartidos en 2 semanas entre ≥ 8
     nombres inventados que cambian de P-id y de pareja:
@@ -4291,6 +4304,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     < 20 s en el gate.
     Esto mide la agregación, no la precisión de los metros ni de los winners, que es la de T-011 y T-267. Los
     manifiestos y clasificaciones con nombres reales no se suben al repo.
+
   - **T-282 — Enseñar la clasificación semanal al club** (deps: T-281, T-060, T-061) #human. Fase F6. Publica nombres y
     datos de jugadores, así que no empieza sin que el usuario decida: si hace falta consentimiento y cómo se recoge y se
     retira; qué pasa con los menores; nombre real o alias; y quién la ve (los jugadores, el club o cualquiera).
