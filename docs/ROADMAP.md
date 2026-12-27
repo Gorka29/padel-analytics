@@ -2343,6 +2343,84 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
   Fuera: el dibujo del mapa en el Markdown (sólo van los tiempos), el de los golpes (T-277) y el del perfil acumulado
   (T-265).
+- [ ] T-305 — Mapa de calor sólo con el tiempo de juego y en una sola mitad de la pista (deps: T-012, T-284, T-300, T-301)
+  **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-188. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: todo se mide con `padel.sim`. Tras ver una muestra, el usuario dijo: «igual lo que no tiene que tener
+  en cuenta son los cambios de lado para el mapa de calor y pintarlos en el mismo lado de la pista reflejado como un
+  espejo me entiendes?». A las dos partes propuestas, (1) una sola mitad por defecto con opción de ver la pista entera y
+  (2) contar sólo el tiempo de juego, respondió: «1. como se ve ahora» y «2. si». Se interpreta: una sola mitad, como en
+  la muestra y sin opción de pista entera, y sólo tiempo de juego. Cambia lo que T-284 decidió («sin plegar ni
+  reflejar»): el TL enmienda en el diseño ADR-036 y los invariantes «Informe de partido» y «Reproductor web del informe».
+  **Prioridad:** entra en el sprint 28 por ampliación, sin pasar por delante de nada en curso.
+  **Lo que ya hay** (comprobado en el código): `heatmap.py` da la rejilla de 40 × 20 celdas, los pesos en segundos por
+  fotograma y los tiempos por mitad y zona; cuenta el vídeo entero, pausas incluidas. `Point` (T-022) trae `start` y
+  `end`, y `match_report` admite puntos ya hechos (`points`), pero no sabe de dónde salen. El formato de los puntos
+  marcados por el usuario ya tiene lector (`read_marks`, `src/padel/bench/serve_marks.py`). `player.js` ya pinta la
+  rejilla, la leyenda y el «No disponibles».
+  **Alcance, por fases dentro de esta tarea** (nombres de campos y módulos: el TL):
+  1. **Datos.** Por jugador, un mapa de juego nuevo de media pista (20 × 20 celdas de 0,5 m, fila 0 = fondo, última
+     fila = red) y su tiempo por zona (red, transición, fondo).
+     - Giro: el tiempo de la mitad lejana pasa a la cercana girado 180°, celda (ix, iy) → (19 − ix, 39 − iy). No es un
+       espejo simple: la derecha del jugador sigue siendo su derecha.
+     - Juego: un fotograma cuenta, con todo su peso, si su `t` está en [`start`, `end`] de algún punto; si dos puntos se
+       solapan cuenta una vez. El rato entre un primer saque fallado y el segundo es juego si el punto lo incluye.
+     - No se pierde nada: `occupancy` (`grid_s` y `zones_s` del partido entero, por mitad real) y `zone_pct` siguen
+       igual. Lo nuevo son campos añadidos y sube la versión menor del esquema; los informes 1.0 y 1.1 siguen valiendo.
+  2. **De dónde salen los puntos.** Tres fuentes: `rallies` (la de por defecto de `padel analyze`), `serves`
+     (`--points-from serves`) y un fichero de marcas del usuario, opción nueva de `padel analyze` con el formato de
+     `read_marks` y tiempos sobre el `t` de las detecciones. Con marcas, éstas mandan para el tiempo de juego y no
+     cambian nada más del informe (ni `points` ni los winners).
+     - El informe declara la fuente, el número de puntos, los segundos de vídeo dentro y fuera de los puntos y, por
+       jugador, los segundos con posición dentro y fuera. El Markdown y la página lo enseñan. Con `rallies` o `serves`
+       añaden una frase fija: los puntos son automáticos y pueden faltar o sobrar. Motivo: en vídeo real `serves` acierta
+       el 63,2 % y encuentra el 75,4 % (T-301, tramo de medir de `FinalM_1`, jugadores de las etiquetas, no del detector,
+       con detector provisional). Esas cifras van en la documentación, no en el informe de cada partido.
+     - Sin puntos no hay mapa de juego: es `null` con su motivo en `missing`, nunca ceros ni el mapa del partido entero en
+       su lugar. Vale para puntos no calculables, para 0 puntos y para un jugador sin posición dentro de ninguno. Si hay
+       puntos de `serves` o marcas, hay mapa aunque la sección `points` sea `null` (p. ej. sin pelota).
+  3. **Página y Markdown.** La página dibuja sólo la media pista (red arriba, fondo abajo, `x` = 0 a la izquierda), no
+     una pista entera con media vacía. Una nota dice que las dos mitades van juntas y giradas, que sólo cuenta el juego y
+     de dónde salen los puntos. Tabla nueva, en la página y en el Markdown: por jugador, segundos de juego en red,
+     transición y fondo, y segundos fuera de los puntos. La tabla de tiempos por mitad y zona sigue, rotulada como
+     partido entero con pausas. Un informe 1.0 o 1.1 enseña sus tablas y, en lugar del mapa, un aviso de que ese informe
+     no trae el tiempo de juego y hay que volver a generarlo con `padel analyze`.
+  **Criterio** (la verdad la calcula el test aparte, fotograma a fotograma, sin llamar al código que prueba):
+  (a) **Giro.** Escena a mano a 25 fps: un jugador hace en la mitad lejana el mismo recorrido, girado 180°, que en la
+  cercana, sin pisar bordes de celda. Su mapa es igual celda a celda (≤ 1e-9 s) al de hacer las dos partes en la cercana.
+  Parado a la derecha del jugador (x = 8,25, y = 3,25 cerca; x = 1,75, y = 16,75 lejos), todo su tiempo cae en la celda
+  (16, 6). El test falla con un espejo simple (sólo `y` → 20 − `y`); control anotado en el diario.
+  (b) **Sólo juego, verdad exacta.** Partidos 0–9 de `build_match(preserve=True)` a 25 fps (cambios de lado, saques
+  fallados y jugadores que andan en las pausas), con las posiciones de la verdad y los puntos de la verdad (del primer
+  saque al fin del rally) dados como marcas: 0 s contados fuera de los puntos; cada celda y cada zona de los 4 jugadores
+  iguales a la verdad (≤ 1e-6 s); suma de celdas = suma de zonas = segundos dentro; y dentro + fuera = `occupied_s` del
+  partido entero (≤ 1e-6 s). Los P-id se toman tal como vienen en `players_xy`. Control: sin quitar las pausas, el test
+  falla en los 10 partidos.
+  (c) **Con puntos automáticos.** En los mismos partidos con eventos degradados de T-026 (`rep` 0–4), con `rallies` y con
+  `serves`: el mapa es exactamente el que sale de los puntos emitidos (≤ 1e-6 s) y la fuente declarada es la usada. El
+  diario da, por fuente y sin umbral, el % del juego verdadero contado y el % de lo contado que es pausa: esa calidad es
+  la de T-026 y T-301, que aquí no se tocan.
+  (d) **Sin puntos.** Cuatro casos: sin pelota con `rallies`, sin saber qué pareja ocupa cada mitad con `rallies`, 0
+  puntos, y un jugador ausente en todos los puntos pero visto en las pausas. En los cuatro, mapa de juego `null` con su
+  motivo (en el último, sólo el de ese jugador), y la página y el Markdown lo dicen: 0 celdas y 0 pistas dibujadas para
+  quien no tiene mapa. Con el fichero de marcas y sin pelota, sí hay mapa.
+  (e) **Marcas por la línea de órdenes.** `padel analyze` con el fichero da lo mismo que pasar esos puntos al informe. El
+  fichero mal formado o sin ningún punto dentro del vídeo termina con código 2 y no escribe nada; un punto que cae sólo
+  en parte dentro cuenta lo de dentro. `analyze_params.json` guarda la fuente y el SHA-256 del fichero, sin su ruta ni
+  sus tiempos. Misma entrada, mismos bytes.
+  (f) **Nada se pierde.** En los partidos 0–4 de T-026, el informe nuevo sin los campos añadidos, sus entradas de
+  `missing` ni la versión es idéntico al de antes de la tarea, y las tablas del Markdown de antes conservan todas sus
+  cifras. Los informes 1.0 y 1.1 de los tests siguen validando y abriéndose, también en el perfil (T-265) y el resumen
+  (T-268).
+  (g) **Página** (`e2e` con Chromium): 400 celdas por jugador, cada una con el valor del JSON sin recalcular (400/400
+  iguales); con un valor distinto en cada cuadrante de la media pista, cada celda en su sitio a ±1 px, red arriba y
+  `x` = 0 a la izquierda; leyenda con los extremos del mapa de juego, escala común a los cuatro; fuente, segundos fuera y
+  aviso de puntos automáticos visibles y con los mismos textos que el Markdown; informe 1.0 y 1.1 con su aviso y 0
+  celdas. Se abre desde `file://` con 0 peticiones de red y 0 errores de consola. Los tests de T-284 que fijan la pista
+  entera se adaptan a la media pista sin quitar ninguna comprobación que siga teniendo sentido, y el diario los lista.
+  **Límites que se declaran:** el mapa vale lo que valgan los puntos; un punto perdido quita juego y uno falso mete pausa.
+  `zone_pct`, distancias, velocidades y posicionamiento siguen siendo del partido entero.
+  **Fuera:** ver la pista entera, un mapa por set, el mapa de golpes (T-277), pasar esas otras estadísticas a sólo juego
+  y mejorar la detección de puntos. Ningún vídeo, fotograma ni fichero de marcas real entra en la tarea ni en el repo.
 
 ## F2 — Pelota, golpes y puntos (en espera de la baseline)
 
