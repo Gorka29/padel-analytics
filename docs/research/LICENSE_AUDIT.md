@@ -144,6 +144,19 @@ ya estaba). No es dependencia de ejecución: no entra en `[project.dependencies]
 Revisión del 2026-12-13 con `.venv/bin/python scripts/harness/license_gate.py`: salida 0; `pytest-xdist` y
 `execnet` salen `OK` (`extra:dev`, MIT) y el único aviso sigue siendo el de Ultralytics (ADR-006).
 
+`pytest-timeout` (2.4.0 instalada; rango `>=2.3,<3`; T-304) entra en el extra `dev` como tope por test. Licencia MIT
+(campo `License: MIT`, clasificador «OSI Approved :: MIT License» y `LICENSE` instalado). Sólo requiere
+`pytest>=7`, ya presente: no trae paquetes nuevos. Fuera de `[project.dependencies]` y de la imagen de producción.
+Revisión del 2026-12-27 con `license_gate.py`: salida 0, con un `AVISO` nuevo:
+
+```
+pytest-timeout | 2.4.0 | DFSG approved; MIT License | pip-licenses | extra:dev | AVISO
+AVISO pytest-timeout DFSG approved; MIT License (unrecognized)
+```
+
+El aviso no refleja otra licencia: pip-licenses une los clasificadores con `;`, el gate lee `;` como `AND` y no
+reconoce «DFSG approved», que no es una licencia sino la marca de las directrices de Debian.
+
 ## Dependencias de pruebas e2e (T-053)
 
 Extra nuevo `e2e = ["playwright>=1.49,<2"]` para los tests de navegador del reproductor web del informe
