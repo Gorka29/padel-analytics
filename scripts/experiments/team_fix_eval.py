@@ -35,6 +35,7 @@ from player_scenarios import (
     mix_frames,
     mix_scores,
     origin_frames,
+    origin_report,
     rally,
     rivals_lost,
 )
@@ -61,7 +62,7 @@ def scenario(name: str, seed: int, fps: float):
 def evaluate(job) -> dict:
     """Un escenario, semilla, ruido y fps con `team_fix=True`."""
     name, seed, noise, fps = job
-    t, _, observed, meta = scenario(name, seed, fps)
+    t, truth, observed, meta = scenario(name, seed, fps)
     frames = mix_frames(CAM, t, observed, seed, noise)
     tracker = PlayerTracker(CALIB, team_fix=True)
     for fd in frames:
@@ -75,7 +76,11 @@ def evaluate(job) -> dict:
         k = fix.frame
         false_sure += fix.sure and any(o[p][k] >= 0 and o[p][k] // 2 != PLAYER_IDS.index(p) // 2 for p in fix.pids)
     ok = {"a1": s["other_team"] == 0, "a2": s["apart"] == 0, "b": s["wrong"] == 0}[name]
-    return {"job": job, "ok": ok, "mixed": ends_mixed(t, o), "pair": s["other_team"] == 0, "four": s["wrong"] == 0,
+    # en el tramo puntuado: `strict` y `origin` de `origin_report` (identidad·fotograma; `origin` no cuenta a < 0,5 m)
+    k0 = int(np.searchsorted(t, meta["t_last"] + 1.0 - 1e-9))
+    rep = origin_report(types.SimpleNamespace(bboxes={p: v[k0:] for p, v in track.bboxes.items()}), frames[k0:],
+                        {p: v[k0:] for p, v in truth.items()})
+    return {"strict": rep["strict"], "origin": rep["origin"], "job": job, "ok": ok, "mixed": ends_mixed(t, o), "pair": s["other_team"] == 0, "four": s["wrong"] == 0,
             "fixes": len(tracker.team_fixes), "sure": sum(f.sure for f in tracker.team_fixes),
             "false_sure": int(false_sure), "missing": s["missing"],
             "frames": s["frames"], "end": end, "side_changes": [(c.team, c.new_side) for c in track.side_changes]}
@@ -114,6 +119,9 @@ def cmd_scenarios(seeds: range, fps_seeds: range | None, with_legit: bool) -> No
                   f"{sum(x['sure'] for x in r)}, falsas {sum(x['false_sure'] for x in r)}) | sin detección "
                   f"{sum(x['missing'] for x in r)} de "
                   f"{4 * sum(x['frames'] for x in r)}")
+            if n == "b":
+                print(f"  b {noise:g} px, identidad·fotograma en el tramo: strict {sum(x['strict'] for x in r)}, "
+                      f"origin {sum(x['origin'] for x in r)}")
     print("por semilla (1 = cumple):")
     for n in ("a1", "a2", "b"):
         for noise in NOISES:

@@ -16,7 +16,7 @@ from test_tracking_team_fix import CALIB, CAM, scenario
 
 from padel.bench import b02
 from padel.bench import result as resm
-from padel.tracking.players import TeamFix
+from padel.tracking.players import TeamFix, track_players
 from padel.types import PLAYER_IDS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +63,27 @@ def test_clasificador_arrastra_la_ultima_posicion_vista_y_espera_a_los_cuatro():
     assert r["segundos"]["juntos"] == pytest.approx(37.0)
     assert r["clasificables"] == pytest.approx(37.0)
     assert r["roturas"] == 0
+
+
+@pytest.mark.parametrize(("team_fix", "swapped"), [(True, False), (False, True)])
+def test_dev_da_el_recuento_origin_de_b_junto_al_strict(team_fix, swapped, monkeypatch):
+    """En el tramo puntuado de (b): 0 y 0 corregida; sin corregir (semilla 1, mezclada), los dos cuentan."""
+    if not team_fix:
+        real_tracker = ev.PlayerTracker
+        monkeypatch.setattr(ev, "PlayerTracker", lambda calib, **kw: real_tracker(calib))
+    r = ev.evaluate(("b", _a_mixed_seed_of_b(), 2.0, 30.0))
+    assert (r["strict"] > 0, r["origin"] > 0) == (swapped, swapped)
+    assert r["origin"] <= r["strict"]
+
+
+def _a_mixed_seed_of_b() -> int:
+    """Primera semilla de (b) que el tracker por defecto acaba mezclando y `team_fix` corrige."""
+    for seed in range(20):
+        t, _, observed, _ = scenario("b", seed)
+        frames = ev.mix_frames(CAM, t, observed, seed, 2.0)
+        if ev.ends_mixed(t, ev.origin_frames(track_players(CALIB, frames), frames)):
+            return seed
+    raise AssertionError("ninguna semilla mezclada")
 
 
 def test_real_cuenta_aparte_las_correcciones_que_solo_se_suponen():
