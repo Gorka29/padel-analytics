@@ -133,10 +133,24 @@ es el de `/points` (`no_ball_events`, `no_ball_presence` o `no_sides`); `player_
 ausente: sus cifras son las del módulo. Un NaN o infinito de un módulo hace fallar `match_report` con `ValueError`;
 nunca se convierte en `null`.
 
+## Qué se enseña (`report_view`, T-308)
+
+Página, Markdown y resumen comparten las reglas de `padel.analytics.report_view`:
+
+- **Ámbito**: sólo juego si el informe es 1.3 y `play.n_points > 0`; si no, partido entero. No se mezclan.
+- **Avisos**, en este orden: informe de una versión anterior (qué no trae), ámbito (con puntos automáticos, además que
+  faltan puntos y se cuelan pausas), parejas mezcladas y jugadores sin posición.
+- **Etiquetas**: con nombres, «Ana» y «Ana y Bea»; sin ellos, P1–P4, T1 y T2.
+- **Marcas**: «Poco fiable» en el jugador y en su pareja. Con las parejas mezcladas, toda cifra de pareja es «No fiable».
+- Un `null` en la parte principal es «Sin dato» y una línea con su motivo; en los detalles técnicos, «—».
+
 ## Markdown (`report_markdown`)
 
-Sólo lee el dict del informe. Números con coma decimal, sin separador de miles; `null` -> «—». Decimales
-(`report_md.DECIMALS`):
+Sólo lee el dict del informe. Orden: avisos; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`,
+`## Rallies` y `## Winners y errores` (o la sola frase `BALL_NONE` sin pelota); y `## Detalles técnicos`, con `###
+Jugadores, partido entero`, `### Parejas, partido entero`, `### Tiempo por mitad y zona`, `### Tiempo de juego` y, en
+1.3, `### Fiabilidad`. Los nombres se escapan (barra invertida delante de los signos de Markdown y HTML). Números con
+coma decimal, sin separador de miles. Decimales (`report_md.DECIMALS`):
 
 | Tabla | Columna | Valor del JSON | Decimales |
 |---|---|---|---|
@@ -153,44 +167,41 @@ Sólo lee el dict del informe. Números con coma decimal, sin separador de miles
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
 | Winners y errores | Winners / Errores | `players.P.winners_errors.*`, `teams.T.winners_errors.*` | entero |
 
-**Tiempo por mitad y zona (T-284) y tiempo de juego (T-305).** Dentro de `## Jugadores`, tras la tabla de jugadores y
-su nota, se insertan, separados por una línea vacía:
+En la parte principal, distancia, velocidades, % por zona, separación, cobertura, posicionamiento y transiciones son
+los de `players.P.play` y `teams.T.play` cuando el ámbito es el juego.
 
-1. `report_md.ZONES_CAPTION`: la tabla que sigue es del partido entero, pausas incluidas.
-2. La tabla `report_md.ZONES_HEADER`, con una fila por jugador (orden del informe) y 6 columnas en el orden de
-   `report_md.ZONES_KEYS` (cerca/lejos x red/transición/fondo): cada celda es `occupancy.zones_s[mitad][zona]` con 1
-   decimal; con `occupancy` `null`, «—» x 6.
-3. La nota de juego (`report_md.play_note`): `PLAY_CAPTION`, origen (`PLAY_SOURCE_LABELS`), número de puntos, segundos de
+**Tiempo por mitad y zona (T-284) y tiempo de juego (T-305).** En los detalles técnicos:
+
+1. `report_md.ZONES_CAPTION` y la tabla `report_md.ZONES_HEADER`, con una fila por jugador y 6 columnas en el orden de
+   `report_md.ZONES_KEYS`: cada celda es `occupancy.zones_s[mitad][zona]` con 1 decimal; con `occupancy` `null`, «—» x 6.
+2. La nota de juego (`report_md.play_note`): `PLAY_CAPTION`, origen (`PLAY_SOURCE_LABELS`), número de puntos, segundos de
    vídeo dentro y fuera y, con `rallies` o `serves`, `PLAY_AUTO`.
-4. La tabla `report_md.PLAY_HEADER`: juego en red, transición y fondo (`play.map.zones_s`) y segundos dentro y fuera de
-   los puntos (`players.P.play.{inside_s,outside_s}`), con `DECIMALS["play_s"]` = 1.
-5. Una línea `Pn: …` por jugador sin mapa, con la frase de `PLAY_UNAVAILABLE` de su motivo (sin frase, `ValueError`).
+3. La tabla `report_md.PLAY_HEADER` y una línea `- <jugador>: …` por jugador sin mapa, con la frase de
+   `PLAY_UNAVAILABLE` de su motivo (sin frase, `ValueError`).
 
-Sin puntos calculables (`play.n_points` `null`), los bloques 3 a 5 son un solo párrafo (motivo, origen y `PLAY_AUTO`),
-sin tabla. En un informe 1.0 o 1.1, un solo párrafo: `PLAY_OLD_SCHEMA`. El Markdown no dibuja el mapa. Fuera de este
-bloque es el de antes, byte a byte (`_t015_markdown`, que escribe la versión del informe, y `_we_section`).
+Sin puntos calculables (`play.n_points` `null`) sólo sale un párrafo (motivo, origen y `PLAY_AUTO`), sin tabla. En un
+informe 1.0 o 1.1, `PLAY_OLD_SCHEMA`. El Markdown no dibuja el mapa.
 
-La cabecera usa `meta` (`duration_s` y `fps` con 2 decimales). Notas: velocidades de jugador «horizontales en el
-suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura «aproximada» que «se sobrestima»
-(`area_bias == "overestimate"`); una transición exige `min_dwell_s`. Sin eventos: `## Golpes` con «Sin eventos de
-pelota: golpes y rallies no disponibles.»; con golpes pero sin presencia: `## Rallies` con «No disponibles: falta la
-presencia de pelota por fotograma.».
+La cabecera de los detalles usa `meta` (`duration_s` y `fps` con 2 decimales). Notas: velocidades de jugador
+«horizontales en el suelo» con la puerta de parada de `meta.params.movement.gate_speed`; cobertura «aproximada» que «se
+sobrestima» (`area_bias == "overestimate"`); una transición exige `min_dwell_s`. Con golpes pero sin presencia de
+pelota, `## Rallies` lleva `NO_PRESENCE`.
 
-**Winners y errores (T-276).** Sección `## Winners y errores`, siempre la última (también sin eventos de pelota). Con
+**Winners y errores (T-276).** Sección `## Winners y errores`, la última antes de los detalles técnicos (sin pelota no
+sale). Con
 `points`: tabla `Jugador o pareja | Winners | Errores` con 6 filas (P1–P4, T1, T2; «—» en las dos celdas si
-`winners_errors` es `null`) y una nota «Puntos detectados: N; atribuidos a un jugador: N; sin atribuir por motivo:
+`winners_errors` es `null`, «Sin dato») y una nota «Puntos detectados: N; atribuidos a un jugador: N; sin atribuir por motivo:
 <motivo n, …>|ninguno.» con los motivos > 0 en el orden de `report_md.UNATTRIBUTED_LABELS`, más la definición de
 winner y error y la advertencia de que no se distingue forzado de no forzado y de que los puntos sin atribuir no suman
 a nadie. No hay ningún total de «sin atribuir» ni resta: cada cifra es una del JSON. Sin `points`, una sola línea y ni
 tabla ni ceros: «No disponibles: sin eventos de pelota.», «No disponibles: falta la presencia de pelota por
 fotograma.» o «No disponibles: no se indicó qué pareja ocupa cada mitad de la pista.» (motivo de `/points` en
-`missing`; un motivo sin frase es `ValueError`), y «No disponibles: el informe es de esquema 1.0, anterior a winners y
-errores.» para un informe 1.0. El resto del Markdown es el de antes, byte a byte (`_t015_markdown`).
+`missing`; un motivo sin frase es `ValueError`), y `WE_SCHEMA_10` para un informe 1.0.
 
 ## Resumen en texto (`match_summary`)
 
 `padel.analytics.match_summary` (T-268) escribe el partido en español con plantillas fijas (sin LLM ni red). Sólo lee
-el dict del informe validado (1.0, 1.1 o 1.2) y recorre jugadores en `PLAYER_IDS` y parejas en `TEAMS`, así que el texto de
+el dict del informe validado (cualquier versión soportada) y recorre jugadores en `PLAYER_IDS` y parejas en `TEAMS`, así que el texto de
 `json.loads(report_json(r))` es idéntico al de `r`. API: `summary_sentences(r)` (`Sentence(key, text, values)`, con el
 origen `Value(source, decimals)` de cada número en orden de aparición) y `summary_text(r)` (una frase por línea).
 
@@ -203,12 +214,18 @@ separador de miles; enteros tal cual) o (ii) uno de los recuentos de la lista ce
 | Key | Sale si | Contenido |
 |---|---|---|
 | `header` | siempre | duración analizada |
+| `scope` | siempre | el aviso de ámbito de `report_view` |
+| `reliability` | hay avisos de fiabilidad | los mismos textos que la página; sus porcentajes son hojas del informe |
 | `result` | `points` presente | puntos ganados por pareja, jugados, «(n sin ganador conocido)», quién ganó más o «empate»; sin puntos: «No se detectó ningún punto.» |
 | `players_we` | `points` con `n_points > 0` y algún `winners_errors` | jugador(es) con más winners y con más errores (o «Ningún jugador tiene … atribuidos.») |
 | `rallies` | `ball.rallies` presente | nº de rallies y el más largo (más `n_hits`; empate: el que empieza antes) o «No se detectó ningún rally.» |
 | `distance` | algún `movement` presente | distancia por jugador con dato y el de mayor distancia |
 | `team_T1`, `team_T2` | alguna cláusula | puntos ganados con winners propios y errores del rival («el resto, sin atribuir a un jugador»), posicionamiento y separación media |
 | `speed` | algún `shots.max_speed_kmh` | golpe de mayor «velocidad horizontal media estimada» (no es velocidad de salida) |
+
+**Ámbito y marcas (T-308).** `distance` y `team_*` leen las cifras del ámbito. Una frase con cifras de alguien marcado
+acaba con «Son poco fiables las cifras de …». Con las parejas mezcladas no salen `team_*` y `result` sólo dice cuántos
+puntos se jugaron. Con nombres no aparece ningún P1–P4, T1 ni T2.
 
 **Omisión.** Sección `null` o ausente (informe 1.0 no tiene `points` ni `winners_errors`) -> no sale su frase; cifra
 `null` -> no sale su cláusula; sin cláusulas -> no sale la frase. No se lee `missing`. Nunca «—», «None» ni frases a
@@ -219,22 +236,26 @@ más winners propios + errores del rival que puntos ganados es incoherente: `Val
 ## Ver el informe en el navegador
 
 `web/report_player/index.html` (T-053, ADR-029) es una página estática: se abre con doble clic (`file://`), sin
-servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el vídeo del partido. La página enseña
-las tablas Jugadores, Parejas y Golpes con las mismas cabeceras, notas, decimales, coma decimal y «—» que
-`report_markdown`, la sección «Winners y errores» (misma tabla y misma nota, o la frase «No disponibles: …»; una
-clave desconocida en `/points/unattributed` es un error visible) y una lista de rallies: pulsar una fila lleva el vídeo al inicio del rally y la fila del rally en
-curso queda marcada. En «Jugadores» enseña además la tabla de tiempos por mitad y zona (misma que el Markdown), la nota
-y la tabla de tiempo de juego, y el **mapa de calor** de cada jugador (T-284 y T-305, ADR-036): `play.map.grid_s`, sólo
-tiempo de juego y ya plegado en Python, dibujado como rejilla CSS de `<div>` (sin SVG ni canvas) sobre la **pista
-entera** de 10 x 20 m, en la mitad de abajo (fila 0 en el fondo, fila 19 pegada a la red). La mitad de arriba no lleva
-celdas, sólo líneas: que esté vacía no significa 0 s. Las 8 líneas son las de `padel.court.COURT_LINES` (la red es la
-quinta), con núcleo blanco y borde negro para verse sobre toda la escala, y no tapan el puntero. Cada celda expone su
-valor (`data-s`, el de `grid_s` tal cual, y su `title` con 2 decimales); una celda de 0 s no se pinta. La leyenda da el
-menor valor > 0 y el mayor de los mapas de los cuatro jugadores (escala común, elegidos sin aritmética) y el color más
-oscuro es más tiempo. Un jugador sin mapa sale con la frase de su motivo (sin pista). Un informe 1.0 o 1.1 no tiene mapa:
-sale `PLAY_OLD_SCHEMA`, sin leyenda ni figuras. La página rechaza (error visible, sin tablas a medias) un 1.2 sin los
-campos de juego, una rejilla que no mide `ny` x `nx` o con un valor no numérico o negativo, una fuente o un motivo que no
-conoce, o una rejilla que no encaja con las medidas de la pista. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada: un informe
-no válido (JSON roto, esquema distinto de 1.x o sección ausente) da un mensaje de error y ninguna tabla. Tests:
+servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el vídeo del partido (hasta entonces no
+ocupa sitio). Orden (T-308): avisos; una tarjeta por jugador con su mapa de calor y sus cifras con rótulo y unidad;
+leyenda y nota del mapa; una tarjeta por pareja; golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
+fila del rally en curso queda marcada) y winners y errores, o una sola frase sin pelota; y, plegados en «Detalles
+técnicos», las tablas del partido entero, las de tiempo por zona y los límites de fiabilidad. Los textos, decimales y
+reglas son los del Markdown y un test compara los dos. Una columna en el móvil y dos tarjetas por fila desde 700 px; las
+tablas se apilan en pantallas estrechas; tema claro y oscuro.
+
+El **mapa de calor** (T-284 y T-305, ADR-036) es `play.map.grid_s`, sólo tiempo de juego y ya plegado en Python,
+dibujado como rejilla CSS de `<div>` (sin SVG ni canvas) sobre la **pista entera** de 10 x 20 m, en la mitad de abajo
+(fila 0 en el fondo, fila 19 pegada a la red). La mitad de arriba no lleva celdas, sólo líneas: que esté vacía no
+significa 0 s. Las 8 líneas son las de `padel.court.COURT_LINES` (la red es la quinta), con núcleo blanco y borde negro
+para verse sobre toda la escala, y no tapan el puntero. Cada celda expone su valor (`data-s`, el de `grid_s` tal cual, y
+su `title` con 2 decimales); una celda de 0 s no se pinta. La leyenda da el menor valor > 0 y el mayor de los mapas de
+los cuatro jugadores (escala común, elegidos sin aritmética) y el color más oscuro es más tiempo. Un jugador sin mapa
+sale con la frase de su motivo (sin pista). Un informe 1.0 o 1.1 no tiene mapa: sale `PLAY_OLD_SCHEMA` en los detalles,
+sin leyenda ni figuras.
+
+La página rechaza (error visible, sin tablas a medias) un informe sin los campos de su versión, una rejilla que no mide
+`ny` x `nx` o con un valor no numérico o negativo, una fuente o un motivo que no conoce, o una rejilla que no encaja con
+las medidas de la pista. El tiempo del informe es el del vídeo (sin desfase configurable). No recalcula nada. Tests:
 `tests/test_report_player_static.py` (gate) y `tests/test_report_player_e2e.py` (`.venv/bin/pytest -m e2e`, extra
 `e2e`).

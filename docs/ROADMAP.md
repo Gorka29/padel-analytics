@@ -868,7 +868,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Si no cabe o no se alcanza.** Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
   alcanzable, vuelve al PO con la cifra; no se ablanda el escenario. Si no cabe en una tarea, el corte es descriptor
   ((e), (g)) y decisión ((a)–(d), (f)), y la segunda necesita clave de Jira del usuario.
-- [ ] T-308 — Informe de jugadores claro y completo: nombres reales, sólo tiempo de juego en todos los datos, aviso de lo que no es fiable y buen aspecto en el móvil (deps: T-265, T-305)
+- [x] T-308 — Informe de jugadores claro y completo: nombres reales, sólo tiempo de juego en todos los datos, aviso de lo que no es fiable y buen aspecto en el móvil (deps: T-265, T-305)
   **Alta (PO, 2026-12-28, decisión del usuario en el chat).** Clave de Jira: SCRUM-191. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim` y con pruebas del reproductor. El usuario pidió «meter dentro de esas una tarea
   nueva que sea todos estos informes […] que te he pedido, perfeccionarlos» y respondió «Si» al contenido propuesto.
