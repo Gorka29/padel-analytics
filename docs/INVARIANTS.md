@@ -87,8 +87,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   cambian con el cambio de lado. Con `team_fix=True` (**apagada por defecto**, T-306, ADR-042) una mezcla 2-2 sostenida
   `team_fix_s` segundos se deshace hacia atrás intercambiando a dos rivales, y sólo si los dos tienen un hueco cerrado
   hace poco: la posición sola nunca basta. La corrección deja coherentes posiciones, cajas y `side_changes` de
-  `result()`, y se anota en `team_fixes` con su corte y con `sure`, que es un indicio y no una garantía. Con
-  `team_fix=False` no se ejecuta nada de esto. Encenderla por defecto lo decide el usuario con el partido real (T-306
+  `result()`, y se anota en `team_fixes` con su corte y con `sure`, que es un indicio y no una garantía.
+  `team_fix` no altera ninguna asignación: sin correcciones, la salida es idéntica a la apagada; con ellas, lo es antes
+  del menor `cut_frame`. Con `team_fix=False` no se ejecuta nada de esto. Encenderla por defecto lo decide el usuario con el partido real (T-306
   (g)). — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
   Violación: reasignar IDs por posición tras un cambio de lado, corregir sin hueco en los dos rivales, una corrección sin
   anotar, presentar `sure` como garantía o una salida distinta con `team_fix=False`.
@@ -107,7 +108,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`, `team_fix=False`) es el único
   corrector de intercambios; si `swap_geo`, corrige después de la corrección geométrica (T-253, más abajo). Si
   `team_fix` corrige a dos rivales (T-306), sus prototipos y `n_emb` vuelven a la copia del corte (o a la última anterior), nunca se intercambian,
-  y los episodios abiertos de las dos parejas se cierran sin decidir; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
+  las copias posteriores al corte se actualizan con la corrección, y los episodios abiertos de las dos parejas se cierran sin decidir; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
   `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
   medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
@@ -151,10 +152,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   al final de la ventana (cota inferior a `swap_geo_sep_sigma`·σ). Si no distingue, se abstiene. Después la apariencia
   decide igual que antes sobre su evidencia reetiquetada. Sin descriptores, el camino es `_update_geo_episodes` y no
   llama a ningún método de apariencia. Un intercambio geométrico restaura los prototipos como T-249. Sus límites
-  conocidos (semillas peor fuera de F3b) están fijados como techos por celda en un test. El relevo de `team_fix`
-  (T-306) no es esto: **evita** un intercambio entre compañeros al asignar, dando la detección al que se estaba viendo y
-  no al que reaparece; se anota en `relays` y ninguna de las dos opciones enciende la otra. — `tracking/players.py`,
-  T-253, ADR-025, ADR-042. — Violación: un relevo entre rivales o sin anotar, cambiar la salida con la configuración por defecto, encenderla por defecto sin B-02,
+  conocidos (semillas peor fuera de F3b) están fijados como techos por celda en un test. — `tracking/players.py`,
+  T-253, ADR-025. — Violación: cambiar la salida con la configuración por defecto, encenderla por defecto sin B-02,
   subir un techo de la batería «límites conocidos» sin decisión del PO, intercambiar con los dos juntos en un extremo
   de la ventana (paradas, «coinciden»), ventanas o mínimos en fotogramas fijos, saltarse la decisión de apariencia
   tras una corrección geométrica, o usar posiciones interpoladas o predichas como medidas.
