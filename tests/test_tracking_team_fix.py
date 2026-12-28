@@ -468,6 +468,36 @@ def test_limite_declarado_dos_rivales_con_hueco_al_otro_lado_se_corrige_mal():
     assert mix_scores(t[: len(frames)], origin_frames(track, frames), 0.0)["other_team"] > 0
 
 
+def test_limite_conocido_cambio_de_lado_escalonado_se_corrige_mal():
+    """LÍMITE CONOCIDO, no es el comportamiento deseado (revisión del PR #277). Cambio de lado real: P2 y P3 cruzan la
+    red sin verse 1 s (t = 2,5 s) y P1 y P4 la cruzan a la vista 25 s después. Entretanto hay un 2-2 legítimo, los dos
+    que cruzaron tienen hueco reciente y se les cambia la etiqueta con `sure=True`. Cuando cruzan los otros dos esos
+    huecos ya han salido de la ventana de 20 s: el error dura hasta el final y los dos cambios de lado se pierden.
+    Apagada, la misma escena sale bien."""
+    t = np.arange(round(44.5 * 30)) / 30
+
+    def walk(*points):
+        ts, xs, ys = zip(*points)
+        return np.c_[np.interp(t, ts, xs), np.interp(t, ts, ys)]
+
+    observed = {
+        "P1": walk((26.0, 2, 6), (29.0, 2, 14)),
+        "P2": walk((1, 7, 6), (2, 7, 9), (3, 7, 11), (4.5, 7, 14)),
+        "P3": walk((1, 3, 14), (2, 3, 11), (3, 3, 9), (4.5, 3, 6)),
+        "P4": walk((26.0, 8, 14), (29.0, 8, 6)),
+    }
+    for p in ("P2", "P3"):
+        observed[p][(t >= 2.0) & (t < 3.0)] = np.nan
+    frames = mix_frames(CAM, t, observed, 0, 0.0)
+    tracker, on = run_tracker(frames, team_fix=True)
+    off = track_players(CALIB, frames)
+    assert [(f.pids, f.sure) for f in tracker.team_fixes] == [(("P2", "P3"), True)]
+    assert [int(origin_frames(on, frames)[p][-1]) // 2 for p in PLAYER_IDS] == [0, 1, 0, 1]
+    assert on.side_changes == []
+    assert [int(origin_frames(off, frames)[p][-1]) for p in PLAYER_IDS] == [0, 1, 2, 3]
+    assert sorted((c.team, c.new_side) for c in off.side_changes) == CHANGED_SIDES
+
+
 @pytest.mark.parametrize("bad", [0, -1, 10.1, float("nan"), float("inf")])
 def test_sc12_team_fix_s_no_valido(bad):
     with pytest.raises(ValueError, match="team_fix_s"):

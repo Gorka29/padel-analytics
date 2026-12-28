@@ -1057,10 +1057,14 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - **Apagada por defecto** (`team_fix: bool = False`): la salida es la de antes de T-306.
 - **Criterio (a1):** ≥ 16/20 a 0 px y ≥ 16/20 a 2 px, decisión del usuario del 2026-12-28 (antes ≥ 19/20 y ≥ 18/20),
   fijado antes de ejecutar la reserva 20–39. En 0–19 se miden 19/20 y 17/20.
-- **Por qué apagada:** en B-02 empeora con muchas pérdidas y el usuario decidió entregarla así. IDF1
-  `[tramos,excl15]` / IDsw, apagada → encendida: F `fuerte` 0,601 / 284 → 0,572 / 324; M `fuerte` 0,602 / 341 → 0,568 / 370;
-  M `medio` 0,936 / 8 → 0,934 / 13; F `medio` 0,950 / 3 → 0,950 / 5. Medido con la implementación (valores puntuales; los
-  IC95 de cada brazo se solapan y no hay IC de la diferencia pareada).
+- **Por qué apagada:** por decisión del usuario (`HUMAN-DECISION` en el PR, 2026-12-28: «Apruebo bajar el criterio (a1)
+  a 16 de 20 y entregar la corrección apagada por defecto»).
+- **B-02 encendida, sólo informativa:** sus resultados son `incomplete` (falta el pHash del manifiesto) y aquí no constan
+  las condiciones para que un `incomplete` decida (ADR-027, `docs/INVARIANTS.md`). IDF1 `[tramos,excl15]` / IDsw,
+  apagada → encendida: F `fuerte` 0,601 / 284 → 0,572 / 324; M `fuerte` 0,602 / 341 → 0,568 / 370; M `medio`
+  0,936 / 8 → 0,934 / 13; F `medio` 0,950 / 3 → 0,950 / 5. En valores puntuales empeora en IDF1 e IDsw en esas tres
+  primeras celdas y en IDsw en F `medio`; F `cero` es igual, y el IDF1 de F `medio` y M `cero` sube unas cienmilésimas.
+  No hay diferencia demostrada: los IC95 de cada brazo se solapan y no hay IC de la diferencia pareada.
 - **Alternativas descartadas (medidas):** revisar sólo si los cuatro se vieron en ≥ 95 % de los últimos 5 s (con un intento
   falla el cambio de lado, 13/20; con reintento empeora B-02); exigir solape de huecos (igual que sin exigirlo); corregir
   sólo con `sure` (11/20 cuando los cuatro dejan de verse); tratar la cercanía entre rivales como cruce dudoso (383/400
@@ -1074,7 +1078,11 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - Encendida, `update()` es provisional, como con `swap_geo`; la salida definitiva es `result()`.
   - No corrige las dos parejas enteras cambiadas, a dos compañeros cambiados ni el reparto 3-1. Sin ropa puede no saberse
     qué pareja es cuál (T-307).
-  - Dos rivales más de 5 s al otro lado, los dos con un hueco, se corrigen mal.
+  - Dos rivales más de 5 s al otro lado, los dos con un hueco, se corrigen mal. No hace falta que sea una visita: pasa
+    también en un **cambio de lado escalonado**, si una persona de cada pareja cruza con un hueco y las otras dos tardan.
+    Si tardan tanto que esos huecos ya han salido de la ventana de 20 s, el error puede durar hasta el final del vídeo,
+    con `sure=True`, y `side_changes` pierde los dos cambios correctos (test de límite). Con esperas menores, en las
+    geometrías medidas una segunda corrección puede deshacerlo, o no: depende de la escena (diario de T-306).
   - Con hueco reciente en las cuatro identidades hay dos candidatos y se **supone** cambio de lado (`sure=False`). Si no
     lo hubo, las cuatro acaban en la otra pareja (de 2 equivocadas a 4) y `side_changes` gana dos cambios falsos.
 - **Regla para encenderla:** la decide el usuario con T-306 (g), una pasada del partido real con los parámetros congelados.
