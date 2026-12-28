@@ -900,12 +900,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        marcas del usuario no hay ese aviso.
      - Sin puntos, enseña las del partido entero con el aviso de que **incluyen las pausas**. El mapa sigue la regla de
        T-305: sin puntos no hay mapa.
+     - El resumen en texto sigue la misma regla en la distancia, ataque / mixto / defensa y separación: con puntos, las de
+       juego, con el aviso si son automáticos; sin puntos, o en un informe anterior sin cifras de juego, las del partido
+       entero con el aviso de las pausas.
      - Las cifras del partido entero no se pierden ni cambian. Las de golpes, rallies y winners no se tocan.
   3. **Fiabilidad.** El informe mide, por jugador, el tiempo sin posición y, por partido, el tiempo con las parejas
      mezcladas (en cada mitad, de forma sostenida, un jugador de cada pareja). Por encima de un límite que fija el TL
      antes de medir (c), la página y el Markdown lo dicen en lenguaje llano: con un jugador sin posición, sus datos y los
      de su pareja salen marcados; con las parejas mezcladas, los de los cuatro salen marcados y los de pareja, «No
-     fiable» sin cifra. El JSON conserva la cifra con su marca.
+     fiable» sin cifra. El JSON conserva la cifra con su marca. En el resumen en texto, una cifra marcada sale con su
+     aviso; con las parejas mezcladas no sale ninguna cifra de pareja y una frase dice por qué.
   4. **Página.** Primero, los cuatro jugadores con su mapa y sus cifras; después, las parejas. Lo técnico (esquema,
      fotogramas, parámetros, notas de método, tablas del partido entero) va plegado al final. Sin pelota, golpes, rallies
      y winners se resumen en una sola frase. Sigue abriéndose desde `file://`, sin red ni dependencias nuevas.
@@ -920,14 +924,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     parada de T-011;
   - la velocidad máxima de juego sale de un fotograma dentro de un punto, y lo que pasa entre dos puntos no cuenta como
     transición ni suma distancia o cobertura. Control: si no se quitan las pausas, el test falla en los 10 partidos.
-  (b) **Aviso correcto en cada caso.** Con marcas, con `serves`, con `rallies` y sin puntos: la página y el Markdown
-  enseñan las cifras y el aviso del alcance 2, con los mismos textos, y nunca un 0 ni un hueco donde falta el dato. Con
-  `serves` y `rallies` (eventos degradados de T-026, `rep` 0–4), las cifras son las que salen de los puntos emitidos
-  (≤ 1e-6). El diario da su diferencia con las de la verdad, sin umbral.
+  (b) **Aviso correcto en cada caso.** Con marcas, con `serves`, con `rallies` y sin puntos: la página, el Markdown y el
+  resumen en texto enseñan las cifras y el aviso del alcance 2, con los mismos textos de aviso, y nunca un 0 ni un hueco
+  donde falta el dato (el resumen omite la frase o la cláusula). Con `serves` y `rallies` (eventos degradados de T-026,
+  `rep` 0–4), las cifras son las que salen de los puntos emitidos (≤ 1e-6). El diario da su diferencia con las de la verdad, sin umbral.
   (c) **Fiabilidad.** Con los límites ya fijados: en los partidos sin tocar, 0 avisos en 10/10. Con las identidades de P1 y
   P3 cambiadas entre sí en un tramo seguido del 25 % del partido, aviso de parejas mezcladas en 10/10 y ninguna cifra de
-  pareja en la vista principal. Con un jugador sin posición en la mitad de los fotogramas, 10/10 marcan a ese jugador y a
-  su pareja, y a nadie más.
+  pareja en la vista principal ni en el resumen en texto. Con un jugador sin posición en la mitad de los fotogramas, 10/10
+  marcan a ese jugador y a su pareja, y a nadie más. En los tres casos, el resumen avisa de lo mismo que la página: ninguna
+  cifra marcada sale en él sin su aviso.
   (d) **Nombres.** Con los cuatro nombres, 0 apariciones de P1–P4, T1 y T2 en la vista principal de la página, en las
   tablas y frases del Markdown y en el resumen; cada nombre va con las cifras de su jugador (4/4 y 2/2 parejas). Un nombre
   de 30 caracteres, con tildes o con `<b>` se ve tal cual, sin romper la página. Tres nombres, uno repetido o uno vacío:
