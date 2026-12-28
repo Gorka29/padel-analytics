@@ -17,6 +17,7 @@ from padel import court
 from padel.analytics import heatmap
 from padel.analytics.report_md import (
     DECIMALS,
+    ZONES_CAPTION,
     ZONES_HEADER,
     ZONES_KEYS,
     _t015_markdown,
@@ -81,7 +82,7 @@ def test_sc2_absent_player_dashes(name):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# SC2b: lo demás no cambia, bloque justo antes de «## Parejas»
+# SC2b: lo demás no cambia, bloque justo antes de «## Parejas» (T-305: rótulo, tabla de zonas y tiempo de juego)
 # --------------------------------------------------------------------------------------------------------------
 
 
@@ -99,10 +100,12 @@ def test_sc2b_only_the_block_is_new(name):
     i, _ = zones_block(md)
     assert md.count(HEADER_LINE) == 1
     lines = md.split("\n")
-    assert lines[i + 6] == "" and lines[i + 7] == "## Parejas"
-    # tras la nota de jugadores y una línea vacía
-    assert lines[i - 1] == "" and lines[i - 2].startswith("Velocidades de jugador:") and lines[i - 3] == ""
-    rest = "\n".join(lines[:i] + lines[i + 7:])
+    end = lines.index("## Parejas")
+    assert lines[i + 6] == "" and lines[end - 1] == ""
+    # el bloque empieza con su rótulo, tras la nota de jugadores y una línea vacía
+    assert lines[i - 2] == ZONES_CAPTION and lines[i - 1] == ""
+    assert lines[i - 3] == "" and lines[i - 4].startswith("Velocidades de jugador:") and lines[i - 5] == ""
+    rest = "\n".join(lines[:i - 2] + lines[end:])
     assert rest == _t015_markdown(r) + _we_section(r)
 
 

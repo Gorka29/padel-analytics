@@ -2483,7 +2483,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
   Fuera: el dibujo del mapa en el Markdown (sólo van los tiempos), el de los golpes (T-277) y el del perfil acumulado
   (T-265).
-- [ ] T-305 — Mapa de calor sólo con el tiempo de juego, plegado en una mitad y sobre la pista entera con sus líneas (deps: T-012, T-284, T-300, T-301)
+- [x] T-305 — Mapa de calor sólo con el tiempo de juego, plegado en una mitad y sobre la pista entera con sus líneas (deps: T-012, T-284, T-300, T-301)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-188. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: todo se mide con `padel.sim`. Tras ver una muestra, el usuario dijo: «igual lo que no tiene que tener
   en cuenta son los cambios de lado para el mapa de calor y pintarlos en el mismo lado de la pista reflejado como un

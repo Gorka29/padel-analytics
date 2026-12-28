@@ -205,11 +205,13 @@ def test_sc5_rest_of_markdown_unchanged_and_section_is_last(name):
     sec = "\n".join(section(md))
     assert md.endswith(sec)
     assert md[: len(md) - len(sec)].endswith("\n\n")
-    # T-284: sin las 7 líneas de la tabla de tiempos por zona (cabecera, separador, 4 jugadores, línea vacía)
+    # T-284, T-305: sin el bloque insertado antes de «## Parejas» (rótulo, tabla por zona y tiempo de juego)
     lines = md.split("\n")
-    i = next(k for k, ln in enumerate(lines) if ln.startswith("| Jugador | Mitad cercana: red (s)"))
-    assert lines[i + 6] == "" and lines[i + 7] == "## Parejas"
-    md_old = "\n".join(lines[:i] + lines[i + 7:])
+    i = lines.index(rm.ZONES_CAPTION)
+    end = lines.index("## Parejas")
+    assert lines[i + 1] == "" and lines[i + 2].startswith("| Jugador | Mitad cercana: red (s)")
+    assert lines[end - 1] == ""
+    md_old = "\n".join(lines[:i] + lines[end:])
     assert md_old[: len(md_old) - len(sec) - 1] == _t015_markdown(r)
     assert md.count("## Winners y errores") == 1
 
