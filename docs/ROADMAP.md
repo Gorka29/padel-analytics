@@ -802,8 +802,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sin etiquetas: se mide con `padel.sim` e imágenes sintéticas. Es la parte (2) que aprobó el usuario al pedir T-306. A
   «¿Creo la incidencia de Jira de la T-307 (reconocer a los jugadores por la ropa) y le pido al PO que la deje lista para
   después de la T-306?» respondió «Si».
-  **Orden:** no está en `tasks` del sprint 28. No puede empezar hasta que T-306 esté en `main`; entonces es candidata a la
-  ampliación o al siguiente plan. No espera a que se decida encender T-306 por defecto.
+  **Orden:** aún no está en `tasks` del sprint. **Entra en cuanto T-306 esté en `main`**, detrás de T-308: el PO la añade a
+  `tasks` y al `goal` del sprint activo en un PR de docs, sin volver a preguntar. Ya lo aprobó el usuario en el chat el
+  2026-12-28: a «¿Le pido al PO que meta la T-307 en el sprint en cuanto entre la T-306 y que use tus 19 respuestas como
+  prueba?» respondió «si». No entra antes porque la foto propone diseñar toda tarea de `tasks` sin mirar sus dependencias
+  (fila 20), y el TL la diseñaría sobre un `main` sin T-306. No espera a que se decida encender T-306 por defecto.
   **Cambio (PO, 2026-12-28; P5 del diseño de T-306).** T-306 se entrega apagada, así que el `main` por defecto no junta a
   los compañeros. Tres cambios: la opción de la ropa enciende también `team_fix` y, encendida, se compara con `main` con
   `team_fix=True`; (a1) y (b) de T-306 llevan los umbrales y las separaciones nuevos; y la reserva pasa de 40–59 a 500–519,
@@ -811,19 +814,37 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Por qué hace falta.** Si los cuatro dejan de verse en la puerta, T-306 junta a los compañeros, pero puede no saber qué
   pareja es cuál. El tracker admite descriptores (T-009, apagados), pero ningún detector del repo los escribe y
   `padel analyze` los lee con `embeddings=False`.
+  **Evidencia (2026-12-28, partido real de prueba).** El usuario vio en vídeo las 19 correcciones que hace `team_fix`
+  encendida y dijo, en cada clip, si algún nombre cambia de persona:
+  - 7 bien: 1, 6, 10, 15, 16, 18 y 19;
+  - 5 con las dos parejas cambiadas enteras (compañeros juntos, nombres mal): 2, 4, 5, 17 y, con menos seguridad, 14, de la
+    que sólo describió dos de los cuatro cambios. Lectura del coordinador: con las parejas mezcladas hay dos intercambios
+    que juntan a los compañeros, y se eligió el otro;
+  - 2 con la pareja bien y los dos compañeros cambiados entre sí: 8 y 13;
+  - 2 con las parejas ya mezcladas antes del corte (comprobado con las posiciones): 3 y 11. El cambio que vio puede ser el
+    arreglo, hecho tarde;
+  - 3 sin causa aclarada: 7, 9 y 12.
+  - De las 9 con `sure=True`, 6 bien (6, 10, 15, 16, 18 y 19) y 3 no (4, 12 y 13). De las 10 con `sure=False`, 1 bien (la 1).
+  Consecuencia: el paso del 47 % al 3 % de tiempo mezclado de T-306 mide que los compañeros están juntos, no que cada
+  identidad sea la correcta. Y `sure=True` no basta para dejar de mirar la ropa.
+  Límites: un partido, un observador y clips cortos; la causa la clasificó el coordinador a partir del texto del usuario.
+  Las respuestas literales y los clips no están en el repo: los tiene el usuario.
   **Solape.** T-009 y T-243 usan la apariencia para desempatar y para corregir a compañeros que se juntan, no para decidir
   entre parejas tras un cambio de lado (T-243 (3) quedó descartado sólo en los escenarios que midió). T-241 conserva la
   mejora de IDF1 con verdad real y OSNet, que pide decidir su licencia, y espera a T-134. T-307 no espera a T-134.
   **Alcance.** El método, los umbrales y los nombres los decide el TL.
   1. **Descriptor de color** de la ropa de cada persona detectada, calculado en `detect` con cualquier detector que cumpla
      `PlayerDetector` y guardado en `embedding`. Compara colores: sin modelo, sin pesos y sin dependencias nuevas. Si el
-     recorte no da para medir la ropa (muy pequeño o cortado por el borde), sale `None`, no un color inventado.
-  2. **Decisión.** En un cruce en el que la geometría no asegura quién es quién, se compara la ropa de antes con la de
-     después y se eligen las identidades desde ahí. También cuando los compañeros quedan juntos pero las dos parejas salen
-     cambiadas enteras, que T-306 no corrige. La corrección es hacia atrás y vale para `result()`, como en T-306.
+     recorte no da para medir la ropa (muy pequeño o cortado por el borde), sale `None`, no un color inventado. Una orden
+     del repo añade el mismo descriptor, en CPU, a un `detections.jsonl` ya hecho, con su vídeo y sin repetir la
+     detección: la necesita (h).
+  2. **Decisión.** En cada corrección de T-306, **también con `sure=True`**, y en los cruces dudosos en que no corrige, se
+     compara la ropa de antes con la de después y se eligen las identidades desde ahí. Cubre los tres casos: cuál de los
+     dos intercambios junta bien a los compañeros, aunque la geometría sólo admita el otro; las dos parejas cambiadas
+     enteras; y dos compañeros cambiados entre sí. La corrección es hacia atrás y vale para `result()`, como en T-306.
   3. **«No se sabe» es una respuesta.** Pareja y compañeros se deciden por separado. Cada decisión queda anotada: la
      asegura la ropa o no se sabe. Si no se sabe, queda lo que dejó T-306.
-  4. **Opción apagada por defecto** en `detect` y en `padel analyze`: no hay verdad real de identidades con que probarla.
+  4. **Opción apagada por defecto** en `detect` y en `padel analyze`: 19 clips de un partido no bastan para encenderla.
      Encenderla por defecto es otra decisión. Encendida en el análisis, enciende también `team_fix` (T-306); apagada, no
      toca su valor. `appearance` y `swap_geo` siguen apagadas. El TL enmienda en el diseño el invariante «Apariencia
      opcional en el tracker».
@@ -832,9 +853,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   T-306 dentro y su SHA en el diario: **con `team_fix=True` al medir la opción encendida, y con sus valores por defecto al
   medirla apagada**. Descriptores `contaminado` de T-244 con sus valores por defecto, salvo donde se diga otra cosa.
   (a) **Quién es quién.** En (a2) de T-306, desde 1 s después de que el último vuelva a verse dentro hasta el final: la
-  pareja es la correcta en 20/20 semillas y los cuatro jugadores en ≥ 18/20, con cada ruido. El diario da la cifra de
-  `main` al lado. Al menos una semilla de `main` tiene la pareja equivocada; si no, el escenario se endurece antes de
-  tocar el tracker y el diario lo dice.
+  pareja es la correcta en 20/20 semillas y los cuatro jugadores en ≥ 18/20, con cada ruido. En (a1), los cuatro son
+  correctos en ≥ 18/20 en el mismo tramo y con cada ruido. El diario da la cifra de `main` al lado, separada en parejas
+  cambiadas y compañeros cambiados. Los escenarios prueban los dos fallos vistos: con cada ruido, `main` tiene en (a2) al
+  menos una semilla en la que T-306 corrigió con el intercambio equivocado y, entre (a1) y (a2), al menos una con la
+  pareja bien y los compañeros cambiados; si no, se endurecen antes de tocar el tracker y el diario lo dice.
   (b) **Compañeros vestidos igual.** En (a2), con `ruidosos` y `latents` idénticos para P1 y P2 y distintos para P3 y P4:
   la pareja es la correcta en 20/20; P1 y P2 salen siempre como «no se sabe» y la ropa no los intercambia; P3 y P4 son
   correctos en ≥ 18/20. Con los cuatro vestidos igual, todo sale «no se sabe» y la salida es idéntica a la de `main`.
@@ -843,9 +866,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) **No estorba.** Con la opción encendida: sin descriptores, con `no_informativos` y con `no_informativos_ruido`,
   las identidades, posiciones y cajas son idénticas a las de `main` en (a1), (a2), (b) y (d) de T-306. Con `contaminado`,
   (a1) y (b) de T-306 se siguen cumpliendo con sus umbrales y separaciones del 2026-12-28 ((a1) ≥ 16/20 a 0 px y ≥ 16/20 a
-  2 px, visibles a ≥ 0,5 m; (b) 20/20, compañeros visibles a ≥ 1 m) y en (d) de T-306 hay 0 correcciones. Con la opción
-  apagada, `detections.jsonl` y la salida de `padel analyze` son idénticos a los de `main` por defecto, y los tests del
-  tracker pasan sin tocar aserciones.
+  2 px, visibles a ≥ 0,5 m; (b) 20/20, compañeros visibles a ≥ 1 m) y en (d) de T-306 hay 0 correcciones. Es el
+  mínimo: el criterio (a) de esta tarea pide más en (a1). Con la opción apagada, `detections.jsonl` y la salida de
+  `padel analyze` son idénticos a los de `main` por defecto, y los tests del tracker pasan sin tocar aserciones.
   (e) **Descriptor sobre imágenes sintéticas** en color, con verdad exacta. Cuatro personas con camiseta, pantalón y piel de
   colores conocidos, a tamaños de la mitad cercana y de la lejana según la cámara de `padel.sim`, con ruido de imagen y
   fondo de pista. La luz cambia entre mitades: ganancia 0,6 y 1,0, y un tinte cálido en una de ellas. Vestuario fijo: P1 y
@@ -855,17 +878,51 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   tapa parte de la caja, sin umbral.
   (f) **La cadena entera.** Un vídeo sintético corto con (a2) y ese vestuario pasa por `detect`, con un detector simulado
   que da las cajas, y por `padel analyze`, con la opción encendida en los dos. En 3/3 semillas, la pareja es la correcta y
-  P1 y P2 salen como «no se sabe». Dos ejecuciones dan la misma salida.
+  P1 y P2 salen como «no se sabe». Dos ejecuciones dan la misma salida. La orden que añade el descriptor a unas
+  detecciones ya hechas da los mismos descriptores que `detect` sobre ese vídeo y no cambia nada más del fichero.
   (g) **Coste, medido y escrito.** Milisegundos por fotograma del descriptor en CPU, con 4 personas a 1920×1080 (mediana y
   p95, máquina anotada), y tamaño de `detections.jsonl` por hora de partido con y sin él, sin umbral. CPU de
   `track_players` en el rally de 60 s con la opción encendida ≤ 1,5× la de `main` con `team_fix=True` (mediana de 5).
-  **Fuera de alcance:** el análisis en directo (el coste de (g) es un dato, no un requisito), un modelo de apariencia o
-  sus pesos, y la mejora de IDF1 en vídeo real (T-241).
+  (h) **Prueba real con las 19 correcciones, informativa y sin umbral.** Las respuestas del usuario son prueba, **nunca
+  ajuste**.
+  - **Qué entrega el equipo, y bloquea:** la orden del alcance 1 y un evaluador que recibe las dos salidas, los clips y la
+    clave, y aplica las reglas de abajo, con test sintético: los cuatro resultados, una corrección que cambia de
+    fotograma y otra que desaparece.
+  - **Qué no bloquea:** la pasada. La ejecuta la sesión coordinadora, fuera del carril, con el código ya en `main`,
+    porque el vídeo y las respuestas sólo los tiene el usuario. El color se saca en CPU sobre las cajas guardadas, las
+    mismas de T-306 (g): repetir `detect` cambiaría las correcciones. Va al diario en un PR de docs y es **obligatoria
+    antes de decidir si la opción se enciende**.
+  - **Congelado antes:** SHA de `main`, parámetros y clave. Los dos primeros y el SHA-256 de la clave se publican **antes de
+    la pasada** en un comentario del PR de T-307, y el diario los repite con su enlace. La clave dice, por clip, qué persona
+    del principio es cada una del final, deducido de la respuesta. 3, 7, 9, 11, 12 y 14 entran como «sin poder decidir»:
+    la respuesta no fija las cuatro identidades. Quedan 13 clips que se pueden juzgar.
+  - **Una sola pasada.** Después no se retoca nada: ni parámetros, ni clave, ni reglas. Sólo se repite si un error impide
+    terminarla, y se dice. Primero se comprueba que T-306 encendida sin ropa da las mismas 19 correcciones (fotograma,
+    identidades y `sure`); si no, se para y vuelve al PO.
+  - **Regla de emparejamiento: por clip, no por corrección.** En la salida sin ropa se toman la primera y la última
+    detección de cada identidad dentro del clip, y se mira qué nombre les da la salida con ropa. Así, una corrección
+    que cambie de fotograma, desaparezca o aparezca se juzga igual. Con tres personas resueltas, la cuarta sale por
+    descarte; con menos, «sin poder decidir».
+  - **Resultado de cada clip,** uno solo: *bien* (cada persona conserva su nombre), *parejas cambiadas* (alguna persona
+    acaba con un nombre de la otra pareja), *compañeros cambiados* (parejas bien, compañeros no) o *sin poder decidir*.
+  - **Qué se escribe:** tabla de las 19, por número y sin minutos, con el resultado sin ropa y con ropa y lo que anotó la
+    ropa para la pareja y para los compañeros; los cuatro totales de cada salida; y, aparte y en primer lugar, los clips
+    que estaban bien y dejan de estarlo y las decisiones aseguradas por la ropa que contradicen la clave.
+  - **Por qué sin umbral:** 13 clips juzgables de un partido y un observador no dan significación. Además, estos fallos
+    ya han servido para ampliar el alcance y (a), así que la prueba es ciega para los parámetros, no para el diseño.
+    Encender la opción lo decide el usuario. Si después se cambia algo por este resultado, hará falta otro partido.
+  - **Lo que no ve:** el partido fuera de los 19 clips, lo que pase a mitad de un clip ni si el nombre ya venía mal de antes.
+  **Fuera de alcance:** adelantar el corte de una corrección tardía (3 y 11 pueden serlo; sin tarea hasta ver (h)), el
+  análisis en directo (el coste de (g) es un dato, no un requisito), un modelo de apariencia o sus pesos, y la mejora de
+  IDF1 en vídeo real (T-241).
   **Límites que se declaran:** cumplir esto no prueba que funcione en un partido real. En el partido real de prueba, una
-  pareja lleva a los dos de blanco con pantalón oscuro: ahí la ropa puede decir qué pareja es, no cuál de los dos. Ese
-  partido es la prueba a ciegas del detector de saques: aquí no se usa, ni para ajustar ni para medir, y nada suyo entra
-  en el repo.
-  **Si no cabe o no se alcanza.** Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
+  pareja lleva a los dos de blanco con pantalón oscuro: ahí la ropa puede decir qué pareja es, no cuál de los dos, y «no
+  se sabe» es la respuesta buena aunque en (h) el clip siga como compañeros cambiados. Ese partido es también la prueba a
+  ciegas del detector de saques: aquí sólo se usa en la pasada única de (h), por la decisión del usuario del 2026-12-28,
+  nunca para ajustar ni con sus marcas de puntos. Nada suyo entra en el repo: ni vídeo, recortes, detecciones, clips,
+  clave o respuestas literales, ni nombres.
+  **Si no cabe o no se alcanza.** Si la tarea se parte, (h) va con la parte de decisión.
+  Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
   alcanzable, vuelve al PO con la cifra; no se ablanda el escenario. Si no cabe en una tarea, el corte es descriptor
   ((e), (g)) y decisión ((a)–(d), (f)), y la segunda necesita clave de Jira del usuario.
 - [ ] T-308 — Informe de jugadores claro y completo: nombres reales, sólo tiempo de juego en todos los datos, aviso de lo que no es fiable y buen aspecto en el móvil (deps: T-265, T-305)
