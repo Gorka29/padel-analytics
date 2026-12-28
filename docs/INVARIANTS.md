@@ -700,7 +700,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   la distancia de juego más la de fuera es la del partido entero, y los estados de pareja se confirman punto a punto, sin
   transición entre dos puntos. Las del partido entero no cambian. Con puntos, la vista principal enseña sólo las de juego;
   si son automáticos, con el aviso de que faltan puntos y se cuelan pausas. Sin puntos, las del partido entero con el
-  aviso de que incluyen las pausas. **Fiabilidad** (`/reliability`, `reliability.py`): tiempo sin posición por jugador y
+  aviso de que incluyen las pausas. Golpes, rallies y winners no cambian de ámbito: con puntos, página, Markdown y resumen
+  dicen que golpes y rallies cuentan todo el vídeo y, con marcas, que los puntos detectados, los winners y los errores no
+  salen de ellas. **Fiabilidad** (`/reliability`, `reliability.py`): tiempo sin posición por jugador y
   tiempo con las parejas mezcladas, en el partido y en el juego, con sus límites en `meta.params.reliability`; avisa el
   bloque del ámbito que se enseña. Quien pasa el límite sale marcado con su pareja; con las parejas mezcladas salen
   marcados los cuatro y toda cifra de pareja es «No fiable» en Markdown y página, mientras el JSON la conserva. Ámbito,
