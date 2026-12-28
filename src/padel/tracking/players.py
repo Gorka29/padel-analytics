@@ -59,7 +59,14 @@ trozos si quiere); un tracker nuevo por trozo pierde el estado. `track_players` 
      cruzadas, si estaban claramente separados al principio y al final de la ventana (`_geo_close`). La apariencia
      decide después, sobre la evidencia ya reetiquetada.
 
-SEMÁNTICA de `update`: lo que devuelve es PROVISIONAL, porque un intercambio (geométrico o de apariencia)
+  8. Mezcla de las dos parejas (T-306, ADR-042; `team_fix`, APAGADA por defecto): si durante `team_fix_s` segundos
+     cada mitad tiene a un jugador de cada pareja, se intercambian dos rivales desde el último hueco de los dos; sin
+     hueco reciente en ambos no se toca nada. Al asignar, un relevo da al compañero que se estaba viendo la detección
+     que se llevaba el que reaparece. Todo queda anotado (`team_fixes`, `relays`); `sure` es un indicio, no una
+     garantía. No corrige las dos parejas enteras cambiadas, dos compañeros cambiados ni el reparto 3-1, y empeora
+     cuando el detector pierde muchas detecciones.
+
+SEMÁNTICA de `update`: lo que devuelve es PROVISIONAL, porque un intercambio (geométrico, de apariencia o de `team_fix`)
 reetiqueta fotogramas pasados. La salida definitiva es `result()` (`track_players` la usa).
 """
 
@@ -491,6 +498,9 @@ class PlayerTracker:
     medidos en la batería «límites conocidos» (`tests/test_tracking_players.py`): puede empeorar semillas sueltas
     (adelantamiento lejano, compañeros que se acercan y se dan la vuelta). Es retroactiva: lo que devuelve `update`
     es provisional y la salida definitiva es `result()`. Encenderla por defecto lo decide T-259 con B-02.
+
+    `team_fix` (T-306, ADR-042; apagada por defecto) es el único corrector entre RIVALES: deshace hacia atrás una mezcla
+    2-2 sostenida y anota `team_fixes` y `relays`. Encenderla por defecto lo decide el usuario con el partido real.
     """
 
     def __init__(

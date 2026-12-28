@@ -684,7 +684,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   detecciones con su SHA-256, sólo cambia `swap_geo`), siempre que el diario lo declare y no se publique como línea
   base. La regla de (b) no cambia. Si se enciende por defecto, toca `players.py`: ninguna otra tarea del sprint 25 lo
   toca.
-- [ ] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
+- [~] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-189. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: el criterio se mide con `padel.sim` y B-02. A «¿Creo la tarea para arreglar la mezcla de jugadores, con
   su incidencia en Jira, y se la paso al PO para que la meta en el sprint?» el usuario respondió «Si». Aprobó dos partes:
@@ -784,6 +784,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   reparto 3-1. Encendida, empeora cuando el detector pierde muchas detecciones (B-02 `fuerte`). Si con los umbrales y las
   separaciones del 2026-12-28 tampoco se cumple (a) o (b), vuelve al PO con la cifra; ni los umbrales ni los escenarios se
   ablandan más sin su respuesta.
+  **Bloqueada `[~]` (dev, 2026-12-28): (a1) a 2 px da 17/20 y pide ≥ 18/20. Vuelve al PO.** Implementada y apagada por
+  defecto. Semillas 0–19 (20–39 sin tocar), detalle en `docs/progress/T-306.md`:
+
+  | Criterio | 0 px | 2 px | Umbral |
+  |---|---|---|---|
+  | (a1) nadie en la otra pareja | 19/20 | **17/20** | ≥ 19 y ≥ 18 |
+  | (a2) compañeros juntos | 20/20 | 20/20 | 20/20 |
+  | (b) ninguna identidad equivocada | 20/20 | 20/20 | 20/20 |
+
+  (c), (d), (e) y (f) cumplen. (g) **no medido**: las detecciones no están en el carril.
 - [ ] T-307 — Ropa para saber quién es quién tras un cambio de lado: descriptor de color sacado del vídeo en `detect` y usado al revisar el cruce (deps: T-306)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-190. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim` e imágenes sintéticas. Es la parte (2) que aprobó el usuario al pedir T-306. A
