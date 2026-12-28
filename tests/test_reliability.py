@@ -23,7 +23,6 @@ from play_scenarios import sm_of
 
 from padel.analytics.play_map import play_frames
 from padel.analytics.reliability import params, reliability
-from padel.types import partner_of
 
 SOURCES = ("marks", "rallies", "serves")
 
@@ -35,12 +34,6 @@ def scopes(m: int, sm) -> dict:
         rel = reliability(sm, play_frames(sm.times, intervals))
         out["match"], out[source] = rel.match, rel.play
     return out
-
-
-def flagged(block) -> set[str]:
-    """Jugadores marcados: los que pasan el límite y sus compañeros."""
-    low = {p for p, s in block.players.items() if s.low}
-    return low | {partner_of(p) for p in low}
 
 
 def test_the_limits_are_the_ones_of_the_design():
@@ -59,16 +52,15 @@ def test_sc6_untouched_matches_have_no_warnings(m):
 def test_sc7_swapped_identities_are_mixed_teams(m, where):
     for name, block in scopes(m, swapped(m, where)).items():
         assert block.mixed, name
-        assert block.mixed_pct > 5.0 and flagged(block) == set()
+        assert block.mixed_pct > 5.0 and not any(s.low for s in block.players.values())
 
 
 @pytest.mark.parametrize("how", LOST_HOWS)
 @pytest.mark.parametrize("m", MATCHES)
-def test_sc8_a_player_without_position_marks_him_and_his_partner_only(m, how):
+def test_sc8_a_player_without_position_is_the_only_low_one(m, how):
     gone = lost_player(m)
     for name, block in scopes(m, lost(m, how)).items():
         assert {p for p, s in block.players.items() if s.low} == {gone}, name
-        assert flagged(block) == {gone, partner_of(gone)}
         assert not block.mixed, name
 
 

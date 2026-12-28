@@ -15,10 +15,12 @@ from functools import cache
 from pathlib import Path
 
 import pytest
+from clear_report_scenarios import VIEW_CASES, view_report
 from rally_scenarios import SIDES_SIM
 from report_scenarios import match_sm, rally_sm, recompute_attribution, to_v10, with_players
 
 import padel.analytics.match_summary as ms
+import padel.analytics.report_view as rv
 from padel.analytics.match_summary import (
     DECIMALS,
     DERIVED,
@@ -122,6 +124,11 @@ def check_clean(text: str) -> None:
     assert not SINGULAR.search(text), text
 
 
+def body(report: dict) -> str:
+    """El texto sin las frases fijas de ámbito (T-308), que hablan de puntos aunque no haya cifra de puntos."""
+    return " ".join(s.text for s in summary_sentences(report) if s.key != "scope").lower()
+
+
 def check_origin(report: dict) -> None:
     """SC1b: cada número del texto tiene origen declarado y coincide con el valor del JSON."""
     sents = summary_sentences(report)
@@ -213,7 +220,7 @@ def test_sc1c_selection(m):
             who = ids[0] if len(ids) == 1 else ", ".join(ids[:-1]) + " y " + ids[-1]
             tail = f"({top})" if len(ids) == 1 else f"({top} cada uno)"
             assert f"{label} {who} {tail}." in t["players_we"]
-    dist = {p: r["players"][p]["movement"]["distance_m"] for p in PLAYER_IDS}
+    dist = {p: r["players"][p]["play"]["movement"]["distance_m"] for p in PLAYER_IDS}
     best = [p for p in PLAYER_IDS if dist[p] == max(dist.values())]
     assert t["distance"].endswith(f"la mayor, {' y '.join(best)}.")
     sp = {p: r["players"][p]["shots"]["max_speed_kmh"] for p in PLAYER_IDS}
@@ -230,7 +237,7 @@ def test_sc1c_selection(m):
 @pytest.mark.parametrize("m", SEEDS)
 def test_sc2_all_sentences_and_variants(m):
     r = REP(m)
-    assert keys_of(r) == list(KEYS)
+    assert keys_of(r) == [k for k in KEYS if k != "reliability"]
     t = by_key(r)
     assert ("(1 sin ganador conocido)" in t["result"]) == (m == 2)
     assert t["result"].endswith("empate.") == (m == 3)
@@ -261,17 +268,17 @@ def test_sc3_deterministic(name):
 @pytest.mark.parametrize("n", [0.0, 2.0])
 def test_sc4_no_events(n):
     r = RALLY(n)
-    text = check_all(r)
+    check_all(r)
     ks = keys_of(r)
     for k in ("result", "players_we", "rallies", "speed"):
         assert k not in ks
-    low = text.lower()
+    low = body(r)
     for w in ("golpe", "rally", "rallies", "winner", "error", "punto"):
         assert w not in low, w
     t = by_key(r)
     want = [F(r["players"][p]["movement"]["distance_m"], 1) for p in PLAYER_IDS]
     assert numbers(t["distance"]) == want
-    assert {"header", "distance", "team_T1", "team_T2"} == set(ks)
+    assert {"header", "scope", "distance", "team_T1", "team_T2"} == set(ks)
     for k in ("team_T1", "team_T2"):
         assert "en ataque el" in t[k] and "separación media" in t[k] and "ganó" not in t[k]
 
@@ -295,7 +302,8 @@ def test_sc6_1_player_absent():
     t = by_key(r)
     assert len(numbers(t["distance"])) == 3 and "P2" not in t["distance"]
     assert "P2" not in t["players_we"]
-    assert re.fullmatch(r"T1 \(P1 y P2\): ganó \d+ puntos\.", t["team_T1"])
+    # sin posición de P2, T1 queda marcada (T-308) y la frase lo dice
+    assert re.fullmatch(r"T1 \(P1 y P2\): ganó \d+ puntos\. Son poco fiables las cifras de T1\.", t["team_T1"])
 
 
 def test_sc6_2_no_sides():
@@ -305,7 +313,7 @@ def test_sc6_2_no_sides():
     ks = keys_of(r)
     assert "result" not in ks and "players_we" not in ks
     assert "rallies" in ks and "speed" in ks
-    assert "winner" not in text.lower() and "punto" not in text.lower()
+    assert "winner" not in text.lower() and "punto" not in body(r)
     assert "ganó" not in by_key(r)["team_T1"]
 
 
@@ -404,10 +412,10 @@ def test_sc6_9_null_clause_figures():
     r = REP(0)
     miss = {}
     for k in ("attack", "defense", "mixed"):
-        r["teams"]["T1"]["positioning"]["pct"][k] = None
-        miss[f"/teams/T1/positioning/pct/{k}"] = "no_pair_data"
-    r["teams"]["T1"]["partners"]["separation"]["mean_m"] = None
-    miss["/teams/T1/partners/separation/mean_m"] = "no_common_frames"
+        r["teams"]["T1"]["play"]["positioning"]["pct"][k] = None
+        miss[f"/teams/T1/play/positioning/pct/{k}"] = "no_pair_data"
+    r["teams"]["T1"]["play"]["partners"]["separation"]["mean_m"] = None
+    miss["/teams/T1/play/partners/separation/mean_m"] = "no_common_frames"
     set_missing(r, miss)
     check_all(r)
     t = by_key(r)
@@ -441,7 +449,7 @@ def test_sc7_imports_isolated():
             mods |= {a.name for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             mods.add(node.module)
-    allowed = {"__future__", "dataclasses", "padel.analytics.report", "padel.types"}
+    allowed = {"__future__", "dataclasses", "padel.analytics.report", "padel.analytics.report_view", "padel.types"}
     assert mods <= allowed, mods - allowed
 
 
@@ -468,3 +476,67 @@ def test_fmt():
     assert fmt(4.5310033, 2) == "4,53"
     assert fmt(1234.56, 1) == "1234,6"
     assert fmt(27.25, 1) == f"{27.25:.1f}".replace(".", ",")
+
+
+# ------------------------------------------------------------------------------------------------------------
+# T-308: ámbito, avisos, marcas y nombres
+# ------------------------------------------------------------------------------------------------------------
+
+IDENTIFIERS = re.compile(r"(?<!\w)(?:P[1-4]|T[12])(?!\w)")
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t308_scope_warnings_and_distance_are_the_views(case):
+    r = json.loads(view_report(case, "short"))
+    check_all(r)
+    view = rv.view(r)
+    t = by_key(r)
+    assert t["scope"] == " ".join(view.scope_warnings)
+    assert ("reliability" in t) == bool(view.reliability_warnings)
+    assert t.get("reliability", "") == " ".join(view.reliability_warnings)
+    assert keys_of(r)[:2] == ["header", "scope"]
+    sent = next(s for s in summary_sentences(r) if s.key == "distance")
+    want = [rv.player_paths(view.scope, p)[0] + ("distance_m",) for p in PLAYER_IDS]
+    assert [v.source for v in sent.values] == ["/" + "/".join(w) for w in want]
+
+
+@pytest.mark.parametrize("named", ["short", "long"])
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t308_no_identifiers_with_names(case, named):
+    text = summary_text(json.loads(view_report(case, named)))
+    assert not IDENTIFIERS.search(text), IDENTIFIERS.findall(text)
+    assert "—" not in text and "None" not in text
+
+
+@pytest.mark.parametrize("case", ["mezcla", "mezcla sin puntos"])
+def test_t308_mixed_pairs_give_no_pair_figures(case):
+    r = json.loads(view_report(case, "short"))
+    assert rv.view(r).mixed
+    t = by_key(r)
+    assert "team_T1" not in t and "team_T2" not in t
+    if "result" in t:
+        assert re.fullmatch(r"Puntos jugados: \d+\.", t["result"])
+    assert "Ana y Bea" not in summary_text(r).split(t["reliability"])[1]
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t308_sentences_with_marked_figures_say_whose(case):
+    r = json.loads(view_report(case, "short"))
+    view = rv.view(r)
+    t = by_key(r)
+    who = [view.labels[p] for p in PLAYER_IDS if p in view.marked]
+    if who:
+        tail = t["distance"].split("Son poco fiables las cifras de ")[1]
+        assert all(w in tail for w in who)
+    else:
+        assert "poco fiables" not in t["distance"]
+    for key in ("players_we", "speed", "team_T1", "team_T2"):
+        if key in t and not view.marked:
+            assert "poco fiables" not in t[key]
+
+
+def test_t308_lost_marks_player_and_pair_not_partner():
+    r = json.loads(view_report("perdido", "short"))
+    view = rv.view(r)
+    low = {p for p in PLAYER_IDS if r["reliability"]["play"]["players"][p]["low"]}
+    assert low and view.marked == low | {team for team in TEAMS if low & set(TEAMS[team])}

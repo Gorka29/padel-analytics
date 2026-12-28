@@ -207,11 +207,14 @@ def test_sc8_profile_and_summary_of_old_versions_are_the_same():
         assert prof["matches"][0]["report_schema_version"] == reps[n]["schema_version"]
         del prof["matches"]
     assert profiles["W10"] == profiles["W11"] == profiles["W12"] == profiles["W0"]  # todas las cifras
-    assert summary_text(reps["W11"]) == summary_text(reps["W0"])
+    # T-308: el informe anterior enseña el partido entero y lo dice; el 1.3 con puntos, sólo el juego
+    assert "Cifras del partido entero" in summary_text(reps["W11"])
+    assert "Cifras de sólo juego" in summary_text(reps["W0"])
+    assert summary_text(reps["W11"]) == summary_text(reps["W12"])
     # 1.0 no tiene puntos ni winners/errores: sin esas frases y cláusulas, el texto es el mismo línea a línea
     without_points = [
         re.sub(r"ganó \d+ puntos? \([^)]*\); ", "", line)
-        for line in summary_text(reps["W0"]).splitlines()
+        for line in summary_text(reps["W12"]).splitlines()
         if not line.startswith(("Resultado por puntos:", "Ningún jugador tiene winners"))
     ]
     assert len(without_points) >= 5
