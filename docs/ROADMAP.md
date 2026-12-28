@@ -919,11 +919,23 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `build_match(preserve=True)` a 25 fps con las posiciones de la verdad. Los nombres de las pruebas son inventados.
   (a) **Sólo juego.** En los partidos, con los puntos de la verdad como marcas:
   - tiempo por zona y por estado de pareja, y separación media, iguales a los de la verdad (≤ 1e-6 s y ≤ 1e-6 m);
-  - distancia de juego + distancia fuera de los puntos = distancia del partido entero (≤ 1e-6 m), y la de juego a ±1 % de
-    la longitud del recorrido verdadero dentro de los puntos, sumado en los fotogramas en movimiento con la puerta de
-    parada de T-011;
+  - distancia de juego + distancia fuera de los puntos = distancia del partido entero (≤ 1e-6 m); la de juego, igual a la
+    integral de T-011 sobre los fotogramas de juego, calculada por el test (≤ 1e-6 m), que puede tomar de `speed_profile`
+    la velocidad y la puerta, pero hace él la máscara y la suma; y la de juego a ±5 % de la longitud del recorrido
+    verdadero dentro de los puntos, sumado en los fotogramas en movimiento con la puerta de parada de T-011 (40/40
+    jugadores);
   - la velocidad máxima de juego sale de un fotograma dentro de un punto, y lo que pasa entre dos puntos no cuenta como
     transición ni suma distancia o cobertura. Control: si no se quitan las pausas, el test falla en los 10 partidos.
+  **Cambio de (a) (PO, 2026-12-28, pregunta P1 del diseño): la distancia de juego pasa de ±1 % a ±5 %, y se añade la
+  comprobación exacta.** El ±1 % lo propuso el PO sin medirlo y T-011, que aquí no se cambia, no llega: según el TL,
+  dentro de los puntos se aparta de +0,17 % a +4,83 % (media +2,97 %) y sólo 2 de 40 quedan a ±1 %. Lo que hace T-308,
+  quitar las pausas, lo prueba la comprobación exacta; el ±5 % sólo acota el error que ya trae T-011.
+  - **El ±5 % no es un umbral independiente:** se eligió después de ver ese máximo de 4,83 % en estos mismos 10 partidos.
+    No dice qué error habrá en otros. El diario da también la tabla de los partidos 10–19 (media, mínimo, máximo y cuántos
+    pasan de ±5 %), sin umbral y sin cambiar nada después de verla. Si en los partidos 0–9 alguno pasa de ±5 %, vuelve al PO.
+  - Las cifras son de un prototipo del TL; el PO no las ha reproducido. El código da una causa que encaja con el exceso,
+    leída y no medida: en `padel.sim` los jugadores corren en línea recta a rapidez constante y se paran en seco, y ahí
+    el ajuste cúbico de T-011 puede sumar de más.
   (b) **Aviso correcto en cada caso.** Con marcas, con `serves`, con `rallies` y sin puntos: la página, el Markdown y el
   resumen en texto enseñan las cifras y el aviso del alcance 2, con los mismos textos de aviso, y nunca un 0 ni un hueco
   donde falta el dato (el resumen omite la frase o la cláusula). Con `serves` y `rallies` (eventos degradados de T-026,
@@ -955,11 +967,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   orquestador el 2026-12-28, sin diario en el repo): por eso el aviso no se puede quitar con puntos automáticos. T-306
   se entrega apagada por defecto y encenderla lo decide el usuario; mientras, los datos por jugador y por pareja no son
   fiables cuando se mezclan rivales. El aviso de (c) no ve el intercambio de dos compañeros ni el de las dos parejas
-  enteras, y entonces los nombres salen cambiados sin aviso.
+  enteras, y entonces los nombres salen cambiados sin aviso. La distancia de T-011 puede quedar corta (3–8 % con giros
+  rápidos, ya declarado en `movement.py`) o pasarse (hasta +4,83 % en los puntos de los partidos 0–9, donde los
+  jugadores arrancan y paran en seco): T-308 añade lo segundo a ese docstring, sin tocar el cálculo. Con jugadores reales no está medido. No
+  se abre tarea para mejorar T-011: no hay recorrido verdadero de un partido real con el que saber si hace falta.
   **Fuera:** mejorar el tracker o el detector de puntos, estadísticas nuevas de pelota, un mapa por set, servir la página
   por internet y reconocer a nadie por la imagen. Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el
   repo.
-  **Si no cabe o no se alcanza.** Los umbrales de (a), (c) y (e) no se han probado. Si el TL mide que alguno no es
+  **Si no cabe o no se alcanza.** Los umbrales de (a), (c) y (e) se fijaron sin probarlos; el de la distancia de
+  juego en (a) ya se ha cambiado. Si el TL mide que alguno no es
   alcanzable, vuelve al PO con la cifra. Si no cabe en una tarea, el corte es nombres y página ((d)–(f)) primero, y sólo
   juego y fiabilidad ((a)–(c)) después; (g) va en las dos, y la segunda necesita clave de Jira del usuario.
   **Pendiente de alta (PO, 2026-12-28): T-309 — Prueba del informe de jugadores en 5 pistas distintas, sin ajustar nada en
