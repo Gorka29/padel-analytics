@@ -1043,6 +1043,38 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** devolver los pasos de `suite` al job `test`, quitar `PADEL_SHARD` y restaurar `push` sin filtro.
 - **Evidencia:** medidas y escenarios SC1–SC13 de `docs/designs/T-304.md`.
 
+## ADR-042 — Revisión hacia atrás de la mezcla de parejas, apagada por defecto (T-306)
+
+- **Estado:** aceptada (diseño T-306, 2026-12-28; el usuario decidió entregarla apagada). Amplía «Identidades estables»,
+  «Apariencia opcional en el tracker» y «Corrección geométrica de intercambios entre compañeros» **sólo si `team_fix`**.
+- **Contexto:** tras un cambio de lado o una pérdida de varios segundos, dos rivales pueden heredar la identidad del otro y
+  nada lo revisa después. En un partido real de prueba, 2274 de 4709 s clasificables (48 %) tienen las dos parejas partidas
+  por la red. La apariencia y `swap_geo` sólo corrigen entre compañeros.
+- **Decisión:**
+  - Con `team_fix=True`, una mezcla 2-2 sostenida 5 s se deshace intercambiando a dos rivales desde el último hueco de los
+    dos. Sin hueco reciente en ambos no se toca nada: es lo que protege las visitas legítimas a la otra mitad.
+  - Un relevo al asignar: si en el fotograma en que reaparece un jugador su compañero, visto sin fallos, se queda sin
+    detección, la detección es del compañero.
+  - Correcciones y relevos se anotan. `sure` dice si la geometría apunta a una sola pareja posible; es un indicio.
+  - **Apagada por defecto** (`team_fix: bool = False`): la salida es la de antes de T-306.
+- **Por qué apagada:** cumple los escenarios de cambio de lado y de pérdida, pero empeora cuando el detector pierde muchas
+  detecciones, y ninguna variante probada evitó las dos cosas. IDF1 `[tramos,excl15]` en B-02 `fuerte`: 0,601 → 0,574 (F) y 0,602 → 0,566
+  (M). En `medio` el IDF1 no baja, pero las IDsw pasan de 3 a 5 (F) y de 8 a 9 (M). Cifras de prototipo.
+- **Alternativas descartadas (medidas):** revisar sólo si los cuatro se vieron en ≥ 95 % de los últimos 5 s (con un intento
+  falla el cambio de lado, 13/20; con reintento empeora B-02); exigir solape de huecos (igual que sin exigirlo); corregir
+  sólo con `sure` (11/20 cuando los cuatro dejan de verse); tratar la cercanía entre rivales como cruce dudoso (383/400
+  frente a 385/400); el relevo también entre rivales (no aporta).
+- **Consecuencias:**
+  - Por defecto sólo cambia `analyze_params.json`, que declara los parámetros nuevos.
+  - Encendida, `update()` es provisional, como con `swap_geo`; la salida definitiva es `result()`.
+  - No corrige las dos parejas enteras cambiadas, a dos compañeros cambiados ni el reparto 3-1. Sin ropa puede no saberse
+    qué pareja es cuál (T-307).
+  - Dos rivales más de 5 s al otro lado, los dos con un hueco, se corrigen mal.
+- **Regla para encenderla:** la decide el usuario con T-306 (g), una pasada del partido real con los parámetros congelados.
+  Esas cifras no prueban que cada identidad sea la correcta. El cambio exige además actualizar este ADR.
+- **Cómo revertirla:** quitar `team_fix`, la revisión y el relevo; por defecto ya no actúan.
+- **Evidencia:** M1–M4 y SC1–SC12 de `docs/designs/T-306.md`.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y

@@ -84,8 +84,14 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 ## Jugadores
 
 - **Identidades estables** — P1, P2 = pareja T1 (empieza en la mitad cercana); P3, P4 = pareja T2; las parejas no
-  cambian con el cambio de lado. — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
-  Violación: reasignar IDs por posición tras un cambio de lado.
+  cambian con el cambio de lado. Con `team_fix=True` (**apagada por defecto**, T-306, ADR-042) una mezcla 2-2 sostenida
+  `team_fix_s` segundos se deshace hacia atrás intercambiando a dos rivales, y sólo si los dos tienen un hueco cerrado
+  hace poco: la posición sola nunca basta. La corrección deja coherentes posiciones, cajas y `side_changes` de
+  `result()`, y se anota en `team_fixes` con su corte y con `sure`, que es un indicio y no una garantía. Con
+  `team_fix=False` no se ejecuta nada de esto. Encenderla por defecto lo decide el usuario con el partido real (T-306
+  (g)). — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
+  Violación: reasignar IDs por posición tras un cambio de lado, corregir sin hueco en los dos rivales, una corrección sin
+  anotar, presentar `sure` como garantía o una salida distinta con `team_fix=False`.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
   homografía, nunca el centro de la caja. `ground_position` sólo lee la detección, la calibración y la cámara (nunca
   `padel.sim`, `sim_truth` ni el estado del tracker). Los supuestos de cuerpo (`BODY_DEPTH`, proporción
@@ -98,8 +104,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   de la pala (o del brazo extendido) con una constante.
 - **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
-  intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`) es el único corrector de
-  intercambios; si `swap_geo`, corrige después de la corrección geométrica (ver la regla siguiente, T-253); el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
+  intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`, `team_fix=False`) es el único
+  corrector de intercambios; si `swap_geo`, corrige después de la corrección geométrica (T-253, más abajo). Si
+  `team_fix` corrige a dos rivales (T-306), sus prototipos y `n_emb` vuelven a la copia del corte (o a la última anterior), nunca se intercambian,
+  y los episodios abiertos de las dos parejas se cierran sin decidir; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
   `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
   medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
@@ -118,7 +126,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tracking/players.py`, T-009, T-243, T-247. — Violación: actualizar el prototipo con una asignación
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
-  posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+  posición congelada, conservar tras una corrección de `team_fix` lo aprendido del rival desde el corte, cerrar sin decidir el episodio de un compañero que sólo está ausente (salvo por una corrección de `team_fix`), coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
 - **Trayectorias suavizadas** — las estadísticas de jugador (F1, T-011 en adelante) leen `SmoothedTrack`, no
   `PlayerTrack` crudo. El suavizado sólo rellena huecos de hasta `max_gap_s` (en segundos, con `t` real) con
   observación a ambos lados y dentro del mismo tramo, y los marca en `interpolated`; nunca extrapola antes del primer ni
@@ -143,8 +151,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   al final de la ventana (cota inferior a `swap_geo_sep_sigma`·σ). Si no distingue, se abstiene. Después la apariencia
   decide igual que antes sobre su evidencia reetiquetada. Sin descriptores, el camino es `_update_geo_episodes` y no
   llama a ningún método de apariencia. Un intercambio geométrico restaura los prototipos como T-249. Sus límites
-  conocidos (semillas peor fuera de F3b) están fijados como techos por celda en un test. — `tracking/players.py`,
-  T-253, ADR-025. — Violación: cambiar la salida con la configuración por defecto, encenderla por defecto sin B-02,
+  conocidos (semillas peor fuera de F3b) están fijados como techos por celda en un test. El relevo de `team_fix`
+  (T-306) no es esto: **evita** un intercambio entre compañeros al asignar, dando la detección al que se estaba viendo y
+  no al que reaparece; se anota en `relays` y ninguna de las dos opciones enciende la otra. — `tracking/players.py`,
+  T-253, ADR-025, ADR-042. — Violación: un relevo entre rivales o sin anotar, cambiar la salida con la configuración por defecto, encenderla por defecto sin B-02,
   subir un techo de la batería «límites conocidos» sin decisión del PO, intercambiar con los dos juntos en un extremo
   de la ventana (paradas, «coinciden»), ventanas o mínimos en fotogramas fijos, saltarse la decisión de apariencia
   tras una corrección geométrica, o usar posiciones interpoladas o predichas como medidas.
