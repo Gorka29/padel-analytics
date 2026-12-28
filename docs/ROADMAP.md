@@ -1058,6 +1058,78 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     es una propuesta, sin medir.
     (e) El usuario abre los cinco informes en su móvil y dice si se entienden. En el repo, sólo cifras agregadas y
     «pista 1» a «pista 5»: ni vídeos, fotogramas, detecciones, enlaces, clubes ni nombres.
+- [ ] T-310 — Aspecto del informe de jugadores: mapas de calor grandes y con contraste, resumen al principio, menos texto y selectores de fichero recogidos (deps: T-308)
+  **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-192. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. Tras ver el informe de T-308 con un partido
+  real de prueba, a «¿Creo en Jira una tarea para mejorar el aspecto del informe con esos cuatro cambios?» respondió «si».
+  **Orden.** Fuera de `tasks` del sprint: meterla lo decide el usuario. Parte de la página de T-308 y no puede empezar
+  hasta que esté en `main`.
+  **Es sólo presentación.** No cambian el cálculo de ninguna cifra, el esquema ni el JSON del informe. El usuario pidió
+  «quiero la pista entera, y que se vean las lineas del campo tambien», y así sigue: 10 × 20 m con sus 8 líneas.
+  **Lo que hay en T-308:** cada pista mide 160 × 320 px en cualquier pantalla. El color va en proporción directa a los
+  segundos: unas pocas celdas con mucho tiempo dejan casi todas las demás en el mismo amarillo (en el partido sintético de
+  las capturas, de 0,04 a 17,24 s). Bajo las tarjetas hay unas 120 palabras. Los dos selectores están siempre a la vista.
+  **Alcance.** La escala de color, la distribución y los textos exactos los decide el TL.
+  1. **Mapas.** Pista más grande y colores que separen las celdas con poco tiempo de las de tiempo medio. **La escala
+     sigue siendo común a los cuatro (decisión del PO):** con una por jugador, el mismo color diría segundos distintos y
+     no se podrían comparar. Puede dejar de ser proporcional, pero entonces la leyenda enseña colores intermedios con sus
+     segundos, para que nadie lea «el doble de oscuro» como «el doble de tiempo».
+  2. **Resumen.** Dos frases, y sólo dos, entre los avisos y las tarjetas: quién recorrió más distancia y qué pareja
+     atacó más (% de ataque). Usan las cifras de las tarjetas, sin calcular ninguna nueva, y dicen si son de juego o del
+     partido entero con pausas. Reglas:
+     - **Parecidos.** Quien no llegue al máximo por ≤ 5 % de distancia sale junto a él: «distancia parecida», con los
+       nombres y sin ganador. En ataque, igual si las dos parejas están a ≤ 5 puntos. Cubre los empates. Motivo: la
+       distancia de T-011 se aparta hasta un 5,24 % en simulación (diario de T-308), y una mezcla por debajo del límite
+       de aviso ya mueve hasta 5 puntos. Son decisiones de presentación: con jugadores reales el error no está medido.
+     - **Poco fiable o sin dato.** Cada frase necesita que ninguno de los comparados (los cuatro, o las dos parejas) esté
+       marcado ni sin cifra. Si no, dice que no se puede saber y por qué, sin nombrar a un ganador entre los demás. Si no
+       se puede ninguna de las dos, sale una sola frase que lo dice. Un informe 1.0–1.2 no trae la fiabilidad: tampoco
+       afirma nada, y lo explica.
+     - El Markdown lleva las mismas frases, por la paridad del invariante. El resumen en texto (T-268) no cambia.
+  3. **Texto.** Bajo los mapas queda a la vista lo imprescindible: la leyenda, que las dos mitades van juntas en la de
+     abajo y que distancia y velocidades son estimadas. El resto pasa a un plegable cerrado; no se borra. Los avisos de
+     ámbito y fiabilidad y las marcas «Poco fiable» y «No fiable» de T-308 nunca se pliegan.
+  4. **Selectores.** Con un informe cargado se recogen tras un solo control, que permite cambiar el informe y poner o
+     cambiar el vídeo. Sin informe, o tras un error, están a la vista. Sigue abriéndose desde `file://` y sin red.
+  El TL enmienda en el diseño el invariante «Reproductor web del informe» en lo que cambie (nota del mapa, leyenda).
+  **Criterio.** «Partidos» = 0–9 de `build_match(preserve=True)` a 25 fps, con los puntos de la verdad como marcas.
+  «Pantallas» = 360 × 740, 390 × 844 y 1280 × 800, en claro y en oscuro (`e2e` con Chromium).
+  (a) **Tamaño.** Cada pista mide ≥ 240 px de ancho a 360 y 390 px, y ≥ 300 px a 1280 px (hoy, 160). Cabe entera en la
+  pantalla, a lo ancho y a lo alto, y conserva la proporción 1:2 (± 1 px). Las 8 líneas siguen en su sitio (± 1 px) y
+  contrastan ≥ 3:1 con todos los colores de la escala; la mitad de arriba sigue sin celdas.
+  (b) **Contraste.** Se mide la claridad L* (CIELAB, 0–100) del color de las celdas pintadas de los cuatro juntos. En
+  10/10 partidos: entre los percentiles 10 y 90 de claridad hay ≥ 30 puntos, y ninguna franja de 10 puntos reúne más del
+  50 % de las celdas. Control: con la escala de T-308 el test falla en 10/10. El color de menos tiempo se distingue del
+  fondo de la tarjeta (ΔE*ab ≥ 10) en claro y en oscuro.
+  (c) **Sin engañar.** En los cuatro mapas, los mismos segundos dan el mismo color; con más segundos la claridad nunca
+  sube, y una celda de 0 s no se pinta. La leyenda enseña ≥ 5 colores con sus segundos, incluidos el menor valor pintado y
+  el mayor; cada muestra es exactamente el color que la escala da a esos segundos, y dos vecinas se separan ≥ 8 puntos
+  de L*. Si un color vale para un tramo, la leyenda dice desde y hasta cuándo. Con todas las celdas iguales o todas a 0
+  no hay error ni colores inventados, y la leyenda enseña sólo los que hay. Cada celda conserva sus segundos exactos.
+  (d) **Resumen correcto.** El test decide aparte qué debe decir, sin llamar al código que prueba. En los partidos, con
+  marcas y sin puntos, acierta 10/10 en nombres, cifras y ámbito. A mano: ganador claro; diferencia justo en el 5 % y en
+  5 puntos (parecidos) y justo por encima (ganador); dos, tres y los cuatro parecidos; todos a 0; un jugador marcado; un
+  jugador sin cifra; parejas mezcladas; ninguna frase posible; e informes 1.0, 1.1 y 1.2. En ningún caso con marcas o sin
+  dato se nombra un ganador. Las frases son iguales en la página y en el Markdown, con nombres y con P1–P4. A las tres
+  pantallas, con marcas, nombres cortos y sin avisos de fiabilidad, el resumen se ve entero sin desplazarse.
+  (e) **Menos texto, nada perdido.** Entre la última tarjeta de jugador y «Parejas» hay ≤ 45 palabras a la vista (hoy,
+  unas 120), sin contar las cifras de la leyenda ni las líneas «Sin dato de…». Todo lo que decían las notas de T-308 sigue
+  en la página, visible o en el plegable, que se abre con ratón, dedo y teclado. En los 10 casos de `VIEW_CASES`, los
+  avisos y las marcas son los mismos que en T-308 y están a la vista con todo plegado.
+  (f) **Selectores.** Con un informe válido hay 0 selectores de fichero a la vista y un control de ≥ 44 px que los enseña,
+  también con teclado. Desde ahí se carga otro informe, que sustituye al primero sin dejar nada suyo, y un vídeo; después
+  se recogen otra vez. Cancelar la elección no borra el informe. Un fichero no válido enseña su error y los selectores.
+  (g) **No se rompe nada.** Para las mismas entradas, el JSON del informe es idéntico byte a byte al de `main`. Siguen en
+  verde las comprobaciones de T-305 (g) y (h) y de T-308 (d)–(g): sin desplazamiento a lo ancho, letra ≥ 14 px, contraste
+  de texto ≥ 4,5:1, 0 palabras técnicas fuera de lo plegado, 0 peticiones de red y 0 errores de consola. Los tests que
+  fijan los 160 px, la leyenda o las notas se adaptan sin perder comprobaciones, y el diario los lista. El desarrollador
+  deja capturas con datos sintéticos para que el usuario opine; si pide más cambios, van en otra tarea.
+  **Sin medir.** Los umbrales de (a), (b), (c) y (e) los propone el PO sin haberlos probado, igual que el control de (b).
+  El TL los mide antes de cerrar el diseño; si alguno no se alcanza, vuelve al PO con la cifra. El diario dice en cuántos
+  de los 10 partidos hay ganador en cada frase: si casi siempre sale «parecido», se le cuenta al usuario.
+  **Fuera:** cifras o estadísticas nuevas, un mapa por set, elegir colores, cambiar los avisos o límites de T-308, las
+  secciones de golpes, rallies y winners, guardar o cargar solo el último informe, y servir la página por internet.
+  Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el repo.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
