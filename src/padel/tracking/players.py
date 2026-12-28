@@ -1294,7 +1294,7 @@ class PlayerTracker:
     def _witness(self, pid: str, now: float) -> bool:
         """¿Se vio `pid` en la ventana sin huecos ni saltos y a ≥ `TEAM_SURE_SEP_M` de sus rivales?"""
         rivals = [q for q in PLAYER_IDS if team_of(q) != team_of(pid)]
-        prev = None
+        later = (now, None)  # (instante, posición) de la observación siguiente; al empezar, el presente
         for k in range(len(self._times) - 1, -1, -1):
             t = self._times[k]
             if now - t > TEAM_WINDOW_S:
@@ -1304,15 +1304,17 @@ class PlayerTracker:
                 continue
             for q in rivals:
                 r = self._pos[q][k]
-                if np.hypot(p[0] - r[0], p[1] - r[1]) < TEAM_SURE_SEP_M:  # NaN compara como falso
+                if math.dist(p, r) < TEAM_SURE_SEP_M:  # con un rival sin ver (NaN) es falso
                     return False
-            if prev is not None:
-                dt = prev[0] - t
+            dt = later[0] - t
+            if dt > TEAM_GAP_S + 1e-9:
+                return False
+            if later[1] is not None:
                 sigma = float(np.sqrt(np.linalg.eigvalsh(self._meas_cov(p))[-1]))
-                if dt > TEAM_GAP_S + 1e-9 or np.hypot(p[0] - prev[1], p[1] - prev[2]) > self.max_speed * dt + 4 * sigma:
+                if math.dist(p, later[1]) > self.max_speed * dt + 4 * sigma:
                     return False
-            prev = (t, p[0], p[1])
-        return prev is not None and prev[0] - now <= TEAM_GAP_S
+            later = (t, p)
+        return later[1] is not None
 
     def _review(self, fd: FrameDetections, result) -> bool:
         """Elige el intercambio de dos rivales que deshace la mezcla y lo aplica. Sólo es candidato el que tiene un
@@ -1335,6 +1337,13 @@ class PlayerTracker:
         return self._apply_team_fix(fd, a, b, cut, sure, result)
 
     def _apply_team_fix(self, fd: FrameDetections, a: str, b: str, cut: int, sure: bool, result) -> bool:
+        """Intercambia a y b (rivales) desde el fotograma `cut` de la historia. Los prototipos NO se intercambian: son
+        de la identidad y vuelven a la copia de `cut` (lo aprendido después venía del rival). Los episodios abiertos se
+        cierran sin decidir y `side_changes` se repasa desde la copia. Sin ninguna copia anterior a `cut` (sólo posible
+        si un intercambio de compañeros movió el cierre de un hueco) no se corrige."""
+        copy = next((s for s in reversed(self._snapshots) if s.k <= cut), None)
+        if copy is None:
+            return False
         ta, tb = self.tracks[a], self.tracks[b]
         for attr in ("pos", "vel", "last_t", "occluded", "free_outside"):
             va, vb = getattr(ta, attr), getattr(tb, attr)
@@ -1345,8 +1354,25 @@ class PlayerTracker:
         result[a], result[b] = result[b], result[a]
         self._half[a], self._half[b] = self._half[b], self._half[a]
         self._mixed_since = None
+        ta.embedding, ta.n_emb = copy.protos[a]
+        tb.embedding, tb.n_emb = copy.protos[b]
+        self._episodes.clear()
+        self._replay_side_changes(copy)
         self.team_fixes.append(TeamFix(fd.frame, self._frames[cut], (a, b), sure))
         return True
+
+    def _replay_side_changes(self, copy: _TeamSnapshot) -> None:
+        """Cambios de lado desde la copia, sobre la historia ya corregida."""
+        self._team_side = dict(copy.team_side)
+        self._pending_side = dict(copy.pending_side)
+        del self.side_changes[copy.n_side_changes:]
+        y = dict(copy.last_y)
+        for k in range(copy.k, len(self._times)):
+            for p in PLAYER_IDS:
+                if not math.isnan(self._pos[p][k][1]):
+                    y[p] = float(self._pos[p][k][1])
+            _side_change_step(self._times[k], self._frames[k], y, self._team_side, self._pending_side,
+                              self.side_changes, self.side_change_min_s)
 
     def team_side(self, team: str) -> str | None:
         return self._team_side.get(team)
