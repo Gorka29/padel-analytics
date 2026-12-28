@@ -97,9 +97,10 @@ def case(request) -> tuple[str, float]:
 
 
 # (métrica por semilla que debe ser 0, semillas que la cumplen como mínimo)
+# (a1): el criterio pide ≥ 16/20 con cada ruido (decisión del usuario, 2026-12-28). Los suelos de 19 y 17 son lo medido y
+# quedan por encima del criterio como protección contra regresiones.
 CRITERION = {
-    ("a1", 0.0): ("other_team", 19),  # SC1, criterio (a1): ≥ 19/20
-    # NO es el criterio: (a1) pide ≥ 18/20 a 2 px y se miden 17/20 (T-306 [~]). Sólo impide que empeore.
+    ("a1", 0.0): ("other_team", 19),  # SC1
     ("a1", 2.0): ("other_team", 17),
     ("a2", 0.0): ("apart", 20),  # SC2
     ("a2", 2.0): ("apart", 20),
@@ -310,6 +311,20 @@ def test_limite_declarado_hueco_reciente_en_las_cuatro_sin_cambio_de_lado():
     assert [f.sure for f in tracker.team_fixes] == [False]
     origin = origin_frames(track, frames)
     assert [int(origin[p][-1]) // 2 for p in PLAYER_IDS] == [1, 1, 0, 0]
+
+
+@pytest.mark.parametrize(("near_rival", "sure"), [(False, True), (True, False)], ids=["con-testigo", "sin-testigo"])
+def test_sure_con_un_solo_candidato_exige_testigo(near_rival, sure):
+    """P1 no vale de testigo (tiene un hueco; y sin hueco en P4 el par (P1, P4) no es candidato). `sure` depende
+    entonces de P4: si está siempre lejos de sus rivales es cierta; si pasa a 0,4 m de P2, no."""
+    t, truth = _hand_scene({"P2": [(60, 90)], "P3": [(75, 105)]})
+    truth["P1"][30:45] = np.nan
+    if near_rival:  # P4 se acerca andando a P2 y vuelve
+        k = np.arange(len(t))
+        way = np.clip(np.minimum((k - 120) / 45, (225 - k) / 45), 0.0, 1.0)[:, None]
+        truth["P4"] = truth["P4"] + way * (np.array((7.0, 12.4)) - truth["P4"])
+    tracker, _ = run_tracker(detections(CAM, t, truth), team_fix=True)
+    assert tracker.team_fixes == [TeamFix(255, 90, ("P2", "P3"), sure)]
 
 
 # ---------------------------------------------------------------------------------- SC9, SC12: estado y anotaciones
