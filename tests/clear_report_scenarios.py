@@ -22,7 +22,7 @@ if __name__ == "__main__":  # como script no hay `pythonpath` de pytest
     _root = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(_root / "src"), str(_root / "tests")]
 
-from play_scenarios import PIDS, truth_marks
+from play_scenarios import PIDS, auto_points, sm_of, truth_marks
 from report_scenarios import smoothed_of
 from serve_detect_scenarios import match
 
@@ -44,6 +44,53 @@ def scene(m: int):
 
 def play_mask(t: np.ndarray, intervals) -> np.ndarray:
     return np.array([any(a <= tk <= b for a, b in intervals) for tk in t.tolist()], bool)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Fiabilidad (SC6–SC9)
+# --------------------------------------------------------------------------------------------------------------
+
+SWAP_PLACES = ("principio", "centro", "final")
+LOST_HOWS = ("segunda mitad", "alternos")
+
+
+def swapped(m: int, where: str):
+    """Partido `m` con las posiciones de P1 y P3 cambiadas entre sí en un tramo seguido del 25 % del partido."""
+    mt = scene(m)[0]
+    n = len(mt.t)
+    length = n // 4
+    a = {"principio": 0, "centro": (n - length) // 2, "final": n - length}[where]
+    players = {p: mt.players_xy[p].copy() for p in PIDS}
+    players["P1"][a : a + length] = mt.players_xy["P3"][a : a + length]
+    players["P3"][a : a + length] = mt.players_xy["P1"][a : a + length]
+    return sm_of(mt.t, players)
+
+
+def lost_player(m: int) -> str:
+    return PIDS[m % 4]
+
+
+def lost(m: int, how: str):
+    """Partido `m` sin posición del jugador `m mod 4` en la segunda mitad, o en fotogramas alternos."""
+    mt = scene(m)[0]
+    players = {p: mt.players_xy[p].copy() for p in PIDS}
+    xy = players[lost_player(m)]
+    if how == "segunda mitad":
+        xy[len(mt.t) // 2 :] = np.nan
+    else:
+        xy[1::2] = np.nan
+    return sm_of(mt.t, players)
+
+
+@cache
+def auto_intervals(m: int, source: str) -> tuple:
+    """Intervalos de los puntos emitidos (`rallies` o `serves`, `rep` 0)."""
+    return tuple((p.start, p.end) for p in auto_points(m, 0, source)[2])
+
+
+def scope_intervals(m: int) -> dict[str, tuple]:
+    """Las tres fuentes de tiempo de juego del partido `m`."""
+    return {"marks": scene(m)[2], "rallies": auto_intervals(m, "rallies"), "serves": auto_intervals(m, "serves")}
 
 
 # --------------------------------------------------------------------------------------------------------------
