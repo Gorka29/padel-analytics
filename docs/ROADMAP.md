@@ -868,6 +868,123 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Si no cabe o no se alcanza.** Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
   alcanzable, vuelve al PO con la cifra; no se ablanda el escenario. Si no cabe en una tarea, el corte es descriptor
   ((e), (g)) y decisión ((a)–(d), (f)), y la segunda necesita clave de Jira del usuario.
+- [ ] T-308 — Informe de jugadores claro y completo: nombres reales, sólo tiempo de juego en todos los datos, aviso de lo que no es fiable y buen aspecto en el móvil (deps: T-265, T-305)
+  **Alta (PO, 2026-12-28, decisión del usuario en el chat).** Clave de Jira: SCRUM-191. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: se mide con `padel.sim` y con pruebas del reproductor. El usuario pidió «meter dentro de esas una tarea
+  nueva que sea todos estos informes […] que te he pedido, perfeccionarlos» y respondió «Si» al contenido propuesto.
+  Quiere algo que funcione en muchas pistas antes de enseñarlo: primero el informe sólo de jugadores; puntos y pelota,
+  después.
+  **Reparto (PO):** T-308 es lo que el equipo puede hacer sin esperar a nadie. La prueba en 5 pistas va aparte, en T-309
+  (nota de abajo, sin casilla): necesita vídeos que elige y autoriza el usuario, la gráfica y su confirmación de las
+  líneas. Con todo junto, las etiquetas bloquearían también el diseño y los nombres. **La prueba no está hecha ni
+  descartada.**
+  **Orden.** Prioridad del usuario: T-306, T-307, T-308, la mejora del detector de saques y puntos (sin tarea todavía),
+  T-289/T-292 y T-216/T-224. T-308 no depende de T-306 ni de T-307 y puede ir a la vez: no toca `tracking/players.py`. Si
+  coincide con T-307 en `padel analyze`, se integra la segunda que llegue. No está en `tasks` del sprint 28: queda lista
+  para la ampliación (fila 22c) o el siguiente plan.
+  **Lo que ya hay y no se rehace:** el mapa de juego de los cuatro, plegado abajo sobre la pista entera con sus líneas
+  (T-305); distancia, velocidad y zonas (T-011, T-012); separación, cobertura y ataque / mixto / defensa (T-013, T-014);
+  el reproductor (T-053, T-284) y las reglas de los nombres del perfil (T-265). Falta: sólo el mapa y sus zonas cuentan el
+  tiempo de juego, los jugadores salen como P1–P4, la página son tablas con notas técnicas sin adaptar al móvil, y nada
+  avisa de que las parejas estén mezcladas.
+  **Alcance.** El método, los nombres de campos y el aspecto los decide el TL.
+  1. **Nombres.** Opción nueva de `padel analyze` con los cuatro nombres (P1–P4), con las reglas de T-265: los cuatro o
+     ninguno, sin repetir ni corregir. Salen en la página, el Markdown y el resumen en texto; la pareja se nombra por sus
+     dos jugadores. Sin nombres, P1–P4 como hoy. La ayuda explica quién es cada uno: en el primer fotograma con los
+     cuatro localizados (dos en cada mitad), P1 y P2 son los de la mitad cercana y P3 y P4 los de la lejana, de izquierda
+     a derecha.
+  2. **Sólo juego.** Distancia, velocidad media y máxima, % por zona, separación, cobertura, ataque / mixto / defensa y
+     transiciones se calculan también sólo con el tiempo de los puntos, con las tres fuentes de T-305.
+     - Con puntos, la vista principal enseña las cifras de juego. Si son automáticos (`rallies`, `serves`), avisa junto a
+       las cifras de que faltan puntos y se cuelan pausas, así que los totales pueden quedarse cortos o pasarse. Con las
+       marcas del usuario no hay ese aviso.
+     - Sin puntos, enseña las del partido entero con el aviso de que **incluyen las pausas**. El mapa sigue la regla de
+       T-305: sin puntos no hay mapa.
+     - El resumen en texto sigue la misma regla en la distancia, ataque / mixto / defensa y separación: con puntos, las de
+       juego, con el aviso si son automáticos; sin puntos, o en un informe anterior sin cifras de juego, las del partido
+       entero con el aviso de las pausas.
+     - Las cifras del partido entero no se pierden ni cambian. Las de golpes, rallies y winners no se tocan.
+  3. **Fiabilidad.** El informe mide, por jugador, el tiempo sin posición y, por partido, el tiempo con las parejas
+     mezcladas (en cada mitad, de forma sostenida, un jugador de cada pareja). Por encima de un límite que fija el TL
+     antes de medir (c), la página y el Markdown lo dicen en lenguaje llano: con un jugador sin posición, sus datos y los
+     de su pareja salen marcados; con las parejas mezcladas, los de los cuatro salen marcados y los de pareja, «No
+     fiable» sin cifra. El JSON conserva la cifra con su marca. En el resumen en texto, una cifra marcada sale con su
+     aviso; con las parejas mezcladas no sale ninguna cifra de pareja y una frase dice por qué.
+  4. **Página.** Primero, los cuatro jugadores con su mapa y sus cifras; después, las parejas. Lo técnico (esquema,
+     fotogramas, parámetros, notas de método, tablas del partido entero) va plegado al final. Sin pelota, golpes, rallies
+     y winners se resumen en una sola frase. Sigue abriéndose desde `file://`, sin red ni dependencias nuevas.
+  Los campos nuevos suben la versión menor del esquema. El TL enmienda en el diseño los invariantes «Informe de partido»,
+  «Resumen en texto del partido» y «Reproductor web del informe», con la paridad con el Markdown.
+  **Criterio.** La verdad la calcula el test aparte, sin llamar al código que prueba. «Partidos» = 0–9 de
+  `build_match(preserve=True)` a 25 fps con las posiciones de la verdad. Los nombres de las pruebas son inventados.
+  (a) **Sólo juego.** En los partidos, con los puntos de la verdad como marcas:
+  - tiempo por zona y por estado de pareja, y separación media, iguales a los de la verdad (≤ 1e-6 s y ≤ 1e-6 m);
+  - distancia de juego + distancia fuera de los puntos = distancia del partido entero (≤ 1e-6 m), y la de juego a ±1 % de
+    la longitud del recorrido verdadero dentro de los puntos, sumado en los fotogramas en movimiento con la puerta de
+    parada de T-011;
+  - la velocidad máxima de juego sale de un fotograma dentro de un punto, y lo que pasa entre dos puntos no cuenta como
+    transición ni suma distancia o cobertura. Control: si no se quitan las pausas, el test falla en los 10 partidos.
+  (b) **Aviso correcto en cada caso.** Con marcas, con `serves`, con `rallies` y sin puntos: la página, el Markdown y el
+  resumen en texto enseñan las cifras y el aviso del alcance 2, con los mismos textos de aviso, y nunca un 0 ni un hueco
+  donde falta el dato (el resumen omite la frase o la cláusula). Con `serves` y `rallies` (eventos degradados de T-026,
+  `rep` 0–4), las cifras son las que salen de los puntos emitidos (≤ 1e-6). El diario da su diferencia con las de la verdad, sin umbral.
+  (c) **Fiabilidad.** Con los límites ya fijados: en los partidos sin tocar, 0 avisos en 10/10. Con las identidades de P1 y
+  P3 cambiadas entre sí en un tramo seguido del 25 % del partido, aviso de parejas mezcladas en 10/10 y ninguna cifra de
+  pareja en la vista principal ni en el resumen en texto. Con un jugador sin posición en la mitad de los fotogramas, 10/10
+  marcan a ese jugador y a su pareja, y a nadie más. En los tres casos, el resumen avisa de lo mismo que la página: ninguna
+  cifra marcada sale en él sin su aviso.
+  (d) **Nombres.** Con los cuatro nombres, 0 apariciones de P1–P4, T1 y T2 en la vista principal de la página, en las
+  tablas y frases del Markdown y en el resumen; cada nombre va con las cifras de su jugador (4/4 y 2/2 parejas). Un nombre
+  de 30 caracteres, con tildes o con `<b>` se ve tal cual, sin romper la página. Tres nombres, uno repetido o uno vacío:
+  código 2 y nada escrito. `analyze_params.json` no guarda nombres. El perfil (T-265) admite el informe nuevo.
+  (e) **Móvil y escritorio** (`e2e` con Chromium, a 360 × 740, 390 × 844 y 1280 × 800, en claro y en oscuro, con y sin
+  pelota): la página no se desplaza a lo ancho (`scrollWidth` ≤ `clientWidth`) y ningún texto de la vista principal queda
+  cortado ni tapado; letra ≥ 14 px, contraste de texto ≥ 4,5:1 y controles ≥ 44 px de alto. A 360 px cada pista cabe
+  entera y conserva sus proporciones, y las comprobaciones de T-305 (g) y (h) siguen en verde.
+  (f) **Se entiende sin explicación**, en lo que se puede comprobar: cada cifra de la vista principal lleva rótulo en
+  español y unidad; el TL fija una lista de palabras técnicas (como mínimo: esquema, fotogramas, fps, «casco convexo»,
+  «puerta de parada») con 0 apariciones fuera de lo plegado; y a 390 px los cuatro jugadores salen antes que cualquier
+  dato de pelota. El desarrollador deja capturas con datos sintéticos para que el usuario opine: si pide cambios, van en
+  otra tarea y no bloquean ésta.
+  (g) **Nada se pierde.** En los partidos 0–4 de T-026, el informe sin los campos nuevos, sus entradas de `missing` ni la
+  versión es idéntico al de antes. Los informes 1.0, 1.1 y 1.2 siguen validando y abriéndose, y la página dice qué no
+  traen. Misma entrada, mismos bytes; 0 peticiones de red y 0 errores de consola. Los tests del reproductor que fijan la
+  página de antes se adaptan sin quitar comprobaciones que sigan teniendo sentido, y el diario los lista.
+  **Límites que se declaran.** «Sólo juego» vale lo que valgan los puntos. En un partido real, a ciegas y sin pelota, el
+  detector acierta el 54,7 % y encuentra el 72,8 % (F1 62,5; 103 puntos marcados, un solo partido; cifras que dio el
+  orquestador el 2026-12-28, sin diario en el repo): por eso el aviso no se puede quitar con puntos automáticos. T-306
+  se entrega apagada por defecto y encenderla lo decide el usuario; mientras, los datos por jugador y por pareja no son
+  fiables cuando se mezclan rivales. El aviso de (c) no ve el intercambio de dos compañeros ni el de las dos parejas
+  enteras, y entonces los nombres salen cambiados sin aviso.
+  **Fuera:** mejorar el tracker o el detector de puntos, estadísticas nuevas de pelota, un mapa por set, servir la página
+  por internet y reconocer a nadie por la imagen. Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el
+  repo.
+  **Si no cabe o no se alcanza.** Los umbrales de (a), (c) y (e) no se han probado. Si el TL mide que alguno no es
+  alcanzable, vuelve al PO con la cifra. Si no cabe en una tarea, el corte es nombres y página ((d)–(f)) primero, y sólo
+  juego y fiabilidad ((a)–(c)) después; (g) va en las dos, y la segunda necesita clave de Jira del usuario.
+  **Pendiente de alta (PO, 2026-12-28): T-309 — Prueba del informe de jugadores en 5 pistas distintas, sin ajustar nada en
+  cada una** (deps: T-306, T-308) #human #gpu #data. Es el punto 7 de lo que aprobó el usuario. Sin casilla y fuera del
+  sprint porque le falta la clave de Jira, que se crea con el visto bueno del usuario. El ID es provisional hasta
+  entonces.
+  - **Lo que necesita del usuario antes de empezar:** elegir los 5 vídeos (hoy no están elegidos ni descargados) y dar
+    permiso expreso para descargarlos y usarlos; confirmar las líneas de cada pista sobre la imagen de control de
+    `padel calib`; decir si `team_fix` (T-306) va encendida, igual en las cinco; y dar horario de `pc3080`. Nada en RunPod
+    sin su confirmación.
+  - **Por qué depende de T-306 y no de T-307:** sin T-306 no hay forma de volver a juntar a los compañeros. La ropa ayuda,
+    pero no impide medir: si T-307 está en `main`, el usuario decide si va encendida.
+  - **Detector:** `padel detect` (T-287) y el adaptador del ganador (T-293) siguen pendientes de alta. La prueba usa un
+    detector de jugadores provisional, el mismo en las cinco, y el informe lo dice.
+  - **Criterio propuesto,** a cerrar en el alta:
+    (a) Commit, parámetros y pesos congelados, con su SHA-256, antes de abrir el primer vídeo e idénticos en las cinco.
+    Sólo cambia `calib.json`. Ningún vídeo sirvió antes para ajustar nada.
+    (b) Las cinco pistas dan informe sin tocar nada. Una que falle cuenta como fallo, con su causa, y no se sustituye.
+    (c) Tabla por pista: error de la calibración, % del tiempo con los cuatro localizados, segundos con las parejas
+    mezcladas, avisos que salen y tiempo de proceso.
+    (d) El usuario dice quién es quién en 20 instantes por pista, sorteados con semilla fija antes de ver el resultado. En
+    toda pista sin aviso de identidad, los cuatro son correctos en ≥ 18 de 20; si no, el aviso falla y se dice. El umbral
+    es una propuesta, sin medir.
+    (e) El usuario abre los cinco informes en su móvil y dice si se entienden. En el repo, sólo cifras agregadas y
+    «pista 1» a «pista 5»: ni vídeos, fotogramas, detecciones, enlaces, clubes ni nombres.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
