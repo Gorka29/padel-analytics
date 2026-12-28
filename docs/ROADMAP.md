@@ -690,12 +690,29 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   su incidencia en Jira, y se la paso al PO para que la meta en el sprint?» el usuario respondió «Si». Aprobó dos partes:
   (1) si los compañeros quedan separados por la red más de unos segundos, el programa revisa el último cruce y lo
   corrige; (2) usar la ropa para saber quién es quién tras un cambio de lado.
-  **Reparto (PO):** T-306 es la parte (1). La parte (2) va aparte, en T-307 (nota de abajo, sin casilla hasta que tenga
-  su clave de Jira): hoy ningún programa del repo saca la ropa del vídeo, y (1) no la necesita para volver a juntar a los
-  compañeros. **La parte (2) no está hecha ni descartada.**
+  **Reparto (PO):** T-306 es la parte (1). La parte (2) va aparte, en T-307 (SCRUM-190, casilla propia debajo de ésta):
+  hoy ningún programa del repo saca la ropa del vídeo, y (1) no la necesita para volver a juntar a los compañeros.
+  **La parte (2) no está hecha ni descartada.**
   **Prioridad: alta.** Entra en el sprint 28 por ampliación, detrás de T-305, sin interrumpirla. Puede ir en paralelo:
   el alcance de T-305 no incluye `tracking/players.py`. Todo dato por jugador, también el
   mapa de T-305, sale mal si las parejas se mezclan.
+  **Respuesta a P1–P5 del diseño (PO, 2026-12-28).** El TL dejó `docs/designs/T-306.md` bloqueado: ninguna variante que
+  probó cumple a la vez (a) y (e) encendida por defecto. El alcance y el criterio de abajo ya recogen estas respuestas.
+  - **Decisión del usuario (chat, 2026-12-28):** «Sí, entrégalo apagado y pruébalo en el partido de […]» (el nombre se
+    omite: no entra en el repo). Sustituye a «encendida por defecto», aprobado al dar el alta. Conoció la opción A de P1,
+    los umbrales de P2, que había dos aclaraciones de las pruebas (P3 y P4), sin su detalle, y que cambiaba T-307.
+  - **P1 = A.** `team_fix` se entrega apagada por defecto. (e) se exige con el valor por defecto; (a), (b), (d) y (f), con
+    la corrección encendida. B-02 encendida va al diario sin umbral. Motivo (TL, prototipo): encendida, el IDF1 en B-02
+    `fuerte` baja de 0,601 a 0,574 en F y de 0,602 a 0,566 en M.
+  - **P2 = sí.** (a1) pasa de 20/20 a ≥ 19/20 a 0 px y ≥ 18/20 a 2 px. (a2) y (b) siguen en 20/20. Motivo (TL, prototipo):
+    en 400 semillas nuevas, (a1) se cumple en 396 a 0 px y en 385 a 2 px.
+  - **P3 = sí (decisión del PO).** Los jugadores visibles están a ≥ 0,5 m entre sí en (a), y los compañeros visibles, a
+    ≥ 1 m en (b). Motivo: sin mínimo, el sorteo cruza a dos personas con los centros a 0,11–0,21 m, donde no caben dos
+    cuerpos, y en (b) mete el intercambio de compañeros, que esta tarea no corrige. Es una condición más fácil, y se dice:
+    sin mínimo, a 2 px y en las semillas 0–19, el prototipo del TL da 15/20 en (a1) y 19/20 en (b).
+  - **P4 = sí (decisión del PO).** «Hacia atrás» en (c) se lee como «idéntica a `main` antes del primer relevo o corrección
+    anotados». El relevo evita un error que `main` comete antes del último cruce, así que también se anota.
+  - **P5 = sí (decisión del PO).** T-307 se compara con `main` con `team_fix=True`; los cambios están en su casilla.
   **Evidencia** (2026-12-27, sólo agregados; partido real completo de prueba, 5080 s a 30 fps, detector RF-DETR M, tracker
   con los parámetros por defecto, sin descriptores). Tramos de ≥ 15 s según la mitad de cada identidad, arrastrando la
   última vista. De 4709 s clasificables: 2354 s con los compañeros juntos, 2274 s (48 %) con las dos parejas partidas por
@@ -718,64 +735,126 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   2. La corrección es hacia atrás y vale para `result()`: posiciones, cajas y `side_changes` salen coherentes entre sí.
      Lo que devuelve `update` sigue siendo provisional.
   3. Cada corrección queda anotada: fotograma, identidades cambiadas y si la geometría asegura qué pareja es cuál o sólo
-     lo supone. Si sólo lo supone, los compañeros se juntan igual y se dice.
-  4. Encendida por defecto si se cumple todo el criterio; es lo que aprobó el usuario. Si no, `[~]` con la tabla y
-     vuelve al PO. `swap_geo` y `appearance` siguen apagadas. El TL enmienda en el diseño los invariantes «Identidades
-     estables», «Apariencia opcional en el tracker» (hoy la llama único corrector) y «Corrección geométrica».
+     lo supone. Si sólo lo supone, los compañeros se juntan igual y se dice. También se anota cada relevo: la detección
+     que se da al compañero que se estaba viendo y no al que reaparece.
+  4. **Apagada por defecto** (`team_fix=False`), aunque se cumpla todo el criterio. Encenderla por defecto es otra
+     decisión, del usuario, con las cifras de (g). Si no se cumple el criterio, `[~]` con la tabla y vuelve al PO.
+     `swap_geo` y `appearance` siguen apagadas. El TL enmienda en el diseño los invariantes «Identidades estables»,
+     «Apariencia opcional en el tracker» (hoy la llama único corrector) y «Corrección geométrica».
   **Criterio.** Verdad exacta de identidades por el origen de la detección (`origin_report`), escenarios versionados,
   30 fps, 0 y 2 px de ruido, semillas 0–19 para desarrollar y **20–39 de reserva, que sólo mide QA**, con los mismos
-  umbrales. Ningún jugador supera 8 m/s. «`main`» = `main` al partir, con su SHA en el diario.
+  umbrales. Ningún jugador supera 8 m/s. «`main`» = `main` al partir, con su SHA en el diario. **(a), (b), (d) y (f) se
+  miden con `team_fix=True`; (e), con el valor por defecto.**
   (a) **Cambio de lado por la misma puerta.** Los cuatro pasan por la puerta derecha con salidas escalonadas, al menos uno
   sin verse por detrás de la valla (más allá de `court_margin`), y dos rivales se cruzan en ella; después, ≥ 20 s de
-  juego. Dos variantes:
+  juego. Los jugadores visibles están siempre a ≥ 0,5 m entre sí. Dos variantes:
   - (a1) un jugador se ve todo el rato mientras cruza: desde 1 s después de que el último vuelva a verse dentro hasta el
-    final, 0 fotogramas con una identidad en alguien de la otra pareja, en 20/20 semillas y con cada ruido;
-  - (a2) los cuatro dejan de verse: en ese mismo tramo, los compañeros están juntos en 20/20. Cuántas semillas aciertan
-    qué pareja es cuál, y cuántas a los dos compañeros, va al diario sin umbral: sin ropa puede no saberse (T-307).
+    final, 0 fotogramas con una identidad en alguien de la otra pareja, en ≥ 19/20 semillas a 0 px y ≥ 18/20 a 2 px;
+  - (a2) los cuatro dejan de verse: en ese mismo tramo, los compañeros están juntos en 20/20 semillas y con cada ruido.
+    Cuántas semillas aciertan qué pareja es cuál, y cuántas a los dos compañeros, va al diario sin umbral: sin ropa puede
+    no saberse (T-307).
   (b) **Pérdida de dos rivales.** Uno de cada pareja deja de verse 3–5 s, sin cambio de lado, y reaparece dentro de las
-  líneas en su mitad, a la vez o escalonado; los otros dos se ven siempre. Desde 1 s después de reaparecer el segundo
-  hasta el final (≥ 20 s), 0 fotogramas con cualquier identidad equivocada en 20/20 semillas y con cada ruido.
+  líneas en su mitad, a la vez o escalonado; los otros dos se ven siempre. Dos compañeros visibles están siempre a ≥ 1 m
+  entre sí. Desde 1 s después de reaparecer el segundo hasta el final (≥ 20 s), 0 fotogramas con cualquier identidad
+  equivocada en 20/20 semillas y con cada ruido.
   (c) **Los escenarios prueban el fallo.** En `main`, (a1), (a2) y (b) acaban con las parejas mezcladas en ≥ 5 de las 20
-  semillas a 2 px. Si no, se endurecen antes de tocar el tracker y el diario lo dice. Hacia atrás: antes del último cruce
-  dudoso, posiciones y cajas idénticas a las de `main`.
+  semillas a 2 px. Si no, se endurecen antes de tocar el tracker y el diario lo dice. Hacia atrás: con la corrección
+  encendida, posiciones y cajas idénticas a las de `main` antes del primer relevo o corrección anotados, y en toda la
+  salida si no hay ninguno.
   (d) **Jugadas legítimas.** Con todos a la vista y a ≥ 1 m entre sí, pasan a la otra mitad y vuelven: un jugador 3 s y
   8 s; dos rivales a la vez 3 s y 8 s; una pareja entera 4 s. Semillas 0–19: 0 correcciones y salida idéntica a la de
   `main`. También en los cambios de lado que `main` ya sigue bien (`test_both_teams_change_sides`).
-  (e) **Sin regresión.** Los ficheros de tests del tracker en verde sin tocar aserciones; `sweep_player_tracker.py
-  --seeds 0-19` con `diff` vacío frente a `main`; y B-02 en F y M, niveles cero, medio y fuerte, con las mismas
-  detecciones: en ninguna de las 6 celdas baja el IDF1 `[tramos,excl15]` ni suben las IDsw. El diario da las correcciones
-  por celda. PT100 no prueba que esto ayude, sólo que no estorba.
-  (f) **Salida y coste.** En (a1), `side_changes` trae un cambio por pareja, con su mitad correcta. (a1) y (b) se cumplen
-  también a 15 y 25 fps en las semillas 0–4. Dos ejecuciones dan la misma salida. CPU de `track_players` en el rally de
-  60 s ≤ 1,2× la de `main` (mediana de 5).
-  (g) **Partido real completo de prueba, sin umbral y sin bloquear el cierre.** Con los parámetros ya congelados, una
-  sola pasada con la misma clasificación de la evidencia: segundos con los compañeros juntos, mezclados y 3-1, y número
-  de roturas, antes y después. El «antes» tiene que dar las cifras de arriba; si no, se dice y no se compara. Las
-  detecciones no se versionan y sólo están en la copia principal: si el carril no las tiene, el diario lo dice y queda
-  como paso siguiente.
+  (e) **Sin regresión, con el valor por defecto.** Salida idéntica a la de `main`: los ficheros de tests del tracker en
+  verde sin tocar aserciones; `sweep_player_tracker.py --seeds 0-19` con `diff` vacío; y B-02 en F y M, niveles cero, medio
+  y fuerte, con las mismas detecciones: mismo IDF1 `[tramos,excl15]` y mismas IDsw en las 6 celdas. El diario da además
+  las 6 celdas con la corrección encendida (IDF1, IDsw y número de correcciones), sin umbral y diciendo dónde empeora.
+  (f) **Salida y coste.** En las semillas que cumplen (a1), `side_changes` trae un cambio por pareja, con su mitad
+  correcta. (a1) y (b) se cumplen también a 15 y 25 fps en 5/5 de las semillas 0–4, con cada ruido. Dos ejecuciones dan la
+  misma salida. CPU de `track_players` en el rally de 60 s ≤ 1,2× la de `main` (mediana de 5).
+  (g) **Partido real completo de prueba con la corrección encendida, sin umbral.** Lo pide el usuario. Con los parámetros
+  ya congelados, una sola pasada con la misma clasificación de la evidencia: segundos con los compañeros juntos, mezclados
+  y 3-1, y número de roturas, antes (apagada) y después (encendida). El «antes» tiene que dar las cifras de arriba; si no,
+  se dice y no se compara. Las detecciones no se versionan y sólo están en la copia principal: si el carril no las tiene,
+  el diario lo dice y **no bloquea el merge, pero la pasada es el paso siguiente obligatorio antes de decidir si se
+  enciende**. Esa decisión es del usuario con esas cifras, que no prueban que cada identidad sea la correcta.
   **Reserva del partido real.** Es la prueba a ciegas del detector de saques: no se ajusta nada con él ni se usan las
   marcas de puntos del usuario. No entran en el repo vídeo, fotogramas, recortes, detecciones, rutas ni el nombre o el
   enlace del vídeo.
   **Límites que se declaran:** no corrige el intercambio de las dos parejas enteras, ni el de dos compañeros, ni el
-  reparto 3-1. Si el TL mide que un umbral de (a) o (b) no es alcanzable sólo con geometría, vuelve al PO con la cifra;
-  no se ablanda el escenario.
-  **Pendiente de alta (PO, 2026-12-27): T-307 — Ropa para saber quién es quién tras un cambio de lado** (deps: T-306).
-  Es la parte (2) que aprobó el usuario. Sin casilla y fuera del sprint porque le falta la clave de Jira, que se crea con
-  el visto bueno del usuario. El ID es provisional hasta entonces.
-  - **Por qué aparte.** El tracker admite descriptores (T-009, apagados), pero ningún detector del repo los escribe y
-    `padel analyze` los lee con `embeddings=False`: hay que sacarlos del vídeo en `detect`, guardarlos y usarlos en la
-    revisión de T-306. Son más piezas y otra forma de medir.
-  - **Solape.** T-009 y T-243 usan la apariencia para desempatar y para corregir a compañeros que se juntan, no para decidir
-    entre parejas tras un cambio de lado (T-243 (3) quedó descartado sólo en los escenarios que midió). T-241 mide la
-    mejora de IDF1 de un descriptor real en un B-02 con imágenes y espera a T-134, que espera a una persona. T-307 no
-    espera a T-134: hace el descriptor de color y la decisión, y T-241 conserva su medida de IDF1 con verdad real y
-    OSNet, que además pide decidir su licencia.
-  - **Criterio propuesto,** a cerrar en el alta: (a) en (a2) de T-306 con descriptores `contaminado` (T-244), pareja correcta
-    en 20/20 semillas y los cuatro jugadores correctos en ≥ 18/20, con reserva 20–39; (b) con descriptores no informativos
-    o sin ellos, salida idéntica a la de T-306; (c) descriptor de color del torso sin pesos ni licencias nuevas, probado con
-    imágenes sintéticas de colores conocidos y cambio de luz entre las dos mitades; (d) dos compañeros vestidos igual: no
-    se cambian y se dice que no se sabe; (e) `appearance` sigue apagada. La medida en vídeo real pide verdad de
-    identidades, que hoy no hay.
+  reparto 3-1. Encendida, empeora cuando el detector pierde muchas detecciones (B-02 `fuerte`). Si con los umbrales y las
+  separaciones del 2026-12-28 tampoco se cumple (a) o (b), vuelve al PO con la cifra; ni los umbrales ni los escenarios se
+  ablandan más sin su respuesta.
+- [ ] T-307 — Ropa para saber quién es quién tras un cambio de lado: descriptor de color sacado del vídeo en `detect` y usado al revisar el cruce (deps: T-306)
+  **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-190. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: se mide con `padel.sim` e imágenes sintéticas. Es la parte (2) que aprobó el usuario al pedir T-306. A
+  «¿Creo la incidencia de Jira de la T-307 (reconocer a los jugadores por la ropa) y le pido al PO que la deje lista para
+  después de la T-306?» respondió «Si».
+  **Orden:** no está en `tasks` del sprint 28. No puede empezar hasta que T-306 esté en `main`; entonces es candidata a la
+  ampliación o al siguiente plan. No espera a que se decida encender T-306 por defecto.
+  **Cambio (PO, 2026-12-28; P5 del diseño de T-306).** T-306 se entrega apagada, así que el `main` por defecto no junta a
+  los compañeros. Tres cambios: la opción de la ropa enciende también `team_fix` y, encendida, se compara con `main` con
+  `team_fix=True`; (a1) y (b) de T-306 llevan los umbrales y las separaciones nuevos; y la reserva pasa de 40–59 a 500–519,
+  porque los prototipos de T-306 ya ejecutaron semillas de 40 a 499.
+  **Por qué hace falta.** Si los cuatro dejan de verse en la puerta, T-306 junta a los compañeros, pero puede no saber qué
+  pareja es cuál. El tracker admite descriptores (T-009, apagados), pero ningún detector del repo los escribe y
+  `padel analyze` los lee con `embeddings=False`.
+  **Solape.** T-009 y T-243 usan la apariencia para desempatar y para corregir a compañeros que se juntan, no para decidir
+  entre parejas tras un cambio de lado (T-243 (3) quedó descartado sólo en los escenarios que midió). T-241 conserva la
+  mejora de IDF1 con verdad real y OSNet, que pide decidir su licencia, y espera a T-134. T-307 no espera a T-134.
+  **Alcance.** El método, los umbrales y los nombres los decide el TL.
+  1. **Descriptor de color** de la ropa de cada persona detectada, calculado en `detect` con cualquier detector que cumpla
+     `PlayerDetector` y guardado en `embedding`. Compara colores: sin modelo, sin pesos y sin dependencias nuevas. Si el
+     recorte no da para medir la ropa (muy pequeño o cortado por el borde), sale `None`, no un color inventado.
+  2. **Decisión.** En un cruce en el que la geometría no asegura quién es quién, se compara la ropa de antes con la de
+     después y se eligen las identidades desde ahí. También cuando los compañeros quedan juntos pero las dos parejas salen
+     cambiadas enteras, que T-306 no corrige. La corrección es hacia atrás y vale para `result()`, como en T-306.
+  3. **«No se sabe» es una respuesta.** Pareja y compañeros se deciden por separado. Cada decisión queda anotada: la
+     asegura la ropa o no se sabe. Si no se sabe, queda lo que dejó T-306.
+  4. **Opción apagada por defecto** en `detect` y en `padel analyze`: no hay verdad real de identidades con que probarla.
+     Encenderla por defecto es otra decisión. Encendida en el análisis, enciende también `team_fix` (T-306); apagada, no
+     toca su valor. `appearance` y `swap_geo` siguen apagadas. El TL enmienda en el diseño el invariante «Apariencia
+     opcional en el tracker».
+  **Criterio.** Escenarios de T-306, con verdad exacta por el origen de la detección, 30 fps, 0 y 2 px de ruido, semillas
+  0–19 para desarrollar y **500–519 de reserva, que sólo mide QA** con los mismos umbrales. «`main`» = `main` al partir, con
+  T-306 dentro y su SHA en el diario: **con `team_fix=True` al medir la opción encendida, y con sus valores por defecto al
+  medirla apagada**. Descriptores `contaminado` de T-244 con sus valores por defecto, salvo donde se diga otra cosa.
+  (a) **Quién es quién.** En (a2) de T-306, desde 1 s después de que el último vuelva a verse dentro hasta el final: la
+  pareja es la correcta en 20/20 semillas y los cuatro jugadores en ≥ 18/20, con cada ruido. El diario da la cifra de
+  `main` al lado. Al menos una semilla de `main` tiene la pareja equivocada; si no, el escenario se endurece antes de
+  tocar el tracker y el diario lo dice.
+  (b) **Compañeros vestidos igual.** En (a2), con `ruidosos` y `latents` idénticos para P1 y P2 y distintos para P3 y P4:
+  la pareja es la correcta en 20/20; P1 y P2 salen siempre como «no se sabe» y la ropa no los intercambia; P3 y P4 son
+  correctos en ≥ 18/20. Con los cuatro vestidos igual, todo sale «no se sabe» y la salida es idéntica a la de `main`.
+  (c) **Nunca asegura algo falso.** En todas las ejecuciones de (a), (b) y (d), 0 decisiones anotadas como aseguradas por
+  la ropa que no coincidan con la verdad.
+  (d) **No estorba.** Con la opción encendida: sin descriptores, con `no_informativos` y con `no_informativos_ruido`,
+  las identidades, posiciones y cajas son idénticas a las de `main` en (a1), (a2), (b) y (d) de T-306. Con `contaminado`,
+  (a1) y (b) de T-306 se siguen cumpliendo con sus umbrales y separaciones del 2026-12-28 ((a1) ≥ 19/20 a 0 px y ≥ 18/20 a
+  2 px, visibles a ≥ 0,5 m; (b) 20/20, compañeros visibles a ≥ 1 m) y en (d) de T-306 hay 0 correcciones. Con la opción
+  apagada, `detections.jsonl` y la salida de `padel analyze` son idénticos a los de `main` por defecto, y los tests del
+  tracker pasan sin tocar aserciones.
+  (e) **Descriptor sobre imágenes sintéticas** en color, con verdad exacta. Cuatro personas con camiseta, pantalón y piel de
+  colores conocidos, a tamaños de la mitad cercana y de la lejana según la cámara de `padel.sim`, con ruido de imagen y
+  fondo de pista. La luz cambia entre mitades: ganancia 0,6 y 1,0, y un tinte cálido en una de ellas. Vestuario fijo: P1 y
+  P2 de blanco con pantalón oscuro, P3 de azul y P4 de rojo. Con la referencia tomada en una mitad y ≥ 200 recortes
+  aislados por persona en la otra: pareja correcta en ≥ 95 % de los recortes, y P3 frente a P4 en ≥ 95 %. P1 frente a P2
+  no se exige. Un recorte demasiado pequeño o cortado da `None`, nunca NaN. El diario da además la cifra con un vecino que
+  tapa parte de la caja, sin umbral.
+  (f) **La cadena entera.** Un vídeo sintético corto con (a2) y ese vestuario pasa por `detect`, con un detector simulado
+  que da las cajas, y por `padel analyze`, con la opción encendida en los dos. En 3/3 semillas, la pareja es la correcta y
+  P1 y P2 salen como «no se sabe». Dos ejecuciones dan la misma salida.
+  (g) **Coste, medido y escrito.** Milisegundos por fotograma del descriptor en CPU, con 4 personas a 1920×1080 (mediana y
+  p95, máquina anotada), y tamaño de `detections.jsonl` por hora de partido con y sin él, sin umbral. CPU de
+  `track_players` en el rally de 60 s con la opción encendida ≤ 1,5× la de `main` con `team_fix=True` (mediana de 5).
+  **Fuera de alcance:** el análisis en directo (el coste de (g) es un dato, no un requisito), un modelo de apariencia o
+  sus pesos, y la mejora de IDF1 en vídeo real (T-241).
+  **Límites que se declaran:** cumplir esto no prueba que funcione en un partido real. En el partido real de prueba, una
+  pareja lleva a los dos de blanco con pantalón oscuro: ahí la ropa puede decir qué pareja es, no cuál de los dos. Ese
+  partido es la prueba a ciegas del detector de saques: aquí no se usa, ni para ajustar ni para medir, y nada suyo entra
+  en el repo.
+  **Si no cabe o no se alcanza.** Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
+  alcanzable, vuelve al PO con la cifra; no se ablanda el escenario. Si no cabe en una tarea, el corte es descriptor
+  ((e), (g)) y decisión ((a)–(d), (f)), y la segunda necesita clave de Jira del usuario.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
@@ -2435,7 +2514,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   anteriores. Las tablas de T-053 y T-276 no cambian y sus tests siguen en verde; ninguna dependencia nueva.
   Fuera: el dibujo del mapa en el Markdown (sólo van los tiempos), el de los golpes (T-277) y el del perfil acumulado
   (T-265).
-- [ ] T-305 — Mapa de calor sólo con el tiempo de juego, plegado en una mitad y sobre la pista entera con sus líneas (deps: T-012, T-284, T-300, T-301)
+- [x] T-305 — Mapa de calor sólo con el tiempo de juego, plegado en una mitad y sobre la pista entera con sus líneas (deps: T-012, T-284, T-300, T-301)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-188. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: todo se mide con `padel.sim`. Tras ver una muestra, el usuario dijo: «igual lo que no tiene que tener
   en cuenta son los cambios de lado para el mapa de calor y pintarlos en el mismo lado de la pista reflejado como un

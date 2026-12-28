@@ -52,8 +52,8 @@ td:first-child {
   text-align: left;
 }
 
-/* Mapa de calor (T-284). `.court` no lleva border ni padding: su caja es exactamente la pista (el contorno es un
-   outline, que no mueve la caja). La red es la línea central (la rejilla cubre la pista entera a lo largo). */
+/* Mapa de calor (T-284, T-305). `.court` no lleva border, padding ni outline: su caja es exactamente la pista entera
+   (10 x 20 m); las líneas, incluido el perímetro y la red, son `.court-line`. */
 #heatmaps {
   display: flex;
   flex-wrap: wrap;
@@ -76,11 +76,11 @@ td:first-child {
 .court {
   --cell: 8px;
   display: grid;
+  width: max-content; /* un pie más ancho que la pista no la estira: las líneas van en % de su caja */
   position: relative;
   margin: 0;
   padding: 0;
   border: 0;
-  outline: 1px solid currentColor;
 }
 
 .heatmap-cell {
@@ -89,15 +89,24 @@ td:first-child {
   border: 0;
 }
 
-.net {
+/* Líneas de la pista: núcleo blanco de 2 px y borde negro de 1 px a cada lado, fijos en tema claro y oscuro: el mejor
+   de los dos contrasta >= 3:1 con cualquier color de la escala. La sombra no cambia la caja; los márgenes negativos
+   centran la línea sin `transform` (no sale difuminada). No capturan el puntero: se lee la celda de debajo. */
+.court-line {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 2px;
-  transform: translateY(-50%);
-  background: currentColor;
+  background: #fff;
+  box-shadow: 0 0 0 1px #000;
   pointer-events: none;
+}
+
+.court-line-h {
+  height: 2px;
+  margin-top: -1px;
+}
+
+.court-line-v {
+  width: 2px;
+  margin-left: -1px;
 }
 
 .swatch {

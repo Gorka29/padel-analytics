@@ -13,7 +13,8 @@ from pathlib import Path
 from report_scenarios import report_text
 from webm import write_webm
 
-from padel.analytics import report, report_md
+from padel import court
+from padel.analytics import play_map, report, report_md
 from padel.analytics.report_md import report_markdown
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -225,8 +226,10 @@ def map_constants() -> dict:
 
 def test_sc9_map_constants():
     m = map_constants()
-    assert "player_absent" in m["UNAVAILABLE"]
-    assert set(m["UNAVAILABLE"]) <= set(report.REASONS)
+    # T-305: la frase de un jugador sin mapa sale de `PLAY_UNAVAILABLE` (constantes del Markdown)
+    assert "UNAVAILABLE" not in m
+    assert "player_absent" in report_md.PLAY_UNAVAILABLE
+    assert set(report_md.PLAY_UNAVAILABLE) <= set(report.REASONS)
     # el único motivo que `match_report` pone en /players/P/occupancy
     miss = {e["path"]: e["reason"] for e in json.loads(report_text("R3"))["missing"]}
     assert miss["/players/P2/occupancy"] == "player_absent"
@@ -240,6 +243,15 @@ def test_sc9_map_constants():
     assert m["SCOPE"] and m["NOTE"] and m["EMPTY"] and m["TITLE"]
 
 
+def test_sc18_page_court_lines_are_court_lines():
+    page = map_constants()["COURT"]
+    assert abs(page["WIDTH"] - court.COURT_WIDTH) <= 1e-9 and abs(page["LENGTH"] - court.COURT_LENGTH) <= 1e-9
+    assert len(page["LINES"]) == len(court.COURT_LINES) == 8
+    for got, want in zip(page["LINES"], court.COURT_LINES, strict=True):
+        worst = max(abs(g - w) for gp, wp in zip(got, want, strict=True) for g, w in zip(gp, wp, strict=True))
+        assert worst <= 1e-9, (got, want)
+
+
 def test_sc_g3_md_constants_equal_report_md():
     md = _md_constants()
     assert md["DASH"] == report_md.DASH
@@ -249,6 +261,14 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["SHOT_HEADER"] == list(report_md.SHOT_HEADER)
     assert md["ZONES_HEADER"] == list(report_md.ZONES_HEADER)
     assert md["ZONES_KEYS"] == [list(k) for k in report_md.ZONES_KEYS]
+    assert md["ZONES_CAPTION"] == report_md.ZONES_CAPTION
+    assert md["PLAY_CAPTION"] == report_md.PLAY_CAPTION
+    assert md["PLAY_SOURCE_LABELS"] == report_md.PLAY_SOURCE_LABELS
+    assert tuple(md["PLAY_SOURCE_LABELS"]) == play_map.PLAY_SOURCES
+    assert md["PLAY_AUTO"] == report_md.PLAY_AUTO
+    assert md["PLAY_UNAVAILABLE"] == report_md.PLAY_UNAVAILABLE
+    assert md["PLAY_HEADER"] == list(report_md.PLAY_HEADER)
+    assert md["PLAY_OLD_SCHEMA"] == report_md.PLAY_OLD_SCHEMA
     r2 = report_markdown(json.loads(report_text("R2"))).splitlines()
     r5 = report_markdown(json.loads(report_text("R5"))).splitlines()
     assert md["WE_TITLE"] == report_md.WE_TITLE

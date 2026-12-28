@@ -108,6 +108,8 @@ def _report_text(name: str) -> str:
         return report_json(match_report(with_players(rally_sm(2.0, 0), blank=("P2",))))
     if name.startswith("W"):
         return _we_report_text(name)
+    if name.startswith("J"):
+        return _marks_report_text(name)
     mt, sm = match_sm(0)
     if name == "R1":
         return report_json(match_report(sm, events=mt.events, ball_seen=mt.seen))
@@ -152,7 +154,25 @@ def recompute_attribution(r: dict) -> None:
     pts["n_attributed"] = n_att
 
 
+def _is_play_path(path: str) -> bool:
+    parts = path.split("/")[1:]
+    return parts[0] == "play" or parts[:3] == ["meta", "params", "play"] or (parts[0] == "players" and
+                                                                            parts[2] == "play")
+
+
+def to_v11(r: dict) -> dict:
+    """El informe sin lo que añade el esquema 1.2 (T-305), en el sitio."""
+    r["schema_version"] = "1.1"
+    del r["play"]
+    for pid in PLAYER_IDS:
+        del r["players"][pid]["play"]
+    del r["meta"]["params"]["play"]
+    r["missing"] = [e for e in r["missing"] if not _is_play_path(e["path"])]
+    return r
+
+
 def to_v10(r: dict) -> dict:
+    to_v11(r)
     r["schema_version"] = "1.0"
     del r["points"]
     for pid in PLAYER_IDS:
@@ -169,6 +189,8 @@ def _we_report_text(name: str) -> str:
     mt, sm = match_sm(0)
     if name == "W10":
         return report_json(to_v10(json.loads(report_text("W0"))))
+    if name == "W11":
+        return report_json(to_v11(json.loads(report_text("W0"))))
     if name == "W0":
         return report_json(match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM))
     if name == "W0D":
@@ -183,3 +205,30 @@ def _we_report_text(name: str) -> str:
 
 
 WE_REPORT_NAMES = ("W0", "W0D", "W0P2", "W0E", "W10")
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-305: mapa de juego. `J0` = partido 0 con la fase previa al saque y los puntos de la verdad como marcas; `J0P2` =
+# lo mismo con P2 visto sólo en las pausas; `W11` = `W0` en esquema 1.1.
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _marks_report_text(name: str) -> str:
+    from play_scenarios import in_play, sm_of, truth_marks
+    from serve_detect_scenarios import match
+
+    from padel.analytics.play_map import PlayPoints
+    from padel.analytics.report import match_report, report_json
+
+    mt = match(0)
+    players = {p: mt.players_xy[p].copy() for p in PLAYER_IDS}
+    marks = tuple(truth_marks(mt))
+    if name == "J0P2":
+        players["P2"][np.array(in_play(mt.t, marks))] = np.nan
+    elif name != "J0":
+        raise KeyError(name)
+    return report_json(match_report(sm_of(mt.t, players), events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM,
+                                    play=PlayPoints("marks", marks)))
+
+
+PLAY_REPORT_NAMES = ("W11", "J0", "J0P2")

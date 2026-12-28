@@ -3,6 +3,7 @@
 
     padel analyze DETECTIONS.jsonl[.gz] --calib calib.json --out DIR                              (T-033)
                   [--points-from {rallies,serves} [--points-params params.json]]                  (T-301)
+                  [--play-marks marcas.csv]                                                       (T-305)
     Etapa analyze (CPU, sin vídeo, sin OpenCV ni torch): lee `detections.jsonl` (T-029) y `calib.json` y escribe
     `DIR/report.json` (esquema de T-015), `DIR/report.md` y `DIR/analyze_params.json` (los parámetros de la cadena
     que el esquema no admite, con el SHA-256 de las entradas). La cadena (docs/designs/T-033.md): tracker de
@@ -15,6 +16,9 @@
     `serve_point_params`, las dos opcionales) sólo se admite con `serves`; si no, código 2. Una ejecución sin
     `--points-from serves` que acaba bien BORRA, con aviso, el `serve_points.json` que hubiera en `DIR`, porque no
     corresponde al informe nuevo; si la entrada o el análisis fallan (código 2), sigue ahí.
+    `--play-marks` (marcas de puntos del usuario, formato de `padel.bench.serve_marks`, tiempos sobre el `t` de las
+    detecciones) define el tiempo de juego del mapa de calor y nada más; un fichero mal formado o sin ninguna marca
+    dentro del vídeo es código 2. No se puede detectar que las marcas sean de otro vídeo si caen dentro.
 
     padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
     padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png] [--distortion]
@@ -424,7 +428,8 @@ def _analyze(a: argparse.Namespace) -> int:
         print(f"error: {out}: --out existe y no es un directorio", file=sys.stderr)
         return 2
     try:
-        res = analyzem.analyze_files(a.detections, a.calib, points_from=a.points_from, points_params=a.points_params)
+        res = analyzem.analyze_files(a.detections, a.calib, points_from=a.points_from, points_params=a.points_params,
+                                     play_marks=a.play_marks)
     except analyzem.AnalyzeError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -552,6 +557,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="puntos desde los rallies (por defecto) o desde los saques (T-301; añade serve_points.json). "
                          "Sin serves, borra el serve_points.json que hubiera en --out")
     an.add_argument("--points-params", help='sólo con serves: JSON {"serve_params": …, "serve_point_params": …}')
+    an.add_argument("--play-marks", help="marcas de puntos (n;inicio;fin;ganador;motivo;golpe;nota) que definen el "
+                                         "tiempo de juego del mapa de calor; tiempos sobre el t de las detecciones (si "
+                                         "son de otro vídeo y caen dentro no se puede detectar)")
     an.set_defaults(func=_analyze)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
