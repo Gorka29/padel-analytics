@@ -35,6 +35,7 @@ from webm import write_webm
 
 import padel.analytics.report_view as rv
 from padel.analytics.report_md import (
+    DECIMALS,
     NO_PRESENCE,
     PLAY_AUTO,
     PLAY_HEADER,
@@ -1554,6 +1555,39 @@ def test_t308_pair_never_together_says_no_data_in_transitions(probe, tmp_path):
     probe.load_report(write_text(tmp_path, "apart.json", raw))
     check_page_equals_markdown(probe, json.loads(raw))
     assert probe.page.locator("#team-T1 dd").all_text_contents()[-1] == NO_DATA
+    probe.assert_clean()
+
+
+def test_t308_pair_never_together_in_the_whole_match_has_a_dash_in_transitions(probe, tmp_path):
+    doc = json.loads(never_together_report())
+    positioning = doc["teams"]["T1"]["positioning"]
+    positioning["pct"] = dict.fromkeys(positioning["pct"])
+    positioning["time_s"], positioning["transitions"] = dict.fromkeys(positioning["time_s"], 0.0), []
+    doc["missing"] = sorted(
+        [*doc["missing"], *({"path": f"/teams/T1/positioning/pct/{s}", "reason": "no_pair_data"}
+                            for s in ("attack", "mixed", "defense"))], key=lambda e: e["path"])
+    probe.load_report(write_text(tmp_path, "never.json", json.dumps(doc)))
+    check_page_equals_markdown(probe, doc)
+    _, rows = probe.table("#teams-table")
+    assert rows[0][-1] == "—" and rows[1][-1].isdigit()
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("decimals", [28, 60])
+def test_t308_a_name_that_looks_like_a_long_number_wraps(probe, tmp_path, decimals):
+    name = "1," + "1" * decimals
+    doc = json.loads(view_report("marks", "short"))
+    doc["names"]["P1"] = name
+    probe.page.set_viewport_size({"width": 360, "height": 740})
+    probe.load_report(write_text(tmp_path, "num.json", json.dumps(doc)))
+    probe.page.evaluate("document.getElementById('technical').open = true")
+    cells = probe.page.evaluate(
+        """n => [...document.querySelectorAll("td, dd")].filter(c => c.textContent === n)
+                  .map(c => c.classList.contains("num"))""", name)
+    assert probe.page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    assert cells and not any(cells), cells
+    # ninguna cifra del informe lleva más decimales que los que `keepWhole` deja sin partir
+    assert max(*DECIMALS.values(), rv.PCT_DECIMALS) <= 3
     probe.assert_clean()
 
 

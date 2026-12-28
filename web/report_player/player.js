@@ -635,7 +635,7 @@
 
   // Una cifra no se parte en dos líneas (`.num`); acotada en largo para que no desborde si es un nombre.
   function keepWhole(e, text) {
-    if (/^-?\d{1,9}(,\d+)?$/.test(text)) {
+    if (/^-?\d{1,9}(,\d{1,3})?$/.test(text)) {
       e.className = "num";
     }
     return e;
