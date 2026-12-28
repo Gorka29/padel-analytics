@@ -437,7 +437,7 @@ def test_sc3_structure(name):
     assert rt(rep) == rep
     validate_report(rt(rep))
     json.dumps(rep, allow_nan=False)
-    assert rep["schema_version"] == "1.2" == SCHEMA_VERSION
+    assert rep["schema_version"] == "1.3" == SCHEMA_VERSION
     assert tuple(rep["players"]) == PLAYER_IDS and tuple(rep["teams"]) == tuple(TEAMS)
     assert_pure(rep)
     text = report_json(rep)
@@ -626,7 +626,7 @@ def check_md(rep):
     assert md == report_markdown(rep) and md.endswith("\n")
     assert md.startswith("# Informe del partido\n")
     sec = sections(md)
-    assert "Esquema 1.2 · " in md
+    assert "Esquema 1.3 · " in md
     m = rep["meta"]
     assert f"{m['n_frames']} fotogramas · {fmt(m['duration_s'], 2)} s · {fmt(m['fps'], 2)} fps" in md
     hdr, rows = table(sec["Jugadores"])

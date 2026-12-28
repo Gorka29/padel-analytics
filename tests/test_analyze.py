@@ -727,7 +727,7 @@ def test_t301_sc12_puntos_desde_saques(serve_scene, tmp_path):
     assert set(files) == {*OUT_FILES, "serve_points.json"} and files == _files(tmp_path / "b")
     report = json.loads(files["report.json"])
     validate_report(report)
-    assert report["schema_version"] == "1.2"
+    assert report["schema_version"] == "1.3"
     extra = json.loads(files["serve_points.json"])
     assert extra["serves"]["schema"] == "padel.serves/1"
     assert extra["serve_points"]["schema"] == "padel.serve_points/1"

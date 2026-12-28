@@ -225,7 +225,119 @@ def truth_separation(xy_a: np.ndarray, xy_b: np.ndarray, playing: np.ndarray) ->
     return sum(d) / len(d)
 
 
-def main() -> int:
+# --------------------------------------------------------------------------------------------------------------
+# Todas las cifras de juego, de la verdad y leídas del informe (SC1, SC2, SC5)
+# --------------------------------------------------------------------------------------------------------------
+
+
+@cache
+def _speeds(m: int, pid: str) -> np.ndarray:
+    """Velocidad de T-011 de las muestras que cuentan para máx. y p95 (NaN en el resto)."""
+    from padel.analytics.movement import speed_profile
+
+    speed, _, sample = speed_profile(scene(m)[1], pid)
+    return np.where(sample, speed, np.nan)
+
+
+def truth_figures(m: int, playing: np.ndarray) -> dict[str, float]:
+    """Cifras de juego del partido `m` con los fotogramas `playing`, en unidades del informe."""
+    from scipy.spatial import ConvexHull
+
+    mt = scene(m)[0]
+    out: dict[str, float] = {}
+    for pid in PIDS:
+        xy = mt.players_xy[pid]
+        ok = np.isfinite(xy).all(axis=1) & playing
+        zones = dict.fromkeys(("net", "transition", "defense"), 0)
+        for y in xy[ok, 1].tolist():
+            zones[_zone(y)] += 1
+        for z, n in zones.items():
+            out[f"{pid}/zone_s/{z}"] = n / FPS
+            out[f"{pid}/zone_pct/{z}"] = 100.0 * n / int(ok.sum())
+        parts = distance_parts(m)[pid]
+        distance, seconds = float(parts["integral"][playing].sum()), float(parts["seconds"][playing].sum())
+        out[f"{pid}/distance_m"] = distance
+        out[f"{pid}/mean_speed"] = distance / seconds
+        out[f"{pid}/max_speed"] = float(np.nanmax(_speeds(m, pid)[playing]))
+    for tid, (a, b) in PAIRS.items():
+        xa, xb = mt.players_xy[a], mt.players_xy[b]
+        states = truth_states(xa, xb, playing)
+        total = sum(states["time_s"].values())
+        for s in STATES:
+            out[f"{tid}/state_pct/{s}"] = 100.0 * states["time_s"][s] / total
+        out[f"{tid}/transitions"] = float(len(states["transitions"]))
+        out[f"{tid}/separation_m"] = truth_separation(xa, xb, playing)
+        pts = np.concatenate([x[np.isfinite(x).all(axis=1) & playing] for x in (xa, xb)])
+        out[f"{tid}/area_m2"] = float(ConvexHull(pts).volume)
+    return out
+
+
+def report_figures(rep: dict) -> dict[str, float]:
+    """Las mismas cifras leídas de las rutas de juego de un informe 1.3."""
+    out: dict[str, float] = {}
+    for pid in PIDS:
+        play = rep["players"][pid]["play"]
+        for z in ("net", "transition", "defense"):
+            out[f"{pid}/zone_s/{z}"] = play["map"]["zones_s"][z]
+            out[f"{pid}/zone_pct/{z}"] = play["zone_pct"][z]
+        for k in ("distance_m", "mean_speed", "max_speed"):
+            out[f"{pid}/{k}"] = play["movement"][k]
+    for tid in PAIRS:
+        play = rep["teams"][tid]["play"]
+        for s in STATES:
+            out[f"{tid}/state_pct/{s}"] = play["positioning"]["pct"][s]
+        out[f"{tid}/transitions"] = float(len(play["positioning"]["transitions"]))
+        out[f"{tid}/separation_m"] = play["partners"]["separation"]["mean_m"]
+        out[f"{tid}/area_m2"] = play["partners"]["area_m2"]
+    return out
+
+
+def auto_report(m: int, rep_n: int, source: str) -> tuple[dict, tuple]:
+    """`(informe con los puntos emitidos de `source`, sus intervalos)`, con los eventos degradados de la `rep`."""
+    from rally_scenarios import SIDES_SIM
+
+    from padel.analytics.play_map import PlayPoints
+    from padel.analytics.report import match_report
+
+    mt, events, points = auto_points(m, rep_n, source)
+    intervals = tuple((p.start, p.end) for p in points)
+    extra = {} if source == "rallies" else {"points": points, "play": PlayPoints("serves", intervals)}
+    rep = match_report(scene(m)[1], events=events, ball_seen=mt.seen, sides=SIDES_SIM, **extra)
+    return rep, intervals
+
+
+def sc5_case(m: int, rep_n: int, source: str) -> tuple[float, dict[str, float]]:
+    """`(mayor diferencia con la verdad de los puntos emitidos, cifra del informe − la de los puntos de la verdad)`."""
+    rep, intervals = auto_report(m, rep_n, source)
+    got = report_figures(rep)
+    want = truth_figures(m, play_mask(scene(m)[0].t, intervals))
+    marks = truth_figures(m, scene(m)[3])
+    return max(abs(got[k] - want[k]) for k in want), {k: got[k] - marks[k] for k in got}
+
+
+def sc5() -> int:
+    """Los 100 casos de SC5 (partidos 0–9 × `rep` 0–4, `rallies` y `serves`) y su diferencia con la verdad."""
+    for source in ("rallies", "serves"):
+        gap = 0.0
+        diffs: dict[str, list[float]] = {}
+        for m in MATCHES:
+            for rep_n in range(5):
+                g, d = sc5_case(m, rep_n, source)
+                gap = max(gap, g)
+                for key, value in d.items():
+                    diffs.setdefault(key.split("/")[1], []).append(value)
+        print(f"{source}: 50 casos; mayor diferencia con la verdad de los puntos emitidos {gap:.3g}")
+        for name, values in diffs.items():
+            v = np.array(values)
+            print(f"  {name}: frente a la verdad, media {v.mean():+.2f}, mediana del módulo {np.median(np.abs(v)):.2f}, "
+                  f"máximo del módulo {np.abs(v).max():.2f}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Sin argumentos, las tablas de distancia (SC2c); `sc5`, los 100 casos de SC5."""
+    if (sys.argv[1:] if argv is None else argv) == ["sc5"]:
+        return sc5()
     for label, matches in (("0–9", MATCHES), ("10–19", OTHER_MATCHES)):
         errors = distance_errors(matches)
         over = sum(abs(e) > 5.0 for e in errors)
