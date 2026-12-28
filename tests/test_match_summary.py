@@ -535,6 +535,41 @@ def test_t308_sentences_with_marked_figures_say_whose(case):
             assert "poco fiables" not in t[key]
 
 
+_TAIL = " Son poco fiables las cifras de "
+_PAIRS_NAMED = "Ana y Bea; Carla y Dani"
+
+
+def _listed(sentence: str) -> str:
+    """«A», «A y B»… con los nombres que la frase cita, en orden P1–P4."""
+    who = [n for n in ("Ana", "Bea", "Carla", "Dani") if re.search(rf"\b{n}\b", sentence.split(_TAIL)[0])]
+    assert who, sentence
+    return who[0] if len(who) == 1 else ", ".join(who[:-1]) + " y " + who[-1]
+
+
+@pytest.mark.parametrize("case", ["marks", "mezcla", "perdido"])
+def test_t308_every_sentence_with_figures_of_someone_marked_says_it(case):
+    """Con los cuatro jugadores marcados, toda frase con cifras de alguien lo dice (SC9)."""
+    r = json.loads(view_report(case, "short"))
+    for pid in PLAYER_IDS:
+        r["reliability"]["play"]["players"][pid]["low"] = True
+    t = by_key(r)
+    keys = ["players_we", "distance", "speed"]
+    if case == "mezcla":  # sin cifras de pareja: el resultado no se reparte y no hay frases de pareja
+        assert "team_T1" not in t and "team_T2" not in t and _TAIL not in t["result"]
+    else:
+        keys += ["result", "team_T1", "team_T2"]
+    for key in keys:
+        want = _PAIRS_NAMED if key in ("result", "team_T1", "team_T2") else _listed(t[key])
+        assert t[key].endswith(f"{_TAIL}{want}."), (key, t[key])
+
+
+def test_t308_lost_player_is_named_in_result_and_both_team_sentences():
+    """Sólo T1 marcada: la frase de T2 cita errores de T1 y lo dice igual."""
+    t = by_key(json.loads(view_report("perdido", "short")))
+    for key in ("result", "team_T1", "team_T2"):
+        assert t[key].endswith(f"{_TAIL}Ana y Bea."), (key, t[key])
+
+
 def test_t308_lost_marks_player_and_pair_not_partner():
     r = json.loads(view_report("perdido", "short"))
     view = rv.view(r)
