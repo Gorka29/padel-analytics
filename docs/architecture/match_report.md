@@ -161,7 +161,7 @@ coma decimal, sin separador de miles. Decimales (`report_md.DECIMALS`):
 | Parejas | Separación media (m) | `teams.T.partners.separation.mean_m` | 2 |
 | Parejas | Cobertura aprox. (m²) | `teams.T.partners.area_m2` | 1 |
 | Parejas | Ataque / Mixto / Defensa (%) | `teams.T.positioning.pct.*` | 1 |
-| Parejas | Transiciones | `len(teams.T.positioning.transitions)` | entero |
+| Parejas | Transiciones | `len(teams.T.positioning.transitions)`; sin dato si todos los `pct` son `null` | entero |
 | Golpes | Golpes / Con velocidad | `players.P.shots.n_shots` / `n_with_speed` | entero |
 | Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
@@ -189,8 +189,8 @@ pelota, `## Rallies` lleva `NO_PRESENCE`.
 
 **Winners y errores (T-276).** Sección `## Winners y errores`, la última antes de los detalles técnicos (sin pelota no
 sale). Con
-`points`: tabla `Jugador o pareja | Winners | Errores` con 6 filas (P1–P4, T1, T2; «—» en las dos celdas si
-`winners_errors` es `null`, «Sin dato») y una nota «Puntos detectados: N; atribuidos a un jugador: N; sin atribuir por motivo:
+`points`: tabla `Jugador o pareja | Winners | Errores` con 6 filas (P1–P4, T1, T2; «Sin dato» en las dos celdas si
+`winners_errors` es `null`, con una línea de motivo bajo la tabla) y una nota «Puntos detectados: N; atribuidos a un jugador: N; sin atribuir por motivo:
 <motivo n, …>|ninguno.» con los motivos > 0 en el orden de `report_md.UNATTRIBUTED_LABELS`, más la definición de
 winner y error y la advertencia de que no se distingue forzado de no forzado y de que los puntos sin atribuir no suman
 a nadie. No hay ningún total de «sin atribuir» ni resta: cada cifra es una del JSON. Sin `points`, una sola línea y ni
