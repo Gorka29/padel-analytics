@@ -1055,9 +1055,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     dos. Sin hueco reciente en ambos no se toca nada: es lo que protege las visitas legítimas a la otra mitad.
   - Las correcciones se anotan. `sure` dice si la geometría apunta a una sola pareja posible; es un indicio.
   - **Apagada por defecto** (`team_fix: bool = False`): la salida es la de antes de T-306.
-- **Por qué apagada:** cumple los escenarios de cambio de lado y de pérdida, pero empeora cuando el detector pierde muchas
-  detecciones, y ninguna variante probada evitó las dos cosas. IDF1 `[tramos,excl15]` en B-02 `fuerte`: 0,601 → 0,574 (F) y 0,602 → 0,566
-  (M). En `medio` el IDF1 no baja, pero las IDsw pasan de 3 a 5 (F) y de 8 a 9 (M). Cifras de prototipo.
+- **Por qué apagada:** (a1) a 2 px da 17/20 y el criterio pide ≥ 18/20. En B-02 empeora con muchas pérdidas. IDF1
+  `[tramos,excl15]` / IDsw, apagada → encendida: F `fuerte` 0,601 / 284 → 0,572 / 324; M `fuerte` 0,602 / 341 → 0,568 / 370;
+  M `medio` 0,936 / 8 → 0,934 / 13; F `medio` 0,950 / 3 → 0,950 / 5. Medido con la implementación (valores puntuales; los
+  IC95 de cada brazo se solapan y no hay IC de la diferencia pareada).
 - **Alternativas descartadas (medidas):** revisar sólo si los cuatro se vieron en ≥ 95 % de los últimos 5 s (con un intento
   falla el cambio de lado, 13/20; con reintento empeora B-02); exigir solape de huecos (igual que sin exigirlo); corregir
   sólo con `sure` (11/20 cuando los cuatro dejan de verse); tratar la cercanía entre rivales como cruce dudoso (383/400
