@@ -25,8 +25,8 @@ from test_tracking_players import SIDE_CHANGE_LANES, _side_change_scenario
 
 from padel.court import CourtCalibration
 from padel.sim import Camera
-from padel.tracking.players import PlayerTracker, track_players
-from padel.types import PLAYER_IDS
+from padel.tracking.players import PlayerTracker, TeamRelay, track_players
+from padel.types import PLAYER_IDS, partner_of, team_of
 
 CAM = Camera.default()
 CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
@@ -123,6 +123,82 @@ def test_sc6_cambio_de_lado_que_main_ya_sigue(lanes):
     off = track_players(CALIB, frames)
     assert (tracker.team_fixes, tracker.relays) == ([], [])
     assert same_until(off, on, len(t)) and off.side_changes == on.side_changes
+
+
+# ------------------------------------------------------------------------------ SC1, SC3, SC12: relevo y anotaciones
+
+
+@pytest.mark.parametrize(("noise", "least"), [
+    (0.0, 19),  # criterio (a1): ≥ 19/20
+    # NO es el criterio: (a1) pide ≥ 18/20 a 2 px y se miden 17/20 (T-306 [~]). Sólo impide que empeore.
+    (2.0, 17),
+])
+def test_sc1_a1_nadie_en_la_otra_pareja(noise, least):
+    fails = [s for s in SEEDS if scores("a1", s, noise)["other_team"]]
+    assert len(SEEDS) - len(fails) >= least, f"fallan las semillas {fails}"
+
+
+@pytest.mark.parametrize("noise", NOISES)
+def test_sc3_b_sin_ninguna_identidad_equivocada(noise):
+    wrong = [s for s in SEEDS if scores("b", s, noise)["wrong"]]
+    assert not wrong, f"semillas con identidades equivocadas: {wrong}"
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_sc12_cada_anotacion_casa_con_la_salida(name):
+    checked = 0
+    for seed in SEEDS:
+        _, _, frames, tracker, _, _ = run_on(name, seed, 2.0)
+        for r in tracker.relays:
+            assert partner_of(r.from_pid) == r.to_pid
+        if not tracker.team_fixes:
+            continue
+        fix = tracker.team_fixes[0]
+        a, b = fix.pids
+        assert team_of(a) != team_of(b)
+        assert fix.cut_frame <= fix.frame
+        live = PlayerTracker(CALIB, team_fix=True)
+        for fd in frames[: fix.frame]:
+            live.update(fd)
+        before = live.result()
+        live.update(frames[fix.frame])
+        after = live.result()
+        cut, k = fix.cut_frame, fix.frame  # en los escenarios el número de fotograma es el índice
+        for attr in ("positions", "bboxes"):
+            for pid in PLAYER_IDS:
+                source = {a: b, b: a}.get(pid, pid)
+                np.testing.assert_array_equal(getattr(after, attr)[pid][:cut], getattr(before, attr)[pid][:cut])
+                np.testing.assert_array_equal(getattr(after, attr)[pid][cut:k], getattr(before, attr)[source][cut:k])
+        checked += 1
+    assert checked
+
+
+def _far_partner_scene(jump_m: float):
+    """P3 deja de verse a los 2 s; a los 4 s P4, visto siempre, da un salto lateral de `jump_m` en un fotograma."""
+    t = np.arange(150) / 30
+    pos = {"P1": (3.0, 6.0), "P2": (7.0, 6.0), "P3": (4.0, 17.0), "P4": (7.0, 17.0)}
+    truth = {p: np.tile(v, (len(t), 1)) for p, v in pos.items()}
+    truth["P3"][60:] = np.nan
+    truth["P4"][120, 0] += jump_m
+    return detections(CAM, t, truth, tag_origin=True)
+
+
+def test_relevo_el_salto_se_lo_queda_el_companero_que_se_veia():
+    frames = _far_partner_scene(1.0)
+    off = track_players(CALIB, frames)
+    assert np.isfinite(off.positions["P3"][120]).all()  # sin `team_fix` se lo queda el perdido
+    assert np.isnan(off.positions["P4"][120]).all()
+    tracker, on = run_tracker(frames, team_fix=True)
+    assert tracker.relays == [TeamRelay(120, "P3", "P4"), TeamRelay(121, "P3", "P4")]  # el salto y la vuelta
+    assert np.isnan(on.positions["P3"][120]).all()
+    np.testing.assert_allclose(on.positions["P4"][120], (8.0, 17.0), atol=0.05)
+
+
+def test_sin_relevo_si_el_companero_no_se_vio_en_todo_el_ultimo_medio_segundo():
+    frames = _far_partner_scene(1.0)
+    frames[110].players = [d for d in frames[110].players if d.track_id != 3]  # P4 un fotograma sin verse
+    tracker, _ = run_tracker(frames, team_fix=True)
+    assert tracker.relays == []
 
 
 @pytest.mark.parametrize("bad", [0, -1, 10.1, float("nan"), float("inf")])

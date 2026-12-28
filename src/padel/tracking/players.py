@@ -778,6 +778,7 @@ class PlayerTracker:
             rows, cols = linear_sum_assignment(cost)
             pairs = [(int(i), int(j)) for i, j in zip(rows, cols) if cost[i, j] < INF_COST]
             if self.team_fix:  # antes de `matched` y de `_learn`: la apariencia ve ya la asignación final
+                pairs = self._relay(fd, pids, pairs, dets)
                 gap_closed = any(fd.t - self.tracks[pids[i]].last_t > TEAM_GAP_S + 1e-9 for i, _ in pairs)
             # T-249: identidades cuyo compañero no se ha asignado en este fotograma y lleva más de `swap_lost_learn_s`
             # sin asignarse: su pareja vuelve a aprender aunque el episodio siga abierto. Se calcula ANTES del bucle (no
