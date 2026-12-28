@@ -802,9 +802,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sin etiquetas: se mide con `padel.sim` e imágenes sintéticas. Es la parte (2) que aprobó el usuario al pedir T-306. A
   «¿Creo la incidencia de Jira de la T-307 (reconocer a los jugadores por la ropa) y le pido al PO que la deje lista para
   después de la T-306?» respondió «Si».
-  **Orden:** está en `tasks` del sprint 28 desde el 2026-12-28, detrás de T-308, por decisión del usuario en el chat: a
-  «¿Le pido al PO que meta la T-307 en el sprint en cuanto entre la T-306 y que use tus 19 respuestas como prueba?»
-  respondió «si». No puede empezar hasta que T-306 esté en `main`. No espera a que se decida encender T-306 por defecto.
+  **Orden:** aún no está en `tasks` del sprint. **Entra en cuanto T-306 esté en `main`**, detrás de T-308: el PO la añade a
+  `tasks` y al `goal` del sprint activo en un PR de docs, sin volver a preguntar. Ya lo aprobó el usuario en el chat el
+  2026-12-28: a «¿Le pido al PO que meta la T-307 en el sprint en cuanto entre la T-306 y que use tus 19 respuestas como
+  prueba?» respondió «si». No entra antes porque la foto propone diseñar toda tarea de `tasks` sin mirar sus dependencias
+  (fila 20), y el TL la diseñaría sobre un `main` sin T-306. No espera a que se decida encender T-306 por defecto.
   **Cambio (PO, 2026-12-28; P5 del diseño de T-306).** T-306 se entrega apagada, así que el `main` por defecto no junta a
   los compañeros. Tres cambios: la opción de la ropa enciende también `team_fix` y, encendida, se compara con `main` con
   `team_fix=True`; (a1) y (b) de T-306 llevan los umbrales y las separaciones nuevos; y la reserva pasa de 40–59 a 500–519,
@@ -890,9 +892,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     porque el vídeo y las respuestas sólo los tiene el usuario. El color se saca en CPU sobre las cajas guardadas, las
     mismas de T-306 (g): repetir `detect` cambiaría las correcciones. Va al diario en un PR de docs y es **obligatoria
     antes de decidir si la opción se enciende**.
-  - **Congelado antes:** SHA de `main`, parámetros y clave, con el SHA-256 de la clave en el diario. La clave dice, por
-    clip, qué persona del principio es cada una del final, deducido de la respuesta. 3, 7, 9, 11, 12 y 14 entran como
-    «sin poder decidir»: la respuesta no fija las cuatro identidades. Quedan 13 clips que se pueden juzgar.
+  - **Congelado antes:** SHA de `main`, parámetros y clave. Los dos primeros y el SHA-256 de la clave se publican **antes de
+    la pasada** en un comentario del PR de T-307, y el diario los repite con su enlace. La clave dice, por clip, qué persona
+    del principio es cada una del final, deducido de la respuesta. 3, 7, 9, 11, 12 y 14 entran como «sin poder decidir»:
+    la respuesta no fija las cuatro identidades. Quedan 13 clips que se pueden juzgar.
   - **Una sola pasada.** Después no se retoca nada: ni parámetros, ni clave, ni reglas. Sólo se repite si un error impide
     terminarla, y se dice. Primero se comprueba que T-306 encendida sin ropa da las mismas 19 correcciones (fotograma,
     identidades y `sure`); si no, se para y vuelve al PO.
@@ -918,9 +921,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ciegas del detector de saques: aquí sólo se usa en la pasada única de (h), por la decisión del usuario del 2026-12-28,
   nunca para ajustar ni con sus marcas de puntos. Nada suyo entra en el repo: ni vídeo, recortes, detecciones, clips,
   clave o respuestas literales, ni nombres.
-  **Si no cabe o no se alcanza.** Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
+  **Si no cabe o no se alcanza.** Si la tarea se parte, (h) va con la parte de decisión.
+  Los umbrales de (a), (b), (e) y (g) no se han probado. Si el TL mide que alguno no es
   alcanzable, vuelve al PO con la cifra; no se ablanda el escenario. Si no cabe en una tarea, el corte es descriptor
-  ((e), (g)) y decisión ((a)–(d), (f), (h)), y la segunda necesita clave de Jira del usuario.
+  ((e), (g)) y decisión ((a)–(d), (f)), y la segunda necesita clave de Jira del usuario.
 - [ ] T-308 — Informe de jugadores claro y completo: nombres reales, sólo tiempo de juego en todos los datos, aviso de lo que no es fiable y buen aspecto en el móvil (deps: T-265, T-305)
   **Alta (PO, 2026-12-28, decisión del usuario en el chat).** Clave de Jira: SCRUM-191. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim` y con pruebas del reproductor. El usuario pidió «meter dentro de esas una tarea
