@@ -313,6 +313,16 @@ def test_testigo_de_sure_tiene_que_seguir_viendose(lost_s, witness):
     assert tracker._witness("P1", float(t[-1])) is witness
 
 
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_sc10_dos_ejecuciones_dan_la_misma_salida(name):
+    for seed in SEEDS:
+        t, _, observed, _ = scenario(name, seed)
+        frames = mix_frames(CAM, t, observed, seed, 2.0)
+        (a, ta), (b, tb) = (run_tracker(frames, team_fix=True) for _ in range(2))
+        assert (a.team_fixes, a.relays, ta.side_changes) == (b.team_fixes, b.relays, tb.side_changes), seed
+        assert same_until(ta, tb, len(t)), seed
+
+
 @pytest.mark.parametrize("bad", [0, -1, 10.1, float("nan"), float("inf")])
 def test_sc12_team_fix_s_no_valido(bad):
     with pytest.raises(ValueError, match="team_fix_s"):

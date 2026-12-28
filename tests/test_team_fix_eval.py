@@ -1,0 +1,95 @@
+"""T-306: opción `--team-fix on` de B-02 y clasificador del partido real (criterio (g)) de `team_fix_eval.py`."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from test_b02 import GIT, _patch_track_ours, _score_args, pt_env, script  # noqa: F401 - `pt_env` es un fixture
+from test_tracking_team_fix import CALIB, CAM, scenario
+
+from padel.bench import b02
+from padel.bench import result as resm
+from padel.types import PLAYER_IDS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_eval():
+    spec = importlib.util.spec_from_file_location("team_fix_eval", ROOT / "scripts" / "experiments" / "team_fix_eval.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ev = _load_eval()
+
+
+def _positions(far: list[str], n_per: int = 30):
+    """Posiciones a 30 fps: cada cadena de `far` son 1 s con la mitad (0 cercana, 1 lejana) de P1..P4."""
+    t = np.arange(n_per * len(far)) / 30
+    pos = {}
+    for i, pid in enumerate(PLAYER_IDS):
+        y = np.repeat([15.0 if block[i] == "1" else 5.0 for block in far], n_per)
+        pos[pid] = np.c_[np.full(len(t), 5.0), y]
+    return t, pos
+
+
+def test_clasificador_segundos_por_estado_y_roturas():
+    # 20 s juntos, 16 s mezclados, 5 s 3-1 (no llega a 15 s: no cuenta), 15 s juntos, 3 s mezclados (no cuenta),
+    # 15 s 3-1, 15 s mezclados (el anterior tramo que cuenta no es «juntos»: no es rotura)
+    t, pos = _positions(["0011"] * 20 + ["0101"] * 16 + ["0001"] * 5 + ["1100"] * 15 + ["0101"] * 3
+                        + ["0001"] * 15 + ["0110"] * 15)
+    r = ev.classify(t, pos)
+    assert r["segundos"] == pytest.approx({"juntos": 35.0, "mezclados": 31.0, "3-1": 15.0, "otro": 0.0})
+    assert r["clasificables"] == pytest.approx(81.0)
+    assert r["roturas"] == 1
+
+
+def test_clasificador_arrastra_la_ultima_posicion_vista_y_espera_a_los_cuatro():
+    t, pos = _positions(["0011"] * 40)
+    pos["P1"][:90] = np.nan  # los primeros 3 s no hay estado
+    pos["P2"][600:900] = np.nan  # 10 s sin verse: cuenta la mitad de la última vista
+    r = ev.classify(t, pos)
+    assert r["segundos"]["juntos"] == pytest.approx(37.0)
+    assert r["clasificables"] == pytest.approx(37.0)
+    assert r["roturas"] == 0
+
+
+def test_b02_team_fix_on_nombra_la_fila_y_anota_sus_cuentas(monkeypatch):
+    assert b02.model_ours(team_fix=True)["name"] == "padel-tracker[team_fix=on]"
+    assert b02.is_ours("padel-tracker[team_fix=on]")
+    assert b02.model_ours() is b02.MODEL_OURS
+    t, _, observed, _ = scenario("a1", 0)
+    frames = ev.mix_frames(CAM, t, observed, 0, 2.0)
+    _patch_track_ours(monkeypatch, CALIB)
+    off = b02.track_ours(None, frames, 0.0)
+    assert set(off.diag["tracker_config"]) == {"swap_geo", "appearance"}
+    assert "team_fixes" not in off.diag and "team_relays" not in off.diag
+    on = b02.track_ours(None, frames, 0.0, tracker_kw={"team_fix": True})
+    assert on.diag["tracker_config"] == {"swap_geo": False, "appearance": False, "team_fix": True}
+    assert on.diag["team_fixes"] >= 1 and on.diag["team_relays"] >= 0
+
+
+def test_b02_score_con_team_fix_on(pt_env, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(resm, "git_info", lambda *a, **k: GIT)
+    out = pt_env.tmp / "res-t306"
+    assert script.main(_score_args(pt_env, out, "--team-fix", "on")) == 0
+    rows = [json.loads(p.read_text()) for p in out.iterdir()]
+    assert len(rows) == 2
+    for r in rows:
+        assert r["model"]["name"] == "padel-tracker[team_fix=on]"
+        assert r["tracker_diag"]["tracker_config"]["team_fix"] is True
+        assert {"team_fixes", "team_relays"} <= set(r["tracker_diag"])
+
+
+def test_b02_score_team_fix_no_admite_swap_geo(pt_env, capsys):  # noqa: F811
+    args = _score_args(pt_env, pt_env.tmp / "res-t306-x", "--team-fix", "on", "--swap-geo", "on")
+    with pytest.raises(SystemExit):
+        script.main(args)
+    assert "not allowed with" in capsys.readouterr().err

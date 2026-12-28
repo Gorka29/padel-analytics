@@ -49,8 +49,11 @@ def is_ours(name: str) -> bool:
     return name == MODEL_OURS["name"] or name.startswith(MODEL_OURS["name"] + "[")
 
 
-def model_ours(swap_geo: bool | None = None) -> dict[str, Any]:
-    """`MODEL_OURS`; con `swap_geo` (T-259) el nombre lleva el brazo: `padel-tracker[swap_geo=on|off]`."""
+def model_ours(swap_geo: bool | None = None, team_fix: bool = False) -> dict[str, Any]:
+    """`MODEL_OURS`; con `swap_geo` (T-259) el nombre lleva el brazo: `padel-tracker[swap_geo=on|off]`; con `team_fix`
+    (T-306) es `padel-tracker[team_fix=on]` (no se combinan)."""
+    if team_fix:
+        return {**MODEL_OURS, "name": f"{MODEL_OURS['name']}[team_fix=on]"}
     if swap_geo is None:
         return MODEL_OURS
     return {**MODEL_OURS, "name": f"{MODEL_OURS['name']}[swap_geo={'on' if swap_geo else 'off'}]"}
@@ -133,6 +136,9 @@ def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
             "swaps": len(tracker.swaps),
             "side_changes": [{"frame": c.frame, "team": c.team, "new_side": c.new_side}
                              for c in final.side_changes]}
+    if tracker.team_fix:  # claves nuevas sólo encendida (T-306): apagada, el diagnóstico es el de siempre
+        diag["tracker_config"]["team_fix"] = True
+        diag.update(team_fixes=len(tracker.team_fixes), team_relays=len(tracker.relays))
     diag.update(_lens_diag(clip, prep))
     return Pred(ids, xy, diag)
 
