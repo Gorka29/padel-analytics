@@ -1,6 +1,9 @@
 """T-306: deshacer la mezcla de las dos parejas (`team_fix`). Oráculo: origen de cada detección en `padel.sim`.
 
 Semillas 0–19 (desarrollo); las 20–39 son la reserva de QA y ningún test las usa.
+
+Las ejecuciones que comparten varios tests (`run_on`, `off_on`) se guardan por trabajador de pytest, y el fixture de
+módulo `case` hace que pytest ponga seguidos los tests de un mismo escenario y ruido.
 """
 
 from __future__ import annotations
@@ -27,8 +30,8 @@ from test_tracking_players import SIDE_CHANGE_LANES, _side_change_scenario
 
 from padel.court import CourtCalibration
 from padel.sim import Camera
-from padel.tracking.players import PlayerTracker, TeamRelay, _side_change_step, track_players
-from padel.types import PLAYER_IDS, partner_of, team_of
+from padel.tracking.players import PlayerTracker, TeamFix, _side_change_step, track_players
+from padel.types import PLAYER_IDS, team_of
 
 CAM = Camera.default()
 CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
@@ -53,12 +56,19 @@ def run_tracker(frames, **kw):
     return tracker, tracker.result()
 
 
+@functools.cache
 def run_on(name: str, seed: int, noise: float, fps: float = 30.0):
-    """Un escenario con `team_fix=True`: `(t, meta, frames, tracker, track, origin)`."""
+    """Un escenario con `team_fix=True`: `(t, meta, frames, tracker, track, origin)`. Compartido: no modificar."""
     t, _, observed, meta = scenario(name, seed, fps)
     frames = mix_frames(CAM, t, observed, seed, noise)
     tracker, track = run_tracker(frames, team_fix=True)
     return t, meta, frames, tracker, track, origin_frames(track, frames)
+
+
+@functools.cache
+def off_on(name: str, seed: int, noise: float):
+    """La salida con el valor por defecto sobre las mismas detecciones que `run_on`. Compartida: no modificar."""
+    return track_players(CALIB, run_on(name, seed, noise)[2])
 
 
 def scores(name: str, seed: int, noise: float, fps: float = 30.0) -> dict:
@@ -73,33 +83,91 @@ def same_until(a, b, n: int) -> bool:
 
 
 def frontier(tracker) -> int | None:
-    """Primer fotograma que puede diferir de `main`: el menor entre `relays[].frame` y `team_fixes[].cut_frame`."""
-    marks = [r.frame for r in tracker.relays] + [f.cut_frame for f in tracker.team_fixes]
-    return min(marks) if marks else None
+    """Primer fotograma que puede diferir de `main`: el menor `team_fixes[].cut_frame`."""
+    return min((f.cut_frame for f in tracker.team_fixes), default=None)
 
 
-# ------------------------------------------------------------------------------ SC2, SC5: mezcla deshecha
+# ----------------------------------------------------------------- SC1–SC5, SC8, SC10: los escenarios de la mezcla
 
 
-@pytest.mark.parametrize("noise", NOISES)
-def test_sc2_a2_los_companeros_acaban_juntos(noise):
-    apart = [s for s in SEEDS if scores("a2", s, noise)["apart"]]
-    assert not apart, f"semillas con compañeros separados: {apart}"
+@pytest.fixture(scope="module", params=[(n, noise) for n in SCENARIOS for noise in NOISES],
+                ids=lambda c: f"{c[0]}-{c[1]:g}px")
+def case(request) -> tuple[str, float]:
+    return request.param
 
 
-@pytest.mark.parametrize("noise", NOISES)
-@pytest.mark.parametrize("name", SCENARIOS)
-def test_sc5_identica_a_apagada_antes_de_la_frontera(name, noise):
+# (métrica por semilla que debe ser 0, semillas que la cumplen como mínimo)
+CRITERION = {
+    ("a1", 0.0): ("other_team", 19),  # SC1, criterio (a1): ≥ 19/20
+    # NO es el criterio: (a1) pide ≥ 18/20 a 2 px y se miden 17/20 (T-306 [~]). Sólo impide que empeore.
+    ("a1", 2.0): ("other_team", 17),
+    ("a2", 0.0): ("apart", 20),  # SC2
+    ("a2", 2.0): ("apart", 20),
+    ("b", 0.0): ("wrong", 20),  # SC3
+    ("b", 2.0): ("wrong", 20),
+}
+
+
+def test_sc1_sc2_sc3_criterio(case):
+    name, noise = case
+    key, least = CRITERION[case]
+    per_seed = [scores(name, s, noise) for s in SEEDS]
+    fails = [s for s, r in zip(SEEDS, per_seed) if r[key]]
+    assert len(SEEDS) - len(fails) >= least, f"fallan las semillas {fails}"
+    assert [r["missing"] for r in per_seed] == [0] * len(SEEDS)  # no se cumple por dejar identidades sin detección
+
+
+def test_sc5_identica_a_apagada_antes_de_la_frontera(case):
+    name, noise = case
     corrected = 0
     for seed in SEEDS:
-        t, _, frames, tracker, track, _ = run_on(name, seed, noise)
-        off = track_players(CALIB, frames)
+        t, _, _, tracker, track, _ = run_on(name, seed, noise)
+        off = off_on(name, seed, noise)
         k = frontier(tracker)
-        assert same_until(off, track, len(t) if k is None else k)
+        assert same_until(off, track, len(t) if k is None else k), seed
         if k is None:
-            assert off.side_changes == track.side_changes
+            assert off.side_changes == track.side_changes, seed
         corrected += bool(tracker.team_fixes)
     assert corrected, "ninguna semilla ejercita la corrección"
+
+
+def test_sc10_dos_ejecuciones_dan_la_misma_salida(case):
+    name, noise = case
+    for seed in SEEDS:
+        t, _, frames, a, ta, _ = run_on(name, seed, noise)
+        b, tb = run_tracker(frames, team_fix=True)  # segunda ejecución de verdad
+        assert (a.team_fixes, ta.side_changes) == (b.team_fixes, tb.side_changes), seed
+        assert same_until(ta, tb, len(t)), seed
+
+
+CHANGED_SIDES = [("T1", "far"), ("T2", "near")]
+
+
+def test_sc4_y_sc8_el_fallo_existe_y_los_cambios_de_lado_salen_bien(case):
+    """SC4 (2 px): sin `team_fix` los escenarios acaban mezclados. SC8 (a1): en las semillas que cumplen, un cambio de
+    lado por pareja con su mitad correcta."""
+    name, noise = case
+    if noise == 2.0:
+        mixed = 0
+        for seed in SEEDS:
+            t, _, frames, _, _, _ = run_on(name, seed, noise)
+            mixed += ends_mixed(t, origin_frames(off_on(name, seed, noise), frames))
+        assert mixed >= 5, f"{name}: {mixed}/20"
+    if name == "a1":
+        ok = [s for s in SEEDS if not scores(name, s, noise)["other_team"]]
+        for seed in ok:
+            changes = run_on(name, seed, noise)[4].side_changes
+            assert sorted((c.team, c.new_side) for c in changes) == CHANGED_SIDES, seed
+        assert len(ok) >= 17
+
+
+@pytest.mark.parametrize("noise", NOISES)
+@pytest.mark.parametrize("name", ["a1", "b"])
+@pytest.mark.parametrize("fps", [15.0, 25.0])
+def test_sc8_a_15_y_25_fps(name, noise, fps):
+    key = "other_team" if name == "a1" else "wrong"
+    fails = [s for s in range(5) if scores(name, s, noise, fps)[key]]
+    assert not fails, f"fallan las semillas {fails}"
 
 
 # ------------------------------------------------------------------------------ SC6: jugadas legítimas
@@ -113,7 +181,7 @@ def test_sc6_jugadas_legitimas_sin_tocar_nada(kind, noise):
         frames = mix_frames(CAM, t, observed, seed, noise)
         tracker, on = run_tracker(frames, team_fix=True)
         off = track_players(CALIB, frames)
-        assert (tracker.team_fixes, tracker.relays) == ([], []), seed
+        assert tracker.team_fixes == [], seed
         assert same_until(off, on, len(t)) and off.side_changes == on.side_changes, seed
 
 
@@ -123,27 +191,128 @@ def test_sc6_cambio_de_lado_que_main_ya_sigue(lanes):
     frames = detections(CAM, t, truth)
     tracker, on = run_tracker(frames, team_fix=True)
     off = track_players(CALIB, frames)
-    assert (tracker.team_fixes, tracker.relays) == ([], [])
+    assert tracker.team_fixes == []
     assert same_until(off, on, len(t)) and off.side_changes == on.side_changes
 
 
-# ------------------------------------------------------------------------------ SC1, SC3, SC12: relevo y anotaciones
+# ------------------------------------------------------------- encendida no cambia ninguna asignación (sin relevo)
+
+QUIET = {"P1": (3.0, 6.0), "P2": (7.0, 6.0), "P3": (3.0, 14.0), "P4": (7.0, 14.0)}
 
 
-@pytest.mark.parametrize(("noise", "least"), [
-    (0.0, 19),  # criterio (a1): ≥ 19/20
-    # NO es el criterio: (a1) pide ≥ 18/20 a 2 px y se miden 17/20 (T-306 [~]). Sólo impide que empeore.
-    (2.0, 17),
+@pytest.mark.parametrize(("first", "second", "y", "sep"), [
+    ("P3", "P4", 16.0, 0.8), ("P3", "P4", 16.0, 1.0), ("P3", "P4", 17.0, 0.8), ("P3", "P4", 17.0, 1.0),
+    ("P1", "P2", 6.0, 0.6),
 ])
-def test_sc1_a1_nadie_en_la_otra_pareja(noise, least):
-    fails = [s for s in SEEDS if scores("a1", s, noise)["other_team"]]
-    assert len(SEEDS) - len(fails) >= least, f"fallan las semillas {fails}"
+def test_companeros_quietos_y_juntos_salen_igual_que_apagada(first, second, y, sep):
+    """Uno reaparece justo cuando el otro, pegado a él, pierde un fotograma: nada que corregir, y encendida no puede
+    dar la detección a quien no se la da el tracker por defecto (así se cruzaban para siempre)."""
+    t = np.arange(240) / 30
+    pos = {**QUIET, first: (5.0 - sep / 2, y), second: (5.0 + sep / 2, y)}
+    observed = {p: np.tile(v, (len(t), 1)) for p, v in pos.items()}
+    observed[first][60:90] = np.nan
+    observed[second][90] = np.nan
+    for seed in range(10):
+        frames = mix_frames(CAM, t, observed, seed, 2.0)
+        tracker, on = run_tracker(frames, team_fix=True)
+        off = track_players(CALIB, frames)
+        assert tracker.team_fixes == [], seed
+        assert same_until(off, on, len(t)) and off.side_changes == on.side_changes, seed
 
 
-@pytest.mark.parametrize("noise", NOISES)
-def test_sc3_b_sin_ninguna_identidad_equivocada(noise):
-    wrong = [s for s in SEEDS if scores("b", s, noise)["wrong"]]
-    assert not wrong, f"semillas con identidades equivocadas: {wrong}"
+# ------------------------------------------------------------------------- escenas a mano: corte, par elegido, sure
+
+# P2 (cerca) pasa a la mitad lejana y P3 (lejos) a la cercana mientras no se ven; P1 y P4 no se mueven
+HAND_START = {"P1": (2.0, 6.0), "P2": (7.0, 8.0), "P3": (3.0, 12.0), "P4": (8.0, 14.0)}
+HAND_END = {"P2": (7.0, 12.0), "P3": (3.0, 8.0)}
+
+
+def _hand_scene(gaps: dict[str, list[tuple[int, int]]], n: int = 300):
+    """`gaps[pid]`: tramos `[desde, hasta)` sin detección. P2 y P3 cambian de sitio en su último hueco."""
+    t = np.arange(n) / 30
+    truth = {p: np.tile(v, (n, 1)) for p, v in HAND_START.items()}
+    for pid, end in HAND_END.items():
+        truth[pid][gaps[pid][-1][0]:] = end
+    for pid, spans in gaps.items():
+        for a, b in spans:
+            truth[pid][a:b] = np.nan
+    return t, truth
+
+
+@pytest.mark.parametrize(("gaps", "cut"), [
+    # solape: la primera de las dos reapariciones
+    ({"P2": [(60, 90)], "P3": [(75, 105)]}, 90),
+    # dos solapes: cuenta el último
+    ({"P2": [(30, 45), (60, 90)], "P3": [(35, 50), (75, 105)]}, 90),
+    # sin solape: la última reaparición
+    ({"P2": [(45, 75)], "P3": [(90, 120)]}, 120),
+], ids=["solape", "dos-solapes", "sin-solape"])
+def test_corte_y_sure_con_un_solo_candidato(gaps, cut):
+    t, truth = _hand_scene(gaps)
+    tracker, _ = run_tracker(detections(CAM, t, truth), team_fix=True)
+    decided = max(spans[-1][1] for spans in gaps.values()) + 150  # 5 s de reparto mezclado
+    # sure=True: un solo candidato y P1 y P4 se han visto siempre, lejos de sus rivales
+    assert tracker.team_fixes == [TeamFix(decided, cut, ("P2", "P3"), True)]
+
+
+def test_con_dos_candidatos_se_supone_cambio_de_lado():
+    """Las cuatro con hueco: T1 estaba confirmada en la mitad cercana, así que se intercambian el T1 que ahora está
+    cerca (P1) y el T2 que ahora está lejos (P4), aunque los movidos fueron P2 y P3."""
+    gaps = {"P1": [(30, 45)], "P2": [(60, 90)], "P3": [(75, 105)], "P4": [(135, 150)]}
+    t, truth = _hand_scene(gaps)
+    tracker, _ = run_tracker(detections(CAM, t, truth), team_fix=True)
+    assert tracker.team_fixes == [TeamFix(255, 150, ("P1", "P4"), False)]
+
+
+def test_al_corregir_se_cierra_el_episodio_abierto():
+    """P1 y P2 acaban a 0,8 m, cada uno a un lado de la red, con su episodio abierto cuando se corrige P2 ↔ P3."""
+    t, truth = _hand_scene({"P2": [(60, 90)], "P3": [(75, 105)]})
+    walk = np.clip((np.arange(len(t)) - 130) / 90, 0.0, 1.0)[:, None]
+    for pid, dst in (("P1", (6.0, 9.4)), ("P2", (6.0, 10.2))):
+        seen = np.isfinite(truth[pid][:, 0]) & (np.arange(len(t)) >= 130)
+        src = truth[pid][130].copy()
+        truth[pid][seen] = src + walk[seen] * (np.array(dst) - src)
+    frames = detections(CAM, t, truth)
+    live = PlayerTracker(CALIB, team_fix=True, swap_geo=True)
+    for fd in frames[:255]:
+        live.update(fd)
+    assert list(live._episodes) == ["T1"] and live.team_fixes == []
+    live.update(frames[255])
+    assert [f.pids for f in live.team_fixes] == [("P2", "P3")]
+    assert live._episodes == {}
+
+
+@pytest.mark.parametrize(("duration", "hidden", "witness"), [
+    (3.0, (2.8, 3.0), True),  # deja de verse hace 0,2 s
+    (3.0, (2.6, 3.0), False),  # hace 0,4 s
+    (25.2, (0.0, 0.0), True),  # visto durante toda la ventana
+    (25.2, (1.0, 25.0), False),  # ausente casi toda la ventana: el hueco cruza su borde
+])
+def test_testigo_de_sure_tiene_que_verse_en_toda_la_ventana(duration, hidden, witness):
+    t = np.arange(round(duration * 30)) / 30
+    truth = {p: np.tile(v, (len(t), 1)) for p, v in QUIET.items()}
+    truth["P1"][(t >= hidden[0] - 1e-9) & (t < hidden[1] - 1e-9)] = np.nan
+    tracker, _ = run_tracker(detections(CAM, t, truth), team_fix=True)
+    assert tracker._witness("P1", float(t[-1])) is witness
+
+
+def test_limite_declarado_hueco_reciente_en_las_cuatro_sin_cambio_de_lado():
+    """(b), semilla 5, 2 px, más un hueco de 0,4 s en cada uno de los dos que se veían siempre: hay dos candidatos, se
+    supone un cambio de lado que no lo hubo y las cuatro identidades acaban en la otra pareja."""
+    t, _, observed, meta = scenario("b", 5)
+    seen = {p: v.copy() for p, v in observed.items()}
+    visible = [p for p in PLAYER_IDS if p not in meta["lost"]]
+    for pid, after in zip(visible, (0.5, 1.1)):
+        start = meta["t_last"] + after
+        seen[pid][(t >= start) & (t < start + 0.4)] = np.nan
+    frames = mix_frames(CAM, t, seen, 5, 2.0)
+    tracker, track = run_tracker(frames, team_fix=True)
+    assert [f.sure for f in tracker.team_fixes] == [False]
+    origin = origin_frames(track, frames)
+    assert [int(origin[p][-1]) // 2 for p in PLAYER_IDS] == [1, 1, 0, 0]
+
+
+# ---------------------------------------------------------------------------------- SC9, SC12: estado y anotaciones
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -151,8 +320,6 @@ def test_sc12_cada_anotacion_casa_con_la_salida(name):
     checked = 0
     for seed in SEEDS:
         _, _, frames, tracker, _, _ = run_on(name, seed, 2.0)
-        for r in tracker.relays:
-            assert partner_of(r.from_pid) == r.to_pid
         if not tracker.team_fixes:
             continue
         fix = tracker.team_fixes[0]
@@ -175,82 +342,65 @@ def test_sc12_cada_anotacion_casa_con_la_salida(name):
     assert checked
 
 
-def _far_partner_scene(jump_m: float):
-    """P3 deja de verse a los 2 s; a los 4 s P4, visto siempre, da un salto lateral de `jump_m` en un fotograma."""
-    t = np.arange(150) / 30
-    pos = {"P1": (3.0, 6.0), "P2": (7.0, 6.0), "P3": (4.0, 17.0), "P4": (7.0, 17.0)}
-    truth = {p: np.tile(v, (len(t), 1)) for p, v in pos.items()}
-    truth["P3"][60:] = np.nan
-    truth["P4"][120, 0] += jump_m
-    return detections(CAM, t, truth, tag_origin=True)
-
-
-def test_relevo_el_salto_se_lo_queda_el_companero_que_se_veia():
-    frames = _far_partner_scene(1.0)
-    off = track_players(CALIB, frames)
-    assert np.isfinite(off.positions["P3"][120]).all()  # sin `team_fix` se lo queda el perdido
-    assert np.isnan(off.positions["P4"][120]).all()
-    tracker, on = run_tracker(frames, team_fix=True)
-    assert tracker.relays == [TeamRelay(120, "P3", "P4"), TeamRelay(121, "P3", "P4")]  # el salto y la vuelta
-    assert np.isnan(on.positions["P3"][120]).all()
-    np.testing.assert_allclose(on.positions["P4"][120], (8.0, 17.0), atol=0.05)
-
-
-def test_sin_relevo_si_el_companero_no_se_vio_en_todo_el_ultimo_medio_segundo():
-    frames = _far_partner_scene(1.0)
-    frames[110].players = [d for d in frames[110].players if d.track_id != 3]  # P4 un fotograma sin verse
-    tracker, _ = run_tracker(frames, team_fix=True)
-    assert tracker.relays == []
-
-
-# ------------------------------------------------------------------------------ SC8, SC9: estado tras corregir
-
-CHANGED_SIDES = [("T1", "far"), ("T2", "near")]
-
-
-@pytest.mark.parametrize("noise", NOISES)
-def test_sc8_side_changes_trae_un_cambio_por_pareja(noise):
-    ok = 0
-    for seed in SEEDS:
-        t, meta, _, _, track, origin = run_on("a1", seed, noise)
-        if mix_scores(t, origin, meta["t_last"] + 1.0)["other_team"]:
-            continue
-        assert sorted((c.team, c.new_side) for c in track.side_changes) == CHANGED_SIDES, seed
-        ok += 1
-    assert ok >= 17
-
-
-@pytest.mark.parametrize("noise", NOISES)
-@pytest.mark.parametrize("name", ["a1", "b"])
-@pytest.mark.parametrize("fps", [15.0, 25.0])
-def test_sc8_a_15_y_25_fps(name, noise, fps):
-    key = "other_team" if name == "a1" else "wrong"
-    fails = [s for s in range(5) if scores(name, s, noise, fps)[key]]
-    assert not fails, f"fallan las semillas {fails}"
-
-
-def _replayed_side_changes(track, min_s: float = 5.0) -> list:
-    """Repasa toda la historia corregida desde el principio con la regla de cambio de lado."""
+def _replayed_state(track, upto: int, min_s: float = 5.0):
+    """Estado de cambio de lado antes del fotograma `upto`, repasando la historia corregida desde el principio:
+    `(team_side, pending_side, cambios, última y)`."""
     team_side, pending, changes = {"T1": "near", "T2": "far"}, {}, []
     y = {p: float(track.positions[p][0, 1]) for p in PLAYER_IDS}
-    for k in range(1, len(track.times)):
+    for k in range(1, upto):
         for p in PLAYER_IDS:
             if np.isfinite(track.positions[p][k, 1]):
                 y[p] = float(track.positions[p][k, 1])
         _side_change_step(float(track.times[k]), int(track.frames[k]), y, team_side, pending, changes, min_s)
-    return changes
+    return team_side, pending, changes, y
+
+
+def _descriptor_frames(name: str, seed: int):
+    t, _, observed, _ = scenario(name, seed)
+    frames = detections(CAM, t, observed, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "ruidosos", seed, 4)
+    return add_ankle_noise(frames, 2.0, seed)
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_las_copias_posteriores_al_corte_quedan_al_dia(name):
+    """Tras corregir, ninguna copia posterior al corte guarda prototipos o estado de cambio de lado de antes de la
+    corrección: una segunda corrección no puede restaurarlos."""
+    checked, stale = 0, []
+    for seed in SEEDS:
+        live = PlayerTracker(CALIB, team_fix=True, appearance=True)
+        done = 0
+        for fd in _descriptor_frames(name, seed):
+            live.update(fd)
+            if len(live.team_fixes) == done:
+                continue
+            done = len(live.team_fixes)
+            fix = live.team_fixes[-1]
+            cut = fix.cut_frame  # en los escenarios el número de fotograma es el índice
+            used = [s for s in live._snapshots if s.k <= cut][-1]
+            track = live.result()
+            for s in live._snapshots:
+                if s.k <= cut:
+                    continue
+                checked += 1
+                for pid in fix.pids:
+                    (emb, n), (want, want_n) = s.protos[pid], used.protos[pid]
+                    if n != want_n or not np.array_equal(emb, want):
+                        stale.append((seed, s.k, pid, "prototipo"))
+                team_side, pending, changes, y = _replayed_state(track, s.k)
+                if (s.team_side, s.pending_side, s.n_side_changes, s.last_y) != (team_side, pending, len(changes), y):
+                    stale.append((seed, s.k, "lado"))
+    assert not stale, f"{len(stale)} obsoletas, p. ej. {stale[:5]}"
+    assert checked, "ninguna copia posterior a un corte"
 
 
 @pytest.mark.parametrize("swap_geo", [False, True])
-def test_sc9_prototipos_episodios_y_cambios_de_lado_tras_corregir(swap_geo):
+def test_sc9_prototipos_y_cambios_de_lado_tras_corregir(swap_geo):
     kw = {"team_fix": True, "appearance": True, "swap_geo": swap_geo}
     checked = 0
     for seed in SEEDS:
         for name in ("a1", "a2"):
-            t, _, observed, _ = scenario(name, seed)
-            frames = detections(CAM, t, observed, shuffle_seed=seed, tag_origin=True)
-            add_descriptors(frames, "ruidosos", seed, 4)
-            add_ankle_noise(frames, 2.0, seed)
+            frames = _descriptor_frames(name, seed)
             probe, _ = run_tracker(frames, **kw)
             if not probe.team_fixes:
                 continue
@@ -266,8 +416,8 @@ def test_sc9_prototipos_episodios_y_cambios_de_lado_tras_corregir(swap_geo):
                 emb, n = copies[used][pid]
                 assert live.tracks[pid].n_emb == n
                 np.testing.assert_array_equal(live.tracks[pid].embedding, emb)
-            assert live._episodes == {}
-            assert live.side_changes == _replayed_side_changes(live.result())
+            track = live.result()
+            assert live.side_changes == _replayed_state(track, len(track.times))[2]
             checked += 1
             if checked >= 4:
                 return
@@ -303,26 +453,6 @@ def test_limite_declarado_dos_rivales_con_hueco_al_otro_lado_se_corrige_mal():
     assert mix_scores(t[: len(frames)], origin_frames(track, frames), 0.0)["other_team"] > 0
 
 
-@pytest.mark.parametrize(("lost_s", "witness"), [(0.2, True), (0.4, False)])
-def test_testigo_de_sure_tiene_que_seguir_viendose(lost_s, witness):
-    t = np.arange(90) / 30
-    pos = {"P1": (3.0, 6.0), "P2": (7.0, 6.0), "P3": (3.0, 14.0), "P4": (7.0, 14.0)}
-    truth = {p: np.tile(v, (len(t), 1)) for p, v in pos.items()}
-    truth["P1"][t >= t[-1] - lost_s + 1e-9] = np.nan
-    tracker, _ = run_tracker(detections(CAM, t, truth), team_fix=True)
-    assert tracker._witness("P1", float(t[-1])) is witness
-
-
-@pytest.mark.parametrize("name", SCENARIOS)
-def test_sc10_dos_ejecuciones_dan_la_misma_salida(name):
-    for seed in SEEDS:
-        t, _, observed, _ = scenario(name, seed)
-        frames = mix_frames(CAM, t, observed, seed, 2.0)
-        (a, ta), (b, tb) = (run_tracker(frames, team_fix=True) for _ in range(2))
-        assert (a.team_fixes, a.relays, ta.side_changes) == (b.team_fixes, b.relays, tb.side_changes), seed
-        assert same_until(ta, tb, len(t)), seed
-
-
 @pytest.mark.parametrize("bad", [0, -1, 10.1, float("nan"), float("inf")])
 def test_sc12_team_fix_s_no_valido(bad):
     with pytest.raises(ValueError, match="team_fix_s"):
@@ -333,7 +463,7 @@ def test_apagada_por_defecto_no_guarda_nada():
     t, _, observed, _ = scenario("a1", 0)
     tracker, _ = run_tracker(mix_frames(CAM, t, observed, 0, 2.0))
     assert not tracker.team_fix
-    assert (tracker.team_fixes, tracker.relays, tracker._snapshots, tracker._half) == ([], [], [], {})
+    assert (tracker.team_fixes, tracker._snapshots, tracker._half) == ([], [], {})
 
 
 # ------------------------------------------------------------------------------------------------ generadores
@@ -386,16 +516,3 @@ def test_legit_visit_cumple_sus_condiciones(kind):
         for p in movers:
             away = (truth[p][:, 1] > 10) if truth[p][0, 1] < 10 else (truth[p][:, 1] < 10)
             assert away.sum() / 30 == pytest.approx(away_s, abs=0.1)
-
-
-# ------------------------------------------------------------------------------------------ SC4: el fallo existe
-
-
-@pytest.mark.parametrize("name", SCENARIOS)
-def test_sc4_sin_team_fix_acaban_mezcladas(name):
-    mixed = 0
-    for seed in SEEDS:
-        t, _, observed, _ = scenario(name, seed)
-        frames = mix_frames(CAM, t, observed, seed, 2.0)
-        mixed += ends_mixed(t, origin_frames(track_players(CALIB, frames), frames))
-    assert mixed >= 5, f"{name}: {mixed}/20"

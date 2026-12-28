@@ -138,7 +138,7 @@ def track_ours(clip: pt100.Pt100Clip, frames: list[FrameDetections], b_y: float,
                              for c in final.side_changes]}
     if tracker.team_fix:  # claves nuevas sólo encendida (T-306): apagada, el diagnóstico es el de siempre
         diag["tracker_config"]["team_fix"] = True
-        diag.update(team_fixes=len(tracker.team_fixes), team_relays=len(tracker.relays))
+        diag["team_fixes"] = len(tracker.team_fixes)
     diag.update(_lens_diag(clip, prep))
     return Pred(ids, xy, diag)
 

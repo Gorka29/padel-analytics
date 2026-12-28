@@ -542,7 +542,8 @@ def origin_frames(track, frames) -> dict[str, np.ndarray]:
             bb = track.bboxes[pid][k]
             if np.isnan(bb).any():
                 continue
-            hits = [d for d in fd.players if np.allclose(d.bbox, bb, rtol=0, atol=1e-9)]
+            box = bb.tolist()  # comparación en Python puro: `np.allclose` era la mitad del coste de esta función
+            hits = [d for d in fd.players if all(abs(a - b) <= 1e-9 for a, b in zip(d.bbox, box, strict=True))]
             if len(hits) == 1 and hits[0].track_id is not None:
                 out[pid][k] = hits[0].track_id
     return out

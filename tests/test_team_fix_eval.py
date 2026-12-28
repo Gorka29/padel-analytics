@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
+from test_analyze import write_scene
 from test_b02 import GIT, _patch_track_ours, _score_args, pt_env, script  # noqa: F401 - `pt_env` es un fixture
 from test_tracking_team_fix import CALIB, CAM, scenario
 
 from padel.bench import b02
 from padel.bench import result as resm
+from padel.tracking.players import TeamFix
 from padel.types import PLAYER_IDS
 
 ROOT = Path(__file__).resolve().parents[1]
+CAVEAT = "«juntos» no prueba qué pareja es cuál; con sure=False puede ser la contraria"
 
 
 def _load_eval():
@@ -61,6 +65,23 @@ def test_clasificador_arrastra_la_ultima_posicion_vista_y_espera_a_los_cuatro():
     assert r["roturas"] == 0
 
 
+def test_real_cuenta_aparte_las_correcciones_que_solo_se_suponen():
+    fixes = [TeamFix(10, 5, ("P1", "P3"), sure) for sure in (True, False, False)]
+    assert ev.fix_lines(fixes) == ["correcciones 3: sure=True 1, sure=False 2", CAVEAT]
+
+
+def test_real_imprime_sure_false_aparte(tmp_path, capsys):
+    t, _, observed, _ = scenario("a1", 0)
+    det, calib = write_scene(tmp_path, ev.mix_frames(CAM, t, observed, 0, 2.0), cam=CAM, name="a1")
+    ev.cmd_real(det, calib)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("apagada: ") and lines[1].startswith("encendida: ")
+    n, yes, no = map(int, re.fullmatch(r"correcciones (\d+): sure=True (\d+), sure=False (\d+)", lines[2]).groups())
+    assert n >= 1 and yes + no == n
+    assert lines[3:] == [CAVEAT]
+    assert str(tmp_path) not in "\n".join(lines)
+
+
 def test_b02_team_fix_on_nombra_la_fila_y_anota_sus_cuentas(monkeypatch):
     assert b02.model_ours(team_fix=True)["name"] == "padel-tracker[team_fix=on]"
     assert b02.is_ours("padel-tracker[team_fix=on]")
@@ -70,10 +91,10 @@ def test_b02_team_fix_on_nombra_la_fila_y_anota_sus_cuentas(monkeypatch):
     _patch_track_ours(monkeypatch, CALIB)
     off = b02.track_ours(None, frames, 0.0)
     assert set(off.diag["tracker_config"]) == {"swap_geo", "appearance"}
-    assert "team_fixes" not in off.diag and "team_relays" not in off.diag
+    assert "team_fixes" not in off.diag
     on = b02.track_ours(None, frames, 0.0, tracker_kw={"team_fix": True})
     assert on.diag["tracker_config"] == {"swap_geo": False, "appearance": False, "team_fix": True}
-    assert on.diag["team_fixes"] >= 1 and on.diag["team_relays"] >= 0
+    assert on.diag["team_fixes"] >= 1
 
 
 def test_b02_score_con_team_fix_on(pt_env, monkeypatch):  # noqa: F811
@@ -85,7 +106,7 @@ def test_b02_score_con_team_fix_on(pt_env, monkeypatch):  # noqa: F811
     for r in rows:
         assert r["model"]["name"] == "padel-tracker[team_fix=on]"
         assert r["tracker_diag"]["tracker_config"]["team_fix"] is True
-        assert {"team_fixes", "team_relays"} <= set(r["tracker_diag"])
+        assert "team_fixes" in r["tracker_diag"]
 
 
 def test_b02_score_team_fix_no_admite_swap_geo(pt_env, capsys):  # noqa: F811

@@ -77,7 +77,7 @@ def evaluate(job) -> dict:
     ok = {"a1": s["other_team"] == 0, "a2": s["apart"] == 0, "b": s["wrong"] == 0}[name]
     return {"job": job, "ok": ok, "mixed": ends_mixed(t, o), "pair": s["other_team"] == 0, "four": s["wrong"] == 0,
             "fixes": len(tracker.team_fixes), "sure": sum(f.sure for f in tracker.team_fixes),
-            "false_sure": int(false_sure), "relays": len(tracker.relays), "missing": s["missing"],
+            "false_sure": int(false_sure), "missing": s["missing"],
             "frames": s["frames"], "end": end, "side_changes": [(c.team, c.new_side) for c in track.side_changes]}
 
 
@@ -92,8 +92,7 @@ def legit(job) -> dict:
     a, b = on.result(), off.result()
     same = all(np.array_equal(a.positions[p], b.positions[p], equal_nan=True)
                and np.array_equal(a.bboxes[p], b.bboxes[p], equal_nan=True) for p in PLAYER_IDS)
-    return {"job": job, "fixes": len(on.team_fixes), "relays": len(on.relays),
-            "same": same and a.side_changes == b.side_changes}
+    return {"job": job, "fixes": len(on.team_fixes), "same": same and a.side_changes == b.side_changes}
 
 
 def cmd_scenarios(seeds: range, fps_seeds: range | None, with_legit: bool) -> None:
@@ -112,8 +111,8 @@ def cmd_scenarios(seeds: range, fps_seeds: range | None, with_legit: bool) -> No
             print(f"{n} {noise:g} px: cumplen {sum(x['ok'] for x in r)}/{len(r)} (fallan {fails}) | acaban mezcladas "
                   f"{sum(x['mixed'] for x in r)} | pareja correcta {sum(x['pair'] for x in r)} | los cuatro "
                   f"{sum(x['four'] for x in r)} | correcciones {sum(x['fixes'] for x in r)} (sure "
-                  f"{sum(x['sure'] for x in r)}, falsas {sum(x['false_sure'] for x in r)}) | relevos "
-                  f"{sum(x['relays'] for x in r)} | sin detección {sum(x['missing'] for x in r)} de "
+                  f"{sum(x['sure'] for x in r)}, falsas {sum(x['false_sure'] for x in r)}) | sin detección "
+                  f"{sum(x['missing'] for x in r)} de "
                   f"{4 * sum(x['frames'] for x in r)}")
     print("por semilla (1 = cumple):")
     for n in ("a1", "a2", "b"):
@@ -129,8 +128,8 @@ def cmd_scenarios(seeds: range, fps_seeds: range | None, with_legit: bool) -> No
     for kind in LEGIT_KINDS if with_legit else ():
         for noise in NOISES:
             r = [x for x in legit_res if x["job"][0] == kind and x["job"][2] == noise]
-            print(f"{kind} {noise:g} px: correcciones {sum(x['fixes'] for x in r)}, relevos "
-                  f"{sum(x['relays'] for x in r)}, salida idéntica {sum(x['same'] for x in r)}/{len(r)}")
+            print(f"{kind} {noise:g} px: correcciones {sum(x['fixes'] for x in r)}, salida idéntica "
+                  f"{sum(x['same'] for x in r)}/{len(r)}")
 
 
 def _main_tracker():
@@ -214,6 +213,13 @@ def classify(times: np.ndarray, positions: dict[str, np.ndarray], min_run_s: flo
     return {"segundos": out, "clasificables": sum(out.values()), "roturas": breaks}
 
 
+def fix_lines(fixes) -> list[str]:
+    """Resumen de las correcciones de `real`: las que sólo se suponen (`sure=False`) van aparte."""
+    sure = sum(f.sure for f in fixes)
+    return [f"correcciones {len(fixes)}: sure=True {sure}, sure=False {len(fixes) - sure}",
+            "«juntos» no prueba qué pareja es cuál; con sure=False puede ser la contraria"]
+
+
 def cmd_real(detections: Path, calib_path: Path) -> None:
     from padel.analyze import default_params, params_from_json
     from padel.detections_io import read_detection_columns
@@ -231,9 +237,9 @@ def cmd_real(detections: Path, calib_path: Path) -> None:
         track = tracker.result()
         r = classify(track.times, track.positions)
         print(f"{label}: " + ", ".join(f"{k} {v:.0f} s" for k, v in r["segundos"].items())
-              + f", clasificables {r['clasificables']:.0f} s, roturas {r['roturas']}"
-              + (f" | correcciones {len(tracker.team_fixes)} (sure {sum(f.sure for f in tracker.team_fixes)}), "
-                 f"relevos {len(tracker.relays)}" if on else ""))
+              + f", clasificables {r['clasificables']:.0f} s, roturas {r['roturas']}")
+        if on:
+            print("\n".join(fix_lines(tracker.team_fixes)))
 
 
 def main(argv: list[str] | None = None) -> None:
