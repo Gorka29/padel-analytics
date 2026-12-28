@@ -151,6 +151,10 @@ BAD_NAMES = [
     ({**NAMES, "P3": " Carla"}, "espacios"),
     ({**NAMES, "P4": "Da|ni"}, "caracteres de control"),
     ({**NAMES, "P4": "Da\nni"}, "caracteres de control"),
+    ({**NAMES, "P4": "Da\udcffni"}, "sustituto"),  # UTF-8 no lo puede escribir
+    ({**NAMES, "P4": "Dani\ud800"}, "sustituto"),
+    ({**NAMES, "P3": "\ufeffCarla"}, "espacios"),  # la página lo recorta como un espacio
+    ({**NAMES, "P3": "Carla\ufeff"}, "espacios"),
 ]
 
 

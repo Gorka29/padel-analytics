@@ -11,7 +11,15 @@ import re
 from pathlib import Path
 
 import pytest
-from clear_report_scenarios import LONG_NAMES, NAMES, PIDS, VIEW_CASES, view_report
+from clear_report_scenarios import (
+    LONG_NAMES,
+    NAMES,
+    PIDS,
+    VIEW_CASES,
+    never_together_report,
+    view_report,
+)
+from report_scenarios import report_text
 
 import padel.analytics.report_view as rv
 from padel.analytics.report import validate_report
@@ -184,6 +192,34 @@ def test_no_data_in_the_main_view_says_why_and_the_details_keep_the_dash():
     assert "Sin dato de Bea: no se le ha localizado dentro de los puntos." in main
     assert "Sin dato de Ana y Bea: a uno de los dos no se le ha localizado dentro de los puntos." in main
     assert "—" not in main
+
+
+def test_no_data_in_winners_says_why():
+    md = report_markdown(json.loads(report_text("W0P2")))
+    section = md.split("\n## Winners y errores\n")[1].split("\n## ")[0].split("\n")
+    assert "Sin dato de P2: no se le ha localizado en ningún momento." in section
+    assert "Sin dato de T1: a uno de los dos no se le ha localizado en ningún momento." in section
+    assert sum(ln.startswith("Sin dato de ") for ln in section) == 2
+
+
+def test_a_pair_never_located_together_has_no_transition_count():
+    rep = json.loads(never_together_report())
+    validate_report(rep)
+    positioning = rep["teams"]["T1"]["play"]["positioning"]
+    assert set(positioning["pct"].values()) == {None} and positioning["transitions"] == []
+    md = report_markdown(rep)
+    cells = table_after(md, "## Parejas")["Ana y Bea"]
+    assert [cells[0], *cells[2:]] == ["Sin dato"] * 5  # separación, ataque, mixto, defensa y transiciones
+    assert "Sin dato de Ana y Bea: los dos nunca están localizados a la vez." in main_part(md)
+    assert table_after(md, "## Parejas")["Carla y Dani"][-1].isdigit()
+    whole = rep["teams"]["T1"]["positioning"]
+    whole["pct"] = dict.fromkeys(whole["pct"])
+    whole["time_s"], whole["transitions"] = dict.fromkeys(whole["time_s"], 0.0), []
+    rep["missing"] = sorted(
+        [*rep["missing"], *({"path": f"/teams/T1/positioning/pct/{s}", "reason": "no_pair_data"}
+                            for s in ("attack", "mixed", "defense"))], key=lambda e: e["path"])
+    validate_report(rep)
+    assert table_after(report_markdown(rep), "### Parejas, partido entero")["Ana y Bea"][-1] == "—"
 
 
 # --------------------------------------------------------------------------------------------------------------

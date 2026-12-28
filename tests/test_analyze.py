@@ -902,6 +902,7 @@ NAMES = ("Ana", "Bea", "Carla", "Dani")
     (("Ana", "Bea", "Carla", "Ana"), "repetido"),
     (("Ana", "", "Carla", "Dani"), "vacío"),
     (("Ana", "Be|a", "Carla", "Dani"), "'|'"),
+    (("Ana", "Bea", "Carla", "Da\udcffni"), "sustituto"),  # byte no UTF-8 en la línea de órdenes
 ])
 def test_t308_sc12_names_no_validos_no_escriben_nada(tmp_path, names, needle):
     out = tmp_path / "out"

@@ -192,6 +192,15 @@ td:first-child {
   }
 }
 
+/* Una cifra nunca se parte en dos líneas («37,» / «6»); su rótulo sí puede. */
+.num {
+  white-space: nowrap;
+}
+
+td.num::before {
+  white-space: normal;
+}
+
 /* Mapa de calor (T-284, T-305). `.court` no lleva border, padding ni outline: su caja es exactamente la pista entera
    (10 x 20 m); las líneas, incluido el perímetro y la red, son `.court-line`. */
 .heatmap {

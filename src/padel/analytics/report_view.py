@@ -1,6 +1,6 @@
 """T-308: qué se enseña de un informe de partido y con qué aviso (diseño `docs/designs/T-308.md`, D4).
 
-Sólo stdlib y `report.py`. Decide el **ámbito** (sólo juego o partido entero), los **avisos**, las **etiquetas**
+Sólo stdlib y `padel.types`. Decide el **ámbito** (sólo juego o partido entero), los **avisos**, las **etiquetas**
 (nombres o identificadores) y las **marcas** de lo que no es fiable; `report_md` y `match_summary` no deciden nada por su
 cuenta y la página repite estas reglas (un test compara sus textos y lo que enseña con el Markdown). Lee el dict de un
 informe ya validado, de cualquier versión soportada; no calcula ninguna cifra.
@@ -142,6 +142,18 @@ def team_paths(scope: str, tid: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Rutas (`partners`, `positioning`) de las cifras del ámbito de una pareja."""
     base = ("teams", tid) + (("play",) if scope == "play" else ())
     return (*base, "partners"), (*base, "positioning")
+
+
+def transition_count(report: dict, positioning) -> tuple[int | None, str | None]:
+    """`(nº de transiciones, None)`, o `(None, motivo)` si no hay posicionamiento o ningún % de estado tiene dato: una
+    pareja que nunca está al completo no tiene «0» transiciones, no tiene dato."""
+    transitions, reason = lookup(report, (*positioning, "transitions"))
+    if reason is not None:
+        return None, reason
+    pct = [lookup(report, (*positioning, "pct", s)) for s in ("attack", "mixed", "defense")]
+    if all(value is None for value, _ in pct):
+        return None, pct[0][1]
+    return len(transitions), None
 
 
 def lookup(report: dict, path) -> tuple[object, str | None]:

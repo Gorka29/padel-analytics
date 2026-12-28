@@ -501,7 +501,7 @@
     for (const pid of PIDS) {
       const name = need(names, "/names", pid, "string");
       if (name === "" || name !== name.trim() || /[\u0000-\u001f\u007f-\u009f|]/.test(name) ||
-          seen.indexOf(name) >= 0) {
+          /\p{Cs}/u.test(name) || seen.indexOf(name) >= 0) {
         throw new ReportError("Nombre no válido en /names/" + pid + ".");
       }
       seen.push(name);
@@ -631,6 +631,14 @@
     return e;
   }
 
+  // Una cifra no se parte en dos líneas (`.num`); acotada en largo para que no desborde si es un nombre.
+  function keepWhole(e, text) {
+    if (/^-?\d{1,9}(,\d+)?$/.test(text)) {
+      e.className = "num";
+    }
+    return e;
+  }
+
   function buildTable(id, header, rows) {
     const table = el("table", null, id);
     const thead = el("thead");
@@ -641,7 +649,7 @@
     rows.forEach(function (r) {
       const tr = el("tr");
       r.forEach(function (c, i) {
-        const td = el("td", c);
+        const td = keepWhole(el("td", c), c);
         td.dataset.label = header[i];
         tr.appendChild(td);
       });
@@ -709,9 +717,12 @@
       });
       PIDS.forEach(function (pid) {
         if (block.players[pid].low) {
-          const pct = formatNumber(block.players[pid].no_position_pct, MD.PCT_DECIMALS);
-          warnings.push(MD.LOW.replace("{nombre}", function () { return labels[pid]; })
-            .replace("{no_position_pct}", pct));
+          const fields = {
+            nombre: labels[pid],
+            no_position_pct: formatNumber(block.players[pid].no_position_pct, MD.PCT_DECIMALS)
+          };
+          // Una sola pasada: lo que traiga un nombre no se vuelve a sustituir
+          warnings.push(MD.LOW.replace(/\{(nombre|no_position_pct)\}/g, function (m, k) { return fields[k]; }));
         }
       });
     }
@@ -740,6 +751,19 @@
       }
     }
     return { value: node, reason: null };
+  }
+
+  // Como `report_view.transition_count`: sin ningún % de estado con dato no hay «0» transiciones, no hay dato.
+  function transitionCount(report, positioning) {
+    const got = lookup(report, positioning.concat(["transitions"]));
+    if (got.reason !== null) {
+      return got;
+    }
+    const pct = POSITIONS.map(function (s) { return lookup(report, positioning.concat(["pct", s])); });
+    if (pct.every(function (p) { return p.value === null; })) {
+      return pct[0];
+    }
+    return { value: got.value.length, reason: null };
   }
 
   // Celdas de la parte principal: «Sin dato» y, aparte, una línea por jugador o pareja y motivo.
@@ -795,7 +819,7 @@
     values.forEach(function (v, i) {
       const row = el("div");
       row.appendChild(el("dt", header[i + 1]));
-      row.appendChild(el("dd", v));
+      row.appendChild(keepWhole(el("dd", v), v));
       dl.appendChild(row);
     });
     return dl;
@@ -1003,13 +1027,13 @@
         values = MD.MAIN_TEAM_HEADER.slice(1).map(function () { return MD.NOT_RELIABLE; });
       } else {
         const base = ["teams", tid].concat(view.scope === "play" ? ["play"] : []);
-        const got = lookup(report, base.concat(["positioning", "transitions"]));
+        const got = transitionCount(report, base.concat(["positioning"]));
         values = [
           missing.cell(report, tid, base.concat(["partners", "separation", "mean_m"]), "separation_mean_m"),
           missing.cell(report, tid, base.concat(["partners", "area_m2"]), "area_m2")
         ].concat(POSITIONS.map(function (s) {
           return missing.cell(report, tid, base.concat(["positioning", "pct", s]), "positioning_pct");
-        })).concat([got.reason !== null ? missing.note(tid, got.reason, got.path) : String(got.value.length)]);
+        })).concat([got.reason !== null ? missing.note(tid, got.reason, got.path) : String(got.value)]);
       }
       const card = el("article", null, "team-" + tid);
       card.className = "card";
@@ -1068,16 +1092,26 @@
     } else if (report.points === null) {
       frag.appendChild(el("p", MD.WE_UNAVAILABLE[missingReason(report.missing, "/points")], "we-unavailable"));
     } else {
-      const cells = function (we) {
-        return we === null ? [MD.NO_DATA, MD.NO_DATA] : [String(we.winners), String(we.errors)];
+      const notes = {
+        players: missingNotes(view, MD.NO_DATA_PHRASES),
+        teams: missingNotes(view, MD.TEAM_NO_DATA_PHRASES)
+      };
+      const cells = function (group, key) {
+        const we = report[group][key].winners_errors;
+        if (we === null) {
+          const got = lookup(report, [group, key, "winners_errors"]);
+          const none = notes[group].note(key, got.reason, got.path);
+          return [none, none];
+        }
+        return [String(we.winners), String(we.errors)];
       };
       const wrow = PIDS.map(function (pid) {
-        return [tag(view, pid)].concat(cells(report.players[pid].winners_errors));
+        return [tag(view, pid)].concat(cells("players", pid));
       }).concat(TIDS.map(function (tid) {
-        return [tag(view, tid)].concat(view.mixed ? [MD.NOT_RELIABLE, MD.NOT_RELIABLE]
-          : cells(report.teams[tid].winners_errors));
+        return [tag(view, tid)].concat(view.mixed ? [MD.NOT_RELIABLE, MD.NOT_RELIABLE] : cells("teams", tid));
       }));
       frag.appendChild(buildTable("we-table", MD.WE_HEADER, wrow));
+      appendLines(frag, "we-missing", notes.players.lines.concat(notes.teams.lines));
       const un = report.points.unattributed;
       const reasons = MD.UNATTRIBUTED_LABELS.filter(function (pair) { return un[pair[0]] > 0; })
         .map(function (pair) { return pair[1] + " " + String(un[pair[0]]); });
@@ -1159,7 +1193,8 @@
           fmt(dig(po, "pct", "attack"), "positioning_pct"),
           fmt(dig(po, "pct", "mixed"), "positioning_pct"),
           fmt(dig(po, "pct", "defense"), "positioning_pct"),
-          po === null ? MD.DASH : String(po.transitions.length)
+          po === null || POSITIONS.every(function (s) { return po.pct[s] === null; })
+            ? MD.DASH : String(po.transitions.length)
         ];
       return [tag(view, tid), t.players.map(function (p) { return view.labels[p]; }).join(", ")].concat(figures);
     });

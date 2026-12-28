@@ -215,14 +215,14 @@ def _main_teams(report: dict, view: rv.View) -> list[str]:
             rows.append([_tag(view, tid)] + [rv.NOT_RELIABLE] * (len(MAIN_TEAM_HEADER) - 1))
             continue
         partners, positioning = rv.team_paths(view.scope, tid)
-        transitions, reason = rv.lookup(report, (*positioning, "transitions"))
+        n_transitions, reason = rv.transition_count(report, positioning)
         rows.append([
             _tag(view, tid),
             missing.cell(report, tid, (*partners, "separation", "mean_m"), "separation_mean_m"),
             missing.cell(report, tid, (*partners, "area_m2"), "area_m2"),
             *[missing.cell(report, tid, (*positioning, "pct", s), "positioning_pct")
               for s in ("attack", "mixed", "defense")],
-            missing.note(tid, reason) if reason is not None else str(len(transitions)),
+            missing.note(tid, reason) if reason is not None else str(n_transitions),
         ])  # fmt: skip
     out = ["## Parejas", "", *_table(MAIN_TEAM_HEADER, rows), "", *missing.block(), TEAMS_NOTE]
     if report["schema_version"] in rv.OLD_LISTS or report["names"] is None:
@@ -276,17 +276,26 @@ def _we_section(report: dict, view: rv.View | None = None) -> str:
             raise ValueError(f"/points: motivo {reason!r} sin frase")
         return head + WE_UNAVAILABLE[reason] + "\n"
 
-    def cells(we) -> list[str]:
-        return [rv.NO_DATA, rv.NO_DATA] if we is None else [str(we["winners"]), str(we["errors"])]
+    missing = {"players": _Missing(view, rv.NO_DATA_PHRASES), "teams": _Missing(view, rv.TEAM_NO_DATA_PHRASES)}
 
-    rows = [[_tag(view, pid), *cells(p["winners_errors"])] for pid, p in report["players"].items()]
-    rows += [[_tag(view, tid), *([rv.NOT_RELIABLE] * 2 if view.mixed else cells(t["winners_errors"]))]
-             for tid, t in report["teams"].items()]
+    def cells(group: str, key: str) -> list[str]:
+        we = report[group][key]["winners_errors"]
+        if we is None:
+            _, reason = rv.lookup(report, (group, key, "winners_errors"))
+            return [missing[group].note(key, reason)] * 2
+        return [str(we["winners"]), str(we["errors"])]
+
+    rows = [[_tag(view, pid), *cells("players", pid)] for pid in report["players"]]
+    rows += [[_tag(view, tid), *([rv.NOT_RELIABLE] * 2 if view.mixed else cells("teams", tid))]
+             for tid in report["teams"]]
     reasons = [f"{label} {pts['unattributed'][key]}" for key, label in UNATTRIBUTED_LABELS.items()
                if pts["unattributed"][key] > 0]
     note = (f"Puntos detectados: {pts['n_points']}; atribuidos a un jugador: {pts['n_attributed']}; sin atribuir "
             f"por motivo: {', '.join(reasons) if reasons else 'ninguno'}. {WE_NOTE_TAIL}")
-    return head + "\n".join(_table(WE_HEADER, rows)) + "\n\n" + note + "\n"
+    lines = [*_table(WE_HEADER, rows), "", *missing["players"].lines, *missing["teams"].lines]
+    if lines[-1]:
+        lines.append("")
+    return head + "\n".join(lines) + "\n" + note + "\n"
 
 
 def _whole_players(report: dict, view: rv.View) -> list[str]:
@@ -330,7 +339,7 @@ def _whole_teams(report: dict, view: rv.View) -> list[str]:
                 _fmt(_get(po, "pct", "attack"), "positioning_pct"),
                 _fmt(_get(po, "pct", "mixed"), "positioning_pct"),
                 _fmt(_get(po, "pct", "defense"), "positioning_pct"),
-                DASH if po is None else str(len(po["transitions"])),
+                DASH if po is None or all(v is None for v in po["pct"].values()) else str(len(po["transitions"])),
             ]
         rows.append([_tag(view, tid), ", ".join(view.labels[p] for p in t["players"]), *figures])
     note = ""

@@ -20,11 +20,12 @@ import zlib
 from pathlib import Path
 
 import pytest
-from clear_report_scenarios import LONG_NAMES, NAMES, VIEW_CASES, view_report
+from clear_report_scenarios import LONG_NAMES, NAMES, VIEW_CASES, never_together_report, view_report
 from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v12
 from test_report_player_static import map_constants
 from webm import write_webm
 
+import padel.analytics.report_view as rv
 from padel.analytics.report_md import (
     NO_PRESENCE,
     PLAY_AUTO,
@@ -466,7 +467,7 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
             assert md_table(sec["Rallies"])[1] == [[str(probe.count("#rallies-table tbody tr"))]]
         if probe.count("#we-table"):
             assert probe.table("#we-table") == md_table(sec[WE_TITLE])
-            assert [probe.text("#we-note")] == md_paragraphs(sec[WE_TITLE])
+            assert paragraphs_of(probe, "#we-missing p") + [probe.text("#we-note")] == md_paragraphs(sec[WE_TITLE])
         else:
             assert [probe.text("#we-unavailable")] == md_paragraphs(sec[WE_TITLE])
 
@@ -553,7 +554,8 @@ def test_sc_e2_winners_errors_table_and_note_equal_markdown(probe, report_files,
     assert head == ["Jugador o pareja", "Winners", "Errores"] and len(rows) == 6
     assert got_head == head and got_rows == rows, (name, got_rows, rows)
     notes = md_paragraphs(sec)
-    assert len(notes) == 1 and probe.text("#we-note") == notes[0]
+    assert paragraphs_of(probe, "#we-missing p") + [probe.text("#we-note")] == notes
+    assert len(notes) == (3 if name == "W0P2" else 1)  # W0P2: el porqué de P2 y de T1
     assert probe.count("#we-unavailable") == 0
     if name == "W0P2":
         by_id = {r[0].split()[0]: r[1:] for r in got_rows}
@@ -1506,6 +1508,8 @@ def test_t308_sc15_report_1_2_opens_and_says_what_it_lacks(probe, tmp_path):
     ("nombre repetido", lambda d: _set(d, "/names/P2", "Ana"), "/names/P2"),
     ("nombre vacío", lambda d: _set(d, "/names/P1", ""), "/names/P1"),
     ("nombre con barra", lambda d: _set(d, "/names/P3", "a|b"), "/names/P3"),
+    ("nombre con U+FEFF", lambda d: _set(d, "/names/P4", "\ufeffDani"), "/names/P4"),
+    ("nombre con sustituto", lambda d: _set(d, "/names/P4", "Da\udcffni"), "/names/P4"),
     ("sin names", lambda d: delete_pointer(d, "/names"), "/names"),
     ("sin reliability", lambda d: delete_pointer(d, "/reliability"), "/reliability"),
     ("low no booleano", lambda d: _set(d, "/reliability/play/players/P1/low", "no"),
@@ -1523,9 +1527,35 @@ def test_t308_invalid_1_3_report_is_an_error(probe, tmp_path, case):
     probe.assert_clean()
 
 
+def test_t308_pair_never_together_says_no_data_in_transitions(probe, tmp_path):
+    raw = never_together_report()
+    probe.load_report(write_text(tmp_path, "apart.json", raw))
+    check_page_equals_markdown(probe, json.loads(raw))
+    assert probe.page.locator("#team-T1 dd").all_text_contents()[-1] == NO_DATA
+    probe.assert_clean()
+
+
+def test_t308_a_name_with_a_placeholder_is_not_replaced(probe, tmp_path):
+    doc = json.loads(view_report("perdido", "short"))
+    doc["names"]["P1"] = "x{no_position_pct}y"
+    probe.load_report(write_text(tmp_path, "ph.json", json.dumps(doc)))
+    shown = paragraphs_of(probe, "#warnings p")
+    assert shown == list(rv.view(doc).warnings)  # sin las barras del Markdown
+    assert any("x{no_position_pct}y durante el " in w for w in shown)
+    probe.assert_clean()
+
+
 CHECK_LAYOUT_JS = r"""
 () => {
-  const out = {clipped: [], covered: [], small: [], faint: [], low: []};
+  const out = {clipped: [], covered: [], small: [], faint: [], low: [], split: []};
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const cell = n.parentElement.closest("td, dd");
+    if (!cell || !n.parentElement.checkVisibility() || !/^-?\d+(,\d+)?$/.test(n.textContent)) continue;
+    const digits = document.createRange();
+    digits.selectNodeContents(n);
+    if (new Set([...digits.getClientRects()].map(r => Math.round(r.top))).size > 1) out.split.push(n.textContent);
+  }
   const root = document.documentElement;
   out.wide = root.scrollWidth - root.clientWidth;
   const lum = c => {
@@ -1583,7 +1613,7 @@ def test_t308_sc13_fits_the_screen(probe, tmp_path, size, scheme, case):
         probe.page.evaluate("o => { document.getElementById('technical').open = o; }", opened)
         got = probe.page.evaluate(CHECK_LAYOUT_JS)
         assert got["wide"] <= 0, (opened, got["wide"])
-        for key in ("clipped", "covered", "small", "faint", "low"):
+        for key in ("clipped", "covered", "small", "faint", "low", "split"):
             assert got[key] == [], (opened, key, got[key][:5])
         assert len(got["courts"]) == 4
         for width, height, left, past in got["courts"]:

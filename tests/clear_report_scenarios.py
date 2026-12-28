@@ -392,6 +392,21 @@ def view_report(case: str, named: str = "short") -> str:
     return report_json(match_report(sm, **kw))
 
 
+@cache
+def never_together_report() -> str:
+    """750 fotogramas del partido 0, marcas 0–10 s: P1 sin posición en 0–5 s y P2 en 5–10,4 s, así que T1 nunca
+    está al completo dentro del punto."""
+    from padel.analytics.play_map import PlayPoints
+    from padel.analytics.report import match_report, report_json
+
+    mt = scene(0)[0]
+    t = mt.t[:750]
+    players = {p: mt.players_xy[p][:750].copy() for p in PIDS}
+    players["P1"][t < 5.0] = np.nan
+    players["P2"][(t >= 5.0) & (t <= 10.4)] = np.nan
+    return report_json(match_report(sm_of(t, players), play=PlayPoints("marks", ((0.0, 10.0),)), names=NAMES))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Sin argumentos, las tablas de distancia (SC2c); `sc5`, los 100 casos de SC5."""
     if (sys.argv[1:] if argv is None else argv) == ["sc5"]:

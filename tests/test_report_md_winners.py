@@ -91,8 +91,11 @@ def check_section(r: dict) -> list[str]:
     assert [x[0] for x in rows] == ROWS
     assert rows == expected_rows(r)
     assert sec[10] == ""
-    assert sec[11] == expected_note(r)
-    assert sec[12:] == [""]  # nada más antes de «Detalles técnicos»
+    missing = [ln for ln in sec[11:] if ln.startswith("Sin dato de ")]  # el porqué de cada «Sin dato» (T-308)
+    assert bool(missing) == any("Sin dato" in x for x in rows)
+    rest = sec[11 + len(missing) + bool(missing) :]
+    assert sec[11 : 11 + len(missing)] == missing and rest[0] == expected_note(r)
+    assert rest[1:] == [""]  # nada más antes de «Detalles técnicos»
     return sec
 
 

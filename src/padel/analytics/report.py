@@ -670,7 +670,10 @@ def check_player_names(players: Mapping[str, str], where: str = "nombres") -> di
         name = players[pid]
         if not isinstance(name, str) or not name:
             raise ValueError(f"{where}: nombre de {pid} vacío o no es texto ({name!r})")
-        if name != name.strip():
+        if any(unicodedata.category(c) == "Cs" for c in name):  # UTF-8 no lo puede escribir
+            raise ValueError(f"{where}: nombre de {pid} con un sustituto Unicode suelto ({name!r})")
+        # U+FEFF no es espacio para Python, pero `trim()` de la página sí lo recorta: misma regla en los dos
+        if name != name.strip() or name != name.strip("\ufeff"):
             raise ValueError(f"{where}: nombre de {pid} con espacios al principio o al final ({name!r})")
         if unsafe_text(name):
             raise ValueError(f"{where}: nombre de {pid} con '|' o caracteres de control ({name!r})")
