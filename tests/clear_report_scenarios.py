@@ -334,6 +334,64 @@ def sc5() -> int:
     return 0
 
 
+# --------------------------------------------------------------------------------------------------------------
+# Informes de los presentadores (SC4, SC7, SC9, SC11, SC13, SC16): partido 0, con nombres inventados
+# --------------------------------------------------------------------------------------------------------------
+
+NAMES = {"P1": "Ana", "P2": "Bea", "P3": "Carla", "P4": "Dani"}
+LONG_NAMES = {  # 30 caracteres cada uno: sin espacios, con tildes, con HTML y con Markdown
+    "P1": "Maximiliano-Bartolomé-Etxeberr",
+    "P2": "Íñigo Muñoz de la Peña Ágreda ",
+    "P3": "<b>Carla</b> & <i>Dani</i> ###",
+    "P4": "*x* _y_ [z](w) ~q~ `r` \\s #t ñ",
+}
+LONG_NAMES = {p: n.strip().ljust(30, "a")[:30] for p, n in LONG_NAMES.items()}
+
+# clave: (tiempo de juego, pelota, posiciones)
+VIEW_CASES: dict[str, tuple[str, bool, str]] = {
+    "marks": ("marks", True, "ok"),
+    "rallies": ("rallies", True, "ok"),
+    "serves": ("serves", True, "ok"),
+    "sin puntos": ("zero", True, "ok"),
+    "marks sin pelota": ("marks", False, "ok"),
+    "sin puntos ni pelota": ("none", False, "ok"),
+    "mezcla": ("marks", True, "swap"),
+    "mezcla sin puntos": ("none", False, "swap"),
+    "perdido": ("marks", True, "lost"),
+    "perdido sin puntos": ("none", False, "lost"),
+}
+
+
+@cache
+def view_report(case: str, named: str = "short") -> str:
+    """Texto JSON del informe del caso `case` de `VIEW_CASES`; `named`: `short`, `long` o `none`."""
+    from rally_scenarios import SIDES_SIM
+
+    from padel.analytics.play_map import PlayPoints
+    from padel.analytics.report import match_report, report_json
+
+    source, ball, positions = VIEW_CASES[case]
+    names = {"short": NAMES, "long": LONG_NAMES, "none": None}[named]
+    mt, sm, marks, _ = scene(0)
+    if positions == "swap":
+        sm = swapped(0, "centro")
+    elif positions == "lost":
+        sm = lost(0, "segunda mitad")
+    kw: dict = {"names": names}
+    if source == "rallies" or source == "serves":
+        events = auto_points(0, 0, source)[1]
+        kw |= {"events": events, "ball_seen": mt.seen, "sides": SIDES_SIM}
+        if source == "serves":
+            points = auto_points(0, 0, source)[2]
+            kw |= {"points": points, "play": PlayPoints("serves", tuple((p.start, p.end) for p in points))}
+    else:
+        if ball:
+            kw |= {"events": [] if source == "zero" else mt.events, "ball_seen": mt.seen, "sides": SIDES_SIM}
+        if source == "marks":
+            kw |= {"play": PlayPoints("marks", marks)}
+    return report_json(match_report(sm, **kw))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Sin argumentos, las tablas de distancia (SC2c); `sc5`, los 100 casos de SC5."""
     if (sys.argv[1:] if argv is None else argv) == ["sc5"]:

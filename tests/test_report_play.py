@@ -243,12 +243,13 @@ def test_sc8_new_fields_are_tied_to_1_2():
 
 def players_section(name: str) -> list[str]:
     lines = report_markdown(json.loads(report_text(name))).split("\n")
-    return lines[lines.index(ZONES_CAPTION):lines.index("## Parejas")]
+    end = lines.index("### Fiabilidad") if "### Fiabilidad" in lines else len(lines)
+    return lines[lines.index(ZONES_CAPTION):end]
 
 
 def play_rows(lines: list[str]) -> dict[str, list[str]]:
     i = lines.index("| " + " | ".join(PLAY_HEADER) + " |")
-    rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in lines[i + 2:i + 6]]
+    rows = [[c.strip().removesuffix(" (Poco fiable)") for c in ln.strip("|").split("|")] for ln in lines[i + 2:i + 6]]
     return {r[0]: r[1:] for r in rows}
 
 
@@ -270,7 +271,7 @@ def test_markdown_play_note_and_table_copy_the_json(name, source):
         zones = ["—"] * 3 if p["map"] is None else [f1(p["map"]["zones_s"][z]) for z in ("net", "transition", "defense")]
         assert row == [*zones, f1(p["inside_s"]), f1(p["outside_s"])], pid
     missing = [ln for ln in lines if ": No disponible: " in ln]
-    assert missing == (["P2: " + PLAY_UNAVAILABLE["no_play_position"]] if name == "J0P2" else [])
+    assert missing == (["- P2: " + PLAY_UNAVAILABLE["no_play_position"]] if name == "J0P2" else [])
 
 
 @pytest.mark.parametrize(("name", "reason"), [("R1", "no_sides"), ("R2", "no_ball_events"), ("R5", "no_ball_presence")])
@@ -285,10 +286,10 @@ def test_sc6_markdown_zero_points_and_absent_player_are_dashes():
     rows = play_rows(lines)
     assert all(r[:3] == ["—"] * 3 and r[3] == "0,0" for r in rows.values())
     assert [ln for ln in lines if ": No disponible" in ln] == [
-        f"{p}: {PLAY_UNAVAILABLE['no_points']}" for p in PIDS]
+        f"- {p}: {PLAY_UNAVAILABLE['no_points']}" for p in PIDS]
     lines = players_section("W0P2")
     assert play_rows(lines)["P2"] == ["—"] * 5
-    assert "P2: " + PLAY_UNAVAILABLE["player_absent"] in lines
+    assert "- P2: " + PLAY_UNAVAILABLE["player_absent"] in lines
 
 
 @pytest.mark.parametrize("name", ["W10", "W11"])

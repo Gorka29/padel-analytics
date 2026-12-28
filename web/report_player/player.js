@@ -25,7 +25,8 @@
       "gate_speed": 2,
       "min_dwell_s": 2,
       "zones_s": 1,
-      "play_s": 1
+      "play_s": 1,
+      "reliability_limit": 0
     },
     "PLAYER_HEADER": ["Jugador", "Pareja", "Distancia (m)", "Vel. media en el suelo (m/s)",
       "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
@@ -45,11 +46,11 @@
       "serves": "saques detectados",
       "marks": "marcas del usuario"
     },
-    "PLAY_AUTO": "Los puntos son automáticos y pueden faltar o sobrar.",
+    "PLAY_AUTO": "Los puntos se han detectado automáticamente: faltan puntos y se cuelan pausas, así que los totales pueden quedarse cortos o pasarse.",
     "PLAY_UNAVAILABLE": {
-      "player_absent": "No disponible: el jugador no tiene ningún fotograma con posición en el partido.",
+      "player_absent": "No disponible: no se ha localizado al jugador en ningún momento del partido.",
       "no_ball_events": "No disponible: sin eventos de pelota.",
-      "no_ball_presence": "No disponible: falta la presencia de pelota por fotograma.",
+      "no_ball_presence": "No disponible: no se sabe en qué momentos se ve la pelota.",
       "no_sides": "No disponible: no se indicó qué pareja ocupa cada mitad de la pista.",
       "no_points": "No disponible: no hay ningún punto.",
       "no_play_position": "No disponible: el jugador no tiene ninguna posición dentro de los puntos."
@@ -57,8 +58,8 @@
     "PLAY_HEADER": ["Jugador", "Juego en red (s)", "Juego en transición (s)", "Juego en fondo (s)",
       "Dentro de los puntos (s)", "Fuera de los puntos (s)"],
     "PLAY_OLD_SCHEMA": "Mapa de juego no disponible: este informe no trae el tiempo de juego; vuelve a generarlo con padel analyze.",
-    "NO_EVENTS": "Sin eventos de pelota: golpes y rallies no disponibles.",
-    "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma.",
+    "BALL_NONE": "Sin datos de la pelota: no hay golpes, rallies ni winners.",
+    "NO_PRESENCE": "No disponibles: no se sabe en qué momentos se ve la pelota.",
     "WE_TITLE": "Winners y errores",
     "WE_HEADER": ["Jugador o pareja", "Winners", "Errores"],
     "UNATTRIBUTED_LABELS": [
@@ -72,10 +73,10 @@
     "WE_NOTE_TAIL": "Winner: el punto acaba en doble bote tras el último golpe del jugador; error: su último golpe acaba en la red, fuera o en la pared del campo rival sin botar. No se distingue error forzado de no forzado; los puntos sin atribuir no suman a nadie y cada pareja suma sus dos jugadores.",
     "WE_UNAVAILABLE": {
       "no_ball_events": "No disponibles: sin eventos de pelota.",
-      "no_ball_presence": "No disponibles: falta la presencia de pelota por fotograma.",
+      "no_ball_presence": "No disponibles: no se sabe en qué momentos se ve la pelota.",
       "no_sides": "No disponibles: no se indicó qué pareja ocupa cada mitad de la pista."
     },
-    "WE_SCHEMA_10": "No disponibles: el informe es de esquema 1.0, anterior a winners y errores."
+    "WE_SCHEMA_10": "No disponibles: el informe es de una versión anterior a los winners y errores."
   };
   // </md-constants>
 
@@ -800,7 +801,7 @@
     frag.appendChild(el("h2", "Golpes"));
     const ball = report.ball;
     if (ball.shots === null) {
-      frag.appendChild(el("p", MD.NO_EVENTS, "shots-unavailable"));
+      frag.appendChild(el("p", MD.BALL_NONE, "shots-unavailable"));
     } else {
       const srow = Object.keys(report.players).map(function (pid) {
         const s = report.players[pid].shots;
@@ -822,7 +823,7 @@
     frag.appendChild(el("h2", "Rallies"));
     let rallies = [];
     if (ball.shots === null) {
-      frag.appendChild(el("p", MD.NO_EVENTS, "rallies-unavailable"));
+      frag.appendChild(el("p", MD.BALL_NONE, "rallies-unavailable"));
     } else if (ball.rallies === null) {
       frag.appendChild(el("p", MD.NO_PRESENCE, "rallies-unavailable"));
     } else {
