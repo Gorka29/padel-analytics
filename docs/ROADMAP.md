@@ -705,14 +705,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     la corrección encendida. B-02 encendida va al diario sin umbral. Motivo (TL, prototipo): encendida, el IDF1 en B-02
     `fuerte` baja de 0,601 a 0,574 en F y de 0,602 a 0,566 en M.
   - **P2 = sí.** (a1) pasa de 20/20 a ≥ 19/20 a 0 px y ≥ 18/20 a 2 px. (a2) y (b) siguen en 20/20. Motivo (TL, prototipo):
-    en 400 semillas nuevas, (a1) se cumple en 396 a 0 px y en 385 a 2 px.
+    en 400 semillas nuevas, (a1) se cumple en 396 a 0 px y en 385 a 2 px. **Sustituido ese mismo día para (a1):** ≥ 16/20,
+    en «Segundo cambio de (a1)».
   - **P3 = sí (decisión del PO).** Los jugadores visibles están a ≥ 0,5 m entre sí en (a), y los compañeros visibles, a
     ≥ 1 m en (b). Motivo: sin mínimo, el sorteo cruza a dos personas con los centros a 0,11–0,21 m, donde no caben dos
     cuerpos, y en (b) mete el intercambio de compañeros, que esta tarea no corrige. Es una condición más fácil, y se dice:
     sin mínimo, a 2 px y en las semillas 0–19, el prototipo del TL da 15/20 en (a1) y 19/20 en (b).
-  - **P4 = sí (decisión del PO).** «Hacia atrás» en (c) se lee como «idéntica a `main` antes del primer relevo o corrección
-    anotados». El relevo evita un error que `main` comete antes del último cruce, así que también se anota.
+  - **P4 = sí (decisión del PO).** «Hacia atrás» en (c) se lee como «idéntica a `main` antes del primer fotograma
+    corregido». La respuesta original contaba también los relevos (dar la detección al compañero que se estaba viendo y no
+    al que reaparece). El TL los retiró en la revisión del PR #277, porque podían dejar cruzados a dos compañeros hasta
+    el final: ya no hay relevos que anotar.
   - **P5 = sí (decisión del PO).** T-307 se compara con `main` con `team_fix=True`; los cambios están en su casilla.
+  **Segundo cambio de (a1): ≥ 16/20 a 0 px y ≥ 16/20 a 2 px (decisión del usuario, chat, 2026-12-28).** «Baja el listón a
+  16 de 20», en respuesta a la recomendación de bajarlo con y sin ruido antes de la reserva de QA y con la función
+  apagada por defecto. Sólo cambia (a1); (a2), (b) y lo demás siguen igual.
+  - **Historia del umbral (0 px y 2 px):** 20/20 y 20/20 al dar el alta; ≥ 19/20 y ≥ 18/20 en P2; ≥ 16/20 y ≥ 16/20 ahora.
+  - **Datos con que se decidió.** La implementación (PR #277) da 19/20 a 0 px y 17/20 a 2 px en las semillas 0–19: no
+    cumplía el ≥ 18/20. Un prototipo del TL sin relevo da 90/100 y 90/100 en las semillas 100–199. Las tasas de P2 (396 y
+    385 de 400) son de un prototipo anterior, con otros generadores, y no se reproducen con los del repo.
+  - **Qué significa.** El umbral admite hasta 4 fallos en 20 semillas con cada ruido. Si la tasa real es del 90 %, 20
+    semillas cumplen cada umbral de ≥ 16/20 cerca del 96 % de las veces (cálculo binomial, no medida).
+  - **Fijado antes de ejecutar la reserva:** las semillas 20–39 no se han ejecutado. Ni los umbrales ni los escenarios se
+    ablandan más sin una decisión del usuario, tampoco si QA suspende la reserva.
   **Evidencia** (2026-12-27, sólo agregados; partido real completo de prueba, 5080 s a 30 fps, detector RF-DETR M, tracker
   con los parámetros por defecto, sin descriptores). Tramos de ≥ 15 s según la mitad de cada identidad, arrastrando la
   última vista. De 4709 s clasificables: 2354 s con los compañeros juntos, 2274 s (48 %) con las dos parejas partidas por
@@ -735,8 +749,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   2. La corrección es hacia atrás y vale para `result()`: posiciones, cajas y `side_changes` salen coherentes entre sí.
      Lo que devuelve `update` sigue siendo provisional.
   3. Cada corrección queda anotada: fotograma, identidades cambiadas y si la geometría asegura qué pareja es cuál o sólo
-     lo supone. Si sólo lo supone, los compañeros se juntan igual y se dice. También se anota cada relevo: la detección
-     que se da al compañero que se estaba viendo y no al que reaparece.
+     lo supone. Si sólo lo supone, los compañeros se juntan igual y se dice.
   4. **Apagada por defecto** (`team_fix=False`), aunque se cumpla todo el criterio. Encenderla por defecto es otra
      decisión, del usuario, con las cifras de (g). Si no se cumple el criterio, `[~]` con la tabla y vuelve al PO.
      `swap_geo` y `appearance` siguen apagadas. El TL enmienda en el diseño los invariantes «Identidades estables»,
@@ -749,7 +762,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sin verse por detrás de la valla (más allá de `court_margin`), y dos rivales se cruzan en ella; después, ≥ 20 s de
   juego. Los jugadores visibles están siempre a ≥ 0,5 m entre sí. Dos variantes:
   - (a1) un jugador se ve todo el rato mientras cruza: desde 1 s después de que el último vuelva a verse dentro hasta el
-    final, 0 fotogramas con una identidad en alguien de la otra pareja, en ≥ 19/20 semillas a 0 px y ≥ 18/20 a 2 px;
+    final, 0 fotogramas con una identidad en alguien de la otra pareja, en ≥ 16/20 semillas a 0 px y ≥ 16/20 a 2 px;
   - (a2) los cuatro dejan de verse: en ese mismo tramo, los compañeros están juntos en 20/20 semillas y con cada ruido.
     Cuántas semillas aciertan qué pareja es cuál, y cuántas a los dos compañeros, va al diario sin umbral: sin ropa puede
     no saberse (T-307).
@@ -759,8 +772,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   equivocada en 20/20 semillas y con cada ruido.
   (c) **Los escenarios prueban el fallo.** En `main`, (a1), (a2) y (b) acaban con las parejas mezcladas en ≥ 5 de las 20
   semillas a 2 px. Si no, se endurecen antes de tocar el tracker y el diario lo dice. Hacia atrás: con la corrección
-  encendida, posiciones y cajas idénticas a las de `main` antes del primer relevo o corrección anotados, y en toda la
-  salida si no hay ninguno.
+  encendida, posiciones y cajas idénticas a las de `main` antes del primer fotograma corregido, y en toda la
+  salida si no hay ninguna corrección.
   (d) **Jugadas legítimas.** Con todos a la vista y a ≥ 1 m entre sí, pasan a la otra mitad y vuelven: un jugador 3 s y
   8 s; dos rivales a la vez 3 s y 8 s; una pareja entera 4 s. Semillas 0–19: 0 correcciones y salida idéntica a la de
   `main`. También en los cambios de lado que `main` ya sigue bien (`test_both_teams_change_sides`).
@@ -782,7 +795,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   enlace del vídeo.
   **Límites que se declaran:** no corrige el intercambio de las dos parejas enteras, ni el de dos compañeros, ni el
   reparto 3-1. Encendida, empeora cuando el detector pierde muchas detecciones (B-02 `fuerte`). Si con los umbrales y las
-  separaciones del 2026-12-28 tampoco se cumple (a) o (b), vuelve al PO con la cifra; ni los umbrales ni los escenarios se
+  separaciones del 2026-12-28 no se cumple (a) o (b), vuelve al usuario con la cifra; ni los umbrales ni los escenarios se
   ablandan más sin su respuesta.
 - [ ] T-307 — Ropa para saber quién es quién tras un cambio de lado: descriptor de color sacado del vídeo en `detect` y usado al revisar el cruce (deps: T-306)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-190. Épica: F1 (SCRUM-7). CPU pura,
@@ -829,7 +842,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   la ropa que no coincidan con la verdad.
   (d) **No estorba.** Con la opción encendida: sin descriptores, con `no_informativos` y con `no_informativos_ruido`,
   las identidades, posiciones y cajas son idénticas a las de `main` en (a1), (a2), (b) y (d) de T-306. Con `contaminado`,
-  (a1) y (b) de T-306 se siguen cumpliendo con sus umbrales y separaciones del 2026-12-28 ((a1) ≥ 19/20 a 0 px y ≥ 18/20 a
+  (a1) y (b) de T-306 se siguen cumpliendo con sus umbrales y separaciones del 2026-12-28 ((a1) ≥ 16/20 a 0 px y ≥ 16/20 a
   2 px, visibles a ≥ 0,5 m; (b) 20/20, compañeros visibles a ≥ 1 m) y en (d) de T-306 hay 0 correcciones. Con la opción
   apagada, `detections.jsonl` y la salida de `padel analyze` son idénticos a los de `main` por defecto, y los tests del
   tracker pasan sin tocar aserciones.
