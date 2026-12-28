@@ -1055,7 +1055,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     dos. Sin hueco reciente en ambos no se toca nada: es lo que protege las visitas legítimas a la otra mitad.
   - Las correcciones se anotan. `sure` dice si la geometría apunta a una sola pareja posible; es un indicio.
   - **Apagada por defecto** (`team_fix: bool = False`): la salida es la de antes de T-306.
-- **Por qué apagada:** (a1) a 2 px da 17/20 y el criterio pide ≥ 18/20. En B-02 empeora con muchas pérdidas. IDF1
+- **Criterio (a1):** ≥ 16/20 a 0 px y ≥ 16/20 a 2 px, decisión del usuario del 2026-12-28 (antes ≥ 19/20 y ≥ 18/20),
+  fijado antes de ejecutar la reserva 20–39. En 0–19 se miden 19/20 y 17/20.
+- **Por qué apagada:** en B-02 empeora con muchas pérdidas y el usuario decidió entregarla así. IDF1
   `[tramos,excl15]` / IDsw, apagada → encendida: F `fuerte` 0,601 / 284 → 0,572 / 324; M `fuerte` 0,602 / 341 → 0,568 / 370;
   M `medio` 0,936 / 8 → 0,934 / 13; F `medio` 0,950 / 3 → 0,950 / 5. Medido con la implementación (valores puntuales; los
   IC95 de cada brazo se solapan y no hay IC de la diferencia pareada).
@@ -1063,6 +1065,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   falla el cambio de lado, 13/20; con reintento empeora B-02); exigir solape de huecos (igual que sin exigirlo); corregir
   sólo con `sure` (11/20 cuando los cuatro dejan de verse); tratar la cercanía entre rivales como cruce dudoso (383/400
   frente a 385/400); un relevo al compañero visible (cruza a los dos de forma duradera y no mejora SC1-SC3).
+  Las cifras de las cuatro primeras son de prototipos del diseño, no de la implementación. El relevo sí llegó a
+  implementarse, y con él B-02 encendida salía algo mejor que sin él (IDF1 / IDsw, con → sin): F `fuerte` 0,574 / 316 →
+  0,572 / 324; M `cero` 0,987 / 4 → 0,987 / 6; M `medio` 0,935 / 12 → 0,934 / 13; M `fuerte` 0,570 / 365 → 0,568 / 370.
+  Se retiró por el cruce duradero.
 - **Consecuencias:**
   - Por defecto sólo cambia `analyze_params.json`, que declara los parámetros nuevos.
   - Encendida, `update()` es provisional, como con `swap_geo`; la salida definitiva es `result()`.

@@ -684,7 +684,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   detecciones con su SHA-256, sólo cambia `swap_geo`), siempre que el diario lo declare y no se publique como línea
   base. La regla de (b) no cambia. Si se enciende por defecto, toca `players.py`: ninguna otra tarea del sprint 25 lo
   toca.
-- [~] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
+- [x] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-189. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: el criterio se mide con `padel.sim` y B-02. A «¿Creo la tarea para arreglar la mezcla de jugadores, con
   su incidencia en Jira, y se la paso al PO para que la meta en el sprint?» el usuario respondió «Si». Aprobó dos partes:
@@ -797,24 +797,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   reparto 3-1. Encendida, empeora cuando el detector pierde muchas detecciones (B-02 `fuerte`). Si con los umbrales y las
   separaciones del 2026-12-28 no se cumple (a) o (b), vuelve al usuario con la cifra; ni los umbrales ni los escenarios se
   ablandan más sin su respuesta.
-  **Bloqueada `[~]` (dev, 2026-12-28): (a1) a 2 px da 17/20 y pide ≥ 18/20. Vuelve al PO.** Implementada y apagada por
-  defecto. Semillas 0–19 (20–39 sin tocar), detalle en `docs/progress/T-306.md`:
-
-  | Criterio | 0 px | 2 px | Umbral |
-  |---|---|---|---|
-  | (a1) nadie en la otra pareja | 19/20 | **17/20** | ≥ 19 y ≥ 18 |
-  | (a2) compañeros juntos | 20/20 | 20/20 | 20/20 |
-  | (b) ninguna identidad equivocada | 20/20 | 20/20 | 20/20 |
-
-  (c), (d), (e) y (f) cumplen. (g) **no medido**: las detecciones no están en el carril.
-  **Tras la revisión adversarial (2026-12-28), sigue `[~]`; las cifras de la tabla no cambian.** El relevo entre
-  compañeros se ha **retirado**: cruzaba a los dos para siempre si el visible perdía justo el fotograma en que reaparecía
-  el otro. **Ha de decidir el PO:**
-  1. (a1) a 2 px da 17/20 y pide ≥ 18/20.
-  2. En las semillas 100–199, (a1) da 90/100 a 0 px y 90/100 a 2 px (medido por el TL con un prototipo): a ese ritmo, la
-     reserva cumpliría ≥ 19/20 a 0 px cerca del 39 % de las veces y ≥ 18/20 a 2 px cerca del 68 %.
-  3. Limpiar de esta entrada las frases sobre el relevo (P4, alcance 3 y criterio (c)): ya no existe. El criterio no se ha
-     tocado; sin relevo, «antes del primer relevo o corrección anotados» es antes del primer corte corregido.
 - [ ] T-307 — Ropa para saber quién es quién tras un cambio de lado: descriptor de color sacado del vídeo en `detect` y usado al revisar el cruce (deps: T-306)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-190. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim` e imágenes sintéticas. Es la parte (2) que aprobó el usuario al pedir T-306. A
