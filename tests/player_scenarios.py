@@ -533,6 +533,342 @@ def rivals_at_net(cross_s: float = 1.8, occ: int = 10, n_hold_s: float = 1.0):
     return t, truth, observed, k
 
 
+def origin_frames(track, frames) -> dict[str, np.ndarray]:
+    """Índice de la persona (`track_id`, ver `detections(tag_origin=True)`) que hay detrás de cada identidad en cada
+    fotograma; −1 si la identidad no tiene detección o su caja no casa con una sola."""
+    out = {p: np.full(len(frames), -1, int) for p in PLAYER_IDS}
+    for k, fd in enumerate(frames):
+        for pid in PLAYER_IDS:
+            bb = track.bboxes[pid][k]
+            if np.isnan(bb).any():
+                continue
+            hits = [d for d in fd.players if np.allclose(d.bbox, bb, rtol=0, atol=1e-9)]
+            if len(hits) == 1 and hits[0].track_id is not None:
+                out[pid][k] = hits[0].track_id
+    return out
+
+
+# ------------------------------------------------------------- escenarios de mezcla de parejas (T-306)
+# GENERADORES CONGELADOS desde su primer commit (geometría, sorteos y rechazos): se eligieron mirando sólo el
+# tracker sin cambios (SC4). Las semillas 20–39 son la reserva de QA.
+# Los sorteos no dependen de `fps`: cada trayectoria es una función del tiempo y `fps` sólo cambia el muestreo;
+# las condiciones se comprueban sobre el muestreo maestro de 30 fps.
+
+MIX_PLAY_S = 22.0  # s de juego tras la última reaparición (se puntúa desde 1 s después: ≥ 20 s)
+MIX_MAX_SPEED = 8.0  # m/s
+MIX_TRIES = 4000
+FENCE_X = 11.0  # más allá de `court_margin` (1 m): no se ve
+
+
+class _Path:
+    """Trayectoria por puntos de paso `(t, xy)` (tramos rectos a velocidad constante) más un vaivén suave
+    (suma de senos) en los intervalos de juego, que entra y sale en rampa de 1,5 s."""
+
+    def __init__(self, t0: float, xy0):
+        self.ts = [float(t0)]
+        self.xs = [np.asarray(xy0, float)]
+        self.play: list[tuple[float, float, np.ndarray, np.ndarray]] = []
+
+    @property
+    def t(self) -> float:
+        return self.ts[-1]
+
+    @property
+    def xy(self) -> np.ndarray:
+        return self.xs[-1]
+
+    def wait(self, until: float) -> None:
+        if until > self.t:
+            self.ts.append(float(until))
+            self.xs.append(self.xy)
+
+    def walk(self, xy, speed: float) -> None:
+        xy = np.asarray(xy, float)
+        d = float(np.linalg.norm(xy - self.xy))
+        if d > 0:
+            self.ts.append(self.t + d / speed)
+            self.xs.append(xy)
+
+    def wander(self, rng, t_from: float, t_to: float) -> None:
+        """Juego entre `t_from` y `t_to` alrededor del punto (el jugador no camina en ese intervalo)."""
+        f = rng.uniform(0.15, 0.5, (2, 3))
+        ph = rng.uniform(0, 2 * np.pi, (2, 3))
+        self.play.append((t_from, t_to, f, ph))
+
+    def __call__(self, t: np.ndarray) -> np.ndarray:
+        x = np.array(self.xs)
+        out = np.c_[np.interp(t, self.ts, x[:, 0]), np.interp(t, self.ts, x[:, 1])]
+        for t_from, t_to, f, ph in self.play:
+            ramp = np.clip(np.minimum((t - t_from) / 1.5, (t_to - t) / 1.5), 0.0, 1.0)
+            for axis, amp in enumerate((1.0, 1.2)):
+                wave = np.sin(2 * np.pi * f[axis][:, None] * t[None, :] + ph[axis][:, None]).sum(axis=0)
+                out[:, axis] += ramp * amp / 3 * wave
+        return out
+
+
+def _speed_ok(pos: dict[str, np.ndarray]) -> bool:
+    return all(float(np.linalg.norm(np.diff(v, axis=0), axis=1).max()) * FPS <= MIX_MAX_SPEED for v in pos.values())
+
+
+def _min_sep_ok(obs: dict[str, np.ndarray], pairs, sep: float) -> bool:
+    for a, b in pairs:
+        d = np.linalg.norm(obs[a] - obs[b], axis=1)
+        if np.any(d[np.isfinite(d)] < sep):
+            return False
+    return True
+
+
+_RIVALS = (("P1", "P3"), ("P1", "P4"), ("P2", "P3"), ("P2", "P4"))
+_ALL_PAIRS = (("P1", "P2"), ("P3", "P4"), *_RIVALS)
+
+
+def _gate_draw(rng, variant: str):
+    """Un sorteo del cambio de lado: cada jugador juega en su mitad, camina a la puerta derecha, sale (por detrás de
+    la valla si se esconde), entra por la mitad contraria y juega allí."""
+    seen_pid = PLAYER_IDS[int(rng.integers(4))] if variant == "a1" else None
+    paths, leave, back = {}, {}, {}
+    lanes = {side: rng.permutation([3.0, 7.0]) + rng.uniform(-0.6, 0.6, 2) for side in ("near", "far")}
+    n_side = {"near": 0, "far": 0}
+    for pid in PLAYER_IDS:
+        home = np.array(HOME[pid]) + rng.uniform(-0.5, 0.5, 2)
+        sgn = 1.0 if home[1] < 10 else -1.0  # +1: de la mitad cercana a la lejana
+        dest_side = "far" if sgn > 0 else "near"
+        dest = np.array([lanes[dest_side][n_side[dest_side]], 10.0 + sgn * rng.uniform(3.0, 4.5)])
+        n_side[dest_side] += 1
+        t_leave = 3.0 + rng.uniform(0.0, 5.0)
+        speed = rng.uniform(2.0, 3.5)
+        p = _Path(0.0, home)
+        p.wander(rng, 0.0, t_leave)
+        p.wait(t_leave)
+        p.walk((9.4, 10.0 - sgn * rng.uniform(0.6, 1.6)), speed)
+        if pid == seen_pid:
+            x_out = rng.uniform(9.8, 10.7)
+            p.walk((x_out, 10.0 - sgn * rng.uniform(0.1, 0.5)), speed)
+            p.wait(p.t + rng.uniform(0.0, 2.0))
+            p.walk((x_out, 10.0 + sgn * rng.uniform(0.1, 0.5)), speed)
+        else:
+            x_out = rng.uniform(11.4, 12.2)
+            y_out = 10.0 + rng.uniform(-1.5, 1.5)
+            p.walk((10.3, 10.0 - sgn * rng.uniform(0.1, 0.6)), speed)
+            p.walk((x_out, y_out), speed)
+            p.wait(p.t + rng.uniform(0.5, 4.0))
+            p.walk((10.3, 10.0 + sgn * rng.uniform(0.1, 0.6)), speed)
+        p.walk((9.4, 10.0 + sgn * rng.uniform(0.6, 1.6)), speed)
+        p.walk(dest, speed)
+        paths[pid], leave[pid], back[pid] = p, t_leave, p.t
+    duration = max(back.values()) + MIX_PLAY_S + 1.0
+    for pid, p in paths.items():
+        p.wander(rng, back[pid], duration + 10.0)
+    return paths, seen_pid, duration
+
+
+def _gate_observed(pos: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    obs = {p: v.copy() for p, v in pos.items()}
+    for v in obs.values():
+        v[v[:, 0] > FENCE_X] = np.nan
+    return obs
+
+
+def _gate_t_last(t: np.ndarray, obs: dict[str, np.ndarray]) -> float:
+    """Primer instante en que el último jugador vuelve a verse dentro de las líneas, ya en su mitad nueva."""
+    last = 0.0
+    for pid, v in obs.items():
+        near0 = HOME[pid][1] < 10
+        there = np.isfinite(v).all(axis=1) & (v[:, 0] <= 10.0) & ((v[:, 1] > 10) if near0 else (v[:, 1] < 10))
+        last = max(last, float(t[np.argmax(there)]))
+    return last
+
+
+def _rivals_cross_in_door(obs: dict[str, np.ndarray]) -> bool:
+    """Dos rivales, los dos a la vista junto a la puerta (x ≥ 9, |y − 10| ≤ 2), a ≤ 1,5 m y en sentidos contrarios."""
+    for a, b in _RIVALS:
+        pa, pb = obs[a], obs[b]
+        near_door = np.ones(len(pa), bool)
+        for v in (pa, pb):
+            near_door &= np.isfinite(v).all(axis=1) & (v[:, 0] >= 9.0) & (np.abs(v[:, 1] - 10.0) <= 2.0)
+        va = np.r_[0.0, np.diff(pa[:, 1])] * FPS
+        vb = np.r_[0.0, np.diff(pb[:, 1])] * FPS
+        with np.errstate(invalid="ignore"):
+            hit = near_door & (np.linalg.norm(pa - pb, axis=1) <= 1.5) & (va * vb < -0.25)
+        if hit.any():
+            return True
+    return False
+
+
+def gate_side_change(seed: int, variant: str, fps: float = FPS):
+    """(a) de T-306: cambio de lado de los cuatro por la puerta derecha, con salidas escalonadas y dos rivales que se
+    cruzan en ella a la vista; después, ≥ 20 s de juego. `variant`: «a1» (uno se ve todo el rato y los otros tres
+    pasan por detrás de la valla) o «a2» (los cuatro dejan de verse). Los visibles están siempre a ≥ 0,5 m.
+    Devuelve `(t, truth, observed, meta)`; `meta`: `t_last` (último que vuelve a verse dentro) y `seen`."""
+    if variant not in ("a1", "a2"):
+        raise ValueError(f"variante desconocida: {variant!r}")
+    rng = np.random.default_rng((seed, 0x3061, 1 if variant == "a1" else 2))
+    for _ in range(MIX_TRIES):
+        paths, seen, duration = _gate_draw(rng, variant)
+        t30 = times(duration)
+        truth = {p: paths[p](t30) for p in PLAYER_IDS}
+        obs = _gate_observed(truth)
+        hidden = {p for p in PLAYER_IDS if np.isnan(obs[p]).any()}
+        if hidden != set(PLAYER_IDS) - {seen} or not _speed_ok(truth):
+            continue
+        if not _min_sep_ok(obs, _ALL_PAIRS, 0.5) or not _rivals_cross_in_door(obs):
+            continue
+        t_last = _gate_t_last(t30, obs)
+        t = times(duration, fps)
+        truth = {p: paths[p](t) for p in PLAYER_IDS}
+        return t, truth, _gate_observed(truth), {"t_last": t_last, "seen": seen}
+    raise RuntimeError(f"gate_side_change({seed}, {variant}): sin sorteo válido en {MIX_TRIES} intentos")
+
+
+def rivals_lost(seed: int, fps: float = FPS):
+    """(b) de T-306: un jugador de cada pareja deja de verse 3–5 s, sin cambio de lado, y reaparece dentro de las
+    líneas en su mitad (a la vez o escalonado); los otros dos se ven siempre. Dos compañeros visibles están siempre a
+    ≥ 1 m. Devuelve `(t, truth, observed, meta)`; `meta`: `t_last` (segunda reaparición) y `lost`."""
+    rng = np.random.default_rng((seed, 0x3062))
+    for _ in range(MIX_TRIES):
+        a = ("P1", "P2")[int(rng.integers(2))]
+        b = ("P3", "P4")[int(rng.integers(2))]
+        x_net = rng.uniform(3.0, 7.0)
+        start = {a: 3.0 + rng.uniform(0.0, 1.0)}
+        start[b] = start[a] + rng.uniform(0.0, 3.0)
+        if rng.random() < 0.5:
+            start[a], start[b] = start[b], start[a]
+        gap = {p: rng.uniform(3.0, 5.0) for p in (a, b)}
+        if rng.random() < 0.25:  # reaparecen a la vez
+            end = max(start[a] + 3.0, start[b] + 3.0)
+            gap = {p: end - start[p] for p in (a, b)}
+            if max(gap.values()) > 5.0:
+                continue
+        paths = {}
+        for pid in PLAYER_IDS:
+            home = np.array(HOME[pid]) + rng.uniform(-0.5, 0.5, 2)
+            sgn = 1.0 if home[1] < 10 else -1.0
+            p = _Path(0.0, home)
+            if pid in (a, b):
+                lose = np.array([x_net + rng.uniform(-0.75, 0.75), 10.0 - sgn * rng.uniform(0.4, 1.5)])
+                speed = 3.0
+                t_go = start[pid] - float(np.linalg.norm(lose - home)) / speed
+                if t_go < 0.0:
+                    t_go, speed = 0.0, float(np.linalg.norm(lose - home)) / start[pid]
+                p.wander(rng, 0.0, t_go)
+                p.wait(t_go)
+                p.walk(lose, speed)
+                t_back = start[pid] + gap[pid]
+                again = np.array([np.clip(lose[0] + rng.uniform(-2.0, 2.0), 0.5, 9.5),
+                                  10.0 - sgn * rng.uniform(0.4, 2.5)])
+                p.walk(again, max(float(np.linalg.norm(again - lose)) / (gap[pid] * 0.9), 0.1))
+                p.wait(t_back + 0.5)
+                p.walk(home, 1.5)
+            paths[pid] = p
+        t_last = max(start[p] + gap[p] for p in (a, b))
+        duration = t_last + MIX_PLAY_S + 1.0
+        for pid, p in paths.items():
+            p.wander(rng, p.t if pid in (a, b) else 0.0, duration + 10.0)
+
+        def sample(t, a=a, b=b, paths=paths, start=start, gap=gap):
+            truth = {p: paths[p](t) for p in PLAYER_IDS}
+            obs = {p: v.copy() for p, v in truth.items()}
+            for p in (a, b):
+                obs[p][(t >= start[p]) & (t < start[p] + gap[p])] = np.nan
+            return truth, obs
+
+        truth, obs = sample(times(duration))
+        inside = all(np.all((v >= (0.0, 0.0)) & (v <= (10.0, 20.0))) for v in truth.values())
+        halves = all(np.all((truth[p][:, 1] < 10) == (HOME[p][1] < 10)) for p in PLAYER_IDS)
+        if not inside or not halves or not _speed_ok(truth):
+            continue
+        if not _min_sep_ok(obs, (("P1", "P2"), ("P3", "P4")), 1.0):
+            continue
+        t = times(duration, fps)
+        truth, obs = sample(t)
+        return t, truth, obs, {"t_last": t_last, "lost": (a, b)}
+    raise RuntimeError(f"rivals_lost({seed}): sin sorteo válido en {MIX_TRIES} intentos")
+
+
+LEGIT_KINDS = {"uno_3s": (("P2",), 3.0), "uno_8s": (("P2",), 8.0), "dos_rivales_3s": (("P2", "P3"), 3.0),
+               "dos_rivales_8s": (("P2", "P3"), 8.0), "pareja_4s": (("P1", "P2"), 4.0)}
+
+
+def legit_visit(seed: int, kind: str, fps: float = FPS):
+    """(d) de T-306: con todos a la vista y a ≥ 1 m entre sí, uno, dos rivales o una pareja pasan a la otra mitad,
+    están allí los segundos de `kind` (de cruzar la red a volver a cruzarla) y vuelven.
+    Devuelve `(t, truth, observed, meta)`; `observed` es `truth`."""
+    movers, away_s = LEGIT_KINDS[kind]
+    rng = np.random.default_rng((seed, 0x3064, list(LEGIT_KINDS).index(kind)))
+    for _ in range(MIX_TRIES):
+        paths = {}
+        duration = 3.0 + away_s + 14.0
+        for pid in PLAYER_IDS:
+            home = np.array(HOME[pid]) + rng.uniform(-0.5, 0.5, 2)
+            sgn = 1.0 if home[1] < 10 else -1.0
+            p = _Path(0.0, home)
+            if pid in movers:
+                net_a = np.array([home[0] + rng.uniform(-1.0, 1.0), 10.0])
+                dest = np.array([np.clip(net_a[0] + rng.uniform(-1.5, 1.5), 0.5, 9.5), 10.0 + sgn * rng.uniform(1.0, 2.5)])
+                speed = rng.uniform(3.0, 4.5)
+                t_go = 3.0 + rng.uniform(0.0, 0.5)
+                p.wander(rng, 0.0, t_go)
+                p.wait(t_go)
+                p.walk(net_a, speed)
+                t_net = p.t
+                leg = float(np.linalg.norm(dest - net_a)) / speed
+                p.walk(dest, speed)
+                p.wait(t_net + away_s - leg)
+                p.walk(net_a, speed)
+                p.walk(home, speed)
+                p.wander(rng, p.t, duration + 10.0)
+            else:
+                p.wander(rng, 0.0, duration + 10.0)
+            paths[pid] = p
+        t30 = times(duration)
+        truth = {p: paths[p](t30) for p in PLAYER_IDS}
+        if not _speed_ok(truth) or not _min_sep_ok(truth, _ALL_PAIRS, 1.0):
+            continue
+        if any(float((truth[p][:, 1] > 10).mean() if HOME[p][1] < 10 else (truth[p][:, 1] < 10).mean()) == 0.0
+               for p in movers):
+            continue
+        t = times(duration, fps)
+        truth = {p: paths[p](t) for p in PLAYER_IDS}
+        return t, truth, truth, {"movers": movers, "away_s": away_s}
+    raise RuntimeError(f"legit_visit({seed}, {kind}): sin sorteo válido en {MIX_TRIES} intentos")
+
+
+def mix_frames(cam: Camera, t, observed, seed: int, noise_px: float) -> list[FrameDetections]:
+    """Detecciones con origen de un escenario de T-306, con ruido de tobillos `noise_px`."""
+    frames = detections(cam, t, observed, shuffle_seed=seed, tag_origin=True)
+    return add_ankle_noise(frames, noise_px, seed) if noise_px else frames
+
+
+def mix_scores(t, origin: dict[str, np.ndarray], t_from: float) -> dict[str, int]:
+    """Recuentos por fotograma desde `t_from` (una identidad sin detección no cuenta ni a favor ni en contra):
+    `other_team` identidad en alguien de la otra pareja; `apart` compañeros que no están sobre una misma pareja real
+    (o las dos parejas de etiquetas sobre la misma); `wrong` identidad en otra persona; `wrong_pair` = `other_team`;
+    `missing` identidades sin detección; `frames` fotogramas del tramo."""
+    o = np.stack([origin[p] for p in PLAYER_IDS], axis=1)[t >= t_from - 1e-9]
+    team_of_origin = np.where(o < 0, -1, o // 2)
+    label = np.array([0, 0, 1, 1])
+    other = ((team_of_origin >= 0) & (team_of_origin != label)).any(axis=1)
+    wrong = ((o >= 0) & (o != np.arange(4))).any(axis=1)
+    apart = np.zeros(len(o), bool)
+    for k, row in enumerate(team_of_origin):
+        s1, s2 = {v for v in row[:2] if v >= 0}, {v for v in row[2:] if v >= 0}
+        apart[k] = len(s1) > 1 or len(s2) > 1 or bool(s1 & s2)
+    return {"frames": len(o), "other_team": int(other.sum()), "wrong": int(wrong.sum()), "apart": int(apart.sum()),
+            "missing": int((o < 0).sum())}
+
+
+def ends_mixed(t, origin: dict[str, np.ndarray]) -> bool:
+    """(c) de T-306: en el último segundo alguna identidad está sobre alguien de la otra pareja y P1 y P2 no están
+    sobre una misma pareja real."""
+    o = np.stack([origin[p] for p in PLAYER_IDS], axis=1)[t >= t[-1] - 1.0]
+    for row in o:
+        other = any(j >= 0 and j // 2 != i // 2 for i, j in enumerate(row))
+        p1p2_apart = row[0] >= 0 and row[1] >= 0 and row[0] // 2 != row[1] // 2
+        if other and p1p2_apart:
+            return True
+    return False
+
+
 def crossing(depth_gap: float, cross_s: float, ys=(6.0, 14.0), n_hold_s: float = 1.0, fps: float = FPS):
     """Cruce de compañeros (T-243): la geometría de `_crossing` de `test_tracking_players.py`, con el centro en `y`
     de cada pareja (`ys`), el tiempo quieto (`n_hold_s`) y los fps como parámetros. Devuelve `(t, truth, k_mid)`."""
