@@ -80,7 +80,9 @@
     "SCOPE_PLAY": "Cifras de sólo juego: cuenta lo que pasa dentro de los puntos.",
     "SCOPE_WHOLE": "Cifras del partido entero: incluyen las pausas entre puntos.",
     "MIXED": "Las dos parejas salen mezcladas durante el {mixed_pct} % del tiempo: los datos de los cuatro jugadores son poco fiables y no se dan cifras de pareja.",
-    "LOW": "No se sabe dónde está {nombre} durante el {no_position_pct} % del tiempo: sus datos y los de su pareja son poco fiables.",
+    "LOW": "No se sabe dónde está {nombre} durante el {no_position_pct} % del tiempo: sus datos y los de la pareja {pareja} son poco fiables.",
+    "BALL_WHOLE": "Golpes y rallies cuentan todo el vídeo, no sólo los puntos.",
+    "WINNERS_NOT_MARKS": "Los puntos detectados, los winners y los errores salen de la detección automática, no de las marcas del usuario: el número de puntos puede no coincidir.",
     "OLD_REPORT": "Este informe es de una versión anterior: no trae {lista}. Vuelve a generarlo.",
     "OLD_LISTS": {"1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni los winners y errores", "1.1": "los nombres, las cifras de sólo juego, la fiabilidad ni el mapa de juego", "1.2": "los nombres, las cifras de sólo juego ni la fiabilidad"},
     "UNRELIABLE": "Poco fiable",
@@ -715,18 +717,27 @@
           }
         });
       });
-      PIDS.forEach(function (pid) {
-        if (block.players[pid].low) {
-          const fields = {
-            nombre: labels[pid],
-            no_position_pct: formatNumber(block.players[pid].no_position_pct, MD.PCT_DECIMALS)
-          };
-          // Una sola pasada: lo que traiga un nombre no se vuelve a sustituir
-          warnings.push(MD.LOW.replace(/\{(nombre|no_position_pct)\}/g, function (m, k) { return fields[k]; }));
-        }
+      TIDS.forEach(function (tid) {
+        TEAM_MEMBERS[tid].forEach(function (pid) {
+          if (block.players[pid].low) {
+            const fields = {
+              nombre: labels[pid],
+              no_position_pct: formatNumber(block.players[pid].no_position_pct, MD.PCT_DECIMALS),
+              pareja: labels[tid]
+            };
+            // Una sola pasada: lo que traiga un nombre no se vuelve a sustituir
+            warnings.push(MD.LOW.replace(/\{(nombre|no_position_pct|pareja)\}/g,
+              function (m, k) { return fields[k]; }));
+          }
+        });
       });
     }
-    return { old: old, scope: scope, labels: labels, warnings: warnings, marked: marked, mixed: mixed };
+    const play = scope === "play";
+    const ballNote = play && report.ball.shots !== null ? MD.BALL_WHOLE : null;
+    const winnersNote = play && report.play.source === "marks" && report.points !== null ?
+      MD.WINNERS_NOT_MARKS : null;
+    return { old: old, scope: scope, labels: labels, warnings: warnings, marked: marked, mixed: mixed,
+      ballNote: ballNote, winnersNote: winnersNote };
   }
 
   function tag(view, key) {
@@ -1059,6 +1070,9 @@
       return [];
     }
     frag.appendChild(el("h2", "Golpes"));
+    if (view.ballNote !== null) {
+      frag.appendChild(el("p", view.ballNote, "ball-whole"));
+    }
     const missing = missingNotes(view, MD.NO_DATA_PHRASES);
     const srow = PIDS.map(function (pid) {
       const base = ["players", pid, "shots"];
@@ -1110,6 +1124,9 @@
       }).concat(TIDS.map(function (tid) {
         return [tag(view, tid)].concat(view.mixed ? [MD.NOT_RELIABLE, MD.NOT_RELIABLE] : cells("teams", tid));
       }));
+      if (view.winnersNote !== null) {
+        frag.appendChild(el("p", view.winnersNote, "winners-not-marks"));
+      }
       frag.appendChild(buildTable("we-table", MD.WE_HEADER, wrow));
       appendLines(frag, "we-missing", notes.players.lines.concat(notes.teams.lines));
       const un = report.points.unattributed;

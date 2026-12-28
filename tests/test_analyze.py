@@ -919,6 +919,16 @@ def test_t308_sc12_names_no_validos_no_escriben_nada(tmp_path, names, needle):
     assert not out.exists()
 
 
+@pytest.mark.parametrize(("names", "cause"), [
+    (("Ana", "Bea", "Carla", "Ana"), "nombre 'Ana' repetido (P1 y P4)"),
+    (("Ana", "", "Carla", "Dani"), "nombre de P2 vacío o no es texto ('')"),
+])
+def test_t308_sc12_el_error_de_names_lleva_un_solo_prefijo(tmp_path, names, cause):
+    code, _, err = run_cli(tmp_path / "no.jsonl", "--calib", tmp_path / "no.json", "--out", tmp_path / "out",
+                           "--names", *names)
+    assert code == 2 and err == f"error: --names: {cause}\n"
+
+
 def test_t308_sc12_names_van_al_informe_y_no_a_los_parametros(tiny, tmp_path):
     plain, named = tmp_path / "plain", tmp_path / "named"
     assert run_cli(tiny.det, "--calib", tiny.calib, "--out", plain)[0] == 0

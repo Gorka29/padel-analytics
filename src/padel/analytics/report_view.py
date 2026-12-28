@@ -24,8 +24,14 @@ MIXED = (
     "fiables y no se dan cifras de pareja."
 )
 LOW = (
-    "No se sabe dónde está {nombre} durante el {no_position_pct} % del tiempo: sus datos y los de su pareja son poco "
-    "fiables."
+    "No se sabe dónde está {nombre} durante el {no_position_pct} % del tiempo: sus datos y los de la pareja {pareja} "
+    "son poco fiables."
+)
+# Con ámbito de juego, lo que no es de sólo juego se dice junto a su cifra (no en los avisos de arriba)
+BALL_WHOLE = "Golpes y rallies cuentan todo el vídeo, no sólo los puntos."
+WINNERS_NOT_MARKS = (
+    "Los puntos detectados, los winners y los errores salen de la detección automática, no de las marcas del usuario: "
+    "el número de puntos puede no coincidir."
 )
 OLD_REPORT = "Este informe es de una versión anterior: no trae {lista}. Vuelve a generarlo."
 OLD_LISTS: dict[str, str] = {  # versión del informe -> lo que no trae
@@ -67,6 +73,8 @@ class View:
     labels: dict[str, str]  # P1-P4 y T1, T2 -> cómo se llaman
     marked: frozenset[str]  # ids con «Poco fiable»
     mixed: bool  # toda cifra de pareja es «No fiable»
+    ball_note: str | None  # `BALL_WHOLE`, junto a golpes y rallies, o `None` si no toca
+    winners_note: str | None  # `WINNERS_NOT_MARKS`, junto a winners y errores, o `None` si no toca
 
 
 def fmt_pct(v: float) -> str:
@@ -117,9 +125,13 @@ def view(report: dict, name: Callable[[str], str] = str) -> View:
                 if block["players"][pid]["low"]:
                     marked |= {pid, tid}
         reliability_warnings += [
-            LOW.format(nombre=label[pid], no_position_pct=fmt_pct(block["players"][pid]["no_position_pct"]))
-            for pid in PLAYER_IDS if block["players"][pid]["low"]
+            LOW.format(nombre=label[pid], no_position_pct=fmt_pct(block["players"][pid]["no_position_pct"]),
+                       pareja=label[tid])
+            for tid, members in TEAMS.items() for pid in members if block["players"][pid]["low"]
         ]
+    play = scope == "play"
+    ball_note = BALL_WHOLE if play and report["ball"]["shots"] is not None else None
+    marks_and_points = play and report["play"]["source"] == "marks" and report["points"] is not None
     return View(
         scope=scope,
         old=old,
@@ -129,6 +141,8 @@ def view(report: dict, name: Callable[[str], str] = str) -> View:
         labels=label,
         marked=frozenset(marked),
         mixed=mixed,
+        ball_note=ball_note,
+        winners_note=WINNERS_NOT_MARKS if marks_and_points else None,
     )
 
 

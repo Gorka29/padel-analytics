@@ -458,7 +458,8 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
         try:
             who = check_player_names(dict(zip(PLAYER_IDS, names, strict=True)))
         except ValueError as e:
-            raise AnalyzeError(("--names",), str(e)) from e
+            # `check_player_names` ya empieza por «nombres: »: aquí el prefijo es la opción
+            raise AnalyzeError(("--names",), str(e).removeprefix("nombres: ")) from e
     pp = None
     if points_from == "serves":
         pp = PointsParams() if points_params is None else _load_points_params(points_params)

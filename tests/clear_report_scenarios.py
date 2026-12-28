@@ -393,6 +393,20 @@ def view_report(case: str, named: str = "short") -> str:
 
 
 @cache
+def marks_report(events: str, sides: bool = True) -> str:
+    """Partido 0 con marcas y pelota: `events` `all` o `none` (0 puntos detectados); sin `sides` no hay puntos."""
+    from rally_scenarios import SIDES_SIM
+
+    from padel.analytics.play_map import PlayPoints
+    from padel.analytics.report import match_report, report_json
+
+    mt, sm, marks, _ = scene(0)
+    return report_json(match_report(
+        sm, events=mt.events if events == "all" else [], ball_seen=mt.seen,
+        sides=SIDES_SIM if sides else None, play=PlayPoints("marks", marks), names=NAMES))
+
+
+@cache
 def never_together_report() -> str:
     """750 fotogramas del partido 0, marcas 0–10 s: P1 sin posición en 0–5 s y P2 en 5–10,4 s, así que T1 nunca
     está al completo dentro del punto."""

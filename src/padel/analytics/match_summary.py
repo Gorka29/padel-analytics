@@ -187,7 +187,8 @@ def _header(report, view: rv.View) -> Part | None:
 
 
 def _scope(report, view: rv.View) -> Part | None:
-    return _plain(" ".join(view.scope_warnings))
+    notes = (view.ball_note, view.winners_note)
+    return _plain(" ".join([*view.scope_warnings, *(n for n in notes if n)]))
 
 
 def _reliability(report, view: rv.View) -> Part | None:

@@ -20,9 +20,17 @@ import zlib
 from pathlib import Path
 
 import pytest
-from clear_report_scenarios import LONG_NAMES, NAMES, VIEW_CASES, never_together_report, view_report
+from clear_report_scenarios import (
+    LONG_NAMES,
+    NAMES,
+    VIEW_CASES,
+    marks_report,
+    never_together_report,
+    view_report,
+)
 from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v12
 from test_report_player_static import map_constants
+from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS
 from webm import write_webm
 
 import padel.analytics.report_view as rv
@@ -451,6 +459,18 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
         got_lines += paragraphs_of(probe, "#team-members") if box == "teams" else []
         assert got_lines == lines, title
 
+    # SC4b: cada frase está en la página si y sólo si está en el Markdown, antes de su tabla
+    notes = {}
+    for ident, note, title, table in (("ball-whole", BALL_WHOLE, "Golpes", "shots-table"),
+                                      ("winners-not-marks", WINNERS_NOT_MARKS, WE_TITLE, "we-table")):
+        on = note in sec.get(title, [])
+        assert paragraphs_of(probe, f"#{ident}") == ([note] if on else []), ident
+        notes[title] = [note] if on else []
+        if on:
+            assert probe.page.evaluate(
+                "([a, b]) => !!(document.getElementById(a).compareDocumentPosition(document.getElementById(b))"
+                " & Node.DOCUMENT_POSITION_FOLLOWING)", [ident, table]), ident
+
     h2 = paragraphs_of(probe, "#report h2")
     if rep["ball"]["shots"] is None:
         assert h2 == ["Jugadores", "Parejas"]
@@ -460,14 +480,16 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
         assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
         assert probe.count("#ball-none") == 0
         assert probe.table("#shots-table") == md_table(sec["Golpes"])
-        assert paragraphs_of(probe, "#shots-missing p") + [probe.text("#shots-note")] == md_paragraphs(sec["Golpes"])
+        assert (notes["Golpes"] + paragraphs_of(probe, "#shots-missing p") + [probe.text("#shots-note")]
+                == md_paragraphs(sec["Golpes"]))
         if rep["ball"]["rallies"] is None:
             assert md_paragraphs(sec["Rallies"]) == [probe.text("#rallies-unavailable")] == [NO_PRESENCE]
         else:
             assert md_table(sec["Rallies"])[1] == [[str(probe.count("#rallies-table tbody tr"))]]
         if probe.count("#we-table"):
             assert probe.table("#we-table") == md_table(sec[WE_TITLE])
-            assert paragraphs_of(probe, "#we-missing p") + [probe.text("#we-note")] == md_paragraphs(sec[WE_TITLE])
+            assert (notes[WE_TITLE] + paragraphs_of(probe, "#we-missing p") + [probe.text("#we-note")]
+                    == md_paragraphs(sec[WE_TITLE]))
         else:
             assert [probe.text("#we-unavailable")] == md_paragraphs(sec[WE_TITLE])
 
@@ -1535,13 +1557,23 @@ def test_t308_pair_never_together_says_no_data_in_transitions(probe, tmp_path):
     probe.assert_clean()
 
 
-def test_t308_a_name_with_a_placeholder_is_not_replaced(probe, tmp_path):
+@pytest.mark.parametrize(("events", "sides"), [("none", True), ("all", False)])
+def test_t308_sc4b_page_with_marks(probe, tmp_path, events, sides):
+    raw = marks_report(events, sides)
+    probe.load_report(write_text(tmp_path, "marks.json", raw))
+    check_page_equals_markdown(probe, json.loads(raw))
+    assert (probe.count("#ball-whole"), probe.count("#winners-not-marks")) == (1, int(sides))
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ["x{no_position_pct}y", "x{pareja}y", "x{nombre}y"])
+def test_t308_a_name_with_a_placeholder_is_not_replaced(probe, tmp_path, name):
     doc = json.loads(view_report("perdido", "short"))
-    doc["names"]["P1"] = "x{no_position_pct}y"
+    doc["names"]["P1"] = name
     probe.load_report(write_text(tmp_path, "ph.json", json.dumps(doc)))
     shown = paragraphs_of(probe, "#warnings p")
     assert shown == list(rv.view(doc).warnings)  # sin las barras del Markdown
-    assert any("x{no_position_pct}y durante el " in w for w in shown)
+    assert any(f"{name} durante el " in w and f"de la pareja {name} y Bea son" in w for w in shown)
     probe.assert_clean()
 
 

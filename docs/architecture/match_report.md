@@ -142,12 +142,22 @@ Página, Markdown y resumen comparten las reglas de `padel.analytics.report_view
   faltan puntos y se cuelan pausas), parejas mezcladas y jugadores sin posición.
 - **Etiquetas**: con nombres, «Ana» y «Ana y Bea»; sin ellos, P1–P4, T1 y T2.
 - **Marcas**: «Poco fiable» en el jugador y en su pareja. Con las parejas mezcladas, toda cifra de pareja es «No fiable».
+- **Aviso de jugador sin posición**: nombra a su pareja («… sus datos y los de la pareja Ana y Bea son poco fiables.»;
+  sin nombres, «T1»).
+- **Lo que no es de sólo juego** se dice junto a su cifra, no en los avisos de arriba (`View.ball_note` y
+  `winners_note`), y sólo con ámbito de juego. Las cifras no cambian:
+  - `BALL_WHOLE`, «Golpes y rallies cuentan todo el vídeo, no sólo los puntos.»: con `ball.shots` no nulo, sea cual sea
+    la fuente de los puntos.
+  - `WINNERS_NOT_MARKS`, «Los puntos detectados, los winners y los errores salen de la detección automática, no de las
+    marcas del usuario: el número de puntos puede no coincidir.»: con `play.source` `marks` y `points` no nulo, también
+    con 0 puntos detectados.
 - Un `null` en la parte principal es «Sin dato» y una línea con su motivo; en los detalles técnicos, «—».
 
 ## Markdown (`report_markdown`)
 
 Sólo lee el dict del informe. Orden: avisos; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`,
-`## Rallies` y `## Winners y errores` (o la sola frase `BALL_NONE` sin pelota); y `## Detalles técnicos`, con `###
+`## Rallies` y `## Winners y errores` (o la sola frase `BALL_NONE` sin pelota; `BALL_WHOLE` y `WINNERS_NOT_MARKS`
+son el primer párrafo de `## Golpes` y de `## Winners y errores`); y `## Detalles técnicos`, con `###
 Jugadores, partido entero`, `### Parejas, partido entero`, `### Tiempo por mitad y zona`, `### Tiempo de juego` y, en
 1.3, `### Fiabilidad`. Los nombres se escapan (barra invertida delante de los signos de Markdown y HTML). Números con
 coma decimal, sin separador de miles. Decimales (`report_md.DECIMALS`):
@@ -214,7 +224,7 @@ separador de miles; enteros tal cual) o (ii) uno de los recuentos de la lista ce
 | Key | Sale si | Contenido |
 |---|---|---|
 | `header` | siempre | duración analizada |
-| `scope` | siempre | el aviso de ámbito de `report_view` |
+| `scope` | siempre | el aviso de ámbito de `report_view` y, si tocan, `BALL_WHOLE` y `WINNERS_NOT_MARKS` |
 | `reliability` | hay avisos de fiabilidad | los mismos textos que la página; sus porcentajes son hojas del informe |
 | `result` | `points` presente | puntos ganados por pareja, jugados, «(n sin ganador conocido)», quién ganó más o «empate»; sin puntos: «No se detectó ningún punto.» |
 | `players_we` | `points` con `n_points > 0` y algún `winners_errors` | jugador(es) con más winners y con más errores (o «Ningún jugador tiene … atribuidos.») |

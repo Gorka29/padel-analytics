@@ -16,20 +16,37 @@ from clear_report_scenarios import (
     NAMES,
     PIDS,
     VIEW_CASES,
+    marks_report,
     never_together_report,
     view_report,
 )
-from report_scenarios import report_text
+from report_scenarios import report_text, to_v10, to_v11, to_v12
 
 import padel.analytics.report_view as rv
 from padel.analytics.report import validate_report
-from padel.analytics.report_md import report_markdown
+from padel.analytics.report_md import escape_name, report_markdown
 
 SCOPE_PLAY = "Cifras de sólo juego: cuenta lo que pasa dentro de los puntos."
 PLAY_AUTO = ("Los puntos se han detectado automáticamente: faltan puntos y se cuelan pausas, así que los totales "
              "pueden quedarse cortos o pasarse.")
 SCOPE_WHOLE = "Cifras del partido entero: incluyen las pausas entre puntos."
 BALL_NONE = "Sin datos de la pelota: no hay golpes, rallies ni winners."
+BALL_WHOLE = "Golpes y rallies cuentan todo el vídeo, no sólo los puntos."
+WINNERS_NOT_MARKS = ("Los puntos detectados, los winners y los errores salen de la detección automática, no de las "
+                     "marcas del usuario: el número de puntos puede no coincidir.")
+# SC4b (diseño, «Decisiones durante la implementación»): caso -> (¿BALL_WHOLE?, ¿WINNERS_NOT_MARKS?)
+SC4B = {
+    "marks": (True, True),
+    "rallies": (True, False),
+    "serves": (True, False),
+    "sin puntos": (False, False),
+    "marks sin pelota": (False, False),
+    "sin puntos ni pelota": (False, False),
+    "mezcla": (True, True),
+    "mezcla sin puntos": (False, False),
+    "perdido": (True, True),
+    "perdido sin puntos": (False, False),
+}
 ID_RE = re.compile(r"\b(P[1-4]|T[12])\b")
 VETOED = ("esquema", "fotograma", "fps", "casco convexo", "puerta de parada", "punto de apoyo", "suavizado",
           "interpolado", "percentil", "homografía", "píxel", "parámetro", "tracker", "json")
@@ -40,9 +57,16 @@ def mixed_text(pct: float) -> str:
             "los cuatro jugadores son poco fiables y no se dan cifras de pareja.")
 
 
-def low_text(name: str, pct: float) -> str:
+def low_text(name: str, pct: float, pair: str) -> str:
     return (f"No se sabe dónde está {name} durante el {f'{pct:.1f}'.replace('.', ',')} % del tiempo: sus datos y los "
-            "de su pareja son poco fiables.")
+            f"de la pareja {pair} son poco fiables.")
+
+
+def pair_of(rep: dict, pid: str, labels: dict) -> str:
+    """Cómo se llama la pareja de `pid`: «Ana y Bea», o «T1» sin nombres."""
+    tid = "T1" if pid in ("P1", "P2") else "T2"
+    a, b = ("P1", "P2") if tid == "T1" else ("P3", "P4")
+    return tid if labels[a] == a else f"{labels[a]} y {labels[b]}"
 
 
 def expected_warnings(rep: dict, labels=None) -> list[str]:
@@ -55,7 +79,8 @@ def expected_warnings(rep: dict, labels=None) -> list[str]:
     block = rep["reliability"]["play" if play else "match"]
     if block["mixed"]:
         out.append(mixed_text(block["mixed_pct"]))
-    out += [low_text(labels[p], block["players"][p]["no_position_pct"]) for p in PIDS if block["players"][p]["low"]]
+    out += [low_text(labels[p], block["players"][p]["no_position_pct"], pair_of(rep, p, labels))
+            for p in PIDS if block["players"][p]["low"]]
     return out
 
 
@@ -220,6 +245,93 @@ def test_a_pair_never_located_together_has_no_transition_count():
                             for s in ("attack", "mixed", "defense"))], key=lambda e: e["path"])
     validate_report(rep)
     assert table_after(report_markdown(rep), "### Parejas, partido entero")["Ana y Bea"][-1] == "—"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC4b: lo que no es de sólo juego se dice junto a su cifra
+# --------------------------------------------------------------------------------------------------------------
+
+
+def section(md: str, title: str) -> list[str]:
+    """Líneas no vacías de la sección `## title`, o ninguna si no existe."""
+    if f"\n## {title}\n" not in md:
+        return []
+    return [ln for ln in md.split(f"\n## {title}\n")[1].split("\n## ")[0].split("\n") if ln]
+
+
+def check_sc4b(rep: dict, ball: bool, winners: bool) -> None:
+    view = rv.view(rep)
+    assert (view.ball_note, view.winners_note) == (BALL_WHOLE if ball else None,
+                                                   WINNERS_NOT_MARKS if winners else None)
+    assert not {BALL_WHOLE, WINNERS_NOT_MARKS} & set(view.warnings + view.scope_warnings)
+    md = report_markdown(rep)
+    assert (md.count(BALL_WHOLE), md.count(WINNERS_NOT_MARKS)) == (int(ball), int(winners))
+    if ball:
+        assert section(md, "Golpes")[0] == BALL_WHOLE
+    if winners:
+        assert section(md, "Winners y errores")[0] == WINNERS_NOT_MARKS
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_sc4b_what_is_not_only_play_is_said_next_to_its_figure(case):
+    check_sc4b(load(case), *SC4B[case])
+
+
+@pytest.mark.parametrize(("events", "n_points"), [("all", 12), ("none", 0)])
+def test_sc4b_with_marks_the_winners_say_where_they_come_from(events, n_points):
+    rep = json.loads(marks_report(events))
+    validate_report(rep)
+    assert rep["play"]["source"] == "marks" and rep["play"]["n_points"] == 10
+    assert rep["points"]["n_points"] == n_points  # no son los 10 de las marcas
+    check_sc4b(rep, True, True)
+
+
+def test_sc4b_marks_without_sides_has_no_winners_to_explain():
+    rep = json.loads(marks_report("all", sides=False))
+    validate_report(rep)
+    assert rep["points"] is None and rep["ball"]["shots"] is not None
+    check_sc4b(rep, True, False)
+
+
+@pytest.mark.parametrize("older", [to_v10, to_v11, to_v12], ids=["1.0", "1.1", "1.2"])
+def test_sc4b_old_reports_say_it_with_the_scope_only(older):
+    rep = older(json.loads(view_report("marks")))
+    validate_report(rep)
+    check_sc4b(rep, False, False)
+    assert SCOPE_WHOLE in report_markdown(rep).split("\n")
+
+
+@pytest.mark.parametrize("named", ["short", "none"])
+def test_sc8_the_low_warning_names_the_pair(named):
+    rep = load("perdido", named)
+    pct = f"{rep['reliability']['play']['players']['P1']['no_position_pct']:.1f}".replace(".", ",")
+    name, pair = ("Ana", "Ana y Bea") if named == "short" else ("P1", "T1")
+    want = (f"No se sabe dónde está {name} durante el {pct} % del tiempo: sus datos y los de la pareja {pair} son "
+            "poco fiables.")
+    assert rv.view(rep).reliability_warnings == (want,)
+    assert want in report_markdown(rep).split("\n")
+
+
+@pytest.mark.parametrize("named", ["short", "none"])
+def test_sc8_the_low_warning_of_a_player_of_the_other_pair(named):
+    rep = load("marks", named)
+    player = rep["reliability"]["play"]["players"]["P4"]
+    player["low"], player["no_position_pct"] = True, 45.0
+    name, pair = ("Dani", "Carla y Dani") if named == "short" else ("P4", "T2")
+    assert rv.view(rep).reliability_warnings == (
+        (f"No se sabe dónde está {name} durante el 45,0 % del tiempo: sus datos y los de la pareja {pair} son "
+         "poco fiables."),)
+
+
+def test_the_pair_of_the_low_warning_is_escaped_in_markdown():
+    rep = load("perdido", "long")
+    md = report_markdown(rep)
+    assert "de la pareja " + escape_name(LONG_NAMES["P1"]) + " y " + escape_name(LONG_NAMES["P2"]) in md
+    rep = load("marks", "long")
+    rep["reliability"]["play"]["players"]["P3"]["low"] = True
+    md = report_markdown(rep)
+    assert "de la pareja " + escape_name(LONG_NAMES["P3"]) + " y " + escape_name(LONG_NAMES["P4"]) in md
+    assert "<b>" not in md
 
 
 # --------------------------------------------------------------------------------------------------------------

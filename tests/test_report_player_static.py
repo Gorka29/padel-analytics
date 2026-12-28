@@ -279,4 +279,7 @@ def test_sc_g3_md_constants_equal_report_md():
     assert list(md["WE_UNAVAILABLE"]) == list(report_md.WE_UNAVAILABLE)
     assert md["WE_SCHEMA_10"] == report_md.WE_SCHEMA_10
     assert md["BALL_NONE"] == report_view.BALL_NONE and md["BALL_NONE"] in r2
+    assert md["BALL_WHOLE"] == report_view.BALL_WHOLE
+    assert md["WINNERS_NOT_MARKS"] == report_view.WINNERS_NOT_MARKS
+    assert md["LOW"] == report_view.LOW
     assert md["NO_PRESENCE"] == report_md.NO_PRESENCE and md["NO_PRESENCE"] in r5

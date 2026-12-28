@@ -15,9 +15,18 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-from clear_report_scenarios import VIEW_CASES, view_report
+from clear_report_scenarios import VIEW_CASES, marks_report, view_report
 from rally_scenarios import SIDES_SIM
-from report_scenarios import match_sm, rally_sm, recompute_attribution, to_v10, with_players
+from report_scenarios import (
+    match_sm,
+    rally_sm,
+    recompute_attribution,
+    to_v10,
+    to_v11,
+    to_v12,
+    with_players,
+)
+from test_report_view import BALL_WHOLE, SC4B, WINNERS_NOT_MARKS
 
 import padel.analytics.match_summary as ms
 import padel.analytics.report_view as rv
@@ -491,13 +500,41 @@ def test_t308_scope_warnings_and_distance_are_the_views(case):
     check_all(r)
     view = rv.view(r)
     t = by_key(r)
-    assert t["scope"] == " ".join(view.scope_warnings)
+    ball, winners = SC4B[case]
+    want_scope = [*view.scope_warnings, *([BALL_WHOLE] if ball else []), *([WINNERS_NOT_MARKS] if winners else [])]
+    assert t["scope"] == " ".join(want_scope)
     assert ("reliability" in t) == bool(view.reliability_warnings)
     assert t.get("reliability", "") == " ".join(view.reliability_warnings)
     assert keys_of(r)[:2] == ["header", "scope"]
     sent = next(s for s in summary_sentences(r) if s.key == "distance")
     want = [rv.player_paths(view.scope, p)[0] + ("distance_m",) for p in PLAYER_IDS]
     assert [v.source for v in sent.values] == ["/" + "/".join(w) for w in want]
+
+
+def check_sc4b_scope(r: dict, ball: bool, winners: bool) -> None:
+    scope = next(s for s in summary_sentences(r) if s.key == "scope")
+    assert scope.values == ()
+    text = summary_text(r)
+    for note, on in ((BALL_WHOLE, ball), (WINNERS_NOT_MARKS, winners)):
+        assert (text.count(note), scope.text.count(note)) == (int(on), int(on)), note
+    if ball and winners:
+        assert scope.text.endswith(f"{BALL_WHOLE} {WINNERS_NOT_MARKS}")
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t308_sc4b_scope_says_what_is_not_only_play(case):
+    check_sc4b_scope(json.loads(view_report(case, "short")), *SC4B[case])
+
+
+@pytest.mark.parametrize(("events", "sides", "winners"),
+                         [("all", True, True), ("none", True, True), ("all", False, False)])
+def test_t308_sc4b_scope_with_marks(events, sides, winners):
+    check_sc4b_scope(json.loads(marks_report(events, sides)), True, winners)
+
+
+@pytest.mark.parametrize("older", [to_v10, to_v11, to_v12], ids=["1.0", "1.1", "1.2"])
+def test_t308_sc4b_scope_of_old_reports(older):
+    check_sc4b_scope(older(json.loads(view_report("marks", "short"))), False, False)
 
 
 @pytest.mark.parametrize("named", ["short", "long"])

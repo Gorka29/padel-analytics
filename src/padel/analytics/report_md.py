@@ -248,6 +248,7 @@ def _ball(report: dict, view: rv.View) -> list[str]:
     out = [
         "## Golpes",
         "",
+        *([view.ball_note, ""] if view.ball_note else []),
         *_table(SHOT_HEADER, rows),
         "",
         *missing.block(),
@@ -292,7 +293,8 @@ def _we_section(report: dict, view: rv.View | None = None) -> str:
                if pts["unattributed"][key] > 0]
     note = (f"Puntos detectados: {pts['n_points']}; atribuidos a un jugador: {pts['n_attributed']}; sin atribuir "
             f"por motivo: {', '.join(reasons) if reasons else 'ninguno'}. {WE_NOTE_TAIL}")
-    lines = [*_table(WE_HEADER, rows), "", *missing["players"].lines, *missing["teams"].lines]
+    lines = [*([view.winners_note, ""] if view.winners_note else []), *_table(WE_HEADER, rows), "",
+             *missing["players"].lines, *missing["teams"].lines]
     if lines[-1]:
         lines.append("")
     return head + "\n".join(lines) + "\n" + note + "\n"
