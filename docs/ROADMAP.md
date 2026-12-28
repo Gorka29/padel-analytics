@@ -880,8 +880,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   descartada.**
   **Orden.** Prioridad del usuario: T-306, T-307, T-308, la mejora del detector de saques y puntos (sin tarea todavía),
   T-289/T-292 y T-216/T-224. T-308 no depende de T-306 ni de T-307 y puede ir a la vez: no toca `tracking/players.py`. Si
-  coincide con T-307 en `padel analyze`, se integra la segunda que llegue. No está en `tasks` del sprint 28: queda lista
-  para la ampliación (fila 22c) o el siguiente plan.
+  coincide con T-307 en `padel analyze`, se integra la segunda que llegue. Está en `tasks` del sprint 28 desde el
+  2026-12-28, detrás de T-306, por decisión del usuario en el chat («Mete la 308 en el sprint actual»).
   **Lo que ya hay y no se rehace:** el mapa de juego de los cuatro, plegado abajo sobre la pista entera con sus líneas
   (T-305); distancia, velocidad y zonas (T-011, T-012); separación, cobertura y ataque / mixto / defensa (T-013, T-014);
   el reproductor (T-053, T-284) y las reglas de los nombres del perfil (T-265). Falta: sólo el mapa y sus zonas cuentan el
