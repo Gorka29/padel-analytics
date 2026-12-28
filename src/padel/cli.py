@@ -429,7 +429,7 @@ def _analyze(a: argparse.Namespace) -> int:
         return 2
     try:
         res = analyzem.analyze_files(a.detections, a.calib, points_from=a.points_from, points_params=a.points_params,
-                                     play_marks=a.play_marks)
+                                     play_marks=a.play_marks, names=a.names)
     except analyzem.AnalyzeError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -560,6 +560,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     an.add_argument("--play-marks", help="marcas de puntos (n;inicio;fin;ganador;motivo;golpe;nota) que definen el "
                                          "tiempo de juego del mapa de calor; tiempos sobre el t de las detecciones (si "
                                          "son de otro vídeo y caen dentro no se puede detectar)")
+    an.add_argument("--names", nargs=4, metavar=("P1", "P2", "P3", "P4"),
+                    help="nombres de los cuatro jugadores: en el primer fotograma con los cuatro localizados (dos en "
+                         "cada mitad), P1 y P2 son los de la mitad cercana y P3 y P4 los de la lejana, de izquierda a "
+                         "derecha")
     an.set_defaults(func=_analyze)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
