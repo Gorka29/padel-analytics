@@ -283,3 +283,16 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["WINNERS_NOT_MARKS"] == report_view.WINNERS_NOT_MARKS
     assert md["LOW"] == report_view.LOW
     assert md["NO_PRESENCE"] == report_md.NO_PRESENCE and md["NO_PRESENCE"] in r5
+
+
+SUMMARY_NAMES = (
+    "SUMMARY_TITLE", "SUMMARY_PLAY", "SUMMARY_WHOLE", "DISTANCE_ONE", "DISTANCE_SOME", "DISTANCE_ALL",
+    "DISTANCE_ITEM", "ATTACK_ONE", "ATTACK_SIMILAR", "NO_DISTANCE", "NO_ATTACK", "NO_SUMMARY", "WHY_OLD", "WHY_MIXED",
+    "WHY_NO_DISTANCE", "WHY_NO_ATTACK", "WHY_UNRELIABLE", "SIMILAR_DISTANCE", "SIMILAR_ATTACK", "ROUNDING",
+)
+
+
+def test_t310_summary_texts_and_limits_equal_report_view():
+    md = _md_constants()
+    assert {k: md[k] for k in SUMMARY_NAMES} == {k: getattr(report_view, k) for k in SUMMARY_NAMES}
+    assert (report_view.SIMILAR_DISTANCE, report_view.SIMILAR_ATTACK) == (0.05, 5.0)

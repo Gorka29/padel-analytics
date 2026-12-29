@@ -84,6 +84,26 @@
     "BALL_WHOLE": "Golpes y rallies cuentan todo el vídeo, no sólo los puntos.",
     "WINNERS_NOT_MARKS": "Los puntos detectados, los winners y los errores salen de la detección automática, no de las marcas del usuario: el número de puntos puede no coincidir.",
     "OLD_REPORT": "Este informe es de una versión anterior: no trae {lista}. Vuelve a generarlo.",
+    "SUMMARY_TITLE": "Resumen",
+    "SUMMARY_PLAY": "En los puntos",
+    "SUMMARY_WHOLE": "En todo el partido, pausas incluidas",
+    "DISTANCE_ONE": "{ambito}, quien más distancia ha recorrido es {nombre}: {metros} m.",
+    "DISTANCE_SOME": "{ambito}, quienes más distancia han recorrido son {lista}, con una distancia parecida.",
+    "DISTANCE_ALL": "{ambito}, los cuatro han recorrido una distancia parecida: {lista}.",
+    "DISTANCE_ITEM": "{nombre} ({metros} m)",
+    "ATTACK_ONE": "{ambito}, la pareja que más ha atacado es {pareja}: {pct} % del tiempo.",
+    "ATTACK_SIMILAR": "{ambito}, las dos parejas han atacado parecido: {pareja1}, {pct1} % del tiempo, y {pareja2}, {pct2} %.",
+    "NO_DISTANCE": "No se puede saber quién ha recorrido más distancia: {motivo}.",
+    "NO_ATTACK": "No se puede saber qué pareja ha atacado más: {motivo}.",
+    "NO_SUMMARY": "No se puede saber quién ha recorrido más distancia ni qué pareja ha atacado más: {motivo}.",
+    "WHY_OLD": "este informe es de una versión anterior y no dice si sus datos son fiables",
+    "WHY_MIXED": "las dos parejas salen mezcladas",
+    "WHY_NO_DISTANCE": "falta la distancia de {lista}",
+    "WHY_NO_ATTACK": "falta el dato de ataque de {lista}",
+    "WHY_UNRELIABLE": "los datos de {lista} son poco fiables",
+    "SIMILAR_DISTANCE": 0.05,
+    "SIMILAR_ATTACK": 5.0,
+    "ROUNDING": 1e-9,
     "OLD_LISTS": {"1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni los winners y errores", "1.1": "los nombres, las cifras de sólo juego, la fiabilidad ni el mapa de juego", "1.2": "los nombres, las cifras de sólo juego ni la fiabilidad"},
     "UNRELIABLE": "Poco fiable",
     "NOT_RELIABLE": "No fiable",
@@ -737,7 +757,7 @@
     const winnersNote = play && report.play.source === "marks" && report.points !== null ?
       MD.WINNERS_NOT_MARKS : null;
     return { old: old, scope: scope, labels: labels, warnings: warnings, marked: marked, mixed: mixed,
-      ballNote: ballNote, winnersNote: winnersNote };
+      ballNote: ballNote, winnersNote: winnersNote };  // lo mismo que `report_view.view`
   }
 
   function tag(view, key) {
@@ -809,6 +829,96 @@
     const box = el("div", null, id);
     texts.forEach(function (t) { box.appendChild(el("p", t)); });
     parent.appendChild(box);
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Resumen de arriba (T-310): las reglas de `report_view.summary`. Sólo compara las cifras del informe para elegir la
+  // frase; no enseña ninguna que no esté en él.
+  // ------------------------------------------------------------------------------------------------------------
+
+  // Rellena una plantilla en una sola pasada: lo que traiga un nombre no se vuelve a sustituir.
+  function fill(template, fields) {
+    return template.replace(/\{(\w+)\}/g, function (m, k) { return fields[k]; });
+  }
+
+  // «A», «A y B», «A, B y C».
+  function listed(items) {
+    return items.length === 1 ? items[0] : items.slice(0, -1).join(", ") + " y " + items[items.length - 1];
+  }
+
+  // Valores de los comparados, o el motivo por el que no se pueden comparar: primero lo que falta, luego lo marcado.
+  function compared(report, view, keys, pathOf, whyMissing) {
+    const values = keys.map(function (k) { return lookup(report, pathOf(k)).value; });
+    const label = function (k) { return view.labels[k]; };
+    const missing = keys.filter(function (k, i) { return values[i] === null; });
+    if (missing.length > 0) {
+      return { values: null, why: fill(whyMissing, { lista: listed(missing.map(label)) }), marked: false };
+    }
+    const marked = keys.filter(function (k) { return view.marked.has(k); });
+    if (marked.length > 0) {
+      return { values: null, why: fill(MD.WHY_UNRELIABLE, { lista: listed(marked.map(label)) }), marked: true };
+    }
+    return { values: values, why: null, marked: false };
+  }
+
+  function summaryOf(report, view) {
+    if (view.old || view.mixed) {
+      return [fill(MD.NO_SUMMARY, { motivo: view.old ? MD.WHY_OLD : MD.WHY_MIXED })];
+    }
+    const own = view.scope === "play" ? ["play"] : [];
+    const distance = compared(report, view, PIDS, function (pid) {
+      return ["players", pid].concat(own, ["movement", "distance_m"]);
+    }, MD.WHY_NO_DISTANCE);
+    const attack = compared(report, view, TIDS, function (tid) {
+      return ["teams", tid].concat(own, ["positioning", "pct", "attack"]);
+    }, MD.WHY_NO_ATTACK);
+    if (distance.why !== null && attack.why !== null) {
+      // con los dos por poco fiables basta el de los jugadores: el de su pareja sale de ellos
+      const reasons = distance.marked && attack.marked ? [distance.why] : [distance.why, attack.why];
+      return [fill(MD.NO_SUMMARY, { motivo: reasons.join("; ") })];
+    }
+
+    const scope = view.scope === "play" ? MD.SUMMARY_PLAY : MD.SUMMARY_WHOLE;
+    let first;
+    if (distance.why !== null) {
+      first = fill(MD.NO_DISTANCE, { motivo: distance.why });
+    } else {
+      const top = Math.max.apply(null, distance.values);
+      const near = [];
+      distance.values.forEach(function (v, i) {
+        if (top - v <= MD.SIMILAR_DISTANCE * top + MD.ROUNDING) {
+          near.push({ nombre: view.labels[PIDS[i]], metros: fmt(v, "distance_m") });
+        }
+      });
+      if (near.length === 1) {
+        first = fill(MD.DISTANCE_ONE, { ambito: scope, nombre: near[0].nombre, metros: near[0].metros });
+      } else {
+        const items = listed(near.map(function (x) { return fill(MD.DISTANCE_ITEM, x); }));
+        first = fill(near.length === PIDS.length ? MD.DISTANCE_ALL : MD.DISTANCE_SOME, { ambito: scope, lista: items });
+      }
+    }
+    let second;
+    if (attack.why !== null) {
+      second = fill(MD.NO_ATTACK, { motivo: attack.why });
+    } else {
+      const a = attack.values[0];
+      const b = attack.values[1];
+      if (Math.abs(a - b) <= MD.SIMILAR_ATTACK + MD.ROUNDING) {
+        second = fill(MD.ATTACK_SIMILAR, { ambito: scope, pareja1: view.labels.T1, pct1: fmt(a, "positioning_pct"),
+          pareja2: view.labels.T2, pct2: fmt(b, "positioning_pct") });
+      } else {
+        second = fill(MD.ATTACK_ONE, { ambito: scope, pareja: view.labels[a > b ? "T1" : "T2"],
+          pct: fmt(a > b ? a : b, "positioning_pct") });
+      }
+    }
+    return [first, second];
+  }
+
+  function buildSummary(report, view, frag) {
+    const section = el("section", null, "summary");
+    section.appendChild(el("h2", MD.SUMMARY_TITLE));
+    summaryOf(report, view).forEach(function (text) { section.appendChild(el("p", text)); });
+    frag.appendChild(section);
   }
 
   function cardHead(view, key) {
@@ -1247,6 +1357,7 @@
     const view = viewOf(report);
     const frag = document.createDocumentFragment();
     appendLines(frag, "warnings", view.warnings);
+    buildSummary(report, view, frag);
     buildPlayers(report, view, frag);
     buildTeams(report, view, frag);
     const rallies = buildBall(report, view, frag);

@@ -22,15 +22,20 @@ from pathlib import Path
 import pytest
 from clear_report_scenarios import (
     LONG_NAMES,
+    MATCHES,
     NAMES,
+    OLD_SUMMARY,
+    SUMMARY_CASES,
     VIEW_CASES,
     marks_report,
+    match_views,
     never_together_report,
+    summary_truth,
     view_report,
 )
-from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v12
+from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v10, to_v11, to_v12
 from test_report_player_static import map_constants
-from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS
+from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS, unescape
 from webm import write_webm
 
 import padel.analytics.report_view as rv
@@ -446,6 +451,8 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     assert not probe.page.locator("#error").is_visible()
     assert paragraphs_of(probe, "#warnings p") == md_paragraphs(sec[""])[1:]
+    shown = paragraphs_of(probe, "#summary p")  # T-310; el Markdown lleva barras delante de los signos de un nombre
+    assert shown == [unescape(line) for line in md_paragraphs(sec[rv.SUMMARY_TITLE])]
 
     for title, ids, prefix, box in (("Jugadores", PIDS, "card-", "players"), ("Parejas", ("T1", "T2"), "team-",
                                                                              "teams")):
@@ -474,11 +481,11 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
 
     h2 = paragraphs_of(probe, "#report h2")
     if rep["ball"]["shots"] is None:
-        assert h2 == ["Jugadores", "Parejas"]
+        assert h2 == ["Resumen", "Jugadores", "Parejas"]
         assert probe.text("#ball-none") == BALL_NONE and BALL_NONE in sec["Parejas"]
         assert probe.count("#shots-table") + probe.count("#rallies-table") + probe.count("#we-table") == 0
     else:
-        assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
+        assert h2 == ["Resumen", "Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
         assert probe.count("#ball-none") == 0
         assert probe.table("#shots-table") == md_table(sec["Golpes"])
         assert (notes["Golpes"] + paragraphs_of(probe, "#shots-missing p") + [probe.text("#shots-note")]
@@ -1720,4 +1727,69 @@ def test_t308_video_shows_once_chosen(probe, video):
     assert not probe.page.locator("#video").is_visible()
     probe.load_video(video.path)
     assert probe.page.locator("#video").is_visible()
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-310: resumen, escala de color, tamaño, texto plegado y selectores (SC1–SC18 del diseño)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def summary_shown(probe: Probe, tmp_path: Path, rep: dict) -> list[str]:
+    """Carga `rep`, comprueba dónde está el resumen y devuelve sus frases."""
+    probe.load_report(write_text(tmp_path, "summary.json", json.dumps(rep)))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    order = probe.page.evaluate('[...document.querySelectorAll("#warnings, #summary, #heatmaps")].map(e => e.id)')
+    assert order == ["warnings", "summary", "heatmaps"]
+    assert probe.text("#summary h2") == "Resumen"
+    assert paragraphs_of(probe, "#report h2")[:2] == ["Resumen", "Jugadores"]
+    return paragraphs_of(probe, "#summary p")
+
+
+@pytest.mark.parametrize("scope", ["marks", "sin puntos"])
+def test_t310_sc10_page_summary_of_the_matches(probe, tmp_path, scope):
+    for m in MATCHES:
+        rep = json.loads(match_views(m)[scope])
+        shown = summary_shown(probe, tmp_path, rep)
+        assert shown == summary_truth(rep), m
+        assert shown == md_paragraphs(md_sections(report_markdown(rep))["Resumen"]), m
+    probe.assert_clean()
+
+
+def test_t310_sc11_page_summary_by_hand(probe, tmp_path):
+    for case, (mutate, want) in SUMMARY_CASES.items():
+        rep = mutate(json.loads(view_report("marks")))
+        assert summary_shown(probe, tmp_path, rep) == want, case
+    for older in (to_v10, to_v11, to_v12):
+        rep = older(json.loads(view_report("marks")))
+        assert summary_shown(probe, tmp_path, rep) == OLD_SUMMARY, rep["schema_version"]
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("named", ["short", "long", "none", "{nombre}", "{lista} {metros}", "*x*", "<b>"])
+def test_t310_sc12_page_summary_equals_markdown_with_any_name(probe, tmp_path, named):
+    for case, (mutate, _) in SUMMARY_CASES.items():
+        rep = mutate(json.loads(view_report("marks", named if named in ("short", "long", "none") else "short")))
+        if named not in ("short", "long", "none"):
+            rep["names"] = {"P1": named, "P2": named + "2", "P3": named + "3", "P4": named + "4"}
+        md = md_paragraphs(md_sections(report_markdown(rep))["Resumen"])
+        shown = summary_shown(probe, tmp_path, rep)
+        assert shown == [unescape(line) for line in md], case
+        if rep["names"]:
+            assert not any(line.startswith(tuple(rep["names"].values())) for line in shown), case
+    assert probe.count("#summary b") == 0
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size", VIEWPORTS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_t310_sc13_summary_is_seen_without_scrolling(probe, tmp_path, size, scheme):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
+    probe.page.emulate_media(color_scheme=scheme)
+    rep = load_case(probe, tmp_path, "marks", "short")
+    assert not rv.view(rep).reliability_warnings
+    bottom = probe.page.evaluate('document.getElementById("summary").getBoundingClientRect().bottom')
+    assert probe.page.evaluate("window.scrollY") == 0
+    assert bottom <= size[1], bottom
+    print(f"SC13 {size} {scheme}: fin del resumen {bottom:.0f} px")
     probe.assert_clean()
