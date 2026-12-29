@@ -1359,9 +1359,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Las 18 fotos de T-312: en 7, las dos parejas enteras llevan el nombre de la otra, tomando como buenos los del punto 1.
     Es una ojeada de la sesión coordinadora, no una medida ni verdad de identidad: falta que el usuario la confirme.
     Se salen de los límites del partido reservado, como declara T-312, y son todas anteriores a 51:12.
-  - En T-307 (h) la ropa no cambió ningún nombre en ese partido (`docs/progress/T-307.md`): un jugador cambia de ropa al
-    principio y la referencia es sólo el primer tramo; los tramos son cortos y sus márgenes no llegan a los umbrales. No
-    está medido si el color cambia entre la mitad cercana y la lejana.
+  - En T-307 (h) la ropa no cambió ningún nombre en ese partido (`docs/progress/T-307.md`). En 15 de los 19 clips había
+    tramos evaluables; en los otros 4, no. En el partido entero, de 234 tramos comparados con la referencia, 46 llegan al
+    margen mínimo y 10 a los 5 errores típicos; de 219 decisiones, 1 asegura la pareja. **Causa probable, sin comprobar:**
+    un jugador cambia de ropa poco después del tramo de referencia, que es el primero evaluable y sólo se amplía con tramos
+    en que quedan asegurados la pareja y los dos pares de compañeros. Otra explicación posible, ni medida ni descartada: que
+    el color cambie entre la mitad cercana y la lejana. Que juntar la ropa por bloque lo resuelva tampoco está comprobado.
   **Alcance.** El método, los umbrales y los nombres los decide el TL.
   1. **Decisión por bloque y conjunta.** Se junta la ropa de los **dos** compañeros durante todo el bloque y se busca el
      reparto de nombres coherente entre todos los bloques, no cada tramo contra el arranque. Los nombres los fija el
@@ -1380,8 +1383,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      de pareja de T-307 y queda lo de T-306. Entre compañeros sigue la regla de T-312.
   6. **Bloque con las parejas aún mezcladas.** T-313 no lo arregla: sale «no se sabe», no cambia y no sirve de referencia. Si
      sólo está mezclada una parte clara, el TL puede usar el resto.
-  7. **Opción apagada por defecto.** Encendida, enciende T-306 y T-312. Sin ropa medida en `detections.jsonl`, lo dice y no
-     decide nada. Encenderla por defecto lo decide el usuario. El TL enmienda «Ropa tras un cruce» y los que cambien.
+  7. **Opción apagada por defecto.** Encendida, enciende también T-306, T-307 y T-312: es la cadena del punto 5 y la única
+     combinación con T-313 que mide el criterio, así que no se ofrece T-313 sin T-307. Encender T-312 sola sigue sin
+     encender la ropa. Sin ropa medida en `detections.jsonl`, lo dice y no decide nada. Encenderla por defecto lo decide el
+     usuario. El TL enmienda «Ropa tras un cruce» y los que cambien.
   **Criterio.** *Partido*, ruidos e identidad exacta, como en T-312, con su generador; semillas 0–19 para desarrollar y
   **3000–3019 de reserva, que sólo mide QA**. «`main`» = `main` al partir, con T-306, T-307 y T-312 encendidas salvo en (f), y
   su SHA en el diario. Los cuatro dejan de verse en cada cambio de mitad, como en (a2) de T-306. Ropa en las unidades de los
@@ -1395,13 +1400,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - al color de su compañero y al de un rival: calor ajeno ≤ 5 % en ≥ 16/20; en las demás, los bloques mal nombrados salen
     «no se sabe», con 0 decididos mal en 20/20.
   (c) **Parejas vestidas igual** (*d* = 0; *e* = 0, 0,3 y 0,7): todos los bloques «no se sabe», avisado en el informe, y la
-  pareja de cada nombre es la misma que con T-307 y T-313 apagadas, 20/20.
+  pareja de cada nombre es la misma que en una ejecución aparte con sólo T-306 y T-312 encendidas, 20/20.
   (d) **Lo que estaba bien no empeora.** En toda semilla de (a) y (b), y de (a1), (a2) y (b) de T-306, en que `main` acierta
   los cuatro nombres de principio a fin: 0 nombres cambiados.
   (e) **Bloque mezclado.** Un bloque entero con dos rivales intercambiados que T-306 no arregla (forzado en la entrada si hace
   falta): «no se sabe» y sin tocar, y los demás bloques con la misma decisión que sin él, 20/20.
-  (f) **Apagada, nada cambia.** Salida de `padel analyze` idéntica byte a byte a la de `main` con sus valores por defecto, y
-  los tests del tracker en verde sin tocar aserciones.
+  (f) **Apagada, nada cambia.** Salida de `padel analyze` idéntica byte a byte a la de `main` con sus valores por defecto
+  (en las dos, T-306, T-307 y T-312 también apagadas), y los tests del tracker en verde sin tocar aserciones.
   (g) **Coste.** CPU de análisis del partido ≤ 1,2× la de `main` (mediana de 5). Dos ejecuciones dan la misma salida.
   (h) **Hasta dónde llega,** al diario y sin umbral: calor ajeno y bloques mal decididos con *d* = 0,2, 0,4 y 0,8 y *e* de 0 a
   0,9, y con una luz que cambia poco a poco durante el partido.
