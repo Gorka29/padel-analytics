@@ -98,14 +98,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   **supone** que cada pareja conserva su lado; no es una prueba de identidad. No cambia ninguna asignación, nunca es un
   parámetro de `PlayerTracker`, decide cada pareja sin mirar a la otra y nunca intercambia a dos rivales. Sólo intercambia
   dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma ni una jugada) y ese
-  tramo empieza en una duda (hueco de uno o los dos muy juntos) y acaba en otra duda o con el vídeo. Un cambio visto sin duda
-  conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
+  tramo empieza en una duda y acaba en otra posterior o con el vídeo. Es duda que los dos estén muy juntos, o un hueco que
+  pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos y les
+  dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
   lo contradiga se descarta entera y se anota. Lo que el usuario indique a mano manda sobre la suposición. Cada decisión
   queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
   posiciones, cajas y `side_changes` salen coherentes. No se ofrece en `padel analyze` hasta que el informe avise de cada
   corrección supuesta y se pueda indicar un cambio a mano; entonces, apagada por defecto, y encenderla la decide el usuario.
   Las semillas 600–619 son de QA, y el partido real nunca ajusta nada. — `src/padel/tracking/sides.py`; T-312, ADR-044. —
-  Violación: corregir un tramo con un extremo a la vista, una corrección sin anotar o presentada como segura, cambiar un
+  Violación: corregir un tramo con un extremo a la vista, tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
   nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la
   opción sin el aviso, o una constante tocada tras ver la reserva o el partido real.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la

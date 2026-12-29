@@ -1138,19 +1138,22 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     principio, en tramos con una evidencia mínima en segundos.
   - Sólo corrige un tramo que empieza en una duda y acaba en otra o con el vídeo. Si un extremo se vio, es una jugada o un
     cambio real.
+  - Un hueco sólo es duda si puede explicar un cruce de nombres: el otro nombre apareció en el sitio del que falta, o faltaron
+    los dos y les dio tiempo a cruzarse.
   - Se calla en toda la pareja si no tiene lados claros o si se la ve cambiar de lado dos veces o más.
   - Todo queda anotado. Una corrección es una suposición, y el usuario puede contradecirla indicando el cambio.
   - Se entrega en dos partes; la opción no llega a `padel analyze` hasta que el informe avise.
 - **Alternativas descartadas (medidas en el diseño):** mirar sólo si el tramo empieza en una duda (5 correcciones falsas de 20 en
   jugadas largas con una duda); tomar por duda una cercanía de 1 m (corrige cruces a la vista); medir la claridad penalizando los
-  cambios de estado (no separa a las parejas sin lados). **Descartada sin medir:** un parámetro de `PlayerTracker` (cambiaría
+  cambios de estado (no separa a las parejas sin lados); tomar por duda cualquier hueco > 0,3 s (con un 2 % de pérdidas rompía
+  11 de 15 parejas con un cambio de lado real y visto) o cualquiera en el que quepa el cruce a 8 m/s (8 de 15). **Descartada sin medir:** un parámetro de `PlayerTracker` (cambiaría
   `analyze_params.json` con la opción apagada).
 - **Consecuencias:**
   - Un cambio de lado real que no se ve se corrige mal: en simulación, el calor del compañero sube a 47–56 %.
   - No arregla las dos parejas cambiadas enteras, ni un error anterior a la referencia, ni un punto suelto entre dos dudas.
-  - Con muchas pérdidas de detección casi todo cambio tiene una duda cerca, y uno real puede tomarse por error. Sin medir.
+  - Con un 10 % de pérdidas por persona, un cambio real y visto aún se toma por error en 9 de 40 parejas; con un 5 %, en 1.
 - **Cómo revertirla:** borrar el módulo; el tracker y la ropa no cambian.
-- **Evidencia:** M1–M10 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
+- **Evidencia:** M1–M11 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
   las constantes. La reserva 600–619 la mide QA.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
