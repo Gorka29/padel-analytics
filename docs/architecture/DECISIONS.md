@@ -1108,7 +1108,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   opción apagada); exigir una referencia anterior a todo hueco (una pérdida en el calentamiento apagaría el partido); un
   modelo de apariencia (pesos y licencia, T-241).
 - **Consecuencias:**
-  - Dos compañeros vestidos igual quedan siempre sin resolver.
+  - Dos compañeros vestidos igual quedan en general sin resolver, pero una sombra lateral o un sesgo de segundos puede
+    asegurarlos cambiados.
+  - Con las dos parejas vestidas igual o parecido, un desplazamiento del color entre las dos mitades de la pista puede
+    asegurar la pareja equivocada. Cifras de ambos casos en «Límites declarados» de `docs/designs/T-307.md`.
   - Si el nombre ya estaba mal antes de la referencia, la ropa lo conserva; se anota (`ref_after_gap`).
   - Con muchas pérdidas de detección casi no decide.
 - **Cómo revertirla:** no usar la opción; o borrar los dos módulos y sus opciones: el tracker no cambia.
