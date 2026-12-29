@@ -1131,6 +1131,110 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Fuera:** cifras o estadísticas nuevas, un mapa por set, elegir colores, cambiar los avisos o límites de T-308, las
   secciones de golpes, rallies y winners, guardar o cargar solo el último informe, y servir la página por internet.
   Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el repo.
+- [ ] T-311 — Altura de los jugadores como pista extra para saber quién es quién: medir si distingue a dos personas, antes de usarla en el tracker (deps: T-307) #data
+  **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-193. Épica: F1 (SCRUM-7). CPU pura.
+  `#data`: necesita PadelTracker100 (PT100) y el mocap de PadelVic, públicos, que bajan los scripts del repo. El usuario
+  propuso: «La altura de los jugadores te puede ayudar también aparte de la ropa no?». A «¿Creo en Jira una tarea para
+  probar la altura como pista extra, para después de la T-307?» respondió «Si».
+  **Orden.** Después de T-307 y fuera de `tasks` del sprint: meterla lo decide el usuario. La medida no usa nada de T-307 y
+  podría hacerse antes; va después porque así lo aprobó el usuario, para no retrasar la ropa.
+  **Reparto (PO).** Al usuario se le propusieron dos pasos: (1) medir y (2), sólo si sirve, usarla. T-311 es el paso 1 y se
+  cierra con «sirve» o «no sirve». El paso 2 no se hace aquí: sería otra tarea, con clave de Jira y visto bueno del
+  usuario, porque su diseño depende de estas cifras y puede no hacer falta. Lo ya aprobado para él: la altura va junto a
+  la posición (T-306) y la ropa (T-307), nunca sola; si no queda claro, «no se sabe»; y se mide aparte lo que aporta.
+  **Palabras.** *Estatura*: la de la persona, fija. *Altura estimada*: la que sale de sus cajas, su posición y la
+  calibración en una *ventana* de 10 s. *Error*: diferencia, en valor absoluto, entre las alturas estimadas de la misma
+  persona en dos ventanas sin solape; cada una de esas diferencias es una *comparación*. *Tramo limpio*: intervalo en que
+  se sigue a una persona sin duda de que es la misma. *Bloque*: un tramo limpio entero en (d) y (e), una toma entera en
+  (c). No es la altura del tobillo de T-039 ni el estudio de T-266.
+  **Qué ventanas se comparan.** Cada ventana entra **como mucho en una comparación**. En cada bloque, las `n` ventanas van
+  seguidas desde el principio y la `i` se compara con la `i + ⌊n/2⌋`, para `i` de 1 a `⌊n/2⌋`; si `n` es impar, la última
+  sobra. Si una de las dos no tiene altura, esa comparación no cuenta y no se busca otra. Un tramo de 90 s da 4
+  comparaciones, no 36.
+  **Lo que `padel.sim` no puede probar.** Sus jugadores están siempre de pie y rígidos. Se puede cambiar la estatura, el
+  fondo y el giro del cuerpo, y extender la pala, pero a 1,2–1,5 m del suelo, por debajo de la cabeza. Nadie se agacha,
+  salta ni levanta los brazos. Un buen resultado ahí sólo prueba la geometría: **no cuenta para decir «sirve»**. Las
+  posturas salen de los datos de (c), (d) y (e).
+  **Alcance.** El método y los nombres los decide el TL.
+  1. Una función de análisis que da la altura estimada de una persona en una ventana, o `None` si no hay datos bastantes.
+     Usa lo que ya guarda `detections.jsonl` (cajas; puntos del cuerpo sólo si los hay) y la calibración. Sin vídeo, GPU,
+     modelos ni dependencias nuevas.
+  2. Una orden que mide el error en las fuentes de (c), (d) y (e) y escribe el veredicto con la regla de abajo.
+  3. No se conecta a nada: ni al tracker, ni al informe, ni a `padel analyze`.
+  **Regla, fijada antes de medir.** Una medida *cumple* si llega a los mínimos de datos y el extremo alto del IC95 del
+  percentil 95 del error es ≤ 5 cm. El IC95 sale de un bootstrap que sortea bloques enteros, nunca comparaciones sueltas.
+  - **Mínimos de cada medida.** Sólo cuentan los bloques con al menos una comparación.
+    - En (c): ≥ 30 comparaciones de ≥ 10 tomas. Repetir con otra semilla no suma comparaciones ni tomas.
+    - En (d) y en (e): ≥ 30 comparaciones de ≥ 20 tramos, y ≥ 5 parejas de tramos que coincidan en el tiempo, sin repetir
+      tramo. Dos personas vistas a la vez son distintas seguro; los nombres P1–P4 no valen para contarlas, porque pueden
+      cambiarse entre un tramo y otro. Así, de 20 tramos, como mucho 15 son de la misma persona.
+  - **Por qué esas cifras:** si uno de cada diez bloques saliera mal, con 20 bloques independientes no se vería ninguno
+    malo el 12 % de las veces; con 10, el 35 %. En (c) no se pide más porque sólo miden 13 tomas; la más corta de las 28
+    dura 73,6 s (T-039), que son 3 comparaciones.
+  - **«Sirve»** sólo si cumplen todas las medidas de (c) y (d) y, después, las de (e). Si alguna no cumple, **«no sirve»**, y
+    el diario distingue «varía demasiado» de «no se ha podido medir» (no llega a alguno de los mínimos; se dice a cuál).
+  - **Por qué 5 cm:** con un error propio de hasta 5 cm, una diferencia de 10 cm entre dos personas aún se ve; una menor,
+    no de forma fiable. Si las estaturas tuvieran una desviación típica de 7 cm (supuesto del PO, no medido), sólo cerca
+    del 31 % de las parejas de personas tomadas al azar se llevarían más de 10 cm. Con más error, casi nunca ayudaría.
+  - Ni el umbral, ni la ventana, ni los datos cambian después de ver una cifra. Con ventanas de 30 s se da también el
+    error, sin que decida.
+  **Criterio.**
+  (a) **Geometría, con `padel.sim`.** Cuerpos rígidos de 1,60 a 2,00 m, rejilla en las dos mitades, cámaras `default` y
+  `corner`, calibración exacta y 0 px: altura estimada a ≤ 2 cm de la estatura. Una caja cortada por el borde de la imagen
+  no entra en la estimación; si no queda ninguna, `None`, nunca NaN ni un valor inventado.
+  (b) **La orden sabe decir que no.** Test sintético con el resultado conocido: error pequeño, «sirve»; una persona que se
+  agacha y salta, «no sirve»; un desfase fijo de 8 cm entre mitades, «no sirve». Con error pequeño pero sin llegar a un
+  mínimo, «no sirve» por no haberse podido medir, en un caso por cada mínimo; uno de ellos es un solo tramo con ≥ 30
+  comparaciones. Ninguna ventana sale en dos comparaciones. Dos ejecuciones dan la misma salida.
+  (c) **Posturas reales y cambio de mitad, con el mocap de PadelVic** (un jugador, 28 tomas), proyectado con las dos cámaras
+  de (a) como en T-039. La caja incluye brazos y pala. Se compara una ventana colocada en la mitad cercana con otra
+  distinta de la misma toma colocada en la lejana, como en un cambio de lado. Ruido de 0 y 2 px en los bordes de la caja;
+  calibración exacta y con 2 px de ruido en sus puntos (20 semillas, juntas en una sola medida); cuerpo a escala 0,9, 1,0
+  y 1,1. Cada combinación es una medida. Para desarrollar se usan sólo las tomas de número par y las dos especiales
+  (calentamiento y descanso); miden las demás de número impar.
+  (d) **Personas reales, con las etiquetas de PT100.** Se desarrolla con `FinalM_1` y **`FinalF_1` se mide una sola vez**,
+  con el código y los parámetros en un commit anterior que el diario cita. Las dos ventanas son de la misma persona, en
+  el mismo tramo limpio y en la misma mitad. Son dos medidas, una por mitad. No se usan marcas de saques ni de puntos. Se
+  usa la calibración de `b_y` = 20; con el `b_y` estimado (T-234) se da la cifra, sin que decida.
+  (e) **Cajas de un detector real: el partido real de prueba de T-306 (g).** Es prueba, **nunca ajuste**, y **sólo puede
+  convertir un «sirve» en «no sirve»**.
+  - **Falta el permiso del usuario.** Ese partido está reservado como prueba a ciegas del detector de saques y no consta que
+    el usuario haya aprobado usarlo aquí; su sí del 2026-12-28 es para T-307 (h). Se le pregunta antes de la pasada, y sin
+    un sí expreso no se ejecuta.
+  - **Sólo se ejecuta si (c) y (d) cumplen.** Si no, el partido no se toca y la tarea ya está decidida.
+  - La ejecuta la sesión coordinadora, fuera del repo, en CPU y con las cajas ya guardadas, sin abrir el vídeo. Código en
+    `main` y parámetros congelados; su SHA se publica antes en un comentario del PR de T-311. **Una sola pasada**: sólo
+    se repite si un error impide terminarla, y se dice.
+  - Las mismas dos medidas que en (d), una por mitad. No se usan las 19 respuestas ni la clave de T-307, ni las marcas de
+    puntos.
+  - No bloquea el merge ni el `[x]`: hasta entonces el diario dice «sirve, a falta de (e)», que **no permite proponer el
+    paso 2**. El resultado, sólo con cifras agregadas, va al diario en un PR de docs.
+  **Tramo limpio en (d) y (e).** Ninguna de las dos fuentes trae identidades verdaderas, así que «la misma persona» sólo es
+  seguro si, durante todo el tramo: se la ve sin huecos de más de 0,2 s; no tiene a nadie detectado a menos de 1 m; no se
+  mueve a más de 8 m/s; y no cambia de mitad. En (d), además, el tramo no cruza ningún salto ni corte dudoso de la
+  identidad derivada (T-132, T-240); en (e), a la persona la sigue el tracker de `main` con sus valores por defecto. El
+  diario dice qué parte del tiempo queda dentro: son los momentos fáciles, y fuera de ellos el error puede ser mayor.
+  **Qué más va al diario, sin umbral.** Por fuente y mitad: mediana y p95 del error, número de comparaciones, de
+  bloques y, en (d) y (e), de parejas de tramos a la vez, y ventanas sin altura. En (d) y (e), con dos compañeros en
+  tramos limpios a la vez: se decide quién es quién en la segunda ventana por la altura de la primera, y sólo si se llevan
+  ≥ 10 cm; cuántas veces acierta, falla o «no se sabe».
+  **Si no sirve,** la tarea termina ahí, `[x]`, con las cifras y el motivo en el diario. **Es un final válido**: no se buscan
+  otros umbrales y no se abre el paso 2. La función queda en el repo sin conectar, con su resultado en la documentación.
+  **Si sirve,** también con (e), el PO lleva las cifras al usuario, que decide si se crea la tarea del paso 2.
+  **Fuera de alcance:** cambiar el tracker, la ropa o T-306; enseñar la altura en el informe; dar la estatura real de nadie;
+  `ANKLE_HEIGHT` y `BODY_DEPTH`; y detectar posturas con un modelo.
+  **Límites que se declaran.**
+  - Agacharse, saltar y levantar los brazos o la pala cambian la caja. En la mitad lejana, pocos píxeles son varios
+    centímetros. Con estaturas parecidas la altura no distingue, y eso no lo arregla ningún método.
+  - El error entre las dos mitades sólo se mide en (c), con un jugador, cámaras simuladas y cuerpos a escala. En (d) y (e)
+    no se puede: tras un cambio de lado no hay verdad de quién es quién. «Sirve» no prueba que acierte en un cambio real.
+  - En PT100 la caja sale de los puntos del cuerpo, no de un detector, y es una emisión de televisión.
+  - El mocap de PadelVic es sólo para investigación: lo que se derive de él se anota así, como en T-039.
+  - Ningún vídeo, fotograma, detección, ruta ni nombre real entra en el repo.
+  **Sin medir.** Los umbrales y mínimos los propone el PO sin haberlos probado. Si el TL ve que (a) no es alcanzable, o que
+  en `FinalM_1` alguna mitad no llega a los tres mínimos de (d) (30 comparaciones, 20 tramos y 5 parejas de tramos a la
+  vez), vuelve al PO con las cifras antes de medir `FinalF_1`. Que (c) o (d) no cumplan no es motivo para volver: es el
+  resultado.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
