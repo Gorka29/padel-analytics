@@ -187,14 +187,14 @@ def video(browser, tmp_path_factory) -> VideoInfo:
 class Probe:
     """Contexto de navegador nuevo con la página abierta y los contadores de §7 del diseño."""
 
-    def __init__(self, browser, files: dict[str, Path]):
+    def __init__(self, browser, files: dict[str, Path], **context_options):
         self.files = files
         self.requests: list[str] = []
         self.aborted: list[str] = []
         self.websockets: list[str] = []
         self.console_errors: list[str] = []
         self.page_errors: list[str] = []
-        self.context = browser.new_context()
+        self.context = browser.new_context(**context_options)
         self.context.on("request", self._on_request)
         self.context.route(lambda url: not url.startswith(("file:", "blob:", "data:")), self._on_route)
         self.page = self.context.new_page()
@@ -1087,11 +1087,17 @@ def test_sc10_cells_equal_play_grid_below_the_net(probe, report_files, name):
     probe.assert_clean()
 
 
+def cell_px(viewport_width: int) -> int:
+    """T-310: lado de una celda del mapa según el ancho de la pantalla."""
+    return 15 if viewport_width >= 900 else 14 if viewport_width >= 360 else 12
+
+
 def assert_orientation(probe: Probe, cells: dict[tuple[int, int], float]) -> dict:
     b = boxes(probe, "P1")
     court = b["court"]
     w, h = court["width"], court["height"]
-    assert abs(w - NX * 8) <= 1 and abs(h - NY * 8) <= 1, court  # pista entera de 20 x 40 celdas
+    cell = cell_px(probe.page.viewport_size["width"])
+    assert abs(w - NX * cell) <= 1 and abs(h - NY * cell) <= 1, court  # pista entera de 20 x 40 celdas
     assert abs(net_centre(b) - (court["top"] + h / 2)) <= 1
     by = {(c["ix"], c["iy"]): c for c in b["cells"] if c["painted"]}
     assert set(by) == set(cells)
@@ -1233,10 +1239,10 @@ def test_sc12_play_texts_and_legend_equal_markdown(probe, report_files, tmp_path
     check_legend_extremes(probe, rep)
     order = probe.page.evaluate(
         """[...document.querySelectorAll(
-             "#zones-caption, #zones-table, #play-note, #play-table, #heatmap-legend, #heatmap-note, #heatmaps")]
-             .map(e => e.id)""")
-    assert order == ["heatmaps", "heatmap-legend", "heatmap-note", "zones-caption", "zones-table", "play-note",
-                     "play-table"]
+             "#zones-caption, #zones-table, #play-note, #play-table, #heatmap-legend, #map-short, #map-help, "
+             + "#heatmap-note, #heatmaps")].map(e => e.id)""")
+    assert order == ["heatmaps", "heatmap-legend", "map-short", "map-help", "heatmap-note", "zones-caption",
+                     "zones-table", "play-note", "play-table"]
     probe.assert_clean()
 
 
@@ -1305,7 +1311,9 @@ def to_px(court: dict, x: float, y: float) -> tuple[float, float]:
             court["top"] + court["height"] - y / COURT_LENGTH * court["height"])
 
 
-def test_sc19_the_eight_lines_are_in_place(probe, report_files):
+@pytest.mark.parametrize("size", [(360, 740), (390, 844), (1280, 800)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_sc19_the_eight_lines_are_in_place(probe, report_files, size):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
     probe.load_report(report_files["W0"])
     assert probe.count(".court") == 4
     for pid in PIDS:
@@ -1323,14 +1331,15 @@ def test_sc19_the_eight_lines_are_in_place(probe, report_files):
 def test_sc19_wide_caption_does_not_stretch_the_court(probe, report_files):
     """Un pie de figura más ancho que la pista (letra grande, texto largo) no estira `.court` ni descoloca las líneas."""
     probe.load_report(report_files["W0"])
+    cell = cell_px(probe.page.viewport_size["width"])
     probe.page.evaluate(
         """() => document.querySelectorAll(".heatmap figcaption").forEach((e) => {
                e.style.fontSize = "32px"; e.style.whiteSpace = "nowrap"; e.textContent = "Jugador con un nombre largo"; })""")
     for pid in PIDS:
         b = boxes(probe, pid)
         court = b["court"]
-        assert probe.page.locator(f"#heatmap-{pid} figcaption").bounding_box()["width"] > NX * 8 + 20
-        assert abs(court["width"] - NX * 8) <= 1 and abs(court["height"] - NY * 8) <= 1, (pid, court)
+        assert probe.page.locator(f"#heatmap-{pid} figcaption").bounding_box()["width"] > NX * cell + 20
+        assert abs(court["width"] - NX * cell) <= 1 and abs(court["height"] - NY * cell) <= 1, (pid, court)
         for box, segment in zip(b["lines"], COURT_LINES, strict=True):
             want = sorted((to_px(court, *p) for p in segment), key=lambda p: (p[1], p[0]))
             for (gx, gy), (wx, wy) in zip(line_ends(box), want, strict=True):
@@ -1413,7 +1422,9 @@ def expected_colour(v: float) -> tuple[int, ...]:
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_sc20_lines_contrast_with_every_colour_of_the_scale(probe, tmp_path, scheme):
+@pytest.mark.parametrize("size", [(360, 740), (390, 844), (1280, 800)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_sc20_lines_contrast_with_every_colour_of_the_scale(probe, tmp_path, size, scheme):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
     probe.page.emulate_media(color_scheme=scheme)
     probe.load_report(write_text(tmp_path, "fill.json", json.dumps(hand_report({}, fill=FILL))))
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
@@ -1690,14 +1701,15 @@ def test_t308_sc13_fits_the_screen(probe, tmp_path, size, scheme, case):
     probe.page.emulate_media(color_scheme=scheme)
     load_case(probe, tmp_path, case, "long")
     for opened in (False, True):
-        probe.page.evaluate("o => { document.getElementById('technical').open = o; }", opened)
+        probe.page.evaluate(
+            "o => { for (const id of ['technical', 'map-help']) document.getElementById(id).open = o; }", opened)
         got = probe.page.evaluate(CHECK_LAYOUT_JS)
         assert got["wide"] <= 0, (opened, got["wide"])
         for key in ("clipped", "covered", "small", "faint", "low", "split"):
             assert got[key] == [], (opened, key, got[key][:5])
         assert len(got["courts"]) == 4
         for width, height, left, past in got["courts"]:
-            assert abs(width - NX * 8) <= 1 and abs(height - 2 * width) <= 1 and left >= 0 and past <= 0
+            assert abs(width - NX * cell_px(size[0])) <= 1 and abs(height - 2 * width) <= 1 and left >= 0 and past <= 0
     body = probe.page.evaluate("getComputedStyle(document.body).backgroundColor")
     assert (luminance(rgb(body)) < 0.1) == (scheme == "dark"), body
     per_row = probe.page.evaluate(
@@ -1958,4 +1970,149 @@ def test_t310_sc9_three_values_close_together_only_show_what_exists(probe, tmp_p
     probe.load_report(write_text(tmp_path, "close.json", json.dumps(rep)))
     items = check_legend(probe, json_values(rep))
     assert 1 <= len(items) <= 3
+    probe.assert_clean()
+
+
+# --- tamaño (SC1, SC3) -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size", VIEWPORTS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_t310_sc1_courts_are_big_and_fit_the_screen(probe, tmp_path, size, scheme):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
+    probe.page.emulate_media(color_scheme=scheme)
+    probe.load_report(write_text(tmp_path, "m0.json", match_views(0)["marks"]))
+    for pid in PIDS:
+        b = boxes(probe, pid)
+        width, height = b["court"]["width"], b["court"]["height"]
+        assert width >= (300 if size[0] == 1280 else 240), (pid, width)
+        assert abs(height - 2 * width) <= 1 and width <= size[0] and height <= size[1], (pid, width, height)
+        assert all(c["top"] + c["height"] / 2 > net_centre(b) for c in b["cells"]), pid
+    print(f"SC1 {size} {scheme}: pista de {width:.0f} x {height:.0f} px")
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("width", [320, 700, 899, 900])
+def test_t310_sc3_no_horizontal_scroll_at_the_breakpoints(probe, tmp_path, width):
+    probe.page.set_viewport_size({"width": width, "height": 800})
+    probe.load_report(write_text(tmp_path, "m0.json", match_views(0)["marks"]))
+    for opened in (False, True):
+        probe.page.evaluate(
+            "o => { for (const id of ['technical', 'map-help']) document.getElementById(id).open = o; }", opened)
+        extra = probe.page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert extra <= 0, (opened, extra)
+    probe.assert_clean()
+
+
+# --- menos texto, nada perdido (SC14–SC16) -----------------------------------------------------------------------
+
+# Palabras visibles (con alguna letra) entre la última tarjeta y «Parejas», sin la leyenda ni «Sin dato de…»
+WORDS_JS = r"""
+() => {
+  const heading = [...document.querySelectorAll("#report h2")].find(h => h.textContent === "Parejas");
+  const range = document.createRange();
+  range.setStartAfter(document.getElementById("heatmaps"));
+  range.setEndBefore(heading);
+  const words = [];
+  const walker = document.createTreeWalker(document.getElementById("report"), NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const e = n.parentElement;
+    if (!range.intersectsNode(n) || e.closest(".legend-item, #players-missing") || !e.checkVisibility()) continue;
+    if (e.closest("details:not([open])") && !e.closest("summary")) continue;
+    words.push(...n.textContent.split(/\s+/).filter(w => /\p{L}/u.test(w)));
+  }
+  return words;
+}
+"""
+
+
+def test_t310_sc14_few_words_under_the_maps(probe, report_files, tmp_path):
+    raws = [match_views(m)["marks"] for m in MATCHES]
+    paths = [write_text(tmp_path, f"{m}.json", raw) for m, raw in zip(MATCHES, raws, strict=True)]
+    counts = {}
+    for path in [*paths, report_files["J0"], report_files["W10"], report_files["W11"]]:
+        probe.load_report(path)
+        counts[path.name] = len(probe.page.evaluate(WORDS_JS))
+    print("SC14 palabras:", counts)
+    assert max(counts.values()) <= 45 and min(counts.values()) >= 8, counts
+    probe.assert_clean()
+
+
+HELP_PHRASES = (
+    "Distancia y velocidades en el suelo, estimadas. Red, transición y fondo: % del tiempo localizado en cada zona.",
+    "Lo jugado en las dos mitades de la pista va junto en la mitad de abajo, con la mitad lejana girada 180° (la "
+    "derecha del jugador sigue siendo su derecha). La mitad de arriba sólo lleva las líneas: que esté vacía no "
+    "significa 0 s. Sólo cuenta el tiempo de juego, el de dentro de los puntos. Origen de los puntos: marcas del "
+    "usuario.",
+    "Menos tiempo, color más claro; más tiempo, color más oscuro.",
+    "El doble de oscuro no es el doble de tiempo: mira los segundos de la leyenda.",
+    "La escala es común a los cuatro jugadores.",
+    "Celda sin color de la mitad de abajo: 0 s.",
+    "Cada celda enseña sus segundos al pasar el puntero.",
+)
+SHORT_HALVES = "Las dos mitades de la pista van juntas en la de abajo."
+SHORT_ESTIMATED = "Distancia y velocidades en el suelo, estimadas."
+
+
+def test_t310_sc15_map_help_keeps_everything_and_starts_closed(probe, report_files):
+    probe.load_report(report_files["J0"])
+    help_box = probe.page.locator("#map-help")
+    summary = probe.page.locator("#map-help summary")
+    assert help_box.evaluate("d => d.open") is False
+    assert summary.text_content() == "Cómo se leen los mapas y las cifras"
+    assert probe.text("#map-short") == f"{SHORT_HALVES} {SHORT_ESTIMATED}"
+    for ident in ("players-main-note", "heatmap-note", "legend-help"):
+        assert probe.page.locator(f"#map-help #{ident}").count() == 1
+        assert not probe.page.locator(f"#{ident}").is_visible(), ident
+    inside = probe.text("#map-help")
+    assert [p for p in HELP_PHRASES if p not in inside] == []
+    assert [w for w in VETOED if re.search(rf"(?<![a-záéíóúñ]){w}", inside.lower())] == []
+    for press in (summary.click, lambda: summary.press("Enter"), lambda: summary.press(" ")):
+        press()
+        assert help_box.evaluate("d => d.open") is True
+        assert probe.page.locator("#legend-help").is_visible()
+        press()
+        assert help_box.evaluate("d => d.open") is False
+    probe.assert_clean()
+
+
+def test_t310_sc15_map_help_opens_with_a_finger(browser, report_files):
+    p = Probe(browser, report_files, has_touch=True, viewport={"width": 390, "height": 844}).open()
+    try:
+        p.load_report(report_files["J0"])
+        p.page.locator("#map-help summary").tap()
+        assert p.page.locator("#map-help").evaluate("d => d.open") is True
+        p.assert_clean()
+    finally:
+        p.close()
+
+
+def test_t310_sc15_without_maps_or_without_time(probe, report_files, tmp_path):
+    probe.load_report(report_files["W10"])  # 1.0: sin mapa
+    assert probe.text("#map-short") == SHORT_ESTIMATED
+    assert probe.count("#map-help #players-main-note") == 1
+    assert probe.count("#heatmap-note") + probe.count("#legend-help") + probe.count("#heatmap-legend") == 0
+    probe.load_report(write_text(tmp_path, "zero.json", json.dumps(hand_report({}))))
+    assert probe.count("#legend-help") == 0 and probe.count("#heatmap-note") == 1
+    assert probe.text("#map-short") == f"{SHORT_HALVES} {SHORT_ESTIMATED}"
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t310_sc16_warnings_and_marks_are_never_folded(probe, tmp_path, case):
+    rep = load_case(probe, tmp_path, case, "short")
+    view = rv.view(rep)
+    warnings = probe.page.locator("#warnings p")
+    assert warnings.all_text_contents() == list(view.warnings)
+    assert all(warnings.nth(i).is_visible() for i in range(warnings.count()))
+    marked = probe.page.evaluate(
+        """[...document.querySelectorAll(".card h3 .mark")].filter(e => e.checkVisibility())
+             .map(e => e.closest(".card").id.replace(/^(card|team)-/, ""))""")
+    assert set(marked) == set(view.marked)
+    if view.mixed:
+        for tid in ("T1", "T2"):
+            figures = probe.page.locator(f"#team-{tid} dd")
+            assert figures.all_text_contents() == ["No fiable"] * 6
+            assert all(figures.nth(i).is_visible() for i in range(6))
+    assert probe.page.evaluate("document.querySelectorAll('#report details[open]').length") == 0
     probe.assert_clean()

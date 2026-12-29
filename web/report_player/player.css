@@ -216,14 +216,27 @@ td.num::before {
   max-width: 20rem;
 }
 
+/* Celdas de píxeles enteros, para que no salgan difuminadas: la pista mide 240, 280 y 300 px de ancho (T-310). */
 .court {
-  --cell: 8px;
+  --cell: 12px;
   display: grid;
   width: max-content; /* un pie más ancho que la pista no la estira: las líneas van en % de su caja */
   position: relative;
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
   border: 0;
+}
+
+@media (min-width: 360px) {
+  .court {
+    --cell: 14px;
+  }
+}
+
+@media (min-width: 900px) {
+  .court {
+    --cell: 15px;
+  }
 }
 
 .heatmap-cell {

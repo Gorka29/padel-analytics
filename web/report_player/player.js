@@ -126,6 +126,9 @@
   const MAP = {
     "TITLE": "Mapa de calor",
     "SCOPE": "Segundos en cada celda (misma escala para los cuatro):",
+    "SHORT_HALVES": "Las dos mitades de la pista van juntas en la de abajo.",
+    "SHORT_ESTIMATED": "Distancia y velocidades en el suelo, estimadas.",
+    "HELP_TITLE": "Cómo se leen los mapas y las cifras",
     "HELP": "Menos tiempo, color más claro; más tiempo, color más oscuro. El doble de oscuro no es el doble de tiempo: mira los segundos de la leyenda. La escala es común a los cuatro jugadores. Celda sin color de la mitad de abajo: 0 s. Cada celda enseña sus segundos al pasar el puntero.",
     "GRID_DECIMALS": 2,
     "COLOR_LOW": [255, 237, 160],
@@ -1134,7 +1137,7 @@
     return fig;
   }
 
-  function buildLegend(report, range, frag) {
+  function buildLegend(report, range, frag) {  // la leyenda de la escala, siempre a la vista
     const legend = el("p", null, "heatmap-legend");
     if (range.max === null) {
       legend.textContent = MAP.EMPTY;
@@ -1148,11 +1151,31 @@
       });
     }
     frag.appendChild(legend);
-    if (range.max !== null) {
-      frag.appendChild(el("p", MAP.HELP, "legend-help"));
+  }
+
+  // Bajo los mapas (T-310): a la vista la leyenda, dos frases cortas y, en un plegable cerrado, todo lo demás que se
+  // decía en T-308. `range` es null en un informe sin mapa (1.0 y 1.1).
+  function buildMapNotes(report, range, frag) {
+    const short = [];
+    if (range !== null) {
+      buildLegend(report, range, frag);
+      if (PIDS.some(function (pid) { return playUnavailable(report, pid) === null; })) {
+        short.push(MAP.SHORT_HALVES);
+      }
     }
-    frag.appendChild(el("p", MAP.NOTE + " Origen de los puntos: " + MD.PLAY_SOURCE_LABELS[report.play.source] + ".",
-      "heatmap-note"));
+    short.push(MAP.SHORT_ESTIMATED);
+    frag.appendChild(el("p", short.join(" "), "map-short"));
+    const help = el("details", null, "map-help");
+    help.appendChild(el("summary", MAP.HELP_TITLE));
+    help.appendChild(el("p", MD.PLAYERS_NOTE, "players-main-note"));
+    if (range !== null) {
+      help.appendChild(el("p", MAP.NOTE + " Origen de los puntos: " + MD.PLAY_SOURCE_LABELS[report.play.source] + ".",
+        "heatmap-note"));
+      if (range.max !== null) {
+        help.appendChild(el("p", MAP.HELP, "legend-help"));
+      }
+    }
+    frag.appendChild(help);
   }
 
   function buildPlayers(report, view, frag) {
@@ -1180,10 +1203,7 @@
     });
     frag.appendChild(box);
     appendLines(frag, "players-missing", missing.lines);
-    frag.appendChild(el("p", MD.PLAYERS_NOTE, "players-main-note"));
-    if (withMap) {
-      buildLegend(report, range, frag);
-    }
+    buildMapNotes(report, range, frag);
   }
 
   function buildTeams(report, view, frag) {
