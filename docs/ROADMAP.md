@@ -1238,7 +1238,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   en `FinalM_1` alguna mitad no llega a los tres mínimos de (d) (30 comparaciones, 20 tramos y 5 parejas de tramos a la
   vez), vuelve al PO con las cifras antes de medir `FinalF_1`. Que (c) o (d) no cumplan no es motivo para volver: es el
   resultado.
-- [ ] T-312 — Lado de cada jugador (revés o derecha) para no confundir a los dos compañeros: conservar el nombre dentro de la pareja tras una pausa, un cruce o un cambio de mitad (deps: T-306, T-307)
+- [x] T-312 — Lado de cada jugador (revés o derecha) para no confundir a los dos compañeros: conservar el nombre dentro de la pareja tras una pausa, un cruce o un cambio de mitad (deps: T-306, T-307)
+  Resultado (parte 1, 2026-12-29): `review_sides` y sus escenarios; **todavía no se puede usar: falta la parte 2
+  (T-314: opción de `padel analyze`, indicación a mano y aviso en el informe)**. En simulación, semillas 0–19, 0 y 2 px,
+  SC1–SC8 cumplen: en (a) el calor del compañero pasa a ≤ 5 % en 20/20 (máximo 4,51 %). Límite medido, sin umbral: con
+  un 10 % de detecciones perdidas, un cambio de lado real y visto se corrige mal en casi todas las semillas. La reserva
+  600–619 la mide QA. Ver `docs/progress/T-312.md`.
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-194. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una tarea para que el programa use el lado de cada jugador
   (revés o derecha) y no confunda a los compañeros?» respondió: «si, hay que diferenciar bien a los 4 para que no fastidie
