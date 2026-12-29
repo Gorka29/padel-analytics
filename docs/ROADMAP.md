@@ -1345,7 +1345,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alcance.** El método, los umbrales y los nombres los decide el TL.
   1. **Decisión por bloque y conjunta.** Se junta la ropa de los **dos** compañeros durante todo el bloque y se busca el
      reparto de nombres coherente entre todos los bloques, no cada tramo contra el arranque. Los nombres los fija el
-     principio del partido. Si un bloque sale cambiado, se corrige entero, hacia atrás, y vale para `result()`.
+     principio del partido. Si un bloque sale cambiado, se corrige entero y hacia atrás en la salida final del análisis.
   2. **Color distinto en cada mitad.** Es el confusor principal: en cada cambio de campo, «es la otra pareja» y «es la otra
      mitad» se ven a la vez. No se puede decidir comparando una mitad con la otra como si la luz fuera igual. Pista para
      el TL, sin medir: comparar bloques dentro de la misma mitad quita un desplazamiento fijo.
