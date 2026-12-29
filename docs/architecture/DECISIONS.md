@@ -934,6 +934,13 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   pista (el usuario pidió la pista entera con sus líneas); los tiempos por mitad siguen en la tabla por mitad y zona y
   en `occupancy`. Un informe 1.0 o 1.1 no trae el dato y enseña un aviso, no el mapa antiguo. Para revertirla: volver
   a dibujar `occupancy.grid_s`, que no cambia. Evidencia: `docs/designs/T-305.md`.
+- **Enmienda (T-310, 2026-12-29):** la rampa entre los dos colores deja de ser lineal en los segundos y pasa a ser
+  logarítmica entre los mismos extremos elegidos (el menor > 0 y el mayor de los cuatro). Con la lineal, más del 92 % de las
+  celdas caía en una franja de 10 puntos de claridad en los 10 partidos simulados; con la logarítmica, el 42 % como mucho.
+  Como «el doble de oscuro» ya no es «el doble de tiempo», la leyenda enseña además colores intermedios, cada uno el de una
+  celda que existe y con sus segundos: sigue sin calcularse ninguna cifra. Se descartan las potencias (1/2, 1/3 y 1/4 no
+  separan bastante) y los cuantiles (hay que calcularlos). Para revertirla: `t = v / vmax`. Evidencia:
+  `docs/designs/T-310.md`.
 
 ## ADR-037 — Visor de benchmark de detección: clasificación en Python, página estática que sólo presenta y salida fuera del árbol versionado (T-273)
 
