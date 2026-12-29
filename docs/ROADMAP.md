@@ -802,11 +802,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   sin etiquetas: se mide con `padel.sim` e imágenes sintéticas. Es la parte (2) que aprobó el usuario al pedir T-306. A
   «¿Creo la incidencia de Jira de la T-307 (reconocer a los jugadores por la ropa) y le pido al PO que la deje lista para
   después de la T-306?» respondió «Si».
-  **Orden:** aún no está en `tasks` del sprint. **Entra en cuanto T-306 esté en `main`**, detrás de T-308: el PO la añade a
-  `tasks` y al `goal` del sprint activo en un PR de docs, sin volver a preguntar. Ya lo aprobó el usuario en el chat el
+  **Orden:** está en `tasks` del sprint 28 desde el 2026-12-29, detrás de T-308, porque T-306 ya está en `main` (PR #277).
+  Puede ir en paralelo con T-308 y no pasa por delante de nada en curso. Lo aprobó el usuario en el chat el
   2026-12-28: a «¿Le pido al PO que meta la T-307 en el sprint en cuanto entre la T-306 y que use tus 19 respuestas como
-  prueba?» respondió «si». No entra antes porque la foto propone diseñar toda tarea de `tasks` sin mirar sus dependencias
-  (fila 20), y el TL la diseñaría sobre un `main` sin T-306. No espera a que se decida encender T-306 por defecto.
+  prueba?» respondió «si». No espera a que se decida encender T-306 por defecto.
   **Cambio (PO, 2026-12-28; P5 del diseño de T-306).** T-306 se entrega apagada, así que el `main` por defecto no junta a
   los compañeros. Tres cambios: la opción de la ropa enciende también `team_fix` y, encendida, se compara con `main` con
   `team_fix=True`; (a1) y (b) de T-306 llevan los umbrales y las separaciones nuevos; y la reserva pasa de 40–59 a 500–519,
