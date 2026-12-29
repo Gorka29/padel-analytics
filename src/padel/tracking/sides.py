@@ -31,11 +31,14 @@ BLOCK_S = 1.0  # s por bloque de evidencia
 LATERAL_M = 3.0  # m de diferencia lateral que valen evidencia plena
 DT_MAX_S = 0.3  # s: tope de lo que aporta un fotograma
 WINDOW_S = 20.0  # s de las ventanas del acuerdo
+JUMP_M = 1.0  # m: el compañero aparece donde se perdió (o volvió) el que falta
+CROSS_MPS = 6.0  # m/s: velocidad a la que pudieron cruzarse sin verse
+CROSS_SLACK_M = 0.5  # m de margen sobre esa distancia
 
 CONSTANTS = {"switch_s": SWITCH_S, "doubt_tol_s": DOUBT_TOL_S, "near_m": NEAR_M, "clear_min": CLEAR_MIN,
              "max_seen": MAX_SEEN, "relearn_s": RELEARN_S, "ref_s": REF_S, "gap_s": GAP_S,
              "near_smooth_s": NEAR_SMOOTH_S, "block_s": BLOCK_S, "lateral_m": LATERAL_M, "dt_max_s": DT_MAX_S,
-             "window_s": WINDOW_S}
+             "window_s": WINDOW_S, "jump_m": JUMP_M, "cross_mps": CROSS_MPS, "cross_slack_m": CROSS_SLACK_M}
 
 
 @dataclass
@@ -101,13 +104,34 @@ def _agreement(net: np.ndarray, gross: np.ndarray) -> float:
     return float(np.abs(np.convolve(net, kernel, mode="valid")).sum()) / total if total > 0 else 0.0
 
 
+def _names_could_cross(times: np.ndarray, x: np.ndarray, y: np.ndarray, seen_y: np.ndarray, i0: int,
+                       i1: int) -> bool:
+    """¿Puede el hueco de `x` entre `i0` (última vez) e `i1` (reaparición) explicar un cruce de nombres con `y`?
+    O bien `y` apareció en el sitio donde se perdió `x` o donde vuelve, o bien faltaron los dos y les dio tiempo a
+    cruzarse: `y` desaparece entre dos observaciones `a < b` y se llega de `x[i0]` a `y[b]` y de `y[a]` a `x[i1]`."""
+    during = seen_y[np.searchsorted(seen_y, i0) : np.searchsorted(seen_y, i1, side="right")]
+    if len(during) and np.linalg.norm(y[during][:, None, :] - x[[i0, i1]][None], axis=2).min() <= JUMP_M:
+        return True
+    first = max(int(np.searchsorted(seen_y, i0, side="right")) - 1, 0)  # la última en `i0` o antes, si la hay
+    window = seen_y[first : np.searchsorted(seen_y, i1) + 1]  # hasta la primera en `i1` o después, si la hay
+    a, b = window[:-1], window[1:]
+    apart = b - a > 1
+    a, b = a[apart], b[apart]
+    to_b = np.linalg.norm(y[b] - x[i0], axis=1) <= CROSS_MPS * (times[b] - times[i0]) + CROSS_SLACK_M
+    from_a = np.linalg.norm(y[a] - x[i1], axis=1) <= CROSS_MPS * (times[i1] - times[a]) + CROSS_SLACK_M
+    return bool((to_b & from_a).any())
+
+
 def _doubts(times: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> list[int]:
-    """Índices de las dudas de la pareja: la reaparición tras un hueco > `GAP_S` de uno de los dos, y el fotograma de
-    mayor cercanía de cada tramo con los dos a < `NEAR_M` (diferencia promediada en `NEAR_SMOOTH_S`)."""
+    """Índices de las dudas de la pareja: la reaparición tras un hueco > `GAP_S` que puede explicar un cruce de nombres
+    (`_names_could_cross`, con cada uno de los dos como el que falta) y el fotograma de mayor cercanía de cada tramo
+    con los dos a < `NEAR_M` (diferencia promediada en `NEAR_SMOOTH_S`)."""
     found: set[int] = set()
-    for xy in (pa, pb):
-        seen = np.flatnonzero(np.isfinite(xy[:, 0]))
-        found.update(int(b) for a, b in pairwise(seen) if times[b] - times[a] > GAP_S + 1e-9)
+    for x, y in ((pa, pb), (pb, pa)):
+        seen = np.flatnonzero(np.isfinite(x[:, 0]))
+        seen_y = np.flatnonzero(np.isfinite(y[:, 0]))
+        found.update(int(i1) for i0, i1 in pairwise(seen)
+                     if times[i1] - times[i0] > GAP_S + 1e-9 and _names_could_cross(times, x, y, seen_y, i0, i1))
     diff = pa - pb
     ok = np.isfinite(diff).all(axis=1)
     total = np.vstack([np.zeros((1, 2)), np.cumsum(np.where(ok[:, None], diff, 0.0), axis=0)])
@@ -125,16 +149,20 @@ def _attribute(changes: list[int], states: list[int], doubts: list[int], favor: 
                n: int) -> list[int | None]:
     """Duda a la que se debe cada cambio de estado, o `None` si se vio. `changes[i]` es el primer fotograma del estado
     nuevo, `states[i]` el estado que termina ahí y `favor` la suma acumulada de la evidencia a favor del estado 0.
-    Llevar el cambio hasta la duda `d` cuesta la evidencia que hay entre medias a favor del estado que se pisa."""
+    Llevar el cambio hasta la duda `d` cuesta la evidencia que hay entre medias a favor del estado que se pisa.
+
+    De izquierda a derecha, y la duda de un cambio va después del corte y del cambio anteriores y antes del cambio
+    siguiente: los cortes salen estrictamente crecientes."""
     out: list[int | None] = []
     for i, k in enumerate(changes):
-        lo = changes[i - 1] if i else 0
+        lo = 0
+        if i:
+            lo = max(changes[i - 1], changes[i - 1] if out[i - 1] is None else out[i - 1])
         hi = changes[i + 1] if i + 1 < len(changes) else n
-        used = out[i - 1] if i else None
         sign = 1.0 if states[i] == 0 else -1.0  # a favor del estado anterior
         best = None
         for d in doubts:
-            if not lo <= d < hi or d == used:
+            if not lo < d < hi:
                 continue
             between = favor[k] - favor[d] if d < k else favor[d] - favor[k]
             cost = sign * between if d < k else -sign * between
@@ -188,8 +216,10 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
         a, b = cuts[i], cuts[i + 1]
         net_s = strength(bounds[i], bounds[i + 1], runs[i])
         if start is not None and (to_end or end is not None):
-            kind = "assumed"
-            swaps.append((a, b))
+            # entre los cortes ya movidos a las dudas tiene que seguir mandando el estado cambiado
+            kind = "assumed" if strength(a, b, runs[i]) > 1e-9 else "play"
+            if kind == "assumed":
+                swaps.append((a, b))
         elif start is None and (to_end or net_s >= RELEARN_S):
             kind = "real"
             expected = runs[i]

@@ -12,12 +12,12 @@ import numpy as np
 import pytest
 from clothing_scenarios import CALIB, tracked
 from player_scenarios import origin_frames
-from side_scenarios import partner_heat, side_match
+from side_scenarios import burst_losses, partner_heat, side_match
 
 from padel.analytics.play_map import play_frames
 from padel.tracking.clothing import ClothingDecision, side_changes
 from padel.tracking.players import PlayerTrack, SideChange
-from padel.tracking.sides import CONSTANTS, review_sides
+from padel.tracking.sides import CONSTANTS, _doubts, review_sides
 from padel.types import PLAYER_IDS, TEAMS
 
 FPS = 10.0
@@ -53,6 +53,12 @@ def rename(t, pos, a: float, b: float, team: str = "T1") -> None:
 
 def gap(t, pos, pid: str, a: float, seconds: float = 1.0) -> None:
     pos[pid][between(t, a - seconds, a)] = np.nan
+
+
+def both_gone(t, pos, a: float, seconds: float = 1.5) -> None:
+    """Los dos de T1 sin ver en `[a − seconds, a)`."""
+    for pid in TEAMS["T1"]:
+        gap(t, pos, pid, a, seconds)
 
 
 def as_track(t, pos, changes=()) -> PlayerTrack:
@@ -96,7 +102,7 @@ def confused(a: float = 100.0, b: float | None = 160.0, seconds: float = 300.0):
 
 def test_constants_are_the_frozen_ones():
     frozen = {"switch_s": 22.0, "doubt_tol_s": 14.0, "near_m": 0.5, "clear_min": 0.5, "max_seen": 2,
-              "relearn_s": 75.0, "ref_s": 12.0}
+              "relearn_s": 75.0, "ref_s": 12.0, "jump_m": 1.0, "cross_mps": 6.0, "cross_slack_m": 0.5}
     assert {k: CONSTANTS[k] for k in frozen} == frozen
 
 
@@ -228,9 +234,10 @@ def test_partners_together_are_a_doubt_only_under_near_m(sep, kind):
 
 
 def test_manual_change_is_believed():
+    """Un cambio real con los dos sin verse se toma por un error; indicado a mano, no se corrige."""
     t, pos = still(300.0)
     cross(t, pos, 150.0, 300.0)
-    gap(t, pos, "P1", 150.0)  # sin indicarlo se toma por un error
+    both_gone(t, pos, 150.0)
     _, _, t1, _ = run(t, pos)
     assert [d.kind for d in t1] == ["assumed"]
     track, out, t1, t2 = run(t, pos, manual={"T1": [150.0]})
@@ -277,6 +284,141 @@ def test_clothing_reference_after_gap_counts_the_first_decision():
     assert [d.kind for d in t1] == ["blocked"]
     _, _, t1, _ = run(t, pos, clothing=[first])  # sin ningún tramo asegurado no hay nada que proteger
     assert [d.kind for d in t1] == ["assumed"]
+
+
+# ------------------------------------------------- qué es una duda, el orden de los cortes y la evidencia entre ellos
+
+
+def _ordered(decisions) -> bool:
+    return all(d.end_frame is None or d.end_frame > d.cut_frame for d in decisions)
+
+
+def test_each_cut_is_after_the_previous_one():
+    t, pos = still(300.0)
+    rename(t, pos, 100.0, 113.0)
+    rename(t, pos, 116.0, 129.0)
+    gap(t, pos, "P1", 113.0, 0.5)
+    gap(t, pos, "P1", 116.0, 0.5)
+    track, out, t1, _ = run(t, pos)
+    assert_same(out, track)  # entre los dos cortes los nombres están bien: no se corrige
+    assert t1 and _ordered(t1) and not [d for d in t1 if d.kind == "assumed"]
+
+
+def test_every_cut_is_before_its_end_on_random_trajectories():
+    seen = 0
+    for seed in range(300):
+        rng = np.random.default_rng((seed, 312))
+        t, pos = still(300.0)
+        for _ in range(int(rng.integers(2, 7))):
+            a = float(rng.integers(20, 270))
+            rename(t, pos, a, a + float(rng.integers(5, 45)))
+        for _ in range(int(rng.integers(1, 9))):
+            at = float(rng.integers(20, 290))
+            if rng.random() < 0.5:
+                both_gone(t, pos, at)
+            else:
+                gap(t, pos, "P1", at, 0.5)
+        _, decisions = review_sides(as_track(t, pos), MIN_S)
+        assert _ordered(decisions), seed
+        seen += sum(d.end_frame is not None for d in decisions)
+    assert seen > 50  # la comprobación tiene algo que mirar
+
+
+def test_one_missing_with_the_other_in_place_is_not_a_doubt():
+    t, pos = still(300.0)
+    cross(t, pos, 150.0, 300.0)
+    gap(t, pos, "P1", 145.0)  # 5 s antes del cambio visto, con P2 quieto y lejos
+    track, out, t1, _ = run(t, pos)
+    assert_same(out, track)
+    assert [(d.kind, d.cut_frame) for d in t1] == [("real", frame(t, 150.0))]
+
+
+def test_both_missing_and_back_swapped_is_put_back():
+    t, truth = still(300.0)
+    pos = {p: v.copy() for p, v in truth.items()}
+    rename(t, pos, 100.0, 300.0)
+    both_gone(t, pos, 100.0)
+    _, out, t1, _ = run(t, pos)
+    assert [(d.kind, d.cut_frame, d.end_frame) for d in t1] == [("assumed", frame(t, 100.0), None)]
+    seen = between(t, 100.0, 300.0)
+    np.testing.assert_array_equal(out.positions["P1"][seen], truth["P1"][seen])
+
+
+@pytest.mark.parametrize(("seconds", "doubt"), [(0.5, False), (1.5, True)])
+def test_both_missing_is_a_doubt_only_if_there_was_time_to_cross(seconds, doubt):
+    """A 6,4 m y cada uno de vuelta en su sitio: en 0,6 s no se llegan a cruzar; en 1,6 s sí."""
+    t, pos = still(100.0)
+    both_gone(t, pos, 50.0, seconds)
+    found = _doubts(t, pos["P1"], pos["P2"])
+    assert found == ([frame(t, 50.0) - 100] if doubt else [])
+
+
+def test_the_other_name_showing_up_where_one_was_lost_is_a_doubt():
+    t, pos = still(100.0)
+    gap(t, pos, "P1", 50.0, 0.5)
+    assert _doubts(t, pos["P1"], pos["P2"]) == []
+    pos["P2"][between(t, 49.5, 50.0)] = pos["P1"][0] + (0.9, 0.0)  # a 0,9 m de donde se perdió
+    assert frame(t, 50.0) - 100 in _doubts(t, pos["P1"], pos["P2"])
+
+
+def test_a_bad_stretch_is_not_moved_to_doubts_that_undo_more_than_they_fix():
+    """24 s mal y las dos dudas a 13 s: entre los cortes hay más segundos buenos que malos."""
+    t, pos = still(300.0)
+    rename(t, pos, 100.0, 124.0)
+    both_gone(t, pos, 87.0)
+    both_gone(t, pos, 137.0)
+    track, out, t1, _ = run(t, pos)
+    assert_same(out, track)
+    assert [(d.kind, d.cut_frame, d.end_frame) for d in t1] == [("play", frame(t, 87.0), frame(t, 137.0))]
+
+
+def test_one_noisy_frame_together_is_not_a_doubt():
+    """La separación se promedia en `NEAR_SMOOTH_S`: un fotograma suelto con uno encima del otro no es duda."""
+    t, pos = still(300.0, 30.0)
+    cross(t, pos, 150.0, 300.0)
+    k = int(np.searchsorted(t, 145.0))
+    pos["P1"][k] = pos["P2"][k]
+    track, out, t1, _ = run(t, pos)
+    assert_same(out, track)
+    assert [d.kind for d in t1] == ["real"]
+
+
+def test_a_new_side_seen_for_long_is_learned_and_errors_after_it_are_fixed():
+    """Cambio real a la vista a los 100 s y, desde una duda en 200 s, los nombres cambiados: el lado nuevo se aprende
+    aunque su tramo (≥ `RELEARN_S`) no llegue al final, y contra él se ve el error."""
+    t, truth = still(300.0)
+    cross(t, truth, 100.0, 300.0)
+    pos = {p: v.copy() for p, v in truth.items()}
+    rename(t, pos, 200.0, 300.0)
+    gap(t, pos, "P1", 200.0)
+    _, out, t1, _ = run(t, pos)
+    assert [(d.kind, d.cut_frame, d.end_frame) for d in t1] == [
+        ("real", frame(t, 100.0), frame(t, 200.0)), ("assumed", frame(t, 200.0), None)]
+    seen = between(t, 200.0, 300.0)
+    np.testing.assert_array_equal(out.positions["P1"][seen], truth["P1"][seen])
+
+
+def test_a_start_shorter_than_ref_s_is_not_the_reference():
+    """11 s con los nombres cambiados al principio no bastan para aprender el lado: lo de antes no se toca."""
+    t, pos = still(300.0)
+    rename(t, pos, 0.0, 11.8)
+    gap(t, pos, "P1", 11.8, 0.4)
+    track, out, t1, _ = run(t, pos)
+    assert_same(out, track)
+    assert t1 == []
+
+
+@pytest.mark.parametrize("kind", ["c", "d1"])
+def test_truth_with_losses_never_breaks_right_names_in_the_20_seeds(kind):
+    """SC15 sobre la verdad con ruido y un 2 % de detecciones perdidas por persona: 0 correcciones."""
+    for seed in range(20):
+        m = side_match(seed, kind, FPS)
+        rng = np.random.default_rng((seed, 79))
+        observed = burst_losses(m.observed, m.t, seed, 0.02)
+        track = as_track(m.t, {p: observed[p] + rng.normal(0.0, 0.05, observed[p].shape) for p in PLAYER_IDS})
+        out, decisions = review_sides(track, MIN_S)
+        assert not [d for d in decisions if d.kind == "assumed"], seed
+        assert_same(out, track)
 
 
 # ------------------------------------------------- las 20 semillas sin tracker: la verdad con ruido y nombres cambiados
@@ -406,7 +548,8 @@ def test_sc6_real_change_in_sight_is_noted():
 def test_sc7_change_unseen_is_noted_and_manual_fixes_it():
     m, frames, track = _tracked(0, "d2")
     _, decisions, heat = _score(m, frames, track)
-    assert sorted((d.team, d.kind) for d in decisions) == [("T1", "assumed"), ("T2", "assumed")]
+    # a T1 se le ve cruzar (sólo falta uno); a T2 la suposición le sale falsa
+    assert sorted((d.team, d.kind) for d in decisions) == [("T1", "real"), ("T2", "assumed")]
     assert max(heat.values()) > 0.2  # la suposición es falsa: por eso se anota
     out, decisions, heat = _score(m, frames, track, manual=m.manual)
     assert {d.kind for d in decisions} == {"manual"} and max(heat.values()) <= 0.05
