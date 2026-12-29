@@ -22,8 +22,10 @@ from player_scenarios import (
     rivals_lost,
 )
 
+from padel.tracking import clothing as clothing_review
 from padel.tracking.clothing import review_clothing
-from padel.types import PLAYER_IDS, PlayerDetection
+from padel.tracking.players import PlayerTrack
+from padel.types import PLAYER_IDS, FrameDetections, PlayerDetection
 
 SEEDS = range(20)
 NOISES = (2.0,)  # el gate mide con 2 px (por el tiempo); 0 px va en `scripts/experiments/clothing_eval.py dev`
@@ -252,6 +254,165 @@ def test_dos_detecciones_con_la_misma_caja_no_tienen_descriptor():
         fd.players = fd.players + [PlayerDetection(d.bbox, d.conf, embedding=d.embedding) for d in fd.players]
     out, decisions = review_clothing(track, described, MIN_S)
     assert same_output(out, track) and all(d.reason == "no_data" for d in decisions)
+
+
+# ------------------------------------------------------------------ episodios, corte y referencia (salidas sintéticas)
+
+SPOTS = ((3.0, 5.0), (7.0, 5.0), (3.0, 15.0), (7.0, 15.0))
+CLOTHES = np.array([[2.0, 0, 0, 1, 0, 0], [2, 0, 0, -1, 0, 0], [-2, 0, 0, 0, 1, 0], [-2, 0, 0, 0, -1, 0]])
+
+
+def k_of(seconds: float) -> int:
+    return round(30 * seconds)
+
+
+def synth(seconds: float, *, gaps=(), near=(), crosses=(), alike=(), blind=()):
+    """Salida de tracker sintética con 4 identidades quietas y lejos entre sí. `crosses` = [(s, i, j)]: desde `s` las
+    identidades i y j llevan la persona de la otra; `near` = [(a, b, i, j)]: i pegada a j (parte el tramo); `gaps` =
+    [(i, a, b)]: i sin ver; `alike` = [(a, b, p, q)]: las personas p y q se ven iguales; `blind` = [(a, b)]: sin
+    descriptor. Devuelve `(track, frames)`; `track_id` = persona."""
+    n = k_of(seconds)
+    rng = np.random.default_rng(307)
+    person = np.tile(np.arange(4), (n, 1))
+    for at, i, j in crosses:
+        person[k_of(at):, [i, j]] = person[k_of(at):, [j, i]]
+    pos = [np.tile(np.array(s), (n, 1)) for s in SPOTS]
+    for a, b, i, j in near:
+        pos[i][k_of(a):k_of(b)] = pos[j][k_of(a):k_of(b)] + (0.5, 0.0)
+    bbs = [np.tile((100.0 * i, 0.0, 100.0 * i + 50, 80.0), (n, 1)) for i in range(4)]
+    for i, a, b in gaps:
+        pos[i][k_of(a):k_of(b)] = np.nan
+        bbs[i][k_of(a):k_of(b)] = np.nan
+    frames = []
+    for k in range(n):
+        people = []
+        for i in range(4):
+            if not np.isfinite(bbs[i][k, 0]):
+                continue
+            who = int(person[k, i])
+            emb = CLOTHES[who]
+            for a, b, p, q in alike:
+                if k_of(a) <= k < k_of(b) and who in (p, q):
+                    emb = (CLOTHES[p] + CLOTHES[q]) / 2
+            seen = not any(k_of(a) <= k < k_of(b) for a, b in blind)
+            noisy = (emb + rng.normal(0, 0.05, 6)).tolist() if seen else None
+            people.append(PlayerDetection(tuple(bbs[i][k].tolist()), 0.9, embedding=noisy, track_id=who))
+        frames.append(FrameDetections(k, k / 30, people))
+    track = PlayerTrack(times=np.arange(n) / 30, frames=np.arange(n), positions=dict(zip(PLAYER_IDS, pos, strict=True)),
+                        side_changes=[], bboxes=dict(zip(PLAYER_IDS, bbs, strict=True)))
+    return track, frames
+
+
+def assert_right(out, frames, pid: str, *spans) -> None:
+    """La identidad `pid` lleva a su persona en los segundos de `spans`."""
+    origin = origin_frames(out, frames)[pid]
+    i = PLAYER_IDS.index(pid)
+    for a, b in spans:
+        seg = origin[k_of(a):k_of(b)]
+        assert set(seg[seg >= 0].tolist()) == {i}, (pid, a, b)
+
+
+# hueco de P1 a los 10 s; a los 20 s se cruzan P1 y P2 y a los 30 s P3 y P4, sin hueco
+TWO_CROSSES = {"gaps": [(0, 10.0, 10.6)], "near": [(19.8, 20.2, 0, 1), (29.8, 30.2, 2, 3)],
+               "crosses": [(20.0, 0, 1), (30.0, 2, 3)]}
+
+
+def test_un_corte_a_mitad_no_olvida_lo_asegurado_antes():
+    """T2 queda asegurado tras el hueco; al corregir T1 a mitad no se olvida: el cruce de T2 se corrige desde su propio
+    tramo y 10,6–20 s quedan intactos."""
+    track, frames = synth(40, alike=[(20.2, 29.8, 2, 3)], **TWO_CROSSES)
+    out, decisions = review_clothing(track, frames, MIN_S)
+    for pid in PLAYER_IDS:
+        assert_right(out, frames, pid, (10.6, 19.8), (20.2, 29.8), (30.2, 40))
+    moved = [d for d in decisions if d.cut_frame in (k_of(20.2), k_of(30.2))]
+    assert [d.cut_frame for d in moved] == [k_of(20.2), k_of(30.2)]
+    assert false_claims(out, frames, decisions) == []
+
+
+def test_lo_asegurado_por_primera_vez_tras_un_corte_a_mitad_usa_ese_corte():
+    """T2 no se asegura hasta después de corregir T1 a mitad: se aplica desde ese corte (paso 8), no desde el hueco."""
+    track, frames = synth(40, alike=[(10.6, 29.8, 2, 3)], **TWO_CROSSES)
+    out, decisions = review_clothing(track, frames, MIN_S)
+    for pid in ("P3", "P4"):
+        assert_right(out, frames, pid, (10.6, 19.8), (30.2, 40))
+    assert [d.cut_frame for d in decisions][-1] == k_of(20.2)
+    assert k_of(10.6) not in [d.cut_frame for d in decisions if d.mates["T2"]]
+
+
+def test_una_decision_no_cubre_un_tramo_que_no_la_confirma():
+    """P1 y P2 se cruzan a los 20 s y desde entonces se ven iguales: nada dice «asegurado» de T1 después."""
+    track, frames = synth(40, gaps=[(0, 10.0, 10.6)], near=[(19.8, 20.2, 0, 1), (29.8, 30.2, 0, 1)],
+                          crosses=[(20.0, 0, 1)], alike=[(20.0, 40.0, 0, 1)])
+    out, decisions = review_clothing(track, frames, MIN_S)
+    assert false_claims(out, frames, decisions) == []
+    assert any(d.mates["T1"] for d in decisions)
+    assert all(d.end_frame < k_of(20) for d in decisions if d.mates["T1"])
+    assert any(d.pair and d.mates["T2"] and d.end_frame >= k_of(39) for d in decisions)
+
+
+def drop_rows(track, frames, a: float, b: float):
+    keep = np.ones(len(frames), bool)
+    keep[k_of(a):k_of(b)] = False
+    cut = PlayerTrack(times=track.times[keep], frames=track.frames[keep], side_changes=[],
+                      positions={p: v[keep] for p, v in track.positions.items()},
+                      bboxes={p: v[keep] for p, v in track.bboxes.items()})
+    return cut, [fd for fd, k in zip(frames, keep, strict=True) if k]
+
+
+def test_un_salto_de_tiempo_sin_filas_parte_el_tramo():
+    track, frames = drop_rows(*synth(20, crosses=[(10.0, 0, 1)]), 10.0, 11.0)
+    out, decisions = review_clothing(track, frames, MIN_S)
+    assert [(d.cut_frame, d.names, d.mates["T1"]) for d in decisions] == [(k_of(11), ("P2", "P1", "P3", "P4"), True)]
+    origin = origin_frames(out, frames)
+    assert all(origin[p][-1] == i for i, p in enumerate(PLAYER_IDS))
+
+
+def test_la_referencia_no_se_reescribe():
+    """Con el único hueco antes de la referencia, un cruce posterior sin hueco se aplica desde su tramo."""
+    track, frames = synth(30, gaps=[(0, 0.5, 1.0)], near=[(19.8, 20.2, 0, 1)], crosses=[(20.0, 0, 1)])
+    out, decisions = review_clothing(track, frames, MIN_S)
+    assert decisions[-1].cut_frame == k_of(20.2) and decisions[-1].ref_after_gap
+    for p in PLAYER_IDS:
+        np.testing.assert_array_equal(out.bboxes[p][:k_of(20)], track.bboxes[p][:k_of(20)])
+
+
+def test_la_referencia_solo_crece_con_tramos_del_todo_asegurados(monkeypatch):
+    sizes = []
+    real = clothing_review._compare
+
+    def spy(blocks_a, blocks_r):
+        sizes.append(len(blocks_r[0]))
+        return real(blocks_a, blocks_r)
+
+    monkeypatch.setattr(clothing_review, "_compare", spy)
+    track, frames = synth(40, near=[(10.0, 10.2, 0, 1), (20.0, 20.2, 0, 1), (30.0, 30.2, 0, 1)],
+                          alike=[(10.2, 20.0, 2, 3)])
+    review_clothing(track, frames, MIN_S)
+    assert len(sizes) == 3 and sizes[0] == sizes[1] < sizes[2]  # el tramo con T2 sin asegurar no suma
+
+
+@pytest.mark.parametrize("pair", [(0, 1), (2, 3), (0, 2), (1, 3)], ids=["T1", "T2", "rivales13", "rivales24"])
+def test_m3_identidades_cambiadas_dentro_del_tramo_de_referencia_nada_falso(pair):
+    """M3 del diseño: dos identidades cambian de persona dentro de la referencia (al 25, 50 y 75 %), sin hueco ni
+    cercanía. La referencia queda mezclada y no puede salir ninguna afirmación falsa."""
+    false = []
+    for seed in range(3):
+        _, truth, _, frames, track, _ = base("a2", seed, 2.0)
+        described = describe_frames(frames, truth, seed, "contaminado")
+        positions = [track.positions[p] for p in PLAYER_IDS]
+        bad, closures = clothing_review._doubtful(track.times, positions)
+        a, b = clothing_review._segments(bad, closures)[0]
+        for fraction in (0.25, 0.5, 0.75):
+            k = a + round(fraction * (b - a))
+            bbs = {p: v.copy() for p, v in track.bboxes.items()}
+            i, j = (PLAYER_IDS[v] for v in pair)
+            bbs[i][k:], bbs[j][k:] = track.bboxes[j][k:], track.bboxes[i][k:]
+            xy = {p: v.copy() for p, v in track.positions.items()}
+            xy[i][k:], xy[j][k:] = track.positions[j][k:], track.positions[i][k:]
+            mixed = PlayerTrack(times=track.times, frames=track.frames, positions=xy, side_changes=[], bboxes=bbs)
+            out, decisions = review_clothing(mixed, described, MIN_S)
+            false += [(seed, fraction, m) for m in false_claims(out, described, decisions)]
+    assert false == []
 
 
 def test_fotogramas_que_no_son_los_del_track_es_error():

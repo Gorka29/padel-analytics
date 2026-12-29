@@ -104,10 +104,15 @@ def _doubtful(times: np.ndarray, positions: list[np.ndarray]) -> tuple[np.ndarra
     return bad, sorted(closures)
 
 
-def _segments(bad: np.ndarray) -> list[tuple[int, int]]:
-    """Intervalos `[a, b]` (inclusive) de fotogramas limpios."""
+def _segments(bad: np.ndarray, closures: list[int]) -> list[tuple[int, int]]:
+    """Intervalos `[a, b]` (inclusive) de fotogramas limpios. Cada cierre de hueco empieza uno: si faltan filas en un
+    salto de tiempo, no hay fotogramas dudosos que lo separen."""
     edges = np.flatnonzero(np.diff(np.r_[False, ~bad, False].astype(int)))
-    return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+    out = []
+    for a, b in zip(edges[::2], edges[1::2], strict=True):
+        starts = [int(a), *(c for c in closures if a < c < b), int(b)]
+        out += [(x, y - 1) for x, y in pairwise(starts)]
+    return out
 
 
 def _blocks(times: np.ndarray, desc: list[np.ndarray], a: int, b: int) -> list[np.ndarray] | None:
@@ -197,6 +202,10 @@ def _contradicts(perm: tuple[int, ...], secured: set[str]) -> bool:
     return any(team in secured and any(perm[i] != i for i in idx) for team, idx in _TEAM_IDX.items())
 
 
+def _claims(d: ClothingDecision) -> set[str]:
+    return {k for k, v in {"pair": d.pair, **d.mates}.items() if v}
+
+
 def _apply(perm: tuple[int, ...], cut: int, arrays: list[list[np.ndarray]]) -> None:
     for per_identity in arrays:
         old = [a[cut:].copy() for a in per_identity]
@@ -243,7 +252,7 @@ def review_clothing(track: PlayerTrack, frames: list[FrameDetections],
         decisions.append(d)
         return d
 
-    evaluable = ((a, b, blocks) for a, b in _segments(bad) if (blocks := _blocks(times, desc, a, b)) is not None)
+    evaluable = ((a, b, blocks) for a, b in _segments(bad, closures) if (blocks := _blocks(times, desc, a, b)) is not None)
     first = next(evaluable, None)
     if first is None:
         if closures:
@@ -256,39 +265,43 @@ def review_clothing(track: PlayerTrack, frames: list[FrameDetections],
         new_entry(before[0], before[-1], ref_end, True, "no_data")
 
     permuted = False
-    last_closure = before[-1] if before else None
-    secured: set[str] = set()  # asegurado desde el último cierre de hueco
-    current: ClothingDecision | None = None
+    floor = before[-1] if before else None  # desde dónde se aplica: el último cierre de hueco o el último corte
+    secured: set[str] = set()  # asegurado desde el último cierre de hueco; un corte a mitad no lo olvida
+    current: ClothingDecision | None = None  # decisión que todavía puede alargarse
+    episode = False  # ha habido hueco o permutación: lo que se asegure se anota
     pending = [c for c in closures if c > ref_end]
     for a, b, blocks in evaluable:  # perezoso: los bloques salen ya con los nombres corregidos
         new = [c for c in pending if c <= a]
         pending = pending[len(new):]
         if new:
-            last_closure, secured = new[-1], set()
-            current = new_entry(new[0], last_closure, b, after_gap)
+            floor, secured, episode = new[-1], set(), True
+            current = new_entry(new[0], floor, b, after_gap)
         best, pair, mates = _compare(blocks, reference)
         perm = _assignment(best, pair, mates)
-        if perm != (0, 1, 2, 3):
+        moved, cut = perm != (0, 1, 2, 3), a
+        if moved:
             # la referencia cuenta como asegurada: nunca se reescribe
-            from_closure = (last_closure is not None and last_closure > ref_end
-                            and not _contradicts(perm, secured))
-            cut = last_closure if from_closure else a
+            if floor is not None and floor > ref_end and not _contradicts(perm, secured):
+                cut = floor
             _apply(perm, cut, [positions, bboxes, desc])
             names = [perm[v] for v in names]
-            permuted = True
+            floor, permuted, episode = cut, True, True
             blocks = _blocks(times, desc, a, b)
-            if current is None or not from_closure:
-                current = new_entry(a, cut, b, after_gap)
-                secured = set()
-            current.cut_frame = number[cut]
         flags = {"pair": pair, **mates}
-        secured |= {k for k, v in flags.items() if v}
+        claims = {k for k, v in flags.items() if v}
+        secured |= claims
+        # una decisión no cubre un tramo que no confirma todo lo que ella asegura
+        held = set() if current is None else _claims(current)
+        confirms = current is not None and held <= claims and (not moved or cut < a)
+        if current is None or (held and not (confirms and (claims == held or moved))):
+            current = new_entry(a, cut, b, after_gap) if claims and episode else None
         if current is not None:
+            current.cut_frame = number[cut] if moved else current.cut_frame
             current.end_frame = number[b]
             current.names = tuple(PLAYER_IDS[v] for v in names)
-            current.pair = current.pair or pair
-            current.mates = {t: current.mates[t] or mates[t] for t in TEAMS}
-            current.reason = "ok" if current.pair and all(current.mates.values()) else "similar"
+            current.pair = pair
+            current.mates = dict(mates)
+            current.reason = "ok" if all(flags.values()) else "similar"
         if all(flags.values()):
             reference = [np.vstack([r, block]) for r, block in zip(reference, blocks, strict=True)]
     if pending:

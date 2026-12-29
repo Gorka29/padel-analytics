@@ -14,6 +14,7 @@ from player_scenarios import add_descriptors, desc_latents, mix_frames, origin_f
 
 from padel.court import NET_Y, CourtCalibration
 from padel.sim import Camera, player_bbox
+from padel.tracking.clothing import _doubtful, _segments
 from padel.tracking.players import PlayerTracker
 from padel.types import PLAYER_IDS, FrameDetections, PlayerDetection
 
@@ -141,23 +142,26 @@ def shared_latents(kind: str) -> np.ndarray:
 
 
 def false_claims(track, frames, decisions) -> list[str]:
-    """SC4: decisiones que aseguran algo que no es verdad en el último 1,5 s que evaluaron. Verdad = el origen de la
-    detección: la pareja es falsa si un nombre está en alguien de la otra pareja; los compañeros, si está en otro."""
+    """SC4: afirmaciones falsas de las decisiones en TODO lo que cubren: cada tramo limpio entre `cut_frame` y
+    `end_frame`. Verdad = el origen de la detección: la pareja es falsa si un nombre está en alguien de la otra pareja;
+    los compañeros, si está en otro."""
     origin = origin_frames(track, frames)
+    number = [int(f) for f in track.frames]
+    bad, closures = _doubtful(np.asarray(track.times, float), [track.positions[p] for p in PLAYER_IDS])
+    segments = _segments(bad, closures)
     out = []
     for d in decisions:
-        lo = max(d.cut_frame, d.end_frame - 45)
-        for i, pid in enumerate(PLAYER_IDS):
-            seg = origin[pid][lo:d.end_frame + 1]
-            seg = seg[seg >= 0]
-            if not len(seg):
-                continue
-            who = int(np.bincount(seg).argmax())
-            team = "T1" if i < 2 else "T2"
-            if d.pair and who // 2 != i // 2:
-                out.append(f"pareja {pid} es {who} en {d.end_frame}")
-            if d.mates[team] and who != i:
-                out.append(f"compañero {pid} es {who} en {d.end_frame}")
+        lo, hi = number.index(d.cut_frame), number.index(d.end_frame)
+        for a, b in segments:
+            a, b = max(a, lo), min(b, hi)
+            for i, pid in enumerate(PLAYER_IDS):
+                seg = origin[pid][a:b + 1]
+                seg = seg[seg >= 0]
+                team = "T1" if i < 2 else "T2"
+                if d.pair and (seg // 2 != i // 2).any():
+                    out.append(f"pareja {pid} en {number[a]}-{number[b]}: {int((seg // 2 != i // 2).sum())} fotogramas")
+                if d.mates[team] and (seg != i).any():
+                    out.append(f"compañero {pid} en {number[a]}-{number[b]}: {int((seg != i).sum())} fotogramas")
     return out
 
 
