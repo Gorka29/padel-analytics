@@ -1245,6 +1245,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   el mapa de calor. que p1 sea siempre p1, que p2 sea siempre p2...».
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-310. El usuario aprobó crear la tarea; meterla ya
   en el sprint lo eligió la sesión coordinadora, porque no hay otra cosa en curso.
+  **Corte en dos (PO, 2026-12-29).** Lo propone el diseño de T-312 (d736402, aún sin integrar). Pasan a T-314 (SCRUM-196) el
+  aviso en el informe de (d2), la indicación desde la orden de (d3) y (f) con la opción ya presente; (i) sólo se puede hacer
+  con T-314 en `main`. Aquí, (d2) y (d3) se miden en la función y (f) se cumple sin tocar `padel analyze`. **El `[x]` de T-312
+  no significa que el usuario pueda usarla:** eso llega con T-314.
   **«Siempre» no se puede prometer.** El lado es una costumbre, no una prueba de identidad: que el programa cambie dos
   nombres y que la pareja cambie de lado de verdad mientras no se la ve dan las mismas posiciones. Esta tarea supone que
   la pareja conserva su lado, lo dice cuando lo usa y deja corregirlo a mano.
@@ -1344,13 +1348,88 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del partido real. Si el TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se
   ablanda el escenario. Si no cabe en una tarea, el corte es decisión y simulador primero, y aviso e indicación a mano
   ((d2) y (d3)) después, con otra clave de Jira; hasta tener las dos, la opción no se ofrece en `padel analyze`.
-- [ ] T-313 — Ropa de las dos parejas en todo el partido para no confundir a una pareja con la otra: decidir qué pareja es cuál en cada bloque entre cambios de mitad (deps: T-306, T-307, T-312)
+- [ ] T-314 — Usar el lado de cada jugador en los partidos: opción de `padel analyze`, avisos en el informe y cambio de lado indicado a mano (deps: T-312)
+  **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-196. Épica: F1 (SCRUM-7). CPU pura, sin
+  etiquetas. A «¿Creo en Jira la tarea para la segunda parte de la T-312, la que te deja usarlo en tus partidos?» el
+  usuario respondió literalmente «ai». La sesión coordinadora lo entendió como «si» (la tecla de al lado) y así se lo ha
+  dicho al usuario.
+  **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, entre T-312 y T-313. El usuario aprobó crear la tarea; meterla en
+  el sprint lo eligió la sesión coordinadora. Espera a T-312 en `main`, que ya depende de T-306 y T-307.
+  **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, d736402, aún sin integrar). La parte 1
+  entrega el generador de partidos, la función `review_sides` y sus decisiones anotadas, sin tocar `padel analyze`. *Lado*,
+  *duda*, *partido* y *calor del compañero* son los de T-312.
+  **Alcance.** Los nombres de las opciones, el formato y los textos exactos los decide el TL.
+  1. **Opción apagada por defecto** en `padel analyze`. Encendida, enciende `team_fix` (T-306) y no enciende la ropa (T-307),
+     `appearance` ni `swap_geo`. El lado se revisa después de la ropa, si también se ha pedido, y antes del suavizado. No
+     cambia cómo decide `review_sides` ni sus constantes. Encenderla por defecto lo decide el usuario.
+  2. **Avisos,** en el informe, el Markdown y la página, con los mismos textos. Uno por pareja y clase, con todos sus minutos:
+     - *nombres corregidos por suposición:* desde y hasta qué minuto, que es falso si la pareja cambió de lado de verdad y
+       que entonces se puede indicar a mano;
+     - *no se sabe:* esa pareja no tiene lados claros y no se ha corregido nada (sin minuto: vale para todo el partido);
+     - *no corregido por la ropa:* desde y hasta qué minuto el lado decía una cosa y la ropa otra; queda la ropa;
+     - *cambio indicado a mano:* en qué minuto.
+     Los cambios de lado vistos y las jugadas largas no avisan: quedan en `analyze_params.json`. El resumen en texto sólo dice
+     de qué pareja hay nombres supuestos. Ningún aviso se presenta como seguro ni cambia o marca cifras.
+  3. **Indicar a mano** «esta pareja cambió de lado en este instante del vídeo», una o varias veces. No intercambia nombres
+     por sí mismo: dice qué lado es el bueno desde ahí. Manda sobre la suposición, no sobre lo que asegura la ropa. Son un
+     error claro, sin escribir nada: una pareja que no existe, un instante que no es un número o cae fuera del vídeo, uno
+     repetido para la misma pareja, o indicarlo sin encender la opción.
+  4. **`analyze_params.json`** gana, sólo con la opción, las constantes, todas las decisiones y lo indicado a mano.
+  5. **Versión del informe (decisión del PO).** El diseño de T-312 avisa del choque: apagada se piden bytes idénticos, y el
+     invariante «Informe de partido» manda escribir siempre la última versión. **Mandan los bytes idénticos:** apagada, el
+     informe sigue en la versión que escribe hoy `main` (1.3); encendida, sale siempre en la versión menor siguiente, aunque
+     no haya avisos. Las dos son actuales y válidas: la página, el Markdown, el resumen y el perfil (T-265) admiten ambas, y
+     ninguna dice que un 1.3 es de una versión anterior. El TL enmienda en el diseño ese invariante, «Orden `padel analyze`»,
+     «Lado de los compañeros» y los demás que cambien.
+  **Criterio.** Generador, ruidos (0 y 2 px) y definiciones de T-312, semillas 0–19 para desarrollar y **3100–3119 de reserva,
+  que sólo mide QA**. «`main`» = `main` al partir, con T-312 dentro y su SHA en el diario. Cada partido se escribe en
+  ficheros y pasa por la orden entera, `padel analyze`, con los puntos de la verdad como marcas (`--play-marks`). Cada
+  umbral, con cada ruido.
+  (a) **Desde la orden sale lo mismo que en T-312.** Con la opción y sin ropa, (a)–(e) de T-312 cumplen sus umbrales, contra
+  `main` con `team_fix=True`. Donde T-312 pide salida idéntica, aquí son nombres, posiciones y cajas. En (d3) se indica
+  desde la orden el instante real, redondeado al segundo.
+  (b) **Nada en silencio.** En todas las ejecuciones de (a), los avisos del informe son exactamente los que piden las
+  decisiones anotadas: 0 de menos y 0 de más, con su pareja y su minuto (± 1 s). En (d2), toda pareja que acaba con los
+  nombres mal por una corrección tiene su aviso, comprobado contra la verdad; en (d3) sale el de cambio indicado, y en (e),
+  el de «no se sabe», 20/20. En los partidos sin dudas de (b) de T-312, 0 avisos en 20/20.
+  (c) **Las cuatro combinaciones de lado y ropa.**
+  - Ninguna: `report.json`, `report.md` y `analyze_params.json` idénticos byte a byte a los de `main` por defecto.
+  - Sólo ropa: idénticos byte a byte a los de `main` con `--clothing`.
+  - Sólo lado: es (a).
+  - Las dos, en los partidos de (a) de T-312 con ropa simulada: 0 fotogramas cambiados de lo que la ropa asegura; en 20/20, el
+    mayor calor del compañero no supera en más de 1 punto al de sólo ropa; y al menos un caso, forzado si hace falta, en que
+    la ropa frena una corrección y sale su aviso. Sin ropa medida en las detecciones, los nombres son los de sólo lado,
+    20/20. El diario da en cuántas semillas los cuatro quedan ≤ 5 %, sin umbral.
+  (d) **Errores al indicar a mano.** Cada caso del alcance 3 sale con código 2, un mensaje en español que dice qué valor está
+  mal, y ningún fichero escrito. Dos cambios válidos de la misma pareja se admiten.
+  (e) **Se lee y se entiende.** `e2e` con Chromium a 360 × 740, 390 × 844 y 1280 × 800, en claro y en oscuro, con cada clase de
+  aviso y con el caso peor (en las dos parejas, todas las clases que puedan coincidir, con 10 minutos cada una):
+  - los avisos están a la vista con todo plegado, antes que las cifras de los jugadores, como texto que lee un lector de
+    pantalla y sin depender sólo del color o de un icono;
+  - sin desplazamiento a lo ancho ni texto cortado, letra ≥ 14 px, contraste ≥ 4,5:1 y, si hay controles, ≥ 44 px de alto y
+    con teclado;
+  - 0 apariciones de `assumed`, `real`, `play`, `unknown`, `manual`, `blocked` (como valores internos), `team_fix` o «duda» en
+    los avisos; con `--names`, tampoco de P1–P4, T1 ni T2. El minuto se lee como en el vídeo (min:s). El desarrollador deja
+    capturas con datos sintéticos para que el usuario opine.
+  (f) **Versiones.** Con la opción, el informe valida en la versión nueva, con avisos y sin ellos; sin ella, en 1.3. Página,
+  Markdown, resumen y perfil admiten las dos sin decir que alguna es antigua, y los informes 1.0–1.2 se ven como hoy.
+  (g) **No se rompe nada, y coste.** Tests del tracker, la ropa, la cadena y la página en verde sin perder comprobaciones. Dos
+  ejecuciones dan los mismos bytes. CPU de la orden entera en un partido de (a) (mediana de 5): con sólo lado, ≤ 1,2× la de
+  `main` con `team_fix=True`; con lado y ropa, ≤ 1,2× la de `main` con `--clothing`.
+  **Partido real de prueba.** Es (i) de T-312, con sus reglas, que no cambian: sólo se puede hacer con T-314 en `main`, y
+  **sigue faltando el permiso expreso del usuario**. No bloquea el merge ni el `[x]` de T-314.
+  **Fuera:** cambiar la decisión de T-312, indicarlo desde la página, corregir a mano el nombre de un jugador y las dos
+  parejas cambiadas enteras (T-313).
+  **Sin medir.** Los umbrales propios de (b), (c) y (g) los propone el PO sin haberlos probado; los de (a) son los de T-312,
+  sin medir con la orden entera ni en esta reserva. Si alguno no se alcanza, vuelve al PO con la cifra antes de la reserva.
+- [ ] T-313 — Ropa de las dos parejas en todo el partido para no confundir a una pareja con la otra: decidir qué pareja es cuál en cada bloque entre cambios de mitad (deps: T-306, T-307, T-312, T-314)
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-195. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una segunda tarea para que el programa no confunda a una pareja
   con la otra, usando la ropa?» el usuario respondió «si».
-  **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-312. El usuario aprobó crear la tarea; meterla en el
+  **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-314. El usuario aprobó crear la tarea; meterla en el
   sprint lo eligió la sesión coordinadora. Espera a T-312 en `main`: tocan la misma revisión de identidades, y con el lado
-  estable sólo queda por decidir cuál de las dos parejas es. **Con las cuatro tareas tampoco se promete «siempre»:** con
+  estable sólo queda por decidir cuál de las dos parejas es. Espera también a T-314: su opción enciende la del lado, y las
+  dos tocan `padel analyze` y los avisos del informe. **Con todas estas tareas tampoco se promete «siempre»:** con
   ropa parecida, o si la ropa y la luz cambian a la vez, puede no saberse.
   **Palabras.** *Bloque*: juego entre dos momentos en que las parejas pudieron cambiar de mitad. *Calor ajeno*: % de los
   segundos del mapa de juego (T-305) de un nombre que salen de detecciones de cualquiera de los otros tres. Es la métrica
@@ -1375,7 +1454,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   3. **Cambio de ropa.** El compañero que no se cambia sostiene a la pareja, y la ropa nueva se aprende. Si el cambio la
      deja igual que la otra, «no se sabe».
   4. **Cada bloque queda anotado:** *decidido por la ropa* o *no se sabe*, que no cambia nada. El informe avisa de las
-     correcciones y de los «no se sabe», con su minuto. Tampoco un «decidido» se presenta como seguro.
+     correcciones y de los «no se sabe», con su minuto. Tampoco un «decidido» se presenta como seguro. Si el aviso cambia el
+     esquema del informe, vale la regla de T-314 (alcance 5): apagada, no cambia la versión que se escribe.
   5. **Quién manda.** Orden: T-306 junta a los compañeros, T-307 revisa cada cruce, T-313 decide la pareja en todo el
      partido y T-312 decide los compañeros, aprendiendo el lado con las parejas ya corregidas. **En qué pareja es cuál,
      T-313 manda sobre T-307**, que puede asegurar en falso si el color cambia entre mitades; la contradicción se anota. Si
