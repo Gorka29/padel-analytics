@@ -1681,7 +1681,7 @@ CHECK_LAYOUT_JS = r"""
       if (!top || !(e === top || e.contains(top) || top.contains(e))) out.covered.push(name);
     }
   }
-  for (const c of document.querySelectorAll('input[type="file"], summary, #rallies-table tbody tr')) {
+  for (const c of document.querySelectorAll('button, input[type="file"], summary, #rallies-table tbody tr')) {
     if (c.checkVisibility() && c.getBoundingClientRect().height < 44) out.low.push(c.tagName + " " + c.id);
   }
   out.courts = [...document.querySelectorAll(".court")].map(c => {
@@ -1703,6 +1703,9 @@ def test_t308_sc13_fits_the_screen(probe, tmp_path, size, scheme, case):
     for opened in (False, True):
         probe.page.evaluate(
             "o => { for (const id of ['technical', 'map-help']) document.getElementById(id).open = o; }", opened)
+        if opened:  # T-310: los selectores, recogidos en la primera vuelta, se miden en la segunda
+            probe.page.click("#change-files")
+        assert probe.page.locator("#report-file").is_visible() is opened
         got = probe.page.evaluate(CHECK_LAYOUT_JS)
         assert got["wide"] <= 0, (opened, got["wide"])
         for key in ("clipped", "covered", "small", "faint", "low", "split"):
@@ -2115,4 +2118,106 @@ def test_t310_sc16_warnings_and_marks_are_never_folded(probe, tmp_path, case):
             assert figures.all_text_contents() == ["No fiable"] * 6
             assert all(figures.nth(i).is_visible() for i in range(6))
     assert probe.page.evaluate("document.querySelectorAll('#report details[open]').length") == 0
+    probe.assert_clean()
+
+
+# --- selectores recogidos (SC17, SC18) ---------------------------------------------------------------------------
+
+
+def pickers_state(probe: Probe) -> tuple[bool, bool, str, str]:
+    """`(selectores a la vista, botón a la vista, aria-expanded, id del foco)`; el foco nunca está en algo oculto."""
+    page = probe.page
+    assert page.evaluate("document.activeElement === document.body || document.activeElement.checkVisibility()")
+    shown = {page.locator("#report-file").is_visible(), page.locator("#video-file").is_visible()}
+    assert len(shown) == 1, shown
+    button = page.locator("#change-files")
+    if button.is_visible():
+        assert button.bounding_box()["height"] >= 44
+    return shown.pop(), button.is_visible(), button.get_attribute("aria-expanded"), page.evaluate(
+        "document.activeElement.id")
+
+
+HIDDEN_BUTTON = (True, False, "true")
+FOLDED = (False, True, "false")
+UNFOLDED = (True, True, "true")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_t310_sc17_pickers_fold_behind_one_button(probe, report_files, video, tmp_path, scheme):
+    probe.page.emulate_media(color_scheme=scheme)
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON
+    probe.load_video(video.path)  # vídeo sin informe: nada cambia
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON
+
+    probe.page.focus("#report-file")
+    probe.load_report(report_files["J0"])
+    assert pickers_state(probe) == (*FOLDED, "change-files")  # el foco no se pierde al recoger
+    button = probe.page.locator("#change-files")
+    assert button.text_content() == "Cambiar informe o vídeo" and button.get_attribute("aria-controls") == "pickers"
+    assert probe.page.locator("#pickers label").count() == 2
+
+    for press in (button.click, lambda: button.press("Enter"), lambda: button.press(" ")):
+        press()
+        assert pickers_state(probe)[:3] == UNFOLDED
+        press()
+        assert pickers_state(probe)[:3] == FOLDED
+
+    button.click()  # cancelar la elección: nada cambia
+    before = probe.text("#report")
+    with probe.page.expect_file_chooser():
+        probe.page.click("#report-file")
+    probe.page.set_input_files("#report-file", [])
+    assert pickers_state(probe)[:3] == UNFOLDED and probe.text("#report") == before
+
+    probe.page.focus("#video-file")  # elegir un vídeo con informe recoge
+    probe.load_video(video.path)
+    assert pickers_state(probe) == (*FOLDED, "change-files")
+
+    button.click()  # un vídeo que no se puede reproducir enseña los selectores y su aviso
+    probe.page.set_input_files("#video-file", str(write_text(tmp_path, "bad.webm", "no es un vídeo")))
+    probe.page.wait_for_selector("#video-error", state="visible")
+    assert pickers_state(probe)[:3] == UNFOLDED
+
+    probe.load_report(write_text(tmp_path, "bad.json", "{"))
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON and probe.page.locator("#error").is_visible()
+    probe.assert_clean()
+
+
+def test_t310_sc17_the_button_works_with_a_finger(browser, report_files):
+    p = Probe(browser, report_files, has_touch=True, viewport={"width": 390, "height": 844}).open()
+    try:
+        p.load_report(report_files["J0"])
+        p.page.locator("#change-files").tap()
+        assert pickers_state(p)[:3] == UNFOLDED
+        p.page.locator("#change-files").tap()
+        assert pickers_state(p)[:3] == FOLDED
+        p.assert_clean()
+    finally:
+        p.close()
+
+
+def test_t310_sc18_another_report_leaves_nothing_of_the_first(probe, video, tmp_path):
+    first = json.loads(view_report("marks"))
+    second = json.loads(view_report("marks sin pelota"))
+    second["names"] = {"P1": "Eva", "P2": "Fabi", "P3": "Gala", "P4": "Hugo"}
+    probe.load_report(write_text(tmp_path, "a.json", json.dumps(first)))
+    assert probe.count("#shots-table") == 1
+    probe.page.click("#change-files")
+    probe.load_report(write_text(tmp_path, "b.json", json.dumps(second)))
+    assert pickers_state(probe)[:3] == FOLDED
+    check_page_equals_markdown(probe, second)
+    shown = main_texts(probe) + probe.page.evaluate("document.getElementById('report').textContent")
+    assert [n for n in NAMES.values() if re.search(rf"\b{n}\b", shown)] == []
+    assert probe.count("#shots-table") + probe.count("#rallies-table") + probe.count("#we-table") == 0
+    assert probe.count("#summary") == 1 and probe.count(".court") == 4
+
+    probe.page.click("#change-files")
+    probe.load_video(video.path)
+    assert pickers_state(probe)[:3] == FOLDED and probe.page.locator("#video").is_visible()
+
+    probe.page.click("#change-files")
+    probe.load_report(write_text(tmp_path, "broken.json", '{"schema_version": "1.3",'))
+    assert_error_state(probe, "JSON")
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON
+    assert probe.page.evaluate("document.getElementById('report').childElementCount") == 0
     probe.assert_clean()

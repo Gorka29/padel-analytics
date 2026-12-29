@@ -1444,6 +1444,8 @@
   const video = document.getElementById("video");
   const videoError = document.getElementById("video-error");
   const reportBox = document.getElementById("report");
+  const pickers = document.getElementById("pickers");
+  const toggle = document.getElementById("change-files");
   const data = document.body.dataset;
   data.reportLoads = "0";
   data.videoLoads = "0";
@@ -1476,6 +1478,31 @@
     video.currentTime = rallyTimes[i].start;
   }
 
+  // Selectores de fichero (T-310): con un informe cargado se recogen tras el botón; sin él, o con un error, a la vista.
+  function setPickers(open) {
+    pickers.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  // Recoge los selectores; si el foco estaba en uno, pasa al botón para que no se pierda al ocultarlo.
+  function foldPickers() {
+    const focused = pickers.contains(document.activeElement);
+    toggle.hidden = false;
+    setPickers(false);
+    if (focused) {
+      toggle.focus();
+    }
+  }
+
+  function showPickersOnly() {
+    const focused = document.activeElement === toggle;
+    setPickers(true);
+    toggle.hidden = true;
+    if (focused) {
+      reportFile.focus();
+    }
+  }
+
   function clearReport() {
     reportBox.replaceChildren();
     reportBox.hidden = true;
@@ -1487,6 +1514,7 @@
     clearReport();
     errorBox.textContent = message;
     errorBox.hidden = false;
+    showPickersOnly();
     data.reportState = "error";
   }
 
@@ -1508,6 +1536,7 @@
         }
       });
     });
+    foldPickers();
     data.reportState = "ready";
     updateActive();
   }
@@ -1553,7 +1582,12 @@
     videoUrl = URL.createObjectURL(file);
     video.src = videoUrl;
     videoFile.value = "";
+    if (!reportBox.hidden) {
+      foldPickers();
+    }
   });
+
+  toggle.addEventListener("click", function () { setPickers(pickers.hidden); });
 
   video.addEventListener("loadedmetadata", function () {
     data.videoLoads = String(Number(data.videoLoads) + 1);
@@ -1565,6 +1599,7 @@
   video.addEventListener("error", function () {
     if (video.currentSrc) {
       videoError.hidden = false;
+      setPickers(true); // para elegir otro vídeo; el botón queda como estaba
     }
   });
 

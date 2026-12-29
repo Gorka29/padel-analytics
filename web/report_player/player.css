@@ -7,6 +7,8 @@
   --line: #c4c4c4;
   --mark: #8a3b00;
   --error: #b00020;
+  --button-bg: #f0f0f0;
+  --button-line: #6b6b6b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -16,6 +18,8 @@
     --line: #4a4a4a;
     --mark: #ffb366;
     --error: #ff8a9a;
+    --button-bg: #2a2a2a;
+    --button-line: #8a8a8a;
   }
 }
 
@@ -36,6 +40,19 @@ body {
 
 .pickers label {
   max-width: 100%;
+}
+
+/* Con un informe cargado los selectores se recogen tras este botón (T-310). */
+#change-files {
+  min-height: 44px;
+  margin-bottom: 0.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--button-line);
+  border-radius: 6px;
+  background: var(--button-bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
 
 input[type="file"] {
