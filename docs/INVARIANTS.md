@@ -683,11 +683,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   que siguen la de T-022/T-267) tiene una entrada en `missing` con un motivo de la lista cerrada `REASONS`. El informe
   se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
   contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
-  «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
-  con su nota de sobrestimación. La sección de winners y errores (T-276) copia `winners_errors` y los recuentos de
-  `points` tal cual, sin ningún total ni resta calculados (tampoco en el reproductor); con `points` `null` o en un
-  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. La
-  tabla de tiempos por mitad y zona (T-284, dentro de «Jugadores») copia `occupancy.zones_s` tal cual («—» con
+  un `null` es «—» en los detalles técnicos y «Sin dato» con su motivo en la parte principal, velocidades de jugador
+  «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada» con su nota de sobrestimación. La
+  sección de winners y errores (T-276) copia `winners_errors` y los recuentos de `points` tal cual, sin ningún total
+  ni resta calculados (tampoco en el reproductor); con `points` `null` o en un informe 1.0 dice «No disponibles: …» con
+  el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros; sin pelota la sección no sale y lo dice una
+  sola frase. La tabla de tiempos por mitad y zona (T-284, en «Detalles técnicos») copia `occupancy.zones_s` tal cual («—» con
   `occupancy` `null`), sin sumar mitades ni zonas, rotulada como partido entero con pausas. El **mapa de juego** (T-305,
   esquema 1.2: `/play`, `/players/P/play`) va plegado en una mitad (20 × 20 celdas): el tiempo de la mitad lejana pasa
   a la cercana girado 180° por celda, `(ix, iy) → (19 − ix, 39 − iy)`, y sólo cuentan, con todo su peso y una sola

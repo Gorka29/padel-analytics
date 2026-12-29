@@ -7,8 +7,9 @@ La CLI que lo escribe a disco (`padel analyze`) es T-033.
 El informe **agrega, no recalcula**: llama una vez a `player_movement` (T-011), `player_occupancy` (T-012),
 `partner_stats` (T-013), `pair_positioning` (T-014) y, si se le pasan eventos de pelota, `shot_stats` (T-021) y
 `segment_rallies` (T-026) y, con además `sides`, `detect_points` (T-022) y `attribute_points` (T-267), y copia su
-salida tal cual (mismas claves, mismos floats, sin redondear). La única cifra derivada es el % por zona:
-`players.P.zone_pct` y, sólo juego, `players.P.play.zone_pct`.
+salida tal cual (mismas claves, mismos floats, sin redondear). Desde T-308, si el juego es calculable, llama además a
+`player_movement`, `partner_stats` y `pair_positioning` con la máscara de juego, y siempre una vez a `reliability`.
+La única cifra derivada es el % por zona: `players.P.zone_pct` y, sólo juego, `players.P.play.zone_pct`.
 Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes (`report_json`: `sort_keys`,
 `allow_nan=False`, sangría de 2, `\n` final).
 
@@ -118,10 +119,10 @@ lista cerrada siguiente. Excepción: los registros de golpe (`/ball/shots/shots/
 | `no_four_players` | `/reliability/{match,play}/mixed_pct` | nunca están los cuatro localizados a la vez |
 | `no_points` | `/players/P/play/{map,movement,zone_pct}`, `/teams/T/play`, `/reliability/play` | hay puntos calculables pero son 0 (`inside_s` 0,0 medido y `outside_s` con su valor) |
 | `no_play_position` | `/players/P/play/{map,movement,zone_pct}`, `/teams/T/play` | el jugador no tiene ningún fotograma con posición dentro de los puntos |
-| `no_time` | `/players/P/movement/mean_speed`, `/players/P/zone_pct/*` | tiempo igual a 0 |
-| `no_moving_samples` | `/players/P/movement/{max_speed,p95_speed}` | `n_speed_samples == 0` |
-| `no_common_frames` | `/teams/T/partners/separation/{mean_m,median_m,min_m,max_m}` | ningún fotograma con los dos |
-| `no_pair_data` | `/teams/T/positioning/pct/*` | `data_s == 0` |
+| `no_time` | `/players/P/movement/mean_speed`, `/players/P/zone_pct/*`, `/players/P/play/movement/mean_speed` | tiempo igual a 0 |
+| `no_moving_samples` | `/players/P/movement/{max_speed,p95_speed}`, `/players/P/play/movement/{max_speed,p95_speed}` | `n_speed_samples == 0` |
+| `no_common_frames` | `/teams/T/partners/separation/{mean_m,median_m,min_m,max_m}`, `/teams/T/play/partners/separation/{mean_m,median_m,min_m,max_m}` | ningún fotograma con los dos |
+| `no_pair_data` | `/teams/T/positioning/pct/*`, `/teams/T/play/positioning/pct/*` | `data_s == 0` |
 | `no_shot_speed` | `/players/P/shots/{mean,max}_speed_{ms,kmh}` | `n_with_speed == 0` |
 
 En `/play/{n_points,inside_s,outside_s}` y `/players/P/play`, con fuente `rallies` y sin puntos calculables, el motivo
@@ -204,9 +205,9 @@ sale). Con
 <motivo n, …>|ninguno.» con los motivos > 0 en el orden de `report_md.UNATTRIBUTED_LABELS`, más la definición de
 winner y error y la advertencia de que no se distingue forzado de no forzado y de que los puntos sin atribuir no suman
 a nadie. No hay ningún total de «sin atribuir» ni resta: cada cifra es una del JSON. Sin `points`, una sola línea y ni
-tabla ni ceros: «No disponibles: sin eventos de pelota.», «No disponibles: falta la presencia de pelota por
-fotograma.» o «No disponibles: no se indicó qué pareja ocupa cada mitad de la pista.» (motivo de `/points` en
-`missing`; un motivo sin frase es `ValueError`), y `WE_SCHEMA_10` para un informe 1.0.
+tabla ni ceros: «No disponibles: no se sabe en qué momentos se ve la pelota.» o «No disponibles: no se indicó qué
+pareja ocupa cada mitad de la pista.» (motivo de `/points` en `missing`; un motivo sin frase es `ValueError`), y
+`WE_SCHEMA_10` para un informe 1.0.
 
 ## Resumen en texto (`match_summary`)
 
@@ -216,8 +217,8 @@ el dict del informe validado (cualquier versión soportada) y recorre jugadores 
 origen `Value(source, decimals)` de cada número en orden de aparición) y `summary_text(r)` (una frase por línea).
 
 **Qué número sale.** (i) una hoja numérica del informe con los decimales de `DECIMALS` (`duration_s` 1,
-`rally_start_s` 1, `distance_m` 1, `positioning_pct` 1, `separation_mean_m` 2, `speed_kmh` 1; coma decimal, sin
-separador de miles; enteros tal cual) o (ii) uno de los recuentos de la lista cerrada `DERIVED`: `#points_won/T1`,
+`rally_start_s` 1, `distance_m` 1, `positioning_pct` 1, `separation_mean_m` 2, `speed_kmh` 1, `reliability_pct` 1;
+coma decimal, sin separador de miles; enteros tal cual) o (ii) uno de los recuentos de la lista cerrada `DERIVED`: `#points_won/T1`,
 `#points_won/T2`, `#points_unknown` (registros de `points.points` por `point.winner`) y `#n_rallies`
 (`len(ball.rallies.rallies)`). Ninguna otra aritmética.
 

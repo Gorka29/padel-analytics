@@ -1,7 +1,7 @@
-"""T-284: tabla de tiempos por mitad y zona en el resumen Markdown (`report_markdown`, sección «Jugadores»).
+"""T-284: tabla de tiempos por mitad y zona en el resumen Markdown (`report_markdown`, sección «Detalles técnicos»).
 
 Oráculo: `zones_s` del JSON de los informes de `report_scenarios` y de `sc3_reports`, formateado aquí con `f"{v:.1f}"`
-(independiente de `report_md`). Los tests no llaman a `_zones_table` ni a `_with_zones`.
+(independiente de `report_md`). Los tests no llaman a `_zones_table`.
 """
 
 from __future__ import annotations
