@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 
 import numpy as np
 import pytest
@@ -131,7 +132,7 @@ def test_plays_swap_two_whole_points_in_sight(kind):
             natural = bool(_own_left(m, pid)[0])
             swapped &= _own_left(m, pid) != natural
         whole = [bool(swapped[(m.t >= a + 3.0) & (m.t <= b - 3.0)].mean() > 0.95) for a, b in m.points]
-        assert any(x and y for x, y in zip(whole, whole[1:], strict=False))
+        assert any(x and y for x, y in itertools.pairwise(whole))
     missing = sum(int(np.isnan(v).any()) for v in m.observed.values())
     assert missing == (0 if kind == "c" else 2) and m.changes == {"T1": [], "T2": []}
 

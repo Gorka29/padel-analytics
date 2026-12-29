@@ -279,6 +279,167 @@ def test_clothing_reference_after_gap_counts_the_first_decision():
     assert [d.kind for d in t1] == ["assumed"]
 
 
+# ------------------------------------------------- las 20 semillas sin tracker: la verdad con ruido y nombres cambiados
+
+
+def _doubt_instant(m, team: str, kind: str, a: float, b: float) -> int:
+    """Fotograma de la duda en el que un tracker podría cambiar los nombres: la reaparición o la mayor cercanía."""
+    p, q = TEAMS[team]
+    lo, hi = np.searchsorted(m.t, (a - 1e-9, b + 1e-9))
+    if kind == "join":
+        return int(lo + np.nanargmin(np.linalg.norm(m.observed[p][lo:hi] - m.observed[q][lo:hi], axis=1)))
+    gone = np.isnan(m.observed[p][lo:hi, 0]) | np.isnan(m.observed[q][lo:hi, 0])
+    return int(lo + np.flatnonzero(gone)[-1] + 1)
+
+
+@functools.cache
+def _truth_track(seed: int, kind: str, swap: bool = True):
+    """`(partido, fotogramas con los nombres cambiados por pareja, track)` sin tracker: posiciones verdaderas con 5 cm
+    de ruido y, con `swap`, los nombres sorteados de nuevo en cada duda."""
+    m = side_match(seed, kind, FPS)
+    rng = np.random.default_rng((seed, 77))
+    pos = {p: m.observed[p] + rng.normal(0.0, 0.05, m.observed[p].shape) for p in PLAYER_IDS}
+    swapped = {team: np.zeros(len(m.t), bool) for team in TEAMS}
+    for team, dk, a, b in m.doubts if swap else []:
+        if rng.random() < 0.5:
+            swapped[team][_doubt_instant(m, team, dk, a, b):] ^= True
+    for team, (p, q) in TEAMS.items():
+        k = swapped[team]
+        pos[p][k], pos[q][k] = pos[q][k].copy(), pos[p][k].copy()
+    return m, swapped, as_track(m.t, pos)
+
+
+def _heat(m, swapped, track, out, team: str) -> float:
+    """Fracción del juego en la que los nombres de `team` quedan cambiados tras `review_sides`."""
+    pid = TEAMS[team][0]
+    moved = np.any(np.nan_to_num(out.positions[pid], nan=-1) != np.nan_to_num(track.positions[pid], nan=-1), axis=1)
+    play = play_frames(m.t, m.points)
+    return float((swapped[team] ^ moved)[play].mean())
+
+
+def test_truth_with_names_swapped_at_doubts_is_put_back_in_the_20_seeds():
+    worst, broken = [], 0
+    for seed in range(20):
+        m, swapped, track = _truth_track(seed, "a")
+        out, _ = review_sides(track, MIN_S)
+        worst.append(max(_heat(m, swapped, track, out, team) for team in TEAMS))
+        broken += any(swapped[team][play_frames(m.t, m.points)].mean() >= 0.2 for team in TEAMS)
+    assert broken >= 10  # la prueba tiene algo que arreglar
+    assert sum(v <= 0.05 for v in worst) >= 18 and max(worst) <= 0.15, worst
+
+
+@pytest.mark.parametrize("kind", ["b", "c", "c_doubt"])
+def test_truth_with_right_names_is_never_touched_in_the_20_seeds(kind):
+    for seed in range(20):
+        _, _, track = _truth_track(seed, kind, swap=False)
+        out, decisions = review_sides(track, MIN_S)
+        assert not [d for d in decisions if d.kind == "assumed"], seed
+        assert_same(out, track)
+
+
+def test_truth_with_a_real_change_in_sight_is_noted_in_the_20_seeds():
+    for seed in range(20):
+        _, _, track = _truth_track(seed, "d1", swap=False)
+        out, decisions = review_sides(track, MIN_S)
+        assert sorted((d.team, d.kind) for d in decisions) == [("T1", "real"), ("T2", "real")], seed
+        assert_same(out, track)
+
+
+@pytest.mark.parametrize(("kind", "not_unknown"), [("e_fast", set()), ("e_slow", {10})])
+def test_truth_of_the_pair_without_sides_is_never_corrected_in_the_20_seeds(kind, not_unknown):
+    """Límite medido: con los nombres ciertos, la pareja que cambia cada 15–30 s de la semilla 10 no sale «no se sabe»
+    (la mayoría de sus tramos no llega a `SWITCH_S` y queda como una jugada larga). Nada se corrige."""
+    found = set()
+    for seed in range(20):
+        _, _, track = _truth_track(seed, kind, swap=False)
+        out, decisions = review_sides(track, MIN_S)
+        t1 = [d.kind for d in decisions if d.team == "T1"]
+        assert "assumed" not in t1, seed
+        assert_same(out, track)
+        if t1 != ["unknown"]:
+            found.add(seed)
+    assert found == not_unknown
+
+
+# ------------------------------------------------------------------ con el tracker (el criterio, en `sides_eval.py`)
+
+
+@functools.cache
+def _tracked(seed: int, kind: str):
+    m = side_match(seed, kind)
+    frames, track, _ = tracked(m.t, m.observed, seed, 2.0)
+    return m, frames, track
+
+
+def _score(m, frames, track, **kw):
+    out, decisions = review_sides(track, MIN_S, **kw)
+    origin = origin_frames(out, frames)
+    heat = partner_heat(out, origin, m.points, CALIB)
+    return out, decisions, heat
+
+
+@pytest.mark.parametrize("seed", [2, 12])
+def test_sc2_partner_heat_is_fixed(seed):
+    m, frames, track = _tracked(seed, "a")
+    before = partner_heat(track, origin_frames(track, frames), m.points, CALIB)
+    _, decisions, heat = _score(m, frames, track)
+    assert max(before.values()) >= 0.20 and max(heat.values()) <= 0.05
+    assert any(d.kind == "assumed" for d in decisions)
+
+
+@pytest.mark.parametrize("kind", ["b", "c", "c_doubt"])
+def test_sc3_sc4_sc5_what_was_right_is_left_identical(kind):
+    m, frames, track = _tracked(0, kind)
+    out, decisions, _ = _score(m, frames, track)
+    assert not [d for d in decisions if d.kind == "assumed"]
+    assert_same(out, track)
+
+
+def test_sc6_real_change_in_sight_is_noted():
+    m, frames, track = _tracked(0, "d1")
+    out, decisions, heat = _score(m, frames, track)
+    assert sorted((d.team, d.kind) for d in decisions) == [("T1", "real"), ("T2", "real")]
+    assert max(heat.values()) == 0.0
+    assert_same(out, track)
+
+
+def test_sc7_change_unseen_is_noted_and_manual_fixes_it():
+    m, frames, track = _tracked(0, "d2")
+    _, decisions, heat = _score(m, frames, track)
+    assert sorted((d.team, d.kind) for d in decisions) == [("T1", "assumed"), ("T2", "assumed")]
+    assert max(heat.values()) > 0.2  # la suposición es falsa: por eso se anota
+    out, decisions, heat = _score(m, frames, track, manual=m.manual)
+    assert {d.kind for d in decisions} == {"manual"} and max(heat.values()) <= 0.05
+    assert_same(out, track)
+
+
+@pytest.mark.parametrize("kind", ["e_fast", "e_slow"])
+def test_sc8_pair_without_sides_is_left_alone(kind):
+    m, frames, track = _tracked(0, kind)
+    _, decisions, heat = _score(m, frames, track)
+    assert [d.kind for d in decisions if d.team == "T1"] == ["unknown"]
+    assert max(heat["P3"], heat["P4"]) <= 0.05
+
+
+@pytest.mark.parametrize("fps", [15.0, 25.0])
+def test_sc14_other_frame_rates(fps):
+    """(a) a 15 y 25 fps, semillas 0–4, sin tracker: los nombres cambiados en las dudas vuelven."""
+    for seed in range(5):
+        m = side_match(seed, "a", fps)
+        rng = np.random.default_rng((seed, 78))
+        pos = {p: m.observed[p].copy() for p in PLAYER_IDS}
+        swapped = {team: np.zeros(len(m.t), bool) for team in TEAMS}
+        for team, dk, a, b in m.doubts:
+            if rng.random() < 0.5:
+                swapped[team][_doubt_instant(m, team, dk, a, b):] ^= True
+        for team, (p, q) in TEAMS.items():
+            k = swapped[team]
+            pos[p][k], pos[q][k] = pos[q][k].copy(), pos[p][k].copy()
+        track = as_track(m.t, pos)
+        out, _ = review_sides(track, MIN_S)
+        assert max(_heat(m, swapped, track, out, team) for team in TEAMS) <= 0.05, seed
+
+
 def test_side_changes_follow_the_corrected_history():
     """SC14: con correcciones, `side_changes` es el repaso de la historia corregida con la regla del tracker."""
     t, truth = still(300.0)
