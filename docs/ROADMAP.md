@@ -1061,8 +1061,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-192. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. Tras ver el informe de T-308 con un partido
   real de prueba, a «¿Creo en Jira una tarea para mejorar el aspecto del informe con esos cuatro cambios?» respondió «si».
-  **Orden.** Fuera de `tasks` del sprint: meterla lo decide el usuario. Parte de la página de T-308 y no puede empezar
-  hasta que esté en `main`.
+  **Orden.** Está en `tasks` del sprint 28 desde el 2026-12-29, detrás de T-307. Parte de la página de T-308, que ya está en
+  `main` (PR #282). El usuario pidió en el chat coger una tarea («Coge alguna tarea»); T-310 la eligió la sesión
+  coordinadora.
   **Es sólo presentación.** No cambian el cálculo de ninguna cifra, el esquema ni el JSON del informe. El usuario pidió
   «quiero la pista entera, y que se vean las lineas del campo tambien», y así sigue: 10 × 20 m con sus 8 líneas.
   **Lo que hay en T-308:** cada pista mide 160 × 320 px en cualquier pantalla. El color va en proporción directa a los
