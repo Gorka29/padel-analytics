@@ -13,7 +13,7 @@ import pytest
 from clothing_scenarios import CALIB, describe_frames, tracked
 from player_scenarios import gate_side_change
 
-from padel.detections_io import DetectionsHeader, write_detections
+from padel.detections_io import DetectionsHeader, read_detections, write_detections
 from padel.tracking.clothing import ClothingDecision
 from padel.tracking.players import PlayerTrack
 from padel.types import PLAYER_IDS
@@ -115,6 +115,51 @@ def test_sc16_clave_no_valida_es_error():
         ev.judge(output([]), output([]), [], [CLIPS[0]], {"1": key("P1", "P1", "P3", "P4")})
     with pytest.raises(ValueError, match="clave"):
         ev.judge(output([]), output([]), [], [CLIPS[0]], {})
+
+
+def test_sc16_identidad_ausente_al_principio_del_clip_no_tapa_un_cambio_de_pareja():
+    """P3 no se ve en los primeros 50 fotogramas y la ropa cruza P1 y P3 desde el 50: dos personas tienen el mismo
+    nombre al principio y ninguna de las dos se puede perder."""
+    without = output([])
+    without.bboxes["P3"][:50] = np.nan
+    with_ = output([(50, (2, 1, 0, 3))])
+    with_.bboxes["P1"][:50] = without.bboxes["P1"][:50]
+    with_.bboxes["P3"][:50] = np.nan
+    decisions = [decision(50, 99, True, (True, False))]
+    (row,) = ev.judge(without, with_, decisions, [clip(1, 0, 99)], {"1": key(*PLAYER_IDS)})
+    assert (row["sin"], row["con"], row["contradice"]) == ("bien", "parejas cambiadas", True)
+
+
+@pytest.mark.parametrize(("clips", "key_"), [
+    ([CLIPS[0]], []),
+    ([CLIPS[0]], {"1": []}),
+    ([CLIPS[0]], {"1": {"P1": ["P1"]}}),
+    ({"clip": 1}, {}),
+    ([[1, 0, 90]], {}),
+    ([{"clip": 1, "start": "a", "end": 90}], {"1": key(*PLAYER_IDS)}),
+    ([{"clip": 1}], {"1": key(*PLAYER_IDS)}),
+], ids=["clave-lista", "clip-de-clave-lista", "nombre-no-texto", "clips-objeto", "clip-lista", "fotograma-texto",
+        "sin-fotogramas"])
+def test_sc16_forma_equivocada_es_error_limpio(tmp_path, capsys, clips, key_):
+    paths, argv, _ = _write_inputs(tmp_path)
+    paths["clips"].write_text(json.dumps(clips))
+    paths["key"].write_text(json.dumps(key_))
+    assert ev.main(argv) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "Traceback" not in err and str(tmp_path) not in err
+
+
+@pytest.mark.parametrize("size", [None, 3], ids=["sin-descriptores", "de-otro-tamano"])
+def test_sc16_detecciones_sin_descriptores_de_ropa_es_error(tmp_path, capsys, size):
+    paths, argv, _ = _write_inputs(tmp_path)
+    head, rows = read_detections(paths["detections"])
+    for fd in rows:
+        for p in fd.players:
+            p.embedding = None if size is None else p.embedding[:size]
+    write_detections(paths["detections"], head, rows)
+    assert ev.main(argv) == 2
+    captured = capsys.readouterr()
+    assert "descriptores" in captured.err and "| 1 |" not in captured.out
 
 
 def _write_inputs(tmp_path: Path):

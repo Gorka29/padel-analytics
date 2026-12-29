@@ -68,7 +68,7 @@ from padel.detection.clothing import (
 )
 from padel.detections_io import DetectionsHeader, read_detection_columns, write_detections
 from padel.sim import Camera, player_bbox
-from padel.tracking.clothing import CONSTANTS, review_clothing
+from padel.tracking.clothing import CONSTANTS, DESCRIPTOR_SIZE, review_clothing
 from padel.tracking.lens_input import prepare
 from padel.tracking.players import PlayerTracker, track_players
 from padel.types import PLAYER_IDS
@@ -379,8 +379,10 @@ def _name_in(track, found) -> str | None:
 
 def _resolve(clip_key: dict) -> dict[str, str]:
     """`{nombre al final: nombre al principio}` de la misma persona, completando la cuarta por descarte."""
+    if not isinstance(clip_key, dict):
+        raise TypeError("clave no válida")
     known = {end: start for end, start in clip_key.items() if start is not None}
-    if (set(known) - set(PLAYER_IDS) or set(known.values()) - set(PLAYER_IDS)
+    if (set(known) - set(PLAYER_IDS) or any(v not in PLAYER_IDS for v in known.values())
             or len(set(known.values())) != len(known)):
         raise ValueError("clave no válida")
     if len(known) == 3:
@@ -389,26 +391,32 @@ def _resolve(clip_key: dict) -> dict[str, str]:
     return known
 
 
-def _clip_result(without, output, clip: dict, known: dict[str, str]) -> tuple[str, dict[str, str]]:
-    """`(resultado, {nombre al principio con `output`: nombre al final con `output`})` de un clip."""
+def _clip_result(without, output, clip: dict, known: dict[str, str]) -> tuple[str, list[tuple[str, str]]]:
+    """`(resultado, [(nombre al principio con `output`, nombre al final con `output`)])`, un par por persona. Son
+    pares y no un diccionario: dos personas pueden tener el mismo nombre al principio si una aún no se veía."""
     if len(known) < 4:
-        return "sin poder decidir", {}
-    moved = {}
+        return "sin poder decidir", []
+    moved = []
     for end_name, start_name in known.items():
         first = _name_in(output, _detection(without, start_name, clip["start"], clip["end"], last=False))
         final = _name_in(output, _detection(without, end_name, clip["start"], clip["end"], last=True))
         if first is None or final is None:
-            return "sin poder decidir", {}
-        moved[first] = final
-    if any((a in ("P1", "P2")) != (b in ("P1", "P2")) for a, b in moved.items()):
+            return "sin poder decidir", []
+        moved.append((first, final))
+    if any((a in ("P1", "P2")) != (b in ("P1", "P2")) for a, b in moved):
         return "parejas cambiadas", moved
-    if any(a != b for a, b in moved.items()):
+    if any(a != b for a, b in moved):
         return "compañeros cambiados", moved
     return "bien", moved
 
 
 def judge(without, with_, decisions, clips: list[dict], key: dict) -> list[dict]:
     """Regla de (h), por clip y no por corrección: función pura sobre las dos salidas del tracker."""
+    if not isinstance(clips, list) or not all(
+            isinstance(c, dict) and all(type(c.get(k)) is int for k in ("clip", "start", "end")) for c in clips):
+        raise ValueError("clips no válidos")
+    if not isinstance(key, dict):
+        raise TypeError("clave no válida")
     rows = []
     for clip in clips:
         clip_key = key.get(str(clip["clip"]))
@@ -428,7 +436,7 @@ def judge(without, with_, decisions, clips: list[dict], key: dict) -> list[dict]
 
         contradicts = any(
             (d.pair and after == "parejas cambiadas")
-            or any(d.mates[team] and any(a != b and b in pids for a, b in moved.items())
+            or any(d.mates[team] and any(a != b and b in pids for a, b in moved)
                    for team, pids in (("T1", ("P1", "P2")), ("T2", ("P3", "P4"))))
             for d in touching)
         rows.append({"clip": clip["clip"], "sin": before, "con": after, "pareja": said(lambda d: d.pair),
@@ -459,6 +467,10 @@ def cmd_clips(a: argparse.Namespace) -> int:
     try:
         calib = CourtCalibration.load(a.calib)
         cols = read_detection_columns(a.detections)
+        if cols.embedding.shape[1] != DESCRIPTOR_SIZE or not cols.has_embedding.any():
+            print(f"error: las detecciones no traen descriptores de ropa de {DESCRIPTOR_SIZE} valores (padel clothing "
+                  "los añade)", file=sys.stderr)
+            return 2
         frames = list(prepare(cols.to_frames(), calib, cols.header.image_size).frames)
         view = prepare([], calib, cols.header.image_size).calib
         clips = json.loads(Path(a.clips).read_text(encoding="utf-8"))
