@@ -37,8 +37,8 @@ _TEAM_IDX = {t: tuple(PLAYER_IDS.index(p) for p in pids) for t, pids in TEAMS.it
 
 @dataclass
 class ClothingDecision:
-    """Un episodio (huecos cerrados entre dos tramos evaluables, o una permutación sin hueco). `names[i]` es el nombre
-    final, desde `cut_frame`, de lo que la entrada llamaba `PLAYER_IDS[i]`. `pair`/`mates`: lo que la ropa asegura; lo
+    """Decisión de un episodio (huecos cerrados entre dos tramos evaluables, o una permutación sin hueco); puede haber
+    varias por episodio. `names[i]` es el nombre final, desde `cut_frame`, de lo que la entrada llamaba `PLAYER_IDS[i]`. `pair`/`mates`: lo que la ropa asegura; lo
     no asegurado es «no se sabe». `reason`: `ok` (todo asegurado), `similar` (comparado sin asegurarlo todo) o
     `no_data` (sin tramo evaluable con el que comparar). Con `ref_after_gap`, «asegurado» significa «la misma persona
     que en la referencia», no el nombre del principio del vídeo."""
