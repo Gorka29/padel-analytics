@@ -1057,7 +1057,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     es una propuesta, sin medir.
     (e) El usuario abre los cinco informes en su móvil y dice si se entienden. En el repo, sólo cifras agregadas y
     «pista 1» a «pista 5»: ni vídeos, fotogramas, detecciones, enlaces, clubes ni nombres.
-- [ ] T-310 — Aspecto del informe de jugadores: mapas de calor grandes y con contraste, resumen al principio, menos texto y selectores de fichero recogidos (deps: T-308)
+- [x] T-310 — Aspecto del informe de jugadores: mapas de calor grandes y con contraste, resumen al principio, menos texto y selectores de fichero recogidos (deps: T-308)
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-192. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. Tras ver el informe de T-308 con un partido
   real de prueba, a «¿Creo en Jira una tarea para mejorar el aspecto del informe con esos cuatro cambios?» respondió «si».
@@ -1132,6 +1132,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Fuera:** cifras o estadísticas nuevas, un mapa por set, elegir colores, cambiar los avisos o límites de T-308, las
   secciones de golpes, rallies y winners, guardar o cargar solo el último informe, y servir la página por internet.
   Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el repo.
+  **Hecha (2026-12-29).** (a)–(g) cumplidos con datos sintéticos; cifras en `docs/progress/T-310.md`. Con ganador sólo
+  3/10 partidos en distancia y 2/10 en ataque (partido entero: 1/10 y 1/10): casi siempre sale «parecido».
 - [ ] T-311 — Altura de los jugadores como pista extra para saber quién es quién: medir si distingue a dos personas, antes de usarla en el tracker (deps: T-307) #data
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-193. Épica: F1 (SCRUM-7). CPU pura.
   `#data`: necesita PadelTracker100 (PT100) y el mocap de PadelVic, públicos, que bajan los scripts del repo. El usuario

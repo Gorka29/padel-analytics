@@ -7,6 +7,8 @@
   --line: #c4c4c4;
   --mark: #8a3b00;
   --error: #b00020;
+  --button-bg: #f0f0f0;
+  --button-line: #6b6b6b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -16,6 +18,8 @@
     --line: #4a4a4a;
     --mark: #ffb366;
     --error: #ff8a9a;
+    --button-bg: #2a2a2a;
+    --button-line: #8a8a8a;
   }
 }
 
@@ -36,6 +40,19 @@ body {
 
 .pickers label {
   max-width: 100%;
+}
+
+/* Con un informe cargado los selectores se recogen tras este botón (T-310). */
+#change-files {
+  min-height: 44px;
+  margin-bottom: 0.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--button-line);
+  border-radius: 6px;
+  background: var(--button-bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
 
 input[type="file"] {
@@ -216,14 +233,27 @@ td.num::before {
   max-width: 20rem;
 }
 
+/* Celdas de píxeles enteros, para que no salgan difuminadas: la pista mide 240, 280 y 300 px de ancho (T-310). */
 .court {
-  --cell: 8px;
+  --cell: 12px;
   display: grid;
   width: max-content; /* un pie más ancho que la pista no la estira: las líneas van en % de su caja */
   position: relative;
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
   border: 0;
+}
+
+@media (min-width: 360px) {
+  .court {
+    --cell: 14px;
+  }
+}
+
+@media (min-width: 900px) {
+  .court {
+    --cell: 15px;
+  }
 }
 
 .heatmap-cell {
@@ -250,6 +280,13 @@ td.num::before {
 .court-line-v {
   width: 2px;
   margin-left: -1px;
+}
+
+/* Una muestra de la leyenda no se parte: su color y sus segundos van en la misma línea. */
+.legend-item {
+  display: inline-block;
+  margin-right: 0.5em;
+  white-space: nowrap;
 }
 
 .swatch {

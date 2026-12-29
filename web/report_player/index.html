@@ -11,7 +11,8 @@
 <body>
   <header>
     <h1>Informe del partido</h1>
-    <div class="pickers">
+    <button type="button" id="change-files" aria-controls="pickers" aria-expanded="true" hidden>Cambiar informe o vídeo</button>
+    <div class="pickers" id="pickers">
       <label>Informe del partido (fichero) <input type="file" id="report-file" accept=".json,application/json"></label>
       <label>Vídeo (opcional) <input type="file" id="video-file" accept="video/*,.webm,.mp4"></label>
     </div>

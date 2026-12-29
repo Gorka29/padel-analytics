@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import math
 import re
 import time
 import zlib
@@ -22,15 +23,28 @@ from pathlib import Path
 import pytest
 from clear_report_scenarios import (
     LONG_NAMES,
+    MATCHES,
     NAMES,
+    OLD_SUMMARY,
+    SUMMARY_CASES,
     VIEW_CASES,
     marks_report,
+    match_views,
     never_together_report,
+    summary_truth,
     view_report,
 )
-from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v12
+from report_scenarios import (
+    PLAY_REPORT_NAMES,
+    REPORT_NAMES,
+    WE_REPORT_NAMES,
+    report_text,
+    to_v10,
+    to_v11,
+    to_v12,
+)
 from test_report_player_static import map_constants
-from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS
+from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS, unescape
 from webm import write_webm
 
 import padel.analytics.report_view as rv
@@ -181,14 +195,14 @@ def video(browser, tmp_path_factory) -> VideoInfo:
 class Probe:
     """Contexto de navegador nuevo con la página abierta y los contadores de §7 del diseño."""
 
-    def __init__(self, browser, files: dict[str, Path]):
+    def __init__(self, browser, files: dict[str, Path], **context_options):
         self.files = files
         self.requests: list[str] = []
         self.aborted: list[str] = []
         self.websockets: list[str] = []
         self.console_errors: list[str] = []
         self.page_errors: list[str] = []
-        self.context = browser.new_context()
+        self.context = browser.new_context(**context_options)
         self.context.on("request", self._on_request)
         self.context.route(lambda url: not url.startswith(("file:", "blob:", "data:")), self._on_route)
         self.page = self.context.new_page()
@@ -446,6 +460,8 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     assert not probe.page.locator("#error").is_visible()
     assert paragraphs_of(probe, "#warnings p") == md_paragraphs(sec[""])[1:]
+    shown = paragraphs_of(probe, "#summary p")  # T-310; el Markdown lleva barras delante de los signos de un nombre
+    assert shown == [unescape(line) for line in md_paragraphs(sec[rv.SUMMARY_TITLE])]
 
     for title, ids, prefix, box in (("Jugadores", PIDS, "card-", "players"), ("Parejas", ("T1", "T2"), "team-",
                                                                              "teams")):
@@ -474,11 +490,11 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
 
     h2 = paragraphs_of(probe, "#report h2")
     if rep["ball"]["shots"] is None:
-        assert h2 == ["Jugadores", "Parejas"]
+        assert h2 == ["Resumen", "Jugadores", "Parejas"]
         assert probe.text("#ball-none") == BALL_NONE and BALL_NONE in sec["Parejas"]
         assert probe.count("#shots-table") + probe.count("#rallies-table") + probe.count("#we-table") == 0
     else:
-        assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
+        assert h2 == ["Resumen", "Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
         assert probe.count("#ball-none") == 0
         assert probe.table("#shots-table") == md_table(sec["Golpes"])
         assert (notes["Golpes"] + paragraphs_of(probe, "#shots-missing p") + [probe.text("#shots-note")]
@@ -1079,11 +1095,17 @@ def test_sc10_cells_equal_play_grid_below_the_net(probe, report_files, name):
     probe.assert_clean()
 
 
+def cell_px(viewport_width: int) -> int:
+    """T-310: lado de una celda del mapa según el ancho de la pantalla."""
+    return 15 if viewport_width >= 900 else 14 if viewport_width >= 360 else 12
+
+
 def assert_orientation(probe: Probe, cells: dict[tuple[int, int], float]) -> dict:
     b = boxes(probe, "P1")
     court = b["court"]
     w, h = court["width"], court["height"]
-    assert abs(w - NX * 8) <= 1 and abs(h - NY * 8) <= 1, court  # pista entera de 20 x 40 celdas
+    cell = cell_px(probe.page.viewport_size["width"])
+    assert abs(w - NX * cell) <= 1 and abs(h - NY * cell) <= 1, court  # pista entera de 20 x 40 celdas
     assert abs(net_centre(b) - (court["top"] + h / 2)) <= 1
     by = {(c["ix"], c["iy"]): c for c in b["cells"] if c["painted"]}
     assert set(by) == set(cells)
@@ -1225,10 +1247,10 @@ def test_sc12_play_texts_and_legend_equal_markdown(probe, report_files, tmp_path
     check_legend_extremes(probe, rep)
     order = probe.page.evaluate(
         """[...document.querySelectorAll(
-             "#zones-caption, #zones-table, #play-note, #play-table, #heatmap-legend, #heatmap-note, #heatmaps")]
-             .map(e => e.id)""")
-    assert order == ["heatmaps", "heatmap-legend", "heatmap-note", "zones-caption", "zones-table", "play-note",
-                     "play-table"]
+             "#zones-caption, #zones-table, #play-note, #play-table, #heatmap-legend, #map-short, #map-help, "
+             + "#heatmap-note, #heatmaps")].map(e => e.id)""")
+    assert order == ["heatmaps", "heatmap-legend", "map-short", "map-help", "heatmap-note", "zones-caption",
+                     "zones-table", "play-note", "play-table"]
     probe.assert_clean()
 
 
@@ -1297,7 +1319,9 @@ def to_px(court: dict, x: float, y: float) -> tuple[float, float]:
             court["top"] + court["height"] - y / COURT_LENGTH * court["height"])
 
 
-def test_sc19_the_eight_lines_are_in_place(probe, report_files):
+@pytest.mark.parametrize("size", [(360, 740), (390, 844), (1280, 800)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_sc19_the_eight_lines_are_in_place(probe, report_files, size):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
     probe.load_report(report_files["W0"])
     assert probe.count(".court") == 4
     for pid in PIDS:
@@ -1315,14 +1339,15 @@ def test_sc19_the_eight_lines_are_in_place(probe, report_files):
 def test_sc19_wide_caption_does_not_stretch_the_court(probe, report_files):
     """Un pie de figura más ancho que la pista (letra grande, texto largo) no estira `.court` ni descoloca las líneas."""
     probe.load_report(report_files["W0"])
+    cell = cell_px(probe.page.viewport_size["width"])
     probe.page.evaluate(
         """() => document.querySelectorAll(".heatmap figcaption").forEach((e) => {
                e.style.fontSize = "32px"; e.style.whiteSpace = "nowrap"; e.textContent = "Jugador con un nombre largo"; })""")
     for pid in PIDS:
         b = boxes(probe, pid)
         court = b["court"]
-        assert probe.page.locator(f"#heatmap-{pid} figcaption").bounding_box()["width"] > NX * 8 + 20
-        assert abs(court["width"] - NX * 8) <= 1 and abs(court["height"] - NY * 8) <= 1, (pid, court)
+        assert probe.page.locator(f"#heatmap-{pid} figcaption").bounding_box()["width"] > NX * cell + 20
+        assert abs(court["width"] - NX * cell) <= 1 and abs(court["height"] - NY * cell) <= 1, (pid, court)
         for box, segment in zip(b["lines"], COURT_LINES, strict=True):
             want = sorted((to_px(court, *p) for p in segment), key=lambda p: (p[1], p[0]))
             for (gx, gy), (wx, wy) in zip(line_ends(box), want, strict=True):
@@ -1385,21 +1410,29 @@ def contrast(a: tuple[int, ...], b: tuple[int, ...]) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-FILL = {"P1": 0.0001, "P2": 50.0, "P3": 100.0, "P4": 0.0}
+FILL = {"P1": 0.0001, "P2": 0.1, "P3": 100.0, "P4": 0.0}  # en la escala logarítmica: t = 0, 0,5 y 1
 # (línea, punto de la línea en metros lejos de los cruces): las que cruzan las dos mitades se miden en las dos
 PROBES = ((0, (2.25, 0.0)), (1, (10.0, 7.25)), (1, (10.0, 13.25)), (2, (2.25, 20.0)), (3, (0.0, 7.25)),
           (3, (0.0, 13.25)), (4, (2.25, 10.0)), (5, (2.25, 3.05)), (6, (2.25, 16.95)), (7, (5.0, 7.25)),
           (7, (5.0, 13.25)))
 
 
-def expected_colour(v: float) -> tuple[int, ...]:
+def ramp(t: float) -> tuple[int, ...]:
+    """Color de la rampa en `t` ∈ [0, 1], redondeado como `Math.round`."""
     m = map_constants()
-    t = v / max(FILL.values())
-    return tuple(int(lo + (hi - lo) * t + 0.5) for lo, hi in zip(m["COLOR_LOW"], m["COLOR_HIGH"], strict=True))
+    return tuple(math.floor(lo + (hi - lo) * t + 0.5) for lo, hi in zip(m["COLOR_LOW"], m["COLOR_HIGH"], strict=True))
+
+
+def expected_colour(v: float) -> tuple[int, ...]:
+    """T-310: escala logarítmica entre el menor valor > 0 y el mayor de los cuatro."""
+    lo = min(x for x in FILL.values() if x > 0)
+    return ramp(math.log(v / lo) / math.log(max(FILL.values()) / lo))
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_sc20_lines_contrast_with_every_colour_of_the_scale(probe, tmp_path, scheme):
+@pytest.mark.parametrize("size", [(360, 740), (390, 844), (1280, 800)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_sc20_lines_contrast_with_every_colour_of_the_scale(probe, tmp_path, size, scheme):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
     probe.page.emulate_media(color_scheme=scheme)
     probe.load_report(write_text(tmp_path, "fill.json", json.dumps(hand_report({}, fill=FILL))))
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
@@ -1460,7 +1493,7 @@ def test_sc21_lines_do_not_capture_the_pointer(probe, tmp_path):
             """([x, y]) => { const e = document.elementFromPoint(x, y);
                              return {cls: e.className, ix: e.dataset.ix, iy: e.dataset.iy, s: e.dataset.s,
                                      title: e.title, fig: e.closest("figure").id}; }""", [px, py])
-        assert got == {"cls": "heatmap-cell", "ix": str(ix), "iy": str(iy), "s": "50", "title": f2s(50.0),
+        assert got == {"cls": "heatmap-cell", "ix": str(ix), "iy": str(iy), "s": "0.1", "title": f2s(FILL["P2"]),
                        "fig": "heatmap-P2"}, got
     probe.assert_clean()
 
@@ -1656,7 +1689,7 @@ CHECK_LAYOUT_JS = r"""
       if (!top || !(e === top || e.contains(top) || top.contains(e))) out.covered.push(name);
     }
   }
-  for (const c of document.querySelectorAll('input[type="file"], summary, #rallies-table tbody tr')) {
+  for (const c of document.querySelectorAll('button, input[type="file"], summary, #rallies-table tbody tr')) {
     if (c.checkVisibility() && c.getBoundingClientRect().height < 44) out.low.push(c.tagName + " " + c.id);
   }
   out.courts = [...document.querySelectorAll(".court")].map(c => {
@@ -1676,14 +1709,18 @@ def test_t308_sc13_fits_the_screen(probe, tmp_path, size, scheme, case):
     probe.page.emulate_media(color_scheme=scheme)
     load_case(probe, tmp_path, case, "long")
     for opened in (False, True):
-        probe.page.evaluate("o => { document.getElementById('technical').open = o; }", opened)
+        probe.page.evaluate(
+            "o => { for (const id of ['technical', 'map-help']) document.getElementById(id).open = o; }", opened)
+        if opened:  # T-310: los selectores, recogidos en la primera vuelta, se miden en la segunda
+            probe.page.click("#change-files")
+        assert probe.page.locator("#report-file").is_visible() is opened
         got = probe.page.evaluate(CHECK_LAYOUT_JS)
         assert got["wide"] <= 0, (opened, got["wide"])
         for key in ("clipped", "covered", "small", "faint", "low", "split"):
             assert got[key] == [], (opened, key, got[key][:5])
         assert len(got["courts"]) == 4
         for width, height, left, past in got["courts"]:
-            assert abs(width - NX * 8) <= 1 and abs(height - 2 * width) <= 1 and left >= 0 and past <= 0
+            assert abs(width - NX * cell_px(size[0])) <= 1 and abs(height - 2 * width) <= 1 and left >= 0 and past <= 0
     body = probe.page.evaluate("getComputedStyle(document.body).backgroundColor")
     assert (luminance(rgb(body)) < 0.1) == (scheme == "dark"), body
     per_row = probe.page.evaluate(
@@ -1720,4 +1757,475 @@ def test_t308_video_shows_once_chosen(probe, video):
     assert not probe.page.locator("#video").is_visible()
     probe.load_video(video.path)
     assert probe.page.locator("#video").is_visible()
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-310: resumen, escala de color, tamaño, texto plegado y selectores (SC1–SC18 del diseño)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def summary_shown(probe: Probe, tmp_path: Path, rep: dict) -> list[str]:
+    """Carga `rep`, comprueba dónde está el resumen y devuelve sus frases."""
+    probe.load_report(write_text(tmp_path, "summary.json", json.dumps(rep)))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    order = probe.page.evaluate('[...document.querySelectorAll("#warnings, #summary, #heatmaps")].map(e => e.id)')
+    assert order == ["warnings", "summary", "heatmaps"]
+    assert probe.text("#summary h2") == "Resumen"
+    assert paragraphs_of(probe, "#report h2")[:2] == ["Resumen", "Jugadores"]
+    return paragraphs_of(probe, "#summary p")
+
+
+@pytest.mark.parametrize("scope", ["marks", "sin puntos"])
+def test_t310_sc10_page_summary_of_the_matches(probe, tmp_path, scope):
+    for m in MATCHES:
+        rep = json.loads(match_views(m)[scope])
+        shown = summary_shown(probe, tmp_path, rep)
+        assert shown == summary_truth(rep), m
+        assert shown == md_paragraphs(md_sections(report_markdown(rep))["Resumen"]), m
+    probe.assert_clean()
+
+
+def test_t310_sc11_page_summary_by_hand(probe, tmp_path):
+    for case, (mutate, want) in SUMMARY_CASES.items():
+        rep = mutate(json.loads(view_report("marks")))
+        assert summary_shown(probe, tmp_path, rep) == want, case
+    for older in (to_v10, to_v11, to_v12):
+        rep = older(json.loads(view_report("marks")))
+        assert summary_shown(probe, tmp_path, rep) == OLD_SUMMARY, rep["schema_version"]
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("named", ["short", "long", "none", "{nombre}", "{lista} {metros}", "*x*", "<b>"])
+def test_t310_sc12_page_summary_equals_markdown_with_any_name(probe, tmp_path, named):
+    for case, (mutate, _) in SUMMARY_CASES.items():
+        rep = mutate(json.loads(view_report("marks", named if named in ("short", "long", "none") else "short")))
+        if named not in ("short", "long", "none"):
+            rep["names"] = {"P1": named, "P2": named + "2", "P3": named + "3", "P4": named + "4"}
+        md = md_paragraphs(md_sections(report_markdown(rep))["Resumen"])
+        shown = summary_shown(probe, tmp_path, rep)
+        assert shown == [unescape(line) for line in md], case
+        if rep["names"]:
+            assert not any(line.startswith(tuple(rep["names"].values())) for line in shown), case
+    assert probe.count("#summary b") == 0
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size", VIEWPORTS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_t310_sc13_summary_is_seen_without_scrolling(probe, tmp_path, size, scheme):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
+    probe.page.emulate_media(color_scheme=scheme)
+    rep = load_case(probe, tmp_path, "marks", "short")
+    assert not rv.view(rep).reliability_warnings
+    bottom = probe.page.evaluate('document.getElementById("summary").getBoundingClientRect().bottom')
+    assert probe.page.evaluate("window.scrollY") == 0
+    assert bottom <= size[1], bottom
+    print(f"SC13 {size} {scheme}: fin del resumen {bottom:.0f} px")
+    probe.assert_clean()
+
+
+# --- escala logarítmica y leyenda (SC4–SC9) ---------------------------------------------------------------------
+
+
+def lstar(colour: tuple[int, ...]) -> float:
+    """Claridad L* (CIELAB, D65) de un color sRGB."""
+    y = luminance(colour)
+    return 116 * y ** (1 / 3) - 16 if y > 216 / 24389 else y * 24389 / 27
+
+
+def lab(colour: tuple[int, ...]) -> tuple[float, float, float]:
+    def linear(v: int) -> float:
+        c = v / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(v) for v in colour)
+    xyz = (0.4124 * r + 0.3576 * g + 0.1805 * b, 0.2126 * r + 0.7152 * g + 0.0722 * b,
+           0.0193 * r + 0.1192 * g + 0.9505 * b)
+    fx, fy, fz = (v ** (1 / 3) if v > 216 / 24389 else (24389 / 27 * v + 16) / 116
+                  for v, white in zip(xyz, (0.95047, 1.0, 1.08883), strict=True) for v in (v / white,))
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def spread(lightness: list[float]) -> tuple[float, float]:
+    """`(P90 − P10 de L*, mayor fracción de celdas en una ventana móvil de 10 puntos, extremos incluidos)`."""
+    import numpy as np
+
+    values = np.sort(np.array(lightness))
+    p10, p90 = np.percentile(values, [10, 90])
+    share = max(np.searchsorted(values, v + 10.0, side="right") - i for i, v in enumerate(values)) / len(values)
+    return float(p90 - p10), float(share)
+
+
+def painted(probe: Probe) -> list[tuple[float, tuple[int, ...]]]:
+    """`(segundos del DOM, color)` de las celdas pintadas de los cuatro mapas."""
+    return [(float(c["s"]), rgb(c["bg"])) for pid in PIDS for c in read_cells(probe, pid) if is_painted(c["bg"])]
+
+
+def legend_items(probe: Probe) -> list[dict]:
+    return probe.page.evaluate(
+        """[...document.querySelectorAll("#heatmap-legend .legend-item")].map(e => ({
+             id: e.id, s: e.dataset.s, text: e.textContent,
+             lines: new Set([...e.getClientRects()].map(r => Math.round(r.top))).size,
+             bg: getComputedStyle(e.querySelector(".swatch")).backgroundColor}))""")
+
+
+def check_legend(probe: Probe, values: list[float]) -> list[dict]:
+    """Lo que toda leyenda cumple: segundos del informe, de menos a más, con el color de su celda, el mínimo y el máximo
+    de ids `heatmap-min` y `heatmap-max` y ≥ 8 puntos de L* entre vecinas. Devuelve las muestras."""
+    items = legend_items(probe)
+    seconds = [float(i["s"]) for i in items]
+    colour = {v: c for v, c in painted(probe)}
+    assert seconds == sorted(set(seconds)) and set(seconds) <= set(values), seconds
+    assert seconds[-1] == max(values)
+    assert [i["id"] for i in items] == (["heatmap-min"] + [""] * (len(items) - 2) + ["heatmap-max"]
+                                        if len(items) > 1 else ["heatmap-max"])
+    for item, v in zip(items, seconds, strict=True):
+        assert rgb(item["bg"]) == colour[v] and item["text"] == f2s(v) and item["lines"] == 1, item
+    jumps = [lstar(rgb(a["bg"])) - lstar(rgb(b["bg"])) for a, b in itertools.pairwise(items)]
+    assert all(j >= 8.0 for j in jumps), jumps
+    return items
+
+
+def json_values(rep: dict) -> list[float]:
+    return [v for pid in PIDS for row in play_grid(rep, pid) for v in row if v > 0]
+
+
+def test_t310_sc4_to_sc8_scale_and_legend_in_the_matches(probe, tmp_path):
+    spreads, control, jumps, counts = [], [], [], []
+    for m in MATCHES:
+        raw = match_views(m)["marks"]
+        rep = json.loads(raw)
+        probe.load_report(write_text(tmp_path, f"{m}.json", raw))
+        cells, colours = [], {}
+        for pid in PIDS:
+            grid = play_grid(rep, pid)
+            for c in read_cells(probe, pid):
+                v = float(c["s"])
+                assert v == grid[c["iy"]][c["ix"]] and is_painted(c["bg"]) == (v > 0), (m, pid, c)  # SC7
+                if v > 0:
+                    cells.append((v, rgb(c["bg"])))
+                    colours.setdefault(v, set()).add(rgb(c["bg"]))
+        values = json_values(rep)
+        assert sorted(v for v, _ in cells) == sorted(values)
+        assert all(len(c) == 1 for c in colours.values()), m  # los mismos segundos, el mismo color
+        ramp_l = [lstar(next(iter(colours[v]))) for v in sorted(colours)]
+        assert all(a >= b for a, b in itertools.pairwise(ramp_l)), m  # más segundos, la claridad nunca sube
+        spreads.append(spread([lstar(c) for _, c in cells]))  # SC4
+        control.append(spread([lstar(ramp(v / max(values))) for v in values]))  # SC5
+        items = check_legend(probe, values)  # SC8
+        assert len(items) >= 5 and float(items[0]["s"]) == min(values), (m, items)
+        counts.append(len(items))
+        jumps.append(min(lstar(rgb(a["bg"])) - lstar(rgb(b["bg"])) for a, b in itertools.pairwise(items)))
+        if m == 0:
+            print("SC8 partido 0:", [i["text"] for i in items])
+    print(f"SC4 P90-P10 {min(s for s, _ in spreads):.1f}-{max(s for s, _ in spreads):.1f}, mayor ventana "
+          f"{100 * min(w for _, w in spreads):.1f}-{100 * max(w for _, w in spreads):.1f} %")
+    print(f"SC5 control P90-P10 {min(s for s, _ in control):.1f}-{max(s for s, _ in control):.1f}, mayor ventana "
+          f"{100 * min(w for _, w in control):.1f}-{100 * max(w for _, w in control):.1f} %")
+    print(f"SC8 muestras {min(counts)}-{max(counts)}, salto mínimo de L* {min(jumps):.1f}-{max(jumps):.1f}")
+    assert all(s >= 30.0 and w <= 0.5 for s, w in spreads), spreads
+    assert not any(s >= 30.0 and w <= 0.5 for s, w in control), control
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_t310_sc6_least_time_differs_from_the_card_background(probe, report_files, scheme):
+    probe.page.emulate_media(color_scheme=scheme)
+    probe.load_report(report_files["J0"])
+    background = rgb(probe.page.evaluate(
+        """() => { let e = document.getElementById("card-P1");
+                   while (getComputedStyle(e).backgroundColor === "rgba(0, 0, 0, 0)") e = e.parentElement;
+                   return getComputedStyle(e).backgroundColor; }"""))
+    assert (luminance(background) < 0.1) == (scheme == "dark"), background
+    least = min(painted(probe))[1]
+    delta = math.dist(lab(least), lab(background))
+    print(f"SC6 {scheme}: ΔE*ab {delta:.1f}")
+    assert delta >= 10.0
+    probe.assert_clean()
+
+
+def filled(value: float, cells: dict[tuple[int, int], float]) -> dict:
+    """Los cuatro mapas llenos de `value` salvo las celdas `cells` de P1."""
+    doc = hand_report({}, fill=dict.fromkeys(PIDS, value))
+    for (ix, iy), v in cells.items():
+        doc["players"]["P1"]["play"]["map"]["grid_s"][iy][ix] = v
+    return doc
+
+
+@pytest.mark.parametrize(
+    ("value", "cells", "legend"),
+    [
+        (3.0, {}, [3.0]),  # todas iguales
+        (0.3, {(0, 0): 0.1 + 0.2}, [0.1 + 0.2]),  # iguales salvo el último bit
+        (10.0, {(0, 0): 40.0}, [10.0, 40.0]),  # dos valores
+        (1.0, {(0, 0): 4.0, (1, 0): 16.0}, [1.0, 4.0, 16.0]),  # tres valores
+        (0.04, {(0, 0): 0.0401, (1, 0): 20.0}, [0.04, 20.0]),  # dos casi iguales: no entran los dos
+    ],
+    ids=["iguales", "un bit", "dos", "tres", "pegados"],
+)
+def test_t310_sc9_degenerate_maps(probe, tmp_path, value, cells, legend):
+    assert 0.1 + 0.2 != 0.3
+    rep = filled(value, cells)
+    probe.load_report(write_text(tmp_path, "hand.json", json.dumps(rep)))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    items = check_legend(probe, json_values(rep))
+    assert [float(i["s"]) for i in items] == legend
+    if len(legend) == 1:
+        assert {c for _, c in painted(probe)} == {tuple(map_constants()["COLOR_HIGH"])}
+    probe.assert_clean()
+
+
+def test_t310_sc9_three_values_close_together_only_show_what_exists(probe, tmp_path):
+    rep = filled(10.0, {(0, 0): 10.00002, (1, 0): 10.00004})
+    probe.load_report(write_text(tmp_path, "close.json", json.dumps(rep)))
+    items = check_legend(probe, json_values(rep))
+    assert 1 <= len(items) <= 3
+    probe.assert_clean()
+
+
+# --- tamaño (SC1, SC3) -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size", VIEWPORTS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_t310_sc1_courts_are_big_and_fit_the_screen(probe, tmp_path, size, scheme):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
+    probe.page.emulate_media(color_scheme=scheme)
+    probe.load_report(write_text(tmp_path, "m0.json", match_views(0)["marks"]))
+    for pid in PIDS:
+        b = boxes(probe, pid)
+        width, height = b["court"]["width"], b["court"]["height"]
+        assert width >= (300 if size[0] == 1280 else 240), (pid, width)
+        assert abs(height - 2 * width) <= 1 and width <= size[0] and height <= size[1], (pid, width, height)
+        assert all(c["top"] + c["height"] / 2 > net_centre(b) for c in b["cells"]), pid
+    print(f"SC1 {size} {scheme}: pista de {width:.0f} x {height:.0f} px")
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("width", [320, 700, 899, 900])
+def test_t310_sc3_no_horizontal_scroll_at_the_breakpoints(probe, tmp_path, width):
+    probe.page.set_viewport_size({"width": width, "height": 800})
+    probe.load_report(write_text(tmp_path, "m0.json", match_views(0)["marks"]))
+    for opened in (False, True):
+        probe.page.evaluate(
+            "o => { for (const id of ['technical', 'map-help']) document.getElementById(id).open = o; }", opened)
+        extra = probe.page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert extra <= 0, (opened, extra)
+    probe.assert_clean()
+
+
+# --- menos texto, nada perdido (SC14–SC16) -----------------------------------------------------------------------
+
+# Palabras visibles (con alguna letra) entre la última tarjeta y «Parejas», sin la leyenda ni «Sin dato de…»
+WORDS_JS = r"""
+() => {
+  const heading = [...document.querySelectorAll("#report h2")].find(h => h.textContent === "Parejas");
+  const range = document.createRange();
+  range.setStartAfter(document.getElementById("heatmaps"));
+  range.setEndBefore(heading);
+  const words = [];
+  const walker = document.createTreeWalker(document.getElementById("report"), NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const e = n.parentElement;
+    if (!range.intersectsNode(n) || e.closest(".legend-item, #players-missing") || !e.checkVisibility()) continue;
+    if (e.closest("details:not([open])") && !e.closest("summary")) continue;
+    words.push(...n.textContent.split(/\s+/).filter(w => /\p{L}/u.test(w)));
+  }
+  return words;
+}
+"""
+
+
+def test_t310_sc14_few_words_under_the_maps(probe, report_files, tmp_path):
+    raws = [match_views(m)["marks"] for m in MATCHES]
+    paths = [write_text(tmp_path, f"{m}.json", raw) for m, raw in zip(MATCHES, raws, strict=True)]
+    counts = {}
+    for path in [*paths, report_files["J0"], report_files["W10"], report_files["W11"]]:
+        probe.load_report(path)
+        counts[path.name] = len(probe.page.evaluate(WORDS_JS))
+    print("SC14 palabras:", counts)
+    assert max(counts.values()) <= 45 and min(counts.values()) >= 8, counts
+    probe.assert_clean()
+
+
+HELP_PHRASES = (
+    "Distancia y velocidades en el suelo, estimadas. Red, transición y fondo: % del tiempo localizado en cada zona.",
+    ("Lo jugado en las dos mitades de la pista va junto en la mitad de abajo, con la mitad lejana girada 180° (la "
+     "derecha del jugador sigue siendo su derecha). La mitad de arriba sólo lleva las líneas: que esté vacía no "
+     "significa 0 s. Sólo cuenta el tiempo de juego, el de dentro de los puntos. Origen de los puntos: marcas del "
+     "usuario."),
+    "Menos tiempo, color más claro; más tiempo, color más oscuro.",
+    "El doble de oscuro no es el doble de tiempo: mira los segundos de la leyenda.",
+    "La escala es común a los cuatro jugadores.",
+    "Celda sin color de la mitad de abajo: 0 s.",
+    "Cada celda enseña sus segundos al pasar el puntero.",
+)
+SHORT_HALVES = "Las dos mitades de la pista van juntas en la de abajo."
+SHORT_ESTIMATED = "Distancia y velocidades en el suelo, estimadas."
+
+
+def test_t310_sc15_map_help_keeps_everything_and_starts_closed(probe, report_files):
+    probe.load_report(report_files["J0"])
+    help_box = probe.page.locator("#map-help")
+    summary = probe.page.locator("#map-help summary")
+    assert help_box.evaluate("d => d.open") is False
+    assert summary.text_content() == "Cómo se leen los mapas y las cifras"
+    assert probe.text("#map-short") == f"{SHORT_HALVES} {SHORT_ESTIMATED}"
+    for ident in ("players-main-note", "heatmap-note", "legend-help"):
+        assert probe.page.locator(f"#map-help #{ident}").count() == 1
+        assert not probe.page.locator(f"#{ident}").is_visible(), ident
+    inside = probe.text("#map-help")
+    assert [p for p in HELP_PHRASES if p not in inside] == []
+    assert [w for w in VETOED if re.search(rf"(?<![a-záéíóúñ]){w}", inside.lower())] == []
+    for press in (summary.click, lambda: summary.press("Enter"), lambda: summary.press(" ")):
+        press()
+        assert help_box.evaluate("d => d.open") is True
+        assert probe.page.locator("#legend-help").is_visible()
+        press()
+        assert help_box.evaluate("d => d.open") is False
+    probe.assert_clean()
+
+
+def test_t310_sc15_map_help_opens_with_a_finger(browser, report_files):
+    p = Probe(browser, report_files, has_touch=True, viewport={"width": 390, "height": 844}).open()
+    try:
+        p.load_report(report_files["J0"])
+        p.page.locator("#map-help summary").tap()
+        assert p.page.locator("#map-help").evaluate("d => d.open") is True
+        p.assert_clean()
+    finally:
+        p.close()
+
+
+def test_t310_sc15_without_maps_or_without_time(probe, report_files, tmp_path):
+    probe.load_report(report_files["W10"])  # 1.0: sin mapa
+    assert probe.text("#map-short") == SHORT_ESTIMATED
+    assert probe.count("#map-help #players-main-note") == 1
+    assert probe.count("#heatmap-note") + probe.count("#legend-help") + probe.count("#heatmap-legend") == 0
+    probe.load_report(write_text(tmp_path, "zero.json", json.dumps(hand_report({}))))
+    assert probe.count("#legend-help") == 0 and probe.count("#heatmap-note") == 1
+    assert probe.text("#map-short") == f"{SHORT_HALVES} {SHORT_ESTIMATED}"
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t310_sc16_warnings_and_marks_are_never_folded(probe, tmp_path, case):
+    rep = load_case(probe, tmp_path, case, "short")
+    view = rv.view(rep)
+    warnings = probe.page.locator("#warnings p")
+    assert warnings.all_text_contents() == list(view.warnings)
+    assert all(warnings.nth(i).is_visible() for i in range(warnings.count()))
+    marked = probe.page.evaluate(
+        """[...document.querySelectorAll(".card h3 .mark")].filter(e => e.checkVisibility())
+             .map(e => e.closest(".card").id.replace(/^(card|team)-/, ""))""")
+    assert set(marked) == set(view.marked)
+    if view.mixed:
+        for tid in ("T1", "T2"):
+            figures = probe.page.locator(f"#team-{tid} dd")
+            assert figures.all_text_contents() == ["No fiable"] * 6
+            assert all(figures.nth(i).is_visible() for i in range(6))
+    assert probe.page.evaluate("document.querySelectorAll('#report details[open]').length") == 0
+    probe.assert_clean()
+
+
+# --- selectores recogidos (SC17, SC18) ---------------------------------------------------------------------------
+
+
+def pickers_state(probe: Probe) -> tuple[bool, bool, str, str]:
+    """`(selectores a la vista, botón a la vista, aria-expanded, id del foco)`; el foco nunca está en algo oculto."""
+    page = probe.page
+    assert page.evaluate("document.activeElement === document.body || document.activeElement.checkVisibility()")
+    shown = {page.locator("#report-file").is_visible(), page.locator("#video-file").is_visible()}
+    assert len(shown) == 1, shown
+    button = page.locator("#change-files")
+    if button.is_visible():
+        assert button.bounding_box()["height"] >= 44
+    return shown.pop(), button.is_visible(), button.get_attribute("aria-expanded"), page.evaluate(
+        "document.activeElement.id")
+
+
+HIDDEN_BUTTON = (True, False, "true")
+FOLDED = (False, True, "false")
+UNFOLDED = (True, True, "true")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_t310_sc17_pickers_fold_behind_one_button(probe, report_files, video, tmp_path, scheme):
+    probe.page.emulate_media(color_scheme=scheme)
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON
+    probe.load_video(video.path)  # vídeo sin informe: nada cambia
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON
+
+    probe.page.focus("#report-file")
+    probe.load_report(report_files["J0"])
+    assert pickers_state(probe) == (*FOLDED, "change-files")  # el foco no se pierde al recoger
+    button = probe.page.locator("#change-files")
+    assert button.text_content() == "Cambiar informe o vídeo" and button.get_attribute("aria-controls") == "pickers"
+    assert probe.page.locator("#pickers label").count() == 2
+
+    for press in (button.click, lambda: button.press("Enter"), lambda: button.press(" ")):
+        press()
+        assert pickers_state(probe)[:3] == UNFOLDED
+        press()
+        assert pickers_state(probe)[:3] == FOLDED
+
+    button.click()  # cancelar la elección: nada cambia
+    before = probe.text("#report")
+    with probe.page.expect_file_chooser():
+        probe.page.click("#report-file")
+    probe.page.set_input_files("#report-file", [])
+    assert pickers_state(probe)[:3] == UNFOLDED and probe.text("#report") == before
+
+    probe.page.focus("#video-file")  # elegir un vídeo con informe recoge
+    probe.load_video(video.path)
+    assert pickers_state(probe) == (*FOLDED, "change-files")
+
+    button.click()  # un vídeo que no se puede reproducir enseña los selectores y su aviso
+    probe.page.set_input_files("#video-file", str(write_text(tmp_path, "bad.webm", "no es un vídeo")))
+    probe.page.wait_for_selector("#video-error", state="visible")
+    assert pickers_state(probe)[:3] == UNFOLDED
+
+    probe.load_report(write_text(tmp_path, "bad.json", "{"))
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON and probe.page.locator("#error").is_visible()
+    probe.assert_clean()
+
+
+def test_t310_sc17_the_button_works_with_a_finger(browser, report_files):
+    p = Probe(browser, report_files, has_touch=True, viewport={"width": 390, "height": 844}).open()
+    try:
+        p.load_report(report_files["J0"])
+        p.page.locator("#change-files").tap()
+        assert pickers_state(p)[:3] == UNFOLDED
+        p.page.locator("#change-files").tap()
+        assert pickers_state(p)[:3] == FOLDED
+        p.assert_clean()
+    finally:
+        p.close()
+
+
+def test_t310_sc18_another_report_leaves_nothing_of_the_first(probe, video, tmp_path):
+    first = json.loads(view_report("marks"))
+    second = json.loads(view_report("marks sin pelota"))
+    second["names"] = {"P1": "Eva", "P2": "Fabi", "P3": "Gala", "P4": "Hugo"}
+    probe.load_report(write_text(tmp_path, "a.json", json.dumps(first)))
+    assert probe.count("#shots-table") == 1
+    probe.page.click("#change-files")
+    probe.load_report(write_text(tmp_path, "b.json", json.dumps(second)))
+    assert pickers_state(probe)[:3] == FOLDED
+    check_page_equals_markdown(probe, second)
+    shown = main_texts(probe) + probe.page.evaluate("document.getElementById('report').textContent")
+    assert [n for n in NAMES.values() if re.search(rf"\b{n}\b", shown)] == []
+    assert probe.count("#shots-table") + probe.count("#rallies-table") + probe.count("#we-table") == 0
+    assert probe.count("#summary") == 1 and probe.count(".court") == 4
+
+    probe.page.click("#change-files")
+    probe.load_video(video.path)
+    assert pickers_state(probe)[:3] == FOLDED and probe.page.locator("#video").is_visible()
+
+    probe.page.click("#change-files")
+    probe.load_report(write_text(tmp_path, "broken.json", '{"schema_version": "1.3",'))
+    assert_error_state(probe, "JSON")
+    assert pickers_state(probe)[:3] == HIDDEN_BUTTON
+    assert probe.page.evaluate("document.getElementById('report').childElementCount") == 0
     probe.assert_clean()

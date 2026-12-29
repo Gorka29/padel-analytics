@@ -3,7 +3,8 @@
 Sólo stdlib y `padel.types`. Decide el **ámbito** (sólo juego o partido entero), los **avisos**, las **etiquetas**
 (nombres o identificadores) y las **marcas** de lo que no es fiable; `report_md` y `match_summary` no deciden nada por su
 cuenta y la página repite estas reglas (un test compara sus textos y lo que enseña con el Markdown). Lee el dict de un
-informe ya validado, de cualquier versión soportada; no calcula ninguna cifra.
+informe ya validado, de cualquier versión soportada; no calcula ninguna cifra. El resumen de arriba (T-310) sólo compara
+las cifras para elegir la frase.
 """
 
 from __future__ import annotations
@@ -44,6 +45,30 @@ UNRELIABLE = "Poco fiable"  # marca de un jugador o una pareja
 NOT_RELIABLE = "No fiable"  # sustituye a toda cifra de pareja con las parejas mezcladas
 NO_DATA = "Sin dato"  # `null` en la vista principal
 PCT_DECIMALS = 1  # de los porcentajes de los avisos
+
+# Resumen de arriba (T-310): una o dos frases. La página repite textos, límites y reglas (un test compara los textos)
+SUMMARY_TITLE = "Resumen"
+SUMMARY_PLAY = "En los puntos"
+SUMMARY_WHOLE = "En todo el partido, pausas incluidas"
+DISTANCE_ONE = "{ambito}, quien más distancia ha recorrido es {nombre}: {metros} m."
+DISTANCE_SOME = "{ambito}, quienes más distancia han recorrido son {lista}, con una distancia parecida."
+DISTANCE_ALL = "{ambito}, los cuatro han recorrido una distancia parecida: {lista}."
+DISTANCE_ITEM = "{nombre} ({metros} m)"
+ATTACK_ONE = "{ambito}, la pareja que más ha atacado es {pareja}: {pct} % del tiempo."
+ATTACK_SIMILAR = (
+    "{ambito}, las dos parejas han atacado parecido: {pareja1}, {pct1} % del tiempo, y {pareja2}, {pct2} %."
+)
+NO_DISTANCE = "No se puede saber quién ha recorrido más distancia: {motivo}."
+NO_ATTACK = "No se puede saber qué pareja ha atacado más: {motivo}."
+NO_SUMMARY = "No se puede saber quién ha recorrido más distancia ni qué pareja ha atacado más: {motivo}."
+WHY_OLD = "este informe es de una versión anterior y no dice si sus datos son fiables"
+WHY_MIXED = "las dos parejas salen mezcladas"
+WHY_NO_DISTANCE = "falta la distancia de {lista}"
+WHY_NO_ATTACK = "falta el dato de ataque de {lista}"
+WHY_UNRELIABLE = "los datos de {lista} son poco fiables"
+SIMILAR_DISTANCE = 0.05  # fracción del máximo: quien queda a esta distancia o menos sale como parecido
+SIMILAR_ATTACK = 5.0  # puntos de porcentaje
+ROUNDING = 1e-9  # que un «justo 5» no falle por el redondeo binario
 
 NO_DATA_PHRASES: dict[str, str] = {  # motivo de `missing` -> por qué no hay dato de un jugador
     "player_absent": "no se le ha localizado en ningún momento",
@@ -144,6 +169,72 @@ def view(report: dict, name: Callable[[str], str] = str) -> View:
         ball_note=ball_note,
         winners_note=WINNERS_NOT_MARKS if marks_and_points else None,
     )
+
+
+def _listed(items: list[str]) -> str:
+    """«A», «A y B», «A, B y C»."""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " y " + items[-1]
+
+
+def _compared(report: dict, view: View, paths: dict[str, tuple[str, ...]], why_missing: str):
+    """`(valores, None, False)` si se pueden comparar; si no, `(None, motivo, ¿por poco fiables?)`: primero las cifras
+    que faltan y después los marcados (nunca los demás)."""
+    values = {key: lookup(report, path)[0] for key, path in paths.items()}
+    missing = [view.labels[key] for key, value in values.items() if value is None]
+    if missing:
+        return None, why_missing.format(lista=_listed(missing)), False
+    marked = [view.labels[key] for key in values if key in view.marked]
+    if marked:
+        return None, WHY_UNRELIABLE.format(lista=_listed(marked)), True
+    return values, None, False
+
+
+def summary(report: dict, view: View, fmt: Callable[[object, str], str]) -> tuple[str, ...]:
+    """Una o dos frases: quién recorrió más distancia y qué pareja atacó más, con las cifras del ámbito de `view`.
+
+    No calcula ni publica ninguna cifra: compara las del JSON para elegir la frase. `fmt(valor, clave)` es el formato
+    del Markdown, para que la cifra salga como en su tarjeta. Si a un comparado le falta la cifra o está marcado, o el
+    informe es anterior a 1.3, la frase dice que no se puede saber y por qué. El orden es siempre P1–P4 y T1, T2.
+    """
+    if view.old:
+        return (NO_SUMMARY.format(motivo=WHY_OLD),)
+    if view.mixed:
+        return (NO_SUMMARY.format(motivo=WHY_MIXED),)
+    distance, no_distance, distance_marked = _compared(
+        report, view, {pid: (*player_paths(view.scope, pid)[0], "distance_m") for pid in PLAYER_IDS}, WHY_NO_DISTANCE)
+    attack, no_attack, attack_marked = _compared(
+        report, view, {tid: (*team_paths(view.scope, tid)[1], "pct", "attack") for tid in TEAMS}, WHY_NO_ATTACK)
+    if no_distance and no_attack:
+        # con los dos por poco fiables basta el de los jugadores: el de su pareja sale de ellos
+        reasons = [no_distance] if distance_marked and attack_marked else [no_distance, no_attack]
+        return (NO_SUMMARY.format(motivo="; ".join(reasons)),)
+
+    scope = SUMMARY_PLAY if view.scope == "play" else SUMMARY_WHOLE
+    if no_distance:
+        first = NO_DISTANCE.format(motivo=no_distance)
+    else:
+        top = max(distance.values())
+        near = [pid for pid, v in distance.items() if top - v <= SIMILAR_DISTANCE * top + ROUNDING]
+        if len(near) == 1:
+            first = DISTANCE_ONE.format(ambito=scope, nombre=view.labels[near[0]],
+                                        metros=fmt(distance[near[0]], "distance_m"))
+        else:
+            items = _listed([DISTANCE_ITEM.format(nombre=view.labels[pid], metros=fmt(distance[pid], "distance_m"))
+                             for pid in near])
+            template = DISTANCE_ALL if len(near) == len(PLAYER_IDS) else DISTANCE_SOME
+            first = template.format(ambito=scope, lista=items)
+    if no_attack:
+        second = NO_ATTACK.format(motivo=no_attack)
+    else:
+        a, b = attack
+        if abs(attack[a] - attack[b]) <= SIMILAR_ATTACK + ROUNDING:
+            second = ATTACK_SIMILAR.format(ambito=scope, pareja1=view.labels[a], pct1=fmt(attack[a], "positioning_pct"),
+                                           pareja2=view.labels[b], pct2=fmt(attack[b], "positioning_pct"))
+        else:
+            best = a if attack[a] > attack[b] else b
+            second = ATTACK_ONE.format(ambito=scope, pareja=view.labels[best],
+                                       pct=fmt(attack[best], "positioning_pct"))
+    return (first, second)
 
 
 def player_paths(scope: str, pid: str) -> tuple[tuple[str, ...], tuple[str, ...]]:

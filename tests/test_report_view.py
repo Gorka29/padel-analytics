@@ -13,11 +13,16 @@ from pathlib import Path
 import pytest
 from clear_report_scenarios import (
     LONG_NAMES,
+    MATCHES,
     NAMES,
+    OLD_SUMMARY,
     PIDS,
+    SUMMARY_CASES,
     VIEW_CASES,
     marks_report,
+    match_views,
     never_together_report,
+    summary_truth,
     view_report,
 )
 from report_scenarios import report_text, to_v10, to_v11, to_v12
@@ -352,7 +357,7 @@ def test_with_ball_the_three_sections_are_there(case):
     md = main_part(report_markdown(load(case)))
     assert BALL_NONE not in md
     heads = [ln for ln in md.split("\n") if ln.startswith("## ")]
-    assert heads == ["## Jugadores", "## Parejas", "## Golpes", "## Rallies", "## Winners y errores"]
+    assert heads == ["## Resumen", "## Jugadores", "## Parejas", "## Golpes", "## Rallies", "## Winners y errores"]
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -412,6 +417,68 @@ def test_sc11b_long_names_are_escaped_in_markdown():
 def test_sc16_no_technical_word_in_the_main_part(case):
     main = main_part(report_markdown(load(case))).lower()
     assert [w for w in VETOED if w in main] == []
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-310: resumen de una o dos frases (SC10–SC12 en el Markdown)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def summary_of(md: str) -> list[str]:
+    """Frases de `## Resumen`, que va tras los avisos y antes de `## Jugadores`."""
+    heads = [ln for ln in md.split("\n") if ln.startswith("## ")]
+    assert heads[:2] == ["## Resumen", "## Jugadores"], heads
+    return section(md, "Resumen")
+
+
+@pytest.mark.parametrize("m", MATCHES)
+@pytest.mark.parametrize("scope", ["marks", "sin puntos"])
+def test_t310_sc10_summary_of_the_matches(m, scope):
+    rep = json.loads(match_views(m)[scope])
+    validate_report(rep)
+    assert rv.scope_of(rep) == ("play" if scope == "marks" else "whole")
+    assert not rv.view(rep).marked
+    md = report_markdown(rep)
+    assert summary_of(md) == summary_truth(rep)
+    assert md.index(rv.view(rep).warnings[-1]) < md.index("## Resumen")
+
+
+@pytest.mark.parametrize("case", SUMMARY_CASES)
+def test_t310_sc11_summary_by_hand(case):
+    mutate, want = SUMMARY_CASES[case]
+    rep = mutate(json.loads(view_report("marks")))
+    validate_report(rep)
+    assert summary_of(report_markdown(rep)) == want
+
+
+@pytest.mark.parametrize("older", [to_v10, to_v11, to_v12], ids=["1.0", "1.1", "1.2"])
+def test_t310_sc11_old_reports_affirm_nothing(older):
+    rep = older(json.loads(view_report("marks")))
+    validate_report(rep)
+    assert summary_of(report_markdown(rep)) == OLD_SUMMARY
+
+
+@pytest.mark.parametrize("name", ["{nombre}", "{m} {lista}", "*x*", "<b>"])
+def test_t310_sc12_names_are_escaped_and_never_substituted(name):
+    mutate, want = SUMMARY_CASES["ganador claro"]
+    rep = mutate(json.loads(view_report("marks")))
+    rep["names"]["P4"] = name
+    validate_report(rep)
+    got = [unescape(ln) for ln in summary_of(report_markdown(rep))]
+    assert got == [ln.replace("Dani", name) for ln in want]
+    assert "<b>" not in report_markdown(rep)
+
+
+@pytest.mark.parametrize("named", ["short", "long", "none"])
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t310_sc12_no_summary_line_starts_with_a_name(case, named):
+    rep = load(case, named)
+    lines = summary_of(report_markdown(rep))
+    assert 1 <= len(lines) <= 2
+    labels = rv.view(rep, escape_name).labels
+    assert not any(ln.startswith(label) for ln in lines for label in labels.values())
+    if rv.view(rep).marked:  # nunca un ganador con un aviso de fiabilidad
+        assert all(ln.startswith("No se puede saber") for ln in lines)
 
 
 def test_report_view_only_uses_the_stdlib_and_the_types():

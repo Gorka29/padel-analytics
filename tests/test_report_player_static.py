@@ -241,6 +241,8 @@ def test_sc9_map_constants():
     assert isinstance(m["GRID_DECIMALS"], int) and not isinstance(m["GRID_DECIMALS"], bool)
     assert m["GRID_DECIMALS"] >= 0
     assert m["SCOPE"] and m["NOTE"] and m["EMPTY"] and m["TITLE"]
+    assert (m["LEGEND_STEPS"], m["LEGEND_MIN_GAP"]) == (5, 0.18)  # T-310
+    assert m["SCOPE"] == "Segundos en cada celda (misma escala para los cuatro):"
 
 
 def test_sc18_page_court_lines_are_court_lines():
@@ -283,3 +285,16 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["WINNERS_NOT_MARKS"] == report_view.WINNERS_NOT_MARKS
     assert md["LOW"] == report_view.LOW
     assert md["NO_PRESENCE"] == report_md.NO_PRESENCE and md["NO_PRESENCE"] in r5
+
+
+SUMMARY_NAMES = (
+    "SUMMARY_TITLE", "SUMMARY_PLAY", "SUMMARY_WHOLE", "DISTANCE_ONE", "DISTANCE_SOME", "DISTANCE_ALL",
+    "DISTANCE_ITEM", "ATTACK_ONE", "ATTACK_SIMILAR", "NO_DISTANCE", "NO_ATTACK", "NO_SUMMARY", "WHY_OLD", "WHY_MIXED",
+    "WHY_NO_DISTANCE", "WHY_NO_ATTACK", "WHY_UNRELIABLE", "SIMILAR_DISTANCE", "SIMILAR_ATTACK", "ROUNDING",
+)
+
+
+def test_t310_summary_texts_and_limits_equal_report_view():
+    md = _md_constants()
+    assert {k: md[k] for k in SUMMARY_NAMES} == {k: getattr(report_view, k) for k in SUMMARY_NAMES}
+    assert (report_view.SIMILAR_DISTANCE, report_view.SIMILAR_ATTACK) == (0.05, 5.0)
