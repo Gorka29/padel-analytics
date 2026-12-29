@@ -125,10 +125,13 @@
   // <map-constants>
   const MAP = {
     "TITLE": "Mapa de calor",
-    "SCOPE": "Escala común a los cuatro jugadores",
+    "SCOPE": "Segundos en cada celda (misma escala para los cuatro):",
+    "HELP": "Menos tiempo, color más claro; más tiempo, color más oscuro. El doble de oscuro no es el doble de tiempo: mira los segundos de la leyenda. La escala es común a los cuatro jugadores. Celda sin color de la mitad de abajo: 0 s. Cada celda enseña sus segundos al pasar el puntero.",
     "GRID_DECIMALS": 2,
     "COLOR_LOW": [255, 237, 160],
     "COLOR_HIGH": [128, 0, 38],
+    "LEGEND_STEPS": 5,
+    "LEGEND_MIN_GAP": 0.18,
     "EMPTY": "Escala: ninguna celda tiene tiempo; no hay nada que pintar.",
     "NOTE": "Lo jugado en las dos mitades de la pista va junto en la mitad de abajo, con la mitad lejana girada 180° (la derecha del jugador sigue siendo su derecha). La mitad de arriba sólo lleva las líneas: que esté vacía no significa 0 s. Sólo cuenta el tiempo de juego, el de dentro de los puntos.",
     "COURT": {
@@ -954,10 +957,19 @@
   // de la pista son <div> posicionados en porcentaje, por encima del calor y sin capturar el puntero.
   // ------------------------------------------------------------------------------------------------------------
 
-  // Color de una celda con `v` segundos en una escala que acaba en `vmax`. Cada canal de COLOR_HIGH es <= el de
-  // COLOR_LOW, así que a más segundos el color nunca es más claro. El color no se enseña como cifra.
-  function cellColor(v, vmax) {
-    const t = v / vmax;
+  // Sitio de `v` segundos en la escala común (T-310): logarítmica entre el menor valor > 0 (0) y el mayor (1). Con un
+  // solo valor, o dos que sólo difieren en el redondeo de una suma, todos valen 1.
+  function scaleAt(v, range) {
+    if (range.max <= range.min * (1 + 1e-6)) {
+      return 1;
+    }
+    return Math.log(v / range.min) / Math.log(range.max / range.min);
+  }
+
+  // Color de una celda con `v` segundos. Cada canal de COLOR_HIGH es <= el de COLOR_LOW, así que a más segundos el
+  // color nunca es más claro. El color no se enseña como cifra.
+  function cellColor(v, range) {
+    const t = scaleAt(v, range);
     const c = MAP.COLOR_LOW.map(function (lo, i) {
       return Math.round(lo + (MAP.COLOR_HIGH[i] - lo) * t);
     });
@@ -968,15 +980,45 @@
     return formatNumber(v, MAP.GRID_DECIMALS) + " s";
   }
 
-  function legendEnd(id, v, vmax) {
+  function legendItem(id, v, range) {
     const span = el("span", null, id);
+    span.className = "legend-item";
     span.dataset.s = String(v);
     const sw = el("span");
     sw.className = "swatch";
-    sw.style.backgroundColor = cellColor(v, vmax);
+    sw.style.backgroundColor = cellColor(v, range);
     span.appendChild(sw);
     span.appendChild(document.createTextNode(secondsText(v)));
     return span;
+  }
+
+  // Segundos de las muestras de la leyenda, de menos a más: el mínimo, el máximo y, entre medias, los de las celdas que
+  // existen más cercanas a cada paso de la escala, si quedan a `LEGEND_MIN_GAP` de la anterior y del máximo (así dos
+  // muestras vecinas se distinguen). Todas son valores del informe: se eligen, no se calculan.
+  function legendValues(values, range) {
+    if (range.max <= range.min * (1 + 1e-6)) {
+      return [range.max];
+    }
+    const picks = [];
+    for (let k = 1; k < MAP.LEGEND_STEPS - 1; k += 1) {
+      const target = k / (MAP.LEGEND_STEPS - 1);
+      let best = null;
+      values.forEach(function (v) { // de menos a más: con empate se queda la de menos segundos
+        if (best === null || Math.abs(scaleAt(v, range) - target) < Math.abs(scaleAt(best, range) - target)) {
+          best = v;
+        }
+      });
+      picks.push(best);
+    }
+    const out = [range.min];
+    picks.forEach(function (v) {
+      const t = scaleAt(v, range);
+      if (t - scaleAt(out[out.length - 1], range) >= MAP.LEGEND_MIN_GAP && 1 - t >= MAP.LEGEND_MIN_GAP) {
+        out.push(v);
+      }
+    });
+    out.push(range.max);
+    return out;
   }
 
   function courtLine(line, i) {
@@ -998,7 +1040,7 @@
     return e;
   }
 
-  function buildCourt(grid, label, nx, ny, vmax) {
+  function buildCourt(grid, label, nx, ny, range) {
     const court = el("div");
     court.className = "court";
     court.setAttribute("role", "img");
@@ -1016,7 +1058,7 @@
         c.style.gridColumn = String(ix + 1);
         c.style.gridRow = String(2 * ny - iy);
         if (v > 0) {
-          c.style.backgroundColor = cellColor(v, vmax);
+          c.style.backgroundColor = cellColor(v, range);
         }
         court.appendChild(c);
       });
@@ -1052,10 +1094,10 @@
     return MD.PLAY_UNAVAILABLE[missingReason(report.missing, path)];
   }
 
-  // Extremos de la escala común: el menor > 0 y el mayor entre las celdas de los cuatro, sin sumas ni medias.
+  // Extremos de la escala común: el menor > 0 y el mayor entre las celdas de los cuatro, sin sumas ni medias; y los
+  // valores distintos, de menos a más, de los que sale la leyenda.
   function gridRange(report) {
-    let vmin = null;
-    let vmax = null;
+    const seen = new Set();
     PIDS.forEach(function (pid) {
       const grid = dig(report.players[pid].play, "map", "grid_s");
       if (grid === null) {
@@ -1064,16 +1106,19 @@
       grid.forEach(function (row) {
         row.forEach(function (v) {
           if (v > 0) {
-            vmin = (vmin === null || v < vmin) ? v : vmin;
-            vmax = (vmax === null || v > vmax) ? v : vmax;
+            seen.add(v);
           }
         });
       });
     });
-    return { min: vmin, max: vmax };
+    const values = Array.from(seen).sort(function (a, b) { return a - b; });
+    if (values.length === 0) {
+      return { min: null, max: null, values: values };
+    }
+    return { min: values[0], max: values[values.length - 1], values: values };
   }
 
-  function buildFigure(report, view, pid, vmax) {
+  function buildFigure(report, view, pid, range) {
     const fig = el("figure", null, "heatmap-" + pid);
     fig.className = "heatmap";
     fig.appendChild(el("figcaption", MAP.TITLE));
@@ -1084,7 +1129,7 @@
       fig.appendChild(msg);
     } else {
       const prm = report.meta.params.play;
-      fig.appendChild(buildCourt(report.players[pid].play.map.grid_s, view.labels[pid], prm.nx, prm.ny, vmax));
+      fig.appendChild(buildCourt(report.players[pid].play.map.grid_s, view.labels[pid], prm.nx, prm.ny, range));
     }
     return fig;
   }
@@ -1094,14 +1139,18 @@
     if (range.max === null) {
       legend.textContent = MAP.EMPTY;
     } else {
-      legend.appendChild(document.createTextNode(MAP.SCOPE + ": de "));
-      legend.appendChild(legendEnd("heatmap-min", range.min, range.max));
-      legend.appendChild(document.createTextNode(" (menos tiempo, color más claro) a "));
-      legend.appendChild(legendEnd("heatmap-max", range.max, range.max));
-      legend.appendChild(document.createTextNode(" (más tiempo, color más oscuro). Celda sin color de la mitad de " +
-        "abajo: 0 s. Cada celda enseña sus segundos al pasar el puntero."));
+      legend.appendChild(document.createTextNode(MAP.SCOPE));
+      const shown = legendValues(range.values, range);
+      shown.forEach(function (v, i) {
+        const id = i === shown.length - 1 ? "heatmap-max" : (i === 0 ? "heatmap-min" : null);
+        legend.appendChild(document.createTextNode(" "));
+        legend.appendChild(legendItem(id, v, range));
+      });
     }
     frag.appendChild(legend);
+    if (range.max !== null) {
+      frag.appendChild(el("p", MAP.HELP, "legend-help"));
+    }
     frag.appendChild(el("p", MAP.NOTE + " Origen de los puntos: " + MD.PLAY_SOURCE_LABELS[report.play.source] + ".",
       "heatmap-note"));
   }
@@ -1124,7 +1173,7 @@
       card.className = "card";
       card.appendChild(cardHead(view, pid));
       if (withMap) {
-        card.appendChild(buildFigure(report, view, pid, range.max));
+        card.appendChild(buildFigure(report, view, pid, range));
       }
       card.appendChild(figureList(MD.MAIN_PLAYER_HEADER, values));
       box.appendChild(card);

@@ -252,6 +252,13 @@ td.num::before {
   margin-left: -1px;
 }
 
+/* Una muestra de la leyenda no se parte: su color y sus segundos van en la misma línea. */
+.legend-item {
+  display: inline-block;
+  margin-right: 0.5em;
+  white-space: nowrap;
+}
+
 .swatch {
   display: inline-block;
   width: 0.9em;

@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import math
 import re
 import time
 import zlib
@@ -1392,17 +1393,23 @@ def contrast(a: tuple[int, ...], b: tuple[int, ...]) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-FILL = {"P1": 0.0001, "P2": 50.0, "P3": 100.0, "P4": 0.0}
+FILL = {"P1": 0.0001, "P2": 0.1, "P3": 100.0, "P4": 0.0}  # en la escala logarítmica: t = 0, 0,5 y 1
 # (línea, punto de la línea en metros lejos de los cruces): las que cruzan las dos mitades se miden en las dos
 PROBES = ((0, (2.25, 0.0)), (1, (10.0, 7.25)), (1, (10.0, 13.25)), (2, (2.25, 20.0)), (3, (0.0, 7.25)),
           (3, (0.0, 13.25)), (4, (2.25, 10.0)), (5, (2.25, 3.05)), (6, (2.25, 16.95)), (7, (5.0, 7.25)),
           (7, (5.0, 13.25)))
 
 
-def expected_colour(v: float) -> tuple[int, ...]:
+def ramp(t: float) -> tuple[int, ...]:
+    """Color de la rampa en `t` ∈ [0, 1], redondeado como `Math.round`."""
     m = map_constants()
-    t = v / max(FILL.values())
-    return tuple(int(lo + (hi - lo) * t + 0.5) for lo, hi in zip(m["COLOR_LOW"], m["COLOR_HIGH"], strict=True))
+    return tuple(math.floor(lo + (hi - lo) * t + 0.5) for lo, hi in zip(m["COLOR_LOW"], m["COLOR_HIGH"], strict=True))
+
+
+def expected_colour(v: float) -> tuple[int, ...]:
+    """T-310: escala logarítmica entre el menor valor > 0 y el mayor de los cuatro."""
+    lo = min(x for x in FILL.values() if x > 0)
+    return ramp(math.log(v / lo) / math.log(max(FILL.values()) / lo))
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -1467,7 +1474,7 @@ def test_sc21_lines_do_not_capture_the_pointer(probe, tmp_path):
             """([x, y]) => { const e = document.elementFromPoint(x, y);
                              return {cls: e.className, ix: e.dataset.ix, iy: e.dataset.iy, s: e.dataset.s,
                                      title: e.title, fig: e.closest("figure").id}; }""", [px, py])
-        assert got == {"cls": "heatmap-cell", "ix": str(ix), "iy": str(iy), "s": "50", "title": f2s(50.0),
+        assert got == {"cls": "heatmap-cell", "ix": str(ix), "iy": str(iy), "s": "0.1", "title": f2s(FILL["P2"]),
                        "fig": "heatmap-P2"}, got
     probe.assert_clean()
 
@@ -1792,4 +1799,163 @@ def test_t310_sc13_summary_is_seen_without_scrolling(probe, tmp_path, size, sche
     assert probe.page.evaluate("window.scrollY") == 0
     assert bottom <= size[1], bottom
     print(f"SC13 {size} {scheme}: fin del resumen {bottom:.0f} px")
+    probe.assert_clean()
+
+
+# --- escala logarítmica y leyenda (SC4–SC9) ---------------------------------------------------------------------
+
+
+def lstar(colour: tuple[int, ...]) -> float:
+    """Claridad L* (CIELAB, D65) de un color sRGB."""
+    y = luminance(colour)
+    return 116 * y ** (1 / 3) - 16 if y > 216 / 24389 else y * 24389 / 27
+
+
+def lab(colour: tuple[int, ...]) -> tuple[float, float, float]:
+    def linear(v: int) -> float:
+        c = v / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(v) for v in colour)
+    xyz = (0.4124 * r + 0.3576 * g + 0.1805 * b, 0.2126 * r + 0.7152 * g + 0.0722 * b,
+           0.0193 * r + 0.1192 * g + 0.9505 * b)
+    fx, fy, fz = (v ** (1 / 3) if v > 216 / 24389 else (24389 / 27 * v + 16) / 116
+                  for v, white in zip(xyz, (0.95047, 1.0, 1.08883), strict=True) for v in (v / white,))
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def spread(lightness: list[float]) -> tuple[float, float]:
+    """`(P90 − P10 de L*, mayor fracción de celdas en una ventana móvil de 10 puntos, extremos incluidos)`."""
+    import numpy as np
+
+    values = np.sort(np.array(lightness))
+    p10, p90 = np.percentile(values, [10, 90])
+    share = max(np.searchsorted(values, v + 10.0, side="right") - i for i, v in enumerate(values)) / len(values)
+    return float(p90 - p10), float(share)
+
+
+def painted(probe: Probe) -> list[tuple[float, tuple[int, ...]]]:
+    """`(segundos del DOM, color)` de las celdas pintadas de los cuatro mapas."""
+    return [(float(c["s"]), rgb(c["bg"])) for pid in PIDS for c in read_cells(probe, pid) if is_painted(c["bg"])]
+
+
+def legend_items(probe: Probe) -> list[dict]:
+    return probe.page.evaluate(
+        """[...document.querySelectorAll("#heatmap-legend .legend-item")].map(e => ({
+             id: e.id, s: e.dataset.s, text: e.textContent,
+             lines: new Set([...e.getClientRects()].map(r => Math.round(r.top))).size,
+             bg: getComputedStyle(e.querySelector(".swatch")).backgroundColor}))""")
+
+
+def check_legend(probe: Probe, values: list[float]) -> list[dict]:
+    """Lo que toda leyenda cumple: segundos del informe, de menos a más, con el color de su celda, el mínimo y el máximo
+    de ids `heatmap-min` y `heatmap-max` y ≥ 8 puntos de L* entre vecinas. Devuelve las muestras."""
+    items = legend_items(probe)
+    seconds = [float(i["s"]) for i in items]
+    colour = {v: c for v, c in painted(probe)}
+    assert seconds == sorted(set(seconds)) and set(seconds) <= set(values), seconds
+    assert seconds[-1] == max(values)
+    assert [i["id"] for i in items] == (["heatmap-min"] + [""] * (len(items) - 2) + ["heatmap-max"]
+                                        if len(items) > 1 else ["heatmap-max"])
+    for item, v in zip(items, seconds, strict=True):
+        assert rgb(item["bg"]) == colour[v] and item["text"] == f2s(v) and item["lines"] == 1, item
+    jumps = [lstar(rgb(a["bg"])) - lstar(rgb(b["bg"])) for a, b in itertools.pairwise(items)]
+    assert all(j >= 8.0 for j in jumps), jumps
+    return items
+
+
+def json_values(rep: dict) -> list[float]:
+    return [v for pid in PIDS for row in play_grid(rep, pid) for v in row if v > 0]
+
+
+def test_t310_sc4_to_sc8_scale_and_legend_in_the_matches(probe, tmp_path):
+    spreads, control, jumps, counts = [], [], [], []
+    for m in MATCHES:
+        raw = match_views(m)["marks"]
+        rep = json.loads(raw)
+        probe.load_report(write_text(tmp_path, f"{m}.json", raw))
+        cells, colours = [], {}
+        for pid in PIDS:
+            grid = play_grid(rep, pid)
+            for c in read_cells(probe, pid):
+                v = float(c["s"])
+                assert v == grid[c["iy"]][c["ix"]] and is_painted(c["bg"]) == (v > 0), (m, pid, c)  # SC7
+                if v > 0:
+                    cells.append((v, rgb(c["bg"])))
+                    colours.setdefault(v, set()).add(rgb(c["bg"]))
+        values = json_values(rep)
+        assert sorted(v for v, _ in cells) == sorted(values)
+        assert all(len(c) == 1 for c in colours.values()), m  # los mismos segundos, el mismo color
+        ramp_l = [lstar(next(iter(colours[v]))) for v in sorted(colours)]
+        assert all(a >= b for a, b in itertools.pairwise(ramp_l)), m  # más segundos, la claridad nunca sube
+        spreads.append(spread([lstar(c) for _, c in cells]))  # SC4
+        control.append(spread([lstar(ramp(v / max(values))) for v in values]))  # SC5
+        items = check_legend(probe, values)  # SC8
+        assert len(items) >= 5 and float(items[0]["s"]) == min(values), (m, items)
+        counts.append(len(items))
+        jumps.append(min(lstar(rgb(a["bg"])) - lstar(rgb(b["bg"])) for a, b in itertools.pairwise(items)))
+        if m == 0:
+            print("SC8 partido 0:", [i["text"] for i in items])
+    print(f"SC4 P90-P10 {min(s for s, _ in spreads):.1f}-{max(s for s, _ in spreads):.1f}, mayor ventana "
+          f"{100 * min(w for _, w in spreads):.1f}-{100 * max(w for _, w in spreads):.1f} %")
+    print(f"SC5 control P90-P10 {min(s for s, _ in control):.1f}-{max(s for s, _ in control):.1f}, mayor ventana "
+          f"{100 * min(w for _, w in control):.1f}-{100 * max(w for _, w in control):.1f} %")
+    print(f"SC8 muestras {min(counts)}-{max(counts)}, salto mínimo de L* {min(jumps):.1f}-{max(jumps):.1f}")
+    assert all(s >= 30.0 and w <= 0.5 for s, w in spreads), spreads
+    assert not any(s >= 30.0 and w <= 0.5 for s, w in control), control
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_t310_sc6_least_time_differs_from_the_card_background(probe, report_files, scheme):
+    probe.page.emulate_media(color_scheme=scheme)
+    probe.load_report(report_files["J0"])
+    background = rgb(probe.page.evaluate(
+        """() => { let e = document.getElementById("card-P1");
+                   while (getComputedStyle(e).backgroundColor === "rgba(0, 0, 0, 0)") e = e.parentElement;
+                   return getComputedStyle(e).backgroundColor; }"""))
+    assert (luminance(background) < 0.1) == (scheme == "dark"), background
+    least = min(painted(probe))[1]
+    delta = math.dist(lab(least), lab(background))
+    print(f"SC6 {scheme}: ΔE*ab {delta:.1f}")
+    assert delta >= 10.0
+    probe.assert_clean()
+
+
+def filled(value: float, cells: dict[tuple[int, int], float]) -> dict:
+    """Los cuatro mapas llenos de `value` salvo las celdas `cells` de P1."""
+    doc = hand_report({}, fill=dict.fromkeys(PIDS, value))
+    for (ix, iy), v in cells.items():
+        doc["players"]["P1"]["play"]["map"]["grid_s"][iy][ix] = v
+    return doc
+
+
+@pytest.mark.parametrize(
+    ("value", "cells", "legend"),
+    [
+        (3.0, {}, [3.0]),  # todas iguales
+        (0.3, {(0, 0): 0.1 + 0.2}, [0.1 + 0.2]),  # iguales salvo el último bit
+        (10.0, {(0, 0): 40.0}, [10.0, 40.0]),  # dos valores
+        (1.0, {(0, 0): 4.0, (1, 0): 16.0}, [1.0, 4.0, 16.0]),  # tres valores
+        (0.04, {(0, 0): 0.0401, (1, 0): 20.0}, [0.04, 20.0]),  # dos casi iguales: no entran los dos
+    ],
+    ids=["iguales", "un bit", "dos", "tres", "pegados"],
+)
+def test_t310_sc9_degenerate_maps(probe, tmp_path, value, cells, legend):
+    assert 0.1 + 0.2 != 0.3
+    rep = filled(value, cells)
+    probe.load_report(write_text(tmp_path, "hand.json", json.dumps(rep)))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    items = check_legend(probe, json_values(rep))
+    assert [float(i["s"]) for i in items] == legend
+    if len(legend) == 1:
+        assert {c for _, c in painted(probe)} == {tuple(map_constants()["COLOR_HIGH"])}
+    probe.assert_clean()
+
+
+def test_t310_sc9_three_values_close_together_only_show_what_exists(probe, tmp_path):
+    rep = filled(10.0, {(0, 0): 10.00002, (1, 0): 10.00004})
+    probe.load_report(write_text(tmp_path, "close.json", json.dumps(rep)))
+    items = check_legend(probe, json_values(rep))
+    assert 1 <= len(items) <= 3
     probe.assert_clean()

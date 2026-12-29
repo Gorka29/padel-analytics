@@ -241,6 +241,8 @@ def test_sc9_map_constants():
     assert isinstance(m["GRID_DECIMALS"], int) and not isinstance(m["GRID_DECIMALS"], bool)
     assert m["GRID_DECIMALS"] >= 0
     assert m["SCOPE"] and m["NOTE"] and m["EMPTY"] and m["TITLE"]
+    assert (m["LEGEND_STEPS"], m["LEGEND_MIN_GAP"]) == (5, 0.18)  # T-310
+    assert m["SCOPE"] == "Segundos en cada celda (misma escala para los cuatro):"
 
 
 def test_sc18_page_court_lines_are_court_lines():
