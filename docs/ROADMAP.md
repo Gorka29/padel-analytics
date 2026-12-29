@@ -1339,11 +1339,89 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Ni las marcas, ni las respuestas, ni este partido fijan umbrales. Nada suyo entra en el repo, salvo cifras agregadas.
   **Fuera:** altura (T-311), renovar la referencia de la ropa, las dos parejas cambiadas enteras y saber si la pareja cambió
   de lado sin verla. **Con T-312 sola no basta para que los cuatro nombres sean correctos:** las dos parejas cambiadas
-  enteras necesitan otra tarea, que decide el usuario.
+  enteras van en T-313.
   **Sin medir.** Los umbrales, los ≥ 4 puntos de (a) y el 80–95 % los propone el PO sin haberlos probado; no salen
   del partido real. Si el TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se
   ablanda el escenario. Si no cabe en una tarea, el corte es decisión y simulador primero, y aviso e indicación a mano
   ((d2) y (d3)) después, con otra clave de Jira; hasta tener las dos, la opción no se ofrece en `padel analyze`.
+- [ ] T-313 — Ropa de las dos parejas en todo el partido para no confundir a una pareja con la otra: decidir qué pareja es cuál en cada bloque entre cambios de mitad (deps: T-306, T-307, T-312)
+  **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-195. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una segunda tarea para que el programa no confunda a una pareja
+  con la otra, usando la ropa?» el usuario respondió «si».
+  **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-312. El usuario aprobó crear la tarea; meterla en el
+  sprint lo eligió la sesión coordinadora. Espera a T-312 en `main`: tocan la misma revisión de identidades, y con el lado
+  estable sólo queda por decidir cuál de las dos parejas es. **Con las cuatro tareas tampoco se promete «siempre»:** con
+  ropa parecida, o si la ropa y la luz cambian a la vez, puede no saberse.
+  **Palabras.** *Bloque*: juego entre dos momentos en que las parejas pudieron cambiar de mitad. *Calor ajeno*: % de los
+  segundos del mapa de juego (T-305) de un nombre que salen de detecciones de cualquiera de los otros tres. Es la métrica
+  para el usuario.
+  **Evidencia, que no sirve para ajustar.**
+  - Las 18 fotos de T-312: en 7, las dos parejas enteras llevan el nombre de la otra, tomando como buenos los del punto 1.
+    Es una ojeada de la sesión coordinadora, no una medida ni verdad de identidad: falta que el usuario la confirme.
+    Se salen de los límites del partido reservado, como declara T-312, y son todas anteriores a 51:12.
+  - En T-307 (h) la ropa no cambió ningún nombre en ese partido (`docs/progress/T-307.md`). En 15 de los 19 clips había
+    tramos evaluables; en los otros 4, no. En el partido entero, de 234 tramos comparados con la referencia, 46 llegan al
+    margen mínimo y 10 a los 5 errores típicos; de 219 decisiones, 1 asegura la pareja. **Causa probable, sin comprobar:**
+    un jugador cambia de ropa poco después del tramo de referencia, que es el primero evaluable y sólo se amplía con tramos
+    en que quedan asegurados la pareja y los dos pares de compañeros. Otra explicación posible, ni medida ni descartada: que
+    el color cambie entre la mitad cercana y la lejana. Que juntar la ropa por bloque lo resuelva tampoco está comprobado.
+  **Alcance.** El método, los umbrales y los nombres los decide el TL.
+  1. **Decisión por bloque y conjunta.** Se junta la ropa de los **dos** compañeros durante todo el bloque y se busca el
+     reparto de nombres coherente entre todos los bloques, no cada tramo contra el arranque. Los nombres los fija el
+     principio del partido. Si un bloque sale cambiado, se corrige entero y hacia atrás en la salida final del análisis.
+  2. **Color distinto en cada mitad.** Es el confusor principal: en cada cambio de campo, «es la otra pareja» y «es la otra
+     mitad» se ven a la vez. No se puede decidir comparando una mitad con la otra como si la luz fuera igual. Pista para
+     el TL, sin medir: comparar bloques dentro de la misma mitad quita un desplazamiento fijo.
+  3. **Cambio de ropa.** El compañero que no se cambia sostiene a la pareja, y la ropa nueva se aprende. Si el cambio la
+     deja igual que la otra, «no se sabe».
+  4. **Cada bloque queda anotado:** *decidido por la ropa* o *no se sabe*, que no cambia nada. El informe avisa de las
+     correcciones y de los «no se sabe», con su minuto. Tampoco un «decidido» se presenta como seguro.
+  5. **Quién manda.** Orden: T-306 junta a los compañeros, T-307 revisa cada cruce, T-313 decide la pareja en todo el
+     partido y T-312 decide los compañeros, aprendiendo el lado con las parejas ya corregidas. **En qué pareja es cuál,
+     T-313 manda sobre T-307**, que puede asegurar en falso si el color cambia entre mitades; la contradicción se anota. Si
+     T-313 no sabe, queda lo de antes, salvo que vea que las dos parejas visten igual: entonces tampoco valen los cambios
+     de pareja de T-307 y queda lo de T-306. Entre compañeros sigue la regla de T-312.
+  6. **Bloque con las parejas aún mezcladas.** T-313 no lo arregla: sale «no se sabe», no cambia y no sirve de referencia. Si
+     sólo está mezclada una parte clara, el TL puede usar el resto.
+  7. **Opción apagada por defecto.** Encendida, enciende también T-306, T-307 y T-312: es la cadena del punto 5 y la única
+     combinación con T-313 que mide el criterio, así que no se ofrece T-313 sin T-307. Encender T-312 sola sigue sin
+     encender la ropa. Sin ropa medida en `detections.jsonl`, lo dice y no decide nada. Encenderla por defecto lo decide el
+     usuario. El TL enmienda «Ropa tras un cruce» y los que cambien.
+  **Criterio.** *Partido*, ruidos e identidad exacta, como en T-312, con su generador; semillas 0–19 para desarrollar y
+  **3000–3019 de reserva, que sólo mide QA**. «`main`» = `main` al partir, con T-306, T-307 y T-312 encendidas salvo en (f), y
+  su SHA en el diario. Los cuatro dejan de verse en cada cambio de mitad, como en (a2) de T-306. Ropa en las unidades de los
+  límites de T-307: *d* = diferencia entre parejas; *e* = desplazamiento entre mitades. Cada umbral, con cada ruido.
+  (a) **P1 es P1, con todo encendido.** *d* = 0,8 y *e* = 0, 0,3 y 0,7: calor ajeno ≤ 5 % en los cuatro en ≥ 18/20 semillas con
+  cada *e*, y 0 bloques decididos por la ropa con la pareja equivocada. **Prueba el fallo:** con *e* = 0,7, en `main` algún
+  jugador tiene ≥ 20 % en ≥ 10/20; si no, se endurece antes de programar la decisión y el diario lo dice. El diario da el
+  calor ajeno de los cuatro, antes y después, separado en compañero y rivales.
+  (b) **Cambio de ropa a mitad de partido,** con *e* = 0 y 0,3, en una pausa dentro de un bloque y en un cambio de mitad:
+  - a un color nuevo: lo mismo que (a), en ≥ 18/20;
+  - al color de su compañero y al de un rival: calor ajeno ≤ 5 % en ≥ 16/20; en las demás, los bloques mal nombrados salen
+    «no se sabe», con 0 decididos mal en 20/20.
+  (c) **Parejas vestidas igual** (*d* = 0; *e* = 0, 0,3 y 0,7): todos los bloques «no se sabe», avisado en el informe, y la
+  pareja de cada nombre es la misma que en una ejecución aparte con sólo T-306 y T-312 encendidas, 20/20.
+  (d) **Lo que estaba bien no empeora.** En toda semilla de (a) y (b), y de (a1), (a2) y (b) de T-306, en que `main` acierta
+  los cuatro nombres de principio a fin: 0 nombres cambiados.
+  (e) **Bloque mezclado.** Un bloque entero con dos rivales intercambiados que T-306 no arregla (forzado en la entrada si hace
+  falta): «no se sabe» y sin tocar, y los demás bloques con la misma decisión que sin él, 20/20.
+  (f) **Apagada, nada cambia.** Salida de `padel analyze` idéntica byte a byte a la de `main` con sus valores por defecto
+  (en las dos, T-306, T-307 y T-312 también apagadas), y los tests del tracker en verde sin tocar aserciones.
+  (g) **Coste.** CPU de análisis del partido ≤ 1,2× la de `main` (mediana de 5). Dos ejecuciones dan la misma salida.
+  (h) **Hasta dónde llega,** al diario y sin umbral: calor ajeno y bloques mal decididos con *d* = 0,2, 0,4 y 0,8 y *e* de 0 a
+  0,9, y con una luz que cambia poco a poco durante el partido.
+  (i) **Partido real de prueba: una pasada, informativa y sin umbral, nunca ajuste.** Mismas reglas que (i) de T-312: **falta
+  el permiso expreso del usuario**, código y parámetros congelados y publicados antes, sólo hasta 51:12, y no bloquea el
+  merge ni el `[x]`.
+  - **Qué puede decir:** cuántos bloques decide, cuántos «no se sabe», cuántos nombres cambia y si estropea algún clip que
+    estaba bien.
+  - **Qué no puede decir:** que acierte, ni cuánto calor ajeno queda, porque no hay verdad de identidad. Las 18 fotos
+    motivaron la tarea: ni ajustan ni sirven de prueba. Para saberlo, el usuario tendría que decir quién es quién en
+    momentos nuevos, mejor de otro partido.
+  **Fuera:** modelos, pesos o descriptores aprendidos, que piden decidir su licencia (T-241); altura (T-311); un descriptor de
+  color nuevo; y arreglar la mezcla dentro de un bloque. Nada del partido real entra en el repo, salvo cifras agregadas.
+  **Sin medir.** Los umbrales los propone el PO sin haberlos probado, y no se sabe qué *d* y *e* hay en una pista real. Si el
+  TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
