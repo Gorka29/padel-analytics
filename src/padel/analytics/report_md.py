@@ -4,7 +4,7 @@
 pueden contar historias distintas: cada número de las tablas es el del JSON redondeado a los decimales de
 `DECIMALS`. Números con coma decimal y sin separador de miles.
 
-**Orden (T-308).** Avisos; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`, `## Rallies` y
+**Orden (T-308, T-310).** Avisos; `## Resumen` (una o dos frases de `report_view.summary`); `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`, `## Rallies` y
 `## Winners y errores` (o una sola frase sin pelota); y `## Detalles técnicos`, con las tablas del partido entero, las de
 tiempo por zona y los límites de fiabilidad. Ámbito, avisos, etiquetas y marcas los decide `report_view`. En la parte
 principal un `null` es «Sin dato» con su motivo; en los detalles, «—». Los nombres se escapan y ninguna línea empieza por
@@ -455,5 +455,8 @@ def report_markdown(report: dict) -> str:
     lines = ["# Informe del partido", ""]
     for warning in view.warnings:
         lines += [warning, ""]
+    lines += [f"## {rv.SUMMARY_TITLE}", ""]
+    for sentence in rv.summary(report, view, _fmt):
+        lines += [sentence, ""]
     lines += _main_players(report, view) + _main_teams(report, view) + _ball(report, view) + _details(report, view)
     return "\n".join(lines) + "\n"

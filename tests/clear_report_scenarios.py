@@ -421,6 +421,147 @@ def never_together_report() -> str:
     return report_json(match_report(sm_of(t, players), play=PlayPoints("marks", ((0.0, 10.0),)), names=NAMES))
 
 
+# --------------------------------------------------------------------------------------------------------------
+# T-310: resumen de dos frases. Informes y verdad escritos aquí, sin llamar a `report_view`
+# --------------------------------------------------------------------------------------------------------------
+
+
+@cache
+def match_views(m: int) -> dict[str, str]:
+    """Los dos informes del partido `m` (0–9) con nombres: `marks` (marcas de la verdad) y `sin puntos`."""
+    from rally_scenarios import SIDES_SIM
+
+    from padel.analytics.play_map import PlayPoints
+    from padel.analytics.report import match_report, report_json
+
+    mt, sm, marks, _ = scene(m)
+    kw = {"ball_seen": mt.seen, "sides": SIDES_SIM, "names": NAMES}
+    return {
+        "marks": report_json(match_report(sm, events=mt.events, play=PlayPoints("marks", marks), **kw)),
+        "sin puntos": report_json(match_report(sm, events=[], **kw)),
+    }
+
+
+def _dec1(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
+def _listed(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " y " + items[-1]
+
+
+def summary_truth(rep: dict) -> list[str]:
+    """Las frases que debe llevar un informe 1.3 sin avisos de fiabilidad y con todas las cifras, leídas del JSON."""
+    play = bool(rep["play"]["n_points"])
+    scope = "En los puntos" if play else "En todo el partido, pausas incluidas"
+    names = rep["names"] or {p: p for p in PIDS}
+    pairs = {t: (f"{names[a]} y {names[b]}" if rep["names"] else t) for t, (a, b) in PAIRS.items()}
+    metres = {p: (rep["players"][p]["play"] if play else rep["players"][p])["movement"]["distance_m"] for p in PIDS}
+    top = max(metres.values())
+    near = [p for p in PIDS if metres[p] >= 0.95 * top - 1e-9]
+    if len(near) == 1:
+        first = f"{scope}, quien más distancia ha recorrido es {names[near[0]]}: {_dec1(metres[near[0]])} m."
+    else:
+        items = _listed([f"{names[p]} ({_dec1(metres[p])} m)" for p in near])
+        first = (f"{scope}, los cuatro han recorrido una distancia parecida: {items}." if len(near) == 4 else
+                 f"{scope}, quienes más distancia han recorrido son {items}, con una distancia parecida.")
+    att = {t: (rep["teams"][t]["play"] if play else rep["teams"][t])["positioning"]["pct"]["attack"] for t in PAIRS}
+    if att["T1"] - att["T2"] > 5.0 + 1e-9 or att["T2"] - att["T1"] > 5.0 + 1e-9:
+        best = "T1" if att["T1"] > att["T2"] else "T2"
+        second = f"{scope}, la pareja que más ha atacado es {pairs[best]}: {_dec1(att[best])} % del tiempo."
+    else:
+        second = (f"{scope}, las dos parejas han atacado parecido: {pairs['T1']}, {_dec1(att['T1'])} % del tiempo, y "
+                  f"{pairs['T2']}, {_dec1(att['T2'])} %.")
+    return [first, second]
+
+
+def _figures(doc: dict, metres=(300.0, 300.0, 300.0, 300.0), attack=(20.0, 20.0)) -> dict:
+    """Pone a mano la distancia de juego de los cuatro y el ataque de juego de las dos parejas."""
+    for pid, v in zip(PIDS, metres, strict=True):
+        doc["players"][pid]["play"]["movement"]["distance_m"] = v
+    for tid, v in zip(PAIRS, attack, strict=True):
+        doc["teams"][tid]["play"]["positioning"]["pct"]["attack"] = v
+    return doc
+
+
+def _null(doc: dict, path: str, reason: str = "no_play_position") -> dict:
+    node = doc
+    *head, last = path.strip("/").split("/")
+    for key in head:
+        node = node[key]
+    node[last] = None
+    doc["missing"] = sorted([*doc["missing"], {"path": path, "reason": reason}], key=lambda e: e["path"])
+    return doc
+
+
+def _low(doc: dict, *pids: str) -> dict:
+    for pid in pids:
+        doc["reliability"]["play"]["players"][pid]["low"] = True
+    return doc
+
+
+def _mixed(doc: dict) -> dict:
+    doc["reliability"]["play"]["mixed"] = True
+    doc["reliability"]["play"]["mixed_pct"] = 25.0
+    return doc
+
+
+_P = "En los puntos, "
+_DANI = _P + "quien más distancia ha recorrido es Dani: 387,9 m."
+_PAIR2 = _P + "la pareja que más ha atacado es Carla y Dani: 23,6 % del tiempo."
+_EVEN = _P + "las dos parejas han atacado parecido: Ana y Bea, 20,0 % del tiempo, y Carla y Dani, 20,0 %."
+_ALL300 = (_P + "los cuatro han recorrido una distancia parecida: Ana (300,0 m), Bea (300,0 m), Carla (300,0 m) y "
+           "Dani (300,0 m).")
+_NONE = "No se puede saber quién ha recorrido más distancia ni qué pareja ha atacado más: "
+_NO_DIST = "No se puede saber quién ha recorrido más distancia: "
+_NO_ATT = "No se puede saber qué pareja ha atacado más: "
+
+# id -> (cambio a mano sobre el informe 1.3 del partido 0 con marcas y nombres, frases exactas)
+SUMMARY_CASES = {
+    "ganador claro": (lambda d: _figures(d, (300.0, 301.0, 302.0, 387.9), (10.0, 23.6)), [_DANI, _PAIR2]),
+    "justo en el margen": (
+        lambda d: _figures(d, (380.0, 300.0, 300.0, 400.0), (11.1, 16.1)),
+        [_P + "quienes más distancia han recorrido son Ana (380,0 m) y Dani (400,0 m), con una distancia parecida.",
+         _P + "las dos parejas han atacado parecido: Ana y Bea, 11,1 % del tiempo, y Carla y Dani, 16,1 %."]),
+    "justo por encima": (
+        lambda d: _figures(d, (379.9, 300.0, 300.0, 400.0), (16.2, 11.1)),
+        [_P + "quien más distancia ha recorrido es Dani: 400,0 m.",
+         _P + "la pareja que más ha atacado es Ana y Bea: 16,2 % del tiempo."]),
+    "tres parecidos": (
+        lambda d: _figures(d, (294.6, 200.0, 303.0, 294.8)),
+        [_P + "quienes más distancia han recorrido son Ana (294,6 m), Carla (303,0 m) y Dani (294,8 m), con una "
+         "distancia parecida.", _EVEN]),
+    "cuatro parecidos": (lambda d: _figures(d), [_ALL300, _EVEN]),
+    "todos a cero": (
+        lambda d: _figures(d, (0.0,) * 4, (0.0, 0.0)),
+        [_P + "los cuatro han recorrido una distancia parecida: Ana (0,0 m), Bea (0,0 m), Carla (0,0 m) y Dani (0,0 m).",
+         _P + "las dos parejas han atacado parecido: Ana y Bea, 0,0 % del tiempo, y Carla y Dani, 0,0 %."]),
+    "un jugador poco fiable": (lambda d: _low(_figures(d, (1.0, 2.0, 3.0, 387.9), (10.0, 23.6)), "P1"),
+                               [_NONE + "los datos de Ana son poco fiables."]),
+    "poco fiables de las dos parejas": (lambda d: _low(_figures(d), "P2", "P3"),
+                                        [_NONE + "los datos de Bea y Carla son poco fiables."]),
+    "un jugador sin cifra": (
+        lambda d: _null(_figures(d, (1.0, 2.0, 3.0, 387.9), (10.0, 23.6)), "/players/P2/play/movement"),
+        [_NO_DIST + "falta la distancia de Bea.", _PAIR2]),
+    "tres sin cifra": (
+        lambda d: _null(_null(_null(_figures(d, attack=(10.0, 23.6)), "/players/P1/play/movement"),
+                              "/players/P2/play/movement"), "/players/P3/play/movement"),
+        [_NO_DIST + "falta la distancia de Ana, Bea y Carla.", _PAIR2]),
+    "una pareja nunca junta": (
+        lambda d: _null(_figures(d, (300.0, 301.0, 302.0, 387.9)), "/teams/T1/play"),
+        [_DANI, _NO_ATT + "falta el dato de ataque de Ana y Bea."]),
+    "parejas mezcladas": (lambda d: _mixed(_figures(d, (1.0, 2.0, 3.0, 387.9), (10.0, 23.6))),
+                          [_NONE + "las dos parejas salen mezcladas."]),
+    "ninguna por falta de datos": (
+        lambda d: _null(_null(_figures(d), "/players/P2/play/movement"), "/teams/T1/play"),
+        [_NONE + "falta la distancia de Bea; falta el dato de ataque de Ana y Bea."]),
+    "falta una y la otra poco fiable": (
+        lambda d: _low(_null(_figures(d), "/players/P2/play/movement"), "P1"),
+        [_NONE + "falta la distancia de Bea; los datos de Ana y Bea son poco fiables."]),
+}
+OLD_SUMMARY = [_NONE + "este informe es de una versión anterior y no dice si sus datos son fiables."]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Sin argumentos, las tablas de distancia (SC2c); `sc5`, los 100 casos de SC5."""
     if (sys.argv[1:] if argv is None else argv) == ["sc5"]:
