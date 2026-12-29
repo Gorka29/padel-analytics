@@ -12,26 +12,19 @@ import functools
 
 import numpy as np
 import pytest
+from clothing_scenarios import describe_frames, false_claims, shared_latents, tracked
 from player_scenarios import (
     LEGIT_KINDS,
-    add_descriptors,
-    desc_latents,
     gate_side_change,
     legit_visit,
-    mix_frames,
     mix_scores,
     origin_frames,
     rivals_lost,
 )
 
-from padel.court import CourtCalibration
-from padel.sim import Camera
 from padel.tracking.clothing import review_clothing
-from padel.tracking.players import PlayerTracker
-from padel.types import PLAYER_IDS, FrameDetections, PlayerDetection
+from padel.types import PLAYER_IDS, PlayerDetection
 
-CAM = Camera.default()
-CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
 SEEDS = range(20)
 NOISES = (2.0,)  # el gate mide con 2 px (por el tiempo); 0 px va en `scripts/experiments/clothing_eval.py dev`
 CHANGED_SIDES = [("T1", "far"), ("T2", "near")]
@@ -61,22 +54,6 @@ def base_legit(kind: str, seed: int, noise: float):
     return (t, truth, meta, *tracked(t, observed, seed, noise))
 
 
-def tracked(t, observed, seed: int, noise: float):
-    frames = mix_frames(CAM, t, observed, seed, noise)
-    tracker = PlayerTracker(CALIB, team_fix=True)
-    for fd in frames:
-        tracker.update(fd)
-    return frames, tracker.result(), list(tracker.team_fixes)
-
-
-def describe_frames(frames, truth, seed: int, mode: str, latents=None) -> list[FrameDetections]:
-    """Copia de `frames` con descriptores simulados (los originales se comparten y no se tocan)."""
-    out = [FrameDetections(fd.frame, fd.t, [PlayerDetection(d.bbox, d.conf, d.keypoints, track_id=d.track_id)
-                                            for d in fd.players]) for fd in frames]
-    kw = {"people_xy": [truth[p] for p in PLAYER_IDS]} if mode == "contaminado" else {}
-    return add_descriptors(out, mode, seed, 4, latents=latents, **kw)
-
-
 def same_output(a, b) -> bool:
     return a.side_changes == b.side_changes and all(
         np.array_equal(getattr(a, attr)[p], getattr(b, attr)[p], equal_nan=True)
@@ -85,27 +62,6 @@ def same_output(a, b) -> bool:
 
 def scores(t, meta, track, frames) -> dict:
     return mix_scores(t, origin_frames(track, frames), meta["t_last"] + 1.0)
-
-
-def false_claims(track, frames, decisions) -> list[str]:
-    """SC4: decisiones que aseguran algo que no es verdad en el último 1,5 s que evaluaron. Verdad = el origen de la
-    detección: la pareja es falsa si un nombre está en alguien de la otra pareja; los compañeros, si está en otro."""
-    origin = origin_frames(track, frames)
-    out = []
-    for d in decisions:
-        lo = max(d.cut_frame, d.end_frame - 45)
-        for i, pid in enumerate(PLAYER_IDS):
-            seg = origin[pid][lo:d.end_frame + 1]
-            seg = seg[seg >= 0]
-            if not len(seg):
-                continue
-            who = int(np.bincount(seg).argmax())
-            team = "T1" if i < 2 else "T2"
-            if d.pair and who // 2 != i // 2:
-                out.append(f"pareja {pid} es {who} en {d.end_frame}")
-            if d.mates[team] and who != i:
-                out.append(f"compañero {pid} es {who} en {d.end_frame}")
-    return out
 
 
 def identity(d) -> bool:
@@ -118,15 +74,6 @@ def convention_t1(before: list[int]) -> list[int]:
     out = [before[0] if before[0] < 2 else None, before[1] if before[1] < 2 else None]
     incoming = [before[i] for i in (2, 3) if before[i] < 2]
     return [v if v is not None else incoming.pop(0) for v in out]
-
-
-def shared_latents(kind: str) -> np.ndarray:
-    lat = desc_latents(4)
-    if kind == "p1p2":
-        lat[1] = lat[0]
-    else:
-        lat[:] = lat[0]
-    return lat
 
 
 def reviewed(name: str, seed: int, noise: float, mode: str = "contaminado", latents=None):

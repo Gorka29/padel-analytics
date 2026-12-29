@@ -10,10 +10,12 @@ import functools
 from dataclasses import dataclass
 
 import numpy as np
+from player_scenarios import add_descriptors, desc_latents, mix_frames, origin_frames
 
 from padel.court import NET_Y, CourtCalibration
 from padel.sim import Camera, player_bbox
-from padel.types import PLAYER_IDS
+from padel.tracking.players import PlayerTracker
+from padel.types import PLAYER_IDS, FrameDetections, PlayerDetection
 
 CAM = Camera.default()
 CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
@@ -106,6 +108,57 @@ def isolated_crops(half: str, light: Light, n: int, seed: int = 0):
         spots = [(float(x), float(rng.uniform(lo, hi))) for x in xs]
         image = render(list(zip(PLAYER_IDS, spots, strict=True)), light, k)
         yield image, [noisy_box(xy, rng) for xy in spots]
+
+
+# ------------------------------------------------------------- descriptores simulados (T-244) y oráculos
+
+
+def tracked(t, observed, seed: int, noise: float):
+    """`(frames con origen y sin descriptor, salida de `main` con team_fix, correcciones)`."""
+    frames = mix_frames(CAM, t, observed, seed, noise)
+    tracker = PlayerTracker(CALIB, team_fix=True)
+    for fd in frames:
+        tracker.update(fd)
+    return frames, tracker.result(), list(tracker.team_fixes)
+
+
+def describe_frames(frames, truth, seed: int, mode: str, latents=None) -> list[FrameDetections]:
+    """Copia de `frames` con descriptores simulados (los originales se comparten y no se tocan)."""
+    out = [FrameDetections(fd.frame, fd.t, [PlayerDetection(d.bbox, d.conf, d.keypoints, track_id=d.track_id)
+                                            for d in fd.players]) for fd in frames]
+    kw = {"people_xy": [truth[p] for p in PLAYER_IDS]} if mode == "contaminado" else {}
+    return add_descriptors(out, mode, seed, 4, latents=latents, **kw)
+
+
+def shared_latents(kind: str) -> np.ndarray:
+    """`p1p2`: P1 y P2 visten igual; `all`: los cuatro."""
+    lat = desc_latents(4)
+    if kind == "p1p2":
+        lat[1] = lat[0]
+    else:
+        lat[:] = lat[0]
+    return lat
+
+
+def false_claims(track, frames, decisions) -> list[str]:
+    """SC4: decisiones que aseguran algo que no es verdad en el último 1,5 s que evaluaron. Verdad = el origen de la
+    detección: la pareja es falsa si un nombre está en alguien de la otra pareja; los compañeros, si está en otro."""
+    origin = origin_frames(track, frames)
+    out = []
+    for d in decisions:
+        lo = max(d.cut_frame, d.end_frame - 45)
+        for i, pid in enumerate(PLAYER_IDS):
+            seg = origin[pid][lo:d.end_frame + 1]
+            seg = seg[seg >= 0]
+            if not len(seg):
+                continue
+            who = int(np.bincount(seg).argmax())
+            team = "T1" if i < 2 else "T2"
+            if d.pair and who // 2 != i // 2:
+                out.append(f"pareja {pid} es {who} en {d.end_frame}")
+            if d.mates[team] and who != i:
+                out.append(f"compañero {pid} es {who} en {d.end_frame}")
+    return out
 
 
 def scene_image(observed: dict[str, np.ndarray], k: int, light: Light) -> np.ndarray:
