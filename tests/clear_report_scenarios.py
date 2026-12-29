@@ -558,6 +558,13 @@ SUMMARY_CASES = {
     "falta una y la otra poco fiable": (
         lambda d: _low(_null(_figures(d), "/players/P2/play/movement"), "P1"),
         [_NONE + "falta la distancia de Bea; los datos de Ana y Bea son poco fiables."]),
+    # se comparan las cifras del JSON: redondeadas a un decimal (380,0 y 16,1) saldrían como parecidas
+    "distancia sin redondear": (
+        lambda d: _figures(d, (379.96, 300.0, 300.0, 400.0)),
+        [_P + "quien más distancia ha recorrido es Dani: 400,0 m.", _EVEN]),
+    "ataque sin redondear": (
+        lambda d: _figures(d, attack=(16.14, 11.1)),
+        [_ALL300, _P + "la pareja que más ha atacado es Ana y Bea: 16,1 % del tiempo."]),
 }
 OLD_SUMMARY = [_NONE + "este informe es de una versión anterior y no dice si sus datos son fiables."]
 
