@@ -1238,6 +1238,88 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   en `FinalM_1` alguna mitad no llega a los tres mínimos de (d) (30 comparaciones, 20 tramos y 5 parejas de tramos a la
   vez), vuelve al PO con las cifras antes de medir `FinalF_1`. Que (c) o (d) no cumplan no es motivo para volver: es el
   resultado.
+- [ ] T-312 — Lado de cada jugador (revés o derecha) para no confundir a los dos compañeros: conservar el nombre dentro de la pareja tras una pausa, un cruce o un cambio de mitad (deps: T-306, T-307)
+  **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-194. Épica: F1 (SCRUM-7). CPU pura,
+  sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una tarea para que el programa use el lado de cada jugador
+  (revés o derecha) y no confunda a los compañeros?» respondió: «si, hay que diferenciar bien a los 4 para que no fastidie
+  el mapa de calor. que p1 sea siempre p1, que p2 sea siempre p2...».
+  **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-310. El usuario aprobó crear la tarea; meterla ya
+  en el sprint lo eligió la sesión coordinadora, porque no hay otra cosa en curso.
+  **«Siempre» no se puede prometer.** El lado es una costumbre, no una prueba de identidad: que el programa cambie dos
+  nombres y que la pareja cambie de lado de verdad mientras no se la ve dan las mismas posiciones. Esta tarea supone que
+  la pareja conserva su lado, lo dice cuando lo usa y deja corregirlo a mano.
+  **Palabras.** *Lado*: izquierda o derecha vista desde la propia mitad (la lejana, girada 180°). *Duda*: hueco sin ver a
+  un compañero, o los dos tan juntos que el tracker pudo confundirlos. *Calor del compañero*: % de los segundos del mapa
+  de juego (T-305) de un nombre que salen de detecciones de su compañero verdadero.
+  **Evidencia (2026-12-29, partido real de prueba, medida por la sesión coordinadora).** 102 puntos marcados a mano,
+  hasta 51:12; 44 794 fotogramas de juego. **No hay verdad de identidad: describe el problema y no sirve para ajustar.**
+  - Sin `team_fix`, parte del juego en el lado que menos pisa cada uno: P1 32,4 % en la derecha, P2 36,8 % en la izquierda,
+    P3 30,8 % en la izquierda y P4 36,8 % en la derecha. Compañeros en la misma mitad: 50,6 % (T1) y 48,5 % (T2).
+  - Con `team_fix`, en esos mismos lados: P1 21,0 %, P2 20,3 %, P3 61,8 % y P4 63,0 %. Misma mitad: 83,8 % y 83,3 %.
+  - Con `team_fix`, el lado mayoritario de P1 va en bloques: 11 puntos a la izquierda, 22 a la derecha y 69 a la izquierda;
+    P2, lo contrario salvo en un punto. P3: 19 a la derecha, luego a la izquierda y, al final, bloques cortos alternos.
+    No está comprobado si son nombres cambiados o cambios de lado reales.
+  - Con los dos visibles en la misma mitad, el que está más a la izquierda, sea quien sea, pisa la derecha el 3,3–6,2 %, y
+    el otro pisa la izquierda el 0,9–3,2 %. Es una cota optimista: se elige en cada fotograma y esconde los cruces reales.
+  **Alcance.** El método, los umbrales y los nombres los decide el TL.
+  1. **Referencia y decisión.** Cada pareja aprende el lado de sus dos jugadores con juego acumulado. Tras una duda, si el
+     juego posterior los muestra con los lados cambiados de forma sostenida, se intercambian los dos nombres hacia atrás
+     desde la duda, y vale para `result()`. Nunca decide un fotograma ni una jugada suelta, y nunca toca a la otra pareja.
+  2. **Cada decisión queda anotada:** *supuesta por el lado* (corrige), *cambio de lado real* (se los vio cruzar sin duda:
+     conserva los nombres y aprende el lado nuevo) o *no se sabe* (falta evidencia o la pareja no tiene lados claros: no
+     cambia nada). Ninguna se presenta como segura.
+  3. **Cambio de lado real que no se vio.** El programa lo tomará por un error y pondrá mal los nombres. Para que no pase
+     en silencio, el informe avisa de cada corrección supuesta, con su pareja y su minuto, y `padel analyze` admite que el
+     usuario indique a mano «esta pareja cambió de lado en este momento», que manda sobre la suposición.
+  4. **Con T-306 y T-307.** El orden es parejas (`team_fix`), ropa y lado. Lo que la ropa asegura no lo cambia el lado: si se
+     contradicen, queda la ropa y se anota. El lado no arregla las dos parejas cambiadas enteras.
+  5. **Opción apagada por defecto.** Encendida, enciende `team_fix`, pero no la ropa, `appearance` ni `swap_geo`. Encenderla
+     por defecto lo decide el usuario. El TL enmienda en el diseño los invariantes que cambien («Identidades estables»).
+  6. **Simulador.** `simulate_rally` no vale: sortea el lado de cada compañero en cada golpe, y su documentación dice que no
+     sirve para medir identidades. `wander` (tests) deja a cada uno en torno a su sitio, pero sin puntos ni pausas. Hace
+     falta un generador de partidos con lados estables, con flujo aleatorio propio y sin cambiar `SIM_VERSION`.
+  **Criterio.** *Partido* = 24 puntos de 10–20 s con pausas de 10–20 s y cambio de mitad cada 6 puntos, 30 fps, ≤ 8 m/s. En
+  juego, cada jugador pasa en su lado entre el 80 y el 95 % del tiempo (salvo en (c), (d) y (e)); quien saca lo hace por
+  turnos desde los dos lados y vuelve al suyo. Identidad exacta por el origen de la detección, 0 y 2 px de ruido, semillas
+  0–19 para desarrollar y **600–619 de reserva, que sólo mide QA** con los mismos umbrales. «`main`» = `main` al partir, con
+  `team_fix=True` salvo en (f) y con su SHA en el diario. Cada umbral se cumple con cada ruido.
+  (a) **El calor es de cada uno.** Partidos con ≥ 4 dudas entre compañeros, en pausas y en cambios de mitad, sin rivales
+  cerca para que no se mezclen las parejas. Con la opción, el calor del compañero es ≤ 5 % en los cuatro jugadores en
+  ≥ 18/20 semillas y nunca pasa del 15 %. **Prueban el fallo:** en `main`, algún jugador tiene ≥ 20 % en ≥ 10/20; si no,
+  se endurecen antes de tocar el tracker y el diario lo dice. El diario da la cifra de los cuatro, antes y después.
+  (b) **Lo que estaba bien no empeora.** En los mismos partidos sin dudas (20/20) y en toda semilla de (a) en que `main`
+  acierta los cuatro nombres de principio a fin: 0 correcciones y salida idéntica a la de `main`.
+  (c) **Jugadas cortas.** Partidos con todos a la vista, con formación australiana, coberturas y cruces de 3 a 20 s, y dos
+  puntos seguidos enteros con los lados cambiados antes de volver: 0 correcciones y salida idéntica a la de `main`, 20/20.
+  Se repite con una duda durante la jugada en la que `main` conserva los nombres: 0 correcciones en ≥ 19/20.
+  (d) **Cambio de lado real,** desde la mitad del partido hasta el final, con `main` acertando los nombres:
+  - (d1) a la vista y a ≥ 1 m: nombres correctos, 0 correcciones y anotado como cambio real en 20/20;
+  - (d2) durante una duda, sin indicarlo: 0 casos en silencio. En 20/20, o no se corrige, o la corrección, que aquí es un
+    error, sale anotada como supuesta y avisada en el informe. El diario da cuántas y el calor del compañero que producen;
+  - (d3) lo mismo, indicado a mano: calor del compañero ≤ 5 % en los cuatro en ≥ 18/20.
+  (e) **Sin lados claros.** Una pareja que reparte el tiempo cerca del 50 % sale «no se sabe», con 0 correcciones en 20/20,
+  y la otra pareja sigue cumpliendo (a).
+  (f) **Apagada, nada cambia.** Salida de `padel analyze` idéntica byte a byte a la de `main` con sus valores por defecto, y
+  los tests del tracker en verde sin tocar aserciones.
+  (g) **Con T-306 y T-307.** En (a1), (a2) y (b) de T-306, 0 semillas en las que `main` acabe con los cuatro nombres bien y
+  la opción no. Con la ropa también encendida, 0 fotogramas cambiados de lo que la ropa asegura.
+  (h) **Coste.** CPU de análisis del partido ≤ 1,2× la de `main` (mediana de 5). Dos ejecuciones dan la misma salida.
+  (i) **Partido real de prueba: una pasada, informativa y sin umbral, nunca ajuste.** No bloquea el merge ni el `[x]`.
+  - **Falta el permiso del usuario:** su sí del 2026-12-28 era para T-307 (h). Sin un sí expreso no se ejecuta. La hace la
+    sesión coordinadora con el código en `main` y los parámetros congelados y publicados antes. **Sólo hasta 51:12**: desde
+    ahí el partido sigue ciego.
+  - **Qué puede decir:** cuántas correcciones hace, cuántas veces «no se sabe» y si cambia algún nombre en los clips que ya
+    estaban bien. Las 19 respuestas ya se gastaron en T-306 y T-307: aquí valen **sólo como no regresión**, en los clips
+    juzgables que acaban antes de 51:12.
+  - **Qué no puede decir:** que acierte. Que cada nombre pase más tiempo en su lado no es una mejora medida: el método lo
+    fuerza. Para saberlo, el usuario tendría que decir quién es quién en momentos nuevos, mejor de otro partido.
+  - Ni las marcas, ni las respuestas, ni este partido fijan umbrales. Nada suyo entra en el repo, salvo cifras agregadas.
+  **Fuera:** altura (T-311), renovar la referencia de la ropa, las dos parejas cambiadas enteras y saber si la pareja cambió
+  de lado sin verla.
+  **Sin medir.** Los umbrales y el 80–95 % los propone el PO sin haberlos probado; no salen del partido real. Si el TL mide
+  que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario. Si no cabe en una
+  tarea, el corte es decisión y simulador primero, y aviso e indicación a mano ((d2) y (d3)) después, con otra clave de Jira;
+  hasta tener las dos, la opción no se ofrece en `padel analyze`.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
