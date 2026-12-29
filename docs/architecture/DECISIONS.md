@@ -1139,7 +1139,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - Sólo corrige un tramo que empieza en una duda y acaba en otra o con el vídeo. Si un extremo se vio, es una jugada o un
     cambio real.
   - Un hueco sólo es duda si puede explicar un cruce de nombres: el otro nombre apareció en el sitio del que falta, o faltaron
-    los dos y les dio tiempo a cruzarse.
+    los dos, cada uno más de 0,3 s, y les dio tiempo a cruzarse. Un fotograma suelto sin detección no es una ausencia.
   - Se calla en toda la pareja si no tiene lados claros o si se la ve cambiar de lado dos veces o más.
   - Todo queda anotado. Una corrección es una suposición, y el usuario puede contradecirla indicando el cambio.
   - Se entrega en dos partes; la opción no llega a `padel analyze` hasta que el informe avise.
@@ -1149,11 +1149,15 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   11 de 15 parejas con un cambio de lado real y visto) o cualquiera en el que quepa el cruce a 8 m/s (8 de 15). **Descartada sin medir:** un parámetro de `PlayerTracker` (cambiaría
   `analyze_params.json` con la opción apagada).
 - **Consecuencias:**
-  - Un cambio de lado real que no se ve se corrige mal: en simulación, el calor del compañero sube a 47–56 %.
+  - Un cambio de lado real en el que faltan los dos se corrige mal: 40 de 40 parejas en simulación, siempre anotado. Si sólo
+    falta uno, 2 de 40, con un calor del compañero del 61 %. La salida es indicarlo a mano.
+  - Un error de nombres largo que empieza sin duda se aprende como cambio real: las posiciones solas no los distinguen.
   - No arregla las dos parejas cambiadas enteras, ni un error anterior a la referencia, ni un punto suelto entre dos dudas.
-  - Con un 10 % de pérdidas por persona, un cambio real y visto aún se toma por error en 9 de 40 parejas; con un 5 %, en 1.
+  - Con un 10 % de pérdidas por persona en rachas, un cambio real y visto aún se toma por error en 7 de 35 parejas (0 px) y 4 de
+    25 (2 px); con un 5 %, en 1 de 38 y 0 de 34. Con un 3 % más de fotogramas sueltos, en 1 de 38 y 1 de 37 (prototipo). No
+    se ha comprobado que las pérdidas de un partido real tengan esa forma.
 - **Cómo revertirla:** borrar el módulo; el tracker y la ropa no cambian.
-- **Evidencia:** M1–M11 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
+- **Evidencia:** M1–M12 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
   las constantes. La reserva 600–619 la mide QA.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)

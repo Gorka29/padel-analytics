@@ -99,8 +99,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   parámetro de `PlayerTracker`, decide cada pareja sin mirar a la otra y nunca intercambia a dos rivales. Sólo intercambia
   dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma ni una jugada) y ese
   tramo empieza en una duda y acaba en otra posterior o con el vídeo. Es duda que los dos estén muy juntos, o un hueco que
-  pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos y les
-  dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
+  pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos, cada
+  uno más de `GAP_S` segundos, y les dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda, aunque
+  al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
   lo contradiga se descarta entera y se anota. Lo que el usuario indique a mano manda sobre la suposición. Cada decisión
   queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
   posiciones, cajas y `side_changes` salen coherentes. No se ofrece en `padel analyze` hasta que el informe avise de cada
