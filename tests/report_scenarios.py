@@ -160,8 +160,31 @@ def _is_play_path(path: str) -> bool:
                                                                             parts[2] == "play")
 
 
+def _is_v13_path(path: str) -> bool:
+    parts = path.split("/")[1:]
+    return (parts[0] in ("names", "reliability")
+            or (parts[0] == "teams" and parts[2] == "play")
+            or (parts[0] == "players" and parts[2:3] == ["play"] and parts[3:4] in (["movement"], ["zone_pct"])))
+
+
+def to_v12(r: dict) -> dict:
+    """El informe sin lo que añade el esquema 1.3 (T-308), en el sitio."""
+    r["schema_version"] = "1.2"
+    del r["names"], r["reliability"], r["meta"]["params"]["reliability"]
+    for pid in PLAYER_IDS:
+        play = r["players"][pid]["play"]
+        if play is not None:
+            del play["movement"], play["zone_pct"]
+    for t in TEAMS:
+        del r["teams"][t]["play"]
+    r["missing"] = [e for e in r["missing"] if not _is_v13_path(e["path"])]
+    return r
+
+
 def to_v11(r: dict) -> dict:
-    """El informe sin lo que añade el esquema 1.2 (T-305), en el sitio."""
+    """El informe sin lo que añaden los esquemas 1.3 (T-308) y 1.2 (T-305), en el sitio."""
+    if r["schema_version"] == "1.3":
+        to_v12(r)
     r["schema_version"] = "1.1"
     del r["play"]
     for pid in PLAYER_IDS:
@@ -191,6 +214,8 @@ def _we_report_text(name: str) -> str:
         return report_json(to_v10(json.loads(report_text("W0"))))
     if name == "W11":
         return report_json(to_v11(json.loads(report_text("W0"))))
+    if name == "W12":
+        return report_json(to_v12(json.loads(report_text("W0"))))
     if name == "W0":
         return report_json(match_report(sm, events=mt.events, ball_seen=mt.seen, sides=SIDES_SIM))
     if name == "W0D":

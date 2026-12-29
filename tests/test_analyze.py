@@ -29,6 +29,7 @@ from rally_scenarios import build_match
 from padel import analyze as az
 from padel import cli
 from padel.analytics.heatmap import player_occupancy
+from padel.analytics.profile import MatchInput, player_profiles
 from padel.analytics.report import match_report, report_json, validate_report
 from padel.analytics.report_md import report_markdown
 from padel.court import ZONES, CourtCalibration
@@ -727,7 +728,7 @@ def test_t301_sc12_puntos_desde_saques(serve_scene, tmp_path):
     assert set(files) == {*OUT_FILES, "serve_points.json"} and files == _files(tmp_path / "b")
     report = json.loads(files["report.json"])
     validate_report(report)
-    assert report["schema_version"] == "1.2"
+    assert report["schema_version"] == "1.3"
     extra = json.loads(files["serve_points.json"])
     assert extra["serves"]["schema"] == "padel.serves/1"
     assert extra["serve_points"]["schema"] == "padel.serve_points/1"
@@ -889,3 +890,67 @@ def test_t305_sc7b_marcas_no_validas_no_escriben_nada(tiny, tmp_path, body, need
     message = err.replace(str(tmp_path), "")
     for value in ("arriba", "0:77", "0:80", "7:31", "7:39", "451"):
         assert value not in message
+
+
+# ------------------------------------------------------------------------------------------------ T-308: --names
+
+NAMES = ("Ana", "Bea", "Carla", "Dani")
+
+
+@pytest.mark.parametrize(("names", "needle"), [
+    (("Ana", "Bea", "Carla"), "--names"),
+    (("Ana", "Bea", "Carla", "Ana"), "repetido"),
+    (("Ana", "", "Carla", "Dani"), "vacío"),
+    (("Ana", "Be|a", "Carla", "Dani"), "'|'"),
+    (("Ana", "Bea", "Carla", "Da\udcffni"), "sustituto"),  # byte no UTF-8 en la línea de órdenes
+])
+def test_t308_sc12_names_no_validos_no_escriben_nada(tmp_path, names, needle):
+    out = tmp_path / "out"
+    # ni el vídeo ni la calibración existen: los nombres se miran antes de leerlos
+    args = (tmp_path / "no.jsonl", "--calib", tmp_path / "no.json", "--out", out, "--names", *names)
+    if len(names) != 4:
+        with pytest.raises(SystemExit) as e, redirect_stderr(io.StringIO()) as err:
+            cli.main(["analyze", *map(str, args)])
+        assert e.value.code == 2 and needle in err.getvalue()
+    else:
+        code, stdout, err = run_cli(*args)
+        assert code == 2 and stdout == "", err
+        assert err.startswith("error: --names: ") and needle in err, err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(("names", "cause"), [
+    (("Ana", "Bea", "Carla", "Ana"), "nombre 'Ana' repetido (P1 y P4)"),
+    (("Ana", "", "Carla", "Dani"), "nombre de P2 vacío o no es texto ('')"),
+])
+def test_t308_sc12_el_error_de_names_lleva_un_solo_prefijo(tmp_path, names, cause):
+    code, _, err = run_cli(tmp_path / "no.jsonl", "--calib", tmp_path / "no.json", "--out", tmp_path / "out",
+                           "--names", *names)
+    assert code == 2 and err == f"error: --names: {cause}\n"
+
+
+def test_t308_sc12_names_van_al_informe_y_no_a_los_parametros(tiny, tmp_path):
+    plain, named = tmp_path / "plain", tmp_path / "named"
+    assert run_cli(tiny.det, "--calib", tiny.calib, "--out", plain)[0] == 0
+    code, stdout, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", named, "--names", *NAMES)
+    assert code == 0, err
+    assert load_report(named)["names"] == dict(zip(PLAYER_IDS, NAMES, strict=True))
+    assert load_report(plain)["names"] is None
+    md = (named / "report.md").read_text(encoding="utf-8")
+    assert all(n in md for n in NAMES)
+    assert (named / "analyze_params.json").read_bytes() == (plain / "analyze_params.json").read_bytes()
+    assert not any(n in stdout + err for n in NAMES)
+    who = dict(zip(PLAYER_IDS, NAMES, strict=True))
+    prof = player_profiles([MatchInput("m0", (named / "report.json").read_bytes(), who)])
+    assert prof["matches"][0]["report_schema_version"] == "1.3"
+
+
+def test_t308_sc12_la_ayuda_dice_quien_es_cada_nombre():
+    out = io.StringIO()
+    with pytest.raises(SystemExit), redirect_stdout(out):
+        cli.main(["analyze", "--help"])
+    help_text = " ".join(out.getvalue().split())
+    assert "--names P1 P2 P3 P4" in help_text
+    for part in ("primer fotograma con los cuatro localizados", "dos en cada mitad",
+                 "P1 y P2 son los de la mitad cercana", "P3 y P4 los de la lejana", "de izquierda a derecha"):
+        assert part in help_text, part

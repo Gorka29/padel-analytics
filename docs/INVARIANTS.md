@@ -692,11 +692,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   que siguen la de T-022/T-267) tiene una entrada en `missing` con un motivo de la lista cerrada `REASONS`. El informe
   se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
   contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
-  «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
-  con su nota de sobrestimación. La sección de winners y errores (T-276) copia `winners_errors` y los recuentos de
-  `points` tal cual, sin ningún total ni resta calculados (tampoco en el reproductor); con `points` `null` o en un
-  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. La
-  tabla de tiempos por mitad y zona (T-284, dentro de «Jugadores») copia `occupancy.zones_s` tal cual («—» con
+  un `null` es «—» en los detalles técnicos y «Sin dato» con su motivo en la parte principal, velocidades de jugador
+  «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada» con su nota de sobrestimación. La
+  sección de winners y errores (T-276) copia `winners_errors` y los recuentos de `points` tal cual, sin ningún total
+  ni resta calculados (tampoco en el reproductor); con `points` `null` o en un informe 1.0 dice «No disponibles: …» con
+  el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros; sin pelota la sección no sale y lo dice una
+  sola frase. La tabla de tiempos por mitad y zona (T-284, en «Detalles técnicos») copia `occupancy.zones_s` tal cual («—» con
   `occupancy` `null`), sin sumar mitades ni zonas, rotulada como partido entero con pausas. El **mapa de juego** (T-305,
   esquema 1.2: `/play`, `/players/P/play`) va plegado en una mitad (20 × 20 celdas): el tiempo de la mitad lejana pasa
   a la cercana girado 180° por celda, `(ix, iy) → (19 − ix, 39 − iy)`, y sólo cuentan, con todo su peso y una sola
@@ -704,8 +705,24 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `serves` o `marks`), los puntos y los segundos dentro y fuera; con puntos automáticos, Markdown y página avisan. Sin
   puntos o sin posición dentro de ellos el mapa es `null` con motivo, nunca ceros ni el del partido entero. No
   sustituye a `occupancy` ni a `zone_pct`, que siguen siendo del partido entero, y las marcas del usuario no cambian
-  `points` ni los winners ni dejan sus tiempos en la salida. — `src/padel/analytics/report.py`, `report_md.py`,
-  `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284, T-305. — Violación: un espejo simple en vez
+  `points` ni los winners ni dejan sus tiempos en la salida. **Cifras de sólo juego** (T-308, esquema 1.3:
+  `/players/P/play/movement` y `zone_pct`, `/teams/T/play`): salen de los mismos módulos con la máscara de juego de T-305;
+  la distancia de juego más la de fuera es la del partido entero, y los estados de pareja se confirman punto a punto, sin
+  transición entre dos puntos. Las del partido entero no cambian. Con puntos, la vista principal enseña sólo las de juego;
+  si son automáticos, con el aviso de que faltan puntos y se cuelan pausas. Sin puntos, las del partido entero con el
+  aviso de que incluyen las pausas. Golpes, rallies y winners no cambian de ámbito: con puntos, página, Markdown y resumen
+  dicen que golpes y rallies cuentan todo el vídeo y, con marcas, que los puntos detectados, los winners y los errores no
+  salen de ellas. **Fiabilidad** (`/reliability`, `reliability.py`): tiempo sin posición por jugador y
+  tiempo con las parejas mezcladas, en el partido y en el juego, con sus límites en `meta.params.reliability`; avisa el
+  bloque del ámbito que se enseña. Quien pasa el límite sale marcado con su pareja; con las parejas mezcladas salen
+  marcados los cuatro y toda cifra de pareja es «No fiable» en Markdown y página, mientras el JSON la conserva. Ámbito,
+  avisos, marcas y etiquetas los decide sólo `report_view.py`. **Nombres** (`/names`): los cuatro o ninguno, con las
+  reglas del perfil (una sola función); van en el informe y su Markdown, escapados, y nunca en `analyze_params.json`, en
+  la salida de la orden ni en el repo. —
+  `src/padel/analytics/report.py`, `report_md.py`, `report_view.py`, `reliability.py`,
+  `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284, T-305, T-308. — Violación: una cifra de juego
+  con tiempo de pausa o mezclada con otra del partido entero sin decirlo, una cifra marcada sin su aviso, una cifra de
+  pareja con las parejas mezcladas, un límite que no está en `meta.params`, un espejo simple en vez
   del giro, tiempo de pausa en el mapa de juego, una fuente de puntos sin declarar o supuesta, una cifra recalculada o
   redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0 donde no hay dato,
   la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una versión soportada
@@ -730,8 +747,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   origen de sus números (`Sentence.values`). Una sección ausente (`null` o, en 1.0, sin clave) quita su frase y una
   cifra `null` su cláusula: nunca «—», «None», «nan» ni una frase a medias. La única velocidad es la de la pelota, con
   «velocidad horizontal media estimada» en la misma frase; las de jugador no salen. Recorre `PLAYER_IDS`/`TEAMS` y
-  las listas en su orden: el mismo informe (también releído con las claves ordenadas) da los mismos bytes. —
-  `src/padel/analytics/match_summary.py`, `docs/architecture/match_report.md`; T-268. — Violación: un porcentaje,
+  las listas en su orden: el mismo informe (también releído con las claves ordenadas) da los mismos bytes. Distancia,
+  estados y separación son las del ámbito de `report_view` (T-308), con el mismo aviso que la página: de juego si hay
+  puntos, del partido entero si no los hay o el informe es anterior a 1.3. Toda frase con una cifra de un jugador o una
+  pareja marcados lo dice; con las parejas mezcladas no sale ninguna cifra de pareja y una frase dice por qué. —
+  `src/padel/analytics/match_summary.py`, `report_view.py`, `docs/architecture/match_report.md`; T-268, T-308. —
+  Violación: una cifra marcada sin aviso, un aviso distinto del de la página, un porcentaje,
   una resta o una duración calculados en el texto, un número sin origen declarado, una frase de velocidad sin
   «horizontal media estimada», un hueco o «—» por un `null`, un texto que cambia con el orden de las claves o un
   import de un módulo de estadística.
@@ -742,7 +763,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   WebSocket, `sendBeacon` o módulos ES; informe y vídeo entran por selector de fichero. Con un informe no válido
   (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
   errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
-  nunca se saltan si falta Chromium. **Excepción declarada: vistas gráficas** (T-284, T-305, ADR-036; hoy sólo el mapa
+  nunca se saltan si falta Chromium. **Vista principal y detalles** (T-308): primero avisos, los cuatro jugadores y las
+  parejas; después la pelota; lo técnico, plegado y cerrado en `#technical`. La paridad con el Markdown es de cifras,
+  rótulos, avisos y marcas, no de forma: donde el Markdown pone una tabla, la página puede poner tarjetas. En la vista
+  principal un `null` es «Sin dato» con su motivo, y «—» queda para lo técnico. Fuera de lo plegado, cada cifra lleva
+  rótulo y unidad y no sale ninguna palabra de la lista técnica (un test la fija). Desde 360 px de ancho, en claro y en
+  oscuro, la página no se desplaza a lo ancho ni corta texto: letra ≥ 14 px, contraste ≥ 4,5:1 y controles ≥ 44 px. Los
+  nombres entran sólo como texto (`textContent`), nunca como HTML. **Excepción declarada: vistas gráficas** (T-284, T-305, ADR-036; hoy sólo el mapa
   de calor de `players.P.play.map.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada
   valor dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una
   hoja del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página
@@ -754,10 +781,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   informe en la mitad de abajo y ninguna celda en la de arriba. Las líneas van por encima, contrastan ≥ 3:1 con
   cualquier color de la escala en tema claro y oscuro y no tapan los segundos de una celda. Una nota dice que las dos
   mitades van juntas y giradas en la de abajo, que la de arriba vacía no es «0 s», que sólo cuenta el juego y de dónde
-  salen los puntos. El giro y el filtro los hace Python, la página nunca pliega, gira ni refleja. Un informe 1.0 o 1.1
-  enseña sus tablas y, en lugar del mapa, el aviso de volver a generarlo. — `web/report_player/`,
-  `tests/test_report_player_static.py`, `tests/test_report_player_e2e.py`; T-053, T-284, T-305, ADR-029, ADR-036. —
-  Violación: una cifra calculada en JS, `toFixed` a secas, una URL http(s) o un CDN (también la URI del espacio de
+  salen los puntos. El giro y el filtro los hace Python, la página nunca pliega, gira ni refleja. Un informe anterior a
+  1.3 enseña lo que trae y dice qué le falta (en 1.0 y 1.1, también el mapa). — `web/report_player/`,
+  `tests/test_report_player_static.py`, `tests/test_report_player_e2e.py`; T-053, T-284, T-305, T-308, ADR-029, ADR-036. —
+  Violación: un nombre insertado como HTML, un aviso o una marca que no está en el Markdown, una palabra técnica fuera de
+  lo plegado, una cifra calculada en JS, `toFixed` a secas, una URL http(s) o un CDN (también la URI del espacio de
   nombres SVG), una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un informe malo,
   `playwright` en `dependencies`; en una vista gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda
   que no es un valor del JSON, un color que aclara con más tiempo, una pista vacía para un jugador sin datos, una

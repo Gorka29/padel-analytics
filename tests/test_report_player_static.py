@@ -14,7 +14,7 @@ from report_scenarios import report_text
 from webm import write_webm
 
 from padel import court
-from padel.analytics import play_map, report, report_md
+from padel.analytics import play_map, report, report_md, report_view
 from padel.analytics.report_md import report_markdown
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -278,5 +278,8 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["WE_UNAVAILABLE"] == report_md.WE_UNAVAILABLE
     assert list(md["WE_UNAVAILABLE"]) == list(report_md.WE_UNAVAILABLE)
     assert md["WE_SCHEMA_10"] == report_md.WE_SCHEMA_10
-    assert md["NO_EVENTS"] in r2
-    assert md["NO_PRESENCE"] in r5
+    assert md["BALL_NONE"] == report_view.BALL_NONE and md["BALL_NONE"] in r2
+    assert md["BALL_WHOLE"] == report_view.BALL_WHOLE
+    assert md["WINNERS_NOT_MARKS"] == report_view.WINNERS_NOT_MARKS
+    assert md["LOW"] == report_view.LOW
+    assert md["NO_PRESENCE"] == report_md.NO_PRESENCE and md["NO_PRESENCE"] in r5

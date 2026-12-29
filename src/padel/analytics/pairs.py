@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial import ConvexHull, QhullError
 
+from padel.analytics.play_map import check_mask
 from padel.court import side_of
 from padel.tracking.smoothing import SmoothedTrack
 from padel.types import TEAMS
@@ -127,8 +128,10 @@ def _frame_mask(sm: SmoothedTrack, pid: str) -> np.ndarray:
     return mask
 
 
-def _pair(sm: SmoothedTrack, a: str, b: str) -> PairStats:
+def _pair(sm: SmoothedTrack, a: str, b: str, mask: np.ndarray | None) -> PairStats:
     ma, mb = _frame_mask(sm, a), _frame_mask(sm, b)
+    if mask is not None:
+        ma, mb = ma & mask, mb & mask
     both = ma & mb
     n_common = int(both.sum())
     if n_common:
@@ -157,7 +160,7 @@ def _pair(sm: SmoothedTrack, a: str, b: str) -> PairStats:
     return PairStats((a, b), sep, hull_area(pts), by_side, len(pts))
 
 
-def partner_stats(sm: SmoothedTrack) -> PartnerReport:
+def partner_stats(sm: SmoothedTrack, mask=None) -> PartnerReport:
     """Separación y cobertura de cada pareja de `TEAMS` a partir de las trayectorias suavizadas.
 
     Separación: distancia media/mediana/mín./máx. (m, cada fotograma pesa igual) en los fotogramas con los dos
@@ -165,5 +168,9 @@ def partner_stats(sm: SmoothedTrack) -> PartnerReport:
     periodo. **Cobertura aproximada**: con ruido de detección el área del casco se sobrestima (sesgo de un solo
     signo, ≈ perímetro × 5 cm cerca y × 10 cm lejos a 2 px); en recorridos con extremos breves el suavizado los
     recorta y el error neto puede quedar ligeramente por debajo (-0,6 % medido en `rally()`). Se declara en
-    `PartnerReport.area_bias`. `ValueError` si un tramo sale de `[0, N)` o contiene posiciones no finitas."""
-    return PartnerReport(AREA_BIAS, {t: _pair(sm, a, b) for t, (a, b) in TEAMS.items()})
+    `PartnerReport.area_bias`. `ValueError` si un tramo sale de `[0, N)` o contiene posiciones no finitas.
+
+    `mask` (T-308): bool `(N,)`; con ella sólo cuentan esos fotogramas, también en el casco. `None` = todos."""
+    if mask is not None:
+        mask = check_mask(mask, len(sm.times))
+    return PartnerReport(AREA_BIAS, {t: _pair(sm, a, b, mask) for t, (a, b) in TEAMS.items()})

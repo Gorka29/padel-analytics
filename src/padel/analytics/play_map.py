@@ -84,6 +84,20 @@ class PlayOccupancyReport:
         }
 
 
+def play_frames(times, intervals: Sequence[tuple[float, float]]) -> np.ndarray:
+    """Máscara `(N,)` de los fotogramas de juego (T-308): `start <= t[k] <= end` en algún intervalo. Es la única regla:
+    la usan el mapa y las estadísticas de sólo juego. `ValueError` con un intervalo no válido."""
+    return _play_mask(np.asarray(times, dtype=float), intervals)[0]
+
+
+def check_mask(mask, n: int) -> np.ndarray:
+    """`mask` como bool `(n,)`; `ValueError` si es de otra forma o de otro tipo."""
+    m = np.asarray(mask)
+    if m.dtype != np.bool_ or m.shape != (n,):
+        raise ValueError(f"mask debe ser bool de forma ({n},), no {m.dtype} {m.shape}")
+    return m
+
+
 def _play_mask(times: np.ndarray, intervals: Sequence[tuple[float, float]]) -> tuple[np.ndarray, int]:
     """`(máscara de fotogramas de juego, intervalos con al menos un fotograma)`."""
     mask = np.zeros(len(times), dtype=bool)

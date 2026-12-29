@@ -47,6 +47,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from padel.analytics.heatmap import frame_weights, zone_labels
+from padel.analytics.play_map import check_mask
 from padel.tracking.smoothing import SmoothedTrack
 from padel.types import TEAMS
 
@@ -179,12 +180,35 @@ def pair_states(sm: SmoothedTrack, players: tuple[str, str], min_dwell_s: float 
     return _pair_labels(sm, players, min_dwell_s)[0]
 
 
-def _pair(sm: SmoothedTrack, players: tuple[str, str], min_dwell_s: float) -> PairPositioning:
-    labels, changes, w = _pair_labels(sm, players, min_dwell_s)
+def _play_labels(sm: SmoothedTrack, players: tuple[str, str], min_dwell_s: float, mask: np.ndarray):
+    """Como `_pair_labels`, con la histéresis **por separado en cada racha** de `mask`: un estado empezado fuera no se
+    arrastra y entre dos rachas no hay transición. Los pesos son los del vídeo entero."""
+    za, zb = _zones(sm, players[0]), _zones(sm, players[1])
+    raw = [_raw_state(a, b) for a, b in zip(za, zb, strict=True)]
+    n = len(sm.times)
+    w = frame_weights(sm.times, [(0, n - 1)]) if n else np.zeros(0)
+    labels: list[str | None] = [None] * n
+    changes: list[tuple[int, str, str]] = []
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], mask, [False])).astype(np.int8)))
+    for a, b in zip(edges[::2].tolist(), edges[1::2].tolist(), strict=True):
+        run_labels, run_changes = _hysteresis(raw[a:b], w[a:b], min_dwell_s)
+        labels[a:b] = run_labels
+        changes += [(k + a, frm, to) for k, frm, to in run_changes]
+    return labels, changes, w
+
+
+def _pair(sm: SmoothedTrack, players: tuple[str, str], min_dwell_s: float, mask=None) -> PairPositioning:
+    if mask is None:
+        labels, changes, w = _pair_labels(sm, players, min_dwell_s)
+        counted = range(len(labels))
+    else:
+        labels, changes, w = _play_labels(sm, players, min_dwell_s, mask)
+        counted = np.flatnonzero(mask).tolist()
     time_s = {s: 0.0 for s in STATES}
     no_data_s = 0.0
     no_data_frames = 0
-    for k, lab in enumerate(labels):  # suma en orden de fotograma: determinista
+    for k in counted:  # suma en orden de fotograma: determinista
+        lab = labels[k]
         if lab is None:
             no_data_s += float(w[k])
             no_data_frames += 1
@@ -200,9 +224,14 @@ def _pair(sm: SmoothedTrack, players: tuple[str, str], min_dwell_s: float) -> Pa
     return PairPositioning(tuple(players), time_s, pct, data_s, no_data_s, no_data_frames, data_s + no_data_s, trans)
 
 
-def pair_positioning(sm: SmoothedTrack, min_dwell_s: float = MIN_DWELL_S) -> PositioningReport:
+def pair_positioning(sm: SmoothedTrack, min_dwell_s: float = MIN_DWELL_S, mask=None) -> PositioningReport:
     """Tiempo por estado (ataque / mixto / defensa), `sin dato` y transiciones de cada pareja de `TEAMS`.
 
-    Ver el docstring del módulo para las reglas. `min_dwell_s` (segundos) se declara en la salida."""
+    Ver el docstring del módulo para las reglas. `min_dwell_s` (segundos) se declara en la salida.
+
+    `mask` (T-308): bool `(N,)`; con ella sólo cuentan esos fotogramas y la histéresis se aplica por separado en cada
+    racha (entre dos puntos no hay transición). `total_s` pasa a ser el tiempo de la máscara. `None` = todos."""
     d = _check_dwell(min_dwell_s)
-    return PositioningReport(d, {t: _pair(sm, (a, b), d) for t, (a, b) in TEAMS.items()})
+    if mask is not None:
+        mask = check_mask(mask, len(sm.times))
+    return PositioningReport(d, {t: _pair(sm, (a, b), d, mask) for t, (a, b) in TEAMS.items()})

@@ -36,6 +36,7 @@ from padel.analytics.report import (
     validate_report,
 )
 from padel.analytics.report_md import report_markdown
+from padel.analytics.report_view import BALL_NONE
 from padel.analytics.shots import shot_stats
 from padel.analytics.winners import attribute_points
 from padel.tracking.smoothing import SmoothedTrack
@@ -437,7 +438,7 @@ def test_sc3_structure(name):
     assert rt(rep) == rep
     validate_report(rt(rep))
     json.dumps(rep, allow_nan=False)
-    assert rep["schema_version"] == "1.2" == SCHEMA_VERSION
+    assert rep["schema_version"] == "1.3" == SCHEMA_VERSION
     assert tuple(rep["players"]) == PLAYER_IDS and tuple(rep["teams"]) == tuple(TEAMS)
     assert_pure(rep)
     text = report_json(rep)
@@ -594,8 +595,8 @@ def fmt(v, d=None):
 def sections(md: str) -> dict[str, list[str]]:
     out, cur = {}, None
     for line in md.split("\n"):
-        if line.startswith("## "):
-            cur = line[3:]
+        if line.startswith(("## ", "### ")):
+            cur = line.split(" ", 1)[1]
             out[cur] = []
         elif cur is not None:
             out[cur].append(line)
@@ -610,6 +611,8 @@ def table(lines: list[str]) -> tuple[list[str], list[list[str]]]:
         elif first:
             break
     rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in first]
+    for r in rows:  # T-308: la marca va junto a la etiqueta; la comprueban sus tests
+        r[:] = [c.removesuffix(" (Poco fiable)") for c in r]
     assert set(rows[1]) == {"---"}
     return rows[0], rows[2:]
 
@@ -626,10 +629,10 @@ def check_md(rep):
     assert md == report_markdown(rep) and md.endswith("\n")
     assert md.startswith("# Informe del partido\n")
     sec = sections(md)
-    assert "Esquema 1.2 · " in md
+    assert "Esquema 1.3 · " in md
     m = rep["meta"]
     assert f"{m['n_frames']} fotogramas · {fmt(m['duration_s'], 2)} s · {fmt(m['fps'], 2)} fps" in md
-    hdr, rows = table(sec["Jugadores"])
+    hdr, rows = table(sec["Jugadores, partido entero"])
     assert hdr == PLAYER_HDR and [r[0] for r in rows] == list(PLAYER_IDS)
     assert any("en el suelo" in h for h in hdr)
     for r in rows:
@@ -642,8 +645,10 @@ def check_md(rep):
         for cell, (v, d) in zip(r[2:], vals, strict=True):
             assert cell == fmt(v, d)
             close(cell, v, d)
-    assert "en el suelo" in "\n".join(sec["Jugadores"]) and "puerta de parada" in "\n".join(sec["Jugadores"])
-    hdr, rows = table(sec["Parejas"])
+    ptxt = "\n".join(sec["Jugadores, partido entero"])
+    assert "en el suelo" in ptxt and "puerta de parada" in ptxt
+    assert "en el suelo" in "\n".join(sec["Jugadores"])
+    hdr, rows = table(sec["Parejas, partido entero"])
     assert hdr == TEAM_HDR and [r[0] for r in rows] == list(TEAMS)
     for r in rows:
         t = rep["teams"][r[0]]
@@ -658,11 +663,12 @@ def check_md(rep):
             assert cell == fmt(v, d)
             close(cell, v, d)
         assert r[7] == ("—" if po is None else str(len(po["transitions"])))
-    ptxt = "\n".join(sec["Parejas"])
+    ptxt = "\n".join(sec["Parejas, partido entero"])
     assert "aproximada" in ptxt and "sobrestima" in ptxt
+    assert "aproximada" in "\n".join(sec["Parejas"])
     ball = rep["ball"]
     if ball["shots"] is None:
-        assert "Sin eventos de pelota" in md
+        assert BALL_NONE in md
         assert "Rallies" not in sec and "| Golpes |" not in md
         assert not any(ln.startswith("| Jugador | Golpes") for ln in md.split("\n"))
         return md
@@ -671,12 +677,13 @@ def check_md(rep):
     assert all("horizontal media estimada" in h for h in hdr[3:])
     for r in rows:
         s = rep["players"][r[0]]["shots"]
-        assert r[1] == ("—" if s is None else str(s["n_shots"]))
-        assert r[2] == ("—" if s is None else str(s["n_with_speed"]))
+        assert r[1] == ("Sin dato" if s is None else str(s["n_shots"]))
+        assert r[2] == ("Sin dato" if s is None else str(s["n_with_speed"]))
         for cell, k in zip(r[3:], ("mean_speed_kmh", "max_speed_kmh"), strict=True):
             v = None if s is None else s[k]
-            assert cell == fmt(v, D["kmh"])
-            close(cell, v, D["kmh"])
+            assert cell == ("Sin dato" if v is None else fmt(v, D["kmh"]))  # vista principal
+            if v is not None:
+                close(cell, v, D["kmh"])
     assert f"Golpes sin asignar: {ball['shots']['n_unassigned']} de {ball['shots']['n_hits']}." in md
     if ball["rallies"] is None:
         assert "No disponibles" in "\n".join(sec["Rallies"]) and "| Rallies |" not in md
@@ -690,14 +697,15 @@ def check_md(rep):
 def test_sc4_markdown_matches_json(name):
     md = check_md(sc3_reports()[name])
     if name in ("sc5i", "sc5ii", "sc5vi"):
-        assert "Sin eventos de pelota: golpes y rallies no disponibles." in md
+        assert BALL_NONE in md.split("\n")
     if name == "sc5i":
-        row = next(ln for ln in md.split("\n") if ln.startswith("| P2 | T1 |"))
-        assert row == "| P2 | T1 | — | — | — | — | — | — |"
+        row = next(ln for ln in md.split("\n") if ln.startswith("| P2 (Poco fiable) | T1 |"))
+        assert row == "| P2 (Poco fiable) | T1 | — | — | — | — | — | — |"
     if name == "sc5vi":
-        assert all("—" in ln for ln in md.split("\n") if re.match(r"\| (P[1-4]|T[12]) \|", ln))
+        rows = [ln for ln in md.split("\n") if re.match(r"\| (P[1-4]|T[12])( \(Poco fiable\))? \|", ln)]
+        assert rows and all("—" in ln or "Sin dato" in ln or "No fiable" in ln for ln in rows)
     if name == "sc5iv":
-        assert "No disponibles: falta la presencia de pelota por fotograma." in md
+        assert "No disponibles: no se sabe en qué momentos se ve la pelota." in md
 
 
 # --------------------------------------------------------------------------------------------------------------

@@ -20,11 +20,23 @@ import zlib
 from pathlib import Path
 
 import pytest
-from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text
+from clear_report_scenarios import (
+    LONG_NAMES,
+    NAMES,
+    VIEW_CASES,
+    marks_report,
+    never_together_report,
+    view_report,
+)
+from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v12
 from test_report_player_static import map_constants
+from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS
 from webm import write_webm
 
+import padel.analytics.report_view as rv
 from padel.analytics.report_md import (
+    DECIMALS,
+    NO_PRESENCE,
     PLAY_AUTO,
     PLAY_HEADER,
     PLAY_OLD_SCHEMA,
@@ -36,8 +48,10 @@ from padel.analytics.report_md import (
     ZONES_CAPTION,
     ZONES_HEADER,
     ZONES_KEYS,
+    escape_name,
     report_markdown,
 )
+from padel.analytics.report_view import BALL_NONE, NO_DATA
 from padel.court import COURT_LENGTH, COURT_LINES, COURT_WIDTH
 
 pytestmark = pytest.mark.e2e
@@ -385,28 +399,122 @@ def oracle(name: str) -> dict[str, list[str]]:
     return md_sections(report_markdown(json.loads(report_text(name))))
 
 
+def md_subsections(lines: list[str]) -> dict[str, list[str]]:
+    """Líneas de cada `### ` (clave `""` para lo anterior al primero)."""
+    out: dict[str, list[str]] = {"": []}
+    cur = ""
+    for line in lines:
+        if line.startswith("### "):
+            cur = line[4:].strip()
+            out[cur] = []
+        else:
+            out[cur].append(line)
+    return out
+
+
+def details_of(rep: dict) -> dict[str, list[str]]:
+    return md_subsections(md_sections(report_markdown(rep))["Detalles técnicos"])
+
+
+def whole_players(name: str) -> tuple[list[str], list[list[str]]]:
+    return md_table(details_of(json.loads(report_text(name)))["Jugadores, partido entero"])
+
+
+def paragraphs_of(probe: Probe, selector: str) -> list[str]:
+    return probe.page.evaluate("s => [...document.querySelectorAll(s)].map(e => e.textContent)", selector)
+
+
+def cards(probe: Probe, ids: tuple[str, ...], prefix: str) -> tuple[list[str], list[list[str]]]:
+    """Las tarjetas como tabla: (rótulos, una fila por tarjeta con su nombre, marca y cifras)."""
+    got = probe.page.evaluate(
+        """ids => ids.map(id => {
+             const c = document.getElementById(id);
+             const mark = c.querySelector("h3 .mark");
+             const head = c.querySelector("h3 .name").textContent + (mark ? " (" + mark.textContent + ")" : "");
+             return {labels: [...c.querySelectorAll("dt")].map(e => e.textContent),
+                     row: [head, ...[...c.querySelectorAll("dd")].map(e => e.textContent)]};
+           })""",
+        [prefix + i for i in ids],
+    )
+    assert all(g["labels"] == got[0]["labels"] for g in got)
+    return got[0]["labels"], [g["row"] for g in got]
+
+
+def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
+    """Todo lo que enseña la página (parte principal y plegada) es, texto a texto, lo del Markdown del mismo informe."""
+    sec = md_sections(report_markdown(rep))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    assert not probe.page.locator("#error").is_visible()
+    assert paragraphs_of(probe, "#warnings p") == md_paragraphs(sec[""])[1:]
+
+    for title, ids, prefix, box in (("Jugadores", PIDS, "card-", "players"), ("Parejas", ("T1", "T2"), "team-",
+                                                                             "teams")):
+        head, rows = md_table(sec[title])
+        labels, got = cards(probe, ids, prefix)
+        assert labels == head[1:], title
+        assert got == rows, title
+        lines = md_paragraphs(sec[title])
+        if BALL_NONE in lines:  # sin pelota, la frase cierra la sección de parejas
+            lines.remove(BALL_NONE)
+        got_lines = paragraphs_of(probe, f"#{box}-missing p") + [probe.text(f"#{box}-main-note")]
+        got_lines += paragraphs_of(probe, "#team-members") if box == "teams" else []
+        assert got_lines == lines, title
+
+    # SC4b: cada frase está en la página si y sólo si está en el Markdown, antes de su tabla
+    notes = {}
+    for ident, note, title, table in (("ball-whole", BALL_WHOLE, "Golpes", "shots-table"),
+                                      ("winners-not-marks", WINNERS_NOT_MARKS, WE_TITLE, "we-table")):
+        on = note in sec.get(title, [])
+        assert paragraphs_of(probe, f"#{ident}") == ([note] if on else []), ident
+        notes[title] = [note] if on else []
+        if on:
+            assert probe.page.evaluate(
+                "([a, b]) => !!(document.getElementById(a).compareDocumentPosition(document.getElementById(b))"
+                " & Node.DOCUMENT_POSITION_FOLLOWING)", [ident, table]), ident
+
+    h2 = paragraphs_of(probe, "#report h2")
+    if rep["ball"]["shots"] is None:
+        assert h2 == ["Jugadores", "Parejas"]
+        assert probe.text("#ball-none") == BALL_NONE and BALL_NONE in sec["Parejas"]
+        assert probe.count("#shots-table") + probe.count("#rallies-table") + probe.count("#we-table") == 0
+    else:
+        assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
+        assert probe.count("#ball-none") == 0
+        assert probe.table("#shots-table") == md_table(sec["Golpes"])
+        assert (notes["Golpes"] + paragraphs_of(probe, "#shots-missing p") + [probe.text("#shots-note")]
+                == md_paragraphs(sec["Golpes"]))
+        if rep["ball"]["rallies"] is None:
+            assert md_paragraphs(sec["Rallies"]) == [probe.text("#rallies-unavailable")] == [NO_PRESENCE]
+        else:
+            assert md_table(sec["Rallies"])[1] == [[str(probe.count("#rallies-table tbody tr"))]]
+        if probe.count("#we-table"):
+            assert probe.table("#we-table") == md_table(sec[WE_TITLE])
+            assert (notes[WE_TITLE] + paragraphs_of(probe, "#we-missing p") + [probe.text("#we-note")]
+                    == md_paragraphs(sec[WE_TITLE]))
+        else:
+            assert [probe.text("#we-unavailable")] == md_paragraphs(sec[WE_TITLE])
+
+    det = details_of(rep)
+    assert probe.text("#technical summary") == "Detalles técnicos"
+    assert probe.text("#report-meta") == md_paragraphs(det[""])[0]
+    for sub, table, note in (("Jugadores, partido entero", "#players-table", "#players-note"),
+                             ("Parejas, partido entero", "#teams-table", "#teams-note")):
+        assert probe.table(table) == md_table(det[sub]), sub
+        assert [probe.text(note)] == md_paragraphs(det[sub]), sub
+    zones = det["Tiempo por mitad y zona"]
+    assert md_paragraphs(zones) == [probe.text("#zones-caption")] == [ZONES_CAPTION]
+    assert probe.table("#zones-table") == md_table(zones)
+    check_play_texts(probe, rep)
+    if "Fiabilidad" in det:
+        assert md_paragraphs(det["Fiabilidad"]) == [probe.text("#reliability-note")]
+    else:
+        assert probe.count("#reliability-note") == 0
+
+
 @pytest.mark.parametrize("name", (*REPORT_NAMES, *WE_REPORT_NAMES))
 def test_sc_a1_tables_equal_markdown(probe, report_files, name):
     probe.load_report(report_files[name])
-    sec = oracle(name)
-    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
-    assert probe.text("#report-meta") == sec[""][2]
-    h2 = probe.page.evaluate('[...document.querySelectorAll("#report h2")].map(h => h.textContent)')
-    # Sin eventos el Markdown no tiene «Rallies» (la página enseña esa sección con su frase de no disponible).
-    assert h2 == ["Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE], (name, h2)
-    it = iter(h2)
-    assert all(t in it for t in sec if t), (name, [t for t in sec if t], h2)  # subsecuencia en orden
-    for title, sel in (("Jugadores", "#players-table"), ("Parejas", "#teams-table"), ("Golpes", "#shots-table"),
-                       (WE_TITLE, "#we-table")):
-        table_lines = [ln for ln in sec[title] if ln.startswith("|")]
-        if not table_lines:
-            assert probe.count(sel) == 0, (name, sel)
-            continue
-        head, rows = md_table(sec[title])
-        got_head, got_rows = probe.table(sel)
-        assert rows and head, (name, sel)
-        assert got_head == head, (name, sel)
-        assert got_rows == rows, (name, sel)
+    check_page_equals_markdown(probe, json.loads(report_text(name)))
     probe.assert_clean()
 
 
@@ -414,23 +522,23 @@ def test_sc_a1_blank_player_rows_show_dashes(probe, report_files):
     for name in ("R3", "R4"):
         probe.load_report(report_files[name])
         _, rows = probe.table("#players-table")
-        p2 = next(r for r in rows if r[0] == "P2")
+        p2 = next(r for r in rows if r[0].split()[0] == "P2")
         assert p2[2:] == ["—"] * 6, (name, p2)
+        _, got = cards(probe, ("P2",), "card-")
+        assert got[0][1:] == [NO_DATA] * 6, (name, got)  # en la parte principal, «Sin dato» y su motivo
+        assert any(t.startswith(f"{NO_DATA} de P2: ") for t in paragraphs_of(probe, "#players-missing p")), name
     probe.load_report(report_files["R6"])
-    assert any("—" in r[3:] for r in probe.table("#shots-table")[1])
+    assert any(NO_DATA in r[1:] for r in probe.table("#shots-table")[1])
     probe.assert_clean()
 
 
 @pytest.mark.parametrize("name", ("R2", "R3"))
 def test_sc_a1b_no_events_section_unavailable(probe, report_files, name):
     probe.load_report(report_files[name])
-    sec = oracle(name)
-    phrase = md_paragraphs(sec["Golpes"])[0]
-    assert phrase == "Sin eventos de pelota: golpes y rallies no disponibles."
-    assert probe.text("#shots-unavailable") == phrase
-    assert probe.text("#rallies-unavailable") == phrase
+    assert BALL_NONE in oracle(name)["Parejas"]
+    assert probe.text("#ball-none") == BALL_NONE
     assert probe.count("#shots-table") == 0 and probe.count("#shots-note") == 0
-    assert probe.count("#rallies-table") == 0
+    assert probe.count("#rallies-table") == 0 and probe.count("#we-table") == 0
     probe.assert_clean()
 
 
@@ -438,33 +546,23 @@ def test_sc_a1b_no_presence_rallies_unavailable(probe, report_files):
     probe.load_report(report_files["R5"])
     sec = oracle("R5")
     phrase = md_paragraphs(sec["Rallies"])[0]
-    assert phrase == "No disponibles: falta la presencia de pelota por fotograma."
+    assert phrase == NO_PRESENCE
     assert probe.text("#rallies-unavailable") == phrase
     assert probe.count("#rallies-table") == 0
-    assert probe.count("#shots-table") == 1 and probe.count("#shots-unavailable") == 0
+    assert probe.count("#shots-table") == 1 and probe.count("#ball-none") == 0
     probe.assert_clean()
 
 
 @pytest.mark.parametrize("name", ("R1", "R2", "R4"))
 def test_sc_a2_notes_equal_markdown(probe, report_files, name):
     probe.load_report(report_files[name])
-    sec = oracle(name)
-    players_note = md_paragraphs(sec["Jugadores"])
-    teams_note = md_paragraphs(sec["Parejas"])
-    assert len(teams_note) == 1
-    assert probe.text("#players-note") == players_note[0]
-    assert probe.text("#zones-caption") == players_note[1]
-    assert probe.text("#play-note") == players_note[2]
-    lines = probe.page.evaluate('[...document.querySelectorAll("#play-missing p")].map(p => p.textContent)')
-    assert lines == players_note[3:]
-    assert probe.text("#teams-note") == teams_note[0]
-    assert "en el suelo" in players_note[0] and "sobrestima" in teams_note[0]
-    assert "aproximada" in teams_note[0]
+    check_page_equals_markdown(probe, json.loads(report_text(name)))
+    players_note, teams_note = probe.text("#players-note"), probe.text("#teams-note")
+    assert "en el suelo" in players_note and "sobrestima" in teams_note and "aproximada" in teams_note
+    assert "en el suelo" in probe.text("#players-main-note")
+    assert "aproximada" in probe.text("#teams-main-note")
     if probe.count("#shots-note"):
-        shots_note = md_paragraphs(sec["Golpes"])
-        assert len(shots_note) == 1
-        assert probe.text("#shots-note") == shots_note[0]
-        assert "horizontal media estimada" in shots_note[0]
+        assert "horizontal media estimada" in probe.text("#shots-note")
     else:
         assert name == "R2"
     probe.assert_clean()
@@ -479,24 +577,28 @@ def test_sc_e2_winners_errors_table_and_note_equal_markdown(probe, report_files,
     assert head == ["Jugador o pareja", "Winners", "Errores"] and len(rows) == 6
     assert got_head == head and got_rows == rows, (name, got_rows, rows)
     notes = md_paragraphs(sec)
-    assert len(notes) == 1 and probe.text("#we-note") == notes[0]
+    assert paragraphs_of(probe, "#we-missing p") + [probe.text("#we-note")] == notes
+    assert len(notes) == (3 if name == "W0P2" else 1)  # W0P2: el porqué de P2 y de T1
     assert probe.count("#we-unavailable") == 0
     if name == "W0P2":
-        assert {r[0]: r[1:] for r in got_rows}["P2"] == ["—", "—"]
-        assert {r[0]: r[1:] for r in got_rows}["T1"] == ["—", "—"]
+        by_id = {r[0].split()[0]: r[1:] for r in got_rows}
+        assert by_id["P2"] == [NO_DATA, NO_DATA] and by_id["T1"] == [NO_DATA, NO_DATA]
     probe.assert_clean()
 
 
 @pytest.mark.parametrize(
     ("name", "phrase"),
-    [("R2", WE_UNAVAILABLE["no_ball_events"]), ("R1", WE_UNAVAILABLE["no_sides"]),
+    [("R2", BALL_NONE), ("R1", WE_UNAVAILABLE["no_sides"]),
      ("R5", WE_UNAVAILABLE["no_ball_presence"]), ("W10", WE_SCHEMA_10)],
 )
 def test_sc_e2_winners_errors_unavailable_phrase(probe, report_files, name, phrase):
     probe.load_report(report_files[name])
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
-    assert md_paragraphs(oracle(name)[WE_TITLE]) == [phrase]
-    assert probe.text("#we-unavailable") == phrase
+    if phrase == BALL_NONE:  # sin pelota no hay sección de winners: una sola frase para todo
+        assert probe.text("#ball-none") == phrase and probe.count("#we-unavailable") == 0
+    else:
+        assert md_paragraphs(oracle(name)[WE_TITLE]) == [phrase]
+        assert probe.text("#we-unavailable") == phrase
     assert probe.count("#we-table") == 0 and probe.count("#we-note") == 0
     probe.assert_clean()
 
@@ -687,8 +789,7 @@ def test_sc_c2_schema_version(probe, report_files, tmp_path):
     probe.load_report(write_text(tmp_path, "v17.json", json.dumps(doc)))
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
     assert not probe.page.locator("#error").is_visible()
-    head, rows = md_table(oracle("R1")["Jugadores"])
-    assert probe.table("#players-table") == (head, rows)
+    assert probe.table("#players-table") == whole_players("R1")
     probe.assert_clean()
 
 
@@ -752,8 +853,7 @@ def test_sc_c4_error_clears_previous_report_and_recovers(probe, report_files, vi
     probe.load_report(report_files["R2"])
     assert not probe.page.locator("#error").is_visible()
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
-    head, rows = md_table(oracle("R2")["Jugadores"])
-    assert probe.table("#players-table") == (head, rows)
+    assert probe.table("#players-table") == whole_players("R2")
     probe.assert_clean()
 
 
@@ -775,7 +875,7 @@ def f1(v: float) -> str:
 def test_sc1b_zones_table_equals_markdown_and_json(probe, report_files, name):
     probe.load_report(report_files[name])
     assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
-    head, rows = md_table(oracle(name)["Jugadores"], 1)
+    head, rows = md_table(details_of(json.loads(report_text(name)))["Tiempo por mitad y zona"])
     got_head, got_rows = probe.table("#zones-table")
     assert head == list(ZONES_HEADER) and got_head == head
     assert got_rows == rows and len(rows) == 4
@@ -784,7 +884,7 @@ def test_sc1b_zones_table_equals_markdown_and_json(probe, report_files, name):
     for pid, row in zip(PIDS, got_rows, strict=True):
         occ = rep["players"][pid]["occupancy"]
         want = ["—"] * 6 if occ is None else [f1(occ["zones_s"][s][z]) for s, z in ZONES_KEYS]
-        assert row == [pid, *want], (name, pid)
+        assert row[0].split()[0] == pid and row[1:] == want, (name, pid)
     probe.assert_clean()
 
 
@@ -1091,17 +1191,17 @@ def test_sc5c_all_zero_has_no_scale(probe, tmp_path):
 
 def play_oracle(rep: dict) -> tuple[str, list, list[str]]:
     """Del Markdown del mismo informe: nota de juego, filas de la tabla y líneas de jugadores sin mapa."""
-    sec = md_sections(report_markdown(rep))["Jugadores"]
-    after = sec[sec.index(ZONES_CAPTION) + 1:]
-    paragraphs = md_paragraphs(after)
-    rows = md_table(after, 1)[1] if sum(ln.startswith("| Jugador ") for ln in after) > 1 else []
-    return paragraphs[0], rows, paragraphs[1:]
+    lines = details_of(rep)["Tiempo de juego"]
+    paragraphs = md_paragraphs(lines)
+    rows = md_table(lines)[1] if any(ln.startswith("|") for ln in lines) else []
+    return paragraphs[0], rows, [p.removeprefix("- ") for p in paragraphs[1:]]
 
 
 def check_play_texts(probe: Probe, rep: dict):
     note, rows, missing = play_oracle(rep)
     assert probe.text("#zones-caption") == ZONES_CAPTION
-    assert probe.text("#play-note") == note
+    old = rep["schema_version"] in ("1.0", "1.1")
+    assert probe.text("#play-old" if old else "#play-note") == note
     if rows:
         head, got = probe.table("#play-table")
         assert head == list(PLAY_HEADER) and got == rows and len(got) == 4
@@ -1127,8 +1227,8 @@ def test_sc12_play_texts_and_legend_equal_markdown(probe, report_files, tmp_path
         """[...document.querySelectorAll(
              "#zones-caption, #zones-table, #play-note, #play-table, #heatmap-legend, #heatmap-note, #heatmaps")]
              .map(e => e.id)""")
-    assert order == ["zones-caption", "zones-table", "play-note", "play-table", "heatmap-legend", "heatmap-note",
-                     "heatmaps"]
+    assert order == ["heatmaps", "heatmap-legend", "heatmap-note", "zones-caption", "zones-table", "play-note",
+                     "play-table"]
     probe.assert_clean()
 
 
@@ -1161,12 +1261,9 @@ def test_sc14_old_schemas_keep_their_tables_and_ask_to_generate_again(probe, rep
     assert probe.count(".heatmap-cell") == 0 and probe.count(".court") == 0 and probe.count(".heatmap") == 0
     assert probe.count("#heatmap-legend") == 0 and probe.count("#play-note") == 0
     assert probe.count("#play-table") == 0
-    sec = oracle(name)
-    assert PLAY_OLD_SCHEMA in md_paragraphs(sec["Jugadores"])
-    for title, selector, k in (("Jugadores", "#players-table", 0), ("Jugadores", "#zones-table", 1),
-                               ("Parejas", "#teams-table", 0), ("Golpes", "#shots-table", 0)):
-        head, rows = md_table(sec[title], k)
-        assert probe.table(selector) == (head, rows), (name, selector)
+    rep = json.loads(report_text(name))
+    assert PLAY_OLD_SCHEMA in md_paragraphs(details_of(rep)["Tiempo de juego"])
+    check_page_equals_markdown(probe, rep)
     probe.assert_clean()
 
 
@@ -1365,4 +1462,262 @@ def test_sc21_lines_do_not_capture_the_pointer(probe, tmp_path):
                                      title: e.title, fig: e.closest("figure").id}; }""", [px, py])
         assert got == {"cls": "heatmap-cell", "ix": str(ix), "iy": str(iy), "s": "50", "title": f2s(50.0),
                        "fig": "heatmap-P2"}, got
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-308: ámbito, avisos, marcas, nombres, móvil y aspecto
+# --------------------------------------------------------------------------------------------------------------
+
+IDENTIFIERS = re.compile(r"(?<![A-Za-z0-9_])(?:P[1-4]|T[12])(?![A-Za-z0-9_])")
+VETOED = ("esquema", "fotograma", "fps", "casco convexo", "puerta de parada", "punto de apoyo", "suavizado",
+          "interpolado", "percentil", "homografía", "píxel", "parámetro", "tracker", "json")
+VIEWPORTS = ((360, 740), (390, 844), (1280, 800))
+
+
+def main_texts(probe: Probe) -> str:
+    """Texto visible con lo técnico cerrado, más los `title` y `aria-label` de fuera de lo plegado."""
+    return probe.page.evaluate(
+        """() => {
+             const attrs = [...document.querySelectorAll("[title], [aria-label]")]
+               .filter(e => !e.closest("#technical"))
+               .map(e => (e.getAttribute("title") || "") + " " + (e.getAttribute("aria-label") || ""));
+             return document.body.innerText + " " + attrs.join(" ");
+           }""")
+
+
+def load_case(probe: Probe, tmp_path: Path, case: str, named: str) -> dict:
+    raw = view_report(case, named)
+    probe.load_report(write_text(tmp_path, f"{named}.json", raw))
+    return json.loads(raw)
+
+
+@pytest.mark.parametrize("named", ["short", "long", "none"])
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t308_page_equals_markdown_in_every_case(probe, tmp_path, case, named):
+    rep = load_case(probe, tmp_path, case, named)
+    md = report_markdown(rep)
+    if named == "long":  # el Markdown lleva barras delante de los signos; la página enseña el nombre tal cual
+        labels = [probe.text(f"#card-{p} h3 .name") for p in PIDS]
+        assert labels == [LONG_NAMES[p] for p in PIDS]
+        assert all(escape_name(n) in md for n in labels)
+    else:
+        check_page_equals_markdown(probe, rep)
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", ["marks", "mezcla", "perdido", "marks sin pelota"])
+def test_t308_sc11_no_identifiers_with_names(probe, tmp_path, case):
+    load_case(probe, tmp_path, case, "short")
+    shown = main_texts(probe)
+    assert not IDENTIFIERS.search(shown), IDENTIFIERS.findall(shown)
+    assert all(n in shown for n in NAMES.values()) and "Ana y Bea" in shown and "Carla y Dani" in shown
+    aria = probe.page.evaluate('[...document.querySelectorAll(".court")].map(c => c.getAttribute("aria-label"))')
+    assert aria == [f"Mapa de calor de juego de {NAMES[p]}" for p in PIDS][:len(aria)]
+    probe.assert_clean()
+
+
+def test_t308_sc15_report_1_2_opens_and_says_what_it_lacks(probe, tmp_path):
+    rep = to_v12(json.loads(report_text("W0")))
+    probe.load_report(write_text(tmp_path, "v12.json", json.dumps(rep)))
+    check_page_equals_markdown(probe, rep)
+    warnings = paragraphs_of(probe, "#warnings p")
+    assert warnings[0].startswith("Este informe es de una versión anterior: no trae ")
+    assert probe.count(".court") == 4
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", [
+    ("nombre repetido", lambda d: _set(d, "/names/P2", "Ana"), "/names/P2"),
+    ("nombre vacío", lambda d: _set(d, "/names/P1", ""), "/names/P1"),
+    ("nombre con barra", lambda d: _set(d, "/names/P3", "a|b"), "/names/P3"),
+    ("nombre con U+FEFF", lambda d: _set(d, "/names/P4", "\ufeffDani"), "/names/P4"),
+    ("nombre con sustituto", lambda d: _set(d, "/names/P4", "Da\udcffni"), "/names/P4"),
+    ("sin names", lambda d: delete_pointer(d, "/names"), "/names"),
+    ("sin reliability", lambda d: delete_pointer(d, "/reliability"), "/reliability"),
+    ("low no booleano", lambda d: _set(d, "/reliability/play/players/P1/low", "no"),
+     "/reliability/play/players/P1/low"),
+    ("sin params", lambda d: delete_pointer(d, "/meta/params/reliability"), "/meta/params/reliability"),
+    ("sin juego de pareja", lambda d: delete_pointer(d, "/teams/T1/play"), "/teams/T1/play"),
+    ("null sin motivo", lambda d: _set(d, "/players/P1/play/movement", None), "/players/P1/play/movement"),
+], ids=lambda c: c[0])
+def test_t308_invalid_1_3_report_is_an_error(probe, tmp_path, case):
+    _, mutate, needle = case
+    doc = json.loads(view_report("marks", "short"))
+    mutate(doc)
+    probe.load_report(write_text(tmp_path, "bad.json", json.dumps(doc)))
+    assert_error_state(probe, needle)
+    probe.assert_clean()
+
+
+def test_t308_pair_never_together_says_no_data_in_transitions(probe, tmp_path):
+    raw = never_together_report()
+    probe.load_report(write_text(tmp_path, "apart.json", raw))
+    check_page_equals_markdown(probe, json.loads(raw))
+    assert probe.page.locator("#team-T1 dd").all_text_contents()[-1] == NO_DATA
+    probe.assert_clean()
+
+
+def test_t308_pair_never_together_in_the_whole_match_has_a_dash_in_transitions(probe, tmp_path):
+    doc = json.loads(never_together_report())
+    positioning = doc["teams"]["T1"]["positioning"]
+    positioning["pct"] = dict.fromkeys(positioning["pct"])
+    positioning["time_s"], positioning["transitions"] = dict.fromkeys(positioning["time_s"], 0.0), []
+    doc["missing"] = sorted(
+        [*doc["missing"], *({"path": f"/teams/T1/positioning/pct/{s}", "reason": "no_pair_data"}
+                            for s in ("attack", "mixed", "defense"))], key=lambda e: e["path"])
+    probe.load_report(write_text(tmp_path, "never.json", json.dumps(doc)))
+    check_page_equals_markdown(probe, doc)
+    _, rows = probe.table("#teams-table")
+    assert rows[0][-1] == "—" and rows[1][-1].isdigit()
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("decimals", [28, 60])
+def test_t308_a_name_that_looks_like_a_long_number_wraps(probe, tmp_path, decimals):
+    name = "1," + "1" * decimals
+    doc = json.loads(view_report("marks", "short"))
+    doc["names"]["P1"] = name
+    probe.page.set_viewport_size({"width": 360, "height": 740})
+    probe.load_report(write_text(tmp_path, "num.json", json.dumps(doc)))
+    probe.page.evaluate("document.getElementById('technical').open = true")
+    cells = probe.page.evaluate(
+        """n => [...document.querySelectorAll("td, dd")].filter(c => c.textContent === n)
+                  .map(c => c.classList.contains("num"))""", name)
+    assert probe.page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    assert cells and not any(cells), cells
+    # ninguna cifra del informe lleva más decimales que los que `keepWhole` deja sin partir
+    assert max(*DECIMALS.values(), rv.PCT_DECIMALS) <= 3
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize(("events", "sides"), [("none", True), ("all", False)])
+def test_t308_sc4b_page_with_marks(probe, tmp_path, events, sides):
+    raw = marks_report(events, sides)
+    probe.load_report(write_text(tmp_path, "marks.json", raw))
+    check_page_equals_markdown(probe, json.loads(raw))
+    assert (probe.count("#ball-whole"), probe.count("#winners-not-marks")) == (1, int(sides))
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("name", ["x{no_position_pct}y", "x{pareja}y", "x{nombre}y"])
+def test_t308_a_name_with_a_placeholder_is_not_replaced(probe, tmp_path, name):
+    doc = json.loads(view_report("perdido", "short"))
+    doc["names"]["P1"] = name
+    probe.load_report(write_text(tmp_path, "ph.json", json.dumps(doc)))
+    shown = paragraphs_of(probe, "#warnings p")
+    assert shown == list(rv.view(doc).warnings)  # sin las barras del Markdown
+    assert any(f"{name} durante el " in w and f"de la pareja {name} y Bea son" in w for w in shown)
+    probe.assert_clean()
+
+
+CHECK_LAYOUT_JS = r"""
+() => {
+  const out = {clipped: [], covered: [], small: [], faint: [], low: [], split: []};
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const cell = n.parentElement.closest("td, dd");
+    if (!cell || !n.parentElement.checkVisibility() || !/^-?\d+(,\d+)?$/.test(n.textContent)) continue;
+    const digits = document.createRange();
+    digits.selectNodeContents(n);
+    if (new Set([...digits.getClientRects()].map(r => Math.round(r.top))).size > 1) out.split.push(n.textContent);
+  }
+  const root = document.documentElement;
+  out.wide = root.scrollWidth - root.clientWidth;
+  const lum = c => {
+    const [r, g, b] = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const parse = s => s.match(/[\d.]+/g).map(Number);
+  const background = e => {
+    for (; e; e = e.parentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c.length < 4 || c[3] === 1) return c.slice(0, 3);
+    }
+    return [255, 255, 255];
+  };
+  for (const e of document.querySelectorAll("body *")) {
+    const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim() !== "");
+    if (!own || !e.checkVisibility() || e.closest("thead")) continue;
+    const name = e.tagName + " " + e.textContent.slice(0, 30);
+    const style = getComputedStyle(e);
+    if (parseFloat(style.fontSize) < 14) out.small.push(name);
+    const a = lum(parse(style.color).slice(0, 3)), b = lum(background(e));
+    if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5) out.faint.push(name);
+    e.scrollIntoView({block: "center"});
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    for (const r of range.getClientRects()) {
+      if (r.left < -0.5 || r.right > root.clientWidth + 0.5) out.clipped.push(name);
+    }
+    const first = range.getClientRects()[0];
+    if (first) {
+      const top = document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2);
+      if (!top || !(e === top || e.contains(top) || top.contains(e))) out.covered.push(name);
+    }
+  }
+  for (const c of document.querySelectorAll('input[type="file"], summary, #rallies-table tbody tr')) {
+    if (c.checkVisibility() && c.getBoundingClientRect().height < 44) out.low.push(c.tagName + " " + c.id);
+  }
+  out.courts = [...document.querySelectorAll(".court")].map(c => {
+    const r = c.getBoundingClientRect();
+    return [r.width, r.height, r.left, r.right - root.clientWidth];
+  });
+  return out;
+}
+"""
+
+
+@pytest.mark.parametrize("case", ["marks", "mezcla", "marks sin pelota"])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size", VIEWPORTS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_t308_sc13_fits_the_screen(probe, tmp_path, size, scheme, case):
+    probe.page.set_viewport_size({"width": size[0], "height": size[1]})
+    probe.page.emulate_media(color_scheme=scheme)
+    load_case(probe, tmp_path, case, "long")
+    for opened in (False, True):
+        probe.page.evaluate("o => { document.getElementById('technical').open = o; }", opened)
+        got = probe.page.evaluate(CHECK_LAYOUT_JS)
+        assert got["wide"] <= 0, (opened, got["wide"])
+        for key in ("clipped", "covered", "small", "faint", "low", "split"):
+            assert got[key] == [], (opened, key, got[key][:5])
+        assert len(got["courts"]) == 4
+        for width, height, left, past in got["courts"]:
+            assert abs(width - NX * 8) <= 1 and abs(height - 2 * width) <= 1 and left >= 0 and past <= 0
+    body = probe.page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert (luminance(rgb(body)) < 0.1) == (scheme == "dark"), body
+    per_row = probe.page.evaluate(
+        """() => { const tops = [...document.querySelectorAll("#heatmaps .card")]
+                     .map(c => Math.round(c.getBoundingClientRect().top));
+                   return tops.filter(t => t === tops[0]).length; }""")
+    assert per_row == (2 if size[0] >= 700 else 1)
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", ["marks", "mezcla", "perdido sin puntos", "marks sin pelota", "serves"])
+def test_t308_sc16_readable_on_a_phone(probe, tmp_path, case):
+    probe.page.set_viewport_size({"width": 390, "height": 844})
+    assert not probe.page.locator("#video").is_visible()  # no ocupa sitio hasta que se elige uno
+    load_case(probe, tmp_path, case, "short")
+    pairs = probe.page.evaluate(
+        """[...document.querySelectorAll(".card dl div")]
+             .map(d => [d.querySelector("dt").textContent, d.querySelector("dd").textContent])""")
+    assert len(pairs) == 4 * 6 + 2 * 6
+    for label, value in pairs:
+        assert value and (label.endswith(")") or label == "Transiciones"), (label, value)
+    shown = main_texts(probe).lower()
+    assert [w for w in VETOED if re.search(rf"(?<![a-záéíóúñ]){w}", shown)] == []
+    assert probe.page.evaluate("document.getElementById('technical').open") is False
+    assert probe.page.evaluate("document.getElementById('report').lastElementChild.id") == "technical"
+    order = probe.page.evaluate(
+        """[...document.querySelectorAll("#heatmaps .card, #teams-cards, #ball-none, #shots-table")]
+             .map(e => e.id)""")
+    assert order[:5] == [f"card-{p}" for p in PIDS] + ["teams-cards"] and len(order) == 6
+    probe.assert_clean()
+
+
+def test_t308_video_shows_once_chosen(probe, video):
+    assert not probe.page.locator("#video").is_visible()
+    probe.load_video(video.path)
+    assert probe.page.locator("#video").is_visible()
     probe.assert_clean()

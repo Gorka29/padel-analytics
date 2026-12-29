@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 
 from padel.analytics.play_map import PlayPoints
-from padel.analytics.report import match_report, report_json
+from padel.analytics.report import check_player_names, match_report, report_json
 from padel.analytics.report_md import report_markdown
 from padel.analytics.serve_points import ServePointParams, ServePointsResult, points_from_serves
 from padel.analytics.serves import (
@@ -56,6 +56,7 @@ from padel.tracking.ball_events import EventParams
 from padel.tracking.lens_input import LensLosses, prepare
 from padel.tracking.players import PlayerTrack, PlayerTracker, track_players
 from padel.tracking.smoothing import SmoothedTrack, smooth_tracks, smooth_trajectory
+from padel.types import PLAYER_IDS
 
 PARAMS_KIND = "padel.analyze_params"
 PARAMS_FORMAT_VERSION = 1
@@ -254,12 +255,13 @@ class ChainResult:
 
 def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[str, Any],
               points_from: str = "rallies", points_params: PointsParams | None = None,
-              play_marks: Sequence[tuple[float, float]] | None = None) -> ChainResult:
+              play_marks: Sequence[tuple[float, float]] | None = None,
+              names: Mapping[str, str] | None = None) -> ChainResult:
     """La cadena declarada (pasos 3–8 del diseño) con los parámetros `params` (ver `default_params`).
 
     Con `points_from="serves"` (T-301) los puntos del informe salen de los saques (`points_from_serves`) y no de
     T-026; todo lo demás es igual. `play_marks` (T-305) son los intervalos `(inicio, fin)` de las marcas del usuario:
-    mandan sólo en el tiempo de juego del mapa.
+    mandan sólo en el tiempo de juego del mapa. `names` (T-308, P-id -> nombre) va sólo al informe.
 
     No captura excepciones: `ValueError` con la causa si hay < 2 fotogramas, `t` no creciente, un módulo rechaza el
     dato o no hay datos de saques; `InputMismatchError` si la resolución de la calibración no es la de las
@@ -307,7 +309,7 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
         play = PlayPoints("serves", tuple((p.start, p.end) for p in points))
     if play_marks is not None:
         play = PlayPoints("marks", tuple(play_marks))
-    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points, play=play)
+    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points, play=play, names=names)
     return ChainResult(report=report, track=track, sm=sm, events=events, sides=sides, losses=prep.losses,
                        n_ball_frames=int(seen.sum()), serves=serves, serve_points=serve_points)
 
@@ -444,12 +446,20 @@ def _load_play_marks(path: str | Path, t: np.ndarray) -> tuple[list[tuple[float,
 
 def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[str, Any] | None = None,
                   points_from: str = "rallies", points_params: str | Path | None = None,
-                  play_marks: str | Path | None = None) -> AnalyzeOutput:
+                  play_marks: str | Path | None = None, names: Sequence[str] | None = None) -> AnalyzeOutput:
     """Lee los dos ficheros, encadena y devuelve los textos (no escribe): los tres de siempre y, con
     `points_from="serves"`, `serve_points.json`. `points_params` es la ruta del JSON de `--points-params` y
-    `play_marks` la del fichero de `--play-marks`.
+    `play_marks` la del fichero de `--play-marks`. `names` son los cuatro nombres de `--names`, en orden P1–P4: se
+    comprueban antes de leer nada, van a `report.json` y `report.md` y no a `analyze_params.json`.
     `AnalyzeError` con el fichero culpable y la causa en cualquier fallo de entrada o de análisis."""
     det_name, calib_name = str(det_path), str(calib_path)
+    who = None
+    if names is not None:
+        try:
+            who = check_player_names(dict(zip(PLAYER_IDS, names, strict=True)))
+        except ValueError as e:
+            # `check_player_names` ya empieza por «nombres: »: aquí el prefijo es la opción
+            raise AnalyzeError(("--names",), str(e).removeprefix("nombres: ")) from e
     pp = None
     if points_from == "serves":
         pp = PointsParams() if points_params is None else _load_points_params(points_params)
@@ -478,7 +488,7 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            result = run_chain(cols, calib, p, points_from, pp, intervals)
+            result = run_chain(cols, calib, p, points_from, pp, intervals, who)
         except InputMismatchError as e:
             raise AnalyzeError((det_name, calib_name), str(e)) from e
         except ValueError as e:

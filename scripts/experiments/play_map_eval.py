@@ -52,20 +52,36 @@ def dump(out: Path, src: Path) -> int:
     return 0
 
 
-def _is_new(path: str) -> bool:
+def _is_new(path: str, t305: bool) -> bool:
+    """¿Es una ruta que añade T-308 (esquema 1.3) o, con `t305`, también T-305 (1.2)?"""
     parts = path.split("/")[1:]
-    return (parts[0] == "play" or parts[:3] == ["meta", "params", "play"]
-            or (parts[0] == "players" and len(parts) > 2 and parts[2] == "play"))
+    if parts[0] in ("names", "reliability") or parts[:3] == ["meta", "params", "reliability"]:
+        return True
+    if parts[0] == "teams" and len(parts) > 2 and parts[2] == "play":
+        return True
+    player = parts[0] == "players" and len(parts) > 2 and parts[2] == "play"
+    if player and len(parts) > 3 and parts[3] in ("movement", "zone_pct"):
+        return True
+    return t305 and (parts[0] == "play" or parts[:3] == ["meta", "params", "play"] or player)
 
 
-def _strip(rep: dict) -> str:
+def _strip(rep: dict, t305: bool) -> str:
     """El informe sin las rutas nuevas, sus entradas de `missing` ni la versión, como texto canónico."""
     rep.pop("schema_version")
-    rep.pop("play", None)
-    rep["meta"]["params"].pop("play", None)
+    for key in ("names", "reliability"):
+        rep.pop(key, None)
+    rep["meta"]["params"].pop("reliability", None)
+    for t in rep["teams"].values():
+        t.pop("play", None)
     for p in rep["players"].values():
-        p.pop("play", None)
-    rep["missing"] = [e for e in rep["missing"] if not _is_new(e["path"])]
+        for key in ("movement", "zone_pct"):
+            (p.get("play") or {}).pop(key, None)
+    if t305:  # la referencia es anterior al mapa de juego
+        rep.pop("play", None)
+        rep["meta"]["params"].pop("play", None)
+        for p in rep["players"].values():
+            p.pop("play", None)
+    rep["missing"] = [e for e in rep["missing"] if not _is_new(e["path"], t305)]
     return json.dumps(rep, sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
@@ -81,12 +97,16 @@ def compare(before: Path, after: Path) -> int:
         a = json.loads((before / f"m{m}.report.json").read_text(encoding="utf-8"))
         b = json.loads((after / f"m{m}.report.json").read_text(encoding="utf-8"))
         versions = (a["schema_version"], b["schema_version"])
-        json_ok = _strip(a) == _strip(b)
-        lost = _lost_lines((before / f"m{m}.report.md").read_text(encoding="utf-8"),
-                           (after / f"m{m}.report.md").read_text(encoding="utf-8"))
+        t305 = versions[0] in ("1.0", "1.1")
+        json_ok = _strip(a, t305) == _strip(b, t305)
+        lost, md = [], "no se compara (T-308 cambia la estructura del Markdown)"
+        if versions[1] != "1.3":
+            lost = _lost_lines((before / f"m{m}.report.md").read_text(encoding="utf-8"),
+                               (after / f"m{m}.report.md").read_text(encoding="utf-8"))
+            md = f"líneas perdidas: {len(lost)}"
         same += json_ok and not lost
         print(f"partido {m}: esquema {versions[0]} -> {versions[1]}; JSON {'idéntico' if json_ok else 'DISTINTO'}; "
-              f"líneas de Markdown perdidas: {len(lost)}")
+              f"Markdown: {md}")
     print(f"{same}/{len(DUMP_MATCHES)} idénticos")
     return 0 if same == len(DUMP_MATCHES) else 1
 

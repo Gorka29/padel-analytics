@@ -234,7 +234,7 @@ def test_sc5_t267_report_1_0_still_enters_the_profile():
     ms = [MatchInput("m0", json.dumps(old).encode(), NAMES)]
     new = [MatchInput("m0", report_bytes(0), NAMES)]
     a, b = player_profiles(ms), player_profiles(new)
-    assert a["matches"][0]["report_schema_version"] == "1.0" and b["matches"][0]["report_schema_version"] == "1.2"
+    assert a["matches"][0]["report_schema_version"] == "1.0" and b["matches"][0]["report_schema_version"] == "1.3"
     assert {k: v for k, v in a.items() if k != "matches"} == {k: v for k, v in b.items() if k != "matches"}
 
 

@@ -25,7 +25,8 @@
       "gate_speed": 2,
       "min_dwell_s": 2,
       "zones_s": 1,
-      "play_s": 1
+      "play_s": 1,
+      "reliability_limit": 0
     },
     "PLAYER_HEADER": ["Jugador", "Pareja", "Distancia (m)", "Vel. media en el suelo (m/s)",
       "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
@@ -45,11 +46,11 @@
       "serves": "saques detectados",
       "marks": "marcas del usuario"
     },
-    "PLAY_AUTO": "Los puntos son automáticos y pueden faltar o sobrar.",
+    "PLAY_AUTO": "Los puntos se han detectado automáticamente: faltan puntos y se cuelan pausas, así que los totales pueden quedarse cortos o pasarse.",
     "PLAY_UNAVAILABLE": {
-      "player_absent": "No disponible: el jugador no tiene ningún fotograma con posición en el partido.",
+      "player_absent": "No disponible: no se ha localizado al jugador en ningún momento del partido.",
       "no_ball_events": "No disponible: sin eventos de pelota.",
-      "no_ball_presence": "No disponible: falta la presencia de pelota por fotograma.",
+      "no_ball_presence": "No disponible: no se sabe en qué momentos se ve la pelota.",
       "no_sides": "No disponible: no se indicó qué pareja ocupa cada mitad de la pista.",
       "no_points": "No disponible: no hay ningún punto.",
       "no_play_position": "No disponible: el jugador no tiene ninguna posición dentro de los puntos."
@@ -57,8 +58,8 @@
     "PLAY_HEADER": ["Jugador", "Juego en red (s)", "Juego en transición (s)", "Juego en fondo (s)",
       "Dentro de los puntos (s)", "Fuera de los puntos (s)"],
     "PLAY_OLD_SCHEMA": "Mapa de juego no disponible: este informe no trae el tiempo de juego; vuelve a generarlo con padel analyze.",
-    "NO_EVENTS": "Sin eventos de pelota: golpes y rallies no disponibles.",
-    "NO_PRESENCE": "No disponibles: falta la presencia de pelota por fotograma.",
+    "BALL_NONE": "Sin datos de la pelota: no hay golpes, rallies ni winners.",
+    "NO_PRESENCE": "No disponibles: no se sabe en qué momentos se ve la pelota.",
     "WE_TITLE": "Winners y errores",
     "WE_HEADER": ["Jugador o pareja", "Winners", "Errores"],
     "UNATTRIBUTED_LABELS": [
@@ -72,10 +73,31 @@
     "WE_NOTE_TAIL": "Winner: el punto acaba en doble bote tras el último golpe del jugador; error: su último golpe acaba en la red, fuera o en la pared del campo rival sin botar. No se distingue error forzado de no forzado; los puntos sin atribuir no suman a nadie y cada pareja suma sus dos jugadores.",
     "WE_UNAVAILABLE": {
       "no_ball_events": "No disponibles: sin eventos de pelota.",
-      "no_ball_presence": "No disponibles: falta la presencia de pelota por fotograma.",
+      "no_ball_presence": "No disponibles: no se sabe en qué momentos se ve la pelota.",
       "no_sides": "No disponibles: no se indicó qué pareja ocupa cada mitad de la pista."
     },
-    "WE_SCHEMA_10": "No disponibles: el informe es de esquema 1.0, anterior a winners y errores."
+    "WE_SCHEMA_10": "No disponibles: el informe es de una versión anterior a los winners y errores.",
+    "SCOPE_PLAY": "Cifras de sólo juego: cuenta lo que pasa dentro de los puntos.",
+    "SCOPE_WHOLE": "Cifras del partido entero: incluyen las pausas entre puntos.",
+    "MIXED": "Las dos parejas salen mezcladas durante el {mixed_pct} % del tiempo: los datos de los cuatro jugadores son poco fiables y no se dan cifras de pareja.",
+    "LOW": "No se sabe dónde está {nombre} durante el {no_position_pct} % del tiempo: sus datos y los de la pareja {pareja} son poco fiables.",
+    "BALL_WHOLE": "Golpes y rallies cuentan todo el vídeo, no sólo los puntos.",
+    "WINNERS_NOT_MARKS": "Los puntos detectados, los winners y los errores salen de la detección automática, no de las marcas del usuario: el número de puntos puede no coincidir.",
+    "OLD_REPORT": "Este informe es de una versión anterior: no trae {lista}. Vuelve a generarlo.",
+    "OLD_LISTS": {"1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni los winners y errores", "1.1": "los nombres, las cifras de sólo juego, la fiabilidad ni el mapa de juego", "1.2": "los nombres, las cifras de sólo juego ni la fiabilidad"},
+    "UNRELIABLE": "Poco fiable",
+    "NOT_RELIABLE": "No fiable",
+    "NO_DATA": "Sin dato",
+    "PCT_DECIMALS": 1,
+    "NO_DATA_PHRASES": {"player_absent": "no se le ha localizado en ningún momento", "no_points": "no hay ningún punto", "no_play_position": "no se le ha localizado dentro de los puntos", "no_time": "no se le ha localizado el tiempo suficiente", "no_moving_samples": "no se le ha visto en movimiento el tiempo suficiente", "no_shot_speed": "ningún golpe suyo permite estimar la velocidad", "no_ball_events": "no hay datos de la pelota"},
+    "TEAM_NO_DATA_PHRASES": {"player_absent": "a uno de los dos no se le ha localizado en ningún momento", "no_points": "no hay ningún punto", "no_play_position": "a uno de los dos no se le ha localizado dentro de los puntos", "no_time": "no se le ha localizado el tiempo suficiente", "no_moving_samples": "no se le ha visto en movimiento el tiempo suficiente", "no_shot_speed": "ningún golpe suyo permite estimar la velocidad", "no_ball_events": "no hay datos de la pelota", "no_common_frames": "los dos nunca están localizados a la vez", "no_pair_data": "los dos nunca están localizados a la vez"},
+    "MAIN_PLAYER_HEADER": ["Jugador", "Distancia (m)", "Vel. media en el suelo (m/s)", "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
+    "MAIN_TEAM_HEADER": ["Pareja", "Separación media (m)", "Cobertura aprox. (m²)", "Ataque (%)", "Mixto (%)", "Defensa (%)", "Transiciones"],
+    "PLAYERS_NOTE": "Distancia y velocidades en el suelo, estimadas. Red, transición y fondo: % del tiempo localizado en cada zona.",
+    "TEAMS_NOTE": "Cobertura aproximada: la zona que ha cubierto la pareja; suele salir algo mayor que la real. Ataque, mixto y defensa: % del tiempo con los dos localizados.",
+    "SHOTS_NOTE": "Velocidad de la pelota: horizontal media estimada entre el golpe y el evento siguiente (bote, pared o golpe); no es velocidad de salida ni 3D.",
+    "BLIND_SPOTS": "No se ven un reparto de tres contra uno, dos compañeros cambiados entre sí ni las dos parejas enteras cambiadas: en esos casos los nombres saldrían cambiados sin aviso.",
+    "DETAILS_TITLE": "Detalles técnicos"
   };
   // </md-constants>
 
@@ -107,6 +129,10 @@
   // </map-constants>
 
   const ZONES = ["net", "transition", "defense"];
+  const POSITIONS = ["attack", "mixed", "defense"];
+  const PIDS = ["P1", "P2", "P3", "P4"];
+  const TIDS = ["T1", "T2"];
+  const TEAM_MEMBERS = { T1: ["P1", "P2"], T2: ["P3", "P4"] };
   const RALLY_HEADER = ["#", "Inicio (s)", "Fin (s)", "Golpes"];
   const VERSION_RE = /^1\.(0|[1-9][0-9]*)$/;
   const MAX_ABS = 1e21;
@@ -172,7 +198,8 @@
   class ReportError extends Error {}
 
   function typeName(t) {
-    return { object: "objeto", array: "array", string: "cadena", number: "número", integer: "entero" }[t] || t;
+    return { object: "objeto", array: "array", string: "cadena", number: "número", integer: "entero",
+      boolean: "booleano" }[t] || t;
   }
 
   function isObject(x) {
@@ -184,6 +211,7 @@
       case "object": return isObject(x);
       case "array": return Array.isArray(x);
       case "string": return typeof x === "string";
+      case "boolean": return typeof x === "boolean";
       case "number": return typeof x === "number" && Number.isFinite(x);
       case "integer": return typeof x === "number" && Number.isInteger(x);
       default: return false;
@@ -334,6 +362,11 @@
       validatePlay(report, missing);
     }
 
+    // Nombres, cifras de sólo juego y fiabilidad (T-308): desde el esquema 1.3.
+    if (!isOld(report)) {
+      validateNamesAndReliability(report, missing);
+    }
+
     // Winners y errores (T-276): el esquema 1.0 no los tiene; en 1.x se lee sólo lo que se enseña.
     if (sv !== "1.0") {
       const points = need(report, "", "points", "object|null");
@@ -461,6 +494,95 @@
     }
   }
 
+  function isOld(report) {
+    return Object.prototype.hasOwnProperty.call(MD.OLD_LISTS, report.schema_version);
+  }
+
+  function validateNames(names) {
+    const seen = [];
+    for (const pid of PIDS) {
+      const name = need(names, "/names", pid, "string");
+      if (name === "" || name !== name.trim() || /[\u0000-\u001f\u007f-\u009f|]/.test(name) ||
+          /\p{Cs}/u.test(name) || seen.indexOf(name) >= 0) {
+        throw new ReportError("Nombre no válido en /names/" + pid + ".");
+      }
+      seen.push(name);
+    }
+  }
+
+  function validateFigures(node, ptr, partners) {
+    if (partners) {
+      const pa = need(node, ptr, "partners", "object|null");
+      if (pa !== null) {
+        const sep = need(pa, ptr + "/partners", "separation", "object");
+        need(sep, ptr + "/partners/separation", "mean_m", "number|null");
+        need(pa, ptr + "/partners", "area_m2", "number|null");
+      }
+      const po = need(node, ptr, "positioning", "object|null");
+      if (po !== null) {
+        const pct = need(po, ptr + "/positioning", "pct", "object");
+        for (const s of ["attack", "mixed", "defense"]) {
+          need(pct, ptr + "/positioning/pct", s, "number|null");
+        }
+        need(po, ptr + "/positioning", "transitions", "array|null");
+      }
+      return;
+    }
+    const mv = need(node, ptr, "movement", "object|null");
+    if (mv !== null) {
+      for (const k of ["distance_m", "mean_speed", "max_speed"]) {
+        need(mv, ptr + "/movement", k, "number|null");
+      }
+    }
+    const zp = need(node, ptr, "zone_pct", "object|null");
+    if (zp !== null) {
+      for (const z of ZONES) {
+        need(zp, ptr + "/zone_pct", z, "number|null");
+      }
+    }
+  }
+
+  function validateNamesAndReliability(report, missing) {
+    const names = need(report, "", "names", "object|null");
+    if (names !== null) {
+      validateNames(names);
+    }
+    const pp = "/meta/params/reliability";
+    const prm = need(report.meta.params, "/meta/params", "reliability", "object");
+    for (const k of ["mixed_run_s", "mixed_pct", "no_position_pct"]) {
+      need(prm, pp, k, "number");
+    }
+    const rel = need(report, "", "reliability", "object");
+    for (const scope of ["match", "play"]) {
+      const block = need(rel, "/reliability", scope, scope === "play" ? "object|null" : "object");
+      if (block === null) {
+        needPlayReason(missing, "/reliability/" + scope);
+        continue;
+      }
+      const bp = "/reliability/" + scope;
+      need(block, bp, "mixed", "boolean");
+      need(block, bp, "mixed_pct", "number|null");
+      const players = need(block, bp, "players", "object");
+      for (const pid of PIDS) {
+        const p = need(players, bp + "/players", pid, "object");
+        need(p, bp + "/players/" + pid, "low", "boolean");
+        need(p, bp + "/players/" + pid, "no_position_pct", "number");
+      }
+    }
+    for (const pid of PIDS) {
+      const play = report.players[pid].play;
+      if (play !== null) {
+        validateFigures(play, "/players/" + pid + "/play", false);
+      }
+    }
+    for (const tid of TIDS) {
+      const play = need(report.teams[tid], "/teams/" + tid, "play", "object|null");
+      if (play !== null) {
+        validateFigures(play, "/teams/" + tid + "/play", true);
+      }
+    }
+  }
+
   function validateWinnersErrors(node, ptr) {
     const we = need(node, ptr, "winners_errors", "object|null");
     if (we !== null) {
@@ -511,6 +633,14 @@
     return e;
   }
 
+  // Una cifra no se parte en dos líneas (`.num`); acotada en largo para que no desborde si es un nombre.
+  function keepWhole(e, text) {
+    if (/^-?\d{1,9}(,\d{1,3})?$/.test(text)) {
+      e.className = "num";
+    }
+    return e;
+  }
+
   function buildTable(id, header, rows) {
     const table = el("table", null, id);
     const thead = el("thead");
@@ -520,7 +650,11 @@
     const tbody = el("tbody");
     rows.forEach(function (r) {
       const tr = el("tr");
-      r.forEach(function (c) { tr.appendChild(el("td", c)); });
+      r.forEach(function (c, i) {
+        const td = keepWhole(el("td", c), c);
+        td.dataset.label = header[i];
+        tr.appendChild(td);
+      });
       tbody.appendChild(tr);
     });
     table.appendChild(thead);
@@ -538,6 +672,168 @@
       d = d[arguments[i]];
     }
     return d;
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Qué se enseña (T-308): mismas reglas que `report_view.py`; un test compara sus textos con el Markdown
+  // ------------------------------------------------------------------------------------------------------------
+
+  function viewOf(report) {
+    const old = isOld(report);
+    const scope = !old && report.play.n_points ? "play" : "whole";
+    const names = old ? null : report.names;
+    const labels = {};
+    PIDS.forEach(function (pid) { labels[pid] = names === null ? pid : names[pid]; });
+    TIDS.forEach(function (tid) {
+      const members = report.teams[tid].players.length > 0 ? report.teams[tid].players : TEAM_MEMBERS[tid];
+      labels[tid] = names === null ? tid : members.map(function (p) { return labels[p]; }).join(" y ");
+    });
+    const warnings = [];
+    if (old) {
+      warnings.push(MD.OLD_REPORT.replace("{lista}", function () { return MD.OLD_LISTS[report.schema_version]; }));
+    }
+    if (scope === "play") {
+      warnings.push(MD.SCOPE_PLAY);
+      if (report.play.source !== "marks") {
+        warnings.push(MD.PLAY_AUTO);
+      }
+    } else {
+      warnings.push(MD.SCOPE_WHOLE);
+    }
+    const block = old ? null : report.reliability[scope === "play" ? "play" : "match"];
+    const marked = new Set();
+    let mixed = false;
+    if (block !== null) {
+      mixed = block.mixed;
+      if (mixed) {
+        warnings.push(MD.MIXED.replace("{mixed_pct}", formatNumber(block.mixed_pct, MD.PCT_DECIMALS)));
+        PIDS.concat(TIDS).forEach(function (k) { marked.add(k); });
+      }
+      TIDS.forEach(function (tid) {
+        TEAM_MEMBERS[tid].forEach(function (pid) {
+          if (block.players[pid].low) {
+            marked.add(pid);
+            marked.add(tid);
+          }
+        });
+      });
+      TIDS.forEach(function (tid) {
+        TEAM_MEMBERS[tid].forEach(function (pid) {
+          if (block.players[pid].low) {
+            const fields = {
+              nombre: labels[pid],
+              no_position_pct: formatNumber(block.players[pid].no_position_pct, MD.PCT_DECIMALS),
+              pareja: labels[tid]
+            };
+            // Una sola pasada: lo que traiga un nombre no se vuelve a sustituir
+            warnings.push(MD.LOW.replace(/\{(nombre|no_position_pct|pareja)\}/g,
+              function (m, k) { return fields[k]; }));
+          }
+        });
+      });
+    }
+    const play = scope === "play";
+    const ballNote = play && report.ball.shots !== null ? MD.BALL_WHOLE : null;
+    const winnersNote = play && report.play.source === "marks" && report.points !== null ?
+      MD.WINNERS_NOT_MARKS : null;
+    return { old: old, scope: scope, labels: labels, warnings: warnings, marked: marked, mixed: mixed,
+      ballNote: ballNote, winnersNote: winnersNote };
+  }
+
+  function tag(view, key) {
+    return view.labels[key] + (view.marked.has(key) ? " (" + MD.UNRELIABLE + ")" : "");
+  }
+
+  // Valor en `path`; si un nodo del camino es null, su motivo según `missing`.
+  function lookup(report, path) {
+    let node = report;
+    for (let i = 0; i < path.length; i += 1) {
+      node = node[path[i]];
+      const ptr = "/" + path.slice(0, i + 1).join("/");
+      if (node === undefined) {
+        throw new ReportError("Falta la sección obligatoria " + ptr + ".");
+      }
+      if (node === null) {
+        const reason = missingReason(report.missing, ptr);
+        if (reason === null) {
+          throw new ReportError("Falta el motivo de " + ptr + " en missing.");
+        }
+        return { value: null, reason: reason, path: ptr };
+      }
+    }
+    return { value: node, reason: null };
+  }
+
+  // Como `report_view.transition_count`: sin ningún % de estado con dato no hay «0» transiciones, no hay dato.
+  function transitionCount(report, positioning) {
+    const got = lookup(report, positioning.concat(["transitions"]));
+    if (got.reason !== null) {
+      return got;
+    }
+    const pct = POSITIONS.map(function (s) { return lookup(report, positioning.concat(["pct", s])); });
+    if (pct.every(function (p) { return p.value === null; })) {
+      return pct[0];
+    }
+    return { value: got.value.length, reason: null };
+  }
+
+  // Celdas de la parte principal: «Sin dato» y, aparte, una línea por jugador o pareja y motivo.
+  function missingNotes(view, phrases) {
+    const out = [];
+    return {
+      lines: out,
+      note: function (who, reason, path) {
+        if (!Object.prototype.hasOwnProperty.call(phrases, reason)) {
+          throw new ReportError("Motivo de " + path + " sin frase: " + reason + ".");
+        }
+        const line = MD.NO_DATA + " de " + view.labels[who] + ": " + phrases[reason] + ".";
+        if (out.indexOf(line) < 0) {
+          out.push(line);
+        }
+        return MD.NO_DATA;
+      },
+      cell: function (report, who, path, key) {
+        const got = lookup(report, path);
+        if (got.reason !== null) {
+          return this.note(who, got.reason, got.path);
+        }
+        return key === null ? String(got.value) : fmt(got.value, key);
+      }
+    };
+  }
+
+  function appendLines(parent, id, texts) {
+    if (texts.length === 0) {
+      return;
+    }
+    const box = el("div", null, id);
+    texts.forEach(function (t) { box.appendChild(el("p", t)); });
+    parent.appendChild(box);
+  }
+
+  function cardHead(view, key) {
+    const h = el("h3");
+    const name = el("span", view.labels[key]);
+    name.className = "name";
+    h.appendChild(name);
+    if (view.marked.has(key)) {
+      h.appendChild(document.createTextNode(" "));
+      const mark = el("span", MD.UNRELIABLE);
+      mark.className = "mark";
+      h.appendChild(mark);
+    }
+    return h;
+  }
+
+  function figureList(header, values) {
+    const dl = el("dl");
+    values.forEach(function (v, i) {
+      const row = el("div");
+      row.appendChild(el("dt", header[i + 1]));
+      row.appendChild(keepWhole(el("dd", v), v));
+      dl.appendChild(row);
+    });
+    return dl;
   }
 
   // ------------------------------------------------------------------------------------------------------------
@@ -592,11 +888,11 @@
     return e;
   }
 
-  function buildCourt(grid, pid, nx, ny, vmax) {
+  function buildCourt(grid, label, nx, ny, vmax) {
     const court = el("div");
     court.className = "court";
     court.setAttribute("role", "img");
-    court.setAttribute("aria-label", "Mapa de calor de juego de " + pid);
+    court.setAttribute("aria-label", "Mapa de calor de juego de " + label);
     court.style.gridTemplateColumns = "repeat(" + String(nx) + ", var(--cell))";
     court.style.gridTemplateRows = "repeat(" + String(2 * ny) + ", var(--cell))";
     grid.forEach(function (row, iy) {
@@ -646,43 +942,11 @@
     return MD.PLAY_UNAVAILABLE[missingReason(report.missing, path)];
   }
 
-  function buildPlayTable(report, frag) {
-    const ids = Object.keys(report.players);
-    const rows = ids.map(function (pid) {
-      const play = report.players[pid].play;
-      return [pid]
-        .concat(ZONES.map(function (z) { return fmt(dig(play, "map", "zones_s", z), "play_s"); }))
-        .concat([fmt(dig(play, "inside_s"), "play_s"), fmt(dig(play, "outside_s"), "play_s")]);
-    });
-    frag.appendChild(buildTable("play-table", MD.PLAY_HEADER, rows));
-    const lines = ids.filter(function (pid) { return playUnavailable(report, pid) !== null; })
-      .map(function (pid) { return pid + ": " + playUnavailable(report, pid); });
-    if (lines.length > 0) {
-      const box = el("div", null, "play-missing");
-      lines.forEach(function (text) { box.appendChild(el("p", text)); });
-      frag.appendChild(box);
-    }
-  }
-
-  function buildHeatmaps(report, frag) {
-    frag.appendChild(el("h3", MAP.TITLE));
-    if (isWithoutPlay(report.schema_version)) {
-      frag.appendChild(el("p", playNote(report), "play-old"));
-      return;
-    }
-    frag.appendChild(el("p", playNote(report), "play-note"));
-    if (report.play.n_points !== null) {
-      buildPlayTable(report, frag);
-    }
-
-    const ids = Object.keys(report.players);
-    const nx = report.meta.params.play.nx;
-    const ny = report.meta.params.play.ny;
-
-    // Extremos de la escala común: se eligen (menor > 0 y mayor) entre las celdas, sin sumas ni medias.
+  // Extremos de la escala común: el menor > 0 y el mayor entre las celdas de los cuatro, sin sumas ni medias.
+  function gridRange(report) {
     let vmin = null;
     let vmax = null;
-    ids.forEach(function (pid) {
+    PIDS.forEach(function (pid) {
       const grid = dig(report.players[pid].play, "map", "grid_s");
       if (grid === null) {
         return;
@@ -696,134 +960,136 @@
         });
       });
     });
+    return { min: vmin, max: vmax };
+  }
 
+  function buildFigure(report, view, pid, vmax) {
+    const fig = el("figure", null, "heatmap-" + pid);
+    fig.className = "heatmap";
+    fig.appendChild(el("figcaption", MAP.TITLE));
+    const why = playUnavailable(report, pid);
+    if (why !== null) {
+      const msg = el("p", why);
+      msg.className = "heatmap-unavailable";
+      fig.appendChild(msg);
+    } else {
+      const prm = report.meta.params.play;
+      fig.appendChild(buildCourt(report.players[pid].play.map.grid_s, view.labels[pid], prm.nx, prm.ny, vmax));
+    }
+    return fig;
+  }
+
+  function buildLegend(report, range, frag) {
     const legend = el("p", null, "heatmap-legend");
-    if (vmax === null) {
+    if (range.max === null) {
       legend.textContent = MAP.EMPTY;
     } else {
       legend.appendChild(document.createTextNode(MAP.SCOPE + ": de "));
-      legend.appendChild(legendEnd("heatmap-min", vmin, vmax));
+      legend.appendChild(legendEnd("heatmap-min", range.min, range.max));
       legend.appendChild(document.createTextNode(" (menos tiempo, color más claro) a "));
-      legend.appendChild(legendEnd("heatmap-max", vmax, vmax));
+      legend.appendChild(legendEnd("heatmap-max", range.max, range.max));
       legend.appendChild(document.createTextNode(" (más tiempo, color más oscuro). Celda sin color de la mitad de " +
         "abajo: 0 s. Cada celda enseña sus segundos al pasar el puntero."));
     }
     frag.appendChild(legend);
     frag.appendChild(el("p", MAP.NOTE + " Origen de los puntos: " + MD.PLAY_SOURCE_LABELS[report.play.source] + ".",
       "heatmap-note"));
-
-    const box = el("div", null, "heatmaps");
-    ids.forEach(function (pid) {
-      const p = report.players[pid];
-      const fig = el("figure", null, "heatmap-" + pid);
-      fig.className = "heatmap";
-      fig.appendChild(el("figcaption", pid + " · " + p.team));
-      const why = playUnavailable(report, pid);
-      if (why !== null) {
-        const msg = el("p", why);
-        msg.className = "heatmap-unavailable";
-        fig.appendChild(msg);
-      } else {
-        fig.appendChild(buildCourt(p.play.map.grid_s, pid, nx, ny, vmax));
-      }
-      box.appendChild(fig);
-    });
-    frag.appendChild(box);
   }
 
-  function buildReport(report) {
-    const meta = report.meta;
-    const prm = meta.params;
-    const frag = document.createDocumentFragment();
-
-    frag.appendChild(el("p", "Esquema " + report.schema_version + " · " + String(meta.n_frames) +
-      " fotogramas · " + fmt(meta.duration_s, "duration_s") + " s · " + fmt(meta.fps, "fps") + " fps",
-      "report-meta"));
-
-    // Jugadores
+  function buildPlayers(report, view, frag) {
     frag.appendChild(el("h2", "Jugadores"));
-    const prow = Object.keys(report.players).map(function (pid) {
-      const p = report.players[pid];
-      return [
-        pid, p.team,
-        fmt(dig(p.movement, "distance_m"), "distance_m"),
-        fmt(dig(p.movement, "mean_speed"), "mean_speed"),
-        fmt(dig(p.movement, "max_speed"), "max_speed"),
-        fmt(dig(p.zone_pct, "net"), "zone_pct"),
-        fmt(dig(p.zone_pct, "transition"), "zone_pct"),
-        fmt(dig(p.zone_pct, "defense"), "zone_pct")
-      ];
-    });
-    frag.appendChild(buildTable("players-table", MD.PLAYER_HEADER, prow));
-    frag.appendChild(el("p",
-      "Velocidades de jugador: horizontales en el suelo, estimadas del punto de apoyo suavizado; la distancia y la " +
-      "máxima no cuentan los desplazamientos más lentos que " + fmt(prm.movement.gate_speed, "gate_speed") +
-      " m/s (puerta de parada). Red / transición / fondo: % del tiempo con posición.", "players-note"));
-    const zrow = Object.keys(report.players).map(function (pid) {
-      const occ = report.players[pid].occupancy;
-      return [pid].concat(MD.ZONES_KEYS.map(function (k) {
-        return fmt(dig(occ, "zones_s", k[0], k[1]), "zones_s");
+    const withMap = !isWithoutPlay(report.schema_version);
+    const range = withMap ? gridRange(report) : null;
+    const missing = missingNotes(view, MD.NO_DATA_PHRASES);
+    const box = el("div", null, "heatmaps");
+    box.className = "cards";
+    PIDS.forEach(function (pid) {
+      const base = ["players", pid].concat(view.scope === "play" ? ["play"] : []);
+      const values = ["distance_m", "mean_speed", "max_speed"].map(function (k) {
+        return missing.cell(report, pid, base.concat(["movement", k]), k);
+      }).concat(ZONES.map(function (z) {
+        return missing.cell(report, pid, base.concat(["zone_pct", z]), "zone_pct");
       }));
+      const card = el("article", null, "card-" + pid);
+      card.className = "card";
+      card.appendChild(cardHead(view, pid));
+      if (withMap) {
+        card.appendChild(buildFigure(report, view, pid, range.max));
+      }
+      card.appendChild(figureList(MD.MAIN_PLAYER_HEADER, values));
+      box.appendChild(card);
     });
-    frag.appendChild(el("p", MD.ZONES_CAPTION, "zones-caption"));
-    frag.appendChild(buildTable("zones-table", MD.ZONES_HEADER, zrow));
-    buildHeatmaps(report, frag);
-
-    // Parejas
-    frag.appendChild(el("h2", "Parejas"));
-    const trow = Object.keys(report.teams).map(function (tid) {
-      const t = report.teams[tid];
-      const pa = t.partners;
-      const po = t.positioning;
-      return [
-        tid, t.players.join(", "),
-        fmt(dig(pa, "separation", "mean_m"), "separation_mean_m"),
-        fmt(dig(pa, "area_m2"), "area_m2"),
-        fmt(dig(po, "pct", "attack"), "positioning_pct"),
-        fmt(dig(po, "pct", "mixed"), "positioning_pct"),
-        fmt(dig(po, "pct", "defense"), "positioning_pct"),
-        po === null ? MD.DASH : String(po.transitions.length)
-      ];
-    });
-    frag.appendChild(buildTable("teams-table", MD.TEAM_HEADER, trow));
-    let bias = "";
-    if (prm.partners.area_bias === "overestimate") {
-      bias = "Cobertura aproximada: área del casco convexo de las posiciones de los dos compañeros; con ruido de " +
-        "detección se sobrestima (sesgo de un solo signo). ";
+    frag.appendChild(box);
+    appendLines(frag, "players-missing", missing.lines);
+    frag.appendChild(el("p", MD.PLAYERS_NOTE, "players-main-note"));
+    if (withMap) {
+      buildLegend(report, range, frag);
     }
-    frag.appendChild(el("p", bias +
-      "Ataque / mixto / defensa: % del tiempo con dato de los dos. Una transición exige que el estado nuevo dure " +
-      "al menos " + fmt(prm.positioning.min_dwell_s, "min_dwell_s") + " s; un estado de duración parecida puede " +
-      "contar o no según el ruido.", "teams-note"));
+  }
 
-    // Golpes
-    frag.appendChild(el("h2", "Golpes"));
+  function buildTeams(report, view, frag) {
+    frag.appendChild(el("h2", "Parejas"));
+    const missing = missingNotes(view, MD.TEAM_NO_DATA_PHRASES);
+    const box = el("div", null, "teams-cards");
+    box.className = "cards";
+    TIDS.forEach(function (tid) {
+      let values;
+      if (view.mixed) {
+        values = MD.MAIN_TEAM_HEADER.slice(1).map(function () { return MD.NOT_RELIABLE; });
+      } else {
+        const base = ["teams", tid].concat(view.scope === "play" ? ["play"] : []);
+        const got = transitionCount(report, base.concat(["positioning"]));
+        values = [
+          missing.cell(report, tid, base.concat(["partners", "separation", "mean_m"]), "separation_mean_m"),
+          missing.cell(report, tid, base.concat(["partners", "area_m2"]), "area_m2")
+        ].concat(POSITIONS.map(function (s) {
+          return missing.cell(report, tid, base.concat(["positioning", "pct", s]), "positioning_pct");
+        })).concat([got.reason !== null ? missing.note(tid, got.reason, got.path) : String(got.value)]);
+      }
+      const card = el("article", null, "team-" + tid);
+      card.className = "card";
+      card.appendChild(cardHead(view, tid));
+      card.appendChild(figureList(MD.MAIN_TEAM_HEADER, values));
+      box.appendChild(card);
+    });
+    frag.appendChild(box);
+    appendLines(frag, "teams-missing", missing.lines);
+    frag.appendChild(el("p", MD.TEAMS_NOTE, "teams-main-note"));
+    if (view.old || report.names === null) {
+      frag.appendChild(el("p", TIDS.map(function (tid) {
+        return tid + ": " + report.teams[tid].players.join(" y ") + ".";
+      }).join(" "), "team-members"));
+    }
+  }
+
+  // Golpes, rallies y winners, o la frase de que no hay pelota. Devuelve los rallies para el vídeo.
+  function buildBall(report, view, frag) {
     const ball = report.ball;
     if (ball.shots === null) {
-      frag.appendChild(el("p", MD.NO_EVENTS, "shots-unavailable"));
-    } else {
-      const srow = Object.keys(report.players).map(function (pid) {
-        const s = report.players[pid].shots;
-        return [
-          pid,
-          s === null ? MD.DASH : String(s.n_shots),
-          s === null ? MD.DASH : String(s.n_with_speed),
-          fmt(dig(s, "mean_speed_kmh"), "speed_kmh"),
-          fmt(dig(s, "max_speed_kmh"), "speed_kmh")
-        ];
-      });
-      frag.appendChild(buildTable("shots-table", MD.SHOT_HEADER, srow));
-      frag.appendChild(el("p", "Golpes sin asignar: " + String(ball.shots.n_unassigned) + " de " +
-        String(ball.shots.n_hits) + ". Velocidad de la pelota: horizontal media estimada entre el golpe y el " +
-        "evento siguiente (bote, pared o golpe); no es velocidad de salida ni 3D.", "shots-note"));
+      frag.appendChild(el("p", MD.BALL_NONE, "ball-none"));
+      return [];
     }
+    frag.appendChild(el("h2", "Golpes"));
+    if (view.ballNote !== null) {
+      frag.appendChild(el("p", view.ballNote, "ball-whole"));
+    }
+    const missing = missingNotes(view, MD.NO_DATA_PHRASES);
+    const srow = PIDS.map(function (pid) {
+      const base = ["players", pid, "shots"];
+      const s = report.players[pid].shots;
+      return [tag(view, pid)].concat(["n_shots", "n_with_speed", "mean_speed_kmh", "max_speed_kmh"].map(
+        function (k, i) {
+          return missing.cell(report, pid, s === null ? base : base.concat([k]), i < 2 ? null : "speed_kmh");
+        }));
+    });
+    frag.appendChild(buildTable("shots-table", MD.SHOT_HEADER, srow));
+    appendLines(frag, "shots-missing", missing.lines);
+    frag.appendChild(el("p", "Golpes sin asignar: " + String(ball.shots.n_unassigned) + " de " +
+      String(ball.shots.n_hits) + ". " + MD.SHOTS_NOTE, "shots-note"));
 
-    // Rallies
     frag.appendChild(el("h2", "Rallies"));
     let rallies = [];
-    if (ball.shots === null) {
-      frag.appendChild(el("p", MD.NO_EVENTS, "rallies-unavailable"));
-    } else if (ball.rallies === null) {
+    if (ball.rallies === null) {
       frag.appendChild(el("p", MD.NO_PRESENCE, "rallies-unavailable"));
     } else {
       rallies = ball.rallies.rallies;
@@ -833,22 +1099,36 @@
       frag.appendChild(buildTable("rallies-table", RALLY_HEADER, rrow));
     }
 
-    // Winners y errores (siempre la última sección; sólo se copian cifras del informe, sin sumas)
+    // Winners y errores: sólo se copian cifras del informe, sin sumas
     frag.appendChild(el("h2", MD.WE_TITLE));
     if (report.schema_version === "1.0") {
       frag.appendChild(el("p", MD.WE_SCHEMA_10, "we-unavailable"));
     } else if (report.points === null) {
       frag.appendChild(el("p", MD.WE_UNAVAILABLE[missingReason(report.missing, "/points")], "we-unavailable"));
     } else {
-      const cells = function (we) {
-        return we === null ? [MD.DASH, MD.DASH] : [String(we.winners), String(we.errors)];
+      const notes = {
+        players: missingNotes(view, MD.NO_DATA_PHRASES),
+        teams: missingNotes(view, MD.TEAM_NO_DATA_PHRASES)
       };
-      const wrow = Object.keys(report.players).map(function (pid) {
-        return [pid].concat(cells(report.players[pid].winners_errors));
-      }).concat(Object.keys(report.teams).map(function (tid) {
-        return [tid].concat(cells(report.teams[tid].winners_errors));
+      const cells = function (group, key) {
+        const we = report[group][key].winners_errors;
+        if (we === null) {
+          const got = lookup(report, [group, key, "winners_errors"]);
+          const none = notes[group].note(key, got.reason, got.path);
+          return [none, none];
+        }
+        return [String(we.winners), String(we.errors)];
+      };
+      const wrow = PIDS.map(function (pid) {
+        return [tag(view, pid)].concat(cells("players", pid));
+      }).concat(TIDS.map(function (tid) {
+        return [tag(view, tid)].concat(view.mixed ? [MD.NOT_RELIABLE, MD.NOT_RELIABLE] : cells("teams", tid));
       }));
+      if (view.winnersNote !== null) {
+        frag.appendChild(el("p", view.winnersNote, "winners-not-marks"));
+      }
       frag.appendChild(buildTable("we-table", MD.WE_HEADER, wrow));
+      appendLines(frag, "we-missing", notes.players.lines.concat(notes.teams.lines));
       const un = report.points.unattributed;
       const reasons = MD.UNATTRIBUTED_LABELS.filter(function (pair) { return un[pair[0]] > 0; })
         .map(function (pair) { return pair[1] + " " + String(un[pair[0]]); });
@@ -856,6 +1136,121 @@
         "; atribuidos a un jugador: " + String(report.points.n_attributed) + "; sin atribuir por motivo: " +
         (reasons.length > 0 ? reasons.join(", ") : "ninguno") + ". " + MD.WE_NOTE_TAIL, "we-note"));
     }
+    return rallies;
+  }
+
+  function buildPlayDetails(report, view, box) {
+    box.appendChild(el("h3", "Tiempo de juego"));
+    if (isWithoutPlay(report.schema_version)) {
+      box.appendChild(el("p", playNote(report), "play-old"));
+      return;
+    }
+    box.appendChild(el("p", playNote(report), "play-note"));
+    if (report.play.n_points === null) {
+      return;
+    }
+    const rows = PIDS.map(function (pid) {
+      const play = report.players[pid].play;
+      return [tag(view, pid)]
+        .concat(ZONES.map(function (z) { return fmt(dig(play, "map", "zones_s", z), "play_s"); }))
+        .concat([fmt(dig(play, "inside_s"), "play_s"), fmt(dig(play, "outside_s"), "play_s")]);
+    });
+    box.appendChild(buildTable("play-table", MD.PLAY_HEADER, rows));
+    appendLines(box, "play-missing", PIDS.filter(function (pid) { return playUnavailable(report, pid) !== null; })
+      .map(function (pid) { return view.labels[pid] + ": " + playUnavailable(report, pid); }));
+  }
+
+  function reliabilityNote(report) {
+    const prm = report.meta.params.reliability;
+    const limit = function (k) { return fmt(prm[k], "reliability_limit"); };
+    return "Se avisa si las parejas salen mezcladas más del " + limit("mixed_pct") + " % del tiempo, contando rachas " +
+      "de " + limit("mixed_run_s") + " s o más, o si no se sabe dónde está un jugador más del " +
+      limit("no_position_pct") + " % del tiempo. " + MD.BLIND_SPOTS;
+  }
+
+  // Lo plegado: las tablas y notas del partido entero, los tiempos por zona y los límites de fiabilidad.
+  function buildDetails(report, view, frag) {
+    const meta = report.meta;
+    const prm = meta.params;
+    const box = el("details", null, "technical");
+    box.appendChild(el("summary", MD.DETAILS_TITLE));
+    box.appendChild(el("p", "Esquema " + report.schema_version + " · " + String(meta.n_frames) +
+      " fotogramas · " + fmt(meta.duration_s, "duration_s") + " s · " + fmt(meta.fps, "fps") + " fps",
+      "report-meta"));
+
+    box.appendChild(el("h3", "Jugadores, partido entero"));
+    const prow = PIDS.map(function (pid) {
+      const p = report.players[pid];
+      return [
+        tag(view, pid), view.labels[p.team],
+        fmt(dig(p.movement, "distance_m"), "distance_m"),
+        fmt(dig(p.movement, "mean_speed"), "mean_speed"),
+        fmt(dig(p.movement, "max_speed"), "max_speed"),
+        fmt(dig(p.zone_pct, "net"), "zone_pct"),
+        fmt(dig(p.zone_pct, "transition"), "zone_pct"),
+        fmt(dig(p.zone_pct, "defense"), "zone_pct")
+      ];
+    });
+    box.appendChild(buildTable("players-table", MD.PLAYER_HEADER, prow));
+    box.appendChild(el("p",
+      "Velocidades de jugador: horizontales en el suelo, estimadas del punto de apoyo suavizado; la distancia y la " +
+      "máxima no cuentan los desplazamientos más lentos que " + fmt(prm.movement.gate_speed, "gate_speed") +
+      " m/s (puerta de parada). Red / transición / fondo: % del tiempo con posición.", "players-note"));
+
+    box.appendChild(el("h3", "Parejas, partido entero"));
+    const trow = TIDS.map(function (tid) {
+      const t = report.teams[tid];
+      const pa = t.partners;
+      const po = t.positioning;
+      const figures = view.mixed
+        ? MD.TEAM_HEADER.slice(2).map(function () { return MD.NOT_RELIABLE; })
+        : [
+          fmt(dig(pa, "separation", "mean_m"), "separation_mean_m"),
+          fmt(dig(pa, "area_m2"), "area_m2"),
+          fmt(dig(po, "pct", "attack"), "positioning_pct"),
+          fmt(dig(po, "pct", "mixed"), "positioning_pct"),
+          fmt(dig(po, "pct", "defense"), "positioning_pct"),
+          po === null || POSITIONS.every(function (s) { return po.pct[s] === null; })
+            ? MD.DASH : String(po.transitions.length)
+        ];
+      return [tag(view, tid), t.players.map(function (p) { return view.labels[p]; }).join(", ")].concat(figures);
+    });
+    box.appendChild(buildTable("teams-table", MD.TEAM_HEADER, trow));
+    let bias = "";
+    if (prm.partners.area_bias === "overestimate") {
+      bias = "Cobertura aproximada: área del casco convexo de las posiciones de los dos compañeros; con ruido de " +
+        "detección se sobrestima (sesgo de un solo signo). ";
+    }
+    box.appendChild(el("p", bias +
+      "Ataque / mixto / defensa: % del tiempo con dato de los dos. Una transición exige que el estado nuevo dure " +
+      "al menos " + fmt(prm.positioning.min_dwell_s, "min_dwell_s") + " s; un estado de duración parecida puede " +
+      "contar o no según el ruido.", "teams-note"));
+
+    box.appendChild(el("h3", "Tiempo por mitad y zona"));
+    box.appendChild(el("p", MD.ZONES_CAPTION, "zones-caption"));
+    box.appendChild(buildTable("zones-table", MD.ZONES_HEADER, PIDS.map(function (pid) {
+      const occ = report.players[pid].occupancy;
+      return [tag(view, pid)].concat(MD.ZONES_KEYS.map(function (k) {
+        return fmt(dig(occ, "zones_s", k[0], k[1]), "zones_s");
+      }));
+    })));
+
+    buildPlayDetails(report, view, box);
+    if (!view.old) {
+      box.appendChild(el("h3", "Fiabilidad"));
+      box.appendChild(el("p", reliabilityNote(report), "reliability-note"));
+    }
+    frag.appendChild(box);
+  }
+
+  function buildReport(report) {
+    const view = viewOf(report);
+    const frag = document.createDocumentFragment();
+    appendLines(frag, "warnings", view.warnings);
+    buildPlayers(report, view, frag);
+    buildTeams(report, view, frag);
+    const rallies = buildBall(report, view, frag);
+    buildDetails(report, view, frag);
     return { fragment: frag, rallies: rallies };
   }
 
@@ -974,6 +1369,7 @@
       URL.revokeObjectURL(videoUrl);
     }
     videoError.hidden = true;
+    video.hidden = false; // hasta que se elige uno, el vídeo no ocupa sitio
     videoUrl = URL.createObjectURL(file);
     video.src = videoUrl;
     videoFile.value = "";

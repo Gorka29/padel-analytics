@@ -34,9 +34,9 @@ from padel.analytics.report_md import (
     WE_SCHEMA_10,
     WE_TITLE,
     WE_UNAVAILABLE,
-    _t015_markdown,
     report_markdown,
 )
+from padel.analytics.report_view import BALL_NONE
 
 MATCHES = range(5)
 TITLE_LINE = f"## {WE_TITLE}"
@@ -58,10 +58,10 @@ def W(name: str) -> dict:
 
 
 def section(md: str) -> list[str]:
-    """Líneas desde `## Winners y errores` hasta el final (la sección es la última y única)."""
+    """Líneas de `## Winners y errores` hasta «Detalles técnicos» (única y la última de la parte principal)."""
     lines = md.split("\n")
     assert lines.count(TITLE_LINE) == 1
-    return lines[lines.index(TITLE_LINE):]
+    return lines[lines.index(TITLE_LINE):lines.index("## Detalles técnicos")]
 
 
 def expected_note(r: dict) -> str:
@@ -77,7 +77,8 @@ def expected_rows(r: dict) -> list[list[str]]:
     for key in ("players", "teams"):
         for pid in (r["players"] if key == "players" else r["teams"]):
             we = r[key][pid]["winners_errors"]
-            out.append([pid, "—", "—"] if we is None else [pid, str(we["winners"]), str(we["errors"])])
+            out.append([pid, "Sin dato", "Sin dato"] if we is None
+                       else [pid, str(we["winners"]), str(we["errors"])])
     return out
 
 
@@ -86,12 +87,15 @@ def check_section(r: dict) -> list[str]:
     assert sec[1] == ""
     assert sec[2] == "| " + " | ".join(WE_HEADER) + " |"
     assert sec[3] == "|---|---|---|"
-    rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in sec[4:10]]
+    rows = [[c.strip().removesuffix(" (Poco fiable)") for c in ln.strip("|").split("|")] for ln in sec[4:10]]
     assert [x[0] for x in rows] == ROWS
     assert rows == expected_rows(r)
     assert sec[10] == ""
-    assert sec[11] == expected_note(r)
-    assert sec[12:] == [""]  # `\n` final y nada más
+    missing = [ln for ln in sec[11:] if ln.startswith("Sin dato de ")]  # el porqué de cada «Sin dato» (T-308)
+    assert bool(missing) == any("Sin dato" in x for x in rows)
+    rest = sec[11 + len(missing) + bool(missing) :]
+    assert sec[11 : 11 + len(missing)] == missing and rest[0] == expected_note(r)
+    assert rest[1:] == [""]  # nada más antes de «Detalles técnicos»
     return sec
 
 
@@ -125,7 +129,7 @@ def test_sc2_zero_points_are_data_from_the_json():
     r = W("W0E")
     assert r["points"]["n_points"] == 0
     sec = check_section(r)
-    assert sec[4:10] == [f"| {p} | 0 | 0 |" for p in ROWS]
+    assert [ln.replace(" (Poco fiable)", "") for ln in sec[4:10]] == [f"| {p} | 0 | 0 |" for p in ROWS]
     assert "sin atribuir por motivo: ninguno. " in sec[11]
 
 
@@ -145,7 +149,8 @@ def test_player_absent_is_a_dash_not_a_zero():
     r = W("W0P2")
     assert r["players"]["P2"]["winners_errors"] is None and r["teams"]["T1"]["winners_errors"] is None
     sec = check_section(r)
-    assert "| P2 | — | — |" in sec and "| T1 | — | — |" in sec
+    assert "| P2 (Poco fiable) | Sin dato | Sin dato |" in sec
+    assert "| T1 (Poco fiable) | Sin dato | Sin dato |" in sec
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -161,7 +166,7 @@ def _no_data_report(name: str) -> dict:
 
 @pytest.mark.parametrize(
     ("name", "phrase"),
-    [("R2", WE_UNAVAILABLE["no_ball_events"]), ("R1", WE_UNAVAILABLE["no_sides"]),
+    [("R1", WE_UNAVAILABLE["no_sides"]),
      ("R5", WE_UNAVAILABLE["no_ball_presence"]), ("W10", WE_SCHEMA_10)],
 )
 def test_sc4_unavailable(name, phrase):
@@ -174,7 +179,13 @@ def test_sc4_unavailable(name, phrase):
     for bad in ("None", "nan", "undefined", "|"):
         assert bad not in text
     digits = {c for c in text if c.isdigit()}
-    assert digits == ({"1", "0"} if name == "W10" else set())
+    assert digits == set()
+
+
+def test_sc4_without_ball_one_sentence_replaces_the_section():
+    md = report_markdown(_no_data_report("R2"))
+    assert md.split("\n").count(BALL_NONE) == 1 and TITLE_LINE not in md
+    assert md.index(BALL_NONE) < md.index("## Detalles técnicos")
 
 
 def test_unknown_missing_reason_without_phrase_is_error():
@@ -199,21 +210,23 @@ def _all_reports() -> dict[str, dict]:
 
 @pytest.mark.parametrize("name", [*REPORT_NAMES, *WE_REPORT_NAMES, "t015-sc1", "t015-sc2", "t015-sc5i",
                                   "t015-sc5ii", "t015-sc5iii", "t015-sc5iv", "t015-sc5v", "t015-sc5vi"])
-def test_sc5_rest_of_markdown_unchanged_and_section_is_last(name):
+def test_sc5_winners_is_the_last_main_section_and_only_it_copies_winners_errors(name):
     r = _all_reports()[name]
     md = report_markdown(r)
-    sec = "\n".join(section(md))
-    assert md.endswith(sec)
-    assert md[: len(md) - len(sec)].endswith("\n\n")
-    # T-284, T-305: sin el bloque insertado antes de «## Parejas» (rótulo, tabla por zona y tiempo de juego)
+    if r["ball"]["shots"] is None:
+        assert md.split("\n").count(BALL_NONE) == 1 and TITLE_LINE not in md
+        return
     lines = md.split("\n")
-    i = lines.index(rm.ZONES_CAPTION)
-    end = lines.index("## Parejas")
-    assert lines[i + 1] == "" and lines[i + 2].startswith("| Jugador | Mitad cercana: red (s)")
-    assert lines[end - 1] == ""
-    md_old = "\n".join(lines[:i] + lines[end:])
-    assert md_old[: len(md_old) - len(sec) - 1] == _t015_markdown(r)
-    assert md.count("## Winners y errores") == 1
+    start, end = lines.index(TITLE_LINE), lines.index("## Detalles técnicos")
+    assert md.count("## Winners y errores") == 1 and lines[start - 1] == "" and lines[end - 1] == ""
+    assert [ln for ln in lines[start + 1:end] if ln.startswith("## ")] == []
+    other = copy.deepcopy(r)
+    for group in ("players", "teams"):
+        for node in other[group].values():
+            if node.get("winners_errors") is not None:
+                node["winners_errors"] = {k: v + 1000 for k, v in node["winners_errors"].items()}
+    changed = [k for k, (a, b) in enumerate(zip(lines, report_markdown(other).split("\n"), strict=True)) if a != b]
+    assert set(changed) <= set(range(start, end))
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -240,7 +253,7 @@ def test_sc8_labels_cover_the_closed_reason_lists():
         assert miss["/points"] == reason
 
 
-def test_sc9_report_md_imports_only_report_from_padel():
+def test_sc9_report_md_imports_only_report_and_report_view_from_padel():
     tree = ast.parse(Path(rm.__file__).read_text(encoding="utf-8"))
     mods = set()
     for n in ast.walk(tree):
@@ -248,4 +261,7 @@ def test_sc9_report_md_imports_only_report_from_padel():
             mods |= {a.name for a in n.names}
         elif isinstance(n, ast.ImportFrom):
             mods.add(n.module or "")
-    assert {m for m in mods if m.startswith("padel")} == {"padel.analytics.report"}
+    assert {m for m in mods if m.startswith("padel")} == {"padel.analytics", "padel.analytics.report"}
+    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "padel.analytics"
+             for a in n.names}
+    assert names == {"report_view"}
