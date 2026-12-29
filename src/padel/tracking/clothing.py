@@ -27,6 +27,10 @@ MIN_BLOCKS = 3  # bloques por identidad para que un tramo sea evaluable
 Z_MIN = 5.0  # errores típicos que tiene que valer el margen para asegurar
 DELTA_MIN = 0.25  # margen mínimo absoluto para asegurar
 
+CONSTANTS = {"gap_s": GAP_S, "near_m": NEAR_M, "block_s": BLOCK_S, "block_min_obs": BLOCK_MIN_OBS,
+             "min_blocks": MIN_BLOCKS, "z_min": Z_MIN, "delta_min": DELTA_MIN}
+DESCRIPTOR_SIZE = 6  # tamaño del descriptor de color que admite `padel analyze --clothing`
+
 _PERMS = tuple(permutations(range(4)))  # s: la identidad i del tramo es la persona s[i] de la referencia
 _TEAM_IDX = {t: tuple(PLAYER_IDS.index(p) for p in pids) for t, pids in TEAMS.items()}
 

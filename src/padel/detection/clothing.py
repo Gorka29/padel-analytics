@@ -7,14 +7,18 @@ pantalón. Referirlo al suelo quita la luz de la zona. Si no se puede medir, `No
 from __future__ import annotations
 
 import dataclasses
+import gzip
+import json
 import math
+import os
 from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
 
-from padel.detections_io import _r
+from padel.detections_io import _r, frame_from_dict, iter_detections
 from padel.types import PlayerDetection
-from padel.video import Frame
+from padel.video import Frame, VideoReader
 
 # regiones en fracción de la caja: (x desde, x hasta, y desde, y hasta)
 TORSO = (0.35, 0.65, 0.20, 0.45)
@@ -100,3 +104,62 @@ class ClothingDetector:
             out.append([dataclasses.replace(p, embedding=None if d is None else list(d))
                         for p, d in zip(people, found, strict=True)])
         return out
+
+
+def _text(path: Path, mode: str):
+    opener = gzip.open if path.suffix == ".gz" else open
+    return opener(path, mode, encoding="utf-8")
+
+
+def _raw_frame(d) -> tuple[int, dict]:
+    return frame_from_dict(d).frame, d  # valida como el lector y conserva el objeto tal cual
+
+
+def add_clothing(detections: str | Path, video: str | Path, out: str | Path) -> int:
+    """Añade el descriptor a unas detecciones ya hechas, en CPU; devuelve los fotogramas escritos.
+
+    Sólo cambia `embedding` en cada línea: lo demás se conserva, también los campos desconocidos y la cabecera.
+    Escritura atómica. `ValueError`, sin salida, si la resolución o los fps no casan con el vídeo, si falta algún
+    `frame` del fichero, si ya hay descriptores o si `out` es la entrada o el vídeo."""
+    detections, video, out = Path(detections), Path(video), Path(out)
+    if out.exists():
+        if any(p.exists() and os.path.samefile(p, out) for p in (detections, video)):
+            raise ValueError(f"la salida es una de las entradas: {out}")
+        if not out.is_file():
+            raise ValueError(f"la salida existe y no es un fichero normal: {out}")
+    header, stream = iter_detections(detections, _interpret=_raw_frame)
+    tmp = out.with_name(f".tmp-{os.getpid()}-{out.name}")  # el sufijo decide el gzip
+    count = 0
+    with stream, VideoReader(video) as reader:
+        info = reader.info
+        if (info.width, info.height) != header.image_size:
+            raise ValueError(f"el vídeo es de {info.width}x{info.height} y las detecciones de "
+                             f"{header.image_size[0]}x{header.image_size[1]}")
+        if not math.isclose(float(info.fps), header.fps, rel_tol=1e-6):
+            raise ValueError(f"el vídeo va a {float(info.fps)} fps y las detecciones a {header.fps}")
+        with _text(detections, "rt") as fh:
+            head = fh.readline()
+        frames = iter(reader)
+        frame = next(frames, None)
+        try:
+            with _text(tmp, "wt") as sink:
+                sink.write(head)
+                for row in stream:
+                    while frame is not None and frame.index < row["frame"]:
+                        frame = next(frames, None)
+                    if frame is None or frame.index != row["frame"]:
+                        raise ValueError(f"el fotograma {row['frame']} de las detecciones no está en el vídeo")
+                    people = row.get("players") or []
+                    if any(p.get("embedding") is not None for p in people):
+                        raise ValueError("las detecciones ya traen descriptores")
+                    boxes = [p["bbox"] for p in people]
+                    for i, p in enumerate(people):
+                        d = describe(frame.image, boxes, i)
+                        p["embedding"] = None if d is None else [round(v, 5) for v in d]
+                    sink.write(json.dumps(row, separators=(",", ":")) + "\n")
+                    count += 1
+            os.replace(tmp, out)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    return count

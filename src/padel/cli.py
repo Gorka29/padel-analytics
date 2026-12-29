@@ -19,6 +19,13 @@
     `--play-marks` (marcas de puntos del usuario, formato de `padel.bench.serve_marks`, tiempos sobre el `t` de las
     detecciones) define el tiempo de juego del mapa de calor y nada más; un fichero mal formado o sin ninguna marca
     dentro del vídeo es código 2. No se puede detectar que las marcas sean de otro vídeo si caen dentro.
+    `--clothing` (T-307; apagada por defecto) enciende `team_fix` y decide quién es quién tras un cruce por el color
+    de la ropa que traen las detecciones; descriptores de un tamaño distinto de 6 son código 2.
+
+    padel clothing DETECTIONS.jsonl[.gz] --video V --out O                                        (T-307)
+    Añade en CPU el color de la ropa (`embedding`) a unas detecciones ya hechas, sin cambiar nada más. Código: 0
+    bien; 2 error de entrada (resolución o fps distintos, fotograma que no está en el vídeo, descriptores ya puestos
+    o salida igual a una entrada; no escribe nada).
 
     padel calib frame VIDEO --t S [--out frame.png] [--points points.json] [--force]
     padel calib fit points.json --frame frame.png [--out calib.json] [--control control.png] [--distortion]
@@ -429,7 +436,7 @@ def _analyze(a: argparse.Namespace) -> int:
         return 2
     try:
         res = analyzem.analyze_files(a.detections, a.calib, points_from=a.points_from, points_params=a.points_params,
-                                     play_marks=a.play_marks, names=a.names)
+                                     play_marks=a.play_marks, names=a.names, clothing=a.clothing)
     except analyzem.AnalyzeError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -449,6 +456,18 @@ def _analyze(a: argparse.Namespace) -> int:
     extra = "" if res.serve_points_json is None else f" serve_points={out / 'serve_points.json'}"
     print(f"frames={res.n_frames} ball_frames={res.n_ball_frames} report={out / 'report.json'} "
           f"md={out / 'report.md'} params={out / 'analyze_params.json'}{extra}")
+    return 0
+
+
+def _clothing(a: argparse.Namespace) -> int:
+    from padel.detection.clothing import add_clothing  # perezoso
+
+    try:
+        n = add_clothing(a.detections, a.video, a.out)
+    except (ValueError, VideoError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"frames={n} detections={a.out}")
     return 0
 
 
@@ -564,7 +583,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="nombres de los cuatro jugadores: en el primer fotograma con los cuatro localizados (dos en "
                          "cada mitad), P1 y P2 son los de la mitad cercana y P3 y P4 los de la lejana, de izquierda a "
                          "derecha")
+    an.add_argument("--clothing", action="store_true",
+                    help="decide quién es quién tras un cambio de lado por el color de la ropa (T-307; enciende "
+                         "team_fix; necesita los descriptores de `detect` o de `padel clothing`)")
     an.set_defaults(func=_analyze)
+    cg = sub.add_parser("clothing", help="añade el color de la ropa a unas detecciones ya hechas (T-307)")
+    cg.add_argument("detections", help="detections.jsonl[.gz] sin descriptores")
+    cg.add_argument("--video", required=True, help="el vídeo de esas detecciones")
+    cg.add_argument("--out", required=True, help="detections.jsonl[.gz] de salida")
+    cg.set_defaults(func=_clothing)
     a = p.parse_args(argv)
     if a.cmd == "bench" and a.bench_cmd == "score" and a.manifest and not (a.spec and a.data_root):
         s.error("--manifest requiere --spec y --data-root")
