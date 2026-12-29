@@ -54,7 +54,18 @@ from player_scenarios import (
 )
 
 from padel.court import CourtCalibration
-from padel.detection.clothing import FLOOR_IQR_MAX, FLOOR_TOP, PANTS, TORSO, describe
+from padel.detection.clothing import (
+    EDGE_PX,
+    FLOOR_GAP,
+    FLOOR_IQR_MAX,
+    FLOOR_REACH,
+    FLOOR_TOP,
+    LOG_OFFSET,
+    MIN_PIXELS,
+    PANTS,
+    TORSO,
+    describe,
+)
 from padel.detections_io import DetectionsHeader, read_detection_columns, write_detections
 from padel.sim import Camera, player_bbox
 from padel.tracking.clothing import CONSTANTS, review_clothing
@@ -436,7 +447,8 @@ def report(rows: list[dict], key_sha256: str) -> str:
     lines.append("")
     for label, column in (("sin ropa", "sin"), ("con ropa", "con")):
         lines.append(f"{label}: " + ", ".join(f"{k} {sum(r[column] == k for r in rows)}" for k in RESULTS))
-    constants = {**CONSTANTS, "torso": TORSO, "pants": PANTS, "floor_top": FLOOR_TOP,
+    constants = {**CONSTANTS, "torso": TORSO, "pants": PANTS, "floor_gap": FLOOR_GAP, "floor_reach": FLOOR_REACH,
+                 "floor_top": FLOOR_TOP, "edge_px": EDGE_PX, "min_pixels": MIN_PIXELS, "log_offset": LOG_OFFSET,
                  "floor_iqr_max": FLOOR_IQR_MAX}
     lines += ["", f"SHA-256 de la clave: {key_sha256}",
               "constantes: " + " ".join(f"{k}={v}" for k, v in constants.items())]
