@@ -213,7 +213,7 @@ def _apply(perm: tuple[int, ...], cut: int, arrays: list[list[np.ndarray]]) -> N
             per_identity[perm[i]][cut:] = old[i]
 
 
-def _side_changes(track: PlayerTrack, positions: list[np.ndarray], min_s: float) -> list:
+def side_changes(track: PlayerTrack, positions: list[np.ndarray], min_s: float) -> list:
     """Cambios de lado repasados sobre la historia corregida, con la regla del tracker."""
     seen = np.all([np.isfinite(xy[:, 1]) for xy in positions], axis=0)
     if not seen.any():
@@ -310,7 +310,7 @@ def review_clothing(track: PlayerTrack, frames: list[FrameDetections],
 
 
 def _output(track: PlayerTrack, positions, bboxes, permuted: bool, min_s: float) -> PlayerTrack:
-    changes = _side_changes(track, positions, min_s) if permuted else list(track.side_changes)
+    changes = side_changes(track, positions, min_s) if permuted else list(track.side_changes)
     return PlayerTrack(times=track.times, frames=track.frames,
                        positions=dict(zip(PLAYER_IDS, positions, strict=True)), side_changes=changes,
                        bboxes=dict(zip(PLAYER_IDS, bboxes, strict=True)))
