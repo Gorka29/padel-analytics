@@ -1253,9 +1253,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de juego (T-305) de un nombre que salen de detecciones de su compañero verdadero.
   **Evidencia (2026-12-29, partido real de prueba, medida por la sesión coordinadora).** 102 puntos marcados a mano,
   hasta 51:12; 44 794 fotogramas de juego. **No hay verdad de identidad: describe el problema y no sirve para ajustar.**
+  - **Se sale de los límites del partido reservado.** Es la prueba a ciegas del detector de saques: T-306 prohíbe usar en él
+    las marcas de puntos del usuario y T-307 lo limita a su pasada única de (h). Esta evidencia usa 102 de esas marcas y 18
+    fotos. No consta que el usuario lo autorizara, ni quién fijó el corte de 51:12 ni para qué.
   - Sin `team_fix`, parte del juego en el lado que menos pisa cada uno: P1 32,4 % en la derecha, P2 36,8 % en la izquierda,
     P3 30,8 % en la izquierda y P4 36,8 % en la derecha. Compañeros en la misma mitad: 50,6 % (T1) y 48,5 % (T2).
   - Con `team_fix`, en esos mismos lados: P1 21,0 %, P2 20,3 %, P3 61,8 % y P4 63,0 %. Misma mitad: 83,8 % y 83,3 %.
+  - **«Misma mitad» no se compara con T-306 (g)** (4379 de 4604 s juntos, 95 %, con `team_fix`). Aquí son fotogramas de
+    juego hasta 51:12, por pareja; allí, segundos del partido entero en tramos de ≥ 15 s, con las dos parejas a la vez. No
+    se ha comprobado si eso explica toda la diferencia. Sin `team_fix` las dos cuentas salen parecidas (allí, 51 %).
   - Con `team_fix`, el lado mayoritario de P1 va en bloques: 11 puntos a la izquierda, 22 a la derecha y 69 a la izquierda;
     P2, lo contrario salvo en un punto. P3: 19 a la derecha, luego a la izquierda y, al final, bloques cortos alternos.
     Con las posiciones solas no se sabe si son nombres cambiados o cambios de lado reales.
@@ -1268,7 +1274,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alcance.** El método, los umbrales y los nombres los decide el TL.
   1. **Referencia y decisión.** Cada pareja aprende el lado de sus dos jugadores con juego acumulado. Tras una duda, si el
      juego posterior los muestra con los lados cambiados de forma sostenida, se intercambian los dos nombres hacia atrás
-     desde la duda, y vale para `result()`. Nunca decide un fotograma ni una jugada suelta, y nunca toca a la otra pareja.
+     desde la duda, y vale para la salida final del análisis. Nunca decide un fotograma ni una jugada suelta, y nunca toca
+     a la otra pareja.
   2. **Cada decisión queda anotada:** *supuesta por el lado* (corrige), *cambio de lado real* (se los vio cruzar sin duda:
      conserva los nombres y aprende el lado nuevo) o *no se sabe* (falta evidencia o la pareja no tiene lados claros: no
      cambia nada). Ninguna se presenta como segura.
@@ -1288,8 +1295,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   0–19 para desarrollar y **600–619 de reserva, que sólo mide QA** con los mismos umbrales. «`main`» = `main` al partir, con
   `team_fix=True` salvo en (f) y con su SHA en el diario. Cada umbral se cumple con cada ruido.
   (a) **El calor es de cada uno.** Partidos con ≥ 4 dudas entre compañeros, en pausas y en cambios de mitad, sin rivales
-  cerca para que no se mezclen las parejas. Con la opción, el calor del compañero es ≤ 5 % en los cuatro jugadores en
-  ≥ 18/20 semillas y nunca pasa del 15 %. **Prueban el fallo:** en `main`, algún jugador tiene ≥ 20 % en ≥ 10/20; si no,
+  cerca para que no se mezclen las parejas. Tras la última duda quedan ≥ 4 puntos enteros: (c) prohíbe corregir con sólo
+  dos, y una duda en los dos últimos (cerca del 8 % del juego) no tendría solución. Con la opción, el calor del
+  compañero es ≤ 5 % en los cuatro jugadores en ≥ 18/20 semillas y nunca pasa del 15 %. **Prueban el fallo:** en `main`, algún jugador tiene ≥ 20 % en ≥ 10/20; si no,
   se endurecen antes de tocar el tracker y el diario lo dice. El diario da la cifra de los cuatro, antes y después.
   (b) **Lo que estaba bien no empeora.** En los mismos partidos sin dudas (20/20) y en toda semilla de (a) en que `main`
   acierta los cuatro nombres de principio a fin: 0 correcciones y salida idéntica a la de `main`.
@@ -1310,8 +1318,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (h) **Coste.** CPU de análisis del partido ≤ 1,2× la de `main` (mediana de 5). Dos ejecuciones dan la misma salida.
   (i) **Partido real de prueba: una pasada, informativa y sin umbral, nunca ajuste.** No bloquea el merge ni el `[x]`.
   - **Falta el permiso del usuario:** su sí del 2026-12-28 era para T-307 (h). Sin un sí expreso no se ejecuta. La hace la
-    sesión coordinadora con el código en `main` y los parámetros congelados y publicados antes. **Sólo hasta 51:12**: desde
-    ahí el partido sigue ciego.
+    sesión coordinadora con el código en `main` y los parámetros congelados y publicados antes. **Sólo hasta 51:12.**
+  - **Lo posterior a 51:12 no está del todo ciego:** las pasadas de T-306 (g) y T-307 (h) recorrieron el partido entero, y
+    el diagnóstico de T-307 repitió el seguimiento y miró recortes de 11 instantes, algunos del tramo reservado
+    (`docs/progress/T-307.md`, que no da los minutos). No consta si las marcas de puntos y saques posteriores siguen sin usarse.
   - **Qué puede decir:** cuántas correcciones hace, cuántas veces «no se sabe» y si cambia algún nombre en los clips que ya
     estaban bien. Las 19 respuestas ya se gastaron en T-306 y T-307: aquí valen **sólo como no regresión**, en los clips
     juzgables que acaban antes de 51:12.
@@ -1321,8 +1331,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Fuera:** altura (T-311), renovar la referencia de la ropa, las dos parejas cambiadas enteras y saber si la pareja cambió
   de lado sin verla. **Con T-312 sola no basta para que los cuatro nombres sean correctos:** las dos parejas cambiadas
   enteras necesitan otra tarea, que decide el usuario.
-  **Sin medir.** Los umbrales y el 80–95 % los propone el PO sin haberlos probado; no salen del partido real. Si el TL mide
-  que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario. Si no cabe en una
+  **Sin medir.** Los umbrales, los ≥ 4 puntos de (a) y el 80–95 % los propone el PO sin haberlos probado; no salen
+  del partido real. Si el TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario. Si no cabe en una
   tarea, el corte es decisión y simulador primero, y aviso e indicación a mano ((d2) y (d3)) después, con otra clave de Jira;
   hasta tener las dos, la opción no se ofrece en `padel analyze`.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
