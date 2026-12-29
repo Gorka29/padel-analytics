@@ -1146,7 +1146,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Palabras.** *Estatura*: la de la persona, fija. *Altura estimada*: la que sale de sus cajas, su posición y la
   calibración en una *ventana* de 10 s. *Error*: diferencia, en valor absoluto, entre las alturas estimadas de la misma
   persona en dos ventanas sin solape; cada una de esas diferencias es una *comparación*. *Tramo limpio*: intervalo en que
-  se sigue a una persona sin duda de que es la misma. No es la altura del tobillo de T-039 ni el estudio de T-266.
+  se sigue a una persona sin duda de que es la misma. *Bloque*: un tramo limpio entero en (d) y (e), una toma entera en
+  (c). No es la altura del tobillo de T-039 ni el estudio de T-266.
+  **Qué ventanas se comparan.** Cada ventana entra **como mucho en una comparación**. En cada bloque, las `n` ventanas van
+  seguidas desde el principio y la `i` se compara con la `i + ⌊n/2⌋`, para `i` de 1 a `⌊n/2⌋`; si `n` es impar, la última
+  sobra. Si una de las dos no tiene altura, esa comparación no cuenta y no se busca otra. Un tramo de 90 s da 4
+  comparaciones, no 36.
   **Lo que `padel.sim` no puede probar.** Sus jugadores están siempre de pie y rígidos. Se puede cambiar la estatura, el
   fondo y el giro del cuerpo, y extender la pala, pero a 1,2–1,5 m del suelo, por debajo de la cabeza. Nadie se agacha,
   salta ni levanta los brazos. Un buen resultado ahí sólo prueba la geometría: **no cuenta para decir «sirve»**. Las
@@ -1157,10 +1162,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      modelos ni dependencias nuevas.
   2. Una orden que mide el error en las fuentes de (c), (d) y (e) y escribe el veredicto con la regla de abajo.
   3. No se conecta a nada: ni al tracker, ni al informe, ni a `padel analyze`.
-  **Regla, fijada antes de medir.** Una medida *cumple* si tiene ≥ 30 comparaciones y el extremo alto del IC95 del
-  percentil 95 del error es ≤ 5 cm. El IC95 sale de un bootstrap por bloques que nunca mezcla tramos ni tomas.
+  **Regla, fijada antes de medir.** Una medida *cumple* si llega a los mínimos de datos y el extremo alto del IC95 del
+  percentil 95 del error es ≤ 5 cm. El IC95 sale de un bootstrap que sortea bloques enteros, nunca comparaciones sueltas.
+  - **Mínimos de cada medida.** Sólo cuentan los bloques con al menos una comparación.
+    - En (c): ≥ 30 comparaciones de ≥ 10 tomas. Repetir con otra semilla no suma comparaciones ni tomas.
+    - En (d) y en (e): ≥ 30 comparaciones de ≥ 20 tramos, y ≥ 5 parejas de tramos que coincidan en el tiempo, sin repetir
+      tramo. Dos personas vistas a la vez son distintas seguro; los nombres P1–P4 no valen para contarlas, porque pueden
+      cambiarse entre un tramo y otro. Así, de 20 tramos, como mucho 15 son de la misma persona.
+  - **Por qué esas cifras:** si uno de cada diez bloques saliera mal, con 20 bloques independientes no se vería ninguno
+    malo el 12 % de las veces; con 10, el 35 %. En (c) no se pide más porque sólo miden 13 tomas; la más corta de las 28
+    dura 73,6 s (T-039), que son 3 comparaciones.
   - **«Sirve»** sólo si cumplen todas las medidas de (c) y (d) y, después, las de (e). Si alguna no cumple, **«no sirve»**, y
-    el diario distingue «varía demasiado» de «no se ha podido medir» (menos de 30 comparaciones).
+    el diario distingue «varía demasiado» de «no se ha podido medir» (no llega a alguno de los mínimos; se dice a cuál).
   - **Por qué 5 cm:** con un error propio de hasta 5 cm, una diferencia de 10 cm entre dos personas aún se ve; una menor,
     no de forma fiable. Si las estaturas tuvieran una desviación típica de 7 cm (supuesto del PO, no medido), sólo cerca
     del 31 % de las parejas de personas tomadas al azar se llevarían más de 10 cm. Con más error, casi nunca ayudaría.
@@ -1171,8 +1184,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   `corner`, calibración exacta y 0 px: altura estimada a ≤ 2 cm de la estatura. Una caja cortada por el borde de la imagen
   no entra en la estimación; si no queda ninguna, `None`, nunca NaN ni un valor inventado.
   (b) **La orden sabe decir que no.** Test sintético con el resultado conocido: error pequeño, «sirve»; una persona que se
-  agacha y salta, «no sirve»; un desfase fijo de 8 cm entre mitades, «no sirve»; pocos datos, «no sirve» por no haberse
-  podido medir. Dos ejecuciones dan la misma salida.
+  agacha y salta, «no sirve»; un desfase fijo de 8 cm entre mitades, «no sirve». Con error pequeño pero sin llegar a un
+  mínimo, «no sirve» por no haberse podido medir, en un caso por cada mínimo; uno de ellos es un solo tramo con ≥ 30
+  comparaciones. Ninguna ventana sale en dos comparaciones. Dos ejecuciones dan la misma salida.
   (c) **Posturas reales y cambio de mitad, con el mocap de PadelVic** (un jugador, 28 tomas), proyectado con las dos cámaras
   de (a) como en T-039. La caja incluye brazos y pala. Se compara una ventana colocada en la mitad cercana con otra
   distinta de la misma toma colocada en la lejana, como en un cambio de lado. Ruido de 0 y 2 px en los bordes de la caja;
@@ -1185,6 +1199,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   usa la calibración de `b_y` = 20; con el `b_y` estimado (T-234) se da la cifra, sin que decida.
   (e) **Cajas de un detector real: el partido real de prueba de T-306 (g).** Es prueba, **nunca ajuste**, y **sólo puede
   convertir un «sirve» en «no sirve»**.
+  - **Falta el permiso del usuario.** Ese partido está reservado como prueba a ciegas del detector de saques y no consta que
+    el usuario haya aprobado usarlo aquí; su sí del 2026-12-28 es para T-307 (h). Se le pregunta antes de la pasada, y sin
+    un sí expreso no se ejecuta.
   - **Sólo se ejecuta si (c) y (d) cumplen.** Si no, el partido no se toca y la tarea ya está decidida.
   - La ejecuta la sesión coordinadora, fuera del repo, en CPU y con las cajas ya guardadas, sin abrir el vídeo. Código en
     `main` y parámetros congelados; su SHA se publica antes en un comentario del PR de T-311. **Una sola pasada**: sólo
@@ -1198,9 +1215,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   mueve a más de 8 m/s; y no cambia de mitad. En (d), además, el tramo no cruza ningún salto ni corte dudoso de la
   identidad derivada (T-132, T-240); en (e), a la persona la sigue el tracker de `main` con sus valores por defecto. El
   diario dice qué parte del tiempo queda dentro: son los momentos fáciles, y fuera de ellos el error puede ser mayor.
-  **Qué más va al diario, sin umbral.** Por fuente y mitad: mediana y p95 del error, número de comparaciones y ventanas sin
-  altura. En (d) y (e), con dos compañeros en tramos limpios a la vez: se decide quién es quién en la segunda ventana por
-  la altura de la primera, y sólo si se llevan ≥ 10 cm; cuántas veces acierta, falla o «no se sabe».
+  **Qué más va al diario, sin umbral.** Por fuente y mitad: mediana y p95 del error, número de comparaciones, de
+  bloques y, en (d) y (e), de parejas de tramos a la vez, y ventanas sin altura. En (d) y (e), con dos compañeros en
+  tramos limpios a la vez: se decide quién es quién en la segunda ventana por la altura de la primera, y sólo si se llevan
+  ≥ 10 cm; cuántas veces acierta, falla o «no se sabe».
   **Si no sirve,** la tarea termina ahí, `[x]`, con las cifras y el motivo en el diario. **Es un final válido**: no se buscan
   otros umbrales y no se abre el paso 2. La función queda en el repo sin conectar, con su resultado en la documentación.
   **Si sirve,** también con (e), el PO lleva las cifras al usuario, que decide si se crea la tarea del paso 2.
@@ -1215,8 +1233,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - El mocap de PadelVic es sólo para investigación: lo que se derive de él se anota así, como en T-039.
   - Ningún vídeo, fotograma, detección, ruta ni nombre real entra en el repo.
   **Sin medir.** Los umbrales y mínimos los propone el PO sin haberlos probado. Si el TL ve que (a) no es alcanzable, o que
-  en `FinalM_1` no salen 30 comparaciones por mitad, vuelve al PO con la cifra antes de medir `FinalF_1`. Que (c) o (d) no
-  cumplan no es motivo para volver: es el resultado.
+  en `FinalM_1` alguna mitad no llega a los tres mínimos de (d) (30 comparaciones, 20 tramos y 5 parejas de tramos a la
+  vez), vuelve al PO con las cifras antes de medir `FinalF_1`. Que (c) o (d) no cumplan no es motivo para volver: es el
+  resultado.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
