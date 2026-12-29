@@ -1258,7 +1258,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Con `team_fix`, en esos mismos lados: P1 21,0 %, P2 20,3 %, P3 61,8 % y P4 63,0 %. Misma mitad: 83,8 % y 83,3 %.
   - Con `team_fix`, el lado mayoritario de P1 va en bloques: 11 puntos a la izquierda, 22 a la derecha y 69 a la izquierda;
     P2, lo contrario salvo en un punto. P3: 19 a la derecha, luego a la izquierda y, al final, bloques cortos alternos.
-    No está comprobado si son nombres cambiados o cambios de lado reales.
+    Con las posiciones solas no se sabe si son nombres cambiados o cambios de lado reales.
+  - La sesión coordinadora miró 18 fotos de la mitad cercana, repartidas entre el punto 1 y el 102, con los compañeros a
+    más de 2,5 m. Las mismas dos personas de cada pareja están siempre en su lado: apunta a nombres cambiados. En 7 de las
+    18, además, **las dos parejas enteras** llevan el nombre de la otra, tomando como buenos los del punto 1. Es una
+    ojeada por la ropa, no una medida: falta que el usuario la confirme. Esas fotos tampoco sirven para ajustar.
   - Con los dos visibles en la misma mitad, el que está más a la izquierda, sea quien sea, pisa la derecha el 3,3–6,2 %, y
     el otro pisa la izquierda el 0,9–3,2 %. Es una cota optimista: se elige en cada fotograma y esconde los cruces reales.
   **Alcance.** El método, los umbrales y los nombres los decide el TL.
@@ -1315,7 +1319,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     fuerza. Para saberlo, el usuario tendría que decir quién es quién en momentos nuevos, mejor de otro partido.
   - Ni las marcas, ni las respuestas, ni este partido fijan umbrales. Nada suyo entra en el repo, salvo cifras agregadas.
   **Fuera:** altura (T-311), renovar la referencia de la ropa, las dos parejas cambiadas enteras y saber si la pareja cambió
-  de lado sin verla.
+  de lado sin verla. **Con T-312 sola no basta para que los cuatro nombres sean correctos:** las dos parejas cambiadas
+  enteras necesitan otra tarea, que decide el usuario.
   **Sin medir.** Los umbrales y el 80–95 % los propone el PO sin haberlos probado; no salen del partido real. Si el TL mide
   que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario. Si no cabe en una
   tarea, el corte es decisión y simulador primero, y aviso e indicación a mano ((d2) y (d3)) después, con otra clave de Jira;
