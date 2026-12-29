@@ -1127,6 +1127,32 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Evidencia:** M1–M5 y SC1–SC18 de `docs/designs/T-307.md`, sólo simulación y con prototipos. La prueba real es la pasada
   única de (h), obligatoria antes de decidir si se enciende.
 
+## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
+
+- **Estado:** aceptada (diseño T-312, 2026-12-29). Completa ADR-042 y ADR-043; no cambia ninguna de las dos.
+- **Contexto:** `team_fix` junta a los compañeros y la ropa no distingue a dos vestidos igual. Tras una pausa o un cambio de
+  mitad, dos compañeros pueden quedar con los nombres cambiados el resto del partido. Una pareja suele conservar su lado, pero
+  que el programa cambie dos nombres y que la pareja cambie de lado sin que se la vea dan las mismas posiciones.
+- **Decisión:**
+  - Una función pura tras el tracker y la ropa compara el orden lateral de los dos compañeros con el que aprendió al
+    principio, en tramos con una evidencia mínima en segundos.
+  - Sólo corrige un tramo que empieza en una duda y acaba en otra o con el vídeo. Si un extremo se vio, es una jugada o un
+    cambio real.
+  - Se calla en toda la pareja si no tiene lados claros o si se la ve cambiar de lado dos veces o más.
+  - Todo queda anotado. Una corrección es una suposición, y el usuario puede contradecirla indicando el cambio.
+  - Se entrega en dos partes; la opción no llega a `padel analyze` hasta que el informe avise.
+- **Alternativas descartadas (medidas en el diseño):** mirar sólo si el tramo empieza en una duda (5 correcciones falsas de 20 en
+  jugadas largas con una duda); tomar por duda una cercanía de 1 m (corrige cruces a la vista); medir la claridad penalizando los
+  cambios de estado (no separa a las parejas sin lados). **Descartada sin medir:** un parámetro de `PlayerTracker` (cambiaría
+  `analyze_params.json` con la opción apagada).
+- **Consecuencias:**
+  - Un cambio de lado real que no se ve se corrige mal: en simulación, el calor del compañero sube a 47–56 %.
+  - No arregla las dos parejas cambiadas enteras, ni un error anterior a la referencia, ni un punto suelto entre dos dudas.
+  - Con muchas pérdidas de detección casi todo cambio tiene una duda cerca, y uno real puede tomarse por error. Sin medir.
+- **Cómo revertirla:** borrar el módulo; el tracker y la ropa no cambian.
+- **Evidencia:** M1–M10 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
+  las constantes. La reserva 600–619 la mide QA.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
