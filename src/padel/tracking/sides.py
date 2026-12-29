@@ -108,14 +108,15 @@ def _names_could_cross(times: np.ndarray, x: np.ndarray, y: np.ndarray, seen_y: 
                        i1: int) -> bool:
     """¿Puede el hueco de `x` entre `i0` (última vez) e `i1` (reaparición) explicar un cruce de nombres con `y`?
     O bien `y` apareció en el sitio donde se perdió `x` o donde vuelve, o bien faltaron los dos y les dio tiempo a
-    cruzarse: `y` desaparece entre dos observaciones `a < b` y se llega de `x[i0]` a `y[b]` y de `y[a]` a `x[i1]`."""
+    cruzarse: `y` pasa más de `GAP_S` sin verse entre dos observaciones seguidas `a < b` (que le falte un fotograma
+    suelto no es faltar) y se llega de `x[i0]` a `y[b]` y de `y[a]` a `x[i1]`."""
     during = seen_y[np.searchsorted(seen_y, i0) : np.searchsorted(seen_y, i1, side="right")]
     if len(during) and np.linalg.norm(y[during][:, None, :] - x[[i0, i1]][None], axis=2).min() <= JUMP_M:
         return True
     first = max(int(np.searchsorted(seen_y, i0, side="right")) - 1, 0)  # la última en `i0` o antes, si la hay
     window = seen_y[first : np.searchsorted(seen_y, i1) + 1]  # hasta la primera en `i1` o después, si la hay
     a, b = window[:-1], window[1:]
-    apart = b - a > 1
+    apart = times[b] - times[a] > GAP_S + 1e-9
     a, b = a[apart], b[apart]
     to_b = np.linalg.norm(y[b] - x[i0], axis=1) <= CROSS_MPS * (times[b] - times[i0]) + CROSS_SLACK_M
     from_a = np.linalg.norm(y[a] - x[i1], axis=1) <= CROSS_MPS * (times[i1] - times[a]) + CROSS_SLACK_M
@@ -179,8 +180,7 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
     n = len(times)
     evidence = _evidence(times, pa, pb)
     told = []
-    for t in sorted(manual):
-        k = int(np.searchsorted(times, t))
+    for k in sorted({int(np.searchsorted(times, t)) for t in manual}):  # en el mismo fotograma, una sola vez
         evidence[k:] *= -1.0
         told.append(SideDecision(team, "manual", int(frames[k]), None, 0.0))
 

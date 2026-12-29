@@ -17,7 +17,7 @@ from side_scenarios import burst_losses, partner_heat, side_match
 from padel.analytics.play_map import play_frames
 from padel.tracking.clothing import ClothingDecision, side_changes
 from padel.tracking.players import PlayerTrack, SideChange
-from padel.tracking.sides import CONSTANTS, _doubts, review_sides
+from padel.tracking.sides import CONSTANTS, _doubts, _evidence, review_sides
 from padel.types import PLAYER_IDS, TEAMS
 
 FPS = 10.0
@@ -406,6 +406,100 @@ def test_a_start_shorter_than_ref_s_is_not_the_reference():
     track, out, t1, _ = run(t, pos)
     assert_same(out, track)
     assert t1 == []
+
+
+@pytest.mark.parametrize("fps", [10.0, 30.0])
+def test_one_lost_frame_of_the_partner_is_not_being_missing(fps):
+    """Respuesta 2 (M12): P1 sin ver 2 s y a P2 le falta un solo fotograma; el cambio visto a 5 s sigue siendo `real`."""
+    t, pos = still(300.0, fps)
+    cross(t, pos, 150.0, 300.0)
+    gap(t, pos, "P1", 145.0, 2.0)
+    pos["P2"][int(np.searchsorted(t, 144.0 - 1e-9))] = np.nan
+    track, out, t1, _ = run(t, pos)
+    assert [(d.kind, d.cut_frame) for d in t1] == [("real", frame(t, 150.0))]
+    assert_same(out, track)
+
+
+@pytest.mark.parametrize(("seconds", "kind"), [(0.2, "real"), (0.4, "assumed")])
+def test_the_partner_is_missing_only_over_gap_s(seconds, kind):
+    """El borde: con 0,4 s sin ver a P2 ya «faltaron los dos». `assumed` es ahí el límite declarado, no un acierto."""
+    t, pos = still(300.0)
+    cross(t, pos, 150.0, 300.0)
+    gap(t, pos, "P1", 145.0, 2.0)
+    gap(t, pos, "P2", 144.0, seconds)
+    _, _, t1, _ = run(t, pos)
+    assert [d.kind for d in t1] == [kind]
+
+
+def test_a_clock_jump_without_rows_is_both_missing():
+    """Sin filas en [48,5, 50) es como con los dos en NaN. Con los nombres cambiados saltaría la otra condición."""
+    t, pos = still(100.0)
+    keep = ~between(t, 48.5, 50.0)
+    t, pos = t[keep], {p: v[keep] for p, v in pos.items()}
+    assert _doubts(t, pos["P1"], pos["P2"]) == [int(np.searchsorted(t, 50.0 - 1e-9))]
+    track, out, t1, t2 = run(t, pos)
+    assert_same(out, track)
+    assert not [d for d in t1 + t2 if d.kind == "assumed"]
+
+
+def test_a_clock_jump_adds_at_most_dt_max_s_of_evidence():
+    t = np.array([0.0, 0.1, 5.1])
+    a, b = np.tile([7.0, 5.0], (3, 1)), np.tile([1.0, 5.0], (3, 1))
+    assert _evidence(t, a, b).tolist() == pytest.approx([0.1, 0.1, CONSTANTS["dt_max_s"]])
+
+
+@pytest.mark.parametrize("instants", [[150.0, 150.0], [149.95, 150.0]])
+def test_manual_instants_on_the_same_frame_count_once(instants):
+    t, pos = still(300.0)
+    cross(t, pos, 150.0, 300.0)
+    both_gone(t, pos, 150.0)
+    _, once, t1_once, _ = run(t, pos, manual={"T1": [150.0]})
+    _, out, t1, _ = run(t, pos, manual={"T1": instants})
+    assert t1 == t1_once and [d.kind for d in t1] == ["manual"]
+    assert_same(out, once)
+
+
+def test_a_long_error_without_doubt_is_learned_as_a_change():
+    """Límite declarado (M1): los nombres cambiados [100, 200) sin ninguna duda al empezar se aprenden como cambio
+    real, y la vuelta correcta a su sitio, en una duda, se deshace. Las dos decisiones son FALSAS."""
+    t, pos = still(400.0)
+    rename(t, pos, 100.0, 200.0)
+    both_gone(t, pos, 200.0)
+    _, _, t1, _ = run(t, pos)
+    assert [d.kind for d in t1] == ["real", "assumed"]
+
+
+def test_truth_with_bursts_and_lost_frames_in_the_20_seeds():
+    """SC16 sobre la verdad con ruido: 5 % en rachas y un 3 % de fotogramas sueltos; ≤ 2 parejas de 40 corregidas."""
+    broken = 0
+    for seed in range(20):
+        m = side_match(seed, "d1", FPS)
+        rng = np.random.default_rng((seed, 79))
+        observed = burst_losses(m.observed, m.t, seed, 0.05)
+        for i, p in enumerate(PLAYER_IDS):
+            observed[p][np.random.default_rng((seed, 312, 9, i)).random(len(m.t)) < 0.03] = np.nan
+        track = as_track(m.t, {p: observed[p] + rng.normal(0.0, 0.05, observed[p].shape) for p in PLAYER_IDS})
+        _, decisions = review_sides(track, MIN_S)
+        broken += len({d.team for d in decisions if d.kind == "assumed"})
+    assert broken <= 2
+
+
+def test_both_missing_at_the_change_is_never_silent_in_the_20_seeds():
+    """(M2) Con los dos de la pareja sin ver 3,2 s en el cambio la suposición sale falsa: queda anotada, y a mano no
+    se corrige nada."""
+    for seed in range(20):
+        m, _, _ = _truth_track(seed, "d1", swap=False)
+        rng = np.random.default_rng((seed, 80))
+        observed = {p: m.observed[p] + rng.normal(0.0, 0.05, m.observed[p].shape) for p in PLAYER_IDS}
+        for team, (change,) in m.changes.items():
+            for p in TEAMS[team]:
+                observed[p][between(m.t, change - 1.6, change + 1.6)] = np.nan
+        track = as_track(m.t, observed)
+        _, decisions = review_sides(track, MIN_S)
+        assert {d.team for d in decisions if d.kind == "assumed"} == set(TEAMS), seed
+        out, decisions = review_sides(track, MIN_S, manual=m.manual)
+        assert not [d for d in decisions if d.kind == "assumed"], seed
+        assert_same(out, track)
 
 
 @pytest.mark.parametrize("kind", ["c", "d1"])
