@@ -154,9 +154,21 @@ Página, Markdown y resumen comparten las reglas de `padel.analytics.report_view
     con 0 puntos detectados.
 - Un `null` en la parte principal es «Sin dato» y una línea con su motivo; en los detalles técnicos, «—».
 
+## Resumen de arriba (`report_view.summary`, T-310)
+
+Una o dos frases tras los avisos: quién recorrió más distancia y qué pareja atacó más, con las cifras y los decimales de
+las tarjetas y el ámbito delante («En los puntos» o «En todo el partido, pausas incluidas»). Sólo compara las cifras del
+JSON para elegir la frase; no publica ninguna nueva.
+
+- **Parecidos**: en distancia, quien queda a ≤ 5 % del máximo sale junto a él, sin ganador; en ataque, las dos parejas a
+  ≤ 5 puntos. Orden siempre P1–P4 y T1, T2.
+- **No se puede saber** (sin nombrar ganador), con el primer motivo que toque: informe 1.0–1.2; parejas mezcladas; falta
+  alguna cifra comparada; algún comparado está marcado como poco fiable. Si no se puede ninguna de las dos, sale una sola
+  frase con los dos motivos (con los dos por poco fiables, sólo el de los jugadores).
+
 ## Markdown (`report_markdown`)
 
-Sólo lee el dict del informe. Orden: avisos; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`,
+Sólo lee el dict del informe. Orden: avisos; `## Resumen`; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`,
 `## Rallies` y `## Winners y errores` (o la sola frase `BALL_NONE` sin pelota; `BALL_WHOLE` y `WINNERS_NOT_MARKS`
 son el primer párrafo de `## Golpes` y de `## Winners y errores`); y `## Detalles técnicos`, con `###
 Jugadores, partido entero`, `### Parejas, partido entero`, `### Tiempo por mitad y zona`, `### Tiempo de juego` y, en
@@ -248,8 +260,10 @@ más winners propios + errores del rival que puntos ganados es incoherente: `Val
 
 `web/report_player/index.html` (T-053, ADR-029) es una página estática: se abre con doble clic (`file://`), sin
 servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el vídeo del partido (hasta entonces no
-ocupa sitio). Orden (T-308): avisos; una tarjeta por jugador con su mapa de calor y sus cifras con rótulo y unidad;
-leyenda y nota del mapa; una tarjeta por pareja; golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
+ocupa sitio). Con un informe cargado los dos selectores se recogen tras el botón «Cambiar informe o vídeo» (T-310); sin
+informe o con un error están a la vista, y también si el vídeo no se puede reproducir. Orden (T-308, T-310): avisos; el
+resumen; una tarjeta por jugador con su mapa de calor y sus cifras con rótulo y unidad; la leyenda, dos frases cortas y,
+plegado en «Cómo se leen los mapas y las cifras», el resto de las notas; una tarjeta por pareja; golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
 fila del rally en curso queda marcada) y winners y errores, o una sola frase sin pelota; y, plegados en «Detalles
 técnicos», las tablas del partido entero, las de tiempo por zona y los límites de fiabilidad. Los textos, decimales y
 reglas son los del Markdown y un test compara los dos. Una columna en el móvil y dos tarjetas por fila desde 700 px; las
@@ -260,8 +274,11 @@ dibujado como rejilla CSS de `<div>` (sin SVG ni canvas) sobre la **pista entera
 (fila 0 en el fondo, fila 19 pegada a la red). La mitad de arriba no lleva celdas, sólo líneas: que esté vacía no
 significa 0 s. Las 8 líneas son las de `padel.court.COURT_LINES` (la red es la quinta), con núcleo blanco y borde negro
 para verse sobre toda la escala, y no tapan el puntero. Cada celda expone su valor (`data-s`, el de `grid_s` tal cual, y
-su `title` con 2 decimales); una celda de 0 s no se pinta. La leyenda da el menor valor > 0 y el mayor de los mapas de
-los cuatro jugadores (escala común, elegidos sin aritmética) y el color más oscuro es más tiempo. Un jugador sin mapa
+su `title` con 2 decimales); una celda de 0 s no se pinta. Las celdas miden 12 px (14 desde 360 px de ancho, 15 desde
+900): la pista tiene 240, 280 o 300 px de ancho. El color va en **escala logarítmica** común a los cuatro (T-310),
+`t = ln(v / vmin) / ln(vmax / vmin)` entre el menor valor > 0 y el mayor (con un solo valor, `t = 1`); más tiempo, color
+más oscuro, pero no en proporción. La leyenda enseña hasta 5 muestras, todas de celdas que existen y con sus segundos: el
+mínimo, el máximo y las más cercanas a `t` = 0,25, 0,5 y 0,75 que queden a ≥ 0,18 de la anterior y del máximo. Un jugador sin mapa
 sale con la frase de su motivo (sin pista). Un informe 1.0 o 1.1 no tiene mapa: sale `PLAY_OLD_SCHEMA` en los detalles,
 sin leyenda ni figuras.
 

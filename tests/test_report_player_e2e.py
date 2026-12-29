@@ -34,7 +34,15 @@ from clear_report_scenarios import (
     summary_truth,
     view_report,
 )
-from report_scenarios import PLAY_REPORT_NAMES, REPORT_NAMES, WE_REPORT_NAMES, report_text, to_v10, to_v11, to_v12
+from report_scenarios import (
+    PLAY_REPORT_NAMES,
+    REPORT_NAMES,
+    WE_REPORT_NAMES,
+    report_text,
+    to_v10,
+    to_v11,
+    to_v12,
+)
 from test_report_player_static import map_constants
 from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS, unescape
 from webm import write_webm
@@ -2043,10 +2051,10 @@ def test_t310_sc14_few_words_under_the_maps(probe, report_files, tmp_path):
 
 HELP_PHRASES = (
     "Distancia y velocidades en el suelo, estimadas. Red, transición y fondo: % del tiempo localizado en cada zona.",
-    "Lo jugado en las dos mitades de la pista va junto en la mitad de abajo, con la mitad lejana girada 180° (la "
-    "derecha del jugador sigue siendo su derecha). La mitad de arriba sólo lleva las líneas: que esté vacía no "
-    "significa 0 s. Sólo cuenta el tiempo de juego, el de dentro de los puntos. Origen de los puntos: marcas del "
-    "usuario.",
+    ("Lo jugado en las dos mitades de la pista va junto en la mitad de abajo, con la mitad lejana girada 180° (la "
+     "derecha del jugador sigue siendo su derecha). La mitad de arriba sólo lleva las líneas: que esté vacía no "
+     "significa 0 s. Sólo cuenta el tiempo de juego, el de dentro de los puntos. Origen de los puntos: marcas del "
+     "usuario."),
     "Menos tiempo, color más claro; más tiempo, color más oscuro.",
     "El doble de oscuro no es el doble de tiempo: mira los segundos de la leyenda.",
     "La escala es común a los cuatro jugadores.",
