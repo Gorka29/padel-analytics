@@ -1110,8 +1110,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Consecuencias:**
   - Dos compañeros vestidos igual quedan en general sin resolver, pero una sombra lateral o un sesgo de segundos puede
     asegurarlos cambiados.
-  - Con las dos parejas vestidas igual o parecido, un desplazamiento del color entre las dos mitades de la pista puede
-    asegurar la pareja equivocada. Cifras de ambos casos en «Límites declarados» de `docs/designs/T-307.md`.
+  - Basta con que el desplazamiento del color entre las dos mitades de la pista, sumado sobre los seis canales, supere con
+    margen suficiente lo que se diferencia la ropa de las dos parejas para que pueda asegurarse la pareja equivocada,
+    aunque no vistan parecido. La regla y las cifras de ambos casos están en «Límites declarados» de
+    `docs/designs/T-307.md`.
   - Si el nombre ya estaba mal antes de la referencia, la ropa lo conserva; se anota (`ref_after_gap`).
   - Con muchas pérdidas de detección casi no decide.
 - **Cómo revertirla:** no usar la opción; o borrar los dos módulos y sus opciones: el tracker no cambia.
