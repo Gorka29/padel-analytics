@@ -1090,6 +1090,36 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar `team_fix` y la revisión; por defecto ya no actúan.
 - **Evidencia:** M1–M4 y SC1–SC12 de `docs/designs/T-306.md`.
 
+## ADR-043 — Ropa como paso posterior al tracker, con color relativo al suelo y «no se sabe», apagada por defecto (T-307)
+
+- **Estado:** aceptada (diseño T-307, 2026-12-29). Amplía ADR-042 sólo con la opción encendida.
+- **Contexto:** `team_fix` junta a los compañeros pero no sabe qué pareja es cuál ni cuál es cada compañero. En simulación,
+  cuando los cuatro dejan de verse, acierta la pareja en 8–9 de 20 semillas y a los cuatro en 1 de 20.
+- **Decisión:**
+  - Descriptor de 6 números: color de torso y pantalón en logaritmo, menos el del suelo de al lado. Se calcula en el lado
+    detect y viaja en `embedding`; una orden de CPU lo añade a unas detecciones ya hechas.
+  - La decisión es una función pura sobre la salida del tracker, no una parte de él. Compara cada tramo limpio con una
+    referencia que sólo crece con tramos asegurados.
+  - Pareja y compañeros se aseguran por separado (5 errores típicos y un mínimo de 0,25); si no, «no se sabe».
+  - Apagada por defecto en `detect` y en `padel analyze`. Encendida, enciende `team_fix`.
+- **Alternativas descartadas:** color crudo (con luz desigual entre laterales asegura a dos personas vestidas igual en 3 de
+  80 ejecuciones); croma (no separa lo bastante a las parejas); revisar dentro de `result()` (habría que guardar e
+  intercambiar descriptores en cada corrección); un parámetro de `PlayerTracker` (cambiaría `analyze_params.json` con la
+  opción apagada); exigir una referencia anterior a todo hueco (una pérdida en el calentamiento apagaría el partido); un
+  modelo de apariencia (pesos y licencia, T-241).
+- **Consecuencias:**
+  - Dos compañeros vestidos igual quedan en general sin resolver, pero una sombra lateral o un sesgo de segundos puede
+    asegurarlos cambiados.
+  - Basta con que el desplazamiento del color entre las dos mitades de la pista, sumado sobre los seis canales, supere con
+    margen suficiente lo que se diferencia la ropa de las dos parejas para que pueda asegurarse la pareja equivocada,
+    aunque no vistan parecido. La regla y las cifras de ambos casos están en «Límites declarados» de
+    `docs/designs/T-307.md`.
+  - Si el nombre ya estaba mal antes de la referencia, la ropa lo conserva; se anota (`ref_after_gap`).
+  - Con muchas pérdidas de detección casi no decide.
+- **Cómo revertirla:** no usar la opción; o borrar los dos módulos y sus opciones: el tracker no cambia.
+- **Evidencia:** M1–M5 y SC1–SC18 de `docs/designs/T-307.md`, sólo simulación y con prototipos. La prueba real es la pasada
+  única de (h), obligatoria antes de decidir si se enciende.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y

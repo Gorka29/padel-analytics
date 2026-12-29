@@ -45,6 +45,7 @@ from typing import Any, Literal, Protocol
 
 import numpy as np
 
+from padel.detection.clothing import ClothingDetector
 from padel.detections_io import DetectionsHeader, DetectionsWriter
 from padel.types import BallDetection, FrameDetections, PlayerDetection
 from padel.video import Frame, VideoError, VideoReader
@@ -252,7 +253,7 @@ def detect_frames(frames: Iterable[Frame], players: PlayerDetector, ball: BallDe
 
 def detect_video(source: str | Path, out: str | Path, players: PlayerDetector,
                  ball: BallDetector | None = None, *, batch: int = 8,
-                 meta: Mapping[str, Any] | None = None) -> int:
+                 meta: Mapping[str, Any] | None = None, clothing: bool = False) -> int:
     """Vídeo -> `detections.jsonl[.gz]` en una sola decodificación; devuelve los fotogramas escritos.
 
     Sólo admite ficheros cuyo final se puede comprobar (`VideoReader.end_checkable`: MP4/MOV,
@@ -265,8 +266,13 @@ def detect_video(source: str | Path, out: str | Path, players: PlayerDetector,
     fotogramas, `OSError`, una interrupción) `out` no se crea ni se toca. Si `out` existe tiene
     que ser un fichero normal (`ValueError`); si es un enlace simbólico se sustituye el enlace y
     su destino no se toca. `meta` va tal cual a la cabecera: el paso no añade nada.
+
+    `clothing=True` (T-307; apagada por defecto) rellena `embedding` con el color de la ropa
+    (`padel.detection.clothing`).
     """
     out = Path(out)
+    if clothing:
+        players = ClothingDetector(players)
     _validate(players, ball, batch, players.pixel_format)
     if out.exists() and os.path.exists(source) and os.path.samefile(source, out):
         raise ValueError(f"la salida es el propio vídeo de origen: {out}")

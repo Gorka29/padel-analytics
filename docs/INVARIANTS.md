@@ -106,7 +106,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 - **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
   intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`, `team_fix=False`) es el único
-  corrector de intercambios; si `swap_geo`, corrige después de la corrección geométrica (T-253, más abajo). Si
+  corrector de intercambios **dentro del tracker** (la ropa de T-307 es un paso posterior y no pasa por aquí: ver «Ropa
+  tras un cruce»); si `swap_geo`, corrige después de la corrección geométrica (T-253, más abajo). Si
   `team_fix` corrige a dos rivales (T-306), sus prototipos y `n_emb` vuelven a la copia del corte (o a la última anterior), nunca se intercambian,
   las copias posteriores al corte se actualizan con la corrección, y los episodios abiertos de las dos parejas se cierran sin decidir; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
@@ -128,6 +129,22 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
   posición congelada, conservar tras una corrección de `team_fix` lo aprendido del rival desde el corte, cerrar sin decidir el episodio de un compañero que sólo está ausente (salvo por una corrección de `team_fix`), coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+- **Ropa tras un cruce** — **apagada por defecto** en `detect` (`clothing=False`) y en `padel analyze` (`--clothing`);
+  apagada, `detections.jsonl` y los ficheros del análisis son idénticos byte a byte, también `analyze_params.json`: la
+  opción nunca es un parámetro de `PlayerTracker`. Encendida, enciende `team_fix` y revisa la salida del tracker con una
+  función pura posterior (`review_clothing`), que no cambia ninguna asignación ni lee `sure`. El descriptor es color de
+  torso y pantalón **relativo al suelo de al lado**, sin modelo; si no se puede medir es `None`, nunca ceros ni NaN, y se
+  calcula en el lado detect sobre las cajas redondeadas como en el fichero. Sólo cambia nombres lo que la ropa asegura: la
+  pareja y cada par de compañeros se deciden por separado, con margen sobre su error típico **y** un mínimo absoluto; lo
+  demás es «no se sabe» y queda lo de T-306 (o, si cambia la pareja entera, la convención P1 ↔ P3, P2 ↔ P4, anotada como
+  no sabida). La referencia sólo crece con tramos asegurados del todo. Cada episodio con hueco queda anotado; con
+  `ref_after_gap` «asegurada» quiere decir «la misma persona que en la referencia», no el nombre del principio del vídeo.
+  Posiciones, cajas y `side_changes` salen coherentes. Las semillas 500–519 son de QA y las respuestas del usuario sobre el
+  partido real nunca ajustan nada. Encenderla por defecto lo decide el usuario. — `src/padel/detection/clothing.py`,
+  `src/padel/tracking/clothing.py`; T-307, ADR-043. — Violación: color sin referir al suelo (asegura a dos personas
+  vestidas igual con luz desigual), un nombre cambiado sin asegurar la pareja, una convención presentada como medida,
+  callar `ref_after_gap`, `analyze` que abre el vídeo, una clave nueva con la opción apagada o una constante tocada tras
+  la pasada real.
 - **Trayectorias suavizadas** — las estadísticas de jugador (F1, T-011 en adelante) leen `SmoothedTrack`, no
   `PlayerTrack` crudo. El suavizado sólo rellena huecos de hasta `max_gap_s` (en segundos, con `t` real) con
   observación a ambos lados y dentro del mismo tramo, y los marca en `interpolated`; nunca extrapola antes del primer ni
