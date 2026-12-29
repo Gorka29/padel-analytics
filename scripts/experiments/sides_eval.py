@@ -44,7 +44,8 @@ DEV_SEEDS = range(20)
 RESERVE_SEEDS = range(600, 620)  # SÓLO QA
 SIDE_CHANGE_MIN_S = 5.0  # el `side_change_min_s` por defecto del tracker
 SC15 = ("a_loss2", "c_loss2", "d1_loss2", "a_loss5", "c_loss5", "d1_loss5")  # `_lossN`: N % de detecciones perdidas
-CRITERION = ("a", "b", "c", "c_doubt", "d1", "d2", "e_fast", "e_slow", *SC15)  # SC1–SC8 y SC15
+SC16 = ("a_loss5s3", "c_loss5s3", "d1_loss5s3")  # `sM`: además, un M % de fotogramas sueltos
+CRITERION = ("a", "b", "c", "c_doubt", "d1", "d2", "e_fast", "e_slow", *SC15, *SC16)  # SC1–SC8, SC15 y SC16
 EXTRA = ("t306", "clothing", "a_loss", "c_loss", "d1_loss", "mix")  # SC10, SC11 y SC13 (`_loss` sin número: 10 %)
 SC15_BROKEN = {2: 1, 5: 2}  # % perdido -> parejas de (c) o (d1) que pueden acabar mal, por escenario y ruido
 T306 = ("a1", "a2", "b")
@@ -64,9 +65,23 @@ def _wrong(origin, team: str) -> int:
 
 
 def split_name(name: str) -> tuple[str, int | None]:
-    """`(tipo del generador, % de detecciones perdidas o `None`)` de un escenario."""
+    """`(tipo del generador, % de detecciones perdidas en rachas o `None`)` de un escenario."""
     kind, lossy, percent = name.partition("_loss")
-    return kind, int(percent or 10) if lossy else None
+    return kind, int(percent.partition("s")[0] or 10) if lossy else None
+
+
+def single_percent(name: str) -> int | None:
+    """% de fotogramas sueltos que un escenario pierde además de las rachas (SC16), o `None`."""
+    percent = name.partition("_loss")[2].partition("s")[2]
+    return int(percent) if percent else None
+
+
+def drop_single(observed: dict, seed: int, fraction: float) -> dict:
+    """Copia de `observed` sin un `fraction` de los fotogramas de cada persona, sueltos y al azar (SC16)."""
+    out = {p: v.copy() for p, v in observed.items()}
+    for i, pid in enumerate(PLAYER_IDS):
+        out[pid][np.random.default_rng((seed, 312, 9, i)).random(len(out[pid])) < fraction] = np.nan
+    return out
 
 
 def _heat_seconds(track, origin, points) -> tuple[list[float], list[float]]:
@@ -102,6 +117,9 @@ def match_job(job) -> dict:
     kind, loss = split_name(name)
     m = side_match(seed, kind, *fps)
     observed = m.observed if loss is None else burst_losses(m.observed, m.t, seed, loss / 100)
+    single = single_percent(name)
+    if single is not None:
+        observed = drop_single(observed, seed, single / 100)
     frames, track, fixes = tracked(m.t, observed, seed, noise)
     out, decisions = review_sides(track, SIDE_CHANGE_MIN_S)
     main = _summary(track, track, frames, m.points, [])
@@ -222,13 +240,16 @@ def report_scenario(name: str, noise: float, r: list[dict], fps: float = MASTER_
         verdict = f" {_ok(five == n)}" if name == "a" else ""
         return [f"{head} SC14 a {fps:g} fps: los cuatro <= 5 %: {five}/{n}, máximo {worst:.2f} %{verdict}"]
     if loss in SC15_BROKEN:
+        sc = "SC15" if single_percent(name) is None else "SC16"
         if kind == "a":
             five = sum(_five(x["new"]) for x in r)
             worst = max(max(x["new"]["heat"]) for x in r)
-            return [(f"{head} SC15: los cuatro <= 5 %: {five}/{n}, máximo {worst:.2f} % "
-                     f"{_ok(five >= 0.9 * n and worst <= 15)}")]
+            line = f"{head} {sc}: los cuatro <= 5 %: {five}/{n}, máximo {worst:.2f} %"
+            if sc == "SC16":  # sin umbral
+                return [f"{line}; correcciones {sum(map(_corrections, r))}"]
+            return [f"{line} {_ok(five >= 0.9 * n and worst <= 15)}"]
         right, broken = _pairs(r)
-        return [(f"{head} SC15: parejas bien en main {right}/{2 * n}; de ellas con nombres mal {broken} "
+        return [(f"{head} {sc}: parejas bien en main {right}/{2 * n}; de ellas con nombres mal {broken} "
                  f"{_verdict(right, broken <= SC15_BROKEN[loss])}; correcciones {sum(map(_corrections, r))}")]
     if kind == "a" or name == "mix":
         sc = ("SC13", "SC13", "SC13") if name != "a" else ("SC1", "SC2", "SC3")

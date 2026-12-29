@@ -33,14 +33,42 @@ def test_dev_runs_the_criterion_scenarios_on_seeds_0_to_19(monkeypatch):
     jobs = _jobs(monkeypatch, ["dev"])
     assert {j[0] for j in jobs} == set(sides_eval.CRITERION)
     assert {j[1] for j in jobs} == set(range(20)) and {j[2] for j in jobs} == {0.0, 2.0}
-    assert len(jobs) == len(set(jobs)) == 14 * 20 * 2
+    assert len(jobs) == len(set(jobs)) == 17 * 20 * 2
 
 
-def test_the_criterion_includes_sc15_and_sc13_has_the_three_scenarios():
+def test_the_criterion_includes_sc15_and_sc16_and_sc13_has_the_three_scenarios():
     assert {sides_eval.split_name(n) for n in sides_eval.SC15} == {(k, p) for k in ("a", "c", "d1") for p in (2, 5)}
-    assert set(sides_eval.SC15) <= set(sides_eval.CRITERION)
+    assert {sides_eval.split_name(n) for n in sides_eval.SC16} == {(k, 5) for k in ("a", "c", "d1")}
+    assert [sides_eval.single_percent(n) for n in sides_eval.SC16] == [3, 3, 3]
+    assert {sides_eval.single_percent(n) for n in (*sides_eval.SC15, "c_loss", "c_doubt", "mix")} == {None}
+    assert {*sides_eval.SC15, *sides_eval.SC16} <= set(sides_eval.CRITERION)
     assert {"a_loss", "c_loss", "d1_loss"} <= set(sides_eval.EXTRA)
     assert sides_eval.split_name("c_loss") == ("c", 10) and sides_eval.split_name("c_doubt") == ("c_doubt", None)
+
+
+def test_sc16_loses_single_frames_after_the_bursts(monkeypatch):
+    n = 20000
+    match = SimpleNamespace(t=np.arange(n) / 30.0, observed=None, points=[], manual={})
+    monkeypatch.setattr(sides_eval, "side_match", lambda seed, kind, *fps: match)
+    monkeypatch.setattr(sides_eval, "burst_losses", lambda *a: {p: np.zeros((n, 2)) for p in PLAYER_IDS})
+    seen = []
+    monkeypatch.setattr(sides_eval, "tracked", lambda t, observed, seed, noise: seen.append(observed) or (0, 0, []))
+    monkeypatch.setattr(sides_eval, "review_sides", lambda track, s, **kw: (track, []))
+    monkeypatch.setattr(sides_eval, "_summary", lambda *a: {})
+    sides_eval.match_job(("d1_loss5s3", 7, 2.0))
+    for i, p in enumerate(PLAYER_IDS):
+        want = np.random.default_rng((7, 312, 9, i)).random(n) < 0.03
+        np.testing.assert_array_equal(np.isnan(seen[0][p]).all(axis=1), want)
+        assert 0.02 < want.mean() < 0.04
+
+
+def test_sc16_lines():
+    broken = _result(new=_side(wrong=(7, 0)))
+    for name in ("c_loss5s3", "d1_loss5s3"):
+        assert "SC16" in _line(name, [broken]) and _line(name, [broken] * 2).split("mal ")[1].startswith("2 cumple")
+        assert _line(name, [broken] * 3).split("mal ")[1].startswith("3 NO CUMPLE")
+    line = _line("a_loss5s3", [_result(new=_side(20.0))])  # (a) va sin umbral
+    assert "SC16" in line and "0/1, máximo 20.00 %" in line and "cumple" not in line.lower()
 
 
 def test_fps_is_an_option_of_dev(monkeypatch):
