@@ -1,7 +1,9 @@
 """Informe JSON por partido (T-015): agrega lo que calculan T-011-T-014 y, si hay eventos de pelota, T-021 y T-026.
 
-**Agrega, no recalcula.** `match_report` llama una vez a cada módulo (`player_movement`, `player_occupancy`,
-`partner_stats`, `pair_positioning`, `shot_stats`, `segment_rallies`) con los parámetros dados y copia sus
+**Agrega, no recalcula.** `match_report` llama una vez para el partido entero a cada módulo (`player_movement`,
+`player_occupancy`, `partner_stats`, `pair_positioning`, `shot_stats`, `segment_rallies`) con los parámetros dados;
+desde 1.3 y si el juego es calculable, llama además a `player_movement`, `partner_stats` y `pair_positioning` con la
+máscara de juego, y siempre una vez a `reliability`. Copia sus
 `to_dict()` (o `asdict` de `MovementStats`) tal cual en su sitio: mismas claves, mismos floats, mismo orden de
 listas, sin redondear. Los parámetros que cada módulo declara en su salida van a `meta.params`. La **única cifra
 derivada** es el % de tiempo en red / transición / fondo: `players.P.zone_pct` (presentación de `zones_s` de T-012) y,
