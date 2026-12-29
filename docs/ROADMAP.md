@@ -1077,12 +1077,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   2. **Resumen.** Dos frases, y sólo dos, entre los avisos y las tarjetas: quién recorrió más distancia y qué pareja
      atacó más (% de ataque). Usan las cifras de las tarjetas, sin calcular ninguna nueva, y dicen si son de juego o del
      partido entero con pausas. Reglas:
-     - **Parecidos.** Quien no llegue al máximo por ≤ 5 % de distancia sale junto a él: «distancia parecida», con los
-       nombres y sin ganador. En ataque, igual si las dos parejas están a ≤ 5 puntos. Cubre los empates. Motivo: la
+     - **Parecidos.** Quien no llegue al máximo por ≤ 5 % de ese máximo sale junto a él: «distancia parecida», con los
+       nombres y sin ganador. En ataque, igual si las dos parejas están a ≤ 5 puntos. Se comparan las cifras del JSON, no
+       las redondeadas de la tarjeta. Cubre los empates. Motivo: la
        distancia de T-011 se aparta hasta un 5,24 % en simulación (diario de T-308), y una mezcla por debajo del límite
        de aviso ya mueve hasta 5 puntos. Son decisiones de presentación: con jugadores reales el error no está medido.
-     - **Poco fiable o sin dato.** Cada frase necesita que ninguno de los comparados (los cuatro, o las dos parejas) esté
-       marcado ni sin cifra. Si no, dice que no se puede saber y por qué, sin nombrar a un ganador entre los demás. Si no
+     - **Poco fiable o sin dato.** Cada frase necesita que ninguno de los comparados (los cuatro, o las dos parejas) salga
+       «Poco fiable» o «No fiable» ni esté sin cifra. Si no, dice que no se puede saber y por qué, sin nombrar a un ganador entre los demás. Si no
        se puede ninguna de las dos, sale una sola frase que lo dice. Un informe 1.0–1.2 no trae la fiabilidad: tampoco
        afirma nada, y lo explica.
      - El Markdown lleva las mismas frases, por la paridad del invariante. El resumen en texto (T-268) no cambia.
@@ -1107,11 +1108,12 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   de L*. Si un color vale para un tramo, la leyenda dice desde y hasta cuándo. Con todas las celdas iguales o todas a 0
   no hay error ni colores inventados, y la leyenda enseña sólo los que hay. Cada celda conserva sus segundos exactos.
   (d) **Resumen correcto.** El test decide aparte qué debe decir, sin llamar al código que prueba. En los partidos, con
-  marcas y sin puntos, acierta 10/10 en nombres, cifras y ámbito. A mano: ganador claro; diferencia justo en el 5 % y en
-  5 puntos (parecidos) y justo por encima (ganador); dos, tres y los cuatro parecidos; todos a 0; un jugador marcado; un
-  jugador sin cifra; parejas mezcladas; ninguna frase posible; e informes 1.0, 1.1 y 1.2. Si a la frase le falta un
-  dato o compara a alguien «Poco fiable», no nombra ganador. Son iguales en la página y en el Markdown, con nombres y con
-  P1–P4. En todas las pantallas, con puntos marcados, nombres cortos y sin avisos de fiabilidad, el resumen se ve entero sin desplazarse.
+  puntos marcados y sin ellos, acierta 10/10 en nombres, cifras y ámbito. A mano: ganador claro; diferencia justo en el
+  5 % y en 5 puntos (parecidos) y justo por encima (ganador); dos, tres y los cuatro parecidos; todos a 0; un jugador
+  «Poco fiable»; un jugador sin cifra; parejas mezcladas; ninguna frase posible; e informes 1.0, 1.1 y 1.2. Si a la frase
+  le falta un dato o alguno de los comparados sale «Poco fiable» o «No fiable», no nombra ganador. Las frases son iguales
+  en la página y en el Markdown, con nombres y con P1–P4. En todas las pantallas, con puntos marcados, nombres cortos y
+  sin avisos de fiabilidad, el resumen se ve entero sin desplazarse.
   (e) **Menos texto, nada perdido.** Entre la última tarjeta de jugador y «Parejas» hay ≤ 45 palabras a la vista (hoy,
   unas 120), sin contar las cifras de la leyenda ni las líneas «Sin dato de…». Todo lo que decían las notas de T-308 sigue
   en la página, visible o en el plegable, que se abre con ratón, dedo y teclado. En los 10 casos de `VIEW_CASES`, los
