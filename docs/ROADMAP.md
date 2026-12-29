@@ -1109,9 +1109,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (d) **Resumen correcto.** El test decide aparte qué debe decir, sin llamar al código que prueba. En los partidos, con
   marcas y sin puntos, acierta 10/10 en nombres, cifras y ámbito. A mano: ganador claro; diferencia justo en el 5 % y en
   5 puntos (parecidos) y justo por encima (ganador); dos, tres y los cuatro parecidos; todos a 0; un jugador marcado; un
-  jugador sin cifra; parejas mezcladas; ninguna frase posible; e informes 1.0, 1.1 y 1.2. En ningún caso con marcas o sin
-  dato se nombra un ganador. Las frases son iguales en la página y en el Markdown, con nombres y con P1–P4. A las tres
-  pantallas, con marcas, nombres cortos y sin avisos de fiabilidad, el resumen se ve entero sin desplazarse.
+  jugador sin cifra; parejas mezcladas; ninguna frase posible; e informes 1.0, 1.1 y 1.2. Si a la frase le falta un
+  dato o compara a alguien «Poco fiable», no nombra ganador. Son iguales en la página y en el Markdown, con nombres y con
+  P1–P4. En todas las pantallas, con puntos marcados, nombres cortos y sin avisos de fiabilidad, el resumen se ve entero sin desplazarse.
   (e) **Menos texto, nada perdido.** Entre la última tarjeta de jugador y «Parejas» hay ≤ 45 palabras a la vista (hoy,
   unas 120), sin contar las cifras de la leyenda ni las líneas «Sin dato de…». Todo lo que decían las notas de T-308 sigue
   en la página, visible o en el plegable, que se abre con ratón, dedo y teclado. En los 10 casos de `VIEW_CASES`, los
