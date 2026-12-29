@@ -684,7 +684,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   detecciones con su SHA-256, sólo cambia `swap_geo`), siempre que el diario lo declare y no se publique como línea
   base. La regla de (b) no cambia. Si se enciende por defecto, toca `players.py`: ninguna otra tarea del sprint 25 lo
   toca.
-- [ ] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
+- [x] T-306 — Tracker: deshacer la mezcla de las dos parejas tras un cambio de lado o una pérdida, revisando hacia atrás el último cruce (deps: T-002, T-258)
   **Alta (PO, 2026-12-27, decisión del usuario en el chat).** Clave de Jira: SCRUM-189. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: el criterio se mide con `padel.sim` y B-02. A «¿Creo la tarea para arreglar la mezcla de jugadores, con
   su incidencia en Jira, y se la paso al PO para que la meta en el sprint?» el usuario respondió «Si». Aprobó dos partes:

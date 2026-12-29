@@ -59,12 +59,20 @@ trozos si quiere); un tracker nuevo por trozo pierde el estado. `track_players` 
      cruzadas, si estaban claramente separados al principio y al final de la ventana (`_geo_close`). La apariencia
      decide después, sobre la evidencia ya reetiquetada.
 
-SEMÁNTICA de `update`: lo que devuelve es PROVISIONAL, porque un intercambio (geométrico o de apariencia)
+  8. Mezcla de las dos parejas (T-306, ADR-042; `team_fix`, APAGADA por defecto): si durante `team_fix_s` segundos
+     cada mitad tiene a un jugador de cada pareja, se intercambian dos rivales desde el último hueco de los dos; sin
+     hueco reciente en ambos no se toca nada. No cambia ninguna asignación al asociar: sólo corrige hacia atrás.
+     Cada corrección queda anotada (`team_fixes`); `sure` es un indicio, no una garantía. No corrige las dos parejas
+     enteras cambiadas, dos compañeros cambiados ni el reparto 3-1, y empeora cuando el detector pierde muchas
+     detecciones.
+
+SEMÁNTICA de `update`: lo que devuelve es PROVISIONAL, porque un intercambio (geométrico, de apariencia o de `team_fix`)
 reetiqueta fotogramas pasados. La salida definitiva es `result()` (`track_players` la usa).
 """
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass, field
 
@@ -85,7 +93,7 @@ from padel.court import (
     undistort_bbox,
     undistort_points,
 )
-from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection, partner_of
+from padel.types import PLAYER_IDS, TEAMS, FrameDetections, PlayerDetection, partner_of, team_of
 
 _LENS_MSG = LENS_INPUT_MSG
 
@@ -119,6 +127,13 @@ _BBOX_ITERS = 4  # iteraciones de la autosimulación de `_bbox_ground`
 _SEP_SPAN = 0.3  # anchura de la rampa de la puerta por separación de prototipos (1 − cos)
 EDGE_PX = 1.0  # bbox a ≤ 1 px del borde = recortado (detectores que recortan a w−1); más margen confunde bboxes legítimos
 _GEO_DEG = 2  # T-253: grado del polinomio de los ajustes de la corrección geométrica
+
+# T-306 (ADR-042), sólo con `team_fix`
+TEAM_NET_HYST_M = 0.5  # m a cada lado de la red antes de dar a una identidad por pasada a la otra mitad
+TEAM_GAP_S = 0.3  # s sin verse a partir de los que hay «hueco»
+TEAM_SEEN_S = 0.5  # s: para revisar, los cuatro se han visto hace como mucho esto
+TEAM_WINDOW_S = 20.0  # s: sólo cuentan los huecos cerrados en esta ventana (y las copias de estado)
+TEAM_SURE_SEP_M = 0.5  # m: separación a los rivales de la identidad testigo de `sure`
 
 
 def _person_box_uv(cam: PinholeCamera, xy) -> np.ndarray:
@@ -404,6 +419,54 @@ class SideChange:
 
 
 @dataclass
+class TeamFix:
+    """Corrección de una mezcla de parejas (T-306): en `frame` se decide intercambiar las identidades `pids` (dos
+    rivales) desde `cut_frame` (números de fotograma del vídeo). `sure`: la geometría apunta a una sola pareja
+    posible y una tercera identidad hizo de testigo; es un indicio, NO garantiza que la corrección sea correcta."""
+
+    frame: int
+    cut_frame: int
+    pids: tuple[str, str]
+    sure: bool
+
+
+@dataclass
+class _TeamSnapshot:
+    """Estado antes de asociar el fotograma `k` de la historia, en el que se cerró un hueco (T-306)."""
+
+    k: int
+    protos: dict[str, tuple[np.ndarray | None, int]]
+    team_side: dict[str, str]
+    pending_side: dict[str, tuple[str, float, int]]
+    n_side_changes: int
+    last_y: dict[str, float]
+
+
+def _side_change_step(t: float, frame: int, y: dict[str, float], team_side: dict[str, str],
+                      pending: dict[str, tuple[str, float, int]], changes: list, min_s: float) -> None:
+    """Un fotograma de la regla de cambio de lado, sobre la última `y` vista de cada identidad (modifica
+    `team_side`, `pending` y `changes`)."""
+    for team, (a, b) in TEAMS.items():
+        mean_y = (y[a] + y[b]) / 2
+        # Ambos jugadores deben estar claramente en la otra mitad.
+        sides = {side_of(y[a]), side_of(y[b])}
+        if len(sides) != 1 or abs(mean_y - NET_Y) < 1.0:
+            pending.pop(team, None)
+            continue
+        side = sides.pop()
+        if side == team_side[team]:
+            pending.pop(team, None)
+            continue
+        if team not in pending:
+            pending[team] = (side, t, frame)
+        pside, t0, f0 = pending[team]
+        if t - t0 >= min_s:
+            team_side[team] = pside
+            changes.append(SideChange(t0, f0, team, pside))
+            del pending[team]
+
+
+@dataclass
 class PlayerTrack:
     """Salida: posición por fotograma de cada jugador (NaN cuando no se observó)."""
 
@@ -425,6 +488,9 @@ class PlayerTracker:
     medidos en la batería «límites conocidos» (`tests/test_tracking_players.py`): puede empeorar semillas sueltas
     (adelantamiento lejano, compañeros que se acercan y se dan la vuelta). Es retroactiva: lo que devuelve `update`
     es provisional y la salida definitiva es `result()`. Encenderla por defecto lo decide T-259 con B-02.
+
+    `team_fix` (T-306, ADR-042; apagada por defecto) es el único corrector entre RIVALES: deshace hacia atrás una mezcla
+    2-2 sostenida y anota `team_fixes`. Encenderla por defecto lo decide el usuario con el partido real.
     """
 
     def __init__(
@@ -471,7 +537,12 @@ class PlayerTracker:
         swap_geo_sep_m: float = 0.3,  # m: separación mínima entre compañeros, en los extremos de la ventana
         swap_geo_sep_sigma: float = 1.0,  # σ restadas a esa separación (incertidumbre del ajuste)
         swap_geo_max: int = 4,  # intercambios geométricos máximos al cerrar un episodio
+        # T-306 (ADR-042): deshacer la mezcla de las dos parejas. APAGADA por defecto
+        team_fix: bool = False,
+        team_fix_s: float = 5.0,  # s de reparto 2-2 mezclado antes de revisar
     ):
+        if not np.isfinite(team_fix_s) or not 0 < team_fix_s <= 10:
+            raise ValueError(f"team_fix_s debe estar en (0, 10], no {team_fix_s!r}")
         if not swap_lost_learn_s > 0:
             raise ValueError(f"swap_lost_learn_s debe ser > 0 (inf vale), no {swap_lost_learn_s!r}")
         if not np.isfinite(swap_geo_win_s) or not swap_geo_win_s > 0:
@@ -556,6 +627,14 @@ class PlayerTracker:
         self.side_changes: list[SideChange] = []
         # T-255: personas fuera de las líneas sin asignar en el fotograma anterior (para filtrar las «persistentes»)
         self._free_outside_prev: list[np.ndarray] = []
+        # T-306: anotaciones y estado de la revisión (vacíos con `team_fix=False`)
+        self.team_fix = team_fix
+        self.team_fix_s = team_fix_s
+        self.team_fixes: list[TeamFix] = []
+        self._half: dict[str, str] = {}
+        self._mixed_since: float | None = None
+        self._review_blocked = False  # ya se revisó esta mezcla sin corregir: esperar a que se cierre otro hueco
+        self._snapshots: list[_TeamSnapshot] = []
 
     # ------------------------------------------------------------------ utilidades
     def _meas_cov(self, xy) -> np.ndarray:
@@ -651,6 +730,8 @@ class PlayerTracker:
         assigned: dict[str, np.ndarray] = {}  # descriptor de la detección que tomó cada identidad
         has_proto = any(tr.embedding is not None for tr in self.tracks.values())
         prev_t = self._times[-1] if self._times else None
+        snapshot = self._team_snapshot() if self.team_fix else None  # antes de asociar nada
+        gap_closed = False
         if dets:
             cost = np.full((len(pids), len(dets)), INF_COST)
             for i, pid in enumerate(pids):
@@ -694,20 +775,21 @@ class PlayerTracker:
                 finite = cost < INF_COST
                 cost[finite] += self._appearance_cost(pids, dets, pre_pos, absent, finite)[finite]
             rows, cols = linear_sum_assignment(cost)
+            pairs = [(int(i), int(j)) for i, j in zip(rows, cols) if cost[i, j] < INF_COST]
+            if self.team_fix:
+                gap_closed = any(fd.t - self.tracks[pids[i]].last_t > TEAM_GAP_S + 1e-9 for i, _ in pairs)
             # T-249: identidades cuyo compañero no se ha asignado en este fotograma y lleva más de `swap_lost_learn_s`
             # sin asignarse: su pareja vuelve a aprender aunque el episodio siga abierto. Se calcula ANTES del bucle (no
             # depende del orden de `pids`): en el fotograma en que el compañero reaparece ya está en `matched`.
             mate_lost: frozenset[str] = frozenset()
             if any_emb:
-                matched = {pids[i] for i, j in zip(rows, cols) if cost[i, j] < INF_COST}
+                matched = {pids[i] for i, _ in pairs}
                 mate_lost = frozenset(
                     p for p in pids
                     if partner_of(p) not in matched
                     and fd.t - self.tracks[partner_of(p)].last_t > self.swap_lost_learn_s
                 )
-            for i, j in zip(rows, cols):
-                if cost[i, j] >= INF_COST:
-                    continue
+            for i, j in pairs:
                 tr = self.tracks[pids[i]]
                 xy, _, emb, bb, _inside = dets[j]
                 bbs[tr.pid] = bb
@@ -734,6 +816,8 @@ class PlayerTracker:
             self._update_geo_episodes(fd, result, bbs)
         self._check_side_change(fd)
         self._record(fd, result, bbs)
+        if self.team_fix:
+            self._team_step(fd, result, snapshot if gap_closed else None)
         return result
 
     @staticmethod
@@ -1111,24 +1195,167 @@ class PlayerTracker:
             self._bb[p].append(tuple(bbs[p]) if p in bbs else (np.nan,) * 4)
 
     def _check_side_change(self, fd: FrameDetections) -> None:
-        for team, (a, b) in TEAMS.items():
-            mean_y = (self.tracks[a].pos[1] + self.tracks[b].pos[1]) / 2
-            # Ambos jugadores deben estar claramente en la otra mitad.
-            sides = {side_of(self.tracks[a].pos[1]), side_of(self.tracks[b].pos[1])}
-            if len(sides) != 1 or abs(mean_y - NET_Y) < 1.0:
-                self._pending_side.pop(team, None)
+        _side_change_step(fd.t, fd.frame, {p: tr.pos[1] for p, tr in self.tracks.items()}, self._team_side,
+                          self._pending_side, self.side_changes, self.side_change_min_s)
+
+    # ------------------------------------------------------------------ mezcla de parejas (T-306, ADR-042)
+    def _team_snapshot(self) -> _TeamSnapshot:
+        return _TeamSnapshot(
+            k=len(self._times),
+            protos={p: (tr.embedding, tr.n_emb) for p, tr in self.tracks.items()},
+            team_side=dict(self._team_side),
+            pending_side=dict(self._pending_side),
+            n_side_changes=len(self.side_changes),
+            last_y={p: float(tr.pos[1]) for p, tr in self.tracks.items()},
+        )
+
+    def _team_step(self, fd: FrameDetections, result, snapshot: _TeamSnapshot | None) -> None:
+        """Al final de `update`: mitad de cada identidad (con histéresis) y, tras `team_fix_s` segundos de reparto 2-2
+        mezclado con los cuatro vistos hace poco, revisión. `snapshot` sólo llega si en este fotograma se cerró un
+        hueco."""
+        if snapshot is not None:
+            self._snapshots = [s for s in self._snapshots if fd.t - self._times[s.k] <= TEAM_WINDOW_S]
+            self._snapshots.append(snapshot)
+            self._review_blocked = False
+        for pid in PLAYER_IDS:
+            if result[pid] is None:
                 continue
-            side = sides.pop()
-            if side == self._team_side[team]:
-                self._pending_side.pop(team, None)
+            y = result[pid][1]
+            if pid not in self._half:
+                self._half[pid] = side_of(y)
+            elif y > NET_Y + TEAM_NET_HYST_M:
+                self._half[pid] = "far"
+            elif y < NET_Y - TEAM_NET_HYST_M:
+                self._half[pid] = "near"
+        if len(self._half) < 4 or not all(self._half[a] != self._half[b] for a, b in TEAMS.values()):
+            self._mixed_since, self._review_blocked = None, False
+            return
+        if self._mixed_since is None:
+            self._mixed_since = fd.t
+        if (self._review_blocked or fd.t - self._mixed_since < self.team_fix_s - 1e-9
+                or any(fd.t - tr.last_t > TEAM_SEEN_S + 1e-9 for tr in self.tracks.values())):
+            return
+        if not self._review(fd, result):
+            self._review_blocked = True
+
+    def _gaps(self, pid: str, now: float) -> list[tuple[int, int]]:
+        """Huecos (> `TEAM_GAP_S`) de `pid` cerrados en los últimos `TEAM_WINDOW_S`, como `(última vista antes,
+        reaparición)` en índices de la historia. Se leen de `_pos`: un intercambio anterior no los desfasa."""
+        pos, times = self._pos[pid], self._times
+        out: list[tuple[int, int]] = []
+        later = None  # índice de la observación siguiente
+        for k in range(len(times) - 1, -1, -1):
+            if math.isnan(pos[k][0]):
                 continue
-            if team not in self._pending_side:
-                self._pending_side[team] = (side, fd.t, fd.frame)
-            pside, t0, f0 = self._pending_side[team]
-            if fd.t - t0 >= self.side_change_min_s:
-                self._team_side[team] = pside
-                self.side_changes.append(SideChange(t0, f0, team, pside))
-                del self._pending_side[team]
+            if later is not None and times[later] - times[k] > TEAM_GAP_S + 1e-9:
+                out.append((k, later))
+            if now - times[k] > TEAM_WINDOW_S:
+                break
+            later = k
+        return [(a, b) for a, b in reversed(out) if now - times[b] <= TEAM_WINDOW_S]
+
+    def _cut(self, ga: list[tuple[int, int]], gb: list[tuple[int, int]]) -> int:
+        """Primera de las dos reapariciones del último solape de huecos; sin solape, la última reaparición."""
+        overlaps = [(max(a0, b0), min(a1, b1)) for a0, a1 in ga for b0, b1 in gb if max(a0, b0) < min(a1, b1)]
+        if overlaps:
+            return max(overlaps)[1]
+        return max(b for _, b in ga + gb)
+
+    def _witness(self, pid: str, now: float) -> bool:
+        """¿Se vio `pid` en la ventana sin huecos ni saltos y a ≥ `TEAM_SURE_SEP_M` de sus rivales?"""
+        rivals = [q for q in PLAYER_IDS if team_of(q) != team_of(pid)]
+        later = (now, None)  # (instante, posición) de la observación siguiente; al empezar, el presente
+        for k in range(len(self._times) - 1, -1, -1):
+            t = self._times[k]
+            if now - t > TEAM_WINDOW_S:
+                break
+            p = self._pos[pid][k]
+            if math.isnan(p[0]):
+                continue
+            for q in rivals:
+                r = self._pos[q][k]
+                if math.dist(p, r) < TEAM_SURE_SEP_M:  # con un rival sin ver (NaN) es falso
+                    return False
+            dt = later[0] - t
+            if dt > TEAM_GAP_S + 1e-9:
+                return False
+            if later[1] is not None:
+                sigma = float(np.sqrt(np.linalg.eigvalsh(self._meas_cov(p))[-1]))
+                if math.dist(p, later[1]) > self.max_speed * dt + 4 * sigma:
+                    return False
+            later = (t, p)
+        # lo visto tiene que llegar hasta el borde de la ventana (o el inicio de la historia): un hueco que lo cruza
+        start = max(now - TEAM_WINDOW_S, self._times[0])
+        return later[1] is not None and later[0] - start <= TEAM_GAP_S + 1e-9
+
+    def _review(self, fd: FrameDetections, result) -> bool:
+        """Elige el intercambio de dos rivales que deshace la mezcla y lo aplica. Sólo es candidato el que tiene un
+        hueco reciente en sus DOS identidades; con dos candidatos se supone que hubo cambio de lado respecto a la mitad
+        confirmada de T1. Devuelve si corrigió."""
+        by_side = {(team, self._half[p]): p for team, pids in TEAMS.items() for p in pids}
+        options = {side: (by_side["T1", side], by_side["T2", other]) for side, other in
+                   (("near", "far"), ("far", "near"))}
+        gaps = {p: self._gaps(p, fd.t) for p in PLAYER_IDS}
+        candidates = {side: pair for side, pair in options.items() if gaps[pair[0]] and gaps[pair[1]]}
+        if not candidates:
+            return False
+        if len(candidates) == 1:
+            pair = next(iter(candidates.values()))
+        else:
+            pair = candidates[self._team_side["T1"]]  # T1 sale de la mitad en que estaba confirmada
+        a, b = sorted(pair, key=PLAYER_IDS.index)
+        cut = self._cut(gaps[a], gaps[b])
+        sure = len(candidates) == 1 and any(self._witness(p, fd.t) for p in PLAYER_IDS if p not in pair)
+        return self._apply_team_fix(fd, a, b, cut, sure, result)
+
+    def _apply_team_fix(self, fd: FrameDetections, a: str, b: str, cut: int, sure: bool, result) -> bool:
+        """Intercambia a y b (rivales) desde el fotograma `cut` de la historia. Los prototipos NO se intercambian: son
+        de la identidad y vuelven a la copia de `cut` (lo aprendido después venía del rival). Los episodios abiertos se
+        cierran sin decidir y `side_changes` se repasa desde la copia. Las copias posteriores al corte se ponen al día
+        (prototipos de `a` y `b` aquí, el estado de cambio de lado durante el repaso): una segunda corrección no puede
+        restaurar datos de antes de ésta. Sin ninguna copia anterior a `cut` (sólo posible si un intercambio de
+        compañeros movió el cierre de un hueco) no se corrige."""
+        copy = next((s for s in reversed(self._snapshots) if s.k <= cut), None)
+        if copy is None:
+            return False
+        ta, tb = self.tracks[a], self.tracks[b]
+        for attr in ("pos", "vel", "last_t", "occluded", "free_outside"):
+            va, vb = getattr(ta, attr), getattr(tb, attr)
+            setattr(ta, attr, vb)
+            setattr(tb, attr, va)
+        for hist in (self._pos, self._bb):
+            hist[a][cut:], hist[b][cut:] = hist[b][cut:], hist[a][cut:]
+        result[a], result[b] = result[b], result[a]
+        self._half[a], self._half[b] = self._half[b], self._half[a]
+        self._mixed_since = None
+        ta.embedding, ta.n_emb = copy.protos[a]
+        tb.embedding, tb.n_emb = copy.protos[b]
+        for s in self._snapshots:
+            if s.k > cut:
+                s.protos[a], s.protos[b] = copy.protos[a], copy.protos[b]
+        self._episodes.clear()
+        self._replay_side_changes(copy)
+        self.team_fixes.append(TeamFix(fd.frame, self._frames[cut], (a, b), sure))
+        return True
+
+    def _replay_side_changes(self, copy: _TeamSnapshot) -> None:
+        """Cambios de lado desde la copia, sobre la historia ya corregida; las copias posteriores se reescriben con el
+        estado del repaso."""
+        self._team_side = dict(copy.team_side)
+        self._pending_side = dict(copy.pending_side)
+        del self.side_changes[copy.n_side_changes:]
+        y = dict(copy.last_y)
+        later = {s.k: s for s in self._snapshots if s.k > copy.k}
+        for k in range(copy.k, len(self._times)):
+            if k in later:  # antes de leer las `y` de `k`: la copia es el estado previo a ese fotograma
+                s = later[k]
+                s.team_side, s.pending_side = dict(self._team_side), dict(self._pending_side)
+                s.n_side_changes, s.last_y = len(self.side_changes), dict(y)
+            for p in PLAYER_IDS:
+                if not math.isnan(self._pos[p][k][1]):
+                    y[p] = float(self._pos[p][k][1])
+            _side_change_step(self._times[k], self._frames[k], y, self._team_side, self._pending_side,
+                              self.side_changes, self.side_change_min_s)
 
     def team_side(self, team: str) -> str | None:
         return self._team_side.get(team)
