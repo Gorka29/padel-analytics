@@ -1249,7 +1249,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   máximo 17,91 %). Límites medidos: si en un cambio de lado real no se ve a ninguno de los dos, los nombres se corrigen
   mal (40 de 40 parejas, queda anotado; con un solo jugador sin ver, 2 de 40); un error de nombres largo sin duda al
   empezar se aprende como cambio real; con un 10 % de pérdidas, un cambio visto aún se toma por error en 7 de 35 parejas
-  (0 px) y 4 de 25 (2 px).
+  (0 px) y 4 de 25 (2 px). Con trayectorias a mano (no partidos) también corrige en falso, anotado: una jugada corta al
+  principio del vídeo (casi todo el partido queda mal) o al final, una jugada larga a la vista entre dos dudas y un cambio
+  visto con una duda cerca («Casos límite» del diseño).
   **Reserva 600–619** (QA, commit `198d9f4`, una sola pasada): el criterio de abajo cumple en lo que entrega la parte 1.
   **SC15 (a) del diseño, INCUMPLIDO** a 2 px: 18/20 semillas, pero máximo del 97,49 % (2 % de pérdidas) y del 97,91 %
   (5 %) frente a ≤ 15 %. El máximo sale de la semilla 614: en ella `main` empieza con P1 y P2 cambiados, la pareja aprende ese

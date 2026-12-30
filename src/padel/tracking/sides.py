@@ -49,9 +49,12 @@ class SideDecision:
 
     - `assumed`: nombres intercambiados en `[cut_frame, end_frame)`. Puede ser FALSA. Formas conocidas: la pareja cambió
       de lado sin que se la viera; la referencia se aprendió con los nombres cambiados y lo que se deshace es su vuelta
-      correcta; o el último tramo, que con una duda al empezar sólo necesita unos 11 s netos, es una jugada corta.
+      correcta; una jugada corta al principio del vídeo (desde `REF_S` netos) se aprendió como referencia y, tras una
+      duda, se intercambia todo lo que sigue; el último tramo, que con una duda al empezar sólo necesita unos 11 s netos,
+      es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una duda cerca,
+      antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s).
     - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
-      que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca.
+      que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca (entre dos dudas sale `assumed`).
     - `unknown`: la pareja no tiene lados claros; nada cambia.
     - `manual`: cambio indicado por el usuario, desde `cut_frame`.
     - `blocked`: la corrección contradecía lo que la ropa asegura y se ha descartado entera.

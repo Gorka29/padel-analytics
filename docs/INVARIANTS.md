@@ -98,8 +98,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   **supone** que cada pareja conserva su lado; no es una prueba de identidad. No cambia ninguna asignación, nunca es un
   parámetro de `PlayerTracker`, decide cada pareja sin mirar a la otra y nunca intercambia a dos rivales. Sólo intercambia
   dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma suelto ni una jugada
-  corta en medio del vídeo) y ese tramo empieza en una duda y acaba en otra posterior o con el vídeo. **Límite declarado:** el
-  tramo final sólo necesita unos 11 s netos y una duda al empezar, así que una jugada corta al final sí puede cambiarlos. Es duda que los dos estén muy juntos, o un hueco que
+  corta en medio del vídeo) y ese tramo empieza en una duda y acaba en otra posterior o con el vídeo. **Límite declarado:** en
+  los dos extremos del vídeo una jugada corta sí puede cambiarlos. Al principio, desde `REF_S` netos se aprende como
+  referencia y, tras una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos 11 s netos y una duda al
+  empezar. Es duda que los dos estén muy juntos, o un hueco que
   pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos, cada
   uno más de `GAP_S` segundos, y les dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda, aunque
   al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que

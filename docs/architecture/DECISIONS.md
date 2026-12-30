@@ -1153,6 +1153,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     falta uno, 2 de 40, con un calor del compañero del 61 %. La salida es indicarlo a mano.
   - Un error de nombres largo que empieza sin duda se aprende como cambio real: las posiciones solas no los distinguen.
   - No arregla las dos parejas cambiadas enteras ni un punto suelto entre dos dudas.
+  - Puede corregir en falso, siempre anotado (trayectorias a mano, «Casos límite» del diseño): una jugada corta al principio del
+    vídeo (casi todo el partido queda mal) o al final, una jugada larga a la vista entre dos dudas, y un cambio de lado visto
+    con una duda a no más de unos 14 s de evidencia.
   - **Un error anterior a la referencia puede empeorar lo que daba `main`.** Si los nombres se cambian antes de que haya evidencia
     suficiente del lado bueno, se aprende el equivocado; cuando vuelven a su sitio en una duda, esa vuelta correcta se deshace
     como `assumed` hasta otra duda o hasta el final. En la reserva, semilla 614, 2 px y 5 % de pérdidas, el calor del compañero de
