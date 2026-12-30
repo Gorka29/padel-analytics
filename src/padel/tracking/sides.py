@@ -52,10 +52,11 @@ class SideDecision:
     - `assumed`: nombres intercambiados en `[cut_frame, end_frame)`. Puede ser FALSA. Formas conocidas: la pareja cambió
       de lado sin que se la viera; la referencia se aprendió con los nombres cambiados y lo que se deshace es su vuelta
       correcta (la vuelta de la jugada inicial quedó tapada por la duda, la jugada inicial duró ≥ `SWITCH_S` netos, los
-      nombres estaban cambiados desde el principio, o un error empezó a la vista antes de `START_S` o después de
-      `RELEARN_S`); el último tramo, que con una duda al empezar sólo necesita unos 11 s netos, es una jugada corta; una
-      jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una duda cerca, antes o después, a no más de
-      `DOUBT_TOL_S` de evidencia (unos 14 s).
+      nombres estaban cambiados desde el principio, un error empezó a la vista antes de `START_S` o después de
+      `RELEARN_S`, o la pareja empezó cruzada, volvió un rato corto a la vista, se cruzó otra vez y hubo una duda, de
+      modo que la vuelta corta no llega a ser un tramo); el último tramo, que con una duda al empezar sólo necesita unos
+      11 s netos, es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una
+      duda cerca, antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s).
     - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
       que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca (entre dos dudas sale `assumed`).
     - `unknown`: la pareja no tiene lados claros; nada cambia.
@@ -63,9 +64,10 @@ class SideDecision:
       calla entera (única anotación, más las `manual`; nada cambia). El comienzo es dudoso si (1) hasta el final del
       tramo de referencia hubo ≥ `START_S` netos del lado contrario, contados desde el principio; (2) la referencia tiene
       < `SWITCH_S` netos, su final se atribuye a una duda y entre el cambio y la duda hay más de `BLOCK_S / 2` de
-      evidencia; o (3) se anota un cambio `real` cuando el lado anterior sumaba < `RELEARN_S` netos. Indicar a mano el
-      minuto de la vuelta quita el silencio. `cut_frame` es el primer fotograma y `evidence_s`, los segundos netos de la
-      referencia.
+      evidencia (el cambio cae en el borde de un bloque de `BLOCK_S`: contado desde la vuelta de verdad, el margen va de
+      0,5 a cerca de 1 s); o (3) se anota un cambio `real` cuando el lado anterior sumaba < `RELEARN_S` netos, sin contar
+      los tramos ya corregidos (ni suman ni restan). Indicar a mano el minuto de la vuelta quita el silencio.
+      `cut_frame` es el primer fotograma y `evidence_s`, los segundos netos de la referencia.
     - `manual`: cambio indicado por el usuario, desde `cut_frame`.
     - `blocked`: la corrección contradecía lo que la ropa asegura y se ha descartado entera.
 
@@ -250,7 +252,8 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
         elif start is None and (to_end or net_s >= RELEARN_S):
             kind = "real"
             # o un lado nuevo aprendido cuando el anterior no estaba asentado
-            unclear |= strength(start_a, bounds[i], expected) < RELEARN_S - 1e-9
+            settled_s = strength(start_a, bounds[i], expected) - sum(strength(u, v, expected) for u, v in swaps)
+            unclear |= settled_s < RELEARN_S - 1e-9
             expected = runs[i]
         else:
             kind = "play"

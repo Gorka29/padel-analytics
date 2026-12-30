@@ -739,6 +739,13 @@ def _corrected(t, pos, a: float):
     pytest.param(_wrong_until_a_doubt(40.0), [("unclear_start", 0.0, None)], None, id="regla3"),
     pytest.param(_wrong_until_a_doubt(90.0), [("real", 90.0, 200.0), ("assumed", 200.0, None)], 200.0,
                  id="regla3-limite"),
+    # regla 2, tope: con una referencia de ≥ `SWITCH_S` netos no se mira el final
+    pytest.param(_crossed_start(30.0, 34.5), [("assumed", 34.5, None)], 34.5, id="regla2-tope"),
+    # regla 2, margen: entre la vuelta y la duda hay hasta `BLOCK_S / 2` de evidencia sin callar
+    pytest.param(_crossed_start(15.0, 16.8), [("assumed", 16.8, None)], 16.8, id="regla2-margen-dentro"),
+    pytest.param(_crossed_start(15.0, 17.1), [("unclear_start", 0.0, None)], None, id="regla2-margen-fuera"),
+    # límite declarado: desde la vuelta de verdad el margen depende de dónde caiga en su bloque
+    pytest.param(_crossed_start(15.4, 17.5), [("assumed", 17.5, None)], 17.5, id="regla2-margen-bloque"),
 ])
 def test_t315_start_rules(fps, build, kinds, swapped_from):
     t, pos = still(300.0, fps)
@@ -747,6 +754,32 @@ def test_t315_start_rules(fps, build, kinds, swapped_from):
     want = [(k, frame(t, a), None if b is None else frame(t, b)) for k, a, b in kinds]
     assert [(d.kind, d.cut_frame, d.end_frame) for d in t1] == want and t2 == []
     assert_same(out, track if swapped_from is None else _corrected(t, pos, swapped_from))
+
+
+@pytest.mark.parametrize("fps", [10.0, 30.0])
+@pytest.mark.parametrize(("error_from", "change", "silent"), [
+    # regla 3: el tramo ya corregido no resta al lado asentado
+    pytest.param(60.0, 250.0, False, id="corregido-no-resta"),
+    # límite declarado: tampoco suma, y fuera de él quedan < `RELEARN_S` antes del cambio
+    pytest.param(30.0, 190.0, True, id="corregido-no-suma"),
+])
+def test_t315_settled_side_leaves_out_what_was_already_corrected(fps, error_from, change, silent):
+    t, pos = still(400.0, fps)
+    cross(t, pos, change, 400.0)
+    rename(t, pos, error_from, 160.0)
+    for at in (error_from, 160.0):
+        both_gone(t, pos, at)
+    track, out, t1, t2 = run(t, pos)
+    got = [(d.kind, d.cut_frame, d.end_frame) for d in t1]
+    assert t2 == []
+    if silent:
+        assert got == [("unclear_start", frame(t, 0.0), None)]
+        assert_same(out, track)
+        return
+    assert got == [("assumed", frame(t, error_from), frame(t, 160.0)), ("real", frame(t, change), None)]
+    want = {p: v.copy() for p, v in pos.items()}
+    rename(t, want, error_from, 160.0)
+    assert_same(out, as_track(t, want))
 
 
 def test_t315_the_silent_note_gives_the_seconds_of_the_reference():
