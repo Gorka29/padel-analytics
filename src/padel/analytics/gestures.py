@@ -117,8 +117,10 @@ class Arms:
     has_keypoints: bool
 
 
-def _link(people: People, params: GestureParams) -> np.ndarray:
-    """Número de persona enlazada de cada fila."""
+def link_people(people: People, params: GestureParams | None = None) -> np.ndarray:
+    """Paso 1: número de persona enlazada de cada fila. Depende de las cajas (los keypoints sólo desempatan cajas
+    idénticas), así que vale para varias versiones de los mismos keypoints (`measure_arms(links=…)`)."""
+    params = params or GestureParams()
     n = len(people.t)
     bounds = np.searchsorted(people.frame, np.arange(n + 1)).tolist()
     box = [tuple(b) for b in people.bbox.tolist()]
@@ -172,8 +174,9 @@ def _raw_measures(kps: np.ndarray, min_conf: float) -> np.ndarray:
     return np.stack(cols, axis=1)
 
 
-def measure_arms(people: People, params: GestureParams | None = None) -> Arms:
-    """Pasos 1 y 2. No depende de los umbrales: sirve para probar varios sobre las mismas medidas."""
+def measure_arms(people: People, params: GestureParams | None = None, links: np.ndarray | None = None) -> Arms:
+    """Pasos 1 y 2. No depende de los umbrales: sirve para probar varios sobre las mismas medidas. `links` es lo que
+    devuelve `link_people` para las mismas cajas."""
     p = params or GestureParams()
     t = np.asarray(people.t, float)
     if t.ndim != 1 or not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
@@ -184,7 +187,7 @@ def measure_arms(people: People, params: GestureParams | None = None) -> Arms:
     if m == 0:
         empty = np.zeros(0)
         return Arms(empty.astype(int), empty.astype(int), empty, np.zeros((0, 5)), empty.astype(bool), period, has_kp)
-    track = _link(people, p)
+    track = link_people(people, p) if links is None else links
     rows = np.lexsort((people.frame, track))
     track, when = track[rows], t[people.frame[rows]]
     raw = np.vstack([_raw_measures(people.keypoints[rows], p.min_conf), np.full((1, 5), np.nan)])

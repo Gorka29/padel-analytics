@@ -8,7 +8,19 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from gesture_scenarios import OUTSIDE, PLAYERS, clean_people, scene
+from gesture_scenarios import (
+    OUTSIDE,
+    PLAYERS,
+    add_scores,
+    calibration,
+    clean_people,
+    noisy,
+    occlude,
+    points_of,
+    scene,
+    score,
+)
+from rally_scenarios import degrade
 
 from padel import sim
 from padel.analytics.gestures import (
@@ -19,6 +31,9 @@ from padel.analytics.gestures import (
     People,
     attribute_gestures,
     detect_gestures,
+    find_gestures,
+    link_people,
+    measure_arms,
     people_from_frames,
 )
 from padel.analytics.points import Point
@@ -244,8 +259,7 @@ def test_regla_de_eleccion_de_la_rejilla():
     assert grid[chosen] == (1, 1, 2, 2) and len(valid) == 3 and best == 7
 
 
-def test_sc_calendario_del_bloque():
-    scenes = [scene(m) for m in range(10)]
+def _check_calendar(scenes) -> None:
     gestures = [g for s in scenes for g in s.gestures]
     assert len(gestures) == 60
     assert {p: sum(g.who == p for g in gestures) for p in PLAYERS} == dict.fromkeys(PLAYERS, 15)
@@ -255,8 +269,42 @@ def test_sc_calendario_del_bloque():
     with_gesture = {(s.m, g.rally) for s in scenes for g in s.gestures}
     assert not with_gesture & {(s.m, d.rally) for s in scenes for d in s.distractors}
     for s in scenes:
-        xy = np.stack([s.match.players_xy[p] for p in PLAYERS])
-        assert not np.isnan(xy).any()
+        assert not np.isnan(np.stack([s.match.players_xy[p] for p in PLAYERS])).any()
         for g in s.gestures:
             delay = g.start - s.match.truth[g.rally].t_end
             assert 0.5 <= delay <= 4.0 and 2.5 <= g.end - g.start <= 4.0 and abs(g.yaw) <= 45.0
+
+
+def test_sc3_a_sc8_medida_en_los_partidos_0_a_9():
+    scenes = [scene(m) for m in range(10)]
+    _check_calendar(scenes)
+    total: dict[str, dict] = {}
+    for sc in scenes:
+        match = sc.match
+        points, calib = points_of(match), calibration(match.cam)
+        clean, names = clean_people(sc)
+        people = noisy(sc, clean)
+        # ni el enlace (cajas) ni el punto de apoyo (cajas y tobillos) dependen de las muñecas
+        positions: dict = {}
+        links = link_people(people)
+        cases = {"normal": people, "occluded": occlude(sc, people, names, 0.5),
+                 "covered": occlude(sc, people, names, None)}
+        for name, source in cases.items():
+            res = find_gestures(source, measure_arms(source, links=links), calib, positions=positions)
+            add_scores(total.setdefault(name, {}), score(sc, res.gestures, points))
+            if name != "normal":
+                continue
+            for rep in range(5):
+                degraded = points_of(match, degrade(match, rep)[0])
+                add_scores(total.setdefault(f"degraded_{rep}", {}), score(sc, res.gestures, degraded))
+    normal = total["normal"]
+    assert normal["n"] == 60
+    assert normal["near"] >= 29 and normal["far"] >= 27  # SC3
+    assert normal["false_marks"] <= 1 and normal["rally_marks"] == 0  # SC4
+    assert normal["right_rally"] == normal["detected"]  # SC5
+    fractions = [total[f"degraded_{r}"]["good_marks"] / total[f"degraded_{r}"]["marks"] for r in range(5)]
+    assert sum(fractions) / 5 >= 0.95  # SC6
+    assert total["occluded"]["near"] + total["occluded"]["far"] >= 54  # SC7
+    assert total["covered"]["near"] + total["covered"]["far"] == 0 and total["covered"]["false_marks"] == 0
+
+

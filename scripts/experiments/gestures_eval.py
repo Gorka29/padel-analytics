@@ -25,7 +25,7 @@ import gesture_scenarios as gs
 import numpy as np
 from rally_scenarios import degrade
 
-from padel.analytics.gestures import GestureParams, find_gestures, measure_arms
+from padel.analytics.gestures import GestureParams, find_gestures, link_people, measure_arms
 
 TUNE_MATCHES = tuple(range(10, 20))
 EVAL_MATCHES = tuple(range(10))
@@ -79,9 +79,11 @@ def tune_match(m: int) -> list[dict]:
     n_dur = len(GRID["min_duration_s"])
     for rep in REPS:
         sc = gs.scene(m, rep)
-        positions: dict = {}  # el punto de apoyo no depende de las muñecas: vale para los dos casos
+        positions: dict = {}  # ni el punto de apoyo ni el enlace dependen de las muñecas: valen para los dos casos
+        links = None
         for _, people in _cases(sc, {"occluded": OCCLUDED_S}):
-            arms = measure_arms(people)
+            links = link_people(people) if links is None else links
+            arms = measure_arms(people, links=links)
             for first in range(0, len(grid), n_dur):  # las rachas se filtran después por duración
                 mean_up, min_up, spread, _ = grid[first]
                 params = GestureParams(mean_up=mean_up, min_up=min_up, spread=spread,
@@ -101,9 +103,11 @@ def eval_match(m: int) -> dict:
     sc = gs.scene(m, 0)
     out: dict = {}
     positions: dict = {}
+    links = None
     for name, people in _cases(sc, {"occluded_0.5s": 0.5, "occluded_1s": 1.0, "occluded_2s": 2.0,
                                     "occluded_all": None}):
-        res = find_gestures(people, measure_arms(people), calib, positions=positions)
+        links = link_people(people) if links is None else links
+        res = find_gestures(people, measure_arms(people, links=links), calib, positions=positions)
         out[name] = gs.score(sc, res.gestures, points)
         if name == "normal":
             out["outside"] = {"n_outside": res.n_outside, "n_no_position": res.n_no_position}
