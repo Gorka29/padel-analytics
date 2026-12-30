@@ -7,7 +7,9 @@ al saque. Los flotantes van redondeados (ver `ball_hashes`): la huella bit a bit
 from __future__ import annotations
 
 import json
+from itertools import chain
 
+import numpy as np
 from ball_hashes import _rnd, rounded_bytes, sha
 from rally_scenarios import build_match, degrade
 
@@ -50,11 +52,19 @@ def rally_digest(r) -> bytes:
 
 
 def people_digest(frames) -> bytes:
-    """Fotogramas con personas y sus keypoints (T-279)."""
-    doc = [[f.frame, f.t, None if f.ball is None else [f.ball.u, f.ball.v, f.ball.conf],
-            [[list(p.bbox), p.conf, None if p.keypoints is None else [list(k) for k in p.keypoints]]
-             for p in f.players]] for f in frames]
-    return sha(_json(doc)).encode()
+    """Fotogramas con personas y sus keypoints (T-279), en arrays: la huella por JSON tardaba más que el simulador.
+
+    Cada columna lleva su propia huella y los recuentos (personas por fotograma, keypoints por persona, -1 si no
+    los tiene) y la presencia de pelota van aparte, así que dos documentos distintos no dan los mismos bytes."""
+    people = [p for f in frames for p in f.players]
+    balls = [f.ball for f in frames if f.ball is not None]
+    keypoints = chain.from_iterable(p.keypoints for p in people if p.keypoints is not None)
+    ints = ([f.frame for f in frames], [f.ball is not None for f in frames], [len(f.players) for f in frames],
+            [-1 if p.keypoints is None else len(p.keypoints) for p in people])
+    floats = ([f.t for f in frames], [(b.u, b.v, b.conf) for b in balls], [p.bbox for p in people],
+              [p.conf for p in people], np.fromiter(chain.from_iterable(keypoints), float))
+    parts = [np.array(x, np.int64).tobytes() for x in ints] + [rounded_bytes(x) for x in floats]
+    return sha("".join(sha(p) for p in parts).encode()).encode()
 
 
 def keypoint_digests() -> dict[str, str]:

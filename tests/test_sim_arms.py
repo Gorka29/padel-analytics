@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import math
 
 import numpy as np
 import pytest
-from sim_hashes import keypoint_digests
+from sim_hashes import keypoint_digests, people_digest
 
 from padel.sim import (
     ArmPose,
@@ -23,17 +24,50 @@ UPPER = math.hypot(0.05, 0.30)  # hombro–codo del esqueleto
 FORE = math.hypot(0.02, 0.25)  # codo–muñeca
 XY = (4.0, 6.0)
 
-# SC1: calculadas con `sim.py` sin tocar (commit anterior a la pose de brazos), con `tests/sim_hashes.py`.
+# SC1: calculadas con el `sim.py` de origin/main (anterior a la pose de brazos) y `tests/sim_hashes.py`.
 _DIGESTS_MAIN = {
-    "rally_kp_25": "be44aa13bf994f4d24b0ed98d6d85e51b79693f5e25efad6ae32ced3f1f1cf2e",
-    "extra_25": "4c012c70e94fe58aed1ff00125decbcbb2548dd5c509b8e346b5082d80076f4b",
-    "rally_kp_30": "cdbc2ed195d126337b1322591f0ca13a58fb231e2e7c0657b0dcf3abdf06bf13",
-    "extra_30": "e726175f25097149b2f4a42c2f5c5e9bd5387c593fbf9c6f924a7ae69e3ba7a3",
+    "rally_kp_25": "6a0308ab4953749af2737f431d74ed141568d31aa276bae0d27e76bc9f4b6c3c",
+    "extra_25": "7e5e6707397bcc0712485a6e7d5ea2db70d043ff5f9c61837103b8e872cb03c1",
+    "rally_kp_30": "1c4b1f5227857968444dae601070742be79b08d7f3f17f3419b2b9c29b9d27c6",
+    "extra_30": "dc72618f7fc8d0e3711e327923551c33a4ce82ff8305d1acf14e3102f672a3d1",
 }
 
 
 def test_sc1_sin_pose_la_salida_no_cambia():
     assert keypoint_digests() == _DIGESTS_MAIN
+
+
+def test_sc1_la_huella_detecta_cambios_pequenos():
+    cam = Camera.default()
+    frames = make_frames(cam, np.arange(3) / 25.0, {"P1": np.tile(XY, (3, 1))}, extra_people=[(-1.0, 3.0)],
+                         keypoints=True)
+    base = people_digest(frames)
+
+    def changed(edit) -> bytes:
+        other = copy.deepcopy(frames)
+        edit(other)
+        return people_digest(other)
+
+    def move(f):
+        u, v, c = f[1].players[0].keypoints[9]
+        f[1].players[0].keypoints[9] = (u + 0.01, v, c)
+
+    def drop(f):
+        del f[1].players[0].keypoints[9]
+
+    def without_keypoints(f):
+        f[1].players[0].keypoints = None
+
+    def empty_keypoints(f):
+        f[1].players[1].keypoints = []
+
+    def move_person(f):  # las mismas personas en el mismo orden, repartidas de otra forma entre fotogramas
+        f[1].players.insert(0, f[0].players.pop())
+
+    edits = (move, drop, without_keypoints, empty_keypoints, move_person)
+    digests = [base, *(changed(e) for e in edits)]
+    assert len(set(digests)) == len(digests)
+    assert changed(lambda f: None) == base
 
 
 def _len(a, b) -> float:
