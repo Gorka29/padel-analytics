@@ -1369,7 +1369,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **Cuándo está resuelto:** cuando (h) e (i) cumplen en la reserva 3100–3119. Si allí falla algo, la opción no entra en
     `main` sin una decisión expresa del usuario, y otro intento necesita otra reserva, fijada antes de medir.
   - **Las 600–619 siguen gastadas y nadie las vuelve a ejecutar, tampoco para desarrollar.** Se descarta así la propuesta
-    contraria del punto 7 de `docs/progress/T-312.md`. El fallo se reproduce con el escenario de (i), en 0–19.
+    contraria del punto 7 de `docs/progress/T-312.md`. La intención es reproducir el fallo con el escenario de (i), en 0–19;
+    aún no se ha probado.
   - **Antes de programar.** El diseño ya escrito (`docs/designs/T-314.md`, 02a19c0, rama `task/T-314-lado-en-analyze`) es
     anterior a este cambio y dice que `sides.py` no se toca. **Aunque ponga «Estado: listo», no vale:** el desarrollo no
     empieza hasta que T-312 esté en `main` y el TL haya revisado el diseño contra esta entrada.
@@ -1380,8 +1381,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   2. **Avisos,** en el informe, el Markdown y la página, con los mismos textos. Uno por pareja y clase, con todos sus minutos:
      - *nombres corregidos por suposición:* desde y hasta qué minuto, y que es un error en tres casos: la pareja cambió de
        lado de verdad, los nombres ya estaban cambiados al principio, o era una jugada corta al final del vídeo. Dice qué
-       hacer: indicar a mano un cambio en el minuto en que empieza la corrección, que la quita. Si los nombres ya estaban
-       cambiados al principio, eso no arregla el tramo anterior, y el aviso no promete que lo haga;
+       hacer: indicar a mano un cambio en el minuto en que empieza la corrección, que la quita. **Si la pareja volvió después
+       a su lado, hay que indicar también el minuto de la vuelta:** con sólo el primero puede salir otra corrección falsa
+       desde la vuelta hasta el final (lo vio la revisión del PR #295 en una trayectoria a mano). Si los nombres ya estaban
+       cambiados al principio, indicarlo no arregla el tramo anterior, y el aviso no promete que lo haga;
      - *no se sabe:* esa pareja no tiene lados claros y no se ha corregido nada (sin minuto: vale para todo el partido);
      - *no corregido por la ropa:* desde y hasta qué minuto el lado decía una cosa y la ropa otra; queda la ropa;
      - *cambio indicado a mano:* en qué minuto.
@@ -1460,13 +1463,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     antes de tocar la regla. El diario da las cifras de las dos reglas.
   (j) **Ritmo mínimo.** Con la opción, un fichero a 11 fps sale con código 2, un mensaje en español con su ritmo y el mínimo,
   y ningún fichero escrito; sin la opción se analiza. A 12 fps, un único fotograma con los dos juntos, 5 s antes de un cambio
-  visto, no produce ninguna corrección, y (a), semillas 0–4, da los cuatro ≤ 5 % en 5/5. Si (a) no cumple a 12, el mínimo
-  sube a 15, donde T-312 sí lo midió, y se dice.
-  (k) **El aviso sirve en los tres casos en que la corrección es falsa.** Tres trayectorias a mano, a 15 y a 30 fps: cambio
-  real con los dos sin ver; nombres cambiados de 0 a 185 s, con vuelta en una duda; y jugada corta final (los dos sin ver
-  1,5 s y, 5 s después, un cruce a la vista de 12, 15 y 20 s hasta el final del vídeo). En cada una, o no se corrige, o sale
-  el aviso, su texto nombra ese caso e indicar a mano el minuto que da deja 0 correcciones. No se exige que la jugada final
-  deje de corregirse: afecta sólo al final y avisa. El diario dice si pasa.
+  visto, no produce ninguna corrección, y (a), semillas 0–4, da los cuatro ≤ 5 % en 5/5. Si alguna de las dos no cumple a
+  12, el mínimo sube a 15, donde T-312 sí lo midió, y se dice. Un vídeo a 12 fps se admite aunque el redondeo de `t` a 6
+  decimales en `detections.jsonl` dé 11,9999.
+  (k) **El aviso sirve en los tres casos en que la corrección es falsa.** Cuatro trayectorias a mano, a 15 y a 30 fps. En
+  cada una, o no se corrige, o sale el aviso, su texto nombra ese caso e indicar a mano lo que manda deja 0 correcciones: un
+  minuto, o los dos (cambio y vuelta) en la segunda, donde el texto dice que hay que indicar también la vuelta. No se exige
+  que la jugada final deje de corregirse: afecta sólo al final y avisa. El diario dice si pasa.
+  - cambio real con los dos sin ver, sin vuelta;
+  - cambio real con vuelta: 500 s, cambiados de lado entre los 150 y los 250 s, los dos sin ver 1,5 s en cada cambio;
+  - nombres cambiados de 0 a 185 s, con vuelta en una duda. Ésta se mide sobre la función y el texto del aviso, no sobre la
+    orden, porque desde un fichero no se pueden forzar los nombres;
+  - jugada corta final: los dos sin ver 1,5 s y, 5 s después, un cruce a la vista de 12, 15 y 20 s hasta el final del vídeo.
   (l) **Partido largo, sin umbral.** Con partidos simulados de ≥ 50 minutos, el diario dice en cuántas parejas la opción calla
   para todo el partido: T-312 fijó un tope de cambios vistos con partidos de unos 12 minutos. Se mide antes de la reserva.
   **Partido real de prueba.** Es (i) de T-312, con sus reglas, que no cambian: sólo se puede hacer con T-314 en `main`, y
