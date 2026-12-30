@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -216,6 +218,30 @@ def test_sc10_sin_puntos_o_sin_datos_no_hay_listas_vacias():
     doc = attribute_gestures(nothing, POINTS)
     assert (doc["status"], doc["reason"], doc["highlights"], doc["rejected"]) == ("no_data", "no_frames", None, None)
     assert doc["measurable_s"] is None and doc["n_outside"] is None
+
+
+_SPEC = importlib.util.spec_from_file_location(
+    "gestures_eval", Path(__file__).resolve().parents[1] / "scripts" / "experiments" / "gestures_eval.py")
+gestures_eval = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(gestures_eval)
+
+
+@pytest.mark.parametrize("command", ["tune", "angles"])
+def test_tune_y_angles_rechazan_los_partidos_de_medida(command, capsys):
+    assert gestures_eval.main([command, "--matches", "9"]) == 2
+    assert gestures_eval.main([command, "--matches", "9-12"]) == 2
+    assert "10-19" in capsys.readouterr().err
+
+
+def test_regla_de_eleccion_de_la_rejilla():
+    grid = gestures_eval.combos()
+    assert len(grid) == 4 * 3 * 5 * 5
+    totals = [{"near": 5, "far": 5, "false_marks": 0} for _ in grid]
+    totals[0] = {"near": 9, "far": 9, "false_marks": 1}  # mejor recall, pero con una marca falsa: no vale
+    for i in (grid.index((1, 1, 2, 1)), grid.index((1, 1, 2, 2)), grid.index((1, 1, 2, 3))):
+        totals[i] = {"near": 8, "far": 7, "false_marks": 0}
+    chosen, valid, best = gestures_eval.choose(totals)
+    assert grid[chosen] == (1, 1, 2, 2) and len(valid) == 3 and best == 7
 
 
 def test_sc_calendario_del_bloque():

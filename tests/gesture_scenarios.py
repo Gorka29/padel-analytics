@@ -18,11 +18,14 @@ import functools
 from dataclasses import dataclass, field
 
 import numpy as np
-from rally_scenarios import Match, build_match
+from rally_scenarios import SIDES_SIM, Match, build_match
 
 from padel import sim
 from padel import sim_serve_phase as phase
-from padel.analytics.gestures import People
+from padel.analytics.gestures import People, attribute_gesture
+from padel.analytics.points import detect_points
+from padel.analytics.rallies import segment_rallies
+from padel.court import CourtCalibration
 
 PLAYERS = ("P1", "P2", "P3", "P4")
 OUTSIDE = "X"
@@ -247,6 +250,102 @@ def occlude(sc: Scene, people: People, names: np.ndarray, seconds: float | None)
         rows = np.flatnonzero((names == g.who) & (t >= a) & (t < b))
         kps[rows[:, None], [9, 10], 2] = 0.0
     return People(people.t, people.frame, people.bbox, kps)
+
+
+# ------------------------------------------------------------------------------------------------- puntuación
+NEAR = ("P1", "P2")  # en estos partidos T1 está siempre en la mitad cercana
+MATCH_M = 1.0  # distancia máxima entre el gesto detectado y el jugador verdadero
+
+
+def calibration(cam) -> CourtCalibration:
+    return CourtCalibration.from_points(cam.reference_image_points(), image_size=(cam.width, cam.height))
+
+
+def points_of(match: Match, events=None) -> list:
+    """Puntos de T-022 con los eventos dados (por defecto, los de la verdad)."""
+    events = match.events if events is None else events
+    segments = segment_rallies(events, match.t, match.seen)
+    return detect_points(segments, events, match.t, match.seen, SIDES_SIM)
+
+
+def overlaps(point, rally) -> bool:
+    return point.start <= rally.t_end and point.end >= rally.t0
+
+
+def only_its_rally(match: Match, point, j: int) -> bool:
+    return [i for i, r in enumerate(match.truth) if overlaps(point, r)] == [j]
+
+
+def _near_in_time_and_space(sc: Scene, det, pose, xy: np.ndarray) -> bool:
+    if det.start > pose.end or det.end < pose.start:
+        return False
+    a, b = max(det.start, pose.start), min(det.end, pose.end)
+    sel = (sc.match.t >= a - 1e-9) & (sc.match.t <= b + 1e-9)
+    where = xy[sel].mean(axis=0) if xy.ndim == 2 else xy
+    return float(np.hypot(*(np.array(det.xy) - where))) <= MATCH_M
+
+
+def truth_of(sc: Scene, det) -> Gesture | None:
+    """Gesto verdadero al que corresponde una detección: solapa en el tiempo y está a ≤ 1 m del jugador."""
+    return next((g for g in sc.gestures if _near_in_time_and_space(sc, det, g, sc.match.players_xy[g.who])), None)
+
+
+def distractor_of(sc: Scene, det) -> str:
+    """Tipo de distractor que explica una detección que no es un gesto verdadero ("otro" si ninguno)."""
+    for d in sc.distractors:
+        if d.who == OUTSIDE:
+            xy = next(np.array(o[2]) for o in sc.outsiders if o[3] == d)
+        else:
+            xy = sc.match.players_xy[d.who]
+        if _near_in_time_and_space(sc, det, d, xy):
+            return d.what
+    return "otro"
+
+
+def score(sc: Scene, gestures, points, max_delay_s: float = 10.0) -> dict:
+    """Cuenta las detecciones de un partido con la atribución a `points`.
+
+    Un gesto verdadero está acertado si una detección le corresponde y ha dado marca. Una marca (punto marcado) es
+    falsa si ninguno de sus gestos corresponde a uno verdadero."""
+    match = sc.match
+    marks: dict[int, list] = {}
+    hits, detected, right_rally, unmarked, distractors = set(), set(), set(), {}, {}
+    for det in gestures:
+        index, reason = attribute_gesture(det, points, max_delay_s)
+        g = truth_of(sc, det)
+        if g is None:
+            what = distractor_of(sc, det)
+            distractors[what] = distractors.get(what, 0) + 1
+        else:
+            detected.add(g)
+        if index is None:
+            if g is not None:
+                unmarked[reason] = unmarked.get(reason, 0) + 1
+            continue
+        marks.setdefault(index, []).append((det, g))
+        if g is not None:
+            hits.add(g)
+            if only_its_rally(match, points[index], g.rally):
+                right_rally.add(g)
+    false_marks = sum(all(g is None for _, g in items) for items in marks.values())
+    rally_marks = sum(any(r.t0 <= det.start <= r.t_end for det, _ in items for r in match.truth)
+                      for items in marks.values())
+    good = sum(any(g is not None and only_its_rally(match, points[i], g.rally) for _, g in items)
+               for i, items in marks.items())
+    return {"near": sum(g.who in NEAR for g in hits), "far": sum(g.who not in NEAR for g in hits),
+            "n": len(sc.gestures), "detected": len(detected), "right_rally": len(right_rally), "marks": len(marks),
+            "good_marks": good, "false_marks": false_marks, "rally_marks": rally_marks, "unmarked": unmarked,
+            "distractors": distractors}
+
+
+def add_scores(total: dict, part: dict) -> dict:
+    """Suma en `total` las cifras de `part` (también las de los diccionarios por motivo y tipo)."""
+    for k, v in part.items():
+        if isinstance(v, dict):
+            add_scores(total.setdefault(k, {}), v)
+        else:
+            total[k] = total.get(k, 0) + v
+    return total
 
 
 def to_frames(people: People, seed: int | None = None):
