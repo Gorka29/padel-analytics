@@ -17,7 +17,7 @@ import re
 import zoneinfo
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from padel.analytics.profile import MatchInput, check_matches
@@ -52,7 +52,7 @@ TABLES: dict[str, dict] = {
 }
 
 _START = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
-_OFFSET = r"(?:Z|[+-][0-9]{2}:[0-9]{2})"
+_OFFSET = r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"  # `fromisoformat` admite minutos como `+02:60`
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,8 @@ def weekly_ranking(
     zone = _zone(tz)
     parsed = check_matches([m.match for m in matches])
     dated = [(*_start(m.start, zone, m.match.label), p) for m, p in zip(matches, parsed, strict=True)]
-    dated.sort(key=lambda d: (d[0], d[3][0].label))
+    # A UTC: entre datetimes de la misma zona, Python compara la hora de reloj y en la hora repetida no es el instante
+    dated.sort(key=lambda d: (d[0].astimezone(UTC), d[3][0].label))
 
     weeks: dict[date, dict] = {}
     totals: dict[str, int] = {}

@@ -15,7 +15,7 @@ from report_scenarios import match_sm, to_v10, with_players
 
 from padel.analytics.profile import MatchInput
 from padel.analytics.ranking import RankedMatch, ranking_json, weekly_ranking
-from padel.analytics.ranking_md import DECIMALS, ranking_markdown
+from padel.analytics.ranking_md import ranking_markdown
 from padel.analytics.report import match_report, report_json
 from padel.cli import main
 from padel.types import PLAYER_IDS
@@ -205,6 +205,14 @@ def test_sc2_weeks_in_order_and_matches_by_instant():
     assert len(first[0]["report_sha256"]) == 64
 
 
+def test_sc2_matches_by_instant_in_the_repeated_hour():
+    # 2026-10-25 en Madrid: `a` es 02:30+02:00 y `b`, 40 minutos después, 02:10+01:00
+    ms = [ranked("b", "2026-10-25T01:10Z", copy_bytes(1)), ranked("a", "2026-10-25T00:30Z", copy_bytes(2))]
+    matches = weekly_ranking(ms)["weeks"][0]["matches"]
+    assert [(m["label"], m["start"]) for m in matches] == [("a", "2026-10-25T02:30:00+02:00"),
+                                                          ("b", "2026-10-25T02:10:00+01:00")]
+
+
 # --------------------------------------------------------------------------------------------------------------
 # SC3 y SC4 (c)
 # --------------------------------------------------------------------------------------------------------------
@@ -378,6 +386,8 @@ def _no_start() -> dict:
     ([_entry(start="2026-06-01T10:00")], [], ["m0", "sin desfase UTC"]),
     ([_entry(start="2026-06-01T10:00+25:00")], [], ["m0", "ilegible"]),
     ([_entry(start="0001-01-01T00:00+14:00")], [], ["m0", "ilegible"]),
+    ([_entry(start="2026-06-01T10:00+02:60")], [], ["m0", "ilegible"]),
+    ([_entry(start="2026-06-01T10:00+00:99")], [], ["m0", "ilegible"]),
     ([_entry()], ["--tz", "Nope/Zone"], ["zona horaria desconocida", "Nope/Zone"]),
     ([_entry()], ["--tz", "Europe/madrid"], ["zona horaria desconocida", "Europe/madrid"]),
     ([_entry()], ["--tz", ""], ["zona horaria desconocida"]),
@@ -387,8 +397,9 @@ def _no_start() -> dict:
     ([_entry()], ["--min-matches", "0"], ["min_matches"]),
     ([_entry(report="falta.json")], [], ["falta.json"]),
     ([], [], ["no hay partidos"]),
-], ids=["no-start", "null", "empty", "month-13", "date-only", "no-offset", "offset-25", "year-1", "tz-unknown",
-        "tz-case", "tz-empty", "same-report", "no-p4", "extra-key", "min-0", "no-report-file", "no-matches"])  # fmt: skip
+], ids=["no-start", "null", "empty", "month-13", "date-only", "no-offset", "offset-25", "year-1", "offset-min-60",
+        "offset-min-99", "tz-unknown", "tz-case", "tz-empty", "same-report", "no-p4", "extra-key", "min-0",
+        "no-report-file", "no-matches"])  # fmt: skip
 def test_sc7_cli_error_writes_nothing(tmp_path, capsys, entries, extra, fragments):
     man = _manifest(tmp_path, entries)
     out_j, out_m = tmp_path / "r.json", tmp_path / "r.md"
@@ -426,8 +437,15 @@ _TITLES = {
 }
 
 
+# Decimales del diseño, escritos aquí: importarlos del código probado dejaría pasar cualquier cambio
+_DECIMALS = {"distance_total": 1, "distance_rate": 1, "winners_rate": 1}
+
+
 def _cell(v, table: str) -> str:
-    return str(v) if isinstance(v, int) else f"{v:.{DECIMALS[table]}f}".replace(".", ",")
+    if table == "winners_total":
+        assert type(v) is int
+        return str(v)
+    return f"{v:.{_DECIMALS[table]}f}".replace(".", ",")
 
 
 def _block(md: str, week_name: str, table: str) -> str:

@@ -11,7 +11,7 @@ from padel.analytics.ranking import RANKING_KIND
 from padel.analytics.report_md import escape_name
 from padel.types import PLAYER_IDS
 
-# Decimales de cada cifra (el oráculo de los tests); `winners_total` es entero
+# Decimales de cada cifra; `winners_total` es entero
 DECIMALS: dict[str, int] = {"distance_total": 1, "distance_rate": 1, "winners_rate": 1}
 
 # (título de la sección, rótulo de la columna de la cifra)

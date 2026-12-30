@@ -591,7 +591,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rk.add_argument("--min-matches", type=int, default=rankingm.DEFAULT_MIN_MATCHES,
                     help="partidos con dato para entrar en las tablas de ritmo")
     rk.set_defaults(func=_ranking)
-    cl =sub.add_parser("clips", help="un clip de vídeo por rally con ffmpeg (T-264)")
+    cl = sub.add_parser("clips", help="un clip de vídeo por rally con ffmpeg (T-264)")
     cl.add_argument("video")
     cl.add_argument("--rallies", required=True, help="informe de partido o salida de rallies (JSON)")
     cl.add_argument("--out", required=True, help="directorio de salida (inexistente o vacío)")
