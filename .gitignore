@@ -18,3 +18,4 @@ configs/remote.env
 *.engine
 *.onnx
 datasets/
+.impeccable/

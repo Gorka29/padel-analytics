@@ -2308,7 +2308,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (sin PT100).
   - **Cierre de T-132.** El PR de T-240 marca también T-132 `[x]`, con una línea que cite el (c) medido. Así las dos
     casillas cuentan en el mismo merge.
-- [ ] T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de `simdet` (deps: T-240)
+- [x] T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de `simdet` (deps: T-240)
   Alta (PO, 2026-12-27, SCRUM-185): el usuario autorizó en el chat crear la incidencia y dar la casilla. Propuesta en el
   cierre del sprint 20 (2026-12-10). Sale
   del «siguiente paso» de `docs/progress/T-240.md`. A nivel cero no hay FP simulados, y aun así salen 210 F / 273 M
@@ -2326,6 +2326,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) **Sin cambios en lo medido.** Los 14 JSON de T-240 no cambian (la semilla 0 es la de T-240). Dos ejecuciones
      dan la misma salida, desde un árbol limpio (`git.dirty: false`), y `git diff origin/main -- src/padel/tracking`
      sale vacío.
+  **Hecho (2026-12-30, `docs/progress/T-245.md`, `benchmarks/b02/t245.json`):** (a) 210 / 273 / 308 / 446 FP
+  desglosados; con 1 o 0 tobillos visibles, 201 / 250 / 245 / 392. (b) Con 5 semillas el orden no cambia en ninguna de
+  las 4 celdas. (c) Semilla 0 igual a los 8 JSON, dos ejecuciones con el mismo SHA-256 y árbol limpio.
 - [ ] T-133 — Gate de regresión de benchmarks en CI y en el hook Stop (deps: T-130) #human
   El agente prepara el script; un humano lo conecta al hook (los hooks están protegidos).
 - [x] T-151 — Gate de licencias: `pip-licenses` + reglas de `LICENSE_AUDIT.md` (deps: —)
