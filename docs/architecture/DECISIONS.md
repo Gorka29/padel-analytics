@@ -1152,13 +1152,20 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - Un cambio de lado real en el que faltan los dos se corrige mal: 40 de 40 parejas en simulación, siempre anotado. Si sólo
     falta uno, 2 de 40, con un calor del compañero del 61 %. La salida es indicarlo a mano.
   - Un error de nombres largo que empieza sin duda se aprende como cambio real: las posiciones solas no los distinguen.
-  - No arregla las dos parejas cambiadas enteras, ni un error anterior a la referencia, ni un punto suelto entre dos dudas.
+  - No arregla las dos parejas cambiadas enteras ni un punto suelto entre dos dudas.
+  - **Un error anterior a la referencia puede empeorar lo que daba `main`.** Si los nombres se cambian antes de que haya evidencia
+    suficiente del lado bueno, se aprende el equivocado; cuando vuelven a su sitio en una duda, esa vuelta correcta se deshace
+    como `assumed` hasta otra duda o hasta el final. En la reserva, semilla 614, 2 px y 5 % de pérdidas, el calor del compañero de
+    P1/P2 pasa del 21,1/22,1 % de `main` al 97,2/97,9 %. Queda anotado, pero la anotación no dice que sea falso.
+  - Por eso **SC15 (a) está incumplido en la reserva** a 2 px: máximo del 97,49 % (2 % de pérdidas) y del 97,91 % (5 %) frente a
+    ≤ 15 %. El PO (2026-12-30) no bloquea la parte 1, que nadie puede usar aún, y mantiene el umbral: T-314 no puede ofrecer la
+    opción en `padel analyze` sin resolverlo.
   - Con un 10 % de pérdidas por persona en rachas, un cambio real y visto aún se toma por error en 7 de 35 parejas (0 px) y 4 de
     25 (2 px); con un 5 %, en 1 de 38 y 0 de 34. Con un 3 % más de fotogramas sueltos, en 1 de 38 y 1 de 37 (prototipo). No
     se ha comprobado que las pérdidas de un partido real tengan esa forma.
 - **Cómo revertirla:** borrar el módulo; el tracker y la ropa no cambian.
 - **Evidencia:** M1–M12 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
-  las constantes. La reserva 600–619 la mide QA.
+  las constantes. QA midió la reserva 600–619 una vez, con `198d9f4`: está gastada y no prueba ningún cambio posterior de la regla.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
