@@ -11,7 +11,10 @@ import json
 from ball_hashes import _rnd, rounded_bytes, sha
 from rally_scenarios import build_match, degrade
 
-from padel.sim import simulate_rally
+from padel.sim import Camera, make_frames, simulate_rally
+
+# personas de fuera para la huella de `make_frames` con `extra_people` (T-279)
+EXTRA_PEOPLE = [(-1.5, 6.0), (11.5, 12.0), (4.0, 21.5)]
 
 
 def _event(e) -> list:
@@ -44,6 +47,30 @@ def rally_digest(r) -> bytes:
     parts += [rounded_bytes(r.players_xy[p]) for p in sorted(r.players_xy)]
     parts.append(_json([[e.to_dict() for e in r.events], r.end_cause, r.winner, r.t_end, frames]))
     return b"".join(sha(p).encode() for p in parts)
+
+
+def people_digest(frames) -> bytes:
+    """Fotogramas con personas y sus keypoints (T-279)."""
+    doc = [[f.frame, f.t, None if f.ball is None else [f.ball.u, f.ball.v, f.ball.conf],
+            [[list(p.bbox), p.conf, None if p.keypoints is None else [list(k) for k in p.keypoints]]
+             for p in f.players]] for f in frames]
+    return sha(_json(doc)).encode()
+
+
+def keypoint_digests() -> dict[str, str]:
+    """T-279 (SC1): `simulate_rally(keypoints=True)` y `make_frames` con `extra_people`, sin pose de brazos."""
+    out: dict[str, str] = {}
+    cam = Camera.default()
+    for fps in (25.0, 30.0):
+        rallies = [simulate_rally(s, f, keypoints=True) for s, f in RALLY_CASES if f == fps]
+        out[f"rally_kp_{fps:g}"] = sha(b"".join(people_digest(r.frames) for r in rallies))
+        frames = []
+        for r in rallies[:5]:
+            for kp in (False, True):
+                frames.append(people_digest(make_frames(cam, r.t, r.players_xy, r.ball_xyz,
+                                                        extra_people=EXTRA_PEOPLE, keypoints=kp)))
+        out[f"extra_{fps:g}"] = sha(b"".join(frames))
+    return out
 
 
 MATCH_CASES = (*((m, 25.0) for m in range(20)), *((m, 30.0) for m in range(3)))
