@@ -210,13 +210,28 @@ def test_detector_el_atajo_del_enlace_da_lo_mismo_que_el_reparto_voraz(monkeypat
     assert 20 < len(taken) < len(t) - 20  # las dos vías se ejercen
 
 
-def test_detector_el_atajo_del_enlace_no_decide_en_el_borde_de_la_puerta():
-    """A menos de 1 ulp de la puerta, la potencia de numpy y la de Python discrepan: lo decide el reparto voraz."""
+def test_detector_el_atajo_del_enlace_no_decide_en_el_borde_de_la_puerta(monkeypatch):
+    """Junto a la puerta, la potencia de numpy y la de Python (la de la libc) pueden discrepar en 1 ulp: lo decide el
+    reparto voraz, cuyo resultado exacto depende de la plataforma."""
     bbox = np.array([[-1.0, -61.7587890625, 1.0, 0.0],
                      [23.4853515625, -91.1376953125, 25.4853515625, -23.791015625]])
-    people = People(np.array([0.0, 0.04]), np.array([0, 1]), bbox, np.full((2, 17, 3), np.nan))
-    params = GestureParams(link_speed=0.0, link_gate=0.5288711229404627)
-    assert link_people(people, params).tolist() == [0, 1]  # lo que da el reparto voraz solo (c4541c5)
+    t = np.array([0.0, 0.04])
+    people = People(t, np.array([0, 1]), bbox, np.full((2, 17, 3), np.nan))
+    foot = np.array([((x1 + x2) / 2.0, y2, max(y2 - y1, 1.0)) for x1, y1, x2, y2 in bbox.tolist()])
+    (au, av, ah), (bu, bv, bh) = foot.tolist()
+    d = ((bu - au) ** 2 + (bv - av) ** 2) ** 0.5 * 2.0 / (bh + ah)
+    near = (float(np.nextafter(d, 0.0)), d, float(np.nextafter(d, np.inf)), d + 1e-12)
+    forced = gestures_module._forced_steps
+
+    def steps(gate: float) -> dict:
+        return forced(t, np.array([0, 1, 2]), foot, GestureParams(link_speed=0.0, link_gate=gate))
+
+    assert [steps(g) for g in near] == [{}] * len(near)
+    assert steps(d + 1e-6) == {1: {0: 1}}
+    params = [GestureParams(link_speed=0.0, link_gate=g) for g in (*near, d + 1e-6)]
+    fast = [link_people(people, p).tolist() for p in params]
+    monkeypatch.setattr(gestures_module, "_forced_steps", lambda *a: {})
+    assert fast == [link_people(people, p).tolist() for p in params]
 
 
 def test_sc12_gesto_cortado_por_el_fin_del_video():
