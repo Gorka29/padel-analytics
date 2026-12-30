@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,7 @@ from padel.analytics.gestures import (
 )
 from padel.analytics.points import Point
 from padel.court import CourtCalibration
+from padel.highlights import plan_highlights
 from padel.tracking.players import PlayerTrack
 
 CAM = sim.Camera.default()
@@ -275,6 +277,22 @@ def _check_calendar(scenes) -> None:
             assert 0.5 <= delay <= 4.0 and 2.5 <= g.end - g.start <= 4.0 and abs(g.yaw) <= 45.0
 
 
+def _check_clips(sc, points, marks) -> None:
+    """SC8: el plan de los destacados va del saque − margen al fin + margen y sólo lleva lo marcado."""
+    n, fps = len(sc.match.t), Fraction(25)
+    marked = [h["point_index"] for h in marks["highlights"]]
+    for margin in (None, 0.0):
+        kw = {} if margin is None else {"before_s": margin, "after_s": margin}
+        doc = plan_highlights(marks, points, fps, n, "partido.mp4", **kw)
+        clips = doc["clips"]["clips"]
+        assert sorted(c["source_index"] for c in clips) == marked == sorted(set(marked))
+        m = 2.0 if margin is None else margin
+        for c in clips:
+            p = points[c["source_index"]]
+            assert abs(c["first_frame"] - max((p.start - m) * 25, 0)) <= 1
+            assert abs(c["last_frame"] - min((p.end + m) * 25, n - 1)) <= 1
+
+
 def test_sc3_a_sc8_medida_en_los_partidos_0_a_9():
     scenes = [scene(m) for m in range(10)]
     _check_calendar(scenes)
@@ -294,6 +312,7 @@ def test_sc3_a_sc8_medida_en_los_partidos_0_a_9():
             add_scores(total.setdefault(name, {}), score(sc, res.gestures, points))
             if name != "normal":
                 continue
+            _check_clips(sc, points, attribute_gestures(res, points))
             for rep in range(5):
                 degraded = points_of(match, degrade(match, rep)[0])
                 add_scores(total.setdefault(f"degraded_{rep}", {}), score(sc, res.gestures, degraded))
