@@ -1358,29 +1358,59 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, d736402, aún sin integrar). La parte 1
   entrega el generador de partidos, la función `review_sides` y sus decisiones anotadas, sin tocar `padel analyze`. *Lado*,
   *duda*, *partido* y *calor del compañero* son los de T-312.
+  **Cambio de alcance (PO, 2026-12-30): la opción no se ofrece sin arreglar antes la referencia.** Nada de esto está
+  implementado ni medido todavía.
+  - **Qué pasó.** En la reserva 600–619 (QA, `198d9f4`, simulación), SC15 (a) del diseño de T-312 **no se cumple** a 2 px:
+    18/20 semillas, pero un máximo del 97,49 % (2 % de pérdidas) y del 97,91 % (5 %) frente a ≤ 15 %. El máximo sale de la
+    semilla 614: el tracker lleva P1 y P2 cambiados unos 3 minutos, la pareja aprende ese lado como referencia y la opción
+    deshace la vuelta correcta. Con un 5 %, el calor de P1/P2 pasa del 21,1/22,1 al 97,2/97,9 %.
+  - **Decisión del PO, que aquí se confirma por escrito:** SC15 (a) queda INCUMPLIDO. No bloquea T-312 sólo porque nadie
+    puede usar aún la función. El umbral no baja. T-314 no ofrece la opción en `padel analyze` sin resolverlo.
+  - **Cuándo está resuelto:** cuando (h) e (i) cumplen en la reserva 3100–3119. Si allí falla algo, la opción no entra en
+    `main` sin una decisión expresa del usuario, y otro intento necesita otra reserva, fijada antes de medir.
+  - **Las 600–619 siguen gastadas y nadie las vuelve a ejecutar, tampoco para desarrollar.** Se descarta así la propuesta
+    contraria del punto 7 de `docs/progress/T-312.md`. El fallo se reproduce con el escenario de (i), en 0–19.
+  - **Antes de programar.** El diseño ya escrito (`docs/designs/T-314.md`, 02a19c0, rama `task/T-314-lado-en-analyze`) es
+    anterior a este cambio y dice que `sides.py` no se toca. **Aunque ponga «Estado: listo», no vale:** el desarrollo no
+    empieza hasta que T-312 esté en `main` y el TL haya revisado el diseño contra esta entrada.
   **Alcance.** Los nombres de las opciones, el formato y los textos exactos los decide el TL.
   1. **Opción apagada por defecto** en `padel analyze`. Encendida, enciende `team_fix` (T-306) y no enciende la ropa (T-307),
-     `appearance` ni `swap_geo`. El lado se revisa después de la ropa, si también se ha pedido, y antes del suavizado. No
-     cambia cómo decide `review_sides` ni sus constantes. Encenderla por defecto lo decide el usuario.
+     `appearance` ni `swap_geo`. El lado se revisa después de la ropa, si también se ha pedido, y antes del suavizado. Cómo
+     decide `review_sides` sólo cambia en lo que permite el alcance 6. Encenderla por defecto lo decide el usuario.
   2. **Avisos,** en el informe, el Markdown y la página, con los mismos textos. Uno por pareja y clase, con todos sus minutos:
-     - *nombres corregidos por suposición:* desde y hasta qué minuto, que es falso si la pareja cambió de lado de verdad y
-       que entonces se puede indicar a mano;
+     - *nombres corregidos por suposición:* desde y hasta qué minuto, y que es un error en tres casos: la pareja cambió de
+       lado de verdad, los nombres ya estaban cambiados al principio, o era una jugada corta al final del vídeo. Dice qué
+       hacer: indicar a mano un cambio en el minuto en que empieza la corrección, que la quita. Si los nombres ya estaban
+       cambiados al principio, eso no arregla el tramo anterior, y el aviso no promete que lo haga;
      - *no se sabe:* esa pareja no tiene lados claros y no se ha corregido nada (sin minuto: vale para todo el partido);
      - *no corregido por la ropa:* desde y hasta qué minuto el lado decía una cosa y la ropa otra; queda la ropa;
      - *cambio indicado a mano:* en qué minuto.
-     Los cambios de lado vistos y las jugadas largas no avisan: quedan en `analyze_params.json`. El resumen en texto sólo dice
-     de qué pareja hay nombres supuestos. Ningún aviso se presenta como seguro ni cambia o marca cifras.
+     Los cambios de lado vistos y las jugadas largas no avisan: quedan en `analyze_params.json`. Un cambio *visto* (`real`)
+     también puede ser falso, si era un error de nombres largo y sin duda: lo dicen la documentación de la función y los
+     detalles técnicos del informe, sin esas palabras internas, y no un aviso. El resumen en texto sólo dice de qué pareja
+     hay nombres supuestos. Ningún aviso se presenta como seguro ni cambia o marca cifras.
   3. **Indicar a mano** «esta pareja cambió de lado en este instante del vídeo», una o varias veces. No intercambia nombres
      por sí mismo: dice qué lado es el bueno desde ahí. Manda sobre la suposición, no sobre lo que asegura la ropa. Son un
      error claro, sin escribir nada: una pareja que no existe, un instante que no es un número o cae fuera del vídeo, uno
      repetido para la misma pareja, o indicarlo sin encender la opción.
-  4. **`analyze_params.json`** gana, sólo con la opción, las constantes, todas las decisiones y lo indicado a mano.
+  4. **`analyze_params.json`** gana, sólo con la opción, las constantes, todas las decisiones y lo indicado a mano. Los
+     segundos de evidencia de T-312 se cuentan sobre el tramo original, no entre el corte y el final que se anotan: se
+     aclara al escribirlos o se cuentan sobre lo anotado.
   5. **Versión del informe (decisión del PO).** El diseño de T-312 avisa del choque: apagada se piden bytes idénticos, y el
      invariante «Informe de partido» manda escribir siempre la última versión. **Mandan los bytes idénticos:** apagada, el
      informe sigue en la versión que escribe hoy `main` (1.3); encendida, sale siempre en la versión menor siguiente, aunque
      no haya avisos. Las dos son actuales y válidas: la página, el Markdown, el resumen y el perfil (T-265) admiten ambas, y
      ninguna dice que un 1.3 es de una versión anterior. El TL enmienda en el diseño ese invariante, «Orden `padel analyze`»,
-     «Lado de los compañeros» y los demás que cambien.
+     «Lado de los compañeros» y los demás que cambien. «Lado de los compañeros» llega con T-312: su prohibición de ofrecer
+     la opción con SC15 (a) incumplido sólo se retira cuando esté resuelto, y la de volver a ejecutar las 600–619 se queda.
+  6. **Excepción: qué se puede cambiar de la decisión de T-312.** Sólo dos cosas: cómo se aprende el lado al principio y
+     cuándo callar (no corregir nada). El resto de reglas y constantes, el generador y el tracker no cambian. El método lo
+     decide el TL. **Callar no siempre basta:** evita empeorar, pero SC15 (a) pide ≤ 15 % y en la 614, con un 2 % de pérdidas,
+     `main` ya daba un 76,6/78,3 %.
+  7. **Ritmo mínimo de fotogramas: 12 fps.** Por debajo, un solo fotograma con los dos compañeros juntos ya cuenta como duda:
+     la revisión del PR de T-312 vio una corrección falsa a 11 fps o menos y ninguna a 12 o más, en una trayectoria a mano.
+     No son los 6,7 fps que se dijeron antes. Con la opción y menos de 12 fps, error claro sin escribir nada; sin la opción,
+     el análisis funciona como hoy.
   **Criterio.** Generador, ruidos (0 y 2 px) y definiciones de T-312, semillas 0–19 para desarrollar y **3100–3119 de reserva,
   que sólo mide QA**. «`main`» = `main` al partir, con T-312 dentro y su SHA en el diario. Cada partido se escribe en
   ficheros y pasa por la orden entera, `padel analyze`, con los puntos de la verdad como marcas (`--play-marks`). Cada
@@ -1416,12 +1446,37 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (g) **No se rompe nada, y coste.** Tests del tracker, la ropa, la cadena y la página en verde sin perder comprobaciones. Dos
   ejecuciones dan los mismos bytes. CPU de la orden entera en un partido de (a) (mediana de 5): con sólo lado, ≤ 1,2× la de
   `main` con `team_fix=True`; con lado y ropa, ≤ 1,2× la de `main` con `--clothing`.
+  (h) **Con detecciones perdidas (SC15 completo del diseño de T-312, mismos umbrales), desde la orden,** en 0–19 y en
+  3100–3119, con un 2 % y un 5 % por persona en rachas. También aquí se cumple (b): nada en silencio.
+  - En (a) de T-312, los cuatro ≤ 5 % en ≥ 18/20 semillas y máximo ≤ 15 %.
+  - En (c) y (d1), parejas con los nombres bien en `main` de principio a fin que acaban mal: ≤ 1 con el 2 % y ≤ 2 con el 5 %.
+  - SC16 (5 % en rachas y un 3 % de fotogramas sueltos): ≤ 2 parejas en (c) y en (d1); (a) se publica, sin umbral.
+  (i) **Nombres cambiados al principio (escenario nuevo).** Los partidos sin dudas de (b) de T-312, con los nombres de una
+  pareja bien los primeros 10–40 s, cambiados después y de vuelta en una duda entre los 60 y los 300 s. Dos variantes: el
+  error empieza a la vista o en otra duda. 20 semillas, en 0–19 y en 3100–3119. Los nombres se fuerzan en la salida del
+  tracker, porque desde un fichero no se le puede obligar: se mide sobre la función, no sobre la orden.
+  - En 20/20, con cada variante, ningún jugador supera en más de 5 puntos el calor del compañero que tenía sin la opción.
+  - **Prueba el fallo:** la regla de T-312 sin cambiar tiene que incumplirlo en alguna semilla de 0–19. Si no, se endurece
+    antes de tocar la regla. El diario da las cifras de las dos reglas.
+  (j) **Ritmo mínimo.** Con la opción, un fichero a 11 fps sale con código 2, un mensaje en español con su ritmo y el mínimo,
+  y ningún fichero escrito; sin la opción se analiza. A 12 fps, un único fotograma con los dos juntos, 5 s antes de un cambio
+  visto, no produce ninguna corrección, y (a), semillas 0–4, da los cuatro ≤ 5 % en 5/5. Si (a) no cumple a 12, el mínimo
+  sube a 15, donde T-312 sí lo midió, y se dice.
+  (k) **El aviso sirve en los tres casos en que la corrección es falsa.** Tres trayectorias a mano, a 15 y a 30 fps: cambio
+  real con los dos sin ver; nombres cambiados de 0 a 185 s, con vuelta en una duda; y jugada corta final (los dos sin ver
+  1,5 s y, 5 s después, un cruce a la vista de 12, 15 y 20 s hasta el final del vídeo). En cada una, o no se corrige, o sale
+  el aviso, su texto nombra ese caso e indicar a mano el minuto que da deja 0 correcciones. No se exige que la jugada final
+  deje de corregirse: afecta sólo al final y avisa. El diario dice si pasa.
+  (l) **Partido largo, sin umbral.** Con partidos simulados de ≥ 50 minutos, el diario dice en cuántas parejas la opción calla
+  para todo el partido: T-312 fijó un tope de cambios vistos con partidos de unos 12 minutos. Se mide antes de la reserva.
   **Partido real de prueba.** Es (i) de T-312, con sus reglas, que no cambian: sólo se puede hacer con T-314 en `main`, y
   **sigue faltando el permiso expreso del usuario**. No bloquea el merge ni el `[x]` de T-314.
-  **Fuera:** cambiar la decisión de T-312, indicarlo desde la página, corregir a mano el nombre de un jugador y las dos
-  parejas cambiadas enteras (T-313).
-  **Sin medir.** Los umbrales propios de (b), (c) y (g) los propone el PO sin haberlos probado; los de (a) son los de T-312,
-  sin medir con la orden entera ni en esta reserva. Si alguno no se alcanza, vuelve al PO con la cifra antes de la reserva.
+  **Fuera:** cambiar la decisión de T-312 más allá del alcance 6, indicarlo desde la página, corregir a mano el nombre de un
+  jugador y las dos parejas cambiadas enteras (T-313).
+  **Sin medir.** Los umbrales propios de (b), (c), (g) e (i), con sus 5 puntos y sus tiempos, los propone el PO sin haberlos
+  probado; los de (a) y (h) son los de T-312, sin medir con la orden entera ni en esta reserva. Los 12 fps salen de una sola
+  trayectoria a mano. Tampoco se sabe si (h) e (i) se pueden cumplir a la vez que (a)–(e) de T-312. Si alguno no se alcanza
+  en 0–19, vuelve al PO con la cifra antes de la reserva. **QA ejecuta las 3100–3119 una sola vez y nadie más las toca.**
 - [ ] T-313 — Ropa de las dos parejas en todo el partido para no confundir a una pareja con la otra: decidir qué pareja es cuál en cada bloque entre cambios de mitad (deps: T-306, T-307, T-312, T-314)
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-195. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una segunda tarea para que el programa no confunda a una pareja
