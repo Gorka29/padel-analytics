@@ -1498,7 +1498,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Palabras.** *Lado*, *duda*, *calor del compañero* y los escenarios (a)–(h) y SC son los de T-312. *Jugada* = dos puntos
   seguidos con los lados cambiados y a la vista, como en (c) de T-312. *Tramo* = uno de los partidos de T-312 que se encadenan,
   de unos 12 minutos. *Largo* = partidos de T-312 encadenados que suman **al menos 90 minutos**; con 12 minutos cada uno hacen
-  falta 8. *Callada* = pareja en la que la función no corrige nada en todo el partido por este tope.
+  falta 8. *Callada* = pareja en la que la función no corrige nada en todo el partido por este tope. *Tiempo callado* = % de los
+  segundos de juego del partido en que la función no corrige a una pareja por este tope o por la regla que lo sustituya; una
+  pareja callada tiene el 100 %.
   **Alcance.** Sólo `src/padel/tracking/sides.py`, sus tests y su script de medida. **Con T-317 en `main` la función sigue sin
   poder usarse** (eso es T-314).
   1. **Qué puede cambiar:** cómo cuentan los cambios vistos para callar, y si se calla la pareja entera o sólo un trozo del
@@ -1509,7 +1511,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   3. **Todo silencio queda anotado.** Si es de un trozo, con su principio y su fin. T-314 lo necesita para avisar.
   4. **Tests existentes.** Ninguna aserción cambia, salvo la entrada `max_seen` de `test_constants_are_the_frozen_ones`, y sólo
      si el método cambia o quita esa constante. Si hace falta otra, vuelve al PO; nunca para pasar el gate.
-  5. El TL enmienda ADR-044 y el invariante «Lado de los compañeros» en lo que cambie.
+  5. El TL enmienda ADR-044, ADR-047 (el de T-315) y el invariante «Lado de los compañeros» en lo que cambie.
   **Criterio.** Semillas 0–19 para desarrollar y la reserva de abajo, que sólo mide QA. Los largos, a 30 fps y 2 px, 20 por
   escenario (40 parejas). Los cortos, a 0 y 2 px. «`main`» = salida del tracker con `team_fix=True` y sin la función; «regla
   anterior» = `review_sides` de `main` al partir, con T-315 dentro. Los SHA, en el diario. **Todo largo dura ≥ 90 minutos:** lo
@@ -1521,8 +1523,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     corto.
   (a) **Prueba el fallo.** Con la regla anterior, en cada reparto, alguna pareja sale callada en ≥ 10/20 semillas. Si no, se
   endurece el escenario antes de tocar la regla y el diario lo dice.
-  (b) **Sirve en 90 minutos.** En cada reparto, ≤ 2 de 40 parejas calladas. En *juntas* y *repartidas*, además, calor del
-  compañero ≤ 5 % en los cuatro en ≥ 18/20 y nunca más del 15 %. En *seguidas todo el partido* el calor se publica, sin umbral:
+  (b) **Sirve en 90 minutos.** En cada reparto, ≤ 2 de 40 parejas con más de un 25 % de tiempo callado: callar casi todo el
+  partido a trozos no cumple. El 25 % lo propone el PO sin haberlo probado. No se aplica a (d), donde se pide callar.
+  En *juntas* y *repartidas*, además, calor del compañero ≤ 5 % en los cuatro en ≥ 18/20 y nunca más del 15 %. En *seguidas todo el partido* el calor se publica, sin umbral:
   una jugada entre dos dudas se corrige en falso, es un límite ya declarado de T-312, y con 8 puede pesar.
   (c) **No estropea lo que estaba bien.** Largos en que `main` lleva bien los nombres:
   - sin dudas y con una jugada en cada tramo: 0 correcciones y salida idéntica a la de `main`, 20/20;
@@ -1536,8 +1539,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   y (f) de T-315. Sólo en 0–19: (g) y (h) de T-312, (a) a 15 y 25 fps (SC14) y los topes de T-315. `git diff` vacío en
   `analyze.py`, `cli.py`, `players.py`, `analytics/` y `web/`.
   (f) **Se publica, sin umbral:** *repartidas* con un 5 % de detecciones perdidas por persona en rachas; cuántas parejas se
-  callan en cada escenario y por cada motivo, también por comienzo dudoso; los segundos de CPU de la función y de la cadena en un
-  largo, y el total de cada escenario; y los límites que queden, declarados en el diseño y en la función.
+  callan en cada escenario y por cada motivo, también por comienzo dudoso; el tiempo callado de cada pareja (mediana y máximo
+  por escenario); los segundos de CPU de la función y de la cadena en un largo, y el total de cada escenario; y los límites que queden, declarados en el diseño y en la función.
   **Qué va en el gate y qué no.** En el gate, ningún partido largo pasa por el tracker:
   - trayectorias a mano de ≥ 90 minutos a 10 fps, sobre la función: dos jugadas y un error entre dudas que sí se corrige; pareja
     sin lados que sale «no se sabe»; y el principio y el fin de un silencio, si es de un trozo;
