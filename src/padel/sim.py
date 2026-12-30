@@ -7,6 +7,7 @@ pueda validar cambios de algoritmo con ground truth exacto.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -351,20 +352,69 @@ _SKELETON = {
 }
 
 
-def player_skeleton(xy, height: float = 1.8, *, ankle_height: float = ANKLE_HEIGHT) -> np.ndarray:
+ARM_KINDS = ("v", "one_left", "one_right", "overhead", "head")
+V_ANGLE_DEG = 35.0  # apertura de cada brazo de la V respecto a la vertical (T-279); no es una medida de personas
+_ARM_KPS = (7, 8, 9, 10)  # codos y muñecas: lo que mueve una pose de brazos
+
+
+@dataclass(frozen=True)
+class ArmPose:
+    """Pose de brazos de un jugador (T-279). `kind` ∈ `ARM_KINDS`; `yaw_deg` gira todo el esqueleto alrededor de
+    la vertical con el convenio de `player_bbox` (antihorario visto desde arriba, x hacia y)."""
+
+    kind: str
+    yaw_deg: float = 0.0
+
+    def __post_init__(self):
+        if self.kind not in ARM_KINDS:
+            raise ValueError(f"kind debe ser uno de {ARM_KINDS}, no {self.kind!r}")
+
+
+def _arm_skeleton(kind: str, v_angle_deg: float = V_ANGLE_DEG) -> np.ndarray:
+    """(17, 2) (lateral, altura) del esqueleto de 1,80 m con la pose `kind`. `v_angle_deg` sólo lo cambia la medida
+    del límite de T-279 (`gestures_eval.py angles`)."""
+    sk = np.array([_SKELETON[i] for i in range(17)])
+    if kind == "head":
+        sk[[7, 9, 8, 10]] = [(-0.45, 1.62), (-0.10, 1.72), (0.45, 1.62), (0.10, 1.72)]
+        return sk
+    angle = 0.0 if kind == "overhead" else math.radians(v_angle_deg)
+    arms = []
+    if kind != "one_right":
+        arms.append((5, 7, 9, -1.0))  # brazo izquierdo de COCO
+    if kind != "one_left":
+        arms.append((6, 8, 10, 1.0))
+    for shoulder, elbow, wrist, sign in arms:
+        direction = np.array([sign * math.sin(angle), math.cos(angle)])
+        upper = math.dist(_SKELETON[shoulder], _SKELETON[elbow])
+        fore = math.dist(_SKELETON[elbow], _SKELETON[wrist])
+        sk[elbow] = sk[shoulder] + upper * direction
+        sk[wrist] = sk[elbow] + fore * direction
+    return sk
+
+
+def player_skeleton(xy, height: float = 1.8, *, ankle_height: float = ANKLE_HEIGHT,
+                    arms: ArmPose | None = None) -> np.ndarray:
     """Keypoints COCO-17 en 3D (17×3) de un jugador de pie con los pies centrados en (x, y).
 
-    `ankle_height` (T-038): altura z de los tobillos (keypoints 15 y 16); por defecto `ANKLE_HEIGHT`."""
+    `ankle_height` (T-038): altura z de los tobillos (keypoints 15 y 16); por defecto `ANKLE_HEIGHT`.
+    `arms` (T-279): pose de brazos y giro; sin ella, los brazos abajo y mirando a la red."""
     x, y = xy
     k = height / 1.8
-    return np.array([[x + lat * k, y, h * k if i < 15 else ankle_height]
-                     for i, (lat, h) in sorted(_SKELETON.items())])
+    if arms is None:
+        return np.array([[x + lat * k, y, h * k if i < 15 else ankle_height]
+                         for i, (lat, h) in sorted(_SKELETON.items())])
+    sk = _arm_skeleton(arms.kind)
+    th = math.radians(arms.yaw_deg)
+    lat = sk[:, 0] * k
+    z = sk[:, 1] * k
+    z[15:] = ankle_height
+    return np.c_[x + math.cos(th) * lat, y + math.sin(th) * lat, z]
 
 
 def player_keypoints(cam: Camera, xy, height: float = 1.8, conf: float = 0.9, *,
-                     ankle_height: float = ANKLE_HEIGHT):
+                     ankle_height: float = ANKLE_HEIGHT, arms: ArmPose | None = None):
     """Keypoints en imagen (u, v, conf); conf 0 para los que caen fuera de la imagen."""
-    uv = cam.project(player_skeleton(xy, height, ankle_height=ankle_height))
+    uv = cam.project(player_skeleton(xy, height, ankle_height=ankle_height, arms=arms))
     inside = (uv[:, 0] >= 0) & (uv[:, 0] < cam.width) & (uv[:, 1] >= 0) & (uv[:, 1] < cam.height)
     return [(float(u), float(v), conf if ok else 0.0) for (u, v), ok in zip(uv, inside)]
 
@@ -414,6 +464,35 @@ def player_bbox(cam: Camera, xy, height: float = 1.8, width: float = 0.7, clip: 
     return float(x1), float(y1), float(x2), float(y2)
 
 
+def _person_bbox(cam: Camera, xy, pose: ArmPose | None):
+    """`player_bbox`; con pose, unida a la proyección de codos y muñecas (recortada a la imagen)."""
+    box = player_bbox(cam, xy)
+    if pose is None:
+        return box
+    uv = cam.project(player_skeleton(xy, arms=pose)[list(_ARM_KPS)])
+    u = np.clip(uv[:, 0], 0, cam.width)
+    v = np.clip(uv[:, 1], 0, cam.height)
+    return (min(box[0], float(u.min())), min(box[1], float(v.min())),
+            max(box[2], float(u.max())), max(box[3], float(v.max())))
+
+
+def _check_arms(n, players_xy, extra_people, keypoints, arms, extra_arms) -> None:
+    if arms is not None:
+        if not keypoints:
+            raise ValueError("arms exige keypoints=True")
+        for name, seq in arms.items():
+            if name not in (players_xy or {}):
+                raise ValueError(f"arms: jugador desconocido {name!r}")
+            if len(seq) != n:
+                raise ValueError(f"arms[{name!r}]: {len(seq)} entradas para {n} fotogramas")
+    if extra_arms is not None:
+        if len(extra_arms) != len(extra_people or []):
+            raise ValueError("extra_arms necesita una secuencia por persona de extra_people")
+        for seq in extra_arms:
+            if len(seq) != n:
+                raise ValueError(f"extra_arms: {len(seq)} entradas para {n} fotogramas")
+
+
 def make_frames(
     cam: Camera,
     times: np.ndarray,
@@ -424,19 +503,32 @@ def make_frames(
     ball_drop_rate: float = 0.0,
     extra_people: list[tuple[float, float]] | None = None,
     keypoints: bool = False,
+    arms: dict[str, Sequence[ArmPose | None]] | None = None,
+    extra_arms: Sequence[Sequence[ArmPose | None]] | None = None,
 ) -> list[FrameDetections]:
-    """Convierte ground truth en detecciones como las daría el detector."""
+    """Convierte ground truth en detecciones como las daría el detector.
+
+    T-279, apagado por defecto: `arms` (jugador → una entrada por fotograma, exige `keypoints=True`) y `extra_arms`
+    (una secuencia por persona de `extra_people`; con ella esa persona lleva keypoints). Con pose, la caja es la
+    unión de la de siempre y los codos y muñecas."""
+    _check_arms(len(times), players_xy, extra_people, keypoints, arms, extra_arms)
     rng = rng or np.random.default_rng(0)
     frames = []
     for k, t in enumerate(times):
         players = []
         if players_xy:
-            for xy in players_xy.values():
+            for name, xy in players_xy.items():
                 if not np.isnan(xy[k]).any():
-                    kps = player_keypoints(cam, xy[k]) if keypoints else None
-                    players.append(PlayerDetection(bbox=player_bbox(cam, xy[k]), conf=0.9, keypoints=kps))
-        for xy in extra_people or []:
-            players.append(PlayerDetection(bbox=player_bbox(cam, xy), conf=0.6))
+                    pose = arms[name][k] if arms and name in arms else None
+                    kps = player_keypoints(cam, xy[k], arms=pose) if keypoints else None
+                    players.append(PlayerDetection(bbox=_person_bbox(cam, xy[k], pose), conf=0.9, keypoints=kps))
+        for i, xy in enumerate(extra_people or []):
+            if extra_arms is None:
+                players.append(PlayerDetection(bbox=player_bbox(cam, xy), conf=0.6))
+                continue
+            pose = extra_arms[i][k]
+            players.append(PlayerDetection(bbox=_person_bbox(cam, xy, pose), conf=0.6,
+                                           keypoints=player_keypoints(cam, xy, arms=pose)))
         ball = None
         if ball_xyz is not None and rng.random() >= ball_drop_rate:
             u, v = cam.project(ball_xyz[k])[0] + rng.normal(0, ball_noise_px, 2)
@@ -897,10 +989,10 @@ def _build(rng, fps, cause):
     return ball, pl, events, winner, t_end
 
 
-def _rally_frames(cam, seed, t, players_xy, ball_xyz, noise_px, drop, keypoints):
+def _rally_frames(cam, seed, t, players_xy, ball_xyz, noise_px, drop, keypoints, arms=None):
     """Detecciones simuladas con el flujo [seed, 1]; `ball = None` si sale de la imagen o queda detrás."""
     frames = make_frames(cam, t, players_xy, ball_xyz, rng=np.random.default_rng([seed, 1]),
-                         ball_noise_px=noise_px, ball_drop_rate=drop, keypoints=keypoints)
+                         ball_noise_px=noise_px, ball_drop_rate=drop, keypoints=keypoints, arms=arms)
     behind = ((ball_xyz - cam.C) @ cam.R.T)[:, 2] <= 0
     for fd, bh in zip(frames, behind):
         b = fd.ball
@@ -910,7 +1002,8 @@ def _rally_frames(cam, seed, t, players_xy, ball_xyz, noise_px, drop, keypoints)
 
 
 def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, noise_px: float = 1.0,
-                   drop: float = 0.0, detections: bool = True, keypoints: bool = False) -> Rally:
+                   drop: float = 0.0, detections: bool = True, keypoints: bool = False,
+                   arms: dict[str, Sequence[ArmPose | None]] | None = None) -> Rally:
     """Un rally completo por semilla: 4 jugadores, pelota con golpes alternos, botes, paredes y fin de punto.
 
     La verdad (plan, física, jugadores) sale de `default_rng([seed, 0])` y no depende de `noise_px`,
@@ -928,6 +1021,8 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
     """
     if not (math.isfinite(fps) and fps > 0):
         raise ValueError(f"fps debe ser > 0, no {fps!r}")
+    if arms is not None and not (keypoints and detections):
+        raise ValueError("arms exige keypoints=True y detections=True")
     cam = cam or Camera.default()
     rng = np.random.default_rng([int(seed), 0])
     cause = END_CAUSES[int(rng.integers(len(END_CAUSES)))]
@@ -942,7 +1037,7 @@ def simulate_rally(seed: int, fps: float = 30.0, cam: Camera | None = None, nois
     ball, pl, events, winner, t_end = built
     t = np.arange(len(ball)) / fps
     players_xy = {name: np.ascontiguousarray(pl[:, i, :]) for i, name in enumerate(_PLAYERS)}
-    frames = (_rally_frames(cam, int(seed), t, players_xy, ball, noise_px, drop, keypoints)
+    frames = (_rally_frames(cam, int(seed), t, players_xy, ball, noise_px, drop, keypoints, arms)
               if detections else None)
     return Rally(seed=int(seed), fps=float(fps), cam=cam, t=t, ball_xyz=ball, players_xy=players_xy,
                  events=events, end_cause=cause, winner=winner, t_end=float(t_end), frames=frames)
