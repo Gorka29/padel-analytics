@@ -72,13 +72,16 @@ def keypoint_digests() -> dict[str, str]:
     out: dict[str, str] = {}
     cam = Camera.default()
     for fps in (25.0, 30.0):
-        rallies = [simulate_rally(s, f, keypoints=True) for s, f in RALLY_CASES if f == fps]
-        out[f"rally_kp_{fps:g}"] = sha(b"".join(people_digest(r.frames) for r in rallies))
-        frames = []
-        for r in rallies[:5]:
-            for kp in (False, True):
-                frames.append(people_digest(make_frames(cam, r.t, r.players_xy, r.ball_xyz,
-                                                        extra_people=EXTRA_PEOPLE, keypoints=kp)))
+        parts, frames = [], []
+        # cada rally se digiere al salir: retener los 50 con sus keypoints sólo alargaba la recolección de basura
+        for i, seed in enumerate(s for s, f in RALLY_CASES if f == fps):
+            r = simulate_rally(seed, fps, keypoints=True)
+            parts.append(people_digest(r.frames))
+            if i < 5:
+                for kp in (False, True):
+                    frames.append(people_digest(make_frames(cam, r.t, r.players_xy, r.ball_xyz,
+                                                            extra_people=EXTRA_PEOPLE, keypoints=kp)))
+        out[f"rally_kp_{fps:g}"] = sha(b"".join(parts))
         out[f"extra_{fps:g}"] = sha(b"".join(frames))
     return out
 

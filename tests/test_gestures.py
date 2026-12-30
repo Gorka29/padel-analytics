@@ -24,6 +24,7 @@ from gesture_scenarios import (
 from rally_scenarios import degrade
 
 from padel import sim
+from padel.analytics import gestures as gestures_module
 from padel.analytics.gestures import (
     NO_DATA_REASONS,
     Gesture,
@@ -170,6 +171,28 @@ def test_detector_el_enlace_no_depende_del_orden_de_la_lista():
     order = np.lexsort((-people.bbox[:, 0], people.frame))
     swapped = People(people.t, people.frame[order], people.bbox[order], people.keypoints[order])
     assert gestures_of(swapped) == gestures_of(people)
+
+
+def test_detector_el_atajo_del_enlace_da_lo_mismo_que_el_reparto_voraz(monkeypatch):
+    """Personas que se cruzan, desaparecen, vuelven y repiten caja, con huecos de tiempo."""
+    rng = np.random.default_rng(11)
+    t = np.cumsum(rng.choice((0.04, 0.45, 0.6), 400, p=(0.9, 0.06, 0.04)))
+    pos = rng.uniform(0.0, 400.0, (4, 2))
+    frame, boxes = [], []
+    for i in range(len(t)):
+        pos = pos + rng.normal(0.0, 12.0, pos.shape)
+        rows = [(u - 20.0, v - 100.0, u + 20.0, v) for u, v in pos if rng.random() > 0.05]
+        rows += rows[:1] if rng.random() < 0.03 else []
+        frame += [i] * len(rows)
+        boxes += rows
+    people = People(t, np.array(frame), np.array(boxes), rng.uniform(0.0, 400.0, (len(frame), 17, 3)))
+    forced = gestures_module._forced_steps
+    used = []
+    monkeypatch.setattr(gestures_module, "_forced_steps", lambda *a: used.append(forced(*a)) or used[-1])
+    fast = link_people(people)
+    monkeypatch.setattr(gestures_module, "_forced_steps", lambda *a: {})
+    assert np.array_equal(fast, link_people(people))
+    assert 100 < len(used[0]) < 399  # las dos vías se ejercen
 
 
 def test_sc12_gesto_cortado_por_el_fin_del_video():

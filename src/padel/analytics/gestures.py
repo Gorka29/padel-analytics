@@ -117,18 +117,49 @@ class Arms:
     has_keypoints: bool
 
 
+def _forced_steps(t: np.ndarray, bounds: np.ndarray, foot: np.ndarray, p: GestureParams) -> dict[int, dict[int, int]]:
+    """Fotogramas con un único reparto posible: tantas filas como el anterior y, dentro de la puerta, una sola
+    anterior por fila y al revés. `{fotograma: {fila anterior: fila}}`, lo mismo que daría el reparto voraz."""
+    counts = np.diff(bounds)
+    dt = np.diff(t)
+    frames = np.flatnonzero((counts[1:] == counts[:-1]) & (counts[1:] > 0) & (dt <= p.link_max_gap_s + 1e-9)) + 1
+    out: dict[int, dict[int, int]] = {}
+    for m in np.unique(counts[frames]).tolist():
+        at = frames[counts[frames] == m]
+        cur = bounds[at][:, None] + np.arange(m)
+        prev = bounds[at - 1][:, None] + np.arange(m)
+        delta = foot[cur][:, :, None] - foot[prev][:, None]
+        d = (delta[..., 0] ** 2 + delta[..., 1] ** 2) ** 0.5 * 2.0 / (foot[cur, 2][:, :, None] + foot[prev, 2][:, None])
+        ok = d <= p.link_gate + p.link_speed * dt[at - 1][:, None, None]
+        only = (ok.sum(axis=2) == 1).all(axis=1) & (ok.sum(axis=1) == 1).all(axis=1)
+        before = np.take_along_axis(prev[only], ok[only].argmax(axis=2), axis=1)
+        for i, a, b in zip(at[only].tolist(), before.tolist(), cur[only].tolist()):
+            out[i] = dict(zip(a, b))
+    return out
+
+
 def link_people(people: People, params: GestureParams | None = None) -> np.ndarray:
     """Paso 1: número de persona enlazada de cada fila. Depende de las cajas (los keypoints sólo desempatan cajas
     idénticas), así que vale para varias versiones de los mismos keypoints (`measure_arms(links=…)`)."""
     params = params or GestureParams()
     n = len(people.t)
-    bounds = np.searchsorted(people.frame, np.arange(n + 1)).tolist()
+    bounds = np.searchsorted(people.frame, np.arange(n + 1))
     box = [tuple(b) for b in people.bbox.tolist()]
     foot = [((x1 + x2) / 2.0, y2, max(y2 - y1, 1.0)) for x1, y1, x2, y2 in box]
+    forced = _forced_steps(np.asarray(people.t, float), bounds, np.array(foot, float).reshape(-1, 3), params)
+    bounds = bounds.tolist()
     out = np.zeros(len(box), int)
     active: list[tuple[int, float, int]] = []  # (persona, instante, fila)
     n_tracks = 0
-    for i, now in enumerate(people.t.tolist()):
+    times = people.t.tolist()
+    for i, now in enumerate(times):
+        step = forced.get(i)
+        # sólo si las personas activas son justo las del fotograma anterior (sin ninguna perdida hace poco)
+        if step is not None and len(active) == len(step) and all(seen == times[i - 1] for _, seen, _ in active):
+            active = [(tid, now, step[last]) for tid, _, last in active]
+            for tid, _, r in active:
+                out[r] = tid
+            continue
         rows = sorted(range(bounds[i], bounds[i + 1]), key=box.__getitem__)
         if any(box[a] == box[b] for a, b in pairwise(rows)):  # cajas idénticas: desempata el contenido
             rows.sort(key=lambda r: (box[r], people.keypoints[r].tobytes()))
@@ -198,7 +229,8 @@ def measure_arms(people: People, params: GestureParams | None = None, links: np.
     hi = np.searchsorted(key, key + p.window_s + 1e-6, side="right")
     idx = lo[:, None] + np.arange(int((hi - lo).max()))
     window = raw[np.where(idx < hi[:, None], idx, m)]  # (M, W, 5); la fila m es NaN
-    count = (~np.isnan(window)).sum(axis=1)
+    valid = np.cumsum(np.vstack([np.zeros(5, bool), ~np.isnan(raw[:m])]), axis=0)
+    count = valid[hi] - valid[lo]  # muestras de cada ventana [lo, hi)
     window = np.sort(window, axis=1)  # los NaN quedan al final
     a = np.take_along_axis(window, (np.maximum(count - 1, 0) // 2)[:, None, :], axis=1)[:, 0]
     b = np.take_along_axis(window, (count // 2)[:, None, :], axis=1)[:, 0]

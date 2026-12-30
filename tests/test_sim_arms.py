@@ -13,6 +13,7 @@ from padel.sim import (
     ArmPose,
     Camera,
     make_frames,
+    player_bbox,
     player_keypoints,
     player_skeleton,
     simulate_rally,
@@ -35,6 +36,19 @@ _DIGESTS_MAIN = {
 
 def test_sc1_sin_pose_la_salida_no_cambia():
     assert keypoint_digests() == _DIGESTS_MAIN
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_sc1_make_frames_en_lote_da_los_mismos_bits_que_persona_a_persona(dtype):
+    """`make_frames` proyecta en lote (float64) o persona a persona (lo demás): sin redondeos, lo de las funciones."""
+    cam = Camera.default()
+    xy = np.random.default_rng(3).uniform((-8.0, -6.0), (18.0, 30.0), (40, 2)).astype(dtype)  # también fuera
+    xy[5:9, 0] = np.nan
+    frames = make_frames(cam, np.arange(40) / 25.0, {"P1": xy}, keypoints=True, extra_people=[(-1.0, 3.0)])
+    for k, f in enumerate(frames):
+        expected = [] if 5 <= k < 9 else [(player_bbox(cam, xy[k]), player_keypoints(cam, xy[k]))]
+        expected.append((player_bbox(cam, (-1.0, 3.0)), None))
+        assert [(p.bbox, p.keypoints) for p in f.players] == expected
 
 
 def test_sc1_la_huella_detecta_cambios_pequenos():

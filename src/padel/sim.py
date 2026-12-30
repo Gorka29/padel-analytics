@@ -476,6 +476,45 @@ def _person_bbox(cam: Camera, xy, pose: ArmPose | None):
             max(box[2], float(u.max())), max(box[3], float(v.max())))
 
 
+def _project_stack(cam: Camera, X: np.ndarray) -> np.ndarray:
+    """`cam.project` sin lente de un lote (n, m, 3). `matmul` opera bloque (m, 3) a bloque, como las llamadas de una
+    en una, así que da los mismos bits."""
+    uv = ((X - cam.C) @ cam.R.T) @ cam.K.T
+    return uv[..., :2] / uv[..., 2:3]
+
+
+def _standing_people(cam: Camera, xy, n: int, keypoints: bool) -> list | None:
+    """`(caja, keypoints)` sin pose de una persona en sus `n` primeras posiciones (None donde `xy` es NaN), con las
+    operaciones de `player_bbox` y `player_keypoints` hechas en lote. None si no se puede hacer en lote con el mismo
+    resultado (lente, o `xy` que no sea float64 (≥ n, 2)): entonces se va persona a persona."""
+    if cam.k1 != 0.0 or not (isinstance(xy, np.ndarray) and xy.dtype == np.float64 and xy.ndim == 2
+                             and xy.shape[1] == 2 and len(xy) >= n):
+        return None
+    present = ~np.isnan(xy[:n]).any(axis=1)
+    x, y = xy[:n][present].T
+    size = np.array([cam.width, cam.height])
+    corners = np.zeros((len(x), 4, 3))
+    corners[:, :, 0] = np.stack([x - 0.7 / 2, x + 0.7 / 2, x - 0.7 / 2, x + 0.7 / 2], axis=1)
+    corners[:, :, 1] = y[:, None]
+    corners[:, 2:, 2] = 1.8
+    uv = _project_stack(cam, corners)
+    boxes = np.concatenate([np.clip(uv.min(axis=1), 0, size), np.clip(uv.max(axis=1), 0, size)], axis=1)
+    kps = [None] * len(x)
+    if keypoints:
+        body = player_skeleton((0.0, 0.0))  # (lateral, 0, altura): sólo se desplaza a cada posición
+        pts = np.tile(body, (len(x), 1, 1))
+        pts[:, :, 0] = x[:, None] + body[:, 0]
+        pts[:, :, 1] = y[:, None]
+        uv = _project_stack(cam, pts)
+        conf = np.where(((uv >= 0) & (uv < size)).all(axis=2), 0.9, 0.0)
+        columns = (uv[:, :, 0].tolist(), uv[:, :, 1].tolist(), conf.tolist())
+        kps = [list(zip(*person)) for person in zip(*columns)]
+    out: list = [None] * n
+    for k, box, kp in zip(np.flatnonzero(present).tolist(), boxes.tolist(), kps):
+        out[k] = (tuple(box), kp)
+    return out
+
+
 def _check_arms(n, players_xy, extra_people, keypoints, arms, extra_arms) -> None:
     if arms is not None:
         if not keypoints:
@@ -513,25 +552,37 @@ def make_frames(
     unión de la de siempre y los codos y muñecas."""
     _check_arms(len(times), players_xy, extra_people, keypoints, arms, extra_arms)
     rng = rng or np.random.default_rng(0)
+    n = len(times)
+    standing = {name: _standing_people(cam, xy, n, keypoints) for name, xy in (players_xy or {}).items()}
+    still: dict = {}  # las personas de `extra_people` no se mueven: se proyectan una vez por pose
+    ball_uv = None
+    if (cam.k1 == 0.0 and isinstance(ball_xyz, np.ndarray) and ball_xyz.dtype == np.float64 and ball_xyz.ndim == 2
+            and ball_xyz.shape[1] == 3):
+        ball_uv = _project_stack(cam, ball_xyz[:, None, :])[:, 0]
     frames = []
     for k, t in enumerate(times):
         players = []
         if players_xy:
             for name, xy in players_xy.items():
-                if not np.isnan(xy[k]).any():
-                    pose = arms[name][k] if arms and name in arms else None
+                pose = arms[name][k] if arms and name in arms else None
+                if pose is None and standing[name] is not None:
+                    if standing[name][k] is not None:
+                        box, kps = standing[name][k]
+                        players.append(PlayerDetection(bbox=box, conf=0.9, keypoints=kps))
+                elif not np.isnan(xy[k]).any():
                     kps = player_keypoints(cam, xy[k], arms=pose) if keypoints else None
                     players.append(PlayerDetection(bbox=_person_bbox(cam, xy[k], pose), conf=0.9, keypoints=kps))
         for i, xy in enumerate(extra_people or []):
-            if extra_arms is None:
-                players.append(PlayerDetection(bbox=player_bbox(cam, xy), conf=0.6))
-                continue
-            pose = extra_arms[i][k]
-            players.append(PlayerDetection(bbox=_person_bbox(cam, xy, pose), conf=0.6,
-                                           keypoints=player_keypoints(cam, xy, arms=pose)))
+            pose = None if extra_arms is None else extra_arms[i][k]
+            if (i, pose) not in still:
+                still[i, pose] = (_person_bbox(cam, xy, pose),
+                                  None if extra_arms is None else player_keypoints(cam, xy, arms=pose))
+            box, kps = still[i, pose]
+            players.append(PlayerDetection(bbox=box, conf=0.6, keypoints=None if kps is None else list(kps)))
         ball = None
         if ball_xyz is not None and rng.random() >= ball_drop_rate:
-            u, v = cam.project(ball_xyz[k])[0] + rng.normal(0, ball_noise_px, 2)
+            uv = cam.project(ball_xyz[k])[0] if ball_uv is None else ball_uv[k]
+            u, v = uv + rng.normal(0, ball_noise_px, 2)
             ball = BallDetection(float(u), float(v), 0.9)
         frames.append(FrameDetections(frame=k, t=float(t), players=players, ball=ball))
     return frames
