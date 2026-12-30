@@ -111,6 +111,60 @@ def test_detector_v_sostenida_y_poses_que_no_lo_son():
     assert outside.gestures == () and outside.n_outside == 1
 
 
+def test_detector_los_brazos_abajo_cierran_la_racha():
+    """Dos V de 0,7 s separadas por 0,4 s con los brazos abajo no suman un gesto."""
+    base = people_of(100, {"P1": (3.0, 6.0)})
+    v = people_of(100, {"P1": (3.0, 6.0)}, {"P1": ("v", 0.0, 9.0)})
+    t = base.t[base.frame]
+    up = ((t >= 1.0) & (t < 1.7)) | ((t >= 2.1) & (t < 2.8))
+    people = dataclasses.replace(base, keypoints=np.where(up[:, None, None], v.keypoints, base.keypoints),
+                                 bbox=np.where(up[:, None], v.bbox, base.bbox))
+    assert gestures_of(people).gestures == ()
+
+
+@pytest.mark.parametrize(("hidden_s", "n_gestures"), [(0.6, 1), (1.2, 1), (1.4, 2), (1.6, 2)])
+def test_detector_munecas_ocultas_parten_la_racha(hidden_s, n_gestures):
+    """La mediana en ±0,28 s deja ver las muñecas 0,2 s dentro de cada borde: el hueco desconocido es 0,36 s menor que
+    el tiempo oculto, así que sólo parte la racha (`max_unknown_s` 0,8 s) a partir de unos 1,2 s ocultas."""
+    people = people_of(200, {"P1": (3.0, 6.0)}, {"P1": ("v", 1.0, 7.0)})
+    t = people.t[people.frame]
+    kps = people.keypoints.copy()
+    kps[np.ix_(np.flatnonzero((t >= 3.0 - 1e-9) & (t < 3.0 + hidden_s - 1e-9)), [9, 10], [2])] = 0.0
+    assert len(gestures_of(dataclasses.replace(people, keypoints=kps)).gestures) == n_gestures
+
+
+@pytest.mark.parametrize(("worst", "n_gestures"), [(0.05, 0), (0.25, 1)])
+def test_detector_la_peor_muneca_tiene_que_subir(worst, n_gestures):
+    """Con la subida media por encima de `mean_up`, la peor muñeca por debajo de `min_up` no vale."""
+    people = people_of(100, {"P1": (3.0, 6.0)}, {"P1": ("v", 1.0, 3.5)})
+    t = people.t[people.frame]
+    kps = people.keypoints.copy()
+    shoulders, hips = kps[:, [5, 6], :2].mean(axis=1), kps[:, [11, 12], :2].mean(axis=1)
+    torso = np.linalg.norm(shoulders - hips, axis=1)
+    up = (t >= 1.0) & (t < 3.5)
+    kps[up, 10, 1] = kps[up, 6, 1] - worst * torso[up]  # muñeca derecha apenas sobre su hombro
+    rise = (kps[up, 5, 1] - kps[up, 9, 1] + kps[up, 6, 1] - kps[up, 10, 1]) / 2.0
+    assert np.all(rise >= GestureParams().mean_up * torso[up])
+    assert len(gestures_of(dataclasses.replace(people, keypoints=kps)).gestures) == n_gestures
+
+
+def test_detector_keypoints_degenerados_son_desconocidos():
+    """Los 17 keypoints en el mismo píxel (torso 0) no son una V."""
+    people = people_of(150, {"P1": (3.0, 6.0)})
+    t = people.t[people.frame]
+
+    def collapsed(sel) -> People:
+        kps = people.keypoints.copy()
+        kps[sel, :, :2] = kps[sel, 11:12, :2]
+        kps[sel, :, 2] = 0.9
+        return dataclasses.replace(people, keypoints=kps)
+
+    res = gestures_of(collapsed(t >= 0.0))
+    assert (res.status, res.reason, res.gestures) == ("no_data", "no_usable_arms", None)
+    part = gestures_of(collapsed((t >= 1.0) & (t < 4.0)))
+    assert part.status == "ok" and part.gestures == () and part.measurable_s < 150 / FPS - 2.0
+
+
 def test_detector_el_enlace_no_depende_del_orden_de_la_lista():
     people = people_of(120, {"P1": (3.0, 6.0), "P2": (7.0, 6.0)}, {"P1": ("v", 1.0, 4.0)})
     order = np.lexsort((-people.bbox[:, 0], people.frame))

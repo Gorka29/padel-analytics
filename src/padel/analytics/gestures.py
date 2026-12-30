@@ -164,10 +164,12 @@ def _raw_measures(kps: np.ndarray, min_conf: float) -> np.ndarray:
     u, v = kps[:, :, 0], kps[:, :, 1]
     su, sv = (u[:, 5] + u[:, 6]) / 2.0, (v[:, 5] + v[:, 6]) / 2.0
     hu, hv = (u[:, 11] + u[:, 12]) / 2.0, (v[:, 11] + v[:, 12]) / 2.0
+    torso = np.hypot(su - hu, sv - hv)
     cols = [
         np.where(ok[:, 5] & ok[:, 9], v[:, 5] - v[:, 9], np.nan),
         np.where(ok[:, 6] & ok[:, 10], v[:, 6] - v[:, 10], np.nan),
-        np.where(ok[:, [5, 6, 11, 12]].all(axis=1), np.hypot(su - hu, sv - hv), np.nan),
+        # torso 0 (keypoints degenerados) es una muestra perdida: sin escala todo parecería una V
+        np.where(ok[:, [5, 6, 11, 12]].all(axis=1) & (torso > 0), torso, np.nan),
         np.where(ok[:, 9] & ok[:, 10], np.abs(u[:, 9] - u[:, 10]), np.nan),
         np.where(ok[:, 5] & ok[:, 6], np.abs(u[:, 5] - u[:, 6]), np.nan),
     ]
