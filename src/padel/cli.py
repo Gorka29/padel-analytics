@@ -62,6 +62,10 @@
     Perfil acumulado por jugador a partir de varios informes. Código: 0 bien; 2 error de entrada o
     rutas `--json` y `--md` iguales (no escribe nada).
 
+    padel ranking MANIFEST --json OUT --md OUT [--tz Europe/Madrid] [--min-matches 2]   (T-281)
+    Clasificación semanal de metros y winners; el manifiesto lleva la hora de inicio de cada partido (`start`, con
+    desfase UTC). Código: 0 bien; 2 error de entrada o rutas `--json` y `--md` iguales (no escribe nada).
+
     padel clips VIDEO --rallies R.json --out DIR [--before S] [--after S] [--fps F] [--plan-only]   (T-264)
         [--no-audio] [--vcodec C] [--crf N] [--preset P] [--timeout S]
     Un clip ffmpeg por rally (con margen) y `DIR/clips.json`. Código: 0 bien; 1 fallo de ffmpeg o de la
@@ -85,6 +89,8 @@ from padel import calibration as calibm
 from padel import clips as clipsm
 from padel.analytics import profile as profilem
 from padel.analytics import profile_md as profile_mdm
+from padel.analytics import ranking as rankingm
+from padel.analytics import ranking_md as ranking_mdm
 from padel.bench import adapters as adaptersm
 from padel.bench import b03_cli as b03m
 from padel.bench import cvat as cvatm
@@ -301,6 +307,26 @@ def _calib_fit(a: argparse.Namespace) -> int:
     return 0
 
 
+def _write_pair(out_json: Path, out_md: Path, text_json: str, text_md: str) -> None:
+    """Escribe las dos salidas a temporales y las renombra: si una falla, no queda ninguna nueva (`OSError`)."""
+    tmp_json = out_json.with_name(out_json.name + ".tmp")
+    tmp_md = out_md.with_name(out_md.name + ".tmp")
+    json_existed = out_json.exists()
+    try:
+        tmp_json.write_text(text_json, encoding="utf-8")
+        tmp_md.write_text(text_md, encoding="utf-8")
+        os.replace(tmp_json, out_json)
+        try:
+            os.replace(tmp_md, out_md)
+        except OSError:
+            if not json_existed:
+                out_json.unlink(missing_ok=True)
+            raise
+    finally:
+        tmp_json.unlink(missing_ok=True)
+        tmp_md.unlink(missing_ok=True)
+
+
 def _profile(a: argparse.Namespace) -> int:
     out_json, out_md = Path(a.json), Path(a.md)
     if out_json.resolve() == out_md.resolve():
@@ -310,26 +336,28 @@ def _profile(a: argparse.Namespace) -> int:
         profile = profilem.player_profiles(profilem.load_manifest(a.manifest))
         text_json = profilem.profile_json(profile)
         text_md = profile_mdm.profile_markdown(profile)
-        tmp_json = out_json.with_name(out_json.name + ".tmp")
-        tmp_md = out_md.with_name(out_md.name + ".tmp")
-        json_existed = out_json.exists()
-        try:  # ambas salidas a temporales: si una falla, no queda ninguna
-            tmp_json.write_text(text_json, encoding="utf-8")
-            tmp_md.write_text(text_md, encoding="utf-8")
-            os.replace(tmp_json, out_json)
-            try:
-                os.replace(tmp_md, out_md)
-            except OSError:
-                if not json_existed:
-                    out_json.unlink(missing_ok=True)
-                raise
-        finally:
-            tmp_json.unlink(missing_ok=True)
-            tmp_md.unlink(missing_ok=True)
+        _write_pair(out_json, out_md, text_json, text_md)
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"matches={len(profile['matches'])} players={len(profile['players'])}")
+    print(f"json={out_json} md={out_md}")
+    return 0
+
+
+def _ranking(a: argparse.Namespace) -> int:
+    out_json, out_md = Path(a.json), Path(a.md)
+    if out_json.resolve() == out_md.resolve():
+        print("error: --json y --md deben ser rutas distintas", file=sys.stderr)
+        return 2
+    try:
+        matches = rankingm.load_ranking_manifest(a.manifest)
+        ranking = rankingm.weekly_ranking(matches, tz=a.tz, min_matches=a.min_matches)
+        _write_pair(out_json, out_md, rankingm.ranking_json(ranking), ranking_mdm.ranking_markdown(ranking))
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"matches={len(matches)} weeks={len(ranking['weeks'])} players={len(ranking['players'])}")
     print(f"json={out_json} md={out_md}")
     return 0
 
@@ -554,6 +582,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     pf.add_argument("--json", required=True, help="salida JSON del perfil")
     pf.add_argument("--md", required=True, help="salida Markdown del perfil")
     pf.set_defaults(func=_profile)
+    rk = sub.add_parser("ranking", help="clasificación semanal de jugadores a partir de varios informes (T-281)")
+    rk.add_argument("manifest",
+                    help='JSON {"matches": [{"label", "start", "report", "players"}]} (rutas relativas a él)')
+    rk.add_argument("--json", required=True, help="salida JSON de la clasificación")
+    rk.add_argument("--md", required=True, help="salida Markdown de la clasificación")
+    rk.add_argument("--tz", default=rankingm.DEFAULT_TZ, help="zona IANA de la semana")
+    rk.add_argument("--min-matches", type=int, default=rankingm.DEFAULT_MIN_MATCHES,
+                    help="partidos con dato para entrar en las tablas de ritmo")
+    rk.set_defaults(func=_ranking)
     cl = sub.add_parser("clips", help="un clip de vídeo por rally con ffmpeg (T-264)")
     cl.add_argument("video")
     cl.add_argument("--rallies", required=True, help="informe de partido o salida de rallies (JSON)")
