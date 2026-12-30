@@ -1129,7 +1129,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
 
-- **Estado:** aceptada (diseño T-312, 2026-12-29). Completa ADR-042 y ADR-043; no cambia ninguna de las dos.
+- **Estado:** aceptada (diseño T-312, 2026-12-29). Completa ADR-042 y ADR-043; no cambia ninguna de las dos. ADR-047 añade
+  cuándo callar por un comienzo dudoso.
 - **Contexto:** `team_fix` junta a los compañeros y la ropa no distingue a dos vestidos igual. Tras una pausa o un cambio de
   mitad, dos compañeros pueden quedar con los nombres cambiados el resto del partido. Una pareja suele conservar su lado, pero
   que el programa cambie dos nombres y que la pareja cambie de lado sin que se la vea dan las mismas posiciones.
@@ -1169,6 +1170,29 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** borrar el módulo; el tracker y la ropa no cambian.
 - **Evidencia:** M1–M12 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
   las constantes. QA midió la reserva 600–619 una vez, con `198d9f4`: está gastada y no prueba ningún cambio posterior de la regla.
+
+## ADR-047 — Con un comienzo dudoso, el lado se calla en vez de corregir (T-315)
+
+- **Estado:** aceptada (diseño T-315, 2026-12-30). Completa ADR-044. (ADR-045 y ADR-046 están reservados en las ramas de T-313 y
+  T-314.)
+- **Contexto:** la referencia de ADR-044 es el primer tramo largo. Si al principio los nombres estaban cambiados o la pareja jugaba
+  cruzada, la función deshace la vuelta correcta y estropea casi todo el partido. Un error de nombres y una jugada cruzada con la
+  vuelta tapada por una duda dan las mismas posiciones: no hay solución completa.
+- **Decisión:** la referencia no cambia. Una pareja con algo que corregir se calla entera, con su propia anotación
+  (`unclear_start`), si hubo antes un comienzo de ≥ 5 s netos al revés, si la referencia es corta (< 22 s) y su final se vio cerca de
+  una duda pero no en ella, o si se aprendió un lado nuevo cuando el anterior llevaba < 75 s. Sólo se quitan correcciones; nunca se
+  añade ninguna.
+- **Alternativas descartadas (medidas en el diseño):** «corte», que hace mandar a un comienzo de 5–12 s: estropea 11 de las 56
+  escenas de T-306 que el tracker lleva bien. Mayoría, coste mínimo global, callar con todo comienzo corto y voto del resto del
+  partido: incumplen SC15 (a) en 0–19 (estudio de T-314).
+- **Consecuencias:**
+  - Un comienzo cruzado corto, o un cambio de lado real en el primer minuto largo, deja a la pareja como la dio el tracker todo el
+    partido, también con errores posteriores. Indicar a mano el minuto de la vuelta lo quita.
+  - Siguen las correcciones falsas, anotadas `assumed`, de una jugada inicial de ≥ 12 s con la vuelta tapada, una de más de unos 20 s
+    seguida de una duda, unos nombres cambiados desde el principio y un error a la vista antes de 5 s o después de unos 75 s netos.
+  - Callar deja lo que dé el tracker, que puede pasar del 15 % de SC15 (a).
+- **Cómo revertirla:** quitar las tres condiciones; queda ADR-044.
+- **Evidencia:** M1–M9 de `docs/designs/T-315.md`, sólo simulación y con un prototipo. La reserva es 8200–8219 y sólo la mide QA.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
