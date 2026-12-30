@@ -476,7 +476,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     T-249 y T-248. T-250 y T-251 no bloquean el encendido y esperan.
   **Tareas nuevas (PO, cierre del sprint 22, 2026-12-11).** T-247 (SCRUM-141), T-248 (SCRUM-142) y T-249 (SCRUM-143)
   ya tienen clave de Jira y están dadas de alta (PO, 2026-12-11) en su propia línea con casilla debajo de T-243; T-250
-  y T-251 siguen pendientes de su clave, sin casilla. Salen de `docs/progress/T-243.md`. Cuando tengan clave, cada una va en su propia línea con casilla debajo de T-243 y con
+  (SCRUM-186) y T-251 (SCRUM-187) también, desde el 2026-12-27. Salen de `docs/progress/T-243.md`. Todas llevan
   `deps: T-002`, por el mismo motivo que T-243 y T-244. En todas, «con apariencia» y «geometría» son las órdenes de la
   precisión del sprint 21 de arriba, «`main`» es `main` al partir, y todo es CPU.
   Comprobaciones comunes de «sin empeorar», a las que el criterio de cada tarea se remite como **(SE)**:
@@ -490,15 +490,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     invertirlo cuando la tarea lo arregla.
   - `appearance` sigue en `False` por defecto (test).
   - T-247, T-248 y T-249 ya tienen clave y su propia línea con casilla debajo de T-243 (ver más abajo).
-  - **T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de
-    T-243).** Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
+- [ ] T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de T-243) (deps: T-002)
+    Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
+    demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
+    leer «Precisión de T-250 y T-251», al final de T-251.
+    Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
     jugador aprenda de una caja que tiene a dos personas. Criterio:
     (a) Un escenario de `padel.sim` versionado (rival ocluido ≥ 3,5 s detrás de un jugador a < 1 m de la red,
     descriptores `contaminado`, semillas 0–19) da el coseno del prototipo del jugador con su latente al empezar y al
     acabar la oclusión. El escenario falla si baja más de 0,05 en alguna semilla. Si no baja, es la medida que lo
     descarta, y el diario la cita.
     (b) Si falla: con la corrección, baja ≤ 0,05 en las 20 semillas, y además (SE).
-  - **T-251 — Tracker con apariencia: segunda variante para (4), (6) y (11) de T-243, y la semilla 1 de (7).** Los tres
+- [ ] T-251 — Tracker con apariencia: segunda variante para (4), (6) y (11) de T-243, y la semilla 1 de (7) (deps: T-002)
+    Alta (PO, 2026-12-27, SCRUM-187): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
+    demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Los tres
     arreglos declarados se revirtieron porque rompían algún control. Criterio, por punto (vale `[~]` con tabla por punto
     si alguno no sale):
     (4) F4 (CROSS9 con P1 = P2): `origen` de 78 a 0, con el control (d) de T-244 (`no_informativos_ruido`) ≤ geometría
@@ -1371,7 +1376,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-197. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas. A «¿Divido la T-314 y creo en Jira una tarea nueva para arreglar primero ese fallo?» respondió «Si». Aprobó la
   división y nada más: el alcance, los umbrales y lo que se acepta que empeore, abajo, son decisiones del PO.
-  **Orden.** T-315 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30.
+  **Orden.** T-315 → T-317 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30.
   **El fallo.** `review_sides` (T-312) toma como referencia el primer tramo largo. Si al principio los nombres estaban
   cambiados, o la pareja jugaba cruzada, deshace la vuelta correcta y estropea casi todo el partido. En la reserva 600–619,
   semilla 614 a 2 px, el calor del compañero de P1/P2 pasó del 21,1/22,1 al 97,2/97,9 %: SC15 (a) del diseño de T-312 está
@@ -1468,13 +1473,105 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   real, que no se usa.
   **Sin medir.** «corte» con (g) y (h) de T-312, a 15 y 25 fps, en partidos de ≥ 50 minutos y con el código definitivo. Los 5
   puntos los propuso el PO sin haberlos probado; el estudio los cumple en 0–19 con su prototipo.
-- [ ] T-314 — Usar el lado de cada jugador en los partidos: opción de `padel analyze`, avisos en el informe y cambio de lado indicado a mano (deps: T-312, T-315)
+  **Respuesta a los dos avisos del diseño (PO, 2026-12-30). No cambia el alcance ni el criterio.**
+  - *Partidos largos* ((g), M8 del diseño): se arregla en T-317. Aquí sólo se mide y se publica.
+  - *Tope de 30 de 40 de la jugada inicial cruzada con la vuelta tapada:* se compara con `lim_hidden_as_study`, porque el tope
+    salió de esa construcción. En ella «prudente» da 20 de 40; con las dos parejas cruzadas de verdad (`lim_hidden`), 39 de
+    40. Son las mismas cifras que con la regla de T-312: no agranda el daño, que es lo que vigila el tope. Se publican las dos.
+    El 39 no se presenta como cumplido: **ese caso sigue sin resolver y falla casi siempre**, con la corrección anotada. T-314
+    mantiene su aviso y la forma de quitarla a mano.
+- [ ] T-317 — Que el lado de cada jugador sirva en partidos de 90 minutos: no dejar de corregir a una pareja todo el partido por unas pocas jugadas cruzadas (deps: T-312, T-315)
+  **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-199. Épica: F1 (SCRUM-7). CPU pura, sin
+  etiquetas: se mide con `padel.sim`. El usuario dijo que sí a crear la tarea y a que vaya antes de T-314, y añadió que sus
+  partidos duran 90 minutos. El alcance, los escenarios y los umbrales de abajo son del PO.
+  **Orden.** T-315 → T-317 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30. No empieza hasta que T-315 esté en
+  `main`: tocan la misma función. Va antes de T-314 porque la reserva de T-314 se mide una sola vez desde la orden, y cambiar la
+  regla después la invalidaría.
+  **El fallo.** `review_sides` (T-312) no corrige nada de una pareja en todo el partido si cuenta 2 cambios de lado o jugadas
+  largas a la vista (`MAX_SEEN`). El número es fijo y se eligió con partidos de unos 12 minutos. El TL lo midió con un prototipo
+  en partidos de **una hora** (M8 de `docs/designs/T-315.md`, rama `task/T-315-referencia-lado`; 2 px, 6 semillas, 12 parejas por
+  fila): con dudas y sin jugadas, 0 de 12 parejas calladas; con una jugada de dos puntos cruzados, 4 de 12; con dos, 12 de 12.
+  En 90 minutos no está medido.
+  **Al callar no se empeora nada:** quedan los nombres que da el tracker. Pero la opción dejaría de servir.
+  **Qué protege ese tope y no se puede perder.** Una pareja que cambia de lado cada 15–30 s pasa la otra guarda y tenía 7
+  correcciones falsas; el tope la para (M6 del diseño de T-312). Subir el número sin más puede quitar esa protección.
+  **Palabras.** *Lado*, *duda*, *calor del compañero* y los escenarios (a)–(h) y SC son los de T-312. *Jugada* = dos puntos
+  seguidos con los lados cambiados y a la vista, como en (c) de T-312. *Tramo* = uno de los partidos de T-312 que se encadenan,
+  de unos 12 minutos. *Largo* = partidos de T-312 encadenados que suman **al menos 90 minutos**; con 12 minutos cada uno hacen
+  falta 8. *Callada* = pareja en la que la función no corrige nada en todo el partido por este tope. *Tiempo callado* = % de los
+  segundos de juego del partido en que la función no corrige a una pareja por este tope o por la regla que lo sustituya; una
+  pareja callada tiene el 100 %.
+  **Alcance.** Sólo `src/padel/tracking/sides.py`, sus tests y su script de medida. **Con T-317 en `main` la función sigue sin
+  poder usarse** (eso es T-314).
+  1. **Qué puede cambiar:** cómo cuentan los cambios vistos para callar, y si se calla la pareja entera o sólo un trozo del
+     partido. El método lo decide el TL, en segundos y nunca en fotogramas. Antes explica en el diseño qué segundo cambio se
+     cuenta en las 4 de 12 parejas con una sola jugada: M8 no lo dice.
+  2. **Qué no cambia:** las demás constantes y reglas de T-312, las de T-315 (`unclear_start` incluida), el generador, el
+     tracker, `padel analyze`, el informe y la página. Una constante nueva lleva nombre propio y se publica con las otras.
+  3. **Todo silencio queda anotado.** Si es de un trozo, con su principio y su fin. T-314 lo necesita para avisar.
+  4. **Tests existentes.** Ninguna aserción cambia, salvo la entrada `max_seen` de `test_constants_are_the_frozen_ones`, y sólo
+     si el método cambia o quita esa constante. Si hace falta otra, vuelve al PO; nunca para pasar el gate.
+  5. El TL enmienda ADR-044, ADR-047 (el de T-315) y el invariante «Lado de los compañeros» en lo que cambie.
+  **Criterio.** Semillas 0–19 para desarrollar y la reserva de abajo, que sólo mide QA. Los largos, a 30 fps y 2 px, 20 por
+  escenario (40 parejas). Los cortos, a 0 y 2 px. «`main`» = salida del tracker con `team_fix=True` y sin la función; «regla
+  anterior» = `review_sides` de `main` al partir, con T-315 dentro. Los SHA, en el diario. **Todo largo dura ≥ 90 minutos:** lo
+  comprueba un test, y el script da error en cualquier ejecución más corta. Tres repartos de jugadas, siempre con las 4 dudas
+  por pareja y tramo de (a) de T-312, y con las jugadas en las dos parejas:
+  - *juntas:* dos jugadas dentro del mismo tramo;
+  - *repartidas:* dos jugadas separadas ≥ 45 minutos;
+  - *seguidas todo el partido:* una jugada en cada tramo, 8 en 90 minutos. Es la misma frecuencia que una jugada en un partido
+    corto.
+  (a) **Prueba el fallo.** Con la regla anterior, en cada reparto, alguna pareja sale callada en ≥ 10/20 semillas. Si no, se
+  endurece el escenario antes de tocar la regla y el diario lo dice.
+  (b) **Sirve en 90 minutos.** En cada reparto, ≤ 2 de 40 parejas con más de un 25 % de tiempo callado: callar casi todo el
+  partido a trozos no cumple. El 25 % lo propone el PO sin haberlo probado. No se aplica a (d), donde se pide callar.
+  En *juntas* y *repartidas*, además, calor del compañero ≤ 5 % en los cuatro en ≥ 18/20 y nunca más del 15 %. En *seguidas todo el partido* el calor se publica, sin umbral:
+  una jugada entre dos dudas se corrige en falso, es un límite ya declarado de T-312, y con 8 puede pesar.
+  (c) **No estropea lo que estaba bien.** Largos en que `main` lleva bien los nombres:
+  - sin dudas y con una jugada en cada tramo: 0 correcciones y salida idéntica a la de `main`, 20/20;
+  - lo mismo con una duda dentro de cada jugada: 0 correcciones en ≥ 19/20;
+  - dos cambios de lado reales, a la vista y separados ≥ 20 minutos, sin dudas: 0 correcciones y nombres correctos, 20/20.
+  En ningún largo de (b), (c) o (d) un jugador supera en más de 5 puntos el calor del compañero que tenía en `main`.
+  (d) **Mantiene la protección.** Una pareja sin lados durante los 90 minutos, con cada uno de los dos ritmos de (e) de T-312:
+  «no se sabe» y 0 correcciones en 20/20; la otra pareja, ≤ 5 % en ≥ 18/20 y nunca más del 15 %. Sin lados sólo en un tramo, al
+  ritmo de 15–30 s, y con lados en el resto: 0 correcciones dentro de ese tramo en 20/20; lo que haga en el resto se publica.
+  (e) **Lo anterior sigue cumpliendo, con sus umbrales.** En 0–19 y en la reserva: (a)–(e), SC15 y SC16 de T-312, y (a), (b), (c)
+  y (f) de T-315. Sólo en 0–19: (g) y (h) de T-312, (a) a 15 y 25 fps (SC14) y los topes de T-315. `git diff` vacío en
+  `analyze.py`, `cli.py`, `players.py`, `analytics/` y `web/`.
+  (f) **Se publica, sin umbral:** *repartidas* con un 5 % de detecciones perdidas por persona en rachas; cuántas parejas se
+  callan en cada escenario y por cada motivo, también por comienzo dudoso; el tiempo callado de cada pareja (mediana y máximo
+  por escenario); los segundos de CPU de la función y de la cadena en un largo, y el total de cada escenario; y los límites que queden, declarados en el diseño y en la función.
+  **Qué va en el gate y qué no.** En el gate, ningún partido largo pasa por el tracker:
+  - trayectorias a mano de ≥ 90 minutos a 10 fps, sobre la función: dos jugadas y un error entre dudas que sí se corrige; pareja
+    sin lados que sale «no se sabe»; y el principio y el fin de un silencio, si es de un trozo;
+  - la duración ≥ 90 minutos del generador de largos, y que el script rechaza uno más corto;
+  - las semillas de reserva y la lista de escenarios del script.
+  Los tests nuevos suman ≤ 60 s en local y ninguno pasa de 20 s. Todo lo demás de (a)–(f) lo mide `sides_eval.py`. En los largos,
+  el tracker pasa una vez por partido: `main`, la regla anterior y la nueva se miden sobre esa misma salida.
+  **Coste de medir, estimado y sin comprobar.** T-312 midió unos 15 s de CPU por partido de 12 minutos (generar y seguir). Si crece
+  en proporción, un largo son unos 2 minutos, 20 largos unos 40 minutos y los diez escenarios largos unas 7 horas de CPU, menos
+  de reloj si se reparten entre núcleos. QA lo repite una vez. Se mide primero un largo; si diez escenarios pasan de 12 horas de CPU,
+  vuelve al PO antes de seguir.
+  **Reserva, sólo QA y una vez:** **8400–8419** para los cortos y **8500–8659** para los largos, con ocho semillas propias por
+  partido. No se reutilizan como en `long_match` de T-315, que encadena `(s + i) mod 20`: así los 20 largos repetirían los mismos
+  20 partidos. En 0–19 sí se repiten, y el diario lo dice. Al fijarlas (2026-12-30) no aparecen usadas en `docs/`, `tests/`,
+  `scripts/`, `src/` ni `configs/`, tampoco en el historial de las ramas locales. No vale como reserva ninguna ya usada o
+  comprometida: 600–619, 700–719, 3000–3019 (T-313), 3100–3119 (T-314), 5000–5019, 8200–8219 (T-315) ni 9100–9119 (las miró el
+  TL en T-315).
+  **Si algo no cumple.** En 0–19, vuelve al PO con la cifra antes de gastar la reserva. En la reserva es INCUMPLIDO, con sus
+  cifras: ningún umbral baja, nada se ajusta con ella y no se repite. T-317 no entra en `main`, T-314 no empieza y la opción no se
+  ofrece, salvo decisión expresa del usuario. Otro intento necesita otra reserva, fijada antes de medir.
+  **Fuera:** el partido real, que no se usa; los comienzos dudosos (T-315); la opción y los avisos (T-314); y las dos parejas
+  cambiadas enteras (T-313).
+  **Sin medir.** Si existe un método que cumpla (b) y (d) a la vez. Todos los umbrales de los largos: los propone el PO sin
+  haberlos probado. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
+- [ ] T-314 — Usar el lado de cada jugador en los partidos: opción de `padel analyze`, avisos en el informe y cambio de lado indicado a mano (deps: T-312, T-315, T-317)
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-196. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas. A «¿Creo en Jira la tarea para la segunda parte de la T-312, la que te deja usarlo en tus partidos?» el
   usuario respondió literalmente «ai». La sesión coordinadora lo entendió como «si» (la tecla de al lado) y así se lo ha
   dicho al usuario.
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, entre T-312 y T-313. El usuario aprobó crear la tarea; meterla en
-  el sprint lo eligió la sesión coordinadora. T-312 ya está en `main`; desde el 2026-12-30 espera a T-315.
+  el sprint lo eligió la sesión coordinadora. T-312 ya está en `main`; desde el 2026-12-30 espera a T-315 y a T-317.
   **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, ya en `main`). La parte 1
   entrega el generador de partidos, la función `review_sides` y sus decisiones anotadas, sin tocar `padel analyze`. *Lado*,
   *duda*, *partido* y *calor del compañero* son los de T-312.
@@ -1488,13 +1585,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     deshace la vuelta correcta. Con un 5 %, el calor de P1/P2 pasa del 21,1/22,1 al 97,2/97,9 %.
   - **Decisión del PO, que aquí se confirma por escrito:** SC15 (a) queda INCUMPLIDO. No bloquea T-312 sólo porque nadie
     puede usar aún la función. El umbral no baja. T-314 no ofrece la opción en `padel analyze` sin resolverlo.
-  - **Cuándo está resuelto:** cuando T-315 cumple en su reserva (8200–8219) y (h) cumple aquí, desde la orden, en 3100–3119. Si
-    falla algo en cualquiera de las dos, la opción no entra en `main` sin una decisión expresa del usuario, y otro intento
+  - **Cuándo está resuelto:** cuando T-315 cumple en su reserva (8200–8219), T-317 en la suya (8400–8419 y 8500–8659) y (h)
+    cumple aquí, desde la orden, en 3100–3119. Si falla algo en cualquiera de las tres, la opción no entra en `main` sin una decisión expresa del usuario, y otro intento
     necesita otra reserva, fijada antes de medir.
   - **Las 600–619 siguen gastadas y nadie las vuelve a ejecutar, tampoco para desarrollar.** Se descarta así la propuesta
     contraria del punto 7 de `docs/progress/T-312.md`.
   - **Antes de programar.** El diseño ya escrito (`docs/designs/T-314.md`, b744500, rama `task/T-314-lado-en-analyze`) está
-    «en revisión»: es anterior a este cambio y a la división. El desarrollo no empieza hasta que T-315 esté en `main` y el TL
+    «en revisión»: es anterior a este cambio y a la división. El desarrollo no empieza hasta que T-315 y T-317 estén en `main` y el TL
     haya revisado el diseño contra esta entrada.
   **Alcance.** Los nombres de las opciones, el formato y los textos exactos los decide el TL.
   1. **Opción apagada por defecto** en `padel analyze`. Encendida, enciende `team_fix` (T-306) y no enciende la ropa (T-307),
@@ -1509,7 +1606,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        a su lado, hay que indicar también el minuto de la vuelta:** con sólo el primero puede salir otra corrección falsa
        desde la vuelta hasta el final (lo vio la revisión del PR #295 en una trayectoria a mano). Si los nombres ya estaban
        cambiados al principio, indicarlo no arregla el tramo anterior, y el aviso no promete que lo haga;
-     - *no se sabe:* esa pareja no tiene lados claros y no se ha corregido nada (sin minuto: vale para todo el partido);
+     - *no se sabe:* esa pareja no tiene lados claros y no se ha corregido nada. Sin minuto si vale para todo el partido; si T-317
+       hace que la función calle sólo en un trozo, dice desde y hasta qué minuto, y no que valga para todo el partido;
      - *principio dudoso:* no está claro en qué lado empezó cada uno y por eso no se ha corregido nada de esa pareja en todo el
        partido (sin minuto). Sus nombres pueden estar cambiados en algún tramo, como sin la opción. Es la decisión propia de
        T-315 y no se confunde con «no se sabe»;
@@ -1533,14 +1631,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      ninguna dice que un 1.3 es de una versión anterior. El TL enmienda en el diseño ese invariante, «Orden `padel analyze`»,
      «Lado de los compañeros» y los demás que cambien. En «Lado de los compañeros», la prohibición de ofrecer la opción con
      SC15 (a) incumplido sólo se retira cuando esté resuelto, y la de volver a ejecutar las 600–619 se queda.
-  6. **La decisión no se toca aquí.** Reglas, constantes, generador y tracker son los de T-312 con lo que cambie T-315. Si algo
-     no cumple por cómo decide la función, vuelve al PO; no se arregla en esta tarea.
+  6. **La decisión no se toca aquí.** Reglas, constantes, generador y tracker son los de T-312 con lo que cambien T-315 y
+     T-317. Si algo no cumple por cómo decide la función, vuelve al PO; no se arregla en esta tarea.
   7. **Ritmo mínimo de fotogramas: 12 fps.** Por debajo, un solo fotograma con los dos compañeros juntos ya cuenta como duda:
      la revisión del PR de T-312 vio una corrección falsa a 11 fps o menos y ninguna a 12 o más, en una trayectoria a mano.
      No son los 6,7 fps que se dijeron antes. Con la opción y menos de 12 fps, error claro sin escribir nada; sin la opción,
      el análisis funciona como hoy.
   **Criterio.** Generador, ruidos (0 y 2 px) y definiciones de T-312, semillas 0–19 para desarrollar y **3100–3119 de reserva,
-  que sólo mide QA**. «`main`» = `main` al partir, con T-312 y T-315 dentro y su SHA en el diario. Cada partido se escribe en
+  que sólo mide QA**. «`main`» = `main` al partir, con T-312, T-315 y T-317 dentro y su SHA en el diario. Cada partido se escribe en
   ficheros y pasa por la orden entera, `padel analyze`, con los puntos de la verdad como marcas (`--play-marks`). Cada
   umbral, con cada ruido.
   (a) **Desde la orden sale lo mismo que en T-312.** Con la opción y sin ropa, (a)–(e) de T-312 cumplen sus umbrales, contra
@@ -1601,7 +1699,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (l) Pasa a T-315.
   **Partido real de prueba.** Es (i) de T-312, con sus reglas, que no cambian: sólo se puede hacer con T-314 en `main`, y
   **sigue faltando el permiso expreso del usuario**. No bloquea el merge ni el `[x]` de T-314.
-  **Fuera:** cambiar cómo decide la función (T-315), indicarlo desde la página, corregir a mano el nombre de un
+  **Fuera:** cambiar cómo decide la función (T-315 y T-317), indicarlo desde la página, corregir a mano el nombre de un
   jugador y las dos parejas cambiadas enteras (T-313).
   **Sin medir.** Los umbrales propios de (b), (c) y (g) los propone el PO sin haberlos probado; los de (a) y (h) son los de
   T-312, sin medir con la orden entera ni en esta reserva. Los 12 fps salen de una sola trayectoria a mano. Tampoco se ha
@@ -1614,7 +1712,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-314. El usuario aprobó crear la tarea; meterla en el
   sprint lo eligió la sesión coordinadora. Va después de T-312: tocan la misma revisión de identidades, y con el lado
   estable sólo queda por decidir cuál de las dos parejas es. Espera también a T-314 (y con ella a T-315, que cambia cómo se
-  aprende el lado; donde abajo pone T-312 encendida, es con T-315 dentro): su opción enciende la del lado, y las dos tocan `padel analyze` y los avisos del informe. **Con todas estas tareas tampoco se promete «siempre»:** con
+  aprende el lado; donde abajo pone T-312 encendida, es con T-315 y T-317 dentro): su opción enciende la del lado, y las dos tocan `padel analyze` y los avisos del informe. **Con todas estas tareas tampoco se promete «siempre»:** con
   ropa parecida, o si la ropa y la luz cambian a la vez, puede no saberse.
   **Palabras.** *Bloque*: juego entre dos momentos en que las parejas pudieron cambiar de mitad. *Calor ajeno*: % de los
   segundos del mapa de juego (T-305) de un nombre que salen de detecciones de cualquiera de los otros tres. Es la métrica
@@ -1687,6 +1785,107 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   color nuevo; y arreglar la mezcla dentro de un bloque. Nada del partido real entra en el repo, salvo cifras agregadas.
   **Sin medir.** Los umbrales los propone el PO sin haberlos probado, y no se sabe qué *d* y *e* hay en una pista real. Si el
   TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario.
+- [ ] T-316 — Estudio: comparar imágenes de los jugadores para saber cuál de los dos compañeros es cuál en los momentos dudosos, con un modelo local y, si el usuario lo autoriza, con uno externo (deps: T-314) #data #human
+  **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-198. Épica: F1 (SCRUM-7). El usuario
+  preguntó «cómo de buena idea sería poder hacer llamadas a una api de openai o Anthropic con un modelo barato para
+  determinar estos errores que tenemos que detectar a las parejas». La sesión coordinadora recomendó usarlo sólo como
+  desempate en momentos dudosos y compararlo con un modelo local, después de T-315 y T-314. A «¿Quieres que, cuando vuelvas,
+  cree en Jira una tarea para esa prueba comparativa?» respondió «si». **Aprobó crear la tarea y nada más:** ni meterla en
+  el sprint, ni enviar imágenes, ni gastar, ni un proveedor. Los umbrales y las condiciones de abajo son del PO.
+  **Etiquetas.** `#data`: usa vídeo real. `#human`: faltan momentos etiquetados por el usuario y sus permisos. Sin `#gpu`:
+  son pocos recortes y se mide en CPU; si el TL ve que no cabe, vuelve al PO.
+  **Orden.** Fuera de `tasks` del sprint; meterla lo decide el usuario. Va después de T-314 (y con ella de T-315), que
+  cambia lo que la función del lado resuelve sola.
+  **Palabras.** *Momento*: una duda entre dos compañeros de las que detecta la función del lado (T-312, T-315): uno deja de
+  verse o están tan juntos que los nombres pudieron cruzarse. *Pregunta*: recortes de A y B antes de la duda y de uno de los
+  dos después. *Respuesta*: es la misma persona (A), es la otra (B) o no se sabe. *Error seguro*: responder A o B y fallar.
+  **Lo que ya hay, que es la referencia y no se rehace.**
+  - El lado (`review_sides`) y la ropa por color (T-307) responden a los mismos momentos, tal como estén en `main`.
+  - `appearance` (T-009) no compara imágenes: es la parte del tracker que usa un descriptor ya calculado. No es otro método.
+  - T-313 decide entre parejas, no entre compañeros. T-241 mide si un descriptor mejora el IDF1 dentro del tracker: sigue
+    abierta, y aprovecha la revisión de licencias de aquí.
+  **Alcance.** El método y los nombres los decide el TL. Nada se conecta a `padel analyze`, al tracker ni al informe.
+  1. **Preparar las preguntas:** sacar los momentos sin cambiar lo que decide la función del lado y recortar a cada jugador.
+     El orden A/B se sortea con semilla fija. Los métodos comparados reciben las mismas imágenes.
+  2. **Parte A, modelo local** de comparación de personas (reidentificación), en CPU y sin red al medir.
+  3. **Parte B, modelo barato de visión por API externa** (OpenAI o Anthropic). Sólo con el permiso de abajo.
+  4. **Medir y dar un veredicto** con la regla de abajo.
+  **Se puede hacer a medias.** Si el usuario no autoriza la API, la parte B se cierra como «no autorizada», sin cifras, y la
+  tarea termina con la A. La A no espera a esa respuesta.
+  **Licencia del modelo local, antes de descargarlo.** `docs/research/LICENSE_AUDIT.md` no tiene entrada de OSNet, y T-009 lo
+  anotó como «Apache-2.0, a verificar». Se revisan por separado código, pesos y datos con que se entrenaron, y se añade la
+  fila. Los pesos por defecto del paquete `reid` quedan fuera (datos no comerciales). Si unos pesos sólo valen para
+  investigación, se dice, y no pueden pasar al producto. Si ninguno es admisible, decide el usuario. Los pesos no entran en el
+  repo, y los ficheros de terceros siguen la regla de formatos seguros.
+  **Condiciones para enviar imágenes a un tercero. Sin todas, no se envía nada.**
+  - **Permiso expreso y previo del usuario,** en una `HUMAN-DECISION` del PR, que diga: proveedor y modelo; qué se envía y
+    cuántas imágenes; cuánto tiempo guarda el proveedor los datos y si entrena con ellos, con enlace a sus condiciones y
+    fecha de consulta; coste estimado; y tope de gasto. Cambiar algo de eso pide otro permiso.
+  - **Sólo recortes de las preguntas,** nunca el vídeo ni un fotograma entero. Sin nombres, fecha, minuto, club, ruta ni
+    metadatos. La cara va tapada, salvo que el permiso diga otra cosa.
+  - **Sólo de un partido propio** cuyos cuatro jugadores hayan aceptado el envío a ese proveedor. Hoy
+    `docs/research/DATASET_INVENTORY.md` sólo admite subir lo propio a RunPod, y «ninguna otra subida a terceros»: el
+    usuario tendría que cambiar esa regla.
+  - **PadelTracker100 (PT100) no se envía.** El permiso de sus autores no menciona a proveedores externos, no cubre
+    redistribuir recortes y deja a salvo los derechos de la emisión. Tampoco PadelVic (sólo investigación) ni el partido real
+    de prueba: no consta en el repo que sea propio ni que sus jugadores hayan aceptado.
+  - **La clave de la API,** fuera del repo y de los registros.
+  **De dónde salen los momentos etiquetados. Hoy no existen.**
+  - **Las 19 respuestas de T-307 no bastan.** Son de correcciones que juntan a las parejas (T-306), no de dudas entre
+    compañeros. Sólo 13 clips son juzgables y sólo en 2 (8 y 13) lo que falla son los compañeros. Ya se usaron en T-306 y
+    T-307. Aquí no cuentan para el veredicto ni ajustan nada.
+  - **PT100 no trae identidad verdadera.** Sirve para la parte A y sólo para desarrollar: se parte en dos un tramo seguido y
+    limpio, como en T-311, y se sabe que es la misma persona. Son casos fáciles, sin duda real por medio: no deciden.
+  - **Los que deciden los tiene que etiquetar el usuario:** dice quién es quién en momentos nuevos, sin ver lo que respondió
+    ningún método. Se toman todos los momentos o un sorteo con semilla fija. «No se distingue» es válido: se cuenta y se aparta.
+  - **Qué partidos:** los elige el usuario. Los propios (T-120) valen para las dos partes; otro, sólo para la A y con su
+    permiso.
+  - **El partido real de prueba no se usa.** Siguen vigentes sus reglas: prueba a ciegas del detector de saques, nunca ajuste,
+    y permiso expreso para cada uso.
+  **Las respuestas y marcas del usuario son sólo prueba, nunca ajuste.** La única excepción son 10 momentos de un partido
+  propio, apartados y declarados antes, para comprobar que la pregunta a la API funciona; no cuentan en ninguna cifra.
+  **Regla, fijada antes de medir.** Hacen falta ≥ 60 momentos etiquetados y distinguibles, de ≥ 2 partidos. Con menos se
+  publican las cifras y el veredicto es «sin datos bastantes». Para la parte B cuentan sólo los que se pueden enviar, con el
+  mismo mínimo, y las comparaciones se hacen sobre esos mismos momentos. Los porcentajes son sobre todos, salvo donde se dice.
+  - **Un método sirve** si responde A o B en ≥ 50 %; sus errores seguros son ≤ 3 % de lo que responde; acierta ≥ 10 puntos más
+    que la mejor referencia (lado o ropa); y no comete más errores seguros que ella.
+  - **La API merece la pena** si, además, acierta ≥ 10 puntos más que el modelo local sin más errores seguros; da la misma
+    respuesta las 3 veces en ≥ 95 % de los momentos; y su coste por partido no pasa del tope que el usuario fije en el permiso.
+    Si no hubo modelo local admisible, se dice y se compara sólo con las referencias.
+  - **Qué no prueba:** con 30 respuestas y 0 errores, la tasa real aún podría llegar cerca del 10 % (cota del 95 %, momentos
+    independientes, que en un mismo partido no lo son). «Sirve» permite proponer una tarea, no encender nada.
+  - Ni la regla, ni el modelo, ni la pregunta cambian después de ver una cifra. «No sirve» es un final válido.
+  **Criterio.**
+  (a) **Sin datos reales, en el gate.** `padel.sim` no genera imágenes: no puede decir si un modelo reconoce a una persona. Lo
+  que sí se comprueba, con partidos simulados, imágenes sintéticas y respuestas falsas de un modelo simulado:
+  - los momentos son los de la función del lado y su salida no cambia; los recortes son del jugador y fotograma pedidos;
+  - con respuestas conocidas, la orden da las cifras exactas y cada veredicto: sirve, no sirve por cada condición, la API
+    merece o no la pena, sin datos bastantes y API no autorizada;
+  - un fallo de red, un plazo agotado o una respuesta con otro formato sale «no se sabe» y se cuenta aparte.
+  (b) **No se envía nada por descuido.** Por defecto la orden sólo enseña qué enviaría y el coste estimado. Tests: sin permiso
+  registrado, 0 conexiones; se niega con datos que no sean propios y autorizados; se para antes de pasar el tope de gasto; lo
+  que se enviaría no lleva fotogramas enteros, metadatos, nombres ni rutas; y la clave no aparece en registros ni errores.
+  (c) **Congelado antes de la prueba:** SHA de `main`, modelo y versión, SHA-256 de los pesos, umbrales, pregunta, semilla y
+  SHA-256 de las etiquetas, publicados en un comentario del PR. Una sola pasada; sólo se repite si un error impide
+  terminarla, y se dice.
+  (d) **Tabla en el diario,** para lado, ropa, modelo local y, si se autorizó, API: aciertos, abstenciones, errores seguros,
+  por partido y en total, con IC95; y, aparte, los momentos en que el tracker cruzó los nombres.
+  (e) **Repetibilidad.** Modelo local: dos ejecuciones, la misma salida. API: 3 veces cada pregunta; cuenta la primera.
+  (f) **Coste y tiempo por partido,** medidos: dudas por partido, segundos por pregunta (mediana y p95) y, en la API, lo
+  gastado según el consumo que devuelve y el precio oficial, con enlace y fecha. Hoy no se pone ninguna cifra.
+  (g) **Nada cambia en el producto:** `git diff` vacío en `analyze.py`, `cli.py`, `players.py`, `analytics/` y `web/`, y 0
+  dependencias nuevas en `[project.dependencies]`.
+  **Cuándo se cierra.** `[x]` con (a)–(g) y un veredicto de la parte A, aunque la B sea «no autorizada». Si faltan etiquetas
+  del usuario, `[~]` con lo que falta. Usarlo en el análisis sería otra tarea, con el visto bueno del usuario.
+  **Fuera:** integrarlo, entrenar o afinar modelos, decidir entre parejas y reconocer a una persona de un partido a otro.
+  **Límites que se declaran.**
+  - Dos compañeros vestidos igual y vistos de lejos pueden no distinguirse con ningún método.
+  - Un proveedor puede cambiar o retirar su modelo: el resultado de la API vale para la versión y la fecha medidas.
+  - **Clubes:** enviar imágenes de sus jugadores pediría informarles y una base legal, y más cuidado con menores. No se
+    resuelve aquí, y un «merece la pena» no lo autoriza.
+  - El repo es público: sólo cifras agregadas y «partido 1», «partido 2»; ni imágenes, etiquetas, minutos, rutas ni nombres.
+  **Sin medir.** Los 60 momentos, el 50 %, el 3 %, los 10 puntos y el 95 % los propone el PO sin haberlos probado. No se sabe
+  cuántas dudas hay en un partido. Si el TL ve que no se llega, vuelve al PO antes de ver ninguna respuesta.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
@@ -2060,8 +2259,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (sin PT100).
   - **Cierre de T-132.** El PR de T-240 marca también T-132 `[x]`, con una línea que cite el (c) medido. Así las dos
     casillas cuentan en el mismo merge.
-  **Tarea nueva T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de
-  `simdet`** (PO, cierre del sprint 20, 2026-12-10; alta pendiente de su clave de Jira, sin casilla; deps: T-240). Sale
+- [ ] T-245 — B-02 PT100: de dónde salen los FP a nivel cero y cuánto cambia el IC con la semilla de `simdet` (deps: T-240)
+  Alta (PO, 2026-12-27, SCRUM-185): el usuario autorizó en el chat crear la incidencia y dar la casilla. Propuesta en el
+  cierre del sprint 20 (2026-12-10). Sale
   del «siguiente paso» de `docs/progress/T-240.md`. A nivel cero no hay FP simulados, y aun así salen 210 F / 273 M
   (nuestro tracker) y 308 / 446 (ByteTrack) sin la causa desglosada. Además, el IC95 sólo recoge la variación por
   bloques, no la de la semilla de `simdet`. Todo en CPU, sin vídeo, con `labels.zip` y el venv aislado de T-240, y sin
@@ -5271,8 +5471,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   clave en `docs/harness/jira_map.json`, cada una pasa a su línea con casilla en F2. Prioridad media-baja, detrás de
   T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-279
   deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-280.
-  - **T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo** (deps: T-020, T-022,
-    T-026, T-264). CPU pura. Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
+  **Alta (PO, 2026-12-27):** T-279 ya tiene clave y casilla, justo debajo. T-280 sigue sin ellas: espera al usuario.
+- [ ] T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo (deps: T-020, T-022, T-026, T-264)
+    Alta (PO, 2026-12-27, SCRUM-184): el usuario autorizó en el chat crear la incidencia y dar la casilla. Origen y
+    prioridad: nota «marcar la jugada con un gesto», al final de T-264. CPU pura.
+    Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
     (hombros 5–6, codos 7–8, muñecas 9–10), pero `padel.sim` sólo genera un cuerpo de pie con los brazos abajo y
     `PlayerTrack` guarda las cajas, no los keypoints. Alcance:
     1. Simulador: pose de brazos por jugador y fotograma, apagada por defecto (sin ella, la salida de
@@ -5282,7 +5485,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        Un gesto con un rally en curso o fuera de plazo no marca nada y sale con su motivo. Varios gestos tras el mismo
        punto dan una sola marca. El jugador es informativo: `null` si no se sabe; lo que se marca es la jugada.
     4. JSON de destacados con el rally original y sus cortes, reutilizando `plan_clips` de T-264.
-
     Escenario de medida: partidos 0–9 de T-026 (`build_match`, 25 fps, 100 rallies), con los cuatro jugadores presentes
     también en las pausas y keypoints con ruido σ = 2 px y un 10 % perdido (`conf` 0). Los umbrales del detector se
     ajustan sólo con los partidos 10–19. Tras 60 rallies hay un gesto (15 por jugador, 30 por mitad): empieza 0,5–4 s
@@ -5302,9 +5504,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     corte con ffmpeg real, en un caso, con el vídeo de fotogramas numerados de T-264.
     (f) Sin keypoints: «sin datos» con motivo, nunca «0 destacados». Salida determinista y serializable a JSON. Tests
     nuevos < 20 s en el gate.
+    Medida del tiempo de (f) (PO, 2026-12-30; el umbral no cambia): limita lo que cuestan estos tests, no lo ocupada que
+    esté la máquina ni lo rápido que sea el runner de CI. En la máquina de desarrollo (10 núcleos), desde la raíz de la
+    cabeza del PR: `.venv/bin/pytest -n 0 --durations=0 tests/test_gestures.py tests/test_highlights.py tests/test_sim_arms.py`
+    (más cualquier otro fichero de tests que añada el PR), 3 pasadas seguidas, todas en verde y sin saltar ninguno. Cuenta
+    el tiempo total de la última línea de pytest («N passed in X s»), que incluye la recogida, y decide la pasada más
+    baja, porque la carga ajena sólo suma. Se anotan las tres y la carga de 1 min antes de cada una (`os.getloadavg()`).
+    - La más baja < 20 s: cumple, con cualquier carga.
+    - La más baja ≥ 20 s con carga < 10 antes de las tres: no cumple y vuelve al desarrollador, sin recortar el escenario.
+    - La más baja ≥ 20 s con más carga: no verificado; se repiten las 3 con carga < 10. No se aprueba por estimación.
+    El tiempo de CPU y las duraciones del gate completo o de CI se anotan si se tienen, pero no deciden.
     Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
     perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
     ajusta el escenario.
+
   - **T-280 — Validar el gesto con vídeo real de nuestra cámara** (deps: T-279, T-293, T-033) #gpu #data #human. La
     simulación no dice si un detector real ve las muñecas en la mitad lejana. Ni T-134 ni T-293 exigen hoy keypoints: si
     gana un detector de sólo cajas, hace falta además un modelo de pose, y eso se decide antes de empezar.
@@ -5354,7 +5567,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   su casilla, y el usuario ya dio su horario de `pc3080`, ver su (g); entra en el sprint 28 por decisión del usuario en el chat). T-047 sí la tiene: se separa de la cámara del club y entra
   en el sprint 28. T-052 también tiene clave y su parte de estadísticas por segmentos se podría medir en CPU, pero no se
   adelanta: hasta que haya un detector real conectado no daría nada útil.
-  - **T-281 — Clasificación semanal de jugadores en local a partir de informes de partido** (deps: T-265, T-267). CPU
+  **Alta (PO, 2026-12-27):** las cinco tienen ya clave y casilla: T-281 (SCRUM-183), T-279 (SCRUM-184), T-245
+  (SCRUM-185), T-250 (SCRUM-186) y T-251 (SCRUM-187). Mismo orden. T-280 y T-282 siguen sin clave ni casilla porque
+  esperan al usuario. **Entrada en el sprint (PO, 2026-12-30):** T-281, T-279 y T-245 entran en el sprint 28 en ese
+  orden, al final y detrás de T-315, T-314 y T-313. Se añaden a mano porque la fila 22c propone las tareas por el orden
+  en que aparecen en este fichero, no por esta prioridad, y habría empezado por T-250 y T-251. Esas dos se quedan en
+  el backlog: son las siguientes que propone la fila 22c, o entran en el próximo plan.
+- [x] T-281 — Clasificación semanal de jugadores en local a partir de informes de partido (deps: T-265, T-267)
+    Alta (PO, 2026-12-27, SCRUM-183): el usuario autorizó en el chat crear la incidencia y dar la casilla. Origen y
+    prioridad: nota «rankings semanales del club», justo encima. CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
     código: el informe de T-015 no lleva la fecha del partido (`meta` sólo tiene segundos del vídeo), el manifiesto de
     T-265 tampoco y rechaza claves nuevas, y su perfil agrega distancia pero no winners. Por eso la fecha la da el
@@ -5375,7 +5596,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        debajo del mínimo»; nunca con 0.
     6. **Identidad:** el nombre exacto que da el usuario por partido, como en T-265; no se reconoce a nadie por la
        imagen. Dos grafías son dos personas, y el Markdown lista los nombres para que se vea.
-
     Criterio. Verdad = cálculo independiente del test a partir de los JSON y del manifiesto; informes de `match_report`
     de los partidos sintéticos 0–4 de T-026, con eventos de la verdad y `sides`, repartidos en 2 semanas entre ≥ 8
     nombres inventados que cambian de P-id y de pareja:
@@ -5393,6 +5613,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     < 20 s en el gate.
     Esto mide la agregación, no la precisión de los metros ni de los winners, que es la de T-011 y T-267. Los
     manifiestos y clasificaciones con nombres reales no se suben al repo.
+
   - **T-282 — Enseñar la clasificación semanal al club** (deps: T-281, T-060, T-061) #human. Fase F6. Publica nombres y
     datos de jugadores, así que no empieza sin que el usuario decida: si hace falta consentimiento y cómo se recoge y se
     retira; qué pasa con los menores; nombre real o alias; y quién la ve (los jugadores, el club o cualquiera).
