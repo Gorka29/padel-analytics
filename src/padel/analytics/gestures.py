@@ -42,8 +42,8 @@ class GestureParams:
 
     mean_up: float = 0.4  # subida media de las dos muñecas
     min_up: float = 0.15  # subida de la peor
-    spread: float = 1.8  # separación de muñecas / separación de hombros
-    min_duration_s: float = 1.6
+    spread: float = 1.6  # separación de muñecas / separación de hombros
+    min_duration_s: float = 1.2
     min_conf: float = 0.5
     window_s: float = 0.28  # semiancho de la mediana
     min_samples: int = 3
