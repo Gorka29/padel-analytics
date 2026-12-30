@@ -21,6 +21,26 @@ CAUSES = ("gt_no4", "salto_15f", "sin_deteccion", "origen_ignorado", "apoyo_1_to
 ON_DETECTION_M = 1e-6  # una predicción a más de esto de todo punto de apoyo no está sobre ninguna detección
 ANKLE_CONF = 0.5  # el `min_kp_conf` de `ground_position`
 ANKLES = (15, 16)
+SEEDS = (132, 133, 134, 135, 136)  # las semillas 0–4 del criterio; la 0 es `simdet.SEED`, la de T-240
+
+
+def seed_summary(values, ci95) -> dict[str, Any]:
+    """Media, mínimo y máximo sobre las semillas, y cuántas caen fuera del IC95 (por bloques) de la semilla 0."""
+    v = np.asarray(values, float)
+    out = None if ci95 is None else int(((v < ci95[0]) | (v > ci95[1])).sum())
+    return {"mean": float(v.mean()), "min": float(v.min()), "max": float(v.max()), "n_outside_ci95": out}
+
+
+def order_changes(cells: dict) -> list[dict[str, Any]]:
+    """`cells`: celda → {semilla: (IDF1 nuestro, IDF1 del otro)}. Celdas donde alguna semilla no tiene el signo de
+    nuestro − otro de la semilla 0; un empate exacto cuenta como cambio y se nombra."""
+    out = []
+    for cell, by_seed in cells.items():
+        sign = {s: float(np.sign(by_seed[s][0] - by_seed[s][1])) for s in SEEDS}
+        changed = [s for s in SEEDS if sign[s] == 0 or sign[s] != sign[SEEDS[0]]]
+        if changed:
+            out.append({"cell": list(cell), "seeds": changed, "ties": [s for s in SEEDS if sign[s] == 0]})
+    return out
 
 
 def fp_events(frames: list, threshold: float = tracking.MATCH_THRESHOLD) -> list[tuple[int, int]]:
