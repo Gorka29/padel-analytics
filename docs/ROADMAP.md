@@ -1238,7 +1238,26 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   en `FinalM_1` alguna mitad no llega a los tres mínimos de (d) (30 comparaciones, 20 tramos y 5 parejas de tramos a la
   vez), vuelve al PO con las cifras antes de medir `FinalF_1`. Que (c) o (d) no cumplan no es motivo para volver: es el
   resultado.
-- [ ] T-312 — Lado de cada jugador (revés o derecha) para no confundir a los dos compañeros: conservar el nombre dentro de la pareja tras una pausa, un cruce o un cambio de mitad (deps: T-306, T-307)
+- [x] T-312 — Lado de cada jugador (revés o derecha) para no confundir a los dos compañeros: conservar el nombre dentro de la pareja tras una pausa, un cruce o un cambio de mitad (deps: T-306, T-307)
+  Resultado (parte 1, 2026-12-29): `review_sides` y sus escenarios; **todavía no se puede usar: falta la parte 2
+  (T-314: opción de `padel analyze`, indicación a mano y aviso en el informe)**. En simulación, semillas 0–19, 0 y 2 px,
+  SC1–SC8 cumplen: en (a) el calor del compañero pasa a ≤ 5 % en 20/20 (máximo 4,51 %). Con un 2 % y un 5 % de
+  detecciones perdidas por persona en rachas, SC15 del diseño cumple en 0–19 **pero NO en la reserva** (abajo); el 5 % se
+  parece al partido real **sólo en la fracción de tiempo** en que falta alguno: no se ha comparado la forma de las
+  pérdidas. Con un 3 % de fotogramas
+  sueltos además (SC16, 2026-12-30): como mucho 1 pareja rota en (c) y (d1); (a), sin umbral, 20/20 (0 px) y 18/20 (2 px,
+  máximo 17,91 %). Límites medidos: si en un cambio de lado real no se ve a ninguno de los dos, los nombres se corrigen
+  mal (40 de 40 parejas, queda anotado; con un solo jugador sin ver, 2 de 40); un error de nombres largo sin duda al
+  empezar se aprende como cambio real; con un 10 % de pérdidas, un cambio visto aún se toma por error en 7 de 35 parejas
+  (0 px) y 4 de 25 (2 px). Con trayectorias a mano (no partidos) también corrige en falso, anotado: una jugada corta al
+  principio del vídeo (casi todo el partido queda mal) o al final, una jugada larga a la vista entre dos dudas y un cambio
+  visto con una duda cerca («Casos límite» del diseño).
+  **Reserva 600–619** (QA, commit `198d9f4`, una sola pasada): el criterio de abajo cumple en lo que entrega la parte 1.
+  **SC15 (a) del diseño, INCUMPLIDO** a 2 px: 18/20 semillas, pero máximo del 97,49 % (2 % de pérdidas) y del 97,91 %
+  (5 %) frente a ≤ 15 %. El máximo sale de la semilla 614: en ella `main` empieza con P1 y P2 cambiados, la pareja aprende ese
+  lado como referencia y la opción deshace la vuelta correcta; al 5 %, el calor de P1/P2 pasa del 21,1/22,1 % de `main`
+  al 97,2/97,9 %. Sale anotado `assumed`. El PO lo acepta (2026-12-30) **sólo porque nadie puede usar aún la función**: el
+  umbral no cambia y T-314 no puede ofrecer la opción sin resolverlo. Ver `docs/progress/T-312.md`.
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-194. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una tarea para que el programa use el lado de cada jugador
   (revés o derecha) y no confunda a los compañeros?» respondió: «si, hay que diferenciar bien a los 4 para que no fastidie

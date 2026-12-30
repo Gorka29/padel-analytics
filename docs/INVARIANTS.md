@@ -90,9 +90,32 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `result()`, y se anota en `team_fixes` con su corte y con `sure`, que es un indicio y no una garantía.
   `team_fix` no altera ninguna asignación: sin correcciones, la salida es idéntica a la apagada; con ellas, lo es antes
   del menor `cut_frame`. Con `team_fix=False` no se ejecuta nada de esto. Encenderla por defecto lo decide el usuario con el partido real (T-306
-  (g)). — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
+  (g)). Entre compañeros, el lado (T-312) es un paso posterior y aparte: ver «Lado de los compañeros». —
+  `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
   Violación: reasignar IDs por posición tras un cambio de lado, corregir sin hueco en los dos rivales, una corrección sin
   anotar, presentar `sure` como garantía o una salida distinta con `team_fix=False`.
+- **Lado de los compañeros** — `review_sides` (T-312, ADR-044) es una función pura posterior al tracker y a la ropa que
+  **supone** que cada pareja conserva su lado; no es una prueba de identidad. No cambia ninguna asignación, nunca es un
+  parámetro de `PlayerTracker`, decide cada pareja sin mirar a la otra y nunca intercambia a dos rivales. Sólo intercambia
+  dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma suelto ni una jugada
+  corta en medio del vídeo) y ese tramo empieza en una duda y acaba en otra posterior o con el vídeo. **Límite declarado:** en
+  los dos extremos del vídeo una jugada corta sí puede cambiarlos. Al principio, desde `REF_S` netos se aprende como
+  referencia y, tras una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos 11 s netos y una duda al
+  empezar. Es duda que los dos estén muy juntos, o un hueco que
+  pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos, cada
+  uno más de `GAP_S` segundos, y les dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda, aunque
+  al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
+  lo contradiga se descarta entera y se anota. Lo que el usuario indique a mano manda sobre la suposición. Cada decisión
+  queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
+  posiciones, cajas y `side_changes` salen coherentes. No se ofrece en `padel analyze` hasta que el informe avise de cada
+  corrección supuesta y se pueda indicar un cambio a mano; entonces, apagada por defecto, y encenderla la decide el usuario.
+  Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
+  cambiados deshace su vuelta correcta y empeora lo que daba el tracker), salvo decisión expresa del usuario. Las semillas
+  600–619 están gastadas: nadie las vuelve a ejecutar y no prueban ningún cambio de la regla, que necesita otra reserva. El
+  partido real nunca ajusta nada. — `src/padel/tracking/sides.py`; T-312, ADR-044. —
+  Violación: corregir un tramo con un extremo a la vista, tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
+  nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la
+  opción sin el aviso o con SC15 (a) incumplido sin decisión expresa del usuario, o una constante tocada tras ver la reserva o el partido real.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
   homografía, nunca el centro de la caja. `ground_position` sólo lee la detección, la calibración y la cámara (nunca
   `padel.sim`, `sim_truth` ni el estado del tracker). Los supuestos de cuerpo (`BODY_DEPTH`, proporción
