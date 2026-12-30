@@ -187,12 +187,36 @@ def test_detector_el_atajo_del_enlace_da_lo_mismo_que_el_reparto_voraz(monkeypat
         boxes += rows
     people = People(t, np.array(frame), np.array(boxes), rng.uniform(0.0, 400.0, (len(frame), 17, 3)))
     forced = gestures_module._forced_steps
-    used = []
-    monkeypatch.setattr(gestures_module, "_forced_steps", lambda *a: used.append(forced(*a)) or used[-1])
+    taken = set()
+
+    class Step(dict):
+        """Anota su fotograma sólo si el bucle lee la pareja, es decir, si entra en la rama rápida."""
+
+        def __getitem__(self, row):
+            taken.add(self.frame)
+            return super().__getitem__(row)
+
+    def spy(*args):
+        out = {}
+        for i, pairs in forced(*args).items():
+            out[i] = Step(pairs)
+            out[i].frame = i
+        return out
+
+    monkeypatch.setattr(gestures_module, "_forced_steps", spy)
     fast = link_people(people)
     monkeypatch.setattr(gestures_module, "_forced_steps", lambda *a: {})
     assert np.array_equal(fast, link_people(people))
-    assert 100 < len(used[0]) < 399  # las dos vías se ejercen
+    assert 20 < len(taken) < len(t) - 20  # las dos vías se ejercen
+
+
+def test_detector_el_atajo_del_enlace_no_decide_en_el_borde_de_la_puerta():
+    """A menos de 1 ulp de la puerta, la potencia de numpy y la de Python discrepan: lo decide el reparto voraz."""
+    bbox = np.array([[-1.0, -61.7587890625, 1.0, 0.0],
+                     [23.4853515625, -91.1376953125, 25.4853515625, -23.791015625]])
+    people = People(np.array([0.0, 0.04]), np.array([0, 1]), bbox, np.full((2, 17, 3), np.nan))
+    params = GestureParams(link_speed=0.0, link_gate=0.5288711229404627)
+    assert link_people(people, params).tolist() == [0, 1]  # lo que da el reparto voraz solo (c4541c5)
 
 
 def test_sc12_gesto_cortado_por_el_fin_del_video():

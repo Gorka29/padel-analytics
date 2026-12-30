@@ -44,8 +44,13 @@ def test_sc1_make_frames_en_lote_da_los_mismos_bits_que_persona_a_persona(dtype)
     cam = Camera.default()
     xy = np.random.default_rng(3).uniform((-8.0, -6.0), (18.0, 30.0), (40, 2)).astype(dtype)  # también fuera
     xy[5:9, 0] = np.nan
-    frames = make_frames(cam, np.arange(40) / 25.0, {"P1": xy}, keypoints=True, extra_people=[(-1.0, 3.0)])
+    ball = np.random.default_rng(4).uniform((-5.0, -10.0, 0.0), (15.0, 25.0, 8.0), (40, 3)).astype(dtype)
+    frames = make_frames(cam, np.arange(40) / 25.0, {"P1": xy}, ball, keypoints=True, extra_people=[(-1.0, 3.0)])
+    noise = np.random.default_rng(0)  # el flujo por defecto de `make_frames`
     for k, f in enumerate(frames):
+        noise.random()  # sorteo de pérdida de la pelota
+        u, v = cam.project(ball[k])[0] + noise.normal(0, 1.0, 2)
+        assert (f.ball.u, f.ball.v) == (u, v)
         expected = [] if 5 <= k < 9 else [(player_bbox(cam, xy[k]), player_keypoints(cam, xy[k]))]
         expected.append((player_bbox(cam, (-1.0, 3.0)), None))
         assert [(p.bbox, p.keypoints) for p in f.players] == expected

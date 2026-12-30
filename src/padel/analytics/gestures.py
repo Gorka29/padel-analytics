@@ -130,8 +130,11 @@ def _forced_steps(t: np.ndarray, bounds: np.ndarray, foot: np.ndarray, p: Gestur
         prev = bounds[at - 1][:, None] + np.arange(m)
         delta = foot[cur][:, :, None] - foot[prev][:, None]
         d = (delta[..., 0] ** 2 + delta[..., 1] ** 2) ** 0.5 * 2.0 / (foot[cur, 2][:, :, None] + foot[prev, 2][:, None])
-        ok = d <= p.link_gate + p.link_speed * dt[at - 1][:, None, None]
+        gate = p.link_gate + p.link_speed * dt[at - 1][:, None, None]
+        ok = d <= gate
         only = (ok.sum(axis=2) == 1).all(axis=1) & (ok.sum(axis=1) == 1).all(axis=1)
+        # la potencia de numpy y la de Python difieren en 1 ulp: en el borde de la puerta decide el reparto voraz
+        only &= (np.abs(d - gate) >= 1e-9).all(axis=(1, 2))
         before = np.take_along_axis(prev[only], ok[only].argmax(axis=2), axis=1)
         for i, a, b in zip(at[only].tolist(), before.tolist(), cur[only].tolist()):
             out[i] = dict(zip(a, b))
