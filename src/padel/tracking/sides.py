@@ -26,7 +26,9 @@ MAX_SEEN = 2  # con tantos cambios no debidos a una duda, «no se sabe»
 RELEARN_S = 75.0  # s netos para aprender un lado nuevo que no llega hasta el final
 REF_S = 12.0  # s netos del tramo de referencia
 GAP_S = 0.3  # s sin ver a uno a partir de los que hay duda
-NEAR_SMOOTH_S = 1.0 / 6.0  # s sobre los que se promedia la separación (5 fotogramas a 30 fps)
+# s sobre los que se promedia la separación (5 fotogramas a 30 fps). Por debajo de 12 fps en la ventana sólo entra un
+# fotograma y no se promedia nada: uno suelto con un compañero encima del otro cuenta como duda
+NEAR_SMOOTH_S = 1.0 / 6.0
 BLOCK_S = 1.0  # s por bloque de evidencia
 LATERAL_M = 3.0  # m de diferencia lateral que valen evidencia plena
 DT_MAX_S = 0.3  # s: tope de lo que aporta un fotograma
@@ -45,15 +47,19 @@ CONSTANTS = {"switch_s": SWITCH_S, "doubt_tol_s": DOUBT_TOL_S, "near_m": NEAR_M,
 class SideDecision:
     """Decisión sobre una pareja. **Ninguna es segura.**
 
-    - `assumed`: nombres intercambiados en `[cut_frame, end_frame)`. Es FALSA si la pareja cambió de lado sin que se la
-      viera.
-    - `real`: cambio de lado visto sin duda; se conservan los nombres. `play`: jugada larga; no se toca.
+    - `assumed`: nombres intercambiados en `[cut_frame, end_frame)`. Puede ser FALSA. Formas conocidas: la pareja cambió
+      de lado sin que se la viera; la referencia se aprendió con los nombres cambiados y lo que se deshace es su vuelta
+      correcta; o el último tramo, que con una duda al empezar sólo necesita unos 11 s netos, es una jugada corta.
+    - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
+      que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca.
     - `unknown`: la pareja no tiene lados claros; nada cambia.
     - `manual`: cambio indicado por el usuario, desde `cut_frame`.
     - `blocked`: la corrección contradecía lo que la ropa asegura y se ha descartado entera.
 
     `cut_frame` y `end_frame` son números de fotograma del vídeo (`end_frame=None`: hasta el final). `evidence_s` son
-    los segundos netos de evidencia del tramo (en `unknown`, los brutos; en `manual`, 0)."""
+    los segundos netos de evidencia del tramo tal como salió de los dos estados, antes de llevar sus cortes a las dudas:
+    no tienen por qué ser los de `[cut_frame, end_frame)` (en `unknown`, los brutos de todo el vídeo; en `manual`,
+    0)."""
 
     team: str
     kind: str
@@ -245,9 +251,9 @@ def review_sides(track: PlayerTrack, side_change_min_s: float, clothing: list[Cl
     son los instantes, en segundos del vídeo, en que cada pareja cambió de lado según el usuario.
 
     Devuelve `(salida, decisiones)`; la entrada no se muta. Sin correcciones, posiciones, cajas y `side_changes` son
-    idénticos a los de entrada. Ninguna decisión es segura, y `assumed` es falsa si la pareja cambió de lado sin que se
-    la viera. `side_change_min_s` es el del tracker y sólo se usa si hay correcciones. `ValueError` con una pareja
-    desconocida o un instante no finito o fuera del vídeo."""
+    idénticos a los de entrada. Ninguna decisión es segura: `assumed` y `real` pueden ser falsas (formas conocidas, en
+    `SideDecision`). `side_change_min_s` es el del tracker y sólo se usa si hay correcciones. `ValueError` con una
+    pareja desconocida o un instante no finito o fuera del vídeo."""
     times = np.asarray(track.times, float)
     frames = np.asarray(track.frames)
     manual = manual or {}

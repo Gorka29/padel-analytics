@@ -1252,7 +1252,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (0 px) y 4 de 25 (2 px).
   **Reserva 600–619** (QA, commit `198d9f4`, una sola pasada): el criterio de abajo cumple en lo que entrega la parte 1.
   **SC15 (a) del diseño, INCUMPLIDO** a 2 px: 18/20 semillas, pero máximo del 97,49 % (2 % de pérdidas) y del 97,91 %
-  (5 %) frente a ≤ 15 %. Lo causa una sola semilla, la 614: `main` empieza con P1 y P2 cambiados, la pareja aprende ese
+  (5 %) frente a ≤ 15 %. El máximo sale de la semilla 614: en ella `main` empieza con P1 y P2 cambiados, la pareja aprende ese
   lado como referencia y la opción deshace la vuelta correcta; al 5 %, el calor de P1/P2 pasa del 21,1/22,1 % de `main`
   al 97,2/97,9 %. Sale anotado `assumed`. El PO lo acepta (2026-12-30) **sólo porque nadie puede usar aún la función**: el
   umbral no cambia y T-314 no puede ofrecer la opción sin resolverlo. Ver `docs/progress/T-312.md`.

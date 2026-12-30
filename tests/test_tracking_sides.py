@@ -373,7 +373,8 @@ def test_a_bad_stretch_is_not_moved_to_doubts_that_undo_more_than_they_fix():
 
 
 def test_one_noisy_frame_together_is_not_a_doubt():
-    """La separación se promedia en `NEAR_SMOOTH_S`: un fotograma suelto con uno encima del otro no es duda."""
+    """La separación se promedia en `NEAR_SMOOTH_S`: un fotograma suelto con uno encima del otro no es duda. Sólo se
+    prueba a 30 fps: por debajo de 12 fps no se promedia y ese fotograma sí cuenta."""
     t, pos = still(300.0, 30.0)
     cross(t, pos, 150.0, 300.0)
     k = int(np.searchsorted(t, 145.0))
