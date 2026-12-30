@@ -1180,8 +1180,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   vuelta tapada por una duda dan las mismas posiciones: no hay solución completa.
 - **Decisión:** la referencia no cambia. Una pareja con algo que corregir se calla entera, con su propia anotación
   (`unclear_start`), si hubo antes un comienzo de ≥ 5 s netos al revés, si la referencia es corta (< 22 s) y su final se vio cerca de
-  una duda pero no en ella, o si se aprendió un lado nuevo cuando el anterior llevaba < 75 s. Sólo se quitan correcciones; nunca se
-  añade ninguna.
+  una duda pero no en ella, o si se aprendió un lado nuevo cuando el anterior llevaba < 75 s, sin contar los tramos ya corregidos: una
+  corrección es una suposición y no prueba nada, ni a favor ni en contra. Sólo se quitan correcciones; nunca se añade ninguna.
 - **Alternativas descartadas (medidas en el diseño):** «corte», que hace mandar a un comienzo de 5–12 s: estropea 11 de las 56
   escenas de T-306 que el tracker lleva bien. Mayoría, coste mínimo global, callar con todo comienzo corto y voto del resto del
   partido: incumplen SC15 (a) en 0–19 (estudio de T-314).
@@ -1192,7 +1192,7 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     seguida de una duda, unos nombres cambiados desde el principio y un error a la vista antes de 5 s o después de unos 75 s netos.
   - Callar deja lo que dé el tracker, que puede pasar del 15 % de SC15 (a).
 - **Cómo revertirla:** quitar las tres condiciones; queda ADR-044.
-- **Evidencia:** M1–M9 de `docs/designs/T-315.md`, sólo simulación y con un prototipo. La reserva es 8200–8219 y sólo la mide QA.
+- **Evidencia:** M1–M9 y D1–D4 de `docs/designs/T-315.md`, sólo simulación y con un prototipo. La reserva es 8200–8219 y sólo la mide QA.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
