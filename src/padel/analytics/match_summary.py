@@ -17,6 +17,10 @@ Reglas (docs/INVARIANTS.md, «Resumen en texto del partido»; tabla de plantilla
   jugador no salen.
 - Las cifras de selección (máximo de winners, distancia, velocidad, rally más largo, pareja con más puntos) comparan
   los valores del JSON sin redondear: dos cifras redondeadas iguales pueden nombrar sólo al mayor.
+- **Ámbito, avisos y nombres (T-308)**, decididos por `report_view`: tras la cabecera, una frase de ámbito y, si toca,
+  otra de fiabilidad (sus porcentajes son hojas del informe). Distancia, estados y separación son las del ámbito. Una
+  frase con cifras de alguien marcado acaba diciendo de quién son poco fiables. Con las parejas mezcladas no sale
+  ninguna cifra de pareja: sin `team_*`, y `result` queda en el número de puntos.
 - Los ganadores de punto, winners y errores se repiten tal cual los dice el informe: un reflejo del cristal que haya
   invertido un ganador en T-022 se repite igual (el resumen no mide calidad de detección).
 """
@@ -25,11 +29,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import padel.analytics.report_view as rv
 from padel.analytics.report import validate_report
 from padel.types import PLAYER_IDS, TEAMS
 
 KEYS: tuple[str, ...] = (
-    "header", "result", "players_we", "rallies", "distance", "team_T1", "team_T2", "speed",
+    "header", "scope", "reliability", "result", "players_we", "rallies", "distance", "team_T1", "team_T2", "speed",
 )  # fmt: skip
 
 DERIVED: dict[str, str] = {
@@ -46,6 +51,7 @@ DECIMALS: dict[str, int] = {
     "positioning_pct": 1,
     "separation_mean_m": 2,
     "speed_kmh": 1,
+    "reliability_pct": rv.PCT_DECIMALS,
 }
 
 _OTHER = {"T1": "T2", "T2": "T1"}
@@ -140,6 +146,30 @@ def _plural(n: int, sing: str, plur: str) -> str:
     return sing if n == 1 else plur
 
 
+def _names(view: rv.View, ids) -> list[str]:
+    return [view.labels[i] for i in ids]
+
+
+def _marked(view: rv.View, part: Part, ids) -> Part:
+    """`part` (una frase con cifras de `ids`) acabada diciendo cuáles de ellos son poco fiables."""
+    who = [view.labels[i] for i in (*PLAYER_IDS, *TEAMS) if i in ids and i in view.marked]
+    if not who:
+        return part
+    return _cat(part, _plain(f" Son poco fiables las cifras de {_join(who)}."))
+
+
+def _join(labels: list[str]) -> str:
+    """Como `_list`, pero con «;» entre parejas nombradas, que ya llevan una «y»."""
+    return "; ".join(labels) if any(" y " in x for x in labels) else _list(labels)
+
+
+def _team_title(report, view: rv.View, team: str) -> str:
+    """«T1 (P1, P2)» sin nombres; con ellos, «Ana y Bea»."""
+    if view.labels[team] != team:
+        return view.labels[team]
+    return f"{team} ({_list(list(_get(report, 'teams', team, 'players')))})"
+
+
 def _argmax(vals: dict[str, float]) -> list[str]:
     """Claves con el máximo exacto (sin redondear), en el orden de inserción."""
     top = max(vals.values())
@@ -151,22 +181,42 @@ def _argmax(vals: dict[str, float]) -> list[str]:
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def _header(report) -> Part | None:
+def _header(report, view: rv.View) -> Part | None:
     return _cat(_plain("Resumen del partido: "), _leaf(report, ("meta", "duration_s"), DECIMALS["duration_s"]),
                 _plain(" s analizados."))  # fmt: skip
 
 
-def _result(report) -> Part | None:
+def _scope(report, view: rv.View) -> Part | None:
+    notes = (view.ball_note, view.winners_note)
+    return _plain(" ".join([*view.scope_warnings, *(n for n in notes if n)]))
+
+
+def _reliability(report, view: rv.View) -> Part | None:
+    """Los mismos textos que la página; los porcentajes, hojas del bloque del ámbito que se enseña."""
+    if not view.reliability_warnings:
+        return None
+    base = ("reliability", "play" if view.scope == "play" else "match")
+    paths = [(*base, "mixed_pct")] if view.mixed else []
+    paths += [(*base, "players", pid, "no_position_pct")
+              for pid in PLAYER_IDS if _get(report, *base, "players", pid, "low")]
+    values = tuple(Value(_ptr(*p), DECIMALS["reliability_pct"]) for p in paths)
+    return " ".join(view.reliability_warnings), values
+
+
+def _result(report, view: rv.View) -> Part | None:
     pts = report.get("points")
     if pts is None:
         return None
     n = pts["n_points"]
     if n == 0:
         return _plain("No se detectó ningún punto.")
+    if view.mixed:
+        return _cat(_plain("Puntos jugados: "), _leaf(report, ("points", "n_points"), None), _plain("."))
     w1, w2, unk = _won(report, "T1"), _won(report, "T2"), _unknown(report)
+    t1, t2 = _names(view, ("T1", "T2"))
     parts = [
-        _plain("Resultado por puntos: T1 "), _count("#points_won/T1", w1),
-        _plain(", T2 "), _count("#points_won/T2", w2),
+        _plain(f"Resultado por puntos: {t1} "), _count("#points_won/T1", w1),
+        _plain(f", {t2} "), _count("#points_won/T2", w2),
         _plain(", de "), _leaf(report, ("points", "n_points"), None),
         _plain(" " + _plural(n, "punto jugado", "puntos jugados")),
     ]  # fmt: skip
@@ -176,11 +226,11 @@ def _result(report) -> Part | None:
         parts.append(_plain("; empate."))
     else:
         top = "T1" if w1 > w2 else "T2"
-        parts.append(_plain(f"; ganó más puntos {top} ({_list(list(TEAMS[top]))})."))
-    return _cat(*parts)
+        parts.append(_plain(f"; ganó más puntos {_team_title(report, view, top)}."))
+    return _marked(view, _cat(*parts), ("T1", "T2"))
 
 
-def _top_phrase(report, field: str, label_top: str, label_none: str) -> Part | None:
+def _top_phrase(report, view, field: str, label_top: str, label_none: str, mentioned: set[str]) -> Part | None:
     vals = {}
     for pid in PLAYER_IDS:
         v = _get(report, "players", pid, "winners_errors", field)
@@ -193,25 +243,27 @@ def _top_phrase(report, field: str, label_top: str, label_none: str) -> Part | N
         return _plain(label_none)
     num = _leaf(report, ("players", top[0], "winners_errors", field), None)
     suffix = " cada uno" if len(top) > 1 else ""
-    return _cat(_plain(f"{label_top} {_list(top)} ("), num, _plain(suffix + ")."))
+    mentioned.update(top)
+    return _cat(_plain(f"{label_top} {_list(_names(view, top))} ("), num, _plain(suffix + ")."))
 
 
-def _players_we(report) -> Part | None:
+def _players_we(report, view: rv.View) -> Part | None:
     pts = report.get("points")
     if pts is None or pts["n_points"] == 0:
         return None
-    w = _top_phrase(report, "winners", "Más winners:", "Ningún jugador tiene winners atribuidos.")
-    e = _top_phrase(report, "errors", "Más errores:", "Ningún jugador tiene errores atribuidos.")
+    ids: set[str] = set()
+    w = _top_phrase(report, view, "winners", "Más winners:", "Ningún jugador tiene winners atribuidos.", ids)
+    e = _top_phrase(report, view, "errors", "Más errores:", "Ningún jugador tiene errores atribuidos.", ids)
     parts = [p for p in (w, e) if p is not None]
     if not parts:
         return None
     out = parts[0]
     for p in parts[1:]:
         out = _cat(out, _plain(" "), p)
-    return out
+    return _marked(view, out, ids)
 
 
-def _rallies(report) -> Part | None:
+def _rallies(report, view: rv.View) -> Part | None:
     rl = _get(report, "ball", "rallies", "rallies")
     if rl is None:
         return None
@@ -230,14 +282,15 @@ def _rallies(report) -> Part | None:
                 _plain(f" {golpes}, empezó a los "), start, _plain(" s."))  # fmt: skip
 
 
-def _distance(report) -> Part | None:
+def _distance(report, view: rv.View) -> Part | None:
     vals, items = {}, []
     for pid in PLAYER_IDS:
-        v = _get(report, "players", pid, "movement", "distance_m")
+        path = (*rv.player_paths(view.scope, pid)[0], "distance_m")
+        v = _get(report, *path)
         if v is not None:
             vals[pid] = v
-            items.append(_cat(_plain(f"{pid} "), _leaf(report, ("players", pid, "movement", "distance_m"),
-                                                      DECIMALS["distance_m"]), _plain(" m")))  # fmt: skip
+            items.append(_cat(_plain(f"{view.labels[pid]} "), _leaf(report, path, DECIMALS["distance_m"]),
+                              _plain(" m")))  # fmt: skip
     if not vals:
         return None
     body = items[0]
@@ -245,12 +298,15 @@ def _distance(report) -> Part | None:
         body = _cat(body, _plain(" y " if k == len(items) - 1 else ", "), it)
     out = _cat(_plain("Distancia recorrida en el suelo: "), body)
     if len(vals) > 1:
-        out = _cat(out, _plain(f"; la mayor, {_list(_argmax(vals))}"))
-    return _cat(out, _plain("."))
+        out = _cat(out, _plain(f"; la mayor, {_list(_names(view, _argmax(vals)))}"))
+    return _marked(view, _cat(out, _plain(".")), set(vals))
 
 
-def _team(report, team: str) -> Part | None:
+def _team(report, view: rv.View, team: str) -> Part | None:
+    if view.mixed:
+        return None
     rival = _OTHER[team]
+    ids = {team}
     clauses: list[Part] = []
     pts = report.get("points")
     if pts is not None and pts["n_points"] > 0:
@@ -266,31 +322,32 @@ def _team(report, team: str) -> Part | None:
                     f"informe incoherente: {team} ganó {won} puntos pero winners propios + errores de {rival} "
                     f"suman {attributed}"
                 )
+            ids.add(rival)
             c = _cat(c, _plain(" (winners propios: "), _leaf(report, ("teams", team, "winners_errors", "winners"), None),
-                     _plain(f"; errores de {rival}: "),
+                     _plain(f"; errores de {view.labels[rival]}: "),
                      _leaf(report, ("teams", rival, "winners_errors", "errors"), None))  # fmt: skip
             if won > attributed:
                 c = _cat(c, _plain("; el resto, sin atribuir a un jugador"))
             c = _cat(c, _plain(")"))
         clauses.append(c)
-    pct = [_leaf(report, ("teams", team, "positioning", "pct", k), DECIMALS["positioning_pct"])
+    partners, positioning = rv.team_paths(view.scope, team)
+    pct = [_leaf(report, (*positioning, "pct", k), DECIMALS["positioning_pct"])
            for k in ("attack", "mixed", "defense")]  # fmt: skip
     if all(p is not None for p in pct):
         clauses.append(_cat(_plain("en ataque el "), pct[0], _plain(" % del tiempo con dato de los dos, mixta el "),
                             pct[1], _plain(" % y en defensa el "), pct[2], _plain(" %")))  # fmt: skip
-    sep = _leaf(report, ("teams", team, "partners", "separation", "mean_m"), DECIMALS["separation_mean_m"])
+    sep = _leaf(report, (*partners, "separation", "mean_m"), DECIMALS["separation_mean_m"])
     if sep is not None:
         clauses.append(_cat(_plain("separación media entre compañeros de "), sep, _plain(" m")))
     if not clauses:
         return None
-    players = _list(list(_get(report, "teams", team, "players")))
-    out = _plain(f"{team} ({players}): ")
+    out = _plain(f"{_team_title(report, view, team)}: ")
     for k, c in enumerate(clauses):
         out = _cat(out, _plain("; ") if k else _plain(""), c)
-    return _cat(out, _plain("."))
+    return _marked(view, _cat(out, _plain(".")), ids)
 
 
-def _speed(report) -> Part | None:
+def _speed(report, view: rv.View) -> Part | None:
     vals = {}
     for pid in PLAYER_IDS:
         v = _get(report, "players", pid, "shots", "max_speed_kmh")
@@ -300,20 +357,23 @@ def _speed(report) -> Part | None:
         return None
     top = _argmax(vals)
     num = _leaf(report, ("players", top[0], "shots", "max_speed_kmh"), DECIMALS["speed_kmh"])
-    return _cat(
+    who = _list(_names(view, top))
+    return _marked(view, _cat(
         _plain("Golpe con la velocidad horizontal media estimada más alta: "), num,
-        _plain(f" km/h, de {_list(top)} (media entre el golpe y el evento siguiente; no es velocidad de salida)."),
-    )  # fmt: skip
+        _plain(f" km/h, de {who} (media entre el golpe y el evento siguiente; no es velocidad de salida)."),
+    ), set(top))  # fmt: skip
 
 
 _BUILDERS = {
     "header": _header,
+    "scope": _scope,
+    "reliability": _reliability,
     "result": _result,
     "players_we": _players_we,
     "rallies": _rallies,
     "distance": _distance,
-    "team_T1": lambda r: _team(r, "T1"),
-    "team_T2": lambda r: _team(r, "T2"),
+    "team_T1": lambda r, v: _team(r, v, "T1"),
+    "team_T2": lambda r, v: _team(r, v, "T2"),
     "speed": _speed,
 }
 
@@ -321,9 +381,10 @@ _BUILDERS = {
 def summary_sentences(report: dict) -> tuple[Sentence, ...]:
     """Frases del resumen en el orden de `KEYS` (sólo las que salen). `ValueError` si el informe no vale."""
     validate_report(report)
+    view = rv.view(report)
     out = []
     for key in KEYS:
-        part = _BUILDERS[key](report)
+        part = _BUILDERS[key](report, view)
         if part is not None:
             out.append(Sentence(key, part[0], part[1]))
     return tuple(out)

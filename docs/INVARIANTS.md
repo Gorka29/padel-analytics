@@ -84,8 +84,38 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
 ## Jugadores
 
 - **Identidades estables** — P1, P2 = pareja T1 (empieza en la mitad cercana); P3, P4 = pareja T2; las parejas no
-  cambian con el cambio de lado. — `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
-  Violación: reasignar IDs por posición tras un cambio de lado.
+  cambian con el cambio de lado. Con `team_fix=True` (**apagada por defecto**, T-306, ADR-042) una mezcla 2-2 sostenida
+  `team_fix_s` segundos se deshace hacia atrás intercambiando a dos rivales, y sólo si los dos tienen un hueco cerrado
+  hace poco: la posición sola nunca basta. La corrección deja coherentes posiciones, cajas y `side_changes` de
+  `result()`, y se anota en `team_fixes` con su corte y con `sure`, que es un indicio y no una garantía.
+  `team_fix` no altera ninguna asignación: sin correcciones, la salida es idéntica a la apagada; con ellas, lo es antes
+  del menor `cut_frame`. Con `team_fix=False` no se ejecuta nada de esto. Encenderla por defecto lo decide el usuario con el partido real (T-306
+  (g)). Entre compañeros, el lado (T-312) es un paso posterior y aparte: ver «Lado de los compañeros». —
+  `src/padel/types.py` (`team_of`, `partner_of`), `tracking/players.py`. —
+  Violación: reasignar IDs por posición tras un cambio de lado, corregir sin hueco en los dos rivales, una corrección sin
+  anotar, presentar `sure` como garantía o una salida distinta con `team_fix=False`.
+- **Lado de los compañeros** — `review_sides` (T-312, ADR-044) es una función pura posterior al tracker y a la ropa que
+  **supone** que cada pareja conserva su lado; no es una prueba de identidad. No cambia ninguna asignación, nunca es un
+  parámetro de `PlayerTracker`, decide cada pareja sin mirar a la otra y nunca intercambia a dos rivales. Sólo intercambia
+  dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma suelto ni una jugada
+  corta en medio del vídeo) y ese tramo empieza en una duda y acaba en otra posterior o con el vídeo. **Límite declarado:** en
+  los dos extremos del vídeo una jugada corta sí puede cambiarlos. Al principio, desde `REF_S` netos se aprende como
+  referencia y, tras una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos 11 s netos y una duda al
+  empezar. Es duda que los dos estén muy juntos, o un hueco que
+  pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos, cada
+  uno más de `GAP_S` segundos, y les dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda, aunque
+  al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
+  lo contradiga se descarta entera y se anota. Lo que el usuario indique a mano manda sobre la suposición. Cada decisión
+  queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
+  posiciones, cajas y `side_changes` salen coherentes. No se ofrece en `padel analyze` hasta que el informe avise de cada
+  corrección supuesta y se pueda indicar un cambio a mano; entonces, apagada por defecto, y encenderla la decide el usuario.
+  Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
+  cambiados deshace su vuelta correcta y empeora lo que daba el tracker), salvo decisión expresa del usuario. Las semillas
+  600–619 están gastadas: nadie las vuelve a ejecutar y no prueban ningún cambio de la regla, que necesita otra reserva. El
+  partido real nunca ajusta nada. — `src/padel/tracking/sides.py`; T-312, ADR-044. —
+  Violación: corregir un tramo con un extremo a la vista, tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
+  nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la
+  opción sin el aviso o con SC15 (a) incumplido sin decisión expresa del usuario, o una constante tocada tras ver la reserva o el partido real.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
   homografía, nunca el centro de la caja. `ground_position` sólo lee la detección, la calibración y la cámara (nunca
   `padel.sim`, `sim_truth` ni el estado del tracker). Los supuestos de cuerpo (`BODY_DEPTH`, proporción
@@ -98,8 +128,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   de la pala (o del brazo extendido) con una constante.
 - **Apariencia opcional en el tracker** — sin descriptores (`embedding`) el tracker es el geométrico y no ejecuta ningún
   camino de apariencia; la apariencia sólo desempata (coste añadido tras la puerta y la prueba de clutter) y corrige
-  intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`) es el único corrector de
-  intercambios; si `swap_geo`, corrige después de la corrección geométrica (ver la regla siguiente, T-253); el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
+  intercambios entre compañeros. Con la configuración por defecto (`swap_geo=False`, `team_fix=False`) es el único
+  corrector de intercambios **dentro del tracker** (la ropa de T-307 es un paso posterior y no pasa por aquí: ver «Ropa
+  tras un cruce»); si `swap_geo`, corrige después de la corrección geométrica (T-253, más abajo). Si
+  `team_fix` corrige a dos rivales (T-306), sus prototipos y `n_emb` vuelven a la copia del corte (o a la última anterior), nunca se intercambian,
+  las copias posteriores al corte se actualizan con la corrección, y los episodios abiertos de las dos parejas se cierran sin decidir; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
   `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
   medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
@@ -118,7 +151,23 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tracking/players.py`, T-009, T-243, T-247. — Violación: actualizar el prototipo con una asignación
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
-  posición congelada, cerrar sin decidir el episodio de un compañero que sólo está ausente, coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+  posición congelada, conservar tras una corrección de `team_fix` lo aprendido del rival desde el corte, cerrar sin decidir el episodio de un compañero que sólo está ausente (salvo por una corrección de `team_fix`), coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+- **Ropa tras un cruce** — **apagada por defecto** en `detect` (`clothing=False`) y en `padel analyze` (`--clothing`);
+  apagada, `detections.jsonl` y los ficheros del análisis son idénticos byte a byte, también `analyze_params.json`: la
+  opción nunca es un parámetro de `PlayerTracker`. Encendida, enciende `team_fix` y revisa la salida del tracker con una
+  función pura posterior (`review_clothing`), que no cambia ninguna asignación ni lee `sure`. El descriptor es color de
+  torso y pantalón **relativo al suelo de al lado**, sin modelo; si no se puede medir es `None`, nunca ceros ni NaN, y se
+  calcula en el lado detect sobre las cajas redondeadas como en el fichero. Sólo cambia nombres lo que la ropa asegura: la
+  pareja y cada par de compañeros se deciden por separado, con margen sobre su error típico **y** un mínimo absoluto; lo
+  demás es «no se sabe» y queda lo de T-306 (o, si cambia la pareja entera, la convención P1 ↔ P3, P2 ↔ P4, anotada como
+  no sabida). La referencia sólo crece con tramos asegurados del todo. Cada episodio con hueco queda anotado; con
+  `ref_after_gap` «asegurada» quiere decir «la misma persona que en la referencia», no el nombre del principio del vídeo.
+  Posiciones, cajas y `side_changes` salen coherentes. Las semillas 500–519 son de QA y las respuestas del usuario sobre el
+  partido real nunca ajustan nada. Encenderla por defecto lo decide el usuario. — `src/padel/detection/clothing.py`,
+  `src/padel/tracking/clothing.py`; T-307, ADR-043. — Violación: color sin referir al suelo (asegura a dos personas
+  vestidas igual con luz desigual), un nombre cambiado sin asegurar la pareja, una convención presentada como medida,
+  callar `ref_after_gap`, `analyze` que abre el vídeo, una clave nueva con la opción apagada o una constante tocada tras
+  la pasada real.
 - **Trayectorias suavizadas** — las estadísticas de jugador (F1, T-011 en adelante) leen `SmoothedTrack`, no
   `PlayerTrack` crudo. El suavizado sólo rellena huecos de hasta `max_gap_s` (en segundos, con `t` real) con
   observación a ambos lados y dentro del mismo tramo, y los marca en `interpolated`; nunca extrapola antes del primer ni
@@ -575,12 +624,25 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tests/test_gpuq_*.py`, `tests/gpuq_helpers.py` (`minute_s=0.1`). — Un gate que falla al azar enseña a
   reintentar (T-209). — Violación: `job("--sleep", "0.05", minutes=1)` con `minute_s=0.1` esperando `done/`, o
   `job("--sleep", "0.1", minutes=2)` (tope 0,2 s) en un test de presupuesto que espera `done/` (T-232).
+  Excepción: el tope general por test (`timeout` de `pyproject.toml`, T-304) no llega a 10×, porque debe saltar antes
+  que el del job para nombrar el test colgado; se mantiene ≥ 1,5× el test más lento medido en CI. Un test que lo
+  supera falla: ni se salta ni se le sube el tope sin pasar por el TL.
 - **Tests aislados entre procesos** — el gate corre en paralelo (`pytest-xdist`, ADR-024): un test escribe sólo en
   `tmp_path` o en nombres únicos, no abre puertos fijos, no depende del orden ni de que otro test haya corrido en el
   mismo proceso, y un pool propio se dimensiona con los núcleos que le tocan (`PYTEST_XDIST_WORKER_COUNT`). —
   `tests/`, `pyproject.toml` (`addopts`); T-257. — Violación: escribir en `ROOT` o en `/tmp/<nombre fijo>`, un
   `ProcessPoolExecutor(os.cpu_count())` en un test, o `-n 0`/`-p no:xdist` en una orden del gate para esquivar un
   fallo en paralelo.
+- **Los trozos del CI suman la suite entera** — el CI reparte los tests con `PADEL_SHARD=k/n`: cada test cae en un
+  trozo exacto, la matriz lleva los `n` trozos, un valor mal escrito es un error y sin la variable corre todo. Los
+  checks requeridos `test (3.x)` sólo pasan si todos los trozos acaban en `success`, y hay un solo run por cabeza de
+  PR (`push` sólo en `main`). La orden y el entorno de los trozos son exactos (nada de `-k`, `|| true` ni
+  `PYTEST_ADDOPTS`), y `ship_pr.py` ignora un `PADEL_SHARD` heredado. — `.github/workflows/ci.yml`,
+  `tests/conftest.py`, `tests/test_ci_workflow.py`, `scripts/harness/ship_pr.py`; T-304, ADR-041. — Violación: quitar un
+  trozo de la matriz, `test` sin `if: always()` (un trozo rojo lo deja en `skipped`),
+  o volver a lanzar `push` en las ramas (su verde taparía al `pull_request` en curso). Límite conocido: el contrato no
+  ve un `GITHUB_ENV` con el nombre construido, `GITHUB_PATH`, un `pytest.ini` escrito por un paso ni un `--co` en
+  `addopts`; eso lo tiene que ver quien revise el PR.
 - **Fotos simuladas coherentes con los pasos recogidos** — en los tests del repartidor (`fake_snapshot.py`), mientras
   un carril sigue en curso la foto simulada refleja los pasos ya recogidos: con varios carriles en paralelo, la foto
   siguiente llega con el primer paso recogido (`after_steps` del primero), y un elemento cuyo paso ya se recogió sólo
@@ -670,16 +732,45 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   que siguen la de T-022/T-267) tiene una entrada en `missing` con un motivo de la lista cerrada `REASONS`. El informe
   se escribe siempre en la última versión; `validate_report` acepta las de `SUPPORTED_SCHEMA_VERSIONS`, cada una
   contra su propio esquema (un informe ya escrito sigue siendo legible). El Markdown se genera sólo desde el JSON:
-  «—» ⇔ `null`, velocidades de jugador «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada»
-  con su nota de sobrestimación. La sección de winners y errores (T-276) copia `winners_errors` y los recuentos de
-  `points` tal cual, sin ningún total ni resta calculados (tampoco en el reproductor); con `points` `null` o en un
-  informe 1.0 dice «No disponibles: …» con el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros. La
-  tabla de tiempos por mitad y zona (T-284, dentro de «Jugadores») copia `occupancy.zones_s` tal cual («—» con
-  `occupancy` `null`), sin sumar mitades ni zonas. —
-  `src/padel/analytics/report.py`, `report_md.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284. — Violación: una cifra
-  recalculada o redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0
-  donde no hay dato, la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una
-  versión soportada que deja de validar, o un Markdown que lee los módulos en vez del JSON.
+  un `null` es «—» en los detalles técnicos y «Sin dato» con su motivo en la parte principal, velocidades de jugador
+  «en el suelo», de pelota «horizontal media estimada», cobertura «aproximada» con su nota de sobrestimación. La
+  sección de winners y errores (T-276) copia `winners_errors` y los recuentos de `points` tal cual, sin ningún total
+  ni resta calculados (tampoco en el reproductor); con `points` `null` o en un informe 1.0 dice «No disponibles: …» con
+  el motivo de `missing` (o el del esquema) y no enseña tabla ni ceros; sin pelota la sección no sale y lo dice una
+  sola frase. La tabla de tiempos por mitad y zona (T-284, en «Detalles técnicos») copia `occupancy.zones_s` tal cual («—» con
+  `occupancy` `null`), sin sumar mitades ni zonas, rotulada como partido entero con pausas. El **mapa de juego** (T-305,
+  esquema 1.2: `/play`, `/players/P/play`) va plegado en una mitad (20 × 20 celdas): el tiempo de la mitad lejana pasa
+  a la cercana girado 180° por celda, `(ix, iy) → (19 − ix, 39 − iy)`, y sólo cuentan, con todo su peso y una sola
+  vez, los fotogramas cuyo `t` está en `[start, end]` de algún punto. El informe declara la fuente (`rallies`,
+  `serves` o `marks`), los puntos y los segundos dentro y fuera; con puntos automáticos, Markdown y página avisan. Sin
+  puntos o sin posición dentro de ellos el mapa es `null` con motivo, nunca ceros ni el del partido entero. No
+  sustituye a `occupancy` ni a `zone_pct`, que siguen siendo del partido entero, y las marcas del usuario no cambian
+  `points` ni los winners ni dejan sus tiempos en la salida. **Cifras de sólo juego** (T-308, esquema 1.3:
+  `/players/P/play/movement` y `zone_pct`, `/teams/T/play`): salen de los mismos módulos con la máscara de juego de T-305;
+  la distancia de juego más la de fuera es la del partido entero, y los estados de pareja se confirman punto a punto, sin
+  transición entre dos puntos. Las del partido entero no cambian. Con puntos, la vista principal enseña sólo las de juego;
+  si son automáticos, con el aviso de que faltan puntos y se cuelan pausas. Sin puntos, las del partido entero con el
+  aviso de que incluyen las pausas. Golpes, rallies y winners no cambian de ámbito: con puntos, página, Markdown y resumen
+  dicen que golpes y rallies cuentan todo el vídeo y, con marcas, que los puntos detectados, los winners y los errores no
+  salen de ellas. **Fiabilidad** (`/reliability`, `reliability.py`): tiempo sin posición por jugador y
+  tiempo con las parejas mezcladas, en el partido y en el juego, con sus límites en `meta.params.reliability`; avisa el
+  bloque del ámbito que se enseña. Quien pasa el límite sale marcado con su pareja; con las parejas mezcladas salen
+  marcados los cuatro y toda cifra de pareja es «No fiable» en Markdown y página, mientras el JSON la conserva. Ámbito,
+  avisos, marcas y etiquetas los decide sólo `report_view.py`. **Resumen de arriba** (T-310, `## Resumen`,
+  `report_view.summary`): una o dos frases, tras los avisos, sobre quién recorrió más distancia y qué pareja atacó más, con
+  las cifras y decimales de la tabla y su ámbito. A ≤ 5 % del máximo (distancia) o ≤ 5 puntos (ataque) salen como
+  parecidos, sin ganador y en orden P1–P4. Si a un comparado le falta la cifra o está marcado, o el informe es anterior a
+  1.3, la frase dice que no se puede saber y por qué, sin nombrar ganador. **Nombres** (`/names`): los cuatro o ninguno, con las
+  reglas del perfil (una sola función); van en el informe y su Markdown, escapados, y nunca en `analyze_params.json`, en
+  la salida de la orden ni en el repo. —
+  `src/padel/analytics/report.py`, `report_md.py`, `report_view.py`, `reliability.py`,
+  `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284, T-305, T-308, T-310. — Violación: un ganador en el
+  resumen con un comparado sin cifra, marcado o a menos del margen, una cifra de juego con tiempo de pausa o mezclada con otra del partido entero sin decirlo, una cifra marcada sin su aviso, una cifra de
+  pareja con las parejas mezcladas, un límite que no está en `meta.params`, un espejo simple en vez
+  del giro, tiempo de pausa en el mapa de juego, una fuente de puntos sin declarar o supuesta, una cifra recalculada o
+  redondeada en el JSON, `NaN`/`Infinity` o un NaN convertido en `null`, un `null` sin motivo, un 0 donde no hay dato,
+  la hora o una ruta en el informe, un campo quitado sin subir la versión mayor, un informe de una versión soportada
+  que deja de validar, o un Markdown que lee los módulos en vez del JSON.
 - **Perfil acumulado de jugador** — el perfil sólo lee informes de partido JSON que pasan `validate_report` (nunca
   los módulos de estadística) y una correspondencia completa P1–P4 → nombre por partido (falta, sobra o se repite
   un id o un nombre: error, nunca se adivina ni se normaliza un nombre). Copia cada valor del informe tal cual a la
@@ -700,8 +791,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   origen de sus números (`Sentence.values`). Una sección ausente (`null` o, en 1.0, sin clave) quita su frase y una
   cifra `null` su cláusula: nunca «—», «None», «nan» ni una frase a medias. La única velocidad es la de la pelota, con
   «velocidad horizontal media estimada» en la misma frase; las de jugador no salen. Recorre `PLAYER_IDS`/`TEAMS` y
-  las listas en su orden: el mismo informe (también releído con las claves ordenadas) da los mismos bytes. —
-  `src/padel/analytics/match_summary.py`, `docs/architecture/match_report.md`; T-268. — Violación: un porcentaje,
+  las listas en su orden: el mismo informe (también releído con las claves ordenadas) da los mismos bytes. Distancia,
+  estados y separación son las del ámbito de `report_view` (T-308), con el mismo aviso que la página: de juego si hay
+  puntos, del partido entero si no los hay o el informe es anterior a 1.3. Toda frase con una cifra de un jugador o una
+  pareja marcados lo dice; con las parejas mezcladas no sale ninguna cifra de pareja y una frase dice por qué. —
+  `src/padel/analytics/match_summary.py`, `report_view.py`, `docs/architecture/match_report.md`; T-268, T-308. —
+  Violación: una cifra marcada sin aviso, un aviso distinto del de la página, un porcentaje,
   una resta o una duración calculados en el texto, un número sin origen declarado, una frase de velocidad sin
   «horizontal media estimada», un hueco o «—» por un `null`, un texto que cambia con el orden de las claves o un
   import de un módulo de estadística.
@@ -712,17 +807,37 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   WebSocket, `sendBeacon` o módulos ES; informe y vídeo entran por selector de fichero. Con un informe no válido
   (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
   errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
-  nunca se saltan si falta Chromium. **Excepción declarada: vistas gráficas** (T-284, ADR-036; hoy sólo el mapa de
-  calor de `occupancy.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada valor
-  dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una hoja
-  del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página (`<map-constants>`);
-  un extremo de escala se **elige** entre los valores (comparando), nunca se calcula (suma, media, percentil); JS sólo
-  calcula posiciones de dibujo y colores, que no se enseñan como cifras, con una rampa en la que a más valor el color
-  nunca es más claro; una celda con 0 no se pinta y un `null` sale «No disponibles» con su motivo de `missing`, nunca
-  como un dibujo vacío; la pista se dibuja en el sistema de coordenadas del informe (mitad cercana abajo, `x = 0` a la
-  izquierda, red en el centro, sin reflejar ni plegar mitades). — `web/report_player/`, `tests/test_report_player_static.py`,
-  `tests/test_report_player_e2e.py`; T-053, T-284, ADR-029, ADR-036. — Violación: una cifra calculada en JS, `toFixed`
-  a secas, una URL http(s) o un CDN (también la URI del espacio de nombres SVG), una tabla a medias o de un informe
-  anterior junto a un error, un `console.error` ante un informe malo, `playwright` en `dependencies`; en una vista
-  gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda que no es un valor del JSON, un color que aclara
-  con más tiempo, una pista vacía para un jugador sin datos o una mitad reflejada.
+  nunca se saltan si falta Chromium. **Vista principal y detalles** (T-308): primero avisos, el resumen de `report_view.summary` (T-310; JS
+  sólo compara para elegir la frase, no enseña el resultado), los cuatro jugadores y las parejas; después la pelota; lo técnico, plegado y cerrado en `#technical`. La paridad con el Markdown es de cifras,
+  rótulos, avisos y marcas, no de forma: donde el Markdown pone una tabla, la página puede poner tarjetas. En la vista
+  principal un `null` es «Sin dato» con su motivo, y «—» queda para lo técnico. Fuera de lo plegado, cada cifra lleva
+  rótulo y unidad y no sale ninguna palabra de la lista técnica (un test la fija). Desde 360 px de ancho, en claro y en
+  oscuro, la página no se desplaza a lo ancho ni corta texto: letra ≥ 14 px, contraste ≥ 4,5:1 y controles ≥ 44 px. Los
+  nombres entran sólo como texto (`textContent`), nunca como HTML. Las notas del mapa y de las cifras de jugador pueden ir en
+  un segundo plegable, `#map-help` (T-310), sin palabras técnicas; quedan a la vista la leyenda, que las dos mitades van
+  juntas abajo y que distancia y velocidades son estimadas. Avisos, marcas y «Sin dato de…» nunca se pliegan. Con un
+  informe cargado los selectores de fichero se recogen tras un botón; sin informe o con un error están a la vista. **Excepción declarada: vistas gráficas** (T-284, T-305, ADR-036; hoy sólo el mapa
+  de calor de `players.P.play.map.grid_s`), que no están en el Markdown y siguen estas reglas: sólo leen el JSON; cada
+  valor dibujado se expone en el DOM tal cual (`data-s = String(v)`, sin redondear); todo texto con una cifra es una
+  hoja del JSON con `formatNumber` y los decimales declarados en un bloque de constantes de la página
+  (`<map-constants>`); un extremo de escala se **elige** entre los valores (comparando), nunca se calcula (suma,
+  media, percentil); JS sólo calcula posiciones de dibujo y colores, que no se enseñan como cifras, con una rampa en
+  la que a más valor el color nunca es más claro; la escala del mapa es común a los cuatro y logarítmica entre el menor
+  valor > 0 y el mayor (T-310), y por no ser proporcional la leyenda enseña también colores intermedios, cada uno el de
+  una celda que existe y con sus segundos; una celda con 0 no se pinta y un `null` sale «No disponibles» con su
+  motivo de `missing`, nunca como un dibujo vacío; el mapa de calor dibuja la pista entera (10 × 20 m, `x = 0` a la
+  izquierda) con las 8 líneas de `COURT_LINES` (un test del gate compara las coordenadas), el calor ya plegado del
+  informe en la mitad de abajo y ninguna celda en la de arriba. Las líneas van por encima, contrastan ≥ 3:1 con
+  cualquier color de la escala en tema claro y oscuro y no tapan los segundos de una celda. Una nota, que puede ir en `#map-help`, dice que las dos
+  mitades van juntas y giradas en la de abajo, que la de arriba vacía no es «0 s», que sólo cuenta el juego y de dónde
+  salen los puntos. El giro y el filtro los hace Python, la página nunca pliega, gira ni refleja. Un informe anterior a
+  1.3 enseña lo que trae y dice qué le falta (en 1.0 y 1.1, también el mapa). — `web/report_player/`,
+  `tests/test_report_player_static.py`, `tests/test_report_player_e2e.py`; T-053, T-284, T-305, T-308, T-310, ADR-029, ADR-036. —
+  Violación: una frase del resumen distinta de la del Markdown, un aviso o una marca plegados, una leyenda sin colores
+  intermedios cuando hay valores para ellos, un nombre insertado como HTML, un aviso o una marca que no está en el Markdown, una palabra técnica fuera de
+  lo plegado, una cifra calculada en JS, `toFixed` a secas, una URL http(s) o un CDN (también la URI del espacio de
+  nombres SVG), una tabla a medias o de un informe anterior junto a un error, un `console.error` ante un informe malo,
+  `playwright` en `dependencies`; en una vista gráfica: un `data-s` redondeado o recalculado, un extremo de leyenda
+  que no es un valor del JSON, un color que aclara con más tiempo, una pista vacía para un jugador sin datos, una
+  mitad plegada o girada en JS, celdas en la mitad de arriba, una línea que no está en `COURT_LINES` o que se pierde
+  sobre el calor, o el mapa del partido entero (`occupancy.grid_s`) dibujado en lugar del de juego.

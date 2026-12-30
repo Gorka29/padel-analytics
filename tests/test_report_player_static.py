@@ -13,7 +13,8 @@ from pathlib import Path
 from report_scenarios import report_text
 from webm import write_webm
 
-from padel.analytics import report, report_md
+from padel import court
+from padel.analytics import play_map, report, report_md, report_view
 from padel.analytics.report_md import report_markdown
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -225,8 +226,10 @@ def map_constants() -> dict:
 
 def test_sc9_map_constants():
     m = map_constants()
-    assert "player_absent" in m["UNAVAILABLE"]
-    assert set(m["UNAVAILABLE"]) <= set(report.REASONS)
+    # T-305: la frase de un jugador sin mapa sale de `PLAY_UNAVAILABLE` (constantes del Markdown)
+    assert "UNAVAILABLE" not in m
+    assert "player_absent" in report_md.PLAY_UNAVAILABLE
+    assert set(report_md.PLAY_UNAVAILABLE) <= set(report.REASONS)
     # el único motivo que `match_report` pone en /players/P/occupancy
     miss = {e["path"]: e["reason"] for e in json.loads(report_text("R3"))["missing"]}
     assert miss["/players/P2/occupancy"] == "player_absent"
@@ -238,6 +241,17 @@ def test_sc9_map_constants():
     assert isinstance(m["GRID_DECIMALS"], int) and not isinstance(m["GRID_DECIMALS"], bool)
     assert m["GRID_DECIMALS"] >= 0
     assert m["SCOPE"] and m["NOTE"] and m["EMPTY"] and m["TITLE"]
+    assert (m["LEGEND_STEPS"], m["LEGEND_MIN_GAP"]) == (5, 0.18)  # T-310
+    assert m["SCOPE"] == "Segundos en cada celda (misma escala para los cuatro):"
+
+
+def test_sc18_page_court_lines_are_court_lines():
+    page = map_constants()["COURT"]
+    assert abs(page["WIDTH"] - court.COURT_WIDTH) <= 1e-9 and abs(page["LENGTH"] - court.COURT_LENGTH) <= 1e-9
+    assert len(page["LINES"]) == len(court.COURT_LINES) == 8
+    for got, want in zip(page["LINES"], court.COURT_LINES, strict=True):
+        worst = max(abs(g - w) for gp, wp in zip(got, want, strict=True) for g, w in zip(gp, wp, strict=True))
+        assert worst <= 1e-9, (got, want)
 
 
 def test_sc_g3_md_constants_equal_report_md():
@@ -249,6 +263,14 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["SHOT_HEADER"] == list(report_md.SHOT_HEADER)
     assert md["ZONES_HEADER"] == list(report_md.ZONES_HEADER)
     assert md["ZONES_KEYS"] == [list(k) for k in report_md.ZONES_KEYS]
+    assert md["ZONES_CAPTION"] == report_md.ZONES_CAPTION
+    assert md["PLAY_CAPTION"] == report_md.PLAY_CAPTION
+    assert md["PLAY_SOURCE_LABELS"] == report_md.PLAY_SOURCE_LABELS
+    assert tuple(md["PLAY_SOURCE_LABELS"]) == play_map.PLAY_SOURCES
+    assert md["PLAY_AUTO"] == report_md.PLAY_AUTO
+    assert md["PLAY_UNAVAILABLE"] == report_md.PLAY_UNAVAILABLE
+    assert md["PLAY_HEADER"] == list(report_md.PLAY_HEADER)
+    assert md["PLAY_OLD_SCHEMA"] == report_md.PLAY_OLD_SCHEMA
     r2 = report_markdown(json.loads(report_text("R2"))).splitlines()
     r5 = report_markdown(json.loads(report_text("R5"))).splitlines()
     assert md["WE_TITLE"] == report_md.WE_TITLE
@@ -258,5 +280,21 @@ def test_sc_g3_md_constants_equal_report_md():
     assert md["WE_UNAVAILABLE"] == report_md.WE_UNAVAILABLE
     assert list(md["WE_UNAVAILABLE"]) == list(report_md.WE_UNAVAILABLE)
     assert md["WE_SCHEMA_10"] == report_md.WE_SCHEMA_10
-    assert md["NO_EVENTS"] in r2
-    assert md["NO_PRESENCE"] in r5
+    assert md["BALL_NONE"] == report_view.BALL_NONE and md["BALL_NONE"] in r2
+    assert md["BALL_WHOLE"] == report_view.BALL_WHOLE
+    assert md["WINNERS_NOT_MARKS"] == report_view.WINNERS_NOT_MARKS
+    assert md["LOW"] == report_view.LOW
+    assert md["NO_PRESENCE"] == report_md.NO_PRESENCE and md["NO_PRESENCE"] in r5
+
+
+SUMMARY_NAMES = (
+    "SUMMARY_TITLE", "SUMMARY_PLAY", "SUMMARY_WHOLE", "DISTANCE_ONE", "DISTANCE_SOME", "DISTANCE_ALL",
+    "DISTANCE_ITEM", "ATTACK_ONE", "ATTACK_SIMILAR", "NO_DISTANCE", "NO_ATTACK", "NO_SUMMARY", "WHY_OLD", "WHY_MIXED",
+    "WHY_NO_DISTANCE", "WHY_NO_ATTACK", "WHY_UNRELIABLE", "SIMILAR_DISTANCE", "SIMILAR_ATTACK", "ROUNDING",
+)
+
+
+def test_t310_summary_texts_and_limits_equal_report_view():
+    md = _md_constants()
+    assert {k: md[k] for k in SUMMARY_NAMES} == {k: getattr(report_view, k) for k in SUMMARY_NAMES}
+    assert (report_view.SIMILAR_DISTANCE, report_view.SIMILAR_ATTACK) == (0.05, 5.0)

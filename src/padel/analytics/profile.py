@@ -16,13 +16,18 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from padel.analytics.report import REPORT_KIND, SUPPORTED_SCHEMA_VERSIONS, validate_report
+from padel.analytics.report import (
+    REPORT_KIND,
+    SUPPORTED_SCHEMA_VERSIONS,
+    check_player_names,
+    unsafe_text,
+    validate_report,
+)
 from padel.types import PLAYER_IDS, partner_of
 
 PROFILE_KIND = "padel.player_profile"
@@ -97,36 +102,6 @@ def _parse(m: MatchInput) -> dict:
     return report
 
 
-def _unsafe_text(s: str) -> bool:
-    """`|` o carácter de control: rompería la tabla o crearía secciones falsas en el Markdown."""
-    return "|" in s or any(unicodedata.category(c) == "Cc" for c in s)
-
-
-def _check_players(label: str, players: Mapping[str, str]) -> dict[str, str]:
-    where = f"partido {label!r}"
-    if not isinstance(players, Mapping):
-        raise ValueError(f"{where}: la correspondencia debe ser un objeto P-id -> nombre")  # noqa: TRY004
-    for pid in PLAYER_IDS:
-        if pid not in players:
-            raise ValueError(f"{where}: {pid} sin correspondencia")
-    for pid in players:
-        if pid not in PLAYER_IDS:
-            raise ValueError(f"{where}: id {pid!r} desconocido (sólo {', '.join(PLAYER_IDS)})")
-    seen: dict[str, str] = {}
-    for pid in PLAYER_IDS:
-        name = players[pid]
-        if not isinstance(name, str) or not name:
-            raise ValueError(f"{where}: nombre de {pid} vacío o no es texto ({name!r})")
-        if name != name.strip():
-            raise ValueError(f"{where}: nombre de {pid} con espacios al principio o al final ({name!r})")
-        if _unsafe_text(name):
-            raise ValueError(f"{where}: nombre de {pid} con '|' o caracteres de control ({name!r})")
-        if name in seen:
-            raise ValueError(f"{where}: nombre {name!r} repetido ({seen[name]} y {pid})")
-        seen[name] = pid
-    return {pid: players[pid] for pid in PLAYER_IDS}
-
-
 def _reason(report: dict, ptr: str) -> str:
     """Motivo del informe para el `null` en `ptr`: el `missing` cuyo `path` es el prefijo más largo (límite `/`)."""
     best = None
@@ -175,7 +150,7 @@ def player_profiles(matches: Sequence[MatchInput]) -> dict:
     for m in matches:
         if not isinstance(m.label, str) or not m.label:
             raise ValueError(f"etiqueta de partido vacía o no es texto ({m.label!r})")
-        if _unsafe_text(m.label):
+        if unsafe_text(m.label):
             raise ValueError(f"etiqueta {m.label!r} con '|' o caracteres de control")
         if m.label in labels:
             raise ValueError(f"etiqueta {m.label!r} repetida")
@@ -188,7 +163,7 @@ def player_profiles(matches: Sequence[MatchInput]) -> dict:
             raise ValueError(f"partido {m.label!r}: mismo informe que {shas[sha]!r} (SHA-256 repetido)")
         shas[sha] = m.label
         report = _parse(m)
-        parsed.append((m, report, _check_players(m.label, m.players), sha))
+        parsed.append((m, report, check_player_names(m.players, f"partido {m.label!r}"), sha))
 
     players: dict[str, dict] = {}
     for m, report, names, _ in parsed:

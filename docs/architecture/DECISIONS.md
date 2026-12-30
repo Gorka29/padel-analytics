@@ -922,6 +922,25 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Cómo revertirla:** quitar el mapa de `player.js`/`player.css` y sus tests e2e; la tabla de tiempos del Markdown
   y de la página no depende de él.
 - **Evidencia:** escenarios SC1–SC9 de `docs/designs/T-284.md`.
+- **Enmienda (T-305, 2026-12-27, decisión del usuario):** el mapa de calor deja de enseñar el partido entero sin plegar.
+  Dibuja el mapa de juego del informe 1.2 (`players.P.play.map.grid_s`): sólo el tiempo dentro de los puntos y con la
+  mitad lejana girada 180° sobre la cercana, para que la derecha del jugador siga siendo su derecha. El dibujo sigue
+  siendo la pista entera (red en el centro, `x = 0` a la izquierda), ahora con las 8 líneas de `COURT_LINES`: el calor
+  va en la mitad de abajo y la de arriba lleva sólo líneas, sin celdas, con una nota que lo explica. Las líneas son
+  geometría fija copiada en las constantes de la página (un test del gate la compara con `COURT_LINES`), de dos tonos
+  para contrastar ≥ 3:1 con toda la escala, y dejan pasar el puntero. Sustituye a «sin reflejar». El giro y el filtro
+  se calculan en `padel.analytics.play_map`, nunca en JS; las demás reglas de esta ADR siguen igual, con la escala
+  común sobre los mapas de juego. Se descartan la opción de ver el calor sin plegar y dibujar sólo una mitad de la
+  pista (el usuario pidió la pista entera con sus líneas); los tiempos por mitad siguen en la tabla por mitad y zona y
+  en `occupancy`. Un informe 1.0 o 1.1 no trae el dato y enseña un aviso, no el mapa antiguo. Para revertirla: volver
+  a dibujar `occupancy.grid_s`, que no cambia. Evidencia: `docs/designs/T-305.md`.
+- **Enmienda (T-310, 2026-12-29):** la rampa entre los dos colores deja de ser lineal en los segundos y pasa a ser
+  logarítmica entre los mismos extremos elegidos (el menor > 0 y el mayor de los cuatro). Con la lineal, más del 92 % de las
+  celdas caía en una franja de 10 puntos de claridad en los 10 partidos simulados; con la logarítmica, el 42 % como mucho.
+  Como «el doble de oscuro» ya no es «el doble de tiempo», la leyenda enseña además colores intermedios, cada uno el de una
+  celda que existe y con sus segundos: sigue sin calcularse ninguna cifra. Se descartan las potencias (1/2, 1/3 y 1/4 no
+  separan bastante) y los cuantiles (hay que calcularlos). Para revertirla: `t = v / vmax`. Evidencia:
+  `docs/designs/T-310.md`.
 
 ## ADR-037 — Visor de benchmark de detección: clasificación en Python, página estática que sólo presenta y salida fuera del árbol versionado (T-273)
 
@@ -1011,6 +1030,145 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   todos: con las alturas 10 cm mal en el mismo sentido, o con una lente sin declarar, puede aceptar una cámara con 14–21 px de error.
 - **Cómo revertirla:** calibrar sin puntos de altura o quitar `camera` del `calib.json`: salidas idénticas a las de antes.
 - **Evidencia:** medidas y escenarios SC1–SC18 de `docs/designs/T-047.md`; sólo simulación. La cámara real, en T-296.
+
+## ADR-041 — El CI reparte la suite en 5 trozos por versión y conserva los nombres de los checks (T-304)
+
+- **Estado:** aceptada (diseño T-304, 2026-12-27). Amplía ADR-024 y revisa su alternativa descartada «partir el job».
+- **Contexto:** la misma suite, con los mismos 4 trabajadores, tarda unos 15, 24 o 38 min según el runner que toque, y
+  `test (3.13)` llegaba al tope de 40 min sin ningún test fallido. ADR-024 descartó partir el job porque cambiaba los
+  nombres de los checks requeridos.
+- **Decisión:** el job `suite` corre la suite en 5 trozos por versión (`PADEL_SHARD=k/5`, reparto en
+  `tests/conftest.py`) y el job `test (3.x)` sólo comprueba que todos acaben en `success`. Los checks requeridos no
+  cambian. `push` lanza el CI sólo en `main`, así que cada cabeza de PR tiene un único run. Un tope de 600 s por test
+  (`pytest-timeout`, extra `dev`) nombra un test colgado antes de que se corte el job.
+- **Alternativas descartadas:** subir el tope del job (no acorta nada); runners más grandes (coste); 3 o 4 trozos (no
+  aseguran la mediana de 12 min); trozos como checks requeridos (deja en `pending` a los PR abiertos); `pytest-split`
+  (otra dependencia para poco código).
+- **Consecuencias:** 10 jobs de tests por run, con la preparación repetida (~0,8 min cada uno) y posible cola con varios
+  PR a la vez; un trozo rojo de una versión pone en rojo los dos checks; se pierde el run de la cabeza sin fusionar.
+  En local no cambia nada: sin `PADEL_SHARD` corre la suite entera.
+- **Cómo revertirla:** devolver los pasos de `suite` al job `test`, quitar `PADEL_SHARD` y restaurar `push` sin filtro.
+- **Evidencia:** medidas y escenarios SC1–SC13 de `docs/designs/T-304.md`.
+
+## ADR-042 — Revisión hacia atrás de la mezcla de parejas, apagada por defecto (T-306)
+
+- **Estado:** aceptada (diseño T-306, 2026-12-28; el usuario decidió entregarla apagada). Amplía «Identidades estables»,
+  «Apariencia opcional en el tracker» y «Corrección geométrica de intercambios entre compañeros» **sólo si `team_fix`**.
+- **Contexto:** tras un cambio de lado o una pérdida de varios segundos, dos rivales pueden heredar la identidad del otro y
+  nada lo revisa después. En un partido real de prueba, 2274 de 4709 s clasificables (48 %) tienen las dos parejas partidas
+  por la red. La apariencia y `swap_geo` sólo corrigen entre compañeros.
+- **Decisión:**
+  - Con `team_fix=True`, una mezcla 2-2 sostenida 5 s se deshace intercambiando a dos rivales desde el último hueco de los
+    dos. Sin hueco reciente en ambos no se toca nada: es lo que protege las visitas legítimas a la otra mitad.
+  - Las correcciones se anotan. `sure` dice si la geometría apunta a una sola pareja posible; es un indicio.
+  - **Apagada por defecto** (`team_fix: bool = False`): la salida es la de antes de T-306.
+- **Criterio (a1):** ≥ 16/20 a 0 px y ≥ 16/20 a 2 px, decisión del usuario del 2026-12-28 (antes ≥ 19/20 y ≥ 18/20),
+  fijado antes de ejecutar la reserva 20–39. En 0–19 se miden 19/20 y 17/20.
+- **Por qué apagada:** por decisión del usuario (`HUMAN-DECISION` en el PR, 2026-12-28: «Apruebo bajar el criterio (a1)
+  a 16 de 20 y entregar la corrección apagada por defecto»).
+- **B-02 encendida, sólo informativa:** sus resultados son `incomplete` (falta el pHash del manifiesto) y aquí no constan
+  las condiciones para que un `incomplete` decida (ADR-027, `docs/INVARIANTS.md`). IDF1 `[tramos,excl15]` / IDsw,
+  apagada → encendida: F `fuerte` 0,601 / 284 → 0,572 / 324; M `fuerte` 0,602 / 341 → 0,568 / 370; M `medio`
+  0,936 / 8 → 0,934 / 13; F `medio` 0,950 / 3 → 0,950 / 5. En valores puntuales empeora en IDF1 e IDsw en esas tres
+  primeras celdas y en IDsw en F `medio`; F `cero` es igual, y el IDF1 de F `medio` y M `cero` sube unas cienmilésimas.
+  No hay diferencia demostrada: los IC95 de cada brazo se solapan y no hay IC de la diferencia pareada.
+- **Alternativas descartadas (medidas):** revisar sólo si los cuatro se vieron en ≥ 95 % de los últimos 5 s (con un intento
+  falla el cambio de lado, 13/20; con reintento empeora B-02); exigir solape de huecos (igual que sin exigirlo); corregir
+  sólo con `sure` (11/20 cuando los cuatro dejan de verse); tratar la cercanía entre rivales como cruce dudoso (383/400
+  frente a 385/400); un relevo al compañero visible (cruza a los dos de forma duradera y no mejora SC1-SC3).
+  Las cifras de las cuatro primeras son de prototipos del diseño, no de la implementación. El relevo sí llegó a
+  implementarse, y con él B-02 encendida salía algo mejor que sin él (IDF1 / IDsw, con → sin): F `fuerte` 0,574 / 316 →
+  0,572 / 324; M `cero` 0,987 / 4 → 0,987 / 6; M `medio` 0,935 / 12 → 0,934 / 13; M `fuerte` 0,570 / 365 → 0,568 / 370.
+  Se retiró por el cruce duradero.
+- **Consecuencias:**
+  - Por defecto sólo cambia `analyze_params.json`, que declara los parámetros nuevos.
+  - Encendida, `update()` es provisional, como con `swap_geo`; la salida definitiva es `result()`.
+  - No corrige las dos parejas enteras cambiadas, a dos compañeros cambiados ni el reparto 3-1. Sin ropa puede no saberse
+    qué pareja es cuál (T-307).
+  - Dos rivales más de 5 s al otro lado, los dos con un hueco, se corrigen mal. No hace falta que sea una visita: pasa
+    también en un **cambio de lado escalonado**, si una persona de cada pareja cruza con un hueco y las otras dos tardan.
+    Si tardan tanto que esos huecos ya han salido de la ventana de 20 s, el error puede durar hasta el final del vídeo,
+    con `sure=True`, y `side_changes` pierde los dos cambios correctos (test de límite). Con esperas menores, en las
+    geometrías medidas una segunda corrección puede deshacerlo, o no: depende de la escena (diario de T-306).
+  - Con hueco reciente en las cuatro identidades hay dos candidatos y se **supone** cambio de lado (`sure=False`). Si no
+    lo hubo, las cuatro acaban en la otra pareja (de 2 equivocadas a 4) y `side_changes` gana dos cambios falsos.
+- **Regla para encenderla:** la decide el usuario con T-306 (g), una pasada del partido real con los parámetros congelados.
+  Esas cifras no prueban que cada identidad sea la correcta. El cambio exige además actualizar este ADR.
+- **Cómo revertirla:** quitar `team_fix` y la revisión; por defecto ya no actúan.
+- **Evidencia:** M1–M4 y SC1–SC12 de `docs/designs/T-306.md`.
+
+## ADR-043 — Ropa como paso posterior al tracker, con color relativo al suelo y «no se sabe», apagada por defecto (T-307)
+
+- **Estado:** aceptada (diseño T-307, 2026-12-29). Amplía ADR-042 sólo con la opción encendida.
+- **Contexto:** `team_fix` junta a los compañeros pero no sabe qué pareja es cuál ni cuál es cada compañero. En simulación,
+  cuando los cuatro dejan de verse, acierta la pareja en 8–9 de 20 semillas y a los cuatro en 1 de 20.
+- **Decisión:**
+  - Descriptor de 6 números: color de torso y pantalón en logaritmo, menos el del suelo de al lado. Se calcula en el lado
+    detect y viaja en `embedding`; una orden de CPU lo añade a unas detecciones ya hechas.
+  - La decisión es una función pura sobre la salida del tracker, no una parte de él. Compara cada tramo limpio con una
+    referencia que sólo crece con tramos asegurados.
+  - Pareja y compañeros se aseguran por separado (5 errores típicos y un mínimo de 0,25); si no, «no se sabe».
+  - Apagada por defecto en `detect` y en `padel analyze`. Encendida, enciende `team_fix`.
+- **Alternativas descartadas:** color crudo (con luz desigual entre laterales asegura a dos personas vestidas igual en 3 de
+  80 ejecuciones); croma (no separa lo bastante a las parejas); revisar dentro de `result()` (habría que guardar e
+  intercambiar descriptores en cada corrección); un parámetro de `PlayerTracker` (cambiaría `analyze_params.json` con la
+  opción apagada); exigir una referencia anterior a todo hueco (una pérdida en el calentamiento apagaría el partido); un
+  modelo de apariencia (pesos y licencia, T-241).
+- **Consecuencias:**
+  - Dos compañeros vestidos igual quedan en general sin resolver, pero una sombra lateral o un sesgo de segundos puede
+    asegurarlos cambiados.
+  - Basta con que el desplazamiento del color entre las dos mitades de la pista, sumado sobre los seis canales, supere con
+    margen suficiente lo que se diferencia la ropa de las dos parejas para que pueda asegurarse la pareja equivocada,
+    aunque no vistan parecido. La regla y las cifras de ambos casos están en «Límites declarados» de
+    `docs/designs/T-307.md`.
+  - Si el nombre ya estaba mal antes de la referencia, la ropa lo conserva; se anota (`ref_after_gap`).
+  - Con muchas pérdidas de detección casi no decide.
+- **Cómo revertirla:** no usar la opción; o borrar los dos módulos y sus opciones: el tracker no cambia.
+- **Evidencia:** M1–M5 y SC1–SC18 de `docs/designs/T-307.md`, sólo simulación y con prototipos. La prueba real es la pasada
+  única de (h), obligatoria antes de decidir si se enciende.
+
+## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
+
+- **Estado:** aceptada (diseño T-312, 2026-12-29). Completa ADR-042 y ADR-043; no cambia ninguna de las dos.
+- **Contexto:** `team_fix` junta a los compañeros y la ropa no distingue a dos vestidos igual. Tras una pausa o un cambio de
+  mitad, dos compañeros pueden quedar con los nombres cambiados el resto del partido. Una pareja suele conservar su lado, pero
+  que el programa cambie dos nombres y que la pareja cambie de lado sin que se la vea dan las mismas posiciones.
+- **Decisión:**
+  - Una función pura tras el tracker y la ropa compara el orden lateral de los dos compañeros con el que aprendió al
+    principio, en tramos con una evidencia mínima en segundos.
+  - Sólo corrige un tramo que empieza en una duda y acaba en otra o con el vídeo. Si un extremo se vio, es una jugada o un
+    cambio real.
+  - Un hueco sólo es duda si puede explicar un cruce de nombres: el otro nombre apareció en el sitio del que falta, o faltaron
+    los dos, cada uno más de 0,3 s, y les dio tiempo a cruzarse. Un fotograma suelto sin detección no es una ausencia.
+  - Se calla en toda la pareja si no tiene lados claros o si se la ve cambiar de lado dos veces o más.
+  - Todo queda anotado. Una corrección es una suposición, y el usuario puede contradecirla indicando el cambio.
+  - Se entrega en dos partes; la opción no llega a `padel analyze` hasta que el informe avise.
+- **Alternativas descartadas (medidas en el diseño):** mirar sólo si el tramo empieza en una duda (5 correcciones falsas de 20 en
+  jugadas largas con una duda); tomar por duda una cercanía de 1 m (corrige cruces a la vista); medir la claridad penalizando los
+  cambios de estado (no separa a las parejas sin lados); tomar por duda cualquier hueco > 0,3 s (con un 2 % de pérdidas rompía
+  11 de 15 parejas con un cambio de lado real y visto) o cualquiera en el que quepa el cruce a 8 m/s (8 de 15). **Descartada sin medir:** un parámetro de `PlayerTracker` (cambiaría
+  `analyze_params.json` con la opción apagada).
+- **Consecuencias:**
+  - Un cambio de lado real en el que faltan los dos se corrige mal: 40 de 40 parejas en simulación, siempre anotado. Si sólo
+    falta uno, 2 de 40, con un calor del compañero del 61 %. La salida es indicarlo a mano.
+  - Un error de nombres largo que empieza sin duda se aprende como cambio real: las posiciones solas no los distinguen.
+  - No arregla las dos parejas cambiadas enteras ni un punto suelto entre dos dudas.
+  - Puede corregir en falso, siempre anotado (trayectorias a mano, «Casos límite» del diseño): una jugada corta al principio del
+    vídeo (casi todo el partido queda mal) o al final, una jugada larga a la vista entre dos dudas, y un cambio de lado visto
+    con una duda a no más de unos 14 s de evidencia.
+  - **Un error anterior a la referencia puede empeorar lo que daba `main`.** Si los nombres se cambian antes de que haya evidencia
+    suficiente del lado bueno, se aprende el equivocado; cuando vuelven a su sitio en una duda, esa vuelta correcta se deshace
+    como `assumed` hasta otra duda o hasta el final. En la reserva, semilla 614, 2 px y 5 % de pérdidas, el calor del compañero de
+    P1/P2 pasa del 21,1/22,1 % de `main` al 97,2/97,9 %. Queda anotado, pero la anotación no dice que sea falso.
+  - Por eso **SC15 (a) está incumplido en la reserva** a 2 px: máximo del 97,49 % (2 % de pérdidas) y del 97,91 % (5 %) frente a
+    ≤ 15 %. El PO (2026-12-30) no bloquea la parte 1, que nadie puede usar aún, y mantiene el umbral: T-314 no puede ofrecer la
+    opción en `padel analyze` sin resolverlo.
+  - Con un 10 % de pérdidas por persona en rachas, un cambio real y visto aún se toma por error en 7 de 35 parejas (0 px) y 4 de
+    25 (2 px); con un 5 %, en 1 de 38 y 0 de 34. Con un 3 % más de fotogramas sueltos, en 1 de 38 y 1 de 37 (prototipo). No
+    se ha comprobado que las pérdidas de un partido real tengan esa forma.
+- **Cómo revertirla:** borrar el módulo; el tracker y la ropa no cambian.
+- **Evidencia:** M1–M12 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
+  las constantes. QA midió la reserva 600–619 una vez, con `198d9f4`: está gastada y no prueba ningún cambio posterior de la regla.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 

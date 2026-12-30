@@ -8,7 +8,7 @@ from functools import cache
 
 import pytest
 from rally_scenarios import N_RALLIES
-from report_scenarios import match_sm, with_players
+from report_scenarios import match_sm, to_v11, with_players
 
 from padel.analytics.profile import (
     METRICS,
@@ -218,7 +218,7 @@ def test_sc4_wrong_schema_version():
 
 def as_report_1_0(d: dict) -> dict:
     """El informe de hoy sin lo que añadió 1.1 (T-267): `points`, `winners_errors`, `meta.params.points`, `no_sides`."""
-    d = json.loads(json.dumps(d))
+    d = to_v11(json.loads(json.dumps(d)))  # fuera lo de 1.2 (T-305)
     d["schema_version"] = "1.0"
     del d["points"], d["meta"]["params"]["points"]
     for sec in ("players", "teams"):
@@ -234,7 +234,7 @@ def test_sc5_t267_report_1_0_still_enters_the_profile():
     ms = [MatchInput("m0", json.dumps(old).encode(), NAMES)]
     new = [MatchInput("m0", report_bytes(0), NAMES)]
     a, b = player_profiles(ms), player_profiles(new)
-    assert a["matches"][0]["report_schema_version"] == "1.0" and b["matches"][0]["report_schema_version"] == "1.1"
+    assert a["matches"][0]["report_schema_version"] == "1.0" and b["matches"][0]["report_schema_version"] == "1.3"
     assert {k: v for k, v in a.items() if k != "matches"} == {k: v for k, v in b.items() if k != "matches"}
 
 

@@ -13,6 +13,14 @@ admite (tracker, suavizado, limpieza de pelota, eventos, calibración usada) va 
 ordenadas, sin hora, host ni rutas (sólo nombres base) y sin leer `header.meta` (puede traer la verdad de la
 simulación). Misma entrada, mismos bytes. Este módulo no escribe nada: `analyze_files` devuelve los tres textos.
 
+Con `play_marks` (T-305, `--play-marks`), las marcas del usuario (`padel.bench.serve_marks.read_marks`, tiempos sobre
+el `t` de las detecciones; sólo `inicio` y `fin`) definen el tiempo de juego del mapa del informe y nada más: ni
+`points` ni los winners cambian, y `analyze_params.json` sólo guarda la fuente y el SHA-256 del fichero.
+
+Con `clothing` (T-307, `--clothing`; apagada por defecto) se leen los descriptores, se enciende `team_fix` y
+`review_clothing` revisa la salida del tracker antes del suavizado; `analyze_params.json` gana `clothing` (constantes
+y decisiones). Apagada no hay ni una clave nueva. El análisis nunca abre el vídeo.
+
 Sólo importa núcleo ligero: nunca `padel.video`, `padel.sim`, `padel.detection`, `padel.calibration`,
 `padel.clips` ni `padel.audio`, ni OpenCV ni torch (separación detect / analyze).
 """
@@ -25,7 +33,7 @@ import inspect
 import json
 import math
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -33,7 +41,8 @@ from typing import Any
 
 import numpy as np
 
-from padel.analytics.report import match_report, report_json
+from padel.analytics.play_map import PlayPoints
+from padel.analytics.report import check_player_names, match_report, report_json
 from padel.analytics.report_md import report_markdown
 from padel.analytics.serve_points import ServePointParams, ServePointsResult, points_from_serves
 from padel.analytics.serves import (
@@ -43,13 +52,17 @@ from padel.analytics.serves import (
     player_tracks,
     serves_from_tracks,
 )
+from padel.bench.serve_marks import MarksError, read_marks
 from padel.court import CourtCalibration
 from padel.detections_io import DetectionColumns, read_detection_columns
 from padel.tracking.ball import BallEvent, track_ball
 from padel.tracking.ball_events import EventParams
+from padel.tracking.clothing import CONSTANTS as CLOTHING_CONSTANTS
+from padel.tracking.clothing import DESCRIPTOR_SIZE, ClothingDecision, review_clothing
 from padel.tracking.lens_input import LensLosses, prepare
 from padel.tracking.players import PlayerTrack, PlayerTracker, track_players
 from padel.tracking.smoothing import SmoothedTrack, smooth_tracks, smooth_trajectory
+from padel.types import PLAYER_IDS
 
 PARAMS_KIND = "padel.analyze_params"
 PARAMS_FORMAT_VERSION = 1
@@ -244,14 +257,19 @@ class ChainResult:
     n_ball_frames: int
     serves: ServeResult | None = None  # sólo con `points_from="serves"`
     serve_points: ServePointsResult | None = None
+    clothing: list[ClothingDecision] | None = None  # sólo con `clothing=True`
 
 
 def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[str, Any],
-              points_from: str = "rallies", points_params: PointsParams | None = None) -> ChainResult:
+              points_from: str = "rallies", points_params: PointsParams | None = None,
+              play_marks: Sequence[tuple[float, float]] | None = None,
+              names: Mapping[str, str] | None = None, clothing: bool = False) -> ChainResult:
     """La cadena declarada (pasos 3–8 del diseño) con los parámetros `params` (ver `default_params`).
 
     Con `points_from="serves"` (T-301) los puntos del informe salen de los saques (`points_from_serves`) y no de
-    T-026; todo lo demás es igual.
+    T-026; todo lo demás es igual. `play_marks` (T-305) son los intervalos `(inicio, fin)` de las marcas del usuario:
+    mandan sólo en el tiempo de juego del mapa. `names` (T-308, P-id -> nombre) va sólo al informe. `clothing` (T-307)
+    enciende `team_fix` y revisa la salida del tracker con los descriptores de `cols` (hay que leerlos).
 
     No captura excepciones: `ValueError` con la causa si hay < 2 fotogramas, `t` no creciente, un módulo rechaza el
     dato o no hay datos de saques; `InputMismatchError` si la resolución de la calibración no es la de las
@@ -271,7 +289,12 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
         raise InputMismatchError(str(e)) from e
     frames = list(prep.frames)
     view = prep.calib
+    if clothing:
+        params["tracker"]["team_fix"] = True
     track = track_players(view, frames, **params["tracker"])
+    decisions = None
+    if clothing:
+        track, decisions = review_clothing(track, frames, params["tracker"]["side_change_min_s"])
     sm = smooth_tracks(track, view, **params["smoothing"])
     uv = np.array([(fd.ball.u, fd.ball.v) if fd.ball is not None else (np.nan, np.nan) for fd in frames],
                   dtype=float).reshape(-1, 2)
@@ -285,7 +308,7 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
         events, ball_seen = None, None
     sides = sides_from_track(track)
     serves = serve_points = None
-    points = None
+    points = play = None
     if points_from == "serves":
         pp = points_params or PointsParams()
         if t[-1] - t[0] < pp.serves.still_s - 1e-9:
@@ -296,9 +319,12 @@ def run_chain(cols: DetectionColumns, calib: CourtCalibration, params: Mapping[s
             raise ValueError(f"sin datos de saques ({serves.reason})")
         serve_points = points_from_serves(serves, t, tracks, events, ball_seen, sides, pp.serve_points)
         points = [p.point for p in serve_points.points]
-    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points)
+        play = PlayPoints("serves", tuple((p.start, p.end) for p in points))
+    if play_marks is not None:
+        play = PlayPoints("marks", tuple(play_marks))
+    report = match_report(sm, events=events, ball_seen=ball_seen, sides=sides, points=points, play=play, names=names)
     return ChainResult(report=report, track=track, sm=sm, events=events, sides=sides, losses=prep.losses,
-                       n_ball_frames=int(seen.sum()), serves=serves, serve_points=serve_points)
+                       n_ball_frames=int(seen.sum()), serves=serves, serve_points=serve_points, clothing=decisions)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -315,10 +341,12 @@ def _padel_version() -> str | None:
 def params_document(
     *, detections: Mapping[str, Any], calib_file: Mapping[str, Any], calib: CourtCalibration,
     params: Mapping[str, Any], result: ChainResult, points_params: PointsParams | None = None,
+    play_marks_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Documento de `analyze_params.json`. `detections` = `{name, sha256, fps, image_size, n_frames}` y
     `calib_file` = `{name, sha256}`; `calib` es la calibración CARGADA (no la vista). Con `points_params` (sólo con
-    `--points-from serves`) gana `points_from`, `serves` y `serve_points`."""
+    `--points-from serves`) gana `points_from`, `serves` y `serve_points`; con `play_marks_sha256` (sólo con
+    `--play-marks`), `play` (fuente y huella: sin nombre, ruta ni tiempos); con `--clothing`, `clothing`."""
     p = params_from_json(params)
     loss = result.losses
     extra: dict[str, Any] = {}
@@ -326,13 +354,18 @@ def params_document(
         extra = {"points_from": "serves",
                  "serves": {k: _json_value(v) for k, v in dataclasses.asdict(points_params.serves).items()},
                  "serve_points": dataclasses.asdict(points_params.serve_points)}
+    if play_marks_sha256 is not None:
+        extra["play"] = {"source": "marks", "sha256": play_marks_sha256}
+    if result.clothing is not None:
+        extra["clothing"] = {"constants": dict(CLOTHING_CONSTANTS),
+                             "decisions": [dataclasses.asdict(d) for d in result.clothing]}
     return {
         **extra,
         "kind": PARAMS_KIND,
         "format_version": PARAMS_FORMAT_VERSION,
         "padel_version": _padel_version(),
         "inputs": {"detections": dict(detections), "calib": dict(calib_file)},
-        "read": {"allow_truncated": False, "embeddings": False},
+        "read": {"allow_truncated": False, "embeddings": result.clothing is not None},
         "calibration": {
             "H_img2court": np.asarray(calib.H_img2court, float).tolist(),
             "image_size": [int(v) for v in calib.image_size],
@@ -410,12 +443,40 @@ def _load_points_params(path: str | Path) -> PointsParams:
         raise AnalyzeError((str(path),), f"parámetros de puntos no válidos: {e}") from e
 
 
+def _load_play_marks(path: str | Path, t: np.ndarray) -> tuple[list[tuple[float, float]], str, int]:
+    """`(intervalos, SHA-256, marcas sin ningún fotograma del vídeo)`. `AnalyzeError` si el fichero no se puede leer,
+    no es válido o ninguna marca tiene un fotograma en `t`. Los mensajes no llevan tiempos ni valores de celda."""
+    try:
+        sha = _sha256(path)
+        marks = read_marks(path)
+    except OSError as e:
+        raise AnalyzeError((str(path),), f"no se puede leer: {_os_cause(e)}") from e
+    except MarksError as e:
+        raise AnalyzeError((str(path),), str(e)) from e
+    intervals = [(m.inicio, m.fin) for m in marks]
+    outside = sum(np.searchsorted(t, b, side="right") <= np.searchsorted(t, a, side="left") for a, b in intervals)
+    if outside == len(intervals):
+        raise AnalyzeError((str(path),), "marcas: ninguna tiene un fotograma dentro del vídeo")
+    return intervals, sha, int(outside)
+
+
 def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[str, Any] | None = None,
-                  points_from: str = "rallies", points_params: str | Path | None = None) -> AnalyzeOutput:
+                  points_from: str = "rallies", points_params: str | Path | None = None,
+                  play_marks: str | Path | None = None, names: Sequence[str] | None = None,
+                  clothing: bool = False) -> AnalyzeOutput:
     """Lee los dos ficheros, encadena y devuelve los textos (no escribe): los tres de siempre y, con
-    `points_from="serves"`, `serve_points.json`. `points_params` es la ruta del JSON de `--points-params`.
+    `points_from="serves"`, `serve_points.json`. `points_params` es la ruta del JSON de `--points-params` y
+    `play_marks` la del fichero de `--play-marks`. `names` son los cuatro nombres de `--names`, en orden P1–P4: se
+    comprueban antes de leer nada, van a `report.json` y `report.md` y no a `analyze_params.json`.
     `AnalyzeError` con el fichero culpable y la causa en cualquier fallo de entrada o de análisis."""
     det_name, calib_name = str(det_path), str(calib_path)
+    who = None
+    if names is not None:
+        try:
+            who = check_player_names(dict(zip(PLAYER_IDS, names, strict=True)))
+        except ValueError as e:
+            # `check_player_names` ya empieza por «nombres: »: aquí el prefijo es la opción
+            raise AnalyzeError(("--names",), str(e).removeprefix("nombres: ")) from e
     pp = None
     if points_from == "serves":
         pp = PointsParams() if points_params is None else _load_points_params(points_params)
@@ -423,7 +484,7 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
         raise AnalyzeError((str(points_params),), "--points-params sólo se admite con --points-from serves")
     try:
         det_sha = _sha256(det_path)
-        cols = read_detection_columns(det_path, allow_truncated=False, embeddings=False)
+        cols = read_detection_columns(det_path, allow_truncated=False, embeddings=clothing)
     except OSError as e:
         raise AnalyzeError((det_name,), f"no se puede leer: {_os_cause(e)}") from e
     except ValueError as e:  # DetectionsFormatError incluida
@@ -438,10 +499,19 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
         cause = f"falta la clave {e}" if isinstance(e, KeyError) else str(e)
         raise AnalyzeError((calib_name,), f"calibración no válida: {cause}") from e
     p = params_from_json(params if params is not None else default_params())
+    dim = cols.embedding.shape[1]
+    if clothing:
+        if dim not in (0, DESCRIPTOR_SIZE):
+            raise AnalyzeError((det_name,), f"--clothing necesita descriptores de {DESCRIPTOR_SIZE} valores (los del "
+                                            f"fichero tienen {dim})")
+        p["tracker"]["team_fix"] = True
+    intervals, marks_sha, marks_outside = None, None, 0
+    if play_marks is not None:
+        intervals, marks_sha, marks_outside = _load_play_marks(play_marks, np.asarray(cols.t, float))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            result = run_chain(cols, calib, p, points_from, pp)
+            result = run_chain(cols, calib, p, points_from, pp, intervals, who, clothing)
         except InputMismatchError as e:
             raise AnalyzeError((det_name, calib_name), str(e)) from e
         except ValueError as e:
@@ -455,12 +525,17 @@ def analyze_files(det_path: str | Path, calib_path: str | Path, params: Mapping[
     if loss.balls or loss.keypoints or loss.players:
         msgs.append(f"la lente (k1={calib.k1!r}) dejó fuera del dominio {loss.balls} pelotas, "
                     f"{loss.keypoints} puntos clave y {loss.players} jugadores")
+    if clothing and dim == 0:
+        msgs.append("--clothing: las detecciones van sin descriptores de ropa; queda la salida de team_fix (padel "
+                    "clothing los añade con el vídeo)")
+    if marks_outside:
+        msgs.append(f"{marks_outside} de {len(intervals)} marcas de juego no tienen ningún fotograma dentro del vídeo")
     header = cols.header
     doc = params_document(
         detections={"name": Path(det_name).name, "sha256": det_sha, "fps": float(header.fps),
                     "image_size": [int(v) for v in header.image_size], "n_frames": len(cols)},
         calib_file={"name": Path(calib_name).name, "sha256": calib_sha},
-        calib=calib, params=p, result=result, points_params=pp)
+        calib=calib, params=p, result=result, points_params=pp, play_marks_sha256=marks_sha)
     try:
         text_params = params_text(doc)
         text_json = report_json(result.report)

@@ -22,12 +22,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from play_scenarios import deviation, truth_marks, truth_play
 from player_scenarios import add_ankle_noise, detections, identity_report, rally
 from rally_scenarios import build_match
 
 from padel import analyze as az
 from padel import cli
 from padel.analytics.heatmap import player_occupancy
+from padel.analytics.profile import MatchInput, player_profiles
 from padel.analytics.report import match_report, report_json, validate_report
 from padel.analytics.report_md import report_markdown
 from padel.court import ZONES, CourtCalibration
@@ -726,7 +728,7 @@ def test_t301_sc12_puntos_desde_saques(serve_scene, tmp_path):
     assert set(files) == {*OUT_FILES, "serve_points.json"} and files == _files(tmp_path / "b")
     report = json.loads(files["report.json"])
     validate_report(report)
-    assert report["schema_version"] == "1.1"
+    assert report["schema_version"] == "1.3"
     extra = json.loads(files["serve_points.json"])
     assert extra["serves"]["schema"] == "padel.serves/1"
     assert extra["serve_points"]["schema"] == "padel.serve_points/1"
@@ -780,3 +782,175 @@ def test_t301_sc12_sin_datos_de_saques_es_codigo_2_y_nada_escrito(tmp_path, n, r
     out = tmp_path / "out"
     code, _, err = run_cli(det, "--calib", cp, "--out", out, "--points-from", "serves")
     assert code == 2 and reason in err and not out.exists()
+
+
+# --------------------------------------------------------------------------- T-305: opción --play-marks (SC7, SC7b)
+
+MARKS_HEADER = "n;inicio;fin;ganador;motivo;golpe;nota"
+
+
+def _cents(x: float) -> int:
+    """`x` en centésimas, fuera de los instantes de fotograma (múltiplos de 4 a 25 fps)."""
+    c = round(x * 100)
+    return c + 1 if c % 4 == 0 else c
+
+
+def _clock(c: int) -> str:
+    return f"{c // 6000}:{c % 6000 // 100:02d},{c % 100:02d}"
+
+
+def _marks_file(path: Path, spans: list[tuple[int, int]]) -> Path:
+    rows = [f"{n};{_clock(a)};{_clock(b)};cercana;;;secreto" for n, (a, b) in enumerate(spans, start=1)]
+    path.write_text("\n".join(["# marcas de prueba", MARKS_HEADER, *rows]) + "\n", encoding="utf-8")
+    return path
+
+
+def _scene_marks(serve_scene) -> list[tuple[int, int]]:
+    """Una marca corta y el primer punto de la verdad, que acaba después del final de la escena (8–24 s)."""
+    a, b = truth_marks(serve_scene.match)[0]
+    assert 11.0 < a < 24.0 < b  # el punto cae a medias fuera del vídeo
+    return [(901, 1051), (_cents(a), _cents(b))]
+
+
+@pytest.mark.parametrize("points_from", ["rallies", "serves"])
+def test_t305_sc7_marcas_por_la_linea_de_ordenes(serve_scene, tmp_path, points_from):
+    spans = _scene_marks(serve_scene)
+    marks = _marks_file(tmp_path / "mis_marcas_privadas.csv", spans)
+    base = (serve_scene.det, "--calib", serve_scene.calib, "--points-from", points_from, "--out")
+    for name in ("a", "b"):
+        code, _, err = run_cli(*base, tmp_path / name, "--play-marks", marks)
+        assert code == 0, err
+        assert "marcas de juego" not in err  # todas tienen algún fotograma dentro
+    assert run_cli(*base, tmp_path / "sin")[0] == 0
+    files, plain = _files(tmp_path / "a"), _files(tmp_path / "sin")
+    assert files == _files(tmp_path / "b")
+    report, without = json.loads(files["report.json"]), json.loads(plain["report.json"])
+    validate_report(report)
+    intervals = [(a / 100, b / 100) for a, b in spans]
+    cols = read_detection_columns(serve_scene.det, allow_truncated=False, embeddings=False)
+    pp = az.PointsParams() if points_from == "serves" else None
+    chain = az.run_chain(cols, CourtCalibration.load(serve_scene.calib), az.default_params(), points_from, pp,
+                         intervals)
+    assert files["report.json"].decode() == report_json(chain.report)
+
+    truth = truth_play(chain.sm.times, chain.sm.positions, intervals)
+    got = {"inside_s": report["play"]["inside_s"], "outside_s": report["play"]["outside_s"],
+           "players": {p: report["players"][p]["play"] for p in PLAYER_IDS}}
+    assert deviation(got, truth) <= 1e-6
+    assert report["play"]["source"] == "marks" and report["play"]["n_points"] == len(spans)
+    assert any(t["inside"] > 1 and t["outside"] > 1 for t in truth["players"].values())
+
+    assert report["points"] == without["points"] and without["play"]["source"] == points_from
+    if points_from == "serves":  # (c): sin marcas, el juego son los puntos de saques emitidos
+        emitted = [(p["point"]["start"], p["point"]["end"]) for p in without["points"]["points"]]
+        assert emitted and without["play"]["n_points"] == len(emitted)
+        got = {"inside_s": without["play"]["inside_s"], "outside_s": without["play"]["outside_s"],
+               "players": {p: without["players"][p]["play"] for p in PLAYER_IDS}}
+        assert deviation(got, truth_play(chain.sm.times, chain.sm.positions, emitted)) <= 1e-6
+    for section in ("players", "teams"):
+        for key in report[section]:
+            assert report[section][key]["winners_errors"] == without[section][key]["winners_errors"]
+
+    params, base_params = json.loads(files["analyze_params.json"]), json.loads(plain["analyze_params.json"])
+    assert params.pop("play") == {"source": "marks", "sha256": hashlib.sha256(marks.read_bytes()).hexdigest()}
+    assert params == base_params and "play" not in base_params
+    for name, data in files.items():
+        text = data.decode()
+        assert "mis_marcas_privadas" not in text and str(tmp_path) not in text and "secreto" not in text, name
+
+
+def test_t305_sc7_avisa_de_las_marcas_enteras_fuera_sin_tiempos(serve_scene, tmp_path):
+    marks = _marks_file(tmp_path / "m.csv", [_scene_marks(serve_scene)[0], (9001, 9501), (9601, 9901)])
+    code, _, err = run_cli(serve_scene.det, "--calib", serve_scene.calib, "--out", tmp_path / "out", "--play-marks",
+                           marks)
+    assert code == 0, err
+    warning = next(line for line in err.splitlines() if "marcas de juego" in line)
+    assert warning == "AVISO: 2 de 3 marcas de juego no tienen ningún fotograma dentro del vídeo"
+    assert load_report(tmp_path / "out")["play"]["n_points"] == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "needle"),
+    [
+        pytest.param("n;inicio;fin;ganador\n", "cabecera", id="cabecera mala"),
+        pytest.param(MARKS_HEADER + "\n1;0:01;0:02;arriba;;;\n", "ganador", id="fila mala"),
+        pytest.param(MARKS_HEADER + "\n1;0:77;0:80;cercana;;;\n", "inicio", id="tiempo mal escrito"),
+        pytest.param(None, "no se puede leer", id="fichero ausente"),
+        pytest.param(MARKS_HEADER + "\n", "ninguna", id="sólo cabecera"),
+        pytest.param(MARKS_HEADER + "\n1;7:31;7:39;cercana;;;\n", "ninguna", id="todas fuera del vídeo"),
+    ],
+)
+def test_t305_sc7b_marcas_no_validas_no_escriben_nada(tiny, tmp_path, body, needle):
+    marks = tmp_path / "m.csv"
+    if body is not None:
+        marks.write_text(body, encoding="utf-8")
+    out = tmp_path / "out"
+    code, stdout, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", out, "--play-marks", marks)
+    assert code == 2 and needle in err and not out.exists() and stdout == ""
+    message = err.replace(str(tmp_path), "")
+    for value in ("arriba", "0:77", "0:80", "7:31", "7:39", "451"):
+        assert value not in message
+
+
+# ------------------------------------------------------------------------------------------------ T-308: --names
+
+NAMES = ("Ana", "Bea", "Carla", "Dani")
+
+
+@pytest.mark.parametrize(("names", "needle"), [
+    (("Ana", "Bea", "Carla"), "--names"),
+    (("Ana", "Bea", "Carla", "Ana"), "repetido"),
+    (("Ana", "", "Carla", "Dani"), "vacío"),
+    (("Ana", "Be|a", "Carla", "Dani"), "'|'"),
+    (("Ana", "Bea", "Carla", "Da\udcffni"), "sustituto"),  # byte no UTF-8 en la línea de órdenes
+])
+def test_t308_sc12_names_no_validos_no_escriben_nada(tmp_path, names, needle):
+    out = tmp_path / "out"
+    # ni el vídeo ni la calibración existen: los nombres se miran antes de leerlos
+    args = (tmp_path / "no.jsonl", "--calib", tmp_path / "no.json", "--out", out, "--names", *names)
+    if len(names) != 4:
+        with pytest.raises(SystemExit) as e, redirect_stderr(io.StringIO()) as err:
+            cli.main(["analyze", *map(str, args)])
+        assert e.value.code == 2 and needle in err.getvalue()
+    else:
+        code, stdout, err = run_cli(*args)
+        assert code == 2 and stdout == "", err
+        assert err.startswith("error: --names: ") and needle in err, err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(("names", "cause"), [
+    (("Ana", "Bea", "Carla", "Ana"), "nombre 'Ana' repetido (P1 y P4)"),
+    (("Ana", "", "Carla", "Dani"), "nombre de P2 vacío o no es texto ('')"),
+])
+def test_t308_sc12_el_error_de_names_lleva_un_solo_prefijo(tmp_path, names, cause):
+    code, _, err = run_cli(tmp_path / "no.jsonl", "--calib", tmp_path / "no.json", "--out", tmp_path / "out",
+                           "--names", *names)
+    assert code == 2 and err == f"error: --names: {cause}\n"
+
+
+def test_t308_sc12_names_van_al_informe_y_no_a_los_parametros(tiny, tmp_path):
+    plain, named = tmp_path / "plain", tmp_path / "named"
+    assert run_cli(tiny.det, "--calib", tiny.calib, "--out", plain)[0] == 0
+    code, stdout, err = run_cli(tiny.det, "--calib", tiny.calib, "--out", named, "--names", *NAMES)
+    assert code == 0, err
+    assert load_report(named)["names"] == dict(zip(PLAYER_IDS, NAMES, strict=True))
+    assert load_report(plain)["names"] is None
+    md = (named / "report.md").read_text(encoding="utf-8")
+    assert all(n in md for n in NAMES)
+    assert (named / "analyze_params.json").read_bytes() == (plain / "analyze_params.json").read_bytes()
+    assert not any(n in stdout + err for n in NAMES)
+    who = dict(zip(PLAYER_IDS, NAMES, strict=True))
+    prof = player_profiles([MatchInput("m0", (named / "report.json").read_bytes(), who)])
+    assert prof["matches"][0]["report_schema_version"] == "1.3"
+
+
+def test_t308_sc12_la_ayuda_dice_quien_es_cada_nombre():
+    out = io.StringIO()
+    with pytest.raises(SystemExit), redirect_stdout(out):
+        cli.main(["analyze", "--help"])
+    help_text = " ".join(out.getvalue().split())
+    assert "--names P1 P2 P3 P4" in help_text
+    for part in ("primer fotograma con los cuatro localizados", "dos en cada mitad",
+                 "P1 y P2 son los de la mitad cercana", "P3 y P4 los de la lejana", "de izquierda a derecha"):
+        assert part in help_text, part

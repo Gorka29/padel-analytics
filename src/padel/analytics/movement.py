@@ -22,7 +22,13 @@ Método, por jugador y por tramo (nada cruza un corte de tramo):
 
 Límite conocido (movimiento rápido con giros): la ventana de 1,5 s suaviza giros de menos de ~1 s y la puerta se
 cierra en idas y vueltas cortas, así que la distancia puede quedar un 3-8 % por debajo y máx./p95 hasta un 8 % por
-debajo en jugadores muy móviles.
+debajo en jugadores muy móviles. La distancia también puede **pasarse**: hasta +4,83 % dentro de los puntos de los
+partidos 0–9 de `build_match(preserve=True)`, donde los jugadores arrancan y paran en seco (la causa probable, no
+medida, es el ajuste cúbico). Con jugadores reales no está medido.
+
+**Máscara (T-308).** `player_movement(mask=…)` cuenta sólo esos fotogramas. La integral por trapecios es una suma por
+fotograma (cada uno pesa la mitad de sus dos intervalos vecinos, sin salir del tramo): se suman los de la máscara, con
+la velocidad y la puerta calculadas sobre la trayectoria completa, así que máscara + complementaria = partido entero.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from padel.analytics.play_map import check_mask
 from padel.tracking.smoothing import SmoothedTrack
 
 
@@ -151,8 +158,27 @@ def speed_profile(
     return speed, moving, sample
 
 
+def _masked_totals(t: np.ndarray, speed, moving, segments, mask: np.ndarray) -> tuple[float, float, int]:
+    """`(distancia, tiempo, tramos con algún fotograma)` de los fotogramas de `mask`."""
+    dist = time = 0.0
+    n_segments = 0
+    for k0, k1 in segments:
+        inside = mask[k0 : k1 + 1]
+        n_segments += bool(inside.any())
+        if k1 <= k0:
+            continue
+        half = np.diff(t[k0 : k1 + 1]) / 2
+        w = np.zeros(k1 - k0 + 1)
+        w[:-1] += half
+        w[1:] += half
+        g = np.where(moving[k0 : k1 + 1], speed[k0 : k1 + 1], 0.0)
+        dist += float(np.sum((g * w)[inside]))
+        time += float(w[inside].sum())
+    return dist, time, n_segments
+
+
 def player_movement(
-    sm: SmoothedTrack, *, window_s: float = 1.5, speed_order: int = 3, gate_speed: float = 0.3
+    sm: SmoothedTrack, *, window_s: float = 1.5, speed_order: int = 3, gate_speed: float = 0.3, mask=None
 ) -> MovementReport:
     """Estadísticas de movimiento por jugador (distancia, tiempo, velocidad media, máx. y p95).
 
@@ -161,21 +187,33 @@ def player_movement(
     parados y los bordes de tramo (`None` sin muestras); los tramos más cortos que la ventana no dan muestras. Los
     fotogramas ausentes no suman nada (un hueco largo corta el tramo y no se cruza); los interpolados sí cuentan y
     `n_interpolated` dice cuántos hubo. Límite conocido: en movimiento rápido con giros de menos de ~1 s la
-    distancia y las velocidades máximas se subestiman (ver docstring del módulo)."""
+    distancia y las velocidades máximas se subestiman (ver docstring del módulo).
+
+    `mask` (T-308): bool `(N,)`; con ella sólo cuentan esos fotogramas (distancia, tiempo, muestras, tramos tocados e
+    interpolados). `None` = todos."""
     t = np.asarray(sm.times, float)
+    if mask is not None:
+        mask = check_mask(mask, len(t))
     players: dict[str, MovementStats] = {}
     for pid in sm.positions:
         speed, moving, sample = speed_profile(
             sm, pid, window_s=window_s, speed_order=speed_order, gate_speed=gate_speed
         )
         dist = time = 0.0
-        for k0, k1 in sm.segments[pid]:
-            if k1 <= k0:
-                continue
-            g = np.where(moving[k0 : k1 + 1], speed[k0 : k1 + 1], 0.0)
-            tt = t[k0 : k1 + 1]
-            dist += float(np.sum(0.5 * (g[:-1] + g[1:]) * np.diff(tt)))
-            time += float(tt[-1] - tt[0])
+        n_segments = len(sm.segments[pid])
+        interpolated = sm.interpolated[pid]
+        if mask is not None:
+            dist, time, n_segments = _masked_totals(t, speed, moving, sm.segments[pid], mask)
+            sample = sample & mask
+            interpolated = interpolated & mask
+        else:
+            for k0, k1 in sm.segments[pid]:
+                if k1 <= k0:
+                    continue
+                g = np.where(moving[k0 : k1 + 1], speed[k0 : k1 + 1], 0.0)
+                tt = t[k0 : k1 + 1]
+                dist += float(np.sum(0.5 * (g[:-1] + g[1:]) * np.diff(tt)))
+                time += float(tt[-1] - tt[0])
         vals = speed[sample]
         players[pid] = MovementStats(
             distance_m=dist,
@@ -184,7 +222,7 @@ def player_movement(
             max_speed=float(vals.max()) if len(vals) else None,
             p95_speed=float(np.percentile(vals, 95)) if len(vals) else None,
             n_speed_samples=len(vals),
-            n_segments=len(sm.segments[pid]),
-            n_interpolated=int(sm.interpolated[pid].sum()),
+            n_segments=n_segments,
+            n_interpolated=int(interpolated.sum()),
         )
     return MovementReport(window_s, speed_order, gate_speed, players)

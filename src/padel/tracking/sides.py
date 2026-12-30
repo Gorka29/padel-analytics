@@ -1,0 +1,297 @@
+"""El lado de cada compañero como suposición, en un paso POSTERIOR al tracker y a la ropa (T-312, ADR-044). Sólo numpy.
+
+*Lado* es izquierda o derecha vista desde la propia mitad. `review_sides` aprende el de los dos jugadores de cada pareja
+con juego acumulado y supone que lo conservan: si tras una duda (hueco o los dos muy juntos) salen cambiados de forma
+sostenida, intercambia sus dos nombres. No es una prueba de identidad, decide cada pareja sin mirar a la otra y nunca
+intercambia a dos rivales.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import pairwise
+
+import numpy as np
+
+from padel.court import NET_Y
+from padel.tracking.clothing import ClothingDecision, side_changes
+from padel.tracking.players import PlayerTrack
+from padel.types import PLAYER_IDS, TEAMS
+
+SWITCH_S = 22.0  # s: coste de cada cambio de estado en los tramos
+DOUBT_TOL_S = 14.0  # s de evidencia que puede costar llevar un cambio hasta una duda
+NEAR_M = 0.5  # m: con los compañeros más juntos hay duda
+CLEAR_MIN = 0.50  # acuerdo mínimo en ventanas para decir que la pareja tiene lados
+MAX_SEEN = 2  # con tantos cambios no debidos a una duda, «no se sabe»
+RELEARN_S = 75.0  # s netos para aprender un lado nuevo que no llega hasta el final
+REF_S = 12.0  # s netos del tramo de referencia
+GAP_S = 0.3  # s sin ver a uno a partir de los que hay duda
+# s sobre los que se promedia la separación (5 fotogramas a 30 fps). Por debajo de 12 fps en la ventana sólo entra un
+# fotograma y no se promedia nada: uno suelto con un compañero encima del otro cuenta como duda
+NEAR_SMOOTH_S = 1.0 / 6.0
+BLOCK_S = 1.0  # s por bloque de evidencia
+LATERAL_M = 3.0  # m de diferencia lateral que valen evidencia plena
+DT_MAX_S = 0.3  # s: tope de lo que aporta un fotograma
+WINDOW_S = 20.0  # s de las ventanas del acuerdo
+JUMP_M = 1.0  # m: el compañero aparece donde se perdió (o volvió) el que falta
+CROSS_MPS = 6.0  # m/s: velocidad a la que pudieron cruzarse sin verse
+CROSS_SLACK_M = 0.5  # m de margen sobre esa distancia
+
+CONSTANTS = {"switch_s": SWITCH_S, "doubt_tol_s": DOUBT_TOL_S, "near_m": NEAR_M, "clear_min": CLEAR_MIN,
+             "max_seen": MAX_SEEN, "relearn_s": RELEARN_S, "ref_s": REF_S, "gap_s": GAP_S,
+             "near_smooth_s": NEAR_SMOOTH_S, "block_s": BLOCK_S, "lateral_m": LATERAL_M, "dt_max_s": DT_MAX_S,
+             "window_s": WINDOW_S, "jump_m": JUMP_M, "cross_mps": CROSS_MPS, "cross_slack_m": CROSS_SLACK_M}
+
+
+@dataclass
+class SideDecision:
+    """Decisión sobre una pareja. **Ninguna es segura.**
+
+    - `assumed`: nombres intercambiados en `[cut_frame, end_frame)`. Puede ser FALSA. Formas conocidas: la pareja cambió
+      de lado sin que se la viera; la referencia se aprendió con los nombres cambiados y lo que se deshace es su vuelta
+      correcta; una jugada corta al principio del vídeo (desde `REF_S` netos) se aprendió como referencia y, tras una
+      duda, se intercambia todo lo que sigue; el último tramo, que con una duda al empezar sólo necesita unos 11 s netos,
+      es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una duda cerca,
+      antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s).
+    - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
+      que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca (entre dos dudas sale `assumed`).
+    - `unknown`: la pareja no tiene lados claros; nada cambia.
+    - `manual`: cambio indicado por el usuario, desde `cut_frame`.
+    - `blocked`: la corrección contradecía lo que la ropa asegura y se ha descartado entera.
+
+    `cut_frame` y `end_frame` son números de fotograma del vídeo (`end_frame=None`: hasta el final). `evidence_s` son
+    los segundos netos de evidencia del tramo tal como salió de los dos estados, antes de llevar sus cortes a las dudas:
+    no tienen por qué ser los de `[cut_frame, end_frame)` (en `unknown`, los brutos de todo el vídeo; en `manual`,
+    0)."""
+
+    team: str
+    kind: str
+    cut_frame: int
+    end_frame: int | None
+    evidence_s: float
+
+
+def _evidence(times: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> np.ndarray:
+    """Evidencia por fotograma (s): positiva si `a` está a la derecha de `b`, vista desde su mitad."""
+    dt = np.zeros(len(times))
+    if len(times) > 1:
+        dt[1:] = np.minimum(np.diff(times), DT_MAX_S)
+        dt[0] = dt[1]
+    with np.errstate(invalid="ignore"):
+        near = (pa[:, 1] < NET_Y) & (pb[:, 1] < NET_Y)
+        far = (pa[:, 1] >= NET_Y) & (pb[:, 1] >= NET_Y)
+        diff = np.where(near, pa[:, 0] - pb[:, 0], np.where(far, pb[:, 0] - pa[:, 0], 0.0))
+    return np.clip(np.nan_to_num(diff) / LATERAL_M, -1.0, 1.0) * dt
+
+
+def _states(net: np.ndarray) -> np.ndarray:
+    """Programación dinámica de dos estados sobre los bloques: 0 (`a` a la izquierda) paga `+net`, 1 paga `−net`, y
+    cada cambio `SWITCH_S`. En los empates no se cambia."""
+    n = len(net)
+    back = np.zeros((n, 2), int)
+    cost = np.array([net[0], -net[0]])
+    for j in range(1, n):
+        new = np.empty(2)
+        for s in (0, 1):
+            other = 1 - s
+            move = cost[other] + SWITCH_S < cost[s]
+            back[j, s] = other if move else s
+            new[s] = (cost[other] + SWITCH_S if move else cost[s]) + (net[j] if s == 0 else -net[j])
+        cost = new
+    states = np.empty(n, int)
+    states[-1] = int(cost[1] < cost[0])
+    for j in range(n - 1, 0, -1):
+        states[j - 1] = back[j, states[j]]
+    return states
+
+
+def _agreement(net: np.ndarray, gross: np.ndarray) -> float:
+    """Acuerdo en ventanas deslizantes: Σ|neta| / Σ bruta."""
+    width = min(round(WINDOW_S / BLOCK_S), len(net))
+    kernel = np.ones(width)
+    total = float(np.convolve(gross, kernel, mode="valid").sum())
+    return float(np.abs(np.convolve(net, kernel, mode="valid")).sum()) / total if total > 0 else 0.0
+
+
+def _names_could_cross(times: np.ndarray, x: np.ndarray, y: np.ndarray, seen_y: np.ndarray, i0: int,
+                       i1: int) -> bool:
+    """¿Puede el hueco de `x` entre `i0` (última vez) e `i1` (reaparición) explicar un cruce de nombres con `y`?
+    O bien `y` apareció en el sitio donde se perdió `x` o donde vuelve, o bien faltaron los dos y les dio tiempo a
+    cruzarse: `y` pasa más de `GAP_S` sin verse entre dos observaciones seguidas `a < b` (que le falte un fotograma
+    suelto no es faltar) y se llega de `x[i0]` a `y[b]` y de `y[a]` a `x[i1]`."""
+    during = seen_y[np.searchsorted(seen_y, i0) : np.searchsorted(seen_y, i1, side="right")]
+    if len(during) and np.linalg.norm(y[during][:, None, :] - x[[i0, i1]][None], axis=2).min() <= JUMP_M:
+        return True
+    first = max(int(np.searchsorted(seen_y, i0, side="right")) - 1, 0)  # la última en `i0` o antes, si la hay
+    window = seen_y[first : np.searchsorted(seen_y, i1) + 1]  # hasta la primera en `i1` o después, si la hay
+    a, b = window[:-1], window[1:]
+    apart = times[b] - times[a] > GAP_S + 1e-9
+    a, b = a[apart], b[apart]
+    to_b = np.linalg.norm(y[b] - x[i0], axis=1) <= CROSS_MPS * (times[b] - times[i0]) + CROSS_SLACK_M
+    from_a = np.linalg.norm(y[a] - x[i1], axis=1) <= CROSS_MPS * (times[i1] - times[a]) + CROSS_SLACK_M
+    return bool((to_b & from_a).any())
+
+
+def _doubts(times: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> list[int]:
+    """Índices de las dudas de la pareja: la reaparición tras un hueco > `GAP_S` que puede explicar un cruce de nombres
+    (`_names_could_cross`, con cada uno de los dos como el que falta) y el fotograma de mayor cercanía de cada tramo
+    con los dos a < `NEAR_M` (diferencia promediada en `NEAR_SMOOTH_S`)."""
+    found: set[int] = set()
+    for x, y in ((pa, pb), (pb, pa)):
+        seen = np.flatnonzero(np.isfinite(x[:, 0]))
+        seen_y = np.flatnonzero(np.isfinite(y[:, 0]))
+        found.update(int(i1) for i0, i1 in pairwise(seen)
+                     if times[i1] - times[i0] > GAP_S + 1e-9 and _names_could_cross(times, x, y, seen_y, i0, i1))
+    diff = pa - pb
+    ok = np.isfinite(diff).all(axis=1)
+    total = np.vstack([np.zeros((1, 2)), np.cumsum(np.where(ok[:, None], diff, 0.0), axis=0)])
+    count = np.r_[0, np.cumsum(ok)]
+    lo = np.searchsorted(times, times - NEAR_SMOOTH_S / 2 - 1e-9, side="left")
+    hi = np.searchsorted(times, times + NEAR_SMOOTH_S / 2 + 1e-9, side="right")
+    mean = (total[hi] - total[lo]) / np.maximum(count[hi] - count[lo], 1)[:, None]
+    dist = np.where(ok, np.linalg.norm(mean, axis=1), np.inf)
+    edges = np.flatnonzero(np.diff(np.r_[False, dist < NEAR_M, False].astype(int)))
+    found.update(int(a + np.argmin(dist[a:b])) for a, b in zip(edges[::2], edges[1::2], strict=True))
+    return sorted(found)
+
+
+def _attribute(changes: list[int], states: list[int], doubts: list[int], favor: np.ndarray, times: np.ndarray,
+               n: int) -> list[int | None]:
+    """Duda a la que se debe cada cambio de estado, o `None` si se vio. `changes[i]` es el primer fotograma del estado
+    nuevo, `states[i]` el estado que termina ahí y `favor` la suma acumulada de la evidencia a favor del estado 0.
+    Llevar el cambio hasta la duda `d` cuesta la evidencia que hay entre medias a favor del estado que se pisa.
+
+    De izquierda a derecha, y la duda de un cambio va después del corte y del cambio anteriores y antes del cambio
+    siguiente: los cortes salen estrictamente crecientes."""
+    out: list[int | None] = []
+    for i, k in enumerate(changes):
+        lo = 0
+        if i:
+            lo = max(changes[i - 1], changes[i - 1] if out[i - 1] is None else out[i - 1])
+        hi = changes[i + 1] if i + 1 < len(changes) else n
+        sign = 1.0 if states[i] == 0 else -1.0  # a favor del estado anterior
+        best = None
+        for d in doubts:
+            if not lo < d < hi:
+                continue
+            between = favor[k] - favor[d] if d < k else favor[d] - favor[k]
+            cost = sign * between if d < k else -sign * between
+            key = (max(float(cost), 0.0), abs(float(times[d] - times[k])), d)
+            if best is None or key < best:
+                best = key
+        out.append(best[2] if best is not None and best[0] <= DOUBT_TOL_S + 1e-9 else None)
+    return out
+
+
+def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarray, pb: np.ndarray,
+                 manual: list[float]) -> tuple[list[SideDecision], list[tuple[int, int]]]:
+    """Decisiones de una pareja e intervalos `[a, b)` (índices) en los que se intercambian sus nombres."""
+    n = len(times)
+    evidence = _evidence(times, pa, pb)
+    told = []
+    for k in sorted({int(np.searchsorted(times, t)) for t in manual}):  # en el mismo fotograma, una sola vez
+        evidence[k:] *= -1.0
+        told.append(SideDecision(team, "manual", int(frames[k]), None, 0.0))
+
+    ids = np.floor((times - times[0]) / BLOCK_S + 1e-9).astype(int)
+    net = np.bincount(ids, weights=evidence)
+    gross = np.bincount(ids, weights=np.abs(evidence))
+    unknown = [SideDecision(team, "unknown", int(frames[0]), None, float(gross.sum())), *told], []
+    states = _states(net)[ids]
+    changes = [int(k) for k in np.flatnonzero(np.diff(states)) + 1]
+    bounds = [0, *changes, n]
+    runs = [int(states[a]) for a in bounds[:-1]]
+    favor = np.r_[0.0, np.cumsum(-evidence)]  # a favor del estado 0 (`a` a la izquierda)
+
+    def strength(a: int, b: int, state: int) -> float:
+        value = float(favor[b] - favor[a])
+        return value if state == 0 else -value
+
+    reference = next((i for i, s in enumerate(runs) if strength(bounds[i], bounds[i + 1], s) >= REF_S), None)
+    if reference is None or _agreement(net, gross) < CLEAR_MIN:
+        return unknown
+
+    doubts = _doubts(times, pa, pb)
+    due = _attribute(changes, runs, doubts, favor, times, n)  # due[i]: el cambio entre los tramos i e i+1
+    cuts = [0, *(k if d is None else d for k, d in zip(changes, due, strict=True)), n]
+    expected = runs[reference]
+    decisions: list[SideDecision] = []
+    swaps: list[tuple[int, int]] = []
+    for i in range(reference + 1, len(runs)):
+        if runs[i] == expected:
+            continue
+        start, end = due[i - 1], due[i] if i < len(changes) else None
+        to_end = i == len(runs) - 1
+        a, b = cuts[i], cuts[i + 1]
+        net_s = strength(bounds[i], bounds[i + 1], runs[i])
+        if start is not None and (to_end or end is not None):
+            # entre los cortes ya movidos a las dudas tiene que seguir mandando el estado cambiado
+            kind = "assumed" if strength(a, b, runs[i]) > 1e-9 else "play"
+            if kind == "assumed":
+                swaps.append((a, b))
+        elif start is None and (to_end or net_s >= RELEARN_S):
+            kind = "real"
+            expected = runs[i]
+        else:
+            kind = "play"
+        decisions.append(SideDecision(team, kind, int(frames[a]), None if to_end else int(frames[b]), net_s))
+    if sum(d.kind in ("real", "play") for d in decisions) >= MAX_SEEN:
+        return unknown
+    return [*decisions, *told], swaps
+
+
+def _secured(team: str, clothing: list[ClothingDecision]) -> list[tuple[int, int]]:
+    """Intervalos de fotogramas `[desde, hasta]` en los que la ropa asegura a los compañeros de `team`."""
+    out = [(d.cut_frame, d.end_frame) for d in clothing if d.mates[team]]
+    if out and any(d.ref_after_gap for d in clothing):
+        out.append((clothing[0].cut_frame, clothing[0].end_frame))  # contiene la referencia
+    return out
+
+
+def review_sides(track: PlayerTrack, side_change_min_s: float, clothing: list[ClothingDecision] | None = None,
+                 manual: dict[str, list[float]] | None = None) -> tuple[PlayerTrack, list[SideDecision]]:
+    """Revisa por el lado la salida del tracker (o la de `review_clothing`, con sus decisiones en `clothing`). `manual`
+    son los instantes, en segundos del vídeo, en que cada pareja cambió de lado según el usuario.
+
+    Devuelve `(salida, decisiones)`; la entrada no se muta. Sin correcciones, posiciones, cajas y `side_changes` son
+    idénticos a los de entrada. Ninguna decisión es segura: `assumed` y `real` pueden ser falsas (formas conocidas, en
+    `SideDecision`). `side_change_min_s` es el del tracker y sólo se usa si hay correcciones. `ValueError` con una
+    pareja desconocida o un instante no finito o fuera del vídeo."""
+    times = np.asarray(track.times, float)
+    frames = np.asarray(track.frames)
+    manual = manual or {}
+    for team, instants in manual.items():
+        if team not in TEAMS:
+            raise ValueError(f"pareja desconocida: {team!r}")
+        for t in instants:
+            if not (np.isfinite(t) and len(times) and times[0] <= t <= times[-1]):
+                raise ValueError(f"instante de cambio de lado no finito o fuera del vídeo: {t!r}")
+    positions = [track.positions[p].copy() for p in PLAYER_IDS]
+    bboxes = [track.bboxes[p].copy() for p in PLAYER_IDS]
+    decisions: list[SideDecision] = []
+    corrected = False
+    for team, pids in TEAMS.items():
+        if len(times) == 0:
+            break
+        i, j = (PLAYER_IDS.index(p) for p in pids)
+        found, swaps = _review_team(team, times, frames, track.positions[pids[0]], track.positions[pids[1]],
+                                    list(manual.get(team, ())))
+        secured = _secured(team, clothing or [])
+        for a, b in swaps:
+            cut, end = int(frames[a]), None if b == len(times) else int(frames[b])
+            if any(cut <= hi and (end is None or end > lo) for lo, hi in secured):
+                for d in found:
+                    if d.kind == "assumed" and d.cut_frame == cut:
+                        d.kind = "blocked"
+                continue
+            for arrays in (positions, bboxes):
+                first = arrays[i][a:b].copy()
+                arrays[i][a:b] = arrays[j][a:b]
+                arrays[j][a:b] = first
+            corrected = True
+        decisions += found
+    changes = side_changes(track, positions, side_change_min_s) if corrected else list(track.side_changes)
+    out = PlayerTrack(times=track.times, frames=track.frames,
+                      positions=dict(zip(PLAYER_IDS, positions, strict=True)), side_changes=changes,
+                      bboxes=dict(zip(PLAYER_IDS, bboxes, strict=True)))
+    return out, decisions

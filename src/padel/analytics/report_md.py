@@ -2,7 +2,13 @@
 
 `report_markdown` **sólo lee el dict del informe** (nunca los módulos de estadística), así que JSON y Markdown no
 pueden contar historias distintas: cada número de las tablas es el del JSON redondeado a los decimales de
-`DECIMALS`. Números con coma decimal y sin separador de miles; `null` del JSON -> «—» (U+2014).
+`DECIMALS`. Números con coma decimal y sin separador de miles.
+
+**Orden (T-308, T-310).** Avisos; `## Resumen` (una o dos frases de `report_view.summary`); `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`, `## Rallies` y
+`## Winners y errores` (o una sola frase sin pelota); y `## Detalles técnicos`, con las tablas del partido entero, las de
+tiempo por zona y los límites de fiabilidad. Ámbito, avisos, etiquetas y marcas los decide `report_view`. En la parte
+principal un `null` es «Sin dato» con su motivo; en los detalles, «—». Los nombres se escapan y ninguna línea empieza por
+uno.
 
 Rótulos obligatorios (docs/INVARIANTS.md, «Informe de partido»): velocidades de jugador «en el suelo», velocidad
 de la pelota «horizontal media estimada», cobertura «aproximada» con la nota de sobrestimación.
@@ -10,9 +16,11 @@ de la pelota «horizontal media estimada», cobertura «aproximada» con la nota
 
 from __future__ import annotations
 
+from padel.analytics import report_view as rv
 from padel.analytics.report import validate_report
 
 DASH = "—"
+_ESCAPED = "\\`*_[]<>&~#"  # signos de Markdown y HTML: con barra delante se leen tal cual
 
 # Decimales de cada cifra del Markdown (el oráculo de los tests; documentado en docs/architecture/match_report.md)
 DECIMALS: dict[str, int] = {
@@ -29,6 +37,8 @@ DECIMALS: dict[str, int] = {
     "gate_speed": 2,
     "min_dwell_s": 2,
     "zones_s": 1,
+    "play_s": 1,
+    "reliability_limit": 0,
 }
 
 PLAYER_HEADER = (
@@ -57,6 +67,32 @@ ZONES_HEADER = (
     "Mitad lejana: red (s)", "Mitad lejana: transición (s)", "Mitad lejana: fondo (s)",
 )  # fmt: skip
 
+# Mapa de juego (T-305): tiempo sólo de los puntos, plegado en una mitad. Las copia el bloque `<md-constants>` de
+# web/report_player/player.js (lo fija un test).
+ZONES_CAPTION = "Tiempo por mitad y zona del partido entero, con las pausas incluidas."
+PLAY_CAPTION = "Tiempo de juego por zona: sólo cuenta lo que pasa dentro de los puntos, con las dos mitades juntas."
+PLAY_SOURCE_LABELS: dict[str, str] = {  # mismas claves que `play_map.PLAY_SOURCES` (lo fija un test)
+    "rallies": "rallies detectados",
+    "serves": "saques detectados",
+    "marks": "marcas del usuario",
+}
+PLAY_AUTO = rv.PLAY_AUTO
+PLAY_UNAVAILABLE: dict[str, str] = {  # motivo de `missing` de las rutas de juego -> frase completa
+    "player_absent": "No disponible: no se ha localizado al jugador en ningún momento del partido.",
+    "no_ball_events": "No disponible: sin eventos de pelota.",
+    "no_ball_presence": "No disponible: no se sabe en qué momentos se ve la pelota.",
+    "no_sides": "No disponible: no se indicó qué pareja ocupa cada mitad de la pista.",
+    "no_points": "No disponible: no hay ningún punto.",
+    "no_play_position": "No disponible: el jugador no tiene ninguna posición dentro de los puntos.",
+}
+PLAY_HEADER = (
+    "Jugador", "Juego en red (s)", "Juego en transición (s)", "Juego en fondo (s)", "Dentro de los puntos (s)",
+    "Fuera de los puntos (s)",
+)  # fmt: skip
+PLAY_OLD_SCHEMA = (
+    "Mapa de juego no disponible: este informe no trae el tiempo de juego; vuelve a generarlo con padel analyze."
+)
+
 # Winners y errores (T-276). Las copia el bloque `<md-constants>` de web/report_player/player.js (lo fija un test).
 WE_TITLE = "Winners y errores"
 WE_HEADER = ("Jugador o pareja", "Winners", "Errores")
@@ -75,10 +111,31 @@ WE_NOTE_TAIL = (
 )
 WE_UNAVAILABLE: dict[str, str] = {  # motivo de `missing` para /points -> frase completa
     "no_ball_events": "No disponibles: sin eventos de pelota.",
-    "no_ball_presence": "No disponibles: falta la presencia de pelota por fotograma.",
+    "no_ball_presence": "No disponibles: no se sabe en qué momentos se ve la pelota.",
     "no_sides": "No disponibles: no se indicó qué pareja ocupa cada mitad de la pista.",
 }
-WE_SCHEMA_10 = "No disponibles: el informe es de esquema 1.0, anterior a winners y errores."
+WE_SCHEMA_10 = "No disponibles: el informe es de una versión anterior a los winners y errores."
+NO_PRESENCE = "No disponibles: no se sabe en qué momentos se ve la pelota."
+
+# Vista principal (T-308). Las copia el bloque `<md-constants>` de web/report_player/player.js (lo fija un test).
+MAIN_PLAYER_HEADER = ("Jugador", *PLAYER_HEADER[2:])
+MAIN_TEAM_HEADER = ("Pareja", *TEAM_HEADER[2:])
+PLAYERS_NOTE = (
+    "Distancia y velocidades en el suelo, estimadas. Red, transición y fondo: % del tiempo localizado en cada zona."
+)
+TEAMS_NOTE = (
+    "Cobertura aproximada: la zona que ha cubierto la pareja; suele salir algo mayor que la real. Ataque, mixto y "
+    "defensa: % del tiempo con los dos localizados."
+)
+SHOTS_NOTE = (
+    "Velocidad de la pelota: horizontal media estimada entre el golpe y el evento siguiente (bote, pared o golpe); "
+    "no es velocidad de salida ni 3D."
+)
+BLIND_SPOTS = (
+    "No se ven un reparto de tres contra uno, dos compañeros cambiados entre sí ni las dos parejas enteras "
+    "cambiadas: en esos casos los nombres saldrían cambiados sin aviso."
+)
+DETAILS_TITLE = "Detalles técnicos"
 
 
 def _fmt(v, key: str | None = None) -> str:
@@ -105,103 +162,111 @@ def _table(header, rows) -> list[str]:
     return out
 
 
-def _t015_markdown(report: dict) -> str:
-    """Markdown de T-015 / T-268 sin la sección de winners y errores (cuerpo de `report_markdown` de antes)."""
-    meta = report["meta"]
-    prm = meta["params"]
-    lines = [
-        "# Informe del partido",
-        "",
-        (f"Esquema {report['schema_version']} · {meta['n_frames']} fotogramas · "
-        f"{_fmt(meta['duration_s'], 'duration_s')} s · {_fmt(meta['fps'], 'fps')} fps"),
-        "",
-        "## Jugadores",
-        "",
-    ]
+def escape_name(name: str) -> str:
+    """El nombre con barra invertida delante de cada signo de Markdown o HTML: se lee tal cual."""
+    return "".join("\\" + c if c in _ESCAPED else c for c in name)
+
+
+def _tag(view: rv.View, key: str) -> str:
+    """Etiqueta de un jugador o una pareja, con su marca."""
+    return view.labels[key] + (f" ({rv.UNRELIABLE})" if key in view.marked else "")
+
+
+class _Missing:
+    """Celdas de la vista principal: «Sin dato» y, aparte, una línea por jugador o pareja y motivo."""
+
+    def __init__(self, view: rv.View, phrases: dict[str, str]):
+        self.view, self.phrases, self.lines = view, phrases, []
+
+    def note(self, who: str, reason: str) -> str:
+        if reason not in self.phrases:
+            raise ValueError(f"vista principal: motivo {reason!r} sin frase")
+        line = f"{rv.NO_DATA} de {self.view.labels[who]}: {self.phrases[reason]}."
+        if line not in self.lines:
+            self.lines.append(line)
+        return rv.NO_DATA
+
+    def cell(self, report: dict, who: str, path: tuple[str, ...], key: str | None) -> str:
+        value, reason = rv.lookup(report, path)
+        return self.note(who, reason) if reason is not None else _fmt(value, key)
+
+    def block(self) -> list[str]:
+        return [*self.lines, ""] if self.lines else []
+
+
+def _main_players(report: dict, view: rv.View) -> list[str]:
+    missing = _Missing(view, rv.NO_DATA_PHRASES)
     rows = []
-    for pid, p in report["players"].items():
-        mv = p["movement"]
-        zp = p["zone_pct"]
-        rows.append([
-            pid, p["team"],
-            _fmt(_get(mv, "distance_m"), "distance_m"),
-            _fmt(_get(mv, "mean_speed"), "mean_speed"),
-            _fmt(_get(mv, "max_speed"), "max_speed"),
-            _fmt(_get(zp, "net"), "zone_pct"),
-            _fmt(_get(zp, "transition"), "zone_pct"),
-            _fmt(_get(zp, "defense"), "zone_pct"),
-        ])  # fmt: skip
-    lines += _table(PLAYER_HEADER, rows)
-    lines += [
-        "",
-        ("Velocidades de jugador: horizontales en el suelo, estimadas del punto de apoyo suavizado; la distancia y la "
-        f"máxima no cuentan los desplazamientos más lentos que {_fmt(prm['movement']['gate_speed'], 'gate_speed')} "
-        "m/s (puerta de parada). Red / transición / fondo: % del tiempo con posición."),
-        "",
-        "## Parejas",
-        "",
-    ]
+    for pid in report["players"]:
+        movement, zones = rv.player_paths(view.scope, pid)
+        rows.append([_tag(view, pid)]
+                    + [missing.cell(report, pid, (*movement, k), k)
+                       for k in ("distance_m", "mean_speed", "max_speed")]
+                    + [missing.cell(report, pid, (*zones, z), "zone_pct")
+                       for z in ("net", "transition", "defense")])  # fmt: skip
+    return ["## Jugadores", "", *_table(MAIN_PLAYER_HEADER, rows), "", *missing.block(), PLAYERS_NOTE, ""]
+
+
+def _main_teams(report: dict, view: rv.View) -> list[str]:
+    missing = _Missing(view, rv.TEAM_NO_DATA_PHRASES)
     rows = []
-    for tid, t in report["teams"].items():
-        pa, po = t["partners"], t["positioning"]
+    for tid in report["teams"]:
+        if view.mixed:
+            rows.append([_tag(view, tid)] + [rv.NOT_RELIABLE] * (len(MAIN_TEAM_HEADER) - 1))
+            continue
+        partners, positioning = rv.team_paths(view.scope, tid)
+        n_transitions, reason = rv.transition_count(report, positioning)
         rows.append([
-            tid, ", ".join(t["players"]),
-            _fmt(_get(pa, "separation", "mean_m"), "separation_mean_m"),
-            _fmt(_get(pa, "area_m2"), "area_m2"),
-            _fmt(_get(po, "pct", "attack"), "positioning_pct"),
-            _fmt(_get(po, "pct", "mixed"), "positioning_pct"),
-            _fmt(_get(po, "pct", "defense"), "positioning_pct"),
-            DASH if po is None else str(len(po["transitions"])),
+            _tag(view, tid),
+            missing.cell(report, tid, (*partners, "separation", "mean_m"), "separation_mean_m"),
+            missing.cell(report, tid, (*partners, "area_m2"), "area_m2"),
+            *[missing.cell(report, tid, (*positioning, "pct", s), "positioning_pct")
+              for s in ("attack", "mixed", "defense")],
+            missing.note(tid, reason) if reason is not None else str(n_transitions),
         ])  # fmt: skip
-    lines += _table(TEAM_HEADER, rows)
-    note = ""
-    if prm["partners"]["area_bias"] == "overestimate":
-        note = (
-            "Cobertura aproximada: área del casco convexo de las posiciones de los dos compañeros; con ruido de "
-            "detección se sobrestima (sesgo de un solo signo). "
-        )
-    lines += [
-        "",
-        note + "Ataque / mixto / defensa: % del tiempo con dato de los dos. Una transición exige que el estado "
-        f"nuevo dure al menos {_fmt(prm['positioning']['min_dwell_s'], 'min_dwell_s')} s; un estado de duración "
-        "parecida puede contar o no según el ruido.",
-        "",
-        "## Golpes",
-        "",
-    ]
+    out = ["## Parejas", "", *_table(MAIN_TEAM_HEADER, rows), "", *missing.block(), TEAMS_NOTE]
+    if report["schema_version"] in rv.OLD_LISTS or report["names"] is None:
+        members = [f"{tid}: {' y '.join(t['players'])}." for tid, t in report["teams"].items()]
+        out += ["", " ".join(members)]
+    return [*out, ""]
+
+
+def _ball(report: dict, view: rv.View) -> list[str]:
+    """`## Golpes`, `## Rallies` y `## Winners y errores`, o la frase de que no hay pelota."""
     ball = report["ball"]
     if ball["shots"] is None:
-        lines += ["Sin eventos de pelota: golpes y rallies no disponibles."]
-        return "\n".join(lines) + "\n"
+        return [rv.BALL_NONE, ""]
+    missing = _Missing(view, rv.NO_DATA_PHRASES)
     rows = []
     for pid, p in report["players"].items():
         s = p["shots"]
-        rows.append([
-            pid,
-            DASH if s is None else str(s["n_shots"]),
-            DASH if s is None else str(s["n_with_speed"]),
-            _fmt(_get(s, "mean_speed_kmh"), "speed_kmh"),
-            _fmt(_get(s, "max_speed_kmh"), "speed_kmh"),
-        ])  # fmt: skip
-    lines += _table(SHOT_HEADER, rows)
-    lines += [
+        base = ("players", pid, "shots")
+        rows.append([_tag(view, pid)]
+                    + [missing.cell(report, pid, (*base, k), "speed_kmh")
+                       for k in ("n_shots", "n_with_speed", "mean_speed_kmh", "max_speed_kmh")]
+                    if s is not None else [_tag(view, pid)] + [missing.cell(report, pid, base, None)] * 4)
+    out = [
+        "## Golpes",
         "",
-        (f"Golpes sin asignar: {ball['shots']['n_unassigned']} de {ball['shots']['n_hits']}. Velocidad de la pelota: "
-        "horizontal media estimada entre el golpe y el evento siguiente (bote, pared o golpe); no es velocidad de "
-        "salida ni 3D."),
+        *([view.ball_note, ""] if view.ball_note else []),
+        *_table(SHOT_HEADER, rows),
+        "",
+        *missing.block(),
+        f"Golpes sin asignar: {ball['shots']['n_unassigned']} de {ball['shots']['n_hits']}. {SHOTS_NOTE}",
         "",
         "## Rallies",
         "",
     ]
     if ball["rallies"] is None:
-        lines += ["No disponibles: falta la presencia de pelota por fotograma."]
+        out.append(NO_PRESENCE)
     else:
-        lines += _table(RALLY_HEADER, [[str(len(ball["rallies"]["rallies"]))]])
-    return "\n".join(lines) + "\n"
+        out += _table(RALLY_HEADER, [[str(len(ball["rallies"]["rallies"]))]])
+    return out + _we_section(report, view).rstrip("\n").split("\n") + [""]
 
 
-def _we_section(report: dict) -> str:
+def _we_section(report: dict, view: rv.View | None = None) -> str:
     """Sección «Winners y errores» (T-276): copia de las cifras del JSON, sin totales ni restas."""
+    view = view or rv.view(report, escape_name)
     head = f"\n## {WE_TITLE}\n\n"
     if report["schema_version"] == "1.0":
         return head + WE_SCHEMA_10 + "\n"
@@ -212,37 +277,186 @@ def _we_section(report: dict) -> str:
             raise ValueError(f"/points: motivo {reason!r} sin frase")
         return head + WE_UNAVAILABLE[reason] + "\n"
 
-    def cells(we) -> list[str]:
-        return [DASH, DASH] if we is None else [str(we["winners"]), str(we["errors"])]
+    missing = {"players": _Missing(view, rv.NO_DATA_PHRASES), "teams": _Missing(view, rv.TEAM_NO_DATA_PHRASES)}
 
-    rows = [[pid, *cells(p["winners_errors"])] for pid, p in report["players"].items()]
-    rows += [[tid, *cells(t["winners_errors"])] for tid, t in report["teams"].items()]
+    def cells(group: str, key: str) -> list[str]:
+        we = report[group][key]["winners_errors"]
+        if we is None:
+            _, reason = rv.lookup(report, (group, key, "winners_errors"))
+            return [missing[group].note(key, reason)] * 2
+        return [str(we["winners"]), str(we["errors"])]
+
+    rows = [[_tag(view, pid), *cells("players", pid)] for pid in report["players"]]
+    rows += [[_tag(view, tid), *([rv.NOT_RELIABLE] * 2 if view.mixed else cells("teams", tid))]
+             for tid in report["teams"]]
     reasons = [f"{label} {pts['unattributed'][key]}" for key, label in UNATTRIBUTED_LABELS.items()
                if pts["unattributed"][key] > 0]
     note = (f"Puntos detectados: {pts['n_points']}; atribuidos a un jugador: {pts['n_attributed']}; sin atribuir "
             f"por motivo: {', '.join(reasons) if reasons else 'ninguno'}. {WE_NOTE_TAIL}")
-    return head + "\n".join(_table(WE_HEADER, rows)) + "\n\n" + note + "\n"
+    lines = [*([view.winners_note, ""] if view.winners_note else []), *_table(WE_HEADER, rows), "",
+             *missing["players"].lines, *missing["teams"].lines]
+    if lines[-1]:
+        lines.append("")
+    return head + "\n".join(lines) + "\n" + note + "\n"
 
 
-def _zones_table(report: dict) -> list[str]:
+def _whole_players(report: dict, view: rv.View) -> list[str]:
+    rows = []
+    for pid, p in report["players"].items():
+        mv = p["movement"]
+        zp = p["zone_pct"]
+        rows.append([
+            _tag(view, pid), view.labels[p["team"]],
+            _fmt(_get(mv, "distance_m"), "distance_m"),
+            _fmt(_get(mv, "mean_speed"), "mean_speed"),
+            _fmt(_get(mv, "max_speed"), "max_speed"),
+            _fmt(_get(zp, "net"), "zone_pct"),
+            _fmt(_get(zp, "transition"), "zone_pct"),
+            _fmt(_get(zp, "defense"), "zone_pct"),
+        ])  # fmt: skip
+    gate = _fmt(report["meta"]["params"]["movement"]["gate_speed"], "gate_speed")
+    return [
+        "### Jugadores, partido entero",
+        "",
+        *_table(PLAYER_HEADER, rows),
+        "",
+        ("Velocidades de jugador: horizontales en el suelo, estimadas del punto de apoyo suavizado; la distancia y la "
+         f"máxima no cuentan los desplazamientos más lentos que {gate} m/s (puerta de parada). Red / transición / "
+         "fondo: % del tiempo con posición."),
+        "",
+    ]
+
+
+def _whole_teams(report: dict, view: rv.View) -> list[str]:
+    prm = report["meta"]["params"]
+    rows = []
+    for tid, t in report["teams"].items():
+        pa, po = t["partners"], t["positioning"]
+        if view.mixed:
+            figures = [rv.NOT_RELIABLE] * (len(TEAM_HEADER) - 2)
+        else:
+            figures = [
+                _fmt(_get(pa, "separation", "mean_m"), "separation_mean_m"),
+                _fmt(_get(pa, "area_m2"), "area_m2"),
+                _fmt(_get(po, "pct", "attack"), "positioning_pct"),
+                _fmt(_get(po, "pct", "mixed"), "positioning_pct"),
+                _fmt(_get(po, "pct", "defense"), "positioning_pct"),
+                DASH if po is None or all(v is None for v in po["pct"].values()) else str(len(po["transitions"])),
+            ]
+        rows.append([_tag(view, tid), ", ".join(view.labels[p] for p in t["players"]), *figures])
+    note = ""
+    if prm["partners"]["area_bias"] == "overestimate":
+        note = (
+            "Cobertura aproximada: área del casco convexo de las posiciones de los dos compañeros; con ruido de "
+            "detección se sobrestima (sesgo de un solo signo). "
+        )
+    return [
+        "### Parejas, partido entero",
+        "",
+        *_table(TEAM_HEADER, rows),
+        "",
+        note + "Ataque / mixto / defensa: % del tiempo con dato de los dos. Una transición exige que el estado "
+        f"nuevo dure al menos {_fmt(prm['positioning']['min_dwell_s'], 'min_dwell_s')} s; un estado de duración "
+        "parecida puede contar o no según el ruido.",
+        "",
+    ]
+
+
+def _zones_table(report: dict, view: rv.View) -> list[str]:
     """Tabla de tiempos por mitad y zona (T-284): una fila por jugador, «—» si no tiene `occupancy`."""
     rows = []
     for pid, p in report["players"].items():
         occ = p["occupancy"]
-        rows.append([pid] + [_fmt(_get(occ, "zones_s", s, z), "zones_s") for s, z in ZONES_KEYS])
+        rows.append([_tag(view, pid)] + [_fmt(_get(occ, "zones_s", s, z), "zones_s") for s, z in ZONES_KEYS])
     return _table(ZONES_HEADER, rows)
 
 
-def _with_zones(base: str, table: list[str]) -> str:
-    """Inserta la tabla (y una línea vacía) justo antes de la línea `## Parejas` de `base`."""
-    lines = base.split("\n")
-    idx = [i for i, ln in enumerate(lines) if ln == "## Parejas"]
-    if len(idx) != 1:
-        raise ValueError(f"se esperaba una sola línea '## Parejas' y hay {len(idx)}")
-    return "\n".join(lines[:idx[0]] + table + [""] + lines[idx[0]:])
+def _missing_reason(report: dict, path: str) -> str | None:
+    return next((e["reason"] for e in report["missing"] if e["path"] == path), None)
+
+
+def _play_phrase(reason: str) -> str:
+    if reason not in PLAY_UNAVAILABLE:
+        raise ValueError(f"mapa de juego: motivo {reason!r} sin frase")
+    return PLAY_UNAVAILABLE[reason]
+
+
+def play_note(report: dict) -> str:
+    """Párrafo que encabeza el tiempo de juego (T-305): de dónde salen los puntos y cuánto vídeo cubren, o por qué
+    no hay; en un informe 1.0 o 1.1, que hay que volver a generarlo."""
+    if report["schema_version"] in ("1.0", "1.1"):
+        return PLAY_OLD_SCHEMA
+    play = report["play"]
+    origin = f"Origen de los puntos: {PLAY_SOURCE_LABELS[play['source']]}."
+    auto = [] if play["source"] == "marks" else [PLAY_AUTO]
+    if play["n_points"] is None:
+        return " ".join([_play_phrase(_missing_reason(report, "/play/n_points")), origin, *auto])
+    figures = (f"Puntos: {play['n_points']}; segundos de vídeo dentro de los puntos: "
+               f"{_fmt(play['inside_s'], 'play_s')}; fuera: {_fmt(play['outside_s'], 'play_s')}.")
+    return " ".join([PLAY_CAPTION, origin, figures, *auto])
+
+
+def _play_block(report: dict, view: rv.View) -> list[str]:
+    """Nota de juego, tabla por jugador y una línea por jugador sin mapa (sólo la nota si no hay puntos)."""
+    out = [play_note(report)]
+    if report["schema_version"] in ("1.0", "1.1") or report["play"]["n_points"] is None:
+        return out
+    rows, lines = [], []
+    for pid, p in report["players"].items():
+        play = p["play"]
+        zones = _get(play, "map", "zones_s")
+        rows.append([_tag(view, pid)]
+                    + [_fmt(_get(zones, z), "play_s") for z in ("net", "transition", "defense")]
+                    + [_fmt(_get(play, k), "play_s") for k in ("inside_s", "outside_s")])
+        if zones is None:
+            path = f"/players/{pid}/play" + ("" if play is None else "/map")
+            lines.append(f"- {view.labels[pid]}: {_play_phrase(_missing_reason(report, path))}")
+    out += ["", *_table(PLAY_HEADER, rows)]
+    return out + (["", *lines] if lines else [])
+
+
+def reliability_note(report: dict) -> str:
+    """Los límites de fiabilidad con los que se ha medido (`meta.params.reliability`) y lo que no se ve."""
+    prm = report["meta"]["params"]["reliability"]
+    run, mixed, lost = (_fmt(prm[k], "reliability_limit") for k in ("mixed_run_s", "mixed_pct", "no_position_pct"))
+    return (f"Se avisa si las parejas salen mezcladas más del {mixed} % del tiempo, contando rachas de {run} s o más, "
+            f"o si no se sabe dónde está un jugador más del {lost} % del tiempo. {BLIND_SPOTS}")
+
+
+def _details(report: dict, view: rv.View) -> list[str]:
+    meta = report["meta"]
+    out = [
+        f"## {DETAILS_TITLE}",
+        "",
+        (f"Esquema {report['schema_version']} · {meta['n_frames']} fotogramas · "
+         f"{_fmt(meta['duration_s'], 'duration_s')} s · {_fmt(meta['fps'], 'fps')} fps"),
+        "",
+        *_whole_players(report, view),
+        *_whole_teams(report, view),
+        "### Tiempo por mitad y zona",
+        "",
+        ZONES_CAPTION,
+        "",
+        *_zones_table(report, view),
+        "",
+        "### Tiempo de juego",
+        "",
+        *_play_block(report, view),
+    ]
+    if report["schema_version"] not in rv.OLD_LISTS:
+        out += ["", "### Fiabilidad", "", reliability_note(report)]
+    return out
 
 
 def report_markdown(report: dict) -> str:
     """Markdown del informe (valida antes de generar). Estructura y columnas: docs/architecture/match_report.md."""
     validate_report(report)
-    return _with_zones(_t015_markdown(report), _zones_table(report)) + _we_section(report)
+    view = rv.view(report, escape_name)
+    lines = ["# Informe del partido", ""]
+    for warning in view.warnings:
+        lines += [warning, ""]
+    lines += [f"## {rv.SUMMARY_TITLE}", ""]
+    for sentence in rv.summary(report, view, _fmt):
+        lines += [sentence, ""]
+    lines += _main_players(report, view) + _main_teams(report, view) + _ball(report, view) + _details(report, view)
+    return "\n".join(lines) + "\n"

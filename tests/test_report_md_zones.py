@@ -1,11 +1,12 @@
-"""T-284: tabla de tiempos por mitad y zona en el resumen Markdown (`report_markdown`, sección «Jugadores»).
+"""T-284: tabla de tiempos por mitad y zona en el resumen Markdown (`report_markdown`, sección «Detalles técnicos»).
 
 Oráculo: `zones_s` del JSON de los informes de `report_scenarios` y de `sc3_reports`, formateado aquí con `f"{v:.1f}"`
-(independiente de `report_md`). Los tests no llaman a `_zones_table` ni a `_with_zones`.
+(independiente de `report_md`). Los tests no llaman a `_zones_table`.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 from itertools import product
 
@@ -17,10 +18,9 @@ from padel import court
 from padel.analytics import heatmap
 from padel.analytics.report_md import (
     DECIMALS,
+    ZONES_CAPTION,
     ZONES_HEADER,
     ZONES_KEYS,
-    _t015_markdown,
-    _we_section,
     report_markdown,
 )
 
@@ -40,7 +40,7 @@ def zones_block(md: str) -> tuple[int, list[str]]:
 
 
 def rows_of(block: list[str]) -> list[list[str]]:
-    return [[c.strip() for c in ln.strip("|").split("|")] for ln in block[2:]]
+    return [[c.strip().removesuffix(" (Poco fiable)") for c in ln.strip("|").split("|")] for ln in block[2:]]
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -81,7 +81,7 @@ def test_sc2_absent_player_dashes(name):
 
 
 # --------------------------------------------------------------------------------------------------------------
-# SC2b: lo demás no cambia, bloque justo antes de «## Parejas»
+# SC2b: el bloque está en su sitio y sólo él copia `zones_s` (T-308: dentro de «Detalles técnicos»)
 # --------------------------------------------------------------------------------------------------------------
 
 
@@ -93,17 +93,23 @@ def _all_reports() -> dict[str, dict]:
 
 @pytest.mark.parametrize("name", [*REPORT_NAMES, *WE_REPORT_NAMES, "t015-sc1", "t015-sc2", "t015-sc5i",
                                   "t015-sc5ii", "t015-sc5iii", "t015-sc5iv", "t015-sc5v", "t015-sc5vi"])
-def test_sc2b_only_the_block_is_new(name):
+def test_sc2b_the_block_is_in_its_place_and_nothing_else_copies_zones_s(name):
     r = _all_reports()[name]
     md = report_markdown(r)
     i, _ = zones_block(md)
     assert md.count(HEADER_LINE) == 1
     lines = md.split("\n")
-    assert lines[i + 6] == "" and lines[i + 7] == "## Parejas"
-    # tras la nota de jugadores y una línea vacía
-    assert lines[i - 1] == "" and lines[i - 2].startswith("Velocidades de jugador:") and lines[i - 3] == ""
-    rest = "\n".join(lines[:i] + lines[i + 7:])
-    assert rest == _t015_markdown(r) + _we_section(r)
+    assert lines[i - 4] == "### Tiempo por mitad y zona" and lines[i - 3] == ""
+    assert lines[i - 2] == ZONES_CAPTION and lines[i - 1] == ""
+    assert lines[i + 6] == "" and lines[i + 7] == "### Tiempo de juego"
+    assert lines.index("## Detalles técnicos") < i
+    other = copy.deepcopy(r)
+    for p in other["players"].values():
+        for side in (p["occupancy"] or {}).get("zones_s", {}).values():
+            for zone in side:
+                side[zone] += 1000.0
+    changed = [k for k, (a, b) in enumerate(zip(lines, report_markdown(other).split("\n"), strict=True)) if a != b]
+    assert set(changed) <= set(range(i + 2, i + 6))
 
 
 def test_sc2b_the_19_reports_are_all_covered():

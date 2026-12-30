@@ -226,14 +226,18 @@ def _rel(p: Path) -> str:
 
 def run_score(data: Path, out: Path, manifests: Path, specs: Path, datasets_json: Path, *, levels: tuple[str, ...],
               clips: tuple[str, ...] = CLIPS, n_boot: int = stats.N_BOOTSTRAP, day: date | None = None,
-              repo: Path | None = None, bytetrack: bool = True, swap_geo: bool | None = None) -> list[Path]:
+              repo: Path | None = None, bytetrack: bool = True, swap_geo: bool | None = None,
+              team_fix: bool = False) -> list[Path]:
     """`swap_geo` (T-259): None = tracker por defecto (fila `padel-tracker`); True/False = brazo explícito, con
-    `tracker_kw = {"swap_geo": ...}` y el modelo `padel-tracker[swap_geo=on|off]`."""
+    `tracker_kw = {"swap_geo": ...}` y el modelo `padel-tracker[swap_geo=on|off]`. `team_fix` (T-306): fila
+    `padel-tracker[team_fix=on]`."""
     est = estimated_b_y(datasets_json)
     paths: list[Path] = []
     seeds = {"simdet": simdet.SEED, "bootstrap": tracking.BOOTSTRAP_SEED}
     kw = None if swap_geo is None else {"swap_geo": swap_geo}
-    model = b02.model_ours(swap_geo)
+    if team_fix:
+        kw = {"team_fix": True}
+    model = b02.model_ours(swap_geo, team_fix)
     env, host, git, missing = envm.capture("mac", repo or ROOT, envm.DEFAULT_PROBES, seeds)
     for c in clips:
         clip = load(data, c)
@@ -556,8 +560,12 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--n-boot", type=int, default=stats.N_BOOTSTRAP)
             s.add_argument("--day", default=None)
             s.add_argument("--no-bytetrack", action="store_true")
-            s.add_argument("--swap-geo", choices=("on", "off"), default=None,
-                           help="brazo explícito de la corrección geométrica (T-259); sin él, el tracker por defecto")
+            arms = s.add_mutually_exclusive_group()
+            arms.add_argument("--swap-geo", choices=("on", "off"), default=None,
+                              help="brazo explícito de la corrección geométrica (T-259); sin él, el tracker por defecto")
+            arms.add_argument("--team-fix", choices=("on",), default=None,
+                              help="deshacer la mezcla de parejas encendida (T-306); usar con --out fuera de "
+                                   "benchmarks/results/")
     a = ap.parse_args(argv)
     if a.cmd == "prepare":
         return cmd_prepare(a.data, a.datasets_json)
@@ -580,7 +588,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for p in run_score(a.data, a.out, a.manifests, a.specs, a.datasets_json, levels=levels, clips=clips,
                            n_boot=a.n_boot, day=day, bytetrack=not a.no_bytetrack,
-                           swap_geo=None if a.swap_geo is None else a.swap_geo == "on"):
+                           swap_geo=None if a.swap_geo is None else a.swap_geo == "on",
+                           team_fix=a.team_fix == "on"):
             print(p)
     except (manm.SpecError, OSError, ValueError, gi.NoSeedError) as e:
         print(f"error: {e}", file=sys.stderr)
