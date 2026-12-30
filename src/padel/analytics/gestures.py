@@ -1,18 +1,57 @@
 """Jugadas destacadas por gesto: brazos en V sostenidos (T-279).
 
-Entrada en columnas (`People`): una fila por persona y fotograma, sin identidad. Sólo `numpy` y módulos del núcleo.
+Reglas geométricas sobre los keypoints COCO-17 de cada persona, sin modelo. Entrada en columnas (`People`): una fila
+por persona y fotograma, sin identidad. Pasos:
+
+1. Enlazar las filas de la misma persona entre fotogramas por el punto medio de la base de la caja. Esas filas no son
+   P1–P4 ni se publican; no dependen del orden de la lista ni del tracker.
+2. Medir: subida de cada muñeca respecto a su hombro, torso, y separación horizontal de muñecas y de hombros, con
+   mediana en ±`window_s`; con menos de `min_samples` de alguna, el fotograma es desconocido (ni V ni lo contrario).
+3. Hay V si la subida media y la peor superan una fracción del torso y las muñecas se abren más que los hombros.
+4. Una racha la cierra un fotograma contrario o más de `max_unknown_s` de desconocido; vale si dura `min_duration_s`.
+5. Fuera de la pista no es un gesto. El jugador es informativo y sale del tracker sólo con mayoría clara.
+
+`attribute_gestures` marca el último punto de T-022 acabado antes del gesto. Límites: una celebración en V de 3 s es
+indistinguible del gesto, de perfil la V se cierra y los umbrales están ajustados sólo en simulación (T-280). Sólo
+`numpy` y módulos del núcleo.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 
-from padel.types import FrameDetections
+from padel.court import CourtCalibration, in_court
+from padel.tracking.players import PlayerTrack, ground_position
+from padel.types import FrameDetections, PlayerDetection
 
 N_KEYPOINTS = 17
+NO_DATA_REASONS = ("no_frames", "no_keypoints", "no_usable_arms", "no_points")
+
+
+@dataclass(frozen=True)
+class GestureParams:
+    """Umbrales del detector. Tiempos en s; subidas en torsos y separación en anchos de hombros.
+
+    Los cuatro primeros se ajustan en los partidos simulados 10–19 (`scripts/experiments/gestures_eval.py tune`)."""
+
+    mean_up: float = 0.4  # subida media de las dos muñecas
+    min_up: float = 0.15  # subida de la peor
+    spread: float = 1.8  # separación de muñecas / separación de hombros
+    min_duration_s: float = 1.6
+    min_conf: float = 0.5
+    window_s: float = 0.28  # semiancho de la mediana
+    min_samples: int = 3
+    max_unknown_s: float = 0.8
+    court_margin_m: float = 0.3
+    link_gate: float = 0.2  # distancia admitida entre fotogramas, en alturas de caja …
+    link_speed: float = 3.0  # … más esto por segundo transcurrido
+    link_max_gap_s: float = 0.5
+    vote_share: float = 0.6  # fracción de los votos para nombrar al jugador
+    vote_coverage: float = 0.5  # fotogramas de la racha con voto
 
 
 @dataclass
@@ -38,3 +77,207 @@ def people_from_frames(frames: Sequence[FrameDetections]) -> People:
             kps.append(kp if kp is not None and len(kp) == N_KEYPOINTS else empty)
     return People(t, np.array(frame, int), np.array(boxes, float).reshape(-1, 4),
                   np.array(kps, float).reshape(-1, N_KEYPOINTS, 3))
+
+
+@dataclass(frozen=True)
+class Gesture:
+    """Un gesto detectado: primer y último instante con V, posición en el suelo (m) y jugador (None si no se sabe)."""
+
+    start: float
+    end: float
+    xy: tuple[float, float]
+    player: str | None
+
+
+@dataclass(frozen=True)
+class GestureResult:
+    """Con `status="no_data"` todo lo medido es None, nunca 0 ni lista vacía."""
+
+    status: str  # "ok" | "no_data"
+    reason: str | None  # de `NO_DATA_REASONS`
+    params: GestureParams
+    gestures: tuple[Gesture, ...] | None
+    n_outside: int | None  # rachas en V de alguien fuera de la pista
+    n_no_position: int | None  # rachas sin ningún punto de apoyo fiable
+    measurable_s: float | None  # segundos con alguna persona medible
+
+
+@dataclass
+class Arms:
+    """Medidas suavizadas, con las filas ordenadas por persona enlazada e instante."""
+
+    rows: np.ndarray  # índice en `People` de cada fila ordenada
+    track: np.ndarray
+    t: np.ndarray
+    values: np.ndarray  # (M, 5): subida izquierda, subida derecha, torso, sep. muñecas, sep. hombros (px)
+    known: np.ndarray  # (M,) medible
+    period: float  # s por fotograma
+    has_keypoints: bool
+
+
+def _link(people: People, params: GestureParams) -> np.ndarray:
+    """Número de persona enlazada de cada fila."""
+    n = len(people.t)
+    bounds = np.searchsorted(people.frame, np.arange(n + 1)).tolist()
+    box = [tuple(b) for b in people.bbox.tolist()]
+    foot = [((x1 + x2) / 2.0, y2, max(y2 - y1, 1.0)) for x1, y1, x2, y2 in box]
+    out = np.zeros(len(box), int)
+    active: list[tuple[int, float, int]] = []  # (persona, instante, fila)
+    n_tracks = 0
+    for i, now in enumerate(people.t.tolist()):
+        rows = sorted(range(bounds[i], bounds[i + 1]), key=box.__getitem__)
+        if any(box[a] == box[b] for a, b in pairwise(rows)):  # cajas idénticas: desempata el contenido
+            rows.sort(key=lambda r: (box[r], people.keypoints[r].tobytes()))
+        active = [a for a in active if now - a[1] <= params.link_max_gap_s + 1e-9]
+        pairs = []
+        for k, r in enumerate(rows):
+            u, v, h = foot[r]
+            for j, (_, seen, last) in enumerate(active):
+                lu, lv, lh = foot[last]
+                d = ((u - lu) ** 2 + (v - lv) ** 2) ** 0.5 * 2.0 / (h + lh)
+                if d <= params.link_gate + params.link_speed * (now - seen):
+                    pairs.append((d, box[r], box[last], k, j))
+        pairs.sort()
+        used_rows: set[int] = set()
+        used_tracks: set[int] = set()
+        for *_, k, j in pairs:
+            if k not in used_rows and j not in used_tracks:
+                used_rows.add(k)
+                used_tracks.add(j)
+                tid = active[j][0]
+                out[rows[k]] = tid
+                active[j] = (tid, now, rows[k])
+        for k, r in enumerate(rows):
+            if k not in used_rows:
+                out[r] = n_tracks
+                active.append((n_tracks, now, r))
+                n_tracks += 1
+    return out
+
+
+def _raw_measures(kps: np.ndarray, min_conf: float) -> np.ndarray:
+    ok = kps[:, :, 2] >= min_conf  # NaN → False
+    u, v = kps[:, :, 0], kps[:, :, 1]
+    su, sv = (u[:, 5] + u[:, 6]) / 2.0, (v[:, 5] + v[:, 6]) / 2.0
+    hu, hv = (u[:, 11] + u[:, 12]) / 2.0, (v[:, 11] + v[:, 12]) / 2.0
+    cols = [
+        np.where(ok[:, 5] & ok[:, 9], v[:, 5] - v[:, 9], np.nan),
+        np.where(ok[:, 6] & ok[:, 10], v[:, 6] - v[:, 10], np.nan),
+        np.where(ok[:, [5, 6, 11, 12]].all(axis=1), np.hypot(su - hu, sv - hv), np.nan),
+        np.where(ok[:, 9] & ok[:, 10], np.abs(u[:, 9] - u[:, 10]), np.nan),
+        np.where(ok[:, 5] & ok[:, 6], np.abs(u[:, 5] - u[:, 6]), np.nan),
+    ]
+    return np.stack(cols, axis=1)
+
+
+def measure_arms(people: People, params: GestureParams | None = None) -> Arms:
+    """Pasos 1 y 2. No depende de los umbrales: sirve para probar varios sobre las mismas medidas."""
+    p = params or GestureParams()
+    t = np.asarray(people.t, float)
+    if t.ndim != 1 or not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+        raise ValueError("people.t debe ser 1-D, finito y estrictamente creciente")
+    period = float(np.median(np.diff(t))) if len(t) > 1 else 0.0
+    has_kp = bool(np.any(~np.isnan(people.keypoints[:, :, 2])))
+    m = len(people.frame)
+    if m == 0:
+        empty = np.zeros(0)
+        return Arms(empty.astype(int), empty.astype(int), empty, np.zeros((0, 5)), empty.astype(bool), period, has_kp)
+    track = _link(people, p)
+    rows = np.lexsort((people.frame, track))
+    track, when = track[rows], t[people.frame[rows]]
+    raw = np.vstack([_raw_measures(people.keypoints[rows], p.min_conf), np.full((1, 5), np.nan)])
+    key = when - t[0] + track * (t[-1] - t[0] + 2.0 * p.window_s + 1.0)  # las ventanas no cruzan personas
+    lo = np.searchsorted(key, key - p.window_s - 1e-6, side="left")
+    hi = np.searchsorted(key, key + p.window_s + 1e-6, side="right")
+    idx = lo[:, None] + np.arange(int((hi - lo).max()))
+    window = raw[np.where(idx < hi[:, None], idx, m)]  # (M, W, 5); la fila m es NaN
+    count = (~np.isnan(window)).sum(axis=1)
+    window = np.sort(window, axis=1)  # los NaN quedan al final
+    a = np.take_along_axis(window, (np.maximum(count - 1, 0) // 2)[:, None, :], axis=1)[:, 0]
+    b = np.take_along_axis(window, (count // 2)[:, None, :], axis=1)[:, 0]
+    return Arms(rows, track, when, (a + b) / 2.0, (count >= p.min_samples).all(axis=1), period, has_kp)
+
+
+def _runs(arms: Arms, p: GestureParams) -> list[tuple[int, int]]:
+    """Pasos 3 y 4: rachas `(primera, última)` posición en las filas ordenadas."""
+    left, right, torso, wrists, shoulders = arms.values.T
+    with np.errstate(invalid="ignore"):
+        v = (arms.known & ((left + right) / 2.0 >= p.mean_up * torso) & (np.minimum(left, right) >= p.min_up * torso)
+             & (wrists >= p.spread * shoulders))
+    idx = np.flatnonzero(v)
+    if not len(idx):
+        return []
+    contrary = np.cumsum(arms.known & ~v)
+    cut = ((np.diff(arms.track[idx]) != 0) | (np.diff(contrary[idx]) != 0)
+           | (np.diff(arms.t[idx]) > p.max_unknown_s + arms.period + 1e-6))
+    first = idx[np.r_[True, cut]]
+    last = idx[np.r_[cut, True]]
+    long = arms.t[last] - arms.t[first] >= p.min_duration_s - 1e-6
+    return list(zip(first[long].tolist(), last[long].tolist()))
+
+
+def _position(people: People, row: int, calib: CourtCalibration, cam) -> np.ndarray | None:
+    kps = people.keypoints[row]
+    det = PlayerDetection(bbox=tuple(people.bbox[row].tolist()), conf=1.0,
+                          keypoints=None if np.isnan(kps).all() else [tuple(k) for k in kps.tolist()])
+    return ground_position(det, calib, cam)
+
+
+def _vote(people: People, rows: np.ndarray, track: PlayerTrack, p: GestureParams) -> str | None:
+    times = np.asarray(track.times, float)
+    frames = people.frame[rows]
+    votes = dict.fromkeys(track.bboxes, 0)
+    total = 0
+    for row, frame in zip(rows.tolist(), frames.tolist()):
+        k = int(np.searchsorted(times, people.t[frame] - 1e-9))
+        if k >= len(times) or abs(times[k] - people.t[frame]) > 1e-9:
+            continue
+        for pid, boxes in track.bboxes.items():
+            if np.all(np.abs(boxes[k] - people.bbox[row]) <= 1e-6):
+                votes[pid] += 1
+                total += 1
+                break
+    if total < p.vote_coverage * (frames[-1] - frames[0] + 1):
+        return None
+    best = max(votes, key=votes.__getitem__)
+    return best if votes[best] >= p.vote_share * total else None
+
+
+def find_gestures(people: People, arms: Arms, calib: CourtCalibration, params: GestureParams | None = None,
+                  track: PlayerTrack | None = None, positions: dict | None = None) -> GestureResult:
+    """Pasos 3 a 6 sobre las medidas de `measure_arms(people)`. `positions` cachea el punto de apoyo por fila."""
+    p = params or GestureParams()
+    if calib.k1 != 0.0:
+        raise ValueError("detect_gestures: calibración con distorsión (k1≠0); usa la vista de lens_input.prepare")
+    reason = ("no_frames" if len(people.t) == 0 else "no_keypoints" if not arms.has_keypoints
+              else "no_usable_arms" if not arms.known.any() else None)
+    if reason is not None:
+        return GestureResult("no_data", reason, p, None, None, None, None)
+    cam = calib.camera() if calib.image_size is not None else None
+    cache = {} if positions is None else positions
+    gestures: list[Gesture] = []
+    n_outside = n_no_position = 0
+    for first, last in _runs(arms, p):
+        rows = arms.rows[first:last + 1]
+        for row in rows.tolist():
+            if row not in cache:
+                cache[row] = _position(people, row, calib, cam)
+        found = [cache[row] for row in rows.tolist() if cache[row] is not None]
+        if not found:
+            n_no_position += 1
+            continue
+        xy = np.median(np.array(found), axis=0)
+        if not in_court(xy, p.court_margin_m):
+            n_outside += 1
+            continue
+        player = None if track is None else _vote(people, rows, track, p)
+        gestures.append(Gesture(float(arms.t[first]), float(arms.t[last]), (float(xy[0]), float(xy[1])), player))
+    gestures.sort(key=lambda g: (g.start, g.end, g.xy))
+    measurable = len(np.unique(people.frame[arms.rows[arms.known]])) * arms.period
+    return GestureResult("ok", None, p, tuple(gestures), n_outside, n_no_position, float(measurable))
+
+
+def detect_gestures(people: People, calib: CourtCalibration, params: GestureParams | None = None,
+                    track: PlayerTrack | None = None) -> GestureResult:
+    """Gestos de brazos en V de `people`. `calib` es la vista de `prepare` (`ValueError` con `k1 ≠ 0`)."""
+    return find_gestures(people, measure_arms(people, params), calib, params, track)

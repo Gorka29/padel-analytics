@@ -2,10 +2,38 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
+import pytest
 from gesture_scenarios import OUTSIDE, PLAYERS, clean_people, scene
 
 from padel import sim
+from padel.analytics.gestures import (
+    NO_DATA_REASONS,
+    People,
+    detect_gestures,
+    people_from_frames,
+)
+from padel.court import CourtCalibration
+from padel.tracking.players import PlayerTrack
+
+CAM = sim.Camera.default()
+CALIB = CourtCalibration.from_points(CAM.reference_image_points(), image_size=(CAM.width, CAM.height))
+FPS = 25.0
+
+
+def people_of(n: int, players: dict, arms: dict | None = None) -> People:
+    """Personas quietas en `players` (nombre → xy) durante `n` fotogramas; `arms`: nombre → (kind, desde, hasta s)."""
+    t = np.arange(n) / FPS
+    xy = {p: np.tile(v, (n, 1)) for p, v in players.items()}
+    poses = {p: [sim.ArmPose(kind) if a <= tk < b else None for tk in t] for p, (kind, a, b) in (arms or {}).items()}
+    return people_from_frames(sim.make_frames(CAM, t, xy, keypoints=True, arms=poses))
+
+
+def gestures_of(people, **kw):
+    return detect_gestures(people, CALIB, track=kw.pop("track", None), **kw)
+
 
 
 def test_sc2_las_columnas_del_escenario_son_las_de_make_frames():
@@ -42,6 +70,90 @@ def test_sc2_las_columnas_del_escenario_son_las_de_make_frames():
                 assert np.allclose(people.bbox[r], det.bbox, atol=1e-6, rtol=0)
                 assert np.allclose(people.keypoints[r], det.keypoints, atol=1e-6, rtol=0)
     assert n_outside >= 1
+
+
+def test_detector_v_sostenida_y_poses_que_no_lo_son():
+    res = gestures_of(people_of(150, {"P1": (3.0, 6.0), "P3": (7.0, 15.0)},
+                                {"P1": ("v", 1.0, 4.0), "P3": ("v", 2.0, 5.0)}))
+    assert res.status == "ok" and res.reason is None and res.n_outside == 0 and res.n_no_position == 0
+    assert [(g.start, g.end) for g in res.gestures] == [(pytest.approx(1.0, abs=0.2), pytest.approx(4.0, abs=0.2)),
+                                                       (pytest.approx(2.0, abs=0.2), pytest.approx(5.0, abs=0.2))]
+    assert res.gestures[0].xy == pytest.approx((3.0, 6.0), abs=0.3) and res.gestures[0].player is None
+    assert res.measurable_s == pytest.approx(150 / FPS)
+    for kind in ("one_left", "one_right", "overhead", "head"):
+        assert gestures_of(people_of(120, {"P1": (3.0, 6.0)}, {"P1": (kind, 1.0, 4.0)})).gestures == ()
+    assert gestures_of(people_of(100, {"P1": (3.0, 6.0)}, {"P1": ("v", 1.0, 2.0)})).gestures == ()
+    outside = gestures_of(people_of(120, {"P1": (-1.5, 8.0)}, {"P1": ("v", 1.0, 4.0)}))
+    assert outside.gestures == () and outside.n_outside == 1
+
+
+def test_detector_el_enlace_no_depende_del_orden_de_la_lista():
+    people = people_of(120, {"P1": (3.0, 6.0), "P2": (7.0, 6.0)}, {"P1": ("v", 1.0, 4.0)})
+    order = np.lexsort((-people.bbox[:, 0], people.frame))
+    swapped = People(people.t, people.frame[order], people.bbox[order], people.keypoints[order])
+    assert gestures_of(swapped) == gestures_of(people)
+
+
+def test_sc12_gesto_cortado_por_el_fin_del_video():
+    two = gestures_of(people_of(75, {"P1": (3.0, 6.0)}, {"P1": ("v", 1.0, 9.0)}))  # 2 s de V hasta el final
+    assert len(two.gestures) == 1 and two.gestures[0].end == pytest.approx(74 / FPS)
+    one = gestures_of(people_of(50, {"P1": (3.0, 6.0)}, {"P1": ("v", 1.0, 9.0)}))
+    assert one.gestures == ()
+
+
+def test_sc12_votos_de_jugador():
+    people = people_of(100, {"P1": (3.0, 6.0)}, {"P1": ("v", 0.0, 9.0)})
+    n = len(people.t)
+
+    def track(split: float) -> PlayerTrack:
+        boxes = {p: np.full((n, 4), np.nan) for p in PLAYERS}
+        k = round(split * n)
+        boxes["P1"][:k] = people.bbox[:k]
+        boxes["P2"][k:] = people.bbox[k:]
+        nan = {p: np.full((n, 2), np.nan) for p in PLAYERS}
+        return PlayerTrack(times=people.t, frames=np.arange(n), positions=nan, side_changes=[], bboxes=boxes)
+
+    assert gestures_of(people, track=track(0.7)).gestures[0].player == "P1"
+    assert gestures_of(people, track=track(0.5)).gestures[0].player is None
+    assert gestures_of(people).gestures[0].player is None
+    few = track(1.0)  # votos en menos de la mitad de los fotogramas de la racha
+    few.bboxes["P1"][40:] = np.nan
+    assert gestures_of(people, track=few).gestures[0].player is None
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [("no_frames", "no_frames"), ("sin_keypoints", "no_keypoints"), ("sin_munecas", "no_usable_arms")],
+)
+def test_sc10_sin_datos_con_motivo(case, reason):
+    people = people_of(60, {"P1": (3.0, 6.0)})
+    if case == "no_frames":
+        people = people_from_frames([])
+    elif case == "sin_keypoints":
+        frames = sim.make_frames(CAM, people.t, {"P1": np.tile((3.0, 6.0), (60, 1))})
+        assert frames[0].players[0].keypoints is None
+        people = people_from_frames(frames)
+    else:
+        kps = people.keypoints.copy()
+        kps[:, [9, 10], 2] = 0.0
+        people = dataclasses.replace(people, keypoints=kps)
+    res = gestures_of(people)
+    assert (res.status, res.reason, res.gestures, res.measurable_s) == ("no_data", reason, None, None)
+    assert res.n_outside is None and reason in NO_DATA_REASONS
+
+
+def test_sc10_keypoints_solo_en_la_segunda_mitad():
+    people = people_of(100, {"P1": (3.0, 6.0)})
+    kps = people.keypoints.copy()
+    kps[:50] = np.nan
+    res = gestures_of(dataclasses.replace(people, keypoints=kps))
+    # la mediana en ±0,28 s hace medibles además los últimos fotogramas sin keypoints antes de la mitad
+    assert res.status == "ok" and 50 / FPS <= res.measurable_s <= 50 / FPS + 0.28
+
+
+def test_detector_rechaza_calibracion_con_lente():
+    with pytest.raises(ValueError, match="k1"):
+        detect_gestures(people_of(10, {"P1": (3.0, 6.0)}), dataclasses.replace(CALIB, k1=-0.1))
 
 
 def test_sc_calendario_del_bloque():
