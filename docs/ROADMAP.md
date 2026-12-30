@@ -1687,6 +1687,107 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   color nuevo; y arreglar la mezcla dentro de un bloque. Nada del partido real entra en el repo, salvo cifras agregadas.
   **Sin medir.** Los umbrales los propone el PO sin haberlos probado, y no se sabe qué *d* y *e* hay en una pista real. Si el
   TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se ablanda el escenario.
+- [ ] T-316 — Estudio: comparar imágenes de los jugadores para saber cuál de los dos compañeros es cuál en los momentos dudosos, con un modelo local y, si el usuario lo autoriza, con uno externo (deps: T-314) #data #human
+  **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-198. Épica: F1 (SCRUM-7). El usuario
+  preguntó «cómo de buena idea sería poder hacer llamadas a una api de openai o Anthropic con un modelo barato para
+  determinar estos errores que tenemos que detectar a las parejas». La sesión coordinadora recomendó usarlo sólo como
+  desempate en momentos dudosos y compararlo con un modelo local, después de T-315 y T-314. A «¿Quieres que, cuando vuelvas,
+  cree en Jira una tarea para esa prueba comparativa?» respondió «si». **Aprobó crear la tarea y nada más:** ni meterla en
+  el sprint, ni enviar imágenes, ni gastar, ni un proveedor. Los umbrales y las condiciones de abajo son del PO.
+  **Etiquetas.** `#data`: usa vídeo real. `#human`: faltan momentos etiquetados por el usuario y sus permisos. Sin `#gpu`:
+  son pocos recortes y se mide en CPU; si el TL ve que no cabe, vuelve al PO.
+  **Orden.** Fuera de `tasks` del sprint; meterla lo decide el usuario. Va después de T-314 (y con ella de T-315), que
+  cambia lo que la función del lado resuelve sola.
+  **Palabras.** *Momento*: una duda entre dos compañeros de las que detecta la función del lado (T-312, T-315): uno deja de
+  verse o están tan juntos que los nombres pudieron cruzarse. *Pregunta*: recortes de A y B antes de la duda y de uno de los
+  dos después. *Respuesta*: es la misma persona (A), es la otra (B) o no se sabe. *Error seguro*: responder A o B y fallar.
+  **Lo que ya hay, que es la referencia y no se rehace.**
+  - El lado (`review_sides`) y la ropa por color (T-307) responden a los mismos momentos, tal como estén en `main`.
+  - `appearance` (T-009) no compara imágenes: es la parte del tracker que usa un descriptor ya calculado. No es otro método.
+  - T-313 decide entre parejas, no entre compañeros. T-241 mide si un descriptor mejora el IDF1 dentro del tracker: sigue
+    abierta, y aprovecha la revisión de licencias de aquí.
+  **Alcance.** El método y los nombres los decide el TL. Nada se conecta a `padel analyze`, al tracker ni al informe.
+  1. **Preparar las preguntas:** sacar los momentos sin cambiar lo que decide la función del lado y recortar a cada jugador.
+     El orden A/B se sortea con semilla fija. Los métodos comparados reciben las mismas imágenes.
+  2. **Parte A, modelo local** de comparación de personas (reidentificación), en CPU y sin red al medir.
+  3. **Parte B, modelo barato de visión por API externa** (OpenAI o Anthropic). Sólo con el permiso de abajo.
+  4. **Medir y dar un veredicto** con la regla de abajo.
+  **Se puede hacer a medias.** Si el usuario no autoriza la API, la parte B se cierra como «no autorizada», sin cifras, y la
+  tarea termina con la A. La A no espera a esa respuesta.
+  **Licencia del modelo local, antes de descargarlo.** `docs/research/LICENSE_AUDIT.md` no tiene entrada de OSNet, y T-009 lo
+  anotó como «Apache-2.0, a verificar». Se revisan por separado código, pesos y datos con que se entrenaron, y se añade la
+  fila. Los pesos por defecto del paquete `reid` quedan fuera (datos no comerciales). Si unos pesos sólo valen para
+  investigación, se dice, y no pueden pasar al producto. Si ninguno es admisible, decide el usuario. Los pesos no entran en el
+  repo, y los ficheros de terceros siguen la regla de formatos seguros.
+  **Condiciones para enviar imágenes a un tercero. Sin todas, no se envía nada.**
+  - **Permiso expreso y previo del usuario,** en una `HUMAN-DECISION` del PR, que diga: proveedor y modelo; qué se envía y
+    cuántas imágenes; cuánto tiempo guarda el proveedor los datos y si entrena con ellos, con enlace a sus condiciones y
+    fecha de consulta; coste estimado; y tope de gasto. Cambiar algo de eso pide otro permiso.
+  - **Sólo recortes de las preguntas,** nunca el vídeo ni un fotograma entero. Sin nombres, fecha, minuto, club, ruta ni
+    metadatos. La cara va tapada, salvo que el permiso diga otra cosa.
+  - **Sólo de un partido propio** cuyos cuatro jugadores hayan aceptado el envío a ese proveedor. Hoy
+    `docs/research/DATASET_INVENTORY.md` sólo admite subir lo propio a RunPod, y «ninguna otra subida a terceros»: el
+    usuario tendría que cambiar esa regla.
+  - **PadelTracker100 (PT100) no se envía.** El permiso de sus autores no menciona a proveedores externos, no cubre
+    redistribuir recortes y deja a salvo los derechos de la emisión. Tampoco PadelVic (sólo investigación) ni el partido real
+    de prueba: no consta en el repo que sea propio ni que sus jugadores hayan aceptado.
+  - **La clave de la API,** fuera del repo y de los registros.
+  **De dónde salen los momentos etiquetados. Hoy no existen.**
+  - **Las 19 respuestas de T-307 no bastan.** Son de correcciones que juntan a las parejas (T-306), no de dudas entre
+    compañeros. Sólo 13 clips son juzgables y sólo en 2 (8 y 13) lo que falla son los compañeros. Ya se usaron en T-306 y
+    T-307. Aquí no cuentan para el veredicto ni ajustan nada.
+  - **PT100 no trae identidad verdadera.** Sirve para la parte A y sólo para desarrollar: se parte en dos un tramo seguido y
+    limpio, como en T-311, y se sabe que es la misma persona. Son casos fáciles, sin duda real por medio: no deciden.
+  - **Los que deciden los tiene que etiquetar el usuario:** dice quién es quién en momentos nuevos, sin ver lo que respondió
+    ningún método. Se toman todos los momentos o un sorteo con semilla fija. «No se distingue» es válido: se cuenta y se aparta.
+  - **Qué partidos:** los elige el usuario. Los propios (T-120) valen para las dos partes; otro, sólo para la A y con su
+    permiso.
+  - **El partido real de prueba no se usa.** Siguen vigentes sus reglas: prueba a ciegas del detector de saques, nunca ajuste,
+    y permiso expreso para cada uso.
+  **Las respuestas y marcas del usuario son sólo prueba, nunca ajuste.** La única excepción son 10 momentos de un partido
+  propio, apartados y declarados antes, para comprobar que la pregunta a la API funciona; no cuentan en ninguna cifra.
+  **Regla, fijada antes de medir.** Hacen falta ≥ 60 momentos etiquetados y distinguibles, de ≥ 2 partidos. Con menos se
+  publican las cifras y el veredicto es «sin datos bastantes». Para la parte B cuentan sólo los que se pueden enviar, con el
+  mismo mínimo, y las comparaciones se hacen sobre esos mismos momentos. Los porcentajes son sobre todos, salvo donde se dice.
+  - **Un método sirve** si responde A o B en ≥ 50 %; sus errores seguros son ≤ 3 % de lo que responde; acierta ≥ 10 puntos más
+    que la mejor referencia (lado o ropa); y no comete más errores seguros que ella.
+  - **La API merece la pena** si, además, acierta ≥ 10 puntos más que el modelo local sin más errores seguros; da la misma
+    respuesta las 3 veces en ≥ 95 % de los momentos; y su coste por partido no pasa del tope que el usuario fije en el permiso.
+    Si no hubo modelo local admisible, se dice y se compara sólo con las referencias.
+  - **Qué no prueba:** con 30 respuestas y 0 errores, la tasa real aún podría llegar cerca del 10 % (cota del 95 %, momentos
+    independientes, que en un mismo partido no lo son). «Sirve» permite proponer una tarea, no encender nada.
+  - Ni la regla, ni el modelo, ni la pregunta cambian después de ver una cifra. «No sirve» es un final válido.
+  **Criterio.**
+  (a) **Sin datos reales, en el gate.** `padel.sim` no genera imágenes: no puede decir si un modelo reconoce a una persona. Lo
+  que sí se comprueba, con partidos simulados, imágenes sintéticas y respuestas falsas de un modelo simulado:
+  - los momentos son los de la función del lado y su salida no cambia; los recortes son del jugador y fotograma pedidos;
+  - con respuestas conocidas, la orden da las cifras exactas y cada veredicto: sirve, no sirve por cada condición, la API
+    merece o no la pena, sin datos bastantes y API no autorizada;
+  - un fallo de red, un plazo agotado o una respuesta con otro formato sale «no se sabe» y se cuenta aparte.
+  (b) **No se envía nada por descuido.** Por defecto la orden sólo enseña qué enviaría y el coste estimado. Tests: sin permiso
+  registrado, 0 conexiones; se niega con datos que no sean propios y autorizados; se para antes de pasar el tope de gasto; lo
+  que se enviaría no lleva fotogramas enteros, metadatos, nombres ni rutas; y la clave no aparece en registros ni errores.
+  (c) **Congelado antes de la prueba:** SHA de `main`, modelo y versión, SHA-256 de los pesos, umbrales, pregunta, semilla y
+  SHA-256 de las etiquetas, publicados en un comentario del PR. Una sola pasada; sólo se repite si un error impide
+  terminarla, y se dice.
+  (d) **Tabla en el diario,** para lado, ropa, modelo local y, si se autorizó, API: aciertos, abstenciones, errores seguros,
+  por partido y en total, con IC95; y, aparte, los momentos en que el tracker cruzó los nombres.
+  (e) **Repetibilidad.** Modelo local: dos ejecuciones, la misma salida. API: 3 veces cada pregunta; cuenta la primera.
+  (f) **Coste y tiempo por partido,** medidos: dudas por partido, segundos por pregunta (mediana y p95) y, en la API, lo
+  gastado según el consumo que devuelve y el precio oficial, con enlace y fecha. Hoy no se pone ninguna cifra.
+  (g) **Nada cambia en el producto:** `git diff` vacío en `analyze.py`, `cli.py`, `players.py`, `analytics/` y `web/`, y 0
+  dependencias nuevas en `[project.dependencies]`.
+  **Cuándo se cierra.** `[x]` con (a)–(g) y un veredicto de la parte A, aunque la B sea «no autorizada». Si faltan etiquetas
+  del usuario, `[~]` con lo que falta. Usarlo en el análisis sería otra tarea, con el visto bueno del usuario.
+  **Fuera:** integrarlo, entrenar o afinar modelos, decidir entre parejas y reconocer a una persona de un partido a otro.
+  **Límites que se declaran.**
+  - Dos compañeros vestidos igual y vistos de lejos pueden no distinguirse con ningún método.
+  - Un proveedor puede cambiar o retirar su modelo: el resultado de la API vale para la versión y la fecha medidas.
+  - **Clubes:** enviar imágenes de sus jugadores pediría informarles y una base legal, y más cuidado con menores. No se
+    resuelve aquí, y un «merece la pena» no lo autoriza.
+  - El repo es público: sólo cifras agregadas y «partido 1», «partido 2»; ni imágenes, etiquetas, minutos, rutas ni nombres.
+  **Sin medir.** Los 60 momentos, el 50 %, el 3 %, los 10 puntos y el 95 % los propone el PO sin haberlos probado. No se sabe
+  cuántas dudas hay en un partido. Si el TL ve que no se llega, vuelve al PO antes de ver ninguna respuesta.
 - [x] T-255 — Tracker geométrico: una persona fuera de las líneas a ≤ ~1,1 m de un jugador ocluido hereda su identidad con un hueco de 0,2 s (deps: T-248, T-254)
   Resultado: la exclusión de `free_outside` actúa en todo el hueco del ocluido y sólo para personas libres persistentes
   (sin asignar en el fotograma de la pérdida y en el anterior). (a)/(b): control a 0,6–1,3 m, hueco de 6 y de 12
