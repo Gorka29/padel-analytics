@@ -794,6 +794,18 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   recalcular una cifra de partido, un `null` contado como 0 o fuera de `n_matches_with`, una media ponderada sin
   decirlo, un id sin correspondencia que se salta en silencio, el mismo informe sumado dos veces o una ruta del
   manifiesto en la salida.
+- **Clasificación semanal** — sólo lee informes JSON validados y un manifiesto con el inicio de cada partido, con las
+  comprobaciones del perfil (una sola función). El inicio lo da el usuario con desfase UTC; nunca sale de la fecha del
+  fichero ni del reloj. La semana es la ISO del inicio en la zona IANA declarada en la salida, también si el partido
+  acaba en la siguiente. Metros y winners, cada uno con total y ritmo; los metros son del partido entero y el Markdown lo
+  dice. Un partido sin dato (`null`, sección que no existe en su versión o, en el ritmo, denominador 0) no suma ni al
+  numerador ni al denominador, y cada fila lleva sus partidos con dato. Cada jugador de la semana sale una vez por tabla:
+  con puesto, por debajo del mínimo (sin valor) o sin dato. Los puestos comparan el valor del JSON sin redondear (1, 1,
+  3; en el empate, por nombre). El orden del manifiesto no cambia ningún byte. Sin rutas ni hora de ejecución. Ni
+  velocidades ni «golpe más fuerte» sin decisión del PO y un error medido en vídeo real. Los datos con nombres reales no
+  se versionan. — `src/padel/analytics/ranking.py`, `ranking_md.py`; T-281. — Violación: un inicio sin desfase aceptado,
+  una semana calculada en UTC o con el año natural, un 0 donde no hay dato, un ritmo que cuenta los puntos de un partido
+  sin winners, un empate decidido por la cifra redondeada, o un jugador que desaparece de una tabla sin decirlo.
 - **Resumen en texto del partido** — el resumen sale sólo con plantillas (sin LLM ni red, ADR-004) del JSON del informe
   ya validado (`validate_report`, versiones de `SUPPORTED_SCHEMA_VERSIONS`), nunca de los módulos de estadística ni de
   `padel.sim`. Cada número del texto es una hoja numérica del informe con los decimales que declara su plantilla

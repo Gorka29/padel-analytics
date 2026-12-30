@@ -142,8 +142,11 @@ def _aggregate(metric: Metric, by_match: list[dict]) -> dict:
     return out
 
 
-def player_profiles(matches: Sequence[MatchInput]) -> dict:
-    """Perfil acumulado por jugador; `ValueError` (con la etiqueta del partido y el id o nombre) ante entrada mala."""
+def check_matches(matches: Sequence[MatchInput]) -> list[tuple[MatchInput, dict, dict[str, str], str]]:
+    """Comprueba los partidos y devuelve `(partido, informe, nombres P1–P4, SHA-256)` por cada uno, en su orden.
+
+    Única copia de las reglas de entrada: la usan el perfil (T-265) y la clasificación semanal (T-281). `ValueError`
+    con la etiqueta del partido y el id o nombre ante entrada mala."""
     if not matches:
         raise ValueError("no hay partidos: hace falta al menos uno")
     labels: set[str] = set()
@@ -164,7 +167,12 @@ def player_profiles(matches: Sequence[MatchInput]) -> dict:
         shas[sha] = m.label
         report = _parse(m)
         parsed.append((m, report, check_player_names(m.players, f"partido {m.label!r}"), sha))
+    return parsed
 
+
+def player_profiles(matches: Sequence[MatchInput]) -> dict:
+    """Perfil acumulado por jugador; `ValueError` (con la etiqueta del partido y el id o nombre) ante entrada mala."""
+    parsed = check_matches(matches)
     players: dict[str, dict] = {}
     for m, report, names, _ in parsed:
         for pid in PLAYER_IDS:
