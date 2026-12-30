@@ -13,6 +13,7 @@ import pytest
 from clothing_scenarios import CALIB, tracked
 from player_scenarios import origin_frames
 from side_scenarios import burst_losses, partner_heat, side_match
+from side_start_scenarios import force
 
 from padel.analytics.play_map import play_frames
 from padel.tracking.clothing import ClothingDecision, side_changes
@@ -694,3 +695,146 @@ def test_side_changes_follow_the_corrected_history():
     want = side_changes(as_track(t, truth), [out.positions[p] for p in PLAYER_IDS], MIN_S)
     assert out.side_changes == want
     assert [(c.team, c.new_side) for c in out.side_changes] == [("T1", "far"), ("T2", "near")]
+
+
+# ------------------------------------------------- T-315: con un comienzo dudoso, la pareja se calla (ADR-047)
+
+
+def _wrong_until_a_doubt(a: float):
+    """Nombres de T1 cambiados desde `a` hasta una duda en 200 s."""
+    def build(t, pos):
+        rename(t, pos, a, 200.0)
+        both_gone(t, pos, 200.0)
+
+    return build
+
+
+def _crossed_start(x: float, doubt: float):
+    """T1 cruzada de verdad desde el principio hasta `x`, a la vista, y los dos sin ver justo antes de `doubt`."""
+    def build(t, pos):
+        cross(t, pos, 0.0, x)
+        both_gone(t, pos, doubt)
+
+    return build
+
+
+def _corrected(t, pos, a: float):
+    """La salida con los nombres de T1 intercambiados desde `a`."""
+    want = {p: v.copy() for p, v in pos.items()}
+    rename(t, want, a, t[-1] + 1.0)
+    return as_track(t, want)
+
+
+@pytest.mark.parametrize("fps", [10.0, 30.0])
+@pytest.mark.parametrize(("build", "kinds", "swapped_from"), [
+    # regla 1: comienzo contrario de ≥ `START_S`, demasiado corto para mandar
+    pytest.param(_wrong_until_a_doubt(10.0), [("unclear_start", 0.0, None)], None, id="regla1"),
+    # límite declarado: por debajo de `START_S` la corrección (falsa) sale
+    pytest.param(_wrong_until_a_doubt(3.0), [("assumed", 200.0, None)], 200.0, id="regla1-limite"),
+    # regla 2: referencia corta cuyo final se vio fuera de la duda
+    pytest.param(_crossed_start(15.0, 19.5), [("unclear_start", 0.0, None)], None, id="regla2"),
+    # límite declarado: la vuelta tapada por la duda es indistinguible de un error de nombres
+    pytest.param(_crossed_start(15.0, 16.5), [("assumed", 16.5, None)], 16.5, id="regla2-limite"),
+    # regla 3: un lado nuevo aprendido cuando el anterior llevaba < `RELEARN_S`
+    pytest.param(_wrong_until_a_doubt(40.0), [("unclear_start", 0.0, None)], None, id="regla3"),
+    pytest.param(_wrong_until_a_doubt(90.0), [("real", 90.0, 200.0), ("assumed", 200.0, None)], 200.0,
+                 id="regla3-limite"),
+])
+def test_t315_start_rules(fps, build, kinds, swapped_from):
+    t, pos = still(300.0, fps)
+    build(t, pos)
+    track, out, t1, t2 = run(t, pos)
+    want = [(k, frame(t, a), None if b is None else frame(t, b)) for k, a, b in kinds]
+    assert [(d.kind, d.cut_frame, d.end_frame) for d in t1] == want and t2 == []
+    assert_same(out, track if swapped_from is None else _corrected(t, pos, swapped_from))
+
+
+def test_t315_the_silent_note_gives_the_seconds_of_the_reference():
+    t, pos = still(300.0)
+    _wrong_until_a_doubt(10.0)(t, pos)
+    _, _, (decision,), _ = run(t, pos)
+    assert decision.kind == "unclear_start" and decision.evidence_s == pytest.approx(178.5, abs=2.0)
+
+
+def test_t315_manual_change_takes_the_silence_away():
+    """Con la vuelta indicada a mano no hay comienzo que dudar: sólo queda `manual` y el error posterior se corrige."""
+    t, pos = still(300.0)
+    _crossed_start(15.0, 19.5)(t, pos)
+    track, out, t1, _ = run(t, pos, manual={"T1": [15.0]})
+    assert [(d.kind, d.cut_frame) for d in t1] == [("manual", frame(t, 15.0))]
+    assert_same(out, track)
+    rename(t, pos, 200.0, 300.0)
+    both_gone(t, pos, 200.0)
+    _, out, t1, _ = run(t, pos)
+    assert [d.kind for d in t1] == ["unclear_start"]
+    _, out, t1, _ = run(t, pos, manual={"T1": [15.0]})
+    assert [(d.kind, d.cut_frame) for d in t1] == [("assumed", frame(t, 200.0)), ("manual", frame(t, 15.0))]
+    assert_same(out, _corrected(t, pos, 200.0))
+
+
+def test_t315_nothing_to_correct_says_nothing():
+    t, pos = still(300.0)
+    cross(t, pos, 0.0, 8.0)
+    both_gone(t, pos, 100.0)
+    track, out, t1, t2 = run(t, pos)
+    assert t1 == t2 == []
+    assert_same(out, track)
+
+
+def test_t315_unknown_wins_over_a_doubtful_start():
+    t, pos = still(400.0)
+    cross(t, pos, 0.0, 8.0)
+    cross(t, pos, 100.0, 140.0)
+    cross(t, pos, 250.0, 290.0)
+    track, out, t1, t2 = run(t, pos)
+    assert [d.kind for d in t1] == ["unknown"] and t2 == []
+    assert_same(out, track)
+
+
+def test_t315_the_other_pair_is_corrected_and_clothing_does_not_block_a_silent_one():
+    t, pos = still(300.0)
+    _wrong_until_a_doubt(10.0)(t, pos)
+    rename(t, pos, 100.0, 160.0, "T2")
+    for at in (100.0, 160.0):
+        gap(t, pos, "P3", at)
+    _, out, t1, t2 = run(t, pos, clothing=[_clothing(t, 220.0, 230.0)])
+    assert [d.kind for d in t1] == ["unclear_start"]
+    assert [(d.kind, d.cut_frame, d.end_frame) for d in t2] == [("assumed", frame(t, 100.0), frame(t, 160.0))]
+    want = {p: v.copy() for p, v in pos.items()}
+    rename(t, want, 100.0, 160.0, "T2")
+    assert_same(out, as_track(t, want))
+
+
+def test_t315_start_s_is_published_with_the_other_constants():
+    assert CONSTANTS["start_s"] == 5.0
+
+
+def test_t315_a_silent_pair_is_noted_once_and_untouched_on_random_trajectories():
+    silent = 0
+    for seed in range(300):
+        rng = np.random.default_rng((seed, 315))
+        t, pos = still(300.0)
+        cross(t, pos, 0.0, float(rng.uniform(5.0, 20.0)))
+        for _ in range(int(rng.integers(1, 5))):
+            a = float(rng.integers(30, 270))
+            rename(t, pos, a, a + float(rng.integers(20, 120)))
+        for _ in range(int(rng.integers(3, 9))):
+            both_gone(t, pos, float(rng.integers(20, 290)))
+        track = as_track(t, pos)
+        out, decisions = review_sides(track, MIN_S)
+        kinds = [d.kind for d in decisions if d.team == "T1"]
+        if "unclear_start" in kinds:
+            silent += 1
+            assert kinds == ["unclear_start"], seed
+            assert_same(out, track)
+    assert silent >= 50  # la comprobación tiene algo que mirar
+
+
+@pytest.mark.parametrize("name", ["start_play", "start_seen"])
+def test_t315_forced_start_on_the_tracker_is_left_as_it_was(name):
+    """SC3 con el tracker, una semilla: la regla de T-312 deshacía aquí la vuelta correcta."""
+    _, frames, track = _tracked(0, "b")
+    forced, _ = force(name, 0, "T1", track, origin_frames(track, frames))
+    out, decisions = review_sides(forced, MIN_S)
+    assert [d.kind for d in decisions if d.team == "T1"] == ["unclear_start"]
+    assert_same(out, forced)
