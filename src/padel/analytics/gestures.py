@@ -18,12 +18,14 @@ indistinguible del gesto, de perfil la V se cierra y los umbrales están ajustad
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from itertools import pairwise
 
 import numpy as np
 
+from padel.analytics.points import Point
 from padel.court import CourtCalibration, in_court
 from padel.tracking.players import PlayerTrack, ground_position
 from padel.types import FrameDetections, PlayerDetection
@@ -281,3 +283,44 @@ def detect_gestures(people: People, calib: CourtCalibration, params: GesturePara
                     track: PlayerTrack | None = None) -> GestureResult:
     """Gestos de brazos en V de `people`. `calib` es la vista de `prepare` (`ValueError` con `k1 ≠ 0`)."""
     return find_gestures(people, measure_arms(people, params), calib, params, track)
+
+
+def attribute_gesture(gesture: Gesture, points: Sequence[Point], max_delay_s: float) -> tuple[int | None, str | None]:
+    """`(índice del punto marcado, None)` o `(None, motivo)`. Se compara con `Point.end`, no con `closed_at`."""
+    g = gesture.start
+    if any(p.start <= g <= p.end for p in points):
+        return None, "rally_in_progress"
+    before = [i for i, p in enumerate(points) if p.end < g]
+    if not before:
+        return None, "no_previous_point"
+    last = max(before, key=lambda i: points[i].end)
+    if g - points[last].end > max_delay_s:
+        return None, "too_late"
+    return last, None
+
+
+def attribute_gestures(result: GestureResult, points: Sequence[Point] | None, max_delay_s: float = 10.0) -> dict:
+    """Destacados (un punto con sus gestos) y gestos rechazados con su motivo. `points` son los de T-022, o None si
+    no se pudieron calcular. Sin datos, `highlights` y `rejected` son None."""
+    if not (math.isfinite(max_delay_s) and max_delay_s >= 0):
+        raise ValueError(f"max_delay_s debe ser finito y >= 0, no {max_delay_s!r}")
+    reason = result.reason or ("no_points" if points is None else None)
+    doc = {"status": "ok" if reason is None else "no_data", "reason": reason,
+           "params": {"max_delay_s": float(max_delay_s), **asdict(result.params)},
+           "measurable_s": result.measurable_s, "n_outside": result.n_outside,
+           "n_no_position": result.n_no_position, "highlights": None, "rejected": None}
+    if reason is not None:
+        return doc
+    marked: dict[int, list[dict]] = {}
+    rejected = []
+    for g in result.gestures:
+        index, why = attribute_gesture(g, points, max_delay_s)
+        item = {"start": g.start, "end": g.end, "player": g.player}
+        if index is None:
+            rejected.append({**item, "reason": why})
+        else:
+            marked.setdefault(index, []).append(item)
+    doc["highlights"] = [{"point_index": i, "point": points[i].to_dict(), "gestures": marked[i]}
+                         for i in sorted(marked)]
+    doc["rejected"] = rejected
+    return doc

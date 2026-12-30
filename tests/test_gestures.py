@@ -11,10 +11,15 @@ from gesture_scenarios import OUTSIDE, PLAYERS, clean_people, scene
 from padel import sim
 from padel.analytics.gestures import (
     NO_DATA_REASONS,
+    Gesture,
+    GestureParams,
+    GestureResult,
     People,
+    attribute_gestures,
     detect_gestures,
     people_from_frames,
 )
+from padel.analytics.points import Point
 from padel.court import CourtCalibration
 from padel.tracking.players import PlayerTrack
 
@@ -154,6 +159,63 @@ def test_sc10_keypoints_solo_en_la_segunda_mitad():
 def test_detector_rechaza_calibracion_con_lente():
     with pytest.raises(ValueError, match="k1"):
         detect_gestures(people_of(10, {"P1": (3.0, 6.0)}), dataclasses.replace(CALIB, k1=-0.1))
+
+
+def point(start: float, end: float) -> Point:
+    return Point(start=start, end=end, closed_at=end + 3.0, cause="net", loser_half="near", winner="T2",
+                 rule="net_bounce", evidence="observed", last_hit_t=None, last_hit_half="near")
+
+
+def result_of(*gestures) -> GestureResult:
+    return GestureResult("ok", None, GestureParams(), tuple(Gesture(a, b, (3.0, 6.0), p) for a, b, p in gestures),
+                         0, 0, 100.0)
+
+
+POINTS = [point(10.0, 20.0), point(40.0, 50.0)]
+
+
+@pytest.mark.parametrize(
+    ("start", "mark", "reason"),
+    [
+        (15.0, None, "rally_in_progress"),  # el gesto acaba después del rally
+        (20.0, None, "rally_in_progress"),
+        (29.9, 0, None),  # a 9,9 s del fin
+        (30.1, None, "too_late"),  # a 10,1 s
+        (5.0, None, "no_previous_point"),
+        (51.0, 1, None),
+    ],
+)
+def test_sc12_atribucion(start, mark, reason):
+    doc = attribute_gestures(result_of((start, start + 6.0, "P1")), POINTS)
+    assert doc["status"] == "ok" and doc["params"]["max_delay_s"] == 10.0
+    if mark is None:
+        assert doc["highlights"] == []
+        assert doc["rejected"] == [{"start": start, "end": start + 6.0, "player": "P1", "reason": reason}]
+    else:
+        assert doc["rejected"] == []
+        assert [h["point_index"] for h in doc["highlights"]] == [mark]
+        assert doc["highlights"][0]["point"] == POINTS[mark].to_dict()
+
+
+def test_sc12_dos_gestos_de_dos_jugadores_tras_un_punto_son_un_destacado():
+    doc = attribute_gestures(result_of((21.0, 24.0, "P1"), (22.0, 25.0, "P3")), POINTS, max_delay_s=10.0)
+    assert len(doc["highlights"]) == 1
+    assert doc["highlights"][0]["gestures"] == [{"start": 21.0, "end": 24.0, "player": "P1"},
+                                                {"start": 22.0, "end": 25.0, "player": "P3"}]
+    assert attribute_gestures(result_of((29.9, 33.0, None)), POINTS, max_delay_s=5.0)["rejected"][0]["reason"] \
+        == "too_late"
+    for bad in (-1.0, float("nan")):
+        with pytest.raises(ValueError, match="max_delay_s"):
+            attribute_gestures(result_of(), POINTS, max_delay_s=bad)
+
+
+def test_sc10_sin_puntos_o_sin_datos_no_hay_listas_vacias():
+    doc = attribute_gestures(result_of((21.0, 24.0, "P1")), None)
+    assert (doc["status"], doc["reason"], doc["highlights"], doc["rejected"]) == ("no_data", "no_points", None, None)
+    nothing = detect_gestures(people_from_frames([]), CALIB)
+    doc = attribute_gestures(nothing, POINTS)
+    assert (doc["status"], doc["reason"], doc["highlights"], doc["rejected"]) == ("no_data", "no_frames", None, None)
+    assert doc["measurable_s"] is None and doc["n_outside"] is None
 
 
 def test_sc_calendario_del_bloque():
