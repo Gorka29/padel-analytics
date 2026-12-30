@@ -5470,7 +5470,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   orden, al final y detrás de T-315, T-314 y T-313. Se añaden a mano porque la fila 22c propone las tareas por el orden
   en que aparecen en este fichero, no por esta prioridad, y habría empezado por T-250 y T-251. Esas dos se quedan en
   el backlog: son las siguientes que propone la fila 22c, o entran en el próximo plan.
-- [ ] T-281 — Clasificación semanal de jugadores en local a partir de informes de partido (deps: T-265, T-267)
+- [x] T-281 — Clasificación semanal de jugadores en local a partir de informes de partido (deps: T-265, T-267)
     Alta (PO, 2026-12-27, SCRUM-183): el usuario autorizó en el chat crear la incidencia y dar la casilla. Origen y
     prioridad: nota «rankings semanales del club», justo encima. CPU
     pura; lee informes JSON ya escritos y escribe JSON y Markdown en disco, sin red ni servidor. Comprobado en el
