@@ -103,7 +103,8 @@ arbitraria. Por eso la identidad se mide **dentro de cada tramo continuo**, no e
   Nuestro tracker no filtra por la conf de la caja (sólo usa la de keypoints), pero ByteTrack con umbrales por defecto
   previsiblemente no abre pista con esos FP: sesgo a favor de ByteTrack en `medio` y `fuerte` (asociaciones e IDsw), en
   sentido contrario al de que nuestro tracker emite como mucho 4 posiciones por fotograma (sus FP quedan acotados por
-  construcción); no se ha medido cuánto. Una sola semilla de simdet (132) por nivel: su variabilidad no está en el IC95.
+  construcción); no se ha medido cuánto. Una sola semilla de simdet (132) por nivel: su variabilidad no está en el IC95
+  (medida aparte en [T-245](#causas-de-los-fp-y-variación-por-semilla-t-245)).
 
   | Nivel | Ruido de caja (σ) | Ruido de keypoints | Fallos (Markov) | Falsos positivos |
   |---|---|---|---|---|
@@ -157,7 +158,8 @@ arbitraria. Por eso la identidad se mide **dentro de cada tramo continuo**, no e
   `fuerte` el FP de nuestro tracker es 5 741 (F) y 6 929 (M) y el de ByteTrack 4 167 y 5 423 (no nulo: ByteTrack
   tampoco filtra todos). En `cero` no hay FP simulados y el FP no es 0 (nuestro tracker 210 F / 273 M, ByteTrack 308 /
   446): son predicciones sin pareja a ≤ 0,5 m de la GT, p. ej. por el sesgo y el ruido de posición (error mediano
-  0,26–0,27 m) o por fotogramas con ≠ 4 jugadores; no se ha desglosado la causa. Nuestro tracker emite como mucho 4
+  0,26–0,27 m) o por fotogramas con ≠ 4 jugadores; la causa se desglosó después, en
+  [T-245](#causas-de-los-fp-y-variación-por-semilla-t-245). Nuestro tracker emite como mucho 4
   posiciones por fotograma, así que su FP está acotado por construcción y no se compara con el de ByteTrack.
 - **IC95 que no contienen el punto.** 14 de 280 entradas con `ci_diag`; las 14 son el HOTA de ByteTrack: 12 en las
   variantes globales (IC degenerados por alineamiento global fijo) y 2 por tramos (F `fuerte`: 0,405 [0,394; 0,405]\*).
@@ -173,6 +175,40 @@ arbitraria. Por eso la identidad se mide **dentro de cada tramo continuo**, no e
   `[tramos]` −0,0000 (F) y −0,0001 (M), es decir, sin diferencia medible; los ΔIDF1 globales (−0,0169 F, −0,0367 M) son
   artefactos de la GT discontinua. Cambios de lado detectados por el tracker: F 0 → 0, M 4 → 4; los de la GT derivada, 8 en cada clip.
 - **Manifiestos.** F se puntúa con `PT100-z17020011-MF@v1` y M con `PT100-z17020011-FM@v1` (cada clip como `test`).
+
+### Causas de los FP y variación por semilla (T-245)
+
+Diagnóstico aparte (`benchmarks/b02/t245.json`, no es un `padel-bench-result/v1` y no decide ningún orden de
+trackers), medido el 2026-12-30 con el código de T-240 (`329271e`): **describe el tracker del 2026-12-10, no el de
+hoy**. Se regenera con `scripts/research/pt100_b02_fp.py` (`tree`, `fp`, `seeds`, `report`); dos ejecuciones desde
+árbol limpio dan los mismos bytes. Detalle en `docs/progress/T-245.md`.
+
+**FP `[tramos]` a nivel cero por causa** (exclusiva, gana la primera por la izquierda; `b_y` = 20):
+
+| Clip | Tracker | FP | ≠ 4 en la GT | a ≤ 15 f de un salto | origen ignorado | apoyo a > 0,5 m con 1 tobillo | ídem con 0 tobillos | resto |
+|---|---|---|---|---|---|---|---|---|
+| F | padel-tracker | 210 | 0 | 7 | 2 | 186 | 15 | 0 |
+| F | trackers-ByteTrack | 308 | 0 | 61 | 2 | 211 | 34 | 0 |
+| M | padel-tracker | 273 | 5 | 16 | 2 | 247 | 3 | 0 |
+| M | trackers-ByteTrack | 446 | 9 | 43 | 2 | 316 | 76 | 0 |
+
+Las poses con menos de dos tobillos visibles son el 0,26 % (F) y el 0,40 % (M). Las dos columnas de apoyo son un
+desacuerdo entre `ground_position` y `location_m` con pocos tobillos: sin vídeo no se sabe cuál acierta.
+
+**IDF1 `[tramos]` con 5 semillas de `simdet` (132–136)**; el IC95 es el de bloques de la semilla 132:
+
+| Clip | Nivel | Tracker | Media | Mín. | Máx. | IC95 (semilla 132) | Semillas fuera |
+|---|---|---|---|---|---|---|---|
+| F | medio | padel-tracker | 0,949 | 0,942 | 0,955 | [0,945; 0,955] | 2 |
+| F | medio | trackers-ByteTrack | 0,874 | 0,845 | 0,892 | [0,871; 0,910] | 2 |
+| F | fuerte | padel-tracker | 0,621 | 0,598 | 0,647 | [0,560; 0,631] | 1 |
+| F | fuerte | trackers-ByteTrack | 0,503 | 0,486 | 0,529 | [0,445; 0,522] | 1 |
+| M | medio | padel-tracker | 0,938 | 0,931 | 0,945 | [0,912; 0,950] | 0 |
+| M | medio | trackers-ByteTrack | 0,844 | 0,831 | 0,854 | [0,812; 0,876] | 0 |
+| M | fuerte | padel-tracker | 0,605 | 0,588 | 0,619 | [0,552; 0,624] | 0 |
+| M | fuerte | trackers-ByteTrack | 0,494 | 0,484 | 0,510 | [0,460; 0,542] | 0 |
+
+El orden de los dos trackers por IDF1 `[tramos]` no cambia con ninguna semilla en ninguna de las 4 celdas.
 
 ### Tablas (`pt100_b02.py table`)
 
