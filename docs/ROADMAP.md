@@ -1372,7 +1372,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del partido real. Si el TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se
   ablanda el escenario. Si no cabe en una tarea, el corte es decisión y simulador primero, y aviso e indicación a mano
   ((d2) y (d3)) después, con otra clave de Jira; hasta tener las dos, la opción no se ofrece en `padel analyze`.
-- [ ] T-315 — Aprender bien el lado de cada jugador cuando el principio del partido es dudoso, para no empeorar los nombres que ya estaban bien (deps: T-312)
+- [x] T-315 — Aprender bien el lado de cada jugador cuando el principio del partido es dudoso, para no empeorar los nombres que ya estaban bien (deps: T-312)
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-197. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas. A «¿Divido la T-314 y creo en Jira una tarea nueva para arreglar primero ese fallo?» respondió «Si». Aprobó la
   división y nada más: el alcance, los umbrales y lo que se acepta que empeore, abajo, son decisiones del PO.
@@ -1480,6 +1480,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     40. Son las mismas cifras que con la regla de T-312: no agranda el daño, que es lo que vigila el tope. Se publican las dos.
     El 39 no se presenta como cumplido: **ese caso sigue sin resolver y falla casi siempre**, con la corrección anotada. T-314
     mantiene su aviso y la forma de quitarla a mano.
+  **Hecho (desarrollo, 2026-12-31; el `[x]` sólo cuenta al mergear).** `review_sides` se calla (`unclear_start`) cuando el
+  comienzo es dudoso y había algo que corregir. Medido en 0–19, con 0 y 2 px, simulación: (a)–(f) cumplen; los tres casos
+  nuevos de (b) y (c) no empeoran a nadie (0 de 40; con la regla de T-312, 32, 11 y 40). Callar no arregla: en (b) con el
+  error a la vista se calla 32 de 40 veces y queda como en `main`. **Siguen sin resolver:** jugada cruzada con la vuelta
+  tapada (`lim_hidden`, 39 de 40), jugada inicial de 20–40 s (28 de 40) y partidos de una hora con jugadas de dos puntos
+  («no se sabe» en 40 de 40, T-317). Con un comienzo cruzado corto o un cambio real temprano la función **deja de corregir**
+  errores que la de T-312 corregía. **La reserva 8200–8219 la mide QA y todavía no está medida.** La función sigue sin
+  poder usarse (T-314). Cifras en `docs/progress/T-315.md`.
 - [ ] T-317 — Que el lado de cada jugador sirva en partidos de 90 minutos: no dejar de corregir a una pareja todo el partido por unas pocas jugadas cruzadas (deps: T-312, T-315)
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-199. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas: se mide con `padel.sim`. El usuario dijo que sí a crear la tarea y a que vaya antes de T-314, y añadió que sus
