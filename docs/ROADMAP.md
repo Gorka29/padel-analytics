@@ -1242,9 +1242,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Resultado (parte 1, 2026-12-29): `review_sides` y sus escenarios; **todavía no se puede usar: falta la parte 2
   (T-314: opción de `padel analyze`, indicación a mano y aviso en el informe)**. En simulación, semillas 0–19, 0 y 2 px,
   SC1–SC8 cumplen: en (a) el calor del compañero pasa a ≤ 5 % en 20/20 (máximo 4,51 %). Con un 2 % y un 5 % de
-  detecciones perdidas por persona también cumple (SC15 del diseño; el 5 % es lo comparable con el partido real). Límite
-  medido, sin umbral: con un 10 %, un cambio de lado real y visto aún se toma por error en 7 de 35 parejas (0 px) y 4 de
-  25 (2 px). La reserva 600–619 la mide QA. Ver `docs/progress/T-312.md`.
+  detecciones perdidas por persona en rachas también cumple (SC15 del diseño); el 5 % se parece al partido real **sólo en
+  la fracción de tiempo** en que falta alguno: no se ha comparado la forma de las pérdidas. Con un 3 % de fotogramas
+  sueltos además (SC16, 2026-12-30): como mucho 1 pareja rota en (c) y (d1); (a), sin umbral, 20/20 (0 px) y 18/20 (2 px,
+  máximo 17,91 %). Límites medidos: si en un cambio de lado real no se ve a ninguno de los dos, los nombres se corrigen
+  mal (40 de 40 parejas, queda anotado; con un solo jugador sin ver, 2 de 40); un error de nombres largo sin duda al
+  empezar se aprende como cambio real; con un 10 % de pérdidas, un cambio visto aún se toma por error en 7 de 35 parejas
+  (0 px) y 4 de 25 (2 px). La reserva 600–619 la mide QA. Ver `docs/progress/T-312.md`.
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-194. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una tarea para que el programa use el lado de cada jugador
   (revés o derecha) y no confunda a los compañeros?» respondió: «si, hay que diferenciar bien a los 4 para que no fastidie
