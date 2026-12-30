@@ -5504,6 +5504,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     corte con ffmpeg real, en un caso, con el vídeo de fotogramas numerados de T-264.
     (f) Sin keypoints: «sin datos» con motivo, nunca «0 destacados». Salida determinista y serializable a JSON. Tests
     nuevos < 20 s en el gate.
+    Medida del tiempo de (f) (PO, 2026-12-30; el umbral no cambia): limita lo que cuestan estos tests, no lo ocupada que
+    esté la máquina ni lo rápido que sea el runner de CI. En la máquina de desarrollo (10 núcleos), desde la raíz de la
+    cabeza del PR: `.venv/bin/pytest -n 0 --durations=0 tests/test_gestures.py tests/test_highlights.py tests/test_sim_arms.py`
+    (más cualquier otro fichero de tests que añada el PR), 3 pasadas seguidas, todas en verde y sin saltar ninguno. Cuenta
+    el tiempo total de la última línea de pytest («N passed in X s»), que incluye la recogida, y decide la pasada más
+    baja, porque la carga ajena sólo suma. Se anotan las tres y la carga de 1 min antes de cada una (`os.getloadavg()`).
+    - La más baja < 20 s: cumple, con cualquier carga.
+    - La más baja ≥ 20 s con carga < 10 antes de las tres: no cumple y vuelve al desarrollador, sin recortar el escenario.
+    - La más baja ≥ 20 s con más carga: no verificado; se repiten las 3 con carga < 10. No se aprueba por estimación.
+    El tiempo de CPU y las duraciones del gate completo o de CI se anotan si se tienen, pero no deciden.
     Límites que se declaran: una celebración real con los brazos en V durante 3 s es indistinguible del gesto, y de
     perfil a la cámara la V se cierra. Si el TL mide que un umbral no es alcanzable, vuelve al PO con la cifra; no se
     ajusta el escenario.
