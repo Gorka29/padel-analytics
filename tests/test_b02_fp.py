@@ -355,6 +355,21 @@ def test_sc9_controles_sin_venv_y_arbol_sucio(tmp_path):
             assert b.run("report", out, *clip).returncode == 3 and not (out / "t245.json").exists()
         path.write_text(good)
 
+    # con las celdas ya hechas en `medio/`: sólo el IDF1 de la semilla 0, y sólo el FP de la celda `fp` (cero)
+    out = tmp_path / "medio"
+    for level, key, delta, cmds in (("medio", "track_IDF1[tramos]", 1e-9, ("seeds", "report")),
+                                    ("cero", "track_FP[tramos]", 1, ("report",))):
+        assert b.run("report", out, *clip).returncode == 0 and (out / "t245.json").exists()
+        path = b.reference_path("FinalF_1", level, "padel-tracker")
+        good = path.read_text()
+        bad = json.loads(good)
+        bad["metrics"][key]["value"] += delta
+        path.write_text(json.dumps(bad))
+        for cmd in cmds:
+            assert b.run(cmd, out, *clip).returncode == 3
+        assert not (out / "t245.json").exists()
+        path.write_text(good)
+
     out = tmp_path / "sin-venv"
     assert b.all(out, *clip, venv=tmp_path / "no-venv") == [5, 5, 5]
     rows = json.loads((out / "t245.json").read_text())["seed_rows"]
