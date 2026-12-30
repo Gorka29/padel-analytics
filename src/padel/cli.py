@@ -301,6 +301,26 @@ def _calib_fit(a: argparse.Namespace) -> int:
     return 0
 
 
+def _write_pair(out_json: Path, out_md: Path, text_json: str, text_md: str) -> None:
+    """Escribe las dos salidas a temporales y las renombra: si una falla, no queda ninguna nueva (`OSError`)."""
+    tmp_json = out_json.with_name(out_json.name + ".tmp")
+    tmp_md = out_md.with_name(out_md.name + ".tmp")
+    json_existed = out_json.exists()
+    try:
+        tmp_json.write_text(text_json, encoding="utf-8")
+        tmp_md.write_text(text_md, encoding="utf-8")
+        os.replace(tmp_json, out_json)
+        try:
+            os.replace(tmp_md, out_md)
+        except OSError:
+            if not json_existed:
+                out_json.unlink(missing_ok=True)
+            raise
+    finally:
+        tmp_json.unlink(missing_ok=True)
+        tmp_md.unlink(missing_ok=True)
+
+
 def _profile(a: argparse.Namespace) -> int:
     out_json, out_md = Path(a.json), Path(a.md)
     if out_json.resolve() == out_md.resolve():
@@ -310,22 +330,7 @@ def _profile(a: argparse.Namespace) -> int:
         profile = profilem.player_profiles(profilem.load_manifest(a.manifest))
         text_json = profilem.profile_json(profile)
         text_md = profile_mdm.profile_markdown(profile)
-        tmp_json = out_json.with_name(out_json.name + ".tmp")
-        tmp_md = out_md.with_name(out_md.name + ".tmp")
-        json_existed = out_json.exists()
-        try:  # ambas salidas a temporales: si una falla, no queda ninguna
-            tmp_json.write_text(text_json, encoding="utf-8")
-            tmp_md.write_text(text_md, encoding="utf-8")
-            os.replace(tmp_json, out_json)
-            try:
-                os.replace(tmp_md, out_md)
-            except OSError:
-                if not json_existed:
-                    out_json.unlink(missing_ok=True)
-                raise
-        finally:
-            tmp_json.unlink(missing_ok=True)
-            tmp_md.unlink(missing_ok=True)
+        _write_pair(out_json, out_md, text_json, text_md)
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
