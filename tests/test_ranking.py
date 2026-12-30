@@ -15,7 +15,9 @@ from report_scenarios import match_sm, to_v10, with_players
 
 from padel.analytics.profile import MatchInput
 from padel.analytics.ranking import RankedMatch, ranking_json, weekly_ranking
+from padel.analytics.ranking_md import DECIMALS, ranking_markdown
 from padel.analytics.report import match_report, report_json
+from padel.cli import main
 from padel.types import PLAYER_IDS
 
 TABLES = ("distance_total", "distance_rate", "winners_total", "winners_rate")
@@ -224,12 +226,13 @@ def test_sc4_total_leader_is_not_the_rate_leader():
 
 
 def test_min_matches_is_configurable():
-    rk = weekly_ranking(base_s(), min_matches=1)
+    ms = [ranked("m0", "2026-06-01T10:00Z", report_bytes(0))]
+    rk = weekly_ranking(ms, min_matches=1)
     assert rk["params"]["min_matches"] == 1
-    assert week(rk, "2026-W23")["tables"]["distance_rate"]["below_min"] == []
-    rk = weekly_ranking(base_s(), min_matches=4)
-    table = week(rk, "2026-W23")["tables"]["distance_rate"]
-    assert table["rows"] == [] and len(table["below_min"]) == 8
+    table = rk["weeks"][0]["tables"]["distance_rate"]
+    assert len(table["rows"]) == 4 and table["below_min"] == []
+    table = weekly_ranking(ms)["weeks"][0]["tables"]["distance_rate"]
+    assert table["rows"] == [] and len(table["below_min"]) == 4
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -309,9 +312,10 @@ def test_values_that_only_look_equal_get_different_ranks():
 
 
 def test_ranking_json_is_canonical():
-    text = ranking_json(ranking_s())
+    rk = weekly_ranking([ranked("m0", "2026-06-01T10:00Z", report_bytes(0))])
+    text = ranking_json(rk)
     assert text.endswith("}\n") and "NaN" not in text
-    assert json.loads(text) == ranking_s()
+    assert json.loads(text) == rk
 
 
 @pytest.mark.parametrize("kwargs, fragment", [
@@ -338,3 +342,180 @@ def test_no_time_zone_database(monkeypatch):
 def test_start_out_of_range_names_the_match(start):
     with pytest.raises(ValueError, match="partido 'm0'.*ilegible"):
         weekly_ranking([ranked("m0", start, report_bytes(0))])
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC7 (d): errores por la CLI sin escribir nada
+# --------------------------------------------------------------------------------------------------------------
+
+
+def _entry(label="m0", start="2026-06-01T10:00Z", report="m0.json", players=NAMES) -> dict:
+    return {"label": label, "start": start, "report": report, "players": players}
+
+
+def _manifest(folder, entries, datas=None) -> str:
+    for name, data in (datas or {"m0.json": copy_bytes(1)}).items():
+        (folder / name).write_bytes(data)
+    path = folder / "manifest.json"
+    path.write_text(json.dumps({"matches": entries}), encoding="utf-8")
+    return str(path)
+
+
+def _snapshot(folder) -> dict:
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def _no_start() -> dict:
+    return {k: v for k, v in _entry().items() if k != "start"}
+
+
+@pytest.mark.parametrize("entries, extra, fragments", [
+    ([_no_start()], [], ["m0", "falta la hora de inicio"]),
+    ([_entry(start=None)], [], ["m0", "falta la hora de inicio"]),
+    ([_entry(start="")], [], ["m0", "ilegible"]),
+    ([_entry(start="2026-13-01T10:00Z")], [], ["m0", "ilegible"]),
+    ([_entry(start="2026-06-01")], [], ["m0", "ilegible"]),
+    ([_entry(start="2026-06-01T10:00")], [], ["m0", "sin desfase UTC"]),
+    ([_entry(start="2026-06-01T10:00+25:00")], [], ["m0", "ilegible"]),
+    ([_entry(start="0001-01-01T00:00+14:00")], [], ["m0", "ilegible"]),
+    ([_entry()], ["--tz", "Nope/Zone"], ["zona horaria desconocida", "Nope/Zone"]),
+    ([_entry()], ["--tz", "Europe/madrid"], ["zona horaria desconocida", "Europe/madrid"]),
+    ([_entry()], ["--tz", ""], ["zona horaria desconocida"]),
+    ([_entry("a"), _entry("b")], [], ["'a'", "'b'", "SHA-256 repetido"]),
+    ([_entry(players={k: v for k, v in NAMES.items() if k != "P4"})], [], ["m0", "P4"]),
+    ([{**_entry(), "extra": 1}], [], ["m0", "claves"]),
+    ([_entry()], ["--min-matches", "0"], ["min_matches"]),
+    ([_entry(report="falta.json")], [], ["falta.json"]),
+    ([], [], ["no hay partidos"]),
+], ids=["no-start", "null", "empty", "month-13", "date-only", "no-offset", "offset-25", "year-1", "tz-unknown",
+        "tz-case", "tz-empty", "same-report", "no-p4", "extra-key", "min-0", "no-report-file", "no-matches"])  # fmt: skip
+def test_sc7_cli_error_writes_nothing(tmp_path, capsys, entries, extra, fragments):
+    man = _manifest(tmp_path, entries)
+    out_j, out_m = tmp_path / "r.json", tmp_path / "r.md"
+    args = ["ranking", man, "--json", str(out_j), "--md", str(out_m), *extra]
+    for previous in (False, True):
+        if previous:
+            out_j.write_bytes(b"json anterior")
+            out_m.write_bytes(b"md anterior")
+        before = _snapshot(tmp_path)
+        assert main(args) == 2
+        err = capsys.readouterr().err
+        assert err.startswith("error:"), err
+        for f in fragments:
+            assert f in err, err
+        assert _snapshot(tmp_path) == before
+
+
+def test_sc7_cli_same_output_path(tmp_path, capsys):
+    man = _manifest(tmp_path, [_entry()])
+    out = tmp_path / "x"
+    assert main(["ranking", man, "--json", str(out), "--md", str(out)]) == 2
+    assert "distintas" in capsys.readouterr().err
+    assert not out.exists()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# SC8 (e): Markdown = JSON, orden del manifiesto y textos
+# --------------------------------------------------------------------------------------------------------------
+
+_TITLES = {
+    "distance_total": "### Metros: total",
+    "distance_rate": "### Metros por hora con posición",
+    "winners_total": "### Winners: total",
+    "winners_rate": "### Winners por cada 100 puntos detectados",
+}
+
+
+def _cell(v, table: str) -> str:
+    return str(v) if isinstance(v, int) else f"{v:.{DECIMALS[table]}f}".replace(".", ",")
+
+
+def _block(md: str, week_name: str, table: str) -> str:
+    section = md.split(f"\n## Semana {week_name} ", 1)[1].split("\n## ", 1)[0]
+    return section.split(f"{_TITLES[table]}\n", 1)[1].split("\n### ", 1)[0]
+
+
+def _check_markdown(rk: dict, md: str) -> int:
+    """Cada tabla del Markdown es la del JSON redondeada; devuelve las filas comprobadas."""
+    checked = 0
+    assert f"zona horaria {rk['params']['timezone']}" in md
+    assert f"mínimo para los ritmos: {rk['params']['min_matches']} " in md
+    for p in rk["players"]:
+        assert f"- {p['player']}: {p['n_matches']} partido" in md
+    for wk in rk["weeks"]:
+        assert f"## Semana {wk['week']} (del {wk['first_day']} al {wk['last_day']})" in md
+        for m in wk["matches"]:
+            assert f"- {m['label']}, inicio {m['start']}: " in md
+        for name, table in wk["tables"].items():
+            block = _block(md, wk["week"], name)
+            cells = [[c.strip() for c in ln.strip("|").split("|")] for ln in block.splitlines() if ln.startswith("|")]
+            assert cells[2:] == [[str(r["rank"]), r["player"], _cell(r["value"], name), str(r["n_matches"]),
+                                  str(r["n_matches_with"])] for r in table["rows"]]
+            assert bool(cells) == bool(table["rows"])
+            assert ("Sin dato: " + ", ".join(who(table["no_data"])) in block) == bool(table["no_data"])
+            below = ", ".join(f"{e['player']} ({e['n_matches_with']} con dato de {e['n_matches']} jugados)"
+                              for e in table["below_min"])
+            assert ("Por debajo del mínimo: " + below in block) == bool(table["below_min"])
+            checked += len(table["rows"])
+    return checked
+
+
+def _run(folder, entries, datas, capsys, extra=()) -> tuple[str, str, str]:
+    folder.mkdir()
+    man = _manifest(folder, entries, datas)
+    out_j, out_m = folder / "r.json", folder / "r.md"
+    assert main(["ranking", man, "--json", str(out_j), "--md", str(out_m), *extra]) == 0
+    assert not list(folder.glob("*.tmp"))
+    return out_j.read_text(encoding="utf-8"), out_m.read_text(encoding="utf-8"), capsys.readouterr().out
+
+
+def _forbidden(*texts: str) -> None:
+    for text in texts:
+        for word in ("golpe más fuerte", "velocidad", "speed", "km/h", "m/s"):
+            assert word not in text.lower(), word
+
+
+def test_sc8_cli_markdown_matches_json_and_order_is_irrelevant(tmp_path, capsys):
+    entries = [_entry(label, start, f"{label}.json", dict(zip(PLAYER_IDS, names, strict=True)))
+               for label, start, names, _ in S]
+    datas = {f"m{i}.json": report_bytes(i) for i in range(5)}
+    out_j, out_m, stdout = _run(tmp_path / "a", entries, datas, capsys)
+    rk = ranking_s()
+    assert out_j == ranking_json(rk) and out_m == ranking_markdown(rk)
+    assert _check_markdown(rk, out_m) > 30
+    for i, order in enumerate((entries[::-1], entries[2:] + entries[:2], [entries[k] for k in (3, 0, 4, 2, 1)])):
+        j, m, _ = _run(tmp_path / f"o{i}", order, datas, capsys)
+        assert (j, m) == (out_j, out_m)
+    assert len(rk["players"]) == 8
+    assert "matches=5 weeks=2 players=8" in stdout
+    assert "partido entero, con las pausas" in out_m and "avisos de fiabilidad" in out_m
+    assert str(tmp_path) not in out_j + out_m
+    _forbidden(out_j, out_m, stdout)
+
+
+def test_sc8_cli_with_nulls(tmp_path, capsys):
+    entries = [_entry("a", "2026-06-01T10:00Z", "a.json"), _entry("b", "2026-06-02T10:00Z", "b.json"),
+               _entry("c", "2026-06-03T10:00Z", "c.json"), _entry("d", "2026-06-08T10:00Z", "d.json")]
+    datas = {"a.json": report_bytes(0, "blank_p2"), "b.json": report_bytes(1, "zero_points"),
+             "c.json": report_bytes(2, "no_events"), "d.json": report_bytes(3, "no_events")}
+    out_j, out_m, stdout = _run(tmp_path / "a", entries, datas, capsys)
+    j, m, _ = _run(tmp_path / "b", entries[::-1], datas, capsys)
+    assert (j, m) == (out_j, out_m)
+    rk = json.loads(out_j)
+    _check_markdown(rk, out_m)
+    empty = week(rk, "2026-W24")["tables"]["winners_total"]
+    assert empty["rows"] == [] and len(empty["no_data"]) == 4
+    assert "Sin filas" in _block(out_m, "2026-W24", "winners_total")
+    _forbidden(out_j, out_m, stdout)
+
+
+def test_markdown_escapes_names_and_shows_apparent_ties():
+    d = doc()
+    for pid, v in zip(PLAYER_IDS, (100.01, 100.04, 1.0, 1.0), strict=True):
+        d["players"][pid]["movement"]["distance_m"] = v
+    names = {**NAMES, "P1": "A_n*a<", "P2": "Bea"}
+    rk = weekly_ranking([ranked("m_0", "2026-06-01T10:00Z", copy_bytes(1, d), names)])
+    md = ranking_markdown(rk)
+    assert "A\\_n\\*a\\<" in md and "m\\_0" in md and "A_n*a<" not in md
+    block = _block(md, "2026-W23", "distance_total")
+    assert "| 1 | Bea | 100,0 | 1 | 1 |" in block and "| 2 | A\\_n\\*a\\< | 100,0 | 1 | 1 |" in block
