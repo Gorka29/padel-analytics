@@ -492,11 +492,11 @@ def test_sc10_sc21_a_dead_supervisor_takes_the_measure_with_it(pc):
     assert run.status() == "running"
     assert (run.dir / "launcher.bye").exists() and (run.dir / "supervisor.err").exists()
     pids = _measure_pids(run)
-    # el latido sigue después de que el lanzador se vaya
-    _wait(lambda: (run.dir / "beat").exists()
-          and (run.dir / "beat").stat().st_mtime > (run.dir / "launcher.bye").stat().st_mtime, 5)
     other = Run(pc, "--scenario", "count")
     assert other.agent("launch")["code"] == 76 and not (other.dir / "raw").exists()
+    # el latido sigue después de que el lanzador se vaya (va después del 76: así la espera al latido no suma aparte)
+    _wait(lambda: (run.dir / "beat").exists()
+          and (run.dir / "beat").stat().st_mtime > (run.dir / "launcher.bye").stat().st_mtime, 5)
     os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
     _wait(lambda: not _alive(pids[0]), 5)
     assert run.status() == "broken"  # arrancada y sin resultado
@@ -1062,6 +1062,8 @@ def _count_dirs(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     run.mkdir()
     monkeypatch.setattr(agent, "PROC", proc)
     _fake_boot(proc, run)
+    for send in ("kill", "killpg"):  # `count` es sólo lectura: ninguna señal
+        monkeypatch.setattr(agent.os, send, lambda *a, send=send: pytest.fail(f"count envió una señal: {send}{a}"))
     return proc, run
 
 
@@ -1161,6 +1163,23 @@ def test_sc23_the_helper_notes_its_reference_before_the_first_git(tmp_path, monk
     (run / "linux.json").unlink()
     seen.clear()
     assert agent.linux(run / "job.json") == 0 and seen and seen[0] is None  # la medida sigue
+
+
+@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="sólo donde hay /proc (Linux, como el PC y CI)")
+def test_sc23_reference_and_count_against_the_real_proc(tmp_path):
+    run = tmp_path / "20260101T000000-0000abcd"
+    run.mkdir()
+    agent._note_linux(run)
+    note = json.loads((run / "linux.json").read_text())
+    assert note["boot_id"] and type(note["init"]) is int and note["helper"] >= note["init"]
+    nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"],
+                           env={**os.environ, agent.RUN_VAR: run.name})
+    try:
+        assert agent.count_processes(run) == 1 and nap.poll() is None
+    finally:
+        nap.kill()
+        nap.wait()
+    assert agent.count_processes(run) == 0
 
 
 NOT_INT = "la respuesta no es un entero >= 0"
