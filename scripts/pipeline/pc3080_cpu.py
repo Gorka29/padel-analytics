@@ -259,6 +259,8 @@ def _diag_lines(doc: dict) -> list[str]:
     lines += [f"{label}: {str(doc[key])[:300]}" for key, label in
               (("reason", "motivo"), ("wsl_err", "última línea de wsl.err"),
                ("supervisor_err", "última línea de supervisor.err")) if doc.get(key)]
+    found = doc.get("processes")  # con texto explícito: un hueco no puede leerse como 0
+    lines.append(f"procesos en Linux: {'no se pudo comprobar' if found is None else found}")
     return lines
 
 
@@ -291,7 +293,7 @@ def _cmd_diag(s: pc.Session, target: str) -> int:
         return EXIT_BROKEN
     for line in _diag_lines(reply["diag"]):
         _say(s, f"{target}: {s.red(line)}", out=True)
-    return 0
+    return 0 if reply["diag"].get("processes") is not None else pc.EXIT_PREPARE
 
 
 def _cmd_fetch(s: pc.Session, run_id: str) -> int:

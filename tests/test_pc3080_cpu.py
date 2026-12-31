@@ -142,6 +142,8 @@ class PC:
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         monkeypatch.setenv("FAKE_PC_PYTHON", str(self.python))
         monkeypatch.setenv("FAKE_WSL_HOME", str(self.home))
+        (tmp / "proc").mkdir()  # el `/proc` que ve `diag` (en un Mac no lo hay)
+        monkeypatch.setenv("FAKE_PROC", str(tmp / "proc"))
         for k in ("FAKE_SSH_MODE", "FAKE_SCP_MODE", "FAKE_WSL_DELAY", "FAKE_WSL_ABSENT"):
             monkeypatch.delenv(k, raising=False)
         self.envfile = tmp / "remote.env"
@@ -1013,6 +1015,70 @@ def _initial_env(pid: int) -> str:
         return proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
     return subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
                           check=True).stdout
+
+
+# --- SC23: segunda consulta de procesos -------------------------------------------------------------------
+
+
+def _fake_proc(proc: Path, pid: int, environ: bytes | None) -> Path:
+    (proc / str(pid)).mkdir(parents=True)
+    if environ is not None:
+        (proc / str(pid) / "environ").write_bytes(environ)
+    return proc / str(pid)
+
+
+def test_sc23_count_sees_only_the_marked_processes_and_touches_none(tmp_path, monkeypatch):
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    monkeypatch.setattr(agent, "PROC", proc)
+    naps = [subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"]) for _ in range(4)]
+    try:
+        for nap, env in zip(naps, (b"A=1\0PADEL_CPU_RUN=rid\0", b"PADEL_CPU_RUN=rid\0",
+                                   b"PADEL_CPU_RUN=rid2\0", b"A=1\0"), strict=True):
+            _fake_proc(proc, nap.pid, env)
+        assert agent.count_processes("rid") == 2 and all(n.poll() is None for n in naps)
+        assert agent.count_processes("otro") == 0
+        gone = _fake_proc(proc, 999999, None)  # desapareció entre la lista y la lectura
+        assert agent.count_processes("rid") == 2
+        (gone / "environ").write_bytes(b"PADEL_CPU_RUN=rid\0")
+        (gone / "environ").chmod(0)
+        with pytest.raises(OSError):  # uno propio que no se deja leer: no vale como ausente
+            agent.count_processes("rid")
+        monkeypatch.setattr(agent, "PROC", tmp_path / "no-hay")
+        with pytest.raises(OSError):
+            agent.count_processes("rid")
+    finally:
+        for nap in naps:
+            nap.kill()
+            nap.wait()
+
+
+@pytest.mark.parametrize("code", ["raise SystemExit(1)", "print(0); raise SystemExit(3)", "import time; time.sleep(30)",
+                                  "pass", "print('cero')", "print('null')", "print('true')", "print(-1)",
+                                  "print(1.5)"])
+def test_sc23_a_count_that_cannot_be_trusted_is_never_zero(monkeypatch, code):
+    monkeypatch.setattr(agent, "COUNT_TIMEOUT_S", 0.3 if "sleep" in code else 30)
+    monkeypatch.setattr(agent, "_wsl_argv", lambda *_: [sys.executable, "-S", "-c", code])
+    assert agent._remote_count({"run_id": "rid", "wsl_python": "venv/bin/python"}, "rid") is None
+    assert cpu._diag_lines({"processes": None})[-1] == "procesos en Linux: no se pudo comprobar"
+
+
+def test_sc23_diag_reports_the_processes_and_exits_70_when_it_cannot(pc):
+    run = Run(pc)
+    proc = pc.tmp / "proc"
+    assert "procesos en Linux: 0" in _diag(pc, run)
+    _fake_proc(proc, 101, f"PADEL_CPU_RUN={run.id}\0".encode())
+    assert "procesos en Linux: 1" in _diag(pc, run)
+    other = Run(pc)  # su `job.json` no casa con la carpeta: no se consulta
+    job = json.loads(other.job.read_text())
+    other.job.write_text(json.dumps({**job, "run_id": run.id}))
+    for broken in (other, run):
+        if broken is run:
+            shutil.rmtree(proc)
+        before = _snapshot(broken.dir)
+        rc, out, err = pc.go("diag", broken.id)
+        assert rc == 70 and "procesos en Linux: no se pudo comprobar" in out, out + err
+        assert "launch.json: " in out and _snapshot(broken.dir) == before
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):

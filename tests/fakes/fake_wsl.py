@@ -23,6 +23,16 @@ sys.argv = sys.argv[2:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
+# `count` en un Mac: el `/proc` es el de `$FAKE_PROC`
+FAKE_PROC = """
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("agente", sys.argv[2])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.PROC = pathlib.Path(sys.argv[1])
+sys.exit(mod.main(sys.argv[3:]))
+"""
+
 args = sys.argv[1:]
 if args[:3] != ["--cd", "~", "--exec"]:
     print("fake_wsl: orden no esperada", file=sys.stderr)
@@ -36,5 +46,9 @@ if "linux" in rest:
         sys.exit(1)
     if os.environ.get("FAKE_WSL_ABSENT"):
         rest = ["-c", ABSENT, os.environ["FAKE_WSL_ABSENT"], *rest]
+if "count" in rest and os.environ.get("FAKE_PROC"):
+    rest = ["-c", FAKE_PROC, os.environ["FAKE_PROC"], *rest]
+if "count" in rest or "sweep" in rest:
+    rest = ["-S", *rest]  # sólo biblioteca estándar: arrancan antes (SC14)
 env = {"HOME": home, "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "USER": FAKE_USER, "LOGNAME": FAKE_USER}
 os.execve(program, [program, *rest], env)

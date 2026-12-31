@@ -10,6 +10,7 @@ Acciones (`python pc3080_cpu_agent.py ACCIÓN job.json`), con `job.json` en la c
   linux en el Linux, bajo `wsl.exe`: versiones, copia del código y medida. Habla en líneas JSON y vive mientras
          su entrada estándar siga abierta.
   sweep  en el Linux: mata lo que quede de la medida y dice cuántos procesos siguen vivos.
+  count  en el Linux (`count RUN_ID`): cuántos procesos de esa medida hay; sólo lectura, para `diag`.
 """
 
 from __future__ import annotations
@@ -224,6 +225,25 @@ def sweep(run: Path, run_id: str) -> int:
     return left
 
 
+def count_processes(run_id: str) -> int:
+    """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con `run_id`.
+
+    A diferencia de `_marked`, un proceso propio que no se deja leer es un error: no puede contar como ausente.
+    """
+    if not PROC.is_dir():
+        raise OSError("no hay /proc")
+    want = f"{RUN_VAR}={run_id}".encode()
+    found = 0
+    for entry in PROC.glob("[0-9]*"):
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            found += want in (entry / "environ").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):  # desapareció durante la lectura
+            continue
+    return found
+
+
 # --- ayudante de Linux ------------------------------------------------------------------------------------
 
 
@@ -408,6 +428,20 @@ def _remote_sweep(job: dict, jobf: Path) -> int | None:
         return int(json.loads(p.stdout.decode().strip().splitlines()[-1])["leftover"])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError):
         return None
+
+
+COUNT_TIMEOUT_S = 30.0
+
+
+def _remote_count(job: dict, run_id: str) -> int | None:
+    """Lo que responde `count` en el Linux; None si no se puede fiar (nunca 0 por defecto)."""
+    try:
+        p = subprocess.run(_wsl_argv(job, "count", run_id), stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=COUNT_TIMEOUT_S, check=False, creationflags=_flags())
+        found = json.loads(p.stdout.decode().strip())
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
+    return found if p.returncode == 0 and type(found) is int and found >= 0 else None
 
 
 def _pump(stream, events: queue.Queue, noise: list[bytes]) -> None:
@@ -735,7 +769,7 @@ def _lock_state(path: Path) -> str:
 
 
 def diagnose(run: Path) -> dict:
-    """Qué dejó una ejecución. No escribe nada en su carpeta, no toma `agent.lock` ni toca el Linux."""
+    """Qué dejó una ejecución. No escribe nada en su carpeta ni toma `agent.lock`; en el Linux sólo cuenta procesos."""
     if not run.is_dir():
         return {"exists": False}
     job = _read_json(run / "job.json") or {}
@@ -768,7 +802,9 @@ def diagnose(run: Path) -> dict:
             continue
         trace.append(_wsl_noise(json.dumps(step, ensure_ascii=False).encode(), run, base_dir))
     reason = result.get("reason")
-    return {"exists": True, "launch": note, "result": state, "leftover": result.get("leftover"),
+    # `wsl_python` y el identificador salen de su `job.json`, que tiene que ser el de esta carpeta
+    count = _remote_count(job, run.name) if job.get("run_id") == run.name and job.get("wsl_python") else None
+    return {"exists": True, "processes": count,"launch": note, "result": state, "leftover": result.get("leftover"),
             "outputs_match": matches, "run_lock": _lock_state(run / "run.lock"), "files": files, "trace": trace,
             "reason": _wsl_noise(str(reason).encode(), run, base_dir) if reason else None,
             "wsl_err": _last_line(run / "wsl.err", run, base_dir),
@@ -801,6 +837,11 @@ def main(argv: list[str]) -> int:
             pa._emit(argv[2], {"code": 78})
             return 0
         pa._emit(argv[2], {"code": 0, "diag": diagnose(Path(__file__).resolve().parent.parent / argv[1])})
+        return 0
+    if argv[0] == "count":  # en el Linux: si no se puede contar, sale con error y sin número
+        if not RUN_ID.fullmatch(argv[1]):
+            return 2
+        print(count_processes(argv[1]), flush=True)
         return 0
     action, jobf = argv[0], Path(argv[1]).resolve()
     if action == "launch":
