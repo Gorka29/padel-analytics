@@ -554,8 +554,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `scripts/pipeline/pc3080_agent.py`. — Violación: lanzar un
   entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock, un `Popen` sin
   `start_new_session` o enviar una señal a un pid/pgid leído de disco sin verificar su identidad.
-- **Runner de `pc3080`** — el bucle sólo llega al PC por `scripts/pipeline/pc3080.py` (nunca `ssh` directo):
-  `ssh`/`scp` con argv en lista y `shell=False`, una llamada por orden y sin reintentos; PC inaccesible, conexión
+- **Runner de `pc3080`** — el bucle sólo llega al PC por `scripts/pipeline/pc3080.py` o, para medidas de CPU, por
+  `pc3080_cpu.py` (ver «Medidas de CPU en el Linux de `pc3080`»), nunca por `ssh` directo. En `pc3080.py`: `ssh`/`scp` con argv en lista y `shell=False`, una llamada por orden y sin reintentos; PC inaccesible, conexión
   cortada o cerrojo tomado ⇒ código 75 con `blocked:` y el motivo. La orden remota sólo lleva fichas seguras
   (`[A-Za-z0-9_.:\\/=+@-]`, sin comillas: igual en `cmd` y PowerShell); argv de la orden y rutas de datos viajan en
   `job.json` y el agente los ejecuta en lista. El usuario va sólo en `-o User="…"`. Sólo se ejecuta `padel bench|detect`
@@ -569,6 +569,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sobrescribe. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
   citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
+- **Medidas de CPU en el Linux de `pc3080`** — `scripts/pipeline/pc3080_cpu.py` sólo lanza lo que está en su lista cerrada
+  (hoy, `sides_eval.py dev` con semillas 0–19; nunca una reserva ni un ensayo), comprobada en el Mac y en el PC, con el
+  `HEAD` exacto, el árbol limpio y las mismas versiones que el Mac. Sin horario, por decisión del usuario
+  (2026-12-31) que vale sólo para estas medidas de CPU, no para la GPU ni para otros trabajos. La duración máxima se declara
+  siempre. Un supervisor en el PC conserva `agent.lock` hasta escribir el resultado y corta la medida entera al cumplirse la
+  duración, aunque el Mac esté apagado. Sin resultado íntegro, nunca sale 0. Mismas reglas de fichas seguras, un solo
+  intento y redacción que el runner. — `pc3080_cpu_agent.py`; T-319, ADR-050. — Violación: lanzar sin duración o con una por
+  defecto, cortar desde el Mac, invocar esta falta de horario para un trabajo de GPU, un proceso desacoplado sin el cerrojo,
+  relanzar tras un corte, usar GPU o `sudo`, o instalar algo en el PC.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto
   diario (€) y tope total (€, `GPUQ_TOTAL_BUDGET_EUR`, T-285) configurados y válidos y si su coste máximo
   (`max_gpu_minutes` más un sondeo y la gracia de parada) cabe en lo que queda del total, del día y, si lo hay, de la

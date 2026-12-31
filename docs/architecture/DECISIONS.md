@@ -822,6 +822,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - **Resultado:** declara `host: runpod` para ese entrenamiento y el gasto de `ledger.csv`; el resto conserva
     `eur_per_gpu_hour = 0`.
   - **Cómo revertirla:** entrenarlo en `pc3080` con el lote que quepa (`TRAIN_HOST` a `pc3080`).
+- **Enmienda (T-319, 2026-12-31): WSL2 también, sólo para medidas de CPU** (ADR-050). La GPU sigue en Windows nativo y por
+  `pc3080.py`; no se instala Tailscale ni `sshd` dentro de Linux.
 
 ## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
 
@@ -1196,6 +1198,32 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   una vez (2026-12-31) y el criterio (a) quedó INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px (3 de 35 parejas,
   máximo 2), aceptado por el usuario en el PR #305; la salida es la misma que con la regla de ADR-044 y el arreglo va en T-318.
 
+## ADR-050 — Medidas largas de CPU en el WSL2 de `pc3080`, con un supervisor en Windows que conserva el cerrojo (T-319)
+
+- **Estado:** aceptada (diseño T-319, 2026-12-31). Enmienda ADR-032 y ADR-039. (ADR-045, 046, 048 y 049 están en las ramas de
+  T-313, T-314, T-317 y T-318.)
+- **Contexto:** hay medidas de simulación de horas. El Linux del PC da la misma salida que el Mac en la comprobación previa. Una
+  medida tiene que sobrevivir a que se corte la conexión, no coincidir con un trabajo de GPU y acabar a tiempo sin el Mac.
+- **Decisión:**
+  - Orden aparte, `pc3080_cpu.py`, con lista cerrada propia. `pc3080.py` y su agente no cambian.
+  - Un supervisor en Windows, desacoplado de `ssh`, toma `agent.lock`, lanza la medida con `wsl.exe` y conserva el cerrojo hasta
+    escribir el resultado. La medida vive mientras el supervisor tenga abierta su entrada.
+  - La duración máxima es obligatoria y la cuenta y la corta el PC. No hay horario: el usuario respondió «Que no tenga horario»
+    (2026-12-31). Vale sólo para las medidas de CPU de esta orden; para la GPU no cambia nada.
+- **Alternativas descartadas:** ampliar `pc3080.py run` (síncrono); `nohup` o `tmux` en Linux (no conserva el cerrojo ni mantiene
+  encendido WSL); tarea programada o servicio de Windows (cambia la configuración del PC); cortar desde el Mac.
+- **Consecuencias:** mientras dura una medida no se puede usar la GPU por el runner, ni al revés. Una medida cortada se pierde entera.
+  Hace falta una clave nueva en `configs/remote.env`.
+- **Medido (2026-12-31):** con el primer arranque el supervisor no sobrevivía (82 sin resultado). Con el Python base y
+  `CREATE_BREAKAWAY_FROM_JOB` no está en ningún *job* y sobrevive al cierre normal y al corte brusco de `ssh`. Que la causa
+  fuera un *job* de la sesión es una suposición: se cambiaron las dos cosas a la vez. El arranque por WMI no hizo falta.
+  Sin probar en el PC: la muerte del supervisor. En un corte por límite (`20261231T202924-8e3c0c25`) la traza da `cut` y
+  `helper_end` en el mismo instante (59,6 s), muy por debajo de los 5 s tras los que se mata al ayudante: el fin de fichero
+  le llegó a través de `wsl.exe` cuando el supervisor cerró la tubería. El código 1 de `helper_end` no sirve como prueba
+  (en Windows, matar el proceso da el mismo código).
+- **Cómo revertirla:** borrar `pc3080_cpu.py` y su agente; todas las medidas vuelven al Mac.
+- **Evidencia:** «Comprobado en el PC» y SC15–SC18 de `docs/designs/T-319.md`.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
@@ -1234,6 +1262,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   manifiestos sin regla no cambian ni un byte. `PT100-z17020011-FM@v2` lleva la regla y la GT de pelota, y los
   candidatos guardados se repuntúan sin GPU. Sigue sin pHash: sus filas salen `incomplete` (ADR-021). La regla se fijó
   después de ver una nota de test y cada fila lo declara. Cómo revertirla: puntuar con FM@v1, que da la nota anterior.
+- **Enmienda (T-319, 2026-12-31): qué proceso desacoplado se admite.** Se sigue prohibiendo el que suelta el cerrojo del runner.
+  Las medidas de CPU usan uno que lo toma él mismo y lo conserva hasta acabar (ADR-050). Los entrenamientos no cambian.
 - **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
   `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
 - **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.
