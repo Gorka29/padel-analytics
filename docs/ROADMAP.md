@@ -5524,7 +5524,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   T-140, T-276 y T-277 (PR #211) y fuera del sprint 25: hoy ningún detector del repo escribe keypoints, así que T-279
   deja la lógica lista y medida en simulación, pero no da nada con vídeo real hasta T-280.
   **Alta (PO, 2026-12-27):** T-279 ya tiene clave y casilla, justo debajo. T-280 sigue sin ellas: espera al usuario.
-- [ ] T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo (deps: T-020, T-022, T-026, T-264)
+- [x] T-279 — Jugadas destacadas por gesto (brazos en V) sobre `padel.sim`, con su corte de vídeo (deps: T-020, T-022, T-026, T-264)
     Alta (PO, 2026-12-27, SCRUM-184): el usuario autorizó en el chat crear la incidencia y dar la casilla. Origen y
     prioridad: nota «marcar la jugada con un gesto», al final de T-264. CPU pura.
     Comprobado en el código: `detections.jsonl` ya admite los 17 keypoints COCO con confianza
