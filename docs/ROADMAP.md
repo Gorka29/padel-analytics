@@ -2845,8 +2845,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-319 — Lanzar las medidas largas de CPU en el Linux del PC desde el Mac (deps: T-272)
   **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-201. Épica: F0 (SCRUM-6). A «¿Creo en Jira la
   T-319 (que los agentes puedan lanzar las pruebas largas en tu PC) y le pido al PO que la meta en el sprint?» respondió «si». El
-  horario es suyo; el resto del alcance y los umbrales son del PO. Un solo PR pequeño, en `tasks` del sprint 28.
-  **Orden.** En paralelo con T-315, T-317 y T-318: no toca `sides.py` ni `sides_eval.py`, y **ninguna tarea depende de ella**.
+  alcance y los umbrales son del PO; el horario del PC lo decide el usuario y **está sin confirmar** (ver (d)). Un solo PR
+  pequeño, en `tasks` del sprint 28.
+  **Orden.** En paralelo con T-317 y T-318: no toca `sides.py` ni `sides_eval.py`, y **ninguna tarea depende de ella**.
   Conviene pronto, por las medidas de horas de T-317 y T-318. Sin etiquetas: no usa la GPU ni datos reales.
   **Punto de partida (2026-12-31, comprobado a mano por la sesión coordinadora; no es un resultado de esta tarea).** El PC de
   `pc3080` tiene WSL2 con Ubuntu, 16 hilos, 15 GB para Linux y el proyecto instalado con el mismo Python (3.13.18) y las mismas
@@ -2868,23 +2869,31 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   identificador, las veces que haga falta. Perder la conexión nunca la relanza.
   (c) **Una a la vez.** Con otra medida en curso, u otro trabajo del runner de T-272, dice «ocupado» y no lanza. Tampoco el runner
   de T-272 lanza nada mientras hay una medida.
-  (d) **Horario del usuario: 9:30–23:00, hora local.** Al lanzar se declara la duración máxima, que es obligatoria.
-  - Fuera de horario, o si hora actual + duración pasa de las 23:00, no lanza y dice la hora límite. Sólo lo cambia una excepción
-    del usuario para ese día.
+  (d) **Horario: sólo el que confirme el usuario; hoy no hay ninguno.** Al lanzar se declara la duración máxima, que es obligatoria.
+  - *Propuesta sin confirmar:* 9:30–23:00, hora local, todos los días. No consta que el usuario la haya aceptado para T-319, y el
+    horario que dio para T-289 acabó con esa tarea. **Pregunta para el usuario:** «¿Pueden los agentes lanzar medidas largas de CPU
+    en el Linux de tu PC todos los días de 9:30 a 23:00, hora local, hasta que digas lo contrario? Si no, ¿en qué horario?»
+  - Sin horario confirmado, la orden no lanza nada, salvo excepción por fecha: sale con el código de «fuera de horario» y el
+    mensaje dice que falta la confirmación. Consultar y recoger funcionan siempre.
+  - Con horario confirmado, si es fuera de la franja o hora actual + duración pasa de su fin, no lanza y dice la hora límite. Sólo
+    lo cambia una excepción del usuario para ese día. La franja se lee del registro, no va fija en el código.
   - *Excepción por fecha.* Sólo la autoriza el usuario, para una fecha concreta. Ese día se puede lanzar de 0:00 a 24:00 y la
     medida tiene que acabar **antes de las 24:00**: si hora actual + duración pasa de ahí, no lanza. Autorizar un día no autoriza
     el siguiente, salvo que el usuario lo diga. Caduca sola al acabar la fecha.
-  - Queda registrada en el repo con la fecha, quién la autorizó, cuándo y su cita. La orden sólo acepta las que ya están en
-    `origin/main`: una escrita en la rama de trabajo no vale, ni hay argumento o variable que la sustituya. Ningún rol la pone por
-    su cuenta: el PO sólo transcribe lo que dijo el usuario. Al usarla, la salida dice qué excepción se aplica.
+  - *Registro.* El horario confirmado y cada excepción quedan en el repo con la franja o la fecha, quién lo autorizó, cuándo y su
+    cita. La orden sólo acepta lo que ya está en `origin/main`: lo escrito en la rama de trabajo no vale, ni hay argumento o
+    variable que lo sustituya. Ningún rol lo pone por su cuenta: el PO sólo transcribe lo que dijo el usuario. Al lanzar, la salida
+    dice qué horario o excepción se aplica.
   - Al cumplirse la duración declarada, **el propio PC** la corta entera, aunque el Mac esté apagado: queda como «cortada por
     tiempo» y sin ningún proceso suyo. Así nada pasa de la hora límite del día. No se reanuda sola; lo que no quepa se parte o va
     en el Mac.
-  - Tests con reloj fijo. Día normal: 9:29, 9:30, una que acaba a las 23:00 justas y otra que se pasa un minuto. Día con
-    excepción: 3:00 y 23:30 con duración que cabe, se lanzan; una que pasa de las 24:00 y otra sin duración declarada, no. Día
-    siguiente sin excepción: 3:00 y 23:30, no. Una excepción que sólo está en la rama de trabajo, no vale.
+  - Tests con reloj fijo y registro de prueba. Sin horario confirmado ni excepción: 12:00, no. Con una franja de prueba 9:30–23:00:
+    9:29, no; 9:30, sí; una que acaba a las 23:00 justas, sí; otra que se pasa un minuto, no. Con otra franja de prueba, manda esa.
+    Día con excepción, haya o no horario confirmado: 3:00 y 23:30 con duración que cabe, se lanzan; una que pasa de las 24:00 y otra
+    sin duración declarada, no. Día siguiente sin excepción: 3:00 y 23:30, no. Un horario o una excepción que sólo están en la rama
+    de trabajo, no valen.
   - **Excepción registrada: 2026-12-31.** La autorizó el usuario en el chat ese mismo día: «Hoy que no tenga horario». Acaba a las
-    24:00 del 2026-12-31; desde el 2027-01-01 vuelve el horario normal.
+    24:00 del 2026-12-31; desde el 2027-01-01 no se lanza nada hasta que haya horario confirmado u otra excepción.
   (e) **El PC puede estar apagado.** Apagado o inaccesible tiene un código propio, distinto de «ocupado», «fuera de horario»,
   «versiones distintas» y «cortada»; el mensaje dice que se puede hacer en el Mac. Responde en ≤ 60 s y no reintenta. Si el PC se
   apaga a mitad, al volver la medida consta como cortada, nunca en curso ni terminada.
@@ -2892,13 +2901,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del Mac. Si algo difiere, da error, dice qué y no lanza. No instala nada: eso lo hace una persona.
   (g) **Límites.** Nada fuera de la lista cerrada, comprobada antes de conectar; sin `sudo`, sin GPU y sin enviar datos ni vídeo.
   Host, usuario y rutas del PC no salen en la salida, los ficheros recogidos, el repo ni los PR. Los tests nuevos suman ≤ 20 s.
-  (h) **Prueba real, en el PC y en horario,** con las cifras en el diario:
+  (h) **Prueba real, en el PC,** dentro del horario confirmado o de una excepción vigente según (d), con las cifras en el diario:
   - `dev --scenario a d1_loss5 --seeds 0-1`: salida normal idéntica (`diff` vacío) a la del Mac en el mismo SHA, con un commit sin
     subir;
   - una medida a la que se le corta la conexión a mitad y se recoge entera después;
   - una que supera su duración declarada: consta como cortada y no deja procesos;
   - un segundo lanzamiento con otra en curso: «ocupado».
-  Sólo con semillas de desarrollo (0–19). Si el PC no está disponible, (h) queda NO VERIFICADO y el PR espera; no se da por bueno.
+  Sólo con semillas de desarrollo (0–19). Si el PC no está disponible o no hay horario confirmado ni excepción, (h)
+  queda NO VERIFICADO y el PR de la tarea espera; no se da por bueno. El diseño y (a)–(g) no necesitan el horario.
   **Reservas y ensayos: de momento, sólo en el Mac (decisión del PO).** Se miden una vez y esta orden es nueva. No se admiten
   `reserve` ni el ensayo de ninguna tarea, y un test lo comprueba. Quién puede medirlos no cambia. Los abre el PO, en otro PR,
   con (h) cumplido y una medida de desarrollo de ≥ 1 hora recogida entera. Reglas para entonces:
