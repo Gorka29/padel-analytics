@@ -1,5 +1,7 @@
 # Medidas largas de CPU en el PC (T-319, ADR-050)
 
+> **No la uses todavía:** en la prueba real la medida no se pudo recoger. Hazla en el Mac.
+
 Para que una medida de horas no ocupe el Mac: se lanza en el Linux (WSL 2) del PC `pc3080` y se recoge después. Sólo CPU,
 sin GPU, sin datos ni vídeo. A cualquier hora, siempre con una duración máxima.
 

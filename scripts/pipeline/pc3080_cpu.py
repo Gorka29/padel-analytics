@@ -3,6 +3,7 @@
     .venv/bin/python scripts/pipeline/pc3080_cpu.py launch --minutes 90 -- scripts/experiments/sides_eval.py dev …
     .venv/bin/python scripts/pipeline/pc3080_cpu.py status RUN_ID
     .venv/bin/python scripts/pipeline/pc3080_cpu.py fetch RUN_ID
+    .venv/bin/python scripts/pipeline/pc3080_cpu.py diag RUN_ID      # sólo lectura, tras un 82 inesperado
 
 Lee `configs/remote.env` como `pc3080.py`, más PC3080_WSL_PYTHON. No reintenta ni relanza nada. Toda línea impresa
 y todo fichero recogido se redactan. La página de uso, con los códigos de salida, es `docs/harness/PC_MEASURES.md`.
@@ -50,6 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     la.add_argument("--minutes", help="duración máxima, obligatoria: al cumplirse la corta el propio PC")
     sub.add_parser("status", help="en qué quedó una ejecución").add_argument("run_id")
     sub.add_parser("fetch", help="trae las salidas de una medida terminada").add_argument("run_id")
+    sub.add_parser("diag", help="qué dejó una ejecución en el PC (sólo lectura)").add_argument("run_id")
     return p
 
 
@@ -180,6 +182,11 @@ def _cmd_launch(a: argparse.Namespace, cmd: list[str], root: Path, environ, cont
 def report(doc: dict) -> tuple[int, str]:
     """Código de salida y mensaje de lo que dice el PC de una ejecución."""
     state = doc.get("state")
+    why = ""  # sólo en los 82: si hay resultado en el PC y, si lo hay, su motivo
+    if doc.get("result") is False:
+        why = "; no hay resultado en el PC"
+    elif doc.get("reason"):
+        why = f"; motivo: {str(doc['reason'])[:300]}"
     left, count = "", doc.get("leftover")
     if count:
         left = "; aviso: puede quedar algún proceso de la medida en el PC"
@@ -195,11 +202,11 @@ def report(doc: dict) -> tuple[int, str]:
     if state == "cut":
         return EXIT_CUT, f"cortada por tiempo: {AGAIN}{left}"
     if state == "broken":
-        return EXIT_BROKEN, f"cortada (apagón o proceso muerto) o salida incompleta: {AGAIN}{left}"
+        return EXIT_BROKEN, f"cortada (apagón o proceso muerto) o salida incompleta: {AGAIN}{why}{left}"
     if state == "incomplete":
-        return EXIT_BROKEN, f"salida incompleta (el código cambió durante la medida): {AGAIN}{left}"
+        return EXIT_BROKEN, f"salida incompleta (el código cambió durante la medida): {AGAIN}{why}{left}"
     if state == "unknown":
-        return EXIT_BROKEN, f"no consta que arrancara: {AGAIN}"
+        return EXIT_BROKEN, f"no consta que arrancara: {AGAIN}{why}"
     if state == "versions":
         return EXIT_VERSIONS, f"versiones distintas ({'; '.join(doc.get('diff', []))}): no arrancó; {MAC_HINT}"
     return pc.EXIT_PREPARE, f"ERROR preparación: {doc.get('reason', 'sin motivo')}; no arrancó"
@@ -236,6 +243,53 @@ def _cmd_status(s: pc.Session, run_id: str) -> int:
     code, message = report(_query(s, run_id))
     _say(s, f"{run_id}: {message}", out=True)
     return code
+
+
+def _diag_lines(doc: dict) -> list[str]:
+    def shown(v) -> str:
+        return "-" if v is None else {True: "sí", False: "no"}[v] if isinstance(v, bool) else str(v)
+
+    lines = [f"launch.json: {shown(doc.get('launch'))}", f"result.json: {shown(doc.get('result'))}",
+             f"leftover: {shown(doc.get('leftover'))}", f"salidas casan: {shown(doc.get('outputs_match'))}",
+             f"run.lock: {shown(doc.get('run_lock'))}"]
+    lines += [f"{name}: {f['bytes']} bytes, a {shown(f['t'])} s de launch.json"
+              for name, f in doc.get("files", {}).items()]
+    lines += [f"traza: {step}" for step in doc.get("trace", [])]
+    lines += [f"{label}: {str(doc[key])[:300]}" for key, label in
+              (("reason", "motivo"), ("wsl_err", "última línea de wsl.err"),
+               ("supervisor_err", "última línea de supervisor.err")) if doc.get(key)]
+    return lines
+
+
+def _cmd_diag(s: pc.Session, target: str) -> int:
+    """Sube los agentes actuales a una carpeta nueva (la ejecución consultada lleva los suyos) y mira desde ella."""
+    run, agent_path, _ = _remote(s, pc.new_run_id())
+    staging = Path(tempfile.mkdtemp(prefix="pc3080-cpu-"))
+    try:
+        for name in AGENT_FILES:
+            shutil.copyfile(HERE / name, staging / name)
+        _upload(s, [staging / n for n in AGENT_FILES], run)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    nonce = secrets.token_hex(8)
+    try:
+        rc, out = s.call(pc.ssh_argv(s.cfg, pc.remote_cmd(s.cfg.python, agent_path, "diag", target, nonce)),
+                         s.control_timeout)
+    except pc.Fail as e:
+        if e.code != pc.EXIT_BLOCKED:
+            raise
+        raise pc.Fail(e.code, f"{e.message}; {MAC_HINT}") from None
+    reply = _marker(out, nonce)
+    if not reply or not isinstance(reply.get("diag"), dict):
+        if rc == 255:
+            raise pc.Fail(pc.EXIT_BLOCKED, f"blocked: pc3080 no responde; {MAC_HINT}")
+        raise pc.Fail(pc.EXIT_PREPARE, f"ERROR preparación: el diagnóstico terminó sin resultado: {s.red(out)[-300:]}")
+    if not reply["diag"].get("exists"):
+        _say(s, f"{target}: no existe esa ejecución en el PC")
+        return EXIT_BROKEN
+    for line in _diag_lines(reply["diag"]):
+        _say(s, f"{target}: {s.red(line)}", out=True)
+    return 0
 
 
 def _cmd_fetch(s: pc.Session, run_id: str) -> int:
@@ -290,7 +344,7 @@ def main(argv: list[str] | None = None, *, root: Path | None = None, environ=os.
             raise pc.Fail(pc.EXIT_CONFIG, "sobran argumentos tras `--`")
         run_id = _checked_run_id(a.run_id)
         s, _ = _session(environ, root, control_timeout, transfer_timeout, "ssh", "scp")
-        return (_cmd_status if a.cmd == "status" else _cmd_fetch)(s, run_id)
+        return {"status": _cmd_status, "fetch": _cmd_fetch, "diag": _cmd_diag}[a.cmd](s, run_id)
     except pc.Fail as e:  # los mensajes ya van redactados o sólo nombran claves
         print(f"pc3080-cpu: {e.message}", file=sys.stderr, flush=True)
         return e.code

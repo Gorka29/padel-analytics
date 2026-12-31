@@ -7,6 +7,7 @@ medida se elige con `--scenario`. No interviene `padel.sim`: no es una tarea de 
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -765,6 +766,78 @@ def test_exit_codes_and_messages():
     for state in ("broken", "cut"):
         assert "no se ha comprobado" in cpu.report({"state": state})[1]
     assert "comprobado" not in cpu.report({"state": "running"})[1] + cpu.report({"state": "unknown"})[1]
+
+
+# --- tarea 6: diagnóstico de sólo lectura y motivo del 82 -------------------------------------------------
+
+
+def _snapshot(folder: Path) -> dict:
+    return {str(f.relative_to(folder)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(folder.rglob("*")) if f.is_file()}
+
+
+def _diag(pc: PC, run: Run) -> str:
+    """`diag` de la orden del Mac; comprueba que la carpeta consultada no cambia y que no se mide nada."""
+    before = _snapshot(run.dir)
+    rc, out, err = pc.go("diag", run.id)
+    assert rc == 0, err
+    assert _snapshot(run.dir) == before and not (pc.home / ".padel-cpu").exists()
+    return out
+
+
+def test_sc20_diag_tells_the_cases_apart_without_touching_the_run(pc):
+    run = Run(pc)
+    (run.dir / "launch.json").write_text(json.dumps({"code": 0, "sha": pc.sha}))
+    (run.dir / "run.lock").write_text("")
+    out = _diag(pc, run)
+    assert "launch.json: 0" in out and "result.json: ausente" in out and "run.lock: libre" in out
+    with open(run.dir / "run.lock", "a+b") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        assert "run.lock: tomado" in _diag(pc, run)
+    (run.dir / "result.json").write_text('{"state": "done", "rc"')
+    assert "result.json: ilegible" in _diag(pc, run)
+    private = f"{pc.dir} /home/nombrelinux/x {socket.gethostname()} C:\\Users\\Nombre Apellido\\x"
+    (run.dir / "result.json").write_text(json.dumps({"state": "broken", "reason": f"wsl falló en {private}"}))
+    (run.dir / "wsl.err").write_bytes(f"primera\nultima de wsl {private}\n".encode("utf-16-le"))
+    out = _diag(pc, run)
+    assert "result.json: broken" in out and "motivo: wsl falló" in out and "ultima de wsl" in out
+    assert "primera" not in out and "wsl.err: " in out and "bytes" in out
+    for hidden in (str(pc.dir), "nombrelinux", socket.gethostname(), "Apellido", HOST, USER):
+        assert hidden not in out, hidden
+    (run.dir / "out").mkdir()
+    for name in agent.OUTPUTS:
+        (run.dir / "out" / name).write_bytes(b"corta")
+    outputs = {n: {"bytes": 9, "sha256": "0" * 64} for n in agent.OUTPUTS}
+    (run.dir / "result.json").write_text(json.dumps({"state": "done", "rc": 0, "outputs": outputs}))
+    out = _diag(pc, run)
+    assert "result.json: done" in out and "salidas casan: no" in out and "out/stdout.txt: 5 bytes" in out
+
+
+def test_sc20_diag_of_an_unknown_run_or_a_bad_id(pc):
+    rc, out, err = pc.go("diag", "20260101T000000-0000abcd")
+    assert rc == 82 and "no existe" in out + err
+    before = len(pc.calls())
+    assert pc.go("diag", "../x")[0] == 78 and len(pc.calls()) == before
+    # el PC vuelve a validar el identificador
+    bad = subprocess.run([sys.executable, str(PIPELINE / "pc3080_cpu_agent.py"), "diag", "..", "ab" * 8],
+                         capture_output=True, text=True, check=True).stdout
+    line, = [x for x in bad.splitlines() if x]
+    assert cpu.pc.parse_marker(line, "ab" * 8)["code"] == 78
+
+
+def test_the_82_says_whether_there_is_a_result_and_why(pc):
+    run = Run(pc)
+    (run.dir / "launch.json").write_text(json.dumps({"code": 0}))
+    rc, out, _err = pc.go("status", run.id)
+    assert rc == 82 and "no hay resultado" in out
+    (run.dir / "result.json").write_text(json.dumps({"state": "broken", "reason": "se cerró la tubería"}))
+    for cmd in ("status", "fetch"):
+        rc, out, err = pc.go(cmd, run.id)
+        assert rc == 82 and "se cerró la tubería" in out + err and "no hay resultado" not in out + err
+    outputs = {n: {"bytes": 9, "sha256": "0" * 64} for n in agent.OUTPUTS}
+    (run.dir / "result.json").write_text(json.dumps({"state": "done", "rc": 0, "outputs": outputs}))
+    rc, out, _err = pc.go("status", run.id)
+    assert rc == 82 and "las salidas no casan" in out
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):

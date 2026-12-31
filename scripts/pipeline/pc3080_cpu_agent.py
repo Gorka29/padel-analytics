@@ -6,6 +6,7 @@ Acciones (`python pc3080_cpu_agent.py ACCIÓN job.json`), con `job.json` en la c
   launch     en Windows, desde `ssh`: arranca el supervisor desacoplado y espera a saber si la medida arrancó.
   supervise  en Windows: dueño de `agent.lock`, `run.lock`, el reloj y `result.json`.
   status     en Windows (`status NONCE`): en qué quedó la ejecución de su carpeta.
+  diag       en Windows (`diag RUN_ID NONCE`): sólo lectura de lo que dejó una ejecución hermana.
   linux en el Linux, bajo `wsl.exe`: versiones, copia del código y medida. Habla en líneas JSON y vive mientras
          su entrada estándar siga abierta.
   sweep  en el Linux: mata lo que quede de la medida y dice cuántos procesos siguen vivos.
@@ -567,7 +568,8 @@ def read_status(run: Path) -> dict:
         if doc is None or "state" not in doc:
             return None
         if doc["state"] == "done" and not verify_outputs(run / "out", doc.get("outputs")):
-            return {"state": "broken", "leftover": doc.get("leftover")}
+            return {"state": "broken", "leftover": doc.get("leftover"),
+                    "reason": "hay resultado, pero las salidas no casan con él"}
         return doc
 
     if doc := result():
@@ -582,7 +584,86 @@ def read_status(run: Path) -> dict:
     if doc := result():
         return doc
     started = (_read_json(run / "launch.json") or {}).get("code") == 0
-    return {"state": "broken" if started else "unknown"}
+    return {"state": "broken" if started else "unknown", "result": False}
+
+
+# --- diagnóstico (sólo lectura) ----------------------------------------------------------------------------
+
+RUN_ID = re.compile(r"\d{8}T\d{6}-[0-9a-f]{8}", re.ASCII)
+DIAG_FILES = ("wsl.err", "supervisor.err", "raw/stdout.txt", "raw/stderr.txt", "out/stdout.txt", "out/stderr.txt",
+              "beat", "launcher.bye")
+
+
+def _last_line(path: Path, run: Path, base_dir: str) -> str | None:
+    try:
+        data = path.read_bytes()[-4000:]
+    except OSError:
+        return None
+    # `wsl.exe` escribe en UTF-16: el corte puede dejar la cola desalineada
+    wide = b"\x00" in data
+    text = data[len(data) % 2 if wide else 0:].decode("utf-16-le" if wide else "utf-8", errors="replace")
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    return _wsl_noise(lines[-1].encode(), run, base_dir) if lines else None
+
+
+def _read_state(path: Path, key: str):
+    if not path.exists():
+        return "ausente", {}
+    doc = _read_json(path)
+    if doc is None or key not in doc:
+        return "ilegible", {}
+    return doc[key], doc
+
+
+def _lock_state(path: Path) -> str:
+    if not path.exists():
+        return "ausente"
+    fh = pa._lock(path)
+    if fh is None:
+        return "tomado"
+    pa._unlock(fh)
+    return "libre"
+
+
+def diagnose(run: Path) -> dict:
+    """Qué dejó una ejecución. No escribe nada en su carpeta, no toma `agent.lock` ni toca el Linux."""
+    if not run.is_dir():
+        return {"exists": False}
+    job = _read_json(run / "job.json") or {}
+    base_dir = str(job.get("base_dir") or run.parent.parent)
+    note, _ = _read_state(run / "launch.json", "code")
+    state, result = _read_state(run / "result.json", "state")
+    matches = verify_outputs(run / "out", result.get("outputs")) if state == "done" else None
+    try:
+        zero = (run / "launch.json").stat().st_mtime
+    except OSError:
+        zero = None
+    files = {}
+    for name in DIAG_FILES:
+        try:
+            st = (run / name).stat()
+        except OSError:
+            continue
+        files[name] = {"bytes": st.st_size, "t": None if zero is None else round(st.st_mtime - zero, 1)}
+    trace = []
+    try:
+        lines = (run / "trace.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines[:40]:
+        try:
+            step = json.loads(line)
+            at = step.pop("at")
+            step["t"] = None if zero is None else round(at - zero, 1)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        trace.append(_wsl_noise(json.dumps(step, ensure_ascii=False).encode(), run, base_dir))
+    reason = result.get("reason")
+    return {"exists": True, "launch": note, "result": state, "leftover": result.get("leftover"),
+            "outputs_match": matches, "run_lock": _lock_state(run / "run.lock"), "files": files, "trace": trace,
+            "reason": _wsl_noise(str(reason).encode(), run, base_dir) if reason else None,
+            "wsl_err": _last_line(run / "wsl.err", run, base_dir),
+            "supervisor_err": _last_line(run / "supervisor.err", run, base_dir)}
 
 
 def verify_outputs(folder: Path, outputs) -> bool:
@@ -605,6 +686,12 @@ def main(argv: list[str]) -> int:
             pass
     if argv[0] == "status":
         pa._emit(argv[1], {"code": 0, "status": read_status(Path(__file__).resolve().parent)})
+        return 0
+    if argv[0] == "diag":  # sobre una ejecución hermana: la carpeta propia es nueva y sólo lleva los agentes
+        if not RUN_ID.fullmatch(argv[1]):
+            pa._emit(argv[2], {"code": 78})
+            return 0
+        pa._emit(argv[2], {"code": 0, "diag": diagnose(Path(__file__).resolve().parent.parent / argv[1])})
         return 0
     action, jobf = argv[0], Path(argv[1]).resolve()
     if action == "launch":
