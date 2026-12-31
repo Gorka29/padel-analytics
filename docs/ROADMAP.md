@@ -1372,7 +1372,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   del partido real. Si el TL mide que alguno no es alcanzable, vuelve al PO con la cifra antes de la reserva; no se
   ablanda el escenario. Si no cabe en una tarea, el corte es decisión y simulador primero, y aviso e indicación a mano
   ((d2) y (d3)) después, con otra clave de Jira; hasta tener las dos, la opción no se ofrece en `padel analyze`.
-- [ ] T-315 — Aprender bien el lado de cada jugador cuando el principio del partido es dudoso, para no empeorar los nombres que ya estaban bien (deps: T-312)
+- [x] T-315 — Aprender bien el lado de cada jugador cuando el principio del partido es dudoso, para no empeorar los nombres que ya estaban bien (deps: T-312)
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-197. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas. A «¿Divido la T-314 y creo en Jira una tarea nueva para arreglar primero ese fallo?» respondió «Si». Aprobó la
   división y nada más: el alcance, los umbrales y lo que se acepta que empeore, abajo, son decisiones del PO.
@@ -1485,8 +1485,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     - *Dónde se arregla:* en T-318 (detrás de T-317), antes de T-314.
   **Fuera:** opción, avisos, indicación desde la orden, versión del informe y ritmo mínimo de fotogramas (T-314); y el partido
   real, que no se usa.
-  **Sin medir.** «corte» con (g) y (h) de T-312, a 15 y 25 fps, en partidos de ≥ 50 minutos y con el código definitivo. Los 5
-  puntos los propuso el PO sin haberlos probado; el estudio los cumple en 0–19 con su prototipo.
+  **Sin medir al dar de alta la tarea (2026-12-30).** «corte» con (g) y (h) de T-312, a 15 y 25 fps, en partidos de ≥ 50 minutos
+  y con el código definitivo. Las medidas del código final están en `docs/progress/T-315.md`. Los 5 puntos los propuso el PO sin
+  haberlos probado; el estudio los cumplía en 0–19 con su prototipo.
   **Respuesta a los dos avisos del diseño (PO, 2026-12-30). No cambia el alcance ni el criterio.**
   - *Partidos largos* ((g), M8 del diseño): se arregla en T-317. Aquí sólo se mide y se publica.
   - *Tope de 30 de 40 de la jugada inicial cruzada con la vuelta tapada:* se compara con `lim_hidden_as_study`, porque el tope
@@ -1494,6 +1495,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     40. Son las mismas cifras que con la regla de T-312: no agranda el daño, que es lo que vigila el tope. Se publican las dos.
     El 39 no se presenta como cumplido: **ese caso sigue sin resolver y falla casi siempre**, con la corrección anotada. T-314
     mantiene su aviso y la forma de quitarla a mano.
+  **Resultado de la reserva 8200–8219 (2026-12-31): criterio (a) INCUMPLIDO en un caso, aceptado por el usuario.** QA la midió
+  una vez y está gastada (800 trabajos, 0 errores). En (d1) con un 5 % de detecciones perdidas, a 2 px, acaban mal **3 de 35**
+  parejas que `main` tenía bien (umbral ≤ 2): 8201 T2 (de 0 a 21616 fotogramas mal, calor del compañero 53,6 %), 8208 T1 (de 0
+  a 22506, 54,2/54,0 %) y 8211 T1 (de 0 a 24966, 59,9/60,6 %), las tres `assumed`. A 0 px son 2; en 0–19 eran 1 y 0. Según QA,
+  el resto de criterios cumple. En las tres la salida es idéntica a la de la regla de `main` 89e6d53 sobre la misma pasada: el
+  fallo ya existía con la regla de T-312 y T-315 no lo causa ni lo agrava, pero el umbral es absoluto y no baja.
+  - *Aceptación:* `HUMAN-DECISION` del usuario en el PR #305, sobre 0cba01e: «Acepto que la T-315 entre en main con el criterio
+    (a) incumplido en un solo caso». Su alcance está arriba, en «Aceptación expresa del usuario». El arreglo va en T-318, antes
+    de T-314.
+  - *Por qué lleva `[x]` (decisión del PO, 2026-12-31):* el usuario aceptó que entre en `main`; **no dijo qué marca lleva**. La
+    opción que se le presentó en el PR #305 decía que, al aceptar, T-317 podría empezar, y eso exige `[x]`. Con `[~]` tampoco
+    podría empezar T-318, que es el arreglo. El `[x]` dice que T-315 está entregada, **no que (a) se cumpla**: sigue
+    INCUMPLIDO.
+  - *Qué no permite el `[x]`:* usar la función ni ofrecer la opción. T-314 no empieza hasta que T-317 y T-318 estén en `main`.
+  **Desarrollo (2026-12-31).** `review_sides` se calla (`unclear_start`) cuando el
+  comienzo es dudoso y había algo que corregir. Medido en 0–19, con 0 y 2 px, simulación: (a)–(f) cumplen; los tres casos
+  nuevos de (b) y (c) no empeoran a nadie (0 de 40; con la regla de T-312, 32, 11 y 40). Callar no arregla: en (b) con el
+  error a la vista se calla 32 de 40 veces y queda como en `main`. **Siguen sin resolver:** jugada cruzada con la vuelta
+  tapada (`lim_hidden`, 39 de 40), jugada inicial de 20–40 s (28 de 40) y partidos de una hora con jugadas de dos puntos
+  («no se sabe» en 40 de 40, T-317). Con un comienzo cruzado corto o un cambio real temprano la función **deja de corregir**
+  errores que la de T-312 corregía. La función sigue sin
+  poder usarse (T-314). Cifras en `docs/progress/T-315.md`.
 - [ ] T-317 — Que el lado de cada jugador sirva en partidos de 90 minutos: no dejar de corregir a una pareja todo el partido por unas pocas jugadas cruzadas (deps: T-312, T-315)
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-199. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas: se mide con `padel.sim`. El usuario dijo que sí a crear la tarea y a que vaya antes de T-314, y añadió que sus
@@ -1705,7 +1728,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   usuario respondió literalmente «ai». La sesión coordinadora lo entendió como «si» (la tecla de al lado) y así se lo ha
   dicho al usuario.
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, entre T-312 y T-313. El usuario aprobó crear la tarea; meterla en
-  el sprint lo eligió la sesión coordinadora. T-312 ya está en `main`; desde el 2026-12-30 espera a T-315 y a T-317.
+  el sprint lo eligió la sesión coordinadora. T-312 y T-315 ya están en `main`; desde el 2026-12-30 espera también a T-317.
   **Espera también a T-318 (PO, 2026-12-31, aprobado por el usuario en el chat):** T-314 no empieza hasta que T-318 esté en
   `main`.
   **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, ya en `main`). La parte 1

@@ -100,8 +100,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma suelto ni una jugada
   corta en medio del vídeo) y ese tramo empieza en una duda y acaba en otra posterior o con el vídeo. **Límite declarado:** en
   los dos extremos del vídeo una jugada corta sí puede cambiarlos. Al principio, desde `REF_S` netos se aprende como
-  referencia y, tras una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos 11 s netos y una duda al
-  empezar. Es duda que los dos estén muy juntos, o un hueco que
+  referencia y, si la vuelta queda tapada por una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos
+  11 s netos y una duda al empezar. **Con un comienzo dudoso se calla** (T-315, ADR-047): si había algo que corregir, esa pareja sale
+  idéntica a la entrada y con una sola anotación propia (`unclear_start`), distinta de «no se sabe»; el comienzo dudoso sólo quita
+  correcciones, nunca añade una. Es duda que los dos estén muy juntos, o un hueco que
   pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos, cada
   uno más de `GAP_S` segundos, y les dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda, aunque
   al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
@@ -112,8 +114,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
   cambiados deshace su vuelta correcta y empeora lo que daba el tracker), salvo decisión expresa del usuario. Las semillas
   600–619 están gastadas: nadie las vuelve a ejecutar y no prueban ningún cambio de la regla, que necesita otra reserva. El
-  partido real nunca ajusta nada. — `src/padel/tracking/sides.py`; T-312, ADR-044. —
-  Violación: corregir un tramo con un extremo a la vista, tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
+  partido real nunca ajusta nada. La reserva de T-315, 8200–8219, está gastada (QA la
+  midió una vez, el 2026-12-31): criterio (a) INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px, 3 de 35 parejas
+  (máximo 2), aceptado por el usuario; se arregla en T-318. Nadie la vuelve a ejecutar ni prueba ningún cambio de la regla. —
+  `src/padel/tracking/sides.py`; T-312, T-315, ADR-044, ADR-047. —
+  Violación: corregir un tramo con un extremo a la vista, callar por un comienzo dudoso sin anotarlo o anotarlo como «no se sabe», tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
   nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la
   opción sin el aviso o con SC15 (a) incumplido sin decisión expresa del usuario, o una constante tocada tras ver la reserva o el partido real.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
