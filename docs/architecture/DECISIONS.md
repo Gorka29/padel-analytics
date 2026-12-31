@@ -1217,7 +1217,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Medido (2026-12-31):** con el primer arranque el supervisor no sobrevivía (82 sin resultado). Con el Python base y
   `CREATE_BREAKAWAY_FROM_JOB` no está en ningún *job* y sobrevive al cierre normal y al corte brusco de `ssh`. Que la causa
   fuera un *job* de la sesión es una suposición: se cambiaron las dos cosas a la vez. El arranque por WMI no hizo falta.
-  Sin probar en el PC: la muerte del supervisor (sí llega el fin de fichero al ayudante cuando él cierra la tubería).
+  Sin probar en el PC: la muerte del supervisor. En un corte por límite (`20261231T202924-8e3c0c25`) la traza da `cut` y
+  `helper_end` en el mismo instante (59,6 s), muy por debajo de los 5 s tras los que se mata al ayudante: el fin de fichero
+  le llegó a través de `wsl.exe` cuando el supervisor cerró la tubería. El código 1 de `helper_end` no sirve como prueba
+  (en Windows, matar el proceso da el mismo código).
 - **Cómo revertirla:** borrar `pc3080_cpu.py` y su agente; todas las medidas vuelven al Mac.
 - **Evidencia:** «Comprobado en el PC» y SC15–SC18 de `docs/designs/T-319.md`.
 

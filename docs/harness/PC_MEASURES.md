@@ -22,8 +22,8 @@ sin GPU, sin datos ni vídeo. A cualquier hora, siempre con una duración máxim
 - **`diag`**, tras un 82 inesperado: enseña qué dejó la ejecución en el PC (resultado, cerrojo, traza del supervisor y
   errores), sin datos privados y sin tocar la medida. El propio 82 ya dice si hubo resultado y, si lo hubo, su motivo.
   Acaba con `procesos en Linux: N`, los de esa medida vivos ahora mismo (puede encender el Linux). Si dice «no se pudo
-  comprobar», no es un 0, y `diag` sale con 70. **Hoy, en el PC, siempre dice eso** (causa sin saber): lo demás de
-  `diag` sí vale.
+  comprobar», no es un 0, y `diag` sale con 70. Sólo cuenta en ejecuciones
+  que dejaron `linux.json` y si el Linux no se ha reiniciado desde entonces; lo demás de `diag` vale siempre.
 - **`fetch`** deja `stdout.txt`, `stderr.txt` y `result.json` (SHA, versiones, código, duración) en
   `runs/pc3080-cpu/<run_id>/`. Se puede repetir. Una medida cortada no trae salida parcial. Si avisa de que una salida no es
   idéntica byte a byte, es que se han sustituido datos privados del PC.

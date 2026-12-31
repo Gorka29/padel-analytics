@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import getpass
 import hashlib
-import importlib.metadata
 import json
 import os
 import platform
@@ -94,6 +93,8 @@ def check_measure(cmd) -> list[str]:
 
 def versions() -> dict:
     """Python y las librerías del cálculo, sin importarlas; None si no está instalada."""
+    import importlib.metadata  # aquí: cuesta unos 35 ms y casi ninguna acción del agente lo necesita
+
     found = {"python": platform.python_version()}
     for name in LIBS:
         try:
@@ -233,18 +234,54 @@ class Uncountable(Exception):
 SYSTEM_NAMES = ("(sd-pam)", "systemd", "init", "dbus-daemon", "ssh-agent", "gpg-agent")
 
 
-def _started_at(entry: Path) -> float | None:
-    """Hora (época) a la que arrancó un proceso, de `stat`, que se deja leer aunque su entorno no."""
+def _starttime(entry: Path) -> int:
+    """Tics desde el arranque del núcleo (campo 22 de `stat`, que se deja leer aunque el entorno no)."""
+    _, closed, fields = (entry / "stat").read_text().rpartition(")")  # el nombre puede llevar espacios y paréntesis
+    if not closed:
+        raise ValueError("stat")
+    return int(fields.split()[19])
+
+
+def _boot() -> dict:
+    """Identifica el arranque del Linux: `boot_id` del núcleo y el proceso 1, por si sólo se reinicia la distribución."""
+    boot = (PROC / "sys" / "kernel" / "random" / "boot_id").read_text().strip()
+    return {"boot_id": boot, "init": _starttime(PROC / "1")}
+
+
+def _note_linux(run: Path) -> None:
+    """Referencia para `count`. Si no se puede escribir, la medida sigue, pero no se podrá contar."""
     try:
-        ticks = int((entry / "stat").read_text().rpartition(")")[2].split()[19])
-        boot = next(int(x.split()[1]) for x in (PROC / "stat").read_text().splitlines() if x.startswith("btime "))
-    except (OSError, ValueError, IndexError, StopIteration):
-        return None
-    return boot + ticks / os.sysconf("SC_CLK_TCK")
+        _write_json(run / "linux.json", {**_boot(), "helper": _starttime(PROC / str(os.getpid()))})
+    except (OSError, ValueError, IndexError):
+        pass
 
 
-def _unreadable(entries: list[Path], since: float | None) -> str:
-    started = [_started_at(e) for e in entries]
+def _helper_start(run: Path) -> int:
+    """El `starttime` del ayudante de `run`, sólo si el Linux sigue siendo el mismo que entonces."""
+    note = _read_json(run / "linux.json") or {}
+    boot = note.get("boot_id")
+    if not (isinstance(boot, str) and boot and all(type(note.get(k)) is int for k in ("init", "helper"))):
+        raise Uncountable("falta linux.json de la ejecución o no se puede leer")
+    try:
+        now = _boot()
+    except (OSError, ValueError, IndexError):
+        raise Uncountable("no se puede leer el arranque del Linux") from None
+    if (now["boot_id"], now["init"]) != (boot, note["init"]):
+        raise Uncountable("el Linux se reinició desde la medida")
+    return note["helper"]
+
+
+def _may_be_of_the_measure(entry: Path, helper: int) -> bool:
+    """Un proceso ilegible sólo se ignora si es anterior al ayudante: la medida entera es él o desciende de él."""
+    try:
+        return _starttime(entry) >= helper
+    except (FileNotFoundError, ProcessLookupError):  # ya no existe
+        return False
+    except (OSError, ValueError, IndexError):
+        return True
+
+
+def _unreadable(entries: list[Path]) -> str:
     names = set()
     for entry in entries:
         try:
@@ -252,21 +289,20 @@ def _unreadable(entries: list[Path], since: float | None) -> str:
         except OSError:
             name = ""
         names.add(name if name in SYSTEM_NAMES else "otro")
-    older = sum(t is not None and since is not None and t < since for t in started)
-    unknown = sum(t is None or since is None for t in started)
-    return (f"entornos ilegibles: {len(entries)} (anteriores a la ejecución: {older}, sin fecha: {unknown}; "
-            f"nombres: {', '.join(sorted(names))})")
+    return (f"entornos ilegibles de procesos no anteriores al ayudante: {len(entries)} "
+            f"(nombres: {', '.join(sorted(names))})")
 
 
-def count_processes(run_id: str, since: float | None = None) -> int:
-    """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con `run_id`.
+def count_processes(run: Path) -> int:
+    """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con la ejecución `run`.
 
-    A diferencia de `_marked`, un proceso propio que no se deja leer es un error: no puede contar como ausente.
-    `since` es cuándo se subió la ejecución; sólo sirve para explicar el motivo.
+    A diferencia de `_marked`, un proceso propio que no se deja leer y puede ser de la medida es un error: no puede
+    contar como ausente.
     """
     if not PROC.is_dir():
         raise Uncountable("no hay /proc")
-    want = f"{RUN_VAR}={run_id}".encode()
+    helper = _helper_start(run)
+    want = f"{RUN_VAR}={run.name}".encode()
     found, own, denied = 0, False, []
     for entry in PROC.glob("[0-9]*"):
         own = own or entry.name == str(os.getpid())
@@ -280,8 +316,9 @@ def count_processes(run_id: str, since: float | None = None) -> int:
             denied.append(entry)
     if not own:  # vacío o sin poder listarse: un 0 no querría decir nada
         raise Uncountable("/proc no lista el propio proceso")
+    denied = [e for e in denied if _may_be_of_the_measure(e, helper)]
     if denied:
-        raise Uncountable(_unreadable(denied, since))
+        raise Uncountable(_unreadable(denied))
     return found
 
 
@@ -386,6 +423,7 @@ def linux(jobf: Path) -> int:
     run = jobf.parent
     job = json.loads(jobf.read_text(encoding="utf-8"))
     _mark_self(job["run_id"])
+    _note_linux(run)  # antes de lanzar ningún proceso
     helper = _Helper()
     threading.Thread(target=helper.watch, daemon=True).start()
     rules = private_rules(run, job["base_dir"])
@@ -477,11 +515,7 @@ COUNT_TIMEOUT_S = 30.0
 def _remote_count(job: dict, run: Path) -> tuple[int | None, str | None]:
     """`(cuántos, None)` según `count` en el Linux, o `(None, motivo)` si no se puede fiar (nunca 0 por defecto)."""
     try:
-        argv = _wsl_argv(job, "count", run.name)
-        try:
-            argv.append(str((run / "job.json").stat().st_mtime))  # para fechar lo que no se deje leer
-        except OSError:
-            pass
+        argv = _wsl_argv(job, "count", run)
         p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=COUNT_TIMEOUT_S,
                            check=False, creationflags=_flags())
     except subprocess.TimeoutExpired:
@@ -897,10 +931,11 @@ def main(argv: list[str]) -> int:
         pa._emit(argv[2], {"code": 0, "diag": diagnose(Path(__file__).resolve().parent.parent / argv[1])})
         return 0
     if argv[0] == "count":  # en el Linux: si no se puede contar, sale con error y sin número
-        if not RUN_ID.fullmatch(argv[1]):
+        run = Path(argv[1])  # la carpeta de la ejecución consultada, no la del agente
+        if not RUN_ID.fullmatch(run.name):
             return 2
         try:
-            print(count_processes(argv[1], *[float(x) for x in argv[2:3]]), flush=True)
+            print(count_processes(run), flush=True)
         except Uncountable as e:
             print(f"count: {e}", file=sys.stderr, flush=True)
             return 3

@@ -504,6 +504,7 @@ def test_sc10_sc21_a_dead_supervisor_takes_the_measure_with_it(pc):
     assert _marks(run.dir) == ["boot", "locks", "started"] and _trace(run.dir)[0]["mode"] == "popen"
     rc, out, _err = pc.go("status", run.id)
     assert rc == 82 and "no hay resultado" in out
+    _fake_boot(pc.tmp / "proc", run.dir)
     shown = _diag_of(pc, run)
     assert "traza: " in shown and '"m": "started"' in shown and "beat: " in shown
     again = Run(pc, "--scenario", "count")
@@ -822,6 +823,7 @@ def test_sc20_diag_tells_the_cases_apart_without_touching_the_run(pc):
     run = Run(pc)
     (run.dir / "launch.json").write_text(json.dumps({"code": 0, "sha": pc.sha}))
     (run.dir / "run.lock").write_text("")
+    _fake_boot(pc.tmp / "proc", run.dir)  # en el PC la deja el ayudante; aquí no hay `/proc`
     out = _diag(pc, run)
     assert "launch.json: 0" in out and "result.json: ausente" in out and "run.lock: libre" in out
     with open(run.dir / "run.lock", "a+b") as held:
@@ -1029,45 +1031,136 @@ def _fake_proc(proc: Path, pid: int, environ: bytes | None) -> Path:
     return proc / str(pid)
 
 
-def test_sc23_count_sees_only_the_marked_processes_and_touches_none(tmp_path, monkeypatch):
-    proc = tmp_path / "proc"
+def _stat(entry: Path, ticks: int, name: str = "x") -> None:
+    """`stat` con el `starttime` (campo 22) en `ticks`."""
+    (entry / "stat").write_text(f"1 ({name}) S {'0 ' * 18}{ticks} 0\n")
+
+
+def _fake_boot(proc: Path, run: Path | None, helper: int = 500) -> None:
+    """Arranque del Linux simulado y, en `run`, la referencia que deja el ayudante."""
+    (proc / "sys" / "kernel" / "random").mkdir(parents=True, exist_ok=True)
+    (proc / "sys" / "kernel" / "random" / "boot_id").write_text("arranque-1\n")
+    (proc / "1").mkdir(exist_ok=True)
+    _stat(proc / "1", 7)
+    if run is not None:
+        (run / "linux.json").write_text(json.dumps({"boot_id": "arranque-1", "init": 7, "helper": helper}))
+
+
+def _unreadable_proc(proc: Path, pid: int, ticks: int | None, comm: str = "systemd") -> Path:
+    """Proceso propio cuyo entorno no se deja leer; `ticks` None deja el `stat` sin crear."""
+    entry = _fake_proc(proc, pid, b"")
+    (entry / "environ").chmod(0)
+    (entry / "comm").write_text(comm + "\n")
+    if ticks is not None:
+        _stat(entry, ticks, comm)
+    return entry
+
+
+def _count_dirs(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    proc, run = tmp_path / "proc", tmp_path / "rid"
     proc.mkdir()
+    run.mkdir()
     monkeypatch.setattr(agent, "PROC", proc)
-    naps = [subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"]) for _ in range(4)]
-    try:
-        for nap, env in zip(naps, (b"A=1\0PADEL_CPU_RUN=rid\0", b"PADEL_CPU_RUN=rid\0",
-                                   b"PADEL_CPU_RUN=rid2\0", b"A=1\0"), strict=True):
-            _fake_proc(proc, nap.pid, env)
-        with pytest.raises(agent.Uncountable, match="propio proceso"):  # L2: un `/proc` que no lo lista todo
-            agent.count_processes("rid")
-        _fake_proc(proc, os.getpid(), b"A=1\0")
-        assert agent.count_processes("rid") == 2 and all(n.poll() is None for n in naps)
-        assert agent.count_processes("otro") == 0
-        gone = _fake_proc(proc, 999999, None)  # desapareció entre la lista y la lectura
-        assert agent.count_processes("rid") == 2
-        (gone / "environ").write_bytes(b"PADEL_CPU_RUN=rid\0")
-        (gone / "environ").chmod(0)
-        # uno propio que no se deja leer no vale como ausente, y el motivo dice cuántos, quién y de cuándo
-        (proc / "stat").write_text("cpu 0\nbtime 1000\n")
-        (gone / "comm").write_text("(sd-pam)\n")
-        ticks = 50 * os.sysconf("SC_CLK_TCK")  # arrancó en t = 1050
-        (gone / "stat").write_text(f"999999 ((sd-pam)) S {'0 ' * 18}{ticks} 0\n")
-        secret = _fake_proc(proc, 999998, b"")
-        (secret / "comm").write_text("programa-de-Ana\n")
-        (secret / "environ").chmod(0)
-        for since, older in ((2000.0, 1), (1000.0, 0)):
-            with pytest.raises(agent.Uncountable) as caught:
-                agent.count_processes("rid", since)
-            text = str(caught.value)
-            assert "entornos ilegibles: 2" in text and f"anteriores a la ejecución: {older}" in text, text
-            assert "sin fecha: 1" in text and "(sd-pam), otro" in text and "Ana" not in text, text
-        monkeypatch.setattr(agent, "PROC", tmp_path / "no-hay")
-        with pytest.raises(agent.Uncountable, match="no hay /proc"):
-            agent.count_processes("rid")
-    finally:
-        for nap in naps:
-            nap.kill()
-            nap.wait()
+    _fake_boot(proc, run)
+    return proc, run
+
+
+def test_sc23_count_sees_only_the_marked_processes(tmp_path, monkeypatch):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    for pid, env in enumerate((b"A=1\0PADEL_CPU_RUN=rid\0", b"PADEL_CPU_RUN=rid\0", b"PADEL_CPU_RUN=rid2\0",
+                               b"A=1\0"), start=101):
+        _fake_proc(proc, pid, env)
+    with pytest.raises(agent.Uncountable, match="propio proceso"):  # L2: un `/proc` que no lo lista todo
+        agent.count_processes(run)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    assert agent.count_processes(run) == 2
+    _fake_proc(proc, 999999, None)  # desapareció entre la lista y la lectura
+    assert agent.count_processes(run) == 2
+    monkeypatch.setattr(agent, "PROC", tmp_path / "no-hay")
+    with pytest.raises(agent.Uncountable, match="no hay /proc"):
+        agent.count_processes(run)
+
+
+def test_sc23_unreadable_processes_only_pass_if_older_than_the_helper(tmp_path, monkeypatch):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    _unreadable_proc(proc, 201, 499, "(sd-pam)")  # anterior: se ignora, también si no hay marcados
+    assert agent.count_processes(run) == 0
+    _fake_proc(proc, 101, b"PADEL_CPU_RUN=rid\0")
+    assert agent.count_processes(run) == 1
+    _unreadable_proc(proc, 202, None)  # desapareció antes de leer su `stat`
+    assert agent.count_processes(run) == 1
+    bad = _unreadable_proc(proc, 203, 500, "programa de Ana (x)")
+    for ticks in (500, 501):  # el mismo tic no es anterior; con otro anterior al lado sigue sin poderse
+        _stat(bad, ticks, "programa de Ana (x)")
+        with pytest.raises(agent.Uncountable) as caught:
+            agent.count_processes(run)
+        text = str(caught.value)
+        assert "ilegibles" in text and ": 1 " in text and "otro" in text and "Ana" not in text, text
+    _stat(bad, 499, "programa de Ana (x)")  # nombre con espacios y paréntesis: se lee bien
+    assert agent.count_processes(run) == 1
+    (bad / "comm").write_text("systemd\n")
+    _stat(bad, 501, "systemd")  # el nombre no decide nada
+    with pytest.raises(agent.Uncountable, match="systemd"):
+        agent.count_processes(run)
+    for broken in ("basura", "1 (x) S 0 0", "1 x S " + "0 " * 30):
+        (bad / "stat").write_text(broken)
+        with pytest.raises(agent.Uncountable):
+            agent.count_processes(run)
+    (bad / "stat").chmod(0)
+    with pytest.raises(agent.Uncountable):
+        agent.count_processes(run)
+
+
+def test_sc23_without_a_trusted_reference_nothing_is_counted(tmp_path, monkeypatch):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")  # ningún ilegible: aun así, sin referencia no se cuenta
+    good = {"boot_id": "arranque-1", "init": 7, "helper": 500}
+    for text in (None, '{"boot_id": "arr', "[1]", json.dumps({**good, "init": "7"}), json.dumps({**good, "init": True}),
+                 json.dumps({**good, "helper": 1.5}), json.dumps({**good, "boot_id": ""}),
+                 json.dumps({"boot_id": "arranque-1", "init": 7})):
+        (run / "linux.json").unlink(missing_ok=True)
+        if text is not None:
+            (run / "linux.json").write_text(text)
+        with pytest.raises(agent.Uncountable, match="linux.json"):
+            agent.count_processes(run)
+    for other in ({**good, "boot_id": "arranque-secreto"}, {**good, "init": 8}):
+        (run / "linux.json").write_text(json.dumps(other))
+        with pytest.raises(agent.Uncountable, match="se reinició") as caught:
+            agent.count_processes(run)
+        assert "arranque-" not in str(caught.value)
+
+
+def test_sc23_the_helper_notes_its_reference_before_the_first_git(tmp_path, monkeypatch):
+    proc, run, home = tmp_path / "proc", tmp_path / "rid", tmp_path / "casa"
+    for folder in (proc, run, home):
+        folder.mkdir()
+    _fake_boot(proc, None)
+    _stat(_fake_proc(proc, os.getpid(), None), 500)
+    job = {"run_id": run.name, "base_dir": str(tmp_path), "sha": "a" * 40, "versions": agent.versions()}
+    (run / "job.json").write_text(json.dumps(job))
+    monkeypatch.setattr(agent, "PROC", proc)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv(agent.RUN_VAR, run.name)  # ya marcado: no se vuelve a ejecutar
+    monkeypatch.setenv(agent.BASE_VAR, str(home / ".padel-cpu"))
+    monkeypatch.setattr(agent._Helper, "watch", lambda _self: None)
+    seen = []
+
+    def sync(_sync_job):
+        seen.append(agent._read_json(run / "linux.json"))
+        raise agent.pa.Prepare("hasta aquí")
+
+    monkeypatch.setattr(agent, "_sync", sync)
+    assert agent.linux(run / "job.json") == 0
+    assert seen[0] == {"boot_id": "arranque-1", "init": 7, "helper": 500}
+
+    def full_disk(*_):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(agent, "_write_json", full_disk)
+    (run / "linux.json").unlink()
+    seen.clear()
+    assert agent.linux(run / "job.json") == 0 and seen and seen[0] is None  # la medida sigue
 
 
 NOT_INT = "la respuesta no es un entero >= 0"
@@ -1092,6 +1185,7 @@ def test_sc23_a_count_that_cannot_be_trusted_is_never_zero(monkeypatch, code, wh
 def test_sc23_diag_reports_the_processes_and_exits_70_when_it_cannot(pc):
     run = Run(pc)
     proc = pc.tmp / "proc"
+    _fake_boot(proc, run.dir)
     assert "procesos en Linux: 0" in _diag(pc, run)
     _fake_proc(proc, 101, f"PADEL_CPU_RUN={run.id}\0".encode())
     assert "procesos en Linux: 1" in _diag(pc, run)
