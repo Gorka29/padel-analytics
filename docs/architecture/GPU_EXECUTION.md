@@ -96,6 +96,8 @@ sólo a Tailscale (`100.64.0.0/10`), acceso sólo con la clave del Mac (contrase
 enchufado. Un trabajo a la vez lo lanza un script de `scripts/pipeline/` (T-272). Las opciones A/B/C siguientes
 quedan como referencia si algún día se despliega `gpuq` en el PC.
 
+Las medidas largas de **CPU** sí usan el WSL2 del PC, por `scripts/pipeline/pc3080_cpu.py` y con el mismo cerrojo (T-319, ADR-050).
+
 ## Red: Tailscale + SSH hacia WSL2
 
 WSL2 tiene su propia IP virtual. Hay tres opciones, todas **[requiere autorización]**:
