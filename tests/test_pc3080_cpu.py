@@ -1165,11 +1165,16 @@ def test_sc23_the_helper_notes_its_reference_before_the_first_git(tmp_path, monk
     assert agent.linux(run / "job.json") == 0 and seen and seen[0] is None  # la medida sigue
 
 
-@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="sólo donde hay /proc (Linux, como el PC y CI)")
-def test_sc23_reference_and_count_against_the_real_proc(tmp_path):
+def test_sc23_reference_and_count_against_the_real_proc(tmp_path, capsys):
     run = tmp_path / "20260101T000000-0000abcd"
     run.mkdir()
     agent._note_linux(run)
+    if not Path("/proc/self/environ").exists():  # sin `/proc` (macOS): «no se pudo comprobar», nunca un número
+        assert not (run / "linux.json").exists()
+        assert agent.main(["count", str(run)]) == 3
+        shown = capsys.readouterr()
+        assert shown.out == "" and "no hay /proc" in shown.err
+        return
     note = json.loads((run / "linux.json").read_text())
     assert note["boot_id"] and type(note["init"]) is int and note["helper"] >= note["init"]
     nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"],
