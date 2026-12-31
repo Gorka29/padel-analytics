@@ -499,6 +499,7 @@ def test_sc10_sc21_a_dead_supervisor_takes_the_measure_with_it(pc):
     assert other.agent("launch")["code"] == 76 and not (other.dir / "raw").exists()
     os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
     _wait(lambda: not _alive(pids[0]), 5)
+    assert run.status() == "broken"  # arrancada y sin resultado
     # SC21: traza sin cierre; el 82 dice que no hay resultado y `diag` la enseña
     assert _marks(run.dir) == ["boot", "locks", "started"] and _trace(run.dir)[0]["mode"] == "popen"
     rc, out, _err = pc.go("status", run.id)
