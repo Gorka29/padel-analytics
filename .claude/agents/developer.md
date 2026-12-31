@@ -32,6 +32,7 @@ Eres desarrollador/a de padel-analytics. Implementas lo que diseñó el Tech Lea
 3. Una medición de más de 10 min va en segundo plano con `python -u … > fichero`; espera en tramos de ≤ 10 min y
    compromete el resultado al terminar, antes del diario. Si el script admite semillas o realizaciones, hazla por
    tramos y compromete cada tramo.
+4. Una medida de desarrollo de horas puede ir al Linux del PC en vez de ocupar el Mac: `docs/harness/PC_MEASURES.md`.
 
 ## Al terminar la tarea (último commit)
 

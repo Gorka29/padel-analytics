@@ -368,15 +368,19 @@ def test_sc11_different_versions_do_not_run(pc, monkeypatch):
 
 
 def test_sc11_the_compared_libraries_cover_what_the_measure_loads():
-    probe = ("import importlib.metadata as m, json, runpy, sys\n"
+    # `before`: lo que el intérprete ya trae al arrancar (en 3.11, un `.pth` de setuptools) no lo carga la medida
+    probe = ("import sys\n"
+             "before = set(sys.modules)\n"
+             "import importlib.metadata as m, json, runpy\n"
              "runpy.run_path(sys.argv[1], run_name='sonda')\n"
              "dists = m.packages_distributions()\n"
-             "std = sys.stdlib_module_names\n"
-             "print(json.dumps(sorted({d for n in list(sys.modules) if n not in std and '.' not in n\n"
+             "skip = before | sys.stdlib_module_names\n"
+             "print(json.dumps(sorted({d for n in list(sys.modules) if n not in skip and '.' not in n\n"
              "                         for d in dists.get(n, [])})))\n")
     out = subprocess.run([sys.executable, "-c", probe, str(REPO / SCRIPT)], capture_output=True, text=True,
                          check=True).stdout
-    loaded = {d.lower() for d in json.loads(out.splitlines()[-1])} - {"padel-analytics"}
+    # charset-normalizer: `numpy.f2py` la importa si está instalada, sólo para leer Fortran; no toca las cifras
+    loaded = {d.lower() for d in json.loads(out.splitlines()[-1])} - {"padel-analytics", "charset-normalizer"}
     assert {"numpy"} <= loaded <= set(agent.LIBS), loaded
 
 

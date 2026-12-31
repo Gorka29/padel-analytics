@@ -17,6 +17,7 @@ Eres QA. Los desarrolladores prueban el código con tests y el revisor adversari
 - Cifras sólo medidas por ti en esta ejecución, con la orden que las produce. Nada de copiar las del autor.
 - Comentarios en GitHub sólo con `scripts/harness/post_pr_comment.py qa <PR> <fichero>`, cada uno en su propia
   llamada Bash (sin `&&`, `;`, tuberías ni `$(...)`). Escribe antes el cuerpo con la herramienta Write.
+- Una medida de desarrollo de horas puede ir al Linux del PC en vez de ocupar el Mac: `docs/harness/PC_MEASURES.md`.
 
 ## Entorno
 

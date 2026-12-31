@@ -2865,10 +2865,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   descargado en el PC con su SHA-256 anotado en `research/inventory/datasets.json` y el manifiesto congelado con la
   herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
   motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
-- [~] T-319 — Lanzar las medidas largas de CPU en el Linux del PC desde el Mac (deps: T-272)
-  **Pendiente (2026-12-31).** Probada en el PC: SC15-SC18 cumplidos sobre `2681441`. Faltan: (1) los dos enlaces de
-  «Documentación» en `.claude/agents/developer.md` y `qa-engineer.md`, sin permiso en la sesión del desarrollador; (2) (g),
-  los tests nuevos suman 26,3 s (máximo 20) con carga 8. Detalle en `docs/progress/T-319.md`.
+- [x] T-319 — Lanzar las medidas largas de CPU en el Linux del PC desde el Mac (deps: T-272)
+  **Hecha (2026-12-31).** Probada en el PC: SC15-SC18 cumplidos sobre `2681441`. Detalle en `docs/progress/T-319.md`.
+  **Cambio de (g) (2026-12-31, decisión del usuario en el chat).** El máximo de los tests nuevos pasa de 20 a 35 s: la última
+  medida da 26,3 s y bajar de 20 pediría quitar comprobaciones. A «¿Añado esas dos líneas a las instrucciones del programador y
+  de QA, y dejamos el límite de las pruebas en 35 segundos?» respondió «Si».
   **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-201. Épica: F0 (SCRUM-6). A «¿Creo en Jira la
   T-319 (que los agentes puedan lanzar las pruebas largas en tu PC) y le pido al PO que la meta en el sprint?» respondió «si». El
   alcance y los umbrales son del PO. Un solo PR pequeño, en `tasks` del sprint 28.
@@ -2907,7 +2908,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (f) **Mismas versiones.** Antes de lanzar compara la versión completa de Python y las de las librerías que usa la medida con las
   del Mac. Si algo difiere, da error, dice qué y no lanza. No instala nada: eso lo hace una persona.
   (g) **Límites.** Nada fuera de la lista cerrada, comprobada antes de conectar; sin `sudo`, sin GPU y sin enviar datos ni vídeo.
-  Host, usuario y rutas del PC no salen en la salida, los ficheros recogidos, el repo ni los PR. Los tests nuevos suman ≤ 20 s.
+  Host, usuario y rutas del PC no salen en la salida, los ficheros recogidos, el repo ni los PR. Los tests nuevos suman ≤ 35 s.
   (h) **Prueba real, en el PC,** con las cifras en el diario:
   - `dev --scenario a d1_loss5 --seeds 0-1`: salida normal idéntica (`diff` vacío) a la del Mac en el mismo SHA, con un commit sin
     subir;
