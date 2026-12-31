@@ -1213,8 +1213,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Alternativas descartadas:** ampliar `pc3080.py run` (síncrono); `nohup` o `tmux` en Linux (no conserva el cerrojo ni mantiene
   encendido WSL); tarea programada o servicio de Windows (cambia la configuración del PC); cortar desde el Mac.
 - **Consecuencias:** mientras dura una medida no se puede usar la GPU por el runner, ni al revés. Una medida cortada se pierde entera.
-  Hace falta una clave nueva en `configs/remote.env`. Que el supervisor sobreviva al cierre de `ssh` se apoya en una lectura
-  (el *job* de la sesión permite salirse) y se comprueba en la prueba real de T-319.
+  Hace falta una clave nueva en `configs/remote.env`.
+- **Sin confirmar (2026-12-31):** que el supervisor sobreviva al cierre de `ssh`. En la primera prueba real, `status` dio 82 tras
+  «arrancada», y la causa no está comprobada. El diseño fija el diagnóstico y dos arranques que no dejan configuración en el PC:
+  fuera del *job* de la sesión y, si no basta, por WMI. Una tarea programada o un servicio exigen el visto bueno del usuario.
 - **Cómo revertirla:** borrar `pc3080_cpu.py` y su agente; todas las medidas vuelven al Mac.
 - **Evidencia:** «Comprobado en el PC» y SC15–SC18 de `docs/designs/T-319.md`.
 
