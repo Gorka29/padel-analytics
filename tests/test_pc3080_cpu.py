@@ -171,7 +171,6 @@ class PC:
 
 @pytest.fixture
 def pc(tmp_path, template, monkeypatch, capsys):
-    monkeypatch.setattr(cpu, "LINGER_S", 0, raising=False)  # la espera provisional no se prueba en cada test
     box = PC(tmp_path, template, monkeypatch, capsys)
     yield box
     _no_process_left(box)
@@ -854,7 +853,7 @@ def _marks(folder: Path) -> list[str]:
 
 
 def test_sc21_a_killed_supervisor_leaves_an_unclosed_trace(pc):
-    run = Run(pc, "--scenario", "sleep", linger_s=0.3)
+    run = Run(pc, "--scenario", "sleep")
     assert run.agent("launch")["code"] == 0
     assert (run.dir / "launcher.bye").exists() and (run.dir / "supervisor.err").exists()
     _measure_pids(run)

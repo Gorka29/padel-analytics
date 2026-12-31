@@ -656,9 +656,6 @@ def launch(jobf: Path) -> int:
         elif note is None and time.monotonic() >= end:
             note = {"code": 75, "reason": "la medida no ha confirmado que arrancara"}
         if note is not None:
-            if note.get("code") == 0:
-                # PROVISIONAL (tarea 9 la quita): separa «se cae solo» de «muere al cerrarse la sesión»
-                time.sleep(job.get("linger_s", 0))
             _touch(run / "launcher.bye")
             pa._emit(job["nonce"], note)
             return 0
