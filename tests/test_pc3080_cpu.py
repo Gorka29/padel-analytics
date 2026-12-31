@@ -6,7 +6,7 @@ medida se elige con `--scenario`. No interviene `padel.sim`: no es una tarea de 
 
 from __future__ import annotations
 
-import hashlib
+import fcntl
 import importlib.util
 import json
 import os
@@ -127,7 +127,8 @@ class PC:
         bindir = tmp / "bin"
         bindir.mkdir()
         for tool, fake in (("ssh", "fake_ssh_pc.py"), ("scp", "fake_scp.py"), ("wsl.exe", "fake_wsl.py")):
-            (bindir / tool).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKES / fake}" "$@"\n')
+            # `-S`: los falsos sólo usan la biblioteca estándar y así arrancan antes (SC14)
+            (bindir / tool).write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "{FAKES / fake}" "$@"\n')
             (bindir / tool).chmod(0o755)
         venv = self.home / "venv" / "bin"
         venv.mkdir(parents=True)
@@ -343,18 +344,6 @@ def test_sc1_runs_the_exact_head_from_its_own_copy(pc):
                      "PYTHONPYCACHEPREFIX", "PADEL_CPU_RUN", "PADEL_CPU_BASE"}
 
 
-@pytest.mark.parametrize("code", [0, 3, 200])
-def test_sc3_both_outputs_byte_for_byte_and_the_real_code(pc, code):
-    run = Run(pc, "--scenario", f"rc{code}")
-    done = run.helper()[-1]
-    assert done["rc"] == code
-    assert run.out("stdout.txt") == b"MARCA-SOLO-EN-ESTE-COMMIT\nnormal \xff\r\nsin fin"
-    assert run.out("stderr.txt") == b"error \xfe\n"
-    for name, meta in done["outputs"].items():
-        assert meta == {"bytes": len(run.out(name)), "sha256": hashlib.sha256(run.out(name)).hexdigest(),
-                        "redactions": 0}
-
-
 def test_sc11_different_versions_do_not_run(pc, monkeypatch):
     here = agent.versions()
     major, minor, patch = here["python"].split(".", 2)
@@ -381,21 +370,6 @@ def test_sc11_the_compared_libraries_cover_what_the_measure_loads():
                          check=True).stdout
     loaded = {d.lower() for d in json.loads(out.splitlines()[-1])} - {"padel-analytics"}
     assert {"numpy"} <= loaded <= set(agent.LIBS), loaded
-
-
-def test_sc13_nothing_private_in_the_outputs(pc):
-    run = Run(pc, "--scenario", "private")
-    pc.home.joinpath("private.txt").write_text(
-        f"{run.dir} {pc.dir} /mnt/c/Users/Secreto/x pingu_linux pingu_linuxero")
-    done = run.helper()[-1]
-    assert done["rc"] == 1
-    for name in ("stdout.txt", "stderr.txt"):
-        text = run.out(name).decode()
-        for private in (str(pc.home), str(pc.dir), socket.gethostname(), "pingu_linux ", "Secreto"):
-            assert private not in text, (name, private, text)
-        assert "pingu_linuxero" in text  # sólo como palabra suelta
-        assert done["outputs"][name]["redactions"] >= 5
-        assert str(pc.home) in (run.dir / "raw" / name).read_text()  # el original se queda en el PC
 
 
 def test_sweep_kills_the_whole_group(pc):
@@ -474,9 +448,11 @@ def test_sc5_truncated_half_written_or_dirtied_is_never_done(pc):
     assert run.status() == "done"
     out = run.dir / "out" / "stdout.txt"
     out.write_bytes(out.read_bytes()[:-3])
-    assert run.status() == "broken"
+    assert run.status() == "broken" and pc.go("status", run.id)[0] == 82
     (run.dir / "result.json").write_text('{"state": "done", "rc"')
-    assert run.status() == "broken"
+    rc, out_, err = pc.go("fetch", run.id)
+    assert rc == 82 and "no se reanuda" in out_ + err
+    assert not (pc.root / "runs" / "pc3080-cpu" / run.id / "stdout.txt").exists()
 
 
 def test_status_without_a_start_is_unknown(pc):
@@ -512,3 +488,147 @@ def test_wsl_paths_and_errors():
     noise = "fallo en /home/pepe/x y C:\\Users\\Ana Maria\\y".encode("utf-16-le")
     text = agent._wsl_noise(noise)
     assert "pepe" not in text and "Ana Maria" not in text and "fallo en" in text
+
+
+# --- tarea 4: la orden del Mac ----------------------------------------------------------------------------
+
+MAC_HINT = "puedes hacerla en el Mac"
+AGAIN = "no se reanuda: hay que repetirla entera con otro launch"
+
+
+def _run_id(out: str) -> str:
+    found, = [x for x in out.split() if cpu.pc.RUN_ID.fullmatch(x)]
+    return found
+
+
+def _finish(pc: PC, run_id: str) -> None:
+    _wait((pc.dir / "runs" / run_id / "result.json").exists, 30)
+
+
+def _fetched(pc: PC, run_id: str) -> Path:
+    return pc.root / "runs" / "pc3080-cpu" / run_id
+
+
+def test_sc4_survives_a_cut_connection_and_is_never_relaunched(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_SSH_MODE", "drop")
+    rc, out, err = pc.launch("--scenario", "count", "wait", "rc0")
+    run_id = _run_id(out)
+    assert rc == 75 and "no se sabe si arrancó" in err and f"status {run_id}" in err
+    assert err.strip().endswith(MAC_HINT)
+    local = json.loads((_fetched(pc, run_id) / "launch.json").read_text())
+    assert local == {"run_id": run_id, "sha": pc.sha, "minutes": 5,
+                     "cmd": [SCRIPT, "dev", "--scenario", "count", "wait", "rc0"]}
+    monkeypatch.delenv("FAKE_SSH_MODE")
+    assert pc.go("status", run_id)[0] == 81
+    assert pc.go("fetch", run_id)[0] == 81 and not (_fetched(pc, run_id) / "stdout.txt").exists()
+    (pc.home / "go").touch()
+    _finish(pc, run_id)
+    assert pc.go("status", run_id)[0] == 0
+    seen = []
+    for _ in range(2):
+        rc, _out, err = pc.go("fetch", run_id)
+        assert rc == 0, err
+        seen.append({n: (_fetched(pc, run_id) / n).read_bytes() for n in agent.OUTPUTS})
+    assert seen[0] == seen[1]
+    # el texto del commit sin subir (SC1) y, con código 0, las dos salidas byte a byte (SC3)
+    assert seen[0] == {"stdout.txt": b"MARCA-SOLO-EN-ESTE-COMMIT\nnormal \xff\r\nsin fin",
+                       "stderr.txt": b"error \xfe\n"}
+    result = json.loads((_fetched(pc, run_id) / "result.json").read_text())
+    assert result["sha"] == pc.sha and result["state"] == "done"
+    assert (pc.home / "count").read_text() == "x"  # se ejecutó una vez
+
+
+def test_sc3_both_outputs_byte_for_byte_and_the_real_code(pc):
+    for real, expected in ((3, 3), (200, 1)):  # el 0 lo recorre SC4
+        rc, out, err = pc.launch("--scenario", f"rc{real}")
+        assert rc == 0, err
+        run_id = _run_id(out)
+        _finish(pc, run_id)
+        rc, out, err = pc.go("fetch", run_id)
+        assert rc == expected and str(real) in out + err, (real, out, err)
+        got = _fetched(pc, run_id)
+        assert (got / "stdout.txt").read_bytes() == b"MARCA-SOLO-EN-ESTE-COMMIT\nnormal \xff\r\nsin fin"
+        assert (got / "stderr.txt").read_bytes() == b"error \xfe\n"
+
+
+def test_sc13_nothing_private_on_screen_or_in_runs(pc):
+    pc.home.mkdir(exist_ok=True)
+    (pc.home / "private.txt").write_text(
+        f"{pc.dir} /mnt/c/Users/Secreto/x C:\\Users\\Ana\\x {HOST} {USER} pingu_linux pingu_linuxero")
+    rc, out, err = pc.launch("--scenario", "private")
+    assert rc == 0, err
+    run_id = _run_id(out)
+    _finish(pc, run_id)
+    shown = out + err
+    rc, out, err = pc.go("fetch", run_id)
+    shown += out + err
+    assert rc == 1 and "no es idéntico byte a byte" in err
+    kept = "".join(f.read_text(encoding="utf-8") for f in _fetched(pc, run_id).iterdir())
+    for private in (HOST, USER, str(pc.home), str(pc.dir), str(pc.python), socket.gethostname(), "pingu_linux ",
+                    "Secreto", "Users\\Ana"):
+        assert private not in shown and private not in kept, private
+    assert "pingu_linuxero" in kept  # sólo como palabra suelta
+    raw = pc.dir / "runs" / run_id / "raw" / "stdout.txt"
+    assert str(pc.home) in raw.read_text()  # el original se queda en el PC
+
+
+def test_sc6_one_thing_at_a_time_both_ways(pc):
+    pc.dir.mkdir()
+    with open(pc.dir / "agent.lock", "a+b") as held:  # el runner de T-272 con un trabajo
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        rc, _out, err = pc.launch("--scenario", "count")
+    assert rc == 76 and "ocupado" in err and err.strip().endswith(MAC_HINT)
+    rc, _out, err = pc.launch("--scenario", "wait")
+    assert rc == 0, err
+    rc, _out, err = pc.launch("--scenario", "count")
+    assert rc == 76 and err.strip().endswith(MAC_HINT)
+    assert cpu.pc.main(["run", "--", "padel", "bench", "env"], root=pc.root) == 75
+    assert "ocupado" in pc.capsys.readouterr().err
+    assert not (pc.home / "count").exists()
+
+
+@pytest.mark.parametrize("mode", ["down", "hang"])
+def test_sc10_unreachable_pc_one_call_no_retry(pc, monkeypatch, mode):
+    assert cpu.CONTROL_TIMEOUT_S <= 60
+    monkeypatch.setenv("FAKE_SSH_MODE", mode)
+    for n, argv in enumerate((["launch"], ["status"]), start=1):
+        begin = time.monotonic()
+        if argv == ["launch"]:
+            rc, out, err = pc.launch(control_timeout=0.3)
+        else:
+            rc, out, err = pc.go("status", _run_id(out), control_timeout=0.3)
+        assert rc == 75 and err.strip().endswith(MAC_HINT), err
+        assert len(pc.calls()) == n and time.monotonic() - begin < 10
+        assert HOST not in out + err
+
+
+def test_sc11_launch_names_the_difference(pc, monkeypatch):
+    mac = {**agent.versions(), "scipy": "0.0.1"}
+    monkeypatch.setattr(agent, "versions", lambda: mac)
+    rc, _out, err = pc.launch("--scenario", "count")
+    assert rc == 79 and "scipy: Mac 0.0.1" in err and err.strip().endswith(MAC_HINT), err
+    assert not (pc.home / "count").exists()
+
+
+def test_exit_codes_and_messages():
+    cases = [({"state": "done", "rc": 0}, 0, ""), ({"state": "done", "rc": 69}, 69, ""),
+             ({"state": "done", "rc": 70}, 1, "70"), ({"state": "done", "rc": -9}, 1, "-9"),
+             ({"state": "done", "rc": 0, "leftover": 2}, 0, "puede quedar"),
+             ({"state": "running"}, 81, "en curso"), ({"state": "cut", "leftover": 0}, 80, AGAIN),
+             ({"state": "cut", "leftover": None}, 80, "puede quedar"), ({"state": "broken"}, 82, AGAIN),
+             ({"state": "incomplete"}, 82, AGAIN), ({"state": "unknown"}, 82, AGAIN),
+             ({"state": "prepare", "reason": "git falló"}, 70, "git falló"),
+             ({"state": "versions", "diff": ["numpy: Mac 1, PC 2"]}, 79, MAC_HINT)]
+    for doc, code, text in cases:
+        got, message = cpu.report({"leftover": 0, **doc})
+        assert got == code and text in message, (doc, got, message)
+
+
+def test_status_of_something_never_launched_and_bad_ids(pc):
+    rc, out, err = pc.go("status", "20260101T000000-0000abcd")
+    assert rc == 82 and AGAIN in out + err
+    before = len(pc.calls())
+    for bad in ("../x", "20260101T000000-0000abcd x", "; rm"):
+        assert pc.go("status", bad)[0] == 78
+        assert pc.go("fetch", bad)[0] == 78
+    assert len(pc.calls()) == before

@@ -52,9 +52,11 @@ if tokens[0] == os.environ["FAKE_PC_PYTHON"]:
     if tokens[1:] == ["--version"]:
         print(f"Python {os.environ.get('FAKE_PC_PYVER', '3.12.1')}")
         sys.exit(0)
-    wrapper = Path(__file__).with_name("run_pc_agent.py")
-    p = subprocess.run([sys.executable, str(wrapper), tokens[1], tokens[2]], capture_output=True, text=True,
-                       check=False)
+    if Path(tokens[1]).name == "pc3080_cpu_agent.py":  # T-319: corre tal cual, con su acción y argumento
+        agent_argv = [sys.executable, *tokens[1:]]
+    else:
+        agent_argv = [sys.executable, str(Path(__file__).with_name("run_pc_agent.py")), tokens[1], tokens[2]]
+    p = subprocess.run(agent_argv, capture_output=True, text=True, check=False)
     if mode == "drop":
         out = "".join(ln for ln in p.stdout.splitlines(keepends=True) if not ln.startswith("PC3080-AGENT"))
         sys.stdout.write(out)
