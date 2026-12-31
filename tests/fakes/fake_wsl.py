@@ -25,11 +25,15 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 # `count` en un Mac: el `/proc` es el de `$FAKE_PROC`
 FAKE_PROC = """
-import importlib.util, pathlib, sys
+import importlib.util, os, pathlib, sys
 spec = importlib.util.spec_from_file_location("agente", sys.argv[2])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 mod.PROC = pathlib.Path(sys.argv[1])
+if mod.PROC.is_dir():  # como el real, lista al propio proceso
+    own = mod.PROC / str(os.getpid())
+    own.mkdir(exist_ok=True)
+    (own / "environ").write_bytes(b"A=1")
 sys.exit(mod.main(sys.argv[3:]))
 """
 

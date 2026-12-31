@@ -1036,16 +1036,31 @@ def test_sc23_count_sees_only_the_marked_processes_and_touches_none(tmp_path, mo
         for nap, env in zip(naps, (b"A=1\0PADEL_CPU_RUN=rid\0", b"PADEL_CPU_RUN=rid\0",
                                    b"PADEL_CPU_RUN=rid2\0", b"A=1\0"), strict=True):
             _fake_proc(proc, nap.pid, env)
+        with pytest.raises(agent.Uncountable, match="propio proceso"):  # L2: un `/proc` que no lo lista todo
+            agent.count_processes("rid")
+        _fake_proc(proc, os.getpid(), b"A=1\0")
         assert agent.count_processes("rid") == 2 and all(n.poll() is None for n in naps)
         assert agent.count_processes("otro") == 0
         gone = _fake_proc(proc, 999999, None)  # desapareció entre la lista y la lectura
         assert agent.count_processes("rid") == 2
         (gone / "environ").write_bytes(b"PADEL_CPU_RUN=rid\0")
         (gone / "environ").chmod(0)
-        with pytest.raises(OSError):  # uno propio que no se deja leer: no vale como ausente
-            agent.count_processes("rid")
+        # uno propio que no se deja leer no vale como ausente, y el motivo dice cuántos, quién y de cuándo
+        (proc / "stat").write_text("cpu 0\nbtime 1000\n")
+        (gone / "comm").write_text("(sd-pam)\n")
+        ticks = 50 * os.sysconf("SC_CLK_TCK")  # arrancó en t = 1050
+        (gone / "stat").write_text(f"999999 ((sd-pam)) S {'0 ' * 18}{ticks} 0\n")
+        secret = _fake_proc(proc, 999998, b"")
+        (secret / "comm").write_text("programa-de-Ana\n")
+        (secret / "environ").chmod(0)
+        for since, older in ((2000.0, 1), (1000.0, 0)):
+            with pytest.raises(agent.Uncountable) as caught:
+                agent.count_processes("rid", since)
+            text = str(caught.value)
+            assert "entornos ilegibles: 2" in text and f"anteriores a la ejecución: {older}" in text, text
+            assert "sin fecha: 1" in text and "(sd-pam), otro" in text and "Ana" not in text, text
         monkeypatch.setattr(agent, "PROC", tmp_path / "no-hay")
-        with pytest.raises(OSError):
+        with pytest.raises(agent.Uncountable, match="no hay /proc"):
             agent.count_processes("rid")
     finally:
         for nap in naps:
@@ -1053,14 +1068,23 @@ def test_sc23_count_sees_only_the_marked_processes_and_touches_none(tmp_path, mo
             nap.wait()
 
 
-@pytest.mark.parametrize("code", ["raise SystemExit(1)", "print(0); raise SystemExit(3)", "import time; time.sleep(30)",
-                                  "pass", "print('cero')", "print('null')", "print('true')", "print(-1)",
-                                  "print(1.5)"])
-def test_sc23_a_count_that_cannot_be_trusted_is_never_zero(monkeypatch, code):
+NOT_INT = "la respuesta no es un entero >= 0"
+
+
+@pytest.mark.parametrize(("code", "why"), [
+    ("raise SystemExit(1)", "código 1 de wsl.exe"), ("print(0); raise SystemExit(3)", "código 3 de wsl.exe"),
+    ("import sys; sys.exit('count: error PermissionError en C:/datos/disco-seco/x')", "count: error PermissionError"),
+    ("import time; time.sleep(30)", "venció el plazo"), ("pass", NOT_INT), ("print('cero')", NOT_INT),
+    ("print('null')", NOT_INT), ("print('true')", NOT_INT), ("print(-1)", NOT_INT), ("print(1.5)", NOT_INT)])
+def test_sc23_a_count_that_cannot_be_trusted_is_never_zero(monkeypatch, code, why):
     monkeypatch.setattr(agent, "COUNT_TIMEOUT_S", 0.3 if "sleep" in code else 30)
     monkeypatch.setattr(agent, "_wsl_argv", lambda *_: [sys.executable, "-S", "-c", code])
-    assert agent._remote_count({"run_id": "rid", "wsl_python": "venv/bin/python"}, "rid") is None
+    job = {"run_id": "rid", "wsl_python": "venv/bin/python", "base_dir": PC_DIR}
+    found, reason = agent._remote_count(job, Path(PC_RUN))
+    assert found is None and why in reason and "seco" not in reason, reason
     assert cpu._diag_lines({"processes": None})[-1] == "procesos en Linux: no se pudo comprobar"
+    line = cpu._diag_lines({"processes": None, "processes_reason": reason})[-1]
+    assert line == f"procesos en Linux: no se pudo comprobar (motivo: {reason})"
 
 
 def test_sc23_diag_reports_the_processes_and_exits_70_when_it_cannot(pc):
@@ -1077,8 +1101,23 @@ def test_sc23_diag_reports_the_processes_and_exits_70_when_it_cannot(pc):
             shutil.rmtree(proc)
         before = _snapshot(broken.dir)
         rc, out, err = pc.go("diag", broken.id)
-        assert rc == 70 and "procesos en Linux: no se pudo comprobar" in out, out + err
+        assert rc == 70 and "procesos en Linux: no se pudo comprobar (motivo: " in out, out + err
+        assert ("job.json" if broken is other else "no hay /proc") in out
         assert "launch.json: " in out and _snapshot(broken.dir) == before
+
+
+def test_l3_the_diag_deadline_covers_the_count(pc, monkeypatch):
+    seen = []
+
+    def call(_self, argv, timeout):
+        seen.append(timeout)
+        raise cpu.pc.Fail(cpu.pc.EXIT_BLOCKED, "blocked: nada") if " diag " in " ".join(argv) else AssertionError
+
+    monkeypatch.setattr(cpu, "_upload", lambda *a, **k: None)
+    monkeypatch.setattr(cpu.pc.Session, "call", call)
+    assert pc.go("diag", "20260101T000000-0000abcd")[0] == 75
+    # los 30 s de `count` más el arranque de Python, de `wsl.exe` y la conexión, sin pasar del minuto
+    assert agent.COUNT_TIMEOUT_S + 20 <= seen[-1] <= 60
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):

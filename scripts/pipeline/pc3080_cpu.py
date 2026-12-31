@@ -31,8 +31,7 @@ import pc3080 as pc
 import pc3080_cpu_agent as agent
 
 CONTROL_TIMEOUT_S = 45.0  # es lo que detecta el PC apagado: nunca más de 60 s
-LAUNCH_TIMEOUT_S = agent.START_TIMEOUT_S + 60
-EXIT_BUSY, EXIT_VERSIONS, EXIT_CUT, EXIT_RUNNING, EXIT_BROKEN = 76, 79, 80, 81, 82
+LAUNCH_TIMEOUT_S = agent.START_TIMEOUT_S + 60EXIT_BUSY, EXIT_VERSIONS, EXIT_CUT, EXIT_RUNNING, EXIT_BROKEN = 76, 79, 80, 81, 82
 MAX_REAL_CODE = 69  # de 70 en adelante son códigos de esta orden
 MAC_HINT = "puedes hacerla en el Mac"
 AGAIN = "no se reanuda: hay que repetirla entera con otro launch"
@@ -260,7 +259,10 @@ def _diag_lines(doc: dict) -> list[str]:
               (("reason", "motivo"), ("wsl_err", "última línea de wsl.err"),
                ("supervisor_err", "última línea de supervisor.err")) if doc.get(key)]
     found = doc.get("processes")  # con texto explícito: un hueco no puede leerse como 0
-    lines.append(f"procesos en Linux: {'no se pudo comprobar' if found is None else found}")
+    if found is None:
+        why = doc.get("processes_reason")
+        found = "no se pudo comprobar" + (f" (motivo: {str(why)[:300]})" if why else "")
+    lines.append(f"procesos en Linux: {found}")
     return lines
 
 

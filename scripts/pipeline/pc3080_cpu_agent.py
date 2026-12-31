@@ -225,22 +225,63 @@ def sweep(run: Path, run_id: str) -> int:
     return left
 
 
-def count_processes(run_id: str) -> int:
+class Uncountable(Exception):
+    """No se puede saber cuántos hay. El texto es el motivo, con palabras fijas: sin rutas ni nombres privados."""
+
+
+# nombres del sistema que se pueden decir; cualquier otro proceso es «otro»
+SYSTEM_NAMES = ("(sd-pam)", "systemd", "init", "dbus-daemon", "ssh-agent", "gpg-agent")
+
+
+def _started_at(entry: Path) -> float | None:
+    """Hora (época) a la que arrancó un proceso, de `stat`, que se deja leer aunque su entorno no."""
+    try:
+        ticks = int((entry / "stat").read_text().rpartition(")")[2].split()[19])
+        boot = next(int(x.split()[1]) for x in (PROC / "stat").read_text().splitlines() if x.startswith("btime "))
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+    return boot + ticks / os.sysconf("SC_CLK_TCK")
+
+
+def _unreadable(entries: list[Path], since: float | None) -> str:
+    started = [_started_at(e) for e in entries]
+    names = set()
+    for entry in entries:
+        try:
+            name = (entry / "comm").read_text().strip()
+        except OSError:
+            name = ""
+        names.add(name if name in SYSTEM_NAMES else "otro")
+    older = sum(t is not None and since is not None and t < since for t in started)
+    unknown = sum(t is None or since is None for t in started)
+    return (f"entornos ilegibles: {len(entries)} (anteriores a la ejecución: {older}, sin fecha: {unknown}; "
+            f"nombres: {', '.join(sorted(names))})")
+
+
+def count_processes(run_id: str, since: float | None = None) -> int:
     """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con `run_id`.
 
     A diferencia de `_marked`, un proceso propio que no se deja leer es un error: no puede contar como ausente.
+    `since` es cuándo se subió la ejecución; sólo sirve para explicar el motivo.
     """
     if not PROC.is_dir():
-        raise OSError("no hay /proc")
+        raise Uncountable("no hay /proc")
     want = f"{RUN_VAR}={run_id}".encode()
-    found = 0
+    found, own, denied = 0, False, []
     for entry in PROC.glob("[0-9]*"):
+        own = own or entry.name == str(os.getpid())
         try:
             if entry.stat().st_uid != os.getuid():
                 continue
             found += want in (entry / "environ").read_bytes().split(b"\0")
         except (FileNotFoundError, ProcessLookupError):  # desapareció durante la lectura
             continue
+        except OSError:
+            denied.append(entry)
+    if not own:  # vacío o sin poder listarse: un 0 no querría decir nada
+        raise Uncountable("/proc no lista el propio proceso")
+    if denied:
+        raise Uncountable(_unreadable(denied, since))
     return found
 
 
@@ -433,15 +474,30 @@ def _remote_sweep(job: dict, jobf: Path) -> int | None:
 COUNT_TIMEOUT_S = 30.0
 
 
-def _remote_count(job: dict, run_id: str) -> int | None:
-    """Lo que responde `count` en el Linux; None si no se puede fiar (nunca 0 por defecto)."""
+def _remote_count(job: dict, run: Path) -> tuple[int | None, str | None]:
+    """`(cuántos, None)` según `count` en el Linux, o `(None, motivo)` si no se puede fiar (nunca 0 por defecto)."""
     try:
-        p = subprocess.run(_wsl_argv(job, "count", run_id), stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=COUNT_TIMEOUT_S, check=False, creationflags=_flags())
+        argv = _wsl_argv(job, "count", run.name)
+        try:
+            argv.append(str((run / "job.json").stat().st_mtime))  # para fechar lo que no se deje leer
+        except OSError:
+            pass
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=COUNT_TIMEOUT_S,
+                           check=False, creationflags=_flags())
+    except subprocess.TimeoutExpired:
+        return None, f"venció el plazo de {COUNT_TIMEOUT_S:g} s de wsl.exe"
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError) as e:
+        return None, f"wsl.exe no se pudo ejecutar ({type(e).__name__})"
+    if p.returncode != 0:
+        said = _wsl_noise(p.stderr or p.stdout, run, str(job.get("base_dir", "")))
+        return None, f"código {p.returncode} de wsl.exe" + (f": {said.strip()}" if said.strip() else "")
+    try:
         found = json.loads(p.stdout.decode().strip())
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return None
-    return found if p.returncode == 0 and type(found) is int and found >= 0 else None
+    except ValueError:
+        found = None
+    if type(found) is int and found >= 0:
+        return found, None
+    return None, "la respuesta no es un entero >= 0"
 
 
 def _pump(stream, events: queue.Queue, noise: list[bytes]) -> None:
@@ -803,8 +859,10 @@ def diagnose(run: Path) -> dict:
         trace.append(_wsl_noise(json.dumps(step, ensure_ascii=False).encode(), run, base_dir))
     reason = result.get("reason")
     # `wsl_python` y el identificador salen de su `job.json`, que tiene que ser el de esta carpeta
-    count = _remote_count(job, run.name) if job.get("run_id") == run.name and job.get("wsl_python") else None
-    return {"exists": True, "processes": count,"launch": note, "result": state, "leftover": result.get("leftover"),
+    count, why = None, "job.json ausente o no casa con la carpeta"
+    if job.get("run_id") == run.name and job.get("wsl_python"):
+        count, why = _remote_count(job, run)
+    return {"exists": True, "processes": count, "processes_reason": why, "launch": note,"result": state, "leftover": result.get("leftover"),
             "outputs_match": matches, "run_lock": _lock_state(run / "run.lock"), "files": files, "trace": trace,
             "reason": _wsl_noise(str(reason).encode(), run, base_dir) if reason else None,
             "wsl_err": _last_line(run / "wsl.err", run, base_dir),
@@ -841,7 +899,14 @@ def main(argv: list[str]) -> int:
     if argv[0] == "count":  # en el Linux: si no se puede contar, sale con error y sin número
         if not RUN_ID.fullmatch(argv[1]):
             return 2
-        print(count_processes(argv[1]), flush=True)
+        try:
+            print(count_processes(argv[1], *[float(x) for x in argv[2:3]]), flush=True)
+        except Uncountable as e:
+            print(f"count: {e}", file=sys.stderr, flush=True)
+            return 3
+        except Exception as e:  # noqa: BLE001 - sólo el tipo: su texto puede llevar rutas
+            print(f"count: error {type(e).__name__}", file=sys.stderr, flush=True)
+            return 3
         return 0
     action, jobf = argv[0], Path(argv[1]).resolve()
     if action == "launch":
