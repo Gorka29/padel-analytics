@@ -5,7 +5,8 @@
   agente subido (`run_pc_agent.py`) o responde a `--version`;
 - `down`: 255 y «Connection timed out» con el host;
 - `hang`: no termina (para forzar el timeout inyectado);
-- `drop`: ejecuta el agente pero corta la conexión: sin la línea final y con código 255.
+- `drop`: ejecuta el agente pero corta la conexión: sin la línea final y con código 255;
+- `killed`: ejecuta el agente y muere por `SIGKILL` sin decir nada; `noagent`: el agente no se llega a abrir.
 """
 
 import json
@@ -56,7 +57,12 @@ if tokens[0] == os.environ["FAKE_PC_PYTHON"]:
         agent_argv = [sys.executable, *tokens[1:]]
     else:
         agent_argv = [sys.executable, str(Path(__file__).with_name("run_pc_agent.py")), tokens[1], tokens[2]]
+    if mode == "noagent" and len(tokens) > 2:  # T-319: el intérprete no llega a abrir el agente
+        print(f"python: can't open file '{tokens[1]}'", file=sys.stderr)
+        sys.exit(2)
     p = subprocess.run(agent_argv, capture_output=True, text=True, check=False)
+    if mode == "killed":  # T-319: el `ssh` local muere por una señal, sin la línea final
+        os.kill(os.getpid(), 9)
     if mode == "drop":
         out = "".join(ln for ln in p.stdout.splitlines(keepends=True) if not ln.startswith("PC3080-AGENT"))
         sys.stdout.write(out)

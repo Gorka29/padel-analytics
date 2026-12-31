@@ -279,8 +279,6 @@ def _linux(job: dict, run: Path, helper: _Helper, rules) -> None:
     base.mkdir(exist_ok=True)
     kill_marked(BASE_VAR, str(base))  # restos de medidas anteriores: con el cerrojo no hay otra legítima
     shutil.rmtree(base / "pycache", ignore_errors=True)  # de medidas que no llegaron a terminar
-    # los heredan git y compañía: `sweep` y la limpieza de la siguiente medida también los encuentran
-    os.environ.update({RUN_VAR: run_id, BASE_VAR: str(base)})
     diff = version_diff(job["versions"], versions())
     if diff:
         helper.say("versions", diff=diff)
@@ -315,11 +313,20 @@ def _linux(job: dict, run: Path, helper: _Helper, rules) -> None:
                outputs=seal_outputs(run, rules))
 
 
+def _mark_self(run_id: str) -> None:
+    """`sweep` mira el entorno con el que arrancó cada proceso, que `os.environ` no cambia: el ayudante se vuelve a
+    ejecutar con sus marcas (mismo proceso y mismas tuberías). Los heredan git y la medida."""
+    marks = {RUN_VAR: run_id, BASE_VAR: str(Path.home() / ".padel-cpu")}
+    if any(os.environ.get(k) != v for k, v in marks.items()):
+        os.execve(sys.executable, sys.orig_argv, {**os.environ, **marks})
+
+
 def linux(jobf: Path) -> int:
-    helper = _Helper()
-    threading.Thread(target=helper.watch, daemon=True).start()
     run = jobf.parent
     job = json.loads(jobf.read_text(encoding="utf-8"))
+    _mark_self(job["run_id"])
+    helper = _Helper()
+    threading.Thread(target=helper.watch, daemon=True).start()
     rules = private_rules(run, job["base_dir"])
     try:
         _linux(job, run, helper, rules)

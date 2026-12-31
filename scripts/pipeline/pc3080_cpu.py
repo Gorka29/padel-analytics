@@ -95,7 +95,8 @@ def _marker(out: str, nonce: str) -> dict | None:
 # --- launch -----------------------------------------------------------------------------------------------
 
 
-def _upload(s: pc.Session, files: list[Path], run: str) -> None:
+def _upload(s: pc.Session, files: list[Path], run: str,
+            unreachable: str = "la medida no se ha lanzado") -> None:
     """`mkdir` y `scp`: si algo falla aquí, no se ha lanzado nada."""
     try:
         s.control(pc.ssh_argv(s.cfg, pc.remote_cmd("mkdir", run)), "mkdir", s.control_timeout)
@@ -108,7 +109,7 @@ def _upload(s: pc.Session, files: list[Path], run: str) -> None:
     except pc.Fail as e:
         if e.code != pc.EXIT_BLOCKED:
             raise
-        raise pc.Fail(e.code, f"{e.message}; la medida no se ha lanzado; {MAC_HINT}") from None
+        raise pc.Fail(e.code, f"{e.message}; {unreachable}; {MAC_HINT}") from None
 
 
 def _cmd_launch(a: argparse.Namespace, cmd: list[str], root: Path, environ, control: float,
@@ -156,10 +157,10 @@ def _cmd_launch(a: argparse.Namespace, cmd: list[str], root: Path, environ, cont
         raise pc.Fail(e.code, f"blocked: pc3080 no responde: {unsure}") from None
     reply = _marker(out, nonce)
     if reply is None:
-        if rc == 255:
-            raise pc.Fail(pc.EXIT_BLOCKED, f"blocked: conexión perdida: {unsure}")
-        raise pc.Fail(pc.EXIT_PREPARE, f"ERROR preparación: el agente terminó sin resultado (ssh {rc}): "
-                                       f"{s.red(out)[-300:]}")
+        if "can't open file" in out:  # lo único que asegura que el agente no se ejecutó
+            raise pc.Fail(pc.EXIT_PREPARE, f"ERROR preparación: el agente no se pudo abrir; no se ha lanzado: "
+                                           f"{s.red(out)[-300:]}")
+        raise pc.Fail(pc.EXIT_BLOCKED, f"blocked: sin respuesta del agente (ssh {rc}): {s.red(out)[-300:]}; {unsure}")
     code, reason = reply.get("code"), s.red(str(reply.get("reason", "")))
     if code == 0:
         _say(s, f"arrancada. Consulta con `status {run_id}` y recoge con `fetch {run_id}`")
@@ -226,7 +227,7 @@ def _query(s: pc.Session, run_id: str) -> dict:
     reply = _marker(out, nonce)
     if reply and isinstance(reply.get("status"), dict):
         return reply["status"]
-    if rc == 255:
+    if rc == 255 or rc < 0:  # conexión perdida, o `ssh` muerto por una señal
         raise pc.Fail(pc.EXIT_BLOCKED, f"blocked: pc3080 no responde; {MAC_HINT}")
     if "can't open file" in out:  # no hay agente: esa ejecución nunca llegó al PC
         return {"state": "unknown"}
@@ -268,7 +269,8 @@ def _cmd_diag(s: pc.Session, target: str) -> int:
     try:
         for name in AGENT_FILES:
             shutil.copyfile(HERE / name, staging / name)
-        _upload(s, [staging / n for n in AGENT_FILES], run)
+        _upload(s, [staging / n for n in AGENT_FILES], run,
+                "no se ha podido diagnosticar (la medida puede seguir viva)")
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     nonce = secrets.token_hex(8)
@@ -281,7 +283,7 @@ def _cmd_diag(s: pc.Session, target: str) -> int:
         raise pc.Fail(e.code, f"{e.message}; {MAC_HINT}") from None
     reply = _marker(out, nonce)
     if not reply or not isinstance(reply.get("diag"), dict):
-        if rc == 255:
+        if rc == 255 or rc < 0:
             raise pc.Fail(pc.EXIT_BLOCKED, f"blocked: pc3080 no responde; {MAC_HINT}")
         raise pc.Fail(pc.EXIT_PREPARE, f"ERROR preparación: el diagnóstico terminó sin resultado: {s.red(out)[-300:]}")
     if not reply["diag"].get("exists"):
@@ -302,9 +304,14 @@ def _cmd_fetch(s: pc.Session, run_id: str) -> int:
     local = _local_dir(s, run_id)
     local.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=local) as tmp:
-        rc, out = s.call(pc.scp_argv(s.cfg, [f"{s.cfg.host}:{pc.scp_path(run)}/out"], tmp + "/", True),
-                         s.transfer_timeout)
-        if rc == 255:
+        try:
+            rc, out = s.call(pc.scp_argv(s.cfg, [f"{s.cfg.host}:{pc.scp_path(run)}/out"], tmp + "/", True),
+                             s.transfer_timeout)
+        except pc.Fail as e:
+            if e.code != pc.EXIT_BLOCKED:
+                raise
+            raise pc.Fail(e.code, f"{e.message}; repite `fetch {run_id}`; {MAC_HINT}") from None
+        if rc == 255 or rc < 0:
             raise pc.Fail(pc.EXIT_BLOCKED, f"blocked: pc3080 no responde; repite `fetch {run_id}`; {MAC_HINT}")
         if rc != 0:
             raise pc.Fail(pc.EXIT_PREPARE, f"ERROR preparación: no se pudieron traer las salidas: "

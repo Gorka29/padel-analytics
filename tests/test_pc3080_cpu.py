@@ -392,27 +392,41 @@ def test_sweep_kills_the_whole_group(pc):
 # --- tarea 3: lanzador, supervisor y estado --------------------------------------------------------------
 
 
+def _printed_pids(run: Run) -> list[int] | None:
+    raw = run.dir / "raw" / "stdout.txt"
+    lines = raw.read_text().splitlines() if raw.exists() else []
+    return next(([int(p) for p in x.split()[1:]] for x in lines if x.startswith("PIDS ")), None)
+
+
 def _measure_pids(run: Run) -> list[int]:
-    def read():
-        raw = run.dir / "raw" / "stdout.txt"
-        lines = raw.read_text().splitlines() if raw.exists() else []
-        return next(([int(p) for p in x.split()[1:]] for x in lines if x.startswith("PIDS ")), None)
-
-    return _wait(read)
+    return _wait(lambda: _printed_pids(run))
 
 
-def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc):
-    run = Run(pc, "--scenario", "sleep", limit_s=3)
-    begin = time.monotonic()
-    assert run.agent("launch")["code"] == 0  # a partir de aquí el Mac no vuelve a llamar
-    result = run.result()
-    elapsed = time.monotonic() - begin
-    assert result["state"] == "cut" and result["leftover"] == 0, result
-    assert result["duration_s"] >= 3 and 3 <= elapsed <= 3 + 10
-    assert "outputs" not in result and not (run.dir / "out").exists()
-    for pid in _measure_pids(run):
-        _wait(lambda pid=pid: not _alive(pid), 5)
-    assert not (pc.home / ".padel-cpu" / "pycache" / run.id).exists()
+def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc, monkeypatch):
+    # Reloj inyectado: la preparación real no gasta el límite por mucho que tarde con la máquina cargada. El
+    # ayudante, la medida y el corte son los de verdad; el Mac no llama.
+    skew = [0.0]
+    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + skew[0],
+                                                       sleep=time.sleep, time=time.time))
+    run = Run(pc, "--scenario", "sleep", limit_s=600)
+    worker = threading.Thread(target=agent.supervise, args=(run.job,), daemon=True)
+    worker.start()
+    try:
+        pids = _wait(lambda: _printed_pids(run), 60)
+        time.sleep(2 * agent.POLL_S)
+        assert not (run.dir / "result.json").exists() and all(map(_alive, pids))  # antes del límite no corta
+        skew[0] = 600.0
+        result = run.result(10)
+        assert result["state"] == "cut" and result["leftover"] == 0, result
+        assert result["duration_s"] >= 600
+        assert "outputs" not in result and not (run.dir / "out").exists()
+        for pid in pids:
+            _wait(lambda pid=pid: not _alive(pid), 5)
+        assert not (pc.home / ".padel-cpu" / "pycache" / run.id).exists()
+    finally:
+        skew[0] = 600.0
+        worker.join(30)
+        (run.dir / "supervisor.pid").unlink(missing_ok=True)  # es el propio pytest: la limpieza no debe matarlo
 
 
 @pytest.mark.parametrize("over", [{"limit_s": None}, {"limit_s": 0}, {"limit_s": -5}, {"limit_s": 1.5},
@@ -963,6 +977,63 @@ def test_sc22_the_windows_job_structure_has_its_documented_size():
     import ctypes
     if ctypes.sizeof(ctypes.c_void_p) == 8:
         assert ctypes.sizeof(agent._job_limits_type()) == 144
+
+
+# --- hallazgos de la revisión sobre b4d02ad ---------------------------------------------------------------
+
+
+def test_m1_diag_without_connection_does_not_say_it_was_not_launched(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_SSH_MODE", "down")
+    rc, out, err = pc.go("diag", "20260101T000000-0000abcd")
+    assert rc == 75 and "no se ha lanzado" not in out + err and "puede seguir viva" in err
+    assert err.strip().endswith(MAC_HINT)
+
+
+def test_m2_a_killed_ssh_after_the_upload_does_not_claim_it_was_not_launched(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_SSH_MODE", "killed")
+    # `mkdir` sale antes del punto en que muere: sólo muere la llamada que ejecuta el agente
+    rc, out, err = pc.launch("--scenario", "count")
+    run_id = _run_id(out)
+    assert rc == 75 and "no se sabe si arrancó" in err and f"status {run_id}" in err, err
+    _finish(pc, run_id)
+    monkeypatch.delenv("FAKE_SSH_MODE")
+    assert pc.go("status", run_id)[0] == 0  # sí había arrancado
+
+
+def test_m2_an_agent_that_never_ran_is_a_preparation_error(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_SSH_MODE", "noagent")
+    rc, _out, err = pc.launch("--scenario", "count")
+    assert rc == 70 and "no se ha lanzado" in err, err
+
+
+def test_l1_a_fetch_that_times_out_says_it_can_be_done_on_the_mac(pc, monkeypatch):
+    rc, out, err = pc.launch("--scenario", "count")
+    assert rc == 0, err
+    run_id = _run_id(out)
+    _finish(pc, run_id)
+    monkeypatch.setenv("FAKE_SCP_MODE", "hang")
+    rc, _out, err = pc.go("fetch", run_id, transfer_timeout=0.3)
+    assert rc == 75 and f"fetch {run_id}" in err and err.strip().endswith(MAC_HINT), err
+
+
+def _initial_env(pid: int) -> str:
+    """El entorno con el que arrancó el proceso, que es lo que mira `sweep` (no lo cambia `os.environ`)."""
+    proc = Path(f"/proc/{pid}/environ")
+    if proc.exists():
+        return proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    return subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def test_the_helper_is_marked_for_sweep_from_its_own_start(pc):
+    run = Run(pc, "--scenario", "sleep")
+    assert run.agent("launch")["code"] == 0
+    measure = _measure_pids(run)[0]
+    helper = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(measure)], capture_output=True, text=True,
+                                check=True).stdout)
+    env = _initial_env(helper)
+    os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
+    assert f"PADEL_CPU_RUN={run.id}" in env and "PADEL_CPU_BASE=" in env
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):
