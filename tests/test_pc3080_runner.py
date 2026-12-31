@@ -271,7 +271,8 @@ def test_sc5_staging_is_removed_on_error_too(pc, monkeypatch):
 def test_sc5_example_file_has_only_empty_pc3080_keys():
     parsed = parse_env_file(REPO / "configs" / "remote.env.example")
     keys = {k: v for k, v in parsed.items() if k.startswith("PC3080_")}
-    assert set(keys) == set(runner.KEYS)
+    # T-319: PC3080_WSL_PYTHON sólo la lee `pc3080_cpu.py`; este runner no la usa
+    assert set(keys) == {*runner.KEYS, "PC3080_WSL_PYTHON"}
     assert all(v == "" for v in keys.values())
 
 
