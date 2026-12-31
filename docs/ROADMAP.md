@@ -1376,7 +1376,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-197. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas. A «¿Divido la T-314 y creo en Jira una tarea nueva para arreglar primero ese fallo?» respondió «Si». Aprobó la
   división y nada más: el alcance, los umbrales y lo que se acepta que empeore, abajo, son decisiones del PO.
-  **Orden.** T-315 → T-317 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30.
+  **Orden.** T-315 → T-317 → T-318 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30 (T-318, desde el 2026-12-31).
   **El fallo.** `review_sides` (T-312) toma como referencia el primer tramo largo. Si al principio los nombres estaban
   cambiados, o la pareja jugaba cruzada, deshace la vuelta correcta y estropea casi todo el partido. En la reserva 600–619,
   semilla 614 a 2 px, el calor del compañero de P1/P2 pasó del 21,1/22,1 al 97,2/97,9 %: SC15 (a) del diseño de T-312 está
@@ -1471,12 +1471,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Si algo no se alcanza en 0–19, vuelve al PO con la cifra antes de gastarla.
   - **Aceptación expresa del usuario (chat, 2026-12-31).** A «¿Acepto la T-315 con 3 parejas falladas en lugar de 2 y pido al
     PO la tarea para arreglarlas antes de la T-314?» respondió «si».
+    - *Registro:* `HUMAN-DECISION` del usuario en el PR #305, sobre 0cba01e (comentario 8251922180, 2026-12-31). Si este
+      resumen y ese comentario difieren, manda el comentario.
     - *Qué se acepta, y sólo esto:* el incumplimiento de (a) en (d1) con un 5 % de detecciones perdidas y 2 px, en la reserva
       8200–8219: **3 de 35** parejas con los nombres bien en `main` acaban mal (umbral, ≤ 2). Son 8201 T2, 8208 T1 y 8211 T1, con
       correcciones falsas `assumed` (QA, 0a2ecca, PR #305). El criterio sigue INCUMPLIDO: aceptarlo no lo da por cumplido.
     - *Por qué cabe aceptarlo:* la salida es idéntica a la de la regla de T-312 que ya está en `main` (89e6d53), así que T-315 no lo
       causa ni lo agrava, y la función aún no se puede usar.
-    - *Qué permite:* T-315 puede entrar en `main` con él, si todo lo demás cumple.
+    - *Qué permite:* T-315 puede entrar en `main` con él, si todo lo demás cumple. No sustituye a la nueva pasada de QA ni a la
+      revisión del PR #305.
     - *Qué no cambia:* ningún umbral ni ningún otro criterio, tampoco en otras tareas o reservas. 8200–8219 está gastada: no se
       repite ni sirve para ajustar.
     - *Dónde se arregla:* en T-318 (detrás de T-317), antes de T-314.
@@ -1495,8 +1498,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-199. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas: se mide con `padel.sim`. El usuario dijo que sí a crear la tarea y a que vaya antes de T-314, y añadió que sus
   partidos duran 90 minutos. El alcance, los escenarios y los umbrales de abajo son del PO.
-  **Orden.** T-315 → T-317 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30. No empieza hasta que T-315 esté en
-  `main`: tocan la misma función. Va antes de T-314 porque la reserva de T-314 se mide una sola vez desde la orden, y cambiar la
+  **Orden.** T-315 → T-317 → T-318 → T-314 → T-313, en `tasks` del sprint 28 desde el 2026-12-30 (T-318, desde el 2026-12-31).
+  No empieza hasta que T-315 esté en `main`: tocan la misma función. Va antes de T-314 porque la reserva de T-314 se mide una sola vez desde la orden, y cambiar la
   regla después la invalidaría.
   **El fallo.** `review_sides` (T-312) no corrige nada de una pareja en todo el partido si cuenta 2 cambios de lado o jugadas
   largas a la vista (`MAX_SEEN`). El número es fijo y se eligió con partidos de unos 12 minutos. El TL lo midió con un prototipo
@@ -1765,14 +1768,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      ninguna dice que un 1.3 es de una versión anterior. El TL enmienda en el diseño ese invariante, «Orden `padel analyze`»,
      «Lado de los compañeros» y los demás que cambien. En «Lado de los compañeros», la prohibición de ofrecer la opción con
      SC15 (a) incumplido sólo se retira cuando esté resuelto, y la de volver a ejecutar las 600–619 se queda.
-  6. **La decisión no se toca aquí.** Reglas, constantes, generador y tracker son los de T-312 con lo que cambien T-315 y
-     T-317. Si algo no cumple por cómo decide la función, vuelve al PO; no se arregla en esta tarea.
+  6. **La decisión no se toca aquí.** Reglas, constantes, generador y tracker son los de T-312 con lo que cambien T-315,
+     T-317 y T-318. Si algo no cumple por cómo decide la función, vuelve al PO; no se arregla en esta tarea.
   7. **Ritmo mínimo de fotogramas: 12 fps.** Por debajo, un solo fotograma con los dos compañeros juntos ya cuenta como duda:
      la revisión del PR de T-312 vio una corrección falsa a 11 fps o menos y ninguna a 12 o más, en una trayectoria a mano.
      No son los 6,7 fps que se dijeron antes. Con la opción y menos de 12 fps, error claro sin escribir nada; sin la opción,
      el análisis funciona como hoy.
   **Criterio.** Generador, ruidos (0 y 2 px) y definiciones de T-312, semillas 0–19 para desarrollar y **3100–3119 de reserva,
-  que sólo mide QA**. «`main`» = `main` al partir, con T-312, T-315 y T-317 dentro y su SHA en el diario. Cada partido se escribe en
+  que sólo mide QA**. «`main`» = `main` al partir, con T-312, T-315, T-317 y T-318 dentro y su SHA en el diario. Cada partido se escribe en
   ficheros y pasa por la orden entera, `padel analyze`, con los puntos de la verdad como marcas (`--play-marks`). Cada
   umbral, con cada ruido.
   (a) **Desde la orden sale lo mismo que en T-312.** Con la opción y sin ropa, (a)–(e) de T-312 cumplen sus umbrales, contra
@@ -1838,7 +1841,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   publican los segundos de CPU de la orden. Lo mide el script, no el gate, y no usa ninguna reserva.
   **Partido real de prueba.** Es (i) de T-312, con sus reglas, que no cambian: sólo se puede hacer con T-314 en `main`, y
   **sigue faltando el permiso expreso del usuario**. No bloquea el merge ni el `[x]` de T-314.
-  **Fuera:** cambiar cómo decide la función (T-315 y T-317), indicarlo desde la página, corregir a mano el nombre de un
+  **Fuera:** cambiar cómo decide la función (T-315, T-317 y T-318), indicarlo desde la página, corregir a mano el nombre de un
   jugador y las dos parejas cambiadas enteras (T-313).
   **Sin medir.** Los umbrales propios de (b), (c) y (g) los propone el PO sin haberlos probado; los de (a) y (h) son los de
   T-312, sin medir con la orden entera ni en esta reserva. Los 12 fps salen de una sola trayectoria a mano. Tampoco se ha
