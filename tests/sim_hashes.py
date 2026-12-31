@@ -7,11 +7,16 @@ al saque. Los flotantes van redondeados (ver `ball_hashes`): la huella bit a bit
 from __future__ import annotations
 
 import json
+from itertools import chain
 
+import numpy as np
 from ball_hashes import _rnd, rounded_bytes, sha
 from rally_scenarios import build_match, degrade
 
-from padel.sim import simulate_rally
+from padel.sim import Camera, make_frames, simulate_rally
+
+# personas de fuera para la huella de `make_frames` con `extra_people` (T-279)
+EXTRA_PEOPLE = [(-1.5, 6.0), (11.5, 12.0), (4.0, 21.5)]
 
 
 def _event(e) -> list:
@@ -44,6 +49,41 @@ def rally_digest(r) -> bytes:
     parts += [rounded_bytes(r.players_xy[p]) for p in sorted(r.players_xy)]
     parts.append(_json([[e.to_dict() for e in r.events], r.end_cause, r.winner, r.t_end, frames]))
     return b"".join(sha(p).encode() for p in parts)
+
+
+def people_digest(frames) -> bytes:
+    """Fotogramas con personas y sus keypoints (T-279), en arrays: la huella por JSON tardaba más que el simulador.
+
+    Cada columna lleva su propia huella y los recuentos (personas por fotograma, keypoints por persona, -1 si no
+    los tiene) y la presencia de pelota van aparte, así que dos documentos distintos no dan los mismos bytes."""
+    people = [p for f in frames for p in f.players]
+    balls = [f.ball for f in frames if f.ball is not None]
+    keypoints = chain.from_iterable(p.keypoints for p in people if p.keypoints is not None)
+    ints = ([f.frame for f in frames], [f.ball is not None for f in frames], [len(f.players) for f in frames],
+            [-1 if p.keypoints is None else len(p.keypoints) for p in people])
+    floats = ([f.t for f in frames], [(b.u, b.v, b.conf) for b in balls], [p.bbox for p in people],
+              [p.conf for p in people], np.fromiter(chain.from_iterable(keypoints), float))
+    parts = [np.array(x, np.int64).tobytes() for x in ints] + [rounded_bytes(x) for x in floats]
+    return sha("".join(sha(p) for p in parts).encode()).encode()
+
+
+def keypoint_digests() -> dict[str, str]:
+    """T-279 (SC1): `simulate_rally(keypoints=True)` y `make_frames` con `extra_people`, sin pose de brazos."""
+    out: dict[str, str] = {}
+    cam = Camera.default()
+    for fps in (25.0, 30.0):
+        parts, frames = [], []
+        # cada rally se digiere al salir: retener los 50 con sus keypoints sólo alargaba la recolección de basura
+        for i, seed in enumerate(s for s, f in RALLY_CASES if f == fps):
+            r = simulate_rally(seed, fps, keypoints=True)
+            parts.append(people_digest(r.frames))
+            if i < 5:
+                for kp in (False, True):
+                    frames.append(people_digest(make_frames(cam, r.t, r.players_xy, r.ball_xyz,
+                                                            extra_people=EXTRA_PEOPLE, keypoints=kp)))
+        out[f"rally_kp_{fps:g}"] = sha(b"".join(parts))
+        out[f"extra_{fps:g}"] = sha(b"".join(frames))
+    return out
 
 
 MATCH_CASES = (*((m, 25.0) for m in range(20)), *((m, 30.0) for m in range(3)))

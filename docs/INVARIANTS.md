@@ -114,7 +114,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
   cambiados deshace su vuelta correcta y empeora lo que daba el tracker), salvo decisión expresa del usuario. Las semillas
   600–619 están gastadas: nadie las vuelve a ejecutar y no prueban ningún cambio de la regla, que necesita otra reserva. El
-  partido real nunca ajusta nada. La reserva de T-315 es 8200–8219: sólo la mide QA, una vez. —
+  partido real nunca ajusta nada. La reserva de T-315, 8200–8219, está gastada (QA la
+  midió una vez, el 2026-12-31): criterio (a) INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px, 3 de 35 parejas
+  (máximo 2), aceptado por el usuario; se arregla en T-318. Nadie la vuelve a ejecutar ni prueba ningún cambio de la regla. —
   `src/padel/tracking/sides.py`; T-312, T-315, ADR-044, ADR-047. —
   Violación: corregir un tramo con un extremo a la vista, callar por un comienzo dudoso sin anotarlo o anotarlo como «no se sabe», tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
   nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la
@@ -401,6 +403,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   — `src/padel/clips.py`, `video.py` (`count_frames`), `docs/architecture/rally_clips.md`; T-264, ADR-030. —
   Violación: `-c copy`, un fps a fuego o tomado del informe, un clip cuyo número de fotogramas no casa con su índice,
   `cut: true` sin todos los clips, la ruta de salida o la hora en el índice, o `analytics` que abre vídeo.
+- **Jugadas destacadas por gesto** — el gesto (brazos en V sostenidos) sale sólo de los keypoints de cada persona, con
+  ventanas en segundos y en proporción a su torso y sus hombros; no depende del orden de la lista ni del tracker. Una
+  muñeca sin confianza es «desconocido», nunca un brazo abajo ni arriba. Quien está fuera de la pista no marca. Se marca
+  el último punto de T-022 con `end` anterior al inicio del gesto y dentro del plazo; con un rally en curso, sin punto
+  anterior o fuera de plazo no se marca nada y sale el motivo. Varios gestos tras un punto son un destacado. El jugador
+  es informativo y `null` sin mayoría clara. Sin keypoints, sin brazos medibles o sin puntos calculados, `no_data` con
+  motivo, nunca «0 destacados». Los cortes se planifican con todos los puntos y se filtran después, así que conservan el
+  número original. Umbrales ajustados sólo con los partidos 10–19; las cifras son de simulación hasta T-280. —
+  `src/padel/analytics/gestures.py`, `src/padel/highlights.py`; T-279. — Violación: `analytics` que importa
+  `padel.clips`, una lista vacía donde no hay datos, comparar el gesto con `closed_at`, un clip renumerado, elegir un
+  jugador sin mayoría, o un umbral tocado tras ver los partidos 0–9.
 - **Revisión humana de puntos en vídeo real** — detector, umbral, calibración, márgenes, tolerancias y reglas de la hoja
   se fijan y versionan antes de generar los puntos, y los parámetros del análisis son los de por defecto. La puntuación
   (`padel.bench.points_review`, CPU, sin vídeo) toma los datos del sistema de `points.json` y del CSV sólo el id y las

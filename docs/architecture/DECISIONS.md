@@ -1192,7 +1192,9 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     seguida de una duda, unos nombres cambiados desde el principio y un error a la vista antes de 5 s o después de unos 75 s netos.
   - Callar deja lo que dé el tracker, que puede pasar del 15 % de SC15 (a).
 - **Cómo revertirla:** quitar las tres condiciones; queda ADR-044.
-- **Evidencia:** M1–M9 y D1–D4 de `docs/designs/T-315.md`, sólo simulación y con un prototipo. La reserva es 8200–8219 y sólo la mide QA.
+- **Evidencia:** M1–M9 y D1–D4 de `docs/designs/T-315.md`, sólo simulación y con un prototipo. La reserva 8200–8219 está gastada: QA la midió
+  una vez (2026-12-31) y el criterio (a) quedó INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px (3 de 35 parejas,
+  máximo 2), aceptado por el usuario en el PR #305; la salida es la misma que con la regla de ADR-044 y el arreglo va en T-318.
 
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
