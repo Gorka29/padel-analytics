@@ -2866,10 +2866,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
   motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
 - [~] T-319 — Lanzar las medidas largas de CPU en el Linux del PC desde el Mac (deps: T-272)
-  **Bloqueada (2026-12-31): (h) INCUMPLIDO.** En el PC real, `launch` dice «arrancada», pero las dos medidas lanzadas dan 82
-  al consultarlas y no dejan resultado: el supervisor no sobrevive, al parecer, al cierre de la conexión. Pregunta al Tech Lead.
-  Faltan además los dos enlaces de la documentación (sin permiso en la sesión del desarrollador). Detalle en
-  `docs/progress/T-319.md`.
+  **Pendiente (2026-12-31).** Probada en el PC sobre `a6b9c3c`: SC15, SC16 y SC18 cumplidos; en SC17, 80 y `leftover` 0.
+  Faltan: (1) los dos enlaces de «Documentación» en `.claude/agents/developer.md` y `qa-engineer.md`, sin permiso en la sesión
+  del desarrollador; (2) confirmar con una segunda consulta de procesos que la medida cortada de SC17 no dejó ninguno: la
+  orden no ofrece cómo (NO VERIFICADO). Detalle en `docs/progress/T-319.md`.
   **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-201. Épica: F0 (SCRUM-6). A «¿Creo en Jira la
   T-319 (que los agentes puedan lanzar las pruebas largas en tu PC) y le pido al PO que la meta en el sprint?» respondió «si». El
   alcance y los umbrales son del PO. Un solo PR pequeño, en `tasks` del sprint 28.

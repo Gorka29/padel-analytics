@@ -1,7 +1,5 @@
 # Medidas largas de CPU en el PC (T-319, ADR-050)
 
-> **No la uses todavía:** en la prueba real la medida no se pudo recoger. Hazla en el Mac.
-
 Para que una medida de horas no ocupe el Mac: se lanza en el Linux (WSL 2) del PC `pc3080` y se recoge después. Sólo CPU,
 sin GPU, sin datos ni vídeo. A cualquier hora, siempre con una duración máxima.
 
@@ -11,14 +9,18 @@ sin GPU, sin datos ni vídeo. A cualquier hora, siempre con una duración máxim
 .venv/bin/python scripts/pipeline/pc3080_cpu.py launch --minutes 90 -- scripts/experiments/sides_eval.py dev --scenario a --seeds 0-9
 .venv/bin/python scripts/pipeline/pc3080_cpu.py status RUN_ID
 .venv/bin/python scripts/pipeline/pc3080_cpu.py fetch RUN_ID
+.venv/bin/python scripts/pipeline/pc3080_cpu.py diag RUN_ID
 ```
 
 - **Antes:** commit de todo (árbol limpio, sin ficheros sin seguimiento). Se mide el `HEAD` exacto, aunque no esté subido.
 - **`--minutes`:** obligatorio. Declara una duración ajustada: no hay orden para cancelar, y una medida colgada retiene el PC,
   también para la GPU, hasta agotarla. Al cumplirse la corta el propio PC, aunque el Mac esté apagado; la preparación
   también gasta de ella.
-- **`launch`** imprime el `run_id` y sale cuando la medida ha arrancado. La conexión puede cortarse: la medida sigue y nunca se
-  relanza. Queda en `runs/pc3080-cpu/<run_id>/launch.json`.
+- **`launch`** imprime el `run_id` y sale cuando la medida ha arrancado: un 0 significa que arrancó, no que vaya a acabar. La
+  conexión puede cortarse: la medida sigue y nunca se relanza. Si sale 75 sin saber si arrancó, consulta con `status`.
+  Queda en `runs/pc3080-cpu/<run_id>/launch.json`.
+- **`diag`**, tras un 82 inesperado: enseña qué dejó la ejecución en el PC (resultado, cerrojo, traza del supervisor y
+  errores), sin datos privados y sin tocar la medida. El propio 82 ya dice si hubo resultado y, si lo hubo, su motivo.
 - **`fetch`** deja `stdout.txt`, `stderr.txt` y `result.json` (SHA, versiones, código, duración) en
   `runs/pc3080-cpu/<run_id>/`. Se puede repetir. Una medida cortada no trae salida parcial. Si avisa de que una salida no es
   idéntica byte a byte, es que se han sustituido datos privados del PC.

@@ -1214,9 +1214,10 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   encendido WSL); tarea programada o servicio de Windows (cambia la configuración del PC); cortar desde el Mac.
 - **Consecuencias:** mientras dura una medida no se puede usar la GPU por el runner, ni al revés. Una medida cortada se pierde entera.
   Hace falta una clave nueva en `configs/remote.env`.
-- **Sin confirmar (2026-12-31):** que el supervisor sobreviva al cierre de `ssh`. En la primera prueba real, `status` dio 82 tras
-  «arrancada», y la causa no está comprobada. El diseño fija el diagnóstico y dos arranques que no dejan configuración en el PC:
-  fuera del *job* de la sesión y, si no basta, por WMI. Una tarea programada o un servicio exigen el visto bueno del usuario.
+- **Medido (2026-12-31):** con el primer arranque el supervisor no sobrevivía (82 sin resultado). Con el Python base y
+  `CREATE_BREAKAWAY_FROM_JOB` no está en ningún *job* y sobrevive al cierre normal y al corte brusco de `ssh`. Que la causa
+  fuera un *job* de la sesión es una suposición: se cambiaron las dos cosas a la vez. El arranque por WMI no hizo falta.
+  Sin probar en el PC: la muerte del supervisor (sí llega el fin de fichero al ayudante cuando él cierra la tubería).
 - **Cómo revertirla:** borrar `pc3080_cpu.py` y su agente; todas las medidas vuelven al Mac.
 - **Evidencia:** «Comprobado en el PC» y SC15–SC18 de `docs/designs/T-319.md`.
 
