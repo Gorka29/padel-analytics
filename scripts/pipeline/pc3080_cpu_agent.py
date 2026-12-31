@@ -3,7 +3,10 @@
 No importa `padel`. Reutiliza de `pc3080_agent.py` (que viaja a su lado) los cerrojos y la copia exacta del código.
 Acciones (`python pc3080_cpu_agent.py ACCIÓN job.json`), con `job.json` en la carpeta de la ejecución:
 
-  linux  en el Linux, bajo `wsl.exe`: versiones, copia del código y medida. Habla en líneas JSON y vive mientras
+  launch     en Windows, desde `ssh`: arranca el supervisor desacoplado y espera a saber si la medida arrancó.
+  supervise  en Windows: dueño de `agent.lock`, `run.lock`, el reloj y `result.json`.
+  status     en Windows (`status NONCE`): en qué quedó la ejecución de su carpeta.
+  linux en el Linux, bajo `wsl.exe`: versiones, copia del código y medida. Habla en líneas JSON y vive mientras
          su entrada estándar siga abierta.
   sweep  en el Linux: mata lo que quede de la medida y dice cuántos procesos siguen vivos.
 """
@@ -16,6 +19,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import queue
 import re
 import shutil
 import signal
@@ -35,6 +39,8 @@ MAX_SEED = 19
 LIBS = ("numpy", "scipy", "numba", "llvmlite")
 OUTPUTS = ("stdout.txt", "stderr.txt")
 RUN_VAR, BASE_VAR = "PADEL_CPU_RUN", "PADEL_CPU_BASE"
+POLL_S, CUT_GRACE_S = 0.5, 5.0
+START_TIMEOUT_S = 300.0  # lo que el lanzador espera a saber si arrancó
 
 
 class Reject(Exception):
@@ -289,8 +295,273 @@ def linux(jobf: Path) -> int:
     return 0
 
 
+# --- supervisor (en el Windows del PC) --------------------------------------------------------------------
+
+
+def check_job(job: dict) -> None:
+    check_measure(job.get("cmd"))
+    limit = job.get("limit_s")
+    if type(limit) is not int or limit < 1:
+        raise Reject("falta la duración máxima: limit_s tiene que ser un entero >= 1")
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _write_json(path: Path, doc: dict) -> None:
+    """Entero o nada: temporal, `fsync` y cambio de nombre."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _wsl_noise(data: bytes) -> str:
+    """Lo que no es un mensaje del ayudante (`wsl.exe` escribe en UTF-16), sin rutas personales y recortado."""
+    enc = "utf-16-le" if b"\x00" in data else "utf-8"
+    text = data.decode(enc, errors="replace").strip()
+    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\r\n]+", "<PC_HOME>", text)
+    text = re.sub(r"(/mnt/[a-z])?/(home|Users)/[^/\s\"']+", "<HOME>", text)
+    return text[-300:]
+
+
+def _flags() -> int:
+    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def _wsl_argv(job: dict, action: str, jobf: Path) -> list[str]:
+    return ["wsl.exe", "--cd", "~", "--exec", job["wsl_python"], to_wsl(Path(__file__).resolve()), action,
+            to_wsl(jobf)]
+
+
+def _cut(proc: subprocess.Popen, grace: float = CUT_GRACE_S) -> None:
+    """Cierra la entrada del ayudante (él mata la medida); si no sale a tiempo, mata `wsl.exe`."""
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(grace)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+def _remote_sweep(job: dict, jobf: Path) -> int | None:
+    """Procesos de la medida que siguen vivos; None si no se pudo comprobar."""
+    try:
+        p = subprocess.run(_wsl_argv(job, "sweep", jobf), stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=60, check=False, creationflags=_flags())
+        return int(json.loads(p.stdout.decode().strip().splitlines()[-1])["leftover"])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError):
+        return None
+
+
+def _pump(stream, events: queue.Queue, noise: list[bytes]) -> None:
+    for line in stream:
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            doc = None
+        if isinstance(doc, dict) and "event" in doc:
+            events.put(doc)
+        else:
+            noise.append(line)
+    events.put(None)
+
+
+def _drive(job: dict, jobf: Path) -> dict:
+    """Lleva el reloj y al ayudante hasta el final; devuelve lo que irá a `result.json`."""
+    run = jobf.parent
+    limit = job["limit_s"]
+    begin = time.monotonic()
+    started, final, cut = None, None, False
+    events: queue.Queue = queue.Queue()
+    noise: list[bytes] = []
+    with open(run / "wsl.err", "wb") as err:
+        try:
+            proc = subprocess.Popen(_wsl_argv(job, "linux", jobf), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=err, creationflags=_flags())
+        except OSError:
+            return {"state": "prepare", "reason": "no se pudo ejecutar wsl.exe", "limit_s": limit}
+        threading.Thread(target=_pump, args=(proc.stdout, events, noise), daemon=True).start()
+        while True:
+            left = begin + limit - time.monotonic()
+            if left <= 0:
+                cut = True
+                break
+            try:
+                event = events.get(timeout=min(POLL_S, left))
+            except queue.Empty:
+                continue
+            if event is None or event["event"] != "started":
+                final = event
+                break
+            started = event
+            _write_json(run / "launch.json", {"code": 0, "sha": event["sha"]})
+        duration = time.monotonic() - begin
+        if not cut:
+            try:
+                proc.wait(CUT_GRACE_S)
+            except subprocess.TimeoutExpired:
+                pass
+        _cut(proc)
+    out = {"limit_s": limit, "duration_s": round(duration, 3), "leftover": _remote_sweep(job, jobf)}
+    if started:
+        out.update(sha=started["sha"], versions=job["versions"])
+    if cut:
+        if started:
+            return {**out, "state": "cut"}
+        return {**out, "state": "prepare", "reason": "la duración declarada se agotó antes de arrancar"}
+    kind = final and final["event"]
+    if kind == "finished" and started:
+        moved = final["changed"] or final["sha"] != job["sha"]
+        return {**out, "state": "incomplete" if moved else "done",
+                **{k: final[k] for k in ("rc", "sha", "versions", "outputs")}}
+    if kind == "versions":
+        return {**out, "state": "versions", "diff": final["diff"]}
+    if kind == "error":
+        reason = final["reason"]
+    else:
+        reason = _wsl_noise(b"".join(noise) or (run / "wsl.err").read_bytes()) or "el ayudante terminó sin avisar"
+    return {**out, "state": "broken" if started else "prepare", "reason": reason}
+
+
+def _lock_retry(path: Path, seconds: float = 3.0):
+    """`status` toma `run.lock` un instante para mirar: se insiste."""
+    end = time.monotonic() + seconds
+    while (fh := pa._lock(path)) is None and time.monotonic() < end:
+        time.sleep(0.05)
+    return fh
+
+
+FAILED_CODES = {"prepare": 70, "versions": 79}
+
+
+def supervise(jobf: Path) -> int:
+    """Dueño de la medida: cerrojos, reloj y resultado. No tiene a quién hablar: escribe en la carpeta."""
+    run = jobf.parent
+    job = _read_json(jobf)
+    note = run / "launch.json"
+    try:
+        check_job(job)
+    except Reject as e:
+        _write_json(note, {"code": 78, "reason": str(e)})
+        return 0
+    base = Path(job["base_dir"])
+    base.mkdir(parents=True, exist_ok=True)
+    agent_lock = pa._lock(base / "agent.lock")  # el mismo del runner de T-272: una cosa a la vez
+    if agent_lock is None:
+        _write_json(note, {"code": 76})
+        return 0
+    result = {"state": "prepare", "reason": "no se pudo tomar el cerrojo de la ejecución"}
+    try:
+        run_lock = _lock_retry(run / "run.lock")
+        if run_lock is not None:
+            try:
+                (run / "supervisor.pid").write_text(str(os.getpid()))
+                try:
+                    result = _drive(job, jobf)
+                except Exception as e:  # noqa: BLE001 - el resultado se escribe siempre
+                    result = {"state": "broken" if note.exists() else "prepare",
+                              "reason": _wsl_noise(f"{type(e).__name__}: {e}".encode())}
+                _write_json(run / "result.json", result)
+            finally:
+                pa._unlock(run_lock)
+    finally:
+        pa._unlock(agent_lock)
+    if not note.exists():
+        _write_json(note, {"code": FAILED_CODES[result["state"]], **{k: result[k] for k in ("reason", "diff")
+                                                                    if k in result}})
+    return 0
+
+
+# --- lanzador y estado (lo que llama `ssh`) ----------------------------------------------------------------
+
+
+def launch(jobf: Path) -> int:
+    """Arranca el supervisor desacoplado y espera a saber si la medida ha arrancado."""
+    run = jobf.parent
+    job = _read_json(jobf)
+    try:
+        check_job(job)
+    except Reject as e:
+        pa._emit(job["nonce"], {"code": 78, "reason": str(e)})
+        return 0
+    detach = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+              if sys.platform == "win32" else {"start_new_session": True})
+    # Las tres salidas a DEVNULL: si heredara alguna, `ssh` no terminaría.
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "supervise", str(jobf)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            close_fds=True, **detach)
+    end = time.monotonic() + START_TIMEOUT_S
+    while True:
+        dead = proc.poll() is not None
+        note = _read_json(run / "launch.json")
+        if note is None and dead:
+            note = {"code": 70, "reason": "el supervisor terminó sin decir nada"}
+        elif note is None and time.monotonic() >= end:
+            note = {"code": 75, "reason": "la medida no ha confirmado que arrancara"}
+        if note is not None:
+            pa._emit(job["nonce"], note)
+            return 0
+        time.sleep(0.05)
+
+
+def read_status(run: Path) -> dict:
+    """No guarda nada: se deduce de `result.json`, del cerrojo y de si constaba arrancada."""
+
+    def result() -> dict | None:
+        doc = _read_json(run / "result.json")
+        if doc is None or "state" not in doc:
+            return None
+        if doc["state"] == "done" and not verify_outputs(run / "out", doc.get("outputs")):
+            return {"state": "broken"}
+        return doc
+
+    if doc := result():
+        return doc
+    lock = run / "run.lock"
+    if lock.exists():
+        fh = pa._lock(lock)
+        if fh is None:
+            return {"state": "running"}
+        pa._unlock(fh)
+    # Pudo terminar entre las dos miradas: el resultado se escribe antes de soltar el cerrojo.
+    if doc := result():
+        return doc
+    started = (_read_json(run / "launch.json") or {}).get("code") == 0
+    return {"state": "broken" if started else "unknown"}
+
+
+def verify_outputs(folder: Path, outputs) -> bool:
+    """Las dos salidas están y tienen el tamaño y el SHA-256 que dice el resultado."""
+    try:
+        for name in OUTPUTS:
+            data = (folder / name).read_bytes()
+            if len(data) != outputs[name]["bytes"] or hashlib.sha256(data).hexdigest() != outputs[name]["sha256"]:
+                return False
+    except (OSError, KeyError, TypeError):
+        return False
+    return True
+
+
 def main(argv: list[str]) -> int:
+    if argv[0] == "status":
+        pa._emit(argv[1], {"code": 0, "status": read_status(Path(__file__).resolve().parent)})
+        return 0
     action, jobf = argv[0], Path(argv[1]).resolve()
+    if action == "launch":
+        return launch(jobf)
+    if action == "supervise":
+        return supervise(jobf)
     if action == "linux":
         return linux(jobf)
     if action == "sweep":

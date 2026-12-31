@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -165,7 +166,36 @@ class PC:
 
 @pytest.fixture
 def pc(tmp_path, template, monkeypatch, capsys):
-    return PC(tmp_path, template, monkeypatch, capsys)
+    box = PC(tmp_path, template, monkeypatch, capsys)
+    yield box
+    _no_process_left(box)
+
+
+def _no_process_left(box: PC) -> None:
+    """Ningún supervisor ni medida puede sobrevivir a su test."""
+    if box.home.exists():
+        (box.home / "go").touch()
+    left = []
+    for name, group in (("supervisor.pid", False), ("pgid", True)):
+        for f in box.dir.glob(f"runs/*/{name}"):
+            pid = int(f.read_text())
+            kill = os.killpg if group else os.kill
+            end = time.monotonic() + 10
+            while _signal(kill, pid, 0):
+                if time.monotonic() >= end:
+                    _signal(kill, pid, signal.SIGKILL)
+                    left.append((name, pid))
+                    break
+                time.sleep(0.02)
+    assert not left, f"procesos vivos tras el test: {left}"
+
+
+def _signal(kill, pid: int, sig: int) -> bool:
+    try:
+        kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 # --- tarea 1: lista cerrada, duración y árbol limpio ------------------------------------------------------
@@ -259,6 +289,22 @@ class Run:
 
     def out(self, name: str) -> bytes:
         return (self.dir / "out" / name).read_bytes()
+
+    def agent(self, action: str, arg: str | None = None) -> dict:
+        """Lo que hace `ssh`: el agente subido, hasta su línea final."""
+        out = subprocess.run([sys.executable, str(self.dir / "pc3080_cpu_agent.py"), action, arg or str(self.job)],
+                             capture_output=True, text=True, check=True, timeout=120).stdout
+        got, = [m for x in out.splitlines() if (m := cpu.pc.parse_marker(x, "ab" * 8))]
+        return got
+
+    def status(self) -> str:
+        return self.agent("status", "ab" * 8)["status"]["state"]
+
+    def result(self, seconds: float = 30.0) -> dict:
+        """Espera el resultado mirando sólo el disco del «PC»: ninguna llamada."""
+        path = self.dir / "result.json"
+        _wait(path.exists, seconds)
+        return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _alive(pid: int) -> bool:
@@ -362,3 +408,107 @@ def test_sweep_kills_the_whole_group(pc):
         _wait(lambda: nap.poll() is not None, 5)
     finally:
         nap.kill()
+
+
+# --- tarea 3: lanzador, supervisor y estado --------------------------------------------------------------
+
+
+def _measure_pids(run: Run) -> list[int]:
+    def read():
+        raw = run.dir / "raw" / "stdout.txt"
+        lines = raw.read_text().splitlines() if raw.exists() else []
+        return next(([int(p) for p in x.split()[1:]] for x in lines if x.startswith("PIDS ")), None)
+
+    return _wait(read)
+
+
+def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc):
+    run = Run(pc, "--scenario", "sleep", limit_s=4)
+    begin = time.monotonic()
+    assert run.agent("launch")["code"] == 0  # a partir de aquí el Mac no vuelve a llamar
+    result = run.result()
+    elapsed = time.monotonic() - begin
+    assert result["state"] == "cut" and result["leftover"] == 0, result
+    assert result["duration_s"] >= 4 and 4 <= elapsed <= 4 + 10
+    assert "outputs" not in result and not (run.dir / "out").exists()
+    for pid in _measure_pids(run):
+        _wait(lambda pid=pid: not _alive(pid), 5)
+
+
+@pytest.mark.parametrize("over", [{"limit_s": None}, {"limit_s": 0}, {"limit_s": -5}, {"limit_s": 1.5},
+                                  {"limit_s": "60"}, {"limit_s": True}, {"cmd": [SCRIPT, "reserve"]},
+                                  {"cmd": [SCRIPT, "dev", "--seeds", "8200-8219"]}],
+                         ids=lambda o: json.dumps(o))
+def test_sc19_sc12_the_agent_checks_the_job_again(pc, over):
+    run = Run(pc, **over)
+    assert run.agent("launch")["code"] == 78
+    assert not (run.dir / "launch.json").exists() and not (run.dir / "raw").exists()
+    assert not (pc.home / ".padel-cpu").exists()
+
+
+def test_sc19_the_supervisor_checks_on_its_own(pc):
+    run = Run(pc, limit_s=0)
+    subprocess.run([sys.executable, str(run.dir / "pc3080_cpu_agent.py"), "supervise", str(run.job)], check=True,
+                   timeout=60)
+    assert json.loads((run.dir / "launch.json").read_text())["code"] == 78
+    assert not (run.dir / "raw").exists()
+
+
+def test_sc19_limit_spent_during_preparation_does_not_run(pc, monkeypatch):
+    monkeypatch.setenv("FAKE_WSL_DELAY", "30")
+    run = Run(pc, limit_s=1)
+    reply = run.agent("launch")
+    assert reply["code"] == 70 and "agotó antes de arrancar" in reply["reason"], reply
+    assert run.result()["state"] == "prepare" and not (run.dir / "raw").exists()
+
+
+def test_sc5_truncated_half_written_or_dirtied_is_never_done(pc):
+    run = Run(pc, "--scenario", "dirty")
+    assert run.agent("launch")["code"] == 0
+    assert run.result()["state"] == "incomplete" and run.status() == "incomplete"
+    run = Run(pc, "--scenario", "count")
+    assert run.agent("launch")["code"] == 0
+    good = run.result()
+    assert good["state"] == "done" and good["rc"] == 0 and good["leftover"] == 0
+    assert good["sha"] == pc.sha and good["versions"] == agent.versions() and good["duration_s"] >= 0
+    assert run.status() == "done"
+    out = run.dir / "out" / "stdout.txt"
+    out.write_bytes(out.read_bytes()[:-3])
+    assert run.status() == "broken"
+    (run.dir / "result.json").write_text('{"state": "done", "rc"')
+    assert run.status() == "broken"
+
+
+def test_status_without_a_start_is_unknown(pc):
+    assert Run(pc).status() == "unknown"
+
+
+def test_sc10_a_dead_supervisor_takes_the_measure_with_it(pc):
+    run = Run(pc, "--scenario", "sleep")
+    assert run.agent("launch")["code"] == 0
+    assert run.status() == "running"
+    pids = _measure_pids(run)
+    other = Run(pc, "--scenario", "count")
+    assert other.agent("launch")["code"] == 76 and not (other.dir / "raw").exists()
+    os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
+    _wait(lambda: not _alive(pids[0]), 5)
+    assert run.status() == "broken"
+    again = Run(pc, "--scenario", "count")
+    assert again.agent("launch")["code"] == 0
+    assert again.result()["state"] == "done"
+    for pid in pids[1:]:  # los hijos de la medida: mismo grupo
+        _wait(lambda pid=pid: not _alive(pid), 5)
+
+
+def test_cut_kills_wsl_if_it_does_not_leave():
+    deaf = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.PIPE)
+    agent._cut(deaf, 0.2)
+    assert deaf.poll() is not None
+
+
+def test_wsl_paths_and_errors():
+    assert agent.to_wsl(r"C:\padel\runs\x") == "/mnt/c/padel/runs/x"
+    assert agent.to_wsl("/tmp/x") == "/tmp/x"
+    noise = "fallo en /home/pepe/x y C:\\Users\\Ana Maria\\y".encode("utf-16-le")
+    text = agent._wsl_noise(noise)
+    assert "pepe" not in text and "Ana Maria" not in text and "fallo en" in text
