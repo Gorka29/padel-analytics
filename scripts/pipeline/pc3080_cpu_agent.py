@@ -416,6 +416,90 @@ def _pump(stream, events: queue.Queue, noise: list[bytes]) -> None:
     events.put(None)
 
 
+def _trace(run: Path, mark: str, **data) -> None:
+    """Un hito por línea, al momento. Si no se puede escribir, la medida sigue."""
+    try:
+        with open(run / "trace.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"m": mark, "at": time.time(), **data}) + "\n")
+    except OSError:
+        pass
+
+
+def _touch(path: Path) -> None:
+    try:
+        path.touch()
+    except OSError:
+        pass
+
+
+# --- el *job* de Windows en el que está el supervisor ------------------------------------------------------
+
+
+def _job_limits_type():
+    """`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`."""
+    import ctypes as c
+
+    class Basic(c.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", c.c_int64), ("PerJobUserTimeLimit", c.c_int64),
+                    ("LimitFlags", c.c_uint32), ("MinimumWorkingSetSize", c.c_size_t),
+                    ("MaximumWorkingSetSize", c.c_size_t), ("ActiveProcessLimit", c.c_uint32),
+                    ("Affinity", c.c_size_t), ("PriorityClass", c.c_uint32), ("SchedulingClass", c.c_uint32)]
+
+    class Extended(c.Structure):
+        _fields_ = [("Basic", Basic), ("IoInfo", c.c_uint64 * 6), ("ProcessMemoryLimit", c.c_size_t),
+                    ("JobMemoryLimit", c.c_size_t), ("PeakProcessMemoryUsed", c.c_size_t),
+                    ("PeakJobMemoryUsed", c.c_size_t)]
+
+    return Extended
+
+
+def job_info() -> dict:
+    """Si este proceso está en un *job* y los indicadores del más interno (Windows no enseña los demás)."""
+    if sys.platform != "win32":
+        return {"in_job": None}
+    try:
+        import ctypes as c
+        from ctypes import wintypes as w
+
+        k32 = c.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = w.HANDLE
+        k32.IsProcessInJob.argtypes = [w.HANDLE, w.HANDLE, c.POINTER(w.BOOL)]
+        k32.QueryInformationJobObject.argtypes = [w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.c_void_p]
+        inside = w.BOOL()
+        if not k32.IsProcessInJob(k32.GetCurrentProcess(), None, c.byref(inside)):
+            return {"in_job": None}
+        if not inside.value:
+            return {"in_job": False}
+        limits = _job_limits_type()()
+        if not k32.QueryInformationJobObject(None, 9, c.byref(limits), c.sizeof(limits), None):
+            return {"in_job": True}
+        flags = limits.Basic.LimitFlags
+        return {"in_job": True, "kill_on_close": bool(flags & 0x2000), "breakaway_ok": bool(flags & 0x0800),
+                "silent_breakaway_ok": bool(flags & 0x1000)}
+    except (OSError, AttributeError, ValueError):
+        return {"in_job": None}
+
+
+CREATE_NEW_PROCESS_GROUP, CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW = 0x200, 0x01000000, 0x08000000
+
+
+def spawn_supervisor(jobf: Path, log, platform_name: str = sys.platform, popen=subprocess.Popen):
+    """Arranca el supervisor desacoplado. Las salidas, a `DEVNULL` o a fichero: si heredara las de `ssh`, éste no
+    terminaría. En Windows, con el Python base (el del venv es un lanzador que mete al real en un *job* suyo) y fuera
+    del *job* de la sesión; si Windows no deja salir, un solo segundo intento sin pedirlo."""
+    win = platform_name == "win32"
+    python = os.path.join(sys.base_prefix, "python.exe") if win else sys.executable
+    argv = [python, str(Path(__file__).resolve()), "supervise", str(jobf)]
+    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": log, "close_fds": True}
+    if not win:
+        return popen([*argv, "popen"], start_new_session=True, **kw)
+    flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    try:
+        return popen([*argv, "popen-breakaway"], creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **kw)
+    except PermissionError:  # acceso denegado: el *job* no permite salir
+        return popen([*argv, "popen"], creationflags=flags, **kw)
+
+
 def _drive(job: dict, jobf: Path) -> dict:
     """Lleva el reloj y al ayudante hasta el final; devuelve lo que irá a `result.json`."""
     run = jobf.parent
@@ -431,8 +515,12 @@ def _drive(job: dict, jobf: Path) -> dict:
         except OSError:
             return {"state": "prepare", "reason": "no se pudo ejecutar wsl.exe", "limit_s": limit}
         threading.Thread(target=_pump, args=(proc.stdout, events, noise), daemon=True).start()
+        beaten = 0.0
         try:
             while True:
+                if time.monotonic() >= beaten:  # latido: hasta cuándo seguía vivo
+                    _touch(run / "beat")
+                    beaten = time.monotonic() + 1.0
                 left = begin + limit - time.monotonic()
                 try:  # la cola antes que el reloj: lo que ya terminó no consta como cortado
                     event = events.get(timeout=max(0.0, min(POLL_S, left)))
@@ -446,15 +534,20 @@ def _drive(job: dict, jobf: Path) -> dict:
                     break
                 started = event
                 _write_json(run / "launch.json", {"code": 0, "sha": event["sha"]})
+                _trace(run, "started")
             duration = time.monotonic() - begin
-            if not cut:
+            if cut:
+                _trace(run, "cut")
+            else:
                 try:
                     proc.wait(CUT_GRACE_S)
                 except subprocess.TimeoutExpired:
                     pass
         finally:
             _cut(proc)  # también si algo falla aquí: `wsl.exe` y la medida no se quedan sueltos
+    _trace(run, "helper_end", code=proc.returncode)
     out = {"limit_s": limit, "duration_s": round(duration, 3), "leftover": _remote_sweep(job, jobf)}
+    _trace(run, "swept", leftover=out["leftover"])
     if started:
         out.update(sha=started["sha"], versions=job["versions"])
     if cut:
@@ -489,7 +582,7 @@ def _lock_retry(path: Path, seconds: float = 3.0):
 FAILED_CODES = {"prepare": 70, "versions": 79}
 
 
-def supervise(jobf: Path) -> int:
+def supervise(jobf: Path, mode: str = "popen") -> int:
     """Dueño de la medida: cerrojos, reloj y resultado. No tiene a quién hablar: escribe en la carpeta."""
     run = jobf.parent
     job = _read_json(jobf)
@@ -498,6 +591,11 @@ def supervise(jobf: Path) -> int:
         check_job(job)
     except Reject as e:
         _write_json(note, {"code": 78, "reason": str(e)})
+        return 0
+    where = job_info()
+    _trace(run, "boot", mode=mode, **where)
+    if where.get("kill_on_close"):  # moriría al cerrarse la sesión: mejor no empezar
+        _write_json(note, {"code": 70, "reason": "el supervisor está en un job de Windows que mata al cerrar la sesión"})
         return 0
     base = Path(job["base_dir"])
     base.mkdir(parents=True, exist_ok=True)
@@ -511,13 +609,16 @@ def supervise(jobf: Path) -> int:
         if run_lock is not None:
             try:
                 (run / "supervisor.pid").write_text(str(os.getpid()))
+                _trace(run, "locks")
                 try:
                     result = _drive(job, jobf)
                 except Exception as e:  # noqa: BLE001 - el resultado se escribe siempre
                     result = {"state": "broken" if note.exists() else "prepare",
                               "reason": _wsl_noise(f"{type(e).__name__}: {e}".encode(), run, job["base_dir"]),
                               "leftover": _remote_sweep(job, jobf)}
+                    _trace(run, "error", reason=result["reason"])
                 _write_json(run / "result.json", result)
+                _trace(run, "result", state=result["state"])
             finally:
                 pa._unlock(run_lock)
     finally:
@@ -540,12 +641,12 @@ def launch(jobf: Path) -> int:
     except Reject as e:
         pa._emit(job["nonce"], {"code": 78, "reason": str(e)})
         return 0
-    detach = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
-              if sys.platform == "win32" else {"start_new_session": True})
-    # Las tres salidas a DEVNULL: si heredara alguna, `ssh` no terminaría.
-    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "supervise", str(jobf)],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            close_fds=True, **detach)
+    try:
+        with open(run / "supervisor.err", "ab") as log:
+            proc = spawn_supervisor(jobf, log)
+    except OSError:
+        pa._emit(job["nonce"], {"code": 70, "reason": "no se pudo arrancar el supervisor"})
+        return 0
     end = time.monotonic() + START_TIMEOUT_S
     while True:
         dead = proc.poll() is not None
@@ -555,6 +656,10 @@ def launch(jobf: Path) -> int:
         elif note is None and time.monotonic() >= end:
             note = {"code": 75, "reason": "la medida no ha confirmado que arrancara"}
         if note is not None:
+            if note.get("code") == 0:
+                # PROVISIONAL (tarea 9 la quita): separa «se cae solo» de «muere al cerrarse la sesión»
+                time.sleep(job.get("linger_s", 0))
+            _touch(run / "launcher.bye")
             pa._emit(job["nonce"], note)
             return 0
         time.sleep(0.05)
@@ -697,7 +802,7 @@ def main(argv: list[str]) -> int:
     if action == "launch":
         return launch(jobf)
     if action == "supervise":
-        return supervise(jobf)
+        return supervise(jobf, *argv[2:3])
     if action == "linux":
         return linux(jobf)
     if action == "sweep":

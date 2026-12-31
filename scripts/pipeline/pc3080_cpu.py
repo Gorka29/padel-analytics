@@ -34,6 +34,7 @@ CONTROL_TIMEOUT_S = 45.0  # es lo que detecta el PC apagado: nunca más de 60 s
 LAUNCH_TIMEOUT_S = agent.START_TIMEOUT_S + 60
 EXIT_BUSY, EXIT_VERSIONS, EXIT_CUT, EXIT_RUNNING, EXIT_BROKEN = 76, 79, 80, 81, 82
 MAX_REAL_CODE = 69  # de 70 en adelante son códigos de esta orden
+LINGER_S = 10  # PROVISIONAL (T-319, tarea 9 la quita): el lanzador espera tras «arrancada» antes de responder
 MAC_HINT = "puedes hacerla en el Mac"
 AGAIN = "no se reanuda: hay que repetirla entera con otro launch"
 AGENT_FILES = ("pc3080_cpu_agent.py", "pc3080_agent.py")
@@ -135,7 +136,7 @@ def _cmd_launch(a: argparse.Namespace, cmd: list[str], root: Path, environ, cont
     run, agent_path, jobf = _remote(s, run_id)
     nonce = secrets.token_hex(8)
     job = {"run_id": run_id, "nonce": nonce, "run_dir": run, "base_dir": s.cfg.dir, "wsl_python": wsl_python,
-           "sha": sha, "cmd": cmd, "limit_s": minutes * 60, "versions": agent.versions()}
+           "sha": sha, "cmd": cmd, "limit_s": minutes * 60, "versions": agent.versions(), "linger_s": LINGER_S}
     staging = Path(tempfile.mkdtemp(prefix="pc3080-cpu-"))
     try:
         (staging / "job.json").write_text(json.dumps(job), encoding="utf-8")

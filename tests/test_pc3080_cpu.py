@@ -171,6 +171,7 @@ class PC:
 
 @pytest.fixture
 def pc(tmp_path, template, monkeypatch, capsys):
+    monkeypatch.setattr(cpu, "LINGER_S", 0, raising=False)  # la espera provisional no se prueba en cada test
     box = PC(tmp_path, template, monkeypatch, capsys)
     yield box
     _no_process_left(box)
@@ -568,7 +569,7 @@ def test_l1_a_finished_measure_is_not_cut_by_the_clock(monkeypatch, tmp_path):
     job, jobf = _fake_helper(monkeypatch, tmp_path, _says(0))
     monkeypatch.setattr(agent, "_write_json", slow_write)
     monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + skew[0],
-                                                       sleep=time.sleep))
+                                                       sleep=time.sleep, time=time.time))
     assert agent._drive(job, jobf)["state"] == "done"
 
 
@@ -838,6 +839,131 @@ def test_the_82_says_whether_there_is_a_result_and_why(pc):
     (run.dir / "result.json").write_text(json.dumps({"state": "done", "rc": 0, "outputs": outputs}))
     rc, out, _err = pc.go("status", run.id)
     assert rc == 82 and "las salidas no casan" in out
+
+
+# --- tarea 7: traza del supervisor y arranque fuera del job ------------------------------------------------
+
+
+def _trace(folder: Path) -> list[dict]:
+    path = folder / "trace.jsonl"
+    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+
+def _marks(folder: Path) -> list[str]:
+    return [step["m"] for step in _trace(folder)]
+
+
+def test_sc21_a_killed_supervisor_leaves_an_unclosed_trace(pc):
+    run = Run(pc, "--scenario", "sleep", linger_s=0.3)
+    assert run.agent("launch")["code"] == 0
+    assert (run.dir / "launcher.bye").exists() and (run.dir / "supervisor.err").exists()
+    _measure_pids(run)
+    _wait((run.dir / "beat").exists, 5)
+    # el latido sigue después de que el lanzador se vaya
+    _wait(lambda: (run.dir / "beat").stat().st_mtime > (run.dir / "launcher.bye").stat().st_mtime, 5)
+    os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
+    assert _marks(run.dir) == ["boot", "locks", "started"]
+    assert _trace(run.dir)[0]["mode"] == "popen"
+    rc, out, _err = pc.go("status", run.id)
+    assert rc == 82 and "no hay resultado" in out
+    shown = _diag_of(pc, run)
+    assert "traza: " in shown and '"m": "started"' in shown and "beat: " in shown
+
+
+def _diag_of(pc: PC, run: Run) -> str:
+    rc, out, err = pc.go("diag", run.id)
+    assert rc == 0, err
+    return out
+
+
+def test_sc21_a_dead_helper_leaves_helper_end_and_a_result(pc):
+    run = Run(pc, "--scenario", "sleep")
+    assert run.agent("launch")["code"] == 0
+    measure = _measure_pids(run)[0]
+    helper = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(measure)], capture_output=True, text=True,
+                                check=True).stdout)
+    os.kill(helper, signal.SIGKILL)
+    assert run.result()["state"] == "broken"
+    _wait(lambda: "result" in _marks(run.dir), 5)
+    steps = {step["m"]: step for step in _trace(run.dir)}
+    assert list(steps) == ["boot", "locks", "started", "helper_end", "swept", "result"]
+    assert steps["helper_end"]["code"] == -signal.SIGKILL and steps["result"]["state"] == "broken"
+    rc, out, _err = pc.go("status", run.id)
+    assert rc == 82 and "motivo: " in out and "no hay resultado" not in out
+
+
+def test_sc21_a_supervisor_exception_is_noted(monkeypatch, tmp_path):
+    _job, jobf = _fake_helper(monkeypatch, tmp_path, _says(0))
+
+    def fail(*_):
+        raise RuntimeError("roto a propósito")
+
+    monkeypatch.setattr(agent, "_drive", fail)
+    agent.supervise(jobf)
+    steps = {step["m"]: step for step in _trace(tmp_path)}
+    assert "roto a propósito" in steps["error"]["reason"] and steps["result"]["state"] == "prepare"
+
+
+def test_the_trace_never_stops_the_measure(monkeypatch, tmp_path):
+    (tmp_path / "trace.jsonl").mkdir()  # no se puede escribir
+    _job, jobf = _fake_helper(monkeypatch, tmp_path, _says(0))
+    agent.supervise(jobf)
+    assert json.loads((tmp_path / "result.json").read_text())["state"] == "done"
+
+
+class _Popen:
+    def __init__(self, *errors: OSError):
+        self.calls, self.errors = [], list(errors)
+
+    def __call__(self, argv, **kw):
+        self.calls.append((argv, kw))
+        if self.errors:
+            raise self.errors.pop(0)
+        return "proceso"
+
+
+NO_WINDOW, NEW_GROUP, BREAKAWAY = 0x08000000, 0x00000200, 0x01000000
+
+
+def test_sc22_windows_start_leaves_the_session_job(tmp_path):
+    base = os.path.join(sys.base_prefix, "python.exe")
+    popen = _Popen()
+    with open(tmp_path / "supervisor.err", "ab") as log:
+        assert agent.spawn_supervisor(tmp_path / "job.json", log, "win32", popen) == "proceso"
+    (argv, kw), = popen.calls
+    assert argv[0] == base and argv[2:] == ["supervise", str(tmp_path / "job.json"), "popen-breakaway"]
+    assert kw["creationflags"] == NO_WINDOW | NEW_GROUP | BREAKAWAY and kw["close_fds"] is True
+    assert kw["stdin"] == kw["stdout"] == subprocess.DEVNULL and kw["stderr"] is log
+
+
+def test_sc22_a_denied_breakaway_is_retried_once_without_it(tmp_path):
+    popen = _Popen(PermissionError(13, "denegado"))
+    assert agent.spawn_supervisor(tmp_path / "job.json", None, "win32", popen) == "proceso"
+    first, second = popen.calls
+    assert first[1]["creationflags"] & BREAKAWAY and second[1]["creationflags"] == NO_WINDOW | NEW_GROUP
+    assert second[0][-1] == "popen"
+    for errors in ((PermissionError(13, "x"), PermissionError(13, "x")), (FileNotFoundError(2, "x"),)):
+        popen = _Popen(*errors)
+        with pytest.raises(OSError):
+            agent.spawn_supervisor(tmp_path / "job.json", None, "win32", popen)
+        assert len(popen.calls) == len(errors)
+
+
+def test_sc22_inside_a_kill_on_close_job_nothing_is_measured(monkeypatch, tmp_path):
+    _job, jobf = _fake_helper(monkeypatch, tmp_path, _says(0))
+    monkeypatch.setattr(agent, "job_info", lambda: {"in_job": True, "kill_on_close": True})
+    monkeypatch.setattr(agent, "_drive", lambda *_: pytest.fail("no se mide"))
+    agent.supervise(jobf)
+    note = json.loads((tmp_path / "launch.json").read_text())
+    assert note["code"] == 70 and "job" in note["reason"]
+    assert not (tmp_path / "result.json").exists() and not (tmp_path / "agent.lock").exists()
+    assert not (tmp_path / "run.lock").exists() and _marks(tmp_path) == ["boot"]
+
+
+def test_sc22_the_windows_job_structure_has_its_documented_size():
+    import ctypes
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert ctypes.sizeof(agent._job_limits_type()) == 144
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):
