@@ -2869,10 +2869,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (c) **Una a la vez.** Con otra medida en curso, u otro trabajo del runner de T-272, dice «ocupado» y no lanza. Tampoco el runner
   de T-272 lanza nada mientras hay una medida.
   (d) **Horario del usuario: 9:30–23:00, hora local.** Al lanzar se declara la duración máxima, que es obligatoria.
-  - Fuera de horario, o si hora actual + duración pasa de las 23:00, no lanza y dice la hora límite. No hay forma de saltárselo.
+  - Fuera de horario, o si hora actual + duración pasa de las 23:00, no lanza y dice la hora límite. Sólo lo cambia una excepción
+    del usuario para ese día.
+  - *Excepción por fecha.* Sólo la autoriza el usuario, para una fecha concreta. Ese día se puede lanzar de 0:00 a 24:00 y la
+    medida tiene que acabar **antes de las 24:00**: si hora actual + duración pasa de ahí, no lanza. Autorizar un día no autoriza
+    el siguiente, salvo que el usuario lo diga. Caduca sola al acabar la fecha.
+  - Queda registrada en el repo con la fecha, quién la autorizó, cuándo y su cita. La orden sólo acepta las que ya están en
+    `origin/main`: una escrita en la rama de trabajo no vale, ni hay argumento o variable que la sustituya. Ningún rol la pone por
+    su cuenta: el PO sólo transcribe lo que dijo el usuario. Al usarla, la salida dice qué excepción se aplica.
   - Al cumplirse la duración declarada, **el propio PC** la corta entera, aunque el Mac esté apagado: queda como «cortada por
-    tiempo» y sin ningún proceso suyo. Así nada sigue a las 23:00. No se reanuda sola; lo que no quepa se parte o va en el Mac.
-  - Tests con reloj fijo: 9:29, 9:30, una que acaba a las 23:00 justas y otra que se pasa un minuto.
+    tiempo» y sin ningún proceso suyo. Así nada pasa de la hora límite del día. No se reanuda sola; lo que no quepa se parte o va
+    en el Mac.
+  - Tests con reloj fijo. Día normal: 9:29, 9:30, una que acaba a las 23:00 justas y otra que se pasa un minuto. Día con
+    excepción: 3:00 y 23:30 con duración que cabe, se lanzan; una que pasa de las 24:00 y otra sin duración declarada, no. Día
+    siguiente sin excepción: 3:00 y 23:30, no. Una excepción que sólo está en la rama de trabajo, no vale.
+  - **Excepción registrada: 2026-12-31.** La autorizó el usuario en el chat ese mismo día: «Hoy que no tenga horario». Acaba a las
+    24:00 del 2026-12-31; desde el 2027-01-01 vuelve el horario normal.
   (e) **El PC puede estar apagado.** Apagado o inaccesible tiene un código propio, distinto de «ocupado», «fuera de horario»,
   «versiones distintas» y «cortada»; el mensaje dice que se puede hacer en el Mac. Responde en ≤ 60 s y no reintenta. Si el PC se
   apaga a mitad, al volver la medida consta como cortada, nunca en curso ni terminada.
