@@ -107,7 +107,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
   lo contradiga se descarta entera y se anota. Lo que el usuario indique a mano manda sobre la suposición. Cada decisión
   queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
-  posiciones, cajas y `side_changes` salen coherentes. No se ofrece en `padel analyze` hasta que el informe avise de cada
+  posiciones, cajas y `side_changes` salen coherentes. Desde T-318 (ADR-049), hasta 20 minutos, un cambio cuyo cruce se
+  vio entero tras un tramo de `SWITCH_S` netos o más no se atribuye a una duda que quede a `SEEN_COST_S` segundos de evidencia
+  o más; en vídeos más largos, los nombres no cambian en una duda con el mismo lado antes y después.
+  No se ofrece en `padel analyze` hasta que el informe avise de cada
   corrección supuesta y se pueda indicar un cambio a mano; entonces, apagada por defecto, y encenderla la decide el usuario.
   Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
   cambiados deshace su vuelta correcta y empeora lo que daba el tracker), salvo decisión expresa del usuario. Las semillas
