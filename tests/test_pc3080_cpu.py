@@ -407,19 +407,20 @@ def _measure_pids(run: Run) -> list[int]:
 
 
 def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc, monkeypatch):
-    # Reloj inyectado: la preparación real no gasta el límite por mucho que tarde con la máquina cargada. El
-    # ayudante, la medida y el corte son los de verdad; el Mac no llama.
-    skew = [0.0]
-    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + skew[0],
-                                                       sleep=time.sleep, time=time.time))
+    # Reloj inyectado y parado: el límite no lo gasta la preparación, por cargada que esté la máquina, y sólo avanza
+    # cuando el test quiere. El ayudante, la medida y el corte son los de verdad; el Mac no llama.
+    now = [0.0]
+    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=time.sleep, time=time.time))
+    monkeypatch.setattr(agent, "POLL_S", 0.05)
     run = Run(pc, "--scenario", "sleep", limit_s=600)
     worker = threading.Thread(target=agent.supervise, args=(run.job,), daemon=True)
     worker.start()
     try:
         pids = _wait(lambda: _printed_pids(run), 60)
-        time.sleep(agent.POLL_S + 0.1)  # el bucle ha mirado el reloj al menos una vez
+        now[0] = 590.0
+        time.sleep(4 * agent.POLL_S)  # el bucle ha mirado el reloj con 10 s por delante
         assert not (run.dir / "result.json").exists() and all(map(_alive, pids))  # antes del límite no corta
-        skew[0] = 600.0
+        now[0] = 600.0
         result = run.result(10)
         assert result["state"] == "cut" and result["leftover"] == 0, result
         assert result["duration_s"] >= 600
@@ -428,7 +429,7 @@ def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc, monkeypatch):
             _wait(lambda pid=pid: not _alive(pid), 5)
         assert not (pc.home / ".padel-cpu" / "pycache" / run.id).exists()
     finally:
-        skew[0] = 600.0
+        now[0] = 600.0
         worker.join(30)
         (run.dir / "supervisor.pid").unlink(missing_ok=True)  # es el propio pytest: la limpieza no debe matarlo
 
