@@ -54,7 +54,7 @@ if tokens[0] == os.environ["FAKE_PC_PYTHON"]:
         print(f"Python {os.environ.get('FAKE_PC_PYVER', '3.12.1')}")
         sys.exit(0)
     if Path(tokens[1]).name == "pc3080_cpu_agent.py":  # T-319: corre tal cual, con su acción y argumento
-        agent_argv = [sys.executable, *tokens[1:]]
+        agent_argv = [sys.executable, "-S", *tokens[1:]]  # sólo biblioteca estándar, como en el PC
     else:
         agent_argv = [sys.executable, str(Path(__file__).with_name("run_pc_agent.py")), tokens[1], tokens[2]]
     if mode == "noagent" and len(tokens) > 2:  # T-319: el intérprete no llega a abrir el agente

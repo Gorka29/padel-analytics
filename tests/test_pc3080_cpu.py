@@ -297,7 +297,9 @@ class Run:
 
     def agent(self, action: str, arg: str | None = None) -> dict:
         """Lo que hace `ssh`: el agente subido, hasta su línea final."""
-        out = subprocess.run([sys.executable, str(self.dir / "pc3080_cpu_agent.py"), action, arg or str(self.job)],
+        # `-S`: en el PC el agente sólo usa la biblioteca estándar (SC14)
+        out = subprocess.run([sys.executable, "-S", str(self.dir / "pc3080_cpu_agent.py"), action,
+                              arg or str(self.job)],
                              capture_output=True, text=True, check=True, timeout=120).stdout
         got, = [m for x in out.splitlines() if (m := cpu.pc.parse_marker(x, "ab" * 8))]
         return got
@@ -413,7 +415,7 @@ def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc, monkeypatch):
     worker.start()
     try:
         pids = _wait(lambda: _printed_pids(run), 60)
-        time.sleep(2 * agent.POLL_S)
+        time.sleep(agent.POLL_S + 0.1)  # el bucle ha mirado el reloj al menos una vez
         assert not (run.dir / "result.json").exists() and all(map(_alive, pids))  # antes del límite no corta
         skew[0] = 600.0
         result = run.result(10)
@@ -481,16 +483,25 @@ def test_status_without_a_start_is_unknown(pc):
     assert Run(pc).status() == "unknown"
 
 
-def test_sc10_a_dead_supervisor_takes_the_measure_with_it(pc):
+def test_sc10_sc21_a_dead_supervisor_takes_the_measure_with_it(pc):
     run = Run(pc, "--scenario", "sleep")
     assert run.agent("launch")["code"] == 0
     assert run.status() == "running"
+    assert (run.dir / "launcher.bye").exists() and (run.dir / "supervisor.err").exists()
     pids = _measure_pids(run)
+    # el latido sigue después de que el lanzador se vaya
+    _wait(lambda: (run.dir / "beat").exists()
+          and (run.dir / "beat").stat().st_mtime > (run.dir / "launcher.bye").stat().st_mtime, 5)
     other = Run(pc, "--scenario", "count")
     assert other.agent("launch")["code"] == 76 and not (other.dir / "raw").exists()
     os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
     _wait(lambda: not _alive(pids[0]), 5)
-    assert run.status() == "broken"
+    # SC21: traza sin cierre; el 82 dice que no hay resultado y `diag` la enseña
+    assert _marks(run.dir) == ["boot", "locks", "started"] and _trace(run.dir)[0]["mode"] == "popen"
+    rc, out, _err = pc.go("status", run.id)
+    assert rc == 82 and "no hay resultado" in out
+    shown = _diag_of(pc, run)
+    assert "traza: " in shown and '"m": "started"' in shown and "beat: " in shown
     again = Run(pc, "--scenario", "count")
     assert again.agent("launch")["code"] == 0
     assert again.result()["state"] == "done"
@@ -692,7 +703,7 @@ def test_sc4_survives_a_cut_connection_and_is_never_relaunched(pc, monkeypatch):
     assert (pc.home / "count").read_text() == "x"  # se ejecutó una vez
 
 
-def test_sc3_both_outputs_byte_for_byte_and_the_real_code(pc):
+def test_sc3_both_outputs_byte_for_byte_and_the_real_code(pc, monkeypatch):
     for real, expected in ((3, 3), (200, 1)):  # el 0 lo recorre SC4
         rc, out, err = pc.launch("--scenario", f"rc{real}")
         assert rc == 0, err
@@ -703,6 +714,10 @@ def test_sc3_both_outputs_byte_for_byte_and_the_real_code(pc):
         got = _fetched(pc, run_id)
         assert (got / "stdout.txt").read_bytes() == b"MARCA-SOLO-EN-ESTE-COMMIT\nnormal \xff\r\nsin fin"
         assert (got / "stderr.txt").read_bytes() == b"error \xfe\n"
+    # L1: si el `scp` de `fetch` agota su plazo, se dice que se puede repetir o hacer en el Mac
+    monkeypatch.setenv("FAKE_SCP_MODE", "hang")
+    rc, _out, err = pc.go("fetch", run_id, transfer_timeout=0.2)
+    assert rc == 75 and f"fetch {run_id}" in err and err.strip().endswith(MAC_HINT), err
 
 
 def test_sc13_nothing_private_on_screen_or_in_runs(pc):
@@ -866,23 +881,6 @@ def _marks(folder: Path) -> list[str]:
     return [step["m"] for step in _trace(folder)]
 
 
-def test_sc21_a_killed_supervisor_leaves_an_unclosed_trace(pc):
-    run = Run(pc, "--scenario", "sleep")
-    assert run.agent("launch")["code"] == 0
-    assert (run.dir / "launcher.bye").exists() and (run.dir / "supervisor.err").exists()
-    _measure_pids(run)
-    _wait((run.dir / "beat").exists, 5)
-    # el latido sigue después de que el lanzador se vaya
-    _wait(lambda: (run.dir / "beat").stat().st_mtime > (run.dir / "launcher.bye").stat().st_mtime, 5)
-    os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
-    assert _marks(run.dir) == ["boot", "locks", "started"]
-    assert _trace(run.dir)[0]["mode"] == "popen"
-    rc, out, _err = pc.go("status", run.id)
-    assert rc == 82 and "no hay resultado" in out
-    shown = _diag_of(pc, run)
-    assert "traza: " in shown and '"m": "started"' in shown and "beat: " in shown
-
-
 def _diag_of(pc: PC, run: Run) -> str:
     rc, out, err = pc.go("diag", run.id)
     assert rc == 0, err
@@ -895,6 +893,8 @@ def test_sc21_a_dead_helper_leaves_helper_end_and_a_result(pc):
     measure = _measure_pids(run)[0]
     helper = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(measure)], capture_output=True, text=True,
                                 check=True).stdout)
+    env = _initial_env(helper)  # `sweep` lo encuentra también durante la preparación
+    assert f"PADEL_CPU_RUN={run.id}" in env and "PADEL_CPU_BASE=" in env
     os.kill(helper, signal.SIGKILL)
     assert run.result()["state"] == "broken"
     _wait(lambda: "result" in _marks(run.dir), 5)
@@ -1006,16 +1006,6 @@ def test_m2_an_agent_that_never_ran_is_a_preparation_error(pc, monkeypatch):
     assert rc == 70 and "no se ha lanzado" in err, err
 
 
-def test_l1_a_fetch_that_times_out_says_it_can_be_done_on_the_mac(pc, monkeypatch):
-    rc, out, err = pc.launch("--scenario", "count")
-    assert rc == 0, err
-    run_id = _run_id(out)
-    _finish(pc, run_id)
-    monkeypatch.setenv("FAKE_SCP_MODE", "hang")
-    rc, _out, err = pc.go("fetch", run_id, transfer_timeout=0.3)
-    assert rc == 75 and f"fetch {run_id}" in err and err.strip().endswith(MAC_HINT), err
-
-
 def _initial_env(pid: int) -> str:
     """El entorno con el que arrancó el proceso, que es lo que mira `sweep` (no lo cambia `os.environ`)."""
     proc = Path(f"/proc/{pid}/environ")
@@ -1023,17 +1013,6 @@ def _initial_env(pid: int) -> str:
         return proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
     return subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
                           check=True).stdout
-
-
-def test_the_helper_is_marked_for_sweep_from_its_own_start(pc):
-    run = Run(pc, "--scenario", "sleep")
-    assert run.agent("launch")["code"] == 0
-    measure = _measure_pids(run)[0]
-    helper = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(measure)], capture_output=True, text=True,
-                                check=True).stdout)
-    env = _initial_env(helper)
-    os.kill(int((run.dir / "supervisor.pid").read_text()), signal.SIGKILL)
-    assert f"PADEL_CPU_RUN={run.id}" in env and "PADEL_CPU_BASE=" in env
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):
