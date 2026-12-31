@@ -41,6 +41,10 @@ OUTPUTS = ("stdout.txt", "stderr.txt")
 RUN_VAR, BASE_VAR = "PADEL_CPU_RUN", "PADEL_CPU_BASE"
 POLL_S, CUT_GRACE_S = 0.5, 5.0
 START_TIMEOUT_S = 300.0  # lo que el lanzador espera a saber si arrancó
+PROC = Path("/proc")
+# El nombre de usuario de Windows puede llevar espacios: se coge todo lo que puede formar parte de un nombre.
+WIN_NAME = r'[^\\/:*?"<>|\r\n]+'
+HOMES = (rf"/mnt/[a-z]/Users/{WIN_NAME}", rf"[A-Za-z]:[\\/]+Users[\\/]+{WIN_NAME}")
 
 
 class Reject(Exception):
@@ -122,7 +126,7 @@ def private_rules(run: Path, base_dir: str) -> list[tuple[re.Pattern, bytes]]:
              os.path.realpath(run): b"<PC_RUN>", base: b"<PC_DIR>", os.path.realpath(base): b"<PC_DIR>"}
     rules = [(re.compile(re.escape(p.encode())), label)
              for p, label in sorted(paths.items(), key=lambda kv: -len(kv[0])) if len(p) > 3]
-    rules.append((re.compile(rb"/mnt/[a-z]/Users/[^/\s\"']+"), b"<PC_HOME>"))
+    rules += [(re.compile(rx.encode(), re.IGNORECASE), b"<PC_HOME>") for rx in HOMES]
     host = socket.gethostname()
     words = {getpass.getuser(): b"<PC_USER>", host: b"<PC_NAME>", host.split(".")[0]: b"<PC_NAME>"}
     edge = rb"[A-Za-z0-9_\x80-\xff-]"
@@ -159,7 +163,7 @@ def _marked(var: str, value: str) -> list[int]:
     """Procesos con `var=value` en su entorno (sólo donde hay `/proc`)."""
     want = f"{var}={value}".encode()
     found = []
-    for entry in Path("/proc").glob("[0-9]*"):
+    for entry in PROC.glob("[0-9]*"):
         try:
             if int(entry.name) != os.getpid() and want in (entry / "environ").read_bytes().split(b"\0"):
                 found.append(int(entry.name))
@@ -177,17 +181,30 @@ def _signal_group(pgid: int, sig: int) -> bool:
     return True
 
 
+def _pgid_of(pid: int) -> int | None:
+    try:
+        return os.getpgid(pid)
+    except OSError:
+        return None
+
+
 def kill_marked(var: str, value: str, pgid: int = 0, wait_s: float = 3.0) -> int:
-    """Mata el grupo y lo marcado; devuelve cuántos procesos siguen vivos."""
+    """Mata lo marcado y su grupo; devuelve cuántos procesos siguen vivos.
+
+    El número de grupo sale de un fichero y el sistema los reutiliza: con `/proc`, el grupo sólo se mata si dentro hay
+    algún proceso marcado. Sin `/proc` (macOS) no se puede comprobar.
+    """
     end = time.monotonic() + wait_s
+    owned = not PROC.is_dir()
     while True:
         marked = _marked(var, value)
+        owned = owned or any(_pgid_of(pid) == pgid for pid in marked)  # antes de matarlos
         for pid in marked:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        group = pgid > 1 and _signal_group(pgid, signal.SIGKILL)
+        group = owned and pgid > 1 and _signal_group(pgid, signal.SIGKILL)
         if not marked and not group:
             return 0
         if time.monotonic() >= end:
@@ -200,7 +217,10 @@ def sweep(run: Path, run_id: str) -> int:
         pgid = int((run / "pgid").read_text())
     except (OSError, ValueError):
         pgid = 0
-    return kill_marked(RUN_VAR, run_id, pgid)
+    left = kill_marked(RUN_VAR, run_id, pgid)
+    # el ayudante de una medida cortada no llega a borrar su bytecode
+    shutil.rmtree(Path.home() / ".padel-cpu" / "pycache" / run_id, ignore_errors=True)
+    return left
 
 
 # --- ayudante de Linux ------------------------------------------------------------------------------------
@@ -246,19 +266,32 @@ def _check_import(repo: Path, env: dict) -> None:
         raise pa.Prepare("`import padel` no carga la copia sincronizada")
 
 
+def _sync(sync: dict) -> Path:
+    repo = pa.sync_repo(sync)
+    pa._git(sync, repo, "clean", "-ffdqx")
+    return repo
+
+
 def _linux(job: dict, run: Path, helper: _Helper, rules) -> None:
     run_id = job["run_id"]
     base = Path.home() / ".padel-cpu"
     base.mkdir(exist_ok=True)
     kill_marked(BASE_VAR, str(base))  # restos de medidas anteriores: con el cerrojo no hay otra legítima
-    os.environ[RUN_VAR] = run_id  # lo heredan git y compañía: `sweep` también los encuentra
+    shutil.rmtree(base / "pycache", ignore_errors=True)  # de medidas que no llegaron a terminar
+    # los heredan git y compañía: `sweep` y la limpieza de la siguiente medida también los encuentran
+    os.environ.update({RUN_VAR: run_id, BASE_VAR: str(base)})
     diff = version_diff(job["versions"], versions())
     if diff:
         helper.say("versions", diff=diff)
         return
     sync = {"base_dir": str(base), "run_dir": str(run), "sha": job["sha"]}
-    repo = pa.sync_repo(sync)
-    pa._git(sync, repo, "clean", "-ffdqx")
+    try:
+        repo = _sync(sync)
+    except pa.Prepare:
+        # Un git muerto a medias o un apagón dejan `index.lock` u objetos rotos. La copia es sólo nuestra y el
+        # supervisor tiene `agent.lock`: se rehace entera, una vez.
+        shutil.rmtree(base / "repo", ignore_errors=True)
+        repo = _sync(sync)
     sha = pa._git(sync, repo, "rev-parse", "HEAD")
     pycache = base / "pycache" / run_id
     env = _measure_env(repo, pycache, run_id, base)
@@ -323,12 +356,17 @@ def _write_json(path: Path, doc: dict) -> None:
     os.replace(tmp, path)
 
 
-def _wsl_noise(data: bytes) -> str:
-    """Lo que no es un mensaje del ayudante (`wsl.exe` escribe en UTF-16), sin rutas personales y recortado."""
+def _wsl_noise(data: bytes, run: Path, base_dir: str) -> str:
+    """Lo que no es un mensaje del ayudante (`wsl.exe` escribe en UTF-16), sin datos privados y recortado."""
     enc = "utf-16-le" if b"\x00" in data else "utf-8"
     text = data.decode(enc, errors="replace").strip()
-    text = re.sub(r"[A-Za-z]:\\Users\\[^\\\r\n]+", "<PC_HOME>", text)
-    text = re.sub(r"(/mnt/[a-z])?/(home|Users)/[^/\s\"']+", "<HOME>", text)
+    paths = {str(run): "<PC_RUN>", to_wsl(run): "<PC_RUN>", base_dir: "<PC_DIR>", to_wsl(base_dir): "<PC_DIR>"}
+    for path, label in sorted(paths.items(), key=lambda kv: -len(kv[0])):
+        if len(path) > 3:  # con cualquier separador, también doblado como en un `repr`
+            rx = r"[\\/]+".join(map(re.escape, re.split(r"[\\/]+", path)))
+            text = re.sub(rx, lambda _m, to=label: to, text, flags=re.IGNORECASE)
+    text = redact(text.encode(), private_rules(run, base_dir))[0].decode(errors="replace")
+    text = re.sub(r"/(home|Users)/[^/\s\"']+", "<HOME>", text)
     return text[-300:]
 
 
@@ -392,27 +430,29 @@ def _drive(job: dict, jobf: Path) -> dict:
         except OSError:
             return {"state": "prepare", "reason": "no se pudo ejecutar wsl.exe", "limit_s": limit}
         threading.Thread(target=_pump, args=(proc.stdout, events, noise), daemon=True).start()
-        while True:
-            left = begin + limit - time.monotonic()
-            if left <= 0:
-                cut = True
-                break
-            try:
-                event = events.get(timeout=min(POLL_S, left))
-            except queue.Empty:
-                continue
-            if event is None or event["event"] != "started":
-                final = event
-                break
-            started = event
-            _write_json(run / "launch.json", {"code": 0, "sha": event["sha"]})
-        duration = time.monotonic() - begin
-        if not cut:
-            try:
-                proc.wait(CUT_GRACE_S)
-            except subprocess.TimeoutExpired:
-                pass
-        _cut(proc)
+        try:
+            while True:
+                left = begin + limit - time.monotonic()
+                try:  # la cola antes que el reloj: lo que ya terminó no consta como cortado
+                    event = events.get(timeout=max(0.0, min(POLL_S, left)))
+                except queue.Empty:
+                    if left <= 0:
+                        cut = True
+                        break
+                    continue
+                if event is None or event["event"] != "started":
+                    final = event
+                    break
+                started = event
+                _write_json(run / "launch.json", {"code": 0, "sha": event["sha"]})
+            duration = time.monotonic() - begin
+            if not cut:
+                try:
+                    proc.wait(CUT_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            _cut(proc)  # también si algo falla aquí: `wsl.exe` y la medida no se quedan sueltos
     out = {"limit_s": limit, "duration_s": round(duration, 3), "leftover": _remote_sweep(job, jobf)}
     if started:
         out.update(sha=started["sha"], versions=job["versions"])
@@ -422,6 +462,8 @@ def _drive(job: dict, jobf: Path) -> dict:
         return {**out, "state": "prepare", "reason": "la duración declarada se agotó antes de arrancar"}
     kind = final and final["event"]
     if kind == "finished" and started:
+        if final["rc"] < 0:  # muerta por una señal (p. ej. sin memoria): su salida está a medias
+            return {**out, "state": "broken", "reason": f"la medida murió por la señal {-final['rc']}"}
         moved = final["changed"] or final["sha"] != job["sha"]
         return {**out, "state": "incomplete" if moved else "done",
                 **{k: final[k] for k in ("rc", "sha", "versions", "outputs")}}
@@ -430,7 +472,8 @@ def _drive(job: dict, jobf: Path) -> dict:
     if kind == "error":
         reason = final["reason"]
     else:
-        reason = _wsl_noise(b"".join(noise) or (run / "wsl.err").read_bytes()) or "el ayudante terminó sin avisar"
+        data = b"".join(noise) or (run / "wsl.err").read_bytes()
+        reason = _wsl_noise(data, run, job["base_dir"]) or "el ayudante terminó sin avisar"
     return {**out, "state": "broken" if started else "prepare", "reason": reason}
 
 
@@ -471,7 +514,8 @@ def supervise(jobf: Path) -> int:
                     result = _drive(job, jobf)
                 except Exception as e:  # noqa: BLE001 - el resultado se escribe siempre
                     result = {"state": "broken" if note.exists() else "prepare",
-                              "reason": _wsl_noise(f"{type(e).__name__}: {e}".encode())}
+                              "reason": _wsl_noise(f"{type(e).__name__}: {e}".encode(), run, job["base_dir"]),
+                              "leftover": _remote_sweep(job, jobf)}
                 _write_json(run / "result.json", result)
             finally:
                 pa._unlock(run_lock)
@@ -523,7 +567,7 @@ def read_status(run: Path) -> dict:
         if doc is None or "state" not in doc:
             return None
         if doc["state"] == "done" and not verify_outputs(run / "out", doc.get("outputs")):
-            return {"state": "broken"}
+            return {"state": "broken", "leftover": doc.get("leftover")}
         return doc
 
     if doc := result():
@@ -554,6 +598,11 @@ def verify_outputs(folder: Path, outputs) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):  # en Windows no son UTF-8 y los mensajes llevan tildes
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     if argv[0] == "status":
         pa._emit(argv[1], {"code": 0, "status": read_status(Path(__file__).resolve().parent)})
         return 0

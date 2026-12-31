@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -109,6 +110,7 @@ def template(tmp_path_factory):
     _git(repo, "push", "-q", "origin", "HEAD")
     (repo / SCRIPT).write_text(MEASURE)
     _git(repo, "commit", "-q", "-am", "medida sin subir")
+    _git(repo, "bundle", "create", str(top / "repo.bundle"), "HEAD")
     return repo
 
 
@@ -123,6 +125,7 @@ class PC:
         (tmp / "tmpdir").mkdir()
         monkeypatch.setattr(tempfile, "tempdir", str(tmp / "tmpdir"))
         shutil.copytree(template, self.root)
+        self.bundle = template.parent / "repo.bundle"
         self.sha = _git(self.root, "rev-parse", "HEAD")
         bindir = tmp / "bin"
         bindir.mkdir()
@@ -265,9 +268,9 @@ class Run:
         self.dir.mkdir(parents=True)
         for f in ("pc3080_cpu_agent.py", "pc3080_agent.py"):
             shutil.copy(PIPELINE / f, self.dir / f)
-        _git(pc.root, "bundle", "create", str(self.dir / "repo.bundle"), "HEAD")
+        shutil.copy(pc.bundle, self.dir / "repo.bundle")
         job = {"run_id": self.id, "nonce": "ab" * 8, "run_dir": str(self.dir), "base_dir": str(pc.dir),
-               "wsl_python": "venv/bin/python", "sha": _git(pc.root, "rev-parse", "HEAD"),
+               "wsl_python": "venv/bin/python", "sha": pc.sha,
                "cmd": [SCRIPT, "dev", *opts], "limit_s": 60, "versions": agent.versions(), **over}
         self.job = self.dir / "job.json"
         self.job.write_text(json.dumps({k: v for k, v in job.items() if v is not None}), encoding="utf-8")
@@ -374,7 +377,8 @@ def test_sc11_the_compared_libraries_cover_what_the_measure_loads():
 
 def test_sweep_kills_the_whole_group(pc):
     run = Run(pc)
-    nap = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    nap = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
+                           env={**os.environ, "PADEL_CPU_RUN": run.id})
     try:
         (run.dir / "pgid").write_text(str(nap.pid))
         threading.Thread(target=nap.wait, daemon=True).start()
@@ -397,16 +401,17 @@ def _measure_pids(run: Run) -> list[int]:
 
 
 def test_sc9_the_pc_cuts_at_the_declared_limit_on_its_own(pc):
-    run = Run(pc, "--scenario", "sleep", limit_s=4)
+    run = Run(pc, "--scenario", "sleep", limit_s=3)
     begin = time.monotonic()
     assert run.agent("launch")["code"] == 0  # a partir de aquí el Mac no vuelve a llamar
     result = run.result()
     elapsed = time.monotonic() - begin
     assert result["state"] == "cut" and result["leftover"] == 0, result
-    assert result["duration_s"] >= 4 and 4 <= elapsed <= 4 + 10
+    assert result["duration_s"] >= 3 and 3 <= elapsed <= 3 + 10
     assert "outputs" not in result and not (run.dir / "out").exists()
     for pid in _measure_pids(run):
         _wait(lambda pid=pid: not _alive(pid), 5)
+    assert not (pc.home / ".padel-cpu" / "pycache" / run.id).exists()
 
 
 @pytest.mark.parametrize("over", [{"limit_s": None}, {"limit_s": 0}, {"limit_s": -5}, {"limit_s": 1.5},
@@ -448,7 +453,9 @@ def test_sc5_truncated_half_written_or_dirtied_is_never_done(pc):
     assert run.status() == "done"
     out = run.dir / "out" / "stdout.txt"
     out.write_bytes(out.read_bytes()[:-3])
-    assert run.status() == "broken" and pc.go("status", run.id)[0] == 82
+    assert run.status() == "broken"
+    rc, shown, _err = pc.go("status", run.id)
+    assert rc == 82 and "aviso" not in shown  # los procesos sí se comprobaron
     (run.dir / "result.json").write_text('{"state": "done", "rc"')
     rc, out_, err = pc.go("fetch", run.id)
     assert rc == 82 and "no se reanuda" in out_ + err
@@ -486,8 +493,140 @@ def test_wsl_paths_and_errors():
     assert agent.to_wsl(r"C:\padel\runs\x") == "/mnt/c/padel/runs/x"
     assert agent.to_wsl("/tmp/x") == "/tmp/x"
     noise = "fallo en /home/pepe/x y C:\\Users\\Ana Maria\\y".encode("utf-16-le")
-    text = agent._wsl_noise(noise)
+    text = agent._wsl_noise(noise, Path(PC_RUN), PC_DIR)
     assert "pepe" not in text and "Ana Maria" not in text and "fallo en" in text
+
+
+PC_DIR = r"C:\datos\disco-seco"
+PC_RUN = PC_DIR + r"\runs\20260101T000000-0000abcd"
+
+
+@pytest.mark.parametrize("line", [
+    "python: can't open file '/mnt/c/datos/disco-seco/runs/20260101T000000-0000abcd/pc3080_cpu_agent.py'",
+    "fatal: /mnt/c/datos/disco-seco/repo.bundle",
+    r"OSError: 'C:\\datos\\disco-seco\\agent.lock'",
+    "en C:/Datos/Disco-Seco/x",
+    "en /mnt/c/Users/Nombre Apellido/AppData",
+    "no existe /mnt/c/Users/Nombre Apellido",
+    r"en C:\Users\Nombre Apellido\y",
+    "en C:/Users/Nombre Apellido/y",
+    r"en 'C:\\Users\\Nombre Apellido\\y'",
+])
+def test_h1_wsl_errors_never_name_the_pc_folders(line):
+    text = agent._wsl_noise(line.encode(), Path(PC_RUN), PC_DIR)
+    assert "seco" not in text.lower() and "Apellido" not in text and "<PC_" in text, text
+
+
+def test_h1_outputs_hide_a_windows_user_with_spaces(tmp_path):
+    data = rb"a /mnt/c/Users/Nombre Apellido/x b C:\Users\Nombre Apellido\y c C:/Users/Nombre Apellido/z fin"
+    text, n = agent.redact(data, agent.private_rules(tmp_path, str(tmp_path)))
+    assert n == 3 and b"Apellido" not in text and text.endswith(b"/z fin"), text
+
+
+def _fake_helper(monkeypatch, tmp_path, code: str, **over) -> tuple[dict, Path]:
+    """Supervisor en el propio proceso, con `code` haciendo de `wsl.exe` y su ayudante."""
+    job = {"run_id": "x", "sha": "a" * 40, "versions": {}, "limit_s": 60, "base_dir": str(tmp_path),
+           "cmd": [SCRIPT, "dev"], **over}
+    jobf = tmp_path / "job.json"
+    jobf.write_text(json.dumps(job), encoding="utf-8")
+    monkeypatch.setattr(agent, "_wsl_argv", lambda *_: [sys.executable, "-S", "-c", code])
+    monkeypatch.setattr(agent, "_remote_sweep", lambda *_: 0)
+    return job, jobf
+
+
+def _says(rc: int) -> str:
+    """Un ayudante que arranca y termina con `rc`."""
+    done = {"event": "finished", "rc": rc, "sha": "a" * 40, "changed": False, "versions": {}, "outputs": {}}
+    events = [{"event": "started", "sha": "a" * 40}, done]
+    return "".join(f"print({json.dumps(e)!r}, flush=True);" for e in events)
+
+
+def test_h1_a_helper_that_dies_before_speaking_is_redacted(monkeypatch, tmp_path):
+    code = "import sys; sys.exit(\"can't open file '/mnt/c/datos/disco-seco/runs/x/agente.py'\")"
+    job, jobf = _fake_helper(monkeypatch, tmp_path, code, base_dir=PC_DIR)
+    result = agent._drive(job, jobf)
+    assert result["state"] == "prepare" and "can't open file '<PC_DIR>/runs" in result["reason"], result
+
+
+def test_m2_a_measure_killed_by_a_signal_is_broken_without_output(monkeypatch, tmp_path):
+    job, jobf = _fake_helper(monkeypatch, tmp_path, _says(-9))
+    result = agent._drive(job, jobf)
+    assert result["state"] == "broken" and "outputs" not in result and "señal 9" in result["reason"], result
+    assert cpu.report(result)[0] == 82
+
+
+def test_l1_a_finished_measure_is_not_cut_by_the_clock(monkeypatch, tmp_path):
+    skew = [0.0]
+    write = agent._write_json
+
+    def slow_write(path, doc):  # mientras se anota el arranque, la medida acaba y vence el plazo
+        write(path, doc)
+        time.sleep(0.3)
+        skew[0] = 100.0
+
+    job, jobf = _fake_helper(monkeypatch, tmp_path, _says(0))
+    monkeypatch.setattr(agent, "_write_json", slow_write)
+    monkeypatch.setattr(agent, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + skew[0],
+                                                       sleep=time.sleep))
+    assert agent._drive(job, jobf)["state"] == "done"
+
+
+def test_l3_a_failing_supervisor_still_cuts_and_sweeps(monkeypatch, tmp_path):
+    seen = tmp_path / "eof"
+    started = json.dumps({"event": "started", "sha": "a" * 40})
+    code = f"import sys, pathlib; print({started!r}, flush=True); sys.stdin.read(); pathlib.Path({str(seen)!r}).touch()"
+    _job, jobf = _fake_helper(monkeypatch, tmp_path, code)
+    monkeypatch.setattr(agent, "_remote_sweep", lambda *_: 3)
+    write = agent._write_json
+
+    def full_disk(path, doc):
+        if doc.get("code") == 0:
+            raise OSError("disco lleno")
+        write(path, doc)
+
+    monkeypatch.setattr(agent, "_write_json", full_disk)
+    agent.supervise(jobf)
+    assert seen.exists()  # se cerró su entrada y salió
+    assert json.loads((tmp_path / "result.json").read_text())["leftover"] == 3
+
+
+def test_m1_status_speaks_utf8_whatever_the_console(pc):
+    run = Run(pc)
+    doc = {"state": "prepare", "reason": "falló \u2192 ñ", "leftover": 0}
+    (run.dir / "result.json").write_text(json.dumps(doc), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(run.dir / "pc3080_cpu_agent.py"), "status", "ab" * 8], check=True,
+                         capture_output=True, env={**os.environ, "PYTHONIOENCODING": "cp1252"}).stdout
+    line, = [x for x in out.decode("utf-8").splitlines() if x]
+    assert cpu.pc.parse_marker(line, "ab" * 8)["status"] == doc
+
+
+def test_m3_leftovers_of_a_dead_run_do_not_block_the_next(pc):
+    assert Run(pc).helper()[-1]["event"] == "finished"
+    base = pc.home / ".padel-cpu"
+    (base / "repo" / ".git" / "index.lock").write_text("")
+    (base / "pycache" / "vieja").mkdir(parents=True)
+    events = Run(pc).helper()
+    assert events[-1]["event"] == "finished" and events[-1]["changed"] is False, events
+    assert not (base / "pycache" / "vieja").exists()
+
+
+def test_l2_sweep_only_kills_a_group_that_is_its_own(tmp_path, monkeypatch):
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    monkeypatch.setattr(agent, "PROC", proc)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        (tmp_path / "pgid").write_text(str(nap.pid))  # número reutilizado: el grupo ya es de otro
+        assert agent.sweep(tmp_path, "rid") == 0 and nap.poll() is None
+        (proc / str(nap.pid)).mkdir()
+        (proc / str(nap.pid) / "environ").write_bytes(b"A=1\0PADEL_CPU_RUN=rid\0")
+        threading.Thread(target=nap.wait, daemon=True).start()
+        threading.Timer(0.2, shutil.rmtree, [proc / str(nap.pid)]).start()
+        assert agent.sweep(tmp_path, "rid") == 0
+        _wait(lambda: nap.poll() is not None, 5)
+    finally:
+        nap.kill()
 
 
 # --- tarea 4: la orden del Mac ----------------------------------------------------------------------------
@@ -612,7 +751,7 @@ def test_sc11_launch_names_the_difference(pc, monkeypatch):
 
 def test_exit_codes_and_messages():
     cases = [({"state": "done", "rc": 0}, 0, ""), ({"state": "done", "rc": 69}, 69, ""),
-             ({"state": "done", "rc": 70}, 1, "70"), ({"state": "done", "rc": -9}, 1, "-9"),
+             ({"state": "done", "rc": 70}, 1, "70"), ({"state": "broken", "rc": -9}, 82, AGAIN),
              ({"state": "done", "rc": 0, "leftover": 2}, 0, "puede quedar"),
              ({"state": "running"}, 81, "en curso"), ({"state": "cut", "leftover": 0}, 80, AGAIN),
              ({"state": "cut", "leftover": None}, 80, "puede quedar"), ({"state": "broken"}, 82, AGAIN),
@@ -622,6 +761,10 @@ def test_exit_codes_and_messages():
     for doc, code, text in cases:
         got, message = cpu.report({"leftover": 0, **doc})
         assert got == code and text in message, (doc, got, message)
+    # sin `leftover` (supervisor muerto) no se ha comprobado nada: se dice
+    for state in ("broken", "cut"):
+        assert "no se ha comprobado" in cpu.report({"state": state})[1]
+    assert "comprobado" not in cpu.report({"state": "running"})[1] + cpu.report({"state": "unknown"})[1]
 
 
 def test_status_of_something_never_launched_and_bad_ids(pc):

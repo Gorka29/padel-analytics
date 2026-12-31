@@ -180,7 +180,11 @@ def _cmd_launch(a: argparse.Namespace, cmd: list[str], root: Path, environ, cont
 def report(doc: dict) -> tuple[int, str]:
     """Código de salida y mensaje de lo que dice el PC de una ejecución."""
     state = doc.get("state")
-    left = "" if doc.get("leftover", 0) == 0 else "; aviso: puede quedar algún proceso de la medida en el PC"
+    left, count = "", doc.get("leftover")
+    if count:
+        left = "; aviso: puede quedar algún proceso de la medida en el PC"
+    elif count is None and state in ("done", "cut", "broken", "incomplete"):
+        left = "; aviso: no se ha comprobado si quedan procesos de la medida: puede quedar alguno en el PC"
     if state == "done":
         rc = doc["rc"]
         if 0 <= rc <= MAX_REAL_CODE:
