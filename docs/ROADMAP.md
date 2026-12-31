@@ -1620,13 +1620,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (T-314); y las dos parejas cambiadas enteras (T-313).
   **Sin medir.** Si el método cumple (b) y (d) a la vez en semillas que no se usaron para elegirlo, y todo lo de los medios. Los
   umbrales de los largos los propone el PO; sólo se han probado con el prototipo, en 0–19. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
-
-  **Pendiente de alta (PO, 2026-12-31, decisión del usuario en el chat): T-318.** Va sin casilla porque le falta la clave de
-  Jira, que el usuario aún no ha aprobado crear (`test_real_map_matches_roadmap` exige una por tarea). Con ella en
-  `docs/harness/jira_map.json` (`jira_sync.py record T-318 SCRUM-NN`), pasa a su línea con casilla, justo delante de T-314, y se
-  añade a las dependencias de T-314. Ya figura en `tasks` del sprint 28. Épica: F1 (SCRUM-7).
-  - **T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones** (deps: T-312,
-    T-315, T-317). CPU pura, sin etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR.
+- [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315, T-317)
+    **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
+    etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR. En `tasks` del sprint 28 desde el 2026-12-31.
     **Origen.** El usuario aceptó T-315 con un criterio incumplido y aprobó arreglarlo antes de T-314 (ver su ficha). El alcance,
     las semillas y los umbrales de abajo son del PO.
     **Orden.** T-315 → T-317 → T-318 → T-314 → T-313.
@@ -1700,7 +1696,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     (T-314); y las dos parejas cambiadas enteras (T-313).
     **Sin medir.** Los topes nuevos de (b), (c) y (e) los propone el PO sin haberlos probado. Con unas 35 parejas por reserva, pasar
     de 2 a 3 rotas puede ser azar: por eso hay más semillas de desarrollo y un ensayo doble.
-- [ ] T-314 — Usar el lado de cada jugador en los partidos: opción de `padel analyze`, avisos en el informe y cambio de lado indicado a mano (deps: T-312, T-315, T-317)
+- [ ] T-314 — Usar el lado de cada jugador en los partidos: opción de `padel analyze`, avisos en el informe y cambio de lado indicado a mano (deps: T-312, T-315, T-317, T-318)
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-196. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas. A «¿Creo en Jira la tarea para la segunda parte de la T-312, la que te deja usarlo en tus partidos?» el
   usuario respondió literalmente «ai». La sesión coordinadora lo entendió como «si» (la tecla de al lado) y así se lo ha
@@ -1708,8 +1704,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, entre T-312 y T-313. El usuario aprobó crear la tarea; meterla en
   el sprint lo eligió la sesión coordinadora. T-312 ya está en `main`; desde el 2026-12-30 espera a T-315 y a T-317.
   **Espera también a T-318 (PO, 2026-12-31, aprobado por el usuario en el chat):** T-314 no empieza hasta que T-318 esté en
-  `main`. T-318 aún no figura en las dependencias del título porque no tiene casilla (le falta la clave de Jira) y los tests
-  rechazan una dependencia sin ella; se añade al darla de alta. **Hasta entonces, nadie coge T-314 aunque salga elegible.**
+  `main`.
   **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, ya en `main`). La parte 1
   entrega el generador de partidos, la función `review_sides` y sus decisiones anotadas, sin tocar `padel analyze`. *Lado*,
   *duda*, *partido* y *calor del compañero* son los de T-312.
