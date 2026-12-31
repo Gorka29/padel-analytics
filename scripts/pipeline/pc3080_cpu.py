@@ -31,7 +31,10 @@ import pc3080 as pc
 import pc3080_cpu_agent as agent
 
 CONTROL_TIMEOUT_S = 45.0  # es lo que detecta el PC apagado: nunca más de 60 s
-LAUNCH_TIMEOUT_S = agent.START_TIMEOUT_S + 60EXIT_BUSY, EXIT_VERSIONS, EXIT_CUT, EXIT_RUNNING, EXIT_BROKEN = 76, 79, 80, 81, 82
+LAUNCH_TIMEOUT_S = agent.START_TIMEOUT_S + 60
+# `diag` espera a `count` (30 s) y, además, a que arranquen la conexión, Python y `wsl.exe`; nunca más de 60 s
+DIAG_TIMEOUT_S = agent.COUNT_TIMEOUT_S + 25
+EXIT_BUSY, EXIT_VERSIONS, EXIT_CUT, EXIT_RUNNING, EXIT_BROKEN = 76, 79, 80, 81, 82
 MAX_REAL_CODE = 69  # de 70 en adelante son códigos de esta orden
 MAC_HINT = "puedes hacerla en el Mac"
 AGAIN = "no se reanuda: hay que repetirla entera con otro launch"
@@ -280,7 +283,7 @@ def _cmd_diag(s: pc.Session, target: str) -> int:
     nonce = secrets.token_hex(8)
     try:
         rc, out = s.call(pc.ssh_argv(s.cfg, pc.remote_cmd(s.cfg.python, agent_path, "diag", target, nonce)),
-                         s.control_timeout)
+                         max(s.control_timeout, DIAG_TIMEOUT_S))
     except pc.Fail as e:
         if e.code != pc.EXIT_BLOCKED:
             raise
