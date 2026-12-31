@@ -2842,6 +2842,68 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   descargado en el PC con su SHA-256 anotado en `research/inventory/datasets.json` y el manifiesto congelado con la
   herramienta de T-131, tal como pide el primer paso de T-134. Si el PC está apagado o no responde, `[~]` con el
   motivo. `#gpu` porque necesita el PC encendido; el bucle sólo la toma con `--allow gpu`.
+- [ ] T-319 — Lanzar las medidas largas de CPU en el Linux del PC desde el Mac (deps: T-272)
+  **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-201. Épica: F0 (SCRUM-6). A «¿Creo en Jira la
+  T-319 (que los agentes puedan lanzar las pruebas largas en tu PC) y le pido al PO que la meta en el sprint?» respondió «si». El
+  horario es suyo; el resto del alcance y los umbrales son del PO. Un solo PR pequeño, en `tasks` del sprint 28.
+  **Orden.** En paralelo con T-315, T-317 y T-318: no toca `sides.py` ni `sides_eval.py`, y **ninguna tarea depende de ella**.
+  Conviene pronto, por las medidas de horas de T-317 y T-318. Sin etiquetas: no usa la GPU ni datos reales.
+  **Punto de partida (2026-12-31, comprobado a mano por la sesión coordinadora; no es un resultado de esta tarea).** El PC de
+  `pc3080` tiene WSL2 con Ubuntu, 16 hilos, 15 GB para Linux y el proyecto instalado con el mismo Python (3.13.18) y las mismas
+  librerías que el Mac.
+  - `sides_eval.py dev --scenario a d1_loss5 --seeds 0-1 --workers 4` en b2a5506: salida idéntica; 51 s en el PC y 105 s en el
+    Mac, que estaba muy cargado: no es una comparación limpia de velocidad.
+  - 16 partidos de (a): 48 s con 16 procesos y 68 s con 8, misma salida, con ≥ 10 GB libres.
+  - Los tests pasan allí (609 s): 7 fallaban por faltar ffmpeg y pasan tras instalarlo.
+  - Vía que funciona: `ssh pc3080 "wsl -- bash -s" < script`. En línea, `cmd.exe` rompe comillas, tuberías y variables.
+  **Alcance.** Una orden que se ejecuta en el Mac y permite lanzar una medida, consultarla y recogerla. Lista cerrada con una sola
+  entrada: `scripts/experiments/sides_eval.py dev` con sus argumentos. Añadir otra pide su línea y su test. Ampliar `pc3080.py` o
+  hacerla aparte lo decide el TL.
+  **Criterio.** (a)–(g), con tests sin red ni PC, con un doble; (h), en el PC real.
+  (a) **Código exacto.** Se ejecuta el commit `HEAD` de la copia desde la que se lanza, aunque no esté subido. El SHA que dice el
+  resultado se lee en el PC, del código que se ejecutó. Con `git status --porcelain` no vacío, se niega antes de conectar.
+  (b) **Resultado completo y verdadero.** Recoger devuelve la salida entera, con la normal y la de error separadas, y el código de
+  salida real. Una medida sin terminar, cortada, fallida o con la salida incompleta nunca sale con código 0 ni como terminada.
+  Sobrevive a que se corte la conexión y a que termine el paso que la lanzó: se consulta y se recoge después con su
+  identificador, las veces que haga falta. Perder la conexión nunca la relanza.
+  (c) **Una a la vez.** Con otra medida en curso, u otro trabajo del runner de T-272, dice «ocupado» y no lanza. Tampoco el runner
+  de T-272 lanza nada mientras hay una medida.
+  (d) **Horario del usuario: 9:30–23:00, hora local.** Al lanzar se declara la duración máxima, que es obligatoria.
+  - Fuera de horario, o si hora actual + duración pasa de las 23:00, no lanza y dice la hora límite. No hay forma de saltárselo.
+  - Al cumplirse la duración declarada, **el propio PC** la corta entera, aunque el Mac esté apagado: queda como «cortada por
+    tiempo» y sin ningún proceso suyo. Así nada sigue a las 23:00. No se reanuda sola; lo que no quepa se parte o va en el Mac.
+  - Tests con reloj fijo: 9:29, 9:30, una que acaba a las 23:00 justas y otra que se pasa un minuto.
+  (e) **El PC puede estar apagado.** Apagado o inaccesible tiene un código propio, distinto de «ocupado», «fuera de horario»,
+  «versiones distintas» y «cortada»; el mensaje dice que se puede hacer en el Mac. Responde en ≤ 60 s y no reintenta. Si el PC se
+  apaga a mitad, al volver la medida consta como cortada, nunca en curso ni terminada.
+  (f) **Mismas versiones.** Antes de lanzar compara la versión completa de Python y las de las librerías que usa la medida con las
+  del Mac. Si algo difiere, da error, dice qué y no lanza. No instala nada: eso lo hace una persona.
+  (g) **Límites.** Nada fuera de la lista cerrada, comprobada antes de conectar; sin `sudo`, sin GPU y sin enviar datos ni vídeo.
+  Host, usuario y rutas del PC no salen en la salida, los ficheros recogidos, el repo ni los PR. Los tests nuevos suman ≤ 20 s.
+  (h) **Prueba real, en el PC y en horario,** con las cifras en el diario:
+  - `dev --scenario a d1_loss5 --seeds 0-1`: salida normal idéntica (`diff` vacío) a la del Mac en el mismo SHA, con un commit sin
+    subir;
+  - una medida a la que se le corta la conexión a mitad y se recoge entera después;
+  - una que supera su duración declarada: consta como cortada y no deja procesos;
+  - un segundo lanzamiento con otra en curso: «ocupado».
+  Sólo con semillas de desarrollo (0–19). Si el PC no está disponible, (h) queda NO VERIFICADO y el PR espera; no se da por bueno.
+  **Reservas y ensayos: de momento, sólo en el Mac (decisión del PO).** Se miden una vez y esta orden es nueva. No se admiten
+  `reserve` ni el ensayo de ninguna tarea, y un test lo comprueba. Quién puede medirlos no cambia. Los abre el PO, en otro PR,
+  con (h) cumplido y una medida de desarrollo de ≥ 1 hora recogida entera. Reglas para entonces:
+  - antes de lanzar se escriben en el diario el SHA, las semillas y el identificador;
+  - si se corta, se anota y vuelve al PO; nadie la relanza por su cuenta;
+  - si nadie ha visto ningún resultado, el PO puede autorizar repetirla entera **con el mismo SHA**, y se publica que hubo un corte.
+    Si alguien vio una parte o el código cambió, está gastada.
+  **Documentación.** Una página como mucho: lanzar, consultar, recoger, qué significa cada código y qué hacer si el PC no está. La
+  enlazan las instrucciones del desarrollador y de QA. Es opcional: una medida hecha en el Mac vale igual.
+  **Choques que resuelve el TL en el diseño, con su enmienda:**
+  - ADR-032 dice «Windows nativo (no WSL2)» y descarta WSL2. Aquí sólo se añade para CPU; la GPU sigue como está;
+  - el invariante «Runner de `pc3080`» sólo admite `padel bench|detect` y pide que el bucle llegue al PC por `pc3080.py`, nunca con
+    `ssh` directo. El permiso de `ssh pc3080` en los ajustes no cambia esa regla;
+  - ADR-039 prohíbe un proceso desacoplado que suelte el cerrojo del runner. (b) pide que la medida siga sin conexión: tiene que
+    conservar el cerrojo hasta que acabe.
+  Si hace falta una clave nueva en `configs/remote.env`, que nadie lee, el diseño dice cuál y la añade el usuario.
+  **Fuera:** instalar o actualizar el Linux, GPU, vídeo, cola de medidas, reanudar, repartir entre Mac y PC y lanzar sola a una hora.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu #human
   Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
   **Primer paso (PO, 2026-12-18, decisión del usuario al cerrar T-272):** el congelado de `PV-main@v1` (sale de
