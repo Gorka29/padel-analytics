@@ -97,6 +97,7 @@ enchufado. Un trabajo a la vez lo lanza un script de `scripts/pipeline/` (T-272)
 quedan como referencia si algún día se despliega `gpuq` en el PC.
 
 Las medidas largas de **CPU** sí usan el WSL2 del PC, por `scripts/pipeline/pc3080_cpu.py` y con el mismo cerrojo (T-319, ADR-050).
+Se pueden lanzar a cualquier hora, con duración máxima obligatoria. Esa decisión del usuario no se extiende a los trabajos de GPU.
 
 ## Red: Tailscale + SSH hacia WSL2
 

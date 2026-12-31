@@ -571,13 +571,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
 - **Medidas de CPU en el Linux de `pc3080`** — `scripts/pipeline/pc3080_cpu.py` sólo lanza lo que está en su lista cerrada
   (hoy, `sides_eval.py dev` con semillas 0–19; nunca una reserva ni un ensayo), comprobada en el Mac y en el PC, con el
-  `HEAD` exacto, el árbol limpio y las mismas versiones que el Mac. Sólo lanza con un horario o una excepción por fecha del
-  usuario, leídos de `origin/main` tras un `git fetch` (`docs/harness/pc3080_schedule.json`; lo transcribe el PO), y si la
-  duración declarada cabe. Un supervisor en el PC conserva `agent.lock` hasta escribir el resultado y corta la medida entera
-  antes del límite, aunque el Mac esté apagado. Sin resultado íntegro, nunca sale 0. Mismas reglas de fichas seguras, un solo
-  intento y redacción que el runner. — `pc3080_cpu_agent.py`; T-319, ADR-050. — Violación: leer el horario de la copia de
-  trabajo o de una referencia local, un argumento o variable que lo sustituya, un proceso desacoplado sin el cerrojo, relanzar
-  tras un corte, usar GPU o `sudo`, o instalar algo en el PC.
+  `HEAD` exacto, el árbol limpio y las mismas versiones que el Mac. Sin horario, por decisión del usuario
+  (2026-12-31) que vale sólo para estas medidas de CPU, no para la GPU ni para otros trabajos. La duración máxima se declara
+  siempre. Un supervisor en el PC conserva `agent.lock` hasta escribir el resultado y corta la medida entera al cumplirse la
+  duración, aunque el Mac esté apagado. Sin resultado íntegro, nunca sale 0. Mismas reglas de fichas seguras, un solo
+  intento y redacción que el runner. — `pc3080_cpu_agent.py`; T-319, ADR-050. — Violación: lanzar sin duración o con una por
+  defecto, cortar desde el Mac, invocar esta falta de horario para un trabajo de GPU, un proceso desacoplado sin el cerrojo,
+  relanzar tras un corte, usar GPU o `sudo`, o instalar algo en el PC.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto
   diario (€) y tope total (€, `GPUQ_TOTAL_BUDGET_EUR`, T-285) configurados y válidos y si su coste máximo
   (`max_gpu_minutes` más un sondeo y la gracia de parada) cabe en lo que queda del total, del día y, si lo hay, de la

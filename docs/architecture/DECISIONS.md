@@ -1203,12 +1203,13 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Estado:** aceptada (diseño T-319, 2026-12-31). Enmienda ADR-032 y ADR-039. (ADR-045, 046, 048 y 049 están en las ramas de
   T-313, T-314, T-317 y T-318.)
 - **Contexto:** hay medidas de simulación de horas. El Linux del PC da la misma salida que el Mac en la comprobación previa. Una
-  medida tiene que sobrevivir a que se corte la conexión, no coincidir con un trabajo de GPU y acabar a su hora sin el Mac.
+  medida tiene que sobrevivir a que se corte la conexión, no coincidir con un trabajo de GPU y acabar a tiempo sin el Mac.
 - **Decisión:**
   - Orden aparte, `pc3080_cpu.py`, con lista cerrada propia. `pc3080.py` y su agente no cambian.
   - Un supervisor en Windows, desacoplado de `ssh`, toma `agent.lock`, lanza la medida con `wsl.exe` y conserva el cerrojo hasta
     escribir el resultado. La medida vive mientras el supervisor tenga abierta su entrada.
-  - Se corta por tiempo en el PC. El horario lo pone sólo el usuario y se lee de `origin/main`.
+  - La duración máxima es obligatoria y la cuenta y la corta el PC. No hay horario: el usuario respondió «Que no tenga horario»
+    (2026-12-31). Vale sólo para las medidas de CPU de esta orden; para la GPU no cambia nada.
 - **Alternativas descartadas:** ampliar `pc3080.py run` (síncrono); `nohup` o `tmux` en Linux (no conserva el cerrojo ni mantiene
   encendido WSL); tarea programada o servicio de Windows (cambia la configuración del PC); cortar desde el Mac.
 - **Consecuencias:** mientras dura una medida no se puede usar la GPU por el runner, ni al revés. Una medida cortada se pierde entera.
