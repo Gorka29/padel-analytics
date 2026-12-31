@@ -525,7 +525,7 @@ def test_cut_kills_wsl_if_it_does_not_leave():
 
 
 def test_wsl_paths_and_errors():
-    assert agent.to_wsl(r"C:\padel\runs\x") == "/mnt/c/padel/runs/x"
+    assert agent.to_wsl(r"C:\inventada\runs\x") == "/mnt/c/inventada/runs/x"
     assert agent.to_wsl("/tmp/x") == "/tmp/x"
     noise = "fallo en /home/pepe/x y C:\\Users\\Ana Maria\\y".encode("utf-16-le")
     text = agent._wsl_noise(noise, Path(PC_RUN), PC_DIR)
