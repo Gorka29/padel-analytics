@@ -1182,13 +1182,15 @@ def test_sc23_reference_and_count_against_the_real_proc(tmp_path, capsys):
         return
     note = json.loads((run / "linux.json").read_text())
     assert note["boot_id"] and type(note["init"]) is int and note["helper"] >= note["init"]
-    nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"],
-                           env={**os.environ, agent.RUN_VAR: run.name})
+    nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; print('ya', flush=True); time.sleep(60)"],
+                           env={**os.environ, agent.RUN_VAR: run.name}, stdout=subprocess.PIPE)
     try:
+        assert nap.stdout.readline() == b"ya\n"  # en marcha: su `exec` ha terminado y su entorno ya es el suyo (T-320)
         assert agent.count_processes(run) == 1 and nap.poll() is None
     finally:
         nap.kill()
         nap.wait()
+        nap.stdout.close()
     assert agent.count_processes(run) == 0
 
 
