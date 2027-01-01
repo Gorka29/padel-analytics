@@ -38,7 +38,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Hecho 2026-12-12: código auditado el 2026-11-29 (`docs/ANALISIS_CVZONE.md`) y condiciones de uso de CV Academy
   leídas: licencia de visualización personal, no comercial y temporal; prohíben modificar, copiar, uso comercial,
   exhibición pública y redistribución. ADR-011 opción A descartada (diario: `docs/progress/T-101.md`).
-- [ ] T-102 — (Opcional) Pedir licencia al autor de jpliem/padel_analyzer (deps: —) #human
 - [x] T-103 — Verificar el dataset de Decorte et al. 2024: contenido, licencia y tamaño (deps: —)
   Enlace: `cloud.ilabt.imec.be/index.php/s/TFimLDWno6W9ED3`. Si el host está bloqueado, proponer añadirlo
   al entorno. Criterio: entrada completa en `datasets.json` con licencia verificada.
