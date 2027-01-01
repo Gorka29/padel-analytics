@@ -3,7 +3,7 @@
 *Lado* es izquierda o derecha vista desde la propia mitad. `review_sides` aprende el de los dos jugadores de cada pareja
 con juego acumulado y supone que lo conservan: si tras una duda (hueco o los dos muy juntos) salen cambiados de forma
 sostenida, intercambia sus dos nombres. No es una prueba de identidad, decide cada pareja sin mirar a la otra y nunca
-intercambia a dos rivales.
+intercambia a dos rivales. Si el comienzo no deja saber cuál era el lado, se calla en vez de corregir (T-315, ADR-047).
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ CLEAR_MIN = 0.50  # acuerdo mínimo en ventanas para decir que la pareja tiene l
 MAX_SEEN = 2  # con tantos cambios no debidos a una duda, «no se sabe»
 RELEARN_S = 75.0  # s netos para aprender un lado nuevo que no llega hasta el final
 REF_S = 12.0  # s netos del tramo de referencia
+START_S = 5.0  # s netos del lado contrario a la referencia que hacen dudoso el comienzo (T-315)
 GAP_S = 0.3  # s sin ver a uno a partir de los que hay duda
 # s sobre los que se promedia la separación (5 fotogramas a 30 fps). Por debajo de 12 fps en la ventana sólo entra un
 # fotograma y no se promedia nada: uno suelto con un compañero encima del otro cuenta como duda
@@ -40,7 +41,8 @@ CROSS_SLACK_M = 0.5  # m de margen sobre esa distancia
 CONSTANTS = {"switch_s": SWITCH_S, "doubt_tol_s": DOUBT_TOL_S, "near_m": NEAR_M, "clear_min": CLEAR_MIN,
              "max_seen": MAX_SEEN, "relearn_s": RELEARN_S, "ref_s": REF_S, "gap_s": GAP_S,
              "near_smooth_s": NEAR_SMOOTH_S, "block_s": BLOCK_S, "lateral_m": LATERAL_M, "dt_max_s": DT_MAX_S,
-             "window_s": WINDOW_S, "jump_m": JUMP_M, "cross_mps": CROSS_MPS, "cross_slack_m": CROSS_SLACK_M}
+             "window_s": WINDOW_S, "jump_m": JUMP_M, "cross_mps": CROSS_MPS, "cross_slack_m": CROSS_SLACK_M,
+             "start_s": START_S}
 
 
 @dataclass
@@ -49,13 +51,23 @@ class SideDecision:
 
     - `assumed`: nombres intercambiados en `[cut_frame, end_frame)`. Puede ser FALSA. Formas conocidas: la pareja cambió
       de lado sin que se la viera; la referencia se aprendió con los nombres cambiados y lo que se deshace es su vuelta
-      correcta; una jugada corta al principio del vídeo (desde `REF_S` netos) se aprendió como referencia y, tras una
-      duda, se intercambia todo lo que sigue; el último tramo, que con una duda al empezar sólo necesita unos 11 s netos,
-      es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una duda cerca,
-      antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s).
+      correcta (la vuelta de la jugada inicial quedó tapada por la duda, la jugada inicial duró ≥ `SWITCH_S` netos, los
+      nombres estaban cambiados desde el principio, un error empezó a la vista antes de `START_S` o después de
+      `RELEARN_S`, o la pareja empezó cruzada, volvió un rato corto a la vista, se cruzó otra vez y hubo una duda, de
+      modo que la vuelta corta no llega a ser un tramo); el último tramo, que con una duda al empezar sólo necesita unos
+      11 s netos, es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una
+      duda cerca, antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s).
     - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
       que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca (entre dos dudas sale `assumed`).
     - `unknown`: la pareja no tiene lados claros; nada cambia.
+    - `unclear_start`: había algo que corregir, pero el comienzo del vídeo no deja saber cuál era el lado, y la pareja se
+      calla entera (única anotación, más las `manual`; nada cambia). El comienzo es dudoso si (1) hasta el final del
+      tramo de referencia hubo ≥ `START_S` netos del lado contrario, contados desde el principio; (2) la referencia tiene
+      < `SWITCH_S` netos, su final se atribuye a una duda y entre el cambio y la duda hay más de `BLOCK_S / 2` de
+      evidencia (el cambio cae en el borde de un bloque de `BLOCK_S`: contado desde la vuelta de verdad, el margen va de
+      0,5 a cerca de 1 s); o (3) se anota un cambio `real` cuando el lado anterior sumaba < `RELEARN_S` netos, sin contar
+      los tramos ya corregidos (ni suman ni restan). Indicar a mano el minuto de la vuelta quita el silencio.
+      `cut_frame` es el primer fotograma y `evidence_s`, los segundos netos de la referencia.
     - `manual`: cambio indicado por el usuario, desde `cut_frame`.
     - `blocked`: la corrección contradecía lo que la ropa asegura y se ha descartado entera.
 
@@ -215,6 +227,14 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
     due = _attribute(changes, runs, doubts, favor, times, n)  # due[i]: el cambio entre los tramos i e i+1
     cuts = [0, *(k if d is None else d for k, d in zip(changes, due, strict=True)), n]
     expected = runs[reference]
+    start_a, start_b = bounds[reference], bounds[reference + 1]
+    reference_s = strength(start_a, start_b, expected)
+    # comienzo dudoso: ≥ `START_S` netos del lado contrario antes de que acabe la referencia,
+    against = favor[: start_b + 1] * (-1.0 if expected == 0 else 1.0)
+    unclear = bool(against.max() >= START_S - 1e-9)
+    # o una referencia corta cuyo final se vio fuera de la duda a la que se atribuye
+    if reference < len(due) and due[reference] is not None and reference_s < SWITCH_S - 1e-9:
+        unclear |= abs(float(favor[start_b] - favor[due[reference]])) > BLOCK_S / 2 + 1e-9
     decisions: list[SideDecision] = []
     swaps: list[tuple[int, int]] = []
     for i in range(reference + 1, len(runs)):
@@ -231,12 +251,17 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
                 swaps.append((a, b))
         elif start is None and (to_end or net_s >= RELEARN_S):
             kind = "real"
+            # o un lado nuevo aprendido cuando el anterior no estaba asentado
+            settled_s = strength(start_a, bounds[i], expected) - sum(strength(u, v, expected) for u, v in swaps)
+            unclear |= settled_s < RELEARN_S - 1e-9
             expected = runs[i]
         else:
             kind = "play"
         decisions.append(SideDecision(team, kind, int(frames[a]), None if to_end else int(frames[b]), net_s))
     if sum(d.kind in ("real", "play") for d in decisions) >= MAX_SEEN:
         return unknown
+    if unclear and swaps:  # sólo se calla si había algo que corregir
+        return [SideDecision(team, "unclear_start", int(frames[0]), None, reference_s), *told], []
     return [*decisions, *told], swaps
 
 

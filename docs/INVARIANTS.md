@@ -100,8 +100,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   dos nombres si los lados salen cambiados de forma sostenida (segundos de evidencia, nunca un fotograma suelto ni una jugada
   corta en medio del vídeo) y ese tramo empieza en una duda y acaba en otra posterior o con el vídeo. **Límite declarado:** en
   los dos extremos del vídeo una jugada corta sí puede cambiarlos. Al principio, desde `REF_S` netos se aprende como
-  referencia y, tras una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos 11 s netos y una duda al
-  empezar. Es duda que los dos estén muy juntos, o un hueco que
+  referencia y, si la vuelta queda tapada por una duda, se intercambia todo lo que sigue; al final, el tramo sólo necesita unos
+  11 s netos y una duda al empezar. **Con un comienzo dudoso se calla** (T-315, ADR-047): si había algo que corregir, esa pareja sale
+  idéntica a la entrada y con una sola anotación propia (`unclear_start`), distinta de «no se sabe»; el comienzo dudoso sólo quita
+  correcciones, nunca añade una. Es duda que los dos estén muy juntos, o un hueco que
   pueda explicar un cruce de nombres: el otro nombre apareció donde se perdió o volvió el que falta, o faltaron los dos, cada
   uno más de `GAP_S` segundos, y les dio tiempo a cruzarse. Que falte uno con el otro a la vista en su sitio no es duda, aunque
   al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
@@ -115,8 +117,11 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
   cambiados deshace su vuelta correcta y empeora lo que daba el tracker), salvo decisión expresa del usuario. Las semillas
   600–619 están gastadas: nadie las vuelve a ejecutar y no prueban ningún cambio de la regla, que necesita otra reserva. El
-  partido real nunca ajusta nada. — `src/padel/tracking/sides.py`; T-312, ADR-044. —
-  Violación: corregir un tramo con un extremo a la vista, tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
+  partido real nunca ajusta nada. La reserva de T-315, 8200–8219, está gastada (QA la
+  midió una vez, el 2026-12-31): criterio (a) INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px, 3 de 35 parejas
+  (máximo 2), aceptado por el usuario; se arregla en T-318. Nadie la vuelve a ejecutar ni prueba ningún cambio de la regla. —
+  `src/padel/tracking/sides.py`; T-312, T-315, ADR-044, ADR-047. —
+  Violación: corregir un tramo con un extremo a la vista, callar por un comienzo dudoso sin anotarlo o anotarlo como «no se sabe», tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
   nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la
   opción sin el aviso o con SC15 (a) incumplido sin decisión expresa del usuario, o una constante tocada tras ver la reserva o el partido real.
 - **Posición en el suelo** — la posición de un jugador es su punto de apoyo (pies/tobillos) proyectado con la
@@ -552,8 +557,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `scripts/pipeline/pc3080_agent.py`. — Violación: lanzar un
   entrenamiento a mano junto a la cola, cambiar el estado de un trabajo en ejecución sin el lock, un `Popen` sin
   `start_new_session` o enviar una señal a un pid/pgid leído de disco sin verificar su identidad.
-- **Runner de `pc3080`** — el bucle sólo llega al PC por `scripts/pipeline/pc3080.py` (nunca `ssh` directo):
-  `ssh`/`scp` con argv en lista y `shell=False`, una llamada por orden y sin reintentos; PC inaccesible, conexión
+- **Runner de `pc3080`** — el bucle sólo llega al PC por `scripts/pipeline/pc3080.py` o, para medidas de CPU, por
+  `pc3080_cpu.py` (ver «Medidas de CPU en el Linux de `pc3080`»), nunca por `ssh` directo. En `pc3080.py`: `ssh`/`scp` con argv en lista y `shell=False`, una llamada por orden y sin reintentos; PC inaccesible, conexión
   cortada o cerrojo tomado ⇒ código 75 con `blocked:` y el motivo. La orden remota sólo lleva fichas seguras
   (`[A-Za-z0-9_.:\\/=+@-]`, sin comillas: igual en `cmd` y PowerShell); argv de la orden y rutas de datos viajan en
   `job.json` y el agente los ejecuta en lista. El usuario va sólo en `-o User="…"`. Sólo se ejecuta `padel bench|detect`
@@ -567,6 +572,15 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sobrescribe. — `scripts/pipeline/pc3080.py`, `pc3080_agent.py`; T-272, ADR-032. — Violación:
   citar la orden remota con `shlex.quote`, un reintento, ejecutar una orden fuera de la lista, `user@host` con el
   usuario, una ruta del PC o el usuario en la salida, o ejecutar con el árbol del PC sucio o en otro SHA.
+- **Medidas de CPU en el Linux de `pc3080`** — `scripts/pipeline/pc3080_cpu.py` sólo lanza lo que está en su lista cerrada
+  (hoy, `sides_eval.py dev` con semillas 0–19; nunca una reserva ni un ensayo), comprobada en el Mac y en el PC, con el
+  `HEAD` exacto, el árbol limpio y las mismas versiones que el Mac. Sin horario, por decisión del usuario
+  (2026-12-31) que vale sólo para estas medidas de CPU, no para la GPU ni para otros trabajos. La duración máxima se declara
+  siempre. Un supervisor en el PC conserva `agent.lock` hasta escribir el resultado y corta la medida entera al cumplirse la
+  duración, aunque el Mac esté apagado. Sin resultado íntegro, nunca sale 0. Mismas reglas de fichas seguras, un solo
+  intento y redacción que el runner. — `pc3080_cpu_agent.py`; T-319, ADR-050. — Violación: lanzar sin duración o con una por
+  defecto, cortar desde el Mac, invocar esta falta de horario para un trabajo de GPU, un proceso desacoplado sin el cerrojo,
+  relanzar tras un corte, usar GPU o `sudo`, o instalar algo en el PC.
 - **El presupuesto de GPU falla cerrado** — `gpuq` sólo ejecuta un trabajo si hay tarifa (€/h), presupuesto
   diario (€) y tope total (€, `GPUQ_TOTAL_BUDGET_EUR`, T-285) configurados y válidos y si su coste máximo
   (`max_gpu_minutes` más un sondeo y la gracia de parada) cabe en lo que queda del total, del día y, si lo hay, de la

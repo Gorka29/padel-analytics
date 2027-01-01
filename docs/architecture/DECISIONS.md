@@ -822,6 +822,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - **Resultado:** declara `host: runpod` para ese entrenamiento y el gasto de `ledger.csv`; el resto conserva
     `eur_per_gpu_hour = 0`.
   - **Cómo revertirla:** entrenarlo en `pc3080` con el lote que quepa (`TRAIN_HOST` a `pc3080`).
+- **Enmienda (T-319, 2026-12-31): WSL2 también, sólo para medidas de CPU** (ADR-050). La GPU sigue en Windows nativo y por
+  `pc3080.py`; no se instala Tailscale ni `sshd` dentro de Linux.
 
 ## ADR-034 — El refinado por líneas reajusta `k1` junto con la homografía si la calibración ya trae distorsión (T-271)
 
@@ -1148,7 +1150,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
 
-- **Estado:** aceptada (diseño T-312, 2026-12-29). Completa ADR-042 y ADR-043; no cambia ninguna de las dos.
+- **Estado:** aceptada (diseño T-312, 2026-12-29). Completa ADR-042 y ADR-043; no cambia ninguna de las dos. ADR-047 añade
+  cuándo callar por un comienzo dudoso.
 - **Contexto:** `team_fix` junta a los compañeros y la ropa no distingue a dos vestidos igual. Tras una pausa o un cambio de
   mitad, dos compañeros pueden quedar con los nombres cambiados el resto del partido. Una pareja suele conservar su lado, pero
   que el programa cambie dos nombres y que la pareja cambie de lado sin que se la vea dan las mismas posiciones.
@@ -1189,6 +1192,57 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Evidencia:** M1–M12 de `docs/designs/T-312.md`, sólo simulación, con un prototipo y las semillas 0–19 con las que se eligieron
   las constantes. QA midió la reserva 600–619 una vez, con `198d9f4`: está gastada y no prueba ningún cambio posterior de la regla.
 
+## ADR-047 — Con un comienzo dudoso, el lado se calla en vez de corregir (T-315)
+
+- **Estado:** aceptada (diseño T-315, 2026-12-30). Completa ADR-044. (ADR-045 y ADR-046 están reservados en las ramas de T-313 y
+  T-314.)
+- **Contexto:** la referencia de ADR-044 es el primer tramo largo. Si al principio los nombres estaban cambiados o la pareja jugaba
+  cruzada, la función deshace la vuelta correcta y estropea casi todo el partido. Un error de nombres y una jugada cruzada con la
+  vuelta tapada por una duda dan las mismas posiciones: no hay solución completa.
+- **Decisión:** la referencia no cambia. Una pareja con algo que corregir se calla entera, con su propia anotación
+  (`unclear_start`), si hubo antes un comienzo de ≥ 5 s netos al revés, si la referencia es corta (< 22 s) y su final se vio cerca de
+  una duda pero no en ella, o si se aprendió un lado nuevo cuando el anterior llevaba < 75 s, sin contar los tramos ya corregidos: una
+  corrección es una suposición y no prueba nada, ni a favor ni en contra. Sólo se quitan correcciones; nunca se añade ninguna.
+- **Alternativas descartadas (medidas en el diseño):** «corte», que hace mandar a un comienzo de 5–12 s: estropea 11 de las 56
+  escenas de T-306 que el tracker lleva bien. Mayoría, coste mínimo global, callar con todo comienzo corto y voto del resto del
+  partido: incumplen SC15 (a) en 0–19 (estudio de T-314).
+- **Consecuencias:**
+  - Un comienzo cruzado corto, o un cambio de lado real en el primer minuto largo, deja a la pareja como la dio el tracker todo el
+    partido, también con errores posteriores. Indicar a mano el minuto de la vuelta lo quita.
+  - Siguen las correcciones falsas, anotadas `assumed`, de una jugada inicial de ≥ 12 s con la vuelta tapada, una de más de unos 20 s
+    seguida de una duda, unos nombres cambiados desde el principio y un error a la vista antes de 5 s o después de unos 75 s netos.
+  - Callar deja lo que dé el tracker, que puede pasar del 15 % de SC15 (a).
+- **Cómo revertirla:** quitar las tres condiciones; queda ADR-044.
+- **Evidencia:** M1–M9 y D1–D4 de `docs/designs/T-315.md`, sólo simulación y con un prototipo. La reserva 8200–8219 está gastada: QA la midió
+  una vez (2026-12-31) y el criterio (a) quedó INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px (3 de 35 parejas,
+  máximo 2), aceptado por el usuario en el PR #305; la salida es la misma que con la regla de ADR-044 y el arreglo va en T-318.
+
+## ADR-050 — Medidas largas de CPU en el WSL2 de `pc3080`, con un supervisor en Windows que conserva el cerrojo (T-319)
+
+- **Estado:** aceptada (diseño T-319, 2026-12-31). Enmienda ADR-032 y ADR-039. (ADR-045, 046, 048 y 049 están en las ramas de
+  T-313, T-314, T-317 y T-318.)
+- **Contexto:** hay medidas de simulación de horas. El Linux del PC da la misma salida que el Mac en la comprobación previa. Una
+  medida tiene que sobrevivir a que se corte la conexión, no coincidir con un trabajo de GPU y acabar a tiempo sin el Mac.
+- **Decisión:**
+  - Orden aparte, `pc3080_cpu.py`, con lista cerrada propia. `pc3080.py` y su agente no cambian.
+  - Un supervisor en Windows, desacoplado de `ssh`, toma `agent.lock`, lanza la medida con `wsl.exe` y conserva el cerrojo hasta
+    escribir el resultado. La medida vive mientras el supervisor tenga abierta su entrada.
+  - La duración máxima es obligatoria y la cuenta y la corta el PC. No hay horario: el usuario respondió «Que no tenga horario»
+    (2026-12-31). Vale sólo para las medidas de CPU de esta orden; para la GPU no cambia nada.
+- **Alternativas descartadas:** ampliar `pc3080.py run` (síncrono); `nohup` o `tmux` en Linux (no conserva el cerrojo ni mantiene
+  encendido WSL); tarea programada o servicio de Windows (cambia la configuración del PC); cortar desde el Mac.
+- **Consecuencias:** mientras dura una medida no se puede usar la GPU por el runner, ni al revés. Una medida cortada se pierde entera.
+  Hace falta una clave nueva en `configs/remote.env`.
+- **Medido (2026-12-31):** con el primer arranque el supervisor no sobrevivía (82 sin resultado). Con el Python base y
+  `CREATE_BREAKAWAY_FROM_JOB` no está en ningún *job* y sobrevive al cierre normal y al corte brusco de `ssh`. Que la causa
+  fuera un *job* de la sesión es una suposición: se cambiaron las dos cosas a la vez. El arranque por WMI no hizo falta.
+  Sin probar en el PC: la muerte del supervisor. En un corte por límite (`20261231T202924-8e3c0c25`) la traza da `cut` y
+  `helper_end` en el mismo instante (59,6 s), muy por debajo de los 5 s tras los que se mata al ayudante: el fin de fichero
+  le llegó a través de `wsl.exe` cuando el supervisor cerró la tubería. El código 1 de `helper_end` no sirve como prueba
+  (en Windows, matar el proceso da el mismo código).
+- **Cómo revertirla:** borrar `pc3080_cpu.py` y su agente; todas las medidas vuelven al Mac.
+- **Evidencia:** «Comprobado en el PC» y SC15–SC18 de `docs/designs/T-319.md`.
+
 ## ADR-039 — B-03: la GPU guarda candidatos y la CPU elige y puntúa; pesos y reanudación en safetensors propio; entrenamiento por tramos en `pc3080` (T-140)
 
 - **Estado:** aceptada (diseño T-140, 2026-12-17). Aplica ADR-001, ADR-007, ADR-013 y ADR-032. (Renumerada de ADR-035 y
@@ -1227,6 +1281,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   manifiestos sin regla no cambian ni un byte. `PT100-z17020011-FM@v2` lleva la regla y la GT de pelota, y los
   candidatos guardados se repuntúan sin GPU. Sigue sin pHash: sus filas salen `incomplete` (ADR-021). La regla se fijó
   después de ver una nota de test y cada fila lo declara. Cómo revertirla: puntuar con FM@v1, que da la nota anterior.
+- **Enmienda (T-319, 2026-12-31): qué proceso desacoplado se admite.** Se sigue prohibiendo el que suelta el cerrojo del runner.
+  Las medidas de CPU usan uno que lo toma él mismo y lo conserva hasta acabar (ADR-050). Los entrenamientos no cambian.
 - **Cómo revertirla:** sustituir `st_io` por el paquete `safetensors` (mismo formato en disco) o mover la selección a
   `predict`; los resultados ya escritos siguen siendo válidos porque guardan el SHA-256 de candidatos y pesos.
 - **Evidencia:** escenarios SC-W1, SC-R1, SC-GPU3 y SC-GPU4 de `docs/designs/T-140.md`.

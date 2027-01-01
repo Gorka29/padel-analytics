@@ -1,4 +1,4 @@
-"""T-312: `sides_eval.py` reparte los trabajos como dice el diseño. Nunca genera ni mide las semillas 600–619: se
+"""T-312: `sides_eval.py` reparte los trabajos como dice el diseño. Nunca genera ni mide las semillas de reserva: se
 sustituye el reparto entre procesos y sólo se miran los trabajos."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def test_dev_runs_the_criterion_scenarios_on_seeds_0_to_19(monkeypatch):
     jobs = _jobs(monkeypatch, ["dev"])
     assert {j[0] for j in jobs} == set(sides_eval.CRITERION)
     assert {j[1] for j in jobs} == set(range(20)) and {j[2] for j in jobs} == {0.0, 2.0}
-    assert len(jobs) == len(set(jobs)) == 17 * 20 * 2
+    assert len(jobs) == len(set(jobs)) == 20 * 20 * 2
 
 
 def test_the_criterion_includes_sc15_and_sc16_and_sc13_has_the_three_scenarios():
@@ -257,9 +257,9 @@ def test_dev_rejects_any_other_seed(monkeypatch, seeds):
         _jobs(monkeypatch, ["dev", "--seeds", seeds])
 
 
-def test_reserve_is_the_criterion_on_600_to_619_and_takes_no_choice(monkeypatch):
+def test_reserve_is_the_criterion_on_8200_to_8219_and_takes_no_choice(monkeypatch):
     jobs = _jobs(monkeypatch, ["reserve"])
-    assert {j[0] for j in jobs} == set(sides_eval.CRITERION) and {j[1] for j in jobs} == set(range(600, 620))
+    assert {j[0] for j in jobs} == set(sides_eval.CRITERION) and {j[1] for j in jobs} == set(range(8200, 8220))
     with pytest.raises(SystemExit):
         _jobs(monkeypatch, ["reserve", "--seeds", "0-1"])
 
