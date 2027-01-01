@@ -1640,14 +1640,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - *Cambio con duda cerca y errores de nombres:* lo mismo, con los tramos de (a) de T-312 en vez de los que no llevan dudas. Es lo más
     parecido a un partido del usuario. Umbral: **≤ 2 parejas de 40 con algún jugador que empeora.** Se publican el calor y el tiempo callado.
   - *Cambio dentro de un silencio:* T1 sin lados sólo en un tramo, al ritmo de 15–30 s, y desde ahí hasta el final con los lados
-    contrarios a los de antes; los demás tramos, sin dudas. El tramo rota del 2 al 7. Umbral: **nadie empeora, 20/20.** Tras un silencio no se
-    puede saber si cambiaron los lados o los nombres: ante la duda se conservan los nombres o se sigue callando, y queda anotado.
+    contrarios a los de antes. El tramo rota del 2 al 7. **En cada uno de los otros siete tramos, una duda de T1 a la mitad del tramo,** y
+    ninguna otra; T2, sin dudas. Hace falta porque un silencio se alarga hasta la duda más próxima o el extremo del vídeo: sin dudas fuera,
+    T1 sale callada los 90 minutos y nadie puede empeorar, tampoco con la regla rota. Umbral: **nadie empeora, 20/20.** Tras un silencio no se
+    puede saber si cambiaron los lados o los nombres: ante la duda se conservan los nombres o se sigue callando, y queda anotado. Se publica
+    en cuántas T1 queda callado el vídeo entero, con 3489d41 y con la regla nueva.
   - *Cambios lentos y seguidos:* T1 cambia de lado cada 50–120 s los 90 minutos, con una duda de T1 cada 180 s; T2, sin dudas. Umbral:
     **nadie empeora, 20/20.** Callar vale.
   - **Prueba el fallo.** Con 3489d41, *cambio con duda cerca* da ≥ 10 rotas de 40 en 0–19, y cada uno de los otros tres, algún caso que
     empeora. En *cambio con duda cerca*, `main` lleva bien los nombres de ≥ 30 de 40 parejas, y un test comprueba que la función cuenta como
-    duda las añadidas. Si algo de esto no sale, se corrige el escenario antes de tocar la regla y el diario lo dice; si uno de los otros
-    tres sigue sin dar el fallo, se publica y conserva su umbral. Desde ahí, los escenarios quedan congelados.
+    duda las añadidas, también en *cambio dentro de un silencio*. Si algo de esto no sale, se corrige el escenario antes de tocar la regla
+    y el diario lo dice. Si *cambio con duda cerca* o *cambio dentro de un silencio* siguen sin dar el fallo, vuelve al PO antes de tocar la
+    regla; si es uno de los otros dos, se publica y conserva su umbral. Desde ahí, los escenarios quedan congelados.
+  - **Aviso al TL (revisión del PR #310, sin tracker ni ruido).** En *cambio con duda cerca*, la regla de T-315 rompe 2 de 40, las dos con la
+    duda a 15 s de vídeo, que pueden ser menos de 14 s de evidencia: el umbral de ≤ 2 puede ir justo por esa distancia.
   - **No vale arreglarlo callando o sin corregir:** (b), (c), (d) y (h) se vuelven a medir enteros en 0–19 con la regla nueva, con sus
     umbrales. Si (i) y (b) no caben a la vez, vuelve al PO con las cifras de las dos; no se elige en silencio.
   - **Límites que quedan declarados,** en el diseño y en la función: una duda a menos de 15 s de un cambio visto en un largo (el diseño de
@@ -1661,8 +1667,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     sin lados que sale «no se sabe»; y el principio y el fin de un silencio, si es de un trozo;
   - una jugada **dentro** de un error de nombres, que se corrige entero y sin ningún cambio real anotado (el fallo que midió el TL);
   - de (i), con la lista exacta de decisiones y la salida entera: un cambio real a la vista con una duda a 20, 40, 60, 80 y 100 s, antes
-    y después, en un vídeo de ≥ 90 minutos y en uno de 25, sale como cambio real y con 0 correcciones; un cambio dentro de un silencio no
-    cambia nombres después de él; y un cambio real con el lado ya asentado, seguido más tarde de un silencio, no da `unclear_start`;
+    y después, en un vídeo de ≥ 90 minutos y en uno de 25, sale como cambio real y con 0 correcciones; un cambio dentro de un silencio,
+    con una duda de esa pareja antes del silencio y otra después, no cambia nombres después de él, y el diario dice que 3489d41 sí los
+    cambia en esa misma trayectoria; y un cambio real con el lado ya asentado, seguido más tarde de un silencio, no da `unclear_start`;
   - la frontera: en un vídeo de 20 minutos justos, decisiones y salida idénticas a las de T-315;
   - la duración ≥ 90 minutos del generador de largos, y que el script rechaza uno más corto (los medios son otro escenario, con
     su nombre, y no cuentan como largos);
@@ -1679,7 +1686,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   guardada sigue valiendo y **16** si hay que rehacerla. Vale sólo si el tracker, `padel.sim` y los escenarios no han cambiado desde que se
   generó. Si se van a pasar, vuelve al PO antes. **Los cortos de 0–19 no se repiten enteros** si la regla de los cortos y todo lo que usa
   quedan sin tocar desde 3489d41: basta con que decisiones y salida sean idénticas a las de la regla anterior en las semillas 0 y 1, y el
-  diario lo dice. En la reserva sí se miden enteros.
+  diario lo dice. En la reserva sí se miden enteros. Estos topes son del desarrollador: con (i), la reserva de QA pasa de 200 a 280 largos,
+  unas 9,3 horas de CPU a 120 s cada uno.
   **Cuándo se diseña y cuándo se programa.** El TL puede dejar el diseño `listo` sin esperar a T-315, sobre lo que haya en su
   rama; el desarrollo no empieza hasta que T-315 esté en `main`. Lo primero que hace el desarrollador es comparar `sides.py` de
   `main` con el de fb86bd1, con el que se midió el prototipo: si cambia alguna decisión, para y el TL repite sus medidas.
@@ -1708,8 +1716,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     - **Riesgo de este orden:** T-317 mide también (d1) con un 5 % en su reserva, con el fallo aún sin arreglar, y puede
       incumplirlo. La aceptación del usuario en T-315 no lo cubre: haría falta otra decisión suya.
     - **Reparto con T-317 (PO, 2027-01-01).** Los cambios reales con una duda cerca en vídeos de más de 20 minutos y sin pérdidas se
-      arreglan en T-317, con su criterio (i). Aquí quedan los vídeos cortos y las pérdidas, también en los largos: (e) no cambia. Si T-317
-      ya trae el filtro de dudas de este diseño, el TL lo revisa sobre lo que haya en `main` antes de que se programe.
+      arreglan en T-317, con su criterio (i). Aquí quedan los vídeos cortos y las pérdidas, también en los largos. Los umbrales que
+      tenía (e) no cambian; se le añade (i) de T-317 como comprobación si se tocan los largos. Si T-317 ya trae el filtro de dudas de este
+      diseño, el TL lo revisa sobre lo que haya en `main` antes de que se programe.
     **El fallo.** En (d1) las parejas cambian de lado de verdad y a la vista, y `main` lleva bien los nombres. Con un 5 % de
     detecciones perdidas, la función a veces toma ese cambio por un error de nombres, lo «corrige» (`assumed`) y deja a la pareja
     mal hasta el final: de 0 a unos 21 600–25 000 fotogramas mal. En 8200–8219 pasó en 3 de 35 parejas a 2 px y en 2 a 0 px; en
@@ -1772,6 +1781,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     parecidas. Si el TL mide que (b) y (c) no caben a la vez, vuelve al PO con las cifras de las dos y no se elige en silencio.
     **Coste de medir.** Unos 40 minutos de CPU por escenario de 20 largos (medida de T-317); si cambia la regla de los largos, unas 11
     horas para repetir los suyos, más unas 2,7 de (i) de T-317. Si el desarrollador va a pasar de 14 horas de CPU, vuelve al PO antes.
+    Quedan unas 0,3 horas de margen: el TL rehace la cuenta en el diseño antes de que se programe.
     **Fuera:** el partido real, que no se usa; los cambios de lado que nadie ve (se siguen avisando en T-314); la opción y los avisos
     (T-314); y las dos parejas cambiadas enteras (T-313).
     **Sin medir.** Los topes nuevos de (b), (c) y (e) los propone el PO sin haberlos probado. Con unas 35 parejas por reserva, pasar
