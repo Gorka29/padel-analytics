@@ -21,11 +21,16 @@ def pytest_addoption(parser):
     parser.addoption("--t320-repeat", type=int, default=0)
 
 
+def pytest_runtest_call(item):
+    """Sin la marca separada por trabajador, las repeticiones se cuentan entre sí: la medida no vale y se dice."""
+    if getattr(item, "originalname", None) == TARGET and item.config.getoption("--t320-repeat"):
+        assert item.module.agent.RUN_VAR == f"PADEL_CPU_RUN_{os.getpid()}", "T320: marca sin separar por trabajador"
+
+
 def pytest_generate_tests(metafunc):
     times = metafunc.config.getoption("--t320-repeat")
     if metafunc.function.__name__ != TARGET or not times:
         return
-    metafunc.fixturenames.append("t320_round")
     metafunc.parametrize("t320_round", range(times), indirect=True)
 
 
@@ -36,12 +41,12 @@ except ImportError:  # `report` y `churn` no lo necesitan
 
 if pytest is not None:
 
-    @pytest.fixture
+    @pytest.fixture(autouse=True)  # `autouse`: el test no la pide, y pytest poda las que nadie pide
     def t320_round(request, monkeypatch):
         # El test usa siempre el mismo identificador de ejecución: con `-n 4`, cada trabajador contaría los procesos
         # marcados de los otros. La variable de la marca se separa por trabajador; ni el test ni el recuento cambian.
-        monkeypatch.setattr(request.module.agent, "RUN_VAR", f"PADEL_CPU_RUN_{os.getpid()}")
-        return request.param
+        if getattr(request.node, "originalname", None) == TARGET and request.config.getoption("--t320-repeat"):
+            monkeypatch.setattr(request.module.agent, "RUN_VAR", f"PADEL_CPU_RUN_{os.getpid()}")
 
 
 def churn() -> None:
