@@ -191,11 +191,30 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
 - Una tarea se aparta («aparcada») tras `MAX_FAILS` fallos seguidos (veredicto blocked, failed, idle o locked) con la
   misma huella de su elemento, o tras `MAX_FAILS` `stale` seguidos con la misma huella (la foto de la carpeta
   principal la sigue pidiendo y el carril no: se relanzaría sin fin); cada racha es propia y la otra clase de
-  veredicto, `ok` o `waiting` la cortan. Una barrera con elementos apartados no se lanza y no frena el resto. Un
-  cambio de huella reinicia la cuenta y la devuelve al reparto. `stallRounds` nunca
-  aparta una tarea: sólo aparca al repartidor entero (ver abajo). Un lote del TL (fila 20) llega con `--item` y sus
-  elementos unidos por comas; si una de sus tareas está apartada, el lote queda bloqueado entero: comportamiento
-  conservador conocido. La fila 2 (base en rojo) convive con las filas de elemento.
+  veredicto, `ok` o `waiting` la cortan. Una barrera con elementos apartados no se lanza y no frena el resto.
+  `stallRounds` nunca aparta una tarea: sólo aparca al repartidor entero (ver abajo). Un lote del TL (fila 20) llega
+  con `--item` y sus elementos unidos por comas; la foto deja fuera del lote a las apartadas, y la que vuelve entra en
+  el lote siguiente. La fila 2 (base en rojo) convive con las filas de elemento.
+- **Cuándo vuelve una apartada (T-322).** Vuelve sola, sin reiniciar, cuando su huella es distinta de la guardada al
+  apartarla; vuelve con sus contadores a cero y las demás siguen apartadas.
+  - *Cuándo.* Sin PR abierto, el repartidor compara las huellas en cada foto, aunque la foto no la ofrezca: la
+    suelta en la primera vuelta (foto y reparto) que ve el cambio y la lanza en la siguiente, si la foto la pide
+    (volver al reparto no es lanzarse: con `#hold` recién puesto vuelve, pero no se ofrece). La vuelta que suelta no
+    lanza las barreras 22b y 22c. Aparcado, la ve en su siguiente comprobación (`PARK_SLEEP`). Con PR, la compara
+    cuando una fila la ofrece (así un `mergeable` que pasa a `UNKNOWN` tras un merge y vuelve no gasta sesiones). Con
+    el freno del merge o la pausa por límite puestos, espera como el resto.
+  - *Qué entra en la huella.* De su PR: cabeza, etiquetas, checks, `mergeable`, veredicto, `QA-PASS`/`QA-FAIL` y
+    `HUMAN-DECISION`. De su entrada del ROADMAP: estado, título, dependencias y etiquetas, más el estado de cada
+    dependencia. El estado de su diseño y el SHA de su rama `task/T-XXX-*`. El **cuerpo** de la tarea en el ROADMAP
+    **no entra**: reescribir sólo el texto no la devuelve.
+  - *Qué no puede saber.* Que se ha dado un permiso, que ha cambiado un fichero que git ignora, o un cambio que una
+    persona hizo durante el último paso fallido: la huella se guarda en la foto que aparta la tarea, así que ese
+    cambio queda dentro (a propósito: la propia sesión suele hacer commits y, con la huella del lanzamiento, se
+    relanzaría).
+  - *Qué hacer entonces.* Cambiar algo que sí entre en la huella (un commit en su rama) o reiniciar el repartidor,
+    que olvida todas las apartadas.
+  - Las apartadas no se guardan entre reinicios. Una huella desconocida, una foto fallida o un git que no puede leer
+    las ramas no sueltan nada (con ese git, la vuelta tampoco aparta ni lanza).
 - Plazo de un paso (T-246, ADR-023): en el repartidor `ITER_TIMEOUT` es el plazo **sin progreso**, no un tope
   absoluto (en `dev_loop.sh` sigue siendo absoluto). Hay progreso si el log del paso crece o cambia el estado
   git del carril (HEAD o `git status --porcelain`, muestreado con `--no-optional-locks`); cada progreso renueva
