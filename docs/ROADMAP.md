@@ -3147,7 +3147,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     conservar el cerrojo hasta que acabe.
   Si hace falta una clave nueva en `configs/remote.env`, que nadie lee, el diseño dice cuál y la añade el usuario.
   **Fuera:** instalar o actualizar el Linux, GPU, vídeo, cola de medidas, reanudar, repartir entre Mac y PC y lanzar sola a una hora.
-- [ ] T-320 — Estabilizar `test_sc23_reference_and_count_against_the_real_proc` (fallo intermitente en CI) (deps: T-319)
+- [x] T-320 — Estabilizar `test_sc23_reference_and_count_against_the_real_proc` (fallo intermitente en CI) (deps: T-319)
     **Alta (PO, 2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-202. Épica: F0 (SCRUM-6). A «¿Creo la T-320
     en Jira y le pido al Product Owner que la meta en el sprint?» respondió «si dale». El orden y los criterios son del PO. Sin
     etiquetas: CPU, sin el PC ni datos reales.
