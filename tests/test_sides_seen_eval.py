@@ -1,0 +1,310 @@
+"""T-318: las medidas de `sides_eval.py` (las dos reglas, los vídeos medios y largos, `seen` y el rechazo de semillas).
+Nunca genera ni mide el ensayo ni las reservas: se sustituyen el reparto entre procesos o los procesos mismos."""
+
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "experiments"))
+
+import sides_eval
+
+from padel.tracking import sides
+from padel.tracking.players import PlayerTrack
+from padel.tracking.sides import SideDecision
+from padel.types import PLAYER_IDS, TEAMS
+
+SHORT = ["a", "a_loss2", "a_loss5", "d1_loss5"]
+
+
+def _runs(monkeypatch, argv: list[str]) -> list[tuple[list[tuple], range]]:
+    calls: list[tuple[list[tuple], range]] = []
+
+    def fake(jobs, workers, allowed=sides_eval.DEV_SEEDS):
+        calls.append((list(jobs), allowed))
+        return []
+
+    monkeypatch.setattr(sides_eval, "run", fake)
+    monkeypatch.setattr(sides_eval, "report", lambda scenarios, results: [])
+    sides_eval.main(argv)
+    return calls
+
+
+def test_seen_dev_is_d1_loss5_on_9600_to_9679(monkeypatch):
+    ((jobs, allowed),) = _runs(monkeypatch, ["seen", "dev"])
+    assert {j[0] for j in jobs} == {"d1_loss5"} and {j[1] for j in jobs} == set(range(9600, 9680))
+    assert {j[2] for j in jobs} == {0.0, 2.0} and len(jobs) == len(set(jobs)) == 160
+    assert allowed == range(9600, 9680)
+
+
+def test_seen_trial_runs_each_half_on_its_own(monkeypatch):
+    calls = _runs(monkeypatch, ["seen", "trial"])
+    assert [sorted({j[1] for j in jobs}) for jobs, _ in calls] == [list(range(9500, 9520)), list(range(9520, 9540))]
+    for jobs, allowed in calls:
+        assert {j[0] for j in jobs} == set(SHORT) and len(jobs) == 4 * 20 * 2
+        assert {j[1] for j in jobs} <= set(allowed) and set(allowed) <= set(range(9500, 9540))
+
+
+def test_seen_reserve_is_the_criterion_and_d1_loss_on_9200_to_9219(monkeypatch):
+    ((jobs, allowed),) = _runs(monkeypatch, ["seen", "reserve"])
+    assert {j[0] for j in jobs} == {*sides_eval.CRITERION, "d1_loss"}
+    assert {j[1] for j in jobs} == set(range(9200, 9220)) and allowed == range(9200, 9220)
+
+
+@pytest.mark.parametrize("argv", [["seen", "dev", "--seeds", "0-1"], ["seen", "trial", "--scenario", "a"],
+                                  ["seen", "reserve", "--seeds", "9200-9201"], ["seen", "otra"], ["seen"]])
+def test_seen_takes_no_choice_of_seeds_or_scenarios(monkeypatch, argv):
+    with pytest.raises(SystemExit):
+        _runs(monkeypatch, argv)
+
+
+def test_dev_passes_no_other_seeds_to_run(monkeypatch):
+    ((jobs, allowed),) = _runs(monkeypatch, ["dev", "--scenario", "a"])
+    assert allowed == range(20) and {j[1] for j in jobs} == set(range(20))
+
+
+def test_the_new_long_scenarios_are_extra_at_2_px_and_the_long_one_only_on_0_to_4(monkeypatch):
+    ((jobs, _),) = _runs(monkeypatch, ["dev", "--scenario", "mid_real_loss5", "long_real_loss5"])
+    assert {"mid_real_loss5", "long_real_loss5"} <= set(sides_eval.EXTRA)
+    mid = [j for j in jobs if j[0] == "mid_real_loss5"]
+    long = [j for j in jobs if j[0] == "long_real_loss5"]
+    assert sorted(j[1] for j in mid) == list(range(20)) and sorted(j[1] for j in long) == list(range(5))
+    assert {j[2] for j in jobs} == {2.0}
+    with pytest.raises(SystemExit):
+        _runs(monkeypatch, ["dev", "--scenario", "mid_real_loss5", "--fps", "15"])
+
+
+# ------------------------------------------------------------------------------------------- rechazo de semillas
+
+
+class _NoPool:
+    def __init__(self, *a, **kw):
+        raise AssertionError("no debe lanzar ningún proceso")
+
+
+@pytest.mark.parametrize("job", [("d1_loss5", 8200, 2.0), ("d1_loss5", 9200, 2.0), ("d1_loss5", 9300, 2.0),
+                                 ("d1_loss5", 9459, 2.0), ("d1_loss5", 9500, 2.0), ("d1_loss5", 600, 2.0),
+                                 ("long", "bbbbb", 8200, 2.0), ("t306", "a1", 9300, 0.0),
+                                 ("clothing", (None, "a"), 9200, 0.0)])
+def test_run_rejects_a_seed_that_its_command_does_not_admit(monkeypatch, job):
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
+    monkeypatch.setattr(sides_eval, "base_source", _NoPool)
+    with pytest.raises(ValueError, match="semillas"):
+        sides_eval.run([("a", 0, 0.0), job], 1)
+
+
+@pytest.mark.parametrize(("seed", "allowed"), [(9200, range(9600, 9680)), (9300, range(9200, 9220)),
+                                               (9500, range(9600, 9680)), (8200, range(9500, 9540))])
+def test_run_rejects_it_also_under_seen(monkeypatch, seed, allowed):
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
+    with pytest.raises(ValueError, match="semillas"):
+        sides_eval.run([("d1_loss5", seed, 2.0)], 1, allowed=allowed)
+
+
+def test_the_old_reserve_command_is_rejected_by_run(monkeypatch):
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
+    with pytest.raises(ValueError, match="semillas"):
+        sides_eval.main(["reserve"])
+
+
+def test_run_loads_the_previous_rule_once_and_hands_it_to_the_processes(monkeypatch):
+    seen = {}
+
+    class Pool:
+        def __init__(self, workers, initializer=None, initargs=()):
+            seen.update(initializer=initializer, initargs=initargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def map(self, fn, jobs):
+            return [j for j in jobs]
+
+    calls = []
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(sides_eval, "base_source", lambda: calls.append(1) or "fuente")
+    assert sides_eval.run([("a", 0, 0.0), ("a", 1, 0.0)], 2) == [("a", 0, 0.0), ("a", 1, 0.0)]
+    assert calls == [1] and seen == {"initializer": sides_eval.load_base, "initargs": ("fuente",)}
+
+
+# ------------------------------------------------------------------------------------------- la regla anterior
+
+
+def test_the_previous_rule_comes_from_git_show_of_the_base(monkeypatch):
+    assert sides_eval.BASE_SHA.startswith("0ce6a09") and len(sides_eval.BASE_SHA) == 40
+    asked = []
+
+    def fake(argv, **kw):
+        asked.append(argv)
+        return SimpleNamespace(returncode=0, stdout="x = 1", stderr="")
+
+    monkeypatch.setattr(sides_eval.subprocess, "run", fake)
+    assert sides_eval.base_source() == "x = 1"
+    assert asked[0][-2:] == ["show", f"{sides_eval.BASE_SHA}:src/padel/tracking/sides.py"]
+
+
+def test_an_unreadable_previous_rule_is_an_error():
+    with pytest.raises(RuntimeError, match="regla anterior"):
+        sides_eval.base_source("0" * 40)
+
+
+def test_the_previous_rule_is_a_separate_module(monkeypatch):
+    monkeypatch.setattr(sides_eval, "_BASE", None)
+    sides_eval.load_base(Path(sides.__file__).read_text(encoding="utf-8"))
+    assert isinstance(sides_eval._BASE, types.ModuleType) and sides_eval._BASE is not sides
+    assert sides_eval._BASE._attribute is not sides._attribute
+
+
+# ------------------------------------------------------------------------------------------- las duraciones
+
+
+def _times(frames: int, fps: float = 30.0) -> np.ndarray:
+    return np.arange(frames) / fps
+
+
+@pytest.mark.parametrize(("name", "frames", "ok"), [
+    ("mid_real_loss5", 36000, False), ("mid_real_loss5", 36001, True),
+    ("mid_real_loss5", 54000, True), ("mid_real_loss5", 54001, False),
+    ("long_real_loss5", 161999, False), ("long_real_loss5", 162000, True),
+])
+def test_a_video_outside_its_group_duration_is_an_error(name, frames, ok):
+    if ok:
+        assert sides_eval.check_duration(name, _times(frames)) == pytest.approx(frames / 1800)
+    else:
+        with pytest.raises(RuntimeError, match="dura"):
+            sides_eval.check_duration(name, _times(frames))
+
+
+def test_a_long_job_stops_before_the_tracker_if_the_video_is_too_short(monkeypatch):
+    monkeypatch.setattr(sides_eval, "long_match", lambda seed, kinds: SimpleNamespace(t=_times(100)))
+    monkeypatch.setattr(sides_eval, "tracked", _NoPool)
+    with pytest.raises(RuntimeError, match="dura"):
+        sides_eval.run_job(("mid_real_loss5", 0, 2.0))
+
+
+def _track(n: int = 60):
+    t = np.arange(n) / 30.0
+    pos = {p: np.tile([2.0 + 2 * i, 5.0 + 4 * i], (n, 1)) for i, p in enumerate(PLAYER_IDS)}
+    return PlayerTrack(times=t, frames=np.arange(n), positions=pos, side_changes=[],
+                       bboxes={p: np.c_[v, v + 1.0] for p, v in pos.items()})
+
+
+def test_the_added_doubt_hides_both_players_of_each_pair_after_its_change():
+    track = _track(900)
+    hidden = sides_eval.add_doubt(track, {"T1": [5.0], "T2": [12.0]})
+    for team, at in (("T1", 15.0), ("T2", 22.0)):
+        gone = (track.times >= at) & (track.times < at + 1.5)
+        for p in TEAMS[team]:
+            np.testing.assert_array_equal(np.isnan(hidden.positions[p]).all(axis=1), gone)
+            np.testing.assert_array_equal(np.isnan(hidden.bboxes[p]).all(axis=1), gone)
+            assert np.isfinite(track.positions[p]).all()  # la entrada no se muta
+
+
+def test_a_long_job_loses_5_percent_before_the_tracker_and_repeats_with_the_doubt(monkeypatch):
+    match = SimpleNamespace(t=_times(36001), observed="todo", changes={"T1": [5.0], "T2": [9.0]})
+    lost, reviewed = [], []
+    monkeypatch.setattr(sides_eval, "long_match", lambda seed, kinds: lost.append((seed, kinds)) or match)
+    monkeypatch.setattr(sides_eval, "burst_losses", lambda o, t, s, f: lost.append((o, s, f)) or "recortado")
+    track = _track(900)
+    monkeypatch.setattr(sides_eval, "tracked",
+                        lambda t, observed, seed, noise: lost.append((observed, noise)) or ([], track, []))
+    monkeypatch.setattr(sides_eval, "review_sides", lambda tr, s, **kw: reviewed.append(tr) or (tr, []))
+    monkeypatch.setattr(sides_eval, "_BASE", SimpleNamespace(review_sides=lambda tr, s, **kw: (tr, [])))
+    monkeypatch.setattr(sides_eval, "would_differ", lambda tr, base: ["T2"] if tr is not track else [])
+    got = sides_eval.run_job(("mid_real_loss5", 3, 2.0))
+    assert lost == [(3, ("b", "d1")), ("todo", 3, 0.05), ("recortado", 2.0)]
+    assert [(p["added"], p["identical"], p["would"]) for p in got["passes"]] == [(False, True, []), (True, True, ["T2"])]
+    assert reviewed[0] is track and np.isnan(reviewed[1].positions["P1"]).any()
+    assert dict(sides_eval.LONG_LOSS)["long_real_loss5"][0] == ("b",) * 7 + ("d1",)
+
+
+def test_identical_needs_the_same_decisions_and_output():
+    a, b = _track(), _track()
+    one = [SideDecision("T1", "real", 0, None, 1.0)]
+    assert sides_eval.identical(a, one, b, [SideDecision("T1", "real", 0, None, 1.0)])
+    assert not sides_eval.identical(a, one, b, [SideDecision("T1", "assumed", 0, None, 1.0)])
+    b.positions["P3"][0] += 1.0
+    assert not sides_eval.identical(a, one, b, one)
+
+
+def test_long_report_lines():
+    passes = [{"added": False, "identical": True, "would": []}, {"added": True, "identical": False, "would": ["T1"]}]
+    results = [{"job": ("mid_real_loss5", s, 2.0), "minutes": 23.0 + s, "passes": passes} for s in range(2)]
+    lines = sides_eval.report_long_loss("mid_real_loss5", results)
+    assert "23–24 min" in lines[0] and "tal cual: idénticos 2/2" in lines[0] and "distinto en 0/4" in lines[0]
+    assert "con la duda añadida: idénticos 0/2" in lines[1] and "distinto en 2/4" in lines[1]
+
+
+# ------------------------------------------------------------------------------------------- comparación
+
+
+def _side(heat=(0.0,) * 4, wrong=(0, 0), kinds=((), ())):
+    return {"heat": list(heat), "seconds": [100.0] * 4, "wrong": {"T1": wrong[0], "T2": wrong[1]},
+            "kinds": {"T1": list(kinds[0]), "T2": list(kinds[1])}, "same": True, "rivals": 0}
+
+
+def _case(seed, main=None, old=None, new=None, name="d1_loss5"):
+    return {"job": (name, seed, 2.0), "fixes": 0, "main": main or _side(), "old": old or _side(),
+            "new": new or _side(), "diffs": []}
+
+
+def test_the_comparison_counts_broken_pairs_by_block_of_20_with_each_rule():
+    broken = _case(9600, old=_side(wrong=(5, 0)))
+    other = _case(9625, old=_side(wrong=(5, 5)), new=_side(wrong=(0, 7)))
+    already = _case(9601, main=_side(wrong=(1, 1)), old=_side(wrong=(9, 9)), new=_side(wrong=(9, 9)))
+    line = sides_eval.report_compare("d1_loss5", 2.0, [broken, other, already])[0]
+    assert "bien en main 4/6" in line
+    assert "rotas anterior 3 (por bloque 1, 2), nueva 1 (por bloque 0, 1)" in line
+
+
+def test_the_comparison_counts_what_stops_being_fixed_and_the_new_silences():
+    bad = (30.0, 30.0, 0.0, 0.0)
+    lost = _case(0, main=_side(bad), old=_side(), new=_side(bad), name="a")
+    quiet = _case(1, new=_side(kinds=(("unknown",), ("unclear_start",))), name="a")
+    already = _case(2, old=_side(kinds=(("unknown",), ())), new=_side(kinds=(("unknown",), ())), name="a")
+    line = sides_eval.report_compare("a", 2.0, [lost, quiet, already])[0]
+    assert "dejan de arreglarse 1: s0 T1" in line
+    assert "calladas nuevas 2 (no se sabe 1, comienzo dudoso 1)" in line
+    assert "main con alguien >= 20 %: 1/3" in line
+    assert "los cuatro <= 5 %: anterior 3/3, nueva 2/3" in line
+
+
+def test_each_different_decision_is_listed_with_its_cost_and_whether_the_old_fix_was_good():
+    case = _case(9608, main=_side(wrong=(100, 0)), old=_side(wrong=(0, 0)), new=_side(wrong=(100, 0)))
+    case["diffs"] = [{"team": "T1", "old": ["assumed"], "new": ["real"], "changes": [(123.0, 110.5, 8.8)],
+                      "wrong": (100, 0, 100)}]
+    text = "\n".join(sides_eval.report_compare("d1_loss5", 2.0, [case]))
+    assert "decisiones distintas 1" in text
+    assert "s9608 2px T1: assumed -> real" in text and "123.0 s" in text and "110.5 s" in text
+    assert "coste 8.8 s, cruce visto" in text and "100/0/100" in text and "anterior buena: sí" in text
+
+
+# ------------------------------------------------------------------------------------------- SC14
+
+
+def test_a_name_changed_outside_a_doubt_is_an_error():
+    t = _times(300, 10.0)
+    pos = {p: np.tile([2.5 + 5 * (i % 2), 5.0 + 8 * (i // 2)], (300, 1)) for i, p in enumerate(PLAYER_IDS)}
+    track = PlayerTrack(times=t, frames=np.arange(300), positions=pos, side_changes=[],
+                        bboxes={p: np.c_[v, v + 1.0] for p, v in pos.items()})
+    for p in TEAMS["T1"]:
+        track.positions[p][80:100] = np.nan  # los dos sin ver: duda en el fotograma 100
+    sides_eval.check_swaps(track, track, [])
+    out = PlayerTrack(times=t, frames=track.frames, positions={p: v.copy() for p, v in track.positions.items()},
+                      side_changes=[], bboxes=track.bboxes)
+    out.positions["P1"][100:] = track.positions["P2"][100:]
+    out.positions["P2"][100:] = track.positions["P1"][100:]
+    sides_eval.check_swaps(track, out, [SideDecision("T1", "assumed", 100, None, 1.0)])
+    with pytest.raises(RuntimeError, match="fuera"):
+        sides_eval.check_swaps(track, out, [])
+    with pytest.raises(RuntimeError, match="duda"):
+        sides_eval.check_swaps(track, out, [SideDecision("T1", "assumed", 99, None, 1.0)])

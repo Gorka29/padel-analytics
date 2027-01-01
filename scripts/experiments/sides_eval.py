@@ -1,12 +1,19 @@
-"""T-312 y T-315: medidas de `review_sides` (el lado de cada jugador para no confundir a los compañeros).
+"""T-312, T-315 y T-318: medidas de `review_sides` (el lado de cada jugador para no confundir a los compañeros).
 
     .venv/bin/python scripts/experiments/sides_eval.py dev                    # semillas 0–19 (tablas del diario)
     .venv/bin/python scripts/experiments/sides_eval.py dev --scenario a b     # sólo esos escenarios
     .venv/bin/python scripts/experiments/sides_eval.py dev --scenario a --seeds 0-4 --fps 15   # SC14 con tracker
-    .venv/bin/python scripts/experiments/sides_eval.py reserve                # semillas 8200–8219: SÓLO QA, una vez
+    .venv/bin/python scripts/experiments/sides_eval.py dev --scenario mid_real_loss5 long_real_loss5   # T-318 (e)
+    .venv/bin/python scripts/experiments/sides_eval.py seen dev               # T-318: d1_loss5 en 9600–9679
+    .venv/bin/python scripts/experiments/sides_eval.py seen trial             # ensayo 9500–9539, UNA vez
+    .venv/bin/python scripts/experiments/sides_eval.py seen reserve           # semillas 9200–9219: SÓLO QA, una vez
     .venv/bin/python scripts/experiments/sides_eval.py cpu                    # coste (SC12): sola en la máquina
 
-Las semillas 600–619 (reserva gastada de T-312) se rechazan siempre.
+`run` rechaza, antes de lanzar nada, cualquier semilla que no admita su orden: entre ellas las gastadas (600–619 y
+8200–8219, cuya orden `reserve` de T-315 ya no mide) y las 9300–9459, que no ejecuta nadie.
+
+Desde T-318 cada trabajo aplica dos reglas a la misma salida del tracker: la de este árbol y la anterior, leída con
+`git show BASE_SHA:src/padel/tracking/sides.py` (nunca imitada).
 
 Un trabajo = escenario × semilla × ruido: genera el partido y pasa el tracker de `main` (`team_fix=True`; el tracker no
 cambia en T-312 ni en T-315) una sola vez, y con esa salida hace todas las comparaciones. Los escenarios forzados de
@@ -23,9 +30,12 @@ from __future__ import annotations
 import argparse
 import os
 import statistics
+import subprocess
 import sys
 import time
+import types
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import astuple
 from pathlib import Path
 
 import numpy as np
@@ -40,8 +50,9 @@ from side_start_scenarios import FORCED, LONG_KINDS, force, long_match
 
 from padel.analytics.heatmap import frame_weights
 from padel.analytics.play_map import play_frames
+from padel.tracking import sides
 from padel.tracking.clothing import review_clothing
-from padel.tracking.players import PlayerTracker
+from padel.tracking.players import PlayerTrack, PlayerTracker
 from padel.tracking.sides import CONSTANTS, review_sides
 from padel.tracking.smoothing import smooth_tracks
 from padel.types import PLAYER_IDS, TEAMS
@@ -57,9 +68,22 @@ SC16 = ("a_loss5s3", "c_loss5s3", "d1_loss5s3")  # `sM`: además, un M % de foto
 START = ("start_seen", "start_doubt", "start_play")  # SC3 y SC6 de T-315
 # SC1–SC8, SC15 y SC16 de T-312, y SC3 de T-315
 CRITERION = ("a", "b", "c", "c_doubt", "d1", "d2", "e_fast", "e_slow", *SC15, *SC16, *START)
-# SC10, SC11 y SC13 de T-312 (`_loss` sin número: 10 %); SC9–SC11 de T-315
+# T-318 (e): nombre -> (partidos encadenados, semillas, (más de, como mucho) en minutos o (al menos, None))
+LONG_LOSS = {"mid_real_loss5": (("b", "d1"), range(20), (20.0, 30.0)),
+             "long_real_loss5": (("b",) * 7 + ("d1",), range(5), (90.0, None))}
+LONG_LOSS_FRACTION = 0.05
+DOUBT_AFTER_S, DOUBT_HIDDEN_S = 10.0, 1.5  # la duda añadida: tras el cambio real, y cuánto dura
+# SC10, SC11 y SC13 de T-312 (`_loss` sin número: 10 %); SC9–SC11 de T-315; (e) de T-318
 EXTRA = ("t306", "clothing", "a_loss", "c_loss", "d1_loss", "mix",
-         *(name for name in FORCED if name.startswith("lim_")), "long")
+         *(name for name in FORCED if name.startswith("lim_")), "long", *LONG_LOSS)
+# T-318: la regla anterior, y las semillas de `seen` por orden: (escenarios, mitades)
+BASE_SHA = "0ce6a0956adca69925d1a8e54ba85495d24a095a"  # `main` al partir (T-318)
+SIDES_PATH = "src/padel/tracking/sides.py"
+SEEN = {"dev": (("d1_loss5",), (range(9600, 9680),)),
+        "trial": (("d1_loss5", "a", "a_loss2", "a_loss5"), (range(9500, 9520), range(9520, 9540))),
+        "reserve": ((*CRITERION, "d1_loss"), (range(9200, 9220),))}
+QUIET = {"unknown": "no se sabe", "unclear_start": "comienzo dudoso"}
+_BASE: types.ModuleType | None = None  # la regla anterior; la carga `run` en cada proceso
 LONG_NOISE = 2.0
 LIMITS = {"lim_hidden_as_study": 30, "lim_short": 3}  # tope de casos que empeoran (SC9 de T-315, a 2 px)
 WORSE_PP = 5.0  # *empeora*: más de estos puntos sobre lo que ese jugador tenía en `main`
@@ -144,10 +168,185 @@ def check_silent(track, out, decisions) -> int:
     return silent
 
 
+def check_swaps(track, out, decisions) -> None:
+    """Alcance 2 de T-318: un nombre sólo cambia dentro de una decisión `assumed`, que empieza en una duda de su
+    pareja y acaba en otra o en el final; si no, `RuntimeError`."""
+    frames = np.asarray(track.frames)
+    times = np.asarray(track.times, float)
+    for team, pids in TEAMS.items():
+        changed = np.zeros(len(frames), bool)
+        for p in pids:
+            for new, old in ((out.positions[p], track.positions[p]), (out.bboxes[p], track.bboxes[p])):
+                changed |= ~((new == old) | (np.isnan(new) & np.isnan(old))).all(axis=1)
+        assumed = [d for d in decisions if d.team == team and d.kind == "assumed"]
+        doubts = {int(frames[k]) for k in sides._doubts(times, *(track.positions[p] for p in pids))} if assumed else set()
+        inside = np.zeros(len(frames), bool)
+        for d in assumed:
+            if d.cut_frame not in doubts or (d.end_frame is not None and d.end_frame not in doubts):
+                raise RuntimeError(f"{team}: corrección [{d.cut_frame}, {d.end_frame}) que no va de duda a duda")
+            inside |= (frames >= d.cut_frame) & (np.ones(len(frames), bool) if d.end_frame is None
+                                                 else frames < d.end_frame)
+        if (changed & ~inside).any():
+            raise RuntimeError(f"{team}: nombres cambiados fuera de una duda ({int((changed & ~inside).sum())} "
+                               "fotogramas)")
+
+
 def _review(track, **kw):
     out, decisions = review_sides(track, SIDE_CHANGE_MIN_S, **kw)
     check_silent(track, out, decisions)
+    if _BASE is not None:
+        check_swaps(track, out, decisions)
     return out, decisions
+
+
+# ---------------------------------------------------------------------------------- las dos reglas (T-318)
+
+
+def base_source(sha: str = BASE_SHA) -> str:
+    """El `sides.py` de `sha`, tal cual está en git; `RuntimeError` si no se puede leer."""
+    got = subprocess.run(["git", "-C", str(ROOT), "show", f"{sha}:{SIDES_PATH}"], capture_output=True, text=True,
+                         encoding="utf-8", check=False)
+    if got.returncode != 0 or not got.stdout:
+        raise RuntimeError(f"no se puede leer la regla anterior ({sha}:{SIDES_PATH}): {got.stderr.strip()[:300]}")
+    return got.stdout
+
+
+def load_base(source: str) -> None:
+    """Carga `source` como módulo aparte (`sides_base`): es la regla anterior de este proceso."""
+    global _BASE
+    module = types.ModuleType("sides_base")
+    sys.modules["sides_base"] = module  # `dataclass` lo busca al crear `SideDecision`
+    # código de este repositorio en un commit fijo, no una entrada externa
+    exec(compile(source, f"{BASE_SHA}:{SIDES_PATH}", "exec"), module.__dict__)  # noqa: S102
+    _BASE = module
+
+
+def _told(decisions, team: str) -> list[tuple]:
+    return [astuple(d) for d in decisions if d.team == team]
+
+
+def identical(a, a_decisions, b, b_decisions) -> bool:
+    """¿Las mismas decisiones y la misma salida, fotograma a fotograma?"""
+    return _same(a, b) and [astuple(d) for d in a_decisions] == [astuple(d) for d in b_decisions]
+
+
+def dropped_changes(track, **kw) -> dict[str, list[tuple[float, float, float]]]:
+    """Por pareja, los cambios que la regla nueva deja de atribuir a una duda: `(instante del cambio, instante de la
+    duda, coste en s de evidencia)`. Repite la revisión espiando `_attribute` y `_keep_seen`."""
+    out: dict[str, list[tuple[float, float, float]]] = {}
+    keep = getattr(sides, "_keep_seen", None)
+    if keep is None:
+        return out
+    review_team, attribute = sides._review_team, sides._attribute
+    state: dict = {}
+
+    def spy_team(team, *a, **k):
+        state["team"] = team
+        return review_team(team, *a, **k)
+
+    def spy_attribute(changes, runs, doubts, favor, times, n):
+        due = attribute(changes, runs, doubts, favor, times, n)
+        state["seen"] = (changes, runs, favor, times, list(due))
+        return due
+
+    def spy_keep(*a, **k):
+        kept = keep(*a, **k)
+        changes, runs, favor, times, due = state["seen"]
+        for i, (k_change, d) in enumerate(zip(changes, due, strict=True)):
+            if d is not None and kept[i] is None:
+                sign = 1.0 if runs[i] == 0 else -1.0
+                between = favor[k_change] - favor[d] if d < k_change else favor[d] - favor[k_change]
+                cost = max(float(sign * between if d < k_change else -sign * between), 0.0)
+                out.setdefault(state["team"], []).append((float(times[k_change]), float(times[d]), cost))
+        return kept
+
+    sides._review_team, sides._attribute, sides._keep_seen = spy_team, spy_attribute, spy_keep
+    try:
+        review_sides(track, SIDE_CHANGE_MIN_S, **kw)
+    finally:
+        sides._review_team, sides._attribute, sides._keep_seen = review_team, attribute, keep
+    return out
+
+
+def _diffs(track, frames, old, old_decisions, out, decisions, **kw) -> list[dict]:
+    """Las parejas en las que las dos reglas no deciden o no devuelven lo mismo."""
+    teams = [team for team, pids in TEAMS.items()
+             if _told(old_decisions, team) != _told(decisions, team)
+             or any(not np.array_equal(old.positions[p], out.positions[p], equal_nan=True) for p in pids)]
+    if not teams:
+        return []
+    changes = dropped_changes(track, **kw)
+    origins = [origin_frames(t, frames) for t in (track, old, out)]
+    return [{"team": team, "old": [d.kind for d in old_decisions if d.team == team],
+             "new": [d.kind for d in decisions if d.team == team], "changes": changes.get(team, []),
+             "wrong": tuple(_wrong(origin, team) for origin in origins)} for team in teams]
+
+
+def _both(track, frames, out, decisions, **kw) -> tuple[PlayerTrack, list, list[dict]]:
+    """Regla anterior sobre la misma entrada: `(salida, decisiones, parejas que difieren de las nuevas)`."""
+    old, old_decisions = _BASE.review_sides(track, SIDE_CHANGE_MIN_S, **kw)
+    return old, old_decisions, _diffs(track, frames, old, old_decisions, out, decisions, **kw)
+
+
+def would_differ(track, old_decisions) -> list[str]:
+    """Parejas en las que la regla nueva SIN la frontera de duración decidiría distinto que la anterior."""
+    limit = getattr(sides, "SHORT_MAX_S", None)
+    sides.SHORT_MAX_S = float("inf")
+    try:
+        decisions = review_sides(track, SIDE_CHANGE_MIN_S)[1]
+    finally:
+        if limit is None:
+            del sides.SHORT_MAX_S
+        else:
+            sides.SHORT_MAX_S = limit
+    return [team for team in TEAMS if _told(decisions, team) != _told(old_decisions, team)]
+
+
+def check_duration(name: str, times: np.ndarray) -> float:
+    """Minutos del vídeo (la misma duración del informe: el último menos el primero, más un periodo); error si no es
+    la que pide el grupo de `name`."""
+    minutes = float(times[-1] - times[0] + np.median(np.diff(times))) / 60
+    low, high = LONG_LOSS[name][2]
+    ok = minutes >= low - 1e-9 if high is None else low + 1e-9 < minutes <= high + 1e-9
+    if not ok:
+        wants = f"al menos {low:g}" if high is None else f"más de {low:g} y como mucho {high:g}"
+        raise RuntimeError(f"{name}: el vídeo dura {minutes:.3f} min y tiene que durar {wants}")
+    return minutes
+
+
+def add_doubt(track: PlayerTrack, changes: dict[str, list[float]]) -> PlayerTrack:
+    """Copia de la salida del tracker con los dos de cada pareja ocultos `DOUBT_HIDDEN_S` desde `DOUBT_AFTER_S`
+    después de su cambio real."""
+    t = np.asarray(track.times, float)
+    positions = {p: track.positions[p].copy() for p in PLAYER_IDS}
+    bboxes = {p: track.bboxes[p].copy() for p in PLAYER_IDS}
+    for team, pids in TEAMS.items():
+        (change,) = changes[team]
+        start = change + DOUBT_AFTER_S
+        hidden = (t >= start) & (t < start + DOUBT_HIDDEN_S)
+        for p in pids:
+            positions[p][hidden] = np.nan
+            bboxes[p][hidden] = np.nan
+    return PlayerTrack(times=track.times, frames=track.frames, positions=positions,
+                       side_changes=list(track.side_changes), bboxes=bboxes)
+
+
+def long_loss_job(job) -> dict:
+    """(e) de T-318: un vídeo de más de 20 minutos con pérdidas, tal cual y con una duda añadida tras cada cambio."""
+    name, seed, noise = job
+    kinds = LONG_LOSS[name][0]
+    m = long_match(seed, kinds)
+    minutes = check_duration(name, m.t)
+    observed = burst_losses(m.observed, m.t, seed, LONG_LOSS_FRACTION)
+    _, track, _ = tracked(m.t, observed, seed, noise)
+    passes = []
+    for added in (False, True):
+        given = add_doubt(track, m.changes) if added else track
+        out, decisions = _review(given)
+        old, old_decisions = _BASE.review_sides(given, SIDE_CHANGE_MIN_S)
+        passes.append({"added": added, "identical": identical(old, old_decisions, out, decisions),
+                       "would": would_differ(given, old_decisions)})
+    return {"job": job, "minutes": minutes, "passes": passes}
 
 
 def forced_job(job) -> dict:
@@ -155,14 +354,19 @@ def forced_job(job) -> dict:
     m = side_match(seed, FORCED[name][1])
     frames, track, fixes = tracked(m.t, m.observed, seed, noise)
     origin = origin_frames(track, frames)
-    cases = []
+    cases, diffs = [], []
     for team in TEAMS:
         forced, _ = force(name, seed, team, track, origin)
         out, decisions = _review(forced)
         main = _summary(forced, forced, frames, m.points, [])
-        cases.append({"team": team, "main": main,
-                      "new": _summary(out, forced, frames, m.points, decisions, main)})
-    return {"job": job, "fixes": len(fixes), "cases": cases}
+        case = {"team": team, "main": main, "new": _summary(out, forced, frames, m.points, decisions, main)}
+        if _BASE is not None:
+            old, old_decisions, found = _both(forced, frames, out, decisions)
+            case["old"] = _summary(old, forced, frames, m.points, old_decisions, main)
+            diffs += found
+        cases.append(case)
+    res = {"job": job, "fixes": len(fixes), "cases": cases}
+    return res if _BASE is None else {**res, "diffs": diffs}
 
 
 def long_job(job) -> dict:
@@ -171,8 +375,11 @@ def long_job(job) -> dict:
     frames, track, _ = tracked(m.t, m.observed, seed, noise)
     out, decisions = _review(track)
     main = _summary(track, track, frames, m.points, [])
-    return {"job": job, "minutes": float(m.t[-1]) / 60, "before": main,
-            "after": _summary(out, track, frames, m.points, decisions, main)}
+    res = {"job": job, "minutes": float(m.t[-1]) / 60, "before": main,
+           "after": _summary(out, track, frames, m.points, decisions, main)}
+    if _BASE is not None:
+        res["diffs"] = _both(track, frames, out, decisions)[2]
+    return res
 
 
 def match_job(job) -> dict:
@@ -188,9 +395,14 @@ def match_job(job) -> dict:
     main = _summary(track, track, frames, m.points, [])
     res = {"job": job, "fixes": len(fixes), "main": main,
            "new": _summary(out, track, frames, m.points, decisions, main)}
+    if _BASE is not None:
+        old, old_decisions, res["diffs"] = _both(track, frames, out, decisions)
+        res["old"] = _summary(old, track, frames, m.points, old_decisions, main)
     if kind == "d2":
         out, decisions = _review(track, manual=m.manual)
         res["manual"] = _summary(out, track, frames, m.points, decisions, main)
+        if _BASE is not None:
+            res["diffs"] += _both(track, frames, out, decisions, manual=m.manual)[2]
     return res
 
 
@@ -200,9 +412,14 @@ def t306_job(job) -> dict:
     frames, track, _ = tracked(t, observed, seed, noise)
     out, decisions = _review(track)
     good = [mix_scores(t, origin_frames(tr, frames), meta["t_last"] + 1.0)["wrong"] == 0 for tr in (track, out)]
-    return {"job": job, "broken": good[0] and not good[1], "good": good[0],
-            "fixes": sum(d.kind == "assumed" for d in decisions),
-            "silent": sum(d.kind == "unclear_start" for d in decisions)}
+    res = {"job": job, "broken": good[0] and not good[1], "good": good[0],
+           "fixes": sum(d.kind == "assumed" for d in decisions),
+           "silent": sum(d.kind == "unclear_start" for d in decisions)}
+    if _BASE is not None:
+        old, _, res["diffs"] = _both(track, frames, out, decisions)
+        old_good = mix_scores(t, origin_frames(old, frames), meta["t_last"] + 1.0)["wrong"] == 0
+        res["broken_old"] = good[0] and not old_good
+    return res
 
 
 def clothing_job(job) -> dict:
@@ -216,8 +433,11 @@ def clothing_job(job) -> dict:
     described = describe_frames(frames, m.truth, seed, "ruidosos", latents=latents)
     dressed, clothing = review_clothing(tracker.result(), described, SIDE_CHANGE_MIN_S)
     out, decisions = _review(dressed, clothing=clothing)
-    return {"job": job, "touched": _touched(dressed, out, clothing), "kinds": [d.kind for d in decisions],
-            "secured": sum(any(d.mates.values()) for d in clothing)}
+    res = {"job": job, "touched": _touched(dressed, out, clothing), "kinds": [d.kind for d in decisions],
+           "secured": sum(any(d.mates.values()) for d in clothing)}
+    if _BASE is not None:
+        res["diffs"] = _both(dressed, frames, out, decisions, clothing=clothing)[2]
+    return res
 
 
 def _touched(dressed, out, clothing) -> int:
@@ -240,7 +460,13 @@ def _touched(dressed, out, clothing) -> int:
 def run_job(job) -> dict:
     if job[0] in FORCED:
         return forced_job(job)
+    if job[0] in LONG_LOSS:
+        return long_loss_job(job)
     return {"t306": t306_job, "clothing": clothing_job, "long": long_job}.get(job[0], match_job)(job)
+
+
+def seed_of(job) -> int:
+    return job[2] if job[0] in ("long", "t306", "clothing") else job[1]
 
 
 def jobs_for(scenarios, seeds, fps: float = MASTER_FPS) -> list[tuple]:
@@ -250,6 +476,8 @@ def jobs_for(scenarios, seeds, fps: float = MASTER_FPS) -> list[tuple]:
     for name in scenarios:
         if name == "long":
             out += [(name, kinds, s, LONG_NOISE) for kinds in LONG_KINDS for s in seeds]
+        elif name in LONG_LOSS:
+            out += [(name, s, LONG_NOISE) for s in seeds if s in LONG_LOSS[name][1]]
         elif name == "t306":
             out += [(name, v, s, n) for v in T306 for n in NOISES for s in seeds]
         elif name == "clothing":
@@ -260,11 +488,17 @@ def jobs_for(scenarios, seeds, fps: float = MASTER_FPS) -> list[tuple]:
     return out
 
 
-def run(jobs, workers: int) -> list[dict]:
+def run(jobs, workers: int, allowed: range = DEV_SEEDS) -> list[dict]:
+    """Mide `jobs` en `workers` procesos, cada uno con la regla anterior cargada. Antes de lanzar nada comprueba que
+    todas las semillas están en `allowed`, las que admite la orden."""
+    refused = sorted({seed_of(job) for job in jobs} - set(allowed))
+    if refused:
+        raise ValueError(f"semillas que esta orden no admite (sólo {allowed[0]}–{allowed[-1]}): {refused[:10]}")
+    source = base_source()
     for var in THREAD_VARS:  # los procesos hijos lo heredan antes de cargar numpy
         os.environ[var] = "1"
     workers = max(1, min(workers, os.cpu_count() or 1))
-    with ProcessPoolExecutor(workers) as ex:
+    with ProcessPoolExecutor(workers, initializer=load_base, initargs=(source,)) as ex:
         return list(ex.map(run_job, jobs))
 
 
@@ -422,10 +656,85 @@ def report_long(results: list[dict]) -> list[str]:
     return lines
 
 
+def _pairs_of(r: list[dict]) -> list[tuple[int, str, dict]]:
+    """`(semilla, pareja, {main, old, new})` de los resultados de un escenario corto o forzado."""
+    out = []
+    for x in r:
+        for team, source in ([(t, x) for t in TEAMS] if "cases" not in x else [(c["team"], c) for c in x["cases"]]):
+            out.append((seed_of(x["job"]), team, source))
+    return out
+
+
+def _mine(team: str) -> slice:
+    return slice(0, 2) if team == "T1" else slice(2, 4)
+
+
+def report_compare(name: str, noise: float, r: list[dict]) -> list[str]:
+    """T-318: la regla nueva frente a la anterior en un escenario y ruido."""
+    pairs = _pairs_of(r)
+    right = [(seed, team, x) for seed, team, x in pairs if x["main"]["wrong"][team] == 0]
+    blocks = sorted({seed // 20 for seed, _, _ in pairs})
+    broken = {}
+    for key in ("old", "new"):
+        found = [seed // 20 for seed, team, x in right if x[key]["wrong"][team] > 0]
+        broken[key] = (len(found), ", ".join(str(found.count(b)) for b in blocks))
+    lost = [f"s{seed} {team}" for seed, team, x in pairs
+            if max(x["main"]["heat"][_mine(team)]) > 5 and _five(x["old"], _mine(team))
+            and not _five(x["new"], _mine(team))]
+    quiet = {k: sum(k in x["new"]["kinds"][team] and not set(QUIET) & set(x["old"]["kinds"][team])
+                    for _, team, x in pairs) for k in QUIET}
+    five = {key: sum(_five(x[key]) for x in r) for key in ("old", "new")} if "cases" not in r[0] else None
+    diffs = [(x["job"], d) for x in r for d in x.get("diffs", [])]
+    line = (f"cmp {name} {noise:g} px: parejas bien en main {len(right)}/{len(pairs)}; rotas anterior "
+            f"{broken['old'][0]} (por bloque {broken['old'][1]}), nueva {broken['new'][0]} (por bloque "
+            f"{broken['new'][1]}); dejan de arreglarse {len(lost)}{': ' + ', '.join(lost) if lost else ''}; "
+            f"calladas nuevas {sum(quiet.values())} ("
+            + ", ".join(f"{QUIET[k]} {v}" for k, v in quiet.items()) + f"); decisiones distintas {len(diffs)}")
+    if five is not None:
+        line += (f"; los cuatro <= 5 %: anterior {five['old']}/{len(r)}, nueva {five['new']}/{len(r)}; main con "
+                 f"alguien >= 20 %: {sum(max(x['main']['heat']) >= 20 for x in r)}/{len(r)}")
+    return [line, *(_diff_line(name, job, d) for job, d in diffs)]
+
+
+def _diff_line(name: str, job, d: dict) -> str:
+    changes = "; ".join(f"cambio {at:.1f} s, duda {doubt:.1f} s, coste {cost:.1f} s, cruce visto"
+                        for at, doubt, cost in d["changes"]) or "sin cambios descartados"
+    main, old, new = d["wrong"]
+    noise = job[3] if job[0] in ("long", "t306", "clothing") else job[2]
+    before, after = (",".join(d[k]) or "-" for k in ("old", "new"))
+    return (f"  distinta {name} s{seed_of(job)} {noise:g}px {d['team']}: {before} -> {after}; {changes}; "
+            f"fotogramas mal main/anterior/nueva {main}/{old}/{new}; corrección anterior buena: "
+            f"{'sí' if old < main else 'no'}")
+
+
+def report_long_loss(name: str, r: list[dict]) -> list[str]:
+    """(e) de T-318: vídeos con decisiones y salida idénticas a las de la regla anterior, y parejas en las que la
+    regla nueva sin la frontera habría decidido distinto."""
+    lines = []
+    head = f"{name} {LONG_NOISE:g} px, {min(x['minutes'] for x in r):.0f}–{max(x['minutes'] for x in r):.0f} min"
+    for added, label in ((False, "tal cual"), (True, "con la duda añadida")):
+        passes = [p for x in r for p in x["passes"] if p["added"] == added]
+        same = sum(p["identical"] for p in passes)
+        lines.append(f"{head}; {label}: idénticos {same}/{len(passes)} {_ok(same == len(passes))}; sin la frontera "
+                     f"habría decidido distinto en {sum(len(p['would']) for p in passes)}/{2 * len(passes)} parejas")
+    return lines
+
+
 def report(scenarios, results: list[dict]) -> list[str]:
-    lines = [f"main = {MAIN_SHA}; constantes {CONSTANTS}"]
+    lines = [f"main = {MAIN_SHA}; regla anterior = {BASE_SHA[:12]}; constantes {CONSTANTS}"]
     for name in scenarios:
         mine = [x for x in results if x["job"][0] == name]
+        if name in LONG_LOSS:
+            lines += report_long_loss(name, mine) if mine else []
+            continue
+        if name in ("t306", "clothing", "long"):  # sus comparaciones: lo que difiere, uno a uno
+            diffs = [(x["job"], d) for x in mine for d in x.get("diffs", [])]
+            if any("diffs" in x for x in mine):
+                lines.append(f"cmp {name}: decisiones distintas {len(diffs)}")
+                lines += [_diff_line(name, job, d) for job, d in diffs]
+            if name == "t306" and any("broken_old" in x for x in mine):
+                lines.append(f"cmp t306: rotas por la opción, anterior {sum(x['broken_old'] for x in mine)}, nueva "
+                             f"{sum(x['broken'] for x in mine)}")
         if name == "t306":
             for v in T306:
                 for noise in NOISES:
@@ -458,10 +767,14 @@ def report(scenarios, results: list[dict]) -> list[str]:
                 continue
             if name in FORCED:
                 lines.append(report_forced(name, noise, r))
-                continue
-            lines += report_scenario(name, noise, r, *r[0]["job"][3:])
-            silent = sum("unclear_start" in x["new"]["kinds"][t] for x in r for t in TEAMS)
-            lines.append(f"{name} {noise:g} px: parejas calladas por comienzo dudoso {silent}/{2 * len(r)}")
+            else:
+                lines += report_scenario(name, noise, r, *r[0]["job"][3:])
+                silent = sum("unclear_start" in x["new"]["kinds"][t] for x in r for t in TEAMS)
+                lines.append(f"{name} {noise:g} px: parejas calladas por comienzo dudoso {silent}/{2 * len(r)}")
+                why = [k for x in r for t in TEAMS for k in x["new"]["kinds"][t] if k == "unknown"]
+                lines.append(f"{name} {noise:g} px: parejas calladas por «no se sabe» {len(why)}/{2 * len(r)}")
+            if any("diffs" in x for x in r):
+                lines += report_compare(name, noise, r)
     lines.append("por semilla: calor del compañero (%) de P1–P4, main -> con la opción [a mano]; decisiones")
     for x in results:
         for case in x.get("cases", []):
@@ -551,20 +864,29 @@ def main(argv: list[str] | None = None) -> None:
     dev.add_argument("--seeds", type=parse_seeds, default=DEV_SEEDS)
     dev.add_argument("--fps", type=float, default=MASTER_FPS, help="fotogramas por segundo (SC14)")
     reserve = sub.add_parser("reserve")
-    for p in (dev, reserve):
+    seen = sub.add_parser("seen")
+    seen.add_argument("which", choices=tuple(SEEN))
+    for p in (dev, reserve, seen):
         p.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     sub.add_parser("cpu")
     a = ap.parse_args(argv)
     if a.cmd == "cpu":
         cmd_cpu()
         return
-    scenarios, seeds = (a.scenario, a.seeds) if a.cmd == "dev" else (list(CRITERION), RESERVE_SEEDS)
-    fps = a.fps if a.cmd == "dev" else MASTER_FPS
-    if fps != MASTER_FPS and {"t306", "clothing", "long", *FORCED} & set(scenarios):
-        ap.error("--fps no se aplica a t306, clothing, long ni a los escenarios forzados")
     t0 = time.time()
-    results = run(jobs_for(scenarios, seeds, fps), a.workers)
-    print("\n".join(report(scenarios, results)))
+    if a.cmd == "seen":
+        scenarios, halves = SEEN[a.which]
+        for half in halves:  # cada mitad del ensayo, por separado
+            results = run(jobs_for(scenarios, half), a.workers, allowed=half)
+            print(f"== seen {a.which}, semillas {half[0]}–{half[-1]}")
+            print("\n".join(report(scenarios, results)), flush=True)
+    else:
+        scenarios, seeds = (a.scenario, a.seeds) if a.cmd == "dev" else (list(CRITERION), RESERVE_SEEDS)
+        fps = a.fps if a.cmd == "dev" else MASTER_FPS
+        if fps != MASTER_FPS and {"t306", "clothing", "long", *FORCED, *LONG_LOSS} & set(scenarios):
+            ap.error("--fps no se aplica a t306, clothing, long, a los escenarios forzados ni a los largos")
+        results = run(jobs_for(scenarios, seeds, fps), a.workers)
+        print("\n".join(report(scenarios, results)))
     print(f"tiempo {time.time() - t0:.0f} s con {a.workers} procesos", file=sys.stderr)
 
 
