@@ -336,27 +336,36 @@ REREADS, REREAD_S = 20, 0.1  # 21 pasadas como mucho y 2 s de espera, dentro de 
 
 
 def _scan(entries, want: bytes, helper: int) -> tuple[int, list[tuple[Path, str, int | None]]]:
-    """Cuántos de `entries` llevan la marca, y los propios que no se dejan leer y pueden ser de la medida."""
+    """Cuántos de `entries` llevan la marca, y los propios que no se dejan leer y pueden ser de la medida.
+
+    Un entorno vacío no es una lectura válida (puede estar a medio `exec`): cuenta como ilegible.
+    """
     found, later = 0, []
     for entry in entries:
         try:
             if entry.stat().st_uid != os.getuid():
                 continue
-            found += want in (entry / "environ").read_bytes().split(b"\0")
+            data = (entry / "environ").read_bytes()
         except (FileNotFoundError, ProcessLookupError):  # desapareció durante la lectura
             continue
-        except OSError as e:
-            may, started = _may_be_of_the_measure(entry, helper)
-            if may:  # nunca `str(e)`: lleva la ruta
-                later.append((entry, errno.errorcode.get(e.errno, "error sin errno"), started))
+        except OSError as e:  # nunca `str(e)`: lleva la ruta
+            why = errno.errorcode.get(e.errno, "error sin errno")
+        else:
+            if data:
+                found += want in data.split(b"\0")
+                continue
+            why = "vacío"
+        may, started = _may_be_of_the_measure(entry, helper)
+        if may:
+            later.append((entry, why, started))
     return found, later
 
 
 def count_processes(run: Path) -> int:
     """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con la ejecución `run`.
 
-    A diferencia de `_marked`, un proceso propio que no se deja leer y puede ser de la medida es un error: no puede
-    contar como ausente. Si una pasada encuentra alguno, se repite entera (listar y leer), un número fijo de veces:
+    A diferencia de `_marked`, un proceso propio que no se deja leer (o cuyo entorno se lee vacío) y puede ser de la
+    medida es un error: no puede contar como ausente. Si una pasada encuentra alguno, se repite entera (listar y leer), un número fijo de veces:
     sólo vale el número de una pasada sin ilegibles, y sin ninguna es un error. No se releen sólo los ilegibles porque
     el que desaparece puede haber dejado hijos que no estaban en la lista.
     """
