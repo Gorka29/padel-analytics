@@ -3187,6 +3187,40 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     después de la referencia y si seguía vivo al releerlo. Cumple (c), (d) y (f), un test comprueba ese mensaje, y no cambia cuándo
     hay error ni qué número sale. El PR y el diario dicen que el fallo **no está arreglado** y puede volver. (a), (b) y (e) siguen
     pendientes, y el siguiente fallo en CI da la evidencia. Un verde de `main` tras ese merge no cierra la tarea.
+- [ ] T-322 — Que el repartidor retome solo una tarea apartada cuando cambia lo que la bloqueaba (deps: T-260)
+    **Alta (PO, 2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-204. Épica: F0 (SCRUM-6). A «¿Creo en Jira
+    una tarea para arreglar este fallo del repartidor y la meto en el sprint?» respondió «si, créala y métela en el sprint». El
+    orden y los criterios son del PO. Sin etiquetas: CPU, sin el PC ni datos reales.
+    **Orden:** detrás de T-317 en el sprint 28. No depende de ella ni la interrumpe; puede ir en paralelo.
+    **El fallo (2027-01-01, `lanes.log`).** T-317 se apartó a las 16:22:07 tras 2 `blocked` con la misma huella. Su rama recibió un
+    commit a las 17:14:08 (aa41d57), que cambia su huella. El freno del merge se soltó a las 17:27:19 y a las 17:28:23 el
+    repartidor se aparcó: «2 vueltas sin nada que lanzar». Siguió parado hasta un reinicio a mano a las 18:34, y entonces la lanzó
+    enseguida. Reiniciar olvida **todas** las apartadas: también relanzó T-316, que seguía bloqueada.
+    **Causa (leída en 57f6457).** La foto recibe las apartadas con `--parked` y `decide` las quita del trabajo posible. La huella
+    sólo se compara con lo que la foto ofrece (`_parked` y `assign` en `lanes_core.py`, `launch` en `lanes_run.py`), así que una
+    apartada sin PR nunca se vuelve a mirar. Con `--parked T-316,T-317` la foto sólo da la fila 24; con `--parked T-316`, la 21
+    con T-317.
+    **Por comprobar (TL), con la respuesta en el diseño:** si pasa lo mismo con una apartada con PR, en la fila 20 y con las
+    candidatas de la 22c; y que `launch` escribe el `--parked` del carril antes de quitar la tarea de las apartadas, con lo que la
+    sesión lanzada podría no verla en su propia foto.
+    **Palabras.** *Cambiar* = su huella de hoy (`item_fingerprints`) es distinta de la guardada al apartarla; qué entra en la huella
+    no cambia aquí. *Vuelta* = una foto y su reparto.
+    **Criterio.** Tests deterministas en el gate, sin red ni sesiones reales de Claude.
+    (a) **El caso real, de extremo a extremo.** Con las acciones calculadas por `decide` (no candidatos puestos a mano) y el
+    repartidor de verdad: dos tareas sin PR con diseño `listo`, las dos apartadas; cambia el SHA de la rama de una. Esa se lanza en
+    ≤ 2 vueltas sin reiniciar. Pasa también si el cambio llega con el repartidor ya aparcado, contando desde su siguiente
+    comprobación. Control negativo: el test falla con el código de 57f6457, con la salida en `docs/progress/T-322.md`.
+    (b) **La sesión la ve.** El `--parked` que recibe ese carril no incluye la tarea lanzada y sí las que siguen apartadas.
+    (c) **Sin cambios no se relanza.** En 10 vueltas con la misma huella, 0 lanzamientos. Tampoco si la huella no se conoce o la
+    foto falla.
+    (d) **Retomar una no suelta las demás.** En (a), la otra sigue apartada, con su huella guardada y 0 lanzamientos. La retomada
+    empieza con sus contadores a cero y, si vuelve a dar 2 `blocked` con la misma huella, se aparta otra vez.
+    (e) **Filas 22b y 22c igual.** Con todo lo abierto esperando a una persona y sin cambios, salen como hoy: 22c si hay elegibles
+    y 22b si no. Los tests que ya existen de T-260 pasan sin editarse.
+    (f) Cada caso de «Por comprobar» tiene su test: si falla hoy, se arregla aquí; si ya funciona, el test lo fija.
+    (g) `METHODOLOGY.md` explica cuándo vuelve una apartada. Sin tocar `.claude/settings.json` ni `scripts/harness/hooks/`.
+    **Fuera.** Si lo que se arregla no toca la huella (un permiso, o un fichero copiado que git ignora), el repartidor no puede
+    saberlo y la tarea sigue apartada: se declara en `METHODOLOGY.md`. Tampoco entra guardar las apartadas entre reinicios.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu #human
   Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
   **Primer paso (PO, 2026-12-18, decisión del usuario al cerrar T-272):** el congelado de `PV-main@v1` (sale de
