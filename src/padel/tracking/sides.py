@@ -4,6 +4,16 @@
 con juego acumulado y supone que lo conservan: si tras una duda (hueco o los dos muy juntos) salen cambiados de forma
 sostenida, intercambia sus dos nombres. No es una prueba de identidad, decide cada pareja sin mirar a la otra y nunca
 intercambia a dos rivales. Si el comienzo no deja saber cuál era el lado, se calla en vez de corregir (T-315, ADR-047).
+
+**La regla depende de la duración del vídeo (T-318, ADR-049).** En los de 20 minutos o menos (`is_short_video`), un
+cambio de lado cuyo cruce se vio entero deja de atribuirse a una duda que está a ≥ `SEEN_COST_S` de evidencia: se anota
+como cambio visto y conserva los nombres. **En los de más de 20 minutos ese paso no se ejecuta y el fallo sigue:** una
+pérdida de detecciones cerca de un cambio real puede «corregirlo» y dejar a la pareja con los nombres cambiados. El
+mismo juego puede decidirse distinto en un vídeo de 19 minutos y en uno de 21. Límites de la regla de los cortos: una
+duda a < 5 s de evidencia de un cambio visto se sigue corrigiendo, quizá en falso; si la duda tapa el cambio o los dos
+no se ven, no hay cruce que mirar; un error de nombres en una duda durante un cruce de saque que acaba ≥ 5 s después
+deja de corregirse bien (salen un `real` y un `assumed` falsos); y un error real a ≥ 5 s de su duda con un cruce a la
+vista deja de corregirse.
 """
 
 from __future__ import annotations
@@ -37,12 +47,14 @@ WINDOW_S = 20.0  # s de las ventanas del acuerdo
 JUMP_M = 1.0  # m: el compañero aparece donde se perdió (o volvió) el que falta
 CROSS_MPS = 6.0  # m/s: velocidad a la que pudieron cruzarse sin verse
 CROSS_SLACK_M = 0.5  # m de margen sobre esa distancia
+SEEN_COST_S = 5.0  # s de evidencia desde los que un cambio cuyo cruce se vio ya no va a una duda (T-318)
+SHORT_MAX_S = 1200.0  # s: duración del vídeo hasta la que vale esa regla (T-318)
 
 CONSTANTS = {"switch_s": SWITCH_S, "doubt_tol_s": DOUBT_TOL_S, "near_m": NEAR_M, "clear_min": CLEAR_MIN,
              "max_seen": MAX_SEEN, "relearn_s": RELEARN_S, "ref_s": REF_S, "gap_s": GAP_S,
              "near_smooth_s": NEAR_SMOOTH_S, "block_s": BLOCK_S, "lateral_m": LATERAL_M, "dt_max_s": DT_MAX_S,
              "window_s": WINDOW_S, "jump_m": JUMP_M, "cross_mps": CROSS_MPS, "cross_slack_m": CROSS_SLACK_M,
-             "start_s": START_S}
+             "start_s": START_S, "seen_cost_s": SEEN_COST_S, "short_max_s": SHORT_MAX_S}
 
 
 @dataclass
@@ -56,7 +68,8 @@ class SideDecision:
       `RELEARN_S`, o la pareja empezó cruzada, volvió un rato corto a la vista, se cruzó otra vez y hubo una duda, de
       modo que la vuelta corta no llega a ser un tramo); el último tramo, que con una duda al empezar sólo necesita unos
       11 s netos, es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una
-      duda cerca, antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s).
+      duda cerca, antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s). En los vídeos de 20 minutos o
+      menos, sólo a menos de `SEEN_COST_S` (5 s) si el cruce se vio entero (T-318).
     - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
       que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca (entre dos dudas sale `assumed`).
     - `unknown`: la pareja no tiene lados claros; nada cambia.
@@ -83,17 +96,30 @@ class SideDecision:
     evidence_s: float
 
 
+def is_short_video(times: np.ndarray) -> bool:
+    """¿El vídeo dura 20 minutos o menos? La duración es la del informe (`duration_s`): del primer instante al último
+    más un periodo, así que no depende de dónde empiece `times` y los huecos sin filas también cuentan."""
+    if len(times) < 2:
+        return True
+    return bool(times[-1] - times[0] + np.median(np.diff(times)) <= SHORT_MAX_S + 1e-6)
+
+
+def _lateral(pa: np.ndarray, pb: np.ndarray) -> np.ndarray:
+    """Diferencia lateral en metros, positiva si `a` está a la derecha de `b` vista desde su mitad; `NaN` si están en
+    mitades distintas o falta uno."""
+    with np.errstate(invalid="ignore"):
+        near = (pa[:, 1] < NET_Y) & (pb[:, 1] < NET_Y)
+        far = (pa[:, 1] >= NET_Y) & (pb[:, 1] >= NET_Y)
+        return np.where(near, pa[:, 0] - pb[:, 0], np.where(far, pb[:, 0] - pa[:, 0], np.nan))
+
+
 def _evidence(times: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> np.ndarray:
     """Evidencia por fotograma (s): positiva si `a` está a la derecha de `b`, vista desde su mitad."""
     dt = np.zeros(len(times))
     if len(times) > 1:
         dt[1:] = np.minimum(np.diff(times), DT_MAX_S)
         dt[0] = dt[1]
-    with np.errstate(invalid="ignore"):
-        near = (pa[:, 1] < NET_Y) & (pb[:, 1] < NET_Y)
-        far = (pa[:, 1] >= NET_Y) & (pb[:, 1] >= NET_Y)
-        diff = np.where(near, pa[:, 0] - pb[:, 0], np.where(far, pb[:, 0] - pa[:, 0], 0.0))
-    return np.clip(np.nan_to_num(diff) / LATERAL_M, -1.0, 1.0) * dt
+    return np.clip(np.nan_to_num(_lateral(pa, pb)) / LATERAL_M, -1.0, 1.0) * dt
 
 
 def _states(net: np.ndarray) -> np.ndarray:
@@ -195,14 +221,60 @@ def _attribute(changes: list[int], states: list[int], doubts: list[int], favor: 
     return out
 
 
+def _crossing_seen(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: np.ndarray, k: int) -> bool:
+    """¿Se vio entero el cruce del cambio que empieza en `k`? `toward` es la diferencia lateral con el signo puesto a
+    favor del lado nuevo. El cruce va de `a`, la última observación ≥ `LATERAL_M / 2` en el lado viejo, a `b`, la
+    primera ≥ `LATERAL_M / 2` en el nuevo desde un bloque antes del cambio, y entre ellas nadie se mueve más de lo que
+    puede andar: un intercambio de nombres da un salto."""
+    half = LATERAL_M / 2
+    lo = int(np.searchsorted(times, times[k] - BLOCK_S - 1e-9))
+    with np.errstate(invalid="ignore"):
+        new = np.flatnonzero(toward[lo:] >= half)
+        if not len(new):
+            return False
+        b = lo + int(new[0])
+        old = np.flatnonzero(toward[:b] <= -half)
+    if not len(old):
+        return False
+    a = int(old[-1])
+    for x in (pa, pb):
+        seen = a + np.flatnonzero(np.isfinite(x[a : b + 1, 0]))
+        step = np.linalg.norm(np.diff(x[seen], axis=0), axis=1)
+        if (step > CROSS_MPS * np.diff(times[seen]) + CROSS_SLACK_M).any():
+            return False
+    return True
+
+
+def _keep_seen(due: list[int | None], changes: list[int], states: list[int], favor: np.ndarray, times: np.ndarray,
+               pa: np.ndarray, pb: np.ndarray, turn: np.ndarray) -> list[int | None]:
+    """Los cambios de `due` que se quedan como vistos (`None`): llevarlos a su duda cuesta ≥ `SEEN_COST_S`, el tramo
+    anterior tiene ≥ `SWITCH_S` netos (medidos entre los cambios de `_states`, sin mover) y el cruce se vio entero.
+    `turn` es −1 desde cada cambio indicado a mano, como en la evidencia. Se decide con todos los cambios ya atribuidos
+    y no se busca otra duda."""
+    out = list(due)
+    lateral = _lateral(pa, pb) * turn
+    for i, (k, d) in enumerate(zip(changes, due, strict=True)):
+        if d is None:
+            continue
+        sign = 1.0 if states[i] == 0 else -1.0  # a favor del estado anterior
+        cost = max(float(sign * (favor[k] - favor[d]) if d < k else -sign * (favor[d] - favor[k])), 0.0)
+        previous = float(sign * (favor[k] - favor[changes[i - 1] if i else 0]))
+        if (cost >= SEEN_COST_S - 1e-9 and previous >= SWITCH_S - 1e-9
+                and _crossing_seen(times, pa, pb, sign * lateral, k)):
+            out[i] = None
+    return out
+
+
 def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarray, pb: np.ndarray,
                  manual: list[float]) -> tuple[list[SideDecision], list[tuple[int, int]]]:
     """Decisiones de una pareja e intervalos `[a, b)` (índices) en los que se intercambian sus nombres."""
     n = len(times)
     evidence = _evidence(times, pa, pb)
     told = []
+    turn = np.ones(n)
     for k in sorted({int(np.searchsorted(times, t)) for t in manual}):  # en el mismo fotograma, una sola vez
         evidence[k:] *= -1.0
+        turn[k:] *= -1.0
         told.append(SideDecision(team, "manual", int(frames[k]), None, 0.0))
 
     ids = np.floor((times - times[0]) / BLOCK_S + 1e-9).astype(int)
@@ -225,6 +297,8 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
 
     doubts = _doubts(times, pa, pb)
     due = _attribute(changes, runs, doubts, favor, times, n)  # due[i]: el cambio entre los tramos i e i+1
+    if is_short_video(times):  # T-318; en los de más de 20 minutos no cambia nada
+        due = _keep_seen(due, changes, runs, favor, times, pa, pb, turn)
     cuts = [0, *(k if d is None else d for k, d in zip(changes, due, strict=True)), n]
     expected = runs[reference]
     start_a, start_b = bounds[reference], bounds[reference + 1]
