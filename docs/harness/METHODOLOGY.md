@@ -206,16 +206,18 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
     y vuelve al reparto. Con el freno del merge o la pausa por límite puestos, espera como el resto.
   - *Qué entra en la huella.* De su PR: cabeza, etiquetas, checks, `mergeable`, veredicto, `QA-PASS`/`QA-FAIL` y
     `HUMAN-DECISION`. De su entrada del ROADMAP: estado, título, dependencias y etiquetas, más el estado de cada
-    dependencia. El estado de su diseño y el SHA de su rama `task/T-XXX-*`. El **cuerpo** de la tarea en el ROADMAP
+    dependencia. El estado de su diseño y el SHA de su rama local `task/T-XXX-*`. El **cuerpo** de la tarea en el ROADMAP
     **no entra**: reescribir sólo el texto no la devuelve.
   - *Qué no puede saber.* Que se ha dado un permiso, que ha cambiado un fichero que git ignora, o un cambio que una
     persona hizo durante el último paso fallido: la huella se guarda en la foto que aparta la tarea, así que ese
     cambio queda dentro (a propósito: la propia sesión suele hacer commits y, con la huella del lanzamiento, se
     relanzaría).
-  - *Qué hacer entonces.* Cambiar algo que sí entre en la huella (un commit en su rama) o reiniciar el repartidor,
+  - *Qué hacer entonces.* Cambiar algo que sí entre en la huella (un commit en su rama local) o reiniciar el repartidor,
     que olvida todas las apartadas.
   - Las apartadas no se guardan entre reinicios. Una huella desconocida, una foto fallida o un git que no puede leer
-    las ramas no sueltan nada (con ese git, la vuelta tampoco aparta ni lanza).
+    las ramas no sueltan nada (con ese git, la vuelta tampoco aparta ni lanza). Excepción: si falla el `git show` que
+    lee el diseño dentro de la foto, el diseño desaparece de ella, la huella cambia y la apartada puede soltarse
+    (`MAX_FAILS` sesiones como mucho si todas fallan igual).
 - Plazo de un paso (T-246, ADR-023): en el repartidor `ITER_TIMEOUT` es el plazo **sin progreso**, no un tope
   absoluto (en `dev_loop.sh` sigue siendo absoluto). Hay progreso si el log del paso crece o cambia el estado
   git del carril (HEAD o `git status --porcelain`, muestreado con `--no-optional-locks`); cada progreso renueva
