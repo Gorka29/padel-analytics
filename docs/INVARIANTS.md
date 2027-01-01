@@ -722,6 +722,13 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   sin `#human`/`#hold`, la foto sugiere la fila 22c (`po extend`) antes que la 22b o aparcar. — `harnesslib.decide`,
   `snapshot.py --parked`; T-260, ADR-026. — Violación: que el repartidor se aparque con candidatas elegibles, o que
   la 22c meta tareas `#human`/`#hold`.
+- **Una tarea apartada vuelve sola cuando cambia su huella** — el repartidor compara en cada foto la huella de hoy de
+  cada tarea apartada sin PR con la guardada, aunque la foto no la ofrezca (`--parked` la esconde); si es distinta, la
+  suelta con sus contadores a cero y no toca las demás. Con PR, la compara cuando una fila la ofrece. Una huella
+  desconocida, una foto fallida o un git que falla nunca sueltan nada, y el `--parked` de un carril no incluye la tarea
+  que lanza. — `scripts/harness/lanes_core.py` (`item_fingerprints`, `changed_parked`), `lanes_run.py` (`dispatch`,
+  `launch`); T-322. — Violación: esconder una tarea en la foto sin comprobar aparte si ha cambiado, soltar todas a la
+  vez, o lanzar una barrera 22b/22c con la foto que aún daba por apartada a la que vuelve.
 
 ## Colocación de golpes
 
