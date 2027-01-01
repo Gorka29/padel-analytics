@@ -1266,16 +1266,16 @@ def test_t320_sc6_the_error_never_says_anything_private_and_fits(tmp_path, monke
 # --- T-320: releer los ilegibles un número fijo de veces ---------------------------------------------------
 
 
-def _on_wait(monkeypatch, first) -> list[float]:
-    """La primera espera de `count_processes` ejecuta `first`; las demás esperan de verdad. Devuelve las pedidas."""
+def _on_wait(monkeypatch, *actions) -> list[float]:
+    """La espera n de `count_processes` ejecuta `actions[n - 1]`; las demás esperan de verdad. Devuelve las pedidas."""
     waits: list[float] = []
 
     def sleep(seconds: float) -> None:
         waits.append(seconds)
         if len(waits) > 100:  # relecturas sin tope
             pytest.fail("count relee sin límite")
-        if len(waits) == 1:
-            first()
+        if len(waits) <= len(actions):
+            actions[len(waits) - 1]()
         else:
             time.sleep(seconds)
 
@@ -1361,6 +1361,50 @@ def test_t320_sc4_a_zombie_nobody_reaps_is_still_an_error(tmp_path, monkeypatch)
         assert "EACCES" in str(caught.value) and "estado Z" in str(caught.value), str(caught.value)
     finally:
         child.wait()
+
+
+@pytest.mark.parametrize("case", ["born", "born-unreadable", "born-never-readable", "reused", "dies"])
+def test_t320_sc13_after_an_unreadable_process_the_whole_pass_is_repeated(tmp_path, monkeypatch, case):
+    """Entre pasadas nacen, mueren y cambian de número procesos: sólo vale lo que se ve en la última."""
+    marked = b"PADEL_CPU_RUN=rid\0"
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    other = _fake_proc(proc, 101, marked if case == "dies" else b"A=1\0")
+    zombie = _unreadable_proc(proc, 201, 600)  # A: posterior al ayudante y en estado `Z`
+    _full_stat(zombie, 600, "Z")
+
+    def first() -> None:
+        shutil.rmtree(zombie)  # A desaparece
+        if case == "born":
+            _fake_proc(proc, 202, marked)  # B, su hijo marcado
+        elif case.startswith("born-"):
+            _unreadable_proc(proc, 202, 600)
+        elif case == "reused":
+            (other / "environ").write_bytes(marked)  # el número de uno ya leído lo tiene ahora uno marcado
+        else:
+            shutil.rmtree(other)  # muere un marcado
+
+    def second() -> None:
+        if case == "born-unreadable":
+            (proc / "202" / "environ").chmod(0o600)
+            (proc / "202" / "environ").write_bytes(marked)
+
+    waits = _on_wait(monkeypatch, first, second)
+    listings, glob = [], Path.glob
+
+    def counting(path: Path, pattern: str):
+        if path == proc:
+            listings.append(pattern)
+        return glob(path, pattern)
+
+    monkeypatch.setattr(Path, "glob", counting)
+    if case == "born-never-readable":
+        with pytest.raises(agent.Uncountable, match="ilegibles"):
+            agent.count_processes(run)
+        assert len(listings) == 21 and len(waits) == 20
+        return
+    assert agent.count_processes(run) == (0 if case == "dies" else 1)
+    assert len(waits) == (2 if case == "born-unreadable" else 1)
 
 
 NOT_INT = "la respuesta no es un entero >= 0"

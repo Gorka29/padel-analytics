@@ -332,7 +332,7 @@ def _unreadable(denied: list[tuple[Path, str, int | None]], helper: int) -> str:
             f"(nombres: {', '.join(sorted(names))}; {'; '.join(details)})")
 
 
-REREADS, REREAD_S = 20, 0.1  # 21 lecturas como mucho y unos 2 s, dentro de `COUNT_TIMEOUT_S`
+REREADS, REREAD_S = 20, 0.1  # 21 pasadas como mucho y 2 s de espera, dentro de `COUNT_TIMEOUT_S`
 
 
 def _scan(entries, want: bytes, helper: int) -> tuple[int, list[tuple[Path, str, int | None]]]:
@@ -356,26 +356,24 @@ def count_processes(run: Path) -> int:
     """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con la ejecución `run`.
 
     A diferencia de `_marked`, un proceso propio que no se deja leer y puede ser de la medida es un error: no puede
-    contar como ausente. Antes se relee un número fijo de veces, porque un proceso que está terminando deja de poder
-    leerse un instante antes de desaparecer.
+    contar como ausente. Si una pasada encuentra alguno, se repite entera (listar y leer), un número fijo de veces:
+    sólo vale el número de una pasada sin ilegibles, y sin ninguna es un error. No se releen sólo los ilegibles porque
+    el que desaparece puede haber dejado hijos que no estaban en la lista.
     """
     if not PROC.is_dir():
         raise Uncountable("no hay /proc")
     helper = _helper_start(run)
     want = f"{RUN_VAR}={run.name}".encode()
-    entries = list(PROC.glob("[0-9]*"))
-    if str(os.getpid()) not in {e.name for e in entries}:  # vacío o sin poder listarse: un 0 no querría decir nada
-        raise Uncountable("/proc no lista el propio proceso")
-    found, denied = _scan(entries, want, helper)
-    for _ in range(REREADS):  # sólo los ilegibles: los ya contados no se cuentan dos veces
+    for attempt in range(REREADS + 1):
+        if attempt:
+            time.sleep(REREAD_S)
+        entries = list(PROC.glob("[0-9]*"))  # desde cero: de la pasada anterior no se arrastra nada
+        if str(os.getpid()) not in {e.name for e in entries}:  # vacío o sin poder listarse: un 0 no diría nada
+            raise Uncountable("/proc no lista el propio proceso")
+        found, denied = _scan(entries, want, helper)
         if not denied:
-            break
-        time.sleep(REREAD_S)
-        more, denied = _scan([entry for entry, _, _ in denied], want, helper)
-        found += more
-    if denied:
-        raise Uncountable(_unreadable(denied, helper))
-    return found
+            return found
+    raise Uncountable(_unreadable(denied, helper))
 
 
 # --- ayudante de Linux ------------------------------------------------------------------------------------
