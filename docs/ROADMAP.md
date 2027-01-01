@@ -1138,11 +1138,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el repo.
   **Hecha (2026-12-29).** (a)–(g) cumplidos con datos sintéticos; cifras en `docs/progress/T-310.md`. Con ganador sólo
   3/10 partidos en distancia y 2/10 en ataque (partido entero: 1/10 y 1/10): casi siempre sale «parecido».
-  **Pendiente de alta (2027-01-01, petición del usuario en el chat): T-321 — Táctica en el informe de jugadores: zonas
-  respecto a la red y «la cuerda» entre compañeros, en el JSON, el Markdown y el reproductor web** (deps: T-025, T-308,
-  T-310). Épica: F1 (SCRUM-7). CPU pura, sin etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. El
-  usuario pidió «añade la tarea de la táctica al backlog». Sin casilla porque le falta la clave de Jira, que se crea con
-  su visto bueno; el ID es provisional hasta entonces. Fuera del sprint: meterla y ordenarla lo decide el PO.
+- [ ] T-321 — Táctica en el informe de jugadores: zonas respecto a la red y «la cuerda» entre compañeros, en el JSON, el Markdown y el reproductor web (deps: T-025, T-308, T-310)
+  **Alta (2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-203. Épica: F1 (SCRUM-7). CPU pura, sin
+  etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. El usuario pidió «añade la tarea de la táctica al
+  backlog» y, a «¿Creo la T-321 en Jira y abro el PR?», respondió «Créala y abre el PR», «sin meterla en el sprint». La
+  escribió la sesión del chat, no el PO: cuándo entra en un sprint lo decide el PO.
   - **Origen.** T-025 calcula estas métricas en `padel.analytics.tactics`, pero dejó fuera enseñarlas («meter estas cifras
     en el informe sería tarea nueva»). Hoy sólo usan el módulo `tests/test_tactics.py` y
     `scripts/experiments/tactics_eval.py`. Se vio al comparar el proyecto con el vídeo del curso de CVZone, que las enseña
@@ -1162,7 +1162,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - Los campos nuevos suben la versión menor del esquema. T-314 también cambia el informe: se integra la segunda que
     llegue. El TL enmienda en el diseño los invariantes «Informe de partido» y «Reproductor web del informe» en lo que
     cambie.
-  - **Criterio propuesto,** a cerrar en el alta. «Partidos» = 0–9 de `build_match(preserve=True)` a 25 fps con las
+  - **Criterio** (el PO puede ajustarlo antes del diseño). «Partidos» = 0–9 de `build_match(preserve=True)` a 25 fps con las
     posiciones de la verdad y sus puntos como marcas. La verdad la calcula el test aparte, sin llamar al código que prueba.
     (a) **Cifras correctas.** En los partidos, el tiempo por zona y por estado de la cuerda y la separación media, los del
     partido entero y los de juego, son iguales a los de la verdad (≤ 1e-6 s y ≤ 1e-6 m). Lo que pasa entre dos puntos no
