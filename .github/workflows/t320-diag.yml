@@ -40,7 +40,11 @@ jobs:
             -p no:cacheprovider --tb=line --durations=1 --junitxml="$RUNNER_TEMP/reposo.xml" || echo "pytest salió con $?"
       - name: 2000 con carga
         run: |
-          for i in 1 2 3 4; do python scripts/experiments/t320_repeat.py churn & done
+          churns=()
+          for i in 1 2 3 4; do
+            python scripts/experiments/t320_repeat.py churn &
+            churns+=("$!")
+          done
           # la suite del agente en bucle, sin el test medido ni los que dejan zombis a propósito (t320)
           setsid bash -c 'while true; do
               pytest tests/test_pc3080_cpu.py -k "not reference_and_count_against_the_real_proc and not t320" \
@@ -51,10 +55,24 @@ jobs:
           sleep 5
           pytest "$TARGET" -n 4 -p t320_repeat --t320-repeat 2000 -o pythonpath=scripts/experiments \
             -p no:cacheprovider --tb=line --durations=1 --junitxml="$RUNNER_TEMP/carga.xml" || echo "pytest salió con $?"
+          # sin carga, «0 fallos» no diría nada: los 4 `churn` y la suite en bucle tienen que seguir vivos, y la suite
+          # haber acabado al menos una vuelta con tests pasados
+          alive() { state=$(ps -o stat= -p "$1" || true); [ -n "$state" ] && [ "${state#Z}" = "$state" ]; }
+          living=0
+          for pid in "${churns[@]}"; do
+            if alive "$pid"; then living=$((living + 1)); fi
+          done
+          rounds=$(grep -cE '[0-9]+ passed' "$RUNNER_TEMP/carga.log" || true)
+          loop=muerto
+          if alive "$load"; then loop=vivo; fi
+          echo "carga al acabar: $living de 4 churn vivos, bucle $loop, $rounds vueltas con tests pasados"
           kill -- "-$load" || echo "la carga ya no estaba"
-          kill $(jobs -p) 2>/dev/null || true
-          echo "vueltas de carga acabadas: $(grep -c 'vuelta de carga acabada' "$RUNNER_TEMP/carga.log")"
-          grep -E "passed|failed" "$RUNNER_TEMP/carga.log" | tail -n 5
+          kill "${churns[@]}" 2>/dev/null || true
+          grep -E "passed|failed|rror" "$RUNNER_TEMP/carga.log" | tail -n 5 || true
+          if [ "$living" -ne 4 ] || [ "$loop" != vivo ] || [ "$rounds" -lt 1 ]; then
+            echo "::error::NO VÁLIDO: las repeticiones no han tenido la carga completa"
+            exit 1
+          fi
       - name: Resumen
         if: always()
         # los fallos de `antes` no ponen el job en rojo; no ejecutar nada, sí

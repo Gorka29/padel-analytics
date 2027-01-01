@@ -1354,6 +1354,7 @@ def test_t320_sc4_a_zombie_nobody_reaps_is_still_an_error(tmp_path, monkeypatch)
     run.mkdir()
     agent._note_linux(run)
     monkeypatch.setattr(agent, "REREAD_S", 0)
+    monkeypatch.setattr(agent, "DETAILED", 10**6)  # con otros ilegibles delante, el zombi no queda en «y N más»
     child = _zombie()
     try:
         with pytest.raises(agent.Uncountable) as caught:

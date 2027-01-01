@@ -35,6 +35,7 @@ def comm(pid: int | str) -> str:
 class Samples:
     def __init__(self, since: int):
         self.since, self.rounds = since, 0
+        self.command = 0  # la orden lanzada: si termina durante `look`, es un zombi del propio muestreador
         self.seen: set = set()
         self.open: dict = {}  # (pid, arranque) -> episodio ilegible en curso
         self.closed: list = []
@@ -51,7 +52,7 @@ class Samples:
         alive = set()
         for entry in PROC.glob("[0-9]*"):
             try:
-                if int(entry.name) == os.getpid() or entry.stat().st_uid != os.getuid():
+                if int(entry.name) in (os.getpid(), self.command) or entry.stat().st_uid != os.getuid():
                     continue
                 _state, parent, _flags, start = stat(entry)
                 if start < self.since:
@@ -118,6 +119,8 @@ def main(argv: list[str]) -> int:
     else:
         print("muestreador: sin /proc, NO SE MUESTREA NADA")
     proc = subprocess.Popen(argv[1:])
+    if samples:
+        samples.command = proc.pid
     while proc.poll() is None:
         if samples:
             samples.look()
