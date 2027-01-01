@@ -109,9 +109,10 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   al otro se le pierda algún fotograma suelto. Un cambio visto sin duda conserva los nombres. Sin lados claros, «no se sabe» y nada cambia. Lo que la ropa asegura no se toca: la corrección que
   lo contradiga se descarta entera y se anota. Lo que el usuario indique a mano manda sobre la suposición. Cada decisión
   queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
-  posiciones, cajas y `side_changes` salen coherentes. Desde T-318 (ADR-049), hasta 20 minutos, un cambio cuyo cruce se
-  vio entero tras un tramo de `SWITCH_S` netos o más no se atribuye a una duda que quede a `SEEN_COST_S` segundos de evidencia
-  o más; en vídeos más largos, los nombres no cambian en una duda con el mismo lado antes y después.
+  posiciones, cajas y `side_changes` salen coherentes. Desde T-318 (ADR-049), **sólo en vídeos de 20 minutos o menos**
+  (`SHORT_MAX_S`, duración total con el último periodo incluido), un cambio cuyo cruce se vio entero tras un tramo de `SWITCH_S` netos o más
+  no se atribuye a una duda que quede a `SEEN_COST_S` segundos de evidencia o más. En los de más de 20, decisiones y salida son las de
+  antes de T-318 y un cambio visto con una duda cerca aún se puede corregir en falso; eso se declara.
   No se ofrece en `padel analyze` hasta que el informe avise de cada
   corrección supuesta y se pueda indicar un cambio a mano; entonces, apagada por defecto, y encenderla la decide el usuario.
   Tampoco se ofrece mientras SC15 (a) de `docs/designs/T-312.md` siga incumplido (una referencia aprendida con los nombres
@@ -119,7 +120,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   600–619 están gastadas: nadie las vuelve a ejecutar y no prueban ningún cambio de la regla, que necesita otra reserva. El
   partido real nunca ajusta nada. La reserva de T-315, 8200–8219, está gastada (QA la
   midió una vez, el 2026-12-31): criterio (a) INCUMPLIDO en (d1) con un 5 % de detecciones perdidas y 2 px, 3 de 35 parejas
-  (máximo 2), aceptado por el usuario; se arregla en T-318. Nadie la vuelve a ejecutar ni prueba ningún cambio de la regla. —
+  (máximo 2), aceptado por el usuario; lo arregla T-318, hasta 20 minutos. Nadie la vuelve a ejecutar ni prueba ningún cambio de la regla. —
   `src/padel/tracking/sides.py`; T-312, T-315, ADR-044, ADR-047. —
   Violación: corregir un tramo con un extremo a la vista, callar por un comienzo dudoso sin anotarlo o anotarlo como «no se sabe», tomar cualquier hueco por duda, un corte que no sea anterior a su fin, una corrección sin anotar o presentada como segura, cambiar un
   nombre asegurado por la ropa, tocar a la otra pareja, leer puntos, `sure` o `sim_truth`, umbrales en fotogramas, ofrecer la

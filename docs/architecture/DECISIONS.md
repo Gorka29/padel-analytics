@@ -1131,22 +1131,23 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 
 ## ADR-049 — Un cambio de lado cuyo cruce se vio no se atribuye a una duda lejana (T-318)
 
-- **Estado:** aceptada (diseño T-318, 2026-12-31); en vigor cuando T-318 llegue a `main`. Enmienda ADR-044 (a qué duda se atribuye
-  un cambio) y ADR-048 (T-317: qué dudas valen en vídeos de más de 20 minutos).
+- **Estado:** aceptada (diseño T-318, rehecho el 2027-01-01); en vigor cuando T-318 llegue a `main`. Enmienda ADR-044 (a qué duda se
+  atribuye un cambio) sólo en vídeos de 20 minutos o menos.
 - **Contexto:** ADR-044 atribuye un cambio de estado a la duda más barata a ≤ 14 s de evidencia, se viera o no el cruce. Con un 5 % de
   detecciones perdidas hay dudas cerca de casi todo: un cambio de lado real y visto se toma por un error y la pareja queda mal hasta
   el final (3 de 35 parejas en la reserva de T-315, 4 de 133 en desarrollo).
 - **Decisión:**
   - Hasta 20 minutos, la duda elegida se descarta si cuesta ≥ 5 s, el tramo anterior tiene ≥ `SWITCH_S` netos y el cruce se vio entero, sin
     saltos. El cambio queda como visto y conserva los nombres. `DOUBT_TOL_S` no cambia.
-  - En vídeos más largos, los nombres sólo pueden cambiar en una duda con evidencia de signo contrario a un lado y a otro.
-- **Alternativas descartadas (medidas en el diseño):** bajar `DOUBT_TOL_S`; mirar sólo si el cruce se vio; usar el filtro de los largos en los
-  cortos.
+  - En vídeos de más de 20 minutos ese paso no se ejecuta: decisiones y salida son las de antes. La duración es la del informe
+    (último instante menos el primero, más un periodo).
+- **Alternativas descartadas (medidas en el diseño):** bajar `DOUBT_TOL_S`; mirar sólo si el cruce se vio, sin coste mínimo.
 - **Consecuencias:**
+  - El fallo sigue en los vídeos de más de 20 minutos, y el mismo juego puede decidirse distinto en uno de 19 y en uno de 21.
   - Un error de nombres a ≥ 5 s de su duda y con un cruce visible cerca deja de corregirse, y a veces se anota en falso como `real`.
   - Una duda a < 5 s de un cambio visto, o que lo tapa, se sigue corrigiendo en falso.
-- **Cómo revertirla:** quitar las dos condiciones; no cambia ningún contrato.
-- **Evidencia:** M1–M8 de `docs/designs/T-318.md`, sólo simulación, con un prototipo y las semillas con las que se eligió la regla.
+- **Cómo revertirla:** quitar ese paso; no cambia ningún contrato.
+- **Evidencia:** M1–M7 de `docs/designs/T-318.md`, sólo simulación, con un prototipo y las semillas con las que se eligió la regla.
 
 ## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
 
