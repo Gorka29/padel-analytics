@@ -99,6 +99,17 @@ def collect(run: hl.Runner, cfg: dict, offline: bool) -> dict:
     return facts
 
 
+def assemble(facts: dict, allow: str, parked: str, cfg: dict) -> dict:
+    """De los `facts` ya recogidos y los valores de `--allow` y `--parked` al JSON final de la foto (sin E/S)."""
+    facts["allow"] = [x for x in allow.split(",") if x]
+    facts["parked"] = sorted({x for x in parked.split(",") if hl.TASK_RE.match(x)})
+    roadmap = [{**t, "tags": set(t["tags"])} for t in facts["roadmap"]]
+    facts["extendable"] = hl.extend_candidates({**facts, "roadmap": roadmap})
+    acts = hl.decide({**facts, "roadmap": roadmap}, cfg)
+    return {"facts": facts, "actions": acts, "suggested": hl.suggested(acts),
+            "limits": cfg["sprint"] | {"mergeAuto": cfg["merge"]["auto"], "mergeMaxPerRun": cfg["merge"]["maxPerRun"]}}
+
+
 @hl.main_guard
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -108,15 +119,7 @@ def main():
     ap.add_argument("--offline", action="store_true", help="no consultar GitHub")
     a = ap.parse_args()
     cfg = hl.load_config()
-    facts = collect(hl.Runner(), cfg, a.offline)
-    facts["allow"] = [x for x in a.allow.split(",") if x]
-    facts["parked"] = sorted({x for x in a.parked.split(",") if hl.TASK_RE.match(x)})
-    roadmap = [{**t, "tags": set(t["tags"])} for t in facts["roadmap"]]
-    facts["extendable"] = hl.extend_candidates({**facts, "roadmap": roadmap})
-    acts = hl.decide({**facts, "roadmap": roadmap}, cfg)
-    hl.print_json({"facts": facts, "actions": acts, "suggested": hl.suggested(acts),
-                   "limits": cfg["sprint"] | {"mergeAuto": cfg["merge"]["auto"],
-                                              "mergeMaxPerRun": cfg["merge"]["maxPerRun"]}})
+    hl.print_json(assemble(collect(hl.Runner(), cfg, a.offline), a.allow, a.parked, cfg))
 
 
 if __name__ == "__main__":

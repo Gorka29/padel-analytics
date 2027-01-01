@@ -205,21 +205,22 @@ def global_fingerprint(snapshot: dict, refs: str) -> str:
     return _sha([keep, refs])
 
 
-def item_fingerprints(facts: dict, branch_shas: dict[str, str]) -> dict[str, str]:
+def item_fingerprints(facts: dict, branch_shas: dict[str, str], extra=()) -> dict[str, str]:
     """Huella por tarea (o `PR-<n>`): su PR, su entrada del ROADMAP, el estado de sus dependencias, su diseño
     y el SHA de su rama.
 
     De la entrada entran estado, título, dependencias y etiquetas: un groom que la reescribe cambia la huella.
     El estado de cada dependencia también, para que una tarea apartada por esperarla vuelva al reparto cuando
-    la dependencia cambia. Hay una entrada por cada tarea del sprint y por cada PR; cambiar el PR de una
-    tarea no toca las demás.
+    la dependencia cambia. Hay una entrada por cada tarea del sprint, por cada PR y por cada clave de `extra`
+    (que añade claves que calcular, no contenido); cambiar el PR de una tarea no toca las demás.
     """
     prs = facts.get("prs") or []
     roadmap = {t.get("id"): t for t in facts.get("roadmap", [])}
     designs = facts.get("designs") or {}
     keys = list((facts.get("sprint") or {}).get("tasks") or [])
     keys += [task_key(p["number"], prs) for p in prs]
-    keys += list(facts.get("extendable") or [])  # candidatas de la fila 22c: una apartada vuelve si cambia
+    keys += list(facts.get("extendable") or [])  # candidatas de la fila 22c (las apartadas no están: van en `extra`)
+    keys += list(extra)
     out: dict[str, str] = {}
     for k in dict.fromkeys(keys):
         pr_facts = [{f: p.get(f) for f in _PR_FP_FIELDS} for p in prs if task_key(p["number"], prs) == k]
@@ -239,6 +240,17 @@ def human_prs(facts: dict) -> list[tuple[int, str, str]]:
 def parked_tasks(st: DispatchState) -> list[str]:
     """Claves `T-XXX` apartadas, ordenadas (las `fila-N` y `PR-N` no son tareas del ROADMAP)."""
     return sorted(k for k in st.parked if re.fullmatch(r"T-\d+", k))
+
+
+def changed_parked(st: DispatchState, facts: dict, item_fps: dict[str, str]) -> list[str]:
+    """Tareas apartadas, sin PR abierto, cuya huella de hoy se conoce y es distinta de la guardada (T-322).
+
+    Una huella guardada vacía no se compara. Las que tienen PR se comparan cuando una fila las ofrece (`assign`):
+    su huella lleva campos como `mergeable`, que cambian solos tras cada merge.
+    """
+    with_pr = {p.get("task") for p in facts.get("prs") or []}
+    return [k for k in parked_tasks(st)
+            if k not in with_pr and st.parked[k] and item_fps.get(k, st.parked[k]) != st.parked[k]]
 
 
 def blocked_report(facts: dict, parked: list[str]) -> list[str]:
