@@ -368,6 +368,10 @@ def count_processes(run: Path) -> int:
     medida es un error: no puede contar como ausente. Si una pasada encuentra alguno, se repite entera (listar y
     leer), un número fijo de veces: sólo vale el número de una pasada sin ilegibles, y sin ninguna es un error. No se
     releen sólo los ilegibles porque el que desaparece puede haber dejado hijos que no estaban en la lista.
+
+    Cuenta los procesos que llevan la marca en el momento de leerlos. Uno lanzado por un proceso sin la marca puede no
+    verse hasta que termina su `exec`. En una medida no ocurre: la referencia se escribe con el ayudante ya marcado, y
+    todo desciende de él.
     """
     if not PROC.is_dir():
         raise Uncountable("no hay /proc")
