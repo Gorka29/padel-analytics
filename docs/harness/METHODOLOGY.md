@@ -201,8 +201,9 @@ Alternativa en paralelo a `dev_loop.sh`: reparte pasos de `/sprint next --item X
     suelta en la primera vuelta (foto y reparto) que ve el cambio y la lanza en la siguiente, si la foto la pide
     (volver al reparto no es lanzarse: con `#hold` recién puesto vuelve, pero no se ofrece). La vuelta que suelta no
     lanza las barreras 22b y 22c. Aparcado, la ve en su siguiente comprobación (`PARK_SLEEP`). Con PR, la compara
-    cuando una fila la ofrece (así un `mergeable` que pasa a `UNKNOWN` tras un merge y vuelve no gasta sesiones). Con
-    el freno del merge o la pausa por límite puestos, espera como el resto.
+    sólo cuando una fila la ofrece: un `mergeable` que pasa a `UNKNOWN` tras un merge y vuelve no gasta sesiones
+    mientras ninguna fila ofrezca ese PR en `UNKNOWN`; si alguna lo ofrece entonces, la huella cuenta como cambiada
+    y vuelve al reparto. Con el freno del merge o la pausa por límite puestos, espera como el resto.
   - *Qué entra en la huella.* De su PR: cabeza, etiquetas, checks, `mergeable`, veredicto, `QA-PASS`/`QA-FAIL` y
     `HUMAN-DECISION`. De su entrada del ROADMAP: estado, título, dependencias y etiquetas, más el estado de cada
     dependencia. El estado de su diseño y el SHA de su rama `task/T-XXX-*`. El **cuerpo** de la tarea en el ROADMAP

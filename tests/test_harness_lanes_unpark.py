@@ -168,17 +168,55 @@ def test_t322_sc4_failed_photo_releases_nothing(tmp_path):
     assert photos[-1]["parked"] == f"{A},{B}"
 
 
+def _breakable_git(tmp_path: Path, flag: Path) -> None:
+    """`git` primero en el PATH: mientras exista `flag`, sólo falla la lectura de las ramas de tarea."""
+    wrapper = tmp_path / "bin" / "git"
+    wrapper.write_text(f'#!/bin/sh\nif [ -e "{flag}" ]; then\n  case "$*" in\n'
+                       f'    *"%(refname:short) %(objectname) refs/heads/task/"*) echo roto >&2; exit 128;;\n'
+                       f'  esac\nfi\nexec "{shutil.which("git")}" "$@"\n')
+    wrapper.chmod(0o755)
+
+
+def test_t322_git_broken_for_stall_rounds_resumes_when_it_recovers(tmp_path):
+    """Aparcado sólo porque git no lee las ramas: al recuperarse, sin más cambios, reanuda y lanza lo listo."""
+    flag = tmp_path / "git-roto"
+    flag.touch()
+    world = {"facts": _facts([A]), "when": {"blocked": True}, "then": {"2": {"unflag": str(flag)}}, "stop_after": 6}
+    repo, env = _world_rig(tmp_path, {A: [_ok("21", A, sleep_s=0.5)] * 10}, world, branches=(A,), STALL_ROUNDS="2")
+    _breakable_git(tmp_path, flag)
+    p = _run(repo, env)
+    log = _lanes_log(repo)
+    assert p.returncode == 0, p.stdout + p.stderr
+    photos = _photos(tmp_path)
+    assert all(ph["launches"] == [] for ph in photos[:_mark(photos) + 3]), log
+    assert _calls_of(tmp_path, A), f"no reanuda al recuperarse git\n{log}"
+    assert log.count("Reanudo:") == 1, log  # ni un falso «Reanudo» mientras git seguía roto y aparcado
+    assert log.index("APARCADO") < log.index("Reanudo:") < log.index(" lanza "), log
+
+
+def test_t322_git_breaking_while_parked_releases_and_launches_nothing(tmp_path):
+    flag = tmp_path / "git-roto"
+    world = {"facts": _facts([B]), "when": {"parked": [B], "blocked": True},
+             "then": {"0": {"flag": str(flag)}, "3": {"unflag": str(flag)}}, "stop_after": 8}
+    repo, env = _world_rig(tmp_path, {B: _blocked(B, 3)}, world, branches=(B,), STALL_ROUNDS="2")
+    _breakable_git(tmp_path, flag)
+    p = _run(repo, env)
+    log = _lanes_log(repo)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert log.count("] foto fallida: git no pudo leer las ramas (128) roto") == 3, log
+    assert log.count("Reanudo:") == 2, log  # al romperse y al recuperarse, como con una foto fallida
+    assert len(_calls(tmp_path)) == 2, log
+    assert _released(log) == []
+    assert _photos(tmp_path)[-1]["parked"] == B
+
+
 def test_t322_sc4_git_failing_to_read_branches_releases_nothing(tmp_path):
     flag = tmp_path / "git-roto"
     scenario = {A: _blocked(A, 3), B: _blocked(B, 3)}
     world = {"facts": _facts([A, B]), "when": {"parked": [A, B]},
              "then": {"0": {"flag": str(flag)}, "3": {"unflag": str(flag)}}, "stop_after": 7}
     repo, env = _world_rig(tmp_path, scenario, world)
-    wrapper = tmp_path / "bin" / "git"  # primero en el PATH: sólo falla la lectura de las ramas de tarea
-    wrapper.write_text(f'#!/bin/sh\nif [ -e "{flag}" ]; then\n  case "$*" in\n'
-                       f'    *"%(refname:short) %(objectname) refs/heads/task/"*) echo roto >&2; exit 128;;\n'
-                       f'  esac\nfi\nexec "{shutil.which("git")}" "$@"\n')
-    wrapper.chmod(0o755)
+    _breakable_git(tmp_path, flag)
     p = _run(repo, env)
     log = _lanes_log(repo)
     assert p.returncode == 0, p.stdout + p.stderr

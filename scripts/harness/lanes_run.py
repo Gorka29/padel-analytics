@@ -185,6 +185,7 @@ class Dispatcher:
         self.last_result: dict[str, str] = {}
         self.human_notified: set[tuple[int, str]] = set()  # (PR, cabeza) ya avisados por `needs-human`
         self.last_snap_error: str | None = None
+        self.shas: dict[str, str] | None = None  # ramas de tarea leídas con la última foto buena
         self.last_facts: dict = {}  # `facts` de la última foto buena (para `BLOCKED.md`)
         self.merge_pending = False
         self.hold_since: float | None = None  # desde cuándo espera el CI de la base tras el merge
@@ -293,7 +294,12 @@ class Dispatcher:
         return cmd + (["--parked", ",".join(parked)] if parked else [])
 
     def take_snapshot(self) -> tuple[dict | None, str]:
-        """(foto o None, huella global). Una foto fallida tiene su propia huella, estable mientras falle."""
+        """(foto o None, huella global). Una foto fallida tiene su propia huella, estable mientras falle.
+
+        No poder leer las ramas de tarea (`shas`) es también una foto fallida: así, al recuperarse git, la huella
+        cambia y un repartidor aparcado por ese fallo reanuda.
+        """
+        self.shas = None
         refs = self.git_out("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes")
         if self.k.snapshot_cmd:
             cmd, shell = self.k.snapshot_cmd, True
@@ -308,6 +314,10 @@ class Dispatcher:
             core.validate_snapshot(snap)  # basura (p. ej. una acción sin `items`) = foto fallida
         except (OSError, subprocess.SubprocessError, ValueError, TypeError) as e:
             self.last_snap_error = str(e) or type(e).__name__
+            self.log(f"foto fallida: {self.last_snap_error}")
+            return None, "snapshot-error\n" + refs
+        self.shas = self.branch_shas()
+        if self.shas is None:
             self.log(f"foto fallida: {self.last_snap_error}")
             return None, "snapshot-error\n" + refs
         self.last_snap_error = None
@@ -632,7 +642,8 @@ class Dispatcher:
         """Pasos de paso, apartadas, frenos y asignación de una foto. Devuelve si lanzó algo o soltó una apartada."""
         if snap is None:
             return False
-        shas = self.branch_shas()
+        # Las que leyó `take_snapshot` con esta foto: una sola lectura por vuelta.
+        shas = self.shas if self.shas is not None else self.branch_shas()
         if shas is None:  # como una foto fallida: ni soltar, ni apartar, ni lanzar
             self.log(f"foto fallida: {self.last_snap_error}")
             return False
