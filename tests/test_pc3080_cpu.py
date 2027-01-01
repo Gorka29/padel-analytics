@@ -1191,6 +1191,77 @@ def test_sc23_reference_and_count_against_the_real_proc(tmp_path, capsys):
     assert agent.count_processes(run) == 0
 
 
+# --- T-320: el error dice qué proceso no se dejó leer -----------------------------------------------------
+
+
+def _full_stat(entry: Path, ticks: int, state: str = "S", flags: int = 0) -> None:
+    """Como `_stat`, con el estado (campo 3) y los indicadores del núcleo (campo 9)."""
+    (entry / "stat").write_text(f"1 (x) {state} {'0 ' * 5}{flags} {'0 ' * 12}{ticks} 0\n")
+
+
+def _why(run: Path) -> str:
+    with pytest.raises(agent.Uncountable) as caught:
+        agent.count_processes(run)
+    return str(caught.value)
+
+
+def test_t320_sc5_the_error_says_errno_start_and_whether_it_is_still_there(tmp_path, monkeypatch):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    bad = _unreadable_proc(proc, 201, 500, "programa")
+    head = "entornos ilegibles de procesos no anteriores al ayudante: 1 (nombres: otro; EACCES, "
+    assert _why(run) == head + "arrancó en el mismo tic, sigue: estado S)"
+    _full_stat(bad, 1312, "Z")
+    assert _why(run) == head + "arrancó 812 tics después, sigue: estado Z)"
+    _full_stat(bad, 1312, "R", flags=0x404)  # con la marca de salida
+    assert _why(run) == head + "arrancó 812 tics después, sigue: estado R saliendo)"
+    (bad / "stat").write_text("basura")
+    assert _why(run) == head + "arranque desconocido, no se pudo releer)"
+    _full_stat(bad, 1312)
+    (bad / "stat").chmod(0)
+    assert _why(run) == head + "arranque desconocido, no se pudo releer)"
+    (bad / "stat").chmod(0o600)
+
+    message = agent._unreadable
+    after = {"gone": lambda: (bad / "stat").unlink(), "reused": lambda: _full_stat(bad, 9999)}
+    for change in after.values():  # cambia entre la lectura que falló y el mensaje
+        _full_stat(bad, 1312)
+        monkeypatch.setattr(agent, "_unreadable", lambda *a, change=change: (change(), message(*a))[1])
+        assert _why(run) == head + "arrancó 812 tics después, ya no existe)"
+
+
+def test_t320_sc6_the_error_never_says_anything_private_and_fits(tmp_path, monkeypatch, capsys):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    run = run.rename(tmp_path / "20260101T000000-0000abcd")  # `count` sólo acepta identificadores de ejecución
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    secrets =["programa de Ana", "/home/ana/priv", "CLAVE=hunter2", str(tmp_path)]
+    names = ["programa de Ana", "ana-secreta", "/home/ana/priv", "CLAVE=hunter2", "otro de Ana"]
+    pids = range(48213, 48218)
+    for pid, name in zip(pids, names, strict=True):
+        entry = _fake_proc(proc, pid, b"CLAVE=hunter2\0HOME=/home/ana/priv\0")
+        (entry / "environ").chmod(0)
+        (entry / "comm").write_text(name + "\n")
+        _stat(entry, 900, name)
+    assert agent.main(["count", str(run)]) == 3
+    shown = capsys.readouterr().err.strip()
+    assert shown.startswith("count: ") and ": 5 (nombres: otro; " in shown and shown.endswith("; y 3 más)"), shown
+    assert shown.count("EACCES") == 2, shown
+    for private in [*secrets, "Ana", "hunter2", *map(str, pids)]:
+        assert private not in shown, shown
+
+    # El peor caso de longitud: todos los nombres del sistema, los estados más largos y muchos tics.
+    for number, name in enumerate(agent.SYSTEM_NAMES, start=48300):
+        _unreadable_proc(proc, number, 900, name)
+    for entry in proc.glob("48*"):
+        _full_stat(entry, 99_999_999, "Z", flags=agent.PF_EXITING)
+    assert agent.main(["count", str(run)]) == 3
+    shown = capsys.readouterr().err.strip()
+    assert all(name in shown for name in agent.SYSTEM_NAMES) and "otro" in shown, shown
+    assert shown.count("sigue: estado Z saliendo") == 2, shown
+    assert len(shown) <= 300, (len(shown), shown)
+    assert agent._wsl_noise(shown.encode(), run, str(tmp_path)) == shown
+
+
 NOT_INT = "la respuesta no es un entero >= 0"
 
 

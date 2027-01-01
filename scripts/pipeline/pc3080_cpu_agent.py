@@ -15,6 +15,7 @@ Acciones (`python pc3080_cpu_agent.py ACCIÓN job.json`), con `job.json` en la c
 
 from __future__ import annotations
 
+import errno
 import getpass
 import hashlib
 import json
@@ -234,12 +235,17 @@ class Uncountable(Exception):
 SYSTEM_NAMES = ("(sd-pam)", "systemd", "init", "dbus-daemon", "ssh-agent", "gpg-agent")
 
 
-def _starttime(entry: Path) -> int:
-    """Tics desde el arranque del núcleo (campo 22 de `stat`, que se deja leer aunque el entorno no)."""
+def _stat_fields(entry: Path) -> list[str]:
+    """Los campos de `stat` desde el 3 (el estado). Se deja leer aunque el entorno no."""
     _, closed, fields = (entry / "stat").read_text().rpartition(")")  # el nombre puede llevar espacios y paréntesis
     if not closed:
         raise ValueError("stat")
-    return int(fields.split()[19])
+    return fields.split()
+
+
+def _starttime(entry: Path) -> int:
+    """Tics desde el arranque del núcleo (campo 22 de `stat`)."""
+    return int(_stat_fields(entry)[19])
 
 
 def _boot() -> dict:
@@ -271,26 +277,59 @@ def _helper_start(run: Path) -> int:
     return note["helper"]
 
 
-def _may_be_of_the_measure(entry: Path, helper: int) -> bool:
-    """Un proceso ilegible sólo se ignora si es anterior al ayudante: la medida entera es él o desciende de él."""
+def _may_be_of_the_measure(entry: Path, helper: int) -> tuple[bool, int | None]:
+    """Un proceso ilegible sólo se ignora si es anterior al ayudante: la medida entera es él o desciende de él.
+
+    Devuelve además su arranque, o None si no se pudo leer.
+    """
     try:
-        return _starttime(entry) >= helper
+        started = _starttime(entry)
     except (FileNotFoundError, ProcessLookupError):  # ya no existe
-        return False
+        return False, None
     except (OSError, ValueError, IndexError):
-        return True
+        return True, None
+    return started >= helper, started
 
 
-def _unreadable(entries: list[Path]) -> str:
-    names = set()
-    for entry in entries:
+PF_EXITING = 0x4  # indicador del núcleo (campo 9 de `stat`): el proceso está saliendo
+DETAILED = 2  # con más, el mensaje no cabe en los 300 caracteres de `_wsl_noise`
+
+
+def _now(entry: Path, started: int | None) -> str:
+    """Qué es del proceso ilegible al escribir el mensaje."""
+    try:
+        fields = _stat_fields(entry)
+        if started is not None and int(fields[19]) != started:  # el número lo tiene ya otro proceso
+            return "ya no existe"
+        state, exiting = fields[0], int(fields[6]) & PF_EXITING
+    except (FileNotFoundError, ProcessLookupError):
+        return "ya no existe"
+    except (OSError, ValueError, IndexError):
+        return "no se pudo releer"
+    return f"sigue: estado {state[:1]}" + (" saliendo" if exiting else "")
+
+
+def _unreadable(denied: list[tuple[Path, str, int | None]], helper: int) -> str:
+    """Motivo con palabras fijas: sin números de proceso, rutas, entornos ni nombres fuera de `SYSTEM_NAMES`."""
+    names, details = set(), []
+    for entry, error, started in denied:
         try:
             name = (entry / "comm").read_text().strip()
         except OSError:
             name = ""
         names.add(name if name in SYSTEM_NAMES else "otro")
-    return (f"entornos ilegibles de procesos no anteriores al ayudante: {len(entries)} "
-            f"(nombres: {', '.join(sorted(names))})")
+        if len(details) < DETAILED:
+            if started is None:
+                since = "arranque desconocido"
+            elif started == helper:
+                since = "arrancó en el mismo tic"
+            else:
+                since = f"arrancó {started - helper} tics después"
+            details.append(f"{error}, {since}, {_now(entry, started)}")
+    if len(denied) > DETAILED:
+        details.append(f"y {len(denied) - DETAILED} más")
+    return (f"entornos ilegibles de procesos no anteriores al ayudante: {len(denied)} "
+            f"(nombres: {', '.join(sorted(names))}; {'; '.join(details)})")
 
 
 def count_processes(run: Path) -> int:
@@ -312,13 +351,17 @@ def count_processes(run: Path) -> int:
             found += want in (entry / "environ").read_bytes().split(b"\0")
         except (FileNotFoundError, ProcessLookupError):  # desapareció durante la lectura
             continue
-        except OSError:
-            denied.append(entry)
+        except OSError as e:
+            denied.append((entry, errno.errorcode.get(e.errno, "error sin errno")))  # nunca `str(e)`: lleva la ruta
     if not own:  # vacío o sin poder listarse: un 0 no querría decir nada
         raise Uncountable("/proc no lista el propio proceso")
-    denied = [e for e in denied if _may_be_of_the_measure(e, helper)]
-    if denied:
-        raise Uncountable(_unreadable(denied))
+    later = []
+    for entry, error in denied:
+        may, started = _may_be_of_the_measure(entry, helper)
+        if may:
+            later.append((entry, error, started))
+    if later:
+        raise Uncountable(_unreadable(later, helper))
     return found
 
 
