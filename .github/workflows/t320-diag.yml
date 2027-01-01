@@ -9,11 +9,6 @@ permissions:
 
 env:
   TARGET: tests/test_pc3080_cpu.py::test_sc23_reference_and_count_against_the_real_proc
-  AGENT: scripts/pipeline/pc3080_cpu_agent.py
-  # commit de la tarea 1: sólo el diagnóstico, sin relecturas
-  ANTES: 244b36ed1c97e66276aa143f321638b95f1b1034
-  # pasada entera, sin la regla del entorno vacío
-  INTERMEDIO: 08fde4d52148ee217dd3f95bd0c060ffdaba9524
 
 jobs:
   bucle:
@@ -23,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.13"]
-        agente: [antes, intermedio, despues]
+        agente: [despues]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -32,54 +27,33 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
-      - name: Agente de antes
-        if: matrix.agente == 'antes'
-        run: git show "$ANTES:$AGENT" > "$AGENT"
-      - name: Agente intermedio
-        if: matrix.agente == 'intermedio'
-        run: git show "$INTERMEDIO:$AGENT" > "$AGENT"
       - name: 50 en reposo
-        if: matrix.agente != 'intermedio'
         run: |
           uname -r
           pytest "$TARGET" -n 0 -p t320_repeat --t320-repeat 50 -o pythonpath=scripts/experiments \
             -p no:cacheprovider --tb=line --durations=1 --junitxml="$RUNNER_TEMP/reposo.xml" || echo "pytest salió con $?"
       - name: 2000 con la carga que decide
-        if: matrix.agente != 'intermedio'
         run: |
           python scripts/experiments/t320_repeat.py load --pause 0.01 --allow-failures --log "$RUNNER_TEMP/decide.log" -- \
             pytest "$TARGET" -n 4 -p t320_repeat --t320-repeat 2000 -o pythonpath=scripts/experiments \
             -p no:cacheprovider --tb=line --durations=1 --junitxml="$RUNNER_TEMP/decide.xml"
       - name: 2000 con la carga extrema
-        if: ${{ !cancelled() && matrix.agente != 'antes' }}
+        if: ${{ !cancelled() }}
         run: |
           python scripts/experiments/t320_repeat.py load --pause 0 --allow-failures --log "$RUNNER_TEMP/extrema.log" -- \
             pytest "$TARGET" -n 4 -p t320_repeat --t320-repeat 2000 -o pythonpath=scripts/experiments \
             -p no:cacheprovider --tb=line --durations=1 --junitxml="$RUNNER_TEMP/extrema.xml"
       - name: Resumen
         if: always()
-        # los fallos de `antes` y de `intermedio` no ponen el job en rojo; no ejecutar nada, sí
         run: |
           rc=0
           report() {
             echo "agente ${{ matrix.agente }}, $1:"
             python scripts/experiments/t320_repeat.py report "$RUNNER_TEMP/$1.xml" "${@:2}" || rc=1
           }
-          case "${{ matrix.agente }}" in
-            antes)
-              report reposo --expected 50
-              report decide --expected 2000 --need-h1 20
-              ;;
-            intermedio)
-              report extrema --expected 2000 --passes
-              ;;
-            despues)
-              report reposo --expected 50 --passes --fail-on-failure
-              report decide --expected 2000 --passes --fail-on-failure
-              report extrema --expected 2000 --passes --max-uncountable 5
-              ;;
-            *) echo "variante desconocida"; rc=1 ;;
-          esac
+          report reposo --expected 50 --passes --fail-on-failure
+          report decide --expected 2000 --passes --fail-on-failure
+          report extrema --expected 2000 --passes --max-uncountable 5
           exit $rc
 
   exec:
@@ -98,111 +72,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - name: El entorno de un proceso recién lanzado, con la carga extrema
+        # el sondeo sale con 1 si no se cumplen SC20, SC21 o SC22, o si faltan lanzamientos
         run: |
           uname -r
           python scripts/experiments/t320_repeat.py load --pause 0 --log "$RUNNER_TEMP/carga.log" -- \
             python scripts/experiments/t320_probe.py exec 5000
-
-  trozo:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.13"]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
-      # T-304: la descarga de ffmpeg ha llegado a tardar 12 min; los .deb se guardan por imagen del runner
-      - name: Clave de la caché de ffmpeg
-        id: ffmpeg-key
-        run: echo "key=ffmpeg-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/ffmpeg-debs
-          key: ${{ steps.ffmpeg-key.outputs.key }}
-      - name: Instalar ffmpeg
-        run: |
-          set -euo pipefail
-          debs="$HOME/ffmpeg-debs"
-          if ! command -v ffmpeg >/dev/null; then
-            # desde la caché sólo con `dpkg`, que no descarga nada: con `apt-get install` de esos .deb se han
-            # vuelto a bajar los 66 MB (20 min a 54 kB/s)
-            if ! { compgen -G "$debs/*.deb" >/dev/null && sudo dpkg -i "$debs"/*.deb; }; then
-              sudo rm -rf "$debs"
-              mkdir -p "$debs/partial"
-              apt=(apt-get -y --no-install-recommends --fix-broken -o Dir::Cache::archives="$debs" -o APT::Keep-Downloaded-Packages=true)
-              # sólo la descarga lleva tope (3 × 210 s como mucho): cortar una instalación dejaría dpkg a medias
-              ok=""
-              for attempt in 1 2 3; do
-                if sudo timeout -k 10 60 apt-get update && sudo timeout -k 10 150 "${apt[@]}" --download-only install ffmpeg; then
-                  ok=1
-                  break
-                fi
-                echo "::warning::intento $attempt de descargar ffmpeg fallido o cortado"
-              done
-              if [ -z "$ok" ]; then
-                sudo rm -rf "$debs"
-                echo "::error::no se pudo descargar ffmpeg"
-                exit 1
-              fi
-              sudo "${apt[@]}" --no-download install ffmpeg
-              sudo rm -rf "$debs/partial" "$debs/lock"
-            fi
-          fi
-          ffmpeg -version
-      - name: Tests del commit que falló y agente de `antes`
-        # con los tests de la cabeza cambiaría la composición del trozo, y SC1 y SC4 dejan zombis a propósito
-        run: |
-          git show 5f94680fb8987e4e3445984ee3bbe2cd93c858ed:tests/test_pc3080_cpu.py > tests/test_pc3080_cpu.py
-          git show "$ANTES:$AGENT" > "$AGENT"
-      - name: Trozo 2/5 con el muestreador
-        run: |
-          uname -r
-          PADEL_SHARD=2/5 python scripts/experiments/t320_probe.py -- \
-            pytest -m "not gpu and not e2e" -n 4 --tb=line --junitxml="$RUNNER_TEMP/trozo.xml"
-      - name: Resumen
-        if: always()
-        run: |
-          python scripts/experiments/t320_repeat.py report "$RUNNER_TEMP/trozo.xml" --expected 1 --no-other-failures
-
-  control:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.13"]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
-      - name: SC1 y SC2 con el agente de 2bb35bd
-        run: |
-          git show "2bb35bd3c70657dd236fb387219b03e289faa12b:$AGENT" > "$AGENT"
-          pytest tests/test_pc3080_cpu.py -k "t320_sc1_ or t320_sc2_" --tb=short \
-            --junitxml="$RUNNER_TEMP/control.xml" || echo "pytest salió con $?"
-      - name: Tienen que fallar por Uncountable
-        run: |
-          python scripts/experiments/t320_repeat.py report "$RUNNER_TEMP/control.xml" \
-            --only test_t320_sc --expected 4 --all-fail-with Uncountable
-      - name: SC14 y SC15 con el agente de 08fde4d
-        if: ${{ !cancelled() }}
-        run: |
-          git show "$INTERMEDIO:$AGENT" > "$AGENT"
-          pytest tests/test_pc3080_cpu.py -k "t320_sc14_ or t320_sc15_" --tb=short \
-            --junitxml="$RUNNER_TEMP/control-vacio.xml" || echo "pytest salió con $?"
-      - name: Tienen que fallar los siete
-        if: ${{ !cancelled() }}
-        run: |
-          python scripts/experiments/t320_repeat.py report "$RUNNER_TEMP/control-vacio.xml" \
-            --only test_t320_sc --expected 7 --all-fail

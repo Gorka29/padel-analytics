@@ -365,9 +365,9 @@ def count_processes(run: Path) -> int:
     """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con la ejecución `run`.
 
     A diferencia de `_marked`, un proceso propio que no se deja leer (o cuyo entorno se lee vacío) y puede ser de la
-    medida es un error: no puede contar como ausente. Si una pasada encuentra alguno, se repite entera (listar y leer), un número fijo de veces:
-    sólo vale el número de una pasada sin ilegibles, y sin ninguna es un error. No se releen sólo los ilegibles porque
-    el que desaparece puede haber dejado hijos que no estaban en la lista.
+    medida es un error: no puede contar como ausente. Si una pasada encuentra alguno, se repite entera (listar y
+    leer), un número fijo de veces: sólo vale el número de una pasada sin ilegibles, y sin ninguna es un error. No se
+    releen sólo los ilegibles porque el que desaparece puede haber dejado hijos que no estaban en la lista.
     """
     if not PROC.is_dir():
         raise Uncountable("no hay /proc")
