@@ -3147,22 +3147,28 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     conservar el cerrojo hasta que acabe.
   Si hace falta una clave nueva en `configs/remote.env`, que nadie lee, el diseño dice cuál y la añade el usuario.
   **Fuera:** instalar o actualizar el Linux, GPU, vídeo, cola de medidas, reanudar, repartir entre Mac y PC y lanzar sola a una hora.
-  **Pendiente de alta (PO, 2027-01-01): T-320.** Va sin casilla porque le falta la clave de Jira, que necesita el visto bueno del
-  usuario (`test_real_map_matches_roadmap` exige una por tarea). **Prioridad alta:** puede tumbar el CI de cualquier PR. Con la
-  clave, el PO la mete en el sprint activo; puede ir en paralelo con las demás.
-  - **T-320 — Estabilizar `test_sc23_reference_and_count_against_the_real_proc` (fallo intermitente en CI)** (deps: T-319). Sin
+- [x] T-320 — Estabilizar `test_sc23_reference_and_count_against_the_real_proc` (fallo intermitente en CI) (deps: T-319)
+    **Alta (PO, 2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-202. Épica: F0 (SCRUM-6). A «¿Creo la T-320
+    en Jira y le pido al Product Owner que la meta en el sprint?» respondió «si dale». El orden y los criterios son del PO. Sin
     etiquetas: CPU, sin el PC ni datos reales.
-    Hecho observado (2027-01-01, PR #312, run 53082625764, trozo `suite (3.11, 2/5)`, 4 procesos de pytest-xdist): único fallo
-    (1 failed, 1425 passed, 3 skipped), en la última línea del test, `assert agent.count_processes(run) == 0`, con `Uncountable:
-    entornos ilegibles de procesos no anteriores al ayudante: 1 (nombres: otro)`. El PR sólo cambiaba este fichero; el mismo test
-    pasó en 3.13 en ese run, y los runs 53079117680 (cabeza anterior) y 53075309760 (`main` en 2bb35bd) están en verde.
-    Hipótesis **sin verificar**: el test lee el `/proc` real, y otro proceso del mismo usuario arrancado después de la referencia
-    (p. ej. de otro proceso de xdist) no dejaba leer su entorno en ese instante. El mensaje no da ni el error ni el proceso.
-    Criterio:
+    **Orden: la primera de las abiertas del sprint 28.** `main` está en rojo por este test y, mientras siga así, sólo puede entrar
+    un PR `fix/` (fila 2 de `/sprint`): desbloquea todos los merges. Por eso el alta viaja en el PR del arreglo, rama `fix/T-320-…`.
+    **Hechos observados (2027-01-01).** Dos fallos, los dos con 1 failed, 1425 passed, 3 skipped y el mismo mensaje: `Uncountable:
+    entornos ilegibles de procesos no anteriores al ayudante: 1 (nombres: otro)`. Ninguno de los dos PR tocaba código:
+    - PR #312, run 53082625764, `suite (3.11, 2/5)`, 4 procesos de pytest-xdist: en la última línea del test, el recuento que
+      espera 0 con el proceso marcado ya muerto. El mismo test pasó en 3.13 en ese run; los runs 53079117680 (cabeza anterior) y
+      53075309760 (`main` en 2bb35bd) están en verde.
+    - `main` en 5f94680 (merge del PR #313), run 53099381069, `suite (3.13, 2/5)`: en el recuento anterior, el que espera 1 con el
+      proceso marcado recién lanzado. Así que pasa en las dos versiones de Python y en los dos recuentos.
+    **Hipótesis sin verificar:** el test lee el `/proc` real, y otro proceso del mismo usuario arrancado después de la referencia
+    (p. ej. de otro proceso de xdist) no dejaba leer su entorno en ese instante. En el segundo fallo podría ser también el propio
+    proceso marcado, recién lanzado. El mensaje no da ni el error ni el proceso.
+    **Criterio.**
     (a) **Causa** explicada en `docs/progress/T-320.md` con evidencia: qué clase de proceso era, el `errno`, su arranque respecto a
-    la referencia y si seguía vivo al releerlo. El diario dice también si puede pasar con una medida real o sólo en el test. Si no
-    se reproduce en ≥ 400 ejecuciones en Linux con 4 procesos de xdist y otros procesos cortos naciendo y muriendo, se escribe
-    «no reproducido» con la orden, la tarea queda `[~]` y vuelve al PO: no se da por arreglada.
+    la referencia y si seguía vivo al releerlo. Explica los dos fallos, o dice cuál queda sin explicar. El diario dice también si
+    puede pasar con una medida real o sólo en el test. Si no se reproduce en ≥ 400 ejecuciones en Linux con 4 procesos de xdist y
+    otros procesos cortos naciendo y muriendo, se escribe «no reproducido» con la orden, la tarea queda `[~]` y vuelve al PO: no
+    se da por arreglada (ver «Si no se reproduce»).
     (b) **Reproducción determinista:** un test del gate fuerza esa condición sin depender de la carga, falla con el código o la
     fijación de 2bb35bd (control negativo en el diario) y pasa con el arreglo. El arreglo va donde esté la causa: el código o la
     fijación del test.
@@ -3172,10 +3178,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     ilegible, es error.
     (d) **El test se queda.** Sigue contando sobre el `/proc` real de Linux con un proceso marcado de verdad: 1 mientras vive y 0
     tras matarlo. Ningún test `test_sc23_*` se borra ni pierde aserciones; sin `skip`, `xfail` ni reintentos en los tests.
-    (e) 50/50 en reposo y 50/50 con la carga de (a), en Linux, con órdenes y salida en el diario. En macOS no cuentan: el test
-    termina antes por no haber `/proc`. Dónde se ejecuta lo decide el TL, sin ampliar la lista cerrada de T-319.
+    (e) 50/50 en reposo y 50/50 con la carga de (a), en Linux, con órdenes y salida en el diario. Con carga son más de 50 si (a)
+    necesitó más para reproducirlo: al menos las mismas. En macOS no cuentan: el test termina antes por no haber `/proc`. Dónde
+    se ejecuta lo decide el TL, sin ampliar la lista cerrada de T-319.
     (f) Los mensajes siguen sin nombres, rutas ni entornos privados. Gate verde y CI del PR en verde en `test (3.11)` y
-    `test (3.13)`.
+    `test (3.13)`. Si este test falla en el CI del PR, no se relanza hasta que salga verde: es evidencia para (a).
+    **Si no se reproduce (decisión del PO, 2027-01-01).** Para no dejar `main` bloqueado sin salida, el mismo PR `fix/` puede
+    entrar con la tarea en `[~]` y **sólo diagnóstico**: cuando falle, el error dice el `errno`, si el proceso arrancó antes o
+    después de la referencia y si seguía vivo al releerlo. Cumple (c), (d) y (f), un test comprueba ese mensaje, y no cambia cuándo
+    hay error ni qué número sale. El PR y el diario dicen que el fallo **no está arreglado** y puede volver. (a), (b) y (e) siguen
+    pendientes, y el siguiente fallo en CI da la evidencia. Un verde de `main` tras ese merge no cierra la tarea.
 - [ ] T-134 — B-01: detección de jugadores en PadelVic main (RF-DETR S/M frente a YOLO11/26) (deps: T-130, T-131, T-207, T-272) #gpu #human
   Se mide en `pc3080` (ADR-032, 2026-12-17); antes dependía de T-162 (RunPod).
   **Primer paso (PO, 2026-12-18, decisión del usuario al cerrar T-272):** el congelado de `PV-main@v1` (sale de

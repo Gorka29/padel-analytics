@@ -1065,6 +1065,7 @@ def _count_dirs(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     proc.mkdir()
     run.mkdir()
     monkeypatch.setattr(agent, "PROC", proc)
+    monkeypatch.setattr(agent, "REREAD_S", 0, raising=False)  # sin esperas entre relecturas (T-320)
     _fake_boot(proc, run)
     for send in ("kill", "killpg"):  # `count` es sólo lectura: ninguna señal
         monkeypatch.setattr(agent.os, send, lambda *a, send=send: pytest.fail(f"count envió una señal: {send}{a}"))
@@ -1181,14 +1182,297 @@ def test_sc23_reference_and_count_against_the_real_proc(tmp_path, capsys):
         return
     note = json.loads((run / "linux.json").read_text())
     assert note["boot_id"] and type(note["init"]) is int and note["helper"] >= note["init"]
-    nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; time.sleep(60)"],
-                           env={**os.environ, agent.RUN_VAR: run.name})
+    nap = subprocess.Popen([sys.executable, "-S", "-c", "import time; print('ya', flush=True); time.sleep(60)"],
+                           env={**os.environ, agent.RUN_VAR: run.name}, stdout=subprocess.PIPE)
     try:
+        assert nap.stdout.readline() == b"ya\n"  # en marcha: su `exec` ha terminado y su entorno ya es el suyo (T-320)
         assert agent.count_processes(run) == 1 and nap.poll() is None
     finally:
         nap.kill()
         nap.wait()
+        nap.stdout.close()
     assert agent.count_processes(run) == 0
+
+
+# --- T-320: el error dice qué proceso no se dejó leer -----------------------------------------------------
+
+
+def _full_stat(entry: Path, ticks: int, state: str = "S", flags: int = 0) -> None:
+    """Como `_stat`, con el estado (campo 3) y los indicadores del núcleo (campo 9)."""
+    (entry / "stat").write_text(f"1 (x) {state} {'0 ' * 5}{flags} {'0 ' * 12}{ticks} 0\n")
+
+
+def _why(run: Path) -> str:
+    with pytest.raises(agent.Uncountable) as caught:
+        agent.count_processes(run)
+    return str(caught.value)
+
+
+def test_t320_sc5_the_error_says_errno_start_and_whether_it_is_still_there(tmp_path, monkeypatch):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    bad = _unreadable_proc(proc, 201, 500, "programa")
+    head = "entornos ilegibles de procesos no anteriores al ayudante: 1 (nombres: otro; EACCES, "
+    assert _why(run) == head + "arrancó en el mismo tic, sigue: estado S)"
+    _full_stat(bad, 1312, "Z")
+    assert _why(run) == head + "arrancó 812 tics después, sigue: estado Z)"
+    _full_stat(bad, 1312, "R", flags=0x404)  # con la marca de salida
+    assert _why(run) == head + "arrancó 812 tics después, sigue: estado R saliendo)"
+    (bad / "stat").write_text("basura")
+    assert _why(run) == head + "arranque desconocido, no se pudo releer)"
+    _full_stat(bad, 1312)
+    (bad / "stat").chmod(0)
+    assert _why(run) == head + "arranque desconocido, no se pudo releer)"
+    (bad / "stat").chmod(0o600)
+
+    message = agent._unreadable
+    after = {"gone": lambda: (bad / "stat").unlink(), "reused": lambda: _full_stat(bad, 9999)}
+    for change in after.values():  # cambia entre la lectura que falló y el mensaje
+        _full_stat(bad, 1312)
+        monkeypatch.setattr(agent, "_unreadable", lambda *a, change=change: (change(), message(*a))[1])
+        assert _why(run) == head + "arrancó 812 tics después, ya no existe)"
+
+
+def test_t320_sc6_the_error_never_says_anything_private_and_fits(tmp_path, monkeypatch, capsys):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    run = run.rename(tmp_path / "20260101T000000-0000abcd")  # `count` sólo acepta identificadores de ejecución
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    secrets =["programa de Ana", "/home/ana/priv", "CLAVE=hunter2", str(tmp_path)]
+    names = ["programa de Ana", "ana-secreta", "/home/ana/priv", "CLAVE=hunter2", "otro de Ana"]
+    pids = range(48213, 48218)
+    for pid, name in zip(pids, names, strict=True):
+        entry = _fake_proc(proc, pid, b"CLAVE=hunter2\0HOME=/home/ana/priv\0")
+        (entry / "environ").chmod(0)
+        (entry / "comm").write_text(name + "\n")
+        _stat(entry, 900, name)
+    assert agent.main(["count", str(run)]) == 3
+    shown = capsys.readouterr().err.strip()
+    assert shown.startswith("count: ") and ": 5 (nombres: otro; " in shown and shown.endswith("; y 3 más)"), shown
+    assert shown.count("EACCES") == 2, shown
+    for private in [*secrets, "Ana", "hunter2", *map(str, pids)]:
+        assert private not in shown, shown
+
+    # El peor caso de longitud: todos los nombres del sistema, los estados más largos y muchos tics.
+    for number, name in enumerate(agent.SYSTEM_NAMES, start=48300):
+        _unreadable_proc(proc, number, 900, name)
+    for entry in proc.glob("48*"):
+        _full_stat(entry, 99_999_999, "Z", flags=agent.PF_EXITING)
+    assert agent.main(["count", str(run)]) == 3
+    shown = capsys.readouterr().err.strip()
+    assert all(name in shown for name in agent.SYSTEM_NAMES) and "otro" in shown, shown
+    assert shown.count("sigue: estado Z saliendo") == 2, shown
+    assert len(shown) <= 300, (len(shown), shown)
+    assert agent._wsl_noise(shown.encode(), run, str(tmp_path)) == shown
+
+
+# --- T-320: releer los ilegibles un número fijo de veces ---------------------------------------------------
+
+
+def _on_wait(monkeypatch, *actions) -> list[float]:
+    """La espera n de `count_processes` ejecuta `actions[n - 1]`; las demás esperan de verdad. Devuelve las pedidas."""
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) > 100:  # relecturas sin tope
+            pytest.fail("count relee sin límite")
+        if len(waits) <= len(actions):
+            actions[len(waits) - 1]()
+        else:
+            time.sleep(seconds)
+
+    monkeypatch.setattr(agent, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+    return waits
+
+
+def _zombie() -> subprocess.Popen:
+    """Un hijo que termina sin que nadie lo recoja: estado `Z` y entorno que no se deja leer. Sólo con `/proc`."""
+    child = subprocess.Popen([sys.executable, "-S", "-c", "pass"])
+    proc = Path(f"/proc/{child.pid}")
+    _wait(lambda: (proc / "stat").read_text().rpartition(")")[2].split()[0] == "Z")
+    with pytest.raises(PermissionError):  # la condición que se quiere forzar (EACCES)
+        (proc / "environ").read_bytes()
+    return child
+
+
+def test_t320_sc1_a_zombie_that_gets_reaped_is_reread(tmp_path, monkeypatch):
+    if not Path("/proc/self/environ").exists():  # sin `/proc` (macOS) no hay nada que forzar
+        return
+    run = tmp_path / "20260101T000000-320a0001"
+    run.mkdir()
+    agent._note_linux(run)
+    child = _zombie()
+    try:
+        waits = _on_wait(monkeypatch, child.wait)
+        assert agent.count_processes(run) == 0 and waits
+    finally:
+        child.wait()
+
+
+@pytest.mark.parametrize(("change", "counted"), [("gone", 1), ("marked", 2), ("unmarked", 1)])
+def test_t320_sc2_an_unreadable_process_is_resolved_by_rereading(tmp_path, monkeypatch, change, counted):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    _fake_proc(proc, 101, b"PADEL_CPU_RUN=rid\0")  # marcado y legible: no se cuenta dos veces
+    bad = _unreadable_proc(proc, 201, 600)
+
+    def resolve() -> None:
+        if change == "gone":
+            shutil.rmtree(bad)
+            return
+        (bad / "environ").chmod(0o600)
+        (bad / "environ").write_bytes(b"PADEL_CPU_RUN=rid\0" if change == "marked" else b"A=1\0")  # vacío sería ilegible
+
+    waits = _on_wait(monkeypatch, resolve)
+    assert agent.count_processes(run) == counted and len(waits) == 1
+
+
+@pytest.mark.parametrize(("state", "comm"), [("S", "systemd"), ("Z", "systemd"), ("S", "otro-programa"),
+                                             ("Z", "otro-programa")])
+def test_t320_sc3_still_unreadable_is_an_error_after_a_fixed_number_of_reads(tmp_path, monkeypatch, state, comm):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    bad = _unreadable_proc(proc, 201, 600, comm)
+    _full_stat(bad, 600, state)
+    waits = _on_wait(monkeypatch, lambda: None)
+    reads, read_bytes = [], Path.read_bytes
+
+    def counting(path: Path) -> bytes:
+        if path == bad / "environ":
+            reads.append(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counting)
+    with pytest.raises(agent.Uncountable, match=f"estado {state}"):
+        agent.count_processes(run)
+    assert len(reads) == agent.REREADS + 1 == 21 and len(waits) == agent.REREADS
+
+
+def test_t320_sc4_a_zombie_nobody_reaps_is_still_an_error(tmp_path, monkeypatch):
+    if not Path("/proc/self/environ").exists():
+        return
+    run = tmp_path / "20260101T000000-320a0004"
+    run.mkdir()
+    agent._note_linux(run)
+    monkeypatch.setattr(agent, "REREAD_S", 0)
+    monkeypatch.setattr(agent, "DETAILED", 10**6)  # con otros ilegibles delante, el zombi no queda en «y N más»
+    child = _zombie()
+    try:
+        with pytest.raises(agent.Uncountable) as caught:
+            agent.count_processes(run)
+        assert "EACCES" in str(caught.value) and "estado Z" in str(caught.value), str(caught.value)
+    finally:
+        child.wait()
+
+
+def _count_listings(monkeypatch, proc: Path) -> list[str]:
+    """Anota cada vez que se lista `proc`."""
+    listings, glob = [], Path.glob
+
+    def counting(path: Path, pattern: str):
+        if path == proc:
+            listings.append(pattern)
+        return glob(path, pattern)
+
+    monkeypatch.setattr(Path, "glob", counting)
+    return listings
+
+
+@pytest.mark.parametrize("case", ["born", "born-unreadable", "born-never-readable", "reused", "dies"])
+def test_t320_sc13_after_an_unreadable_process_the_whole_pass_is_repeated(tmp_path, monkeypatch, case):
+    """Entre pasadas nacen, mueren y cambian de número procesos: sólo vale lo que se ve en la última."""
+    marked = b"PADEL_CPU_RUN=rid\0"
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    other = _fake_proc(proc, 101, marked if case == "dies" else b"A=1\0")
+    zombie = _unreadable_proc(proc, 201, 600)  # A: posterior al ayudante y en estado `Z`
+    _full_stat(zombie, 600, "Z")
+
+    def first() -> None:
+        shutil.rmtree(zombie)  # A desaparece
+        if case == "born":
+            _fake_proc(proc, 202, marked)  # B, su hijo marcado
+        elif case.startswith("born-"):
+            _unreadable_proc(proc, 202, 600)
+        elif case == "reused":
+            (other / "environ").write_bytes(marked)  # el número de uno ya leído lo tiene ahora uno marcado
+        else:
+            shutil.rmtree(other)  # muere un marcado
+
+    def second() -> None:
+        if case == "born-unreadable":
+            (proc / "202" / "environ").chmod(0o600)
+            (proc / "202" / "environ").write_bytes(marked)
+
+    waits = _on_wait(monkeypatch, first, second)
+    listings = _count_listings(monkeypatch, proc)
+    if case == "born-never-readable":
+        with pytest.raises(agent.Uncountable, match="ilegibles"):
+            agent.count_processes(run)
+        assert len(listings) == 21 and len(waits) == 20
+        return
+    assert agent.count_processes(run) == (0 if case == "dies" else 1)
+    assert len(waits) == (2 if case == "born-unreadable" else 1)
+
+
+# --- T-320: un entorno vacío no es una lectura válida -----------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["marked", "unmarked", "gone", "later", "same-tick", "no-stat"])
+def test_t320_sc14_an_empty_environ_is_not_a_valid_read(tmp_path, monkeypatch, case):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    empty = _fake_proc(proc, 201, b"")
+    (empty / "comm").write_text("programa\n")
+    _stat(empty, 500 if case == "same-tick" else 600)
+    if case == "no-stat":
+        (empty / "stat").chmod(0)
+
+    def first() -> None:
+        if case == "gone":
+            shutil.rmtree(empty)
+        elif case in ("marked", "unmarked"):
+            (empty / "environ").write_bytes(b"PADEL_CPU_RUN=rid\0" if case == "marked" else b"A=1\0")
+
+    waits = _on_wait(monkeypatch, first)
+    listings = _count_listings(monkeypatch, proc)
+    if case in ("marked", "unmarked", "gone"):
+        assert agent.count_processes(run) == (1 if case == "marked" else 0) and len(waits) == 1
+        return
+    why = _why(run)
+    assert "ilegibles" in why and ": 1 (nombres: otro; vacío, " in why, why
+    assert len(listings) == 21 and len(waits) == 20
+
+
+def test_t320_sc15_a_real_process_with_an_empty_environ_is_an_error(tmp_path, monkeypatch):
+    if not Path("/proc/self/environ").exists():  # sin `/proc` (macOS) no hay nada que forzar
+        return
+    run = tmp_path / "20260101T000000-320a000f"
+    run.mkdir()
+    agent._note_linux(run)
+    monkeypatch.setattr(agent, "REREAD_S", 0)  # mientras viva es un vacío para los demás procesos de la suite
+    monkeypatch.setattr(agent, "DETAILED", 10**6)
+    child = subprocess.Popen(["sleep", "60"], env={})  # no Python, que puede necesitar `LD_LIBRARY_PATH`
+    try:
+        proc = Path(f"/proc/{child.pid}")
+        _wait(lambda: (proc / "stat").read_text().rpartition(")")[2].split()[0] == "S")
+        assert (proc / "environ").read_bytes() == b""  # la condición que se quiere forzar
+        with pytest.raises(agent.Uncountable, match="vacío"):
+            agent.count_processes(run)
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.parametrize("counted", [1, 0])
+def test_t320_sc16_an_empty_environ_older_than_the_helper_is_ignored(tmp_path, monkeypatch, counted):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    _stat(_fake_proc(proc, 201, b""), 499)
+    if counted:
+        _fake_proc(proc, 101, b"PADEL_CPU_RUN=rid\0")
+    waits = _on_wait(monkeypatch)
+    assert agent.count_processes(run) == counted and not waits
 
 
 NOT_INT = "la respuesta no es un entero >= 0"
