@@ -1138,6 +1138,53 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el repo.
   **Hecha (2026-12-29).** (a)–(g) cumplidos con datos sintéticos; cifras en `docs/progress/T-310.md`. Con ganador sólo
   3/10 partidos en distancia y 2/10 en ataque (partido entero: 1/10 y 1/10): casi siempre sale «parecido».
+- [ ] T-321 — Táctica en el informe de jugadores: zonas respecto a la red y «la cuerda» entre compañeros, en el JSON, el Markdown y el reproductor web (deps: T-025, T-308, T-310)
+  **Alta (2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-203. Épica: F1 (SCRUM-7). CPU pura, sin
+  etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. El usuario pidió «añade la tarea de la táctica al
+  backlog» y, a «¿Creo la T-321 en Jira y abro el PR?», respondió «Créala y abre el PR», «sin meterla en el sprint». La
+  escribió la sesión del chat, no el PO: cuándo entra en un sprint lo decide el PO.
+  - **Origen.** T-025 calcula estas métricas en `padel.analytics.tactics`, pero dejó fuera enseñarlas («meter estas cifras
+    en el informe sería tarea nueva»). Hoy sólo usan el módulo `tests/test_tactics.py` y
+    `scripts/experiments/tactics_eval.py`. Se vio al comparar el proyecto con el vídeo del curso de CVZone, que las enseña
+    en su panel (`docs/ANALISIS_CVZONE.md`; sólo la idea, nada de su código).
+  - **Alcance.** Los nombres de campos, los textos y el aspecto los decide el TL.
+    1. **Sólo juego.** `tactical_stats` no admite hoy la máscara de juego que T-308 dio a los otros módulos: se añade, y
+       sin máscara su salida no cambia. El informe trae las cifras del partido entero y las de juego, y la vista principal
+       elige entre ellas con las reglas y los avisos de T-308.
+    2. **Por jugador:** % del tiempo demasiado cerca de la red, en la zona ideal y al fondo (por defecto, límites de 2,25
+       y 5,5 m).
+    3. **Por pareja:** separación lateral media; % del tiempo demasiado juntos, en cuerda y demasiado separados (por
+       defecto, límites de 2,75 y 5,5 m); y % de desplazamientos conjuntos. El ataque / mixto / defensa ya está en el
+       informe (T-014): no se repite.
+    4. **Que no se confunda.** El informe ya da % en red / transición / fondo con otros límites (4 y 7 m de la red,
+       T-012). El TL decide cómo conviven las dos divisiones sin que «fondo» signifique dos cosas en la misma página. Los
+       umbrales usados salen en el informe, y el texto dice que son reglas orientativas de entrenador.
+  - Los campos nuevos suben la versión menor del esquema. T-314 también cambia el informe: se integra la segunda que
+    llegue. El TL enmienda en el diseño los invariantes «Informe de partido» y «Reproductor web del informe» en lo que
+    cambie.
+  - **Criterio** (el PO puede ajustarlo antes del diseño). «Partidos» = 0–9 de `build_match(preserve=True)` a 25 fps con las
+    posiciones de la verdad y sus puntos como marcas. La verdad la calcula el test aparte, sin llamar al código que prueba.
+    (a) **Cifras correctas.** En los partidos, el tiempo por zona y por estado de la cuerda y la separación media, los del
+    partido entero y los de juego, son iguales a los de la verdad (≤ 1e-6 s y ≤ 1e-6 m). Lo que pasa entre dos puntos no
+    suma en las de juego; control: sin quitar las pausas, el test falla.
+    (b) **Desplazamientos conjuntos.** Con máscara, la velocidad lateral no cruza el hueco entre dos puntos. En una
+    trayectoria con tramos conjuntos de duración conocida dentro y fuera de los puntos, sólo cuentan los de dentro, a
+    ±1 fotograma por tramo sin ruido.
+    (c) **Agrega, no recalcula.** Las cifras del JSON son las de `tactical_stats` tal cual, y las de la página y el
+    Markdown son iguales entre sí, con los decimales de `DECIMALS`.
+    (d) **Avisos y datos que faltan.** Con un jugador «Poco fiable», sus zonas y los datos de su pareja salen marcados;
+    con las parejas mezcladas no sale ninguna cifra de cuerda en la vista principal. Un dato ausente sale con su motivo de
+    `missing`, nunca como 0.
+    (e) **Móvil y escritorio** (`e2e`, a 360 × 740, 390 × 844 y 1280 × 800, en claro y en oscuro): siguen en verde las
+    comprobaciones de T-308 (e) y (f) y las de T-310; cada cifra nueva lleva rótulo en español y unidad. El desarrollador
+    deja capturas con datos sintéticos para que el usuario opine.
+    (f) **Nada se pierde.** El informe sin los campos nuevos, sus entradas de `missing` ni la versión es idéntico al de
+    antes. Los informes de versiones anteriores siguen validando y abriéndose, y la página dice qué no traen. 0 peticiones
+    de red y 0 errores de consola.
+  - **Sin medir.** Los umbrales de (a) y (b) son una propuesta: si el TL mide que alguno no es alcanzable, vuelve al PO
+    con la cifra. Con jugadores reales estas métricas no están validadas.
+  - **Fuera:** consejos automáticos («subís poco a la red»), cambiar los límites desde la página, pintar datos encima del
+    vídeo y cualquier métrica de pelota o de golpes.
 - [ ] T-311 — Altura de los jugadores como pista extra para saber quién es quién: medir si distingue a dos personas, antes de usarla en el tracker (deps: T-307) #data
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-193. Épica: F1 (SCRUM-7). CPU pura.
   `#data`: necesita PadelTracker100 (PT100) y el mocap de PadelVic, públicos, que bajan los scripts del repo. El usuario
