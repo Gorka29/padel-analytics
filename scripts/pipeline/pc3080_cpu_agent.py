@@ -332,19 +332,13 @@ def _unreadable(denied: list[tuple[Path, str, int | None]], helper: int) -> str:
             f"(nombres: {', '.join(sorted(names))}; {'; '.join(details)})")
 
 
-def count_processes(run: Path) -> int:
-    """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con la ejecución `run`.
+REREADS, REREAD_S = 20, 0.1  # 21 lecturas como mucho y unos 2 s, dentro de `COUNT_TIMEOUT_S`
 
-    A diferencia de `_marked`, un proceso propio que no se deja leer y puede ser de la medida es un error: no puede
-    contar como ausente.
-    """
-    if not PROC.is_dir():
-        raise Uncountable("no hay /proc")
-    helper = _helper_start(run)
-    want = f"{RUN_VAR}={run.name}".encode()
-    found, own, denied = 0, False, []
-    for entry in PROC.glob("[0-9]*"):
-        own = own or entry.name == str(os.getpid())
+
+def _scan(entries, want: bytes, helper: int) -> tuple[int, list[tuple[Path, str, int | None]]]:
+    """Cuántos de `entries` llevan la marca, y los propios que no se dejan leer y pueden ser de la medida."""
+    found, later = 0, []
+    for entry in entries:
         try:
             if entry.stat().st_uid != os.getuid():
                 continue
@@ -352,16 +346,35 @@ def count_processes(run: Path) -> int:
         except (FileNotFoundError, ProcessLookupError):  # desapareció durante la lectura
             continue
         except OSError as e:
-            denied.append((entry, errno.errorcode.get(e.errno, "error sin errno")))  # nunca `str(e)`: lleva la ruta
-    if not own:  # vacío o sin poder listarse: un 0 no querría decir nada
+            may, started = _may_be_of_the_measure(entry, helper)
+            if may:  # nunca `str(e)`: lleva la ruta
+                later.append((entry, errno.errorcode.get(e.errno, "error sin errno"), started))
+    return found, later
+
+
+def count_processes(run: Path) -> int:
+    """Segunda consulta, sólo lectura (no envía señales): procesos del usuario marcados con la ejecución `run`.
+
+    A diferencia de `_marked`, un proceso propio que no se deja leer y puede ser de la medida es un error: no puede
+    contar como ausente. Antes se relee un número fijo de veces, porque un proceso que está terminando deja de poder
+    leerse un instante antes de desaparecer.
+    """
+    if not PROC.is_dir():
+        raise Uncountable("no hay /proc")
+    helper = _helper_start(run)
+    want = f"{RUN_VAR}={run.name}".encode()
+    entries = list(PROC.glob("[0-9]*"))
+    if str(os.getpid()) not in {e.name for e in entries}:  # vacío o sin poder listarse: un 0 no querría decir nada
         raise Uncountable("/proc no lista el propio proceso")
-    later = []
-    for entry, error in denied:
-        may, started = _may_be_of_the_measure(entry, helper)
-        if may:
-            later.append((entry, error, started))
-    if later:
-        raise Uncountable(_unreadable(later, helper))
+    found, denied = _scan(entries, want, helper)
+    for _ in range(REREADS):  # sólo los ilegibles: los ya contados no se cuentan dos veces
+        if not denied:
+            break
+        time.sleep(REREAD_S)
+        more, denied = _scan([entry for entry, _, _ in denied], want, helper)
+        found += more
+    if denied:
+        raise Uncountable(_unreadable(denied, helper))
     return found
 
 

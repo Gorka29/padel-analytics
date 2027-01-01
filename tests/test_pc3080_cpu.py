@@ -1065,6 +1065,7 @@ def _count_dirs(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     proc.mkdir()
     run.mkdir()
     monkeypatch.setattr(agent, "PROC", proc)
+    monkeypatch.setattr(agent, "REREAD_S", 0, raising=False)  # sin esperas entre relecturas (T-320)
     _fake_boot(proc, run)
     for send in ("kill", "killpg"):  # `count` es sólo lectura: ninguna señal
         monkeypatch.setattr(agent.os, send, lambda *a, send=send: pytest.fail(f"count envió una señal: {send}{a}"))
@@ -1260,6 +1261,106 @@ def test_t320_sc6_the_error_never_says_anything_private_and_fits(tmp_path, monke
     assert shown.count("sigue: estado Z saliendo") == 2, shown
     assert len(shown) <= 300, (len(shown), shown)
     assert agent._wsl_noise(shown.encode(), run, str(tmp_path)) == shown
+
+
+# --- T-320: releer los ilegibles un número fijo de veces ---------------------------------------------------
+
+
+def _on_wait(monkeypatch, first) -> list[float]:
+    """La primera espera de `count_processes` ejecuta `first`; las demás esperan de verdad. Devuelve las pedidas."""
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) > 100:  # relecturas sin tope
+            pytest.fail("count relee sin límite")
+        if len(waits) == 1:
+            first()
+        else:
+            time.sleep(seconds)
+
+    monkeypatch.setattr(agent, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+    return waits
+
+
+def _zombie() -> subprocess.Popen:
+    """Un hijo que termina sin que nadie lo recoja: estado `Z` y entorno que no se deja leer. Sólo con `/proc`."""
+    child = subprocess.Popen([sys.executable, "-S", "-c", "pass"])
+    proc = Path(f"/proc/{child.pid}")
+    _wait(lambda: (proc / "stat").read_text().rpartition(")")[2].split()[0] == "Z")
+    with pytest.raises(PermissionError):  # la condición que se quiere forzar (EACCES)
+        (proc / "environ").read_bytes()
+    return child
+
+
+def test_t320_sc1_a_zombie_that_gets_reaped_is_reread(tmp_path, monkeypatch):
+    if not Path("/proc/self/environ").exists():  # sin `/proc` (macOS) no hay nada que forzar
+        return
+    run = tmp_path / "20260101T000000-320a0001"
+    run.mkdir()
+    agent._note_linux(run)
+    child = _zombie()
+    try:
+        waits = _on_wait(monkeypatch, child.wait)
+        assert agent.count_processes(run) == 0 and waits
+    finally:
+        child.wait()
+
+
+@pytest.mark.parametrize(("change", "counted"), [("gone", 1), ("marked", 2), ("unmarked", 1)])
+def test_t320_sc2_an_unreadable_process_is_resolved_by_rereading(tmp_path, monkeypatch, change, counted):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    _fake_proc(proc, 101, b"PADEL_CPU_RUN=rid\0")  # marcado y legible: no se cuenta dos veces
+    bad = _unreadable_proc(proc, 201, 600)
+
+    def resolve() -> None:
+        if change == "gone":
+            shutil.rmtree(bad)
+            return
+        (bad / "environ").chmod(0o600)
+        if change == "marked":
+            (bad / "environ").write_bytes(b"PADEL_CPU_RUN=rid\0")
+
+    waits = _on_wait(monkeypatch, resolve)
+    assert agent.count_processes(run) == counted and len(waits) == 1
+
+
+@pytest.mark.parametrize(("state", "comm"), [("S", "systemd"), ("Z", "systemd"), ("S", "otro-programa"),
+                                             ("Z", "otro-programa")])
+def test_t320_sc3_still_unreadable_is_an_error_after_a_fixed_number_of_reads(tmp_path, monkeypatch, state, comm):
+    proc, run = _count_dirs(tmp_path, monkeypatch)
+    _fake_proc(proc, os.getpid(), b"A=1\0")
+    bad = _unreadable_proc(proc, 201, 600, comm)
+    _full_stat(bad, 600, state)
+    waits = _on_wait(monkeypatch, lambda: None)
+    reads, read_bytes = [], Path.read_bytes
+
+    def counting(path: Path) -> bytes:
+        if path == bad / "environ":
+            reads.append(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counting)
+    with pytest.raises(agent.Uncountable, match=f"estado {state}"):
+        agent.count_processes(run)
+    assert len(reads) == agent.REREADS + 1 == 21 and len(waits) == agent.REREADS
+
+
+def test_t320_sc4_a_zombie_nobody_reaps_is_still_an_error(tmp_path, monkeypatch):
+    if not Path("/proc/self/environ").exists():
+        return
+    run = tmp_path / "20260101T000000-320a0004"
+    run.mkdir()
+    agent._note_linux(run)
+    monkeypatch.setattr(agent, "REREAD_S", 0)
+    child = _zombie()
+    try:
+        with pytest.raises(agent.Uncountable) as caught:
+            agent.count_processes(run)
+        assert "EACCES" in str(caught.value) and "estado Z" in str(caught.value), str(caught.value)
+    finally:
+        child.wait()
 
 
 NOT_INT = "la respuesta no es un entero >= 0"
