@@ -1563,7 +1563,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   («no se sabe» en 40 de 40, T-317). Con un comienzo cruzado corto o un cambio real temprano la función **deja de corregir**
   errores que la de T-312 corregía. La función sigue sin
   poder usarse (T-314). Cifras en `docs/progress/T-315.md`.
-- [ ] T-317 — Que el lado de cada jugador sirva en partidos de 90 minutos: no dejar de corregir a una pareja todo el partido por unas pocas jugadas cruzadas (deps: T-312, T-315)
+- [ ] T-317 — Que el lado de cada jugador sirva en partidos de 90 minutos: no dejar de corregir a una pareja todo el partido por unas pocas jugadas cruzadas (deps: T-312, T-315) #hold
+  **Apartada (PO, 2027-01-01, decisión del usuario en el chat): `#hold`, y sale de `tasks` del sprint 28.** Se le explicó que el
+  ensayo no cumple y se le preguntó si él y su compañero cambian de lado dentro del partido. Respondió: «Puedes dejar esta tarea
+  apartada y más adelante se coge?». **No ha contestado a los cambios de lado ni ha aprobado bajar ningún umbral,** y no se supone.
+  - **Estado.** Ensayo (semillas 8700–8859) hecho una vez, desde c9edb59: **no cumple.** SC2, *seguidas* (`long_every`): 12 de 40
+    parejas calladas más de un 25 %, tope 6. SC3, *repartidas* (`long_apart`): máximo del 15,18 %, tope 15 %. Lo demás de SC11
+    cumple. La reserva (8400–8419 y 8500–8659) no se ha tocado. Nada de esto está en `main`.
+  - **Dónde está.** Rama local `task/T-317-partidos-largos`, 35785cd, sin PR y sin subir: el código, el diario y el diseño, con la
+    pregunta y las 4 opciones. Las salidas guardadas (tracker, medidas y ensayo) están en `.harness/tmp/t317/` del carril 1.
+    **No se borran** ni la rama ni las salidas.
+  - **Para retomarla** hace falta que el usuario lo diga y conteste dos cosas: si cambian de lado dentro del partido y, si lo hacen,
+    si apuntaría el minuto de cada cambio. Con eso se elige entre las 4 opciones; las que bajan umbrales o cambian el alcance las
+    aprueba él. Sólo el usuario quita `#hold`.
   **Alta (PO, 2026-12-30, decisión del usuario en el chat).** Clave de Jira: SCRUM-199. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas: se mide con `padel.sim`. El usuario dijo que sí a crear la tarea y a que vaya antes de T-314, y añadió que sus
   partidos duran 90 minutos. El alcance, los escenarios y los umbrales de abajo son del PO.
@@ -1827,6 +1839,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315, T-317)
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
     etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR. En `tasks` del sprint 28 desde el 2026-12-31.
+    **Fuera del sprint 28 desde el 2027-01-01 (PO):** espera a T-317, apartada por el usuario. Dependencias y alcance no cambian.
     **Origen.** El usuario aceptó T-315 con un criterio incumplido y aprobó arreglarlo antes de T-314 (ver su ficha). El alcance,
     las semillas y los umbrales de abajo son del PO.
     **Orden.** T-315 → T-317 → T-318 → T-314 → T-313.
@@ -1917,6 +1930,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   dicho al usuario.
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, entre T-312 y T-313. El usuario aprobó crear la tarea; meterla en
   el sprint lo eligió la sesión coordinadora. T-312 y T-315 ya están en `main`; desde el 2026-12-30 espera también a T-317.
+  **Fuera del sprint 28 desde el 2027-01-01 (PO):** espera a T-317, apartada por el usuario. Dependencias y alcance no cambian.
   **Espera también a T-318 (PO, 2026-12-31, aprobado por el usuario en el chat):** T-314 no empieza hasta que T-318 esté en
   `main`.
   **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, ya en `main`). La parte 1
@@ -2078,6 +2092,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-195. Épica: F1 (SCRUM-7). CPU pura,
   sin etiquetas: se mide con `padel.sim`. A «¿Creo en Jira una segunda tarea para que el programa no confunda a una pareja
   con la otra, usando la ropa?» el usuario respondió «si».
+  **Fuera del sprint 28 desde el 2027-01-01 (PO):** espera a T-314 y, con ella, a T-317, apartada por el usuario. Dependencias y
+  alcance no cambian.
   **Orden.** En `tasks` del sprint 28 desde el 2026-12-29, detrás de T-314. El usuario aprobó crear la tarea; meterla en el
   sprint lo eligió la sesión coordinadora. Va después de T-312: tocan la misma revisión de identidades, y con el lado
   estable sólo queda por decidir cuál de las dos parejas es. Espera también a T-314 (y con ella a T-315, que cambia cómo se
