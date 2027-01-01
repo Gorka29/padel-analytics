@@ -1571,8 +1571,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **Por qué.** Callar deja lo que da el tracker; corregir en falso lo empeora. Corregir siempre (opción 2) rompe 14 de 40 en *duda cerca*.
     No cambiar los largos (opción 3) deja que dos jugadas callen a la pareja los 90 minutos, que es lo que esta tarea quita.
   - **Qué baja:**
-    1. (i), *cambio con duda cerca y errores de nombres:* de ≤ 2 de 40 a **sin umbral de aceptación**, con un tope de parada en 0–19. Pasa a ser límite
-       declarado. Rectifica en ese caso la decisión de la segunda ampliación de no dejarlo como límite. Motivo: las reglas probadas
+    1. (i), *cambio con duda cerca y errores de nombres:* de ≤ 2 de 40 a **sin umbral de aceptación**, con un tope de parada en 0–19 (ese tope lo quitó
+       la cuarta respuesta). Pasa a ser límite declarado. Rectifica en ese caso la decisión de la segunda ampliación de no dejarlo como límite. Motivo: las reglas probadas
        empeoran de 4 a 12 de 40, y las que menos, incumplen (b). Las posiciones de un cambio real y las de una jugada con error pueden ser
        las mismas. No está demostrado que no exista otra regla.
     2. (b), máximo del 15 %: **no cuenta a las parejas con más de un 25 % callado,** que siguen limitadas a 2 de 40. Motivo: (b) se contradecía,
@@ -1590,7 +1590,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **Pregunta para el usuario, que no bloquea:** ¿tú y tu compañero cambiáis de lado (revés y derecha) dentro de un partido? No hay respuesta
     en el repo y no se supone ninguna. Si dice que sí, el PO revisa este límite antes de que T-314 se ofrezca; T-317 no lo espera.
   - **No habrá otra rebaja.** Si la regla C no cumple en 0–19 o en el ensayo, el PO elige entre otra regla con estos umbrales y cerrar sin
-    cambiar los largos.
+    cambiar los largos. (Rectificado sólo en el tope de parada de *con errores de nombres*: ver la cuarta respuesta.)
+  **Cuarta respuesta del PO (2027-01-01), al diseño bloqueado por el tope de parada de (i) *con errores de nombres*** (223b4a7, misma
+  rama, sin PR). No lo ha decidido el usuario.
+  - **Qué pasó.** El tope (≤ 12 de 40 y como mucho una más que 3489d41) se fijó con prototipos que ponían los cambios después del tracker. Con
+    los 40 largos generados enteros y pasados por el tracker (N14 del diseño), la regla C empeora **13 de 40** parejas y 3489d41, **7**.
+  - **Decisión: sigue la regla C y ese tope se quita** (opción 1 del diseño). En su lugar, la parada es lo que pasa **al indicar los cambios a
+    mano**: empeoran ≤ 2 de 40 y acaban por encima del 5 % de calor ≤ 4 de 40. Son los dos topes que ya había para T-314, sin cambiar.
+  - **Es una rebaja después de ver la cifra, y el PO había escrito que no habría otra.** Se cambia un tope de parada, no un umbral de
+    aceptación: este caso ya era límite declarado y sin umbral. Los umbrales de (b), (c), (d), (h) y el resto de (i) no se tocan.
+  - **Por qué.**
+    - Ese tope comparaba con 3489d41, que no es una alternativa: rompe 31 de 40 parejas en *duda cerca*, donde C no rompe ninguna.
+    - Sin indicar nada, las 40 parejas pasan del 5 % con las cuatro reglas probadas. Con los dos cambios indicados, en prototipo, no empeora
+      ninguna y ninguna pasa del 5 %. Lo que decide si el usuario tiene salida es eso.
+    - *Otra regla que calle más (D)* empeora 10, tampoco cumplía el tope, y calla más de un 25 % a 32 de 40 parejas en *duda cerca* (C, a 9).
+    - *Cerrar sin cambiar los largos* no estropea nada, pero dos jugadas callarían a la pareja los 90 minutos.
+  - **Lo que cuesta, sin suavizarlo.** Quien no indique los cambios puede acabar peor que sin la función: en prototipo, 13 de 40 parejas, seis más
+    que con 3489d41. No se sabe cuánto peor: el diseño no lo da, y (i) lo pide ahora. Nadie puede usar la función hasta T-314, que avisa.
+  - **Qué se añade para que la salida a mano no quede sólo en semillas conocidas:** se mide también en el ensayo y en la reserva, y en 0–19
+    con 5 s de error del usuario. Y una alarma, sin indicar nada, si empeoran más de la mitad de las parejas.
+  - **N14 sustituye a las cifras de la tercera respuesta** donde difieran: *duda cerca*, 0 rotas y 9 de 40 calladas de más (no 14).
+  - **Si (i) con `manual` falla en 0–19 o en el ensayo,** vuelve al PO, que elige entre otra regla y cerrar sin cambiar los largos.
   **Alcance.** Sólo `src/padel/tracking/sides.py`, sus tests y su script de medida. **Con T-317 en `main` la función sigue sin
   poder usarse** (eso es T-314).
   1. **Qué puede cambiar, sólo en vídeos de más de 20 minutos** (duración total del vídeo, no de juego): cómo se separan los
@@ -1649,7 +1669,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (`8700 + 8s + i`). Las ejecuta el desarrollador una sola vez, con el código ya congelado y 0–19 cumplido, y piden lo mismo
   que (b). Si no cumplen, vuelve al PO sin gastar la reserva. No son reserva de nadie. **Desde el 2027-01-01** el ensayo incluye además
   los cuatro escenarios de (i) y *seguidas todo el partido*, con las mismas semillas y los umbrales de (b) y de (i): siete escenarios, 140 largos,
-  en una sola vez. *Seguidas* entra porque su umbral va justo y la reserva no se repite.
+  en una sola vez. *Seguidas* entra porque su umbral va justo y la reserva no se repite. *Con errores de nombres* se mide además con los cambios
+  indicados a mano, sobre la misma salida del tracker y con los dos topes de (i).
   (h) **Lo que abre la ampliación.** *Empeorar* es lo de la regla final de (c): más de 5 puntos sobre `main`.
   - **El principio de un largo.** Los comienzos forzados de (b) (sus dos variantes) y (c) de T-315 en el primer tramo, en T1 y en
     T2, seguidos de siete tramos con dudas: 0 de 40 casos empeoran con cada uno, en 0–19 y en la reserva.
@@ -1671,15 +1692,21 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - *Cambio con duda cerca y errores de nombres:* lo mismo, con los tramos de (a) de T-312 en vez de los que no llevan dudas. **Sin umbral de
     aceptación desde el 2027-01-01: límite declarado** en el diseño, en la función y en el diario. Se mide en 0–19, en el ensayo y en la reserva,
     y se publican las parejas de 40 con algún jugador que empeora, las que acaban por encima del 5 % de calor, el calor y el tiempo callado.
-    - *Tope de parada, sólo en 0–19:* si empeoran más de **12 de 40** (lo que da 3489d41 en el prototipo), o más de una
-      pareja por encima de las que empeora 3489d41 sobre la misma salida del tracker, vuelve al PO antes del ensayo.
-    - *Con los cambios indicados a mano,* sólo en 0–19 y sobre la misma salida del tracker: `manual` en los dos cambios de las dos
-      parejas, en el instante en que acaba el cruce. Se publica lo mismo, sin umbral de aceptación para T-317.
-    - *Condición para que T-314 recomiende indicarlos a mano,* las dos cosas a la vez: empeoran **≤ 2 de 40** parejas y acaban con algún
-      jugador por encima del 5 % de calor **≤ 4 de 40**. El segundo tope hace falta porque empeorar poco no es acabar bien: `main` ya va mal
-      aquí. El 4 lo fija el PO el 2027-01-01, antes de medir y sin haberlo probado: son las parejas de 2 partidos de 20, los que (b) deja
-      pasar del 5 %. No se cambia al ver el resultado. Si falla cualquiera de las dos, el diario lo dice y T-314 no puede presentar la
-      indicación a mano como solución de este caso.
+    - *Con los cambios indicados a mano,* sobre la misma salida del tracker, en 0–19, en el ensayo y en la reserva: `manual` en los dos
+      cambios de las dos parejas, en el instante en que acaba el cruce. Se publica lo mismo. **Topes, los dos a la vez:** empeoran
+      **≤ 2 de 40** parejas y acaban con algún jugador por encima del 5 % de calor **≤ 4 de 40**. El segundo hace falta porque empeorar poco
+      no es acabar bien: `main` ya va mal aquí. El 4 lo fijó el PO el 2027-01-01, antes de medir: son las parejas de 2 partidos de 20, los que
+      (b) deja pasar del 5 %. Ninguno cambia al ver el resultado.
+    - *Qué pasa si falla alguno.* En 0–19 o en el ensayo es **parada**: vuelve al PO. En la reserva no es INCUMPLIDO de T-317: se publica, y
+      T-314 no puede recomendar indicarlos a mano.
+    - *Condición para que T-314 recomiende indicarlos a mano:* los dos topes se cumplen en 0–19, en el ensayo **y** en la reserva. Si no, el
+      diario lo dice y T-314 no los presenta como solución de este caso.
+    - *Con error del usuario,* sólo en 0–19: todos los `manual` 5 s antes y, aparte, todos 5 s después. Se publica lo mismo, sin parada; T-314 lo
+      usa para decir cuánta precisión hace falta.
+    - *Sin indicar nada:* no hay tope frente a 3489d41 (lo quitó la cuarta respuesta). Se publica al lado lo que da
+      3489d41 en 0–19 y, de cada pareja que empeora, **cuántos puntos** de calor. *Alarma,* en 0–19 y en el ensayo: si empeoran **más de 20 de 40**,
+      para; el TL comprueba si el código hace lo que el prototipo y vuelve al PO con la causa. El 20 es la mitad; lo pone el PO después de ver
+      que los prototipos de la regla C dan de 3 a 13, y pasarla no demuestra que la regla sea buena.
   - *Cambio dentro de un silencio:* T1 sin lados sólo en un tramo, al ritmo de 15–30 s, y desde ahí hasta el final con los lados
     contrarios a los de antes. El tramo rota del 2 al 7. **En cada uno de los otros siete tramos, una duda de T1 a la mitad del tramo,** y
     ninguna otra; T2, sin dudas. Hace falta porque un silencio se alarga hasta la duda más próxima o el extremo del vídeo: sin dudas fuera,
@@ -1698,7 +1725,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **No vale arreglarlo callando o sin corregir:** (b), (c), (d) y (h) se vuelven a medir enteros en 0–19 con la regla nueva, con sus
     umbrales. Si (i) y (b) no caben a la vez, vuelve al PO con las cifras de las dos; no se elige en silencio.
   - **Límites que quedan declarados,** en el diseño y en la función: un cambio real con una duda cerca en un partido con errores de nombres, que
-    puede dejar los nombres peor que en `main`; una duda a menos de 15 s de un cambio visto en un largo (el diseño de
+    puede dejar los nombres peor que en `main` si no se indica a mano; una duda a menos de 15 s de un cambio visto en un largo (el diseño de
     T-318 los reduce), un cambio con los dos sin ver, y un error de nombres que empieza dentro de un silencio, que puede quedar sin corregir.
   - **Cambio real y, más tarde, un silencio.** Hoy puede callar los 90 minutos aunque el lado ya se conociera. No estropea nombres: se
     exige con un test a mano (abajo) y se publica en cuántas parejas pasa, sin umbral.
@@ -1725,7 +1752,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Presupuesto nuevo desde el 2027-01-01** (las 12 horas anteriores se cierran con ≤ 9,49 gastadas, según el diario). A unos 120 s por
   largo, los 80 de (i) en 0–19 son unas 2,7 horas y los 140 del ensayo, unas 4,7; repetir la función sobre la salida del tracker ya
   guardada, unas 1,3 según el diseño (estimado). Son unas 8,7, más (i) con `manual`, sin medir. Topes, sólo largos y medios: **10 horas** de
-  CPU si esa salida guardada sigue valiendo y **17** si hay que rehacerla (eran 9 y 16; sube por *seguidas* en el ensayo). Vale sólo si el tracker, `padel.sim` y los escenarios no han cambiado desde que se
+  CPU si esa salida guardada sigue valiendo y **17** si hay que rehacerla (eran 9 y 16; sube por *seguidas* en el ensayo). No cambian con la
+  cuarta respuesta: a las 8,8 del diseño se suman unas 0,3 de `manual` (con 5 s de error y en el ensayo; estimado), unas 9,1. Vale sólo si el tracker, `padel.sim` y los escenarios no han cambiado desde que se
   generó. Si se van a pasar, vuelve al PO antes. **Los cortos de 0–19 no se repiten enteros** si la regla de los cortos y todo lo que usa
   quedan sin tocar desde 3489d41: basta con que decisiones y salida sean idénticas a las de la regla anterior en las semillas 0 y 1, y el
   diario lo dice. En la reserva sí se miden enteros. Estos topes son del desarrollador: con (i), la reserva de QA pasa de 200 a 280 largos,
@@ -1744,8 +1772,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ofrece, salvo decisión expresa del usuario. Otro intento necesita otra reserva, fijada antes de medir.
   **Fuera:** el partido real, que no se usa; los comienzos dudosos en vídeos de 20 minutos o menos (T-315); la opción y los avisos
   (T-314); y las dos parejas cambiadas enteras (T-313).
-  **Sin medir (al 2027-01-01).** (i) y (b) con el código definitivo: de la regla C sólo hay cifras de prototipo, en 0–19. *Juntas* en el primer
-  tramo con ella, (i) con `manual` y *duda cerca* generada antes del tracker no se han medido ni en prototipo. Las cifras de 0–19 del diario son de 3489d41, que no vale. Tampoco si el método cumple en semillas que no se
+  **Sin medir (al 2027-01-01).** (i) y (b) con el código definitivo: de la regla C sólo hay cifras de prototipo, en 0–19. (b), (c), (d) y (h) con la
+  regla C completa sólo se han probado en tramos encadenados después del tracker, más fáciles que los largos enteros (N16 del diseño); por el
+  tracker entero, de (b) sólo hay cifras de una versión anterior del prototipo. No se han medido ni en
+  prototipo *cambio dentro de un silencio* y *cambios lentos* generados antes del tracker, `manual` con varios segundos de error ni cuántos puntos empeora
+  cada pareja *con errores de nombres*. Las cifras de 0–19 del diario son de 3489d41, que no vale. Tampoco si el método cumple en semillas que no se
   usaron para elegirlo. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
 - [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315, T-317)
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
@@ -1762,7 +1793,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       tenía (e) no cambian; se le añade (i) de T-317 como comprobación si se tocan los largos. Si T-317 ya trae el filtro de dudas de este
       diseño, el TL lo revisa sobre lo que haya en `main` antes de que se programe.
       **Excepción (PO, 2027-01-01):** en un largo con errores de nombres, ese cambio real queda en T-317 como límite declarado, sin
-      umbral. T-318 no tiene que arreglarlo, pero si toca los largos no puede agravarlo (ver (e)).
+      umbral si no se indica a mano. T-318 no tiene que arreglarlo, pero si toca los largos no puede agravarlo (ver (e)).
     **El fallo.** En (d1) las parejas cambian de lado de verdad y a la vista, y `main` lleva bien los nombres. Con un 5 % de
     detecciones perdidas, la función a veces toma ese cambio por un error de nombres, lo «corrige» (`assumed`) y deja a la pareja
     mal hasta el final: de 0 a unos 21 600–25 000 fotogramas mal. En 8200–8219 pasó en 3 de 35 parejas a 2 px y en 2 a 0 px; en
@@ -1802,8 +1833,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       reserva. No está medido con ninguna regla. Se mide primero con la anterior y se publica, falle o no;
     - si cambia alguna decisión en vídeos de más de 20 minutos, (b), (c), (d), (i) y el principio de un largo de (h) de T-317 con sus
       umbrales (los del 2027-01-01), en 0–19 y en la reserva, y los límites de (h) con sus topes, sólo en 0–19. En *cambio con duda cerca y
-      errores de nombres* de (i), que no tiene umbral, empeora como mucho una pareja más de 40 que con la regla anterior, en 0–19 y en la
-      reserva (una sola puede ser azar). Si el código de los largos y todo lo
+      errores de nombres* de (i), sin indicar nada, empeora como mucho una pareja más de 40 que con la regla anterior (la de T-317, no
+      3489d41), en 0–19 y en la reserva (una sola puede ser azar). Con los cambios indicados a mano se repiten los dos topes de (i) en 0–19 y en la
+      reserva, y los 5 s de error en 0–19: fallar un tope en 0–19 vuelve al PO; en la reserva no es INCUMPLIDO y decide el aviso de T-314. Si el código de los largos y todo lo
       que usa quedan sin tocar, basta con que decisiones y salida sean idénticas a las de la regla anterior en *juntas*,
       *repartidas* y *cambio con duda cerca* de (i), semillas 0–4.
     (f) **Se publica, sin umbral:** (d1) con un 10 % de pérdidas; (d2), donde el cambio real no se ve; cuántas parejas se callan y
@@ -1826,8 +1858,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     **Puede no tener solución completa.** Un cambio real y un error de nombres junto a la misma duda pueden dejar posiciones
     parecidas. Si el TL mide que (b) y (c) no caben a la vez, vuelve al PO con las cifras de las dos y no se elige en silencio.
     **Coste de medir.** Unos 40 minutos de CPU por escenario de 20 largos (medida de T-317); si cambia la regla de los largos, unas 11
-    horas para repetir los suyos, más unas 2,7 de (i) de T-317. Si el desarrollador va a pasar de 14 horas de CPU, vuelve al PO antes.
-    Quedan unas 0,3 horas de margen: el TL rehace la cuenta en el diseño antes de que se programe.
+    horas para repetir los suyos, más unas 2,7 de (i) de T-317 y unas 0,3 de `manual` (estimado). Si el desarrollador va a pasar de 15 horas de CPU (eran 14 hasta el
+    2027-01-01; sube por `manual`), vuelve al PO antes. Queda alrededor de 1 hora de margen: el TL rehace la cuenta en el diseño antes de que se programe.
     **Fuera:** el partido real, que no se usa; los cambios de lado que nadie ve (se siguen avisando en T-314); la opción y los avisos
     (T-314); y las dos parejas cambiadas enteras (T-313).
     **Sin medir.** Los topes nuevos de (b), (c) y (e) los propone el PO sin haberlos probado. Con unas 35 parejas por reserva, pasar
@@ -1879,12 +1911,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        desde la vuelta hasta el final (lo vio la revisión del PR #295 en una trayectoria a mano). Si los nombres ya estaban
        cambiados al principio, indicarlo no arregla el tramo anterior, y el aviso no promete que lo haga.
        **En vídeos de más de 20 minutos (PO, 2027-01-01, límite de T-317)** dice además que, si los dos compañeros cambiaron de lado
-       durante el partido, los nombres pueden quedar peor que sin la opción. Lo que aconseja depende de lo que T-317 midió en (i) con los
-       cambios indicados a mano, y nunca da los dos consejos:
-       - si empeoran ≤ 2 de 40 parejas **y** acaban por encima del 5 % de calor ≤ 4 de 40, recomienda indicar los cambios a mano;
-       - si falla cualquiera de las dos, recomienda apagar la opción para ese partido si los dos compañeros cambiaron de lado. Ese consejo
+       durante el partido y no se indica a mano, los nombres pueden quedar peor que sin la opción. Lo que aconseja depende de lo medido en (i)
+       de T-317 con los cambios indicados a mano (si T-318 cambió los largos, lo que midió T-318), y nunca da los dos consejos:
+       - si empeoran ≤ 2 de 40 parejas **y** acaban por encima del 5 % de calor ≤ 4 de 40 en todas las tandas en que se midió (en T-317, 0–19,
+         ensayo y reserva), recomienda indicar todos los cambios a mano, también las vueltas, con minuto y segundo. El instante es **siempre** aquel en que
+         los dos acaban de cruzarse: en estos vídeos **sustituye** al consejo general de indicarlo en el minuto en que empieza la corrección,
+         porque la corrección empieza en una duda que puede quedar lejos del cruce. Si con 5 s de error se pasa alguno de los dos topes, dice además que
+         unos segundos de error pueden estropearlo;
+       - si falla cualquiera de las dos en alguna, recomienda apagar la opción para ese partido si los dos compañeros cambiaron de lado. Ese consejo
          **sustituye** en estos vídeos al de indicar el cambio y la vuelta, que no aparece.
-       Un test comprueba el texto a los dos lados de los 20 minutos, y que por encima sólo sale el consejo que toca;
+       Un test comprueba el texto a los dos lados de los 20 minutos, y que por encima sólo sale el consejo que toca: si es indicar a mano,
+       pide el instante en que acaban de cruzarse y no aconseja indicarlo en el minuto en que empieza la corrección (ese minuto sí
+       sale, como dato de la corrección);
      - *no se sabe:* no se ha podido saber en qué lado juega cada uno y no se ha corregido nada. No dice que la pareja no tenga lados
        claros: con la regla de T-317 también se callan trozos de parejas que los tienen. Sin minuto si vale para todo el partido; si T-317
        hace que la función calle sólo en un trozo, dice desde y hasta qué minuto, y no que valga para todo el partido;
