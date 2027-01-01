@@ -1571,8 +1571,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **Por qué.** Callar deja lo que da el tracker; corregir en falso lo empeora. Corregir siempre (opción 2) rompe 14 de 40 en *duda cerca*.
     No cambiar los largos (opción 3) deja que dos jugadas callen a la pareja los 90 minutos, que es lo que esta tarea quita.
   - **Qué baja:**
-    1. (i), *cambio con duda cerca y errores de nombres:* de ≤ 2 de 40 a **sin umbral de aceptación**, con un tope de parada en 0–19. Pasa a ser límite
-       declarado. Rectifica en ese caso la decisión de la segunda ampliación de no dejarlo como límite. Motivo: las reglas probadas
+    1. (i), *cambio con duda cerca y errores de nombres:* de ≤ 2 de 40 a **sin umbral de aceptación**, con un tope de parada en 0–19 (ese tope lo quitó
+       la cuarta respuesta). Pasa a ser límite declarado. Rectifica en ese caso la decisión de la segunda ampliación de no dejarlo como límite. Motivo: las reglas probadas
        empeoran de 4 a 12 de 40, y las que menos, incumplen (b). Las posiciones de un cambio real y las de una jugada con error pueden ser
        las mismas. No está demostrado que no exista otra regla.
     2. (b), máximo del 15 %: **no cuenta a las parejas con más de un 25 % callado,** que siguen limitadas a 2 de 40. Motivo: (b) se contradecía,
@@ -1706,7 +1706,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     - *Sin indicar nada:* no hay tope frente a 3489d41 (lo quitó la cuarta respuesta). Se publica al lado lo que da
       3489d41 en 0–19 y, de cada pareja que empeora, **cuántos puntos** de calor. *Alarma,* en 0–19 y en el ensayo: si empeoran **más de 20 de 40**,
       para; el TL comprueba si el código hace lo que el prototipo y vuelve al PO con la causa. El 20 es la mitad; lo pone el PO después de ver
-      que los prototipos dan de 3 a 13, y pasarla no demuestra que la regla sea buena.
+      que los prototipos de la regla C dan de 3 a 13, y pasarla no demuestra que la regla sea buena.
   - *Cambio dentro de un silencio:* T1 sin lados sólo en un tramo, al ritmo de 15–30 s, y desde ahí hasta el final con los lados
     contrarios a los de antes. El tramo rota del 2 al 7. **En cada uno de los otros siete tramos, una duda de T1 a la mitad del tramo,** y
     ninguna otra; T2, sin dudas. Hace falta porque un silencio se alarga hasta la duda más próxima o el extremo del vídeo: sin dudas fuera,
@@ -1772,7 +1772,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   ofrece, salvo decisión expresa del usuario. Otro intento necesita otra reserva, fijada antes de medir.
   **Fuera:** el partido real, que no se usa; los comienzos dudosos en vídeos de 20 minutos o menos (T-315); la opción y los avisos
   (T-314); y las dos parejas cambiadas enteras (T-313).
-  **Sin medir (al 2027-01-01).** (i) y (b) con el código definitivo: de la regla C sólo hay cifras de prototipo, en 0–19. No se han medido ni en
+  **Sin medir (al 2027-01-01).** (i) y (b) con el código definitivo: de la regla C sólo hay cifras de prototipo, en 0–19. (b), (c), (d) y (h) con la
+  regla C completa sólo se han probado en tramos encadenados después del tracker, más fáciles que los largos enteros (N16 del diseño); por el
+  tracker entero, de (b) sólo hay cifras de una versión anterior del prototipo. No se han medido ni en
   prototipo *cambio dentro de un silencio* y *cambios lentos* generados antes del tracker, `manual` con varios segundos de error ni cuántos puntos empeora
   cada pareja *con errores de nombres*. Las cifras de 0–19 del diario son de 3489d41, que no vale. Tampoco si el método cumple en semillas que no se
   usaron para elegirlo. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
@@ -1912,11 +1914,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        durante el partido y no se indica a mano, los nombres pueden quedar peor que sin la opción. Lo que aconseja depende de lo medido en (i)
        de T-317 con los cambios indicados a mano (si T-318 cambió los largos, lo que midió T-318), y nunca da los dos consejos:
        - si empeoran ≤ 2 de 40 parejas **y** acaban por encima del 5 % de calor ≤ 4 de 40 en todas las tandas en que se midió (en T-317, 0–19,
-         ensayo y reserva), recomienda indicar todos los cambios a mano, con minuto y segundo. Si con 5 s de error se pasa alguno de los dos topes, dice además
-         que tiene que ser el momento en que acaban de cruzarse, porque unos segundos de error pueden estropearlo;
+         ensayo y reserva), recomienda indicar todos los cambios a mano, también las vueltas, con minuto y segundo. El instante es **siempre** aquel en que
+         los dos acaban de cruzarse: en estos vídeos **sustituye** al consejo general de indicarlo en el minuto en que empieza la corrección,
+         porque la corrección empieza en una duda que puede quedar lejos del cruce. Si con 5 s de error se pasa alguno de los dos topes, dice además que
+         unos segundos de error pueden estropearlo;
        - si falla cualquiera de las dos en alguna, recomienda apagar la opción para ese partido si los dos compañeros cambiaron de lado. Ese consejo
          **sustituye** en estos vídeos al de indicar el cambio y la vuelta, que no aparece.
-       Un test comprueba el texto a los dos lados de los 20 minutos, y que por encima sólo sale el consejo que toca;
+       Un test comprueba el texto a los dos lados de los 20 minutos, y que por encima sólo sale el consejo que toca: si es indicar a mano,
+       pide el instante en que acaban de cruzarse y no aconseja indicarlo en el minuto en que empieza la corrección (ese minuto sí
+       sale, como dato de la corrección);
      - *no se sabe:* no se ha podido saber en qué lado juega cada uno y no se ha corregido nada. No dice que la pareja no tenga lados
        claros: con la regla de T-317 también se callan trozos de parejas que los tienen. Sin minuto si vale para todo el partido; si T-317
        hace que la función calle sólo en un trozo, dice desde y hasta qué minuto, y no que valga para todo el partido;
