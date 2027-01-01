@@ -3250,7 +3250,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     después de la referencia y si seguía vivo al releerlo. Cumple (c), (d) y (f), un test comprueba ese mensaje, y no cambia cuándo
     hay error ni qué número sale. El PR y el diario dicen que el fallo **no está arreglado** y puede volver. (a), (b) y (e) siguen
     pendientes, y el siguiente fallo en CI da la evidencia. Un verde de `main` tras ese merge no cierra la tarea.
-- [ ] T-322 — Que el repartidor retome solo una tarea apartada cuando cambia lo que la bloqueaba (deps: T-260)
+- [x] T-322 — Que el repartidor retome solo una tarea apartada cuando cambia lo que la bloqueaba (deps: T-260)
     **Alta (PO, 2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-204. Épica: F0 (SCRUM-6). A «¿Creo en Jira
     una tarea para arreglar este fallo del repartidor y la meto en el sprint?» respondió «si, créala y métela en el sprint». El
     orden y los criterios son del PO. Sin etiquetas: CPU, sin el PC ni datos reales.
