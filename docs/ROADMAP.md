@@ -1852,6 +1852,19 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     explicó que sin ella esta tarea sólo valdría para vídeos de 20 minutos o menos. A «¿Seguimos con la T-318, la T-314 y la T-313
     sin esperar a la T-317?» respondió «Haz la 318, 313 y 314». **No aprobó bajar umbrales y ninguno baja.** Cambian las dependencias, el
     alcance 1 y 2, (d), (e), la reserva y el coste. Lo que se queda sin hacer está en «Aplazado a T-317», detrás de (e).
+    **Ensayo fallido y cambio de un límite (PO, 2027-01-02, decisión del usuario en el chat).** El ensayo 9500–9539, ejecutado una vez, no
+    cumplió dos cosas (diseño y diario de la rama `task/T-318-cambios-vistos`, 46cc6bf):
+    - (b): 3 rotas a 2 px en la segunda mitad (tope 2). En una de las tres, la causa probable es un defecto de la regla: el control de saltos no
+      reconoce el cruce. En las otras dos, que el cambio cuesta menos de 5 s de evidencia. Ninguna está comprobada;
+    - (c), primer punto: máximo del 99,09 % (tope 15 %) y, en `a_loss5` a 2 px, 17/20 semillas (mínimo 18). La regla anterior da exactamente lo
+      mismo en `a`, `a_loss2` y `a_loss5`: T-318 no lo causa.
+    Se le propuso arreglar el defecto, cambiar el límite del 15 %, sólo en esta tarea, por «no dejar a nadie peor que la versión de ahora»,
+    repetir con partidos simulados nuevos y subir el tope a 12 horas; el 15 % quedaría pendiente y se le recordaría antes de usar la
+    opción en sus partidos. A «¿Apruebas cambiar ese límite en la T-318, subir su tope a 12 horas y repetir el ensayo?» respondió «si,
+    apruébalo y repite el ensayo».
+    - *Qué cambia, y nada más:* el máximo del 15 % de (c) y el mismo máximo donde (d) lo arrastra; el alcance 4; las semillas del ensayo; y
+      el tope de CPU. Los demás umbrales siguen igual, incluidos las ≤ 2 rotas de (b) y las ≥ 18/20 semillas de (c).
+    - *Pendiente, no resuelto:* el 15 %. Ver la nota de la misma fecha en T-314.
     **Origen.** El usuario aceptó T-315 con un criterio incumplido y aprobó arreglarlo antes de T-314 (ver su ficha). El alcance,
     las semillas y los umbrales de abajo son del PO.
     **Orden.** T-315 → T-318 → T-314 → T-313. Delante de T-314 porque (h) de T-314 pide lo mismo desde la orden y su reserva se
@@ -1875,6 +1888,13 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
        dentro de la pareja y con su decisión anotada; mandan la ropa y lo indicado a mano; todo silencio queda anotado.
     3. *Tests existentes:* ninguna aserción cambia. Si alguna fija como límite declarado justo lo que se arregla, vuelve al PO
        con el caso; nunca para pasar el gate.
+    4. *Segunda ronda (2027-01-02):* corregir el control de saltos con que se reconoce un cruce visto. Se elige sólo con las salidas de
+       desarrollo (0–19 y 9600–9679), nunca con las del ensayo gastado.
+       - En `d1_loss5` de esas semillas, a 2 px reconoce más cruces reales que hoy (177 de 195) y a 0 px no pierde ninguno (198 de 198). El
+         diario da las dos cifras.
+       - Un intercambio de nombres sigue sin contar como cruce: 0 casos en trayectorias a mano a 10 y 30 fps, en el gate. El diario dice
+         además cuántos de los errores de nombres de `a`, `a_loss2` y `a_loss5` en 0–19 pasan por cruce, antes y después.
+       - El script guarda el coste y qué condición falla en todos los cambios de lado, también en los que no se conservan.
     **Criterio.** Definiciones, escenarios y ruidos de T-312 y T-315. «`main`» = salida del tracker con `team_fix=True` y
     sin la función; «regla anterior» = `review_sides` de `main` al partir, con T-315 dentro. Los SHA, en el diario. *Rota* =
     pareja con los nombres bien en `main` de principio a fin que acaba con nombres mal, como en SC15. Los cortos, a 0 y 2 px.
@@ -1882,15 +1902,24 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     de desarrollo nuevas, anotadas aquí antes de usarlas, antes de tocar la regla. Con 0–19 no basta: sólo hay un caso.
     (b) **Lo arregla.** En (d1) con un 5 %, con cada ruido:
     - en 9600–9679, ≤ 2 rotas en cada bloque de 20 semillas y, a 2 px, en total como mucho la mitad que con la regla anterior;
-    - en 0–19, en cada mitad del ensayo y en la reserva, ≤ 2 rotas.
+    - en 0–19, en cada mitad del ensayo nuevo y en la reserva, ≤ 2 rotas.
     (c) **Sigue corrigiendo los errores de verdad: no vale callar siempre.** En (a) de T-312 sin pérdidas, con un 2 % y con un 5 %, en
-    0–19, en el ensayo (cada mitad) y en la reserva, con cada ruido:
-    - los cuatro ≤ 5 % de calor del compañero en ≥ 18/20 semillas y máximo ≤ 15 %, con alguien en ≥ 20 % en `main` en ≥ 10/20;
+    0–19, en el ensayo nuevo (cada mitad) y en la reserva, con cada ruido:
+    - **nadie queda peor que con la regla anterior** (2027-01-02; antes, máximo ≤ 15 %): en cada partido, el calor del compañero de cada uno de
+      los cuatro es ≤ el que da la regla anterior sobre la misma salida del tracker. Sin margen y sin redondear: no hay ruido que absorber,
+      porque con los mismos nombres sale la misma cifra;
+    - los cuatro ≤ 5 % de calor del compañero en ≥ 18/20 semillas, y en no menos semillas que con la regla anterior, con alguien en ≥ 20 %
+      en `main` en ≥ 10/20;
+    - el máximo absoluto se sigue midiendo y publicando frente al 15 %. Si lo pasa, sale como INCUMPLIDO y pendiente, pero no para esta tarea;
     - de las parejas con alguien por encima del 5 % en `main` que la regla anterior deja en ≤ 5 %, como mucho 1 deja de estarlo;
     - como mucho 2 de 40 parejas pasan a estar calladas, enteras o a trozos, sin estarlo con la regla anterior. En (d1) con un 5 %,
       como mucho 4 de 40.
+    Donde «nadie peor» es más estricto que estos dos últimos puntos, manda «nadie peor».
     (d) **Lo anterior no empeora.** En vídeos de 20 minutos o menos, con sus umbrales y en 0–19 y en la reserva: (a)–(e), SC15 y SC16
     de T-312, y (a), (b), (c) y (f) de T-315. Sólo en 0–19: (g) y (h) de T-312, SC14 y los topes de T-315.
+    - *El mismo máximo del 15 % (2027-01-02)* está en (a), (e) (la pareja con lados) y SC15 (a) de T-312 y en (a) de T-315. Medidos aquí, se
+      cambia igual que en (c): esos jugadores no quedan peor que con la regla anterior, y el máximo se publica. Sus ≥ 18/20 semillas y todo lo
+      demás siguen igual. Las fichas de T-312 y T-315 no cambian.
     Además, en cada escenario con pérdidas, no hay más rotas en total que con la regla anterior. `git diff` vacío en `analyze.py`,
     `cli.py`, `players.py`, `analytics/` y `web/`.
     (e) **En vídeos de más de 20 minutos no cambia nada.** `main` tiene hoy una sola regla para cualquier duración. Por encima de 20
@@ -1926,9 +1955,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     **Semillas, fijadas hoy antes de medir.** Al fijarlas no aparecen en `docs/`, `tests/`, `scripts/`, `src/` ni `configs/`, tampoco
     en el historial de las ramas locales.
     - *Desarrollo:* 0–19 y **9600–9679**. La regla se elige con estas; las 9600–9679, sólo para (a) y (b).
-    - *Ensayo,* **9500–9539**, en dos mitades de 20: el desarrollador, una sola vez, con el código congelado y todo lo de 0–19 y
-      9600–9679 cumplido. Mide (b) y (c). Si no cumple, vuelve al PO sin gastar la reserva.
-    - *Reserva, sólo QA y una vez:* **9200–9219**. **Las 9300–9459 no las ejecuta nadie en esta tarea, tampoco QA:** siguen sin
+    - *Ensayo nuevo,* **9800–9839** (fijado el 2027-01-02; comprobado igual que no se han usado como semillas), en dos mitades de 20, 9800–9819 y 9820–9839: el
+      desarrollador, una sola vez, con el código congelado y todo lo de 0–19 y 9600–9679 cumplido. Mide (b) y (c). Si no cumple, vuelve al PO
+      y al usuario sin gastar la reserva. **No hay otra repetición automática.**
+    - *Ensayo gastado,* **9500–9539**: nadie las vuelve a ejecutar, el script las rechaza y sus salidas no sirven para elegir nada.
+    - *Reserva, sólo QA y una vez:* **9200–9219**, sin tocar y válida. **Las 9300–9459 no las ejecuta nadie en esta tarea, tampoco QA:** siguen sin
       gastar para lo aplazado, ocho por partido (`9300 + 8s + i`), y el script las rechaza.
     - No vale ninguna usada o comprometida: 600–619, 700–719, 3000–3019 (T-313), 3100–3119 (T-314), 5000–5019, 8200–8219 (T-315),
       8400–8419, 8500–8659 y 8700–8859 (T-317) ni 9000–9004 y 9100–9119. El script rechaza las reservas ya gastadas.
@@ -1938,8 +1969,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     **Puede no tener solución completa.** Un cambio real y un error de nombres junto a la misma duda pueden dejar posiciones
     parecidas. Si el TL mide que (b) y (c) no caben a la vez, vuelve al PO con las cifras de las dos y no se elige en silencio.
     **Coste de medir.** El diseño del 2026-12-31 da unas 6 horas de CPU para los cortos con las dos reglas; (e) suma menos de 1 (estimado, a
-    unos 112 s por vídeo de 90 minutos). Si el desarrollador va a pasar de **10 horas** de CPU, vuelve al PO antes (el tope era 15, con los
-    largos). El TL rehace la cuenta en el diseño.
+    unos 112 s por vídeo de 90 minutos). Si el desarrollador va a pasar de **12 horas** de CPU acumuladas, vuelve al PO antes (el tope era 10
+    hasta el 2027-01-02). Van gastadas unas 8,3, en buena parte estimadas. El TL rehace la cuenta en el diseño y dice qué medidas de
+    desarrollo hay que repetir con la regla corregida.
     **Fuera:** el partido real, que no se usa; los cambios de lado que nadie ve (se siguen avisando en T-314); la opción y los avisos
     (T-314); y las dos parejas cambiadas enteras (T-313).
     **Sin medir.** Los topes nuevos de (b) y (c) los propone el PO sin haberlos probado. Con unas 35 parejas por reserva, pasar
@@ -1961,6 +1993,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     opción. Lo mide (n), lo dice el aviso y el PR se lo cuenta. Lo que no se hace está en «Aplazado a T-317», al final.
   **Espera también a T-318 (PO, 2026-12-31, aprobado por el usuario en el chat):** T-314 no empieza hasta que T-318 esté en
   `main`.
+  **Pendiente con el usuario: el máximo del 15 % (PO, 2027-01-02).** En el ensayo de T-318 la regla que ya está en `main` lo pasa (99,09 %).
+  El usuario aprobó cambiarlo sólo en T-318, así que T-318 puede entrar en `main` sin cumplirlo.
+  - Aquí **no cambia**: (h) lo pide en (a) de T-312 con un 2 % y un 5 % de pérdidas, en 0–19 y en 3100–3119, y (a) lo arrastra sin pérdidas.
+    Con la regla de hoy, 20 semillas nuevas sólo lo cumplirían cerca de la mitad de las veces (cuenta del TL, con pocos casos).
+  - Hay que resolverlo con el usuario **antes de gastar las 3100–3119 y antes de ofrecerle la opción en sus partidos**. Que T-318 cumpla
+    en su reserva no lo da por resuelto.
+  - *Causa probable, sin comprobar:* los nombres de los compañeros se cambian muy al principio y se aprende como bueno el lado equivocado.
+    Con las posiciones solas no se distingue de una pareja que empieza cruzada.
+  - *Idea del TL, sin diseñar ni medir y sin tarea:* que el usuario diga quién juega en cada lado al empezar, usar la ropa o tocar el tracker.
+    Crear la tarea necesita su permiso.
   **Origen.** Es la parte 2 del corte del diseño de T-312 (`docs/designs/T-312.md`, ya en `main`). La parte 1
   entrega el generador de partidos, la función `review_sides` y sus decisiones anotadas, sin tocar `padel analyze`. *Lado*,
   *duda*, *partido* y *calor del compañero* son los de T-312.
