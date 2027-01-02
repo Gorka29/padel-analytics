@@ -1,28 +1,29 @@
 """T-318: un cambio de lado visto entero no se atribuye a una duda cara, sólo en vídeos de 20 minutos o menos.
 
-Trayectorias escritas a mano de T1 (P1 en x = 2,5 y P2 en x = 7,5, a distinta profundidad). El cruce de verdad es una
-rampa en coseno de 2 s; *ocultos hasta `c`* = los dos de T1 sin ver 1,5 s, que deja una duda en `c`."""
+Trayectorias escritas a mano de T1 (P1 en x = 2,5 y P2 en x = 7,5, a distinta profundidad) y, en la mitad lejana, de
+T2. El cruce de verdad es una rampa en coseno de 2 s; *ocultos hasta `c`* = los dos de la pareja sin ver 1,5 s, que deja
+una duda en `c`."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
-from test_tracking_sides import as_track, assert_same, between, both_gone, rename, run, still
+from test_tracking_sides import as_track, assert_same, between, both_gone, gap, rename, run, still
 
 from padel.tracking.sides import CONSTANTS, is_short_video
-from padel.types import PLAYER_IDS
+from padel.types import PLAYER_IDS, TEAMS
 
 FPS = (10.0, 30.0)
 
 
-def walk(t, pos, a: float, b: float | None = None) -> None:
-    """Cruce de verdad y a la vista de los dos de T1: van desde `a` y, con `b`, vuelven desde `b`."""
+def walk(t, pos, a: float, b: float | None = None, team: str = "T1") -> None:
+    """Cruce de verdad y a la vista de los dos de `team`: van desde `a` y, con `b`, vuelven desde `b`."""
 
     def ramp(at):
         return (1.0 - np.cos(np.pi * np.clip((t - at) / 2.0, 0.0, 1.0))) / 2.0
 
     weight = ramp(a) - (0.0 if b is None else ramp(b))
-    for pid in ("P1", "P2"):
+    for pid in TEAMS[team]:
         pos[pid][:, 0] += weight * (10.0 - 2.0 * pos[pid][:, 0])
 
 
@@ -42,10 +43,12 @@ def swapped(track, a: float, b: float = np.inf):
     return out
 
 
-def check(t, pos, expected, *swaps, **kw):
-    """Decisiones exactas de T1 y salida entera: la entrada con los intercambios `swaps` y nada más."""
+def check(t, pos, expected, *swaps, team: str = "T1", **kw):
+    """Decisiones exactas de `team` (la otra pareja, ninguna) y salida entera: la entrada con los intercambios `swaps`
+    de T1 y nada más."""
     track, out, t1, t2 = run(t, pos, **kw)
-    assert told(t, t1) == expected and t2 == []
+    mine, other = (t1, t2) if team == "T1" else (t2, t1)
+    assert told(t, mine) == expected and other == []
     want = track
     for a, b in swaps:
         want = swapped(want, a, b)
@@ -99,9 +102,10 @@ def test_an_error_during_a_serve_crossing_that_ends_soon_is_still_put_back(fps):
 
 @pytest.mark.parametrize("fps", FPS)
 def test_the_declared_limit_that_gets_worse_with_a_serve_crossing_that_ends_late(fps):
-    """Antes: `assumed` 100–200. Ahora la vuelta del saque parece un cambio visto."""
+    """Antes: `assumed` 100–200. Ahora la vuelta del saque parece un cambio visto y, como detrás saldría una
+    corrección, la pareja se calla (R1): el error queda como lo dio el tracker."""
     t, pos = _serve_error(fps, 106.0)
-    check(t, pos, [("real", 107.0, 200.0), ("assumed", 200.0, None)], (200.0, np.inf))
+    check(t, pos, [("unknown", 0.0, None)])
 
 
 @pytest.mark.parametrize("fps", FPS)
@@ -121,6 +125,80 @@ def test_names_that_jump_are_not_a_crossing_seen(fps):
     rename(t, pos, 100.0, 300.0)
     both_gone(t, pos, 110.0)
     check(t, pos, [("assumed", 110.0, None)], (110.0, np.inf))
+
+
+# ------------------------------------------------------- R1: tras un cambio conservado no se corrige nada más
+
+
+@pytest.mark.parametrize("fps", FPS)
+@pytest.mark.parametrize(("back", "first", "second"), [
+    (250.0, 162.5, 253.0),
+    (300.0, 141.0, 303.0),
+    (250.0, 162.5, 251.5),  # la vuelta queda tapada a medias
+])
+def test_a_real_return_after_a_kept_change_is_not_corrected_away(fps, back, first, second):
+    """Dos cambios de verdad, nombres siempre bien. Sin R1 la vuelta salía `assumed` y dejaba mal toda la cola."""
+    t, pos = still(900.0, fps)
+    walk(t, pos, 150.0, back)
+    both_gone(t, pos, first)
+    both_gone(t, pos, second)
+    check(t, pos, [("unknown", 0.0, None)])
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_a_real_error_after_a_kept_change_is_left_alone(fps):
+    """Límite de R1: sin vuelta, nombres cambiados desde 400. No se corrige y la pareja se calla."""
+    t, pos = still(900.0, fps)
+    walk(t, pos, 150.0)
+    rename(t, pos, 400.0, 900.0)
+    both_gone(t, pos, 162.5)
+    both_gone(t, pos, 400.0)
+    check(t, pos, [("unknown", 0.0, None)])
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_a_change_seen_with_no_doubt_does_not_silence_the_next_correction(fps):
+    """R1 sólo se activa tras un cambio descartado: el `real` de 150 no tenía ninguna duda."""
+    t, pos = still(900.0, fps)
+    walk(t, pos, 150.0, 250.0)
+    both_gone(t, pos, 253.0)
+    check(t, pos, [("real", 151.0, 253.0), ("assumed", 253.0, None)], (253.0, np.inf))
+
+
+# ------------------------------------------------------------------- R2: lo indicado a mano no es un cruce visto
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_a_change_of_sign_told_by_hand_is_not_a_crossing_seen(fps):
+    """Nadie se mueve y el usuario dice que cambiaron en 150: los nombres están mal desde la duda de 162,5."""
+    t, pos = still(300.0, fps)
+    both_gone(t, pos, 162.5)
+    check(t, pos, [("assumed", 162.5, None), ("manual", 150.0, None)], (162.5, np.inf), manual={"T1": [150.0]})
+
+
+# ------------------------------------------------------------------------------------- T2, en la mitad lejana
+
+
+def _gone_t2(t, pos, at: float) -> None:
+    for pid in TEAMS["T2"]:
+        gap(t, pos, pid, at, 1.5)
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_a_crossing_seen_whole_in_the_far_half_keeps_the_names(fps):
+    t, pos = still(300.0, fps)
+    walk(t, pos, 150.0, team="T2")
+    _gone_t2(t, pos, 162.5)
+    check(t, pos, [("real", 151.0, None)], team="T2")
+
+
+@pytest.mark.parametrize("fps", FPS)
+def test_a_real_return_in_the_far_half_is_not_corrected_away(fps):
+    t, pos = still(900.0, fps)
+    walk(t, pos, 150.0, 250.0, team="T2")
+    _gone_t2(t, pos, 162.5)
+    _gone_t2(t, pos, 253.0)
+    check(t, pos, [("unknown", 0.0, None)], team="T2")
 
 
 # ------------------------------------------------------------------------------------------- la frontera

@@ -7,13 +7,26 @@ intercambia a dos rivales. Si el comienzo no deja saber cuál era el lado, se ca
 
 **La regla depende de la duración del vídeo (T-318, ADR-049).** En los de 20 minutos o menos (`is_short_video`), un
 cambio de lado cuyo cruce se vio entero deja de atribuirse a una duda que está a ≥ `SEEN_COST_S` de evidencia: se anota
-como cambio visto y conserva los nombres. **En los de más de 20 minutos ese paso no se ejecuta y el fallo sigue:** una
-pérdida de detecciones cerca de un cambio real puede «corregirlo» y dejar a la pareja con los nombres cambiados. El
-mismo juego puede decidirse distinto en un vídeo de 19 minutos y en uno de 21. Límites de la regla de los cortos: una
-duda a < 5 s de evidencia de un cambio visto se sigue corrigiendo, quizá en falso; si la duda tapa el cambio o los dos
-no se ven, no hay cruce que mirar; un error de nombres en una duda durante un cruce de saque que acaba ≥ 5 s después
-deja de corregirse bien (salen un `real` y un `assumed` falsos); y un error real a ≥ 5 s de su duda con un cruce a la
-vista deja de corregirse.
+como cambio visto y conserva los nombres. Un signo que cambia por lo indicado a mano no es un cruce visto. Y si tras un
+cambio conservado así (`real`) saldría una corrección (`assumed`), la pareja entera se calla (`unknown`): lo que se iba
+a corregir puede ser su vuelta de verdad.
+
+**En los de más de 20 minutos ese paso no se ejecuta y el fallo sigue:** una pérdida de detecciones cerca de un cambio
+real puede «corregirlo» y dejar a la pareja con los nombres cambiados. El mismo juego puede decidirse distinto en un
+vídeo de 19 minutos y en uno de 21.
+
+Límites de la regla de los cortos:
+
+- una duda a < 5 s de evidencia de un cambio visto se sigue corrigiendo, quizá en falso;
+- si la duda tapa el cambio o los dos no se ven, no hay cruce que mirar;
+- un error de nombres en una duda durante un cruce de saque que acaba ≥ 5 s después deja de corregirse: el cruce de
+  vuelta parece un cambio visto, la pareja se calla y el error queda como lo dio el tracker;
+- un error real a ≥ 5 s de su duda con un cruce a la vista deja de corregirse;
+- un error real posterior a un cambio conservado no se corrige y la pareja se calla;
+- un `real` sin ninguna duda cerca seguido de una vuelta real junto a una duda barata deja mal el resto del vídeo (es
+  de la regla anterior y sigue igual);
+- con posiciones ruidosas y muchos fps el cruce puede no reconocerse (el tope de movimiento entre dos fotogramas baja
+  con ellos); entonces decide la regla anterior, con su fallo.
 """
 
 from __future__ import annotations
@@ -69,10 +82,12 @@ class SideDecision:
       modo que la vuelta corta no llega a ser un tramo); el último tramo, que con una duda al empezar sólo necesita unos
       11 s netos, es una jugada corta; una jugada larga a la vista quedó entre dos dudas; o un cambio visto tenía una
       duda cerca, antes o después, a no más de `DOUBT_TOL_S` de evidencia (unos 14 s). En los vídeos de 20 minutos o
-      menos, sólo a menos de `SEEN_COST_S` (5 s) si el cruce se vio entero (T-318).
+      menos, sólo a menos de `SEEN_COST_S` (5 s) si el cruce se vio entero, sin contar un giro indicado a mano
+      (T-318).
     - `real`: cambio de lado visto sin duda; se conservan los nombres. También puede ser FALSO: un error de nombres largo
       que empieza sin duda se aprende como cambio. `play`: jugada larga; no se toca (entre dos dudas sale `assumed`).
-    - `unknown`: la pareja no tiene lados claros; nada cambia.
+    - `unknown`: la pareja no tiene lados claros, o (vídeos de 20 minutos o menos, T-318) detrás de un `real` que se
+      conservó pese a tener una duda salía una corrección. Nada cambia (única anotación, más las `manual`).
     - `unclear_start`: había algo que corregir, pero el comienzo del vídeo no deja saber cuál era el lado, y la pareja se
       calla entera (única anotación, más las `manual`; nada cambia). El comienzo es dudoso si (1) hasta el final del
       tramo de referencia hubo ≥ `START_S` netos del lado contrario, contados desde el principio; (2) la referencia tiene
@@ -221,11 +236,13 @@ def _attribute(changes: list[int], states: list[int], doubts: list[int], favor: 
     return out
 
 
-def _crossing_seen(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: np.ndarray, k: int) -> bool:
+def _crossing_seen(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: np.ndarray, turn: np.ndarray,
+                   k: int) -> bool:
     """¿Se vio entero el cruce del cambio que empieza en `k`? `toward` es la diferencia lateral con el signo puesto a
     favor del lado nuevo. El cruce va de `a`, la última observación ≥ `LATERAL_M / 2` en el lado viejo, a `b`, la
     primera ≥ `LATERAL_M / 2` en el nuevo desde un bloque antes del cambio, y entre ellas nadie se mueve más de lo que
-    puede andar: un intercambio de nombres da un salto."""
+    puede andar: un intercambio de nombres da un salto. Tampoco vale si en `(a, b]` cae un cambio indicado a mano (ahí
+    `turn` cambia de signo): la diferencia lateral se vuelve porque lo dice el usuario, no porque se viera un cruce."""
     half = LATERAL_M / 2
     lo = int(np.searchsorted(times, times[k] - BLOCK_S - 1e-9))
     with np.errstate(invalid="ignore"):
@@ -237,6 +254,8 @@ def _crossing_seen(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: np
     if not len(old):
         return False
     a = int(old[-1])
+    if (turn[a : b + 1] != turn[b]).any():
+        return False
     for x in (pa, pb):
         seen = a + np.flatnonzero(np.isfinite(x[a : b + 1, 0]))
         step = np.linalg.norm(np.diff(x[seen], axis=0), axis=1)
@@ -260,7 +279,7 @@ def _keep_seen(due: list[int | None], changes: list[int], states: list[int], fav
         cost = max(float(sign * (favor[k] - favor[d]) if d < k else -sign * (favor[d] - favor[k])), 0.0)
         previous = float(sign * (favor[k] - favor[changes[i - 1] if i else 0]))
         if (cost >= SEEN_COST_S - 1e-9 and previous >= SWITCH_S - 1e-9
-                and _crossing_seen(times, pa, pb, sign * lateral, k)):
+                and _crossing_seen(times, pa, pb, sign * lateral, turn, k)):
             out[i] = None
     return out
 
@@ -297,6 +316,7 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
 
     doubts = _doubts(times, pa, pb)
     due = _attribute(changes, runs, doubts, favor, times, n)  # due[i]: el cambio entre los tramos i e i+1
+    first = due  # antes de `_keep_seen`: dice qué cambios tenían duda
     if is_short_video(times):  # T-318; en los de más de 20 minutos no cambia nada
         due = _keep_seen(due, changes, runs, favor, times, pa, pb, turn)
     cuts = [0, *(k if d is None else d for k, d in zip(changes, due, strict=True)), n]
@@ -311,6 +331,7 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
         unclear |= abs(float(favor[start_b] - favor[due[reference]])) > BLOCK_S / 2 + 1e-9
     decisions: list[SideDecision] = []
     swaps: list[tuple[int, int]] = []
+    kept = quiet = False  # T-318: hubo un `real` descartado de su duda; y detrás, una corrección
     for i in range(reference + 1, len(runs)):
         if runs[i] == expected:
             continue
@@ -323,12 +344,14 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
             kind = "assumed" if strength(a, b, runs[i]) > 1e-9 else "play"
             if kind == "assumed":
                 swaps.append((a, b))
+                quiet |= kept
         elif start is None and (to_end or net_s >= RELEARN_S):
             kind = "real"
             # o un lado nuevo aprendido cuando el anterior no estaba asentado
             settled_s = strength(start_a, bounds[i], expected) - sum(strength(u, v, expected) for u, v in swaps)
             unclear |= settled_s < RELEARN_S - 1e-9
             expected = runs[i]
+            kept |= first[i - 1] is not None  # aquí `start` ya es `None`: tenía duda y se descartó
         else:
             kind = "play"
         decisions.append(SideDecision(team, kind, int(frames[a]), None if to_end else int(frames[b]), net_s))
@@ -336,6 +359,8 @@ def _review_team(team: str, times: np.ndarray, frames: np.ndarray, pa: np.ndarra
         return unknown
     if unclear and swaps:  # sólo se calla si había algo que corregir
         return [SideDecision(team, "unclear_start", int(frames[0]), None, reference_s), *told], []
+    if quiet:  # lo que se iba a corregir puede ser la vuelta de verdad: dejaría mal el resto del vídeo
+        return unknown
     return [*decisions, *told], swaps
 
 
