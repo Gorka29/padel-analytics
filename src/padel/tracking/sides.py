@@ -25,12 +25,12 @@ Límites de la regla de los cortos:
 - un error real posterior a un cambio conservado no se corrige y la pareja se calla;
 - un `real` sin ninguna duda cerca seguido de una vuelta real junto a una duda barata deja mal el resto del vídeo (es
   de la regla anterior y sigue igual);
-- con posiciones ruidosas, un paso de ruido que va hacia el compañero o excede lo andable en más de `SEEN_HARD_M`
-  impide reconocer el cruce; entonces decide la regla anterior, con su fallo;
+- con posiciones ruidosas, un paso de ruido que acaba donde podía estar el compañero o excede lo andable en más de `SEEN_HARD_M` impide reconocer el cruce, y más fácilmente si el compañero lleva un rato sin verse;
+  entonces decide la regla anterior, con su fallo;
 - **los errores de nombres que ocurren con los compañeros juntos o sin verse suelen parecer un cruce visto:** no dan
   ningún salto. Lo que evita dejarlos sin corregir es el coste mínimo de `SEEN_COST_S`;
-- **un intercambio a la vista con los compañeros a menos de 1,1 m a 10 fps o 0,7 m a 30 cabe en lo que puede andar una
-  persona y pasa por cruce.**
+- **un intercambio a la vista con los compañeros a menos de 1,1 m a 10 fps o 0,7 m a 30 cabe en lo que puede andar una persona y pasa por cruce.** Si a los dos les faltan fotogramas, el límite sube 6 m por cada segundo
+  entre dos observaciones (2,3 m con 0,3 s).
 """
 
 from __future__ import annotations
@@ -249,10 +249,11 @@ def _crossing_fault(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: n
     sin una de las dos, `"sin tramo"`. Con un cambio indicado a mano en `(a, b]` (ahí `turn` cambia de signo),
     `"manual"`: la diferencia lateral se vuelve porque lo dice el usuario, no porque se viera un cruce.
 
-    `"salto"`: entre dos observaciones seguidas de uno de los dos, un paso más largo de lo que puede andar (un
-    intercambio de nombres da un salto) que además va hacia donde estaba el compañero (acaba más cerca de la última
-    observación que se tiene de él que lo que mide el paso) o excede lo andable en más de `SEEN_HARD_M`. Otro paso
-    largo es ruido de posición y no cuenta."""
+    `"salto"`: entre dos observaciones seguidas `p` y `q` de uno de los dos, un paso más largo de lo que puede andar (un
+    intercambio de nombres da un salto) que además acaba donde podía estar el compañero o excede lo
+    andable en más de `SEEN_HARD_M`. *Donde podía estar*: a menos de lo que mide el paso, más lo que pudo andar el
+    compañero entre su última observación (en `p` o antes) y `p`. Ir hacia él no basta: un paso largo que se
+    queda lejos del compañero es ruido de posición y no cuenta."""
     half = LATERAL_M / 2
     lo = int(np.searchsorted(times, times[k] - BLOCK_S - 1e-9))
     with np.errstate(invalid="ignore"):
@@ -275,7 +276,8 @@ def _crossing_fault(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: n
             continue
         seen_y = np.flatnonzero(np.isfinite(y[:, 0]))  # en todo el vídeo, también antes de `a` (en `a` están los dos)
         last = seen_y[np.searchsorted(seen_y, seen[long], side="right") - 1]
-        to_partner = np.linalg.norm(x[seen[long + 1]] - y[last], axis=1) < step[long]
+        away = CROSS_MPS * (times[seen[long]] - times[last])  # lo que pudo andar el compañero desde que se le vio
+        to_partner = np.linalg.norm(x[seen[long + 1]] - y[last], axis=1) < step[long] + away
         if (to_partner | (step[long] > walk[long] + SEEN_HARD_M)).any():
             return "salto"
     return None

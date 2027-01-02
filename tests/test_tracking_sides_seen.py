@@ -275,6 +275,143 @@ def test_a_jump_to_a_reflection_is_still_not_a_crossing_seen(fps, team, offset):
     check(t, pos, [("assumed", 162.5, None)], (162.5, np.inf), team=team)
 
 
+# ------------------------------------------------------- el compañero sin ver y lo que fija el control (tarea 7b)
+
+
+def _stale(fps: float, team: str, age: float, apart: float = 1.2, speed: float = 6.0):
+    """Caso 1. P1 (P3) quieto; su compañero llega a `apart` m corriendo en profundidad a `speed`, lleva `age` s sin
+    verse y en 100 s, al reaparecer, los nombres se intercambian a la vista."""
+    t, pos = still(300.0, fps)
+    first, second = TEAMS[team]
+    side, y0 = (1.0, 5.0) if team == "T1" else (-1.0, 15.0)  # vista desde su mitad
+    x0 = 5.0 - 2.5 * side
+    pos[first][:] = (x0, y0)
+    pos[second][:, 0] = x0 + side * np.interp(t, [98.0, 99.0, 101.0, 102.0], [5.0, apart, apart, 5.0])
+    pos[second][:, 1] = y0 + speed * np.interp(t, [99.5, 100.25], [-0.5, 0.25])
+    pos[second][between(t, 100.0 - age, 100.0)] = np.nan
+    rename(t, pos, 100.0, 300.0, team=team)
+    return t, pos
+
+
+@pytest.mark.parametrize(("fps", "age"), [(30.0, 0.2), (10.0, 0.1), (10.0, 0.2)])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+def test_a_swap_with_a_partner_unseen_for_a_moment_is_still_a_jump(team, fps, age):
+    """Comparando con su última posición, vieja, el paso parecía no ir hacia él."""
+    t, pos = _stale(fps, team, age)
+    assert _fault(t, pos, team, 100.0) == "salto"
+
+
+@pytest.mark.parametrize("doubt", [108.0, 110.0])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_that_swap_is_still_put_back_at_the_doubt_as_before(fps, team, doubt):
+    t, pos = _stale(fps, team, 0.2)
+    for pid in TEAMS[team]:
+        gap(t, pos, pid, doubt, 1.5)
+    check(t, pos, [("assumed", doubt, None)], (doubt, np.inf), team=team)
+
+
+def _scene(fps: float, team: str, depth: float, pause: bool):
+    """Cruce de verdad en rampa de 2 s desde 150, los dos separados `depth` m en profundidad. Con `pause`, se paran 1 s
+    (151–152) a mitad, los dos en x = 5."""
+    t, pos = still(300.0, fps)
+    side, mid = (1.0, 5.0) if team == "T1" else (-1.0, 15.0)
+
+    def half(at):
+        return (1.0 - np.cos(np.pi * np.clip((t - at) / 2.0, 0.0, 0.5))) / 2.0
+
+    ramp = half(150.0) + half(152.0) if pause else (1.0 - np.cos(np.pi * np.clip((t - 150.0) / 2.0, 0.0, 1.0))) / 2.0
+    for pid, sign in zip(TEAMS[team], (-1.0, 1.0), strict=True):
+        pos[pid][:, 0] = 5.0 + side * sign * 2.5 * (1.0 - 2.0 * ramp)
+        pos[pid][:, 1] = mid + sign * depth / 2.0
+    return t, pos
+
+
+@pytest.mark.parametrize("hidden", [0.2, 0.3])
+@pytest.mark.parametrize("who", [0, 1])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_a_gap_that_can_be_walked_is_not_a_jump(fps, team, who, hidden):
+    """Caso 2: lo andable cuenta lo que duró el hueco."""
+    t, pos = _scene(fps, team, 0.7, pause=False)
+    lost = round(hidden * fps)
+    start = round(151.0 * fps) - lost // 2
+    pos[TEAMS[team][who]][start : start + lost] = np.nan
+    assert _fault(t, pos, team, 151.5) is None
+
+
+def _moved(fps: float, team: str, who: int, depth: float, move: float) -> str | None:
+    """`_crossing_fault` de un cruce con pausa en el que un solo fotograma de un jugador, en 151,5, se mueve `move` m
+    en profundidad hacia su compañero (negativo: alejándose)."""
+    t, pos = _scene(fps, team, depth, pause=True)
+    pos[TEAMS[team][who]][round(151.5 * fps), 1] += move if who == 0 else -move
+    return _fault(t, pos, team, 151.5)
+
+
+@pytest.mark.parametrize("who", [0, 1])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_a_step_within_the_slack_is_walking_and_past_it_into_the_partner_a_jump(fps, team, who):
+    """Caso 3a: cada uno aparece en el sitio del otro, a lo andable + 0,45 y + 0,55."""
+    walked = 6.0 / fps
+    assert _moved(fps, team, who, walked + 0.45, walked + 0.45) is None
+    assert _moved(fps, team, who, walked + 0.55, walked + 0.55) == "salto"
+
+
+@pytest.mark.parametrize("who", [0, 1])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_a_long_step_is_a_jump_only_if_it_ends_where_the_partner_could_be(fps, team, who):
+    """Caso 3b: paso de lo andable + 1,0 hacia el otro, que está a la vista."""
+    step = 6.0 / fps + 1.0
+    assert _moved(fps, team, who, 2 * step + 0.05, step) is None
+    assert _moved(fps, team, who, 2 * step - 0.05, step) == "salto"
+
+
+@pytest.mark.parametrize("who", [0, 1])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_a_step_away_from_the_partner_is_a_jump_only_past_the_cap(fps, team, who):
+    """Caso 4: el tope es lo andable + `SEEN_HARD_M`."""
+    walked = 6.0 / fps
+    assert _moved(fps, team, who, 3.0, -(walked + 1.45)) is None
+    assert _moved(fps, team, who, 3.0, -(walked + 1.55)) == "salto"
+
+
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_no_visible_swap_passes_with_a_partner_running_unseen(fps, team):
+    """SC18, barrido: el compañero corre a 6 m/s en 8 direcciones, lleva 0–0,3 s sin verse y los nombres se
+    intercambian al reaparecer a 0,8, 1,2 y 1,6 m. El tramo del cruce se da hecho (viejo antes, nuevo desde el
+    intercambio), así que sólo decide el control de saltos."""
+    first, second = TEAMS[team]
+    t, _ = still(3.0, fps)
+    q = round(2.0 * fps)  # el fotograma del intercambio
+    y0 = 5.0 if team == "T1" else 15.0
+    tried = dict.fromkeys((0.0, 0.1, 0.2, 0.3), 0)
+    for age in tried:
+        lost = round(age * fps)
+        last = q - lost - 1  # la última vez que se vio al compañero
+        for apart in (0.8, 1.2, 1.6):
+            for angle in np.arange(8) * np.pi / 4:
+                here = np.array([3.0, y0])
+                there = here + (apart, 0.0)
+                _, pos = still(3.0, fps)
+                pa, pb = pos[first], pos[second]
+                pa[:] = here
+                pb[:] = there - 6.0 * (t[q] - t[last]) * np.array([np.cos(angle), np.sin(angle)])
+                pb[last + 1 : q] = np.nan
+                pa[q:], pb[q:] = there, here  # nombres cambiados
+                walked = 6.0 * (t[q] - t[[q - 1, last]]) + 0.5
+                steps = (np.linalg.norm(pa[q] - pa[q - 1]), np.linalg.norm(pb[q] - pb[last]))
+                if not (steps[0] > walked[0] or steps[1] > walked[1]):
+                    continue  # cabe en lo andable: límite declarado
+                toward = np.where(np.isfinite(pb[:, 0]), np.where(np.arange(len(t)) < q, -3.0, 3.0), np.nan)
+                assert sides._crossing_fault(t, pa, pb, toward, np.ones(len(t)), q) == "salto", (age, apart, angle)
+                tried[age] += 1
+    assert min(tried.values()) > 0, tried
+
+
 # ------------------------------------------------------------------------------------------- la frontera
 
 
