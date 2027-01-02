@@ -45,10 +45,10 @@ def missing_of(rep: dict) -> dict[str, str]:
     return {e["path"]: e["reason"] for e in rep["missing"]}
 
 
-def test_the_report_is_1_3():
-    assert SCHEMA_VERSION == "1.3" and SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3")
+def test_the_report_is_1_4():  # T-308 trajo 1.3; T-321, 1.4 sin quitarle nada
+    assert SCHEMA_VERSION == "1.4" and SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4")
     rep = marked(0)
-    assert rep["schema_version"] == "1.3"
+    assert rep["schema_version"] == "1.4"
     assert rep["meta"]["params"]["reliability"] == {"mixed_run_s": 5.0, "mixed_pct": 5.0, "no_position_pct": 20.0}
     assert rep["names"] is None and missing_of(rep)["/names"] == "no_names"
     assert report_json(rep) == report_json(json.loads(report_json(rep)))

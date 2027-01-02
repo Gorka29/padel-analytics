@@ -201,7 +201,7 @@ def test_sc2_weeks_in_order_and_matches_by_instant():
     assert [m["label"] for m in first] == ["c", "a", "b"]
     assert [m["start"] for m in first] == ["2026-06-02T09:00:00+02:00", "2026-06-02T10:00:00+02:00",
                                            "2026-06-02T10:00:00+02:00"]
-    assert first[0]["players"] == NAMES and first[0]["report_schema_version"] == "1.3"
+    assert first[0]["players"] == NAMES and first[0]["report_schema_version"] == "1.4"
     assert len(first[0]["report_sha256"]) == 64
 
 

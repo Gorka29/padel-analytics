@@ -72,7 +72,7 @@ def test_sc5_report_of_match_0(rep_n, source):
     intervals = tuple((p.start, p.end) for p in points)
     extra = {} if source == "rallies" else {"points": points, "play": PlayPoints("serves", intervals)}
     rep = match_report(sm, events=events, ball_seen=mt.seen, sides=SIDES_SIM, **extra)
-    assert rep["schema_version"] == "1.3" and rep["play"]["source"] == source
+    assert rep["schema_version"] == "1.4" and rep["play"]["source"] == source
     assert rep["play"]["n_points"] == len(points) == rep["points"]["n_points"]
     assert [p["point"]["start"] for p in rep["points"]["points"]] == [a for a, _ in intervals]
     assert deviation(play_of(rep), truth_play(mt.t, mt.players_xy, intervals)) <= 1e-6
@@ -116,7 +116,7 @@ def _null_play(reason: str) -> dict[str, str]:
 
 
 def _no_map(pid: str, reason: str) -> dict[str, str]:
-    return {f"/players/{pid}/play/{k}": reason for k in ("map", "movement", "zone_pct")}
+    return {f"/players/{pid}/play/{k}": reason for k in ("map", "movement", "zone_pct", "tactics")}
 
 
 @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ def test_sc8_every_version_validates(name):
 
 def test_sc8_profile_and_summary_of_old_versions_are_the_same():
     reps = {n: json.loads(report_text(n)) for n in ("W10", "W11", "W12", "W0")}
-    assert [r["schema_version"] for r in reps.values()] == ["1.0", "1.1", "1.2", "1.3"]
+    assert [r["schema_version"] for r in reps.values()] == ["1.0", "1.1", "1.2", "1.4"]
     profiles = {n: player_profiles([MatchInput("m0", report_text(n).encode(), NAMES)]) for n in reps}
     for n, prof in profiles.items():
         assert prof["matches"][0]["report_schema_version"] == reps[n]["schema_version"]

@@ -8,13 +8,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from clear_report_scenarios import MATCHES, scene
+from clear_report_scenarios import MATCHES, match_views, never_together_report, scene
 from play_scenarios import PIDS, sm_of
+from report_scenarios import report_text, to_v13
 from tactics_report_scenarios import PAIRS, diffs, figures, scene_b, truth_tactics
 from test_tactics import DT, const, hand, hand_truth, line, scene_j
 
 from padel.analytics import tactics
-from padel.analytics.play_map import mask_runs
+from padel.analytics.play_map import PlayPoints, mask_runs
+from padel.analytics.report import match_report, report_json, validate_report
 from padel.analytics.tactics import lateral_velocity, tactical_stats
 
 DATA = Path(__file__).parent / "data"
@@ -220,3 +222,114 @@ def test_sc7_mascara_de_otra_forma_o_tipo_es_valueerror(bad):
         lateral_velocity(sm, "P1", mask=bad)
     with pytest.raises(ValueError):
         lateral_velocity(sm, "P2", mask=bad)  # también sin posición
+
+
+# --------------------------------------------------------------------------------------------- SC8 (c)
+LIMITS = {"near_m": 2.25, "far_m": 5.5, "rope_min_m": 2.75, "rope_max_m": 5.5, "joint_speed": 0.5,
+          "vel_window_s": 0.4}
+
+
+def missing_of(rep: dict) -> dict[str, str]:
+    return {e["path"]: e["reason"] for e in rep["missing"]}
+
+
+@pytest.mark.parametrize("m", MATCHES)
+def test_sc8_el_informe_copia_tactical_stats_tal_cual(m):
+    rep = json.loads(match_views(m)["marks"])
+    validate_report(rep)
+    assert rep["schema_version"] == "1.4"
+    assert rep["meta"]["params"]["tactics"] == LIMITS
+    for scope in ("whole", "play"):
+        want = stats(m, scope)
+        own = (lambda node: node["play"]) if scope == "play" else (lambda node: node)
+        assert {k: v for k, v in want["params"].items() if k != "min_dwell_s"} == rep["meta"]["params"]["tactics"]
+        assert want["params"]["min_dwell_s"] == rep["meta"]["params"]["positioning"]["min_dwell_s"]
+        for pid in PIDS:
+            assert own(rep["players"][pid])["tactics"] == want["players"][pid]
+        for tid in PAIRS:
+            team = dict(want["teams"][tid])
+            mode = team.pop("mode")
+            assert own(rep["teams"][tid])["tactics"] == team
+            assert own(rep["teams"][tid])["positioning"] == json.loads(json.dumps(mode))  # `mode` ya está
+
+
+def test_sc8_sin_puntos_no_hay_tactica_de_juego():
+    rep = json.loads(match_views(0)["sin puntos"])
+    assert all(rep["teams"][t]["play"] is None for t in PAIRS)
+    for pid in PIDS:
+        assert rep["players"][pid]["play"]["tactics"] is None
+        assert missing_of(rep)[f"/players/{pid}/play/tactics"] == "no_points"
+        assert rep["players"][pid]["tactics"] is not None
+    no_ball = match_report(scene(0)[1])
+    assert all(no_ball["players"][p]["play"] is None for p in PIDS)
+    assert all(no_ball["teams"][t]["tactics"] is not None for t in PAIRS)
+
+
+# --------------------------------------------------------------------------------------------- SC13 (d), en el JSON
+@cache
+def absent_report() -> str:
+    mt, _, marks, _ = scene(0)
+    players = {p: mt.players_xy[p].copy() for p in PIDS}
+    players["P2"][:] = np.nan
+    return report_json(match_report(sm_of(mt.t, players), play=PlayPoints("marks", marks)))
+
+
+@cache
+def isolated_frames_report() -> str:
+    """P2 sólo se ve en fotogramas sueltos (uno sí y uno no): la pareja coincide, pero sin velocidad de los dos."""
+    mt = scene(0)[0]
+    players = {p: mt.players_xy[p][:750].copy() for p in PIDS}
+    players["P2"][1::2] = np.nan
+    return report_json(match_report(sm_of(mt.t[:750], players), play=PlayPoints("marks", ((0.0, 10.0),))))
+
+
+def test_sc13_jugador_ausente():
+    rep = json.loads(absent_report())
+    why = missing_of(rep)
+    assert rep["players"]["P2"]["tactics"] is None and why["/players/P2/tactics"] == "player_absent"
+    assert rep["teams"]["T1"]["tactics"] is None and why["/teams/T1/tactics"] == "player_absent"
+    assert rep["players"]["P2"]["play"] is None and why["/players/P2/play"] == "player_absent"
+    assert rep["teams"]["T1"]["play"] is None and why["/teams/T1/play"] == "player_absent"
+    assert rep["teams"]["T2"]["tactics"] is not None
+
+
+def test_sc13_sin_posicion_de_juego():
+    rep = json.loads(report_text("J0P2"))
+    assert rep["players"]["P2"]["play"]["tactics"] is None
+    assert missing_of(rep)["/players/P2/play/tactics"] == "no_play_position"
+    assert rep["players"]["P2"]["tactics"]["data_s"] > 0
+
+
+def test_sc13_pareja_que_nunca_coincide():
+    rep = json.loads(never_together_report())
+    validate_report(rep)
+    team = rep["teams"]["T1"]["play"]["tactics"]
+    base = "/teams/T1/play/tactics"
+    why = missing_of(rep)
+    assert team["rope"]["mean_sep_m"] is None and why[f"{base}/rope/mean_sep_m"] == "no_common_frames"
+    for state in ("narrow", "on_rope", "wide"):
+        assert team["rope"]["pct"][state] is None and why[f"{base}/rope/pct/{state}"] == "no_pair_data"
+    assert team["joint"]["pct"] is None and why[f"{base}/joint/pct"] == "no_pair_velocity"
+
+
+def test_sc13_pareja_que_solo_coincide_en_fotogramas_sueltos():
+    rep = json.loads(isolated_frames_report())
+    for node, base in ((rep["teams"]["T1"]["tactics"], "/teams/T1/tactics"),
+                       (rep["teams"]["T1"]["play"]["tactics"], "/teams/T1/play/tactics")):
+        assert node["rope"]["mean_sep_m"] > 0 and node["joint"]["pct"] is None
+        assert node["joint"]["no_velocity_frames"] > 0 and node["joint"]["data_s"] == 0.0
+        assert missing_of(rep)[f"{base}/joint/pct"] == "no_pair_velocity"
+
+
+# --------------------------------------------------------------------------------------------- SC17/SC18: versiones
+def test_sc18_un_1_3_valida_y_no_admite_la_tactica():
+    rep = json.loads(match_views(0)["marks"])
+    old = to_v13(json.loads(match_views(0)["marks"]))
+    validate_report(old)
+    for mutate in (lambda d: d["players"]["P1"].__setitem__("tactics", rep["players"]["P1"]["tactics"]),
+                   lambda d: d["meta"]["params"].__setitem__("tactics", LIMITS),
+                   lambda d: d.__setitem__("missing", [{"path": "/x", "reason": "no_pair_velocity"}])):
+        bad = json.loads(json.dumps(old))
+        mutate(bad)
+        with pytest.raises(ValueError):
+            validate_report(bad)
