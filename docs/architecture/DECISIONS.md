@@ -1139,8 +1139,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
 - **Decisión:**
   - Hasta 20 minutos, la duda elegida se descarta si cuesta ≥ 5 s, el tramo anterior tiene ≥ `SWITCH_S` netos y el cruce se vio entero, sin
     saltos y sin un cambio indicado a mano en medio. El cambio queda como visto y conserva los nombres. `DOUBT_TOL_S` no cambia.
-  - *Salto* (enmienda del 2027-01-02, tras un ensayo fallido): un paso que una persona no puede andar y que además acaba más cerca de donde
-    estaba el compañero que de donde salió, o que pasa de lo andable en más de `SEEN_HARD_M` (1,5 m). Cualquier otro paso largo es ruido de posición. Antes lo era todo paso
+  - *Salto* (enmienda del 2027-01-02, tras un ensayo fallido): un paso que una persona no puede andar y que además acaba donde podía
+    estar el compañero (a menos de lo que mide el paso, más lo que pudo andar el compañero a `CROSS_MPS` desde la última vez que se le vio), o que pasa de lo andable en más de `SEEN_HARD_M` (1,5 m). Cualquier otro paso largo es ruido de posición. Antes lo era todo paso
     largo, y a 2 px y 30 fps no se reconocían 18 de 195 cruces reales.
   - Si a un cambio conservado así, anotado `real`, le seguiría una corrección, la pareja entera se calla (`unknown`): puede ser su vuelta de
     verdad, y corregirla dejaría mal el resto del vídeo (de 90 a 647 s en una trayectoria a mano).
@@ -1148,7 +1148,8 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
     (último instante menos el primero, más un periodo).
 - **Alternativas descartadas (medidas en el diseño):** bajar `DOUBT_TOL_S`; mirar sólo si el cruce se vio, sin coste mínimo; tras un cambio
   conservado, descartar el siguiente sólo si también se vio (depende de reconocer la segunda vuelta); más holgura en el paso o suavizarlo con la mediana
-  (dejan pasar intercambios de nombres: 95 y 28 de 308 a 0,9–1,1 m y 30 fps, frente a 0).
+  (dejan pasar intercambios de nombres: 95 y 28 de 308 a 0,9–1,1 m y 30 fps, frente a 0); comparar con la última posición del compañero sin contar cuánto lleva sin verse (deja pasar 98 de 3570
+  intercambios a mano, frente a 0).
 - **Consecuencias:**
   - El fallo sigue en los vídeos de más de 20 minutos, y el mismo juego puede decidirse distinto en uno de 19 y en uno de 21.
   - Un error de nombres a ≥ 5 s de su duda y con un cruce visible cerca deja de corregirse, y a veces se anota en falso como `real`.
@@ -1159,9 +1160,11 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   - Con posiciones muy ruidosas el cruce aún puede no reconocerse. Entonces decide ADR-044, con su fallo. El ruido de un vídeo real no está medido.
   - El control de saltos no frena los errores de nombres que ocurren con los compañeros juntos o sin verse: la mayoría parece un cruce visto. Lo que evita dejarlos sin corregir
     es el coste mínimo de 5 s.
+  - Un intercambio de nombres a la vista pasa por cruce si los compañeros están a menos de 1,1 m a 10 fps o 0,7 m a 30; si a los dos les faltan fotogramas, el límite sube
+    6 m por cada segundo entre dos observaciones. Por encima, el control lo detecta siempre que el compañero vaya a 6 m/s o menos y el ruido no llegue a 0,5 m.
   - Esta regla sólo quita correcciones, nunca añade una: no puede romper una pareja que ADR-044 no rompa.
 - **Cómo revertirla:** quitar ese paso; no cambia ningún contrato.
-- **Evidencia:** M1–M8 (commit 46cc6bf) y M9–M12 de `docs/designs/T-318.md`, sólo simulación, con prototipos y las semillas con las que se eligió la regla.
+- **Evidencia:** M1–M8 (commit 46cc6bf) y M9–M13 de `docs/designs/T-318.md`, sólo simulación, con prototipos y las semillas con las que se eligió la regla.
 
 ## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
 
