@@ -870,6 +870,79 @@ def ends_mixed(t, origin: dict[str, np.ndarray]) -> bool:
     return False
 
 
+HIDDEN_NOISE_PX = 2.0  # ruido de tobillos de `rival_hidden_at_net`
+HIDDEN_FROM_S = 4.5  # s: el rival deja de detectarse 0,5 s después de llegar (3 s quieto + 1 s subiendo)
+
+
+def rival_hidden_at_net(seed: int, lost_s: float, me: str = "P2", rival: str = "P3", tail_s: float = 0.0):
+    """Un rival tapado detrás de un jugador junto a la red (T-250).
+
+    `me` (pareja T1) espera 3 s en `(x, 7)`, sube en 1 s a `(x, y)` y se queda; `rival` (pareja T2) espera en
+    `(x + dx, 13)` y sube a la vez a `(x + dx, y + dy)`, justo detrás. Los otros dos están quietos y lejos. Desde 0,5 s
+    después de llegar, el rival no se detecta durante `lost_s`. Con `tail_s` > 0, al acabar la oclusión vuelve a
+    `y` = 13 en 1 s y el escenario sigue hasta `tail_s` s después de la oclusión. Generador propio,
+    `default_rng((seed, 0x250))`. Devuelve `(t, truth, observed, hidden)`; `hidden` es el `slice` de fotogramas
+    ocultos."""
+    rng = np.random.default_rng((seed, 0x250))
+    x = rng.uniform(3.5, 6.5)
+    y = rng.uniform(9.55, 9.70)
+    dy = rng.uniform(0.5, 0.6)
+    dx = rng.uniform(-0.15, 0.15)
+    n_wait, n_move = round(3.0 * FPS), round(1.0 * FPS)
+    first, n_lost, n_tail = round(HIDDEN_FROM_S * FPS), round(lost_s * FPS), round(tail_s * FPS)
+    n = first + n_lost + n_tail
+    t = np.arange(n) / FPS
+    mate = {"P1": "P2", "P2": "P1", "P3": "P4", "P4": "P3"}
+    still = {"P1": (1.5, 3.0), "P2": (8.5, 3.0), "P3": (1.5, 17.0), "P4": (8.5, 17.0)}
+    truth = {p: np.tile(still[p], (n, 1)) for p in (mate[me], mate[rival])}
+
+    def path(start, end):
+        up = np.vstack([np.tile(start, (n_wait, 1)), segment(start, end, n_move)])
+        return np.vstack([up, np.tile(end, (n - len(up), 1))])
+
+    truth[me] = path((x, 7.0), (x, y))
+    truth[rival] = path((x + dx, 13.0), (x + dx, y + dy))
+    if n_tail:
+        back = segment((x + dx, y + dy), (x + dx, 13.0), n_move)
+        rest = np.vstack([back, np.tile((x + dx, 13.0), (max(n_tail - n_move, 0), 1))])[:n_tail]
+        truth[rival][first + n_lost :] = rest
+    truth = {p: truth[p] for p in PLAYER_IDS}
+    observed = {p: v.copy() for p, v in truth.items()}
+    hidden = slice(first, first + n_lost)
+    observed[rival][hidden] = np.nan
+    return t, truth, observed, hidden
+
+
+def rival_hidden_frames(cam: Camera, t, truth, observed, seed: int, mix_w: float = DESC_CONTAM_W):
+    """Detecciones de `rival_hidden_at_net`: descriptores `contaminado` (con la verdad completa: el rival tapado sigue
+    mezclándose en la caja) y 2 px de ruido de tobillos."""
+    frames = detections(cam, t, observed, shuffle_seed=seed, tag_origin=True)
+    add_descriptors(frames, "contaminado", seed, 4, people_xy=[truth[p] for p in PLAYER_IDS], mix_w=mix_w)
+    return add_ankle_noise(frames, HIDDEN_NOISE_PX, seed)
+
+
+def rival_hidden_trace(tracker, frames, me: str, rival: str) -> list[dict]:
+    """Pasa `frames` por `tracker` y devuelve, tras cada fotograma: el prototipo de `me` (copia), su posición y la del
+    rival según el tracker, y si el rival está `occluded` y ausente (`_absent`)."""
+    out = []
+    for fd in frames:
+        tracker.update(fd)
+        a, b = tracker.tracks.get(me), tracker.tracks.get(rival)
+        out.append({
+            "proto": None if a is None or a.embedding is None else a.embedding.copy(),
+            "occluded": b is not None and b.occluded,
+            "absent": b is not None and tracker._absent(b, fd.t),
+        })
+    return out
+
+
+def prototype_drop(trace: list[dict], hidden: slice, me: str) -> float:
+    """Baja del coseno del prototipo de `me` con su latente: fotograma anterior a la oclusión menos último oculto."""
+    latent = desc_latents(4)[PLAYER_IDS.index(me)]
+    latent = latent / np.linalg.norm(latent)
+    return float(trace[hidden.start - 1]["proto"] @ latent - trace[hidden.stop - 1]["proto"] @ latent)
+
+
 def crossing(depth_gap: float, cross_s: float, ys=(6.0, 14.0), n_hold_s: float = 1.0, fps: float = FPS):
     """Cruce de compañeros (T-243): la geometría de `_crossing` de `test_tracking_players.py`, con el centro en `y`
     de cada pareja (`ys`), el tiempo quieto (`n_hold_s`) y los fps como parámetros. Devuelve `(t, truth, k_mid)`."""
