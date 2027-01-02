@@ -1921,18 +1921,18 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       0 px, 2 y 3 a 2 px; 9820–9839, 0 y 1, 0 y 2. No se repite ni se buscan semillas nuevas.
     - *Límite conocido que queda:* en las tres parejas rotas a 0 px se pierde de vista a los jugadores a menos de 5 s de evidencia del cambio
       de lado. La regla ya lo declara.
-    - *Si falla la reserva:* (b) se juzga con el criterio nuevo. Si rompe más parejas que la regla anterior, no entra y vuelve al usuario.
-      Cualquier otro criterio incumplido también vuelve a él.
-    - **En la reserva, (b) se cumple siempre si el código hace lo que dice el diseño.** La regla nueva no puede romper una pareja que la anterior no
-      rompe: descartar una duda sólo quita correcciones, y la que saldría detrás se calla (M11 del diseño). Ahí (b) sirve para detectar un
+    - *Si falla la reserva:* (b) se juzga con el criterio nuevo. Si rompe más parejas que la regla anterior, o más de 3 en una medida, no entra
+      y vuelve al usuario. Cualquier otro criterio incumplido también vuelve a él.
+    - **Comparar con la regla anterior, solo, se cumple siempre en la reserva si el código hace lo que dice el diseño.** La regla nueva no puede romper una pareja que la anterior no
+      rompe: descartar una duda sólo quita correcciones, y la que saldría detrás se calla (M11 del diseño). Ahí esa comparación sirve para detectar un
       fallo del código o del script y para publicar la cifra; no dice si la mejora basta. Lo mismo vale para «no hay más rotas en total», de (d).
       Sí pueden fallar (c) y el resto de (d), con sus topes de rotas que no cambian: (d1) con un 2 %, (c) de T-312 con pérdidas y SC16.
-    - **Pendiente con el usuario, y frena la reserva (PO, 2027-01-02).** No consta que se le dijera el punto anterior; sí que, si en QA
-      sale peor que la versión actual, no entra. Hay que contárselo y anotar aquí, literal, lo que responda. **QA no ejecuta las 9200–9219 hasta que
-      conste aquí que lo sabe y quiere seguir:** se miden una sola vez. Si QA llega antes, termina `blocked`, sin `QA-FAIL`. No frena al TL
-      ni la entrega del PR.
-    - *Qué falta, en orden:* el TL pone el diseño en `listo` con este criterio; se entrega el PR; se resuelve el pendiente de arriba, que puede
-      ir antes; y QA mide la reserva 9200–9219, una sola vez. Diseño y diario: rama local `task/T-318-cambios-vistos` (0dca432).
+    - **Resuelto con el usuario: tope de 3 rotas en la reserva (2027-01-02, decisión suya en el chat).** Se le corrigió lo que se le había dicho
+      («si sale peor que la versión actual, no entra»): en las parejas rotas eso no puede fallar, y con ese criterio ni 5 ni 10 rotas la frenarían. Se le
+      propuso un tope que sí puede fallar: con más de 3 en algún grupo, no entra y vuelve a él. El 3 es lo peor visto en los ensayos. A «¿Apruebas que la
+      T-318 siga hacia QA con ese tope de 3 parejas estropeadas por grupo?» respondió «si». «Grupo» es cada medida de (d1) con un 5 % en la
+      reserva: 9200–9219 a 0 px y a 2 px, por separado. **QA puede ejecutar la reserva,** una sola vez.
+    - *Qué falta, en orden:* el TL pone el diseño en `listo` con este criterio; se entrega el PR; y QA mide la reserva 9200–9219, una sola vez. Diseño y diario: rama local `task/T-318-cambios-vistos` (0dca432).
     - *Matiz de las cifras:* el primer ensayo (9500–9539) se midió con una versión previa de la regla. En desarrollo, donde se eligió, las rotas
       pasan de 4 a 1 con cada ruido; el «12 → 6» del diseño suma las dos cosas.
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
@@ -1997,6 +1997,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     - en 0–19, ≤ 2 rotas;
     - en cada mitad del ensayo 9800–9839 y en la reserva, **no más rotas que con la regla anterior, en la misma medida: mismas semillas y mismo
       ruido** (2027-01-02; antes, ≤ 2). Nada se suma ni se promedia entre mitades o ruidos;
+    - en la reserva, además, **≤ 3 rotas con cada ruido** (2027-01-02, decisión del usuario). El ensayo ya hecho también lo cumple en cada medida;
     - las rotas de las dos reglas se publican siempre. Si con la nueva pasan de 2 en una medida, se anota como límite conocido, con sus casos.
     (c) **Sigue corrigiendo los errores de verdad: no vale callar siempre.** En (a) de T-312 sin pérdidas, con un 2 % y con un 5 %, en
     0–19, en el ensayo nuevo (cada mitad) y en la reserva, con cada ruido:
@@ -2056,7 +2057,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       desarrollador, una sola vez, con el código congelado y todo lo de 0–19 y 9600–9679 cumplido. Mide (b) y (c). **Ejecutado el 2027-01-02:
       gastado, nadie lo repite.** Cumple con el criterio de (b) que aprobó el usuario ese día (arriba).
     - *Ensayo gastado,* **9500–9539**: nadie las vuelve a ejecutar, el script las rechaza y sus salidas no sirven para elegir nada.
-    - *Reserva, sólo QA y una vez:* **9200–9219**, sin tocar y válida; antes, el pendiente con el usuario (arriba). **Las 9300–9459 no las ejecuta nadie en esta tarea, tampoco QA:** siguen sin
+    - *Reserva, sólo QA y una vez:* **9200–9219**, sin tocar y válida. **Las 9300–9459 no las ejecuta nadie en esta tarea, tampoco QA:** siguen sin
       gastar para lo aplazado, ocho por partido (`9300 + 8s + i`), y el script las rechaza.
     - No vale ninguna usada o comprometida: 600–619, 700–719, 3000–3019 (T-313), 3100–3119 (T-314), 5000–5019, 8200–8219 (T-315),
       8400–8419, 8500–8659 y 8700–8859 (T-317) ni 9000–9004 y 9100–9119. El script rechaza las reservas ya gastadas.
