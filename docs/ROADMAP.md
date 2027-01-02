@@ -494,7 +494,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     oclusión, de 13/20 semillas con baja > 0,05 (máxima 0,108) a 0/20; con 3,5 s ya se cumplía antes. Barridos de (SE)
     y huellas de `team_fix` sin cambios. Ver `docs/progress/T-250.md`.
     No cubre que la oclusión empiece con el rival aún a más de 1 m, que el jugador pierda su detección en ese primer
-    fotograma, ni que jugador y rival se desplacen juntos más de 1 m (ver T-323, abajo).
+    fotograma, ni que jugador y rival se desplacen juntos más de 1 m. Tampoco más de 2 px de ruido de tobillos: el rival
+    tapado se queda con la detección de otro jugador, pierde `occluded` y el prototipo vuelve a bajar (con 2,5 y 3 px,
+    2 y 5 de 20 semillas con baja > 0,05, máxima 0,601; en 200–259, 5 y 23 de 60). El ruido real en vídeo propio no se
+    conoce (ver T-325, abajo).
     Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
     demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
     leer «Precisión de T-250 y T-251», al final de T-251.
@@ -505,13 +508,17 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     acabar la oclusión. El escenario falla si baja más de 0,05 en alguna semilla. Si no baja, es la medida que lo
     descarta, y el diario la cita.
     (b) Si falla: con la corrección, baja ≤ 0,05 en las 20 semillas, y además (SE).
-    **Tarea nueva T-323 — Tracker con apariencia: proteger el prototipo cuando la última posición vista del rival o la
+    **Tarea nueva T-325 — Tracker con apariencia: proteger el prototipo cuando la última posición vista del rival o la
     marca `occluded` no sirven** (desarrollador, regla 6, ronda de revisión; alta pendiente del PO y de su clave de
     Jira, sin casilla; deps: T-250). Criterio propuesto: en las condiciones de SC1 de T-250 (P2/P3, 8 s, semillas 0–19),
     la baja del coseno es ≤ 0,05 en las 20 (a) con la oclusión empezando a los 3,5 s y a los 3,7 s (hoy 0,146, 17/20 y
     0,132, 16/20), (b) con el jugador sin detección 1 y 3 fotogramas al empezar (hoy 0,106, 10/20 y 0,082, 11/20) y
     (c) con los dos desplazados 1,5 m en x en 1 s desde 1 s de oclusión (hoy 0,114, 15/20); sin cambiar la asociación:
     (SE) y la «Precisión de T-250 y T-251». Recetas en `docs/progress/T-250.md`, «Revisión».
+    Caso añadido al criterio propuesto: (d) con 2,5 y 3 px de ruido de tobillos en vez de 2 (hoy 2/20, máxima 0,115, y
+    5/20, máxima 0,601; en 200–259, 5/60 y 23/60). Este caso nace en la asociación (el rival tapado se queda con una
+    detección ajena, igual que en `main`), así que choca con «sin cambiar la asociación»: **el PO decide si (d) va en
+    esta tarea, cambiando esa condición para él, o en otra**. Receta en el diario, «Segunda ronda de revisión».
     **Tarea nueva T-324 — Tracker: `_apply_swap` no intercambia `occluded` ni `free_outside`** (mismo origen y mismo
     estado, sin casilla; deps: T-250). `_apply_team_fix` sí los intercambia; visto leyendo el código, sin reproducir.
     Criterio propuesto: un test de `padel.sim` con un intercambio entre compañeros con uno de ellos ocluido muestra que
