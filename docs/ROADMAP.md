@@ -489,7 +489,10 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     invertirlo cuando la tarea lo arregla.
   - `appearance` sigue en `False` por defecto (test).
   - T-247, T-248 y T-249 ya tienen clave y su propia línea con casilla debajo de T-243 (ver más abajo).
-- [ ] T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de T-243) (deps: T-002)
+- [x] T-250 — Tracker con apariencia: prototipo que aprende de una caja con dos personas (M3 de la revisión de T-243) (deps: T-002)
+    Hecha (2027-01-02): un rival ausente que estaba tapado sigue contando al aprender el prototipo. Con 8 s de
+    oclusión, de 13/20 semillas con baja > 0,05 (máxima 0,108) a 0/20; con 3,5 s ya se cumplía antes. Barridos de (SE)
+    y huellas de `team_fix` sin cambios. Ver `docs/progress/T-250.md`.
     Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
     demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
     leer «Precisión de T-250 y T-251», al final de T-251.
