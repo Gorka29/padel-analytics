@@ -520,6 +520,14 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     «de 78 a 0» se lee como «a 0»; «≤ geometría» compara con la geometría de `main` al partir; y «sin que la suma suba»
     también compara con `main` al partir. Si un punto ya no falla en `main` al partir, esa medida lo descarta: el diario
     la cita y ese punto se da por cubierto sin arreglo. Lo mismo vale para el escenario de (a) de T-250.
+    **Entran en el sprint 29 (PO, groom del 2027-01-02),** porque T-318 espera al usuario y con ella T-314 y T-313. Son las siguientes que
+    estaban previstas. Primero T-250 y después T-251; si tocan el mismo código, el TL las pone en serie.
+    - **Más estricto que (SE), en las dos:** con la apariencia apagada, la salida de `sweep_player_tracker.py --seeds 0-19` (y con
+      `--descriptors ninguno`) tiene `diff` vacío frente a `main` al partir; aquí no vale «o mejor en alguna celda». Además, los nombres,
+      posiciones y cajas de `PlayerTracker(calib, team_fix=True)` son idénticos, fotograma a fotograma, a los de `main` al partir en
+      `d1_loss5` y `a_loss5` de T-318, semillas 0–1, a 0 y 2 px. Así no cambian los partidos con que se ha medido T-318. Si un arreglo
+      no puede cumplirlo, vuelve al PO.
+    - Nadie usa las semillas de ensayo o de reserva de T-318, T-314 ni T-313.
 - [x] T-247 — Tracker con apariencia: neutralidad entre compañeros parados juntos (punto (13) de T-243) (deps: T-002)
   Alta (PO, 2026-12-11, SCRUM-141). `deps: T-002` por el mismo motivo que T-243 y T-244. «Con apariencia»,
   «geometría», «`main`» y **(SE)** son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243 (comprobaciones
@@ -1850,7 +1858,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prototipo *cambio dentro de un silencio* y *cambios lentos* generados antes del tracker, `manual` con varios segundos de error ni cuántos puntos empeora
   cada pareja *con errores de nombres*. Las cifras de 0–19 del diario son de 3489d41, que no vale. Tampoco si el método cumple en semillas que no se
   usaron para elegirlo. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
-- [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
+- [~] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
+    **Bloqueada: falta una decisión del usuario (PO, 2027-01-02). Nadie rediseña, programa ni mide hasta que responda.** El segundo ensayo
+    (9800–9839, una vez) cumple 67 de 68 comprobaciones y **no cumple (b)**: en `d1_loss5`, 9800–9819 a 0 px, 3 parejas rotas (tope 2; la
+    regla anterior, 4). En las tres se pierde de vista a los jugadores a menos de 5 s de evidencia del cambio de lado, que es un límite declarado
+    de la regla. Van 11,86 h de CPU de 12. La reserva 9200–9219 sigue sin tocar. Diseño y diario: rama local
+    `task/T-318-cambios-vistos` (0dca432).
+    - *Parejas rotas, regla anterior → nueva:* en los dos ensayos juntos, 8 → 5 a 0 px y 8 → 5 a 2 px (el primero, con una versión previa de
+      la regla); en desarrollo, donde se eligió la regla, 4 → 1 con cada ruido. El «12 → 6» del diseño suma las dos cosas.
+    - **Lo que decide el usuario:** (A) aceptarla con (b) incumplido en esa medida y pasar a la reserva; (B) buscar otra regla para esas
+      dudas, con un tope de unas 17 h (estimado por el TL) y sin saber si existe; (C) repetir el ensayo con otras semillas y más tope; o
+      (D) no entregarla. Ningún umbral ni tope cambia mientras tanto.
+    - *Recomendación del TL y del PO, que no es una decisión:* la A. La C sería repetir hasta que salga.
+    - *Lo que la A no incluye, salvo que él lo diga:* un fallo en la reserva, que vuelve a él aunque sea el mismo; otra medida o tarea con más
+      de 2 rotas; y el máximo del 15 %, que sigue pendiente en T-314.
+    - *Cuando responda:* el PO escribe aquí su respuesta literal, ajusta la ficha y vuelve a poner `[ ]` en el mismo PR. Entonces la foto
+      la da por replanteada y el TL rehace el diseño (fila 20). Con la D se queda en `[~]`, y el PO decide qué pasa con T-314 y T-313.
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
     etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR. En `tasks` del sprint 28 desde el 2026-12-31.
     **Sprint 29 (PO, 2027-01-02): pasa como primera,** seguida de T-314 y T-313, como ya estaba fijado. Lo siguiente es que el TL
