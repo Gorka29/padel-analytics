@@ -1143,6 +1143,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. El usuario pidió «añade la tarea de la táctica al
   backlog» y, a «¿Creo la T-321 en Jira y abro el PR?», respondió «Créala y abre el PR», «sin meterla en el sprint». La
   escribió la sesión del chat, no el PO: cuándo entra en un sprint lo decide el PO.
+  **Sprint 29 (PO, 2027-01-02): entra,** y puede ir en paralelo con T-318, que no toca el informe. Conviene que llegue a `main` antes de que se
+  programe T-314: las dos cambian la versión y la página, y T-314 espera a T-318. No pasa por delante de T-318 ni la frena. El PO revisa el
+  criterio y lo deja como está: cada letra se mide con `padel.sim` o con las pruebas de la página.
   - **Origen.** T-025 calcula estas métricas en `padel.analytics.tactics`, pero dejó fuera enseñarlas («meter estas cifras
     en el informe sería tarea nueva»). Hoy sólo usan el módulo `tests/test_tactics.py` y
     `scripts/experiments/tactics_eval.py`. Se vio al comparar el proyecto con el vídeo del curso de CVZone, que las enseña
@@ -1848,6 +1851,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
 - [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
     etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR. En `tasks` del sprint 28 desde el 2026-12-31.
+    **Sprint 29 (PO, 2027-01-02): pasa como primera,** seguida de T-314 y T-313, como ya estaba fijado. Lo siguiente es que el TL
+    rehaga el diseño con los cambios del 2027-01-02. Ningún criterio cambia por pasar de sprint.
     **Sin esperar a T-317 y de vuelta en el sprint 28 (PO, 2027-01-01, decisión del usuario en el chat).** T-317 está apartada. Se le
     explicó que sin ella esta tarea sólo valdría para vídeos de 20 minutos o menos. A «¿Seguimos con la T-318, la T-314 y la T-313
     sin esperar a la T-317?» respondió «Haz la 318, 313 y 314». **No aprobó bajar umbrales y ninguno baja.** Cambian las dependencias, el
@@ -2074,6 +2079,9 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
      ninguna dice que un 1.3 es de una versión anterior. El TL enmienda en el diseño ese invariante, «Orden `padel analyze`»,
      «Lado de los compañeros» y los demás que cambien. En «Lado de los compañeros», la prohibición de ofrecer la opción con
      SC15 (a) incumplido sólo se retira cuando esté resuelto, y la de volver a ejecutar las 600–619 se queda.
+     **Si T-321 entra antes (PO, 2027-01-02):** T-321 sube la versión que escribe `main`. Entonces, donde esta ficha dice 1.3 se lee «la que
+     escribe `main` al partir», y la de la opción encendida es la menor siguiente. Los bytes idénticos con la opción apagada no cambian. Lo mismo
+     vale para T-313. El TL corrige los números del diseño antes de programar.
   6. **La decisión no se toca aquí.** Reglas, constantes, generador y tracker son los de T-312 con lo que cambien T-315
      y T-318. Si algo no cumple por cómo decide la función, vuelve al PO; no se arregla en esta tarea.
   7. **Ritmo mínimo de fotogramas: 12 fps.** Por debajo, un solo fotograma con los dos compañeros juntos ya cuenta como duda:
@@ -2278,6 +2286,15 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   - **Dos tramos (PO).** El 1 se hace ya, sin el usuario; el 2 espera al usuario. La tarea sigue siendo una porque el 2 usa lo
     que entrega el 1 y no hace falta otra incidencia.
   - **Entra en `tasks` del sprint 28,** al final, en paralelo con T-317 y T-318.
+  **Sprint 29 (PO, 2027-01-02): (a), las licencias, se separa de la entrega del tramo 1.** El código de (b)–(g) está hecho y revisado en la rama
+  local `task/T-316-imagenes-companeros` (be6c88a, sin PR). Sólo falta (a): la sesión del equipo no tiene permiso para leer `github.com`,
+  `raw.githubusercontent.com`, `kaiyangzhou.github.io` ni `www.image-net.org`, y por eso el repartidor la apartó.
+  - **El PR se entrega ya con (b)–(g) y la tarea en `[~]`.** De (a) sólo se le exige que no haya ningún fichero de pesos descargado. QA no
+    exige la tabla de `LICENSE_AUDIT.md` ni su test.
+  - **(a) no se da por hecha ni se rebaja.** Queda pendiente con su criterio entero y va antes de pedir al usuario permiso para unos pesos. Los
+    candidatos están sin investigar, no rechazados.
+  - El TL saca la tarea 1 del diseño de esta entrega; el desarrollador integra `main` y cierra la 8.
+  - Para hacer (a), el usuario tiene que permitir la lectura de esas páginas. Nadie busca otro camino para leerlas.
   **Etiquetas.** `#data`: lee vídeo real. Se quita `#human` por la decisión de arriba, sólo para el tramo 1: lo que espera al
   usuario queda detrás del `[~]` (ver «Cómo se cierra»). Sin `#gpu`: son pocos recortes y se mide en CPU; si el TL ve que no
   cabe, vuelve al PO.
@@ -2377,9 +2394,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   (k) **Tiempo por partido,** medido en CPU: dudas por partido y segundos por pregunta (mediana y p95). Hoy no se pone ninguna
   cifra. (e) y (f) se vuelven a cumplir.
   **Cómo se cierra.**
-  - **Con (a)–(g), el PR del tramo 1 entra en `main` con la tarea en `[~]`,** y aquí y en el diario, lo que falta del usuario. Nunca
-    `[x]`: no hay veredicto. En `[~]` el bucle no la vuelve a coger y no bloquea el sprint; ninguna tarea depende de ella.
-  - **La reabre el PO** (`[ ]`) cuando estén las tres cosas del usuario y T-317 y T-318 en `main`. El TL revisa antes el diseño.
+  - **Con (b)–(g), el PR del tramo 1 entra en `main` con la tarea en `[~]`** ((a) va aparte desde el 2027-01-02), y aquí y en el diario, lo que
+    falta: (a) y lo del usuario. Nunca `[x]`: no hay veredicto. En `[~]` el bucle no la vuelve a coger y no bloquea el sprint; ninguna tarea
+    depende de ella.
+  - **La reabre el PO** (`[ ]`) para hacer (a), cuando se puedan leer las páginas, y para el tramo 2, cuando estén las tres cosas del usuario y
+    T-317 y T-318 en `main`. El TL revisa antes el diseño.
   - **`[x]` sólo con (h)–(k) y un veredicto.** Si (a) acaba en «ninguno admisible», también queda `[~]` y decide el usuario.
   - Usar el modelo en el análisis sería otra tarea, con el visto bueno del usuario.
   **API externa: no autorizada y fuera de esta tarea.** Comparar con un modelo barato de visión por API (OpenAI o Anthropic) queda
@@ -3389,6 +3408,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   **Sprint 28 (PO, 2026-12-25): figura en el sprint esperando al usuario, y conserva `#human`.** Falta que elija (i) o (ii).
   El PO recomienda (i), porque el mocap sólo cubre a un jugador, y etiquetar en la misma sesión la pelota (T-291). Nadie la
   diseña ni la empieza antes: con la decisión escrita aquí, el PO completa el criterio medible y el usuario quita `#human`.
+  **Fuera del sprint 29 (PO, 2027-01-02).** Estaba en el 28 para no dejarlo vacío, y ahora hay trabajo. La decisión sigue pendiente y conserva `#human`.
   Primer paso original (PO, 2026-11-30): congelar con la herramienta de T-131 el manifiesto de PadelVic (por cámara y rally).
   Aportado por T-105: `rfdetr==1.12.1` sin `rfdetr_plus` (comprobarlo en CI); S y M a la resolución por defecto y a
   544×960 / 1088×1920, con VRAM y recall del jugador del fondo; MD5 de los pesos en MLflow.
