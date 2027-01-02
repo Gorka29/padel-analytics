@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_tracking_sides import as_track, both_gone, rename, still
+from test_tracking_sides_seen import walk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "experiments"))
 
@@ -49,10 +51,10 @@ def test_seen_dev_is_d1_loss5_on_9600_to_9679(monkeypatch):
 
 def test_seen_trial_runs_each_half_on_its_own(monkeypatch, tmp_path):
     calls = _runs(monkeypatch, ["seen", "trial", "--out", str(tmp_path)])
-    assert [sorted({j[1] for j in jobs}) for jobs, _ in calls] == [list(range(9500, 9520)), list(range(9520, 9540))]
+    assert [sorted({j[1] for j in jobs}) for jobs, _ in calls] == [list(range(9800, 9820)), list(range(9820, 9840))]
     for jobs, allowed in calls:
         assert {j[0] for j in jobs} == set(SHORT) and len(jobs) == 4 * 20 * 2
-        assert {j[1] for j in jobs} <= set(allowed) and set(allowed) <= set(range(9500, 9540))
+        assert {j[1] for j in jobs} <= set(allowed) and set(allowed) <= set(range(9800, 9840))
 
 
 def test_seen_reserve_is_the_criterion_and_d1_loss_on_9200_to_9219(monkeypatch, tmp_path):
@@ -127,8 +129,8 @@ def test_a_trial_cut_half_way_shows_no_figure_and_resumes_only_what_is_missing(m
     assert "170/320" in shown.err
     assert len(second) == 150 and not set(first) & set(second) and len(set(first) | set(second)) == 320
     lines = [x for x in shown.out.splitlines() if x.startswith(("==", "MEDIDA"))]
-    assert lines == ["== seen trial, semillas 9500–9519", "MEDIDA 160 ('d1_loss5', 9500, 0.0)",
-                     "== seen trial, semillas 9520–9539", "MEDIDA 160 ('d1_loss5', 9520, 0.0)"]
+    assert lines == ["== seen trial, semillas 9800–9819", "MEDIDA 160 ('d1_loss5', 9800, 0.0)",
+                     "== seen trial, semillas 9820–9839", "MEDIDA 160 ('d1_loss5', 9820, 0.0)"]
 
     third = _fake_matches(monkeypatch)  # con todo guardado, sólo se vuelve a publicar
     _trial(out)
@@ -221,6 +223,25 @@ def test_run_rejects_it_also_under_seen(monkeypatch, seed, allowed):
     monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
     with pytest.raises(ValueError, match="semillas"):
         sides_eval.run([("d1_loss5", seed, 2.0)], 1, allowed=allowed)
+
+
+@pytest.mark.parametrize("seed", [9500, 9539, 8200, 600, 9300, 9459])
+def test_a_spent_or_postponed_seed_is_rejected_even_if_the_command_admits_it(monkeypatch, seed):
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
+    monkeypatch.setattr(sides_eval, "base_source", _NoPool)
+    with pytest.raises(ValueError, match="semillas"):
+        sides_eval.run([("d1_loss5", seed, 2.0)], 1, allowed=range(seed, seed + 1))
+
+
+@pytest.mark.parametrize(("seed", "own"), [(9800, "trial"), (9839, "trial"), (9200, "reserve")])
+def test_the_seeds_of_the_trial_and_the_reserve_only_run_under_their_command(monkeypatch, seed, own):
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
+    monkeypatch.setattr(sides_eval, "base_source", _NoPool)
+    others = [sides_eval.DEV_SEEDS, *(half for name, (_, halves) in sides_eval.SEEN.items() if name != own
+                                      for half in halves)]
+    for allowed in others:
+        with pytest.raises(ValueError, match="semillas"):
+            sides_eval.run([("d1_loss5", seed, 2.0)], 1, allowed=allowed)
 
 
 def test_the_old_reserve_command_is_rejected_by_run(monkeypatch):
@@ -336,10 +357,12 @@ def test_a_long_job_loses_5_percent_before_the_tracker_and_repeats_with_the_doub
     monkeypatch.setattr(sides_eval, "review_sides", lambda tr, s, **kw: reviewed.append(tr) or (tr, []))
     monkeypatch.setattr(sides_eval, "_BASE", SimpleNamespace(review_sides=lambda tr, s, **kw: (tr, [])))
     monkeypatch.setattr(sides_eval, "would_differ", lambda tr, base: ["T2"] if tr is not track else [])
+    monkeypatch.setattr(sides_eval, "change_log", lambda tr, **kw: [tr is track])
     got = sides_eval.run_job(("mid_real_loss5", 3, 2.0))
     assert lost == [(3, ("b", "d1")), ("todo", 3, 0.05), ("recortado", 2.0)]
     assert [(p["added"], p["identical"], p["would"]) for p in got["passes"]] == [(False, True, []), (True, True, ["T2"])]
     assert reviewed[0] is track and np.isnan(reviewed[1].positions["P1"]).any()
+    assert [p["changes"] for p in got["passes"]] == [[True], [False]]  # los de cada pasada
     assert dict(sides_eval.LONG_LOSS)["long_real_loss5"][0] == ("b",) * 7 + ("d1",)
 
 
@@ -364,7 +387,8 @@ def test_long_report_lines():
 
 
 def _side(heat=(0.0,) * 4, wrong=(0, 0), kinds=((), ())):
-    return {"heat": list(heat), "seconds": [100.0] * 4, "wrong": {"T1": wrong[0], "T2": wrong[1]},
+    return {"heat": [round(v, 2) for v in heat], "heat_raw": list(heat), "seconds": [100.0] * 4,
+            "wrong": {"T1": wrong[0], "T2": wrong[1]},
             "kinds": {"T1": list(kinds[0]), "T2": list(kinds[1])}, "same": True, "rivals": 0}
 
 
@@ -405,14 +429,19 @@ def test_pairs_with_fewer_corrections_than_before_are_listed_apart(monkeypatch):
     assert "(sin umbral) 0" in sides_eval.report_compare("d1_loss5", 2.0, [more])[1]
 
 
+def _row(team="T1", at=123.0, doubt=110.5, cost=8.8, fault=None, kept=True):
+    return {"team": team, "at": at, "doubt": doubt, "cost": cost, "previous": 120.0, "fault": fault, "kept": kept}
+
+
 def test_each_different_decision_is_listed_with_its_cost_and_whether_the_old_fix_was_good():
     case = _case(9608, main=_side(wrong=(100, 0)), old=_side(wrong=(0, 0)), new=_side(wrong=(100, 0)))
-    case["diffs"] = [{"team": "T1", "old": ["assumed"], "new": ["real"], "changes": [(123.0, 110.5, 8.8)],
+    case["diffs"] = [{"team": "T1", "old": ["assumed"], "new": ["real"], "changes": [_row()],
                       "wrong": (100, 0, 100)}]
     text = "\n".join(sides_eval.report_compare("d1_loss5", 2.0, [case]))
     assert "decisiones distintas 1" in text
     assert "s9608 2px T1: assumed -> real" in text and "123.0 s" in text and "110.5 s" in text
-    assert "coste 8.8 s, cruce visto" in text and "100/0/100" in text and "anterior buena: sí" in text
+    assert "coste 8.8 s, tramo anterior 120.0 s, cruce visto, conservado como visto" in text
+    assert "100/0/100" in text and "anterior buena: sí" in text
 
 
 # ------------------------------------------------------------------------------------------- SC14
@@ -435,3 +464,153 @@ def test_a_name_changed_outside_a_doubt_is_an_error():
         sides_eval.check_swaps(track, out, [])
     with pytest.raises(RuntimeError, match="duda"):
         sides_eval.check_swaps(track, out, [SideDecision("T1", "assumed", 99, None, 1.0)])
+
+
+# --------------------------------------------------------------------------- segunda ronda: nadie peor, recuento, máximo
+
+
+def _compare(name, cases):
+    return "\n".join(sides_eval.report_compare(name, 2.0, cases))
+
+
+def _heat_case(seed, old, new, name="a", **kw):
+    return _case(seed, old=_side((old, 0.0, 0.0, 0.0), **kw), new=_side((new, 0.0, 0.0, 0.0), **kw), name=name)
+
+
+def test_summary_keeps_the_heat_unrounded():
+    track = _track(900)
+    got = sides_eval._summary(track, track, [], [], [])
+    assert got["heat"] == [round(v, 2) for v in got["heat_raw"]] and len(got["heat_raw"]) == 4
+
+
+def test_a_rise_of_0_001_points_is_worse_and_the_same_figure_is_not():
+    worse = _compare("a", [_heat_case(3, 4.0, 4.001), _heat_case(4, 4.0, 4.0)])
+    assert "jugadores con más calor 1 NO CUMPLE: s3 P1 (4.0 -> 4.001)" in worse
+    assert "cambios de a s3 2px T1 (peor): sin cambios de estado" in worse and "s4 2px" not in worse
+    assert "jugadores con más calor 0 cumple" in _compare("a", [_heat_case(4, 4.0, 4.0), _heat_case(5, 9.0, 3.0)])
+
+
+@pytest.mark.parametrize(("name", "counted"), [("a_loss2", 1), ("a_loss5", 1), ("e_fast", 0), ("e_slow", 0),
+                                               ("d1_loss5", None)])
+def test_nobody_worse_counts_the_four_in_a_and_only_p3_and_p4_in_e(name, counted):
+    text = _compare(name, [_heat_case(0, 1.0, 2.0, name=name)])
+    assert ("nadie peor" not in text) if counted is None else f"jugadores con más calor {counted} " in text
+
+
+def _a_results(bad_new: int, bad_old: int, n: int = 20, heat: float = 9.0) -> list[dict]:
+    return [_case(s, old=_side((heat if s < bad_old else 0.0,) * 4), new=_side((heat if s < bad_new else 0.0,) * 4),
+                  name="a") for s in range(n)]
+
+
+@pytest.mark.parametrize("name", ["a", "a_loss5"])
+@pytest.mark.parametrize(("bad_new", "bad_old", "ok"), [(3, 3, False), (2, 1, False), (2, 2, True), (0, 2, True)])
+def test_the_count_needs_18_of_20_and_no_fewer_than_the_previous_rule(name, bad_new, bad_old, ok):
+    lines = sides_eval.report_scenario(name, 2.0, _a_results(bad_new, bad_old))
+    (line,) = [x for x in lines if "<= 5 %" in x]
+    assert f"{20 - bad_new}/20 (anterior {20 - bad_old}/20)" in line
+    assert line.endswith(" cumple" if ok else "NO CUMPLE") and "máximo" not in line
+
+
+@pytest.mark.parametrize("name", ["a", "a_loss2", "e_fast"])
+def test_a_maximum_of_99_is_pending_and_does_not_change_the_verdict(name):
+    results = _a_results(1, 1, heat=99.0)
+    for x in results:
+        x["new"]["kinds"]["T1"] = ["unknown"] if name == "e_fast" else []
+    if name == "e_fast":
+        for x in results:  # el calor, en T2
+            for key in ("old", "new"):
+                x[key]["heat"] = x[key]["heat"][::-1]
+    lines = sides_eval.report_scenario(name, 2.0, results)
+    (count,) = [x for x in lines if "<= 5 %" in x]
+    (worst,) = [x for x in lines if "máximo" in x]
+    assert count.endswith(" cumple") and "NO CUMPLE" not in count
+    assert "máximo 99.00 % (pasa del 15 %)" in worst and "con la regla anterior 99.00 %" in worst
+    assert "INCUMPLIDO y pendiente (T-314); no decide T-318" in worst and not worst.endswith("cumple")
+
+
+def test_a_maximum_under_15_is_published_without_a_verdict():
+    lines = sides_eval.report_scenario("a", 2.0, _a_results(0, 0))
+    (worst,) = [x for x in lines if "máximo" in x]
+    assert "máximo 0.00 %; con la regla anterior 0.00 %" in worst and "cumple" not in worst.lower()
+
+
+# ------------------------------------------------------------------------- segunda ronda: todos los cambios de estado
+
+
+def _changes(pos_of, **kw):
+    t, pos = still(300.0, 10.0)
+    pos_of(t, pos)
+    return sides_eval.change_log(as_track(t, pos), **kw)
+
+
+def _no_doubt(t, pos):
+    walk(t, pos, 150.0)
+
+
+def _cheap(t, pos):
+    walk(t, pos, 150.0)
+    both_gone(t, pos, 155.5)
+
+
+def _jump(t, pos):
+    rename(t, pos, 100.0, 300.0)
+    both_gone(t, pos, 110.0)
+
+
+def test_every_change_is_saved_with_its_reason():
+    (seen,) = _changes(_no_doubt)
+    assert (seen["team"], seen["doubt"], seen["cost"], seen["fault"], seen["kept"]) == ("T1", None, None, None, False)
+    assert seen["at"] == pytest.approx(151.0) and seen["previous"] > 100
+    (cheap,) = _changes(_cheap)
+    assert cheap["doubt"] == pytest.approx(155.5) and 0 < cheap["cost"] < 5
+    assert (cheap["fault"], cheap["kept"]) == (None, False)
+    (jump,) = _changes(_jump)
+    assert jump["doubt"] == pytest.approx(110.0) and jump["cost"] >= 5
+    assert (jump["fault"], jump["kept"]) == ("salto", False)
+    (kept,) = _changes(lambda t, pos: (walk(t, pos, 150.0), both_gone(t, pos, 162.5)))
+    assert kept["doubt"] == pytest.approx(162.5) and kept["kept"]
+
+
+def test_the_log_uses_what_was_told_by_hand():
+    def told(t, pos):
+        both_gone(t, pos, 162.5)
+
+    (row,) = _changes(told, manual={"T1": [150.0]})
+    assert (row["fault"], row["kept"]) == ("manual", False)  # R2: el signo gira porque lo dice el usuario
+
+
+def test_a_long_video_saves_its_changes_and_keeps_none():
+    t = np.arange(13000) / 10.0
+    _, short = still(1.0, 10.0)
+    pos = {p: np.tile(short[p][0], (len(t), 1)) for p in PLAYER_IDS}
+    walk(t, pos, 600.0)
+    both_gone(t, pos, 612.5)
+    (row,) = sides_eval.change_log(as_track(t, pos))
+    assert row["doubt"] == pytest.approx(612.5) and row["fault"] is None and not row["kept"]
+
+
+def test_broken_pairs_list_their_changes_and_d1_counts_the_real_crossings():
+    case = _case(9600, new=_side(wrong=(9, 0)))
+    case["changes"] = [_row(fault="salto", kept=False), _row(at=200.0, doubt=None, cost=None, kept=False),
+                       _row(team="T2", at=151.0, doubt=None, cost=None, kept=False)]
+    case["real"] = {"T1": [125.0], "T2": [150.0]}
+    text = _compare("d1_loss5", [case])
+    assert "cruces reales reconocidos 1/2" in text
+    assert ("cambios de d1_loss5 s9600 2px T1 (rota): cambio 123.0 s, duda 110.5 s, coste 8.8 s, tramo anterior "
+            "120.0 s, cruce no visto (salto), va a la duda; cambio 200.0 s, sin duda, tramo anterior") in text
+    assert "9600 2px T2" not in text
+
+
+@pytest.mark.parametrize("kind", ["a", "d1"])
+def test_a_match_job_saves_the_changes_of_every_match(monkeypatch, kind):
+    match = SimpleNamespace(t=np.arange(3.0), observed="todo", points=[], manual={}, changes={"T1": [1.0], "T2": []})
+    track = _track(900)
+    monkeypatch.setattr(sides_eval, "side_match", lambda seed, k, *fps: match)
+    monkeypatch.setattr(sides_eval, "tracked", lambda *a: ([], track, []))
+    monkeypatch.setattr(sides_eval, "review_sides", lambda tr, s, **kw: (tr, []))
+    monkeypatch.setattr(sides_eval, "_summary", lambda *a: {})
+    monkeypatch.setattr(sides_eval, "_BASE", SimpleNamespace(review_sides=lambda tr, s, **kw: (tr, [])))
+    monkeypatch.setattr(sides_eval, "change_log", lambda tr, **kw: ["filas"])
+    res = sides_eval.match_job((kind, 0, 2.0))
+    assert res["changes"] == ["filas"] and res["diffs"] == []  # sin decisiones distintas, también
+    assert res.get("real") == (match.changes if kind == "d1" else None)
