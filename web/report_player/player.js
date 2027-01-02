@@ -107,19 +107,28 @@
     "SIMILAR_DISTANCE": 0.05,
     "SIMILAR_ATTACK": 5.0,
     "ROUNDING": 1e-9,
-    "OLD_LISTS": {"1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni los winners y errores", "1.1": "los nombres, las cifras de sólo juego, la fiabilidad ni el mapa de juego", "1.2": "los nombres, las cifras de sólo juego ni la fiabilidad"},
+    "OLD_LISTS": {"1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego, los winners y errores ni la táctica", "1.1": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni la táctica", "1.2": "los nombres, las cifras de sólo juego, la fiabilidad ni la táctica", "1.3": "la táctica (distancia a la red y separación de la pareja a lo ancho)"},
+    "BASIC_VERSIONS": ["1.0", "1.1", "1.2"],
     "UNRELIABLE": "Poco fiable",
     "NOT_RELIABLE": "No fiable",
     "NO_DATA": "Sin dato",
     "PCT_DECIMALS": 1,
     "NO_DATA_PHRASES": {"player_absent": "no se le ha localizado en ningún momento", "no_points": "no hay ningún punto", "no_play_position": "no se le ha localizado dentro de los puntos", "no_time": "no se le ha localizado el tiempo suficiente", "no_moving_samples": "no se le ha visto en movimiento el tiempo suficiente", "no_shot_speed": "ningún golpe suyo permite estimar la velocidad", "no_ball_events": "no hay datos de la pelota"},
-    "TEAM_NO_DATA_PHRASES": {"player_absent": "a uno de los dos no se le ha localizado en ningún momento", "no_points": "no hay ningún punto", "no_play_position": "a uno de los dos no se le ha localizado dentro de los puntos", "no_time": "no se le ha localizado el tiempo suficiente", "no_moving_samples": "no se le ha visto en movimiento el tiempo suficiente", "no_shot_speed": "ningún golpe suyo permite estimar la velocidad", "no_ball_events": "no hay datos de la pelota", "no_common_frames": "los dos nunca están localizados a la vez", "no_pair_data": "los dos nunca están localizados a la vez"},
+    "TEAM_NO_DATA_PHRASES": {"player_absent": "a uno de los dos no se le ha localizado en ningún momento", "no_points": "no hay ningún punto", "no_play_position": "a uno de los dos no se le ha localizado dentro de los puntos", "no_time": "no se le ha localizado el tiempo suficiente", "no_moving_samples": "no se le ha visto en movimiento el tiempo suficiente", "no_shot_speed": "ningún golpe suyo permite estimar la velocidad", "no_ball_events": "no hay datos de la pelota", "no_common_frames": "los dos nunca están localizados a la vez", "no_pair_data": "los dos nunca están localizados a la vez", "no_pair_velocity": "los dos nunca están localizados a la vez el tiempo suficiente"},
     "MAIN_PLAYER_HEADER": ["Jugador", "Distancia (m)", "Vel. media en el suelo (m/s)", "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],
     "MAIN_TEAM_HEADER": ["Pareja", "Separación media (m)", "Cobertura aprox. (m²)", "Ataque (%)", "Mixto (%)", "Defensa (%)", "Transiciones"],
     "PLAYERS_NOTE": "Distancia y velocidades en el suelo, estimadas. Red, transición y fondo: % del tiempo localizado en cada zona.",
     "TEAMS_NOTE": "Cobertura aproximada: la zona que ha cubierto la pareja; suele salir algo mayor que la real. Ataque, mixto y defensa: % del tiempo con los dos localizados.",
     "SHOTS_NOTE": "Velocidad de la pelota: horizontal media estimada entre el golpe y el evento siguiente (bote, pared o golpe); no es velocidad de salida ni 3D.",
     "BLIND_SPOTS": "No se ven un reparto de tres contra uno, dos compañeros cambiados entre sí ni las dos parejas enteras cambiadas: en esos casos los nombres saldrían cambiados sin aviso.",
+    "TACTICS_TITLE": "Táctica",
+    "TACTICS_PLAYER_HEADER": ["Jugador", "Demasiado cerca de la red (%)", "Zona ideal (%)", "Lejos de la red (%)"],
+    "TACTICS_TEAM_HEADER": ["Pareja", "Separación a lo ancho, media (m)", "Demasiado juntos (%)", "En cuerda (%)", "Demasiado separados (%)", "Se mueven a la vez al mismo lado (%)"],
+    "TACTICS_PLAYERS_NOTE": "% del tiempo localizado según la distancia a la red: demasiado cerca, a menos de {near_m} m; zona ideal, de {near_m} a {far_m} m; lejos, a más de {far_m} m. Son reglas orientativas de entrenador, no una nota. No son las zonas red, transición y fondo de «Jugadores», que cambian a 4 y 7 m de la red.",
+    "TACTICS_TEAMS_NOTE": "La cuerda: los dos compañeros se mueven como si fueran atados. Separación a lo ancho de la pista, con los dos localizados: demasiado juntos, a menos de {rope_min_m} m; en cuerda, de {rope_min_m} a {rope_max_m} m; demasiado separados, a más de {rope_max_m} m. La «Separación media» de «Parejas» es en cualquier dirección. Se mueven a la vez al mismo lado: % estimado del tiempo en que los dos van de lado hacia el mismo sitio a {joint_speed} m/s o más. Son reglas orientativas de entrenador.",
+    "TACTICS_WINDOW_NOTE": "Velocidad a lo ancho: recta en una ventana de {vel_window_s} s.",
+    "TACTICS_PLAYER_KEYS": [[["pct", "too_close"], "tactics_pct"], [["pct", "ideal"], "tactics_pct"], [["pct", "back"], "tactics_pct"]],
+    "TACTICS_TEAM_KEYS": [[["rope", "mean_sep_m"], "tactics_sep_m"], [["rope", "pct", "narrow"], "tactics_pct"], [["rope", "pct", "on_rope"], "tactics_pct"], [["rope", "pct", "wide"], "tactics_pct"], [["joint", "pct"], "tactics_pct"]],
     "DETAILS_TITLE": "Detalles técnicos"
   };
   // </md-constants>
@@ -396,6 +405,11 @@
       validateNamesAndReliability(report, missing);
     }
 
+    // Táctica (T-321): desde el esquema 1.4.
+    if (hasTactics(report)) {
+      validateTactics(report, missing);
+    }
+
     // Winners y errores (T-276): el esquema 1.0 no los tiene; en 1.x se lee sólo lo que se enseña.
     if (sv !== "1.0") {
       const points = need(report, "", "points", "object|null");
@@ -523,8 +537,65 @@
     }
   }
 
+  // Anterior a 1.3: sin nombres, cifras de juego, fiabilidad ni resumen.
   function isOld(report) {
-    return Object.prototype.hasOwnProperty.call(MD.OLD_LISTS, report.schema_version);
+    return MD.BASIC_VERSIONS.indexOf(report.schema_version) >= 0;
+  }
+
+  // Desde 1.4 no le falta nada que se recupere volviendo a generarlo (T-321).
+  function hasTactics(report) {
+    return !Object.prototype.hasOwnProperty.call(MD.OLD_LISTS, report.schema_version);
+  }
+
+  // Un null de la táctica lleva su motivo en `missing` y el motivo tiene frase.
+  function needPhrase(missing, path, phrases) {
+    const reason = missingReason(missing, path);
+    if (reason === null) {
+      throw new ReportError("Falta el motivo de " + path + " en missing.");
+    }
+    if (!Object.prototype.hasOwnProperty.call(phrases, reason)) {
+      throw new ReportError("Motivo de " + path + " sin frase: " + reason + ".");
+    }
+  }
+
+  // Táctica de un jugador o una pareja (`node[key]`): las cifras de `keys`, cada una número o null con motivo.
+  function validateTacticsNode(node, ptr, keys, missing, phrases) {
+    const tactics = need(node, ptr, "tactics", "object|null");
+    const base = ptr + "/tactics";
+    if (tactics === null) {
+      needPhrase(missing, base, phrases);
+      return;
+    }
+    keys.forEach(function (entry) {
+      let at = tactics;
+      let path = base;
+      entry[0].slice(0, -1).forEach(function (k) {
+        at = need(at, path, k, "object");
+        path += "/" + k;
+      });
+      const last = entry[0][entry[0].length - 1];
+      if (need(at, path, last, "number|null") === null) {
+        needPhrase(missing, path + "/" + last, phrases);
+      }
+    });
+  }
+
+  function validateTactics(report, missing) {
+    const pp = "/meta/params/tactics";
+    const prm = need(report.meta.params, "/meta/params", "tactics", "object");
+    for (const k of ["near_m", "far_m", "rope_min_m", "rope_max_m", "joint_speed", "vel_window_s"]) {
+      need(prm, pp, k, "number");
+    }
+    const check = function (group, id, keys, phrases) {
+      const node = report[group][id];
+      const ptr = "/" + group + "/" + id;
+      validateTacticsNode(node, ptr, keys, missing, phrases);
+      if (node.play !== null) {
+        validateTacticsNode(node.play, ptr + "/play", keys, missing, phrases);
+      }
+    };
+    PIDS.forEach(function (pid) { check("players", pid, MD.TACTICS_PLAYER_KEYS, MD.NO_DATA_PHRASES); });
+    TIDS.forEach(function (tid) { check("teams", tid, MD.TACTICS_TEAM_KEYS, MD.TEAM_NO_DATA_PHRASES); });
   }
 
   function validateNames(names) {
@@ -718,7 +789,7 @@
       labels[tid] = names === null ? tid : members.map(function (p) { return labels[p]; }).join(" y ");
     });
     const warnings = [];
-    if (old) {
+    if (!hasTactics(report)) {
       warnings.push(MD.OLD_REPORT.replace("{lista}", function () { return MD.OLD_LISTS[report.schema_version]; }));
     }
     if (scope === "play") {
@@ -1244,6 +1315,74 @@
     }
   }
 
+  // Táctica (T-321): las dos divisiones de la pista no salen en la misma lista. Como `report_md._main_tactics`.
+  function tacticsPath(view, group, id) {
+    return [group, id].concat(view.scope === "play" ? ["play"] : [], ["tactics"]);
+  }
+
+  function tacticsLimits(report) {
+    const out = {};
+    Object.keys(report.meta.params.tactics).forEach(function (k) {
+      out[k] = fmt(report.meta.params.tactics[k], "tactics_limit");
+    });
+    return out;
+  }
+
+  function buildTactics(report, view, frag) {
+    if (!hasTactics(report)) {
+      return;
+    }
+    const limits = tacticsLimits(report);
+    const section = el("section", null, "tactics");
+    section.appendChild(el("h2", MD.TACTICS_TITLE));
+    const group = function (id, ids, name, keys, header, phrases, note) {
+      const missing = missingNotes(view, phrases);
+      const box = el("div", null, id);
+      box.className = "cards";
+      ids.forEach(function (key) {
+        const values = keys.map(function (entry) {
+          if (name === "teams" && view.mixed) {
+            return MD.NOT_RELIABLE;
+          }
+          return missing.cell(report, key, tacticsPath(view, name, key).concat(entry[0]), entry[1]);
+        });
+        const card = el("article", null, "tactics-" + key);
+        card.className = "card";
+        card.appendChild(cardHead(view, key));
+        card.appendChild(figureList(header, values));
+        box.appendChild(card);
+      });
+      section.appendChild(box);
+      appendLines(section, id + "-missing", missing.lines);
+      section.appendChild(el("p", fill(note, limits), id + "-note"));
+    };
+    group("tactics-players", PIDS, "players", MD.TACTICS_PLAYER_KEYS, MD.TACTICS_PLAYER_HEADER, MD.NO_DATA_PHRASES,
+      MD.TACTICS_PLAYERS_NOTE);
+    group("tactics-teams", TIDS, "teams", MD.TACTICS_TEAM_KEYS, MD.TACTICS_TEAM_HEADER, MD.TEAM_NO_DATA_PHRASES,
+      MD.TACTICS_TEAMS_NOTE);
+    frag.appendChild(section);
+  }
+
+  // Las dos tablas del partido entero, con «—» en los null (`report_md._whole_tactics`).
+  function buildTacticsDetails(report, view, box) {
+    if (!hasTactics(report)) {
+      return;
+    }
+    const cells = function (node, keys) {
+      return keys.map(function (entry) { return fmt(dig.apply(null, [node].concat(entry[0])), entry[1]); });
+    };
+    box.appendChild(el("h3", MD.TACTICS_TITLE + ", partido entero"));
+    box.appendChild(buildTable("tactics-players-table", MD.TACTICS_PLAYER_HEADER, PIDS.map(function (pid) {
+      return [tag(view, pid)].concat(cells(report.players[pid].tactics, MD.TACTICS_PLAYER_KEYS));
+    })));
+    box.appendChild(buildTable("tactics-teams-table", MD.TACTICS_TEAM_HEADER, TIDS.map(function (tid) {
+      return [tag(view, tid)].concat(view.mixed
+        ? MD.TACTICS_TEAM_KEYS.map(function () { return MD.NOT_RELIABLE; })
+        : cells(report.teams[tid].tactics, MD.TACTICS_TEAM_KEYS));
+    })));
+    box.appendChild(el("p", fill(MD.TACTICS_WINDOW_NOTE, tacticsLimits(report)), "tactics-window"));
+  }
+
   // Golpes, rallies y winners, o la frase de que no hay pelota. Devuelve los rallies para el vídeo.
   function buildBall(report, view, frag) {
     const ball = report.ball;
@@ -1408,6 +1547,8 @@
       "al menos " + fmt(prm.positioning.min_dwell_s, "min_dwell_s") + " s; un estado de duración parecida puede " +
       "contar o no según el ruido.", "teams-note"));
 
+    buildTacticsDetails(report, view, box);
+
     box.appendChild(el("h3", "Tiempo por mitad y zona"));
     box.appendChild(el("p", MD.ZONES_CAPTION, "zones-caption"));
     box.appendChild(buildTable("zones-table", MD.ZONES_HEADER, PIDS.map(function (pid) {
@@ -1432,6 +1573,7 @@
     buildSummary(report, view, frag);
     buildPlayers(report, view, frag);
     buildTeams(report, view, frag);
+    buildTactics(report, view, frag);
     const rallies = buildBall(report, view, frag);
     buildDetails(report, view, frag);
     return { fragment: frag, rallies: rallies };

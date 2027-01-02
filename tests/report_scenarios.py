@@ -222,6 +222,9 @@ def to_v10(r: dict) -> dict:
     for t in TEAMS:
         del r["teams"][t]["winners_errors"]
     del r["meta"]["params"]["points"]
+    # sin pelota, `missing` apunta a lo que 1.0 no tiene: puntos, sus parámetros y winners/errores
+    r["missing"] = [e for e in r["missing"] if e["path"] != "/meta/params/points"
+                    and not {"points", "winners_errors"} & set(e["path"].split("/")[1:])]
     return r
 
 
