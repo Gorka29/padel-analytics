@@ -111,7 +111,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   queda anotada y ninguna se presenta como segura. Sin correcciones, la salida es idéntica a la de entrada; con ellas,
   posiciones, cajas y `side_changes` salen coherentes. Desde T-318 (ADR-049), **sólo en vídeos de 20 minutos o menos**
   (`SHORT_MAX_S`, duración total con el último periodo incluido), un cambio cuyo cruce se vio entero tras un tramo de `SWITCH_S` netos o más
-  no se atribuye a una duda que quede a `SEEN_COST_S` segundos de evidencia o más. En los de más de 20, decisiones y salida son las de
+  no se atribuye a una duda que quede a `SEEN_COST_S` segundos de evidencia o más. Un signo que cambia por lo indicado a mano no es un cruce visto. Si
+  tras un `real` conservado así saldría una corrección, la pareja entera se calla (`unknown`). En los de más de 20, decisiones y salida son las de
   antes de T-318 y un cambio visto con una duda cerca aún se puede corregir en falso; eso se declara.
   No se ofrece en `padel analyze` hasta que el informe avise de cada
   corrección supuesta y se pueda indicar un cambio a mano; entonces, apagada por defecto, y encenderla la decide el usuario.

@@ -1138,16 +1138,24 @@ Estados: `propuesta` · `aceptada` · `pendiente de benchmark` · `sustituida`.
   el final (3 de 35 parejas en la reserva de T-315, 4 de 133 en desarrollo).
 - **Decisión:**
   - Hasta 20 minutos, la duda elegida se descarta si cuesta ≥ 5 s, el tramo anterior tiene ≥ `SWITCH_S` netos y el cruce se vio entero, sin
-    saltos. El cambio queda como visto y conserva los nombres. `DOUBT_TOL_S` no cambia.
+    saltos y sin un cambio indicado a mano en medio. El cambio queda como visto y conserva los nombres. `DOUBT_TOL_S` no cambia.
+  - Si a un cambio conservado así, anotado `real`, le seguiría una corrección, la pareja entera se calla (`unknown`): puede ser su vuelta de
+    verdad, y corregirla dejaría mal el resto del vídeo (de 90 a 647 s en una trayectoria a mano).
   - En vídeos de más de 20 minutos ese paso no se ejecuta: decisiones y salida son las de antes. La duración es la del informe
     (último instante menos el primero, más un periodo).
-- **Alternativas descartadas (medidas en el diseño):** bajar `DOUBT_TOL_S`; mirar sólo si el cruce se vio, sin coste mínimo.
+- **Alternativas descartadas (medidas en el diseño):** bajar `DOUBT_TOL_S`; mirar sólo si el cruce se vio, sin coste mínimo; tras un cambio
+  conservado, descartar el siguiente sólo si también se vio (depende de reconocer la segunda vuelta).
 - **Consecuencias:**
   - El fallo sigue en los vídeos de más de 20 minutos, y el mismo juego puede decidirse distinto en uno de 19 y en uno de 21.
   - Un error de nombres a ≥ 5 s de su duda y con un cruce visible cerca deja de corregirse, y a veces se anota en falso como `real`.
+    Con jugadas a la vista y un 10 % de detecciones perdidas (semillas 0–19), los partidos con los cuatro jugadores en ≤ 5 % de calor del compañero bajan
+    de 18 a 17 de 20 a 0 px y de 13 a 12 a 2 px. Con un 5 %, de 18 a 17 a 2 px (prototipo).
+  - Un error de nombres posterior a un cambio conservado no se corrige: queda como lo dio el tracker (2 parejas en las semillas de desarrollo).
   - Una duda a < 5 s de un cambio visto, o que lo tapa, se sigue corrigiendo en falso.
+  - Con posiciones muy ruidosas y muchos fps el cruce puede no reconocerse (8 de 20 con 0,25 m de desviación a 30 fps; 20 de 20 con 0,15 m).
+    Entonces decide ADR-044, con su fallo. El ruido de un vídeo real no está medido.
 - **Cómo revertirla:** quitar ese paso; no cambia ningún contrato.
-- **Evidencia:** M1–M7 de `docs/designs/T-318.md`, sólo simulación, con un prototipo y las semillas con las que se eligió la regla.
+- **Evidencia:** M1–M8 de `docs/designs/T-318.md`, sólo simulación, con un prototipo y las semillas con las que se eligió la regla.
 
 ## ADR-044 — El lado de cada compañero como suposición posterior al tracker, con dudas en los dos extremos (T-312)
 
