@@ -493,6 +493,20 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     Hecha (2027-01-02): un rival ausente que estaba tapado sigue contando al aprender el prototipo. Con 8 s de
     oclusión, de 13/20 semillas con baja > 0,05 (máxima 0,108) a 0/20; con 3,5 s ya se cumplía antes. Barridos de (SE)
     y huellas de `team_fix` sin cambios. Ver `docs/progress/T-250.md`.
+    No cubre que la oclusión empiece con el rival aún a más de 1 m, que el jugador pierda su detección en ese primer
+    fotograma, ni que jugador y rival se desplacen juntos más de 1 m (ver T-323, abajo).
+    **Tarea nueva T-323 — Tracker con apariencia: proteger el prototipo cuando la última posición vista del rival o la
+    marca `occluded` no sirven** (desarrollador, regla 6, ronda de revisión; alta pendiente del PO y de su clave de
+    Jira, sin casilla; deps: T-250). Criterio propuesto: en las condiciones de SC1 de T-250 (P2/P3, 8 s, semillas 0–19),
+    la baja del coseno es ≤ 0,05 en las 20 (a) con la oclusión empezando a los 3,5 s y a los 3,7 s (hoy 0,146, 17/20 y
+    0,132, 16/20), (b) con el jugador sin detección 1 y 3 fotogramas al empezar (hoy 0,106, 10/20 y 0,082, 11/20) y
+    (c) con los dos desplazados 1,5 m en x en 1 s desde 1 s de oclusión (hoy 0,114, 15/20); sin cambiar la asociación:
+    (SE) y la «Precisión de T-250 y T-251». Recetas en `docs/progress/T-250.md`, «Revisión».
+    **Tarea nueva T-324 — Tracker: `_apply_swap` no intercambia `occluded` ni `free_outside`** (mismo origen y mismo
+    estado, sin casilla; deps: T-250). `_apply_team_fix` sí los intercambia; visto leyendo el código, sin reproducir.
+    Criterio propuesto: un test de `padel.sim` con un intercambio entre compañeros con uno de ellos ocluido muestra que
+    la marca acaba en el track equivocado y, con la corrección, en el correcto, más (SE); si no se puede provocar, la
+    medida lo descarta y el diario la cita.
     Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
     demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
     leer «Precisión de T-250 y T-251», al final de T-251.

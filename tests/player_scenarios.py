@@ -922,8 +922,8 @@ def rival_hidden_frames(cam: Camera, t, truth, observed, seed: int, mix_w: float
 
 
 def rival_hidden_trace(tracker, frames, me: str, rival: str) -> list[dict]:
-    """Pasa `frames` por `tracker` y devuelve, tras cada fotograma: el prototipo de `me` (copia), su posición y la del
-    rival según el tracker, y si el rival está `occluded` y ausente (`_absent`)."""
+    """Pasa `frames` por `tracker` y devuelve, tras cada fotograma: el prototipo de `me` (copia) y si el rival está
+    `occluded` y ausente (`_absent`)."""
     out = []
     for fd in frames:
         tracker.update(fd)
