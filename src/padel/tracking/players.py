@@ -37,7 +37,7 @@ Estrategia (deliberadamente simple y robusta; el re-id con apariencia es opciona
          identidades desde el punto de cambio más verosímil (CUSUM) y se reetiqueta la historia.
          La evidencia mínima se da en segundos (`swap_min_obs_s`) y se convierte con el periodo medido en
          `fd.t` (T-243 (9)); un track perdido más de `max_missing_s` no bloquea el aprendizaje de los demás
-         (aislamiento de `_learn`, T-243 (1)) pero SÍ mantiene abierto el episodio con su compañero (revisión de
+         (aislamiento de `_learn`, T-243 (1); salvo un rival que se perdió tapado, T-250) pero SÍ mantiene abierto el episodio con su compañero (revisión de
          T-243, H1). Pasados `swap_lost_learn_s` desde la última asignación de ese compañero, su pareja vuelve a
          aprender, pero el episodio decide con los prototipos copiados al abrirse y, si intercambia, los restaura
          (T-249); la puerta de separación (`_weight_eff`) también usa la copia mientras el episodio está abierto,
@@ -932,7 +932,9 @@ class PlayerTracker:
         """Actualiza el prototipo sólo con asociaciones fiables: nadie más cerca (detecciones ni
         tracks, `appearance_iso_m`) y fuera de un episodio de ambigüedad. Media incremental
         (peso 1/n, n ≤ `appearance_n_max`). Un track ausente (`absent`: perdido más de `max_missing_s`) no
-        cuenta en el aislamiento: su posición rancia no dice dónde está (T-243 (1)). Si la media sale nula
+        cuenta en el aislamiento: su posición rancia no dice dónde está (T-243 (1)). Excepción (T-250): un rival
+        (no el compañero, que sigue T-249) ausente y `occluded` (T-248: lo tapaba otro jugador al perderse) sí
+        cuenta desde donde se le vio, porque puede seguir detrás y la caja tendría a dos personas. Si la media sale nula
         (descriptor antipodal con n = 2) no se aprende nada (T-243 (12)). Con el episodio de su pareja abierto no
         aprende, salvo que esté en `mate_lost` (su compañero lleva más de `swap_lost_learn_s` sin asignarse, T-249);
         el resto de guardas (aislamiento, norma) se mantienen."""
@@ -942,8 +944,9 @@ class PlayerTracker:
         if any(m != j and float(np.linalg.norm(d[0] - xy)) < self.appearance_iso_m for m, d in enumerate(dets)):
             return
         me = pre_pos[tr.pid]
-        if any(q != tr.pid and q not in absent and float(np.linalg.norm(p - me)) < self.appearance_iso_m
-               for q, p in pre_pos.items()):
+        mate = partner_of(tr.pid)
+        if any(q != tr.pid and (q not in absent or (q != mate and self.tracks[q].occluded))
+               and float(np.linalg.norm(p - me)) < self.appearance_iso_m for q, p in pre_pos.items()):
             return
         if tr.embedding is None:
             tr.embedding, tr.n_emb = emb, 1

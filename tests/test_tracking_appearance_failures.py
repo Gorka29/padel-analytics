@@ -27,7 +27,11 @@ from player_scenarios import (
     origin_report,
     partner_lost_near,
     partner_lost_near_t2_cross,
+    prototype_cosines,
     rally,
+    rival_hidden_at_net,
+    rival_hidden_frames,
+    rival_hidden_trace,
     rivals_at_net,
     times,
     wander,
@@ -1261,3 +1265,101 @@ def test_t254_scenario_t2_cross_helper():
         partner_lost_near_t2_cross(0, 10.0, 0.0, cross_at_s=9.0)
     with pytest.raises(ValueError):
         partner_lost_near_t2_cross(0, 10.0, 10.0, cross_at_s=1.0)  # P3/P4 aún en su `meet_and_stop`
+
+
+# ---------------------------------------------------------------------- T-250: rival tapado detrás de un jugador
+T250_MAX_DROP = 0.05  # baja admitida del coseno del prototipo con su latente durante la oclusión
+
+
+def _t250_run(cam, calib, seed, lost_s, me="P2", rival="P3", tail_s=0.0):
+    t, truth, observed, hidden = rival_hidden_at_net(seed, lost_s, me, rival, tail_s=tail_s)
+    frames = rival_hidden_frames(cam, t, truth, observed, seed)
+    tracker = PlayerTracker(calib, appearance=True, **CONTAMINATED)
+    return truth, hidden, rival_hidden_trace(tracker, frames, me, rival)
+
+
+def _t250_bad(cam, calib, lost_s, me="P2", rival="P3") -> dict[int, float]:
+    """Semillas 0–19 en las que el prototipo de `me` baja más de lo admitido, con la baja."""
+    bad = {}
+    for seed in range(20):
+        _, hidden, trace = _t250_run(cam, calib, seed, lost_s, me, rival)
+        start, end = prototype_cosines(trace, hidden, me)
+        drop = start - end
+        if not drop <= T250_MAX_DROP:
+            bad[seed] = round(drop, 3)
+    return bad
+
+
+def test_t250_prototype_survives_a_rival_hidden_8s(cam, calib):
+    """SC1: sin la corrección fallaban 13 de 20 semillas (máxima 0,108)."""
+    assert _t250_bad(cam, calib, 8.0) == {}
+
+
+def test_t250_prototype_with_a_rival_hidden_3_5s(cam, calib):
+    """SC2: con el mínimo del criterio ya se cumplía sin la corrección (sólo queda medio segundo de aprendizaje)."""
+    assert _t250_bad(cam, calib, 3.5) == {}
+
+
+@pytest.mark.parametrize(("me", "rival"), [("P1", "P3"), ("P1", "P4"), ("P2", "P4")])
+def test_t250_prototype_survives_a_hidden_rival_in_the_other_pairs(cam, calib, me, rival):
+    """SC3."""
+    assert _t250_bad(cam, calib, 8.0, me, rival) == {}
+
+
+def test_t250_scenario_is_a_rival_hidden_behind_a_player_at_the_net(cam, calib):
+    """SC4: el escenario de SC1 es el del criterio y llega a los estados que usa la corrección."""
+    for seed in range(20):
+        truth, hidden, trace = _t250_run(cam, calib, seed, 8.0)
+        assert hidden.stop - hidden.start == round(8.0 * FPS)
+        assert abs(truth["P2"][hidden, 1] - 10.0).max() < 1.0, seed
+        assert np.linalg.norm(truth["P2"][hidden] - truth["P3"][hidden], axis=1).max() < 0.7, seed
+        assert trace[hidden.start]["occluded"], seed
+        assert trace[hidden.stop - 1]["absent"], seed
+
+
+def test_t250_prototype_learns_again_when_the_rival_is_back(cam, calib):
+    """SC6: con el rival de vuelta en `y` = 13, se le quita la marca `occluded` y el prototipo de P2 vuelve a
+    cambiar."""
+    for seed in range(20):
+        truth, hidden, trace = _t250_run(cam, calib, seed, 8.0, tail_s=3.0)
+        back = [k for k in range(hidden.stop, len(trace)) if np.isclose(truth["P3"][k, 1], 13.0)]
+        assert back, seed
+        assert not trace[-1]["occluded"], seed
+        assert any(not np.array_equal(trace[k]["proto"], trace[k - 1]["proto"]) for k in back), seed
+
+
+def _learn_with_hidden_at(cam, calib, other, dist):
+    """Como `_learn_with_rival_at` con 3,5 s de ausencia, pero `other` está `occluded` a `dist` m de P1."""
+    tr, fd = _static_tracker(cam, calib)
+    p1, q = tr.tracks["P1"], tr.tracks[other]
+    tr.appearance_n_max = 100
+    p1.n_emb = 20
+    q.pos = p1.pos + np.array([dist, 0.0])
+    q.last_t = fd.t - 3.5
+    q.occluded = True
+    dets = tr._project(fd)
+    j = int(np.argmin([np.linalg.norm(d[0] - p1.pos) for d in dets]))
+    pre_pos = {p: tr.tracks[p].pos.copy() for p in tr.tracks}
+    absent = {p for p in tr.tracks if tr._absent(tr.tracks[p], fd.t)}
+    assert other in absent
+    before = p1.n_emb
+    tr._learn(p1, dets[j][2], 0, [dets[j]], pre_pos, absent)
+    return before, p1.n_emb
+
+
+def test_t250_learn_isolation_counts_a_hidden_rival_nearby(cam, calib):
+    """SC5: un rival ausente que estaba tapado a 0,5 m sigue detrás: P1 no aprende."""
+    before, after = _learn_with_hidden_at(cam, calib, "P3", 0.5)
+    assert after == before
+
+
+def test_t250_learn_isolation_ignores_a_hidden_rival_farther_than_iso(cam, calib):
+    """SC5: tapado a 1,5 m, P1 aprende."""
+    before, after = _learn_with_hidden_at(cam, calib, "P3", 1.5)
+    assert after == before + 1
+
+
+def test_t250_learn_isolation_ignores_a_hidden_partner(cam, calib):
+    """SC5: el compañero tapado no bloquea (lo gobiernan el episodio y `swap_lost_learn_s`, T-249)."""
+    before, after = _learn_with_hidden_at(cam, calib, "P2", 0.5)
+    assert after == before + 1
