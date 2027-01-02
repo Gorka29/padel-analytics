@@ -27,7 +27,7 @@ from player_scenarios import (
     origin_report,
     partner_lost_near,
     partner_lost_near_t2_cross,
-    prototype_drop,
+    prototype_cosines,
     rally,
     rival_hidden_at_net,
     rival_hidden_frames,
@@ -1283,7 +1283,8 @@ def _t250_bad(cam, calib, lost_s, me="P2", rival="P3") -> dict[int, float]:
     bad = {}
     for seed in range(20):
         _, hidden, trace = _t250_run(cam, calib, seed, lost_s, me, rival)
-        drop = prototype_drop(trace, hidden, me)
+        start, end = prototype_cosines(trace, hidden, me)
+        drop = start - end
         if not drop <= T250_MAX_DROP:
             bad[seed] = round(drop, 3)
     return bad
@@ -1317,11 +1318,13 @@ def test_t250_scenario_is_a_rival_hidden_behind_a_player_at_the_net(cam, calib):
 
 
 def test_t250_prototype_learns_again_when_the_rival_is_back(cam, calib):
-    """SC6: con el rival de vuelta en `y` = 13, el prototipo de P2 vuelve a cambiar."""
+    """SC6: con el rival de vuelta en `y` = 13, se le quita la marca `occluded` y el prototipo de P2 vuelve a
+    cambiar."""
     for seed in range(20):
         truth, hidden, trace = _t250_run(cam, calib, seed, 8.0, tail_s=3.0)
         back = [k for k in range(hidden.stop, len(trace)) if np.isclose(truth["P3"][k, 1], 13.0)]
         assert back, seed
+        assert not trace[-1]["occluded"], seed
         assert any(not np.array_equal(trace[k]["proto"], trace[k - 1]["proto"]) for k in back), seed
 
 

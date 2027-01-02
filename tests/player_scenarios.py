@@ -936,11 +936,12 @@ def rival_hidden_trace(tracker, frames, me: str, rival: str) -> list[dict]:
     return out
 
 
-def prototype_drop(trace: list[dict], hidden: slice, me: str) -> float:
-    """Baja del coseno del prototipo de `me` con su latente: fotograma anterior a la oclusión menos último oculto."""
+def prototype_cosines(trace: list[dict], hidden: slice, me: str) -> tuple[float, float]:
+    """Coseno del prototipo de `me` con su latente al empezar la oclusión (fotograma anterior) y al acabarla (último
+    oculto). La baja es el primero menos el segundo."""
     latent = desc_latents(4)[PLAYER_IDS.index(me)]
     latent = latent / np.linalg.norm(latent)
-    return float(trace[hidden.start - 1]["proto"] @ latent - trace[hidden.stop - 1]["proto"] @ latent)
+    return float(trace[hidden.start - 1]["proto"] @ latent), float(trace[hidden.stop - 1]["proto"] @ latent)
 
 
 def crossing(depth_gap: float, cross_s: float, ys=(6.0, 14.0), n_hold_s: float = 1.0, fps: float = FPS):

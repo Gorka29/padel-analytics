@@ -495,6 +495,16 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     y huellas de `team_fix` sin cambios. Ver `docs/progress/T-250.md`.
     No cubre que la oclusión empiece con el rival aún a más de 1 m, que el jugador pierda su detección en ese primer
     fotograma, ni que jugador y rival se desplacen juntos más de 1 m (ver T-323, abajo).
+    Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
+    demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
+    leer «Precisión de T-250 y T-251», al final de T-251.
+    Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
+    jugador aprenda de una caja que tiene a dos personas. Criterio:
+    (a) Un escenario de `padel.sim` versionado (rival ocluido ≥ 3,5 s detrás de un jugador a < 1 m de la red,
+    descriptores `contaminado`, semillas 0–19) da el coseno del prototipo del jugador con su latente al empezar y al
+    acabar la oclusión. El escenario falla si baja más de 0,05 en alguna semilla. Si no baja, es la medida que lo
+    descarta, y el diario la cita.
+    (b) Si falla: con la corrección, baja ≤ 0,05 en las 20 semillas, y además (SE).
     **Tarea nueva T-323 — Tracker con apariencia: proteger el prototipo cuando la última posición vista del rival o la
     marca `occluded` no sirven** (desarrollador, regla 6, ronda de revisión; alta pendiente del PO y de su clave de
     Jira, sin casilla; deps: T-250). Criterio propuesto: en las condiciones de SC1 de T-250 (P2/P3, 8 s, semillas 0–19),
@@ -507,16 +517,6 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     Criterio propuesto: un test de `padel.sim` con un intercambio entre compañeros con uno de ellos ocluido muestra que
     la marca acaba en el track equivocado y, con la corrección, en el correcto, más (SE); si no se puede provocar, la
     medida lo descarta y el diario la cita.
-    Alta (PO, 2026-12-27, SCRUM-186): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
-    demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Antes de empezar,
-    leer «Precisión de T-250 y T-251», al final de T-251.
-    Un rival ocluido más de 3 s detrás de un jugador junto a la red puede hacer que el prototipo de ese
-    jugador aprenda de una caja que tiene a dos personas. Criterio:
-    (a) Un escenario de `padel.sim` versionado (rival ocluido ≥ 3,5 s detrás de un jugador a < 1 m de la red,
-    descriptores `contaminado`, semillas 0–19) da el coseno del prototipo del jugador con su latente al empezar y al
-    acabar la oclusión. El escenario falla si baja más de 0,05 en alguna semilla. Si no baja, es la medida que lo
-    descarta, y el diario la cita.
-    (b) Si falla: con la corrección, baja ≤ 0,05 en las 20 semillas, y además (SE).
 - [ ] T-251 — Tracker con apariencia: segunda variante para (4), (6) y (11) de T-243, y la semilla 1 de (7) (deps: T-002)
     Alta (PO, 2026-12-27, SCRUM-187): el usuario autorizó en el chat crear la incidencia y dar la casilla. **(SE)** y los
     demás términos son los de la nota «Tareas nuevas (PO, cierre del sprint 22)» de T-243. Todo en CPU. Los tres

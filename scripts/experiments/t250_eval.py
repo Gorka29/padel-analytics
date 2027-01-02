@@ -4,7 +4,8 @@
     .venv/bin/python scripts/experiments/t250_eval.py fingerprint   # huella de `team_fix=True` por caso (SC9)
 
 Mide el `padel` del árbol, sin parchear nada. `prototype`: baja máxima del coseno del prototipo con su latente y
-semillas con baja > 0,05 (`player_scenarios.rival_hidden_at_net`). `fingerprint`: sha256 exacto de los nombres,
+semillas con baja > 0,05 (`player_scenarios.rival_hidden_at_net`), con el coseno al empezar y al acabar la oclusión
+(rango por celda y valores por semilla de P2/P3 a 8 s). `fingerprint`: sha256 exacto de los nombres,
 posiciones y cajas de cada `update()` y de `result()` en `d1_loss5` y `a_loss5`; sólo es comparable en la misma máquina
 (entre plataformas hay diferencias de 1 ulp). Los casos se reparten entre procesos y el resultado no depende de cuántos.
 """
@@ -27,7 +28,7 @@ from clothing_scenarios import CALIB, CAM
 from player_scenarios import (
     DESC_CONTAM_W,
     mix_frames,
-    prototype_drop,
+    prototype_cosines,
     rival_hidden_at_net,
     rival_hidden_frames,
     rival_hidden_trace,
@@ -45,12 +46,12 @@ CONTAMINATED = {"appearance_sep_lo": 0.2, "swap_min_mean": 0.2}  # los valores d
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
 
-def prototype_job(job) -> float:
+def prototype_job(job) -> tuple[float, float]:
     me, rival, lost_s, mix_w, seed = job
     t, truth, observed, hidden = rival_hidden_at_net(seed, lost_s, me, rival)
     frames = rival_hidden_frames(CAM, t, truth, observed, seed, mix_w)
     tracker = PlayerTracker(CALIB, appearance=True, **CONTAMINATED)
-    return prototype_drop(rival_hidden_trace(tracker, frames, me, rival), hidden, me)
+    return prototype_cosines(rival_hidden_trace(tracker, frames, me, rival), hidden, me)
 
 
 def _digest(m, names, positions, boxes) -> None:
@@ -84,12 +85,20 @@ def run(function, jobs, workers: int) -> list:
 
 def cmd_prototype(seeds: range, workers: int) -> None:
     cells = [(me, rival, lost_s, mix_w) for me, rival in PAIRS for lost_s in DURATIONS for mix_w in MIXES]
-    drops = run(prototype_job, [(*cell, seed) for cell in cells for seed in seeds], workers)
-    print(f"semillas {seeds.start}-{seeds.stop - 1}; baja máxima del coseno; semillas con baja > {MAX_DROP}")
-    for i, (me, rival, lost_s, mix_w) in enumerate(cells):
-        values = drops[i * len(seeds) : (i + 1) * len(seeds)]
-        print(f"{me}/{rival} {lost_s:4.1f} s mix_w={mix_w:.2f}: máxima {max(values):.3f}; "
-              f"> {MAX_DROP}: {sum(v > MAX_DROP for v in values)}/{len(values)}")
+    cosines = run(prototype_job, [(*cell, seed) for cell in cells for seed in seeds], workers)
+    print(f"semillas {seeds.start}-{seeds.stop - 1}; baja máxima del coseno; semillas con baja > {MAX_DROP}; "
+          "coseno al empezar y al acabar la oclusión (mínimo-máximo)")
+    by_cell = [cosines[i * len(seeds) : (i + 1) * len(seeds)] for i in range(len(cells))]
+    for (me, rival, lost_s, mix_w), pairs in zip(cells, by_cell, strict=True):
+        starts, ends = zip(*pairs, strict=True)
+        drops = [a - b for a, b in pairs]
+        print(f"{me}/{rival} {lost_s:4.1f} s mix_w={mix_w:.2f}: máxima {max(drops):.3f}; "
+              f"> {MAX_DROP}: {sum(v > MAX_DROP for v in drops)}/{len(drops)}; "
+              f"inicio {min(starts):.3f}-{max(starts):.3f}; fin {min(ends):.3f}-{max(ends):.3f}")
+    main_cell = cells.index((*PAIRS[0], 8.0, DESC_CONTAM_W))
+    print(f"{PAIRS[0][0]}/{PAIRS[0][1]} 8 s, por semilla: coseno al empezar, al acabar y baja")
+    for seed, (a, b) in zip(seeds, by_cell[main_cell], strict=True):
+        print(f"semilla {seed:2d}: {a:.3f} {b:.3f} {a - b:.3f}")
 
 
 def cmd_fingerprint(workers: int) -> None:
