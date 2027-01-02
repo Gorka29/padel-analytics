@@ -1,6 +1,7 @@
 """Comprobaciones del mapa de juego (T-305, diseño `docs/designs/T-305.md`).
 
-    python scripts/experiments/play_map_eval.py dump --out DIR [--src DIR]   # SC9: informes de los partidos 0–4
+    python scripts/experiments/play_map_eval.py dump --out DIR [--src DIR]   # SC9: informes de los partidos 0–4 y los 20
+                                                                            # de `match_views` (T-321, SC17)
     python scripts/experiments/play_map_eval.py compare ANTES DESPUES        # SC9: nada de lo de antes cambia
     python scripts/experiments/play_map_eval.py eval [--jobs N]              # SC3, SC3b, SC5, SC5b y SC5c
 
@@ -34,6 +35,7 @@ def _paths(src: Path) -> None:
 
 def dump(out: Path, src: Path) -> int:
     _paths(src)
+    from clear_report_scenarios import MATCHES, match_views
     from rally_scenarios import SIDES_SIM, build_match
     from report_scenarios import smoothed_of
 
@@ -49,40 +51,53 @@ def dump(out: Path, src: Path) -> int:
         (out / f"m{m}.report.json").write_text(report_json(rep), encoding="utf-8")
         (out / f"m{m}.report.md").write_text(report_markdown(rep), encoding="utf-8")
         print(f"partido {m}: esquema {rep['schema_version']}")
+    for m in MATCHES:
+        for scope, raw in match_views(m).items():
+            name = f"v{m}.{scope.replace(' ', '-')}"
+            (out / f"{name}.report.json").write_text(raw, encoding="utf-8")
+            (out / f"{name}.report.md").write_text(report_markdown(json.loads(raw)), encoding="utf-8")
+        print(f"vistas del partido {m}: escritas")
     return 0
 
 
-def _is_new(path: str, t305: bool) -> bool:
-    """¿Es una ruta que añade T-308 (esquema 1.3) o, con `t305`, también T-305 (1.2)?"""
+def _names() -> list[str]:
+    """Los 25 informes de `dump`: los 5 de T-305 y los 20 de `match_views`."""
+    return [f"m{m}" for m in DUMP_MATCHES] + [f"v{m}.{scope}" for m in EVAL_MATCHES for scope in ("marks", "sin-puntos")]
+
+
+def _minor(version: str) -> int:
+    return int(version.split(".")[1])
+
+
+def _added_in(path: str) -> int:
+    """Versión menor del esquema que añade `path` (0: ya estaba o es anterior a 1.2)."""
     parts = path.split("/")[1:]
+    if parts[0] in ("players", "teams") and "tactics" in parts[2:4] or parts[:3] == ["meta", "params", "tactics"]:
+        return 4  # T-321
     if parts[0] in ("names", "reliability") or parts[:3] == ["meta", "params", "reliability"]:
-        return True
-    if parts[0] == "teams" and len(parts) > 2 and parts[2] == "play":
-        return True
-    player = parts[0] == "players" and len(parts) > 2 and parts[2] == "play"
-    if player and len(parts) > 3 and parts[3] in ("movement", "zone_pct"):
-        return True
-    return t305 and (parts[0] == "play" or parts[:3] == ["meta", "params", "play"] or player)
+        return 3  # T-308
+    if parts[0] == "teams" and parts[2:3] == ["play"]:
+        return 3
+    player = parts[0] == "players" and parts[2:3] == ["play"]
+    if player and parts[3:4] in (["movement"], ["zone_pct"]):
+        return 3
+    if parts[0] == "play" or parts[:3] == ["meta", "params", "play"] or player:
+        return 2  # T-305
+    return 0
 
 
-def _strip(rep: dict, t305: bool) -> str:
-    """El informe sin las rutas nuevas, sus entradas de `missing` ni la versión, como texto canónico."""
+def _strip(rep: dict, since: int) -> str:
+    """El informe sin las rutas posteriores a la versión menor `since`, sus entradas de `missing` ni la versión, como
+    texto canónico."""
+
+    def walk(node, path: str):
+        if not isinstance(node, dict):
+            return node
+        return {k: walk(v, f"{path}/{k}") for k, v in node.items() if _added_in(f"{path}/{k}") <= since}
+
     rep.pop("schema_version")
-    for key in ("names", "reliability"):
-        rep.pop(key, None)
-    rep["meta"]["params"].pop("reliability", None)
-    for t in rep["teams"].values():
-        t.pop("play", None)
-    for p in rep["players"].values():
-        for key in ("movement", "zone_pct"):
-            (p.get("play") or {}).pop(key, None)
-    if t305:  # la referencia es anterior al mapa de juego
-        rep.pop("play", None)
-        rep["meta"]["params"].pop("play", None)
-        for p in rep["players"].values():
-            p.pop("play", None)
-    rep["missing"] = [e for e in rep["missing"] if not _is_new(e["path"], t305)]
-    return json.dumps(rep, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    missing = [e for e in rep.pop("missing") if _added_in(e["path"]) <= since]
+    return json.dumps(dict(walk(rep, ""), missing=missing), sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
 def _lost_lines(before: str, after: str) -> list[str]:
@@ -93,22 +108,23 @@ def _lost_lines(before: str, after: str) -> list[str]:
 
 def compare(before: Path, after: Path) -> int:
     same = 0
-    for m in DUMP_MATCHES:
-        a = json.loads((before / f"m{m}.report.json").read_text(encoding="utf-8"))
-        b = json.loads((after / f"m{m}.report.json").read_text(encoding="utf-8"))
+    names = _names()
+    for name in names:
+        a = json.loads((before / f"{name}.report.json").read_text(encoding="utf-8"))
+        b = json.loads((after / f"{name}.report.json").read_text(encoding="utf-8"))
         versions = (a["schema_version"], b["schema_version"])
-        t305 = versions[0] in ("1.0", "1.1")
-        json_ok = _strip(a, t305) == _strip(b, t305)
+        since = _minor(versions[0])
+        json_ok = _strip(a, since) == _strip(b, since)
         lost, md = [], "no se compara (T-308 cambia la estructura del Markdown)"
-        if versions[1] != "1.3":
-            lost = _lost_lines((before / f"m{m}.report.md").read_text(encoding="utf-8"),
-                               (after / f"m{m}.report.md").read_text(encoding="utf-8"))
+        if not since < 3 <= _minor(versions[1]):
+            lost = _lost_lines((before / f"{name}.report.md").read_text(encoding="utf-8"),
+                               (after / f"{name}.report.md").read_text(encoding="utf-8"))
             md = f"líneas perdidas: {len(lost)}"
         same += json_ok and not lost
-        print(f"partido {m}: esquema {versions[0]} -> {versions[1]}; JSON {'idéntico' if json_ok else 'DISTINTO'}; "
+        print(f"{name}: esquema {versions[0]} -> {versions[1]}; JSON {'idéntico' if json_ok else 'DISTINTO'}; "
               f"Markdown: {md}")
-    print(f"{same}/{len(DUMP_MATCHES)} idénticos")
-    return 0 if same == len(DUMP_MATCHES) else 1
+    print(f"{same}/{len(names)} idénticos")
+    return 0 if same == len(names) else 1
 
 
 def _case(case: tuple[int, int]) -> list[dict]:

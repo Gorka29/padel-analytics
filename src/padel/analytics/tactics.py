@@ -38,6 +38,9 @@ Notas de lectura:
   tramo, sin cruzar cortes; los auxiliares de `movement.py` se importan, no se copian), sólo la columna `x`.
   Tramos de un fotograma no tienen velocidad (NaN) y se cuentan en `no_velocity_frames`.
 * Sin histéresis en regiones ni cuerda (el criterio no la pide); el modo de pareja trae la suya.
+* **Máscara de juego (T-321).** Con `mask` (bool `(N,)`) sólo suman sus fotogramas, con el peso del vídeo entero;
+  `total_s` y los «sin dato» son los de la máscara. Para la velocidad lateral cada racha de `mask` es un tramo aparte:
+  nada de fuera entra en el ajuste. El modo es `pair_positioning` con la misma máscara.
 
 Modos de fallo: (1) sesgo a la baja de los desplazamientos conjuntos con ruido: la conjunción de dos velocidades
 ruidosas cerca del umbral pierde fotogramas al arrancar y frenar juntos (medido: -1 a -5 fotogramas en 12 s con
@@ -58,6 +61,7 @@ import numpy as np
 
 from padel.analytics.heatmap import _check_segments, _in_segments, frame_weights
 from padel.analytics.movement import _line_velocity, _window_size, _window_velocity
+from padel.analytics.play_map import check_mask, mask_runs
 from padel.analytics.positioning import MIN_DWELL_S, PairPositioning, pair_positioning
 from padel.court import NET_Y
 from padel.tracking.smoothing import SmoothedTrack
@@ -242,19 +246,28 @@ def region_labels(sm: SmoothedTrack, pid: str, near_m: float = NEAR_M, far_m: fl
     return out
 
 
-def lateral_velocity(sm: SmoothedTrack, pid: str, vel_window_s: float = VEL_WINDOW_S) -> np.ndarray:
+def lateral_velocity(
+    sm: SmoothedTrack, pid: str, vel_window_s: float = VEL_WINDOW_S, mask=None
+) -> np.ndarray:
     """Velocidad lateral `vx` (N,) en m/s del jugador; NaN fuera de tramos y en tramos de un fotograma.
 
-    Estimador de T-011 con orden 1 por tramo (nunca cruza un corte)."""
+    Estimador de T-011 con orden 1 por tramo (nunca cruza un corte). Con `mask` (T-321) los tramos se cortan además con
+    sus rachas, y fuera de ellas es NaN."""
     w = _window_size(sm, vel_window_s, 1, 0.0)
     n_all = len(sm.times)
+    if mask is not None:
+        mask = check_mask(mask, n_all)
     vx = np.full(n_all, np.nan)
     inside = _presence(sm, pid)
     if not inside.any():
         return vx
     t_all = np.asarray(sm.times, float)
     pos = sm.positions[pid]
-    for k0, k1 in sm.segments.get(pid, []):
+    segments = sm.segments.get(pid, [])
+    if mask is not None:
+        segments = [(max(k0, a), min(k1, b)) for k0, k1 in segments for a, b in mask_runs(mask)
+                    if max(k0, a) <= min(k1, b)]
+    for k0, k1 in segments:
         t, xy = t_all[k0 : k1 + 1], pos[k0 : k1 + 1]
         n = len(t)
         if n < 2:
@@ -290,6 +303,7 @@ def _pair(
     vx: dict[str, np.ndarray],
     p: TacticsParams,
     mode: PairPositioning,
+    frames,
 ) -> PairTactics:
     a, b = players
     both = present[a] & present[b]
@@ -297,7 +311,7 @@ def _pair(
     no_data_s, no_data_frames = 0.0, 0
     sep_sum, sep_n = 0.0, 0
     joint_s, vel_data_s, no_vel = 0.0, 0.0, 0
-    for k in range(len(w)):
+    for k in frames:  # orden de fotograma: determinista
         if not both[k]:
             no_data_s += float(w[k])
             no_data_frames += 1
@@ -338,20 +352,28 @@ def tactical_stats(
     joint_speed: float = JOINT_SPEED,
     vel_window_s: float = VEL_WINDOW_S,
     min_dwell_s: float = MIN_DWELL_S,
+    mask=None,
 ) -> TacticsReport:
     """Regiones por jugador y cuerda, desplazamientos conjuntos y modo por pareja. Ver el docstring del módulo.
 
-    `ValueError` con parámetros inválidos, `sm.times` no creciente, un tramo fuera de `[0, N)` o una posición no
-    finita dentro de un tramo. Los umbrales usados salen en `params`."""
+    `mask` (T-321): bool `(N,)`; con ella sólo cuentan esos fotogramas y la velocidad no cruza sus huecos. `None` =
+    todos.
+
+    `ValueError` con parámetros inválidos, `sm.times` no creciente, un tramo fuera de `[0, N)`, una posición no
+    finita dentro de un tramo o una `mask` de otra forma o tipo. Los umbrales usados salen en `params`."""
     p = _check_params(near_m, far_m, rope_min_m, rope_max_m, joint_speed, vel_window_s, min_dwell_s)
     _window_size(sm, p.vel_window_s, 1, 0.0)  # valida ventana y `sm.times`
     n = len(sm.times)
     w = frame_weights(sm.times, [(0, n - 1)]) if n else np.zeros(0)
+    if mask is not None:
+        mask = check_mask(mask, n)
+    frames = range(n) if mask is None else np.flatnonzero(mask).tolist()
     present = {pid: _presence(sm, pid) for pid in PLAYER_IDS}
-    players = {
-        pid: _player(region_labels(sm, pid, p.near_m, p.far_m), w) for pid in PLAYER_IDS
-    }
-    vx = {pid: lateral_velocity(sm, pid, p.vel_window_s) for pid in PLAYER_IDS}
-    modes = pair_positioning(sm, p.min_dwell_s)
-    teams = {t: _pair(sm, (a, b), w, present, vx, p, modes.teams[t]) for t, (a, b) in TEAMS.items()}
+    players = {}
+    for pid in PLAYER_IDS:
+        labels = region_labels(sm, pid, p.near_m, p.far_m)
+        players[pid] = _player([labels[k] for k in frames], w[list(frames)])
+    vx = {pid: lateral_velocity(sm, pid, p.vel_window_s, mask=mask) for pid in PLAYER_IDS}
+    modes = pair_positioning(sm, p.min_dwell_s, mask=mask)
+    teams = {t: _pair(sm, (a, b), w, present, vx, p, modes.teams[t], frames) for t, (a, b) in TEAMS.items()}
     return TacticsReport(p, players, teams)
