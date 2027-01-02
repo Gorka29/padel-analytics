@@ -26,7 +26,10 @@
       "min_dwell_s": 2,
       "zones_s": 1,
       "play_s": 1,
-      "reliability_limit": 0
+      "reliability_limit": 0,
+      "tactics_pct": 1,
+      "tactics_sep_m": 2,
+      "tactics_limit": 2
     },
     "PLAYER_HEADER": ["Jugador", "Pareja", "Distancia (m)", "Vel. media en el suelo (m/s)",
       "Vel. máx. en el suelo (m/s)", "Red (%)", "Transición (%)", "Fondo (%)"],

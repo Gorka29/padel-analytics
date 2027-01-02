@@ -8,16 +8,27 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from clear_report_scenarios import MATCHES, match_views, never_together_report, scene
+from clear_report_scenarios import (
+    MATCHES,
+    NAMES,
+    VIEW_CASES,
+    match_views,
+    never_together_report,
+    scene,
+    view_report,
+)
 from play_scenarios import PIDS, sm_of
-from report_scenarios import report_text, to_v13
+from report_scenarios import report_text, to_v10, to_v11, to_v12, to_v13
 from tactics_report_scenarios import PAIRS, diffs, figures, scene_b, truth_tactics
 from test_tactics import DT, const, hand, hand_truth, line, scene_j
 
+from padel.analytics import report_view as rv
 from padel.analytics import tactics
 from padel.analytics.play_map import PlayPoints, mask_runs
 from padel.analytics.report import match_report, report_json, validate_report
+from padel.analytics.report_md import DECIMALS, escape_name, report_markdown
 from padel.analytics.tactics import lateral_velocity, tactical_stats
+from padel.court import NET_ZONE_MAX, TRANSITION_MAX
 
 DATA = Path(__file__).parent / "data"
 
@@ -333,3 +344,270 @@ def test_sc18_un_1_3_valida_y_no_admite_la_tactica():
         mutate(bad)
         with pytest.raises(ValueError):
             validate_report(bad)
+
+
+# --------------------------------------------------------------------------------------------- Markdown
+# Textos del diseño, escritos aquí a mano: son el oráculo del Markdown y de la página
+PLAYER_HEADER = ["Jugador", "Demasiado cerca de la red (%)", "Zona ideal (%)", "Lejos de la red (%)"]
+TEAM_HEADER = ["Pareja", "Separación a lo ancho, media (m)", "Demasiado juntos (%)", "En cuerda (%)",
+               "Demasiado separados (%)", "Se mueven a la vez al mismo lado (%)"]
+MAIN = "## Táctica"
+FOLDED = "### Táctica, partido entero"
+
+
+def players_note(near: str = "2,25", far: str = "5,50") -> str:
+    return (f"% del tiempo localizado según la distancia a la red: demasiado cerca, a menos de {near} m; zona ideal, de "
+            f"{near} a {far} m; lejos, a más de {far} m. Son reglas orientativas de entrenador, no una nota. No son las "
+            "zonas red, transición y fondo de «Jugadores», que cambian a 4 y 7 m de la red.")
+
+
+def teams_note(lo: str = "2,75", hi: str = "5,50", speed: str = "0,50") -> str:
+    return ("La cuerda: los dos compañeros se mueven como si fueran atados. Separación a lo ancho de la pista, con los "
+            f"dos localizados: demasiado juntos, a menos de {lo} m; en cuerda, de {lo} a {hi} m; demasiado separados, a "
+            f"más de {hi} m. La «Separación media» de «Parejas» es en cualquier dirección. Se mueven a la vez al mismo "
+            f"lado: % estimado del tiempo en que los dos van de lado hacia el mismo sitio a {speed} m/s o más. Son "
+            "reglas orientativas de entrenador.")
+
+
+def block(md: str, title: str) -> list[str]:
+    """Líneas no vacías bajo `title` hasta el siguiente encabezado o la frase de que no hay pelota."""
+    lines = md.split("\n")
+    assert lines.count(title) == 1, title
+    out = []
+    for ln in lines[lines.index(title) + 1:]:
+        if ln.startswith("#") or ln == rv.BALL_NONE:
+            break
+        if ln:
+            out.append(ln)
+    return out
+
+
+def tables(lines: list[str]) -> list[dict[str, list[str]]]:
+    """Las tablas de un bloque: `{primera celda sin marca: resto}`, con la cabecera en la clave `header`."""
+    out, current = [], None
+    for ln, after in zip(lines, [*lines[1:], ""], strict=True):
+        if not ln.startswith("|"):
+            current = None
+            continue
+        cells = [c.strip() for c in ln.strip("|").split("|")]
+        if current is None or after.startswith("|---"):
+            current = {"header": cells}
+            out.append(current)
+        elif not ln.startswith("|---"):
+            current[cells[0].removesuffix(" (Poco fiable)")] = cells[1:]
+    return out
+
+
+def marked_rows(lines: list[str]) -> set[str]:
+    return {ln.split("|")[1].strip().removesuffix(" (Poco fiable)") for ln in lines
+            if ln.startswith("|") and "(Poco fiable) |" in ln}
+
+
+def cell(v, decimals: int, empty: str) -> str:
+    return empty if v is None else f"{v:.{decimals}f}".replace(".", ",")
+
+
+def player_cells(node, empty: str = "Sin dato") -> list[str]:
+    return [cell(None if node is None else node["pct"][r], 1, empty) for r in ("too_close", "ideal", "back")]
+
+
+def team_cells(node, empty: str = "Sin dato") -> list[str]:
+    if node is None:
+        return [empty] * 5
+    rope = node["rope"]
+    return [cell(rope["mean_sep_m"], 2, empty),
+            *[cell(rope["pct"][s], 1, empty) for s in ("narrow", "on_rope", "wide")],
+            cell(node["joint"]["pct"], 1, empty)]
+
+
+def scoped(node: dict, scope: str):
+    if scope != "play":
+        return node["tactics"]
+    return None if node["play"] is None else node["play"]["tactics"]
+
+
+# --------------------------------------------------------------------------------------------- SC9 (c)
+def test_sc9_decimales():
+    assert (DECIMALS["tactics_pct"], DECIMALS["tactics_sep_m"], DECIMALS["tactics_limit"]) == (1, 2, 2)
+
+
+@pytest.mark.parametrize("named", ["short", "long", "none"])
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_sc9_las_tablas_del_markdown_son_las_del_json(case, named):
+    rep = json.loads(view_report(case, named))
+    view = rv.view(rep, escape_name)
+    md = report_markdown(rep)
+    players, teams = tables(block(md, MAIN))
+    assert players.pop("header") == PLAYER_HEADER and teams.pop("header") == TEAM_HEADER
+    assert players == {view.labels[p]: player_cells(scoped(rep["players"][p], view.scope)) for p in PIDS}
+    assert teams == {view.labels[t]: ["No fiable"] * 5 if view.mixed else team_cells(scoped(rep["teams"][t], view.scope))
+                     for t in PAIRS}
+    lines = block(md, MAIN)
+    assert players_note() in lines and teams_note() in lines
+    assert lines.index(players_note()) < lines.index("| " + " | ".join(TEAM_HEADER) + " |")
+    whole_players, whole_teams = tables(block(md, FOLDED))
+    assert whole_players.pop("header") == PLAYER_HEADER and whole_teams.pop("header") == TEAM_HEADER
+    assert whole_players == {view.labels[p]: player_cells(rep["players"][p]["tactics"], "—") for p in PIDS}
+    assert whole_teams == {view.labels[t]: ["No fiable"] * 5 if view.mixed else team_cells(rep["teams"][t]["tactics"],
+                                                                                          "—") for t in PAIRS}
+    assert block(md, FOLDED)[-1] == "Velocidad a lo ancho: recta en una ventana de 0,40 s."
+    heads = [ln for ln in md.split("\n") if ln.startswith("## ")]
+    assert heads.index(MAIN) == heads.index("## Parejas") + 1
+    inside = md.split("\n")
+    assert inside.index("### Parejas, partido entero") < inside.index(FOLDED) < inside.index(
+        "### Tiempo por mitad y zona")
+    if rep["ball"]["shots"] is None:
+        assert md.index(MAIN) < md.index(rv.BALL_NONE)
+
+
+def test_sc9_la_escena_tiene_cifras():
+    rep = json.loads(view_report("marks"))
+    assert "Sin dato" not in "\n".join(block(report_markdown(rep), MAIN))
+
+
+# --------------------------------------------------------------------------------------------- SC10 (c)
+def test_sc10_los_limites_de_las_notas_salen_del_informe():
+    rep = json.loads(view_report("marks"))
+    rep["meta"]["params"]["tactics"] = {"near_m": 1.5, "far_m": 6.25, "rope_min_m": 3.0, "rope_max_m": 4.125,
+                                        "joint_speed": 0.75, "vel_window_s": 0.6}
+    validate_report(rep)
+    md = report_markdown(rep)
+    assert players_note("1,50", "6,25") in block(md, MAIN)
+    assert teams_note("3,00", "4,12", "0,75") in block(md, MAIN)
+    assert block(md, FOLDED)[-1] == "Velocidad a lo ancho: recta en una ventana de 0,60 s."
+
+
+# --------------------------------------------------------------------------------------------- SC11 (d)
+@pytest.mark.parametrize("case", ["perdido", "perdido sin puntos"])
+def test_sc11_se_marcan_el_jugador_perdido_y_su_pareja(case):
+    md = report_markdown(json.loads(view_report(case)))
+    for title in (MAIN, FOLDED):
+        assert marked_rows(block(md, title)) == {"Ana", "Ana y Bea"}, title
+
+
+# --------------------------------------------------------------------------------------------- SC12 (d)
+@pytest.mark.parametrize("case", ["mezcla", "mezcla sin puntos"])
+def test_sc12_con_las_parejas_mezcladas_no_sale_ninguna_cifra_de_pareja(case):
+    rep = json.loads(view_report(case))
+    md = report_markdown(rep)
+    for title in (MAIN, FOLDED):
+        players, teams = tables(block(md, title))
+        teams.pop("header")
+        assert teams == {"Ana y Bea": ["No fiable"] * 5, "Carla y Dani": ["No fiable"] * 5}, title
+        assert marked_rows(block(md, title)) == {*NAMES.values(), "Ana y Bea", "Carla y Dani"}
+        assert all(v != "No fiable" for row in players.values() for v in row)
+    scope = "play" if rep["play"]["n_points"] else "whole"
+    for tid in PAIRS:  # en el JSON siguen
+        assert scoped(rep["teams"][tid], scope)["rope"]["pct"]["on_rope"] is not None
+
+
+# --------------------------------------------------------------------------------------------- SC13 (d)
+def _main_of(raw: str):
+    rep = json.loads(raw)
+    lines = block(report_markdown(rep), MAIN)
+    players, teams = tables(lines)
+    return rep, lines, players, teams, report_markdown(rep)
+
+
+def test_sc13_markdown_jugador_ausente():
+    _, lines, players, teams, md = _main_of(absent_report())
+    assert players["P2"] == ["Sin dato"] * 3 and teams["T1"] == ["Sin dato"] * 5
+    assert "Sin dato" not in players["P1"] + teams["T2"]
+    assert "Sin dato de P2: no se le ha localizado en ningún momento." in lines
+    assert "Sin dato de T1: a uno de los dos no se le ha localizado en ningún momento." in lines
+    folded, folded_teams = tables(block(md, FOLDED))
+    assert folded["P2"] == ["—"] * 3 and folded_teams["T1"] == ["—"] * 5
+
+
+def test_sc13_markdown_sin_posicion_de_juego():
+    _, lines, players, teams, md = _main_of(report_text("J0P2"))
+    assert players["P2"] == ["Sin dato"] * 3 and teams["T1"] == ["Sin dato"] * 5
+    assert "Sin dato de P2: no se le ha localizado dentro de los puntos." in lines
+    assert "Sin dato de T1: a uno de los dos no se le ha localizado dentro de los puntos." in lines
+    folded = tables(block(md, FOLDED))[0]
+    assert "—" not in folded["P2"]  # el partido entero sí lo tiene
+
+
+def test_sc13_markdown_pareja_que_nunca_coincide():
+    _, lines, _, teams, _ = _main_of(never_together_report())
+    assert teams["Ana y Bea"] == ["Sin dato"] * 5
+    assert "Sin dato de Ana y Bea: los dos nunca están localizados a la vez." in lines
+    assert "Sin dato de Ana y Bea: los dos nunca están localizados a la vez el tiempo suficiente." in lines
+
+
+def test_sc13_markdown_pareja_que_solo_coincide_en_fotogramas_sueltos():
+    _, lines, _, teams, _ = _main_of(isolated_frames_report())
+    assert teams["T1"][-1] == "Sin dato" and "Sin dato" not in teams["T1"][:-1]
+    assert "Sin dato de T1: los dos nunca están localizados a la vez el tiempo suficiente." in lines
+
+
+# --------------------------------------------------------------------------------------------- SC14
+def test_sc14_fondo_no_es_rotulo_de_la_tactica_y_la_nota_lo_distingue():
+    assert (NET_ZONE_MAX, TRANSITION_MAX) == (4.0, 7.0)
+    md = report_markdown(json.loads(view_report("marks")))
+    for title in (MAIN, FOLDED):
+        labels = [ln for ln in block(md, title) if ln.startswith("|")]
+        assert labels and not any("fondo" in ln.lower() for ln in labels)
+    note = players_note()
+    assert f"cambian a {NET_ZONE_MAX:.0f} y {TRANSITION_MAX:.0f} m" in note and "orientativas" in note
+    assert "orientativas" in teams_note()
+    assert note in block(md, MAIN)
+
+
+# --------------------------------------------------------------------------------------------- SC18 (f)
+OLD_TEXTS = {
+    "1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego, los winners y errores ni la táctica",
+    "1.1": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni la táctica",
+    "1.2": "los nombres, las cifras de sólo juego, la fiabilidad ni la táctica",
+    "1.3": "la táctica (distancia a la red y separación de la pareja a lo ancho)",
+}
+
+
+def warning_of(version: str) -> str:
+    return f"Este informe es de una versión anterior: no trae {OLD_TEXTS[version]}. Vuelve a generarlo."
+
+
+@pytest.mark.parametrize(("down", "version"), [(to_v10, "1.0"), (to_v11, "1.1"), (to_v12, "1.2"), (to_v13, "1.3")])
+def test_sc18_un_informe_anterior_avisa_y_no_trae_la_seccion(down, version):
+    old = down(json.loads(view_report("marks")))
+    assert old["schema_version"] == version
+    validate_report(old)
+    assert rv.view(old).warnings[0] == warning_of(version) and not rv.has_tactics(old)
+    md = report_markdown(old)
+    assert warning_of(version) in md.split("\n")
+    assert "Táctica" not in md.replace(warning_of(version), "")
+    assert rv.view(old).old == (version != "1.3")
+
+
+def _without_tactics(md: str, version: str) -> list[str]:
+    """El Markdown 1.4 sin las dos secciones de táctica y con la versión `version`."""
+    out, skipping = [], False
+    for ln in md.split("\n"):
+        if ln.startswith("#"):
+            skipping = ln in (MAIN, FOLDED)
+        elif ln == rv.BALL_NONE:
+            skipping = False
+        if not skipping:
+            out.append(ln.replace("Esquema 1.4 ", f"Esquema {version} "))
+    return out
+
+
+def _figure(value: object, key: str) -> str:
+    return f"{key}={value}"
+
+
+@pytest.mark.parametrize("case", ["marks", "sin puntos", "marks sin pelota", "perdido", "mezcla", "serves"])
+def test_sc18_un_1_3_conserva_todo_lo_que_ensenaba(case):
+    new = json.loads(view_report(case))
+    old = to_v13(json.loads(view_report(case)))
+    validate_report(old)
+    got = report_markdown(old).split("\n")
+    want = _without_tactics(report_markdown(new), "1.3")
+    assert got.count(warning_of("1.3")) == 1
+    got.remove(warning_of("1.3"))
+    got.remove("")  # la línea en blanco que sigue al aviso
+    assert sorted(got) == sorted(want) and got == want
+    view, before = rv.view(old), rv.view(new)
+    assert (view.scope, view.labels, view.marked, view.mixed) == (before.scope, before.labels, before.marked,
+                                                                   before.mixed)
+    assert view.labels["P1"] == "Ana" and rv.summary(old, view, _figure) == rv.summary(new, before, _figure)
