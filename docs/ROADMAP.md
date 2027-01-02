@@ -1198,6 +1198,54 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     vídeo y cualquier métrica de pelota o de golpes.
   - **Hecha (2027-01-02).** (a)–(f) cumplidos con datos sintéticos; cifras y límites de (b) en `docs/progress/T-321.md`.
     (b) se cumple en la escena del diseño, no en cualquier trayectoria. Sin validar con jugadores reales.
+- [ ] T-323 — Táctica pintada sobre el vídeo del partido: jugadores, zona ideal, unión entre compañeros y minimapa (deps: T-314, T-321)
+  **Alta (PO, 2027-01-02, decisión del usuario en el chat).** Clave de Jira: SCRUM-205. Épica: F1 (SCRUM-7). CPU pura, sin etiquetas. Tras
+  ver una captura de T-321, el usuario dijo: «Muy bien, más tarde se tendrá que pintar en el vídeo lo sabes no?». A «¿Creo en Jira una
+  tarea para pintar la táctica sobre el vídeo, para después de la T-314 y sin meterla en este sprint?» respondió «Si».
+  - **Alcance.** Si sale un MP4 nuevo o una capa sobre el reproductor lo decide el TL, igual que los textos y los colores.
+    1. Nombre y círculo en los pies de cada jugador. Sin nombres puestos, P1–P4.
+    2. Zona ideal marcada en el suelo de las dos mitades, sin tapar a los jugadores.
+    3. Línea entre los dos compañeros: su color, y algo más que el color, dice si están demasiado juntos, en cuerda o demasiado separados.
+    4. Minimapa de la pista entera en una esquina, con los cuatro y la mitad cercana abajo.
+  - **Se pinta, no se recalcula.** Límites y estados salen de `padel.analytics.tactics`, con los umbrales del informe de ese partido. Hoy
+    el módulo da la zona por fotograma, pero la cuerda sólo en totales, y el informe no guarda posiciones por fotograma: el TL decide
+    cómo llegan, sin cambiar las cifras de T-321.
+  - **Dentro y fuera de los puntos (PO), como T-308.** Con puntos, la zona ideal y la línea sólo se pintan durante el juego; nombres,
+    círculos y minimapa, siempre. Si los puntos son automáticos, se avisa de que faltan puntos y se cuelan pausas. Sin puntos se pinta
+    todo, con el aviso de que incluye las pausas.
+  - **Criterio.** «Partidos» = 0–9 de `build_match(preserve=True)` con las posiciones de la verdad y sus puntos como marcas. La verdad la
+    calcula el test con la cámara de `padel.sim`, sin llamar al código que prueba. El vídeo de prueba es sintético.
+    (a) **En su sitio.** Centro de los círculos, extremos de la línea y bordes de la zona a ≤ 1 px de la proyección verdadera en las
+    coordenadas que se dibujan, y a ≤ 2 px en la imagen final a tamaño original; en el minimapa, a ≤ 1 px. Con lente recta y con `k1 ≠ 0`.
+    Control: con la calibración desplazada 10 px, el test falla. Si vídeo, detecciones y calibración no tienen el mismo tamaño, error claro.
+    (b) **En su momento.** Vídeo con el número de fotograma en los píxeles (como T-264), a 25 y a 30000/1001 fps, con jugadores en
+    movimiento y comprobado también al final de 90 minutos. En un MP4, y en la capa con el vídeo parado o tras saltar a otro instante,
+    0 fotogramas de desfase; en la capa en marcha, ≤ 1. Controles: correr lo pintado 1 fotograma (2 en la capa en marcha) o
+    tratar 30000/1001 como 30 hace fallar el test. Con detecciones en uno de cada dos fotogramas y con huecos, cada posición sale en su instante; entre dos sólo se
+    interpola dentro de un tramo del análisis. Con fps variable, o un vídeo que no es el analizado (fps o número de fotogramas), se
+    pinta bien o sale un error claro, nunca desfasado en silencio.
+    (c) **Mismos estados.** En los partidos, fotograma a fotograma, el estado de la línea es el de la verdad, también justo en los límites,
+    y los segundos pintados de cada estado dentro de los puntos suman los del informe (≤ 1e-6 s). Fuera de los puntos, 0 fotogramas con
+    zona o línea.
+    (d) **Sin inventar.** Sin posición, 0 círculos, nombres o marcas en el minimapa de ese jugador, y 0 líneas de su pareja. Con las parejas
+    mezcladas según el informe, 0 líneas en todo el vídeo; si no llega a ese límite, 0 en las rachas mezcladas sostenidas de T-308, que
+    en (c) se descuentan. Un jugador «Poco fiable» sale marcado, y la línea de su pareja, también. Los avisos del informe, con los de
+    T-314, se ven con el vídeo: en el tramo de una corrección por suposición, los nombres de esa pareja salen marcados como dudosos; en
+    «no se sabe» y «principio dudoso», todo el partido.
+    (e) **Privado.** 0 peticiones de red, en la orden y en la página. El original conserva su SHA-256; escribir encima de él es un error,
+    y un fallo a medias no deja un vídeo que parezca bueno. Los nombres no salen por la consola ni en `analyze_params.json`.
+    (f) **90 minutos.** Con un vídeo sintético de 90 minutos, 1920 × 1080 y 30 fps, se publican tiempo, pico de memoria (con los procesos
+    hijos) y equipo usado. El vídeo nunca se carga entero: pico ≤ 1,5 GB y ≤ 1,25× el de uno de 10 minutos. Si es un MP4, tarda ≤ 2× la
+    duración del vídeo y conserva tamaño, número de fotogramas y audio. Si es una capa, se puede empezar a ver en ≤ 10 s. Lo mide un
+    script, no el gate.
+    (g) **Se entiende.** Capturas sintéticas de cada estado, con los cuatro, con uno sin posición y con parejas mezcladas, a tamaño de
+    escritorio y de móvil. El aspecto lo valida el usuario con ellas, sin bloquear la entrega. Si cambia la página, siguen en verde
+    sus pruebas de T-308, T-310 y T-321.
+  - **Nada real en el repo ni en los PR:** ni vídeo, ni fotogramas, ni nombres de partidos; capturas sólo con datos sintéticos. Una
+    dependencia nueva pasa antes por `docs/research/LICENSE_AUDIT.md`. El TL enmienda los invariantes que cambien.
+  - **Sin medir.** Todos los umbrales son propuesta del PO, sin probar: si alguno no se alcanza, vuelve al PO con la cifra. Probarlo con un
+    partido real del usuario necesita su permiso expreso y no es criterio de cierre.
+  - **Fuera:** la pelota, los golpes, los consejos automáticos y cambiar los límites desde el vídeo.
 - [ ] T-311 — Altura de los jugadores como pista extra para saber quién es quién: medir si distingue a dos personas, antes de usarla en el tracker (deps: T-307) #data
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-193. Épica: F1 (SCRUM-7). CPU pura.
   `#data`: necesita PadelTracker100 (PT100) y el mocap de PadelVic, públicos, que bajan los scripts del repo. El usuario
