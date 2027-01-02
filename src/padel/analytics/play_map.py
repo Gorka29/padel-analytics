@@ -98,6 +98,12 @@ def check_mask(mask, n: int) -> np.ndarray:
     return m
 
 
+def mask_runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Rachas seguidas de `mask` como `(k0, k1)` inclusivos, en orden (T-321: cada una es un tramo aparte)."""
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], mask, [False])).astype(np.int8)))
+    return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+
+
 def _play_mask(times: np.ndarray, intervals: Sequence[tuple[float, float]]) -> tuple[np.ndarray, int]:
     """`(máscara de fotogramas de juego, intervalos con al menos un fotograma)`."""
     mask = np.zeros(len(times), dtype=bool)

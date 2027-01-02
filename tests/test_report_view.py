@@ -357,7 +357,8 @@ def test_with_ball_the_three_sections_are_there(case):
     md = main_part(report_markdown(load(case)))
     assert BALL_NONE not in md
     heads = [ln for ln in md.split("\n") if ln.startswith("## ")]
-    assert heads == ["## Resumen", "## Jugadores", "## Parejas", "## Golpes", "## Rallies", "## Winners y errores"]
+    assert heads == ["## Resumen", "## Jugadores", "## Parejas", "## Táctica", "## Golpes", "## Rallies",
+                     "## Winners y errores"]
 
 
 # --------------------------------------------------------------------------------------------------------------

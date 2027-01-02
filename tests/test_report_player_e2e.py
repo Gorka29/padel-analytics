@@ -42,8 +42,28 @@ from report_scenarios import (
     to_v10,
     to_v11,
     to_v12,
+    to_v13,
 )
 from test_report_player_static import map_constants
+from test_report_tactics import (
+    FOLDED as TACTICS_FOLDED,
+)
+from test_report_tactics import (
+    MAIN as TACTICS_MAIN,
+)
+from test_report_tactics import (
+    PLAYER_HEADER as TACTICS_PLAYER_HEADER,
+)
+from test_report_tactics import (
+    TEAM_HEADER as TACTICS_TEAM_HEADER,
+)
+from test_report_tactics import (
+    absent_report,
+    isolated_frames_report,
+    players_note,
+    teams_note,
+    warning_of,
+)
 from test_report_view import BALL_WHOLE, WINNERS_NOT_MARKS, unescape
 from webm import write_webm
 
@@ -454,6 +474,29 @@ def cards(probe: Probe, ids: tuple[str, ...], prefix: str) -> tuple[list[str], l
     return got[0]["labels"], [g["row"] for g in got]
 
 
+def check_tactics(probe: Probe, rep: dict, sec: dict, det: dict) -> None:
+    """La sección «Táctica» y sus tablas plegadas son, texto a texto, las del Markdown (T-321)."""
+    title = TACTICS_MAIN[3:]
+    if not rv.has_tactics(rep):
+        assert title not in sec
+        assert probe.count("#tactics") + probe.count("#tactics-players-table") + probe.count("#tactics-window") == 0
+        return
+    assert probe.text("#tactics h2") == title
+    lines = [ln for ln in md_paragraphs(sec[title]) if ln != BALL_NONE]
+    got_lines = []
+    for k, (ids, box) in enumerate(((PIDS, "players"), (("T1", "T2"), "teams"))):
+        head, rows = md_table(sec[title], k)
+        labels, got = cards(probe, ids, "tactics-")
+        assert labels == head[1:], box
+        assert got == rows, box
+        got_lines += paragraphs_of(probe, f"#tactics-{box}-missing p") + [probe.text(f"#tactics-{box}-note")]
+    assert got_lines == lines
+    folded = det[TACTICS_FOLDED[4:]]
+    assert probe.table("#tactics-players-table") == md_table(folded, 0)
+    assert probe.table("#tactics-teams-table") == md_table(folded, 1)
+    assert [probe.text("#tactics-window")] == md_paragraphs(folded)
+
+
 def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
     """Todo lo que enseña la página (parte principal y plegada) es, texto a texto, lo del Markdown del mismo informe."""
     sec = md_sections(report_markdown(rep))
@@ -476,6 +519,10 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
         got_lines += paragraphs_of(probe, "#team-members") if box == "teams" else []
         assert got_lines == lines, title
 
+    check_tactics(probe, rep, sec, details_of(rep))
+    tactics = [TACTICS_MAIN[3:]] if rv.has_tactics(rep) else []
+    closes = TACTICS_MAIN[3:] if tactics else "Parejas"  # la sección que cierra la frase de que no hay pelota
+
     # SC4b: cada frase está en la página si y sólo si está en el Markdown, antes de su tabla
     notes = {}
     for ident, note, title, table in (("ball-whole", BALL_WHOLE, "Golpes", "shots-table"),
@@ -490,11 +537,11 @@ def check_page_equals_markdown(probe: Probe, rep: dict) -> None:
 
     h2 = paragraphs_of(probe, "#report h2")
     if rep["ball"]["shots"] is None:
-        assert h2 == ["Resumen", "Jugadores", "Parejas"]
-        assert probe.text("#ball-none") == BALL_NONE and BALL_NONE in sec["Parejas"]
+        assert h2 == ["Resumen", "Jugadores", "Parejas", *tactics]
+        assert probe.text("#ball-none") == BALL_NONE and BALL_NONE in sec[closes]
         assert probe.count("#shots-table") + probe.count("#rallies-table") + probe.count("#we-table") == 0
     else:
-        assert h2 == ["Resumen", "Jugadores", "Parejas", "Golpes", "Rallies", WE_TITLE]
+        assert h2 == ["Resumen", "Jugadores", "Parejas", *tactics, "Golpes", "Rallies", WE_TITLE]
         assert probe.count("#ball-none") == 0
         assert probe.table("#shots-table") == md_table(sec["Golpes"])
         assert (notes["Golpes"] + paragraphs_of(probe, "#shots-missing p") + [probe.text("#shots-note")]
@@ -551,7 +598,7 @@ def test_sc_a1_blank_player_rows_show_dashes(probe, report_files):
 @pytest.mark.parametrize("name", ("R2", "R3"))
 def test_sc_a1b_no_events_section_unavailable(probe, report_files, name):
     probe.load_report(report_files[name])
-    assert BALL_NONE in oracle(name)["Parejas"]
+    assert BALL_NONE in oracle(name)["Táctica"]
     assert probe.text("#ball-none") == BALL_NONE
     assert probe.count("#shots-table") == 0 and probe.count("#shots-note") == 0
     assert probe.count("#rallies-table") == 0 and probe.count("#we-table") == 0
@@ -1739,7 +1786,7 @@ def test_t308_sc16_readable_on_a_phone(probe, tmp_path, case):
     pairs = probe.page.evaluate(
         """[...document.querySelectorAll(".card dl div")]
              .map(d => [d.querySelector("dt").textContent, d.querySelector("dd").textContent])""")
-    assert len(pairs) == 4 * 6 + 2 * 6
+    assert len(pairs) == 4 * 6 + 2 * 6 + 4 * 3 + 2 * 5
     for label, value in pairs:
         assert value and (label.endswith(")") or label == "Transiciones"), (label, value)
     shown = main_texts(probe).lower()
@@ -2118,13 +2165,14 @@ def test_t310_sc16_warnings_and_marks_are_never_folded(probe, tmp_path, case):
     assert all(warnings.nth(i).is_visible() for i in range(warnings.count()))
     marked = probe.page.evaluate(
         """[...document.querySelectorAll(".card h3 .mark")].filter(e => e.checkVisibility())
-             .map(e => e.closest(".card").id.replace(/^(card|team)-/, ""))""")
+             .map(e => e.closest(".card").id.replace(/^(card|team|tactics)-/, ""))""")
     assert set(marked) == set(view.marked)
     if view.mixed:
         for tid in ("T1", "T2"):
-            figures = probe.page.locator(f"#team-{tid} dd")
-            assert figures.all_text_contents() == ["No fiable"] * 6
-            assert all(figures.nth(i).is_visible() for i in range(6))
+            for ident, n in ((f"#team-{tid}", 6), (f"#tactics-{tid}", 5)):
+                figures = probe.page.locator(f"{ident} dd")
+                assert figures.all_text_contents() == ["No fiable"] * n
+                assert all(figures.nth(i).is_visible() for i in range(n))
     assert probe.page.evaluate("document.querySelectorAll('#report details[open]').length") == 0
     probe.assert_clean()
 
@@ -2228,4 +2276,178 @@ def test_t310_sc18_another_report_leaves_nothing_of_the_first(probe, video, tmp_
     assert_error_state(probe, "JSON")
     assert pickers_state(probe)[:3] == HIDDEN_BUTTON
     assert probe.page.evaluate("document.getElementById('report').childElementCount") == 0
+    probe.assert_clean()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# T-321: la táctica en la página (SC9–SC16, SC18 y SC19 del diseño)
+# --------------------------------------------------------------------------------------------------------------
+
+
+def load_text(probe: Probe, tmp_path: Path, raw: str) -> dict:
+    probe.load_report(write_text(tmp_path, "tactics.json", raw))
+    assert probe.page.evaluate("document.body.dataset.reportState") == "ready"
+    return json.loads(raw)
+
+
+def tactics_cards(probe: Probe) -> dict[str, list[str]]:
+    """`{id: cifras}` de las seis tarjetas de la sección."""
+    return {key: probe.page.locator(f"#tactics-{key} dd").all_text_contents() for key in (*PIDS, "T1", "T2")}
+
+
+@pytest.mark.parametrize("case", VIEW_CASES)
+def test_t321_sc9_with_long_names_figures_and_notes_are_the_markdown_ones(probe, tmp_path, case):
+    rep = load_text(probe, tmp_path, view_report(case, "long"))
+    md = report_markdown(rep)
+    sec, det = md_sections(md), details_of(rep)
+    title = TACTICS_MAIN[3:]
+    for k, (ids, box) in enumerate(((PIDS, "players"), (("T1", "T2"), "teams"))):
+        labels, got = cards(probe, ids, "tactics-")
+        head, rows = md_table(sec[title], k)
+        assert labels == head[1:] and [g[1:] for g in got] == [r[1:] for r in rows], box
+        _, cells = probe.table(f"#tactics-{box}-table")
+        assert [c[1:] for c in cells] == [r[1:] for r in md_table(det[TACTICS_FOLDED[4:]], k)[1]], box
+        missing = paragraphs_of(probe, f"#tactics-{box}-missing p")
+        assert all(ln in [unescape(x) for x in md_paragraphs(sec[title])] for ln in missing), box
+    assert probe.text("#tactics-players-note") == players_note()
+    assert probe.text("#tactics-teams-note") == teams_note()
+    probe.assert_clean()
+
+
+def test_t321_sc10_page_limits_come_from_the_report(probe, tmp_path):
+    doc = json.loads(view_report("marks"))
+    doc["meta"]["params"]["tactics"] = {"near_m": 1.5, "far_m": 6.25, "rope_min_m": 3.0, "rope_max_m": 4.125,
+                                        "joint_speed": 0.75, "vel_window_s": 0.6}
+    rep = load_text(probe, tmp_path, json.dumps(doc))
+    assert probe.text("#tactics-players-note") == players_note("1,50", "6,25")
+    assert probe.text("#tactics-teams-note") == teams_note("3,00", "4,12", "0,75")
+    check_page_equals_markdown(probe, rep)
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", ["perdido", "perdido sin puntos", "mezcla", "mezcla sin puntos"])
+def test_t321_sc11_sc12_page_marks_and_mixed_pairs(probe, tmp_path, case):
+    rep = load_text(probe, tmp_path, view_report(case))
+    view = rv.view(rep)
+    marked = probe.page.evaluate(
+        """[...document.querySelectorAll("#tactics .card h3 .mark")].map(e => e.closest(".card").id.slice(8))""")
+    probe.page.evaluate("document.getElementById('technical').open = true")
+    folded = [row for t in ("#tactics-players-table", "#tactics-teams-table") for row in probe.table(t)[1]]
+    folded_marked = {r[0].removesuffix(" (Poco fiable)") for r in folded if r[0].endswith("(Poco fiable)")}
+    assert folded_marked == {view.labels[k] for k in view.marked}
+    assert set(marked) == set(view.marked)
+    if case.startswith("perdido"):
+        assert set(marked) == {"P1", "T1"}
+    else:
+        figures = tactics_cards(probe)
+        assert figures["T1"] == figures["T2"] == ["No fiable"] * 5
+        assert [r[1:] for r in probe.table("#tactics-teams-table")[1]] == [["No fiable"] * 5] * 2
+        assert all("No fiable" not in figures[p] for p in PIDS)
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("raw", [absent_report, lambda: report_text("J0P2"), never_together_report,
+                                 isolated_frames_report],
+                         ids=["ausente", "J0P2", "nunca juntos", "fotogramas sueltos"])
+def test_t321_sc13_page_no_data_says_why_and_is_never_zero(probe, tmp_path, raw):
+    rep = load_text(probe, tmp_path, raw())
+    check_page_equals_markdown(probe, rep)
+    figures = tactics_cards(probe)
+    assert any("Sin dato" in v for v in figures.values())
+    lines = paragraphs_of(probe, "#tactics-players-missing p, #tactics-teams-missing p")
+    assert lines and all(ln.startswith("Sin dato de ") for ln in lines)
+    if raw is isolated_frames_report:
+        assert figures["T1"][-1] == "Sin dato"
+        assert "Sin dato de T1: los dos nunca están localizados a la vez el tiempo suficiente." in lines
+    else:
+        assert any(set(v) == {"Sin dato"} for v in figures.values())
+    probe.assert_clean()
+
+
+def test_t321_sc14_page_labels_without_fondo_and_note_with_4_and_7(probe, tmp_path):
+    load_text(probe, tmp_path, view_report("marks"))
+    probe.page.evaluate("document.getElementById('technical').open = true")
+    labels = probe.page.evaluate(
+        """[...document.querySelectorAll("#tactics dt, #tactics h2, #tactics-players-table th, "
+             + "#tactics-teams-table th")].map(e => e.textContent)""")
+    assert set(TACTICS_PLAYER_HEADER[1:]) | set(TACTICS_TEAM_HEADER[1:]) <= set(labels)
+    assert [x for x in labels if "fondo" in x.lower()] == []
+    note = probe.text("#tactics-players-note")
+    assert "cambian a 4 y 7 m" in note and "orientativas" in note
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", ["marks", "mezcla", "perdido sin puntos", "marks sin pelota", "serves"])
+def test_t321_sc16_section_on_a_phone(probe, tmp_path, case):
+    probe.page.set_viewport_size({"width": 390, "height": 844})
+    load_text(probe, tmp_path, view_report(case))
+    got = probe.page.evaluate(
+        """() => { const s = document.getElementById("tactics");
+             return {pairs: [...s.querySelectorAll("dl div")].map(d => ({
+                        label: d.querySelector("dt").textContent, value: d.querySelector("dd").textContent,
+                        seen: d.querySelector("dt").checkVisibility() && d.querySelector("dd").checkVisibility()})),
+                     folds: s.querySelectorAll("details").length, inside: !!s.closest("details"), text: s.innerText}; }""")
+    assert len(got["pairs"]) == 4 * 3 + 2 * 5
+    for pair in got["pairs"]:
+        assert pair["seen"] and pair["value"] and pair["label"].endswith((" (%)", " (m)")), pair
+    assert got["folds"] == 0 and got["inside"] is False
+    assert [w for w in VETOED if re.search(rf"(?<![a-záéíóúñ]){w}", got["text"].lower())] == []
+    assert probe.page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    probe.assert_clean()
+
+
+@pytest.mark.parametrize("case", ["marks", "sin puntos", "marks sin pelota"])
+@pytest.mark.parametrize(("down", "version"), [(to_v10, "1.0"), (to_v11, "1.1"), (to_v12, "1.2"), (to_v13, "1.3")],
+                         ids=["1.0", "1.1", "1.2", "1.3"])
+def test_t321_sc18_older_reports_open_and_say_what_they_lack(probe, tmp_path, down, version, case):
+    rep = load_text(probe, tmp_path, json.dumps(down(json.loads(view_report(case)))))
+    assert rep["schema_version"] == version
+    assert paragraphs_of(probe, "#warnings p")[0] == warning_of(version)
+    assert probe.count("#tactics") == 0
+    check_page_equals_markdown(probe, rep)
+    if version == "1.3":  # conserva todo lo que enseñaba
+        assert probe.text("#card-P1 h3 .name") == NAMES["P1"] and probe.count("#reliability-note") == 1
+        assert paragraphs_of(probe, "#summary p") != OLD_SUMMARY
+    probe.assert_clean()
+
+
+def test_t321_sc18_a_1_3_with_marks_keeps_them(probe, tmp_path):
+    rep = load_text(probe, tmp_path, json.dumps(to_v13(json.loads(view_report("perdido")))))
+    assert probe.page.locator("#card-P1 h3 .mark").text_content() == "Poco fiable"
+    assert probe.page.locator("#team-T1 h3 .mark").count() == 1
+    check_page_equals_markdown(probe, rep)
+    probe.assert_clean()
+
+
+def _null_without_reason(doc):
+    doc["players"]["P1"]["play"]["tactics"]["pct"]["ideal"] = None
+
+
+def _phrase_missing(doc):
+    doc["teams"]["T1"]["play"]["tactics"]["joint"]["pct"] = None
+    doc["missing"] = sorted([*doc["missing"], {"path": "/teams/T1/play/tactics/joint/pct", "reason": "no_names"}],
+                            key=lambda e: e["path"])
+
+
+@pytest.mark.parametrize(("mutate", "needle"), [
+    (lambda d: delete_pointer(d, "/players/P1/tactics"), "/players/P1/tactics"),
+    (lambda d: delete_pointer(d, "/players/P3/play/tactics"), "/players/P3/play/tactics"),
+    (lambda d: delete_pointer(d, "/teams/T2/tactics"), "/teams/T2/tactics"),
+    (lambda d: delete_pointer(d, "/teams/T2/play/tactics"), "/teams/T2/play/tactics"),
+    (lambda d: delete_pointer(d, "/teams/T1/tactics/rope/pct"), "/teams/T1/tactics/rope/pct"),
+    (lambda d: _set(d, "/players/P2/tactics", None), "/players/P2/tactics"),
+    (_null_without_reason, "/players/P1/play/tactics/pct/ideal"),
+    (_phrase_missing, "/teams/T1/play/tactics/joint/pct"),
+    (lambda d: delete_pointer(d, "/meta/params/tactics"), "/meta/params/tactics"),
+    (lambda d: _set(d, "/meta/params/tactics/near_m", "2"), "/meta/params/tactics/near_m"),
+], ids=["sin tactics", "sin tactics de juego", "sin tactics de pareja", "sin tactics de juego de pareja", "sin pct",
+        "null sin motivo", "null de campo sin motivo", "motivo sin frase", "sin params", "limite no numero"])
+def test_t321_sc19_broken_1_4_is_an_error_with_its_path(probe, tmp_path, mutate, needle):
+    doc = json.loads(view_report("marks"))
+    probe.load_report(write_text(tmp_path, "good.json", json.dumps(doc)))
+    mutate(doc)
+    probe.page.click("#change-files")
+    probe.load_report(write_text(tmp_path, "bad.json", json.dumps(doc)))
+    assert_error_state(probe, needle)
+    assert probe.count("#report table") == 0
     probe.assert_clean()

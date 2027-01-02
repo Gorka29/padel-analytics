@@ -226,9 +226,12 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   segundos sobre `t` real, por tramo, sin cruzar cortes; un tramo de un fotograma no tiene velocidad y se cuenta
   aparte). Los fotogramas sin posición (o sin velocidad) no suman a ninguna región, estado de cuerda ni conjunto y se
   cuentan; un porcentaje sin denominador es `None`. Todos los umbrales salen en la salida. El modo de pareja se copia
-  de `pair_positioning` sin recalcular. — `src/padel/analytics/tactics.py`; T-025. — Violación: regiones con
+  de `pair_positioning` sin recalcular. Con máscara de juego (T-321) sólo suman sus fotogramas, con el peso del vídeo
+  entero, y cada racha es un tramo aparte para la velocidad: nada de la pausa cambia una cifra de juego. —
+  `src/padel/analytics/tactics.py`; T-025, T-321. — Violación: regiones con
   `zone_of` o umbrales a fuego, una separación o un conjunto con un compañero ausente, una velocidad por diferencia
-  entre tramos, ventana en fotogramas fijos, un 0 % donde no hay dato o un modo recalculado.
+  entre tramos o que cruza el hueco entre dos puntos, ventana en fotogramas fijos, un 0 % donde no hay dato o un modo
+  recalculado.
 
 ## Pelota y rallies
 
@@ -795,9 +798,17 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   parecidos, sin ganador y en orden P1–P4. Si a un comparado le falta la cifra o está marcado, o el informe es anterior a
   1.3, la frase dice que no se puede saber y por qué, sin nombrar ganador. **Nombres** (`/names`): los cuatro o ninguno, con las
   reglas del perfil (una sola función); van en el informe y su Markdown, escapados, y nunca en `analyze_params.json`, en
-  la salida de la orden ni en el repo. —
+  la salida de la orden ni en el repo. **Táctica** (T-321, esquema 1.4: `tactics` en `/players/P`, `/teams/T` y sus `play`,
+  `/meta/params/tactics`): copia de `tactical_stats` del partido entero y de juego, sin `mode` (es `positioning`). Va en la
+  sección propia `## Táctica`, con el ámbito, las marcas y el «No fiable» de las demás cifras. La pista tiene dos divisiones
+  con nombres distintos: red / transición / fondo (4 y 7 m, T-012) y demasiado cerca / zona ideal / lejos de la red (2,25 y
+  5,5 m); «fondo» es sólo la primera, y «a lo ancho» distingue la separación de la cuerda de la de T-013. Las notas dicen los
+  límites leídos del informe y que son reglas orientativas. Un informe 1.3 conserva todo lo que enseñaba, sin la sección y
+  con el aviso de lo que no trae. —
   `src/padel/analytics/report.py`, `report_md.py`, `report_view.py`, `reliability.py`,
-  `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284, T-305, T-308, T-310. — Violación: un ganador en el
+  `play_map.py`, `docs/architecture/match_report.md`; T-015, T-276, T-284, T-305, T-308, T-310, T-321. — Violación: «fondo» con
+  dos significados, un límite táctico escrito a mano en un texto en vez de leído del informe, un informe 1.3 sin sus nombres,
+  su ámbito o su resumen, un ganador en el
   resumen con un comparado sin cifra, marcado o a menos del margen, una cifra de juego con tiempo de pausa o mezclada con otra del partido entero sin decirlo, una cifra marcada sin su aviso, una cifra de
   pareja con las parejas mezcladas, un límite que no está en `meta.params`, un espejo simple en vez
   del giro, tiempo de pausa en el mapa de juego, una fuente de puntos sin declarar o supuesta, una cifra recalculada o
@@ -853,7 +864,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (JSON roto, `schema_version` fuera de 1.x, sección obligatoria ausente) enseña un error y ninguna tabla, sin
   errores en la consola. Tiempo del informe = tiempo del vídeo. Los tests de navegador llevan `@pytest.mark.e2e` y
   nunca se saltan si falta Chromium. **Vista principal y detalles** (T-308): primero avisos, el resumen de `report_view.summary` (T-310; JS
-  sólo compara para elegir la frase, no enseña el resultado), los cuatro jugadores y las parejas; después la pelota; lo técnico, plegado y cerrado en `#technical`. La paridad con el Markdown es de cifras,
+  sólo compara para elegir la frase, no enseña el resultado), los cuatro jugadores, las parejas y la táctica (T-321, desde 1.4,
+  con sus notas a la vista); después la pelota; lo técnico, plegado y cerrado en `#technical`. La paridad con el Markdown es de cifras,
   rótulos, avisos y marcas, no de forma: donde el Markdown pone una tabla, la página puede poner tarjetas. En la vista
   principal un `null` es «Sin dato» con su motivo, y «—» queda para lo técnico. Fuera de lo plegado, cada cifra lleva
   rótulo y unidad y no sale ninguna palabra de la lista técnica (un test la fija). Desde 360 px de ancho, en claro y en
@@ -876,8 +888,8 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   cualquier color de la escala en tema claro y oscuro y no tapan los segundos de una celda. Una nota, que puede ir en `#map-help`, dice que las dos
   mitades van juntas y giradas en la de abajo, que la de arriba vacía no es «0 s», que sólo cuenta el juego y de dónde
   salen los puntos. El giro y el filtro los hace Python, la página nunca pliega, gira ni refleja. Un informe anterior a
-  1.3 enseña lo que trae y dice qué le falta (en 1.0 y 1.1, también el mapa). — `web/report_player/`,
-  `tests/test_report_player_static.py`, `tests/test_report_player_e2e.py`; T-053, T-284, T-305, T-308, T-310, ADR-029, ADR-036. —
+  1.4 enseña lo que trae y dice qué le falta (en 1.0 y 1.1, también el mapa). — `web/report_player/`,
+  `tests/test_report_player_static.py`, `tests/test_report_player_e2e.py`; T-053, T-284, T-305, T-308, T-310, T-321, ADR-029, ADR-036. —
   Violación: una frase del resumen distinta de la del Markdown, un aviso o una marca plegados, una leyenda sin colores
   intermedios cuando hay valores para ellos, un nombre insertado como HTML, un aviso o una marca que no está en el Markdown, una palabra técnica fuera de
   lo plegado, una cifra calculada en JS, `toFixed` a secas, una URL http(s) o un CDN (también la URI del espacio de
