@@ -25,8 +25,12 @@ Límites de la regla de los cortos:
 - un error real posterior a un cambio conservado no se corrige y la pareja se calla;
 - un `real` sin ninguna duda cerca seguido de una vuelta real junto a una duda barata deja mal el resto del vídeo (es
   de la regla anterior y sigue igual);
-- con posiciones ruidosas y muchos fps el cruce puede no reconocerse (el tope de movimiento entre dos fotogramas baja
-  con ellos); entonces decide la regla anterior, con su fallo.
+- con posiciones ruidosas, un paso de ruido que va hacia el compañero o excede lo andable en más de `SEEN_HARD_M`
+  impide reconocer el cruce; entonces decide la regla anterior, con su fallo;
+- **los errores de nombres que ocurren con los compañeros juntos o sin verse suelen parecer un cruce visto:** no dan
+  ningún salto. Lo que evita dejarlos sin corregir es el coste mínimo de `SEEN_COST_S`;
+- **un intercambio a la vista con los compañeros a menos de 1,1 m a 10 fps o 0,7 m a 30 cabe en lo que puede andar una
+  persona y pasa por cruce.**
 """
 
 from __future__ import annotations
@@ -62,12 +66,13 @@ CROSS_MPS = 6.0  # m/s: velocidad a la que pudieron cruzarse sin verse
 CROSS_SLACK_M = 0.5  # m de margen sobre esa distancia
 SEEN_COST_S = 5.0  # s de evidencia desde los que un cambio cuyo cruce se vio ya no va a una duda (T-318)
 SHORT_MAX_S = 1200.0  # s: duración del vídeo hasta la que vale esa regla (T-318)
+SEEN_HARD_M = 1.5  # m sobre lo andable desde los que un paso es un salto vaya adonde vaya (T-318)
 
 CONSTANTS = {"switch_s": SWITCH_S, "doubt_tol_s": DOUBT_TOL_S, "near_m": NEAR_M, "clear_min": CLEAR_MIN,
              "max_seen": MAX_SEEN, "relearn_s": RELEARN_S, "ref_s": REF_S, "gap_s": GAP_S,
              "near_smooth_s": NEAR_SMOOTH_S, "block_s": BLOCK_S, "lateral_m": LATERAL_M, "dt_max_s": DT_MAX_S,
              "window_s": WINDOW_S, "jump_m": JUMP_M, "cross_mps": CROSS_MPS, "cross_slack_m": CROSS_SLACK_M,
-             "start_s": START_S, "seen_cost_s": SEEN_COST_S, "short_max_s": SHORT_MAX_S}
+             "start_s": START_S, "seen_cost_s": SEEN_COST_S, "short_max_s": SHORT_MAX_S, "seen_hard_m": SEEN_HARD_M}
 
 
 @dataclass
@@ -236,32 +241,56 @@ def _attribute(changes: list[int], states: list[int], doubts: list[int], favor: 
     return out
 
 
-def _crossing_seen(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: np.ndarray, turn: np.ndarray,
-                   k: int) -> bool:
-    """¿Se vio entero el cruce del cambio que empieza en `k`? `toward` es la diferencia lateral con el signo puesto a
-    favor del lado nuevo. El cruce va de `a`, la última observación ≥ `LATERAL_M / 2` en el lado viejo, a `b`, la
-    primera ≥ `LATERAL_M / 2` en el nuevo desde un bloque antes del cambio, y entre ellas nadie se mueve más de lo que
-    puede andar: un intercambio de nombres da un salto. Tampoco vale si en `(a, b]` cae un cambio indicado a mano (ahí
-    `turn` cambia de signo): la diferencia lateral se vuelve porque lo dice el usuario, no porque se viera un cruce."""
+def _crossing_fault(times: np.ndarray, pa: np.ndarray, pb: np.ndarray, toward: np.ndarray, turn: np.ndarray,
+                    k: int) -> str | None:
+    """`None` si se vio entero el cruce del cambio que empieza en `k`; si no, la condición que falla. `toward` es la
+    diferencia lateral con el signo puesto a favor del lado nuevo. El cruce va de `a`, la última observación ≥
+    `LATERAL_M / 2` en el lado viejo, a `b`, la primera ≥ `LATERAL_M / 2` en el nuevo desde un bloque antes del cambio;
+    sin una de las dos, `"sin tramo"`. Con un cambio indicado a mano en `(a, b]` (ahí `turn` cambia de signo),
+    `"manual"`: la diferencia lateral se vuelve porque lo dice el usuario, no porque se viera un cruce.
+
+    `"salto"`: entre dos observaciones seguidas de uno de los dos, un paso más largo de lo que puede andar (un
+    intercambio de nombres da un salto) que además va hacia donde estaba el compañero (acaba más cerca de la última
+    observación que se tiene de él que lo que mide el paso) o excede lo andable en más de `SEEN_HARD_M`. Otro paso
+    largo es ruido de posición y no cuenta."""
     half = LATERAL_M / 2
     lo = int(np.searchsorted(times, times[k] - BLOCK_S - 1e-9))
     with np.errstate(invalid="ignore"):
         new = np.flatnonzero(toward[lo:] >= half)
         if not len(new):
-            return False
+            return "sin tramo"
         b = lo + int(new[0])
         old = np.flatnonzero(toward[:b] <= -half)
     if not len(old):
-        return False
+        return "sin tramo"
     a = int(old[-1])
     if (turn[a : b + 1] != turn[b]).any():
-        return False
-    for x in (pa, pb):
+        return "manual"
+    for x, y in ((pa, pb), (pb, pa)):
         seen = a + np.flatnonzero(np.isfinite(x[a : b + 1, 0]))
         step = np.linalg.norm(np.diff(x[seen], axis=0), axis=1)
-        if (step > CROSS_MPS * np.diff(times[seen]) + CROSS_SLACK_M).any():
-            return False
-    return True
+        walk = CROSS_MPS * np.diff(times[seen])
+        long = np.flatnonzero(step > walk + CROSS_SLACK_M)
+        if not len(long):
+            continue
+        seen_y = np.flatnonzero(np.isfinite(y[:, 0]))  # en todo el vídeo, también antes de `a` (en `a` están los dos)
+        last = seen_y[np.searchsorted(seen_y, seen[long], side="right") - 1]
+        to_partner = np.linalg.norm(x[seen[long + 1]] - y[last], axis=1) < step[long]
+        if (to_partner | (step[long] > walk[long] + SEEN_HARD_M)).any():
+            return "salto"
+    return None
+
+
+def _change_figures(i: int, changes: list[int], states: list[int], favor: np.ndarray,
+                    d: int | None) -> tuple[float | None, float]:
+    """Del cambio `i`: los segundos de evidencia que cuesta llevarlo a la duda `d` (`None` sin duda) y los netos del
+    tramo anterior, medido entre los cambios de `_states`, sin mover. Los usan la regla y sus medidas."""
+    k = changes[i]
+    sign = 1.0 if states[i] == 0 else -1.0  # a favor del estado anterior
+    cost = None
+    if d is not None:
+        cost = max(float(sign * (favor[k] - favor[d]) if d < k else -sign * (favor[d] - favor[k])), 0.0)
+    return cost, float(sign * (favor[k] - favor[changes[i - 1] if i else 0]))
 
 
 def _keep_seen(due: list[int | None], changes: list[int], states: list[int], favor: np.ndarray, times: np.ndarray,
@@ -276,10 +305,9 @@ def _keep_seen(due: list[int | None], changes: list[int], states: list[int], fav
         if d is None:
             continue
         sign = 1.0 if states[i] == 0 else -1.0  # a favor del estado anterior
-        cost = max(float(sign * (favor[k] - favor[d]) if d < k else -sign * (favor[d] - favor[k])), 0.0)
-        previous = float(sign * (favor[k] - favor[changes[i - 1] if i else 0]))
+        cost, previous = _change_figures(i, changes, states, favor, d)
         if (cost >= SEEN_COST_S - 1e-9 and previous >= SWITCH_S - 1e-9
-                and _crossing_seen(times, pa, pb, sign * lateral, turn, k)):
+                and _crossing_fault(times, pa, pb, sign * lateral, turn, k) is None):
             out[i] = None
     return out
 

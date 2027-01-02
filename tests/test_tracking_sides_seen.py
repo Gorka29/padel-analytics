@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from test_tracking_sides import as_track, assert_same, between, both_gone, gap, rename, run, still
 
+from padel.tracking import sides
 from padel.tracking.sides import CONSTANTS, is_short_video
 from padel.types import PLAYER_IDS, TEAMS
 
@@ -34,24 +35,25 @@ def told(t, decisions) -> list[tuple]:
     return [(d.kind, at(d.cut_frame), at(d.end_frame)) for d in decisions]
 
 
-def swapped(track, a: float, b: float = np.inf):
-    """Copia de `track` con los dos nombres de T1 intercambiados en `[a, b)`."""
+def swapped(track, a: float, b: float = np.inf, team: str = "T1"):
+    """Copia de `track` con los dos nombres de `team` intercambiados en `[a, b)`."""
     out = as_track(track.times, track.positions)
     mask = between(track.times, a, b)
+    p, q = TEAMS[team]
     for old, new in ((track.positions, out.positions), (track.bboxes, out.bboxes)):
-        new["P1"][mask], new["P2"][mask] = old["P2"][mask], old["P1"][mask]
+        new[p][mask], new[q][mask] = old[q][mask], old[p][mask]
     return out
 
 
 def check(t, pos, expected, *swaps, team: str = "T1", **kw):
     """Decisiones exactas de `team` (la otra pareja, ninguna) y salida entera: la entrada con los intercambios `swaps`
-    de T1 y nada más."""
+    de `team` y nada más."""
     track, out, t1, t2 = run(t, pos, **kw)
     mine, other = (t1, t2) if team == "T1" else (t2, t1)
     assert told(t, mine) == expected and other == []
     want = track
     for a, b in swaps:
-        want = swapped(want, a, b)
+        want = swapped(want, a, b, team)
     assert_same(out, want)
 
 
@@ -201,6 +203,78 @@ def test_a_real_return_in_the_far_half_is_not_corrected_away(fps):
     check(t, pos, [("unknown", 0.0, None)], team="T2")
 
 
+# --------------------------------------------------------------------- el control de saltos (segunda ronda)
+
+
+def _fault(t, pos, team: str, at: float, turn: np.ndarray | None = None) -> str | None:
+    """`_crossing_fault` del cambio de lado que empieza en `at`, con el signo del lado que queda después."""
+    pa, pb = (pos[p] for p in TEAMS[team])
+    k = int(np.searchsorted(t, at - 1e-9))
+    lateral = sides._lateral(pa, pb)
+    toward = lateral * np.sign(lateral[np.isfinite(lateral)][-1])
+    return sides._crossing_fault(t, pa, pb, toward, np.ones(len(t)) if turn is None else turn, k)
+
+
+def _side_by_side(t, pos, team: str, apart: float) -> None:
+    """Los dos de `team` a la misma profundidad y a `apart` metros."""
+    y = 5.0 if team == "T1" else 15.0
+    for pid, x in zip(TEAMS[team], (5.0 - apart / 2, 5.0 + apart / 2), strict=True):
+        pos[pid][:] = (x, y)
+
+
+@pytest.mark.parametrize("apart", [1.6, 5.0])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_a_visible_swap_of_names_is_a_jump_not_a_crossing(fps, team, apart):
+    """SC18. Va directo sobre el control: a 30 fps, con menos de 2,5 m, el intercambio crea además su propia duda."""
+    t, pos = still(300.0, fps)
+    _side_by_side(t, pos, team, apart)
+    rename(t, pos, 100.0, 300.0, team=team)
+    assert _fault(t, pos, team, 100.0) == "salto"
+
+
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_the_fault_says_which_condition_fails(fps, team):
+    t, pos = still(300.0, fps)
+    walk(t, pos, 150.0, team=team)
+    assert _fault(t, pos, team, 151.0) is None
+    told_at = np.ones(len(t))
+    told_at[int(np.searchsorted(t, 151.0)) :] = -1.0
+    assert _fault(t, pos, team, 151.0, told_at) == "manual"
+    still_t, still_pos = still(300.0, fps)
+    assert _fault(still_t, still_pos, team, 150.0) == "sin tramo"  # nadie ha estado en el otro lado
+
+
+def _one_frame_off(fps: float, team: str, offset: float):
+    """Cruce de verdad en 150, los dos ocultos hasta 162,5 y un solo fotograma de P1 (o P3), el de 151 s, movido
+    `offset` m en `y`."""
+    t, pos = still(300.0, fps)
+    walk(t, pos, 150.0, team=team)
+    if team == "T1":
+        both_gone(t, pos, 162.5)
+    else:
+        _gone_t2(t, pos, 162.5)
+    pos[TEAMS[team][0]][round(151.0 * fps), 1] += offset
+    return t, pos
+
+
+@pytest.mark.parametrize(("fps", "offset"), [(30.0, 0.95), (30.0, -0.95), (10.0, 1.4), (10.0, -1.4)])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+def test_a_noisy_step_away_from_the_partner_does_not_hide_a_crossing(team, fps, offset):
+    """Con la regla de 3566a64 salía `assumed` desde 162,5: el paso no cabía en lo que anda una persona."""
+    t, pos = _one_frame_off(fps, team, offset)
+    check(t, pos, [("real", 151.0, None)], team=team)
+
+
+@pytest.mark.parametrize("offset", [3.0, -3.0])
+@pytest.mark.parametrize("team", ["T1", "T2"])
+@pytest.mark.parametrize("fps", FPS)
+def test_a_jump_to_a_reflection_is_still_not_a_crossing_seen(fps, team, offset):
+    t, pos = _one_frame_off(fps, team, offset)
+    check(t, pos, [("assumed", 162.5, None)], (162.5, np.inf), team=team)
+
+
 # ------------------------------------------------------------------------------------------- la frontera
 
 
@@ -234,4 +308,4 @@ def test_one_frame_more_keeps_the_previous_rule(fps, offset):
 
 def test_a_single_frame_is_short_and_the_new_constants_are_published():
     assert is_short_video(np.array([7.0]))
-    assert (CONSTANTS["seen_cost_s"], CONSTANTS["short_max_s"]) == (5.0, 1200.0)
+    assert (CONSTANTS["seen_cost_s"], CONSTANTS["short_max_s"], CONSTANTS["seen_hard_m"]) == (5.0, 1200.0, 1.5)
