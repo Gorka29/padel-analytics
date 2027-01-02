@@ -185,6 +185,7 @@ class Dispatcher:
         self.last_result: dict[str, str] = {}
         self.human_notified: set[tuple[int, str]] = set()  # (PR, cabeza) ya avisados por `needs-human`
         self.last_snap_error: str | None = None
+        self.shas: dict[str, str] | None = None  # ramas de tarea leídas con la última foto buena
         self.last_facts: dict = {}  # `facts` de la última foto buena (para `BLOCKED.md`)
         self.merge_pending = False
         self.hold_since: float | None = None  # desde cuándo espera el CI de la base tras el merge
@@ -293,7 +294,12 @@ class Dispatcher:
         return cmd + (["--parked", ",".join(parked)] if parked else [])
 
     def take_snapshot(self) -> tuple[dict | None, str]:
-        """(foto o None, huella global). Una foto fallida tiene su propia huella, estable mientras falle."""
+        """(foto o None, huella global). Una foto fallida tiene su propia huella, estable mientras falle.
+
+        No poder leer las ramas de tarea (`shas`) es también una foto fallida: así, al recuperarse git, la huella
+        cambia y un repartidor aparcado por ese fallo reanuda.
+        """
+        self.shas = None
         refs = self.git_out("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes")
         if self.k.snapshot_cmd:
             cmd, shell = self.k.snapshot_cmd, True
@@ -310,6 +316,10 @@ class Dispatcher:
             self.last_snap_error = str(e) or type(e).__name__
             self.log(f"foto fallida: {self.last_snap_error}")
             return None, "snapshot-error\n" + refs
+        self.shas = self.branch_shas()
+        if self.shas is None:
+            self.log(f"foto fallida: {self.last_snap_error}")
+            return None, "snapshot-error\n" + refs
         self.last_snap_error = None
         self.last_facts = snap.get("facts") or {}
         self.notify_human_prs(self.last_facts)
@@ -324,10 +334,14 @@ class Dispatcher:
             self.log(f"PR #{number} espera a una persona (needs-human): {url}")
             self.notify(f"Harness: PR #{number} te necesita", f"needs-human: revísalo y decide. {url}")
 
-    def branch_shas(self) -> dict[str, str]:
+    def branch_shas(self) -> dict[str, str] | None:
+        """SHA de la rama de cada tarea; None si git falla (un `{}` pasaría por un cambio en todas las huellas)."""
+        rc, refs, err = self.git_run("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/task/")
+        if rc != 0:
+            self.last_snap_error = f"git no pudo leer las ramas ({rc}) {(err.strip().splitlines() or [''])[-1][:200]}"
+            return None
         out: dict[str, str] = {}
-        for line in self.git_out("for-each-ref", "--format=%(refname:short) %(objectname)",
-                                 "refs/heads/task/").splitlines():
+        for line in refs.splitlines():
             name, _, sha = line.partition(" ")
             m = _TASK_BRANCH.match(name)
             if m:
@@ -396,6 +410,10 @@ class Dispatcher:
         log_path = self.logs / f"{name}.jsonl"
         if log_path.exists():
             log_path = self.logs / f"{name}-{self.n}.jsonl"
+        # Antes de montar el prompt: en las filas 20, 21 y 22c la foto del carril no pide una tarea que siga en
+        # `--parked`, y la sesión acabaría en `stale`.
+        for key in self.keys_of(c):
+            self.unpark_if_changed(key, fps.get(key))
         prompt = "/sprint next" + (f" --item {c.item}" if c.item else "") + f" --row {c.row}"
         prompt += f" --allow {self.allow}" if self.allow else ""
         parked = core.parked_tasks(self.st)
@@ -412,17 +430,8 @@ class Dispatcher:
             return False
         started = time.time()
         self.procs[k] = LaneProc(k, c, popen, started, log_path, lane, step, fps, last_progress=started,
-                                 lane_checked=started, branch0=self.branch_shas())
+                                 lane_checked=started, branch0=self.branch_shas() or {})
         self.procs[k].lane_state = self.lane_fingerprint(self.procs[k])
-        for key in self.keys_of(c):
-            old, new = self.st.parked.get(key), fps.get(key)
-            # Sólo si la huella cambió de verdad (una desconocida cuenta como la misma, igual que en `assign`).
-            if old is not None and new is not None and new != old:
-                del self.st.parked[key]
-                self.fails.pop(key, None)
-                self.stales.pop(key, None)
-                self.cuts.pop(key, None)
-                self.log(f"{key} vuelve al reparto: su huella ha cambiado")
         if c.row == "15":
             self.merge_pending = True
             self.st.hold = True
@@ -567,7 +576,7 @@ class Dispatcher:
             # carpeta principal y la del carril no se ponen de acuerdo y se relanzaría sin fin. Cada clase lleva
             # su propia racha: un fallo corta la de `stale` y al revés.
             counts, other = (self.stales, self.fails) if verdict == "stale" else (self.fails, self.stales)
-            now_shas = self.branch_shas() if p.timed_out else {}
+            now_shas = (self.branch_shas() or {}) if p.timed_out else {}
             for key in keys:
                 sha0, sha1 = p.branch0.get(key), now_shas.get(key)
                 if p.timed_out and sha1 and sha1 != sha0:
@@ -614,17 +623,45 @@ class Dispatcher:
 
     # ------------------------------------------------------------ reparto
 
+    def unpark_if_changed(self, key: str, new: str | None) -> bool:
+        """Devuelve al reparto `key`, con sus contadores a cero, si su huella `new` no es la que se guardó.
+
+        Sólo si cambió de verdad: una desconocida cuenta como la misma, igual que en `assign`.
+        """
+        old = self.st.parked.get(key)
+        if old is None or new is None or new == old:
+            return False
+        del self.st.parked[key]
+        self.fails.pop(key, None)
+        self.stales.pop(key, None)
+        self.cuts.pop(key, None)
+        self.log(f"{key} vuelve al reparto: su huella ha cambiado")
+        return True
+
     def dispatch(self, snap: dict | None, gfp: str) -> bool:
-        """Pasos de paso, frenos y asignación de una foto. Devuelve si lanzó algo."""
+        """Pasos de paso, apartadas, frenos y asignación de una foto. Devuelve si lanzó algo o soltó una apartada."""
         if snap is None:
+            return False
+        # Las que leyó `take_snapshot` con esta foto: una sola lectura por vuelta.
+        shas = self.shas if self.shas is not None else self.branch_shas()
+        if shas is None:  # como una foto fallida: ni soltar, ni apartar, ni lanzar
+            self.log(f"foto fallida: {self.last_snap_error}")
             return False
         facts = snap.get("facts") or {}
         self.ci_prs = sorted({i for a in snap["actions"] if a.get("row") == "23" for i in a.get("items") or []},
                              key=str)
         self.passthrough(snap["actions"], facts)
-        item_fps = core.item_fingerprints(facts, self.branch_shas())
+        pending = [k for k in self.pending_park if k.startswith("T-")]
+        item_fps = core.item_fingerprints(facts, shas, extra=core.parked_tasks(self.st) + pending)
         for key in sorted(self.pending_park):
             self.park_task(key, self.fp_of(key, item_fps, gfp))
+        # Una apartada cuya huella no se conocía al apartarla guarda la primera que se conozca: no es un cambio.
+        for key in core.parked_tasks(self.st):
+            self.st.parked[key] = self.st.parked[key] or item_fps.get(key, "")
+        released = [k for k in core.changed_parked(self.st, facts, item_fps) if self.unpark_if_changed(k, item_fps[k])]
+        actions = snap["actions"]
+        if released:  # la foto daba por bloqueada a la que vuelve: sus 22b y 22c ya no valen
+            actions = [a for a in actions if a.get("row") not in ("22b", "22c")]
         merge_running = any(p.cand.row == "15" for p in self.procs.values())
         if self.merge_pending and not merge_running and self.base_ci_done(facts.get("base") or {}):
             self.merge_pending = False
@@ -632,7 +669,7 @@ class Dispatcher:
             self.log("CI de la base terminado tras el merge: vuelvo a lanzar")
         self.st.hold = merge_running or self.merge_pending
         cands = []
-        for c in core.expand(snap["actions"], facts):
+        for c in core.expand(actions, facts):
             key = f"fila-{c.row}"
             if not c.keys and key in self.st.parked and self.st.parked[key] == gfp:
                 continue  # sin tareas y apartada: espera a que cambie la huella global
@@ -640,12 +677,12 @@ class Dispatcher:
         self.st.running = {k: p.cand for k, p in self.procs.items()}
         plan = core.assign(cands, self.st, list(range(1, self.count + 1)), item_fps, time.time())
         if not plan:
-            return False
+            return bool(released)
         try:
             lanes.fetch_origin(self.root)
         except hl.Refusal as e:
             self.log(f"no pude actualizar origin/main: {e}")
-            return False
+            return bool(released)
         launched = False
         for k, c in plan:
             fps = {key: self.fp_of(key, item_fps, gfp) for key in self.keys_of(c)}
@@ -654,7 +691,7 @@ class Dispatcher:
                 if c.row == "15":
                     break  # tras un merge no se lanza nada nuevo hasta que termine el CI de la base
         self.st.running = {k: p.cand for k, p in self.procs.items()}
-        return launched
+        return launched or bool(released)
 
     def base_ci_done(self, base: dict) -> bool:
         """El CI de la base terminó tras el merge: su `headSha` es el `origin/main` recién traído y no está en curso.
@@ -753,6 +790,7 @@ class Dispatcher:
         return f"; última foto fallida: {self.last_snap_error}" if self.last_snap_error else ""
 
     def check_stall(self, gfp: str, launched: bool) -> None:
+        """`launched` es lo que devuelve `dispatch`: lanzó o soltó una apartada (las dos cosas son movimiento)."""
         now = time.time()
         merge_running = any(p.cand.row == "15" for p in self.procs.values())
         if (self.merge_pending and not merge_running and self.hold_since is not None
