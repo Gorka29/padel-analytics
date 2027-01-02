@@ -36,10 +36,13 @@ WINNERS_NOT_MARKS = (
 )
 OLD_REPORT = "Este informe es de una versión anterior: no trae {lista}. Vuelve a generarlo."
 OLD_LISTS: dict[str, str] = {  # versión del informe -> lo que no trae
-    "1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni los winners y errores",
-    "1.1": "los nombres, las cifras de sólo juego, la fiabilidad ni el mapa de juego",
-    "1.2": "los nombres, las cifras de sólo juego ni la fiabilidad",
+    "1.0": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego, los winners y errores ni la táctica",
+    "1.1": "los nombres, las cifras de sólo juego, la fiabilidad, el mapa de juego ni la táctica",
+    "1.2": "los nombres, las cifras de sólo juego, la fiabilidad ni la táctica",
+    "1.3": "la táctica (distancia a la red y separación de la pareja a lo ancho)",
 }
+# Informes sin nombres, cifras de juego, fiabilidad ni resumen (T-321: un 1.3 avisa por la táctica y conserva todo)
+BASIC_VERSIONS = ("1.0", "1.1", "1.2")
 BALL_NONE = "Sin datos de la pelota: no hay golpes, rallies ni winners."
 UNRELIABLE = "Poco fiable"  # marca de un jugador o una pareja
 NOT_RELIABLE = "No fiable"  # sustituye a toda cifra de pareja con las parejas mezcladas
@@ -85,13 +88,14 @@ TEAM_NO_DATA_PHRASES: dict[str, str] = {  # lo mismo para una pareja
     "no_play_position": "a uno de los dos no se le ha localizado dentro de los puntos",
     "no_common_frames": "los dos nunca están localizados a la vez",
     "no_pair_data": "los dos nunca están localizados a la vez",
+    "no_pair_velocity": "los dos nunca están localizados a la vez el tiempo suficiente",
 }
 
 
 @dataclass(frozen=True)
 class View:
     scope: str  # "play" | "whole"
-    old: bool  # informe anterior a 1.3
+    old: bool  # informe anterior a 1.3 (`BASIC_VERSIONS`)
     warnings: tuple[str, ...]  # en orden: versión, ámbito, parejas mezcladas, jugadores sin posición
     scope_warnings: tuple[str, ...]  # los de ámbito, dentro de `warnings`
     reliability_warnings: tuple[str, ...]  # los de fiabilidad, dentro de `warnings`
@@ -107,11 +111,16 @@ def fmt_pct(v: float) -> str:
 
 
 def is_old(report: dict) -> bool:
-    return report["schema_version"] in OLD_LISTS
+    return report["schema_version"] in BASIC_VERSIONS
+
+
+def has_tactics(report: dict) -> bool:
+    """El informe trae la táctica (1.4 en adelante): no le falta nada que se recupere volviendo a generarlo."""
+    return report["schema_version"] not in OLD_LISTS
 
 
 def scope_of(report: dict) -> str:
-    """Juego si el informe es 1.3 y tiene puntos; si no, partido entero. No se mezclan."""
+    """Juego si el informe es 1.3 o posterior y tiene puntos; si no, partido entero. No se mezclan."""
     if not is_old(report) and report["play"]["n_points"]:
         return "play"
     return "whole"
@@ -131,7 +140,8 @@ def labels(report: dict, name: Callable[[str], str] = str) -> dict[str, str]:
 def view(report: dict, name: Callable[[str], str] = str) -> View:
     """`name` transforma cada nombre antes de usarlo en etiquetas y avisos (el Markdown los escapa)."""
     old, scope, label = is_old(report), scope_of(report), labels(report, name)
-    head = [OLD_REPORT.format(lista=OLD_LISTS[report["schema_version"]])] if old else []
+    version = report["schema_version"]
+    head = [OLD_REPORT.format(lista=OLD_LISTS[version])] if version in OLD_LISTS else []
     if scope == "play":
         scope_warnings = [SCOPE_PLAY] + ([] if report["play"]["source"] == "marks" else [PLAY_AUTO])
     else:
@@ -247,6 +257,12 @@ def team_paths(scope: str, tid: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Rutas (`partners`, `positioning`) de las cifras del ámbito de una pareja."""
     base = ("teams", tid) + (("play",) if scope == "play" else ())
     return (*base, "partners"), (*base, "positioning")
+
+
+def tactics_path(scope: str, key: str) -> tuple[str, ...]:
+    """Ruta de la táctica del ámbito de un jugador (`P1`…) o de una pareja (`T1`, `T2`)."""
+    base = ("players" if key in PLAYER_IDS else "teams", key)
+    return (*base, *(("play",) if scope == "play" else ()), "tactics")
 
 
 def transition_count(report: dict, positioning) -> tuple[int | None, str | None]:

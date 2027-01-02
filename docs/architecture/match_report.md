@@ -1,4 +1,4 @@
-# Informe de partido (esquema v1.3)
+# Informe de partido (esquema v1.4)
 
 Implementación: `src/padel/analytics/report.py` (`match_report`, `validate_report`, `report_json`, `SCHEMA`,
 `REASONS`) y `src/padel/analytics/report_md.py` (`report_markdown`). Tarea T-015; diseño en `docs/designs/T-015.md`.
@@ -15,25 +15,27 @@ Sin hora de reloj, rutas, host ni commit: misma entrada, mismos bytes (`report_j
 
 ## Versión del esquema
 
-`SCHEMA_VERSION = "1.3"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
+`SCHEMA_VERSION = "1.4"` (`schema_version` en el informe, formato `MAYOR.MENOR`). Añadir un campo o un motivo nuevo
 sube la menor; quitar o renombrar un campo, o cambiar su significado o su unidad, sube la mayor. La procedencia
 (fichero de detecciones, calibración, suavizado, commit) la añadirá T-033 como bloque nuevo con versión menor.
 
 **1.1 (T-267)** añade `points`, `players.P.winners_errors`, `teams.T.winners_errors`, `meta.params.points` y el motivo
 `no_sides`. **1.2 (T-305)** añade `play`, `players.P.play`, `meta.params.play` y los motivos `no_points` y
 `no_play_position`. **1.3 (T-308)** añade `names`, `players.P.play.{movement,zone_pct}`, `teams.T.play`, `reliability`,
-`meta.params.reliability` y los motivos `no_names` y `no_four_players`.
-`SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")`: `validate_report` valida cada informe contra el esquema de
-**su** versión (cada anterior es el siguiente sin sus claves ni sus motivos), así que los informes 1.0, 1.1 y 1.2 ya
+`meta.params.reliability` y los motivos `no_names` y `no_four_players`. **1.4 (T-321)** añade
+`players.P.tactics`, `players.P.play.tactics`, `teams.T.tactics`, `teams.T.play.tactics`, `meta.params.tactics` y el
+motivo `no_pair_velocity`.
+`SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")`: `validate_report` valida cada informe contra el esquema de
+**su** versión (cada anterior es el siguiente sin sus claves ni sus motivos), así que los informes 1.0 a 1.3 ya
 escritos siguen siendo válidos y entran en el perfil acumulado (T-265) y en el resumen en texto; `match_report` siempre
-escribe 1.3. Un informe con las claves de otra versión es inválido; una versión no soportada (p. ej. «2.0») falla en
+escribe 1.4. Un informe con las claves de otra versión es inválido; una versión no soportada (p. ej. «2.0») falla en
 `/schema_version`.
 
 ## Estructura
 
 | Ruta | Contenido | Origen |
 |---|---|---|
-| `schema_version`, `kind` | `"1.3"`, `"padel.match_report"` | constantes |
+| `schema_version`, `kind` | `"1.4"`, `"padel.match_report"` | constantes |
 | `meta` | `n_frames`, `frame_first`, `frame_last`, `t_start_s`, `t_end_s`, `period_s` (mediana de `diff(t)`), `fps` (= 1/`period_s`, derivado de `t`), `duration_s` (= `t_end_s - t_start_s + period_s`) | `SmoothedTrack` |
 | `meta.params` | parámetros usados, tal como los declara cada módulo: `movement`, `occupancy`, `partners`, `positioning`, `shots`, `rallies` y `points` (`{"rules": PointRules}`; `null` sin eventos, presencia o `sides`) | salida de cada módulo |
 | `players.P1`…`P4` | `team`, `presence.n_frames`, `movement`, `occupancy`, `zone_pct`, `shots`, `winners_errors` (`{winners, errors}`) | T-011, T-012, T-021, T-267 |
@@ -49,6 +51,10 @@ escribe 1.3. Un informe con las claves de otra versión es inválido; una versi�
 | `teams.T.play` | `{partners, positioning}` con la forma de las del partido, sólo tiempo de juego, o `null` | T-013, T-014 con la máscara de juego; T-308 |
 | `reliability` | `match` y `play` (`null` sin puntos): `total_s`, `checked_s`, `mixed_s`, `mixed_pct`, `mixed` y por jugador `no_position_s`, `no_position_pct`, `low` | `reliability.py`, T-308 |
 | `meta.params.reliability` | `mixed_run_s`, `mixed_pct`, `no_position_pct` (siempre) | T-308 |
+| `players.P.tactics` | `time_s` y `pct` por región (`too_close`, `ideal`, `back`), `data_s`, `no_data_s`, `no_data_frames`, `total_s`; `null` con `player_absent` | `tactical_stats`, T-321 |
+| `teams.T.tactics` | `players`, `rope` (`mean_sep_m`, `time_s` y `pct` de `narrow`, `on_rope`, `wide`), `joint` (`joint_s`, `pct`, `data_s`, `no_velocity_frames`), `data_s`, `no_data_s`, `no_data_frames`, `total_s`; sin `mode` (es `positioning`) | `tactical_stats`, T-321 |
+| `players.P.play.tactics`, `teams.T.play.tactics` | las mismas, sólo tiempo de juego; `null` a la vez que `play.map` y que `teams.T.play` | `tactical_stats` con la máscara de juego, T-321 |
+| `meta.params.tactics` | `near_m`, `far_m`, `rope_min_m`, `rope_max_m`, `joint_speed`, `vel_window_s` (siempre; `min_dwell_s` es el de `positioning`) | T-321 |
 | `missing` | lista `{path, reason}` ordenada por `path` | informe |
 
 Unidades: metros, segundos, m/s (internos); km/h sólo los de golpes (T-021). Las velocidades de jugador son
@@ -124,6 +130,7 @@ lista cerrada siguiente. Excepción: los registros de golpe (`/ball/shots/shots/
 | `no_common_frames` | `/teams/T/partners/separation/{mean_m,median_m,min_m,max_m}`, `/teams/T/play/partners/separation/{mean_m,median_m,min_m,max_m}` | ningún fotograma con los dos |
 | `no_pair_data` | `/teams/T/positioning/pct/*`, `/teams/T/play/positioning/pct/*` | `data_s == 0` |
 | `no_shot_speed` | `/players/P/shots/{mean,max}_speed_{ms,kmh}` | `n_with_speed == 0` |
+| `no_pair_velocity` | `/teams/T/tactics/joint/pct`, `/teams/T/play/tactics/joint/pct` | ningún fotograma con velocidad lateral de los dos compañeros |
 
 En `/play/{n_points,inside_s,outside_s}` y `/players/P/play`, con fuente `rallies` y sin puntos calculables, el motivo
 es el de `/points` (`no_ball_events`, `no_ball_presence` o `no_sides`); `player_absent` tiene prioridad en
@@ -131,7 +138,11 @@ es el de `/points` (`no_ball_events`, `no_ball_presence` o `no_sides`); `player_
 `no_play_position` (uno de los dos no tiene posición de juego); `/reliability/play`, el de los puntos o `no_points`.
 
 `events=[]` no es «sin eventos»: las secciones existen con 0 golpes y 0 rallies. Un jugador visto sólo una parte no es
-ausente: sus cifras son las del módulo. Un NaN o infinito de un módulo hace fallar `match_report` con `ValueError`;
+ausente: sus cifras son las del módulo.
+
+Táctica (1.4): `/players/P/tactics` y `/teams/T/tactics` son `null` con `player_absent`; `/players/P/play/tactics` toma el
+motivo de `/players/P/play/map`. Dentro de ellas, `pct` de región sin tiempo es `no_time`; `rope.mean_sep_m`,
+`no_common_frames`; `rope.pct`, `no_pair_data`; `joint.pct`, `no_pair_velocity`. Un NaN o infinito de un módulo hace fallar `match_report` con `ValueError`;
 nunca se convierte en `null`.
 
 ## Qué se enseña (`report_view`, T-308)
@@ -153,6 +164,12 @@ Página, Markdown y resumen comparten las reglas de `padel.analytics.report_view
     marcas del usuario: el número de puntos puede no coincidir.»: con `play.source` `marks` y `points` no nulo, también
     con 0 puntos detectados.
 - Un `null` en la parte principal es «Sin dato» y una línea con su motivo; en los detalles técnicos, «—».
+- **Táctica (T-321, sólo 1.4)**: sección propia tras «Parejas», con las cifras del ámbito: por jugador, % del tiempo
+  localizado demasiado cerca de la red, en la zona ideal y lejos; por pareja, separación a lo ancho, % demasiado juntos,
+  en cuerda y demasiado separados, y % estimado de desplazamientos conjuntos. Las notas llevan los límites de
+  `meta.params.tactics` y dicen que son reglas orientativas y que no son las zonas de 4 y 7 m. «Lejos» no se llama
+  «fondo» para no confundirla con la zona de T-012. Un informe anterior a 1.4 no trae la sección y el aviso de versión lo
+  dice (`OLD_LISTS`).
 
 ## Resumen de arriba (`report_view.summary`, T-310)
 
@@ -168,7 +185,8 @@ JSON para elegir la frase; no publica ninguna nueva.
 
 ## Markdown (`report_markdown`)
 
-Sólo lee el dict del informe. Orden: avisos; `## Resumen`; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`,
+Sólo lee el dict del informe. Orden: avisos; `## Resumen`; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Táctica`
+(1.4, con su tabla del partido entero en `### Táctica, partido entero` dentro de los detalles, tras las parejas); `## Golpes`,
 `## Rallies` y `## Winners y errores` (o la sola frase `BALL_NONE` sin pelota; `BALL_WHOLE` y `WINNERS_NOT_MARKS`
 son el primer párrafo de `## Golpes` y de `## Winners y errores`); y `## Detalles técnicos`, con `###
 Jugadores, partido entero`, `### Parejas, partido entero`, `### Tiempo por mitad y zona`, `### Tiempo de juego` y, en
@@ -185,6 +203,10 @@ coma decimal, sin separador de miles. Decimales (`report_md.DECIMALS`):
 | Parejas | Cobertura aprox. (m²) | `teams.T.partners.area_m2` | 1 |
 | Parejas | Ataque / Mixto / Defensa (%) | `teams.T.positioning.pct.*` | 1 |
 | Parejas | Transiciones | `len(teams.T.positioning.transitions)`; sin dato si todos los `pct` son `null` | entero |
+| Táctica | Demasiado cerca / Zona ideal / Lejos (%) | `players.P.tactics.pct.*` | 1 (`tactics_pct`) |
+| Táctica | Separación a lo ancho, media (m) | `teams.T.tactics.rope.mean_sep_m` | 2 (`tactics_sep_m`) |
+| Táctica | Juntos / En cuerda / Separados (%) y a la vez (%) | `rope.pct.*`, `joint.pct` | 1 (`tactics_pct`) |
+| Táctica (notas) | límites y ventana | `meta.params.tactics.*` | 2 (`tactics_limit`) |
 | Golpes | Golpes / Con velocidad | `players.P.shots.n_shots` / `n_with_speed` | entero |
 | Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
@@ -263,7 +285,8 @@ servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el 
 ocupa sitio). Con un informe cargado los dos selectores se recogen tras el botón «Cambiar informe o vídeo» (T-310); sin
 informe o con un error están a la vista, y también si el vídeo no se puede reproducir. Orden (T-308, T-310): avisos; el
 resumen; una tarjeta por jugador con su mapa de calor y sus cifras con rótulo y unidad; la leyenda, dos frases cortas y,
-plegado en «Cómo se leen los mapas y las cifras», el resto de las notas; una tarjeta por pareja; golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
+plegado en «Cómo se leen los mapas y las cifras», el resto de las notas; una tarjeta por pareja; la táctica (1.4: una
+tarjeta por jugador y otra por pareja, con sus notas a la vista); golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
 fila del rally en curso queda marcada) y winners y errores, o una sola frase sin pelota; y, plegados en «Detalles
 técnicos», las tablas del partido entero, las de tiempo por zona y los límites de fiabilidad. Los textos, decimales y
 reglas son los del Markdown y un test compara los dos. Una columna en el móvil y dos tarjetas por fila desde 700 px; las

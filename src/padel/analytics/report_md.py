@@ -4,7 +4,8 @@
 pueden contar historias distintas: cada número de las tablas es el del JSON redondeado a los decimales de
 `DECIMALS`. Números con coma decimal y sin separador de miles.
 
-**Orden (T-308, T-310).** Avisos; `## Resumen` (una o dos frases de `report_view.summary`); `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`, `## Rallies` y
+**Orden (T-308, T-310, T-321).** Avisos; `## Resumen` (una o dos frases de `report_view.summary`); `## Jugadores` y
+`## Parejas` con las cifras del ámbito; `## Táctica` (desde 1.4, con sus límites leídos del informe); `## Golpes`, `## Rallies` y
 `## Winners y errores` (o una sola frase sin pelota); y `## Detalles técnicos`, con las tablas del partido entero, las de
 tiempo por zona y los límites de fiabilidad. Ámbito, avisos, etiquetas y marcas los decide `report_view`. En la parte
 principal un `null` es «Sin dato» con su motivo; en los detalles, «—». Los nombres se escapan y ninguna línea empieza por
@@ -39,6 +40,9 @@ DECIMALS: dict[str, int] = {
     "zones_s": 1,
     "play_s": 1,
     "reliability_limit": 0,
+    "tactics_pct": 1,
+    "tactics_sep_m": 2,
+    "tactics_limit": 2,
 }
 
 PLAYER_HEADER = (
@@ -137,6 +141,34 @@ BLIND_SPOTS = (
 )
 DETAILS_TITLE = "Detalles técnicos"
 
+# Táctica (T-321): `## Táctica` en la parte principal y `### Táctica, partido entero` en los detalles. Las copia el bloque
+# `<md-constants>` de web/report_player/player.js (lo fija un test). «Fondo» es sólo la zona de T-012 (más de 7 m).
+TACTICS_TITLE = "Táctica"
+TACTICS_PLAYER_HEADER = ("Jugador", "Demasiado cerca de la red (%)", "Zona ideal (%)", "Lejos de la red (%)")
+TACTICS_TEAM_HEADER = (
+    "Pareja", "Separación a lo ancho, media (m)", "Demasiado juntos (%)", "En cuerda (%)", "Demasiado separados (%)",
+    "Se mueven a la vez al mismo lado (%)",
+)  # fmt: skip
+TACTICS_PLAYERS_NOTE = (
+    "% del tiempo localizado según la distancia a la red: demasiado cerca, a menos de {near_m} m; zona ideal, de "
+    "{near_m} a {far_m} m; lejos, a más de {far_m} m. Son reglas orientativas de entrenador, no una nota. No son las "
+    "zonas red, transición y fondo de «Jugadores», que cambian a 4 y 7 m de la red."
+)
+TACTICS_TEAMS_NOTE = (
+    "La cuerda: los dos compañeros se mueven como si fueran atados. Separación a lo ancho de la pista, con los dos "
+    "localizados: demasiado juntos, a menos de {rope_min_m} m; en cuerda, de {rope_min_m} a {rope_max_m} m; demasiado "
+    "separados, a más de {rope_max_m} m. La «Separación media» de «Parejas» es en cualquier dirección. Se mueven a la "
+    "vez al mismo lado: % estimado del tiempo en que los dos van de lado hacia el mismo sitio a {joint_speed} m/s o "
+    "más. Son reglas orientativas de entrenador."
+)
+TACTICS_WINDOW_NOTE = "Velocidad a lo ancho: recta en una ventana de {vel_window_s} s."
+# rutas dentro de `tactics`, en el orden de las columnas, con la clave de `DECIMALS` de cada una
+TACTICS_PLAYER_KEYS = ((("pct", "too_close"), "tactics_pct"), (("pct", "ideal"), "tactics_pct"),
+                       (("pct", "back"), "tactics_pct"))
+TACTICS_TEAM_KEYS = ((("rope", "mean_sep_m"), "tactics_sep_m"), (("rope", "pct", "narrow"), "tactics_pct"),
+                     (("rope", "pct", "on_rope"), "tactics_pct"), (("rope", "pct", "wide"), "tactics_pct"),
+                     (("joint", "pct"), "tactics_pct"))
+
 
 def _fmt(v, key: str | None = None) -> str:
     """`None` -> «—»; `int` tal cual; `float` con los decimales de `DECIMALS[key]` y coma decimal."""
@@ -225,10 +257,56 @@ def _main_teams(report: dict, view: rv.View) -> list[str]:
             missing.note(tid, reason) if reason is not None else str(n_transitions),
         ])  # fmt: skip
     out = ["## Parejas", "", *_table(MAIN_TEAM_HEADER, rows), "", *missing.block(), TEAMS_NOTE]
-    if report["schema_version"] in rv.OLD_LISTS or report["names"] is None:
+    if view.old or report["names"] is None:
         members = [f"{tid}: {' y '.join(t['players'])}." for tid, t in report["teams"].items()]
         out += ["", " ".join(members)]
     return [*out, ""]
+
+
+def _tactics_limits(report: dict) -> dict[str, str]:
+    """Los límites de la táctica tal como van en las notas, leídos de `meta.params.tactics`."""
+    return {k: _fmt(v, "tactics_limit") for k, v in report["meta"]["params"]["tactics"].items()}
+
+
+def _main_tactics(report: dict, view: rv.View) -> list[str]:
+    """`## Táctica` (T-321): dos tablas del ámbito, sus «Sin dato» y sus notas; nada en un informe anterior a 1.4."""
+    if not rv.has_tactics(report):
+        return []
+    limits = _tactics_limits(report)
+    players = _Missing(view, rv.NO_DATA_PHRASES)
+    rows = [[_tag(view, pid)] + [players.cell(report, pid, (*rv.tactics_path(view.scope, pid), *path), key)
+                                 for path, key in TACTICS_PLAYER_KEYS]
+            for pid in report["players"]]
+    teams = _Missing(view, rv.TEAM_NO_DATA_PHRASES)
+    pairs = []
+    for tid in report["teams"]:
+        if view.mixed:
+            pairs.append([_tag(view, tid)] + [rv.NOT_RELIABLE] * len(TACTICS_TEAM_KEYS))
+            continue
+        pairs.append([_tag(view, tid)] + [teams.cell(report, tid, (*rv.tactics_path(view.scope, tid), *path), key)
+                                          for path, key in TACTICS_TEAM_KEYS])
+    return [
+        f"## {TACTICS_TITLE}", "",
+        *_table(TACTICS_PLAYER_HEADER, rows), "", *players.block(), TACTICS_PLAYERS_NOTE.format(**limits), "",
+        *_table(TACTICS_TEAM_HEADER, pairs), "", *teams.block(), TACTICS_TEAMS_NOTE.format(**limits), "",
+    ]
+
+
+def _whole_tactics(report: dict, view: rv.View) -> list[str]:
+    """`### Táctica, partido entero`: las dos tablas con «—» en los `null`."""
+    if not rv.has_tactics(report):
+        return []
+    rows = [[_tag(view, pid)] + [_fmt(_get(p["tactics"], *path), key) for path, key in TACTICS_PLAYER_KEYS]
+            for pid, p in report["players"].items()]
+    pairs = [[_tag(view, tid)] + ([rv.NOT_RELIABLE] * len(TACTICS_TEAM_KEYS) if view.mixed else
+                                  [_fmt(_get(t["tactics"], *path), key) for path, key in TACTICS_TEAM_KEYS])
+             for tid, t in report["teams"].items()]
+    return [
+        f"### {TACTICS_TITLE}, partido entero", "",
+        *_table(TACTICS_PLAYER_HEADER, rows), "",
+        *_table(TACTICS_TEAM_HEADER, pairs), "",
+        TACTICS_WINDOW_NOTE.format(**_tactics_limits(report)), "",
+    ]
 
 
 def _ball(report: dict, view: rv.View) -> list[str]:
@@ -433,6 +511,7 @@ def _details(report: dict, view: rv.View) -> list[str]:
         "",
         *_whole_players(report, view),
         *_whole_teams(report, view),
+        *_whole_tactics(report, view),
         "### Tiempo por mitad y zona",
         "",
         ZONES_CAPTION,
@@ -443,7 +522,7 @@ def _details(report: dict, view: rv.View) -> list[str]:
         "",
         *_play_block(report, view),
     ]
-    if report["schema_version"] not in rv.OLD_LISTS:
+    if not view.old:
         out += ["", "### Fiabilidad", "", reliability_note(report)]
     return out
 
@@ -458,5 +537,6 @@ def report_markdown(report: dict) -> str:
     lines += [f"## {rv.SUMMARY_TITLE}", ""]
     for sentence in rv.summary(report, view, _fmt):
         lines += [sentence, ""]
-    lines += _main_players(report, view) + _main_teams(report, view) + _ball(report, view) + _details(report, view)
+    lines += _main_players(report, view) + _main_teams(report, view) + _main_tactics(report, view)
+    lines += _ball(report, view) + _details(report, view)
     return "\n".join(lines) + "\n"

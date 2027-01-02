@@ -28,6 +28,11 @@ mapa: `null` con motivo, nunca ceros ni el del partido entero.
 del partido entero no cambian), `reliability` (tiempo sin posición y con las parejas mezcladas, en el partido y en el
 juego) y `meta.params.reliability`. Los informes 1.0, 1.1 y 1.2 siguen validando.
 
+**Versión 1.4 (T-321).** La táctica (`padel.analytics.tactics`): `players.P.tactics` (regiones respecto a la red) y
+`teams.T.tactics` (cuerda y desplazamientos conjuntos, sin `mode`, que es `positioning`) del partido entero, sus copias de
+sólo juego en `players.P.play.tactics` y `teams.T.play.tactics` (con la misma máscara) y `meta.params.tactics`. Los
+límites son los de T-025: `match_report` no gana opciones. Los informes 1.3 siguen validando.
+
 **Datos que faltan** (docs/INVARIANTS.md, «Informe de partido»):
 
 - *Jugador ausente todo el partido* = sin ningún fotograma dentro de `sm.segments[pid]`, o `pid` fuera de
@@ -71,14 +76,15 @@ from padel.analytics.rallies import RallyRules, rallies_to_dict, segment_rallies
 from padel.analytics.reliability import params as reliability_params
 from padel.analytics.reliability import reliability
 from padel.analytics.shots import LATERALS, SPEED_KIND, shot_stats
+from padel.analytics.tactics import REGIONS, ROPE_STATES, tactical_stats
 from padel.analytics.winners import KINDS, UNATTRIBUTED_REASONS, attribute_points
 from padel.court import ZONES
 from padel.tracking.ball import BallEvent
 from padel.tracking.smoothing import SmoothedTrack
 from padel.types import PLAYER_IDS, TEAMS, team_of
 
-SCHEMA_VERSION = "1.3"
-SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")  # cada informe se valida contra el esquema de su versión
+SCHEMA_VERSION = "1.4"
+SUPPORTED_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")  # cada informe se valida contra el esquema de su versión
 REPORT_KIND = "padel.match_report"
 
 REASONS: dict[str, str] = {
@@ -95,8 +101,10 @@ REASONS: dict[str, str] = {
     "no_play_position": "el jugador no tiene ningún fotograma con posición dentro de los puntos",
     "no_names": "no se pasaron los nombres de los jugadores",
     "no_four_players": "nunca están los cuatro jugadores localizados a la vez: no se puede comprobar la mezcla",
+    "no_pair_velocity": "ningún fotograma con velocidad lateral de los dos compañeros",
 }
-_REASONS_1_2 = tuple(k for k in REASONS if k not in ("no_names", "no_four_players"))  # listas de cada versión
+_REASONS_1_3 = tuple(k for k in REASONS if k != "no_pair_velocity")  # listas de cada versión
+_REASONS_1_2 = tuple(k for k in _REASONS_1_3 if k not in ("no_names", "no_four_players"))
 _REASONS_1_1 = tuple(k for k in _REASONS_1_2 if k not in ("no_points", "no_play_position"))
 _REASONS_1_0 = tuple(k for k in _REASONS_1_1 if k != "no_sides")
 
@@ -157,7 +165,51 @@ def _schema(version: str = SCHEMA_VERSION) -> dict:
     v11 = version != "1.0"  # 1.1 añade `points`, `winners_errors` y `meta.params.points` (T-267)
     v12 = version not in ("1.0", "1.1")  # 1.2 añade `play`, `players.P.play` y `meta.params.play` (T-305)
     v13 = version not in ("1.0", "1.1", "1.2")  # 1.3 añade nombres, cifras de juego y fiabilidad (T-308)
-    reasons = tuple(REASONS) if v13 else _REASONS_1_2 if v12 else _REASONS_1_1 if v11 else _REASONS_1_0
+    v14 = version not in ("1.0", "1.1", "1.2", "1.3")  # 1.4 añade la táctica (T-321)
+    reasons = (tuple(REASONS) if v14 else _REASONS_1_3 if v13 else _REASONS_1_2 if v12
+               else _REASONS_1_1 if v11 else _REASONS_1_0)
+    tactics_time = {
+        "data_s": _num("Tiempo con posición, s."),
+        "no_data_s": _num("Tiempo sin posición, s."),
+        "no_data_frames": _int("Fotogramas sin posición."),
+        "total_s": _num("Tiempo del ámbito, s (= data_s + no_data_s)."),
+    }
+    player_tactics = _obj(
+        "Tiempo del jugador según su distancia a la red (T-025, `PlayerRegions.to_dict()`).",
+        {
+            "time_s": _by(REGIONS, lambda r: _num(f"Segundos en la región {r}."), "Segundos por región."),
+            "pct": _by(REGIONS, lambda r: _num(f"% del tiempo con posición en la región {r}.", True), "% sobre data_s."),
+            **tactics_time,
+        },
+        True,
+    )
+    rope = _obj(
+        "La cuerda: separación a lo ancho de la pista.",
+        {
+            "mean_sep_m": _num("Separación a lo ancho, media en m.", True),
+            "time_s": _by(ROPE_STATES, lambda s: _num(f"Segundos en el estado {s}."), "Segundos por estado."),
+            "pct": _by(ROPE_STATES, lambda s: _num(f"% del tiempo con dato en el estado {s}.", True), "% sobre data_s."),
+        },
+    )
+    joint = _obj(
+        "Desplazamientos conjuntos: los dos hacia el mismo lado.",
+        {
+            "joint_s": _num("Segundos moviéndose a la vez al mismo lado."),
+            "pct": _num("% del tiempo con velocidad de los dos.", True),
+            "data_s": _num("Tiempo con velocidad lateral de los dos, s."),
+            "no_velocity_frames": _int("Fotogramas con posición de los dos y sin alguna velocidad."),
+        },
+    )
+    team_tactics = _obj(
+        "Cuerda y desplazamientos conjuntos de la pareja (T-025, `PairTactics.to_dict()` sin `mode`).",
+        {
+            "players": _arr("Los dos compañeros.", _str("Jugador.", enum=PLAYER_IDS)),
+            "rope": rope,
+            "joint": joint,
+            **tactics_time,
+        },
+        True,
+    )
     movement = _obj(
         "Movimiento del jugador (T-011, `asdict(MovementStats)`). Velocidades horizontales en el suelo, en m/s.",
         {
@@ -247,6 +299,7 @@ def _schema(version: str = SCHEMA_VERSION) -> dict:
             "outside_s": _num("Segundos con posición fuera de los puntos."),
             "map": play_map,
             **({"movement": movement, "zone_pct": play_zone_pct} if v13 else {}),
+            **({"tactics": player_tactics} if v14 else {}),
         },
         True,
     )
@@ -272,6 +325,7 @@ def _schema(version: str = SCHEMA_VERSION) -> dict:
             "shots": pshots,
             **({"winners_errors": winners_errors} if v11 else {}),
             **({"play": player_play} if v12 else {}),
+            **({"tactics": player_tactics} if v14 else {}),
         },
     )
     sep = _obj(
@@ -323,7 +377,7 @@ def _schema(version: str = SCHEMA_VERSION) -> dict:
     )
     team_play = _obj(
         "Cifras de sólo juego de la pareja (T-308): T-013 y T-014 con la máscara de juego.",
-        {"partners": partners, "positioning": positioning},
+        {"partners": partners, "positioning": positioning, **({"tactics": team_tactics} if v14 else {})},
         True,
     )
     team = lambda tid: _obj(
@@ -334,6 +388,7 @@ def _schema(version: str = SCHEMA_VERSION) -> dict:
             "positioning": positioning,
             **({"winners_errors": winners_errors} if v11 else {}),
             **({"play": team_play} if v13 else {}),
+            **({"tactics": team_tactics} if v14 else {}),
         },
     )
     names_sec = _by(
@@ -503,6 +558,17 @@ def _schema(version: str = SCHEMA_VERSION) -> dict:
                     "no_position_pct": _num("% sin posición por encima del cual se avisa."),
                 },
             )} if v13 else {}),
+            **({"tactics": _obj(
+                "Límites de la táctica (T-025); `min_dwell_s` es el de `positioning`.",
+                {
+                    "near_m": _num("Demasiado cerca: a menos de esta distancia de la red, m."),
+                    "far_m": _num("Lejos de la red: a más de esta distancia, m."),
+                    "rope_min_m": _num("Demasiado juntos: a menos de esta separación a lo ancho, m."),
+                    "rope_max_m": _num("Demasiado separados: a más de esta separación a lo ancho, m."),
+                    "joint_speed": _num("Velocidad lateral mínima de un desplazamiento conjunto, m/s."),
+                    "vel_window_s": _num("Ventana de la velocidad lateral, s."),
+                },
+            )} if v14 else {}),
         },
     )
     meta = _obj(
@@ -739,6 +805,10 @@ _FIELD_REASONS: dict[str, str] = {
     **{f"/teams/*/play/partners/separation/{k}": "no_common_frames" for k in ("mean_m", "median_m", "min_m", "max_m")},
     **{f"/teams/*/play/positioning/pct/{s}": "no_pair_data" for s in STATES},
     **{f"/reliability/{s}/mixed_pct": "no_four_players" for s in ("match", "play")},
+    **{f"/players/*{s}/tactics/pct/{r}": "no_time" for s in ("", "/play") for r in REGIONS},
+    **{f"/teams/*{s}/tactics/rope/mean_sep_m": "no_common_frames" for s in ("", "/play")},
+    **{f"/teams/*{s}/tactics/rope/pct/{r}": "no_pair_data" for s in ("", "/play") for r in ROPE_STATES},
+    **{f"/teams/*{s}/tactics/joint/pct": "no_pair_velocity" for s in ("", "/play")},
 }
 
 _MOVEMENT_FIELDS = (
@@ -864,6 +934,11 @@ def match_report(
         mv_play = player_movement(sm, mask=mask, **dict(movement_kw or {})).players
         pa_play = partner_stats(sm, mask=mask).to_dict()["teams"]
         po_play = pair_positioning(sm, min_dwell_s, mask=mask).to_dict()["teams"]
+    tc = tactical_stats(sm, min_dwell_s=min_dwell_s).to_dict()
+    tc_play = None if mask is None else tactical_stats(sm, min_dwell_s=min_dwell_s, mask=mask).to_dict()
+
+    def pair_tactics(doc: dict, tid: str) -> dict:  # `mode` es `positioning`, que ya está
+        return {k: v for k, v in doc["teams"][tid].items() if k != "mode"}
 
     n_frames = {
         pid: sum(k1 - k0 + 1 for k0, k1 in sm.segments.get(pid, [])) if pid in sm.positions else 0
@@ -901,15 +976,17 @@ def match_report(
             missing[f"{base}/play"] = play_gone
         elif pp["map"] is None:
             reason = "no_points" if pm.n_points == 0 else "no_play_position"
-            pp.update(movement=None, zone_pct=None)
-            for key in ("map", "movement", "zone_pct"):
+            pp.update(movement=None, zone_pct=None, tactics=None)
+            for key in ("map", "movement", "zone_pct", "tactics"):
                 missing[f"{base}/play/{key}"] = reason
         else:
             pp["movement"] = _movement_dict(mv_play[pid])
             pp["zone_pct"] = {z: 100.0 * pp["map"]["zones_s"][z] / pp["inside_s"] for z in ZONES}
+            pp["tactics"] = tc_play["players"][pid]
         players[pid] = {
             "team": team_of(pid),
             "play": pp,
+            "tactics": section(f"{base}/tactics", None if gone else tc["players"][pid], gone),
             "presence": {"n_frames": int(n_frames[pid])},
             "movement": section(f"{base}/movement", None if gone else _movement_dict(mv.players[pid]), gone),
             "occupancy": section(f"{base}/occupancy", None if gone else oc_d[pid], gone),
@@ -931,9 +1008,11 @@ def match_report(
         teams[tid] = {
             "play": section(
                 f"{base}/play",
-                None if play_gone else {"partners": pa_play[tid], "positioning": po_play[tid]},
+                None if play_gone else {"partners": pa_play[tid], "positioning": po_play[tid],
+                                        "tactics": pair_tactics(tc_play, tid)},
                 play_gone,
             ),
+            "tactics": section(f"{base}/tactics", None if gone else pair_tactics(tc, tid), gone),
             "players": list(members),
             "partners": section(f"{base}/partners", None if gone else pa_d[tid], gone),
             "positioning": section(f"{base}/positioning", None if gone else po_d[tid], gone),
@@ -994,6 +1073,7 @@ def match_report(
             ),
             "play": {"cell_m": float(PLAY_CELL_M), "nx": int(PLAY_NX), "ny": int(PLAY_NY)},
             "reliability": reliability_params(),
+            "tactics": {k: v for k, v in tc["params"].items() if k != "min_dwell_s"},
         },
     }
     report: dict[str, Any] = {

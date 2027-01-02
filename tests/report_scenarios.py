@@ -167,8 +167,27 @@ def _is_v13_path(path: str) -> bool:
             or (parts[0] == "players" and parts[2:3] == ["play"] and parts[3:4] in (["movement"], ["zone_pct"])))
 
 
+def to_v13(r: dict) -> dict:
+    """El informe sin lo que añade el esquema 1.4 (T-321), en el sitio."""
+    r["schema_version"] = "1.3"
+    del r["meta"]["params"]["tactics"]
+    for pid in PLAYER_IDS:
+        del r["players"][pid]["tactics"]
+        play = r["players"][pid]["play"]
+        if play is not None:
+            del play["tactics"]
+    for t in TEAMS:
+        del r["teams"][t]["tactics"]
+        if r["teams"][t]["play"] is not None:
+            del r["teams"][t]["play"]["tactics"]
+    r["missing"] = [e for e in r["missing"] if "tactics" not in e["path"].split("/")]
+    return r
+
+
 def to_v12(r: dict) -> dict:
-    """El informe sin lo que añade el esquema 1.3 (T-308), en el sitio."""
+    """El informe sin lo que añaden los esquemas 1.4 (T-321) y 1.3 (T-308), en el sitio."""
+    if r["schema_version"] == "1.4":
+        to_v13(r)
     r["schema_version"] = "1.2"
     del r["names"], r["reliability"], r["meta"]["params"]["reliability"]
     for pid in PLAYER_IDS:
@@ -182,8 +201,8 @@ def to_v12(r: dict) -> dict:
 
 
 def to_v11(r: dict) -> dict:
-    """El informe sin lo que añaden los esquemas 1.3 (T-308) y 1.2 (T-305), en el sitio."""
-    if r["schema_version"] == "1.3":
+    """El informe sin lo que añaden los esquemas 1.4 (T-321), 1.3 (T-308) y 1.2 (T-305), en el sitio."""
+    if r["schema_version"] in ("1.3", "1.4"):
         to_v12(r)
     r["schema_version"] = "1.1"
     del r["play"]
@@ -203,6 +222,9 @@ def to_v10(r: dict) -> dict:
     for t in TEAMS:
         del r["teams"][t]["winners_errors"]
     del r["meta"]["params"]["points"]
+    # sin pelota, `missing` apunta a lo que 1.0 no tiene: puntos, sus parámetros y winners/errores
+    r["missing"] = [e for e in r["missing"] if e["path"] != "/meta/params/points"
+                    and not {"points", "winners_errors"} & set(e["path"].split("/")[1:])]
     return r
 
 

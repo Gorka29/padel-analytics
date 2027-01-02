@@ -294,6 +294,20 @@ SUMMARY_NAMES = (
 )
 
 
+def test_t321_tactics_texts_versions_and_phrases_equal_python():
+    md = _md_constants()
+    for name in ("TACTICS_TITLE", "TACTICS_PLAYERS_NOTE", "TACTICS_TEAMS_NOTE", "TACTICS_WINDOW_NOTE"):
+        assert md[name] == getattr(report_md, name), name
+    assert md["TACTICS_PLAYER_HEADER"] == list(report_md.TACTICS_PLAYER_HEADER)
+    assert md["TACTICS_TEAM_HEADER"] == list(report_md.TACTICS_TEAM_HEADER)
+    for name in ("TACTICS_PLAYER_KEYS", "TACTICS_TEAM_KEYS"):
+        assert md[name] == json.loads(json.dumps(getattr(report_md, name))), name
+    assert md["OLD_LISTS"] == report_view.OLD_LISTS
+    assert md["BASIC_VERSIONS"] == list(report_view.BASIC_VERSIONS)
+    assert md["NO_DATA_PHRASES"] == report_view.NO_DATA_PHRASES
+    assert md["TEAM_NO_DATA_PHRASES"] == report_view.TEAM_NO_DATA_PHRASES
+
+
 def test_t310_summary_texts_and_limits_equal_report_view():
     md = _md_constants()
     assert {k: md[k] for k in SUMMARY_NAMES} == {k: getattr(report_view, k) for k in SUMMARY_NAMES}
