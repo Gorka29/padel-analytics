@@ -1930,7 +1930,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prototipo *cambio dentro de un silencio* y *cambios lentos* generados antes del tracker, `manual` con varios segundos de error ni cuántos puntos empeora
   cada pareja *con errores de nombres*. Las cifras de 0–19 del diario son de 3489d41, que no vale. Tampoco si el método cumple en semillas que no se
   usaron para elegirlo. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
-- [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
+- [x] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
     **Segundo cambio de un límite: las parejas rotas de (b) (PO, 2027-01-02, decisión del usuario en el chat).** El ensayo 9800–9839, ejecutado
     una vez, cumplió 67 de 68 comprobaciones. Falló (b): en `d1_loss5`, 9800–9819 a 0 px, 3 parejas rotas (tope 2; la regla anterior, 4).
     - *Qué se le explicó:* lo anterior; que en los dos ensayos juntos las rotas bajan de 8 a 5 a 0 px y de 8 a 5 a 2 px; que el fallo que
