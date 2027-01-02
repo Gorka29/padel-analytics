@@ -1875,14 +1875,22 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       de lado. La regla ya lo declara.
     - *Si falla la reserva:* (b) se juzga con el criterio nuevo. Si rompe más parejas que la regla anterior, no entra y vuelve al usuario.
       Cualquier otro criterio incumplido también vuelve a él.
-    - *Qué falta:* el TL pone el diseño en `listo` con este criterio, se entrega el PR y QA mide la reserva 9200–9219, una sola vez. Diseño y
-      diario: rama `task/T-318-cambios-vistos` (0dca432).
+    - **En la reserva, (b) se cumple siempre si el código hace lo que dice el diseño.** La regla nueva no puede romper una pareja que la anterior no
+      rompe: descartar una duda sólo quita correcciones, y la que saldría detrás se calla (M11 del diseño). Ahí (b) sirve para detectar un
+      fallo del código o del script y para publicar la cifra; no dice si la mejora basta. Lo mismo vale para «no hay más rotas en total», de (d).
+      Sí pueden fallar (c) y el resto de (d), con sus topes de rotas que no cambian: (d1) con un 2 %, (c) de T-312 con pérdidas y SC16.
+    - **Pendiente con el usuario, y frena la reserva (PO, 2027-01-02).** No consta que se le dijera el punto anterior; sí que, si en QA
+      sale peor que la versión actual, no entra. Hay que contárselo y anotar aquí, literal, lo que responda. **QA no ejecuta las 9200–9219 hasta que
+      conste aquí que lo sabe y quiere seguir:** se miden una sola vez. Si QA llega antes, termina `blocked`, sin `QA-FAIL`. No frena al TL
+      ni la entrega del PR.
+    - *Qué falta, en orden:* el TL pone el diseño en `listo` con este criterio; se entrega el PR; se resuelve el pendiente de arriba, que puede
+      ir antes; y QA mide la reserva 9200–9219, una sola vez. Diseño y diario: rama local `task/T-318-cambios-vistos` (0dca432).
     - *Matiz de las cifras:* el primer ensayo (9500–9539) se midió con una versión previa de la regla. En desarrollo, donde se eligió, las rotas
       pasan de 4 a 1 con cada ruido; el «12 → 6» del diseño suma las dos cosas.
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
     etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR. En `tasks` del sprint 28 desde el 2026-12-31.
-    **Sprint 29 (PO, 2027-01-02): pasa como primera,** seguida de T-314 y T-313, como ya estaba fijado. Lo siguiente es que el TL
-    rehaga el diseño con los cambios del 2027-01-02. Ningún criterio cambia por pasar de sprint.
+    **Sprint 29 (PO, 2027-01-02): pasa como primera,** seguida de T-314 y T-313, como ya estaba fijado. Ningún criterio
+    cambia por pasar de sprint.
     **Sin esperar a T-317 y de vuelta en el sprint 28 (PO, 2027-01-01, decisión del usuario en el chat).** T-317 está apartada. Se le
     explicó que sin ella esta tarea sólo valdría para vídeos de 20 minutos o menos. A «¿Seguimos con la T-318, la T-314 y la T-313
     sin esperar a la T-317?» respondió «Haz la 318, 313 y 314». **No aprobó bajar umbrales y ninguno baja.** Cambian las dependencias, el
@@ -2000,7 +2008,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       desarrollador, una sola vez, con el código congelado y todo lo de 0–19 y 9600–9679 cumplido. Mide (b) y (c). **Ejecutado el 2027-01-02:
       gastado, nadie lo repite.** Cumple con el criterio de (b) que aprobó el usuario ese día (arriba).
     - *Ensayo gastado,* **9500–9539**: nadie las vuelve a ejecutar, el script las rechaza y sus salidas no sirven para elegir nada.
-    - *Reserva, sólo QA y una vez:* **9200–9219**, sin tocar y válida. **Las 9300–9459 no las ejecuta nadie en esta tarea, tampoco QA:** siguen sin
+    - *Reserva, sólo QA y una vez:* **9200–9219**, sin tocar y válida; antes, el pendiente con el usuario (arriba). **Las 9300–9459 no las ejecuta nadie en esta tarea, tampoco QA:** siguen sin
       gastar para lo aplazado, ocho por partido (`9300 + 8s + i`), y el script las rechaza.
     - No vale ninguna usada o comprometida: 600–619, 700–719, 3000–3019 (T-313), 3100–3119 (T-314), 5000–5019, 8200–8219 (T-315),
       8400–8419, 8500–8659 y 8700–8859 (T-317) ni 9000–9004 y 9100–9119. El script rechaza las reservas ya gastadas.
@@ -2165,6 +2173,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   3100–3119, con un 2 % y un 5 % por persona en rachas. También aquí se cumple (b): nada en silencio.
   - En (a) de T-312, los cuatro ≤ 5 % en ≥ 18/20 semillas y máximo ≤ 15 %.
   - En (c) y (d1), parejas con los nombres bien en `main` de principio a fin que acaban mal: ≤ 1 con el 2 % y ≤ 2 con el 5 %.
+    **Pendiente con el usuario (PO, 2027-01-02):** el ≤ 2 no cambia aquí, pero la regla de T-318 ya ha dado 3 en una medida de su ensayo ((d1), 5 %,
+    0 px, 9800–9819) y el usuario cambió ese tope sólo en T-318. Se habla con él antes de gastar las 3100–3119, junto con el 15 %.
   - SC16 (5 % en rachas y un 3 % de fotogramas sueltos): ≤ 2 parejas en (c) y en (d1); (a) se publica, sin umbral.
   (i) Pasa a T-315, que lo mide sobre la función.
   (j) **Ritmo mínimo.** Con la opción, un fichero a 11 fps sale con código 2, un mensaje en español con su ritmo y el mínimo,
