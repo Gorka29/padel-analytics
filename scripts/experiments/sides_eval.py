@@ -5,9 +5,14 @@
     .venv/bin/python scripts/experiments/sides_eval.py dev --scenario a --seeds 0-4 --fps 15   # SC14 con tracker
     .venv/bin/python scripts/experiments/sides_eval.py dev --scenario mid_real_loss5 long_real_loss5   # T-318 (e)
     .venv/bin/python scripts/experiments/sides_eval.py seen dev               # T-318: d1_loss5 en 9600–9679
-    .venv/bin/python scripts/experiments/sides_eval.py seen trial             # ensayo 9500–9539, UNA vez
-    .venv/bin/python scripts/experiments/sides_eval.py seen reserve           # semillas 9200–9219: SÓLO QA, una vez
+    .venv/bin/python scripts/experiments/sides_eval.py seen trial --out DIR   # ensayo 9500–9539, UNA vez
+    .venv/bin/python scripts/experiments/sides_eval.py seen reserve --out DIR # semillas 9200–9219: SÓLO QA, una vez
     .venv/bin/python scripts/experiments/sides_eval.py cpu                    # coste (SC12): sola en la máquina
+
+El ensayo y la reserva son a prueba de cortes: cada partido se guarda en `DIR` al acabar, junto con la orden, el commit
+y el SHA-256 de `sides.py` y de este script. No se imprime ninguna medida hasta que están todos (mientras, sólo cuántos
+van). Relanzar la misma orden con el mismo `DIR` hace sólo los que faltan; con otra regla, otro script u otra orden es
+un error. Si el script falla, no se abren los ficheros guardados.
 
 `run` rechaza, antes de lanzar nada, cualquier semilla que no admita su orden: entre ellas las gastadas (600–619 y
 8200–8219, cuya orden `reserve` de T-315 ya no mide) y las 9300–9459, que no ejecuta nadie.
@@ -28,7 +33,10 @@ anotación y sale idéntica a como entró; si no, es un error.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import pickle
 import statistics
 import subprocess
 import sys
@@ -36,6 +44,7 @@ import time
 import types
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import astuple
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -488,9 +497,10 @@ def jobs_for(scenarios, seeds, fps: float = MASTER_FPS) -> list[tuple]:
     return out
 
 
-def run(jobs, workers: int, allowed: range = DEV_SEEDS) -> list[dict]:
+def run(jobs, workers: int, allowed: range = DEV_SEEDS, out: Path | None = None) -> list[dict]:
     """Mide `jobs` en `workers` procesos, cada uno con la regla anterior cargada. Antes de lanzar nada comprueba que
-    todas las semillas están en `allowed`, las que admite la orden."""
+    todas las semillas están en `allowed`, las que admite la orden. Con `out`, cada proceso guarda su partido al
+    acabarlo, se dice por `stderr` cuántos van y no se devuelve nada: se leen con `load`."""
     refused = sorted({seed_of(job) for job in jobs} - set(allowed))
     if refused:
         raise ValueError(f"semillas que esta orden no admite (sólo {allowed[0]}–{allowed[-1]}): {refused[:10]}")
@@ -499,7 +509,84 @@ def run(jobs, workers: int, allowed: range = DEV_SEEDS) -> list[dict]:
         os.environ[var] = "1"
     workers = max(1, min(workers, os.cpu_count() or 1))
     with ProcessPoolExecutor(workers, initializer=load_base, initargs=(source,)) as ex:
-        return list(ex.map(run_job, jobs))
+        if out is None:
+            return list(ex.map(run_job, jobs))
+        for i, _ in enumerate(ex.map(partial(saved_job, out=out), jobs), 1):
+            if i % 10 == 0 or i == len(jobs):
+                print(f"  {i}/{len(jobs)} de esta tanda", file=sys.stderr, flush=True)
+    return []
+
+
+# ---------------------------------------------------------------------------------- a prueba de cortes (ensayo y reserva)
+
+
+def job_path(out: Path, job) -> Path:
+    return Path(out) / f"{'_'.join(map(str, job))}.pkl"
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Escribe en un temporal y lo renombra: `path` existe entero o no existe."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def save(out: Path, job, result: dict) -> None:
+    _write(job_path(out, job), pickle.dumps(result))
+
+
+def load(out: Path, job) -> dict:
+    # sólo los ficheros que ha escrito `save` en el directorio de esta orden, no una entrada externa
+    return pickle.loads(job_path(out, job).read_bytes())
+
+
+def saved_job(job, out: Path) -> None:
+    save(out, job, run_job(job))
+
+
+def stamp(which: str) -> dict[str, str]:
+    """Lo que identifica una ejecución guardada: la orden, el commit y el SHA-256 de `sides.py` y de este script."""
+    got = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                         encoding="utf-8", check=True)
+    return {"orden": f"seen {which}", "commit": got.stdout.strip(),
+            "sides_sha256": hashlib.sha256(Path(sides.__file__).read_bytes()).hexdigest(),
+            "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+
+
+def check_out(out: Path, which: str) -> None:
+    """Deja anotado en `out/orden.json` con qué se mide; si ya había algo medido con otra orden, otra regla u otro
+    script, o sin anotar, `RuntimeError`. El commit se anota y no se compara: el diario puede avanzar."""
+    out.mkdir(parents=True, exist_ok=True)
+    path, now = out / "orden.json", stamp(which)
+    if not path.exists():
+        if any(out.glob("*.pkl")):
+            raise RuntimeError(f"{out}: hay partidos guardados sin orden.json; no se sabe con qué se midieron")
+        _write(path, json.dumps(now, indent=2).encode())
+        return
+    before = json.loads(path.read_text(encoding="utf-8"))
+    changed = [key for key in ("orden", "sides_sha256", "script_sha256") if before.get(key) != now[key]]
+    if changed:
+        raise RuntimeError(f"{out}: se midió con otro valor de {', '.join(changed)}; no se puede continuar ahí")
+
+
+def run_saved(which: str, out: Path, workers: int) -> list[str]:
+    """`seen trial` y `seen reserve`: mide sólo lo que falta en `out` y, con todos los partidos, devuelve el informe
+    de cada mitad."""
+    scenarios, halves = SEEN[which]
+    jobs = [jobs_for(scenarios, half) for half in halves]
+    check_out(out, which)
+    total = sum(map(len, jobs))
+    have = sum(job_path(out, job).exists() for part in jobs for job in part)
+    print(f"seen {which}: {have}/{total} partidos guardados en {out}", file=sys.stderr, flush=True)
+    for half, part in zip(halves, jobs, strict=True):
+        missing = [job for job in part if not job_path(out, job).exists()]
+        if missing:
+            run(missing, workers, allowed=half, out=out)
+    lines = []
+    for half, part in zip(halves, jobs, strict=True):
+        lines.append(f"== seen {which}, semillas {half[0]}–{half[-1]}")
+        lines += report(scenarios, [load(out, job) for job in part])
+    return lines
 
 
 # ---------------------------------------------------------------------------------- tablas
@@ -693,7 +780,11 @@ def report_compare(name: str, noise: float, r: list[dict]) -> list[str]:
     if five is not None:
         line += (f"; los cuatro <= 5 %: anterior {five['old']}/{len(r)}, nueva {five['new']}/{len(r)}; main con "
                  f"alguien >= 20 %: {sum(max(x['main']['heat']) >= 20 for x in r)}/{len(r)}")
-    return [line, *(_diff_line(name, job, d) for job, d in diffs)]
+    fewer = [f"s{seed} {team}" for seed, team, x in pairs  # SC6: no es un silencio, pero no queda escondido
+             if x["new"]["kinds"][team].count("assumed") < x["old"]["kinds"][team].count("assumed")]
+    apart = (f"cmp {name} {noise:g} px: parejas con menos `assumed` que con la regla anterior (sin umbral) "
+             f"{len(fewer)}{': ' + ', '.join(fewer) if fewer else ''}")
+    return [line, apart, *(_diff_line(name, job, d) for job, d in diffs)]
 
 
 def _diff_line(name: str, job, d: dict) -> str:
@@ -866,6 +957,7 @@ def main(argv: list[str] | None = None) -> None:
     reserve = sub.add_parser("reserve")
     seen = sub.add_parser("seen")
     seen.add_argument("which", choices=tuple(SEEN))
+    seen.add_argument("--out", type=Path, help="directorio de los partidos guardados (obligatorio en trial y reserve)")
     for p in (dev, reserve, seen):
         p.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     sub.add_parser("cpu")
@@ -874,12 +966,15 @@ def main(argv: list[str] | None = None) -> None:
         cmd_cpu()
         return
     t0 = time.time()
-    if a.cmd == "seen":
-        scenarios, halves = SEEN[a.which]
-        for half in halves:  # cada mitad del ensayo, por separado
-            results = run(jobs_for(scenarios, half), a.workers, allowed=half)
-            print(f"== seen {a.which}, semillas {half[0]}–{half[-1]}")
-            print("\n".join(report(scenarios, results)), flush=True)
+    if a.cmd == "seen" and (a.out is None) != (a.which == "dev"):
+        ap.error("--out es obligatorio en `seen trial` y `seen reserve`, y sólo vale en ellos")
+    if a.cmd == "seen" and a.which != "dev":  # cada mitad del ensayo por separado, y las dos se publican juntas
+        print("\n".join(run_saved(a.which, a.out, a.workers)), flush=True)
+    elif a.cmd == "seen":
+        scenarios, (half,) = SEEN[a.which]
+        results = run(jobs_for(scenarios, half), a.workers, allowed=half)
+        print(f"== seen {a.which}, semillas {half[0]}–{half[-1]}")
+        print("\n".join(report(scenarios, results)), flush=True)
     else:
         scenarios, seeds = (a.scenario, a.seeds) if a.cmd == "dev" else (list(CRITERION), RESERVE_SEEDS)
         fps = a.fps if a.cmd == "dev" else MASTER_FPS

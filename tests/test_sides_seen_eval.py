@@ -3,6 +3,8 @@ Nunca genera ni mide el ensayo ni las reservas: se sustituyen el reparto entre p
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 import types
 from pathlib import Path
@@ -26,8 +28,10 @@ SHORT = ["a", "a_loss2", "a_loss5", "d1_loss5"]
 def _runs(monkeypatch, argv: list[str]) -> list[tuple[list[tuple], range]]:
     calls: list[tuple[list[tuple], range]] = []
 
-    def fake(jobs, workers, allowed=sides_eval.DEV_SEEDS):
+    def fake(jobs, workers, allowed=sides_eval.DEV_SEEDS, out=None):
         calls.append((list(jobs), allowed))
+        for job in jobs if out is not None else ():
+            sides_eval.save(out, job, {"job": job})
         return []
 
     monkeypatch.setattr(sides_eval, "run", fake)
@@ -43,25 +47,137 @@ def test_seen_dev_is_d1_loss5_on_9600_to_9679(monkeypatch):
     assert allowed == range(9600, 9680)
 
 
-def test_seen_trial_runs_each_half_on_its_own(monkeypatch):
-    calls = _runs(monkeypatch, ["seen", "trial"])
+def test_seen_trial_runs_each_half_on_its_own(monkeypatch, tmp_path):
+    calls = _runs(monkeypatch, ["seen", "trial", "--out", str(tmp_path)])
     assert [sorted({j[1] for j in jobs}) for jobs, _ in calls] == [list(range(9500, 9520)), list(range(9520, 9540))]
     for jobs, allowed in calls:
         assert {j[0] for j in jobs} == set(SHORT) and len(jobs) == 4 * 20 * 2
         assert {j[1] for j in jobs} <= set(allowed) and set(allowed) <= set(range(9500, 9540))
 
 
-def test_seen_reserve_is_the_criterion_and_d1_loss_on_9200_to_9219(monkeypatch):
-    ((jobs, allowed),) = _runs(monkeypatch, ["seen", "reserve"])
+def test_seen_reserve_is_the_criterion_and_d1_loss_on_9200_to_9219(monkeypatch, tmp_path):
+    ((jobs, allowed),) = _runs(monkeypatch, ["seen", "reserve", "--out", str(tmp_path)])
     assert {j[0] for j in jobs} == {*sides_eval.CRITERION, "d1_loss"}
     assert {j[1] for j in jobs} == set(range(9200, 9220)) and allowed == range(9200, 9220)
 
 
 @pytest.mark.parametrize("argv", [["seen", "dev", "--seeds", "0-1"], ["seen", "trial", "--scenario", "a"],
-                                  ["seen", "reserve", "--seeds", "9200-9201"], ["seen", "otra"], ["seen"]])
+                                  ["seen", "reserve", "--seeds", "9200-9201"], ["seen", "otra"], ["seen"],
+                                  ["seen", "trial"], ["seen", "reserve"], ["seen", "dev", "--out", "x"]])
 def test_seen_takes_no_choice_of_seeds_or_scenarios(monkeypatch, argv):
+    """Y `--out` es obligatorio en el ensayo y la reserva, y sólo vale en ellos."""
+    monkeypatch.setattr(sides_eval, "run", _NoPool)
     with pytest.raises(SystemExit):
-        _runs(monkeypatch, argv)
+        sides_eval.main(argv)
+
+
+# ------------------------------------------------------------------------------------------- a prueba de cortes
+
+
+class _InlinePool:
+    """El reparto entre procesos, en este mismo proceso y en orden."""
+
+    def __init__(self, workers, initializer=None, initargs=()):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def map(self, fn, jobs):
+        return map(fn, jobs)
+
+
+def _fake_matches(monkeypatch, cut_after: int | None = None) -> list[tuple]:
+    """Sustituye los partidos y el informe; con `cut_after`, la ejecución se corta tras ese número de partidos."""
+    done: list[tuple] = []
+
+    def job_result(job):
+        if cut_after is not None and len(done) == cut_after:
+            raise KeyboardInterrupt
+        done.append(job)
+        return {"job": job}
+
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _InlinePool)
+    monkeypatch.setattr(sides_eval, "base_source", lambda: "fuente")
+    monkeypatch.setattr(sides_eval, "run_job", job_result)
+    monkeypatch.setattr(sides_eval, "report",
+                        lambda scenarios, results: [f"MEDIDA {len(results)} {results[0]['job']}"])
+    return done
+
+
+def _trial(out) -> None:
+    sides_eval.main(["seen", "trial", "--out", str(out), "--workers", "1"])
+
+
+def test_a_trial_cut_half_way_shows_no_figure_and_resumes_only_what_is_missing(monkeypatch, tmp_path, capsys):
+    out = tmp_path / "ensayo"
+    first = _fake_matches(monkeypatch, cut_after=170)  # ya dentro de la segunda mitad
+    with pytest.raises(KeyboardInterrupt):
+        _trial(out)
+    shown = capsys.readouterr()
+    assert "MEDIDA" not in shown.out + shown.err and "0/320" in shown.err
+    assert len(list(out.glob("*.pkl"))) == 170
+
+    second = _fake_matches(monkeypatch)
+    _trial(out)
+    shown = capsys.readouterr()
+    assert "170/320" in shown.err
+    assert len(second) == 150 and not set(first) & set(second) and len(set(first) | set(second)) == 320
+    lines = [x for x in shown.out.splitlines() if x.startswith(("==", "MEDIDA"))]
+    assert lines == ["== seen trial, semillas 9500–9519", "MEDIDA 160 ('d1_loss5', 9500, 0.0)",
+                     "== seen trial, semillas 9520–9539", "MEDIDA 160 ('d1_loss5', 9520, 0.0)"]
+
+    third = _fake_matches(monkeypatch)  # con todo guardado, sólo se vuelve a publicar
+    _trial(out)
+    assert third == [] and capsys.readouterr().out == shown.out
+
+
+def test_the_stamp_keeps_the_command_the_commit_and_both_sha256(monkeypatch, tmp_path):
+    _fake_matches(monkeypatch)
+    _trial(tmp_path)
+    stamp = json.loads((tmp_path / "orden.json").read_text(encoding="utf-8"))
+    assert stamp["orden"] == "seen trial" and len(stamp["commit"]) == 40
+    assert stamp["sides_sha256"] == hashlib.sha256(Path(sides.__file__).read_bytes()).hexdigest()
+    assert stamp["script_sha256"] == hashlib.sha256(Path(sides_eval.__file__).read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("what", ["sides", "script", "orden"])
+def test_another_rule_script_or_command_cannot_reuse_the_directory(monkeypatch, tmp_path, what):
+    out = tmp_path / "ensayo"
+    _fake_matches(monkeypatch, cut_after=5)
+    with pytest.raises(KeyboardInterrupt):
+        _trial(out)
+    done = _fake_matches(monkeypatch)
+    other = tmp_path / "otro.py"
+    other.write_text("otro", encoding="utf-8")
+    if what == "sides":
+        monkeypatch.setattr(sides, "__file__", str(other))
+    elif what == "script":
+        monkeypatch.setattr(sides_eval, "__file__", str(other))
+    with pytest.raises(RuntimeError, match=what):
+        sides_eval.main(["seen", "reserve" if what == "orden" else "trial", "--out", str(out)])
+    assert done == []
+
+
+def test_results_without_their_stamp_are_an_error(monkeypatch, tmp_path):
+    done = _fake_matches(monkeypatch)
+    sides_eval.save(tmp_path, ("a", 9500, 0.0), {"job": ("a", 9500, 0.0)})
+    with pytest.raises(RuntimeError, match="orden.json"):
+        _trial(tmp_path)
+    assert done == []
+
+
+def test_a_match_cut_while_it_is_saved_is_not_taken_as_done(monkeypatch, tmp_path):
+    def cut(*a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sides_eval.os, "replace", cut)
+    with pytest.raises(KeyboardInterrupt):
+        sides_eval.save(tmp_path, ("a", 9500, 0.0), {"job": ("a", 9500, 0.0)})
+    assert not list(tmp_path.glob("*.pkl"))
 
 
 def test_dev_passes_no_other_seeds_to_run(monkeypatch):
@@ -276,6 +392,17 @@ def test_the_comparison_counts_what_stops_being_fixed_and_the_new_silences():
     assert "calladas nuevas 2 (no se sabe 1, comienzo dudoso 1)" in line
     assert "main con alguien >= 20 %: 1/3" in line
     assert "los cuatro <= 5 %: anterior 3/3, nueva 2/3" in line
+
+
+def test_pairs_with_fewer_corrections_than_before_are_listed_apart(monkeypatch):
+    """SC6, sin umbral: dejar de dar un `assumed` no es un silencio, pero tampoco queda escondido."""
+    fewer = _case(9600, old=_side(kinds=(("assumed", "assumed"), ("assumed",))),
+                  new=_side(kinds=(("real", "assumed"), ("assumed",))))
+    quiet = _case(9601, old=_side(kinds=((), ("assumed",))), new=_side(kinds=((), ("unknown",))))
+    more = _case(9602, old=_side(), new=_side(kinds=(("assumed",), ())))
+    lines = sides_eval.report_compare("d1_loss5", 2.0, [fewer, quiet, more])
+    assert "con menos `assumed` que con la regla anterior (sin umbral) 2: s9600 T1, s9601 T2" in lines[1]
+    assert "(sin umbral) 0" in sides_eval.report_compare("d1_loss5", 2.0, [more])[1]
 
 
 def test_each_different_decision_is_listed_with_its_cost_and_whether_the_old_fix_was_good():
