@@ -164,6 +164,12 @@ Página, Markdown y resumen comparten las reglas de `padel.analytics.report_view
     marcas del usuario: el número de puntos puede no coincidir.»: con `play.source` `marks` y `points` no nulo, también
     con 0 puntos detectados.
 - Un `null` en la parte principal es «Sin dato» y una línea con su motivo; en los detalles técnicos, «—».
+- **Táctica (T-321, sólo 1.4)**: sección propia tras «Parejas», con las cifras del ámbito: por jugador, % del tiempo
+  localizado demasiado cerca de la red, en la zona ideal y lejos; por pareja, separación a lo ancho, % demasiado juntos,
+  en cuerda y demasiado separados, y % estimado de desplazamientos conjuntos. Las notas llevan los límites de
+  `meta.params.tactics` y dicen que son reglas orientativas y que no son las zonas de 4 y 7 m. «Lejos» no se llama
+  «fondo» para no confundirla con la zona de T-012. Un informe anterior a 1.4 no trae la sección y el aviso de versión lo
+  dice (`OLD_LISTS`).
 
 ## Resumen de arriba (`report_view.summary`, T-310)
 
@@ -179,7 +185,8 @@ JSON para elegir la frase; no publica ninguna nueva.
 
 ## Markdown (`report_markdown`)
 
-Sólo lee el dict del informe. Orden: avisos; `## Resumen`; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Golpes`,
+Sólo lee el dict del informe. Orden: avisos; `## Resumen`; `## Jugadores` y `## Parejas` con las cifras del ámbito; `## Táctica`
+(1.4, con su tabla del partido entero en `### Táctica, partido entero` dentro de los detalles, tras las parejas); `## Golpes`,
 `## Rallies` y `## Winners y errores` (o la sola frase `BALL_NONE` sin pelota; `BALL_WHOLE` y `WINNERS_NOT_MARKS`
 son el primer párrafo de `## Golpes` y de `## Winners y errores`); y `## Detalles técnicos`, con `###
 Jugadores, partido entero`, `### Parejas, partido entero`, `### Tiempo por mitad y zona`, `### Tiempo de juego` y, en
@@ -196,6 +203,10 @@ coma decimal, sin separador de miles. Decimales (`report_md.DECIMALS`):
 | Parejas | Cobertura aprox. (m²) | `teams.T.partners.area_m2` | 1 |
 | Parejas | Ataque / Mixto / Defensa (%) | `teams.T.positioning.pct.*` | 1 |
 | Parejas | Transiciones | `len(teams.T.positioning.transitions)`; sin dato si todos los `pct` son `null` | entero |
+| Táctica | Demasiado cerca / Zona ideal / Lejos (%) | `players.P.tactics.pct.*` | 1 (`tactics_pct`) |
+| Táctica | Separación a lo ancho, media (m) | `teams.T.tactics.rope.mean_sep_m` | 2 (`tactics_sep_m`) |
+| Táctica | Juntos / En cuerda / Separados (%) y a la vez (%) | `rope.pct.*`, `joint.pct` | 1 (`tactics_pct`) |
+| Táctica (notas) | límites y ventana | `meta.params.tactics.*` | 2 (`tactics_limit`) |
 | Golpes | Golpes / Con velocidad | `players.P.shots.n_shots` / `n_with_speed` | entero |
 | Golpes | media / máx. (km/h) | `players.P.shots.mean_speed_kmh` / `max_speed_kmh` | 1 |
 | Rallies | Rallies | `len(ball.rallies.rallies)` | entero |
@@ -274,7 +285,8 @@ servidor ni red. Elige el informe JSON (`schema_version` 1.x) y, si quieres, el 
 ocupa sitio). Con un informe cargado los dos selectores se recogen tras el botón «Cambiar informe o vídeo» (T-310); sin
 informe o con un error están a la vista, y también si el vídeo no se puede reproducir. Orden (T-308, T-310): avisos; el
 resumen; una tarjeta por jugador con su mapa de calor y sus cifras con rótulo y unidad; la leyenda, dos frases cortas y,
-plegado en «Cómo se leen los mapas y las cifras», el resto de las notas; una tarjeta por pareja; golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
+plegado en «Cómo se leen los mapas y las cifras», el resto de las notas; una tarjeta por pareja; la táctica (1.4: una
+tarjeta por jugador y otra por pareja, con sus notas a la vista); golpes, rallies (pulsar una fila lleva el vídeo al inicio del rally y la
 fila del rally en curso queda marcada) y winners y errores, o una sola frase sin pelota; y, plegados en «Detalles
 técnicos», las tablas del partido entero, las de tiempo por zona y los límites de fiabilidad. Los textos, decimales y
 reglas son los del Markdown y un test compara los dos. Una columna en el móvil y dos tarjetas por fila desde 700 px; las

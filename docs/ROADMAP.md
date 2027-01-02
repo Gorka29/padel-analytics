@@ -1138,7 +1138,7 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   Ningún vídeo, fotograma, marca ni nombre real entra en la tarea ni en el repo.
   **Hecha (2026-12-29).** (a)–(g) cumplidos con datos sintéticos; cifras en `docs/progress/T-310.md`. Con ganador sólo
   3/10 partidos en distancia y 2/10 en ataque (partido entero: 1/10 y 1/10): casi siempre sale «parecido».
-- [ ] T-321 — Táctica en el informe de jugadores: zonas respecto a la red y «la cuerda» entre compañeros, en el JSON, el Markdown y el reproductor web (deps: T-025, T-308, T-310)
+- [x] T-321 — Táctica en el informe de jugadores: zonas respecto a la red y «la cuerda» entre compañeros, en el JSON, el Markdown y el reproductor web (deps: T-025, T-308, T-310)
   **Alta (2027-01-01, decisión del usuario en el chat).** Clave de Jira: SCRUM-203. Épica: F1 (SCRUM-7). CPU pura, sin
   etiquetas: se mide con `padel.sim` y con las pruebas del reproductor. El usuario pidió «añade la tarea de la táctica al
   backlog» y, a «¿Creo la T-321 en Jira y abro el PR?», respondió «Créala y abre el PR», «sin meterla en el sprint». La
@@ -1188,6 +1188,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     con la cifra. Con jugadores reales estas métricas no están validadas.
   - **Fuera:** consejos automáticos («subís poco a la red»), cambiar los límites desde la página, pintar datos encima del
     vídeo y cualquier métrica de pelota o de golpes.
+  - **Hecha (2027-01-02).** (a)–(f) cumplidos con datos sintéticos; cifras y límites de (b) en `docs/progress/T-321.md`.
+    (b) se cumple en la escena del diseño, no en cualquier trayectoria. Sin validar con jugadores reales.
 - [ ] T-311 — Altura de los jugadores como pista extra para saber quién es quién: medir si distingue a dos personas, antes de usarla en el tracker (deps: T-307) #data
   **Alta (PO, 2026-12-29, decisión del usuario en el chat).** Clave de Jira: SCRUM-193. Épica: F1 (SCRUM-7). CPU pura.
   `#data`: necesita PadelTracker100 (PT100) y el mocap de PadelVic, públicos, que bajan los scripts del repo. El usuario
