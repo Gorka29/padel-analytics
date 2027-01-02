@@ -93,7 +93,9 @@ class _InlinePool:
 
 
 def _fake_matches(monkeypatch, cut_after: int | None = None) -> list[tuple]:
-    """Sustituye los partidos y el informe; con `cut_after`, la ejecución se corta tras ese número de partidos."""
+    """Sustituye los partidos y el informe; con `cut_after`, la ejecución se corta tras ese número de partidos. Los
+    cortes se prueban con `seen trial`, cuyas semillas ya están gastadas: con partidos simulados no hay rechazo."""
+    monkeypatch.setattr(sides_eval, "NEVER", ())
     done: list[tuple] = []
 
     def job_result(job):
@@ -225,7 +227,7 @@ def test_run_rejects_it_also_under_seen(monkeypatch, seed, allowed):
         sides_eval.run([("d1_loss5", seed, 2.0)], 1, allowed=allowed)
 
 
-@pytest.mark.parametrize("seed", [9500, 9539, 8200, 600, 9300, 9459])
+@pytest.mark.parametrize("seed", [9500, 9539, 8200, 600, 9300, 9459, 9800, 9839])
 def test_a_spent_or_postponed_seed_is_rejected_even_if_the_command_admits_it(monkeypatch, seed):
     monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
     monkeypatch.setattr(sides_eval, "base_source", _NoPool)
@@ -242,6 +244,13 @@ def test_the_seeds_of_the_trial_and_the_reserve_only_run_under_their_command(mon
     for allowed in others:
         with pytest.raises(ValueError, match="semillas"):
             sides_eval.run([("d1_loss5", seed, 2.0)], 1, allowed=allowed)
+
+
+def test_the_spent_trial_command_does_not_launch_any_process(monkeypatch, tmp_path):
+    monkeypatch.setattr(sides_eval, "ProcessPoolExecutor", _NoPool)
+    monkeypatch.setattr(sides_eval, "base_source", _NoPool)
+    with pytest.raises(ValueError, match="semillas"):
+        sides_eval.main(["seen", "trial", "--out", str(tmp_path)])
 
 
 def test_the_old_reserve_command_is_rejected_by_run(monkeypatch):
@@ -599,6 +608,65 @@ def test_broken_pairs_list_their_changes_and_d1_counts_the_real_crossings():
     assert ("cambios de d1_loss5 s9600 2px T1 (rota): cambio 123.0 s, duda 110.5 s, coste 8.8 s, tramo anterior "
             "120.0 s, cruce no visto (salto), va a la duda; cambio 200.0 s, sin duda, tramo anterior") in text
     assert "9600 2px T2" not in text
+
+
+# ------------------------------------------------------------- el tope de (b) en el ensayo y la reserva: tarea 9
+
+TRIAL_1, TRIAL_2, RESERVE = range(9800, 9820), range(9820, 9840), range(9200, 9220)
+LIMIT_NOTE = "; más de 2: límite conocido, casos en «cambios de d1_loss5»"
+
+
+def _broken_line(name: str, seeds, new: int, old: int | None, main: int = 0) -> str:
+    """Línea SC15/SC16 de resultados a mano: en las primeras `new` (y `old`) semillas, T1 acaba con nombres mal con la
+    regla nueva (y con la anterior); con `old=None`, sin regla anterior. `main` son los fotogramas mal de `main`."""
+    results = []
+    for i, seed in enumerate(seeds):
+        case = _case(seed, main=_side(wrong=(main, main)), old=_side(wrong=(int(i < (old or 0)), 0)),
+                     new=_side(wrong=(int(i < new), 0)), name=name)
+        if old is None:
+            del case["old"]
+        results.append(case)
+    (line,) = sides_eval.report_scenario(name, 2.0, results)
+    return line
+
+
+@pytest.mark.parametrize("seeds", [TRIAL_1, TRIAL_2, RESERVE])
+@pytest.mark.parametrize(("new", "old"), [(3, 4), (2, 3), (0, 1), (4, 4)])
+def test_in_the_trial_and_the_reserve_d1_loss5_passes_if_no_worse_than_before(seeds, new, old):
+    line = _broken_line("d1_loss5", seeds, new, old)
+    assert f"de ellas con nombres mal {new} (anterior {old}) cumple; correcciones 0" in line
+    assert "NO CUMPLE" not in line
+    assert line.endswith(LIMIT_NOTE) if new > 2 else "límite conocido" not in line
+
+
+@pytest.mark.parametrize("seeds", [TRIAL_1, TRIAL_2, RESERVE])
+@pytest.mark.parametrize(("new", "old"), [(1, 0), (5, 4)])
+def test_in_the_trial_and_the_reserve_d1_loss5_fails_if_it_breaks_more_than_before(seeds, new, old):
+    assert f"nombres mal {new} (anterior {old}) NO CUMPLE" in _broken_line("d1_loss5", seeds, new, old)
+
+
+@pytest.mark.parametrize("seeds", [range(20), range(9600, 9620)])
+def test_on_the_development_seeds_d1_loss5_keeps_its_limit_of_2(seeds):
+    line = _broken_line("d1_loss5", seeds, 3, 4)
+    assert "nombres mal 3 NO CUMPLE" in line and "anterior" not in line and "límite" not in line
+
+
+@pytest.mark.parametrize(("name", "new", "old"), [("d1_loss2", 2, 3), ("c_loss2", 2, 3), ("c_loss5", 3, 4),
+                                                  ("c_loss5s3", 3, 4), ("d1_loss5s3", 3, 4)])
+def test_the_other_limits_of_broken_pairs_do_not_change_in_the_reserve(name, new, old):
+    line = _broken_line(name, RESERVE, new, old)
+    assert f"nombres mal {new} NO CUMPLE" in line and "anterior" not in line
+
+
+@pytest.mark.parametrize(("seeds", "old"), [(RESERVE, None), ([0, *RESERVE[1:]], 4), ([*RESERVE[:-1], 9600], 4)])
+def test_without_the_previous_rule_or_with_another_seed_there_is_no_relaxation(seeds, old):
+    line = _broken_line("d1_loss5", seeds, 3, old)
+    assert "nombres mal 3 NO CUMPLE" in line and "anterior" not in line
+
+
+def test_d1_loss5_with_no_right_pair_in_main_has_no_cases():
+    line = _broken_line("d1_loss5", RESERVE, 0, 0, main=5)
+    assert "bien en main 0/40" in line and "sin casos" in line and "cumple" not in line.lower()
 
 
 @pytest.mark.parametrize("kind", ["a", "d1"])

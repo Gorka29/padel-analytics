@@ -5,9 +5,14 @@
     .venv/bin/python scripts/experiments/sides_eval.py dev --scenario a --seeds 0-4 --fps 15   # SC14 con tracker
     .venv/bin/python scripts/experiments/sides_eval.py dev --scenario mid_real_loss5 long_real_loss5   # T-318 (e)
     .venv/bin/python scripts/experiments/sides_eval.py seen dev               # T-318: d1_loss5 en 9600–9679
-    .venv/bin/python scripts/experiments/sides_eval.py seen trial --out DIR   # ensayo 9800–9839, UNA vez
     .venv/bin/python scripts/experiments/sides_eval.py seen reserve --out DIR # semillas 9200–9219: SÓLO QA, una vez
     .venv/bin/python scripts/experiments/sides_eval.py cpu                    # coste (SC12): sola en la máquina
+
+`seen trial` (9800–9839) ya no se lanza: sus semillas se gastaron el 2027-01-02 y `run` las rechaza.
+
+En el ensayo y la reserva, y sólo en `d1_loss5` con la regla anterior medida, el tope de parejas rotas es «no más que
+con la regla anterior, en la misma medida» (excepción de T-318 aprobada por el usuario el 2027-01-02). En todo lo demás,
+el tope de `SC15_BROKEN`.
 
 El ensayo y la reserva son a prueba de cortes: cada partido se guarda en `DIR` al acabar, junto con la orden, el commit
 y el SHA-256 de `sides.py` y de este script. No se imprime ninguna medida hasta que están todos (mientras, sólo cuántos
@@ -15,8 +20,8 @@ van). Relanzar la misma orden con el mismo `DIR` hace sólo los que faltan; con 
 un error. Si el script falla, no se abren los ficheros guardados.
 
 `run` rechaza, antes de lanzar nada, cualquier semilla que no admita su orden y, la admita o no, las de `NEVER`: las
-gastadas (600–619, 8200–8219, cuya orden `reserve` de T-315 ya no mide, y 9500–9539, el ensayo fallido de T-318) y las
-9300–9459, que no ejecuta nadie.
+gastadas (600–619, 8200–8219, cuya orden `reserve` de T-315 ya no mide, y 9500–9539 y 9800–9839, los dos ensayos de
+T-318) y las 9300–9459, que no ejecuta nadie.
 
 El máximo de calor del 15 % se publica y no decide en los escenarios de T-318 (pendiente en T-314). En su lugar, nadie
 puede quedar con más calor que con la regla anterior, comparado sin redondear.
@@ -75,8 +80,8 @@ NOISES = (0.0, 2.0)
 DEV_SEEDS = range(20)
 RESERVE_SEEDS = range(8200, 8220)  # SÓLO QA
 SPENT_SEEDS = range(600, 620)  # la reserva de T-312: nadie la vuelve a ejecutar
-# nadie las ejecuta, las admita o no la orden: gastadas (T-312, T-315, ensayo fallido de T-318) y las de lo aplazado
-NEVER = (SPENT_SEEDS, range(8200, 8220), range(9300, 9460), range(9500, 9540))
+# nadie las ejecuta, las admita o no la orden: gastadas (T-312, T-315, los dos ensayos de T-318) y las de lo aplazado
+NEVER = (SPENT_SEEDS, range(8200, 8220), range(9300, 9460), range(9500, 9540), range(9800, 9840))
 MAX_HEAT = 15.0  # % de calor del compañero: desde T-318 se publica frente a él y no decide
 # T-318, «nadie queda peor que con la regla anterior»: escenario -> jugadores que se comparan
 NOBODY_WORSE = {"a": slice(None), "a_loss2": slice(None), "a_loss5": slice(None), "e_fast": slice(2, None),
@@ -102,12 +107,16 @@ SIDES_PATH = "src/padel/tracking/sides.py"
 SEEN = {"dev": (("d1_loss5",), (range(9600, 9680),)),
         "trial": (("d1_loss5", "a", "a_loss2", "a_loss5"), (range(9800, 9820), range(9820, 9840))),
         "reserve": ((*CRITERION, "d1_loss"), (range(9200, 9220),))}
+# las del ensayo (su segunda mitad y la primera) y la reserva, donde `d1_loss5` se compara con la regla anterior
+RELATIVE_SEEDS = (*SEEN["trial"][1], *SEEN["reserve"][1])
 QUIET = {"unknown": "no se sabe", "unclear_start": "comienzo dudoso"}
 _BASE: types.ModuleType | None = None  # la regla anterior; la carga `run` en cada proceso
 LONG_NOISE = 2.0
 LIMITS = {"lim_hidden_as_study": 30, "lim_short": 3}  # tope de casos que empeoran (SC9 de T-315, a 2 px)
 WORSE_PP = 5.0  # *empeora*: más de estos puntos sobre lo que ese jugador tenía en `main`
-SC15_BROKEN = {2: 1, 5: 2}  # % perdido -> parejas de (c) o (d1) que pueden acabar mal, por escenario y ruido
+# % perdido -> parejas de (c) o (d1) que pueden acabar mal, por escenario y ruido. Excepción (T-318, aprobada por el
+# usuario el 2027-01-02): `d1_loss5` en `RELATIVE_SEEDS` y con la regla anterior medida, no más que ella
+SC15_BROKEN = {2: 1, 5: 2}
 T306 = ("a1", "a2", "b")
 CLOTHING = ((None, "d2"), ("p1p2", "d2"), (None, "a"))  # (ropa compartida, escenario)
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
@@ -657,10 +666,24 @@ def _max_line(head: str, r: list[dict], names: slice = slice(None)) -> str:
     return line + ("; INCUMPLIDO y pendiente (T-314); no decide T-318" if new > MAX_HEAT else "")
 
 
-def _pairs(r: list[dict]) -> tuple[int, int]:
-    """Parejas con los nombres bien en `main` de principio a fin y, de ellas, las que acaban con nombres mal."""
+def _pairs(r: list[dict], key: str = "new") -> tuple[int, int]:
+    """Parejas con los nombres bien en `main` de principio a fin y, de ellas, las que acaban con nombres mal con la
+    regla `key`."""
     right = [(x, t) for x in r for t in TEAMS if x["main"]["wrong"][t] == 0]
-    return len(right), sum(x["new"]["wrong"][t] > 0 for x, t in right)
+    return len(right), sum(x[key]["wrong"][t] > 0 for x, t in right)
+
+
+def _broken_limit(name: str, loss: int, r: list[dict]) -> tuple[str, bool, str]:
+    """Parejas rotas de un escenario con pérdidas de (c) o (d1): `(cifras, ¿cumple?, nota)`. El tope es `SC15_BROKEN`,
+    salvo `d1_loss5` en el ensayo y la reserva con la regla anterior medida: ahí, no más que ella."""
+    broken = _pairs(r)[1]
+    relative = (name == "d1_loss5" and all("old" in x for x in r)
+                and all(any(seed_of(x["job"]) in seeds for seeds in RELATIVE_SEEDS) for x in r))
+    if not relative:
+        return str(broken), broken <= SC15_BROKEN[loss], ""
+    old = _pairs(r, "old")[1]
+    note = f"; más de {SC15_BROKEN[loss]}: límite conocido, casos en «cambios de {name}»"
+    return f"{broken} (anterior {old})", broken <= old, note if broken > SC15_BROKEN[loss] else ""
 
 
 def report_scenario(name: str, noise: float, r: list[dict], fps: float = MASTER_FPS) -> list[str]:
@@ -687,9 +710,10 @@ def report_scenario(name: str, noise: float, r: list[dict], fps: float = MASTER_
             count = (f"{head} {sc}: los cuatro <= 5 %: {five}/{n} (anterior {old}/{n}) "
                      f"{_ok(five >= 0.9 * n and five >= old)}")
             return [count, _max_line(f"{head} {sc}:", r)]
-        right, broken = _pairs(r)
-        return [(f"{head} {sc}: parejas bien en main {right}/{2 * n}; de ellas con nombres mal {broken} "
-                 f"{_verdict(right, broken <= SC15_BROKEN[loss])}; correcciones {sum(map(_corrections, r))}")]
+        right = _pairs(r)[0]
+        figures, ok, note = _broken_limit(name, loss, r)
+        return [(f"{head} {sc}: parejas bien en main {right}/{2 * n}; de ellas con nombres mal {figures} "
+                 f"{_verdict(right, ok)}; correcciones {sum(map(_corrections, r))}{note}")]
     if kind == "a" or name == "mix":
         sc = ("SC13", "SC13", "SC13") if name != "a" else ("SC1", "SC2", "SC3")
         main20 = sum(max(x["main"]["heat"]) >= 20 for x in r)
