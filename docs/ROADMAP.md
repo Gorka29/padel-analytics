@@ -1923,16 +1923,27 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
       de lado. La regla ya lo declara.
     - *Si falla la reserva:* (b) se juzga con el criterio nuevo. Si rompe más parejas que la regla anterior, o más de 3 en una medida, no entra
       y vuelve al usuario. Cualquier otro criterio incumplido también vuelve a él.
-    - **Comparar con la regla anterior, solo, se cumple siempre en la reserva si el código hace lo que dice el diseño.** La regla nueva no puede romper una pareja que la anterior no
-      rompe: descartar una duda sólo quita correcciones, y la que saldría detrás se calla (M11 del diseño). Ahí esa comparación sirve para detectar un
-      fallo del código o del script y para publicar la cifra; no dice si la mejora basta. Lo mismo vale para «no hay más rotas en total», de (d).
+    - **Comparar con la regla anterior, solo, se cumple siempre en la reserva si el código hace lo que dice el diseño.**
+      La regla nueva no puede romper una pareja que la anterior no rompe: descartar una duda sólo quita correcciones, y la que saldría
+      detrás se calla (M11 del diseño). Ahí esa comparación sirve para detectar un fallo del código o del script y para publicar la cifra;
+      no dice si la mejora basta. Lo mismo vale para «no hay más rotas en total», de (d).
       Sí pueden fallar (c) y el resto de (d), con sus topes de rotas que no cambian: (d1) con un 2 %, (c) de T-312 con pérdidas y SC16.
     - **Resuelto con el usuario: tope de 3 rotas en la reserva (2027-01-02, decisión suya en el chat).** Se le corrigió lo que se le había dicho
       («si sale peor que la versión actual, no entra»): en las parejas rotas eso no puede fallar, y con ese criterio ni 5 ni 10 rotas la frenarían. Se le
       propuso un tope que sí puede fallar: con más de 3 en algún grupo, no entra y vuelve a él. El 3 es lo peor visto en los ensayos. A «¿Apruebas que la
       T-318 siga hacia QA con ese tope de 3 parejas estropeadas por grupo?» respondió «si». «Grupo» es cada medida de (d1) con un 5 % en la
-      reserva: 9200–9219 a 0 px y a 2 px, por separado. **QA puede ejecutar la reserva,** una sola vez.
-    - *Qué falta, en orden:* el TL pone el diseño en `listo` con este criterio; se entrega el PR; y QA mide la reserva 9200–9219, una sola vez. Diseño y diario: rama local `task/T-318-cambios-vistos` (0dca432).
+      reserva: 9200–9219 a 0 px y a 2 px, por separado. Ésta es la respuesta del usuario
+      que la reserva esperaba.
+    - **QA sólo ejecuta la reserva, una sola vez, cuando la cabeza del PR de T-318 cumpla las dos condiciones.** Si falta alguna, termina
+      `blocked`, sin `QA-FAIL` y sin medir nada:
+      1. el diseño pide para 9200–9219, con cada ruido, ≤ 3 rotas además de no más que con la regla anterior;
+      2. el script aplica ese tope al veredicto de `d1_loss5` en 9200–9219, y un test del gate lo fija con resultados hechos a mano: con 4
+         rotas nuevas y 4 anteriores, `NO CUMPLE`; con 3 y 4, `cumple`.
+    - *Por qué:* el 2027-01-02, en 9fda845 de la rama local `task/T-318-cambios-vistos`, no se cumplía ninguna. El diseño está en `listo`, pero
+      no recoge esta decisión: su SC3 y `_broken_limit` (`scripts/experiments/sides_eval.py`) sólo comparan con la regla
+      anterior, y un test pide `cumple` en la reserva con 4 y 4. Que el diseño esté en `listo` y la tarea en `[x]` en la rama no basta.
+    - *Qué falta, en orden:* el TL añade el tope al diseño; el desarrollador, al script y a sus tests, sin tocar `sides.py` ni medir nada; se
+      entrega el PR, o se actualiza si ya está abierto; y QA comprueba las dos condiciones y mide la reserva.
     - *Matiz de las cifras:* el primer ensayo (9500–9539) se midió con una versión previa de la regla. En desarrollo, donde se eligió, las rotas
       pasan de 4 a 1 con cada ruido; el «12 → 6» del diseño suma las dos cosas.
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
