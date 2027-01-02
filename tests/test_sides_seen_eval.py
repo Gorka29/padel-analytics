@@ -610,39 +610,66 @@ def test_broken_pairs_list_their_changes_and_d1_counts_the_real_crossings():
     assert "9600 2px T2" not in text
 
 
-# ------------------------------------------------------------- el tope de (b) en el ensayo y la reserva: tarea 9
+# ------------------------------------------------------- el tope de (b) en el ensayo y la reserva: tareas 9 y 12
 
 TRIAL_1, TRIAL_2, RESERVE = range(9800, 9820), range(9820, 9840), range(9200, 9220)
 LIMIT_NOTE = "; más de 2: límite conocido, casos en «cambios de d1_loss5»"
 
 
-def _broken_line(name: str, seeds, new: int, old: int | None, main: int = 0) -> str:
+def _broken_line(name: str, seeds, new: int, old: int | None, main: int = 0, noise: float = 2.0) -> str:
     """Línea SC15/SC16 de resultados a mano: en las primeras `new` (y `old`) semillas, T1 acaba con nombres mal con la
     regla nueva (y con la anterior); con `old=None`, sin regla anterior. `main` son los fotogramas mal de `main`."""
     results = []
     for i, seed in enumerate(seeds):
         case = _case(seed, main=_side(wrong=(main, main)), old=_side(wrong=(int(i < (old or 0)), 0)),
                      new=_side(wrong=(int(i < new), 0)), name=name)
+        case["job"] = (name, seed, noise)
         if old is None:
             del case["old"]
         results.append(case)
-    (line,) = sides_eval.report_scenario(name, 2.0, results)
+    (line,) = sides_eval.report_scenario(name, noise, results)
     return line
 
 
-@pytest.mark.parametrize("seeds", [TRIAL_1, TRIAL_2, RESERVE])
-@pytest.mark.parametrize(("new", "old"), [(3, 4), (2, 3), (0, 1), (4, 4)])
-def test_in_the_trial_and_the_reserve_d1_loss5_passes_if_no_worse_than_before(seeds, new, old):
-    line = _broken_line("d1_loss5", seeds, new, old)
-    assert f"de ellas con nombres mal {new} (anterior {old}) cumple; correcciones 0" in line
-    assert "NO CUMPLE" not in line
+def _check_note(line: str, new: int) -> None:
     assert line.endswith(LIMIT_NOTE) if new > 2 else "límite conocido" not in line
 
 
-@pytest.mark.parametrize("seeds", [TRIAL_1, TRIAL_2, RESERVE])
-@pytest.mark.parametrize(("new", "old"), [(1, 0), (5, 4)])
-def test_in_the_trial_and_the_reserve_d1_loss5_fails_if_it_breaks_more_than_before(seeds, new, old):
-    assert f"nombres mal {new} (anterior {old}) NO CUMPLE" in _broken_line("d1_loss5", seeds, new, old)
+@pytest.mark.parametrize("noise", [0.0, 2.0])
+@pytest.mark.parametrize(("new", "old", "ok"), [(3, 4, True), (3, 3, True), (2, 3, True), (0, 1, True), (0, 0, True),
+                                                (4, 4, False), (4, 5, False), (5, 4, False), (2, 1, False),
+                                                (1, 0, False)])
+def test_in_the_reserve_d1_loss5_is_no_worse_than_before_and_at_most_3(noise, new, old, ok):
+    line = _broken_line("d1_loss5", RESERVE, new, old, noise=noise)
+    verdict = "cumple" if ok else "NO CUMPLE"
+    assert f"de ellas con nombres mal {new} (anterior {old}; tope 3) {verdict}; correcciones 0" in line
+    _check_note(line, new)
+
+
+@pytest.mark.parametrize("noise", [0.0, 2.0])
+@pytest.mark.parametrize("seeds", [TRIAL_1, TRIAL_2])
+@pytest.mark.parametrize(("new", "old", "ok"), [(3, 4, True), (4, 4, True), (4, 5, True), (2, 3, True), (0, 1, True),
+                                                (2, 1, False), (1, 0, False), (5, 4, False)])
+def test_in_the_trial_d1_loss5_is_only_compared_with_the_previous_rule(noise, seeds, new, old, ok):
+    line = _broken_line("d1_loss5", seeds, new, old, noise=noise)
+    verdict = "cumple" if ok else "NO CUMPLE"
+    assert f"de ellas con nombres mal {new} (anterior {old}) {verdict}; correcciones 0" in line
+    assert "tope" not in line
+    _check_note(line, new)
+
+
+def test_one_seed_of_the_reserve_is_enough_for_the_limit_of_3():
+    line = _broken_line("d1_loss5", [*TRIAL_1[:-1], RESERVE[0]], 4, 4)
+    assert "nombres mal 4 (anterior 4; tope 3) NO CUMPLE" in line
+
+
+def test_a_reserve_cut_before_its_last_match_prints_no_figure(monkeypatch, tmp_path, capsys):
+    done = _fake_matches(monkeypatch, cut_after=839)  # partidos simulados: no genera ni mide ninguna semilla
+    with pytest.raises(KeyboardInterrupt):
+        sides_eval.main(["seen", "reserve", "--out", str(tmp_path), "--workers", "1"])
+    shown = capsys.readouterr()
+    assert len(done) == len(list(tmp_path.glob("*.pkl"))) == 839 and "0/840" in shown.err
+    assert "==" not in shown.out + shown.err and "MEDIDA" not in shown.out + shown.err
 
 
 @pytest.mark.parametrize("seeds", [range(20), range(9600, 9620)])

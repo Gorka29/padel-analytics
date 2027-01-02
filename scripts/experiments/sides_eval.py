@@ -11,8 +11,8 @@
 `seen trial` (9800–9839) ya no se lanza: sus semillas se gastaron el 2027-01-02 y `run` las rechaza.
 
 En el ensayo y la reserva, y sólo en `d1_loss5` con la regla anterior medida, el tope de parejas rotas es «no más que
-con la regla anterior, en la misma medida» (excepción de T-318 aprobada por el usuario el 2027-01-02). En todo lo demás,
-el tope de `SC15_BROKEN`.
+con la regla anterior, en la misma medida», y en la reserva además no más de `RESERVE_BROKEN` = 3 (excepción de T-318
+aprobada por el usuario el 2027-01-02). En todo lo demás, el tope de `SC15_BROKEN`.
 
 El ensayo y la reserva son a prueba de cortes: cada partido se guarda en `DIR` al acabar, junto con la orden, el commit
 y el SHA-256 de `sides.py` y de este script. No se imprime ninguna medida hasta que están todos (mientras, sólo cuántos
@@ -109,13 +109,15 @@ SEEN = {"dev": (("d1_loss5",), (range(9600, 9680),)),
         "reserve": ((*CRITERION, "d1_loss"), (range(9200, 9220),))}
 # las del ensayo (su segunda mitad y la primera) y la reserva, donde `d1_loss5` se compara con la regla anterior
 RELATIVE_SEEDS = (*SEEN["trial"][1], *SEEN["reserve"][1])
+RESERVE_BROKEN = 3  # parejas rotas, como mucho: sólo `d1_loss5` en la reserva (decisión del usuario del 2027-01-02)
 QUIET = {"unknown": "no se sabe", "unclear_start": "comienzo dudoso"}
 _BASE: types.ModuleType | None = None  # la regla anterior; la carga `run` en cada proceso
 LONG_NOISE = 2.0
 LIMITS = {"lim_hidden_as_study": 30, "lim_short": 3}  # tope de casos que empeoran (SC9 de T-315, a 2 px)
 WORSE_PP = 5.0  # *empeora*: más de estos puntos sobre lo que ese jugador tenía en `main`
 # % perdido -> parejas de (c) o (d1) que pueden acabar mal, por escenario y ruido. Excepción (T-318, aprobada por el
-# usuario el 2027-01-02): `d1_loss5` en `RELATIVE_SEEDS` y con la regla anterior medida, no más que ella
+# usuario el 2027-01-02): `d1_loss5` en `RELATIVE_SEEDS` y con la regla anterior medida, no más que ella; en la
+# reserva, además, no más de `RESERVE_BROKEN`
 SC15_BROKEN = {2: 1, 5: 2}
 T306 = ("a1", "a2", "b")
 CLOTHING = ((None, "d2"), ("p1p2", "d2"), (None, "a"))  # (ropa compartida, escenario)
@@ -675,7 +677,8 @@ def _pairs(r: list[dict], key: str = "new") -> tuple[int, int]:
 
 def _broken_limit(name: str, loss: int, r: list[dict]) -> tuple[str, bool, str]:
     """Parejas rotas de un escenario con pérdidas de (c) o (d1): `(cifras, ¿cumple?, nota)`. El tope es `SC15_BROKEN`,
-    salvo `d1_loss5` en el ensayo y la reserva con la regla anterior medida: ahí, no más que ella."""
+    salvo `d1_loss5` en el ensayo y la reserva con la regla anterior medida: ahí, no más que ella, y en la reserva
+    además no más de `RESERVE_BROKEN`."""
     broken = _pairs(r)[1]
     relative = (name == "d1_loss5" and all("old" in x for x in r)
                 and all(any(seed_of(x["job"]) in seeds for seeds in RELATIVE_SEEDS) for x in r))
@@ -683,7 +686,10 @@ def _broken_limit(name: str, loss: int, r: list[dict]) -> tuple[str, bool, str]:
         return str(broken), broken <= SC15_BROKEN[loss], ""
     old = _pairs(r, "old")[1]
     note = f"; más de {SC15_BROKEN[loss]}: límite conocido, casos en «cambios de {name}»"
-    return f"{broken} (anterior {old})", broken <= old, note if broken > SC15_BROKEN[loss] else ""
+    figures, ok = f"{broken} (anterior {old})", broken <= old
+    if any(seed_of(x["job"]) in SEEN["reserve"][1][0] for x in r):
+        figures, ok = f"{broken} (anterior {old}; tope {RESERVE_BROKEN})", ok and broken <= RESERVE_BROKEN
+    return figures, ok, note if broken > SC15_BROKEN[loss] else ""
 
 
 def report_scenario(name: str, noise: float, r: list[dict], fps: float = MASTER_FPS) -> list[str]:
