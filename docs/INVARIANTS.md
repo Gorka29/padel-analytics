@@ -140,7 +140,9 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   las copias posteriores al corte se actualizan con la corrección, y los episodios abiertos de las dos parejas se cierran sin decidir; el prototipo de una identidad sólo aprende de asociaciones aisladas; descriptores no
   informativos no cambian nada. Con corrección retroactiva, la salida definitiva es `result()`, no lo que devuelve
   `update()`. Los umbrales del episodio de intercambio van en segundos (las observaciones mínimas se derivan del periodo
-  medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243); en cambio sí
+  medido en `fd.t`), y un track perdido más de `max_missing_s` no bloquea el aprendizaje de otro (T-243), salvo un rival
+  que se perdió tapado (`occluded`): mientras no se le vuelva a asignar una detección, nadie de la otra pareja aprende a
+  menos de `appearance_iso_m` de donde se le vio, porque esa caja puede tener a dos personas (T-250). En cambio sí
   mantiene abierto el episodio con su compañero hasta que reaparece. Pasados `swap_lost_learn_s` desde la última
   asignación del compañero ausente, su pareja vuelve a aprender, pero el episodio decide con los prototipos copiados
   al abrirse y, si intercambia, los restaura: lo aprendido en la ausencia nunca entra en la evidencia del episodio ni
@@ -156,7 +158,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   `tracking/players.py`, T-009, T-243, T-247. — Violación: actualizar el prototipo con una asignación
   ambigua, que la apariencia saque una detección de la puerta o de la prueba de clutter, una salida distinta sin
   descriptores, un mínimo de evidencia en fotogramas fijos, un track perdido que bloquea el aprendizaje de otro por su
-  posición congelada, conservar tras una corrección de `team_fix` lo aprendido del rival desde el corte, cerrar sin decidir el episodio de un compañero que sólo está ausente (salvo por una corrección de `team_fix`), coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
+  posición congelada sin ser un rival ocluido, aprender junto a un rival ocluido, conservar tras una corrección de `team_fix` lo aprendido del rival desde el corte, cerrar sin decidir el episodio de un compañero que sólo está ausente (salvo por una corrección de `team_fix`), coste de apariencia 0 (premio) a una detección sin descriptor, un prototipo con NaN o filas de apariencia distintas para dos compañeros juntos que se disputan dos detecciones solapadas, o filas iguales cuando sólo hay una detección para los dos.
 - **Ropa tras un cruce** — **apagada por defecto** en `detect` (`clothing=False`) y en `padel analyze` (`--clothing`);
   apagada, `detections.jsonl` y los ficheros del análisis son idénticos byte a byte, también `analyze_params.json`: la
   opción nunca es un parámetro de `PlayerTracker`. Encendida, enciende `team_fix` y revisa la salida del tracker con una
