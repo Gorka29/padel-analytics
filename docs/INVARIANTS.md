@@ -113,7 +113,7 @@ Formato: **nombre** — regla — dónde — por qué — cómo se ve una violac
   (`SHORT_MAX_S`, duración total con el último periodo incluido), un cambio cuyo cruce se vio entero tras un tramo de `SWITCH_S` netos o más
   no se atribuye a una duda que quede a `SEEN_COST_S` segundos de evidencia o más. No es un cruce visto un signo que cambia por lo indicado a mano, ni un
   movimiento que nadie puede andar y que acaba donde podía estar el compañero (contando lo que pudo andar desde que se le vio) o excede lo andable en más de `SEEN_HARD_M`; otro paso largo es ruido. Ese paso sólo
-  quita correcciones, nunca añade una. Las semillas 9500–9539 y 9800–9839 (ensayos fallidos de T-318) están gastadas: nadie las vuelve a ejecutar ni elige nada con sus salidas. Si
+  quita correcciones, nunca añade una. Las semillas 9500–9539 y 9800–9839 (ensayos de T-318) están gastadas: nadie las vuelve a ejecutar ni elige nada con sus salidas. Si
   tras un `real` conservado así saldría una corrección, la pareja entera se calla (`unknown`). En los de más de 20, decisiones y salida son las de
   antes de T-318 y un cambio visto con una duda cerca aún se puede corregir en falso; eso se declara.
   No se ofrece en `padel analyze` hasta que el informe avise de cada
