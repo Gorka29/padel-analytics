@@ -2012,8 +2012,8 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
     **Coste de medir.** El diseño del 2026-12-31 da unas 6 horas de CPU para los cortos con las dos reglas; (e) suma menos de 1 (estimado, a
     unos 112 s por vídeo de 90 minutos). Si el desarrollador va a pasar de **12 horas** de CPU acumuladas, vuelve al PO antes (el tope era 10
     hasta el 2027-01-02). Van 11,86, en parte estimadas, con el segundo ensayo incluido. El usuario no ha aprobado subir el tope.
-    - *Sin aclarar:* esta ficha habla del desarrollador y no dice si la reserva de QA cuenta en las 12 horas. El diseño la lleva aparte y la
-      estima en 3–3,6 horas. Hay que aclararlo antes de lanzarla.
+    - *La reserva de QA va aparte:* el tope es del desarrollador, como dice la frase de arriba, y el usuario aprobó que la tarea siga hacia QA.
+      QA la mide una sola vez; el diseño la estima en 3–3,6 horas de CPU. El desarrollador no mide nada más sin subir su tope.
     **Fuera:** el partido real, que no se usa; los cambios de lado que nadie ve (se siguen avisando en T-314); la opción y los avisos
     (T-314); y las dos parejas cambiadas enteras (T-313).
     **Sin medir.** Los topes nuevos de (b) y (c) los propone el PO sin haberlos probado. Con unas 35 parejas por reserva, pasar
