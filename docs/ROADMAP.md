@@ -1845,7 +1845,11 @@ El bucle autónomo salta las tareas con cualquiera de estas etiquetas salvo `--a
   prototipo *cambio dentro de un silencio* y *cambios lentos* generados antes del tracker, `manual` con varios segundos de error ni cuántos puntos empeora
   cada pareja *con errores de nombres*. Las cifras de 0–19 del diario son de 3489d41, que no vale. Tampoco si el método cumple en semillas que no se
   usaron para elegirlo. Cuántas jugadas así hay en un partido real, y que los partidos encadenados se parezcan a uno de 90 minutos.
-- [ ] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
+- [~] T-318 — Que la revisión del lado no estropee nombres que ya estaban bien cuando se pierden detecciones (deps: T-312, T-315)
+    **Bloqueada (desarrollador, 2027-01-02): el ensayo 9500–9539 no cumple y vuelve al PO.** (b): 3 rotas a 2 px en la segunda
+    mitad (tope 2; la regla anterior, otras 3). (c): el máximo de calor pasa del 15 % en `a` y `a_loss5` (hasta 99,09 %) y
+    `a_loss5` a 2 px se queda en 17 de 20 en la segunda mitad; en (a) de T-312 las decisiones son las mismas con las dos
+    reglas. La reserva 9200–9219 no se ha tocado. Cifras en `docs/progress/T-318.md`.
     **Alta (PO, 2026-12-31, decisión del usuario en el chat).** Clave de Jira: SCRUM-200. Épica: F1 (SCRUM-7). CPU pura, sin
     etiquetas: se mide con `padel.sim`. Tamaño medio, un solo PR. En `tasks` del sprint 28 desde el 2026-12-31.
     **Sin esperar a T-317 y de vuelta en el sprint 28 (PO, 2027-01-01, decisión del usuario en el chat).** T-317 está apartada. Se le
